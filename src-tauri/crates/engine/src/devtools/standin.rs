@@ -16,7 +16,9 @@
 //! session gets the new ones (`check`). With nothing known for them yet (the first session after
 //! a new version, or after its config file changed), the server starts with its session, as it
 //! always did, and its answers are kept (`heard`); so it does where it's told to watch its config
-//! file (`--watchConfig`), whose changes only a running server hears.
+//! file (`--watchConfig`, or the file's own `watchConfig`), whose changes only a running server
+//! hears. The config file is read again as a server starts, since it can have changed since the
+//! session began: what that server answered is kept under the config it read.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -112,9 +114,20 @@ fn flag<'a>(extra: &'a [String], name: &str) -> Option<&'a str> {
 }
 
 /// Whether chrome-devtools-mcp is told to watch its config file, which changes its tools while it
-/// runs: no answer kept from before can say what they are.
-fn watches_config(extra: &[String]) -> bool {
-    flag(extra, "watchConfig").is_some_and(|v| !matches!(v, "false" | "0"))
+/// runs: no answer kept from before can say what they are. Its arguments say (`--watchConfig`,
+/// `--no-watchConfig`), else the file itself (`"watchConfig": true`; `ServerConfig.js` lays the
+/// arguments over the file's settings).
+fn watches_config(extra: &[String], config: Option<&[u8]>) -> bool {
+    if extra.iter().any(|a| a == "--no-watchConfig" || a == "--no-watch-config") {
+        return false;
+    }
+    if let Some(v) = flag(extra, "watchConfig") {
+        return !matches!(v, "false" | "0");
+    }
+    // A file it can't read stops it as it starts: no answer was kept for it to begin with.
+    let text = String::from_utf8_lossy(config.unwrap_or_default());
+    let settings = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).unwrap_or_default();
+    settings.get("watchConfig").and_then(Value::as_bool).unwrap_or(false)
 }
 
 /// Puts `answers` in `known` under `key`, and lets go of what wasn't answered for a month.
@@ -180,7 +193,7 @@ impl Standin {
         let id = line.get("id").filter(|id| !id.is_null());
         if method == Some("initialize") && !self.running {
             self.hello = Some(line.clone());
-            self.told = self.key().filter(|_| !watches_config(&self.extra)).and_then(|k| self.known.get(&k)).cloned();
+            self.told = self.key().filter(|_| !watches_config(&self.extra, self.config.as_deref())).and_then(|k| self.known.get(&k)).cloned();
         }
         if self.running || self.told.is_none() {
             self.asking(method, id);
@@ -248,11 +261,13 @@ impl Standin {
     }
 
     /// What a server started after the harness was answered here answered to `hello_again` and
-    /// to `tools/list`: whether its tools aren't the ones the harness was told, and the answers
-    /// to keep in their place, with when.
-    pub fn check(&mut self, initialize: Value, tools: Value, now: i64) -> (bool, Option<(String, Answers)>) {
+    /// to `tools/list`, with its config file as it read it (`config`, which may have changed since
+    /// the session began): whether its tools aren't the ones the harness was told, and the
+    /// answers to keep in their place, under that config's key, with when.
+    pub fn check(&mut self, initialize: Value, tools: Value, config: Option<Vec<u8>>, now: i64) -> (bool, Option<(String, Answers)>) {
         let changed = self.told.as_ref().is_some_and(|t| t.tools != tools);
         let answers = Answers { initialize, tools, at: now };
+        self.config = config;
         let key = self.key();
         if let Some(key) = &key {
             keep(&mut self.known, key, answers.clone());
@@ -385,16 +400,21 @@ mod tests {
     fn says_when_the_started_servers_tools_are_not_what_the_harness_was_told() {
         let mut s = Standin::new(&[], None, known_for(&[], PROTOCOL));
         s.sent(&hello(0, PROTOCOL));
-        let (changed, kept) = s.check(served().initialize, served().tools, 70);
+        let (changed, kept) = s.check(served().initialize, served().tools, None, 70);
         assert!(!changed);
         assert_eq!(kept.unwrap().1.at, 70);
         // A config file of chrome-devtools-mcp's own can turn tools on and off.
         let fewer = json!({ "tools": [{ "name": "new_page" }] });
-        let (changed, kept) = s.check(served().initialize, fewer.clone(), 80);
+        let (changed, kept) = s.check(served().initialize, fewer.clone(), None, 80);
         assert!(changed);
         assert_eq!(kept.unwrap().1.tools, fewer);
         // Told once, it's what the harness has.
-        assert!(!s.check(served().initialize, fewer, 90).0);
+        assert!(!s.check(served().initialize, fewer.clone(), None, 90).0);
+        // A config file changed since the session began is what the server read: its tools go
+        // under its key, and the one the session began with keeps what it had.
+        let edited = br#"{"slim":true}"#.to_vec();
+        let (_, kept) = s.check(served().initialize, fewer, Some(edited.clone()), 95);
+        assert_eq!(kept.unwrap().0, key(&[], Some(&edited), PROTOCOL));
     }
 
     /// The arguments can carry a token (`--wsHeaders`): the key has a digest of them, with the
@@ -423,6 +443,16 @@ mod tests {
         }
         let off = vec!["--watchConfig=false".to_string()];
         assert!(matches!(Standin::new(&off, None, known_for(&off, PROTOCOL)).sent(&hello(0, PROTOCOL)), Step::Answer(_)));
+        // The config file can say so itself, a byte order mark before it, and the arguments
+        // say otherwise over it.
+        let watching = "\u{feff}{\"watchConfig\": true}".as_bytes().to_vec();
+        let known = |extra: &[String]| Known::from([(key(extra, Some(&watching), PROTOCOL), served())]);
+        let mut by_file = Standin::new(&[], Some(watching.clone()), known(&[]));
+        assert_eq!(by_file.sent(&hello(0, PROTOCOL)), Step::Pass);
+        for not in [vec!["--watchConfig=false".to_string()], vec!["--no-watch-config".to_string()]] {
+            let mut overridden = Standin::new(&not, Some(watching.clone()), known(&not));
+            assert!(matches!(overridden.sent(&hello(0, PROTOCOL)), Step::Answer(_)), "{not:?}");
+        }
     }
 
     #[test]
@@ -441,11 +471,14 @@ mod tests {
         assert_eq!(config_file(&[], &none, &home), None);
         let global = file(&home.join(".config/cd4a/config.json"));
         assert_eq!(config_file(&[], &none, &home), Some(global.clone()));
-        // An XDG folder that's a full path is the global one's; a relative one isn't.
+        // On Linux and macOS, an XDG folder that's a full path is the global one's; a relative one
+        // isn't.
         let xdg = home.join("xdg");
         let in_xdg = file(&xdg.join("cd4a/config.json"));
-        assert_eq!(config_file(&[], vars(&[("XDG_CONFIG_HOME", xdg.to_string_lossy().into_owned())]), &home), Some(in_xdg));
-        assert_eq!(config_file(&[], vars(&[("XDG_CONFIG_HOME", "xdg".into())]), &home), Some(global.clone()));
+        crate::os::as_if(crate::os::Os::Linux, || {
+            assert_eq!(config_file(&[], vars(&[("XDG_CONFIG_HOME", xdg.to_string_lossy().into_owned())]), &home), Some(in_xdg));
+            assert_eq!(config_file(&[], vars(&[("XDG_CONFIG_HOME", "xdg".into())]), &home), Some(global.clone()));
+        });
         // The plugin's comes first, `--config`'s before any, and discovery can be turned off.
         let plugin = file(&home.join("plugin/cd4a.config.json"));
         assert_eq!(config_file(&[], vars(&[("PLUGIN_DATA", home.join("plugin").to_string_lossy().into_owned())]), &home), Some(plugin));
