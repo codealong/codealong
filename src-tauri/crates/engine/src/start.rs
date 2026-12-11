@@ -526,18 +526,23 @@ pub fn resolve_group(
     let usages = board.map(|b| b.usage.as_slice()).unwrap_or(&[]);
     let sessions = board.map(|b| all_sessions(&b.lanes)).unwrap_or_default();
     let recent = board.map(|b| recent_sessions(&b.lanes, reviews_only)).unwrap_or_default();
-    // A boundary group starts only on members whose sign-in qualifies now (boundary.rs): the
-    // board's word for each, which the engine keeps fresh, else what's kept, never asked here.
-    let qualifies = |a: &AccountCfg| match board.and_then(|b| b.sign_ins.iter().find(|s| s.account == a.name)) {
-        Some(s) => s.qualifies(),
-        None => crate::signin::current(a, now, crate::signin::Ask::Never).qualifies(),
-    };
+    // A boundary group starts only on members whose sign-in qualifies now (boundary.rs).
+    let qualifies = |a: &AccountCfg| qualifies_on(board, a, now);
     if group.boundary && !cfg.accounts.iter().any(|a| group.members.iter().any(|m| m.account.trim() == a.name) && qualifies(a)) {
         return Some(Err(format!("no member of the boundary group {} is on a sign-in that qualifies now (`codealong config check` says why)", group.name.trim())));
     }
     let keep = |a: &AccountCfg| keep(a) && (!group.boundary || qualifies(a));
     let picked = pick_from_group(group, cfg, usages, &sessions, &recent, places, model, avoid, now, keep).ok_or_else(|| format!("no account in {} can start a session there", group.name));
     Some(picked.map(|p| with_auto_model(p, cfg, usages)))
+}
+
+/// Whether `a`'s sign-in qualifies for a boundary group now (boundary.rs): the board's word for it,
+/// which the engine keeps fresh, else what's kept, never asked here.
+pub(crate) fn qualifies_on(board: Option<&Board>, a: &AccountCfg, now: i64) -> bool {
+    match board.and_then(|b| b.sign_ins.iter().find(|s| s.account == a.name)) {
+        Some(s) => s.qualifies(),
+        None => crate::signin::current(a, now, crate::signin::Ask::Never).qualifies(),
+    }
 }
 
 /// `p` on Auto's model (`auto_model`) where its member names none.
@@ -666,7 +671,8 @@ pub fn pick(cfg: &Config, board: Option<&Board>, account: &str, project: Option<
 
 /// `pick`, leaving out the account `except` where a routing group or Auto picks and another of its
 /// members can start the session: a bot's next session goes on another account than its last
-/// (schedules/runner.rs `pick_for`). With no other to start it, it picks as `pick` does.
+/// (schedules/runner.rs `pick_for`), on the same side of the boundary groups first (`rotated`). With
+/// no other to start it, it picks as `pick` does.
 #[allow(clippy::too_many_arguments)]
 pub fn pick_except(cfg: &Config, board: Option<&Board>, account: &str, project: Option<&str>, place: Option<Place>, model: Option<&str>, effort: Option<&str>, helper: bool, now: i64, home: &Path, except: Option<&str>) -> Result<Pick> {
     let (account, model, effort) = if account == "auto" || cfg.routing.groups.iter().any(|g| g.name == account) {
@@ -686,9 +692,8 @@ pub fn pick_except(cfg: &Config, board: Option<&Board>, account: &str, project: 
                 }
             }
         }
-        // Another member only with room to start it: with none, the left-out one stays first if it has room.
-        let other = except.and_then(|x| resolve_group(cfg, board, account, project, &places, model, None, false, now, |a| a.name != x)?.ok()).filter(|p| p.roomy);
-        let picked = match other.map(Ok).or_else(|| resolve_group(cfg, board, account, project, &places, model, None, false, now, |_| true)) {
+        let resolve = |keep: &dyn Fn(&AccountCfg) -> bool| resolve_group(cfg, board, account, project, &places, model, None, false, now, keep);
+        let picked = match rotated(cfg, board, now, except, &resolve) {
             Some(Ok(p)) => p,
             Some(Err(why)) if why.starts_with("no member of the boundary") => bail!("N{}.", &why[1..]),
             _ => bail!("No account can start a session there. `codealong accounts` lists them."),
@@ -704,6 +709,23 @@ pub fn pick_except(cfg: &Config, board: Option<&Board>, account: &str, project: 
         None => unnamed_place(acct, &ordered_places(acct, home).map_err(|why| anyhow!(why))?, helper)?,
     };
     Ok(Pick { account, model, effort: effort.or_else(|| cfg.default_effort_for(acct).map(str::to_string)), place })
+}
+
+/// What a routing group or Auto picks of the members `keep` takes (`resolve_group`).
+type Resolve<'a> = dyn Fn(&dyn Fn(&AccountCfg) -> bool) -> Option<std::result::Result<GroupPick, String>> + 'a;
+
+/// What a routing group or Auto picks (`resolve`) for a start that leaves out the account `except`
+/// (a bot's last, `pick_except`): another member with room on the same side of the boundary groups
+/// as that one (boundary.rs `same_side`), else that one if it has room, else whichever the group
+/// picks, which can be across a boundary, where a bot's start asks you first (bots/cross.rs).
+/// Without `except`, whichever the group picks.
+fn rotated(cfg: &Config, board: Option<&Board>, now: i64, except: Option<&str>, resolve: &Resolve) -> Option<std::result::Result<GroupPick, String>> {
+    let any = |_: &AccountCfg| true;
+    let Some(x) = except else { return resolve(&any) };
+    let same = |a: &AccountCfg| crate::boundary::same_side(cfg, x, &a.name, qualifies_on(board, a, now));
+    let other = |a: &AccountCfg| a.name != x && same(a);
+    let roomy = |keep: &dyn Fn(&AccountCfg) -> bool| resolve(keep).and_then(Result::ok).filter(|p| p.roomy);
+    roomy(&other).or_else(|| roomy(&same)).map(Ok).or_else(|| resolve(&any))
 }
 
 /// Where a start that names no place goes, of the places `a` starts sessions in (`offered`): its
@@ -2494,6 +2516,41 @@ mod tests {
         let capped = Board { usage: vec![usage("claude", 10.0, 20.0, Some(100)), usage("claude2", 10.0, 99.0, Some(100))], ..Board::default() };
         let pick = super::pick_except(&cfg, Some(&capped), "work", None, None, None, None, false, NOW, Path::new("/Users/me"), Some("claude")).unwrap();
         assert_eq!(pick.account, "claude", "the other at its limit");
+    }
+
+    /// A bot's next session keeps to its last one's side of a boundary group while an account there
+    /// has room (`rotated`): another member inside, else the last one again, and out of it only when
+    /// no account inside has room, where its start asks you first (bots/cross.rs). One that ran
+    /// outside every boundary stays outside too.
+    #[test]
+    fn a_bots_next_session_keeps_to_its_side_of_a_boundary() {
+        use config::{GroupMemberCfg, RoutingGroupCfg};
+        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
+        let names = ["kestrel", "atlas", "kestrel-team", "atlas-team"];
+        let mut cfg = Config { accounts: names.iter().map(|n| account(n, "claude", &format!("/Users/me/.{n}"), Some("claude"))).collect(), ..Config::default() };
+        cfg.routing.groups = vec![
+            RoutingGroupCfg { name: "northwind".into(), boundary: true, members: vec![member("kestrel-team"), member("atlas-team")], ..RoutingGroupCfg::default() },
+            RoutingGroupCfg { name: "mixed".into(), members: names.iter().map(|n| member(n)).collect(), ..RoutingGroupCfg::default() },
+        ];
+        let signed = |account: &str, ok: bool| crate::signin::SignIn { account: account.into(), commercial: ok, verified: ok, ..Default::default() };
+        let qualify = vec![signed("kestrel-team", true), signed("atlas-team", true), signed("kestrel", false), signed("atlas", false)];
+        let roomy = |a: &str| usage(a, 10.0, 20.0, Some(100));
+        let full = |a: &str| usage(a, 10.0, 99.0, Some(100));
+        let on = |board: &Board, last: &str| super::pick_except(&cfg, Some(board), "mixed", None, None, None, None, false, NOW, Path::new("/Users/me"), Some(last)).map(|p| p.account).unwrap();
+        let board = |usage: Vec<Usage>| Board { usage, sign_ins: qualify.clone(), ..Board::default() };
+        // Every account has room, the outside ones most: still the other one inside.
+        let all = board(vec![usage("kestrel", 1.0, 1.0, Some(100)), usage("atlas", 1.0, 1.0, Some(100)), roomy("kestrel-team"), roomy("atlas-team")]);
+        assert_eq!(on(&all, "kestrel-team"), "atlas-team");
+        assert_eq!(on(&all, "kestrel"), "atlas", "outside, it stays outside");
+        // The other inside at its limit: the last one again, rather than out.
+        let other_full = board(vec![roomy("kestrel"), roomy("atlas"), roomy("kestrel-team"), full("atlas-team")]);
+        assert_eq!(on(&other_full, "kestrel-team"), "kestrel-team");
+        // The other inside doesn't qualify: it's outside until it does.
+        let unqualified = Board { sign_ins: vec![signed("kestrel-team", true), signed("atlas-team", false)], ..all.clone() };
+        assert_eq!(on(&unqualified, "kestrel-team"), "kestrel-team");
+        // No room inside at all: out, which the bot's start asks you about.
+        let inside_full = board(vec![roomy("kestrel"), roomy("atlas"), full("kestrel-team"), full("atlas-team")]);
+        assert!(["kestrel", "atlas"].contains(&on(&inside_full, "kestrel-team").as_str()));
     }
 
     #[test]

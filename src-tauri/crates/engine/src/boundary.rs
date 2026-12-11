@@ -83,6 +83,17 @@ pub fn may_send(cfg: &Config, from: &str, to: &str, to_qualifies: bool) -> bool 
     group_of(cfg, from).is_none_or(|g| lists(g, to) && to_qualifies)
 }
 
+/// Whether a session on `to` is on the same side of the boundary groups as one on `from`: in the
+/// boundary group `from` is listed in, its sign-in qualifying (`may_send`), or, `from` being in none,
+/// in none either. A bot's next session keeps to its last one's side while an account there has
+/// room (start.rs `pick_except`), so it seldom has to ask you to cross (bots/cross.rs).
+pub fn same_side(cfg: &Config, from: &str, to: &str, to_qualifies: bool) -> bool {
+    match group_of(cfg, from) {
+        Some(_) => may_send(cfg, from, to, to_qualifies),
+        None => group_of(cfg, to).is_none(),
+    }
+}
+
 /// What `config check` says of the boundary groups' members, given how each one's sign-in
 /// stands: a member whose sign-in doesn't qualify is outside its group until it does.
 pub fn warnings(cfg: &Config, sign_in: impl Fn(&crate::config::AccountCfg) -> crate::signin::SignIn) -> Vec<String> {
@@ -288,6 +299,20 @@ mod tests {
         assert!(may_send(&cfg, "claude", "claude-work", true), "into a boundary");
         assert!(may_send(&cfg, "claude-work", "codex-work", true));
         assert!(!may_send(&cfg, "claude-work", "codex-work", false), "to a member that doesn't qualify");
+    }
+
+    /// Inside a boundary, the same side is its members that qualify; outside every one, the
+    /// accounts no boundary lists, so a bot that ran outside doesn't drift in either.
+    #[test]
+    fn the_same_side_of_a_boundary() {
+        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
+        let mut cfg = Config::default();
+        cfg.routing.groups = vec![RoutingGroupCfg { name: "northwind".into(), members: vec![member("kestrel-team"), member("atlas-team")], boundary: true, ..RoutingGroupCfg::default() }];
+        assert!(same_side(&cfg, "kestrel-team", "atlas-team", true));
+        assert!(!same_side(&cfg, "kestrel-team", "atlas-team", false), "a member that doesn't qualify");
+        assert!(!same_side(&cfg, "kestrel-team", "kestrel", true), "out of the boundary");
+        assert!(same_side(&cfg, "kestrel", "atlas", false), "outside every boundary");
+        assert!(!same_side(&cfg, "kestrel", "kestrel-team", true), "into a boundary");
     }
 
     #[test]

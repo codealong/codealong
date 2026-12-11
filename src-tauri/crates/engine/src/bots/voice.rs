@@ -152,8 +152,10 @@ pub fn heard_in(support: &Path, id: &str, session: &str, n: u32, text: &str, at:
 
 /// Notes your answer to a bot's open ask (`reply_to`), with both formatted text (matched by
 /// `closing` against the prompt sent to the bot) and structured `answers` per question.
-pub fn answered_in(support: &Path, id: &str, reply_to: String, text: &str, answers: BTreeMap<String, Vec<String>>, at: i64) -> Result<()> {
-    append_in(support, id, &[Entry { kind: Kind::You, at, text: text.trim().to_string(), reply_to: Some(reply_to), answers, ..Entry::default() }])
+pub fn answered_in(support: &Path, id: &str, reply_to: String, text: &str, answers: BTreeMap<String, Vec<String>>, at: i64) -> Result<Entry> {
+    let entry = Entry { kind: Kind::You, at, text: text.trim().to_string(), reply_to: Some(reply_to), answers, ..Entry::default() };
+    append_in(support, id, std::slice::from_ref(&entry))?;
+    Ok(entry)
 }
 
 /// Notes that an open ask (`reply_to`) was dismissed by you (empty `session`) or withdrawn by the

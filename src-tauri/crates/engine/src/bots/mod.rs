@@ -24,6 +24,7 @@
 //! reaches other people or can't be undone (`refused`), and starts and messages sessions only
 //! where its bot lets it (`May`).
 
+pub mod cross;
 pub mod prompt;
 pub mod tools;
 pub mod voice;
@@ -431,7 +432,8 @@ pub enum OpResult {
     Removed { removed: String },
     /// `Op::Fresh` and `Op::Send`: what's asked of it, which goes within a few seconds.
     Sent(Fired),
-    /// `Op::Say`: what it said, as its conversation has it.
+    /// `Op::Say`: what it said, as its conversation has it; `Op::Answer` to Codealong's question
+    /// whether its next session may cross a boundary (cross.rs): your answer, as it has it.
     Said(voice::Entry),
     /// `Op::Status`: its status line.
     Status(voice::StatusLine),
@@ -585,7 +587,9 @@ fn format_answer(asked: &voice::OpenAsk, answers: &BTreeMap<String, Vec<String>>
 
 /// Your answer to an open ask of bot `id` (`Op::Answer`): sent to it as yours, the ask quoted
 /// ahead of your picks as paragraphs of their own, so `voice::closing` takes its reply as yours.
-fn answer_in(support: &std::path::Path, by: Option<&str>, id: &str, ask_id: Option<&str>, at: i64, answers: BTreeMap<String, Vec<String>>, text: &str, now: i64) -> Result<Fired> {
+/// Codealong's own question, whether its next session may start outside a boundary group, goes to
+/// the scheduler instead (cross.rs `answer_in`), not to a session.
+fn answer_in(support: &std::path::Path, by: Option<&str>, id: &str, ask_id: Option<&str>, at: i64, answers: BTreeMap<String, Vec<String>>, text: &str, now: i64) -> Result<OpResult> {
     if by.is_some() {
         bail!("Only its user answers a bot's question.");
     }
@@ -594,11 +598,14 @@ fn answer_in(support: &std::path::Path, by: Option<&str>, id: &str, ask_id: Opti
         bail!("That question of {}'s isn't open any more: it's been answered or dismissed.", bot.name)
     };
     let answers = normalize_answers(&asked, answers, text)?;
+    if cross::is_question(&asked.id) {
+        return Ok(OpResult::Said(cross::answer_in(support, &bot, &asked, answers, now)?));
+    }
     let (prompt, body) = format_answer(&asked, &answers);
     let fired = Fired { id: schedules::fired_id(), schedule: bot.id.clone(), at: now, title: "From you".into(), text: prompt, by_hand: true, codealong: false, ..Fired::default() };
     post_in(support, fired.clone())?;
     voice::answered_in(support, &bot.id, asked.target_key(), &body, answers, now)?;
-    Ok(fired)
+    Ok(OpResult::Sent(fired))
 }
 
 /// Dismisses an open ask: from you (closing it in the conversation and sending the bot a quiet FYI
@@ -620,6 +627,16 @@ fn dismiss_ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Bo
     let Some(asked) = voice::open_asks(&voice::read_in(support, &bot.id)).into_iter().find(|a| matches_ask(a, ask_id, at)) else {
         bail!("That ask of {}'s isn't open any more: it's already answered or dismissed.", bot.name)
     };
+    // Codealong's question whether its next session may cross a boundary is yours alone, and its
+    // dismissal drops what waited on it, which the bot isn't told of (cross.rs).
+    if cross::is_question(&asked.id) {
+        if by.is_some() {
+            bail!("That question is Codealong's, asking your user where {}'s next session starts: only they answer or dismiss it.", bot.name);
+        }
+        let entry = voice::dismissed_in(support, &bot.id, "", 0, asked.target_key(), reason, now)?;
+        cross::dismissed_in(support, &bot.id, &asked.id, now)?;
+        return Ok(entry);
+    }
     let entry = voice::dismissed_in(support, &bot.id, session_key, session_n, asked.target_key(), reason, now)?;
     if by.is_none() {
         let id_part = if asked.id.is_empty() { String::new() } else { format!(" ({})", asked.id) };
@@ -759,7 +776,7 @@ pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, b
         Op::Say { text, about } => OpResult::Said(say_in(support, by, board, &text, about, now)?),
         Op::Status { line } => OpResult::Status(status_in(support, by, board, &line, now)?),
         Op::Ask { title, text, question, choices, questions, about } => OpResult::Said(ask_in(support, by, board, &title, &text, &question, choices, questions, about, now)?),
-        Op::Answer { id, ask_id, at, answers, text } => OpResult::Sent(answer_in(support, by, &id, ask_id.as_deref(), at, answers, &text, now)?),
+        Op::Answer { id, ask_id, at, answers, text } => answer_in(support, by, &id, ask_id.as_deref(), at, answers, &text, now)?,
         Op::DismissAsk { id, ask_id, at, reason } => OpResult::Said(dismiss_ask_in(support, by, board, &id, ask_id.as_deref(), at, &reason, now)?),
     };
     schedules::runner::poke();
@@ -1057,6 +1074,34 @@ pub fn kept_out(cfg: &Config, r: &crate::boundary::Reader, i: &Item) -> bool {
     let wrote = [i.status.as_ref().map(|s| s.session.as_str()), i.session.as_deref(), i.kept.as_deref()];
     let sessions = wrote.into_iter().flatten().chain(i.asks.iter().map(|a| a.session.as_str())).chain(i.past.iter().map(|p| p.key.as_str()));
     !crate::boundary::reads_for(cfg, &i.bot.account, &r.account, r.qualifies) || sessions.filter_map(crate::boundary::account_of_key).any(|a| !crate::boundary::may_read(cfg, Some(r), a))
+}
+
+/// The session bot `i` had last: the one it keeps going, as the next message would find it, or its
+/// latest before, which a new session is pointed to (run.rs `start_prompt`).
+pub(crate) fn last_session(i: &Item) -> Option<&str> {
+    i.kept.as_deref().or(i.session.as_deref()).or_else(|| i.past.first().map(|p| p.key.as_str()))
+}
+
+/// The sessions of bot `i` inside a boundary group that a session on `account` (`qualifies`: its
+/// sign-in qualifying now) would be outside, latest first: its last, whose conversation its next
+/// session is pointed to (`last_session`), and the ones that set its status line and asked its open
+/// questions, which that session takes over (`mark_status`, engine/sessions.rs `with_bot_asks`).
+pub fn crossing(cfg: &Config, i: &Item, account: &str, qualifies: bool) -> Vec<String> {
+    let wrote = [last_session(i), i.session.as_deref(), i.status.as_ref().map(|s| s.session.as_str())];
+    let mut out: Vec<String> = Vec::new();
+    for key in wrote.into_iter().flatten().chain(i.asks.iter().map(|a| a.session.as_str())) {
+        let inside = crate::boundary::account_of_key(key).is_some_and(|a| !crate::boundary::may_send(cfg, a, account, qualifies));
+        if inside && !out.iter().any(|k| k == key) {
+            out.push(key.to_string());
+        }
+    }
+    out
+}
+
+/// Whether bot `i`'s next session, on `account`, would take its work out of a boundary group
+/// (`crossing`): it waits for you to say where it starts (cross.rs).
+pub fn crosses(cfg: &Config, i: &Item, account: &str, qualifies: bool) -> bool {
+    !crossing(cfg, i, account, qualifies).is_empty()
 }
 
 /// Each bot's sessions by their keys, as its runs have them: the one it keeps going and those it

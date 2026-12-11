@@ -4007,7 +4007,8 @@ members = [{ account = "claude-work" }]
   words. A member's message to a session outside the group (`codealong session send`) isn't
   sent: the agent is told to ask you, and you can send it from Codealong's windows. Nor does a
   member's session move to an account outside the group when it reaches a usage limit
-  (`[limits] when_hit = "move"`). A helper a member's session starts (`codealong start
+  (`[limits] when_hit = "move"`), and a bot's next session after one that ran inside waits for
+  you to say where it starts before it starts outside (*Bots*). A helper a member's session starts (`codealong start
   --helper`) starts in the group unless `--account` names where, and Codealong notes it when that
   may be outside. A start on the group itself, from the command or a schedule, lands only on a
   member whose sign-in qualifies now. Codealong's windows show everything: they're yours.
@@ -6640,7 +6641,9 @@ microphone, and Send; a pick there is saved to the bot, as its settings would sa
 its sessions starts from them. An account picked there that can't start sessions where they run runs
 them out of sight. A bot that starts on a routing group or Auto goes on to another of its accounts
 with each new session: the next session leaves out the account the last one ran on, where another
-member has room to start it. Its row's menu and its header's … have Wake now, Pause its schedules and Edit bot…. A bot's session's menu, right-click or its header's …, has
+member has room to start it, keeping to the last one's side of a boundary group (*Boundary
+groups*): another account inside the group, else the last one again while it has room, and
+outside only once none inside has, which it asks you about first (below). Its row's menu and its header's … have Wake now, Pause its schedules and Edit bot…. A bot's session's menu, right-click or its header's …, has
 Start afresh and Edit bot… at its top. In Schedules, one that wakes a bot says so (Wakes the
 bot "…"), and its panel names the bot, a click from its session, and what happens while the bot is busy
 or has no session; while the bot's schedules are paused, each of its runs is skipped, its runs saying
@@ -6733,6 +6736,21 @@ until its account is refused again. It's never moved without you, nor out of its
 group; a bot on one account isn't asked about. Until you answer, its session waits on you, so what's
 sent to it waits, as it would while its account is out; the question lapses once the limit lifts.
 The suggestion on a session a limit stopped (*Usage limits*) keeps to the bot's group too.
+
+A bot's next session that would start on an account outside a boundary group waits for you when
+the session it takes over from ran inside the group (or the one that set its status line, or asked
+a question of yours that's still open): it would be pointed to that session's conversation and the
+bot's notes and take over what's open, which is how what was said inside would get out. Codealong
+asks you with a question of the bot's, where its questions show (your windows and your phone, never
+another machine or a session outside the group): "Security's next session would start outside
+Northwind", saying where it would start, which session ran inside, and the open question and status
+line it would take over. Keep it inside · kestrel-team starts it on an account of the bot's group
+inside the boundary whose sign-in qualifies, offered where there is one; Allow on kestrel starts it
+where it was going, and lets out everything it's pointed to, the whole conversation and the notes, not only
+what the question shows: a later start isn't asked again about what was there when you allowed it.
+Until you answer, what's sent to the bot waits; after a day it's dropped, as what waits for a busy
+session is, and dismissing the question drops it at once (the next message asks again). The bot's
+notes aren't held: every session of it reads them.
 
 ### Experiments
 
