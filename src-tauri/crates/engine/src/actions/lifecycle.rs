@@ -169,7 +169,7 @@ pub(super) fn done(engine: &Handle, c: &Call) -> Result<Value, String> {
     if let From::Command(by) = c.from {
         return done_for_agent(engine, c, by.as_deref(), key, p.archive);
     }
-    finish(engine, c, key, p.stop, Chosen { end: &p.end_helpers, keep: &p.keep_helpers }, None)
+    finish(engine, c, key, p.stop, Helpers::Sort(Chosen { end: &p.end_helpers, keep: &p.keep_helpers }), None)
 }
 
 /// Mark as done from the command (agentdone.rs): its own session is ended once its turn ends and
@@ -193,25 +193,26 @@ pub(super) fn done_for_agent(engine: &Handle, c: &Call, by: Option<&str>, key: &
         }
         Whose::Started => {
             let mine = by.and_then(|k| board.session(k).or_else(|| archived_idx.get(k))).map(|(_, me)| me.title.clone()).unwrap_or_else(|| "A session".into());
-            finish(engine, c, key, false, Chosen::default(), Some(&mine))
+            finish(engine, c, key, false, Helpers::Sort(Chosen::default()), Some(&mine))
         }
     }
 }
 
-/// Ends `key` as far as `idle::ending` says, marks it seen and archives it (`done`), and its
-/// helpers with it as you chose (`finish_helpers`). `by` names the session that asked for it
-/// from the command, which the message says.
-pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: Chosen, by: Option<&str>) -> Result<Value, String> {
+/// Ends `key` as far as `idle::ending` says, marks it seen and archives it (`done`), and handles
+/// its helpers as `helpers` says (`Helpers::Sort` runs `finish_helpers`, while `Helpers::Leave`
+/// keeps them untouched for a bot handoff). `by` names the session that asked for it from the
+/// command, which the message says.
+pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: Helpers, by: Option<&str>) -> Result<Value, String> {
     let cfg = cfg()?;
     let (board, archived_idx) = engine.snapshot();
     let (s, account) = harness::find_with(&board, &archived_idx, &cfg, key).map_err(words)?;
     // The worktree made for it stays a few days (worktree_sweep.rs), unless config.toml says to
     // remove it as it's done.
     let leaves = cfg.sessions.keep_done_worktrees > 0;
-    // Where helpers you chose to keep may work in its worktree, though one finished its turn as
-    // you chose, it's left to them.
+    // Where helpers you chose to keep (or a bot handoff) may work in its worktree, though one
+    // finished its turn as you chose, it's left to them.
     let ends = match crate::idle::ending_in(&board, &archived_idx, s, stop) {
-        Ok(ends) => hang_up_instead(ends, leaves || !helpers.keep.is_empty()),
+        Ok(ends) => hang_up_instead(ends, leaves || helpers.keeps_any()),
         Err(busy) => return to_value(api::Done { done: false, message: busy, noted: false }),
     };
     let (exits, stops_turn) = (matches!(ends, crate::idle::Ending::Exit(_)), matches!(ends, crate::idle::Ending::Turn));
@@ -226,7 +227,7 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: 
     // question up, or the session, where it was called off as Codealong waited. Its helpers'
     // work is done either way.
     if exits && crate::idle::exit_noted(key) {
-        let helped = finish_helpers(engine, &cfg, key, helpers, &who);
+        let helped = helpers.apply(engine, &cfg, key, &who);
         let message = [note, helped.said].into_iter().flatten().collect::<Vec<_>>().join(" ");
         return to_value(api::Done { done: false, message, noted: true });
     }
@@ -262,7 +263,7 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: 
     if let Some((words, _)) = &worktree {
         message = format!("{message} {words}");
     }
-    let helped = finish_helpers(engine, &cfg, key, helpers, &who);
+    let helped = helpers.apply(engine, &cfg, key, &who);
     let at = helped.at.or(archived.at);
     if let Some(words) = &helped.said {
         message = format!("{message} {words}");
@@ -279,6 +280,7 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: 
 }
 
 /// What became of a session's helpers as it was marked done (`finish_helpers`).
+#[derive(Default)]
 pub(super) struct Helped {
     /// What to say of them.
     said: Option<String>,
@@ -287,6 +289,33 @@ pub(super) struct Helped {
     /// Some were made yours, or are still listed in their harness: worth saying wherever the
     /// session marked done is.
     noted: bool,
+}
+
+/// How `finish` treats a session's helpers when retiring or marking it done.
+#[derive(Clone, Copy)]
+pub(super) enum Helpers<'a> {
+    /// Sort helpers as Mark as done does: end finished ones, make unfinished ones yours (with
+    /// `end`/`keep` overrides from the UI).
+    Sort(Chosen<'a>),
+    /// Leave helpers untouched: a bot's session is handing over to a successor, so its helpers
+    /// stay attached to the bot and re-parent onto the new session (`schedules::successor`).
+    Leave,
+}
+
+impl Helpers<'_> {
+    fn keeps_any(self) -> bool {
+        match self {
+            Self::Sort(c) => !c.keep.is_empty(),
+            Self::Leave => true,
+        }
+    }
+
+    fn apply(self, engine: &Handle, cfg: &config::Config, key: &str, who: &str) -> Helped {
+        match self {
+            Self::Sort(chosen) => finish_helpers(engine, cfg, key, chosen, who),
+            Self::Leave => Helped::default(),
+        }
+    }
 }
 
 /// What you chose for a session's helpers as it's marked done, by their keys

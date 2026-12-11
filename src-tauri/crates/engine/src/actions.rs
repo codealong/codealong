@@ -776,6 +776,15 @@ pub fn local(engine: &Handle, from: &From, name: &str, key: &str, params: impl S
     (req.here)(engine, &Call { key, params: &params, from })
 }
 
+/// Retires a bot's superseded session after another has taken its place: stops and archives it as
+/// `SESSION_DONE` does, while leaving its helpers untouched so they remain attached to the bot and
+/// re-parent onto its new session (`schedules::successor`) instead of being archived or detached
+/// with `make_own`.
+pub(crate) fn retire_session(engine: &Handle, key: &str) -> Result<(), String> {
+    let params = Value::Null;
+    lifecycle::finish(engine, &Call { key, params: &params, from: &From::Here }, key, true, lifecycle::Helpers::Leave, None).map(|_| ())
+}
+
 /// The requests that hand over what a session said: its conversation, what it waits on, what it
 /// printed, the files it sent, a side conversation about it.
 pub(crate) const READS_TEXT: [&str; 14] = [api::SESSION_PAGE, api::SESSION_NEWER, api::SESSION_TOOL_OUTPUT, api::SESSION_PENDING, api::SESSION_STREAM, api::SESSION_TASK_OUTPUT, api::SENT_FILE, api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER, HANDOFF];
@@ -1944,6 +1953,86 @@ mod tests {
         let noted = crate::worktree_sweep::load().unwrap().worktrees;
         assert_eq!(noted.iter().map(|l| (l.worktree.as_str(), l.branch.as_deref())).collect::<Vec<_>>(), [(wt_str.as_str(), Some("calm-otter"))], "{done:?}");
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
+    }
+
+    /// Retiring a bot's superseded session on handover (`schedules::runner::retire` ->
+    /// `retire_session`) must archive the old bot session without touching its helpers (neither
+    /// archiving idle PR helpers nor detaching working helpers via `make_own`), so they transfer to
+    /// the bot's new session via `schedules::successor`. By contrast, `SESSION_DONE` (used by
+    /// manual Mark as done and deleted-bot `Job::Leave`) still ends idle helpers and makes
+    /// unfinished helpers the user's own.
+    #[test]
+    fn bot_handover_retire_keeps_idle_and_working_helpers_attached() {
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-bot-retire-helpers-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["actions::tests::bot_handover_retire_keeps_idle_and_working_helpers_attached", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            let _ = std::fs::remove_dir_all(&home);
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        let home = std::path::PathBuf::from(own);
+        assert_eq!(crate::util::home(), home, "never the real home folder");
+        let account = config::AccountCfg { name: "opencode".into(), harness: "opencode".into(), home: "~/.opencode".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        config::write(&config::Config { accounts: vec![account], ..Default::default() }).unwrap();
+
+        let repo = home.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let repo_str = repo.to_string_lossy().into_owned();
+        let make_board = || {
+            let mk = |key: &str, status: crate::model::Status, live: bool, parent: Option<&str>| crate::model::Session {
+                harness: crate::model::Harness::Opencode,
+                account: "opencode".into(),
+                surface: crate::model::Surface::Cli,
+                live,
+                status,
+                cwd: repo_str.clone(),
+                helper: parent.map(|p| crate::model::Helper { parent: Some(p.into()), report: true, ..Default::default() }),
+                ..crate::fixtures::session(key)
+            };
+            let bot_old = mk("opencode:opencode:bot-old", crate::model::Status::Idle, false, None);
+            let helper_idle = mk("opencode:opencode:helper-idle", crate::model::Status::Idle, false, Some("opencode:opencode:bot-old"));
+            let helper_working = mk("opencode:opencode:helper-working", crate::model::Status::Working, true, Some("opencode:opencode:bot-old"));
+            crate::model::Board { lanes: vec![crate::fixtures::lane(&repo_str, vec![bot_old, helper_idle, helper_working])], ..Default::default() }
+        };
+
+        // 1. Bot handover via `schedules::runner::retire`: archives only `bot-old`, leaving both
+        //    its idle helper and its working helper unarchived and still attached to the bot.
+        let engine = Handle::for_tests_extracted(make_board());
+        let bot_sched = crate::schedules::Schedule { id: "b-1".into(), bot: Some("ops".into()), run: crate::schedules::Run { to: crate::schedules::To::Thread, ..Default::default() }, ..Default::default() };
+        let mut rec = crate::schedules::RunRecord { outcome: crate::schedules::Outcome::Started, session: Some("opencode:opencode:bot-new".into()), ..Default::default() };
+        crate::schedules::runner::retire(&engine, &bot_sched, Some("opencode:opencode:bot-old"), &mut rec);
+        assert!(rec.said.is_empty(), "retire should succeed cleanly: {}", rec.said);
+
+        let (board, archived) = engine.snapshot();
+        assert!(board.session("opencode:opencode:bot-old").is_none() && archived.get("opencode:opencode:bot-old").is_some(), "old bot session should be archived");
+        let (_, idle) = board.session("opencode:opencode:helper-idle").expect("idle helper must stay unarchived on bot handover");
+        assert_eq!(idle.helper.as_ref().and_then(|h| h.parent.as_deref()), Some("opencode:opencode:bot-old"));
+        let (_, working) = board.session("opencode:opencode:helper-working").expect("working helper must stay unarchived on bot handover");
+        assert_eq!(working.helper.as_ref().and_then(|h| h.parent.as_deref()), Some("opencode:opencode:bot-old"), "working helper must not be detached via make_own");
+
+        // 2. Contrast: `SESSION_DONE` (deleted bot / manual Mark as done) archives the idle helper
+        //    and detaches the working helper as the user's own.
+        let engine2 = Handle::for_tests_extracted(make_board());
+        let out = local(&engine2, &From::Here, api::SESSION_DONE, "opencode:opencode:bot-old", api::params::Done { stop: true, archive: true, ..Default::default() }).unwrap();
+        let done: api::Done = typed(out).unwrap();
+        assert!(done.done, "{done:?}");
+        let (board2, archived2) = engine2.snapshot();
+        assert!(archived2.get("opencode:opencode:helper-idle").is_some(), "SESSION_DONE should archive idle helper");
+        let (_, working2) = board2.session("opencode:opencode:helper-working").expect("unfinished helper stays on board");
+        assert!(working2.helper.is_none(), "SESSION_DONE should detach unfinished helper via make_own");
+
+        std::fs::write(home.join("ran"), "").unwrap();
     }
 
     #[test]
