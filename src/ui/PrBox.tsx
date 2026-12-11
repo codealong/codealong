@@ -2,7 +2,9 @@
 // while its details scroll: the one component both draw, with what it holds kept by `usePrBox` so
 // a window's own keys can give its verdicts. Over it, always, a line saying where the PR's review
 // stands (an agent's round, what the agent suggests, your draft review on GitHub), which a click
-// takes to the PR's Reviews tab.
+// takes to the PR's Reviews tab. When GitHub didn't answer the PR's reads (its details, merge box
+// and your review, PrInspector.tsx), a card over the box says so once, with Try again
+// (`Unanswered`), as a session's reply box has its failures over it (SessionBlocker.tsx).
 //
 // The box has two sides, Review and Ask, a switch at its foot, each with a draft of its own kept
 // per PR while the window goes from one PR to the next. Once you've reviewed the PR, the line
@@ -39,8 +41,9 @@ import { reviewAhead, reviewOnItsWay, useReviewOnItsWay } from '../ahead';
 import { agentsVerdict, agentsWords, type PrTab } from '../agentReview';
 import { prSideAsk } from '../api';
 import { agoPhrase } from '../format';
-import { commentsWord, readAgain, reviewedWords, saysSomething, useYourReview, verdictWords } from '../prDraft';
+import { commentsWord, notReviewedWords, readAgain, reviewedWords, saysSomething, useYourReview, verdictWords } from '../prDraft';
 import { mayApprove, yourApproval, yourReview, yourVerdictStands } from '../prStatus';
+import { reloadWindow } from '../reload';
 import { errorText, type Report } from '../report';
 import { againFor, againTitle, approvedWords, askAccounts, askOn, reviewLineWords, sinceWords, suggestWords, tryAgain } from '../review';
 import { showSince, useSince } from '../since';
@@ -52,6 +55,7 @@ import type { Draft, PrItem, RoutingGroup, Side, SideKept, StartAccount, Usage, 
 import { AgentMenu, type AgentPick } from './AgentMenu';
 import { prIsOpen } from './PrsView';
 import { BoxText, Button, cx, Icon, Seg } from './primitives';
+import { BlockerCard } from './SessionBlocker';
 import { prSides, SideStrip } from './SideStrip';
 import { PR_CHORDS } from '../menus';
 import { bare, chordPressed, keysIn } from '../platform';
@@ -236,7 +240,7 @@ export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, aut
           if (!onSent) readAgain(pr);
         },
         (e: unknown) => {
-          const why = `Didn’t ${verdict === 'approve' ? 'approve' : verdict === 'comment' ? 'comment on' : 'request changes on'} #${pr.number}: ${errorText(e)}`;
+          const why = notReviewedWords(verdict, pr.number, errorText(e));
           // Before anything written since.
           setDraft(pr.key, [reviewText, drafts.get(pr.key) ?? ''].filter((t) => t.trim()).join('\n\n'));
           if (!onSent) {
@@ -381,13 +385,35 @@ export interface PrBoxProps {
   onShow: (tab: PrTab) => void;
   /** The tab the PR's panel or card shows. */
   tab?: PrTab;
+  /** GitHub didn't answer the PR's reads (PrInspector.tsx `PrDetails`). */
+  unanswered?: boolean;
   className?: string;
+}
+
+/** That GitHub didn't answer the PR's reads, over its box: once for all of them, with Try again,
+ *  which reads them again as the window's reload does. */
+export function Unanswered() {
+  return (
+    <div className="ca-blocker-stack">
+      <BlockerCard
+        icon="brand-github"
+        title="GitHub didn’t answer"
+        note="Some of this PR couldn’t be read."
+        tooltip="Codealong asked GitHub for this PR and heard nothing back: this Mac’s connection, or GitHub having trouble (githubstatus.com)."
+        actions={
+          <Button size="sm" variant="primary" title="Read it again from GitHub, as the window’s reload does" onClick={() => reloadWindow({ usage: false })}>
+            Try again
+          </Button>
+        }
+      />
+    </div>
+  );
 }
 
 /** What Auto means beside Ask, on its line. */
 const ASK_AUTO = 'The account the quick panel’s Auto would start, among those that can answer: one with room, the one whose week resets soonest. On its own model and effort.';
 
-export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, tab, className }: PrBoxProps) {
+export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, tab, unanswered, className }: PrBoxProps) {
   const { asking, draft, reviewable, stillOpen, conversation, shown, kept, answerer, starting, note, sending, agents } = b;
   const text = asking ? b.askText : b.reviewText;
   const setText = asking ? b.setAskText : b.setReviewText;
@@ -435,6 +461,7 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
   return (
     <>
       {asking && <SideStrip key={`side:${pr.key}`} sideKey={pr.key} words={prSides(pr, answerer)} />}
+      {unanswered && <Unanswered />}
       <div className={cx('ca-composer', 'ca-prreview-box', asking && 'is-aside', className)}>
         <ReviewLine pr={pr} draft={draft} now={b.now} onShow={onShow} onTryAgain={b.tryAgain} reviewsShown={tab === 'review'} />
         <div

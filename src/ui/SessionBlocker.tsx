@@ -5,6 +5,7 @@
 // copyable code well, and a footer with a plain-English note beside right-aligned buttons, primary
 // last). When an account-level usage limit applies alongside a session blocker, it folds into that
 // card as one decision with Move… promoted to primary so there's never a duplicate Move… button.
+// A PR's box has the same card over it when GitHub doesn't answer (PrBox.tsx `Unanswered`).
 
 import type { ReactNode } from 'react';
 import { accountLimitPhrase, accountLimitSnoozeable, accountLimitSnoozeTitle, accountLimitWords, type AccountLimit } from '../accountLimit';
@@ -42,7 +43,7 @@ interface FoldedAccountLimit {
   snooze?: { title: string; run: () => void };
 }
 
-interface BlockerCardProps {
+export interface BlockerCardProps {
   warn?: boolean;
   icon: string;
   spin?: boolean;
@@ -55,7 +56,7 @@ interface BlockerCardProps {
   actions?: ReactNode;
 }
 
-function BlockerCard({ warn = false, icon, spin = false, title, when, detail, note, tooltip, also, actions }: BlockerCardProps) {
+export function BlockerCard({ warn = false, icon, spin = false, title, when, detail, note, tooltip, also, actions }: BlockerCardProps) {
   return (
     <div className={cx('ca-blocker', warn && 'is-warn')} role="note">
       <div className="ca-blocker-head" title={tooltip}>

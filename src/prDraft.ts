@@ -122,6 +122,19 @@ export function reviewedWords(verdict: Verdict, number: number, done: Reviewed |
   return `${PAST[verdict]} #${number}, submitting your draft review${n > 0 ? ` and its ${commentsWord(n)}` : ''}.`;
 }
 
+/** What a verdict does, as the engine says it in "Couldn't approve #12" (config_types.rs
+ *  `Verdict::verb`). */
+const VERB: Record<Verdict, string> = { approve: 'approve', comment: 'comment on', 'request-changes': 'request changes on' };
+
+/** What a window says when a review didn't go: why, from the engine, which says what wasn't done
+ *  itself when GitHub refused it ("Couldn't approve #12: GitHub didn't answer.", reviews.rs
+ *  `review_with`), and after "Didn’t approve #12:" when it doesn't. */
+export function notReviewedWords(verdict: Verdict, number: number, why: string): string {
+  const what = `${VERB[verdict]} #${number}`;
+  if (why.startsWith(`Couldn't ${what}:`) || why.startsWith(`Couldn’t ${what}:`)) return why;
+  return `Didn’t ${what}: ${why}`;
+}
+
 /** What a verdict's button says it does with a draft there: "Approve, submitting your draft
  *  review and its 4 comments". */
 export function verdictWords(verdict: Verdict, draft: Draft | null | undefined): string | null {

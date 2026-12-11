@@ -20,7 +20,7 @@ import { absolute, ago, agoPhrase, middleTruncate } from '../format';
 import { changeDraft, commentsWord, draftShown, readAgain, submittedWord, type Held } from '../prDraft';
 import { splitPath } from '../prFiles';
 import { useReloads } from '../reload';
-import { errorText } from '../report';
+import { errorText, githubDidntAnswer } from '../report';
 import { offerFor, offerKey, offerWords, teamInstructions } from '../repoSettings';
 import { againFor, againTitle, autoReviewWords, suggestWords, tryAgain } from '../review';
 import { strings, useStored } from '../stored';
@@ -448,10 +448,12 @@ export function PrReview({ pr, detail, now, yours, sessions, onShowSession, team
   const [dismissed, setDismissed] = useStored(DISMISSED_KEY, strings, NONE_DISMISSED);
   const offer = !draft && !review && !yours?.loading ? offerFor(teamFiles, pr, dismissed) : undefined;
   const dismiss = (f: TeamFile) => setDismissed((d) => [...d.filter((k) => k !== offerKey(f)), offerKey(f)].slice(-DISMISSED_MOST));
-  const nothing = !offer && !draft && !review && !yours?.loading;
+  // GitHub not answering, its details say once for all their reads (PrInspector.tsx).
+  const failed = githubDidntAnswer(yours?.error) ? undefined : yours?.error;
+  const nothing = !offer && !draft && !review && !yours?.loading && !yours?.error;
   // A PR of yours the agent hasn't reviewed has no review of yours to show, nor one being read:
   // the tab is everyone else's, and says nobody's there only once they're read.
-  if (pr.mine && !offer && !draft && !review && others !== false && !yours?.error) return null;
+  if (pr.mine && !offer && !draft && !review && others !== false && !failed) return null;
   return (
     <section className="ca-insp-sec ca-agentrev" aria-label="Your review">
       {others && <h4 className="ca-label">{pr.mine ? 'The agent’s review' : 'Your review'}</h4>}
@@ -470,7 +472,7 @@ export function PrReview({ pr, detail, now, yours, sessions, onShowSession, team
           )}
         </p>
       )}
-      {yours?.error && <p className="ca-form-error">Couldn’t read your review on GitHub: {yours.error}</p>}
+      {failed && <p className="ca-form-error">Couldn’t read your review on GitHub: {failed}</p>}
       {draft ? <DraftReview pr={pr} draft={draft} detail={detail} verdicts={verdicts} /> : review && <Written pr={pr} review={review} detail={detail} now={now} sessions={sessions} onShowSession={onShowSession} />}
       {offer && <TeamOffer file={offer} onDismiss={() => dismiss(offer)} />}
       {nothing && <p className="ca-empty">{pr.mine ? 'Nobody has reviewed it or written on it yet. Settings › Automation can have an agent on another model review the PRs your sessions open, and hand its review back to the session.' : 'No draft review of yours. Settings › Automation has an agent draft one for each PR that waits on your review.'}</p>}

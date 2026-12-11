@@ -17,3 +17,12 @@ export interface Report {
 export function errorText(e: unknown): string {
   return String(e).replace(/^Error: /, '');
 }
+
+/** What the engine says of a read from GitHub that couldn't reach it, whatever `gh` said (github
+ *  lib.rs `DIDNT_ANSWER`): a PR's details, whose reads all fail for it together, say it once. */
+export const GITHUB_DIDNT_ANSWER = "GitHub didn't answer.";
+
+/** Whether an error is GitHub not answering, rather than its saying no to what was asked. */
+export function githubDidntAnswer(error: string | undefined): boolean {
+  return error === GITHUB_DIDNT_ANSWER;
+}
