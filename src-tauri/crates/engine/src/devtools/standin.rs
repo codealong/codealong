@@ -4,8 +4,8 @@
 //! every session of every account starts the server, and most never call it.
 //!
 //! The harness's `initialize` and `tools/list` are answered with what chrome-devtools-mcp
-//! answered them the last time it ran for the same command line and protocol version (`Known`,
-//! browser-mcp.json); `ping` and `logging/setLevel` as it answers them, with nothing; a request
+//! answered them the last time it ran with the same arguments, config file and protocol version
+//! (`Known`, browser-mcp.json, under a digest of them: the arguments can carry a token); `ping` and `logging/setLevel` as it answers them, with nothing; a request
 //! of a kind its `capabilities` leave out (`resources/list`, `prompts/list`) as its MCP library
 //! does, not found. The notifications that come meanwhile are the harness's `initialized`,
 //! which the server is told as it starts, and cancellations of what was answered here. Anything
@@ -13,23 +13,28 @@
 //! under an id of Codealong's (`hello_again`), then `notifications/initialized`, and asked its
 //! tools; when they aren't what the harness was told, the harness is told they changed
 //! (`notifications/tools/list_changed`, which chrome-devtools-mcp says it sends) and the next
-//! session gets the new ones (`check`). With nothing known for a command line yet (the first
-//! session after a new version), the server starts with its session, as it always did, and its
-//! answers are kept (`heard`).
+//! session gets the new ones (`check`). With nothing known for them yet (the first session after
+//! a new version, or after its config file changed), the server starts with its session, as it
+//! always did, and its answers are kept (`heard`); so it does where it's told to watch its config
+//! file (`--watchConfig`), whose changes only a running server hears.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::devtools::VERSION;
 
-/// The ids of Codealong's own requests to chrome-devtools-mcp, which no harness's are: their
-/// answers aren't passed on.
-pub const OWN: &str = "codealong:";
+/// The ids of Codealong's own requests to chrome-devtools-mcp as it starts, whose answers aren't
+/// passed on (`is_own`).
 const HELLO_ID: &str = "codealong:initialize";
 pub const TOOLS_ID: &str = "codealong:tools";
+
+/// Whether `id` is one of Codealong's own requests' ids.
+pub fn is_own(id: &str) -> bool {
+    id == HELLO_ID || id == TOOLS_ID
+}
 
 /// How long answers kept for a command line no session has started a server for are kept.
 const KEPT_FOR_MS: i64 = 30 * 24 * 3_600_000;
@@ -51,10 +56,65 @@ pub fn path() -> PathBuf {
     crate::config::support_dir().join("browser-mcp.json")
 }
 
-/// The key for chrome-devtools-mcp's arguments after Codealong's, `extra`, and the protocol
-/// version a harness asked for: its answers depend on both.
-pub fn key(extra: &[String], protocol: &str) -> String {
-    format!("chrome-devtools-mcp@{VERSION} {} protocol {protocol}", serde_json::to_string(extra).unwrap_or_default())
+/// The key for chrome-devtools-mcp's arguments after Codealong's, `extra`, its config file as it
+/// is now (`config`, its text, or none), and the protocol version a harness asked for: its
+/// answers depend on all three. The first two go in as a digest.
+pub fn key(extra: &[String], config: Option<&[u8]>, protocol: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    let mut put = |b: &[u8]| {
+        h.update((b.len() as u64).to_le_bytes());
+        h.update(b);
+    };
+    for a in extra {
+        put(a.as_bytes());
+    }
+    put(b"config");
+    if let Some(config) = config {
+        put(config);
+    }
+    let digest: String = h.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect();
+    format!("chrome-devtools-mcp@{VERSION} {digest} protocol {protocol}")
+}
+
+/// The config file chrome-devtools-mcp reads with arguments `extra`, as its `ConfigParser.js` and
+/// `config/ConfigLocator.js` find it: `--config`'s, else, unless
+/// `CHROME_DEVTOOLS_MCP_NO_CONFIG_DISCOVERY` is set, the first there of `$PLUGIN_DATA`'s
+/// `cd4a.config.json` and the global one, `cd4a/config.json` in `$XDG_CONFIG_HOME` (when it's a
+/// full path) or `~/.config`, or on Windows in `%LOCALAPPDATA%\Google`. `env` reads a variable.
+pub fn config_file(extra: &[String], env: impl Fn(&str) -> Option<String>, home: &Path) -> Option<PathBuf> {
+    if let Some(given) = flag(extra, "config") {
+        return Some(PathBuf::from(given));
+    }
+    if env("CHROME_DEVTOOLS_MCP_NO_CONFIG_DISCOVERY").is_some_and(|v| !v.is_empty()) {
+        return None;
+    }
+    let set = |k: &str| env(k).filter(|v| !v.is_empty());
+    let plugin = set("PLUGIN_DATA").map(|d| Path::new(&d).join("cd4a.config.json"));
+    let windows = set("LOCALAPPDATA").filter(|_| crate::os::is_windows()).map(|d| Path::new(&d).join("Google").join("cd4a").join("config.json"));
+    let xdg = set("XDG_CONFIG_HOME").filter(|d| !crate::os::is_windows() && Path::new(d).is_absolute()).map(|d| Path::new(&d).join("cd4a").join("config.json"));
+    let global = windows.or(xdg).unwrap_or_else(|| home.join(".config").join("cd4a").join("config.json"));
+    plugin.into_iter().chain([global]).find(|p| p.is_file())
+}
+
+/// The value of chrome-devtools-mcp's option `name` among `extra` (`--name value`, `--name=value`),
+/// as yargs reads it, its kebab-case spelling too.
+fn flag<'a>(extra: &'a [String], name: &str) -> Option<&'a str> {
+    let kebab: String = name.chars().flat_map(|c| if c.is_ascii_uppercase() { vec!['-', c.to_ascii_lowercase()] } else { vec![c] }).collect();
+    let names = [format!("--{name}"), format!("--{kebab}")];
+    extra.iter().enumerate().find_map(|(i, a)| {
+        names.iter().find_map(|n| match a.strip_prefix(n.as_str()) {
+            Some("") => extra.get(i + 1).map(String::as_str).or(Some("")),
+            Some(rest) => rest.strip_prefix('='),
+            None => None,
+        })
+    })
+}
+
+/// Whether chrome-devtools-mcp is told to watch its config file, which changes its tools while it
+/// runs: no answer kept from before can say what they are.
+fn watches_config(extra: &[String]) -> bool {
+    flag(extra, "watchConfig").is_some_and(|v| !matches!(v, "false" | "0"))
 }
 
 /// Puts `answers` in `known` under `key`, and lets go of what wasn't answered for a month.
@@ -85,6 +145,8 @@ enum Asked {
 #[derive(Debug)]
 pub struct Standin {
     extra: Vec<String>,
+    /// The text of chrome-devtools-mcp's config file, if it has one.
+    config: Option<Vec<u8>>,
     known: Known,
     /// The harness's `initialize`, once it came.
     hello: Option<Value>,
@@ -97,14 +159,14 @@ pub struct Standin {
 }
 
 impl Standin {
-    pub fn new(extra: &[String], known: Known) -> Standin {
-        Standin { extra: extra.to_vec(), known, hello: None, told: None, running: false, asked: Vec::new(), heard_initialize: None }
+    pub fn new(extra: &[String], config: Option<Vec<u8>>, known: Known) -> Standin {
+        Standin { extra: extra.to_vec(), config, known, hello: None, told: None, running: false, asked: Vec::new(), heard_initialize: None }
     }
 
     /// The key for this session's protocol version, once the harness said it.
     pub fn key(&self) -> Option<String> {
         let protocol = self.hello.as_ref()?.pointer("/params/protocolVersion").and_then(Value::as_str).unwrap_or_default();
-        Some(key(&self.extra, protocol))
+        Some(key(&self.extra, self.config.as_deref(), protocol))
     }
 
     /// Whether the harness was answered here, so a server started for it is told what it said.
@@ -118,7 +180,7 @@ impl Standin {
         let id = line.get("id").filter(|id| !id.is_null());
         if method == Some("initialize") && !self.running {
             self.hello = Some(line.clone());
-            self.told = self.key().and_then(|k| self.known.get(&k)).cloned();
+            self.told = self.key().filter(|_| !watches_config(&self.extra)).and_then(|k| self.known.get(&k)).cloned();
         }
         if self.running || self.told.is_none() {
             self.asking(method, id);
@@ -149,11 +211,6 @@ impl Standin {
     /// chrome-devtools-mcp runs now.
     pub fn started(&mut self) {
         self.running = true;
-    }
-
-    /// It stopped, or never started.
-    pub fn stopped(&mut self) {
-        self.running = false;
     }
 
     /// The harness's `initialize`, under Codealong's own id, for a server started after the
@@ -252,7 +309,7 @@ mod tests {
     }
 
     fn known_for(extra: &[String], protocol: &str) -> Known {
-        Known::from([(key(extra, protocol), served())])
+        Known::from([(key(extra, None, protocol), served())])
     }
 
     fn result_of(step: Step) -> Value {
@@ -265,7 +322,7 @@ mod tests {
     /// A session that never calls a tool is answered all it asks, and nothing starts.
     #[test]
     fn answers_what_a_session_asks_before_its_first_call() {
-        let mut s = Standin::new(&[], known_for(&[], PROTOCOL));
+        let mut s = Standin::new(&[], None, known_for(&[], PROTOCOL));
         let hi = result_of(s.sent(&hello(0, PROTOCOL)));
         assert_eq!((hi["id"].clone(), hi["result"].clone()), (json!(0), served().initialize));
         assert!(s.lazy());
@@ -293,7 +350,7 @@ mod tests {
     #[test]
     fn keeps_what_the_server_answered_where_nothing_was_known() {
         let isolated = ["--isolated".to_string()];
-        let mut s = Standin::new(&isolated, known_for(&[], PROTOCOL));
+        let mut s = Standin::new(&isolated, None, known_for(&[], PROTOCOL));
         assert_eq!(s.sent(&hello(0, PROTOCOL)), Step::Pass);
         assert!(!s.lazy());
         s.started();
@@ -303,20 +360,20 @@ mod tests {
         // A request the server makes of the harness isn't an answer.
         assert_eq!(s.heard(&json!({ "id": 1, "method": "roots/list" }), 50), None);
         let (key, kept) = s.heard(&answer(&json!(1), served().tools), 50).unwrap();
-        assert_eq!(key, super::key(&isolated, PROTOCOL));
+        assert_eq!(key, super::key(&isolated, None, PROTOCOL));
         assert_eq!(kept, Answers { at: 50, ..served() });
         // The next session with those arguments is answered from them.
-        let mut next = Standin::new(&isolated, s.known.clone());
+        let mut next = Standin::new(&isolated, None, s.known.clone());
         assert!(matches!(next.sent(&hello(0, PROTOCOL)), Step::Answer(_)));
         // Another protocol version isn't: its answer may say otherwise.
-        let mut other = Standin::new(&isolated, s.known.clone());
+        let mut other = Standin::new(&isolated, None, s.known.clone());
         assert_eq!(other.sent(&hello(0, "2024-11-05")), Step::Pass);
     }
 
     /// A list in pages isn't kept: only a whole one can be answered here.
     #[test]
     fn a_list_in_pages_is_not_kept() {
-        let mut s = Standin::new(&[], Known::new());
+        let mut s = Standin::new(&[], None, Known::new());
         s.sent(&hello(0, PROTOCOL));
         s.started();
         s.sent(&request(1, "tools/list"));
@@ -326,7 +383,7 @@ mod tests {
 
     #[test]
     fn says_when_the_started_servers_tools_are_not_what_the_harness_was_told() {
-        let mut s = Standin::new(&[], known_for(&[], PROTOCOL));
+        let mut s = Standin::new(&[], None, known_for(&[], PROTOCOL));
         s.sent(&hello(0, PROTOCOL));
         let (changed, kept) = s.check(served().initialize, served().tools, 70);
         assert!(!changed);
@@ -338,6 +395,68 @@ mod tests {
         assert_eq!(kept.unwrap().1.tools, fewer);
         // Told once, it's what the harness has.
         assert!(!s.check(served().initialize, fewer, 90).0);
+    }
+
+    /// The arguments can carry a token (`--wsHeaders`): the key has a digest of them, with the
+    /// config file's text, whose tools can be other ones.
+    #[test]
+    fn the_key_holds_no_argument_and_follows_the_config_file() {
+        let with = |token: &str| vec!["--wsHeaders".to_string(), format!("{{\"Authorization\":\"Bearer {token}\"}}")];
+        let one = key(&with("s3cret-one"), None, PROTOCOL);
+        assert!(!one.contains("s3cret") && !one.contains("Bearer"), "{one}");
+        assert_ne!(one, key(&with("s3cret-two"), None, PROTOCOL));
+        assert_eq!(one, key(&with("s3cret-one"), None, PROTOCOL));
+        let slim = key(&[], Some(br#"{"slim":true}"#), PROTOCOL);
+        assert_ne!(slim, key(&[], None, PROTOCOL));
+        assert_ne!(slim, key(&[], Some(br#"{"slim":false}"#), PROTOCOL));
+        // One argument isn't two that run together.
+        assert_ne!(key(&["--a".into(), "b".into()], None, PROTOCOL), key(&["--ab".into()], None, PROTOCOL));
+    }
+
+    /// A config file chrome-devtools-mcp watches can change its tools while it runs, so a server
+    /// told to starts with its session.
+    #[test]
+    fn a_server_that_watches_its_config_starts_with_its_session() {
+        for extra in [vec!["--watchConfig".to_string()], vec!["--watch-config".to_string()], vec!["--watchConfig=true".to_string()]] {
+            let mut s = Standin::new(&extra, None, known_for(&extra, PROTOCOL));
+            assert_eq!(s.sent(&hello(0, PROTOCOL)), Step::Pass, "{extra:?}");
+        }
+        let off = vec!["--watchConfig=false".to_string()];
+        assert!(matches!(Standin::new(&off, None, known_for(&off, PROTOCOL)).sent(&hello(0, PROTOCOL)), Step::Answer(_)));
+    }
+
+    #[test]
+    fn finds_the_config_file_as_chrome_devtools_mcp_does() {
+        let home = crate::fixtures::scratch("standin-config");
+        let file = |dir: &Path| {
+            std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+            std::fs::write(dir, "{}").unwrap();
+            dir.to_path_buf()
+        };
+        let vars = |pairs: &[(&str, String)]| {
+            let pairs: Vec<(String, String)> = pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+            move |k: &str| pairs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
+        };
+        let none = vars(&[]);
+        assert_eq!(config_file(&[], &none, &home), None);
+        let global = file(&home.join(".config/cd4a/config.json"));
+        assert_eq!(config_file(&[], &none, &home), Some(global.clone()));
+        // An XDG folder that's a full path is the global one's; a relative one isn't.
+        let xdg = home.join("xdg");
+        let in_xdg = file(&xdg.join("cd4a/config.json"));
+        assert_eq!(config_file(&[], vars(&[("XDG_CONFIG_HOME", xdg.to_string_lossy().into_owned())]), &home), Some(in_xdg));
+        assert_eq!(config_file(&[], vars(&[("XDG_CONFIG_HOME", "xdg".into())]), &home), Some(global.clone()));
+        // The plugin's comes first, `--config`'s before any, and discovery can be turned off.
+        let plugin = file(&home.join("plugin/cd4a.config.json"));
+        assert_eq!(config_file(&[], vars(&[("PLUGIN_DATA", home.join("plugin").to_string_lossy().into_owned())]), &home), Some(plugin));
+        assert_eq!(config_file(&["--config".into(), "/elsewhere.json".into()], &none, &home), Some(PathBuf::from("/elsewhere.json")));
+        assert_eq!(config_file(&["--config=/elsewhere.json".into()], &none, &home), Some(PathBuf::from("/elsewhere.json")));
+        assert_eq!(config_file(&[], vars(&[("CHROME_DEVTOOLS_MCP_NO_CONFIG_DISCOVERY", "1".into())]), &home), None);
+        // Windows keeps it in the local AppData.
+        let local = home.join("local");
+        let on_windows = file(&local.join("Google/cd4a/config.json"));
+        let found = crate::os::as_if(crate::os::Os::Windows, || config_file(&[], vars(&[("LOCALAPPDATA", local.to_string_lossy().into_owned())]), &home));
+        assert_eq!(found, Some(on_windows));
     }
 
     #[test]

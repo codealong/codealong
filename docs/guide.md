@@ -5291,15 +5291,17 @@ the element it acts on). Pages driven before that show once it's found. When two
 same call at once, neither is taken, and the next call decides.
 
 chrome-devtools-mcp starts only when a session first calls one of its tools: until then `codealong
-browser mcp` answers for it with what it answered the last time it ran for the same arguments
-(kept in `browser-mcp.json`), so the many sessions that never use the browser don't each keep a
-copy of it running (two Node.js processes, some 90 MB). The first call waits the few seconds it
-takes to start. Should its tools then differ from what the session was told (a `cd4a` config file
-of chrome-devtools-mcp's own turns some on or off), the session is told they changed, and the next
-one gets the new list. The first session after Codealong moves to a new chrome-devtools-mcp, or
-with other arguments, starts it at once, as every session used to. Once started it runs until the
-session lets go of it. When it can't start (no Node.js), the call says why, and the next call tries
-again.
+browser mcp` answers for it with what it answered the last time it ran with the same arguments and
+the same `cd4a` config file of its own (kept in `browser-mcp.json`, under a digest of them rather
+than the arguments themselves, which can carry a token), so the many sessions that never use the
+browser don't each keep a copy of it running (two Node.js processes, some 90 MB). The first call
+waits the few seconds it takes to start; one the session cancels meanwhile, or leaves by ending, is
+never made. Should its tools then differ from what the session was told, the session is told they
+changed, and the next one gets the new list. The first session after Codealong moves to a new
+chrome-devtools-mcp, with other arguments, or after its config file changed, starts it at once, as
+every session used to, and so does every session where it's told to watch its config file
+(`-- --watchConfig`). Once started it runs until the session lets go of it. When it can't start (no
+Node.js), the call says why, and the next call tries again.
 
 ### Aside Browser
 
