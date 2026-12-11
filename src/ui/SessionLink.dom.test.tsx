@@ -402,33 +402,44 @@ describe('SessionLink archived hydration', () => {
     expect(el.querySelector('a.ca-sesslink')?.textContent).toBe(`Title ${firstKey}`);
   });
 
-  it('pins mounted archived links above MAX_ARCHIVED_LINKS without evicting or refetch-looping', async () => {
+  it('pins mounted archived links above MAX_ARCHIVED_LINKS (both full keys and prefixes) without evicting or refetch-looping', async () => {
     const lane = archLane();
+    const prefTarget = fx.session({ key: 'claude:claude:uniqpref-9999', id: 'uniqpref-9999', title: 'Pinned Prefix 257', archived: true });
     engine.answer('archived_sessions', (args: { query?: ArchivedQuery }): ArchivedPage => {
+      if (args.query?.matchKey === 'uniqpref') return { items: [{ lane, session: prefTarget }], total: 1 };
       const items = (args.query?.keys ?? []).map((k) => ({ lane, session: fx.session({ key: k, title: `Pinned ${k}`, archived: true }) }));
       return { items, total: items.length };
     });
 
-    const board = fx.board({ lanes: [], archivedCounts: { Northwind: MAX_ARCHIVED_LINKS + 1 }, archivedRev: 1 });
-    function Host({ keys }: { keys: string[] }) {
+    const board = fx.board({ lanes: [], archivedCounts: { Northwind: MAX_ARCHIVED_LINKS + 2 }, archivedRev: 1 });
+    function Host({ targets }: { targets: string[] }) {
       usePrLinks([], [], { showSession: () => {}, openSession: () => {}, sessionMenu: () => {}, prMenu: () => {} }, board);
-      return <Markdown text={keys.map((k) => `codealong://session/${k}`).join(' ')} />;
+      return <Markdown text={targets.map((k) => `codealong://session/${k}`).join(' ')} />;
     }
 
     const base = Array.from({ length: MAX_ARCHIVED_LINKS }, (_, i) => `claude:claude:pin-${i}`);
-    const el = mount(<Host keys={base} />);
+    const el = mount(<Host targets={base} />);
     await settle();
     expect(el.querySelectorAll('a.ca-sesslink')).toHaveLength(MAX_ARCHIVED_LINKS);
     const callsAtCap = engine.sent('archived_sessions').length;
 
-    // Appending a 257th mounted link fetches only that new key, keeps all 257 resolved, and stops.
-    const extra = `claude:claude:pin-${MAX_ARCHIVED_LINKS}`;
-    act(() => root!.render(<Host keys={[...base, extra]} />));
+    // Appending a 257th mounted link by unique prefix pins and resolves it without evicting it or looping.
+    act(() => root!.render(<Host targets={[...base, 'uniqpref']} />));
     await settle();
     await settle();
     expect(el.querySelectorAll('a.ca-sesslink')).toHaveLength(MAX_ARCHIVED_LINKS + 1);
+    expect([...el.querySelectorAll('a.ca-sesslink')].some((a) => a.textContent === 'Pinned Prefix 257')).toBe(true);
     expect(engine.sent('archived_sessions')).toHaveLength(callsAtCap + 1);
-    expect((engine.sent('archived_sessions')[callsAtCap] as { query?: ArchivedQuery }).query?.keys).toEqual([extra]);
+    expect((engine.sent('archived_sessions')[callsAtCap] as { query?: ArchivedQuery }).query?.matchKey).toBe('uniqpref');
+
+    // Appending a 258th mounted link by full key also keeps all 258 resolved and stops.
+    const extra = `claude:claude:pin-${MAX_ARCHIVED_LINKS}`;
+    act(() => root!.render(<Host targets={[...base, 'uniqpref', extra]} />));
+    await settle();
+    await settle();
+    expect(el.querySelectorAll('a.ca-sesslink')).toHaveLength(MAX_ARCHIVED_LINKS + 2);
+    expect(engine.sent('archived_sessions')).toHaveLength(callsAtCap + 2);
+    expect((engine.sent('archived_sessions')[callsAtCap + 1] as { query?: ArchivedQuery }).query?.keys).toEqual([extra]);
   });
 
   it('keeps local prefix links as fallback while archive lookup is pending or fails, resolving only once confirmed unique', async () => {
@@ -525,5 +536,33 @@ describe('SessionLink archived hydration', () => {
       [`codealong://session/${localArch.key}`, 'Local Archived Same'],
       [`codealong://session/${localArch.key}`, 'Local Archived Same'],
     ]);
+  });
+
+  it('returns a mounted bare-ID link to fallback text when archivedRev bumps and matchKey confirms a miss', async () => {
+    const target = fx.session({ key: 'claude:claude:baregone-1', id: 'baregone-1', title: 'Bare Gone', archived: true });
+    const lane = archLane();
+    let present = true;
+
+    engine.answer('archived_sessions', (args: { query?: ArchivedQuery }): ArchivedPage => {
+      if (present && args.query?.matchKey === 'baregone-1') return { items: [{ lane, session: target }], total: 1 };
+      return { items: [], total: 0 };
+    });
+
+    function Host({ rev }: { rev: number }) {
+      const board = fx.board({ lanes: [], archivedCounts: { Northwind: 1 }, archivedRev: rev });
+      usePrLinks([], [], { showSession: () => {}, openSession: () => {}, sessionMenu: () => {}, prMenu: () => {} }, board);
+      return <Markdown text="codealong://session/baregone-1" />;
+    }
+
+    const el = mount(<Host rev={1} />);
+    await settle();
+    expect(el.querySelector('a.ca-sesslink')?.textContent).toBe('Bare Gone');
+
+    // Session disappears at rev 2: matchKey returns empty and the link must revert to fallback text.
+    present = false;
+    act(() => root!.render(<Host rev={2} />));
+    await settle();
+    expect(el.querySelector('a.ca-sesslink')).toBeNull();
+    expect(el.textContent).toBe('codealong://session/baregone-1');
   });
 });
