@@ -15,7 +15,7 @@
 // The window says what it lists and what it does with a session through the PR links' host
 // (PrLink.tsx `usePrLinks`, `linkHost`): a link watches only its own session there.
 
-import { useContext, useSyncExternalStore, type ReactNode } from 'react';
+import { useContext, useEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { showMain } from '../api';
 import { botLink, botNamed, remoteBotSession, scheduleLink, scheduleNamed, sessionLink, sessionNamed, todoLink, todoNamed } from '../codealongLinks';
 import { cmd } from '../platform';
@@ -51,7 +51,14 @@ export function SessionLink({ name, children, unknown, plain }: LinkProps & { na
   const away = useContext(ImagesFrom);
   const session = useLinked(() => sessionNamed(linkHost.sessions(), name, away)?.session ?? null);
   const lane = useLinked(() => sessionNamed(linkHost.sessions(), name, away)?.lane ?? null);
+  const archivedSig = useLinked(linkHost.archivedSig);
   const c = useHoverCard();
+  // Archived sessions stay off `Board.lanes` (archived.rs): ask `linkHost` to hydrate this link on
+  // demand in a microtask batch once the board has loaded, and re-check when `archivedRev` advances.
+  useEffect(() => {
+    if (!linkHost.actions()) return;
+    linkHost.needArchived(name, away);
+  }, [name, away, session, archivedSig]);
   // A page that never said what it does with a session (PrLink.tsx `usePrLinks`) has no links.
   if (!session || !lane || !linkHost.actions()) return <>{unknown}</>;
   const opens = !!session.openTarget;

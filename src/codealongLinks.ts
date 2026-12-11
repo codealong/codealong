@@ -27,6 +27,11 @@ const SCHEDULE_SHAPE = /^s-[a-z0-9]{8,}$/;
 const BOT_HANDLE_SHAPE = /^bot:[a-z0-9][a-z0-9-]*$/;
 const BOT_ID_SHAPE = /^b-[a-z0-9]{8,}$/;
 
+/** Whether `s` is a complete session key (`harness:account:id`, optionally prefixed with `@<short>:`). */
+export function isSessionKey(s: string): boolean {
+  return KEY_SHAPE.test(s);
+}
+
 /** What a piece of code names when it's a session's key, a todo's or schedule's id, or a bot's
  *  handle/id and nothing else, as an agent writes one it got from the command; null for any other
  *  code. Whether there's such a session, todo, schedule or bot is the board's to say. */
@@ -101,17 +106,23 @@ function namedOn(names: SessionNames, name: string, device: string): Placed | nu
   return hit;
 }
 
+/** Like `sessionNamed`, keeping `undefined` (no match) apart from `null` (more than one matches)
+ *  so an ambiguous live prefix isn't mistaken for an archived session lookup miss. */
+export function sessionLookup(names: SessionNames, name: string, away: string | null = null): Placed | null | undefined {
+  if (!name) return undefined;
+  if (name.startsWith('@')) return namedOn(names, name, '@');
+  if (away) return namedOn(names, name, `@${away}:`);
+  const here = namedOn(names, name, '');
+  return here !== undefined ? here : namedOn(names, name, '@');
+}
+
 /** The session `name` names, among this Mac's first and then your other Macs', as the command
  *  has it (cli/lookup.rs `session_named_anywhere`); one written with its Mac (`@<short>:…`) is that
  *  Mac's. In a conversation on another of your Macs (`away`, its short id) a key is that Mac's
  *  own, which this one lists after `@<short>:`, so only that Mac's sessions are named: one there
  *  isn't this Mac's of the same id. None when it names none, or more than one. */
 export function sessionNamed(names: SessionNames, name: string, away: string | null = null): Placed | null {
-  if (!name) return null;
-  if (name.startsWith('@')) return namedOn(names, name, '@') ?? null;
-  if (away) return namedOn(names, name, `@${away}:`) ?? null;
-  const here = namedOn(names, name, '');
-  return here !== undefined ? here : (namedOn(names, name, '@') ?? null);
+  return sessionLookup(names, name, away) ?? null;
 }
 
 /** What a link macOS opened names in a window: the session, where it lives, the todo, the

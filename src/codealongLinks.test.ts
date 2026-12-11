@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BARE_SOURCE, botLink, botNamed, codealongLinkOf, codealongNameOf, mayYetCome, opened, remoteBotSession, scheduleLink, scheduleNamed, sessionLink, sessionNamed, sessionNames, todoLink, todoNamed } from './codealongLinks';
+import { BARE_SOURCE, botLink, botNamed, codealongLinkOf, codealongNameOf, isSessionKey, mayYetCome, opened, remoteBotSession, scheduleLink, scheduleNamed, sessionLink, sessionLookup, sessionNamed, sessionNames, todoLink, todoNamed } from './codealongLinks';
 import * as fx from './testing/fixtures';
 
 describe('codealongLinkOf', () => {
@@ -191,5 +191,23 @@ describe('remoteBotSession', () => {
     expect(remoteBotSession(names, 'b-min', 'mini')?.session).toBe(miniBot);
     // Another linked Mac without an orchestrator session does not match local or mini.
     expect(remoteBotSession(names, 'orchestrator', 'studio')).toBeNull();
+  });
+});
+
+describe('isSessionKey and sessionLookup', () => {
+  it('recognizes full local and remote session keys, not short prefixes', () => {
+    expect(isSessionKey('claude:claude:11111111-aaaa-4b9a-9f0a-29131b7ebc07')).toBe(true);
+    expect(isSessionKey('@mini:codex:codex:abc123')).toBe(true);
+    expect(isSessionKey('11111111')).toBe(false);
+    expect(isSessionKey('t-mw9gxqs56cwt')).toBe(false);
+  });
+
+  it('distinguishes missing (undefined) from ambiguous (null) session matches', () => {
+    const a = fx.session({ key: 'claude:claude:dup-1111', id: 'dup-1111' });
+    const b = fx.session({ key: 'claude:claude:dup-2222', id: 'dup-2222' });
+    const names = sessionNames([fx.lane({ id: '/r/app', sessions: [a, b] })]);
+    expect(sessionLookup(names, 'dup-1111')?.session).toBe(a);
+    expect(sessionLookup(names, 'dup-')).toBeNull();
+    expect(sessionLookup(names, 'missing')).toBeUndefined();
   });
 });

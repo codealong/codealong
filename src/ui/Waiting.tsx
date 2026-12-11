@@ -370,7 +370,7 @@ export function Waiting() {
         } else way.say({ text: why, error: true });
       },
       showTodo: (t) => void showMain({ kind: 'todo', id: t.id }),
-      showSession: (_lane, s) => show(s.key),
+      showSession: (lane, s) => (s.archived ? void showMain({ kind: 'session', laneId: lane.id, key: s.key }) : show(s.key)),
       showLane: revealLane,
       openSession,
       laneMenu: (l) => showMenu(menus.laneMenu(l, { report, open: openHere, reveal: () => revealLane(l), editors: board ? { apps: board.apps, icons } : undefined, desktop: onDesktop })),
@@ -387,7 +387,7 @@ export function Waiting() {
     report,
     showPr: revealPr,
     followPr: replying ? followPr : undefined,
-    showSession: (_lane, s) => show(s.key),
+    showSession: (lane, s) => (s.archived ? void showMain({ kind: 'session', laneId: lane.id, key: s.key }) : show(s.key)),
     showSchedule: (s) => void showMain({ kind: 'schedule', id: s.id }),
     showBot: (b) => void showMain({ kind: 'bot', id: b.id }),
     openSession,
