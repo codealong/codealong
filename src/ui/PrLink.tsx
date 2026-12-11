@@ -347,13 +347,18 @@ function flushArchivedMatch(name: string, epoch: number): void {
       if (page.items.length === 1) {
         const hit = page.items[0];
         const exact = hit.session.key === name || hit.session.id === name;
-        putArchivedEntry(hit.session.key, { lane: hit.lane, session: hit.session });
+        // Record the match mapping first so `isPinnedEntry` pins `hit.session.key` during eviction.
         putArchivedMatch(name, { rev, kind: 'hit', key: hit.session.key, exact });
+        putArchivedEntry(hit.session.key, { lane: hit.lane, session: hit.session });
         host.archivedGen++;
         notify();
       } else {
         const next: ArchivedMatch = page.items.length > 1 ? { rev, kind: 'ambiguous' } : { rev, kind: 'miss' };
         putArchivedMatch(name, next);
+        if (next.kind === 'miss' && prev?.kind === 'hit' && !isPinnedEntry(prev.key)) {
+          archivedEntries.delete(prev.key);
+          archivedState.delete(prev.key);
+        }
         if (prev?.kind !== next.kind || prev?.rev !== next.rev) {
           host.archivedGen++;
           notify();
@@ -450,13 +455,21 @@ function resolveSessionLink(name: string, away: string | null): Placed | null {
     const fullKey = away && !name.startsWith('@') ? `@${away}:${name}` : name;
     return archivedEntries.get(fullKey) ?? sessionNamed(live, name, away);
   }
-  const exactArch = exactLocalArchived(name);
-  if (exactArch) return exactArch;
+  const exactByKey = archivedEntries.get(name);
+  if (exactByKey && !name.startsWith('@')) return exactByKey;
   const match = archivedMatches.get(name);
-  if (match?.kind === 'hit' && match.exact) return archivedEntries.get(match.key) ?? null;
-  if (match?.kind === 'ambiguous') return null;
+  const currentMatch = match?.rev === localArchivedRevSig() ? match : undefined;
+  if (currentMatch?.kind === 'hit' && currentMatch.exact) return archivedEntries.get(currentMatch.key) ?? null;
+  if (currentMatch?.kind === 'ambiguous') return null;
+  // Let a confirmed miss at the current rev override any stale cached entry with the same bare id.
+  if (currentMatch?.kind !== 'miss') {
+    const exactArch = exactLocalArchived(name);
+    if (exactArch) return exactArch;
+    if (match?.kind === 'hit' && match.exact) return archivedEntries.get(match.key) ?? null;
+    if (match?.kind === 'ambiguous') return null;
+  }
   const needsLocalArchive = host.hasBoard && host.archivedHasLocal;
-  const settled = !needsLocalArchive || match?.rev === localArchivedRevSig();
+  const settled = !needsLocalArchive || currentMatch !== undefined;
   const liveKeys = matchingSessionKeys(live, name, '');
   if (liveKeys.size > 1) return null;
   if (liveKeys.size === 1) {
