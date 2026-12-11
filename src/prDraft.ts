@@ -36,9 +36,11 @@ const subscribe = (l: () => void) => {
 // read on its way was asked for.
 const latest = new Map<string, number>();
 let reads = 0;
-// A reload has every review read again as it's next wanted, what was read showing meanwhile.
+// A reload has every review read again as it's next wanted, what was read showing meanwhile, and
+// why a read failed goes: a review nothing wants now isn't read again, and its old failure kept
+// a PR's card saying GitHub didn't answer after every read had (PrBox.tsx `Unanswered`).
 onReload(() => {
-  for (const [key, h] of held) held.set(key, { ...h, stamp: '', loading: false });
+  for (const [key, h] of held) held.set(key, { ...h, stamp: '', loading: false, error: undefined });
 });
 
 /** How long what was read stands: until the PR changes on GitHub or its agent review moves. */

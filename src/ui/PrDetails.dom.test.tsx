@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { act, engine, settle } from '../testing/dom';
 import { createRoot } from 'react-dom/client';
 import * as fx from '../testing/fixtures';
+import { reloadWindow } from '../reload';
 import { GITHUB_DIDNT_ANSWER } from '../report';
 import type { PrItem } from '../types';
 import { MergeBox } from './MergeBox';
@@ -71,6 +72,33 @@ describe('a PR when GitHub doesn’t answer', () => {
     const seen = await panel(fx.prItem({ number: 1778 }), { detail: refused, box: refused, yours: refused });
     expect(seen.cards).toEqual([]);
     expect(seen.errors).toEqual([`Couldn’t read how it merges: ${refused}`, `Couldn’t read your review on GitHub: ${refused}`, refused]);
+  });
+});
+
+describe('a PR’s card saying GitHub didn’t answer', () => {
+  // A closed PR's review of yours is read only on its Reviews tab: one that failed there, and
+  // isn't read again on another tab, kept the card after Try again had every read succeed.
+  it('goes once Try again reads it, on a tab that doesn’t read your review', async () => {
+    const refused = 'GitHub: gh HTTP 404: Not Found';
+    engine.answer('pr_detail', () => Promise.reject(refused));
+    engine.answer('merge_box', () => Promise.reject(refused));
+    engine.answer('pr_draft', () => Promise.reject(GITHUB_DIDNT_ANSWER));
+    const pr = fx.prItem({ number: 1780, state: 'closed' });
+    const item = { kind: 'pr' as const, key: pr.key, pr, lane: null, sessions: [], places: [], primary: null };
+    showPrTab(pr.key, 'review');
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    act(() => root.render(<PrInspector item={item} now={fx.NOW} report={report} lanes={[]} usage={[]} onShowSession={none} onOpenSession={none} onShowLane={none} onLaneMenu={none} onSessionMenu={none} />));
+    await settle();
+    expect(el.querySelectorAll('.ca-blocker').length).toBe(1);
+    act(() => showPrTab(pr.key, 'description'));
+    engine.answer('pr_draft', { draft: null, submitted: null });
+    act(() => reloadWindow({ usage: false }));
+    await settle();
+    await settle();
+    expect(el.querySelectorAll('.ca-blocker').length).toBe(0);
+    act(() => root.unmount());
+    el.remove();
   });
 });
 
