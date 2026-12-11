@@ -262,6 +262,13 @@ pub trait Adapter: Sync {
         session.resume_command.clone()
     }
 
+    /// Extra environment variables for `resume_typed` when Codealong opens a stopped session in a
+    /// terminal (`engine/open.rs`), e.g. suppressing Claude Code's account-mismatch dialog on a
+    /// session Codealong moved from another account.
+    fn resume_env(&self, _account: &AccountCfg, _session: &Session) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
     /// Of the places its accounts start sessions in, the ones a session of its that isn't
     /// running can go on in (`start::resume`): a terminal, where `resume` says what to type
     /// (Background then a terminal behind your windows, or the background service where there's

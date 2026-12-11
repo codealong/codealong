@@ -127,6 +127,44 @@ fn bg_isolation<'a>(files: &'a [serde_json::Value], launched: Option<&'a str>) -
     var.filter(taken).or_else(|| files.iter().find_map(|f| f.pointer("/worktree/bgIsolation").and_then(serde_json::Value::as_str).filter(taken)))
 }
 
+/// Environment variable that disables Claude Code's "This session belongs to another account"
+/// confirmation dialog (2.1.339+, anthropics/claude-code#113656). Scoped to sessions Codealong
+/// moved across accounts: Claude Code keeps the original account's `session-owner` record in
+/// moved transcripts across subsequent turns (checked on 2.1.345), so later resumes and forks of
+/// a moved session need it too. Anthropic's org-level policy blocks remain enforced.
+pub(super) const DISABLE_ACCOUNT_DIALOG_VAR: &str = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG";
+
+/// Environment entry disabling Claude Code's cross-account confirmation dialog for a terminal
+/// launch.
+pub(super) fn disable_account_dialog_env() -> (String, String) {
+    (DISABLE_ACCOUNT_DIALOG_VAR.to_string(), "1".to_string())
+}
+
+/// `--settings=<json>` argument setting `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` for a `--bg`
+/// background job: `claude --bg` forwards only a fixed allowlist of shell env vars to its daemon
+/// worker, so the env var alone does not reach the worker, while `--settings` travels in
+/// `dispatch.launch.flagArgs` (checked on 2.1.345). Omitted when `account.command()` already
+/// passes `--settings`, since a second `--settings` replaces the first.
+pub(super) fn disable_account_dialog_bg_arg(account: &AccountCfg) -> String {
+    let has_settings = super::mode::words(account.command()).iter().any(|w| *w == "--settings" || w.starts_with("--settings="));
+    if has_settings {
+        String::new()
+    } else {
+        format!(" --settings={}", crate::util::sh_quote(r#"{"env":{"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG":"1"}}"#))
+    }
+}
+
+/// Inserts `disable_account_dialog_bg_arg(account)` right before `" --resume "` on a `--bg`
+/// command when moving or resuming a cross-account session.
+pub(super) fn with_bg_account_dialog_disabled(account: &AccountCfg, command: String) -> String {
+    let flag = disable_account_dialog_bg_arg(account);
+    if flag.is_empty() {
+        command
+    } else {
+        command.replacen(" --resume ", &format!("{flag} --resume "), 1)
+    }
+}
+
 /// Codealong's own tools for a bot's session (`harness::BotTools`), on its command line, quoted for
 /// the shell: its server, for this session alone (`--mcp-config` takes the JSON as a string), and
 /// its tools let through without asking, whatever the session's permission mode
@@ -232,19 +270,26 @@ pub fn background_session(roster: &serde_json::Value, job: &str) -> Option<Strin
 /// an alias, and returns the job's session ID once the service has it. Output goes to a file,
 /// not a pipe: a service the command starts would hold a pipe open long after it returns.
 pub(crate) fn start_background(account: &AccountCfg, cwd: &Path, command: &str) -> anyhow::Result<(String, Option<String>)> {
+    start_background_env(account, cwd, command, &[])
+}
+
+/// Like `start_background`, with extra environment variables set on the shell that runs `command`.
+pub(super) fn start_background_env(account: &AccountCfg, cwd: &Path, command: &str, extra_env: &[(&str, &str)]) -> anyhow::Result<(String, Option<String>)> {
     use std::process::{Command, Stdio};
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
     let out_path = std::env::temp_dir().join(format!("codealong-bg-{}-{}.txt", std::process::id(), crate::start::new_session_id()));
     let out = std::fs::File::create(&out_path)?;
-    let mut child = Command::new(&shell)
-        .args(["-ilc", command])
+    let mut cmd = Command::new(&shell);
+    cmd.args(["-ilc", command])
         .current_dir(cwd)
         .env_remove(crate::start::SESSION_VAR)
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
-        .stderr(out)
-        .spawn()
-        .map_err(|e| anyhow::anyhow!("couldn't start {shell}: {e}"))?;
+        .stderr(out);
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("couldn't start {shell}: {e}"))?;
     let started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -577,7 +622,7 @@ mod tests {
         let copy = key.strip_prefix("claude:claude2:").unwrap();
         assert_ne!(copy, id);
         assert_eq!(moved.input, format!("claude2 --resume '{path}' --fork-session --session-id {copy}\n"));
-        assert_eq!(moved.env, vec![("CODEALONG_SESSION".to_string(), key.clone())]);
+        assert_eq!(moved.env, vec![("CODEALONG_SESSION".to_string(), key.clone()), ("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG".to_string(), "1".to_string())]);
         // Model and effort go before --resume on a native Claude → Claude move.
         let tuned = super::super::ClaudeCode.move_to(&ctx, &Session::new(Harness::Claude, "claude", id), &to, "", Some("claude-opus-4-7[1m]"), Some("high")).unwrap();
         let tuned_id = tuned.key.as_deref().unwrap().strip_prefix("claude:claude2:").unwrap();
@@ -587,7 +632,14 @@ mod tests {
         let copy = going.key.clone().unwrap();
         let copy_id = copy.strip_prefix("claude:claude2:").unwrap();
         assert_eq!(going.input, format!("claude2 --resume '{path}' --fork-session --session-id {copy_id} \"$CODEALONG_PROMPT\"\n"));
-        assert_eq!(going.env, vec![("CODEALONG_SESSION".to_string(), copy.clone()), ("CODEALONG_PROMPT".to_string(), " -go on".to_string())]);
+        assert_eq!(
+            going.env,
+            vec![
+                ("CODEALONG_SESSION".to_string(), copy.clone()),
+                ("CODEALONG_PROMPT".to_string(), " -go on".to_string()),
+                ("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG".to_string(), "1".to_string()),
+            ]
+        );
         // A titled session carries its name onto the moved copy so Claude Code doesn't re-title it.
         let named = Session { title: "northwind 3d model's mocks".into(), ..Session::new(Harness::Claude, "claude", id) };
         let kept = super::super::ClaudeCode.move_to(&ctx, &named, &to, "", None, None).unwrap();
@@ -665,6 +717,48 @@ mod tests {
             fork_command_in(&a, id, "go on", Some("northwind 3d model ui mocks"), Some("sonnet"), Some("high"), dirs),
             format!("claude2 --resume {id} --fork-session --name 'northwind 3d model ui mocks' --bg --model 'sonnet' --effort high -- 'go on'")
         );
+        // Background moves inject --settings before --resume (since --bg drops shell env vars),
+        // unless the account's own command already specifies --settings.
+        let bg = with_bg_account_dialog_disabled(&a, fork_command_in(&a, id, "go on", None, None, None, dirs));
+        assert_eq!(
+            bg,
+            format!("claude2 --settings='{}' --resume {id} --fork-session --bg -- 'go on'", r#"{"env":{"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG":"1"}}"#)
+        );
+        let with_custom = AccountCfg { command: Some("claude2 --settings /tmp/custom.json".into()), ..a.clone() };
+        assert_eq!(disable_account_dialog_bg_arg(&with_custom), "");
+        let with_custom_eq = AccountCfg { command: Some("claude2 --settings=/tmp/custom.json".into()), ..a };
+        assert_eq!(disable_account_dialog_bg_arg(&with_custom_eq), "");
+    }
+
+    #[test]
+    fn suppresses_account_dialog_only_on_sessions_moved_from_another_account() {
+        use crate::harness::{Adapter, StartAsk};
+        use crate::model::{OriginHow, SessionOrigin};
+        let home = crate::fixtures::scratch("moved-resume-env");
+        let a = AccountCfg { name: "claude-work2".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let ctx = crate::harness::Ctx { account: &a };
+        let id = "4f1c2a9e-0b7d-4e21-9c55-1a2b3c4d5e6f";
+        let ask = StartAsk { prompt: "carry on", session_id: id, model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None };
+
+        // A normal session on claude-work2 gets no account-dialog override.
+        let plain = Session::new(Harness::Claude, "claude-work2", id);
+        let (_, plain_resume_env) = super::super::ClaudeCode.resume(&a, &plain, &ask).unwrap();
+        assert!(!plain_resume_env.iter().any(|(k, _)| k == DISABLE_ACCOUNT_DIALOG_VAR));
+        assert!(super::super::ClaudeCode.resume_env(&a, &plain).is_empty());
+        assert!(!super::super::ClaudeCode.fork(&ctx, &plain).unwrap().env.iter().any(|(k, _)| k == DISABLE_ACCOUNT_DIALOG_VAR));
+        assert!(!super::super::ClaudeCode.move_folder(&ctx, &plain, None, "moved").unwrap().env.iter().any(|(k, _)| k == DISABLE_ACCOUNT_DIALOG_VAR));
+
+        // A session moved from claude-work gets CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 on resume,
+        // terminal open, fork, and move_folder.
+        let moved = Session {
+            origin: Some(SessionOrigin { key: "claude:claude-work:11111111-2222-4333-8444-555555555555".into(), how: OriginHow::Fork }),
+            ..plain
+        };
+        let (_, moved_resume_env) = super::super::ClaudeCode.resume(&a, &moved, &ask).unwrap();
+        assert!(moved_resume_env.contains(&disable_account_dialog_env()));
+        assert_eq!(super::super::ClaudeCode.resume_env(&a, &moved), vec![disable_account_dialog_env()]);
+        assert!(super::super::ClaudeCode.fork(&ctx, &moved).unwrap().env.contains(&disable_account_dialog_env()));
+        assert!(super::super::ClaudeCode.move_folder(&ctx, &moved, None, "moved").unwrap().env.contains(&disable_account_dialog_env()));
     }
 
     #[test]

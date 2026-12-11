@@ -198,6 +198,48 @@ impl Store {
         self.sessions.get(key).map(|e| SessionOrigin { key: e.from.clone(), how: e.how })
     }
 
+    /// Whether `key` (or its `Fork` lineage, falling back to `origin` on the first hop when
+    /// `self.sessions` has no entry for `key`) crossed into another account of the same harness.
+    /// Used when resuming, forking, or moving a Claude Code session so its account-mismatch dialog
+    /// stays suppressed (Claude Code preserves the original account's `session-owner` in moved
+    /// transcripts across subsequent turns).
+    pub fn moved_from_another_account(&self, key: &str, origin: Option<&SessionOrigin>) -> bool {
+        fn same_harness_move(from: &str, to: &str) -> bool {
+            let mut f = from.splitn(3, ':');
+            let mut t = to.splitn(3, ':');
+            let (fh, fa) = (f.next().unwrap_or_default(), f.next().unwrap_or_default());
+            let (th, ta) = (t.next().unwrap_or_default(), t.next().unwrap_or_default());
+            !fh.is_empty() && !fa.is_empty() && !ta.is_empty() && fh == th && fa != ta
+        }
+        let prev_in_chain = |k: &str| {
+            self.chains.iter().find_map(|c| {
+                let i = c.legs.iter().rposition(|l| l.key == k)?;
+                i.checked_sub(1).map(|p| c.legs[p].key.as_str())
+            })
+        };
+        let mut at = key;
+        let mut seen = HashSet::new();
+        let mut fallback = origin;
+        while seen.insert(at) {
+            let first = fallback.take();
+            let from = self
+                .sessions
+                .get(at)
+                .filter(|e| e.how == OriginHow::Fork)
+                .map(|e| e.from.as_str())
+                .or_else(|| prev_in_chain(at))
+                .or_else(|| first.filter(|o| o.how == OriginHow::Fork).map(|o| o.key.as_str()));
+            let Some(from) = from else {
+                return false;
+            };
+            if same_harness_move(from, at) {
+                return true;
+            }
+            at = from;
+        }
+        false
+    }
+
     /// The session the session with this key is a helper of, when it was started as one (or
     /// forked from one), and whether that session is told what it does.
     pub fn helper_of(&self, key: &str) -> Option<(&str, bool)> {
@@ -2609,5 +2651,37 @@ mod tests {
         });
         assert!(!fail_changed);
         assert!(fail_handovers.is_empty(), "failed origins.json save must NEVER return newly matched handovers");
+    }
+
+    #[test]
+    fn moved_from_another_account_walks_same_harness_fork_and_chain_lineage() {
+        let mut store = Store::default();
+        // Direct same-harness cross-account move: A (claude-work) -> B (claude-work2).
+        store.sessions.insert("claude:claude-work2:b".into(), Entry { from: "claude:claude-work:a".into(), how: OriginHow::Fork, at: 100, helper: false, report: false, known: true });
+        // Same-account fork of B: B (claude-work2) -> B2 (claude-work2).
+        store.sessions.insert("claude:claude-work2:b2".into(), Entry { from: "claude:claude-work2:b".into(), how: OriginHow::Fork, at: 200, helper: false, report: false, known: true });
+        // Plain same-account fork with no prior move: X (claude) -> X2 (claude).
+        store.sessions.insert("claude:claude:x2".into(), Entry { from: "claude:claude:x".into(), how: OriginHow::Fork, at: 200, helper: false, report: false, known: true });
+        // Helper started from another account (fresh session, not a forked transcript).
+        store.sessions.insert("claude:claude-work2:h".into(), Entry { from: "claude:claude-work:a".into(), how: OriginHow::Started, at: 200, helper: true, report: true, known: true });
+        // Cross-provider handoff (fresh Claude transcript, no prior Claude session-owner).
+        store.sessions.insert("claude:claude-work2:xp".into(), Entry { from: "codex:codex:c1".into(), how: OriginHow::Fork, at: 200, helper: false, report: false, known: true });
+        // Move recorded in chains even when sessions entry carries a Started origin.
+        store.sessions.insert("claude:claude-work2:c".into(), Entry { from: "claude:claude-work:boss".into(), how: OriginHow::Started, at: 300, helper: true, report: true, known: true });
+        store.record_move("claude:claude-work:m1", "claude:claude-work2:c", 300, None);
+        // Cycle guard.
+        store.sessions.insert("claude:claude:cyc1".into(), Entry { from: "claude:claude:cyc2".into(), how: OriginHow::Fork, at: 400, helper: false, report: false, known: true });
+        store.sessions.insert("claude:claude:cyc2".into(), Entry { from: "claude:claude:cyc1".into(), how: OriginHow::Fork, at: 400, helper: false, report: false, known: true });
+
+        assert!(store.moved_from_another_account("claude:claude-work2:b", None));
+        assert!(store.moved_from_another_account("claude:claude-work2:b2", None), "fork of moved session inherits original session-owner");
+        assert!(store.moved_from_another_account("claude:claude-work2:c", Some(&SessionOrigin { key: "claude:claude-work:boss".into(), how: OriginHow::Started })), "chain move beats carried Started origin");
+        assert!(!store.moved_from_another_account("claude:claude:x2", None));
+        assert!(!store.moved_from_another_account("claude:claude-work2:h", None));
+        assert!(!store.moved_from_another_account("claude:claude-work2:xp", None));
+        assert!(!store.moved_from_another_account("claude:claude:cyc1", None));
+        // Fallback to Session::origin when store has no entry for key.
+        assert!(store.moved_from_another_account("claude:claude-work2:unlisted", Some(&SessionOrigin { key: "claude:claude-work:a".into(), how: OriginHow::Fork })));
+        assert!(!store.moved_from_another_account("claude:claude-work2:unlisted", Some(&SessionOrigin { key: "claude:claude-work2:other".into(), how: OriginHow::Fork })));
     }
 }
