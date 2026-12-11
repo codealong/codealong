@@ -45,7 +45,7 @@ import { commentsWord, notReviewedWords, readAgain, reviewedWords, saysSomething
 import { mayApprove, yourApproval, yourReview, yourVerdictStands } from '../prStatus';
 import { reloadWindow } from '../reload';
 import { errorText, type Report } from '../report';
-import { againFor, againTitle, approvedWords, askAccounts, askOn, reviewLineWords, sinceWords, suggestWords, tryAgain } from '../review';
+import { againFor, againTitle, approvedWords, askAccounts, askOn, reviewLineWords, sinceWords, suggestWords, tryAgain, type ReviewLineWords } from '../review';
 import { showSince, useSince } from '../since';
 import { beingRead, notAsked, showSides, startingSide, useClosing, useKept, useSide, useSideView, type SideView } from '../side';
 import { useStartAccounts, useStartGroups } from '../startAccounts';
@@ -311,9 +311,10 @@ function conversationOn(c: Side, accounts: StartAccount[]): string | null {
 /** Where the PR's review stands, over its box: a click shows its Reviews tab. Your own last
  *  review leads once you've given one, and where commits came after it, a pill says how many and
  *  shows what they changed under Changes (since.ts). An agent review that didn't get done says why
- *  on hover, and has Try again beside it (`againFor`). */
-function ReviewLine({ pr, draft, now, onShow, onTryAgain, reviewsShown }: { pr: PrItem; draft: Draft | null; now: number; onShow: (tab: PrTab) => void; onTryAgain: () => void; reviewsShown: boolean }) {
-  const { icon, says, busy, approved, agent, since } = reviewLineWords(pr, draft);
+ *  on hover, and has Try again beside it (`againFor`). With no review to speak of, there's no
+ *  line (`reviewLineWords`). */
+function ReviewLine({ pr, words, now, onShow, onTryAgain, reviewsShown }: { pr: PrItem; words: ReviewLineWords; now: number; onShow: (tab: PrTab) => void; onTryAgain: () => void; reviewsShown: boolean }) {
+  const { icon, says, busy, approved, agent, since } = words;
   const changed = useSince(pr.repoSlug, since, since ? (pr.headOid ?? null) : null);
   // The agent's suggestion, unless your own approval or request for changes of the commit the
   // PR's at has said what you'd do.
@@ -438,6 +439,7 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
             ? `${notReviewable}; ${keys.comment} comments${withDraft}`
             : 'It’s closed; a comment still goes to the PR';
   const answering = conversation?.running && !asking ? `${conversation.account ?? 'Ask'} is answering on Ask · ` : '';
+  const line = reviewLineWords(pr, draft);
   const said = note?.text ?? (sending ? 'Sending to GitHub…' : starting ? 'Reading the PR…' : asking ? [keysIn(`⏎ asks${answerer ? ` ${answerer}` : ''}`), reviewable && `${keys.approve} approves${onward}`].filter(Boolean).join(' · ') : answering + verdicts);
   // It says only keys: not what's happening, nor what the agent's review or your draft does, nor,
   // on Ask, that ⏎ asks where ⌘⏎ approves on GitHub.
@@ -463,7 +465,7 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
       {asking && <SideStrip key={`side:${pr.key}`} sideKey={pr.key} words={prSides(pr, answerer)} />}
       {unanswered && <Unanswered />}
       <div className={cx('ca-composer', 'ca-prreview-box', asking && 'is-aside', className)}>
-        <ReviewLine pr={pr} draft={draft} now={b.now} onShow={onShow} onTryAgain={b.tryAgain} reviewsShown={tab === 'review'} />
+        {line && <ReviewLine pr={pr} words={line} now={b.now} onShow={onShow} onTryAgain={b.tryAgain} reviewsShown={tab === 'review'} />}
         <div
           className="ca-composer-field"
           onMouseDown={(e) => {

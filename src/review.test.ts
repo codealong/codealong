@@ -24,7 +24,7 @@ describe('autoReviewWords', () => {
     expect(autoReviewWords(r('failed', { approves: '1234567ffff', note: 'Its session is gone.' })).note).toBe('Its session is gone. It approved 1234567 before.');
     // The line over the box names the commit it approved, when its round is of a later one.
     expect(reviewLineWords({ autoReview: r('reviewing', { approves: '1234567ffff' }), mine: false }, null)).toMatchObject({ says: 'Agent reviewing 309811a', approved: '1234567' });
-    expect(reviewLineWords({ autoReview: r('posted', approved), mine: false }, null).approved).toBe(null);
+    expect(reviewLineWords({ autoReview: r('posted', approved), mine: false }, null)?.approved).toBe(null);
     // Before it approved anything, new commits hold the PR for their review.
     expect(autoReviewWords(r('posted', { behind: true, holds: true })).note).toBe('New commits since: it reviews them again once they settle. It waits on your review once the agent’s is done.');
   });
@@ -73,9 +73,10 @@ describe('autoReviewWords', () => {
     const draft = { id: 'R', body: 'x', commit: null, url: null, comments: [], count: 3 };
     expect(reviewLineWords({ autoReview: r('drafted'), mine: false }, draft)).toEqual({ icon: 'note', says: 'Agent drafted a review of 309811a: your draft review, 3 comments', busy: false, approved: null, agent: null, since: null });
     expect(reviewLineWords({ autoReview: r('reviewing'), mine: false }, null)).toEqual({ icon: 'eye', says: 'Agent reviewing 309811a', busy: true, approved: null, agent: null, since: null });
-    expect(reviewLineWords({ autoReview: undefined, mine: false }, draft).says).toBe('Your draft review, 3 comments');
-    expect(reviewLineWords({ autoReview: undefined, mine: false }, null).says).toBe('No review of yours yet');
-    expect(reviewLineWords({ autoReview: undefined, mine: true }, null).says).toBe('No agent review of your PR');
+    expect(reviewLineWords({ autoReview: undefined, mine: false }, draft)?.says).toBe('Your draft review, 3 comments');
+    // Nothing to say, no line: not "No review of yours yet", nor "No agent review of your PR".
+    expect(reviewLineWords({ autoReview: undefined, mine: false }, null)).toBeNull();
+    expect(reviewLineWords({ autoReview: undefined, mine: true }, null)).toBeNull();
   });
   it('leads the line over the box with your own last review, by whether it’s of the commit the PR’s at', () => {
     const head = '309811aaaabbbb';
@@ -83,17 +84,17 @@ describe('autoReviewWords', () => {
     const line = (lastReview: LastReview, autoReview?: AutoReview, draft: Draft | null = null) => reviewLineWords({ autoReview, mine: false, headOid: head, lastReview }, draft);
     // Of the commit it's at: it says so, and the agent's round is for the line's title.
     expect(line(yours('approved'), r('posted', { suggests: 'approve' }))).toEqual({ icon: 'check', says: 'You approved 309811a, its latest commit', busy: false, approved: null, agent: 'Agent reviewed 309811a and commented', since: null });
-    expect(line(yours('changes')).says).toBe('You asked for changes on 309811a, its latest commit');
-    expect(line(yours('commented')).icon).toBe('message-circle');
+    expect(line(yours('changes'))?.says).toBe('You asked for changes on 309811a, its latest commit');
+    expect(line(yours('commented'))?.icon).toBe('message-circle');
     // Of an earlier one: the line offers what changed since, while the agent reviews the new ones.
     expect(line(yours('approved', '1234567ffff'), r('reviewing'))).toMatchObject({ says: 'You approved 1234567', busy: true, agent: 'Agent reviewing 309811a', since: '1234567ffff' });
     // Dismissed, it stands no more, of whichever commit.
     expect(line(yours('dismissed'))).toMatchObject({ icon: 'x', says: 'Your review of 309811a was dismissed', since: null });
-    expect(line(yours('dismissed', '1234567ffff')).since).toBe('1234567ffff');
+    expect(line(yours('dismissed', '1234567ffff'))?.since).toBe('1234567ffff');
     // Your draft follows it.
-    expect(line(yours('approved', '1234567ffff'), undefined, { id: 'R', body: '', commit: null, url: null, comments: [], count: 1 }).says).toBe('You approved 1234567 · your draft review, 1 comment');
+    expect(line(yours('approved', '1234567ffff'), undefined, { id: 'R', body: '', commit: null, url: null, comments: [], count: 1 })?.says).toBe('You approved 1234567 · your draft review, 1 comment');
     // Not on a PR of yours, which you don't review.
-    expect(reviewLineWords({ autoReview: undefined, mine: true, headOid: head, lastReview: yours('commented') }, null).says).toBe('No agent review of your PR');
+    expect(reviewLineWords({ autoReview: undefined, mine: true, headOid: head, lastReview: yours('commented') }, null)).toBeNull();
   });
   it('says what changed since your review in the pill beside the line, and under Changes', () => {
     const since = (commits: number, files: number, follows = true): Since => ({ follows, commits, files: Array.from({ length: files }, (_, i) => ({ path: `f${i}`, status: 'modified', additions: 1, deletions: 0, patch: null })), moreFiles: false });
