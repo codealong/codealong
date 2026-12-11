@@ -1018,7 +1018,7 @@ enum AccountCmd {
 
 #[derive(Subcommand, Debug)]
 enum BrowserCmd {
-    /// An MCP server over stdio, for a harness's MCP settings (`"command": "codealong", "args": ["browser", "mcp"]`): Google's chrome-devtools-mcp, run with npx (Node.js has it) and connected to the Chrome you have open, with its sign-ins. Turn on remote debugging at chrome://inspect/#remote-debugging and allow the connection when Chrome asks. It connects to Chrome's default profile. The pages a session opens or acts on show on its card in Codealong, which brings each one back. Usage statistics are off, and pages open in the background. Arguments after `--` go to chrome-devtools-mcp (`-- --isolated` for a fresh profile, `-- --browser-url=http://127.0.0.1:9222` for a Chrome started with a debugging port).
+    /// An MCP server over stdio, for a harness's MCP settings (`"command": "codealong", "args": ["browser", "mcp"]`): Google's chrome-devtools-mcp, run with npx (Node.js has it) once the session first calls one of its tools, and connected to the Chrome you have open, with its sign-ins. Turn on remote debugging at chrome://inspect/#remote-debugging and allow the connection when Chrome asks. It connects to Chrome's default profile. The pages a session opens or acts on show on its card in Codealong, which brings each one back. Usage statistics are off, and pages open in the background. Arguments after `--` go to chrome-devtools-mcp (`-- --isolated` for a fresh profile, `-- --browser-url=http://127.0.0.1:9222` for a Chrome started with a debugging port).
     Mcp {
         /// chrome-devtools-mcp's own arguments.
         #[arg(last = true)]

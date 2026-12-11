@@ -1,22 +1,27 @@
 //! `codealong browser mcp`: Chrome DevTools MCP for a session on any account and harness, with
 //! the pages it drives on its card. The harness runs it as an MCP server over stdio; it runs
-//! chrome-devtools-mcp (`devtools::VERSION`, by npx) connected to the Chrome that's open, passes
-//! every line between the two as it is, and tells the server the pages the session drove as they
-//! change (devtools.rs `Driven`). Nothing the server says or doesn't say holds a line up: a
+//! chrome-devtools-mcp (`devtools::VERSION`, by npx) connected to the Chrome that's open once the
+//! session first calls one of its tools, answering for it until then (`Relay`,
+//! devtools/standin.rs), passes every line between the two as it is, and tells the server the
+//! pages the session drove as they change (devtools.rs `Driven`). Nothing the server says or doesn't say holds a line up: a
 //! server that isn't running, or doesn't know the session yet, is asked again a little later.
 //! And the server's side, `browser_pages_on`: which session sent them, found as `whoami` finds
 //! it, or by the call it just made where no process above this one is the session's.
 
 use std::io::{BufRead, Write};
-use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
+use crate::devtools::standin::{self, Standin, Step};
 use crate::devtools::{Call, Driven, Page};
 use crate::engine;
 use crate::rpc::{Client, Heard, Stderr, Wire};
+use crate::store;
 use crate::server::{self, Request};
 use crate::start;
 use crate::util::now_ms;
@@ -94,52 +99,232 @@ fn marked_path(said: &str) -> Option<String> {
 }
 
 /// Runs the server for the harness until it lets go of it (its stdin ends) or chrome-devtools-mcp
-/// stops. The exit code is 0 for the first, 1 for the second.
+/// stops. The exit code is 0 for the first, 1 for the second. chrome-devtools-mcp starts with the
+/// session's first call of a tool, or with the session where what it answers isn't known yet
+/// (devtools/standin.rs).
 pub(super) fn browser_mcp(extra: &[String]) -> i32 {
-    let driven = Arc::new(Mutex::new(Driven::default()));
-    let report = reporter();
-    let heard = {
-        let (driven, report) = (driven.clone(), report.clone());
-        move |_: &crate::rpc::Link, h: Heard<'_>| match h {
+    let given = std::env::var("PATH").unwrap_or_default();
+    let args = extra.to_vec();
+    let mut start = move || command(&args, &given, fallback_path);
+    let at = standin::path();
+    let relay = Relay::new(extra, store::read_or_default(&at), at, Arc::new(Mutex::new(std::io::stdout())), reporter(), Arc::new(|| std::process::exit(1)));
+    relay.run(std::io::stdin().lock(), &mut start)
+}
+
+/// The harness's end: what's written to it, from the thread that reads it and the one that reads
+/// chrome-devtools-mcp.
+type Out = Arc<Mutex<dyn Write + Send>>;
+
+fn write_out(out: &Out, line: &Value) {
+    let mut out = out.lock().unwrap_or_else(|e| e.into_inner());
+    // The harness is gone when its end of the pipe is: stdin ends, and that's handled there.
+    let _ = writeln!(out, "{line}").and_then(|_| out.flush());
+}
+
+/// What chrome-devtools-mcp answered Codealong's own request, or its last stderr lines when it
+/// stopped first.
+type Own = std::result::Result<Value, Vec<String>>;
+
+/// How long a chrome-devtools-mcp being started has to answer: npx may fetch it first.
+const START_WAIT: Duration = Duration::from_secs(120);
+
+/// How long chrome-devtools-mcp has to stop once its input closes.
+const END_GRACE: Duration = Duration::from_secs(2);
+
+/// What starts chrome-devtools-mcp: `command`, or a stand-in for it in the tests.
+type Start<'a> = &'a mut dyn FnMut() -> std::io::Result<std::process::Command>;
+
+/// `codealong browser mcp` between the harness and chrome-devtools-mcp, which it starts once its
+/// stand-in can't answer for it.
+struct Relay {
+    standin: Arc<Mutex<Standin>>,
+    out: Out,
+    driven: Arc<Mutex<Driven>>,
+    report: Sender<Update>,
+    /// browser-mcp.json, where what chrome-devtools-mcp answered is kept.
+    known_at: PathBuf,
+    /// Where the answers to Codealong's own requests go while a server is being started.
+    own: Arc<Mutex<Option<Sender<Own>>>>,
+    /// The server runs and has been told what the harness said: its stopping now is the end.
+    up: Arc<AtomicBool>,
+    /// What's done when a server that was up stops: the process exits, so the harness sees its
+    /// server gone.
+    gone: Arc<dyn Fn() + Send + Sync>,
+    client: Option<Client>,
+}
+
+impl Relay {
+    fn new(extra: &[String], known: standin::Known, known_at: PathBuf, out: Out, report: Sender<Update>, gone: Arc<dyn Fn() + Send + Sync>) -> Relay {
+        let standin = Arc::new(Mutex::new(Standin::new(extra, known)));
+        Relay { standin, out, driven: Arc::default(), report, known_at, own: Arc::default(), up: Arc::default(), gone, client: None }
+    }
+
+    /// Takes the harness's lines until its input ends, or a line can't go on; the exit code.
+    fn run(mut self, input: impl BufRead, start: Start) -> i32 {
+        let mut code = 0;
+        for line in input.lines() {
+            let Ok(line) = line else { break };
+            // MCP's stdio is a JSON message a line; anything else isn't for the server.
+            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+            if let Some(end) = self.take(&v, start) {
+                code = end;
+                break;
+            }
+        }
+        // Its stopping now is this one's doing.
+        self.up.store(false, Ordering::SeqCst);
+        if let Some(client) = self.client.take() {
+            client.end(END_GRACE);
+        }
+        code
+    }
+
+    /// Takes a line the harness sent: the exit code when it's the last.
+    fn take(&mut self, v: &Value, start: Start) -> Option<i32> {
+        lock(&self.driven).sent(v);
+        if let Some(call) = Call::of(v) {
+            let _ = self.report.send(Update::Call(call));
+        }
+        let step = lock(&self.standin).sent(v);
+        match step {
+            Step::Answer(answer) => write_out(&self.out, &answer),
+            Step::Drop => {}
+            Step::Pass => return self.pass(v, start),
+        }
+        None
+    }
+
+    fn pass(&mut self, v: &Value, start: Start) -> Option<i32> {
+        if self.client.is_none() {
+            if let Err(e) = self.start(start) {
+                return self.unstarted(v, &e);
+            }
+        }
+        let sent = self.client.as_ref().map(|c| c.send(v));
+        sent.is_none_or(|s| s.is_err()).then_some(0)
+    }
+
+    /// Starts chrome-devtools-mcp, and tells it what the harness was answered for it.
+    fn start(&mut self, start: Start) -> std::result::Result<(), String> {
+        let client = start().and_then(|cmd| Client::spawn(cmd, Stderr::Tail, Wire::JsonRpc2, self.heard())).map_err(|e| e.to_string())?;
+        let lazy = {
+            let mut s = lock(&self.standin);
+            s.started();
+            s.lazy()
+        };
+        if lazy {
+            if let Err(e) = self.hello_again(&client) {
+                lock(&self.standin).stopped();
+                client.end(END_GRACE);
+                return Err(e);
+            }
+        }
+        self.up.store(true, Ordering::SeqCst);
+        self.client = Some(client);
+        Ok(())
+    }
+
+    /// A line chrome-devtools-mcp couldn't be started for: a session's `initialize`, before any
+    /// was answered here, ends it, as a server that doesn't start does; a request is told why,
+    /// and the next one starts it again.
+    fn unstarted(&self, v: &Value, e: &str) -> Option<i32> {
+        let why = format!("Couldn't start chrome-devtools-mcp with npx (Node.js has it): {e}");
+        let Some(id) = v.get("id").filter(|id| !id.is_null()) else { return None };
+        match v.get("method").and_then(Value::as_str) {
+            Some("initialize") => {
+                eprintln!("{why}");
+                return Some(1);
+            }
+            Some("tools/call") => write_out(&self.out, &json!({ "jsonrpc": "2.0", "id": id, "result": { "content": [{ "type": "text", "text": why }], "isError": true } })),
+            _ => write_out(&self.out, &json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": why } })),
+        }
+        None
+    }
+
+    /// Tells a server started after the harness was answered here what the harness said, and asks
+    /// its tools: when they aren't what the harness was told, the harness is told they changed.
+    fn hello_again(&self, client: &Client) -> std::result::Result<(), String> {
+        let (tx, rx) = channel();
+        *lock(&self.own) = Some(tx);
+        let told = (|| {
+            let hello = lock(&self.standin).hello_again().ok_or("the harness said no initialize")?;
+            let initialize = ask(client, &rx, &hello)?;
+            client.notify("notifications/initialized", Value::Null).map_err(|e| e.to_string())?;
+            let tools = ask(client, &rx, &json!({ "jsonrpc": "2.0", "id": standin::TOOLS_ID, "method": "tools/list" }))?;
+            Ok::<_, String>((initialize, tools))
+        })();
+        *lock(&self.own) = None;
+        let (initialize, tools) = told?;
+        let (changed, keep) = lock(&self.standin).check(initialize, tools, now_ms());
+        if changed {
+            write_out(&self.out, &json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" }));
+        }
+        if let Some((key, answers)) = keep {
+            save_known(&self.known_at, &key, answers);
+        }
+        Ok(())
+    }
+
+    /// What's done with what chrome-devtools-mcp writes.
+    fn heard(&self) -> impl FnMut(&crate::rpc::Link, Heard<'_>) + Send + 'static {
+        let (out, driven, report, standin, own, up, gone, known_at) =
+            (self.out.clone(), self.driven.clone(), self.report.clone(), self.standin.clone(), self.own.clone(), self.up.clone(), self.gone.clone(), self.known_at.clone());
+        move |_, h| match h {
             Heard::Line(line) => {
-                let mut out = std::io::stdout().lock();
-                // The harness is gone when its end of the pipe is: stdin ends, and that's handled there.
-                let _ = writeln!(out, "{line}").and_then(|_| out.flush());
-                let mut d = driven.lock().unwrap_or_else(|e| e.into_inner());
+                if line.get("id").and_then(Value::as_str).is_some_and(|id| id.starts_with(standin::OWN)) {
+                    if let Some(tx) = lock(&own).as_ref() {
+                        let _ = tx.send(Ok(line.clone()));
+                    }
+                    return;
+                }
+                // Kept before the harness has them, so a session started once it has finds them.
+                if let Some((key, answers)) = lock(&standin).heard(line, now_ms()) {
+                    save_known(&known_at, &key, answers);
+                }
+                write_out(&out, line);
+                let mut d = lock(&driven);
                 if d.heard(line, now_ms()) {
                     let _ = report.send(Update::Pages(d.pages().to_vec()));
                 }
             }
             Heard::Closed(tail) => {
-                for l in tail {
-                    eprintln!("{l}");
+                if let Some(tx) = lock(&own).as_ref() {
+                    let _ = tx.send(Err(tail.to_vec()));
                 }
-                std::process::exit(1);
+                if up.load(Ordering::SeqCst) {
+                    for l in tail {
+                        eprintln!("{l}");
+                    }
+                    gone();
+                }
             }
         }
-    };
-    let given = std::env::var("PATH").unwrap_or_default();
-    let client = match command(extra, &given, fallback_path).and_then(|cmd| Client::spawn(cmd, Stderr::Tail, Wire::JsonRpc2, heard)) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Couldn't start chrome-devtools-mcp with npx (Node.js has it): {e}");
-            return 1;
-        }
-    };
-    for line in std::io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
-        // MCP's stdio is a JSON message a line; anything else isn't for the server.
-        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
-        driven.lock().unwrap_or_else(|e| e.into_inner()).sent(&v);
-        if let Some(call) = Call::of(&v) {
-            let _ = report.send(Update::Call(call));
-        }
-        if client.send(&v).is_err() {
-            break;
-        }
     }
-    client.end(Duration::from_secs(2));
-    0
+}
+
+fn lock<T: ?Sized>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Sends a request of Codealong's own to a chrome-devtools-mcp being started, and waits for its
+/// answer: its result.
+fn ask(client: &Client, answers: &Receiver<Own>, request: &Value) -> std::result::Result<Value, String> {
+    client.send(request).map_err(|e| e.to_string())?;
+    match answers.recv_timeout(START_WAIT) {
+        Ok(Ok(answer)) => answer.get("result").cloned().ok_or_else(|| format!("it answered {}", answer.get("error").unwrap_or(&answer))),
+        Ok(Err(tail)) => Err(format!("it stopped: {}", tail.join("\n"))),
+        Err(_) => Err(format!("it didn't answer in {} seconds", START_WAIT.as_secs())),
+    }
+}
+
+/// Keeps what chrome-devtools-mcp answered for the next session, in browser-mcp.json. It's a
+/// cache: one that doesn't read is started over, and one that can't be written costs the next
+/// session only its server starting with it.
+fn save_known(at: &std::path::Path, key: &str, answers: standin::Answers) {
+    let _lock = store::lock(at);
+    let mut known: standin::Known = store::read_or_default(at);
+    standin::keep(&mut known, key, answers);
+    let _ = store::save(at, &known);
 }
 
 /// What the reporter is told: the session's pages as they are now, or a call the harness made.
@@ -308,6 +493,242 @@ mod tests {
         }
         // An argument that only starts like one that picks a browser doesn't count.
         assert!(args(&command(&["--isolatedContext=x".to_string()])).contains(&"--autoConnect".to_string()));
+    }
+
+    /// The harness's end of a `Relay` running on a thread of its own: lines go to it as they're
+    /// sent, and what it writes comes back a line at a time.
+    struct Lines {
+        rx: Receiver<String>,
+        line: Vec<u8>,
+        at: usize,
+    }
+
+    impl std::io::Read for Lines {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.at == self.line.len() {
+                let Ok(next) = self.rx.recv() else { return Ok(0) };
+                (self.line, self.at) = ((next + "\n").into_bytes(), 0);
+            }
+            let n = buf.len().min(self.line.len() - self.at);
+            buf[..n].copy_from_slice(&self.line[self.at..self.at + n]);
+            self.at += n;
+            Ok(n)
+        }
+    }
+
+    struct Said(Sender<Value>, Vec<u8>);
+
+    impl Write for Said {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.1.extend_from_slice(buf);
+            while let Some(i) = self.1.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = self.1.drain(..=i).collect();
+                let _ = self.0.send(serde_json::from_slice(&line).expect("a line of JSON"));
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// What chrome-devtools-mcp answers `initialize` with, as far as the harness reads it.
+    const SERVED: &str = r#"{"protocolVersion":"2025-06-18","capabilities":{"logging":{},"tools":{"listChanged":true}},"serverInfo":{"name":"chrome_devtools","version":"1.15.0"}}"#;
+    const TOOLS: &str = r#"{"tools":[{"name":"new_page"},{"name":"take_snapshot"}]}"#;
+
+    /// A stand-in for chrome-devtools-mcp: it writes a line to `started` as it starts and each
+    /// line it's sent to `got`, and answers each request as the real one would, its tools
+    /// `tools`.
+    fn fake(dir: &std::path::Path, tools: &str) -> std::process::Command {
+        let file = |name: &str| dir.join(name).to_string_lossy().replace('\\', "/");
+        let script = r#"echo started >> 'STARTED'
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> 'GOT'
+  case "$line" in *'"id":'*) ;; *) continue ;; esac
+  id=${line#*\"id\":}; id=${id%%,*}; id=${id%%\}*}
+  method=${line#*\"method\":\"}; method=${method%%\"*}
+  case "$method" in
+    initialize) result='SERVED' ;;
+    tools/list) result='TOOLS' ;;
+    tools/call) result='{"content":[{"type":"text","text":"called"}]}' ;;
+    *) result='{}' ;;
+  esac
+  printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
+done"#;
+        let script = script.replace("STARTED", &file("started")).replace("GOT", &file("got")).replace("SERVED", SERVED).replace("TOOLS", tools);
+        let mut cmd = std::process::Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", &script]);
+        cmd
+    }
+
+    /// A session's harness talking to `codealong browser mcp`, whose chrome-devtools-mcp is
+    /// `fake`, with browser-mcp.json in a scratch folder.
+    struct Talk {
+        dir: crate::fixtures::Scratch,
+        to: Option<Sender<String>>,
+        from: Receiver<Value>,
+        starts: Arc<std::sync::atomic::AtomicUsize>,
+        done: Option<std::thread::JoinHandle<i32>>,
+    }
+
+    impl Talk {
+        /// One whose chrome-devtools-mcp answers with `tools`, and fails to start with `broken`.
+        fn new(dir: crate::fixtures::Scratch, tools: &'static str, broken: bool) -> Talk {
+            let (to, rx) = channel::<String>();
+            let (said, from) = channel();
+            let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let at = dir.join("browser-mcp.json");
+            let (known, folder, counted) = (store::read_or_default(&at), dir.to_path_buf(), starts.clone());
+            let done = std::thread::spawn(move || {
+                let mut start = move || {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    if broken { Err(std::io::Error::from(std::io::ErrorKind::NotFound)) } else { Ok(fake(&folder, tools)) }
+                };
+                let (report, _pages) = channel();
+                let relay = Relay::new(&[], known, at, Arc::new(Mutex::new(Said(said, Vec::new()))), report, Arc::new(|| {}));
+                relay.run(std::io::BufReader::new(Lines { rx, line: Vec::new(), at: 0 }), &mut start)
+            });
+            Talk { dir, to: Some(to), from, starts, done: Some(done) }
+        }
+
+        fn send(&self, line: Value) {
+            self.to.as_ref().unwrap().send(line.to_string()).unwrap();
+        }
+
+        fn heard(&self) -> Value {
+            self.from.recv_timeout(Duration::from_secs(30)).expect("codealong browser mcp said nothing")
+        }
+
+        /// Sends request `id` and waits for its answer, passing over what comes before it.
+        fn ask(&self, id: i64, method: &str, params: Value) -> (Value, Vec<Value>) {
+            self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+            let mut before = Vec::new();
+            loop {
+                let line = self.heard();
+                if line["id"] == id {
+                    return (line, before);
+                }
+                before.push(line);
+            }
+        }
+
+        fn hello(&self) -> Value {
+            let params = json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "harness", "version": "1" } });
+            let (answer, _) = self.ask(0, "initialize", params);
+            self.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+            answer
+        }
+
+        fn call(&self, id: i64) -> (Value, Vec<Value>) {
+            self.ask(id, "tools/call", json!({ "name": "take_snapshot", "arguments": {} }))
+        }
+
+        fn starts(&self) -> usize {
+            self.starts.load(Ordering::SeqCst)
+        }
+
+        /// The fake's starts as it counted them.
+        fn started(&self) -> usize {
+            std::fs::read_to_string(self.dir.join("started")).unwrap_or_default().lines().count()
+        }
+
+        fn got(&self) -> Vec<Value> {
+            std::fs::read_to_string(self.dir.join("got")).unwrap_or_default().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+        }
+
+        /// The harness lets go: the exit code, and the folder.
+        fn end(mut self) -> (i32, crate::fixtures::Scratch) {
+            self.to = None;
+            let code = self.done.take().unwrap().join().unwrap();
+            (code, self.dir)
+        }
+    }
+
+    /// browser-mcp.json as chrome-devtools-mcp answered a harness before, in a new scratch folder.
+    fn knowing(tag: &str, tools: &str) -> crate::fixtures::Scratch {
+        let dir = crate::fixtures::scratch(tag);
+        let answers = standin::Answers { initialize: serde_json::from_str(SERVED).unwrap(), tools: serde_json::from_str(tools).unwrap(), at: now_ms() };
+        save_known(&dir.join("browser-mcp.json"), &standin::key(&[], "2025-06-18"), answers);
+        dir
+    }
+
+    #[test]
+    fn a_session_that_never_calls_a_tool_never_starts_the_server() {
+        let s = Talk::new(knowing("browser-lazy-never", TOOLS), TOOLS, false);
+        assert_eq!(s.hello()["result"], serde_json::from_str::<Value>(SERVED).unwrap());
+        assert_eq!(s.ask(1, "tools/list", json!({})).0["result"], serde_json::from_str::<Value>(TOOLS).unwrap());
+        assert_eq!(s.ask(2, "ping", json!({})).0["result"], json!({}));
+        assert_eq!((s.starts(), s.started()), (0, 0));
+        let (code, dir) = s.end();
+        assert_eq!(code, 0);
+        assert!(!dir.join("started").exists(), "no chrome-devtools-mcp ran");
+    }
+
+    #[test]
+    fn the_first_call_starts_the_server_and_later_ones_use_it() {
+        let s = Talk::new(knowing("browser-lazy-first", TOOLS), TOOLS, false);
+        s.hello();
+        s.ask(1, "tools/list", json!({}));
+        assert_eq!(s.starts(), 0, "no server before the first call");
+        let (answer, before) = s.call(2);
+        assert_eq!(answer["result"]["content"][0]["text"], "called");
+        assert!(before.is_empty(), "its tools are what the harness was told: {before:?}");
+        assert_eq!((s.starts(), s.started()), (1, 1));
+        // It was told what the harness said, under ids of Codealong's own, before the call.
+        let got = s.got();
+        let said: Vec<(&Value, &Value)> = got.iter().map(|l| (&l["method"], &l["id"])).collect();
+        assert_eq!(said, [(&json!("initialize"), &json!("codealong:initialize")), (&json!("notifications/initialized"), &Value::Null), (&json!("tools/list"), &json!("codealong:tools")), (&json!("tools/call"), &json!(2))]);
+        assert_eq!(got[0]["params"]["clientInfo"]["name"], "harness");
+        // Later calls go to the same one.
+        assert_eq!(s.call(3).0["result"]["content"][0]["text"], "called");
+        assert_eq!(s.ask(4, "tools/list", json!({})).0["result"], serde_json::from_str::<Value>(TOOLS).unwrap());
+        assert_eq!((s.starts(), s.started()), (1, 1));
+        assert_eq!(s.end().0, 0);
+    }
+
+    #[test]
+    fn tells_the_harness_when_the_started_servers_tools_changed() {
+        const FEWER: &str = r#"{"tools":[{"name":"take_snapshot"}]}"#;
+        let s = Talk::new(knowing("browser-lazy-changed", TOOLS), FEWER, false);
+        s.hello();
+        let (answer, before) = s.call(1);
+        assert_eq!(answer["result"]["content"][0]["text"], "called");
+        assert_eq!(before, [json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" })]);
+        let (_, dir) = s.end();
+        // The next session is told the new ones.
+        let known: standin::Known = store::read_or_default(&dir.join("browser-mcp.json"));
+        assert_eq!(known.values().map(|a| a.tools.clone()).collect::<Vec<_>>(), [serde_json::from_str::<Value>(FEWER).unwrap()]);
+    }
+
+    /// The first session after a new version starts the server with it, as before, and the next
+    /// is answered with what it said.
+    #[test]
+    fn starts_with_the_session_where_its_answers_are_not_known_yet() {
+        let s = Talk::new(crate::fixtures::scratch("browser-lazy-unknown"), TOOLS, false);
+        assert_eq!(s.hello()["result"], serde_json::from_str::<Value>(SERVED).unwrap());
+        assert_eq!(s.starts(), 1);
+        s.ask(1, "tools/list", json!({}));
+        let (code, dir) = s.end();
+        assert_eq!(code, 0);
+        let next = Talk::new(dir, TOOLS, false);
+        next.hello();
+        assert_eq!(next.ask(1, "tools/list", json!({})).0["result"], serde_json::from_str::<Value>(TOOLS).unwrap());
+        assert_eq!(next.starts(), 0);
+        assert_eq!(next.started(), 1, "only the first session's");
+        next.end();
+    }
+
+    /// A server that won't start (no Node.js) says why to the call, and the next call tries again.
+    #[test]
+    fn a_call_is_told_why_the_server_did_not_start() {
+        let s = Talk::new(knowing("browser-lazy-broken", TOOLS), TOOLS, true);
+        s.hello();
+        let (answer, _) = s.call(1);
+        assert_eq!(answer["result"]["isError"], true);
+        assert!(answer["result"]["content"][0]["text"].as_str().unwrap().starts_with("Couldn't start chrome-devtools-mcp with npx"), "{answer}");
+        s.call(2);
+        assert_eq!(s.starts(), 2);
+        assert_eq!(s.end().0, 0);
     }
 
     fn new_page(url: &str) -> Call {

@@ -1,6 +1,7 @@
 //! The pages a session drives through Chrome DevTools MCP (Google's `chrome-devtools-mcp`), which
 //! a session on any account and harness runs as `codealong browser mcp` (cli/browser.rs). That
-//! command passes every line between the harness and chrome-devtools-mcp as it is, folds the
+//! command starts chrome-devtools-mcp with the session's first call of a tool, answering for it
+//! until then (`standin`), passes every line between the harness and it as it is, folds the
 //! calls and their results into `Driven` here, and sends the server the session's pages as they
 //! change. The server finds the session by the command's process, as `whoami` does, or by a call
 //! in the session's record where no process is the session's (`Call`), and keeps
@@ -21,6 +22,8 @@
 //!
 //! The list has every tab of the profile, the user's own among them: a session drove only the
 //! pages it opened, selected or acted on, and only those are its.
+
+pub mod standin;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

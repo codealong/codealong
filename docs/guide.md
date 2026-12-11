@@ -5290,6 +5290,17 @@ thread by its call, the one thread in a turn with that call (the tool, and the p
 the element it acts on). Pages driven before that show once it's found. When two threads make the
 same call at once, neither is taken, and the next call decides.
 
+chrome-devtools-mcp starts only when a session first calls one of its tools: until then `codealong
+browser mcp` answers for it with what it answered the last time it ran for the same arguments
+(kept in `browser-mcp.json`), so the many sessions that never use the browser don't each keep a
+copy of it running (two Node.js processes, some 90 MB). The first call waits the few seconds it
+takes to start. Should its tools then differ from what the session was told (a `cd4a` config file
+of chrome-devtools-mcp's own turns some on or off), the session is told they changed, and the next
+one gets the new list. The first session after Codealong moves to a new chrome-devtools-mcp, or
+with other arguments, starts it at once, as every session used to. Once started it runs until the
+session lets go of it. When it can't start (no Node.js), the call says why, and the next call tries
+again.
+
 ### Aside Browser
 
 *By itself when Aside is installed; Settings › General › Track Aside Browser sessions*
