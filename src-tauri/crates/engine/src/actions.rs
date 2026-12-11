@@ -1125,8 +1125,29 @@ mod tests {
         }
     }
 
+    /// In a home of its own, on settings made up here with no boundary groups: a Mac that has
+    /// them turns down another device's read before it finds the request names no session.
     #[test]
     fn another_devices_request_for_what_needs_someone_here_is_refused() {
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-needs-here-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["actions::tests::another_devices_request_for_what_needs_someone_here_is_refused", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(crate::util::home(), std::path::PathBuf::from(own), "never the real home folder");
+        config::write(&config::Config::default()).unwrap();
+
         let engine = Handle::for_tests();
         let err = answer(&engine, FORK_TERMINAL, json!({ "key": "claude:claude:abc" }), false).unwrap_err();
         assert!(err.contains("doesn't know how to"), "{err}");
@@ -1141,6 +1162,8 @@ mod tests {
         assert_eq!(err, "Codealong doesn't list that session.");
         let err = answer(&engine, api::SESSION_RUN, run, false).unwrap_err();
         assert!(err.contains("from your phone"), "{err}");
+
+        std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }
 
     fn no_devices() -> (Peers, crate::fixtures::Scratch) {
