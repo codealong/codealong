@@ -332,6 +332,8 @@ stance?: string | null, sure?: number | null, readBy?: string | null, mid: boole
 
 export type Answer = "allow" | "deny" | "always";
 
+export type AnswerResult = string | MovedAnswer;
+
 export type ApiError = { 
 /**
  * When the turn ended.
@@ -3799,6 +3801,8 @@ escalates?: boolean,
  * handoff brief and full transcript file.
  */
 native?: boolean, };
+
+export type MovedAnswer = { message: string, moved: boolean, key?: string, };
 
 export type Need = "approval" | "question" | "reply" | "message" | "stuck" | "input" | "start" | "other";
 

@@ -60,4 +60,34 @@ describe('useMoveFollow', () => {
 
     hook.unmount();
   });
+
+  it('follows the destination key when a single board update removes the archived source and adds a copy with carried origin', async () => {
+    const from = 'claude:a:helper-1';
+    const starter = 'claude:a:parent';
+    const copy = fx.session({ key: 'codex:b:helper-copy', origin: { key: starter, how: 'started' } });
+    const followed: string[] = [];
+
+    // Selected key stays on `from` (as in Waiting/Peek/Notch) even after `from` leaves live lanes.
+    const hook = mountHook(
+      ({ shownKey, lanes }: { shownKey: string | null; lanes: readonly Lane[] }) =>
+        useMoveFollow(shownKey, lanes, (c: { lane: Lane; session: Session }) => followed.push(c.session.key)),
+      { shownKey: from, lanes: [fx.lane({ id: '/r/app', sessions: [fx.session({ key: from, origin: { key: starter, how: 'started' } })] })] },
+    );
+
+    await act(async () => {
+      hook.current.start(from, Promise.resolve({ kind: 'key', key: copy.key }));
+      await Promise.resolve();
+    });
+    // First update removes archived `from` before `copy` arrives; follow stays active.
+    hook.rerender({ shownKey: from, lanes: [fx.lane({ id: '/r/app', sessions: [] })] });
+    expect(hook.current.moving).toBe(true);
+    expect(followed).toEqual([]);
+
+    // Copy arrives on a later board update (or in the same update that removes `from`).
+    hook.rerender({ shownKey: from, lanes: [fx.lane({ id: '/r/app', sessions: [copy] })] });
+    expect(followed).toEqual([copy.key]);
+    expect(hook.current.moving).toBe(false);
+
+    hook.unmount();
+  });
 });

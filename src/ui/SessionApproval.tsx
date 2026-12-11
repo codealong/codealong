@@ -11,7 +11,7 @@ import { REPLY_CHORDS } from '../menus';
 import { chordPressed, held } from '../platform';
 import { askedOf, calledOf, foldQuestions, showCall, useQuestionsFolded } from '../questionsBox';
 import { errorText } from '../report';
-import type { Answers, HeldMessage, Pending, Question, Session, Suggestions } from '../types';
+import type { AnswerResult, Answers, HeldMessage, Pending, Question, Session, Suggestions } from '../types';
 import { CodeBlock } from './CopyButton';
 import { ImagesFrom } from './DescriptionEditor';
 import { dialogUp } from './focusTrap';
@@ -98,16 +98,31 @@ function useUnanswered(s: Session): Unanswered | null {
   return said && said.since === (s.statusSince ?? null) ? said : null;
 }
 
-/** Notifies `onFollowMove` when confirming a move card without advancing away to the next session. */
-function followMoveIfAllowed(
-  onFollowMove: ((copy: Promise<MoveFollow>) => void) | undefined,
+/** Text message returned by `session_answer`, whether plain or a `MovedAnswer`. */
+function answerText(res: AnswerResult): string {
+  return typeof res === 'string' ? res : res.message;
+}
+
+/** What a `session_answer` result means for following a confirmed move in place: exact copy key
+ *  when known, `'origin'` for a confirmed async move, or `null` when the source stayed open. */
+function moveFollowOf(res: AnswerResult, fromKey: string): MoveFollow {
+  if (typeof res === 'string' || !res.moved) return null;
+  return res.key && res.key !== fromKey ? { kind: 'key', key: res.key } : { kind: 'origin' };
+}
+
+/** Starts following a confirmed move in place without advancing away to the next session,
+ *  returning the settlement callback to feed with `session_answer`'s result (or null on failure). */
+function startMoveFollow(
+  follow: ((copy: Promise<MoveFollow>) => void) | undefined,
   pending: Pending | null | undefined,
   answer: 'allow' | 'deny' | 'always',
   advances: boolean,
-  done: Promise<string | null>,
-): void {
-  if (!onFollowMove || answer !== 'allow' || !pending?.moveTo || advances) return;
-  onFollowMove(done.then((err) => (err ? null : { kind: 'origin' })));
+  fromKey: string,
+): ((res: AnswerResult | null) => void) | undefined {
+  if (!follow || answer !== 'allow' || !pending?.moveTo || advances) return undefined;
+  let resolve: (to: MoveFollow) => void = () => {};
+  follow(new Promise<MoveFollow>((r) => (resolve = r)));
+  return (res) => resolve(res ? moveFollowOf(res, fromKey) : null);
 }
 
 /** A session waiting on you: what it wants to do, with Allow and Deny when it can be answered here. */
@@ -143,20 +158,32 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   const { list: heldList, discard: discardHeld } = heldMessages;
 
   /** Shared delivery wrapper for answering a pending request (with choices, Allow/Deny, or a held
-   *  message): clears the saved question draft, marks the call answered, or records why it failed. */
-  const runAnswer = (deliver: (pendingId: string) => Promise<string>, then?: (said: string) => void, answers?: Answers): Promise<string | null> => {
-    if (!pending || busy) return Promise.resolve(busy ? 'It’s still answering the last one.' : 'It isn’t waiting on anything Codealong can answer.');
+   *  message): clears the saved question draft, marks the call answered, or records why it failed.
+   *  When `onMoveResult` is set (an in-place move confirmation), post-answer dismissal (`onAnswered`)
+   *  is skipped so Peek stays open until the destination copy lands on the board. */
+  const runAnswer = (
+    deliver: (pendingId: string) => Promise<AnswerResult>,
+    then?: (said: string) => void,
+    answers?: Answers,
+    onMoveResult?: (res: AnswerResult | null) => void,
+  ): Promise<string | null> => {
+    if (!pending || busy) {
+      onMoveResult?.(null);
+      return Promise.resolve(busy ? 'It’s still answering the last one.' : 'It isn’t waiting on anything Codealong can answer.');
+    }
     setBusy(true);
     setNote(null);
     sayUnanswered(s.key, null);
     const since = s.statusSince ?? null;
     return deliver(pending.id)
-      .then((said) => {
+      .then((res) => {
+        const said = answerText(res);
         // The call is answered, so the answers kept for its questions go (`Questions`).
         writeDraft(answersDraft(s.key), '');
         setNote({ text: said, error: false });
         setPending(null);
-        onAnswered?.(said);
+        onMoveResult?.(res);
+        if (!onMoveResult) onAnswered?.(said);
         then?.(said);
         return null;
       })
@@ -164,6 +191,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
         const why = errorText(e);
         setNote({ text: why, error: true });
         sayUnanswered(s.key, { since, why, answers });
+        onMoveResult?.(null);
         return why;
       })
       .finally(() => setBusy(false));
@@ -178,9 +206,8 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
    *  `message` tells it what to do instead. One that lets it go on shows it working at once, so
    *  this box may be gone before it's in; the window goes on once it is. */
   const answer = (a: 'allow' | 'deny' | 'always', then?: (said: string) => void, answers?: Answers, message?: string): Promise<string | null> => {
-    const done = runAnswer((id) => answerAhead(s, id, a, answers, message), then, answers);
-    followMoveIfAllowed(followRef.current, pending, a, !!(then && nextRef.current), done);
-    return done;
+    const onMoveResult = startMoveFollow(followRef.current, pending, a, !!(then && nextRef.current), s.key);
+    return runAnswer((id) => answerAhead(s, id, a, answers, message), then, answers, onMoveResult);
   };
 
   const answerWithHeld = (heldId: string) => {

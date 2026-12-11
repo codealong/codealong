@@ -701,11 +701,25 @@ fn answer_with(
             if req.why.is_some() {
                 let to = crate::actions::params::Move { account: req.target_account.clone(), model: req.model.clone(), effort: req.effort.clone(), place: req.place, ..Default::default() };
                 let started = crate::handoff::run_move(engine, &cfg, key, to, &c.from)?;
-                return Ok(serde_json::Value::String(started.message.unwrap_or_else(|| format!("Moved to {}.", req.target_account))));
+                let message = started.message.unwrap_or_else(|| format!("Moved to {}.", req.target_account));
+                return Ok(answer_move_value(c.from, message, true, started.key));
             }
-            let started = crate::handoff::run_deferred_move(engine, &cfg, &req)?;
-            Ok(serde_json::Value::String(started.message.unwrap_or_else(|| format!("Moved to {}.", req.target_account))))
+            let settled = crate::handoff::run_deferred_move(engine, &cfg, &req)?;
+            let message = settled.started.message.unwrap_or_else(|| format!("Moved to {}.", req.target_account));
+            Ok(answer_move_value(c.from, message, settled.moved, settled.started.key))
         }
+    }
+}
+
+/// Encodes a confirmed move answer: local windows receive `calls::MovedAnswer` so they know
+/// whether the move replaced the source and which copy key to follow; remote callers (phone/peer)
+/// still receive a plain string for wire compatibility.
+fn answer_move_value(from: &crate::actions::From, message: String, moved: bool, key: Option<String>) -> serde_json::Value {
+    if matches!(from, crate::actions::From::Here) {
+        let out = crate::calls::MovedAnswer { message: message.clone(), moved, key: moved.then_some(key).flatten() };
+        serde_json::to_value(out).unwrap_or(serde_json::Value::String(message))
+    } else {
+        serde_json::Value::String(message)
     }
 }
 
@@ -930,9 +944,9 @@ fn execute_auto(engine: &Handle, mut req: MoveRequest) {
         }
         AutoCheck::Drop(None) => {}
         AutoCheck::Ready => match crate::handoff::run_deferred_move(engine, &cfg, &req) {
-            Ok(started) => {
+            Ok(settled) => {
                 engine.went(Trouble::AgentMove, Ok(()));
-                eprintln!("Moved {} to {} once its turn ended: {}", req.session, req.target_account, started.message.as_deref().unwrap_or("ok"));
+                eprintln!("Moved {} to {} once its turn ended: {}", req.session, req.target_account, settled.started.message.as_deref().unwrap_or("ok"));
             }
             Err(e) => {
                 let why = format!("Couldn't move “{title}” to {}: {e}", req.target_account);
@@ -1516,8 +1530,9 @@ mod tests {
             native: true,
             leg_id: None,
         };
-        let settled = crate::handoff::settle_deferred_launch(&engine, &Config::default(), &after, &r, outcome, false, Some(asked - 5_000));
-        assert!(settled.message.as_deref().unwrap_or("").contains("kept open"), "{:?}", settled.message);
+        let settled = crate::handoff::settle_deferred_launch(&engine, &Config::default(), &after, &r, outcome, false, Some(asked - 5_000)).unwrap();
+        assert!(!settled.moved, "stale source stays open rather than replacing");
+        assert!(settled.started.message.as_deref().unwrap_or("").contains("kept open"), "{:?}", settled.started.message);
         assert!(!engine.board().session("test:a:src").unwrap().1.archived, "source must remain unarchived");
     }
 
@@ -1546,7 +1561,7 @@ mod tests {
         let outcome = crate::handoff::Outcome {
             started: crate::start::Started {
                 key: Some(copy.into()),
-                message: Some("Handed off “NOAA” to codex-work (Codex): it goes on in Codealong.".into()),
+                message: Some("Handed off “Draft reply” to codex-work (Codex): it goes on in Codealong.".into()),
             },
             in_terminal: false,
             opening: None,
@@ -1567,26 +1582,30 @@ mod tests {
             Some(asked - 5_000),
             |c, from, through, pinned| crate::origins::write_handoff_in(&origins_path, c, from, true, through, true, pinned),
             |from, c, id| handed.push((from.to_string(), c.to_string(), id)),
-        );
+        )
+        .unwrap();
 
+        assert!(settled.moved, "clean deferred move replaces source");
+        assert_eq!(settled.started.key.as_deref(), Some(copy));
         assert_eq!(handed.len(), 1, "clean deferred move must hand over and archive source");
         assert_eq!(handed[0].0, src);
         assert_eq!(handed[0].1, copy);
         let leg_id = handed[0].2.expect("promoted move must allocate a durable leg id");
         assert!(leg_id > 0);
-        assert!(settled.message.as_deref().unwrap_or("").starts_with("Moved “NOAA”"), "{:?}", settled.message);
+        assert!(settled.started.message.as_deref().unwrap_or("").starts_with("Moved “Draft reply”"), "{:?}", settled.started.message);
 
         let after_store: crate::origins::Store = crate::store::read(&origins_path, "origins").unwrap().unwrap();
         assert!(!after_store.kept.contains(copy), "promoted move must clear kept");
         assert_eq!(after_store.moved_to(src, |_| true).as_deref(), Some(copy));
         assert!(after_store.pending_handovers().iter().any(|h| h.leg_id == leg_id && h.from == src && h.copy == copy && h.was_pinned));
 
-        // If noting the promoted move fails, leave the source alone and skip handover.
+        // If noting the promoted move fails, propagate Err with the started copy's key, leave the
+        // source alone, and skip handover.
         let mut handed_fail = Vec::new();
         let failed_outcome = crate::handoff::Outcome {
             started: crate::start::Started {
                 key: Some(copy.into()),
-                message: Some("Handed off “NOAA” to codex-work (Codex): it goes on in Codealong.".into()),
+                message: Some("Handed off “Draft reply” to codex-work (Codex): it goes on in Codealong.".into()),
             },
             in_terminal: false,
             opening: None,
@@ -1595,7 +1614,7 @@ mod tests {
             native: false,
             leg_id: None,
         };
-        let failed = crate::handoff::settle_deferred_launch_with(
+        let err = crate::handoff::settle_deferred_launch_with(
             &engine,
             &Config::default(),
             &after,
@@ -1605,9 +1624,10 @@ mod tests {
             Some(asked - 5_000),
             |_, _, _, _| anyhow::bail!("disk full"),
             |from, c, id| handed_fail.push((from.to_string(), c.to_string(), id)),
-        );
+        )
+        .expect_err("failed origins promotion must propagate error to caller");
         assert!(handed_fail.is_empty(), "failed origins promotion must not hand over or archive source");
-        assert!(failed.message.as_deref().unwrap_or("").contains("couldn't be noted"), "{:?}", failed.message);
+        assert!(err.contains(copy) && err.contains("couldn't be noted"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

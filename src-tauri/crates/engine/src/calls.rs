@@ -178,6 +178,31 @@ pub struct DoneOutcome {
     pub at: Option<i64>,
 }
 
+/// Outcome of confirming a local move request (`session_answer`): message plus whether the move
+/// replaced the source session (`moved: true`, with the copy's exact `key` when known or `None`
+/// for a confirmed async launch) or left the source open (`moved: false`).
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct MovedAnswer {
+    pub message: String,
+    pub moved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub key: Option<String>,
+}
+
+/// Result of `session_answer`: plain message for ordinary approvals and remote answers, or
+/// `MovedAnswer` when confirming a local move request so the window knows whether and which copy
+/// to follow.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(untagged)]
+pub enum AnswerResult {
+    Said(String),
+    Moved(MovedAnswer),
+}
+
 /// What the merge box's act did, for the window that asked.
 #[derive(serde::Serialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -499,9 +524,12 @@ calls! {
     /// Allows or denies the tool call `id` a session waits on, if it's still the one waiting; or,
     /// with `answers`, answers the questions it asks. A deny with `message` tells it what to do
     /// instead.
-    fn session_answer(c, key: String, id: String, answer: harness::Answer, answers: Option<Value>, message: Option<String>) -> Result<String, String> {
-        let said = actions::run(&c.engine, &c.peers, api::SESSION_ANSWER, &key, actions::params::Answer { id, answer: Some(answer), answers, message, ..Default::default() })?;
-        Ok(said.as_str().unwrap_or_default().to_string())
+    fn session_answer(c, key: String, id: String, answer: harness::Answer, answers: Option<Value>, message: Option<String>) -> Result<AnswerResult, String> {
+        let got = actions::run(&c.engine, &c.peers, api::SESSION_ANSWER, &key, actions::params::Answer { id, answer: Some(answer), answers, message, ..Default::default() })?;
+        if let Ok(moved) = serde_json::from_value::<MovedAnswer>(got.clone()) {
+            return Ok(AnswerResult::Moved(moved));
+        }
+        Ok(AnswerResult::Said(got.as_str().unwrap_or_default().to_string()))
     }
 
     /// What a session said and did after `after`, as it goes on.
