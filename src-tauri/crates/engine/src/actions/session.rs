@@ -7,13 +7,19 @@ use super::*;
 /// background job's), the copy takes its place, as a move's does. What you wrote goes in its
 /// bot's conversation as a send's does (`ToBot`).
 pub(super) fn resume(engine: &Handle, c: &Call) -> Result<Value, String> {
+    resume_with(engine, c, &crate::config::support_dir(), |board, key, p, sender| crate::start::resume(board, &*cfg()?, key, &p.resume, &p.prompt, sender).map_err(words))
+}
+
+/// `resume`, with Codealong's data folder `support` and how it goes on (`start::resume`), which a
+/// test stands in for rather than start an agent.
+pub(super) fn resume_with(engine: &Handle, c: &Call, support: &std::path::Path, go_on: impl FnOnce(&crate::model::Board, &str, &params::Resume, &send::Sender) -> Result<crate::start::Resumed, String>) -> Result<Value, String> {
     let key = c.session()?;
     let p: params::Resume = c.read()?;
     unarchive_to_send(engine, c, key);
     let to_bot = ToBot::of(engine, c.from, key, &p.prompt);
     let board = engine.board();
-    let resumed = crate::start::resume(&board, &*cfg()?, key, &p.resume, &p.prompt, &sender_of(c.from)).map_err(words)?;
-    to_bot.went(&crate::config::support_dir(), key, &p.prompt, &resumed.sent);
+    let resumed = go_on(&board, key, &p, &sender_of(c.from))?;
+    to_bot.went(support, key, &p.prompt, &resumed.sent);
     if !p.prompt.trim().is_empty() {
         note_talking(engine, c, resumed.key.as_deref().unwrap_or(key));
     }

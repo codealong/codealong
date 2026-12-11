@@ -997,6 +997,27 @@ mod tests {
         assert_eq!(heard().len(), 2, "{:?}", heard());
     }
 
+    /// A message that resumes a bot's stopped session from a window (its box, when the session
+    /// isn't running) goes in its conversation as yours, once, as a send's does: it once didn't.
+    #[test]
+    fn a_message_that_resumes_a_bots_session_goes_in_its_conversation_as_yours() {
+        let dir = crate::fixtures::scratch("bot-resume-heard");
+        let key = "claude:northwind:bot-2";
+        let bot = crate::model::SessionBot { id: "b-1".into(), slug: "atlas".into(), name: "Atlas".into(), n: 2, current: true, ..Default::default() };
+        let stopped = crate::model::Session { live: false, status: crate::model::Status::Idle, bot: Some(bot), ..crate::fixtures::session(key) };
+        let engine = Handle::over(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", vec![stopped])], ..Default::default() });
+        let params = json!({ "resume": { "place": "terminal" }, "prompt": "Did we sort the folder?" });
+        let mut asked = None;
+        let resumed = resume_with(&engine, &Call { key, params: &params, from: &From::Here }, &dir, |_, k, p, _| {
+            asked = Some((k.to_string(), p.prompt.clone()));
+            Ok(crate::start::Resumed { key: None, sent: crate::send::sent("Resumed it in a terminal.".into()) })
+        });
+        assert!(resumed.is_ok(), "{resumed:?}");
+        assert_eq!(asked, Some((key.to_string(), "Did we sort the folder?".to_string())));
+        let said = crate::bots::voice::read_in(&dir, "b-1");
+        assert_eq!(said.iter().map(|e| (e.kind, e.text.as_str(), e.session.as_str(), e.n)).collect::<Vec<_>>(), [(crate::bots::voice::Kind::You, "Did we sort the folder?", key, 2)]);
+    }
+
     /// What you send a helper from a window or your phone makes it yours; an agent's message
     /// gives it back; another Mac's, which an agent there may have sent, changes nothing.
     #[test]
