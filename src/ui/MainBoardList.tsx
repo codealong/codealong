@@ -763,6 +763,7 @@ export function MainBoardList(p: MainBoardListProps) {
                 saidOf={saidOf}
                 movedToOf={(key) => movedByKey.get(key)}
                 startedByOf={(key) => botStartersByKey.get(key)}
+                onShowBot={(b) => reveal.current({ kind: 'bot', id: b.id })}
                 onShowSession={(home) => showSessionFromPanel(home.lane, home.session)}
               />
             )}
