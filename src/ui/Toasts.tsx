@@ -24,10 +24,19 @@ export interface UndoToast {
 /** Sessions just archived, for their Undo, which takes them all out of the archive. */
 export interface Archived {
   keys: string[];
+  /** The session that did it, when an agent marked another done or archived sessions from a command. */
+  by?: string;
   /** One's title, which the toast says without `message`. */
   title: string;
   /** What was done besides, when it was marked done: its terminal closed, say. */
   message?: string;
+}
+
+/** The session clicking an archive toast opens: the one that ran the command when an agent did it,
+ *  else the single session archived (a batch you archived yourself names no single session). */
+export function archivedToastTarget(archived: Archived): string | null {
+  if (archived.by) return archived.by;
+  return archived.keys.length === 1 ? archived.keys[0] : null;
 }
 
 export interface ToastState {
@@ -114,15 +123,24 @@ export function useToasts(): ToastState {
 
   // A session (or batch) an agent marked done or archived from the command (agentdone.rs) leaves
   // the lists with nothing of yours doing it: the toast says which session did, with the way back.
-  useEffect(() => onAgentDone((e) => setArchived({ keys: e.keys?.length ? e.keys : [e.key], title: e.title, message: e.message })), []);
+  useEffect(() => onAgentDone((e) => setArchived({ keys: e.keys?.length ? e.keys : [e.key], by: e.by, title: e.title, message: e.message })), []);
 
   return { toast, setToast, busy, track, report, archived, setArchived, todoUndo, setTodoUndo, shown, setHeld };
 }
 
 /** The toast that shows now, as a line in the usage bar. `onUnarchive` puts archived sessions
- *  back. */
-export function Toasts({ state, onUnarchive }: { state: ToastState; onUnarchive: (archived: Archived) => void }) {
+ *  back, and `onOpenSession` shows the session an archive toast names. */
+export function Toasts({
+  state,
+  onUnarchive,
+  onOpenSession,
+}: {
+  state: ToastState;
+  onUnarchive: (archived: Archived) => void;
+  onOpenSession?: (key: string) => void;
+}) {
   const { toast, setToast, busy, archived: undo, setArchived: setUndo, todoUndo, setTodoUndo, shown, setHeld } = state;
+  const target = undo && onOpenSession ? archivedToastTarget(undo) : null;
   return (
     <>
       {shown === 'busy' && (
@@ -133,8 +151,17 @@ export function Toasts({ state, onUnarchive }: { state: ToastState; onUnarchive:
       )}
       {shown === 'archived' && undo && (
         <Pill setHeld={setHeld}>
-          <Icon name="archive" size={14} />
-          <Words text={undo.message || `Archived “${undo.title}”.`} />
+          {target && onOpenSession ? (
+            <button type="button" className="ca-toast-open" onClick={() => onOpenSession(target)}>
+              <Icon name="archive" size={14} />
+              <Words text={undo.message || `Archived “${undo.title}”.`} />
+            </button>
+          ) : (
+            <>
+              <Icon name="archive" size={14} />
+              <Words text={undo.message || `Archived “${undo.title}”.`} />
+            </>
+          )}
           <button
             type="button"
             className="ca-toast-action"

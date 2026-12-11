@@ -34,9 +34,38 @@
   flex: 0 1 auto;
   --oneline-room: 560px;
 }
+/* A toast whose words open a session: the button takes the pill's left edge, beside Undo. */
+.ca-toast:has(.ca-toast-open) {
+  padding-left: 0;
+}
+.ca-toast-open {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 0 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill) 0 0 var(--radius-pill);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ca-toast-open:hover .ca-oneline-text {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ca-toast-open:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
 /* An Undo: the end of the pill is its own. */
 .ca-toast:has(.ca-toast-action) {
   padding-right: 3px;
+  cursor: default;
 }
 .ca-toast-action {
   flex: none;

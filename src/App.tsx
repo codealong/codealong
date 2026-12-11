@@ -1156,7 +1156,7 @@ export function App() {
             throw e;
           })
         }
-        toast={<Toasts state={toasts} onUnarchive={(u) => setArchived(u.keys, false, u.title)} />}
+        toast={<Toasts state={toasts} onUnarchive={(u) => setArchived(u.keys, false, u.title)} onOpenSession={(key) => reveal.current({ kind: 'session', laneId: '', key })} />}
         notices={
           <>
             {/* The meeting about to start (meetings.rs), to take its notes: where there's room for it

@@ -202,7 +202,7 @@ fn used_idents(text: &str) -> BTreeSet<String> {
 fn app_events(collector: &mut Collector<'_>) -> Vec<(&'static str, String)> {
     let _ = collector.collect::<crate::barfeed::BarItem>();
     let mut events = vec![
-        ("agent-done", "{ key: string; keys?: Array<string>; title: string; message: string }".to_string()),
+        ("agent-done", "{ key: string; keys?: Array<string>; by?: string; title: string; message: string }".to_string()),
         ("ahead", "unknown".to_string()),
         ("bar-feed", collector.collect::<crate::barfeed::BarFeed>()),
         ("bar-mode", collector.collect::<crate::bar::ModeView>()),

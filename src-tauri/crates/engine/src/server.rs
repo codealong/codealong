@@ -1546,26 +1546,8 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
             // A session an agent marked done or archived leaves your lists with no window of yours
             // having done it: the main window says which session did, with its Undo (Toasts.tsx).
             if let Ok(answer) = &ran {
-                if name == codealong_peer::api::SESSION_DONE && answer.get("done").and_then(Value::as_bool) == Some(true) {
-                    let message = answer.get("message").and_then(Value::as_str).unwrap_or_default();
-                    let title = engine.find_session(&key).map(|(_, s)| s.title).unwrap_or_default();
-                    crate::views::emit("agent-done", &serde_json::json!({ "key": key, "title": title, "message": message }));
-                } else if name == crate::actions::AGENT_ARCHIVE {
-                    if let Ok(out) = serde_json::from_value::<crate::agentdone::ArchiveOutcome>(answer.clone()) {
-                        if out.archived && !out.changed.is_empty() {
-                            let keys: Vec<&str> = out.changed.iter().map(|s| s.key.as_str()).collect();
-                            let titles: Vec<String> = out.changed.iter().map(|s| s.title.clone()).collect();
-                            let by = from.as_deref().and_then(|k| engine.read(|b| b.session(k).map(|(_, s)| s.title.clone())));
-                            let first = &out.changed[0];
-                            let message = crate::agentdone::archive_toast_message(by.as_deref(), true, &titles);
-                            crate::views::emit("agent-done", &serde_json::json!({ "key": first.key, "keys": keys, "title": first.title, "message": message }));
-                        }
-                    }
-                } else if name == codealong_peer::api::SESSION_ARCHIVE && !was_archived && params.get("archived").and_then(Value::as_bool) != Some(false) {
-                    let title = engine.find_session(&key).map(|(_, s)| s.title).unwrap_or_default();
-                    let by = from.as_deref().and_then(|k| engine.find_session(k).map(|(_, s)| s.title));
-                    let message = crate::agentdone::archive_toast_message(by.as_deref(), true, std::slice::from_ref(&title));
-                    crate::views::emit("agent-done", &serde_json::json!({ "key": key, "keys": [&key], "title": title, "message": message }));
+                if let Some(payload) = agent_done_event(engine, &name, &key, &params, from.as_deref(), was_archived, answer) {
+                    crate::views::emit("agent-done", &payload);
                 }
             }
             answered(ran)
@@ -1594,6 +1576,59 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
         Request::TerminalRuns { id: None, session, .. } => Reply::ok(crate::terminal::list(session.as_deref())),
         Request::TerminalStop { id, close } => answered(if close { crate::terminal::close(&id) } else { crate::terminal::stop(&id) }.map_err(crate::util::words)),
     }
+}
+
+/// Builds the `agent-done` toast payload when a command marks a session done or archives sessions.
+/// Includes `by` when `from` names a session on the board (live or archived), so clicking the toast
+/// opens the session that did it rather than one it archived.
+fn agent_done_event(
+    engine: &Handle,
+    name: &str,
+    key: &str,
+    params: &Value,
+    from: Option<&str>,
+    was_archived: bool,
+    answer: &Value,
+) -> Option<Value> {
+    if name == codealong_peer::api::SESSION_DONE && answer.get("done").and_then(Value::as_bool) == Some(true) {
+        let message = answer.get("message").and_then(Value::as_str).unwrap_or_default();
+        let title = engine.find_session(key).map(|(_, s)| s.title).unwrap_or_default();
+        let by = from.filter(|k| engine.find_session(k).is_some());
+        return Some(agent_done_json(key, None, by, &title, message));
+    }
+    if name == crate::actions::AGENT_ARCHIVE {
+        let out = serde_json::from_value::<crate::agentdone::ArchiveOutcome>(answer.clone()).ok()?;
+        if !out.archived || out.changed.is_empty() {
+            return None;
+        }
+        let keys: Vec<&str> = out.changed.iter().map(|s| s.key.as_str()).collect();
+        let titles: Vec<String> = out.changed.iter().map(|s| s.title.clone()).collect();
+        let by = from.and_then(|k| engine.find_session(k).map(|(_, s)| (k, s.title)));
+        let first = &out.changed[0];
+        let message = crate::agentdone::archive_toast_message(by.as_ref().map(|(_, t)| t.as_str()), true, &titles);
+        return Some(agent_done_json(&first.key, Some(&keys), by.map(|(k, _)| k), &first.title, &message));
+    }
+    if name == codealong_peer::api::SESSION_ARCHIVE && !was_archived && params.get("archived").and_then(Value::as_bool) != Some(false) {
+        let title = engine.find_session(key).map(|(_, s)| s.title).unwrap_or_default();
+        let by = from.and_then(|k| engine.find_session(k).map(|(_, s)| (k, s.title)));
+        let message = crate::agentdone::archive_toast_message(by.as_ref().map(|(_, t)| t.as_str()), true, std::slice::from_ref(&title));
+        return Some(agent_done_json(key, Some(&[key]), by.map(|(k, _)| k), &title, &message));
+    }
+    None
+}
+
+fn agent_done_json(key: &str, keys: Option<&[&str]>, by: Option<&str>, title: &str, message: &str) -> Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert("key".into(), Value::String(key.into()));
+    if let Some(keys) = keys {
+        obj.insert("keys".into(), serde_json::json!(keys));
+    }
+    if let Some(by) = by {
+        obj.insert("by".into(), Value::String(by.into()));
+    }
+    obj.insert("title".into(), Value::String(title.into()));
+    obj.insert("message".into(), Value::String(message.into()));
+    Value::Object(obj)
 }
 
 /// Holds a hook's permission request until it's answered (claude/asks.rs). No answer comes from here
@@ -3143,5 +3178,67 @@ mod tests {
         assert!(unverified.error.as_deref().unwrap_or("").contains("Couldn't verify caller process"), "{unverified:?}");
         assert_eq!(seen.lock().unwrap().bot_helper(&victim.key), None);
         assert!(handle.board().bots[0].attached.is_empty());
+    }
+
+    #[test]
+    fn agent_done_event_includes_acting_session_key_when_known() {
+        let mut parent = crate::fixtures::session("claude:a:parent");
+        parent.title = "Astra 6.3 Usage Verification".into();
+        parent.archived = false;
+        let mut child = crate::fixtures::session("claude:a:child");
+        child.title = "Word OK response".into();
+        child.archived = true;
+        let lane = crate::fixtures::lane("/tmp/repo", vec![parent, child]);
+        let board = crate::model::Board { lanes: vec![lane], ..crate::model::Board::default() };
+        let (handle, _) = Handle::for_tests_attaching(board);
+
+        let done = agent_done_event(
+            &handle,
+            codealong_peer::api::SESSION_DONE,
+            "claude:a:child",
+            &serde_json::json!({}),
+            Some("claude:a:parent"),
+            false,
+            &serde_json::json!({ "done": true, "message": "“Astra 6.3 Usage Verification” marked “Word OK response” done: it's archived." }),
+        )
+        .expect("done payload");
+        assert_eq!(done["key"], "claude:a:child");
+        assert_eq!(done["by"], "claude:a:parent");
+        assert_eq!(done["title"], "Word OK response");
+
+        let batch_answer = serde_json::to_value(crate::agentdone::ArchiveOutcome {
+            archived: true,
+            changed: vec![
+                crate::agentdone::ArchivedSession { key: "claude:a:child".into(), title: "Word OK response".into(), kept_in_harness: None },
+                crate::agentdone::ArchivedSession { key: "claude:a:other".into(), title: "Other".into(), kept_in_harness: None },
+            ],
+            already: vec![],
+            kept: vec![],
+            message: String::new(),
+        })
+        .unwrap();
+        let batch = agent_done_event(&handle, crate::actions::AGENT_ARCHIVE, "", &serde_json::json!({}), Some("claude:a:parent"), false, &batch_answer).expect("batch payload");
+        assert_eq!(batch["by"], "claude:a:parent");
+        assert_eq!(batch["keys"], serde_json::json!(["claude:a:child", "claude:a:other"]));
+        assert_eq!(batch["message"], "“Astra 6.3 Usage Verification” archived 2 sessions.");
+
+        let external = agent_done_event(&handle, codealong_peer::api::SESSION_ARCHIVE, "claude:a:child", &serde_json::json!({ "archived": true }), None, false, &serde_json::json!({}))
+            .expect("archive payload");
+        assert!(external.get("by").is_none());
+        assert_eq!(external["key"], "claude:a:child");
+        assert_eq!(external["message"], "Archived “Word OK response”.");
+
+        // Unknown `from` key is omitted so the toast never tries to jump to a nonexistent session.
+        let unknown_from = agent_done_event(
+            &handle,
+            codealong_peer::api::SESSION_ARCHIVE,
+            "claude:a:child",
+            &serde_json::json!({ "archived": true }),
+            Some("claude:a:missing"),
+            false,
+            &serde_json::json!({}),
+        )
+        .expect("archive payload with unknown from");
+        assert!(unknown_from.get("by").is_none());
     }
 }

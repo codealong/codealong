@@ -525,3 +525,41 @@ describe('useMainReveal snoozed pins', () => {
     expect(unfoldSection).toHaveBeenCalledWith('snoozedPrPins');
   });
 });
+
+describe('useMainReveal by session key alone', () => {
+  it('finds a live session’s lane when laneId is empty, clearing a machine filter when needed', async () => {
+    const live = fx.session({ key: 'claude:a:parent', title: 'Astra 6.3 Usage Verification', archived: false });
+    const lane = fx.lane({ id: '/p/codealong', project: 'Codealong', sessions: [live] });
+    const setSelectedKey = vi.fn();
+    const setDeviceFilter = vi.fn();
+    let callReveal: (r: Reveal) => void = () => {};
+    function Harness() {
+      const { reveal } = useMainReveal(
+        depsFor({
+          board: fx.board({ lanes: [lane] }),
+          lists: {
+            rawLanes: [],
+            lanes: [],
+            current: 'All projects',
+            homes: new Map(),
+            groupedSecs: null,
+            groupedPrs: null,
+            groupedTodos: null,
+          } as unknown as MainRevealDeps['lists'],
+          setSelectedKey,
+          setDeviceFilter,
+        }),
+      );
+      callReveal = (r) => reveal.current(r);
+      return <div />;
+    }
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Harness />));
+    await settle();
+
+    act(() => callReveal({ kind: 'session', laneId: '', key: live.key }));
+    await settle();
+    expect(setDeviceFilter).toHaveBeenCalledWith([]);
+    expect(setSelectedKey).toHaveBeenLastCalledWith(`${lane.id}::${live.key}`);
+  });
+});
