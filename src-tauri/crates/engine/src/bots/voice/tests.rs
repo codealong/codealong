@@ -416,3 +416,17 @@ fn a_multi_question_answer_is_matched_as_your_reply_and_dismiss_stays_quiet() {
     assert_eq!((got.len(), got[0].kind, got[0].heard, got[0].text.as_str()), (1, Kind::Reply, Some(900), "On it — opening both PRs now."));
     assert!(!Entry { kind: Kind::Dismiss, at: 3_000, reply_to: Some("ask-12345678".into()), ..Entry::default() }.speaks());
 }
+
+/// Your answer to Codealong's question whether a bot's next session may cross a boundary goes to
+/// no session, so it isn't waiting for a reply: what you wrote after it is still answered as
+/// yours, though it went with Codealong's line (an agent's bot).
+#[test]
+fn an_answer_about_crossing_a_boundary_waits_for_no_reply() {
+    let routed = Entry { kind: Kind::You, at: 900, text: "Keep it inside · kestrel-team".into(), reply_to: Some("cross-1".into()), ..Entry::default() };
+    let yours = Entry { kind: Kind::You, at: 950, text: "Check the vault.".into(), ..Entry::default() };
+    let answered = Entry { kind: Kind::You, at: 920, text: "Pin v4".into(), reply_to: Some("ask-1".into()), ..Entry::default() };
+    assert_eq!(awaiting(&[routed.clone(), answered.clone(), yours.clone()]), [(920, "Pin v4".to_string()), (950, "Check the vault.".to_string())]);
+    let items = vec![item(1_000, "codealong", "Check the vault."), item(2_000, "agent", "It's sealed.")];
+    let got = closing(&items, &awaiting(&[routed, yours]), &[], "k", 6, false);
+    assert_eq!((got[0].kind, got[0].heard), (Kind::Reply, Some(950)));
+}
