@@ -12,7 +12,7 @@ import type { Row } from '../quickRows';
 import { errorText, type Report } from '../report';
 import { routeDone, todoLaneFor, toSessionSuggestion, type Suggestion } from '../route';
 import { todoAgent, todoProjects } from '../todos';
-import type { Board, Lane, PrItem, ProjectSummary, RouteChoice, RouteNote, Session } from '../types';
+import type { Board, DeviceView, Lane, PrItem, ProjectSummary, RouteChoice, RouteNote, Session } from '../types';
 import { useDoneHelpers } from './DoneHelpers';
 import { usePrLinks } from './PrLink';
 
@@ -20,6 +20,7 @@ export interface QuickMenusArgs {
   board: Board | null;
   allLanes: Lane[];
   deviceLanes: Lane[];
+  devices?: readonly DeviceView[];
   projects: ProjectSummary[];
   setError: (error: string | null) => void;
   setInfo: (info: string | null) => void;
@@ -47,6 +48,7 @@ export function useQuickMenus(args: QuickMenusArgs) {
     board,
     allLanes,
     deviceLanes,
+    devices,
     projects,
     setError,
     setInfo,
@@ -202,6 +204,7 @@ export function useQuickMenus(args: QuickMenusArgs) {
     },
     board,
     deviceLanes,
+    devices,
   );
 
   return { askingHelpers, todoSession, rowMenu };

@@ -825,6 +825,7 @@ export function Quick() {
     board,
     allLanes,
     deviceLanes,
+    devices: devicesOn?.devices,
     projects,
     setError,
     setInfo,

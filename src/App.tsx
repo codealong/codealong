@@ -871,8 +871,7 @@ export function App() {
         else void showContextMenu(menus.prMenu({ url, number: prRefOf(url)?.number ?? 0 }, { report })).catch((e: unknown) => setToast(String(e)));
       },
     },
-    board,
-    deviceLanes,
+    board, deviceLanes, devices?.devices,
   );
 
   const renderSchedulePanel = (item: ScheduleItem | null) => (
