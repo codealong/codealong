@@ -965,6 +965,38 @@ mod tests {
         }
     }
 
+    /// What you write to a bot's session goes in its conversation as yours, as a send and a resume
+    /// on it both note it (`ToBot`): a resume once didn't, and the turn it began showed as one you
+    /// didn't start, folded away, with nothing of what you wrote. From a window or your phone, as
+    /// of before it went; not an agent's message or another device's, nothing written, a session
+    /// the bot had before, or what only opened its app to paste.
+    #[test]
+    fn what_you_write_to_a_bots_session_goes_in_its_conversation_as_yours() {
+        let dir = crate::fixtures::scratch("bot-heard");
+        let bot = |n: u32, current: bool| crate::model::SessionBot { id: "b-1".into(), slug: "atlas".into(), name: "Atlas".into(), n, current, ..Default::default() };
+        let (now, before) = ("claude:northwind:bot-2", "claude:northwind:bot-1");
+        let sessions = vec![crate::model::Session { bot: Some(bot(2, true)), ..crate::fixtures::session(now) }, crate::model::Session { bot: Some(bot(1, false)), ..crate::fixtures::session(before) }];
+        let engine = Handle::over(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", sessions)], ..Default::default() });
+        let went = crate::send::sent("Sent.".into());
+        let tell = |from: &From, key: &str, text: &str, sent: &crate::send::Sent| ToBot::of(&engine, from, key, text).went(&dir, key, text, sent);
+        let heard = || crate::bots::voice::read_in(&dir, "b-1").into_iter().map(|e| (e.kind, e.text, e.session, e.n)).collect::<Vec<_>>();
+
+        let asked = crate::util::now_ms();
+        tell(&From::Here, now, " Did we sort the folder? ", &went);
+        tell(&From::Phone, now, "And the readme?", &went);
+        let you = |text: &str| (crate::bots::voice::Kind::You, text.to_string(), now.to_string(), 2);
+        assert_eq!(heard(), [you("Did we sort the folder?"), you("And the readme?")]);
+        assert!(crate::bots::voice::read_in(&dir, "b-1").iter().all(|e| e.at >= asked && e.at <= crate::util::now_ms()));
+
+        for from in [From::Command(Some("claude:northwind:boss".into())), From::Command(None), From::Device] {
+            tell(&from, now, "From an agent", &went);
+        }
+        tell(&From::Here, now, "  ", &went);
+        tell(&From::Here, before, "To the one it had before", &went);
+        tell(&From::Here, now, "Only on the clipboard", &crate::send::opened("Open in its app.".into()));
+        assert_eq!(heard().len(), 2, "{:?}", heard());
+    }
+
     /// What you send a helper from a window or your phone makes it yours; an agent's message
     /// gives it back; another Mac's, which an agent there may have sent, changes nothing.
     #[test]

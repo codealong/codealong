@@ -175,8 +175,8 @@ pub fn speaks_for(board: &Board, key: &str) -> Option<crate::model::SessionBot> 
 /// `heard_in` for what you wrote to `bot`'s session `key` from a window, sent at `at`: taken as
 /// it's sent, since a resume can write its prompt long after. What can't be noted is said on
 /// stderr; the message has gone either way.
-pub fn heard(bot: &crate::model::SessionBot, key: &str, text: &str, at: i64) {
-    if let Err(e) = heard_in(&crate::config::support_dir(), &bot.id, key, bot.n, text, at) {
+pub fn heard(support: &Path, bot: &crate::model::SessionBot, key: &str, text: &str, at: i64) {
+    if let Err(e) = heard_in(support, &bot.id, key, bot.n, text, at) {
         eprintln!("codealong: couldn't note what you wrote to {} in its conversation: {e:#}", bot.name);
     }
 }
