@@ -9,10 +9,11 @@
 //! to the group too (`in_group`).
 //!
 //! Nobody answers at night, and a bot's alerts waited hours behind the question, so one left
-//! unanswered for half an hour while this machine is locked is the bot's to make (asked
-//! 2026-12-11: "within its own account group"): it moves itself to an account of its group with
-//! room, of its own harness and on its own side of any boundary group (`moves_itself`), and its
-//! conversation says so (`moved_itself_note`). With nowhere like that to go it's still asked.
+//! unanswered for half an hour, with this machine locked, is the bot's to make (asked 2026-12-11:
+//! "within its own account group"): it moves itself to an account of its group with room that
+//! takes the whole conversation and skips no permission prompt it has, on its own side of any
+//! boundary group (`moves_itself`), and its conversation says so (`moved_itself_note`). With
+//! nowhere like that to go it's still asked.
 
 use std::path::Path;
 
@@ -78,12 +79,12 @@ pub const UNANSWERED_MS: i64 = 30 * 60_000;
 
 /// The moves bots make by themselves now, as you said they should at night (asked 2026-12-11:
 /// "within its own account group"): each put to you (`asked`, with when it was), unanswered for
-/// `UNANSWERED_MS` while nobody's at this machine (`away`: its screen is locked), goes to the
+/// `UNANSWERED_MS` and with nobody at this machine now (`away`: its screen is locked), goes to the
 /// account its group would start on now, as `proposals` picks one, with the id of the move you
-/// were asked. Only to one with room of its own harness and on its own side of any boundary group,
-/// so the conversation goes on whole and what it says is kept where it was, and never one that
-/// would skip permission prompts its session doesn't. None for a session kept out of automatic
-/// moves (`[sessions] block_flagged_sessions`), or with nowhere in its group to go: it's still put
+/// were asked. Only to one with room where the whole conversation goes (a native move, of its own
+/// harness), that skips no permission prompt its session has, and on its own side of any boundary
+/// group, so what it says is kept where it was. None for a session kept out of automatic moves
+/// (`[sessions] block_flagged_sessions`), or with nowhere in its group like that: it's still put
 /// to you.
 pub fn moves_itself(board: &Board, cfg: &Config, now: i64, away: bool, asked: &[(MoveRequest, i64)], qualifies: impl Fn(&AccountCfg) -> bool) -> Vec<(String, MoveRequest)> {
     if !away {
@@ -95,7 +96,7 @@ pub fn moves_itself(board: &Board, cfg: &Config, now: i64, away: bool, asked: &[
         .filter_map(|(req, _)| {
             let item = board.bots.iter().find(|i| i.session.as_deref() == Some(req.session.as_str()))?;
             let fresh = propose(board, cfg, item, now, true, &qualifies)?;
-            (!fresh.escalates).then(|| (req.id.clone(), fresh))
+            (fresh.native && !fresh.escalates).then(|| (req.id.clone(), fresh))
         })
         .collect()
 }
@@ -106,14 +107,16 @@ pub fn moved_itself_note(req: &MoveRequest) -> String {
     let minutes = UNANSWERED_MS / 60_000;
     let why = req.why.as_deref().map(|w| format!(": {w}")).unwrap_or_default();
     format!(
-        "Moved itself from {} to {}, as nobody answered for {minutes} minutes while this machine was locked{why}. What was sent to it while it waited goes to it there.",
+        "Moved itself from {} to {}, as nobody answered for {minutes} minutes and this machine was locked{why}. What was sent to it while it waited goes to it there.",
         req.source_account, req.target_account
     )
 }
 
 /// The move for `item`'s session, if a usage limit stopped it and its group has an account with
-/// room. `alone` is for a move nobody confirms (`moves_itself`): only to its own harness, and only
-/// on its own side of any boundary group.
+/// room. `alone` is for a move nobody confirms (`moves_itself`): only where the whole conversation
+/// goes, no permission prompt its session has is skipped, and on its own side of any boundary
+/// group, each account weighed before its group picks one, so one that doesn't fit never stands in
+/// for one that does.
 fn propose(board: &Board, cfg: &Config, item: &super::Item, now: i64, alone: bool, qualifies: &impl Fn(&AccountCfg) -> bool) -> Option<MoveRequest> {
     let key = item.session.as_deref()?;
     let (_, s) = board.session(key)?;
@@ -130,14 +133,18 @@ fn propose(board: &Board, cfg: &Config, item: &super::Item, now: i64, alone: boo
     let roomy = |a: &AccountCfg, model: Option<&str>| {
         crate::exhausted::check(board, cfg, &a.name, model, now).is_none() && !board.usage.iter().any(|u| u.account == a.name && (u.needs_sign_in || crate::start::near_limit(u, model, a.usage_cap)))
     };
+    let unconfirmed = |a: &AccountCfg| {
+        let ask = crate::handoff::Ask { account: a.name.clone(), place: bot.place, ..Default::default() };
+        let place = agentmove::resolved_place(s, a, &MoveRequest { place: bot.place, ..MoveRequest::default() }, true);
+        crate::handoff::uses_native_move(s, a, &ask) && !agentmove::escalates_to(s, source, a, Path::new(&s.cwd), place) && crate::boundary::same_side(cfg, &source.name, &a.name, qualifies(a))
+    };
     let fits = |a: &AccountCfg, same: bool| {
         a.name != source.name
             && (!same || a.harness == source.harness)
             && roomy(a, bot.model.as_deref())
             && in_group(cfg, bot, project, &a.name)
             && crate::boundary::may_send(cfg, &source.name, &a.name, qualifies(a))
-            // Nobody confirming it, never into a boundary group nor out of one.
-            && (!alone || crate::boundary::same_side(cfg, &source.name, &a.name, qualifies(a)))
+            && (!alone || unconfirmed(a))
     };
     let pick = |same: bool| {
         let p = crate::start::resolve_group(cfg, Some(board), group, project, &[], bot.model.as_deref(), None, false, now, |a| fits(a, same))?.ok()?;
@@ -322,7 +329,7 @@ mod tests {
         let why = r.why.as_deref().unwrap_or_default();
         assert!(why.starts_with("claude2 is at its ") && why.contains("claude3 has room, in the group schedules"), "{why}");
         let note = moved_itself_note(r);
-        assert!(note.starts_with("Moved itself from claude2 to claude3, as nobody answered for 30 minutes while this machine was locked: claude2 is at its "), "{note}");
+        assert!(note.starts_with("Moved itself from claude2 to claude3, as nobody answered for 30 minutes and this machine was locked: claude2 is at its "), "{note}");
         assert!(note.ends_with("What was sent to it while it waited goes to it there."), "{note}");
         assert!(made(&cfg, &board, &asked, later - 1, true).is_empty(), "not sooner");
         assert!(made(&cfg, &board, &asked, later, false).is_empty(), "not while you're here");
@@ -365,6 +372,35 @@ mod tests {
         cfg.routing.groups.last_mut().unwrap().members.push(member("claude2"));
         assert_eq!(made(&cfg, &board, &asked, NOW + UNANSWERED_MS, true), vec!["claude3"]);
         assert!(moves_itself(&board, &cfg, NOW + UNANSWERED_MS, true, &asked, |a| a.name != "claude3").is_empty(), "claude3's sign-in doesn't qualify");
+    }
+
+    /// By itself it goes only where the whole conversation goes: a bot that opens in the Claude
+    /// app would go on from a brief, so it's still put to you.
+    #[test]
+    fn a_bot_never_moves_itself_where_its_conversation_would_not_go_whole() {
+        let cfg = cfg();
+        let mut app = board("schedules", NOW - 60_000);
+        app.bots[0].bot.place = Some(crate::start::Place::ClaudeApp);
+        let asked = asked(&cfg, &app);
+        assert_eq!(asked.iter().map(|(r, _)| (r.target_account.as_str(), r.native)).collect::<Vec<_>>(), vec![("claude3", false)], "you're asked");
+        assert!(made(&cfg, &app, &asked, NOW + UNANSWERED_MS, true).is_empty());
+    }
+
+    /// By itself it never goes where permission prompts its session has are skipped, and such an
+    /// account doesn't stand in the way of another of its group that has room.
+    #[test]
+    fn a_bot_moves_itself_past_an_account_that_skips_permission_prompts() {
+        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
+        let mut cfg = cfg();
+        let skips = AccountCfg { command: Some("claude --dangerously-skip-permissions".into()), ..account("claude3", "claude") };
+        cfg.accounts = vec![account("claude", "claude"), account("claude2", "claude"), skips, account("claude4", "claude"), account("codex", "codex")];
+        cfg.routing.groups[0].members = vec![member("claude2"), member("claude3"), member("claude4"), member("codex")];
+        let board = board("schedules", NOW - 60_000);
+        let asked = asked(&cfg, &board);
+        assert_eq!(asked.iter().map(|(r, _)| (r.target_account.as_str(), r.escalates)).collect::<Vec<_>>(), vec![("claude3", true)], "the group's first pick skips them");
+        assert_eq!(made(&cfg, &board, &asked, NOW + UNANSWERED_MS, true), vec!["claude4"]);
+        cfg.routing.groups[0].members = vec![member("claude2"), member("claude3"), member("codex")];
+        assert!(made(&cfg, &board, &asked, NOW + UNANSWERED_MS, true).is_empty(), "nowhere else: it's still asked");
     }
 
     /// With no account of its group and harness to spare, it's still put to you.
