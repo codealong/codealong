@@ -59,18 +59,31 @@ pub struct Crossing {
     /// The question's id in the bot's conversation.
     pub ask: String,
     pub at: i64,
-    /// The boundary group it would leave.
-    pub group: String,
+    /// The boundary groups it would leave, each named on the question.
+    pub groups: Vec<String>,
     /// The sessions inside whose work it would take out, latest first (`bots::crossing`).
     pub sessions: Vec<String>,
-    /// The account it would start on, outside.
-    pub outside: String,
-    /// An account of the bot's group inside, whose sign-in qualifies: Keep it inside's.
+    /// Where it would start, outside: Allow's.
+    pub outside: On,
+    /// Where it would start on an account of the bot's group inside, whose sign-in qualifies and
+    /// that can start where its sessions run: Keep it inside's.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub inside: Option<String>,
-    /// What you said: the account it starts on. None while you're asked.
+    pub inside: Option<On>,
+    /// What you said: where it starts. None while you're asked.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub to: Option<String>,
+    pub to: Option<On>,
+}
+
+/// An account a bot's session would start on, with the model and effort its pick gave it (a
+/// routing group's member's), which a start where you said keeps.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct On {
+    pub account: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 fn path_in(support: &Path, id: &str) -> PathBuf {
@@ -106,7 +119,7 @@ pub fn asks(st: &State) -> bool {
 /// while you're asked to move its session (run.rs `fire`), since its question has the session it's
 /// on waiting on you, which a message would otherwise go to.
 pub fn waiting(st: &State) -> Option<Held> {
-    st.crossing.as_ref().filter(|_| asks(st)).map(|c| Held { group: c.group.clone() })
+    st.crossing.as_ref().filter(|_| asks(st)).map(|c| Held { groups: c.groups.clone() })
 }
 
 /// Whether bot `id` asks you now, as its folder has it (`asks`): what waits for it isn't handed
@@ -117,27 +130,47 @@ pub fn asking(id: &str) -> bool {
 
 /// The account you said its next session starts on.
 pub fn decided(st: &State) -> Option<&str> {
-    st.crossing.as_ref()?.to.as_deref()
+    Some(st.crossing.as_ref()?.to.as_ref()?.account.as_str())
 }
 
-/// The bot's schedule as its next session starts: on the account you said, where you've said.
+/// The bot's schedule as its next session starts: on the account you said, on the model and
+/// effort its pick gave it, where you've said.
 pub fn pinned<'a>(s: &'a Schedule, st: &State) -> Cow<'a, Schedule> {
-    match decided(st) {
+    match st.crossing.as_ref().and_then(|c| c.to.as_ref()) {
         Some(to) => {
             let mut p = s.clone();
-            p.run.account = to.to_string();
+            p.run.account = to.account.clone();
+            p.run.model = to.model.clone().or(p.run.model);
+            p.run.effort = to.effort.clone().or(p.run.effort);
             Cow::Owned(p)
         }
         None => Cow::Borrowed(s),
     }
 }
 
-/// The session you said where to start has started: what you said is done with. What you let out
-/// stays let out.
-pub(crate) fn started_in(support: &Path, id: &str) {
+/// The session you said where to start has started, or couldn't (`started`: its run says why):
+/// what you said is done with, so a start that failed asks you again, rather than fail the same
+/// way at every message. What you let out stays let out.
+pub(crate) fn tried_in(support: &Path, id: &str, started: bool) {
     if let Err(e) = change_in(support, id, |st| st.crossing.take_if(|c| c.to.is_some()).is_some()) {
-        eprintln!("codealong: couldn't note that a bot's session started where you said: {e:#}");
+        let what = if started { "started" } else { "couldn't start" };
+        eprintln!("codealong: couldn't note that a bot's session {what} where you said: {e:#}");
     }
+}
+
+/// The boundary groups named, in words: "Northwind", "Northwind and Atlas".
+fn named(groups: &[String]) -> String {
+    match groups {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// "the boundary group Northwind", or "the boundary groups Northwind and Atlas".
+fn the_groups(groups: &[String]) -> String {
+    let word = if groups.len() > 1 { "groups" } else { "group" };
+    format!("the boundary {word} {}", named(groups))
 }
 
 /// Keep it inside's words, on `inside`.
@@ -153,18 +186,18 @@ pub fn allow_label(outside: &str) -> String {
 /// A run held while you're asked: the group its next session would leave.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Held {
-    pub group: String,
+    pub groups: Vec<String>,
 }
 
 impl Held {
     /// What the run's record says while it waits.
     pub fn waits(&self) -> String {
-        format!("Its next session would start outside the boundary group {}: you're asked first, and it gets this once you've answered.", self.group)
+        format!("Its next session would start outside {}: you're asked first, and it gets this once you've answered.", the_groups(&self.groups))
     }
 
     /// What it says once it has waited a day for you, and is dropped.
     pub fn dropped(&self) -> String {
-        format!("You were asked for a day whether its next session may start outside the boundary group {}, so what waited for it was dropped.", self.group)
+        format!("You were asked for a day whether its next session may start outside {}, so what waited for it was dropped.", the_groups(&self.groups))
     }
 }
 
@@ -177,15 +210,27 @@ pub(crate) fn hold(board: &Board, cfg: &Config, s: &Schedule, track: &Track, st:
     if let Some(held) = waiting(st) {
         return Some(held);
     }
-    let item = board.bots.iter().find(|b| b.bot.id == s.id)?;
-    let sessions = crossed(board, cfg, item, st, &spec.account, now);
-    let group = sessions.iter().filter_map(|k| crate::boundary::account_of_key(k)).find_map(|a| crate::boundary::group_of(cfg, a))?.name.trim().to_string();
+    // As the board shows the bot, else as its folder and runs have it: a bot it doesn't show yet
+    // is checked all the same.
+    let shown = board.bots.iter().find(|b| b.bot.id == s.id);
+    let kept = shown.is_none().then(|| stand_in(s, track, support));
+    let item = shown.or(kept.as_ref())?;
+    let sessions = crossed(board, cfg, item, track, st, &spec.account, now);
+    let mut groups: Vec<String> = Vec::new();
+    for g in sessions.iter().filter_map(|k| crate::boundary::account_of_key(k)).filter_map(|a| crate::boundary::group_of(cfg, a)) {
+        if !groups.iter().any(|x| x == g.name.trim()) {
+            groups.push(g.name.trim().to_string());
+        }
+    }
+    if groups.is_empty() {
+        return None;
+    }
     let crossing = Crossing {
         ask: format!("{PREFIX}{}", &crate::start::new_session_id()[..8]),
         at: now,
-        group: group.clone(),
-        inside: inside_account(board, cfg, s, item, st, &spec.lane_id, now),
-        outside: spec.account.clone(),
+        groups: groups.clone(),
+        inside: inside_account(board, cfg, s, item, track, st, &spec.lane_id, now),
+        outside: On { account: spec.account.clone(), model: spec.model.clone(), effort: spec.effort.clone() },
         sessions,
         to: None,
     };
@@ -193,23 +238,49 @@ pub(crate) fn hold(board: &Board, cfg: &Config, s: &Schedule, track: &Track, st:
         // Held all the same: the next look asks again.
         eprintln!("codealong: couldn't ask whether {}'s next session may cross a boundary: {e:#}", item.bot.name);
     }
-    Some(Held { group })
+    Some(Held { groups })
 }
 
-/// What a start on `account` would take out of a boundary group for bot `i`, less what you let out.
-fn crossed(board: &Board, cfg: &Config, i: &Item, st: &State, account: &str, now: i64) -> Vec<String> {
+/// Bot `s` as its folder and runs have it, for a board that doesn't show it yet.
+fn stand_in(s: &Schedule, track: &Track, support: &Path) -> Item {
+    Item {
+        bot: Bot { id: s.id.clone(), name: s.name.clone(), slug: s.bot.clone().unwrap_or_default(), account: s.run.account.clone(), ..Bot::default() },
+        kept: track.thread.clone(),
+        n: track.n,
+        past: track.was.iter().rev().cloned().collect(),
+        status: voice::status_in(support, &s.id),
+        asks: voice::open_asks(&voice::read_in(support, &s.id)),
+        ..Item::default()
+    }
+}
+
+/// What a start on `account` would take out of a boundary group for bot `i`, less what you let
+/// out: as the bot shows it (`bots::crossing`), and the session before it as its runs have it,
+/// which the new session is pointed to (run.rs `start_prompt`), though the board may not show
+/// it yet.
+fn crossed(board: &Board, cfg: &Config, i: &Item, track: &Track, st: &State, account: &str, now: i64) -> Vec<String> {
     let qualifies = cfg.accounts.iter().find(|a| a.name == account).is_some_and(|a| crate::start::qualifies_on(Some(board), a, now));
-    super::crossing(cfg, i, account, qualifies).into_iter().filter(|k| !st.let_out.contains(k)).collect()
+    let before = track.thread.clone().or_else(|| track.was.last().map(|p| p.key.clone()));
+    let mut out = super::crossing(cfg, i, account, qualifies);
+    if let Some(k) = before.filter(|k| !out.contains(k) && crate::boundary::account_of_key(k).is_some_and(|a| !crate::boundary::may_send(cfg, a, account, qualifies))) {
+        out.insert(0, k);
+    }
+    out.retain(|k| !st.let_out.contains(k));
+    out
 }
 
 /// An account of the bot's group (its routing group's members, or Auto's) that keeps its work
-/// inside, its sign-in qualifying, as the group would pick among those: where its sessions run
-/// then goes as for any start of the bot's (runner.rs `pick_for`). None for a bot on one account.
-fn inside_account(board: &Board, cfg: &Config, s: &Schedule, i: &Item, st: &State, lane: &str, now: i64) -> Option<String> {
+/// inside, its sign-in qualifying, as the group would pick among those that can start where its
+/// sessions run, else out of sight, as its starts go (runner.rs `pick_for`), with the model and
+/// effort that pick gives it. None for a bot on one account.
+#[allow(clippy::too_many_arguments)]
+fn inside_account(board: &Board, cfg: &Config, s: &Schedule, i: &Item, track: &Track, st: &State, lane: &str, now: i64) -> Option<On> {
     let on = Some(s.run.account.trim()).filter(|a| !a.is_empty()).unwrap_or("auto");
     let project = crate::start::project_at(board, lane);
-    let inside = |a: &crate::config::AccountCfg| crossed(board, cfg, i, st, &a.name, now).is_empty();
-    crate::start::resolve_group(cfg, Some(board), on, project, &[], s.run.model.as_deref(), None, false, now, inside)?.ok().map(|p| p.account)
+    let inside = |a: &crate::config::AccountCfg| crossed(board, cfg, i, track, st, &a.name, now).is_empty();
+    let found = |places: &[crate::start::Place]| crate::start::resolve_group(cfg, Some(board), on, project, places, s.run.model.as_deref(), None, false, now, &inside)?.ok();
+    let p = s.run.place.and_then(|p| found(&[p])).or_else(|| found(&crate::start::OUT_OF_SIGHT))?;
+    Some(On { model: s.run.model.clone().or(p.model), effort: s.run.effort.clone().or(p.effort), account: p.account })
 }
 
 /// Notes the crossing in the bot's folder, then writes its question: that first, so an answer finds
@@ -240,14 +311,14 @@ fn ask_in(support: &Path, i: &Item, track: &Track, c: &Crossing) -> Result<()> {
 pub(crate) fn question(i: &Item, track: &Track, c: &Crossing) -> voice::Entry {
     let name = i.bot.name.trim();
     let next = schedules::next_n(track);
-    let (group, outside) = (&c.group, &c.outside);
+    let (group, outside) = (named(&c.groups), &c.outside.account);
     let inside_key = c.sessions.first().cloned().unwrap_or_default();
     let last = super::last_session(i);
     let mut open: Vec<String> = i.asks.iter().filter(|a| !is_question(&a.id) && c.sessions.contains(&a.session)).map(|a| format!("- Its question to you: “{}”", a.headline())).collect();
     if let Some(st) = i.status.as_ref().filter(|st| !st.line.trim().is_empty() && c.sessions.contains(&st.session)) {
         open.push(format!("- Its status: “{}”", st.line.trim()));
     }
-    let mut text = format!("Session {next} would start on {outside}, which isn't in the boundary group {group}.");
+    let mut text = format!("Session {next} would start on {outside}, which isn't in {}.", the_groups(&c.groups));
     match last.filter(|k| c.sessions.iter().any(|s| s.as_str() == *k)) {
         Some(k) => {
             let take = if open.is_empty() { "." } else { ", and would take over what's open:" };
@@ -259,7 +330,7 @@ pub(crate) fn question(i: &Item, track: &Track, c: &Crossing) -> voice::Entry {
         text.push_str(&format!("\n\n{}", open.join("\n")));
     }
     text.push_str(&format!("\n\nUntil you answer, what's sent to {name} waits."));
-    let mut options: Vec<api::Choice> = c.inside.iter().map(|a| api::Choice { label: keep_label(a), description: Some(format!("Session {next} starts on {a}, inside {group}.")), recommended: false }).collect();
+    let mut options: Vec<api::Choice> = c.inside.iter().map(|a| api::Choice { label: keep_label(&a.account), description: Some(format!("Session {next} starts on {}, inside {group}.", a.account)), recommended: false }).collect();
     options.push(api::Choice { label: allow_label(outside), description: Some(format!("Session {next} starts on {outside}, and the conversation it's pointed to and the bot's notes leave {group}, not only what's shown here.")), recommended: false });
     voice::Entry {
         kind: voice::Kind::Ask,
@@ -315,11 +386,11 @@ fn decide(st: &mut State, ask: &str, picked: &str, name: &str) -> std::result::R
     let Some(c) = crossing.as_mut().filter(|c| c.ask == ask && c.to.is_none()) else {
         return Err(format!("{name}'s next session isn't waiting on that question any more."));
     };
-    let keep = c.inside.clone().filter(|a| picked == keep_label(a));
-    let allow = (picked == allow_label(&c.outside)).then(|| c.outside.clone());
+    let keep = c.inside.clone().filter(|a| picked == keep_label(&a.account));
+    let allow = (picked == allow_label(&c.outside.account)).then(|| c.outside.clone());
     let Some(to) = keep.clone().or(allow) else {
-        let mut labels: Vec<String> = c.inside.iter().map(|a| keep_label(a)).collect();
-        labels.push(allow_label(&c.outside));
+        let mut labels: Vec<String> = c.inside.iter().map(|a| keep_label(&a.account)).collect();
+        labels.push(allow_label(&c.outside.account));
         return Err(format!("Answer it with one of its choices: {}.", labels.join(" or ")));
     };
     c.to = Some(to);
@@ -335,18 +406,18 @@ fn decide(st: &mut State, ask: &str, picked: &str, name: &str) -> std::result::R
 /// You dismissed the question: the session it was for doesn't start, and what waited for it is
 /// dropped, its runs saying so. The next message asks again.
 pub(crate) fn dismissed_in(support: &Path, bot: &str, ask: &str, now: i64) -> Result<()> {
-    let mut group = None;
+    let mut groups = None;
     change_in(support, bot, |st| {
-        group = st.crossing.take_if(|c| c.ask == ask).map(|c| c.group);
-        group.is_some()
+        groups = st.crossing.take_if(|c| c.ask == ask).map(|c| c.groups);
+        groups.is_some()
     })?;
-    let Some(group) = group else { return Ok(()) };
+    let Some(groups) = groups else { return Ok(()) };
     schedules::change_runs_in(support, |r| {
         let Some(t) = r.of.get_mut(bot) else { return };
         let Some(q) = t.queued.take() else { return };
         let count = q.messages.len().max(q.why.len());
         let why = if count == 1 { q.why.first().cloned().unwrap_or_default() } else { format!("{count} messages that waited") };
-        let said = format!("You dismissed the question whether its next session may start outside the boundary group {group}, so what waited for it was dropped.");
+        let said = format!("You dismissed the question whether its next session may start outside {}, so what waited for it was dropped.", the_groups(&groups));
         schedules::note_run(t, RunRecord { at: now, why, outcome: Outcome::Skipped, said, ..RunRecord::default() });
     })
 }
@@ -375,7 +446,7 @@ mod tests {
         let mut cfg = Config { accounts: vec![account("kestrel"), account("kestrel-team")], ..Config::default() };
         cfg.routing.groups = vec![
             RoutingGroupCfg { name: "Northwind".into(), boundary, members: vec![member("kestrel-team")], ..RoutingGroupCfg::default() },
-            RoutingGroupCfg { name: "crew".into(), members: vec![member("kestrel"), member("kestrel-team")], ..RoutingGroupCfg::default() },
+            RoutingGroupCfg { name: "crew".into(), members: vec![member("kestrel"), GroupMemberCfg { model: "opus".into(), ..member("kestrel-team") }], ..RoutingGroupCfg::default() },
         ];
         cfg
     }
@@ -418,7 +489,7 @@ mod tests {
     }
 
     fn start_on(account: &str) -> Step {
-        Step::Start { spec: crate::start::StartSpec { lane_id: "/chats".into(), account: account.into(), place: crate::start::Place::Background, prompt: String::new(), model: None, effort: None, worktree: false, todos: vec![], from: None, helper: false, report: false } }
+        Step::Start { spec: crate::start::StartSpec { lane_id: "/chats".into(), account: account.into(), place: crate::start::Place::Background, prompt: String::new(), model: Some("sonnet".into()), effort: Some("high".into()), worktree: false, todos: vec![], from: None, helper: false, report: false } }
     }
 
     /// The bot's run, on `board`, taking `step` as the bot's folder now stands.
@@ -449,11 +520,11 @@ mod tests {
         assert!(super::super::crosses(&cfg, &board.bots[0], "kestrel", false));
         assert!(!super::super::crosses(&cfg, &board.bots[0], "kestrel-team", true));
         assert_eq!(held(&dir, &board, &start_on("kestrel-team"), NOW), None, "inside, it goes");
-        assert_eq!(held(&dir, &board, &start_on("kestrel"), NOW), Some(Held { group: "Northwind".into() }));
+        assert_eq!(held(&dir, &board, &start_on("kestrel"), NOW), Some(Held { groups: vec!["Northwind".into()] }));
         let st = state(&dir);
         let c = st.crossing.clone().expect("noted");
         assert!(c.ask.starts_with(PREFIX) && asks(&st));
-        assert_eq!((c.outside.as_str(), c.inside.as_deref(), c.sessions.as_slice()), ("kestrel", Some("kestrel-team"), &[INSIDE.to_string()][..]));
+        assert_eq!((c.outside.account.as_str(), c.inside.map(|o| o.account), c.sessions.as_slice()), ("kestrel", Some("kestrel-team".to_string()), &[INSIDE.to_string()][..]));
         let open = voice::open_asks(&voice::read_in(&dir, "b-1"));
         let [q] = open.as_slice() else { panic!("{open:?}") };
         assert_eq!((q.id.as_str(), q.session.as_str()), (c.ask.as_str(), INSIDE));
@@ -466,7 +537,7 @@ mod tests {
         assert_eq!(labels, ["Keep it inside · kestrel-team", "Allow on kestrel"]);
         // Every run waits while you're asked, whatever it would do: the question has the session
         // inside waiting on you, which a message would otherwise go to.
-        assert_eq!(waiting(&st), Some(Held { group: "Northwind".into() }));
+        assert_eq!(waiting(&st), Some(Held { groups: vec!["Northwind".into()] }));
         // Asked again while you're asked: held, and not asked twice.
         assert!(held(&dir, &board, &start_on("kestrel"), NOW + 1).is_some());
         assert_eq!(voice::open_asks(&voice::read_in(&dir, "b-1")).len(), 1);
@@ -498,10 +569,11 @@ mod tests {
         assert_eq!((decided(&st), asks(&st), waiting(&st), st.let_out.len()), (Some("kestrel-team"), false, None, 0));
         assert!(!asks(&read_in(&dir, "b-1")), "what waited goes");
         assert_eq!(starts_on(&dir), "kestrel-team");
+        assert_eq!(pinned(&schedule(&security()), &st).run.model.as_deref(), Some("opus"), "its member's model, as its group gives it");
         assert_eq!(held(&dir, &board, &start_on("kestrel-team"), NOW + 6), None);
         assert!(answer(&dir, &ask, "Keep it inside · kestrel-team").is_err(), "answered already");
         // Once it has started there, what you said is done with.
-        started_in(&dir, "b-1");
+        tried_in(&dir, "b-1", true);
         assert_eq!(state(&dir), State::default());
     }
 
@@ -518,10 +590,12 @@ mod tests {
         assert_eq!((decided(&st), st.let_out.as_slice()), (Some("kestrel"), &[INSIDE.to_string()][..]));
         assert!(!asks(&read_in(&dir, "b-1")), "what waited goes");
         assert_eq!(starts_on(&dir), "kestrel");
+        let run = pinned(&schedule(&security()), &st).run.clone();
+        assert_eq!((run.model.as_deref(), run.effort.as_deref()), (Some("sonnet"), Some("high")), "as it was picked");
         assert_eq!(held(&dir, &board, &start_on("kestrel"), NOW + 6), None);
         // Once that session started, a later start outside isn't asked about what you let out,
         // though the status line it took over is still the one set inside.
-        started_in(&dir, "b-1");
+        tried_in(&dir, "b-1", true);
         assert!(state(&dir).crossing.is_none());
         assert_eq!(held(&dir, &board, &start_on("kestrel"), NOW + 7), None);
         assert_eq!(voice::open_asks(&voice::read_in(&dir, "b-1")).len(), 0);
@@ -546,6 +620,56 @@ mod tests {
         assert!(t.queued.is_none(), "{t:?}");
         assert_eq!(t.runs.last().map(|r| (r.outcome, r.said.as_str())), Some((Outcome::Skipped, "You dismissed the question whether its next session may start outside the boundary group Northwind, so what waited for it was dropped.")));
         assert!(runs.fired.is_empty(), "the bot isn't told");
+    }
+
+    /// The question names every boundary group the start would take work out of, since Allow lets
+    /// all of it out.
+    #[test]
+    fn every_group_it_would_leave_is_named() {
+        let mut cfg = cfg(true);
+        cfg.accounts.push(account("atlas-team"));
+        cfg.routing.groups.push(RoutingGroupCfg { name: "Atlas".into(), boundary: true, members: vec![GroupMemberCfg { account: "atlas-team".into(), model: String::new(), effort: String::new() }], ..RoutingGroupCfg::default() });
+        let mut board = board(true);
+        board.bots[0].asks[0].session = "claude:atlas-team:s4".into();
+        let dir = support("two-groups");
+        let s = schedule(&security());
+        let held = hold(&board, &cfg, &s, &track(), &state(&dir), &start_on("kestrel"), NOW, &dir).expect("held");
+        assert_eq!(held.groups, ["Northwind", "Atlas"]);
+        assert!(held.waits().starts_with("Its next session would start outside the boundary groups Northwind and Atlas:"), "{}", held.waits());
+        let open = voice::open_asks(&voice::read_in(&dir, "b-1"));
+        assert_eq!(open[0].title, "Security's next session would start outside Northwind and Atlas");
+        assert!(open[0].text.starts_with("Session 6 would start on kestrel, which isn't in the boundary groups Northwind and Atlas."), "{}", open[0].text);
+    }
+
+    /// The session before, as the bot's runs have it, is what its next session is pointed to:
+    /// checked though the board still shows the one before it, or doesn't show the bot at all.
+    #[test]
+    fn the_session_its_runs_hand_over_is_checked_whatever_the_board_shows() {
+        let dir = support("stale-board");
+        let mut stale = board(true);
+        let item = &mut stale.bots[0];
+        (item.kept, item.status, item.asks) = (Some("claude:kestrel:s4".into()), None, vec![]);
+        assert_eq!(held(&dir, &stale, &start_on("kestrel"), NOW), Some(Held { groups: vec!["Northwind".into()] }));
+        assert_eq!(state(&dir).crossing.unwrap().sessions, [INSIDE]);
+        let dir = support("no-item");
+        assert!(held(&dir, &Board::default(), &start_on("kestrel"), NOW).is_some());
+        assert_eq!(voice::open_asks(&voice::read_in(&dir, "b-1"))[0].title, "Security's next session would start outside Northwind");
+    }
+
+    /// A start where you said that fails asks you again at the next look, what waited for it
+    /// handed back (run.rs `deliver`), rather than fail the same way at every message.
+    #[test]
+    fn a_start_where_you_said_that_fails_asks_again() {
+        let board = board(true);
+        let dir = support("failed");
+        held(&dir, &board, &start_on("kestrel"), NOW).expect("held");
+        let ask = state(&dir).crossing.unwrap().ask;
+        answer(&dir, &ask, "Keep it inside · kestrel-team").unwrap();
+        tried_in(&dir, "b-1", false);
+        assert!(state(&dir).crossing.is_none());
+        assert!(held(&dir, &board, &start_on("kestrel"), NOW + 10).is_some());
+        let open = voice::open_asks(&voice::read_in(&dir, "b-1"));
+        assert!(open.len() == 1 && open[0].id != ask, "asked again: {open:?}");
     }
 
     /// With no boundary in play, nothing waits and nothing's asked.

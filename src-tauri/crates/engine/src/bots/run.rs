@@ -89,9 +89,10 @@ pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, t
     let (mut rec, to, queued) = runner::act(engine, board, cfg, s, track, step, &sent, &cause, None, None, support, None);
     if rec.outcome == Outcome::Started {
         rec.ends = ends;
-        if super::cross::decided(&crossing).is_some() {
-            super::cross::started_in(support, &s.id);
-        }
+    }
+    // Where you said it may start across a boundary: done with, whether it started or not.
+    if super::cross::decided(&crossing).is_some() {
+        super::cross::tried_in(support, &s.id, rec.outcome == Outcome::Started);
     }
     runner::retire(engine, s, before.as_deref(), &mut rec);
     rec.name = runner::run_name(s, &cause).filter(|_| rec.outcome == Outcome::Started);
@@ -225,14 +226,20 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
     let (mut rec, went, _) = runner::act(engine, &board, cfg, s, track, step, &sent, &cause, None, None, &support, None);
     if rec.outcome == Outcome::Started {
         rec.ends = ends;
-        if super::cross::decided(&crossing).is_some() {
-            super::cross::started_in(&support, &s.id);
-        }
     }
+    // Where you said it may start across a boundary: done with, whether it started or not; and
+    // what waited for that start, taken off its runs to go, is handed back to wait for your next
+    // answer, rather than lost with a start that failed.
+    let approved = super::cross::decided(&crossing).is_some();
+    if approved {
+        super::cross::tried_in(&support, &s.id, rec.outcome == Outcome::Started);
+    }
+    let handed_back = (approved && !runner::went(&rec)).then(|| Some(q.clone()));
     runner::retire(engine, s, before.as_deref(), &mut rec);
     rec.name = runner::run_name(s, &cause).filter(|_| rec.outcome == Outcome::Started);
     rec.dropped = dropped;
     Some(Done {
+        queued: handed_back,
         record: Some(rec.clone()),
         thread: runner::thread_after(s, &went),
         delivered: true,
