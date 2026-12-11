@@ -5,6 +5,7 @@ import { answerAhead, answerHeldAhead } from '../ahead';
 import { dismissSuggestions, sessionPending } from '../api';
 import { shortOf } from '../devices';
 import { answersDraft, readAnswers, readDraft, writeDraft } from '../drafts';
+import type { MoveFollow } from '../handoff';
 import { HARNESS_APP, sessionPlace } from '../harness';
 import { REPLY_CHORDS } from '../menus';
 import { chordPressed, held } from '../platform';
@@ -48,6 +49,8 @@ interface ApprovalProps {
    *  only `denySaying`. */
   onKeys?: (keys: CallKeys | null) => void;
   onNext?: (done: string) => void;
+  /** Follows an allowed move confirmation in place once its copy lands on the board. */
+  onFollowMove?: (copy: Promise<MoveFollow>) => void;
 }
 
 /** What the box's keys do to the call a session waits on, or the questions it asks. */
@@ -95,8 +98,20 @@ function useUnanswered(s: Session): Unanswered | null {
   return said && said.since === (s.statusSince ?? null) ? said : null;
 }
 
+/** Notifies `onFollowMove` when confirming a move card without advancing away to the next session. */
+function followMoveIfAllowed(
+  onFollowMove: ((copy: Promise<MoveFollow>) => void) | undefined,
+  pending: Pending | null | undefined,
+  answer: 'allow' | 'deny' | 'always',
+  advances: boolean,
+  done: Promise<string | null>,
+): void {
+  if (!onFollowMove || answer !== 'allow' || !pending?.moveTo || advances) return;
+  onFollowMove(done.then((err) => (err ? null : { kind: 'origin' })));
+}
+
 /** A session waiting on you: what it wants to do, with Allow and Deny when it can be answered here. */
-export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered, keys, onKeys, onNext }: ApprovalProps) {
+export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered, keys, onKeys, onNext, onFollowMove }: ApprovalProps) {
   const [pending, setPending] = useState<Pending | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [told, setNote] = useState<{ text: string; error: boolean } | null>(null);
@@ -154,10 +169,19 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
       .finally(() => setBusy(false));
   };
 
+  const followRef = useRef(onFollowMove);
+  followRef.current = onFollowMove;
+  const nextRef = useRef(onNext);
+  nextRef.current = onNext;
+
   /** Answers the call; resolves with why that didn't go, or null once it did. A deny with
    *  `message` tells it what to do instead. One that lets it go on shows it working at once, so
    *  this box may be gone before it's in; the window goes on once it is. */
-  const answer = (a: 'allow' | 'deny' | 'always', then?: (said: string) => void, answers?: Answers, message?: string): Promise<string | null> => runAnswer((id) => answerAhead(s, id, a, answers, message), then, answers);
+  const answer = (a: 'allow' | 'deny' | 'always', then?: (said: string) => void, answers?: Answers, message?: string): Promise<string | null> => {
+    const done = runAnswer((id) => answerAhead(s, id, a, answers, message), then, answers);
+    followMoveIfAllowed(followRef.current, pending, a, !!(then && nextRef.current), done);
+    return done;
+  };
 
   const answerWithHeld = (heldId: string) => {
     void runAnswer((id) => answerHeldAhead(s, id, heldId, pending?.instance));
@@ -170,9 +194,6 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   const allowable = answerable && !pending.noOnce;
   const allowRef = useRef(answer);
   allowRef.current = answer;
-  // Where it goes on to next is read once the answer is in, as it is then.
-  const nextRef = useRef(onNext);
-  nextRef.current = onNext;
   /** After an answer ⌘⏎ gave: on to the next that waits on you, where there's one to go on to. */
   const andNext = (said: string) => nextRef.current?.(said);
   useEffect(() => {

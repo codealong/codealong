@@ -1522,6 +1522,96 @@ mod tests {
     }
 
     #[test]
+    fn settle_deferred_launch_promotes_kept_launch_to_move_leg_and_hands_over() {
+        let dir = crate::fixtures::scratch("deferred-move-settle");
+        let origins_path = dir.join("origins.json");
+        let asked = NOW - 30_000;
+        let src = "claude:claude:src-clean";
+        let copy = "codex:codex-work:copy-clean";
+
+        // Simulate `execute_as` launching with `keep: true`: writes `copy` as a kept handoff
+        // with no move leg (`leg_id: None`).
+        let launch_leg = crate::origins::write_handoff_in(&origins_path, copy, src, false, Some(asked - 5_000), true, true).unwrap();
+        assert_eq!(launch_leg, None);
+        let before_store: crate::origins::Store = crate::store::read(&origins_path, "origins").unwrap().unwrap();
+        assert!(before_store.kept.contains(copy), "initial kept launch marks copy kept");
+        assert_eq!(before_store.moved_to(src, |_| true), None);
+
+        let mut clean = session(src, Status::Idle);
+        clean.last_prompt_at = asked - 10_000;
+        clean.last_activity = asked - 2_000;
+        let after = board_with(vec![clean]);
+        let engine = Handle::over(after.clone());
+        let r = req(src, asked, false, false);
+        let outcome = crate::handoff::Outcome {
+            started: crate::start::Started {
+                key: Some(copy.into()),
+                message: Some("Handed off “NOAA” to codex-work (Codex): it goes on in Codealong.".into()),
+            },
+            in_terminal: false,
+            opening: None,
+            lane_id: "/work".into(),
+            target_account: "codex-work".into(),
+            native: false,
+            leg_id: None,
+        };
+
+        let mut handed: Vec<(String, String, Option<u64>)> = Vec::new();
+        let settled = crate::handoff::settle_deferred_launch_with(
+            &engine,
+            &Config::default(),
+            &after,
+            &r,
+            outcome,
+            true,
+            Some(asked - 5_000),
+            |c, from, through, pinned| crate::origins::write_handoff_in(&origins_path, c, from, true, through, true, pinned),
+            |from, c, id| handed.push((from.to_string(), c.to_string(), id)),
+        );
+
+        assert_eq!(handed.len(), 1, "clean deferred move must hand over and archive source");
+        assert_eq!(handed[0].0, src);
+        assert_eq!(handed[0].1, copy);
+        let leg_id = handed[0].2.expect("promoted move must allocate a durable leg id");
+        assert!(leg_id > 0);
+        assert!(settled.message.as_deref().unwrap_or("").starts_with("Moved “NOAA”"), "{:?}", settled.message);
+
+        let after_store: crate::origins::Store = crate::store::read(&origins_path, "origins").unwrap().unwrap();
+        assert!(!after_store.kept.contains(copy), "promoted move must clear kept");
+        assert_eq!(after_store.moved_to(src, |_| true).as_deref(), Some(copy));
+        assert!(after_store.pending_handovers().iter().any(|h| h.leg_id == leg_id && h.from == src && h.copy == copy && h.was_pinned));
+
+        // If noting the promoted move fails, leave the source alone and skip handover.
+        let mut handed_fail = Vec::new();
+        let failed_outcome = crate::handoff::Outcome {
+            started: crate::start::Started {
+                key: Some(copy.into()),
+                message: Some("Handed off “NOAA” to codex-work (Codex): it goes on in Codealong.".into()),
+            },
+            in_terminal: false,
+            opening: None,
+            lane_id: "/work".into(),
+            target_account: "codex-work".into(),
+            native: false,
+            leg_id: None,
+        };
+        let failed = crate::handoff::settle_deferred_launch_with(
+            &engine,
+            &Config::default(),
+            &after,
+            &r,
+            failed_outcome,
+            true,
+            Some(asked - 5_000),
+            |_, _, _, _| anyhow::bail!("disk full"),
+            |from, c, id| handed_fail.push((from.to_string(), c.to_string(), id)),
+        );
+        assert!(handed_fail.is_empty(), "failed origins promotion must not hand over or archive source");
+        assert!(failed.message.as_deref().unwrap_or("").contains("couldn't be noted"), "{:?}", failed.message);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn deny_with_replacement_text_uses_sent_after_across_overlay_clear() {
         use std::sync::{Arc, Condvar, Mutex};
         let key = "claude:claude:deny-e2e";

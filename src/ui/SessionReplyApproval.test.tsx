@@ -4,17 +4,18 @@ import { act, engine, settle } from '../testing/dom';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import * as fx from '../testing/fixtures';
+import type { MoveFollow } from '../handoff';
 import type { Pending, Session } from '../types';
 import { Reply } from './SessionReply';
 
-function renderReply(session: Session, deviceName?: string) {
+function renderReply(session: Session, deviceName?: string, onFollowMove?: (copy: Promise<MoveFollow>) => void) {
   engine.answer('device_start_options', () => ({ accounts: [], codexProjects: [], claudeModels: [] }));
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
   const onOpen = vi.fn();
   act(() => {
     const device = deviceName ? { name: deviceName, color: 'teal', online: true, lastSeen: null } : null;
-    root.render(createElement(Reply, { session, terminal: 'Rex', device, onOpen }));
+    root.render(createElement(Reply, { session, terminal: 'Rex', device, onOpen, onFollowMove }));
   });
   return {
     host,
@@ -218,5 +219,68 @@ describe('Reply approval box on another device', () => {
     expect(liveButtons.some((b) => b?.includes('Deliver'))).toBe(true);
     expect(liveButtons.some((b) => b?.includes('Resume & send'))).toBe(false);
     liveRender.unmount();
+  });
+
+  it('follows the moved copy when confirming a move approval card and cancels on error or deny', async () => {
+    const movePending: Pending = {
+      id: 'move:1',
+      label: 'Move to codex-work',
+      input: 'Read the work Gmail thread and draft the reply.',
+      cannot: null,
+      moveTo: { account: 'codex-work', harness: 'Codex', escalates: false, native: false },
+    };
+    engine.answer('session_pending', () => movePending);
+    engine.answer('session_way', () => ({ kind: 'typed', app: 'Rex' }));
+    engine.answer('session_answer', () => 'Moved “NOAA PAE email response” to codex-work (Codex): it goes on in Codealong.');
+
+    const followed: Promise<MoveFollow>[] = [];
+    const ok = renderReply(
+      waiting({ key: 'claude:claude:move-ok', harness: 'claude', account: 'claude' }),
+      undefined,
+      (copy) => followed.push(copy),
+    );
+    await settle();
+    await settle();
+
+    const moveBtn = [...ok.host.querySelectorAll('.ca-composer.is-approval .ca-composer-foot button')].find((b) => b.textContent?.includes('Move'));
+    expect(moveBtn).toBeDefined();
+    act(() => (moveBtn as HTMLElement).click());
+    expect(followed).toHaveLength(1);
+    await settle();
+    expect(await followed[0]).toEqual({ kind: 'origin' });
+    ok.unmount();
+
+    // Failed move resolves follow to null so the window stops waiting.
+    engine.answer('session_answer', () => Promise.reject(new Error('Destination is at its weekly limit.')));
+    const failedFollows: Promise<MoveFollow>[] = [];
+    const fail = renderReply(
+      waiting({ key: 'claude:claude:move-fail', harness: 'claude', account: 'claude' }),
+      undefined,
+      (copy) => failedFollows.push(copy),
+    );
+    await settle();
+    await settle();
+    const failBtn = [...fail.host.querySelectorAll('.ca-composer.is-approval .ca-composer-foot button')].find((b) => b.textContent?.includes('Move'));
+    act(() => (failBtn as HTMLElement).click());
+    expect(failedFollows).toHaveLength(1);
+    await settle();
+    expect(await failedFollows[0]).toBeNull();
+    fail.unmount();
+
+    // Denying a move never starts following a copy.
+    engine.answer('session_answer', () => 'Kept it on claude.');
+    const deniedFollows: Promise<MoveFollow>[] = [];
+    const denied = renderReply(
+      waiting({ key: 'claude:claude:move-deny', harness: 'claude', account: 'claude' }),
+      undefined,
+      (copy) => deniedFollows.push(copy),
+    );
+    await settle();
+    await settle();
+    const denyBtn = [...denied.host.querySelectorAll('.ca-composer.is-approval .ca-composer-foot button')].find((b) => b.textContent?.includes('Deny'));
+    act(() => (denyBtn as HTMLElement).click());
+    await settle();
+    expect(deniedFollows).toHaveLength(0);
+    denied.unmount();
   });
 });
