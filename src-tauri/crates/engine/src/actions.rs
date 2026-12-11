@@ -838,20 +838,24 @@ pub(crate) fn boundary_may_read_in(
     if !cfg.routing.groups.iter().any(|g| g.boundary) {
         return Ok(());
     }
-    let Some((account, title)) = board
-        .session(key)
-        .or_else(|| archived.get(key))
-        .map(|(_, s)| (s.account.clone(), s.title.clone()))
+    let listed = board.session(key).or_else(|| archived.get(key)).map(|(_, s)| s);
+    let Some((account, title)) = listed
+        .map(|s| (s.account.clone(), s.title.clone()))
         .or_else(|| crate::boundary::account_of_key(key).map(|a| (a.to_string(), key.to_string())))
     else {
         return Err(format!("Couldn't verify the account of “{key}” against this machine's boundary groups. {}", crate::boundary::REFUSED));
     };
-    let Some(group) = crate::boundary::group_of(cfg, &account) else { return Ok(()) };
-    let reader = boundary_reader_for(cfg, board, archived, from);
-    if crate::boundary::may_read(cfg, reader.as_ref(), &account) {
-        return Ok(());
+    // A copy that hasn't written its own record shows the one it was made from, which can be
+    // another account's: that one's to read too.
+    let shown = listed.and_then(transcript::shows).and_then(|k| crate::boundary::account_of_key(&k).map(String::from));
+    for account in std::iter::once(account).chain(shown) {
+        let Some(group) = crate::boundary::group_of(cfg, &account) else { continue };
+        let reader = boundary_reader_for(cfg, board, archived, from);
+        if !crate::boundary::may_read(cfg, reader.as_ref(), &account) {
+            return Err(format!("“{title}” is in the boundary group {}. {}", group.name.trim(), crate::boundary::REFUSED));
+        }
     }
-    Err(format!("“{title}” is in the boundary group {}. {}", group.name.trim(), crate::boundary::REFUSED))
+    Ok(())
 }
 
 fn boundary_may(engine: &Handle, from: &From, name: &str, key: &str) -> Result<(), String> {
@@ -2586,5 +2590,40 @@ mod tests {
         // Trusted local window (`From::Here`) and paired phone (`From::Phone`) are allowed.
         assert!(boundary_may_read_in(&cfg, &board, &archived, &From::Here, &key).is_ok());
         assert!(boundary_may_read_in(&cfg, &board, &archived, &From::Phone, &key).is_ok());
+    }
+
+    /// A conversation moved out of a boundary group stays in it while the copy shows the record
+    /// it was made from, on the group's account; its own record, once it writes one, is its own
+    /// account's.
+    #[test]
+    fn a_copy_is_in_the_boundary_group_of_the_record_it_shows() {
+        use crate::config::{Config, GroupMemberCfg, RoutingGroupCfg};
+        use crate::fixtures::{lane, session};
+        use crate::model::{Board, OriginHow, Session, SessionOrigin};
+
+        let mut cfg = Config::default();
+        cfg.routing.groups.push(RoutingGroupCfg {
+            name: "Work".into(),
+            members: vec![GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
+            boundary: true,
+            ..RoutingGroupCfg::default()
+        });
+        let origin = Some(SessionOrigin { key: "claude:work:secret-1".into(), how: OriginHow::Fork });
+        let copy = Session { origin, continues: Some("secret-1".into()), ..session("claude:home:copy-1") };
+        let key = copy.key.clone();
+        let archived = crate::archived::ArchivedIndex::default();
+        let read = |copy: &Session, from: &From| boundary_may_read_in(&cfg, &Board { lanes: vec![lane("/tmp/repo", vec![copy.clone()])], ..Default::default() }, &archived, from, &key);
+
+        for from in [From::Device, From::Command(Some("claude:home:asker".into()))] {
+            assert!(read(&copy, &from).unwrap_err().contains("Work"));
+        }
+        for from in [From::Here, From::Phone, From::Command(None)] {
+            assert!(read(&copy, &from).is_ok());
+        }
+        let written = Session { continues: None, ..copy.clone() };
+        assert!(read(&written, &From::Device).is_ok());
+        // One that goes on from a session of its own account is no more in a group than it is.
+        let own = Session { origin: None, ..copy };
+        assert!(read(&own, &From::Device).is_ok());
     }
 }
