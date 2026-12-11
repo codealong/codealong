@@ -1092,9 +1092,9 @@ fn has_checkout(lanes: &[Lane], pr: &PrItem) -> bool {
 ///
 /// If the machine holding the PR by rule 2 or 3 hasn't started a round of the commit within
 /// `TAKE_OVER_MS` of when it became due (the PR's latest update, review request, author reply, or
-/// the sticky reviewer's last completed round), the turn moves down the line by one machine per
-/// `TAKE_OVER_MS` (as `schedules::machines::turn` does), until one starts a round and claims it by
-/// rule 1.
+/// the sticky reviewer's last completed round), the turn rotates down the line by one machine per
+/// `TAKE_OVER_MS` (wrapping back to earlier candidates if the last also didn't claim it), until
+/// one starts a round and claims it by rule 1.
 pub fn reviewer_of<'a>(pr: &PrItem, mine: &SharedReview, machines: &'a Machines, now: i64) -> Option<(&'a Machine, Option<&'a codealong_peer::pr::AutoReview>)> {
     let me = machines.me.as_ref()?;
     let head = pr.head_oid.as_deref()?;
@@ -1171,9 +1171,12 @@ pub fn reviewer_of<'a>(pr: &PrItem, mine: &SharedReview, machines: &'a Machines,
             .map(|m| ((true, shared::place(m.rank, m.load, &m.key)), Some(m))),
     );
     line.sort_by(|a, b| a.0.cmp(&b.0));
+    if line.is_empty() {
+        return None;
+    }
     let since = pr.updated_at.max(pr.requested_at.unwrap_or(0)).max(reply.unwrap_or(0)).max(sticky_done.unwrap_or(0));
     let k = if since > 0 { ((now - since).max(0) / TAKE_OVER_MS) as usize } else { 0 };
-    line.get(k.min(line.len().saturating_sub(1)))?.1.map(shown)
+    line[k % line.len()].1.map(shown)
 }
 
 /// What this machine's reviews of a PR come to, for which of your machines reviews it
@@ -1185,7 +1188,13 @@ fn shared_review(t: Option<&Tracked>, head: &str, would: bool) -> SharedReview {
     let rounds: Vec<&Round> = t.map(|t| t.rounds.iter().filter(|r| r.from.is_none()).collect()).unwrap_or_default();
     SharedReview {
         would,
-        round: rounds.iter().rev().find(|r| r.head == head).map(|r| Claim { head: r.head.clone(), state: claim_state(r.stage, gave_way(r)), at: r.ended_at.unwrap_or(r.at), reply_at: Some(r.reply_at.unwrap_or(r.at)) }),
+        round: rounds.iter().rev().find(|r| r.head == head).map(|r| Claim {
+            head: r.head.clone(),
+            state: claim_state(r.stage, gave_way(r)),
+            at: r.ended_at.unwrap_or(r.at),
+            reply_at: Some(r.reply_at.unwrap_or(r.at)),
+            written: Some(matches!(r.stage, ReviewStage::Posted | ReviewStage::Drafted | ReviewStage::Kept)),
+        }),
         last_done: rounds.iter().rev().find(|r| claim_state(r.stage, false) == ClaimState::Done).map(|r| r.ended_at.unwrap_or(r.at)),
         submitted: t.and_then(submitted_for_you),
         ..SharedReview::default()
@@ -4743,7 +4752,7 @@ mod tests {
     fn studio(rank: Rank, cards: Vec<(PrItem, bool, Option<AutoReview>)>) -> Machine {
         let said = |would: bool, r: Option<&AutoReview>| SharedReview {
             would,
-            round: r.map(|r| Claim { head: r.head.clone(), state: claim_state(r.stage, false), at: r.at, reply_at: None }),
+            round: r.map(|r| Claim { head: r.head.clone(), state: claim_state(r.stage, false), at: r.at, reply_at: None, written: None }),
             last_done: r.filter(|r| claim_state(r.stage, false) == ClaimState::Done).map(|r| r.at),
             ..SharedReview::default()
         };
@@ -5465,7 +5474,8 @@ mod tests {
         assert_eq!(named(reviewer(&fresh, None, true, &machines(Rank::Backup, vec![first_stuck]), after)), None);
         assert_eq!(named(reviewer(&fresh, None, true, &from_first, after)), Some(("Laptop".into(), None)));
 
-        // Three machines advance one slot per TAKE_OVER_MS and stay on the last in line.
+        // Three machines rotate one slot per TAKE_OVER_MS and wrap back to earlier candidates so
+        // an unavailable backup doesn't strand the PR once an earlier machine frees up.
         const DEN: &str = "cc33";
         let sticky_backup = studio(Rank::Backup, vec![(p.clone(), true, round("kept", HEAD, prev_done))]);
         let den_first = Machine { key: DEN.into(), name: "Den".into(), ..studio(Rank::First, vec![(p.clone(), true, None)]) };
@@ -5473,7 +5483,8 @@ mod tests {
         assert_eq!(named(reviewer(&p, None, true, &three, before)), Some(("Studio".into(), Some(HEAD.into()))));
         assert_eq!(named(reviewer(&p, None, true, &three, after)), Some(("Den".into(), None)));
         assert_eq!(named(reviewer(&p, None, true, &three, pushed + 2 * TAKE_OVER_MS)), None);
-        assert_eq!(named(reviewer(&p, None, true, &three, pushed + 9 * TAKE_OVER_MS)), None);
+        assert_eq!(named(reviewer(&p, None, true, &three, pushed + 3 * TAKE_OVER_MS)), Some(("Studio".into(), Some(HEAD.into()))));
+        assert_eq!(named(reviewer(&p, None, true, &three, pushed + 4 * TAKE_OVER_MS)), Some(("Den".into(), None)));
 
         // Rule 1 never times out: a round under way or done at NEXT stays with its machine hours
         // later, whether on the original machine or on the backup that took over.
@@ -5496,15 +5507,72 @@ mod tests {
         assert_eq!(named(reviewer(&p, None, true, &machines(Rank::Backup, vec![overtaken]), finished_late + TAKE_OVER_MS)), None);
 
         // An author reply on an already-reviewed head also hands off after TAKE_OVER_MS if the
-        // sticky reviewer doesn't start a reply round.
+        // sticky reviewer doesn't start a reply round, preserving `since = Some(HEAD)` even after
+        // the original reviewer publishes its post-handoff card without `auto_review`.
         let replied = PrItem { updated_at: pushed, ..author_replied(pushed) };
         let studio_old = studio(Rank::First, vec![(replied.clone(), true, round("posted", HEAD, prev_done))]);
         assert_eq!(named(reviewer(&replied, None, true, &machines(Rank::Backup, vec![studio_old.clone()]), before)), Some(("Studio".into(), Some(HEAD.into()))));
         assert_eq!(named(reviewer(&replied, None, true, &machines(Rank::Backup, vec![studio_old]), after)), None);
 
+        let studio_card_after = |stage: ReviewStage| {
+            let mut prs = vec![replied.clone()];
+            let mut studio_round = Round::new(HEAD, stage, prev_done);
+            studio_round.reply_at = Some(0);
+            let studio_store = reviews(vec![studio_round]);
+            let laptop_card = Machine { key: LAPTOP.into(), name: "Laptop".into(), ..studio(Rank::Backup, vec![(replied.clone(), true, None)]) };
+            let studio_machines = Machines { me: Some(shared::Me { key: STUDIO.into(), rank: Rank::First, load: None }), others: vec![laptop_card] };
+            apply(&mut prs, &studio_store, &on(), &Default::default(), &Default::default(), &checkout(), &studio_machines, after);
+            assert_eq!(prs[0].auto_review.as_ref().and_then(|a| a.machine.as_deref()), Some("Laptop"));
+            let cards = crate::peerfeed::pr_cards(&Board { generated_at: after, prs, ..Board::default() });
+            assert!(cards[0].auto_review.is_none(), "peerfeed omits remote auto_review after handoff");
+            Machine { key: STUDIO.into(), name: "Studio".into(), rank: Rank::First, load: None, online: true, last_seen: Some(after), fed_at: Some(after), prs: cards, schedules: Default::default() }
+        };
+        let mut reply_backup = Reviewer::default();
+        let mut reply_board = board(vec![replied.clone()], vec![]);
+        reply_board.lanes[0].repo_slug = Some("o/r".into());
+        reply_board.machines = std::sync::Arc::new(machines(Rank::Backup, vec![studio_card_after(ReviewStage::Posted)]));
+        apply(&mut reply_board.prs, &reply_backup.store, &on(), &Default::default(), &Default::default(), &reply_board.lanes, &reply_board.machines, after);
+        assert_eq!(kinds(&reply_backup.due(&reply_board, &on(), after)), ["review 7 1111111 since Some(\"1111111\") by auto"]);
+        // A skipped round on the original reviewer still provides no prior review context.
+        let mut skip_backup = Reviewer::default();
+        let mut skip_board = board(vec![replied.clone()], vec![]);
+        skip_board.lanes[0].repo_slug = Some("o/r".into());
+        skip_board.machines = std::sync::Arc::new(machines(Rank::Backup, vec![studio_card_after(ReviewStage::Skipped)]));
+        apply(&mut skip_board.prs, &skip_backup.store, &on(), &Default::default(), &Default::default(), &skip_board.lanes, &skip_board.machines, after);
+        assert_eq!(kinds(&skip_backup.due(&skip_board, &on(), after)), ["review 7 1111111 since None by auto"]);
+
+        // Owner at max_rounds stops advertising ownership/would so neither the owner nor a backup
+        // with empty local history starts another automatic review after TAKE_OVER_MS.
+        let capped_cfg = ReviewsCfg { verify: false, own: crate::config::OwnReviewsCfg { auto: true, max_rounds: 1, ..Default::default() }, ..Default::default() };
+        let maker = Session { status: Status::Idle, last_activity: pushed, ..fixtures::session(MAKER) };
+        let owner_store = reviews(vec![Round::new(HEAD, ReviewStage::Kept, prev_done)]);
+        let mut owner_board = board(vec![p.clone()], vec![maker.clone()]);
+        owner_board.lanes[0].repo_slug = Some("o/r".into());
+        let peer_empty = studio(Rank::Backup, vec![(p.clone(), true, None)]);
+        owner_board.machines = std::sync::Arc::new(machines(Rank::First, vec![peer_empty]));
+        apply(&mut owner_board.prs, &owner_store, &capped_cfg, &Default::default(), &Default::default(), &owner_board.lanes, &owner_board.machines, after);
+        assert!(!owner_board.prs[0].shared_review.owner && !owner_board.prs[0].shared_review.would);
+        let mut owner_r = Reviewer { store: owner_store, ..Reviewer::default() };
+        assert!(owner_r.due(&owner_board, &capped_cfg, after).is_empty());
+        let owner_card = Machine {
+            key: LAPTOP.into(),
+            name: "Owner".into(),
+            rank: Rank::First,
+            load: None,
+            online: true,
+            last_seen: Some(after),
+            fed_at: Some(after),
+            prs: crate::peerfeed::pr_cards(&Board { generated_at: after, prs: owner_board.prs.clone(), ..Board::default() }),
+            schedules: Default::default(),
+        };
+        let mut backup_board = board(vec![p.clone()], vec![]);
+        backup_board.lanes[0].repo_slug = Some("o/r".into());
+        backup_board.machines = std::sync::Arc::new(Machines { me: Some(shared::Me { key: STUDIO.into(), rank: Rank::Backup, load: None }), others: vec![owner_card] });
+        apply(&mut backup_board.prs, &Store::default(), &capped_cfg, &Default::default(), &Default::default(), &backup_board.lanes, &backup_board.machines, after);
+        assert!(Reviewer::default().due(&backup_board, &capped_cfg, after).is_empty(), "backup respects owner's exhausted max_rounds budget");
+
         // End-to-end own PR with imported rounds: owner waits while the sticky peer holds NEXT,
         // then starts the review locally once TAKE_OVER_MS passes without the peer starting.
-        let maker = Session { status: Status::Idle, last_activity: pushed, ..fixtures::session(MAKER) };
         let mut r = Reviewer {
             store: Store {
                 prs: BTreeMap::from([(
@@ -5544,7 +5612,7 @@ mod tests {
         let peer_reviewing = Machine {
             prs: crate::peerfeed::pr_cards(&Board {
                 generated_at: NOW,
-                prs: vec![PrItem { shared_review: SharedReview { would: true, round: Some(Claim { head: HEAD.into(), state: ClaimState::UnderWay, at: NOW, reply_at: None }), ..Default::default() }, auto_review: round("reviewing", HEAD, NOW), ..own_pr.clone() }],
+                prs: vec![PrItem { shared_review: SharedReview { would: true, round: Some(Claim { head: HEAD.into(), state: ClaimState::UnderWay, at: NOW, reply_at: None, written: None }), ..Default::default() }, auto_review: round("reviewing", HEAD, NOW), ..own_pr.clone() }],
                 ..Board::default()
             }),
             ..studio(Rank::First, vec![])
@@ -5560,7 +5628,7 @@ mod tests {
         let peer_done = Machine {
             prs: crate::peerfeed::pr_cards(&Board {
                 generated_at: NOW,
-                prs: vec![PrItem { shared_review: SharedReview { would: true, handed: Some(handed), round: Some(Claim { head: HEAD.into(), state: ClaimState::Done, at: NOW + 60_000, reply_at: None }), ..Default::default() }, auto_review: round("kept", HEAD, NOW + 60_000), ..own_pr.clone() }],
+                prs: vec![PrItem { shared_review: SharedReview { would: true, handed: Some(handed), round: Some(Claim { head: HEAD.into(), state: ClaimState::Done, at: NOW + 60_000, reply_at: None, written: None }), ..Default::default() }, auto_review: round("kept", HEAD, NOW + 60_000), ..own_pr.clone() }],
                 ..Board::default()
             }),
             ..studio(Rank::First, vec![])
@@ -5592,7 +5660,7 @@ mod tests {
     #[test]
     fn a_change_in_what_a_machines_reviews_come_to_is_a_change_to_publish() {
         let board = |state: ClaimState| {
-            let said = SharedReview { would: true, round: Some(Claim { head: HEAD.into(), state, at: NOW, reply_at: None }), ..SharedReview::default() };
+            let said = SharedReview { would: true, round: Some(Claim { head: HEAD.into(), state, at: NOW, reply_at: None, written: None }), ..SharedReview::default() };
             Board { prs: vec![PrItem { shared_review: said, ..pr(7, HEAD) }], ..Board::default() }
         };
         let (mut under_way, mut gave_way) = (board(ClaimState::UnderWay), board(ClaimState::GaveWay));

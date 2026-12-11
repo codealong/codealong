@@ -173,6 +173,14 @@ pub struct Claim {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub reply_at: Option<i64>,
+    /// Whether a `Done` claim wrote a review (`Posted`, `Drafted`, `Kept`) rather than skipping it
+    /// (`Skipped`): kept on the claim so another machine taking over an author's reply still gets
+    /// that context after this machine's `auto_review` card switches to the peer. Older peers leave
+    /// this out, so callers fall back to `auto_review`. Retire that fallback once every linked Mac
+    /// reads feed::READS >= 49.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub written: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]

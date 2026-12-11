@@ -477,6 +477,11 @@ pub(super) fn round_capped(t: Option<&Tracked>, max_rounds: u32) -> bool {
     done >= max_rounds as usize
 }
 
+/// Whether `pr` is an own PR that has exhausted `max_rounds` automatic reviews.
+pub(super) fn capped(pr: &PrItem, t: Option<&Tracked>, max_rounds: u32) -> bool {
+    pr.mine && round_capped(t, max_rounds)
+}
+
 /// Which machine reviews a PR of yours.
 #[derive(Debug, PartialEq)]
 enum Reviewer<'a> {
