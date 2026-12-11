@@ -6774,8 +6774,9 @@ inside the boundary whose sign-in qualifies, offered where there is one; Allow o
 where it was going, and lets out everything it's pointed to, the whole conversation and the notes, not only
 what the question shows: a later start isn't asked again about what was there when you allowed it.
 Until you answer, what's sent to the bot waits; after a day it's dropped, as what waits for a busy
-session is, and dismissing the question drops it at once (the next message asks again). The bot's
-notes aren't held: every session of it reads them.
+session is. Dismissing the question keeps it waiting: it goes with the bot's next start inside the
+group, and the next message, where it would still start outside, asks again with it; it's still
+dropped a day on. The bot's notes aren't held: every session of it reads them.
 
 ### Experiments
 

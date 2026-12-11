@@ -90,9 +90,10 @@ pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, t
     if rec.outcome == Outcome::Started {
         rec.ends = ends;
     }
-    // Where you said it may start across a boundary: done with, whether it started or not.
-    if super::cross::decided(&crossing).is_some() {
-        super::cross::tried_in(support, &s.id, rec.outcome == Outcome::Started);
+    // Where you said it may start across a boundary: done with, whether it started or not; a
+    // question you dismissed, once what waited has gone (cross.rs `went_in`).
+    if super::cross::settles(&crossing) {
+        super::cross::went_in(support, &s.id, rec.outcome == Outcome::Started, runner::went(&rec));
     }
     runner::retire(engine, s, before.as_deref(), &mut rec);
     rec.name = runner::run_name(s, &cause).filter(|_| rec.outcome == Outcome::Started);
@@ -187,10 +188,14 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
     let support = crate::config::support_dir();
     let crossing = super::cross::read_in(&support, &s.id);
     // While you're asked whether its next session may start outside a boundary group (cross.rs),
-    // what waited waits on, and is dropped after a day, as what waits for a busy session is.
-    if let Some(held) = super::cross::waiting(&crossing) {
+    // or once you dismissed that question, what waited waits on, and is dropped after a day, as
+    // what waits for a busy session is; a dismissal goes with it.
+    if let Some(held) = super::cross::held(&crossing) {
         if now - q.at <= crate::util::DAY_MS {
             return back();
+        }
+        if held.dismissed {
+            super::cross::went_in(&support, &s.id, false, true);
         }
         let cause = Cause { why: q.why.first().cloned().unwrap_or_default(), codealong: q.codealong, ..Cause::default() };
         let rec = RunRecord { dropped: true, ..runner::record(&cause, Outcome::Failed, held.dropped(), None) };
@@ -232,8 +237,8 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
     // what waited for that start, taken off its runs to go, is handed back to wait for your next
     // answer, rather than lost with a start that failed.
     let approved = super::cross::decided(&crossing).is_some();
-    if approved {
-        super::cross::tried_in(&support, &s.id, rec.outcome == Outcome::Started);
+    if super::cross::settles(&crossing) {
+        super::cross::went_in(&support, &s.id, rec.outcome == Outcome::Started, runner::went(&rec));
     }
     let handed_back = (approved && !runner::went(&rec)).then(|| Some(q.clone()));
     runner::retire(engine, s, before.as_deref(), &mut rec);

@@ -9,9 +9,10 @@
 //! sign-in qualifies, offered only where the bot's group has one; Allow starts it where it was
 //! going, and later starts aren't asked again about what was there when you allowed it
 //! (`State::let_out`). Until you answer, what's sent to the bot waits (run.rs `fire`, runner.rs
-//! `takes_waiting`), and after a day it's dropped, as what waits for a busy session is; dismissing the
-//! question drops it at once, and the next message asks again. What it's asked and what you said
-//! are kept in the bot's folder (`crossing.json`).
+//! `takes_waiting`), and after a day it's dropped, as what waits for a busy session is. Dismissing
+//! the question keeps it waiting, for a start inside the group or for the next message, which goes
+//! with it inside or asks again, and it's still dropped a day on (asked 2026-12-11). What it's
+//! asked and what you said are kept in the bot's folder (`crossing.json`).
 //!
 //! A bot's next session keeps to its last one's side of the boundary while an account there has
 //! room (start.rs `rotated`), so the question comes only once none has.
@@ -74,6 +75,10 @@ pub struct Crossing {
     /// What you said: where it starts. None while you're asked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to: Option<On>,
+    /// You dismissed the question: what waited waits on for a start inside, or the next message,
+    /// which asks again where it would still cross (`dismissed_in`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dismissed: bool,
 }
 
 /// An account a bot's session would start on, with the model and effort its pick gave it (a
@@ -152,20 +157,37 @@ pub fn is_question(id: &str) -> bool {
 
 /// Whether the bot asks you whether its next session may cross: what's sent to it waits.
 pub fn asks(st: &State) -> bool {
+    st.crossing.as_ref().is_some_and(|c| c.to.is_none() && !c.dismissed)
+}
+
+/// Whether what waits for the bot stays put, for a day: it asks you (`asks`), or you dismissed its
+/// question, and what waited waits for a start inside or the next message.
+pub fn holds(st: &State) -> bool {
     st.crossing.as_ref().is_some_and(|c| c.to.is_none())
+}
+
+/// What holds what waits (`holds`), for its run's words.
+pub fn held(st: &State) -> Option<Held> {
+    st.crossing.as_ref().filter(|_| holds(st)).map(|c| Held { groups: c.groups.clone(), dismissed: c.dismissed })
+}
+
+/// Whether what's settled of a crossing is done with once a run goes on (`went_in`): a start where
+/// you said, or a question you dismissed.
+pub fn settles(st: &State) -> bool {
+    st.crossing.as_ref().is_some_and(|c| c.to.is_some() || c.dismissed)
 }
 
 /// While the bot asks you (`asks`), what its runs wait on: any of them, whatever it would do, as
 /// while you're asked to move its session (run.rs `fire`), since its question has the session it's
 /// on waiting on you, which a message would otherwise go to.
 pub fn waiting(st: &State) -> Option<Held> {
-    st.crossing.as_ref().filter(|_| asks(st)).map(|c| Held { groups: c.groups.clone() })
+    held(st).filter(|_| asks(st))
 }
 
-/// Whether bot `id` asks you now, as its folder has it (`asks`): what waits for it isn't handed
+/// Whether what waits for bot `id` stays put now, as its folder has it (`holds`): it isn't handed
 /// over meanwhile (runner.rs `Cx::crossing`).
-pub fn asking(id: &str) -> bool {
-    asks(&read_in(&crate::config::support_dir(), id))
+pub fn holding(id: &str) -> bool {
+    holds(&read_in(&crate::config::support_dir(), id))
 }
 
 /// The account you said its next session starts on.
@@ -188,14 +210,16 @@ pub fn pinned<'a>(s: &'a Schedule, st: &State) -> Cow<'a, Schedule> {
     }
 }
 
-/// The session you said where to start has started, or couldn't (`started`: its run says why):
-/// what you said is done with, so a start inside that failed (Keep it inside) asks you again,
-/// rather than fail the same way at every message. What you let out (Allow) stays let out: a
-/// start that failed goes again wherever the bot's next pick is, unasked, as a later start does.
-pub(crate) fn tried_in(support: &Path, id: &str, started: bool) {
-    if let Err(e) = change_in(support, id, |st| st.crossing.take_if(|c| c.to.is_some()).is_some()) {
-        let what = if started { "started" } else { "couldn't start" };
-        eprintln!("codealong: couldn't note that a bot's session {what} where you said: {e:#}");
+/// A run of the bot's went on past what was settled (`settles`; `started` its session, `went` what
+/// waited, there or to the session it had). The session you said where to start has started, or
+/// couldn't (its run says why): what you said is done with, so a start inside that failed (Keep it
+/// inside) asks you again, rather than fail the same way at every message. What you let out
+/// (Allow) stays let out: a start that failed goes again wherever the bot's next pick is, unasked,
+/// as a later start does. A question you dismissed is done with once what waited has gone.
+pub(crate) fn went_in(support: &Path, id: &str, started: bool, went: bool) {
+    if let Err(e) = change_in(support, id, |st| st.crossing.take_if(|c| c.to.is_some() || (c.dismissed && went)).is_some()) {
+        let what = if started { "started" } else { "went on" };
+        eprintln!("codealong: couldn't note that a bot's session {what} past its question about a boundary: {e:#}");
     }
 }
 
@@ -224,10 +248,12 @@ pub fn allow_label(outside: &str) -> String {
     format!("Allow on {outside}")
 }
 
-/// A run held while you're asked: the group its next session would leave.
+/// A run held while you're asked, or after you dismissed the question: the groups its next session
+/// would leave.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Held {
     pub groups: Vec<String>,
+    pub dismissed: bool,
 }
 
 impl Held {
@@ -236,9 +262,12 @@ impl Held {
         format!("Its next session would start outside {}: you're asked first, and it gets this once you've answered.", the_groups(&self.groups))
     }
 
-    /// What it says once it has waited a day for you, and is dropped.
+    /// What it says once it has waited a day for you, or for a start inside, and is dropped.
     pub fn dropped(&self) -> String {
-        format!("You were asked for a day whether its next session may start outside {}, so what waited for it was dropped.", the_groups(&self.groups))
+        match self.dismissed {
+            true => format!("What waited for a start inside {} once you dismissed the question waited a day, so it was dropped.", the_groups(&self.groups)),
+            false => format!("You were asked for a day whether its next session may start outside {}, so what waited for it was dropped.", the_groups(&self.groups)),
+        }
     }
 }
 
@@ -274,12 +303,13 @@ pub(crate) fn hold(board: &Board, cfg: &Config, s: &Schedule, track: &Track, st:
         outside: On { account: spec.account.clone(), model: spec.model.clone(), effort: spec.effort.clone() },
         sessions,
         to: None,
+        dismissed: false,
     };
     if let Err(e) = ask_in(support, item, track, &crossing) {
         // Held all the same: the next look asks again.
         eprintln!("codealong: couldn't ask whether {}'s next session may cross a boundary: {e:#}", item.bot.name);
     }
-    Some(Held { groups })
+    Some(Held { groups, dismissed: false })
 }
 
 /// Bot `s` as its folder and runs have it, for a board that doesn't show it yet.
@@ -453,22 +483,27 @@ fn decide(st: &mut State, ask: &str, picked: &str, name: &str) -> std::result::R
     Ok(())
 }
 
-/// You dismissed the question: the session it was for doesn't start, and what waited for it is
-/// dropped, its runs saying so. The next message asks again.
+/// You dismissed the question: the session it was for doesn't start outside, and what waited for
+/// it waits on (asked 2026-12-11), its runs saying so: for a start inside, or the next message,
+/// which goes with it inside or asks again; and it's dropped a day on, as what waits for a busy
+/// session is (run.rs `deliver`).
 pub(crate) fn dismissed_in(support: &Path, bot: &str, ask: &str, now: i64) -> Result<()> {
     let mut groups = None;
     change_in(support, bot, |st| {
-        groups = st.crossing.take_if(|c| c.ask == ask).map(|c| c.groups);
+        groups = st.crossing.as_mut().filter(|c| c.ask == ask && c.to.is_none()).map(|c| {
+            c.dismissed = true;
+            c.groups.clone()
+        });
         groups.is_some()
     })?;
     let Some(groups) = groups else { return Ok(()) };
     schedules::change_runs_in(support, |r| {
         let Some(t) = r.of.get_mut(bot) else { return };
-        let Some(q) = t.queued.take() else { return };
+        let Some(q) = t.queued.as_ref() else { return };
         let count = q.messages.len().max(q.why.len());
         let why = if count == 1 { q.why.first().cloned().unwrap_or_default() } else { format!("{count} messages that waited") };
-        let said = format!("You dismissed the question whether its next session may start outside {}, so what waited for it was dropped.", the_groups(&groups));
-        schedules::note_run(t, RunRecord { at: now, why, outcome: Outcome::Skipped, said, ..RunRecord::default() });
+        let said = format!("You dismissed the question whether its next session may start outside {}: what waited for it waits for a start inside, or the next message, which asks again, and is dropped after a day.", the_groups(&groups));
+        schedules::note_run(t, RunRecord { at: now, why, outcome: Outcome::Queued, said, ..RunRecord::default() });
     })
 }
 
@@ -570,7 +605,7 @@ mod tests {
         assert!(super::super::crosses(&cfg, &board.bots[0], "kestrel", false));
         assert!(!super::super::crosses(&cfg, &board.bots[0], "kestrel-team", true));
         assert_eq!(held(&dir, &board, &start_on("kestrel-team"), NOW), None, "inside, it goes");
-        assert_eq!(held(&dir, &board, &start_on("kestrel"), NOW), Some(Held { groups: vec!["Northwind".into()] }));
+        assert_eq!(held(&dir, &board, &start_on("kestrel"), NOW), Some(Held { groups: vec!["Northwind".into()], dismissed: false }));
         let st = state(&dir);
         let c = st.crossing.clone().expect("noted");
         assert!(c.ask.starts_with(PREFIX) && asks(&st));
@@ -587,7 +622,7 @@ mod tests {
         assert_eq!(labels, ["Keep it inside · kestrel-team", "Allow on kestrel"]);
         // Every run waits while you're asked, whatever it would do: the question has the session
         // inside waiting on you, which a message would otherwise go to.
-        assert_eq!(waiting(&st), Some(Held { groups: vec!["Northwind".into()] }));
+        assert_eq!(waiting(&st), Some(Held { groups: vec!["Northwind".into()], dismissed: false }));
         // Asked again while you're asked: held, and not asked twice.
         assert!(held(&dir, &board, &start_on("kestrel"), NOW + 1).is_some());
         assert_eq!(voice::open_asks(&voice::read_in(&dir, "b-1")).len(), 1);
@@ -623,7 +658,7 @@ mod tests {
         assert_eq!(held(&dir, &board, &start_on("kestrel-team"), NOW + 6), None);
         assert!(answer(&dir, &ask, "Keep it inside · kestrel-team").is_err(), "answered already");
         // Once it has started there, what you said is done with.
-        tried_in(&dir, "b-1", true);
+        went_in(&dir, "b-1", true, true);
         assert_eq!(state(&dir), State::default());
     }
 
@@ -645,16 +680,17 @@ mod tests {
         assert_eq!(held(&dir, &board, &start_on("kestrel"), NOW + 6), None);
         // Once that session started, a later start outside isn't asked about what you let out,
         // though the status line it took over is still the one set inside.
-        tried_in(&dir, "b-1", true);
+        went_in(&dir, "b-1", true, true);
         assert!(state(&dir).crossing.is_none());
         assert_eq!(held(&dir, &board, &start_on("kestrel"), NOW + 7), None);
         assert_eq!(voice::open_asks(&voice::read_in(&dir, "b-1")).len(), 0);
     }
 
-    /// Dismissing the question drops what waited, its runs saying so, without telling the bot;
-    /// only you may, not the bot's session.
+    /// Dismissing the question keeps what waited (asked 2026-12-11), its runs saying so, without
+    /// telling the bot; only you may, not the bot's session. It stays put for a day, and the next
+    /// message isn't held by it: one that would still cross asks again, what waited going with it.
     #[test]
-    fn dismissing_the_question_drops_what_waited() {
+    fn dismissing_the_question_keeps_what_waited() {
         let board = board(true);
         let dir = support("dismiss");
         held(&dir, &board, &start_on("kestrel"), NOW).expect("held");
@@ -664,12 +700,39 @@ mod tests {
         let dismiss = |by: Option<&str>| apply_op_in(&dir, Op::DismissAsk { id: "b-1".into(), ask_id: Some(ask.clone()), at: 0, reason: String::new() }, by, Some(&sessions), &cfg(true), NOW + 5);
         assert!(dismiss(Some(INSIDE)).is_err(), "the bot's session doesn't dismiss Codealong's question");
         dismiss(None).unwrap();
-        assert!(state(&dir).crossing.is_none());
+        let st = state(&dir);
+        assert!(st.crossing.as_ref().is_some_and(|c| c.dismissed) && !asks(&st) && holds(&st), "{st:?}");
+        assert_eq!(super::held(&st), Some(Held { groups: vec!["Northwind".into()], dismissed: true }));
+        assert_eq!(waiting(&st), None, "the next message isn't held by it");
         let runs = schedules::load_runs_in(&dir).unwrap();
         let t = &runs.of["b-1"];
-        assert!(t.queued.is_none(), "{t:?}");
-        assert_eq!(t.runs.last().map(|r| (r.outcome, r.said.as_str())), Some((Outcome::Skipped, "You dismissed the question whether its next session may start outside the boundary group Northwind, so what waited for it was dropped.")));
+        assert_eq!(t.queued.as_ref().map(|q| q.messages.clone()), Some(vec!["Check the vault.".to_string()]), "kept");
+        assert_eq!(t.runs.last().map(|r| (r.outcome, r.said.as_str())), Some((Outcome::Queued, "You dismissed the question whether its next session may start outside the boundary group Northwind: what waited for it waits for a start inside, or the next message, which asks again, and is dropped after a day.")));
         assert!(runs.fired.is_empty(), "the bot isn't told");
+        assert!(voice::open_asks(&voice::read_in(&dir, "b-1")).is_empty(), "dismissed");
+        // The next message, still crossing, asks again.
+        let again = held(&dir, &board, &start_on("kestrel"), NOW + 6).expect("asked again");
+        assert!(!again.dismissed && asks(&state(&dir)));
+        let open = voice::open_asks(&voice::read_in(&dir, "b-1"));
+        assert!(open.len() == 1 && open[0].id != ask, "{open:?}");
+    }
+
+    /// What waited after you dismissed the question goes with a later start inside, and the
+    /// dismissal is done with once it has.
+    #[test]
+    fn a_start_inside_after_a_dismissal_takes_what_waited() {
+        let board = board(true);
+        let dir = support("dismiss-inside");
+        held(&dir, &board, &start_on("kestrel"), NOW).expect("held");
+        let ask = state(&dir).crossing.unwrap().ask;
+        dismissed_in(&dir, "b-1", &ask, NOW + 5).unwrap();
+        assert_eq!(held(&dir, &board, &start_on("kestrel-team"), NOW + 6), None, "inside, it goes");
+        assert!(settles(&state(&dir)));
+        went_in(&dir, "b-1", false, false);
+        assert!(holds(&state(&dir)), "what waited hasn't gone yet");
+        went_in(&dir, "b-1", true, true);
+        assert_eq!(state(&dir), State::default());
+        assert_eq!(schedules::load_runs_in(&dir).unwrap().of["b-1"].queued.as_ref().map(|q| q.messages.len()), Some(1), "the start takes it (run.rs `fire`)");
     }
 
     /// The question names every boundary group the start would take work out of, since Allow lets
@@ -699,7 +762,7 @@ mod tests {
         let mut stale = board(true);
         let item = &mut stale.bots[0];
         (item.kept, item.status, item.asks) = (Some("claude:kestrel:s4".into()), None, vec![]);
-        assert_eq!(held(&dir, &stale, &start_on("kestrel"), NOW), Some(Held { groups: vec!["Northwind".into()] }));
+        assert_eq!(held(&dir, &stale, &start_on("kestrel"), NOW), Some(Held { groups: vec!["Northwind".into()], dismissed: false }));
         assert_eq!(state(&dir).crossing.unwrap().sessions, [INSIDE]);
         let open = voice::open_asks(&voice::read_in(&dir, "b-1"));
         assert!(open[0].text.starts_with("Session 6 would start on kestrel, which isn't in the boundary group Northwind. Session 5 ran inside it, so session 6 would be pointed to its conversation and the bot's notes."), "{}", open[0].text);
@@ -719,7 +782,7 @@ mod tests {
         held(&dir, &board, &start_on("kestrel"), NOW).expect("held");
         let ask = state(&dir).crossing.unwrap().ask;
         answer(&dir, &ask, "Keep it inside · kestrel-team").unwrap();
-        tried_in(&dir, "b-1", false);
+        went_in(&dir, "b-1", false, false);
         assert!(state(&dir).crossing.is_none());
         assert!(held(&dir, &board, &start_on("kestrel"), NOW + 10).is_some());
         let open = voice::open_asks(&voice::read_in(&dir, "b-1"));
