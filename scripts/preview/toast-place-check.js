@@ -74,7 +74,7 @@
   var sentFrom = 0;
   var on = function (name) { return until(function () { return title() === name; }, 3000).catch(function () {}); };
   var archived = function () {
-    window.__emit('agent-done', { key: picked[1].key, title: 'Toast B', message: '“Orchestrator” marked “Toast B” done: its terminal is closed and it’s archived.' });
+    window.__emit('agent-done', { key: picked[1].key, by: picked[0].key, title: 'Toast B', message: '“Toast A” marked “Toast B” done: its terminal is closed and it’s archived.' });
     return until(toast, 3000, 'the toast').then(function () { return wait(100); });
   };
 
@@ -213,7 +213,15 @@
       return until(function () { return !q('.ca-win-body.is-panel-max'); }, 3000, 'the list back').then(function () { return wait(200); });
     })
     .then(function () {
-      return until(box, 3000, 'Toast B’s box');
+      // Clicking the agent-done toast opens the session that did it (Toast A) without dismissing Undo.
+      toast().querySelector('.ca-toast-open').click();
+      return on('Toast A');
+    })
+    .then(function () {
+      check('clicking the archive toast opens the session that did it', title() === 'Toast A' && !!toast(), title());
+      // Go back to Toast B for the multi-pick check below.
+      row(1).dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      return on('Toast B').then(function () { return until(box, 3000, 'Toast B’s box'); });
     })
     .then(function () {
       box().focus();

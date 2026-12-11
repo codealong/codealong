@@ -253,7 +253,7 @@ export function useMainReveal(deps: MainRevealDeps) {
     // A worktree on a machine the sidebar's machine filter leaves out shows with the filter
     // cleared, as the sidebar's other filters are, and is looked for among every machine's.
     const everyLane = [...(board?.lanes ?? []), ...deviceLanes];
-    const laneId = r.kind === 'session' || r.kind === 'worktree' ? r.laneId : null;
+    const laneId = revealLaneId(r, everyLane);
     const offMachine = laneId != null && !rawLanes.some((l) => l.id === laneId) && everyLane.some((l) => l.id === laneId);
     const listed = offMachine ? unarchived(everyLane) : lanes;
     const lane = listed.find((l) => l.id === laneId);
@@ -261,7 +261,7 @@ export function useMainReveal(deps: MainRevealDeps) {
     // The engine extracts archived sessions off live `board.lanes`; reveal checks `archivedByKey`,
     // then any archived session still present in `everyLane`, and fetches `archivedSessions({ keys: [r.key] })` on a miss.
     const archivedHit = r.kind === 'session' && !session ? archivedByKey.get(r.key) : undefined;
-    const archivedLane = archivedHit?.lane ?? (r.kind === 'session' && !session ? everyLane.find((l) => l.id === r.laneId) : undefined);
+    const archivedLane = archivedHit?.lane ?? (r.kind === 'session' && !session ? everyLane.find((l) => l.id === laneId) : undefined);
     const archived = archivedHit?.session ?? archivedLane?.sessions.find((s) => s.key === (r.kind === 'session' ? r.key : '') && s.archived);
     if (r.kind === 'session' && !session && !archived) {
       if (!hasServerArchived(board, deps.devices)) return;
@@ -382,6 +382,15 @@ export function useMainReveal(deps: MainRevealDeps) {
   }, [scrollTo, selectedKey, visible]);
 
   return { reveal, setScrollTo };
+}
+
+/** Resolves the lane id for a session or worktree reveal, looking up the lane holding the session
+ *  when the caller only knows its key (e.g. clicking an archive toast). */
+export function revealLaneId(r: Reveal, everyLane: readonly Lane[]): string | null {
+  if (r.kind === 'worktree') return r.laneId;
+  if (r.kind !== 'session') return null;
+  if (r.laneId) return r.laneId;
+  return everyLane.find((l) => l.sessions.some((s) => s.key === r.key))?.id ?? '';
 }
 
 /** Reveals a bot in Sessions: its live session when it has one, else its stand-in panel, else its

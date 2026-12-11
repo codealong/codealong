@@ -298,7 +298,7 @@ export type AppCommandName = keyof AppCommands;
 export type CommandName = ServerCommandName | AppCommandName;
 
 export interface AppEvents {
-  "agent-done": { key: string; keys?: Array<string>; title: string; message: string };
+  "agent-done": { key: string; keys?: Array<string>; by?: string; title: string; message: string };
   "ahead": unknown;
   "bar-feed": BarFeed;
   "bar-mode": BarModeView;

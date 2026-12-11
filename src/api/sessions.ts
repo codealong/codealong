@@ -448,6 +448,8 @@ export interface AgentDone {
   key: string;
   /** All archived keys when an agent archived several sessions at once; falls back to `[key]`. */
   keys?: string[];
+  /** The session that ran the command, when it ran inside one. */
+  by?: string;
   title: string;
   message: string;
 }
