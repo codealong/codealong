@@ -39,7 +39,7 @@ import { PanelSession } from './PanelSession';
 import { PrLabels } from './PrLabels';
 import { PrPills } from './PrPills';
 import { Button, CheckBox, cx, Icon, PR_ICON, PR_WORD, PrChip } from './primitives';
-import { boundedSet, MAX_CACHED_SESSIONS } from './replyWays';
+import { MAX_CACHED_SESSIONS } from './replyWays';
 
 /** What a window does with a PR link's card: showing and opening what's on it, and menus. */
 export interface PrLinkActions {
@@ -142,6 +142,10 @@ const archivedState = new Map<string, ArchivedCheck>();
 /** Result of local `matchKey` queries (`hit`, `ambiguous`, or `miss`), so an ambiguous prefix stays
  *  unresolved even when another link hydrated one of its archived candidates into `archivedEntries`. */
 const archivedMatches = new Map<string, ArchivedMatch>();
+/** Ref-counts of currently mounted `SessionLink` targets so eviction drops only inactive entries
+ *  and never evicts a mounted link into a continuous refetch loop. */
+const pinnedArchivedKeys = new Map<string, number>();
+const pinnedArchivedNames = new Map<string, number>();
 const archivedInFlight = new Set<string>();
 const pendingArchivedKeys = new Set<string>();
 const pendingArchivedMatches = new Set<string>();
@@ -181,20 +185,78 @@ function revForFullKey(fullKey: string): string {
   return localArchivedRevSig();
 }
 
+function isPinnedMatch(name: string): boolean {
+  return pinnedArchivedNames.has(name);
+}
+
+function isPinnedEntry(key: string): boolean {
+  if (pinnedArchivedKeys.has(key)) return true;
+  for (const name of pinnedArchivedNames.keys()) {
+    const m = archivedMatches.get(name);
+    if (m?.kind === 'hit' && m.key === key) return true;
+  }
+  return false;
+}
+
+function isPinnedState(token: string): boolean {
+  return token.startsWith('match:') ? isPinnedMatch(token.slice(6)) : isPinnedEntry(token);
+}
+
+function evictInactive<K, V>(map: Map<K, V>, max: number, pinned: (k: K) => boolean, onEvict?: (k: K) => void): void {
+  if (map.size <= max) return;
+  for (const k of map.keys()) {
+    if (map.size <= max) break;
+    if (pinned(k)) continue;
+    map.delete(k);
+    onEvict?.(k);
+  }
+}
+
+function evictInactiveCaches(): void {
+  evictInactive(archivedEntries, MAX_ARCHIVED_LINKS, isPinnedEntry, (k) => archivedState.delete(k));
+  evictInactive(archivedMatches, MAX_ARCHIVED_LINKS, isPinnedMatch, (name) => archivedState.delete(`match:${name}`));
+  evictInactive(archivedState, MAX_ARCHIVED_LINKS, isPinnedState);
+}
+
 function putArchivedEntry(key: string, placed: Placed): void {
-  const evict = !archivedEntries.has(key) && archivedEntries.size >= MAX_ARCHIVED_LINKS ? archivedEntries.keys().next().value : undefined;
-  boundedSet(archivedEntries, key, placed, MAX_ARCHIVED_LINKS);
-  if (evict !== undefined) archivedState.delete(evict);
+  if (archivedEntries.has(key)) archivedEntries.delete(key);
+  archivedEntries.set(key, placed);
+  evictInactive(archivedEntries, MAX_ARCHIVED_LINKS, isPinnedEntry, (k) => archivedState.delete(k));
 }
 
 function putArchivedState(token: string, check: ArchivedCheck): void {
-  boundedSet(archivedState, token, check, MAX_ARCHIVED_LINKS);
+  if (archivedState.has(token)) archivedState.delete(token);
+  archivedState.set(token, check);
+  evictInactive(archivedState, MAX_ARCHIVED_LINKS, isPinnedState);
 }
 
 function putArchivedMatch(name: string, match: ArchivedMatch): void {
-  const evict = !archivedMatches.has(name) && archivedMatches.size >= MAX_ARCHIVED_LINKS ? archivedMatches.keys().next().value : undefined;
-  boundedSet(archivedMatches, name, match, MAX_ARCHIVED_LINKS);
-  if (evict !== undefined) archivedState.delete(`match:${evict}`);
+  if (archivedMatches.has(name)) archivedMatches.delete(name);
+  archivedMatches.set(name, match);
+  evictInactive(archivedMatches, MAX_ARCHIVED_LINKS, isPinnedMatch, (n) => archivedState.delete(`match:${n}`));
+}
+
+function bumpPin(map: Map<string, number>, key: string, delta: number): void {
+  const next = (map.get(key) ?? 0) + delta;
+  if (next > 0) map.set(key, next);
+  else map.delete(key);
+}
+
+/** Pins a mounted `SessionLink`'s cache targets for its lifetime and trims inactive cache entries
+ *  once it unmounts. */
+function retainArchivedSession(name: string, away: string | null): () => void {
+  if (!name) return () => {};
+  const isRemote = !!away || name.startsWith('@');
+  const fullKey = away && !name.startsWith('@') ? `@${away}:${name}` : name;
+  const keyPin = isSessionKey(fullKey) ? fullKey : null;
+  const namePin = !isRemote ? fullKey : null;
+  if (keyPin) bumpPin(pinnedArchivedKeys, keyPin, 1);
+  if (namePin) bumpPin(pinnedArchivedNames, namePin, 1);
+  return () => {
+    if (keyPin) bumpPin(pinnedArchivedKeys, keyPin, -1);
+    if (namePin) bumpPin(pinnedArchivedNames, namePin, -1);
+    evictInactiveCaches();
+  };
 }
 
 function isFreshCheck(token: string, rev: string): boolean {
@@ -292,7 +354,7 @@ function flushArchivedMatch(name: string, epoch: number): void {
       } else {
         const next: ArchivedMatch = page.items.length > 1 ? { rev, kind: 'ambiguous' } : { rev, kind: 'miss' };
         putArchivedMatch(name, next);
-        if (prev?.kind !== next.kind) {
+        if (prev?.kind !== next.kind || prev?.rev !== next.rev) {
           host.archivedGen++;
           notify();
         }
@@ -366,8 +428,19 @@ function needArchivedSession(name: string, away: string | null): void {
   scheduleArchivedFlush();
 }
 
+/** Exact local archived session already hydrated into `archivedEntries`, matched by key or id. */
+function exactLocalArchived(name: string): Placed | null {
+  const byKey = archivedEntries.get(name);
+  if (byKey && !name.startsWith('@')) return byKey;
+  for (const [k, placed] of archivedEntries) {
+    if (!k.startsWith('@') && placed.session.id === name) return placed;
+  }
+  return null;
+}
+
 /** Resolves a `SessionLink` across live sessions and on-demand archived results, applying the CLI's
- *  exact-then-prefix rule across both sets and preserving prefix ambiguity. */
+ *  local-first exact-then-prefix rule across both sets and keeping ambiguous or unconfirmed local
+ *  prefixes as fallback text until the archive lookup settles. */
 function resolveSessionLink(name: string, away: string | null): Placed | null {
   if (!name) return null;
   const live = liveSessionsNow();
@@ -377,19 +450,23 @@ function resolveSessionLink(name: string, away: string | null): Placed | null {
     const fullKey = away && !name.startsWith('@') ? `@${away}:${name}` : name;
     return archivedEntries.get(fullKey) ?? sessionNamed(live, name, away);
   }
-  const exactArch = archivedEntries.get(name);
+  const exactArch = exactLocalArchived(name);
   if (exactArch) return exactArch;
   const match = archivedMatches.get(name);
   if (match?.kind === 'hit' && match.exact) return archivedEntries.get(match.key) ?? null;
   if (match?.kind === 'ambiguous') return null;
+  const needsLocalArchive = host.hasBoard && host.archivedHasLocal;
+  const settled = !needsLocalArchive || match?.rev === localArchivedRevSig();
   const liveKeys = matchingSessionKeys(live, name, '');
   if (liveKeys.size > 1) return null;
   if (liveKeys.size === 1) {
     const [liveKey] = liveKeys;
+    if (!settled) return null;
     if (match?.kind === 'hit' && match.key !== liveKey) return null;
     return live.get(liveKey) ?? null;
   }
   if (match?.kind === 'hit') return archivedEntries.get(match.key) ?? null;
+  if (!settled) return null;
   return sessionNamed(live, name, null);
 }
 
@@ -501,6 +578,7 @@ export const linkHost = {
    *  archive rev for local links, or the peer's connection/archive rev for remote links. */
   archivedSigFor: revForTarget,
   needArchived: needArchivedSession,
+  retainArchived: retainArchivedSession,
   todos: () => host.todos,
   schedules: () => host.schedules,
   bots: () => host.bots,

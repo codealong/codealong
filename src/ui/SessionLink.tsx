@@ -53,6 +53,8 @@ export function SessionLink({ name, children, unknown, plain }: LinkProps & { na
   const lane = useLinked(() => linkHost.resolveSession(name, away)?.lane ?? null);
   const archivedSig = useLinked(() => linkHost.archivedSigFor(name, away));
   const c = useHoverCard();
+  // Pin this mounted link's cache entries so LRU eviction drops only inactive/unmounted links.
+  useEffect(() => linkHost.retainArchived(name, away), [name, away]);
   // Archived sessions stay off `Board.lanes` (archived.rs): ask `linkHost` to hydrate this link on
   // demand in a microtask batch once the board has loaded, and re-check when its device rev advances.
   useEffect(() => {

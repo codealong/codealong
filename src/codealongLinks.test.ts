@@ -205,12 +205,17 @@ describe('isSessionKey and sessionLookup', () => {
   it('distinguishes missing (undefined) from ambiguous (null) session matches and exact vs prefix keys', () => {
     const a = fx.session({ key: 'claude:claude:dup-1111', id: 'dup-1111' });
     const b = fx.session({ key: 'claude:claude:dup-2222', id: 'dup-2222' });
-    const names = sessionNames([fx.lane({ id: '/r/app', sessions: [a, b] })]);
+    const peer = fx.session({ key: '@mini:claude:claude:peer-only', id: 'peer-only' });
+    const names = sessionNames([fx.lane({ id: '/r/app', sessions: [a, b] }), fx.lane({ id: '@mini:/r/app', sessions: [peer] })]);
     expect(sessionLookup(names, 'dup-1111')?.session).toBe(a);
     expect(sessionLookup(names, 'dup-')).toBeNull();
     expect(sessionLookup(names, 'missing')).toBeUndefined();
     expect(exactSession(names, 'dup-1111')?.session).toBe(a);
     expect(exactSession(names, 'dup-1')).toBeNull();
+    // Unqualified `exactSession` stays local-only so peers cannot shadow a local archived session.
+    expect(exactSession(names, 'peer-only')).toBeNull();
+    expect(exactSession(names, 'peer-only', 'mini')?.session).toBe(peer);
+    expect(exactSession(names, peer.key)?.session).toBe(peer);
     expect([...matchingSessionKeys(names, 'dup-').values()].sort()).toEqual([a.key, b.key]);
   });
 });
