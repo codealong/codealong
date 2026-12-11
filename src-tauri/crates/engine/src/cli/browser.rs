@@ -727,7 +727,10 @@ done"#;
             }
         }
 
+        /// What a harness opens with: it asks for the newer protocol first, and `initialize`s once
+        /// that's refused.
         fn hello(&self) -> Value {
+            assert_eq!(self.ask("server-discover-probe-1", "server/discover", json!({})).0["error"]["code"], -32601);
             let params = json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "harness", "version": "1" } });
             let (answer, _) = self.ask(0, "initialize", params);
             self.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));

@@ -7,7 +7,9 @@
 //! answered them the last time it ran with the same arguments, config file and protocol version
 //! (`Known`, browser-mcp.json, under a digest of them: the arguments can carry a token); `ping` and `logging/setLevel` as it answers them, with nothing; a request
 //! of a kind its `capabilities` leave out (`resources/list`, `prompts/list`) as its MCP library
-//! does, not found. The notifications that come meanwhile are the harness's `initialized`,
+//! does, not found; so is `server/discover`, with which Claude Code, Codex and Antigravity ask,
+//! before anything else, for the MCP version that has no `initialize` (2026-07-28): refused, as
+//! chrome-devtools-mcp refuses it, they go on to `initialize`. The notifications that come meanwhile are the harness's `initialized`,
 //! which the server is told as it starts, and cancellations of what was answered here. Anything
 //! else (a tool's call) starts it (`Step::Pass`): it's told the harness's own `initialize`
 //! under an id of Codealong's (`hello_again`), then `notifications/initialized`, and asked its
@@ -191,6 +193,11 @@ impl Standin {
     pub fn sent(&mut self, line: &Value) -> Step {
         let method = line.get("method").and_then(Value::as_str);
         let id = line.get("id").filter(|id| !id.is_null());
+        // Comes before `initialize`, so it can't wait on what's known for the session; and a
+        // server that took it would have a session whose answers here say nothing of.
+        if let (Some("server/discover"), Some(id)) = (method, id) {
+            return Step::Answer(not_found(id));
+        }
         if method == Some("initialize") && !self.running {
             self.hello = Some(line.clone());
             self.told = self.key().filter(|_| !watches_config(&self.extra, self.config.as_deref())).and_then(|k| self.known.get(&k)).cloned();
@@ -204,7 +211,7 @@ impl Standin {
             (Some("initialize"), Some(id)) => Step::Answer(answer(id, told.initialize.clone())),
             (Some("tools/list"), Some(id)) if line.pointer("/params/cursor").is_none() => Step::Answer(answer(id, told.tools.clone())),
             (Some("ping" | "logging/setLevel"), Some(id)) => Step::Answer(answer(id, json!({}))),
-            (Some(m), Some(id)) if !offers(&told.initialize, m) => Step::Answer(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not found" } })),
+            (Some(m), Some(id)) if !offers(&told.initialize, m) => Step::Answer(not_found(id)),
             (Some(_), Some(_)) => Step::Pass,
             // A notification, or an answer to nothing asked: the server isn't running.
             _ => Step::Drop,
@@ -284,6 +291,11 @@ fn answer(id: &Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
+/// The answer to request `id`, of a method chrome-devtools-mcp hasn't.
+fn not_found(id: &Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not found" } })
+}
+
 /// Whether a server whose `initialize` answered `hello` takes requests of `method`: those of a
 /// kind of its `capabilities` (`resources/list` needs `resources`), and the rest, which no
 /// capability says.
@@ -358,6 +370,22 @@ mod tests {
         s.started();
         assert_eq!(s.sent(&request(7, "tools/list")), Step::Pass);
         assert_eq!(s.sent(&note("notifications/cancelled")), Step::Pass);
+    }
+
+    /// What Claude Code 2.1.346, Codex 0.177.1 and Antigravity 1.5.29 send first. Passed on, it
+    /// started the server at every session's launch.
+    #[test]
+    fn refuses_the_newer_protocols_probe_itself() {
+        let probe = json!({ "jsonrpc": "2.0", "id": "server-discover-probe-1", "method": "server/discover", "params": { "_meta": { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } });
+        for known in [known_for(&[], PROTOCOL), Known::new()] {
+            let lazy = !known.is_empty();
+            let mut s = Standin::new(&[], None, known);
+            let refused = result_of(s.sent(&probe));
+            assert_eq!((refused["id"].clone(), refused["error"]["code"].clone()), (json!("server-discover-probe-1"), json!(-32601)));
+            assert!(!s.running);
+            // `initialize` follows, and goes as it would have without it.
+            assert_eq!(matches!(s.sent(&hello(0, PROTOCOL)), Step::Answer(_)), lazy);
+        }
     }
 
     /// The first session after a new version, or with other arguments or another protocol
