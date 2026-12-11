@@ -562,4 +562,43 @@ describe('useMainReveal by session key alone', () => {
     expect(setDeviceFilter).toHaveBeenCalledWith([]);
     expect(setSelectedKey).toHaveBeenLastCalledWith(`${lane.id}::${live.key}`);
   });
+
+  it('skips visitor lanes ordered before the home lane and selects the home project and row', async () => {
+    const key = 'claude:a:parent';
+    const visitor = fx.session({ key, title: 'Astra 6.3 Usage Verification', archived: false, visitor: 'Codealong' });
+    const home = fx.session({ key, title: 'Astra 6.3 Usage Verification', archived: false });
+    const visitorLane = fx.lane({ id: '/p/other', project: 'Other', sessions: [visitor] });
+    const homeLane = fx.lane({ id: '/p/codealong', project: 'Codealong', sessions: [home] });
+    const pickProject = vi.fn();
+    const setSelectedKey = vi.fn();
+    let callReveal: (r: Reveal) => void = () => {};
+    function Harness() {
+      const { reveal } = useMainReveal(
+        depsFor({
+          board: fx.board({ lanes: [visitorLane, homeLane] }),
+          lists: {
+            rawLanes: [visitorLane, homeLane],
+            lanes: [visitorLane, homeLane],
+            current: 'Other',
+            homes: new Map([[key, { lane: homeLane, session: home }]]),
+            groupedSecs: null,
+            groupedPrs: null,
+            groupedTodos: null,
+          } as unknown as MainRevealDeps['lists'],
+          pickProject,
+          setSelectedKey,
+        }),
+      );
+      callReveal = (r) => reveal.current(r);
+      return <div />;
+    }
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Harness />));
+    await settle();
+
+    act(() => callReveal({ kind: 'session', laneId: '', key }));
+    await settle();
+    expect(pickProject).toHaveBeenCalledWith('Codealong');
+    expect(setSelectedKey).toHaveBeenLastCalledWith(`${homeLane.id}::${key}`);
+  });
 });
