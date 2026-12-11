@@ -59,7 +59,9 @@ pub struct Crossing {
     /// The question's id in the bot's conversation.
     pub ask: String,
     pub at: i64,
-    /// The boundary groups it would leave, each named on the question.
+    /// The boundary groups it would leave, each named on the question (`group`, one, as the first
+    /// builds that asked wrote it).
+    #[serde(alias = "group", deserialize_with = "names")]
     pub groups: Vec<String>,
     /// The sessions inside whose work it would take out, latest first (`bots::crossing`).
     pub sessions: Vec<String>,
@@ -75,15 +77,53 @@ pub struct Crossing {
 }
 
 /// An account a bot's session would start on, with the model and effort its pick gave it (a
-/// routing group's member's), which a start where you said keeps.
+/// routing group's member's), which a start where you said keeps. Read from its name alone too,
+/// as the first builds that asked wrote it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", from = "Written")]
 pub struct On {
     pub account: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+}
+
+/// `On` as a file has it: written whole, or, by the first builds that asked, its account's name.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Written {
+    Name(String),
+    Whole {
+        account: String,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        effort: Option<String>,
+    },
+}
+
+impl From<Written> for On {
+    fn from(w: Written) -> On {
+        match w {
+            Written::Name(account) => On { account, ..On::default() },
+            Written::Whole { account, model, effort } => On { account, model, effort },
+        }
+    }
+}
+
+/// Group names as a file has them: a list, or one name, as the first builds that asked wrote it.
+fn names<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Names {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match Names::deserialize(d)? {
+        Names::One(name) => vec![name],
+        Names::Many(names) => names,
+    })
 }
 
 fn path_in(support: &Path, id: &str) -> PathBuf {
@@ -149,8 +189,9 @@ pub fn pinned<'a>(s: &'a Schedule, st: &State) -> Cow<'a, Schedule> {
 }
 
 /// The session you said where to start has started, or couldn't (`started`: its run says why):
-/// what you said is done with, so a start that failed asks you again, rather than fail the same
-/// way at every message. What you let out stays let out.
+/// what you said is done with, so a start inside that failed (Keep it inside) asks you again,
+/// rather than fail the same way at every message. What you let out (Allow) stays let out: a
+/// start that failed goes again wherever the bot's next pick is, unasked, as a later start does.
 pub(crate) fn tried_in(support: &Path, id: &str, started: bool) {
     if let Err(e) = change_in(support, id, |st| st.crossing.take_if(|c| c.to.is_some()).is_some()) {
         let what = if started { "started" } else { "couldn't start" };
@@ -260,7 +301,7 @@ fn stand_in(s: &Schedule, track: &Track, support: &Path) -> Item {
 /// it yet.
 fn crossed(board: &Board, cfg: &Config, i: &Item, track: &Track, st: &State, account: &str, now: i64) -> Vec<String> {
     let qualifies = cfg.accounts.iter().find(|a| a.name == account).is_some_and(|a| crate::start::qualifies_on(Some(board), a, now));
-    let before = track.thread.clone().or_else(|| track.was.last().map(|p| p.key.clone()));
+    let before = handed_over(track).map(|(k, _)| k);
     let mut out = super::crossing(cfg, i, account, qualifies);
     if let Some(k) = before.filter(|k| !out.contains(k) && crate::boundary::account_of_key(k).is_some_and(|a| !crate::boundary::may_send(cfg, a, account, qualifies))) {
         out.insert(0, k);
@@ -313,16 +354,16 @@ pub(crate) fn question(i: &Item, track: &Track, c: &Crossing) -> voice::Entry {
     let next = schedules::next_n(track);
     let (group, outside) = (named(&c.groups), &c.outside.account);
     let inside_key = c.sessions.first().cloned().unwrap_or_default();
-    let last = super::last_session(i);
+    let last = handed_over(track).filter(|(k, _)| c.sessions.contains(k));
     let mut open: Vec<String> = i.asks.iter().filter(|a| !is_question(&a.id) && c.sessions.contains(&a.session)).map(|a| format!("- Its question to you: “{}”", a.headline())).collect();
     if let Some(st) = i.status.as_ref().filter(|st| !st.line.trim().is_empty() && c.sessions.contains(&st.session)) {
         open.push(format!("- Its status: “{}”", st.line.trim()));
     }
     let mut text = format!("Session {next} would start on {outside}, which isn't in {}.", the_groups(&c.groups));
-    match last.filter(|k| c.sessions.iter().any(|s| s.as_str() == *k)) {
-        Some(k) => {
+    match &last {
+        Some((_, n)) => {
             let take = if open.is_empty() { "." } else { ", and would take over what's open:" };
-            text.push_str(&format!(" {} ran inside it, so session {next} would be pointed to its conversation and the bot's notes{take}", numbered(i, k)));
+            text.push_str(&format!(" {} ran inside it, so session {next} would be pointed to its conversation and the bot's notes{take}", numbered(*n)));
         }
         None => text.push_str(" It would take over what a session inside it left open:"),
     }
@@ -338,7 +379,7 @@ pub(crate) fn question(i: &Item, track: &Track, c: &Crossing) -> voice::Entry {
         id: c.ask.clone(),
         title: format!("{name}'s next session would start outside {group}"),
         text,
-        n: number(i, &inside_key),
+        n: last.filter(|(k, _)| *k == inside_key).map_or_else(|| number(i, &inside_key), |(_, n)| n),
         session: inside_key,
         about: c.sessions.clone(),
         questions: vec![api::Question { question: format!("Where should session {next} start?"), header: None, options, multi_select: false, form: None }],
@@ -346,9 +387,18 @@ pub(crate) fn question(i: &Item, track: &Track, c: &Crossing) -> voice::Entry {
     }
 }
 
-/// A session of the bot's, as its number says it ("Session 5"), or "Its last session".
-fn numbered(i: &Item, key: &str) -> String {
-    match number(i, key) {
+/// The session a bot's next one is pointed to, as its runs have it (run.rs `start_prompt`), with
+/// its number among the bot's sessions.
+fn handed_over(track: &Track) -> Option<(String, u32)> {
+    match &track.thread {
+        Some(k) => Some((k.clone(), track.n.max(1))),
+        None => track.was.last().map(|p| (p.key.clone(), p.n)),
+    }
+}
+
+/// A session of the bot's by its number ("Session 5"), or "Its last session" without one.
+fn numbered(n: u32) -> String {
+    match n {
         0 => "Its last session".to_string(),
         n => format!("Session {n}"),
     }
@@ -651,6 +701,10 @@ mod tests {
         (item.kept, item.status, item.asks) = (Some("claude:kestrel:s4".into()), None, vec![]);
         assert_eq!(held(&dir, &stale, &start_on("kestrel"), NOW), Some(Held { groups: vec!["Northwind".into()] }));
         assert_eq!(state(&dir).crossing.unwrap().sessions, [INSIDE]);
+        let open = voice::open_asks(&voice::read_in(&dir, "b-1"));
+        assert!(open[0].text.starts_with("Session 6 would start on kestrel, which isn't in the boundary group Northwind. Session 5 ran inside it, so session 6 would be pointed to its conversation and the bot's notes."), "{}", open[0].text);
+        let asked = voice::read_in(&dir, "b-1").pop().unwrap();
+        assert_eq!((asked.session.as_str(), asked.n), (INSIDE, 5));
         let dir = support("no-item");
         assert!(held(&dir, &Board::default(), &start_on("kestrel"), NOW).is_some());
         assert_eq!(voice::open_asks(&voice::read_in(&dir, "b-1"))[0].title, "Security's next session would start outside Northwind");
@@ -670,6 +724,31 @@ mod tests {
         assert!(held(&dir, &board, &start_on("kestrel"), NOW + 10).is_some());
         let open = voice::open_asks(&voice::read_in(&dir, "b-1"));
         assert!(open.len() == 1 && open[0].id != ask, "asked again: {open:?}");
+    }
+
+    /// What the first builds that asked wrote (an account by its name, one group) still reads: a
+    /// question waiting is answered by its id, and one answered keeps where it starts and what
+    /// you let out.
+    #[test]
+    fn what_the_first_builds_wrote_still_reads() {
+        let dir = support("first-builds");
+        let path = path_in(&dir, "b-1");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let waiting = r#"{"crossing":{"ask":"cross-1","at":1,"group":"Northwind","sessions":["claude:kestrel-team:s5"],"outside":"kestrel","inside":"kestrel-team"}}"#;
+        std::fs::write(&path, waiting).unwrap();
+        let c = state(&dir).crossing.unwrap();
+        assert_eq!((c.groups.as_slice(), c.outside.account.as_str(), c.inside.map(|o| o.account)), (&["Northwind".to_string()][..], "kestrel", Some("kestrel-team".to_string())));
+        let mut said = Ok(());
+        change_in(&dir, "b-1", |st| {
+            said = decide(st, "cross-1", "Keep it inside · kestrel-team", "Security");
+            said.is_ok()
+        })
+        .unwrap();
+        assert!(said.is_ok() && decided(&state(&dir)) == Some("kestrel-team"));
+        let answered = r#"{"crossing":{"ask":"cross-2","at":1,"group":"Northwind","sessions":[],"outside":"kestrel","to":"kestrel"},"letOut":["claude:kestrel-team:s5"]}"#;
+        std::fs::write(&path, answered).unwrap();
+        let st = state(&dir);
+        assert_eq!((decided(&st), st.let_out.as_slice()), (Some("kestrel"), &[INSIDE.to_string()][..]));
     }
 
     /// With no boundary in play, nothing waits and nothing's asked.
