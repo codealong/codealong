@@ -93,6 +93,12 @@ chrome-devtools-mcp 1.15.0 (its npm package's `out/Default/gen/src`, and a headl
   (`#ensureContext`), so Chrome's prompt to allow it came then before this too. Started by npx,
   it was 5 to 20 s from `npm exec` to the server's node on this Mac under load (2026-12-11), each
   about 45 MB.
+- Harnesses open with `server/discover` (MCP 2026-07-28, which has no `initialize`): Claude Code
+  2.1.346 (`id: "server-discover-probe-1"`), Codex 0.177.1 and Antigravity 1.5.29, each watched
+  with a logging server on 2026-12-11. chrome-devtools-mcp 1.15.0 answers it `-32601`, though its
+  library knows the method, and they go on to `initialize` (2025-11-25, 2025-06-18 and 2025-11-25),
+  `notifications/initialized` and `tools/list`. The stand-in refuses it itself: passed on, it
+  started the server at every launch. A newer chrome-devtools-mcp that takes it needs looking at.
 - Under Codex's app-server (0.156.1 under codex-acp, 2026-12-04), each thread starts its own
   `codealong browser mcp`, a child of the app-server, in the thread's folder, with none of the
   thread's environment (no `CODEX_THREAD_ID`): its session is found by its calls
