@@ -12,7 +12,7 @@ import { openBotDialog } from './botDialog';
 import type { DeviceFilter } from './devices';
 import { groupsOf } from './groups';
 import { groupFoldsHolding, sessionGroupFoldsHolding, type useGroupPrefs } from './groupPrefs';
-import type { BoardRow } from './lanes';
+import { homeOf, type BoardRow } from './lanes';
 import { useLatest } from './latest';
 import type { useMainPrefs } from './mainPrefs';
 import { AGES } from './mainViews';
@@ -384,13 +384,13 @@ export function useMainReveal(deps: MainRevealDeps) {
   return { reveal, setScrollTo };
 }
 
-/** Resolves the lane id for a session or worktree reveal, looking up the lane holding the session
- *  when the caller only knows its key (e.g. clicking an archive toast). */
-export function revealLaneId(r: Reveal, everyLane: readonly Lane[]): string | null {
+/** Resolves the lane id for a session or worktree reveal, looking up the session's home lane
+ *  (ignoring visitor rows) when the caller only knows its key (e.g. clicking an archive toast). */
+export function revealLaneId(r: Reveal, everyLane: Lane[]): string | null {
   if (r.kind === 'worktree') return r.laneId;
   if (r.kind !== 'session') return null;
   if (r.laneId) return r.laneId;
-  return everyLane.find((l) => l.sessions.some((s) => s.key === r.key))?.id ?? '';
+  return homeOf(everyLane, r.key)?.lane.id ?? '';
 }
 
 /** Reveals a bot in Sessions: its live session when it has one, else its stand-in panel, else its
