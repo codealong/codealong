@@ -106,6 +106,30 @@ describe('Auto', () => {
     expect(pick([usage('claude', 10, 20, 100), usage('claude2', 0, 0, null)])?.account).toBe('claude');
   });
 
+  it('ignores shorter per-model window resets like Antigravity’s 5h bucket', () => {
+    const accounts: StartAccount[] = [
+      ACCOUNTS[0],
+      { name: 'antigravity', harness: 'antigravity', places: [ghostty], chosen: null, unavailable: null, defaultModel: null },
+    ];
+    const personal: RoutingGroup = { name: 'personal', strategy: 'usage', members: [{ account: 'claude', model: '' }, { account: 'antigravity', model: '' }] };
+    const ag = (weekH: number, fiveHPct: number, fiveH: number): Usage =>
+      fx.usage({
+        account: 'antigravity',
+        harness: 'antigravity',
+        meters: [
+          { ...meter('model:Gemini', 28, NOW + weekH * HOUR), model: 'Gemini' },
+          { ...meter('model:Gemini:5h', fiveHPct, NOW + fiveH * HOUR), model: 'Gemini' },
+        ],
+      });
+    const claude = usage('claude', 10, 58, 8);
+    // Claude's week resets in 8h vs Antigravity's week in 25h; Antigravity's 4h 5h window doesn't beat it.
+    expect(autoPick(accounts, [claude, ag(25, 2, 4)], NOW, null, personal)).toEqual({ account: 'claude', reason: 'reset', resetsAt: NOW + 8 * HOUR, model: null, effort: null });
+    // When Antigravity's weekly meter really resets sooner (6h), it wins with the weekly reset, not the 4h 5h reset.
+    expect(autoPick(accounts, [claude, ag(6, 2, 4)], NOW, null, personal)).toEqual({ account: 'antigravity', reason: 'reset', resetsAt: NOW + 6 * HOUR, model: null, effort: null });
+    // The 5h meter still counts toward fullness / near-limit.
+    expect(autoPick(accounts, [claude, ag(6, 95, 4)], NOW, null, personal)).toEqual({ account: 'claude', reason: 'reset', resetsAt: NOW + 8 * HOUR, model: null, effort: null });
+  });
+
   it('leaves the last room before a reset to the sessions already running there', () => {
     // At 85% of a limit, its 5-hour one too, claude2's week resetting first no longer counts:
     // claude's is the next.
