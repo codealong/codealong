@@ -179,12 +179,17 @@ interface UsageCandidate {
   buffer?: number | null;
 }
 
-/** Whether `key` is a weekly (non-session) limit whose upcoming reset Auto spends before it
- *  expires: `week` or `model:<name>`, never a shorter per-model window keyed
- *  `model:<name>:<window>` (such as Antigravity's `model:Gemini:5h`, which still counts toward
- *  fullness and caps like `session`). start/auto.rs `is_weekly_reset` has the same rule. */
-function isWeeklyReset(key: string): boolean {
-  return key === 'week' || (key.startsWith('model:') && !key.slice('model:'.length).includes(':'));
+/** Whether `m` is a weekly limit whose upcoming reset Auto spends before it expires: `week` or
+ *  a weekly `model:<name>` meter. Shorter per-model windows (Antigravity's `model:Gemini:5h`,
+ *  Codex's `"5h window, …"`) and monthly billing limits (Cursor's `"Monthly, …"`) still count
+ *  toward fullness and caps, not weekly reset ordering. start/auto.rs `is_weekly_reset` has the
+ *  same rule. */
+function isWeeklyReset(m: Meter): boolean {
+  if (m.key === 'week') return true;
+  if (!m.key.startsWith('model:')) return false;
+  if (m.key.slice('model:'.length).includes(':')) return false;
+  const w = m.window.trim().toLowerCase();
+  return w.startsWith('weekly') || w === '' || m.window === m.key;
 }
 
 function pickByUsage(candidates: UsageCandidate[], usage: Usage[], now: number): { index: number; pick: AutoPick } | null {
@@ -199,7 +204,7 @@ function pickByUsage(candidates: UsageCandidate[], usage: Usage[], now: number):
       unknown.push({ index: i, c });
       continue;
     }
-    const resets = meters.filter((m) => isWeeklyReset(m.key) && m.resetsAt !== null && m.resetsAt > now).map((m) => m.resetsAt as number);
+    const resets = meters.filter((m) => isWeeklyReset(m) && m.resetsAt !== null && m.resetsAt > now).map((m) => m.resetsAt as number);
     measured.push({
       index: i,
       name: c.name,
