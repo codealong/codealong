@@ -80,6 +80,9 @@ pub struct Cx<'a> {
     /// For each shared schedule, its time that's due and when this machine first saw it due.
     pub noticed: &'a HashMap<String, (i64, i64)>,
     pub woke_at: i64,
+    /// Whether you're asked to move session `key` to another account (agentmove.rs), which what
+    /// waits for a bot's session waits on (bots/run.rs `waits_for_a_move`).
+    pub moving: fn(&str) -> bool,
 }
 
 /// Something to do for a schedule.
@@ -294,7 +297,7 @@ impl Scheduler {
         self.last_tick = now;
         sync(&board.machines, now);
         let (Ok(file), Ok(runs), Ok(cfg)) = (load_all(), load_runs(), crate::config::current()) else { return Vec::new() };
-        let cx = Cx { cfg: &cfg, noticed: &self.noticed, woke_at: self.woke_at };
+        let cx = Cx { cfg: &cfg, noticed: &self.noticed, woke_at: self.woke_at, moving: crate::bots::run::asked_to_move };
         let (jobs, notes, noticed) = plan_in(&file, &runs, board, &self.busy, &cx, now, zone);
         for (id, due) in noticed {
             let last_due = runs.of.get(&id).and_then(|t| t.last_due);
@@ -334,7 +337,7 @@ impl Scheduler {
 #[cfg(test)]
 pub fn plan(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, now: i64, zone: &dyn Zone) -> (Vec<Job>, Vec<Note>) {
     let cfg = crate::config::Config::default();
-    let (jobs, notes, _) = plan_in(file, runs, board, busy, &Cx { cfg: &cfg, noticed: &HashMap::new(), woke_at: 0 }, now, zone);
+    let (jobs, notes, _) = plan_in(file, runs, board, busy, &Cx { cfg: &cfg, noticed: &HashMap::new(), woke_at: 0, moving: |_| false }, now, zone);
     (jobs, notes)
 }
 
@@ -449,7 +452,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
         if let Some(q) = &track.queued {
             if s.run.to == To::Command {
                 notes.push(Note::ClearQueue { id: s.id.clone(), queued: q.clone(), updated_at: s.updated_at });
-            } else if takes_waiting(board, cx.cfg, s, track, q, now) {
+            } else if takes_waiting(board, cx, s, track, q, now) {
                 jobs.push(Job::Deliver { id: s.id.clone(), queued: q.clone() });
             }
             continue;
@@ -819,10 +822,12 @@ fn follow_copy(file: &File, runs: &mut Runs, key: &str, copy: &str, moved: impl 
 }
 
 /// Whether what waits for a schedule's session goes now: once that session can take it, or after a
-/// day (to be dropped then), but not while a session taking over is starting, which would only hand
-/// it back (`deliver_queued`), writing the runs twice a look until it shows.
-fn takes_waiting(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, q: &Queued, now: i64) -> bool {
-    !starting(board, s, track) && (sends_now(board, s, track, q) || can_take(board, cfg, s, track, q) || now - q.at > DAY_MS)
+/// day (to be dropped then), but not while a session taking over is starting, nor while you're asked
+/// to move a bot's session to another account: either would only hand it back (`deliver_queued`,
+/// bots/run.rs `deliver`), writing the runs twice a look until it shows or you've answered.
+fn takes_waiting(board: &Board, cx: &Cx, s: &Schedule, track: &Track, q: &Queued, now: i64) -> bool {
+    let moving = s.bot.is_some() && crate::bots::run::waits_for_a_move(board, s, track, cx.moving);
+    !starting(board, s, track) && !moving && (sends_now(board, s, track, q) || can_take(board, cx.cfg, s, track, q) || now - q.at > DAY_MS)
 }
 
 /// What a run that waited for its session does, given the step the session would have it take: it
@@ -2290,7 +2295,7 @@ mod tests {
         let cfg = crate::config::Config { accounts: vec![account], ..crate::config::Config::default() };
         let held = Session { live: true, status: Status::Needs, pid: Some(3_999_999), turn_ended: Some(now - 60_000), excerpt: Some(format!("{}“Review 12”", crate::model::HELD_MESSAGE)), ..Session::new(crate::model::Harness::Claude, "atlas", "abc") };
         let at = Board { lanes: vec![lane("/r", vec![held.clone()])], ..board() };
-        let cx = Cx { cfg: &cfg, noticed: &HashMap::new(), woke_at: 0 };
+        let cx = Cx { cfg: &cfg, noticed: &HashMap::new(), woke_at: 0, moving: |_| false };
         let goes = |prompt: &str| {
             let s = Schedule { run: Run { to: To::Session, session: held.key.clone(), prompt: prompt.into(), ..Run::default() }, ..schedule("a", When::Fired) };
             let queued = Track { queued: Some(Queued { at: now - 1000, why: vec!["8:00".into()], ..Queued::default() }), ..armed(now - DAY_MS) };
@@ -2344,6 +2349,34 @@ mod tests {
         // Once its start has shown, it goes.
         let shown = Track { runs: Vec::new(), ..track };
         assert_eq!(plan(&file, &runs(shown), &board(), &HashSet::new(), now, &z).0, vec![Job::Deliver { id: "a".into(), queued: waited }]);
+    }
+
+    /// Nor is what waits for a bot's session taken while you're asked to move that session to
+    /// another account: bots/run.rs `deliver` would hand it back, writing the runs twice at every
+    /// look for as long as the question stays open (all night, once).
+    #[test]
+    fn what_waits_for_a_bots_session_isnt_taken_while_a_move_is_asked() {
+        let z = Fake::utc();
+        let now = ms(&z, 2026, 10, 20, 9, 0);
+        let bot = crate::bots::Bot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), ..Default::default() };
+        let s = crate::bots::schedule(&bot);
+        let stopped = Session { status: Status::Needs, live: false, ..Session::new(crate::model::Harness::Claude, "claude2", "s") };
+        let at = Board { lanes: vec![lane("/r", vec![stopped])], ..board() };
+        let waited = Queued { at: now - 1000, why: vec!["Its watch found 1 new".into()], messages: vec!["Look".into()], ..Queued::default() };
+        let track = |q: &Queued| Track { thread: Some("claude:claude2:s".into()), queued: Some(q.clone()), ..armed(now - DAY_MS) };
+        let file = File { schedules: vec![s], ..File::default() };
+        let cfg = crate::config::Config::default();
+        let jobs = |q: &Queued, moving: fn(&str) -> bool| {
+            let runs = Runs { of: [("b-1".to_string(), track(q))].into(), ..Runs::default() };
+            plan_in(&file, &runs, &at, &HashSet::new(), &Cx { cfg: &cfg, noticed: &HashMap::new(), woke_at: 0, moving }, now, &z).0
+        };
+        assert!(jobs(&waited, |k| k == "claude:claude2:s").is_empty());
+        // Nor once it has waited a day: it goes once you've answered, not dropped meanwhile.
+        let day_old = Queued { at: now - DAY_MS - 1, ..waited.clone() };
+        assert!(jobs(&day_old, |k| k == "claude:claude2:s").is_empty());
+        // A move asked for another session holds nothing back.
+        assert_eq!(jobs(&waited, |k| k == "claude:claude2:other"), vec![Job::Deliver { id: "b-1".into(), queued: waited.clone() }]);
+        assert_eq!(jobs(&waited, |_| false), vec![Job::Deliver { id: "b-1".into(), queued: waited }]);
     }
 
     #[test]
@@ -2830,7 +2863,7 @@ mod tests {
         fn plan_at(s: &Schedule, runs: &Runs, b: &Board, noticed: &HashMap<String, (i64, i64)>, woke_at: i64, now: i64) -> (Vec<Job>, Vec<Note>, Vec<(String, i64)>) {
             let mut cfg = crate::config::Config::default();
             cfg.accounts = vec![crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }];
-            plan_in(&File { schedules: vec![s.clone()], ..File::default() }, runs, b, &HashSet::new(), &Cx { cfg: &cfg, noticed, woke_at }, now, &Fake::utc())
+            plan_in(&File { schedules: vec![s.clone()], ..File::default() }, runs, b, &HashSet::new(), &Cx { cfg: &cfg, noticed, woke_at, moving: |_| false }, now, &Fake::utc())
         }
 
         fn fire(why: &str, said: &str, due: i64) -> Vec<Job> {
