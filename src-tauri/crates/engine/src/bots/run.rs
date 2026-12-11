@@ -98,12 +98,12 @@ pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, t
 
 /// Whether you're asked to move the bot's session to another account (bots/switch.rs), as `asked`
 /// says of a session: what's sent to it waits for your answer.
-fn waits_for_a_move(board: &Board, s: &Schedule, track: &Track, asked: impl Fn(&str) -> bool) -> bool {
+pub(crate) fn waits_for_a_move(board: &Board, s: &Schedule, track: &Track, asked: impl Fn(&str) -> bool) -> bool {
     runner::target(board, s, Some(track)).is_some_and(|key| asked(&key))
 }
 
 /// Whether a move waits on you for session `key` (agentmove.rs).
-fn asked_to_move(key: &str) -> bool {
+pub(crate) fn asked_to_move(key: &str) -> bool {
     crate::agentmove::pending_for(key).is_some()
 }
 
