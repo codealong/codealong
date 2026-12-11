@@ -628,7 +628,7 @@ fn dismiss_ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Bo
         bail!("That ask of {}'s isn't open any more: it's already answered or dismissed.", bot.name)
     };
     // Codealong's question whether its next session may cross a boundary is yours alone, and its
-    // dismissal drops what waited on it, which the bot isn't told of (cross.rs).
+    // dismissal keeps what waited on it waiting, which the bot isn't told of (cross.rs).
     if cross::is_question(&asked.id) {
         if by.is_some() {
             bail!("That question is Codealong's, asking your user where {}'s next session starts: only they answer or dismiss it.", bot.name);

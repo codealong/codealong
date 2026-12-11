@@ -83,8 +83,8 @@ pub struct Cx<'a> {
     /// Whether you're asked to move session `key` to another account (agentmove.rs), which what
     /// waits for a bot's session waits on (bots/run.rs `waits_for_a_move`).
     pub moving: fn(&str) -> bool,
-    /// Whether bot `id` asks you whether its next session may start outside a boundary group
-    /// (bots/cross.rs), which what waits for it waits on, for a day.
+    /// Whether what waits for bot `id` stays put, for a day: it asks you whether its next session
+    /// may start outside a boundary group, or you dismissed that question (bots/cross.rs).
     pub crossing: fn(&str) -> bool,
 }
 
@@ -300,7 +300,7 @@ impl Scheduler {
         self.last_tick = now;
         sync(&board.machines, now);
         let (Ok(file), Ok(runs), Ok(cfg)) = (load_all(), load_runs(), crate::config::current()) else { return Vec::new() };
-        let cx = Cx { cfg: &cfg, noticed: &self.noticed, woke_at: self.woke_at, moving: crate::bots::run::asked_to_move, crossing: crate::bots::cross::asking };
+        let cx = Cx { cfg: &cfg, noticed: &self.noticed, woke_at: self.woke_at, moving: crate::bots::run::asked_to_move, crossing: crate::bots::cross::holding };
         let (jobs, notes, noticed) = plan_in(&file, &runs, board, &self.busy, &cx, now, zone);
         for (id, due) in noticed {
             let last_due = runs.of.get(&id).and_then(|t| t.last_due);
