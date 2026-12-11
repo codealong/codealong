@@ -746,6 +746,27 @@ pub(super) fn note_talking(engine: &Handle, c: &Call, key: &str) {
     }
 }
 
+/// What you write to a bot's session goes in its conversation as yours (bots/voice.rs), whether
+/// it's sent or resumes the session on it: the bot, and when you sent it, taken before it goes,
+/// since a resume writes its prompt a moment on. Nothing for an agent's message or another
+/// device's, for nothing written, or for a session that isn't its bot's now.
+pub(super) struct ToBot(Option<(crate::model::SessionBot, i64)>);
+
+impl ToBot {
+    pub(super) fn of(engine: &Handle, from: &From, key: &str, text: &str) -> ToBot {
+        let yours = talks(from) == Some(true) && !text.trim().is_empty();
+        ToBot(yours.then(|| engine.read(|b| crate::bots::voice::speaks_for(b, key))).flatten().map(|bot| (bot, crate::util::now_ms())))
+    }
+
+    /// Notes `text` in the bot's conversation, in Codealong's data folder `support`, once it went:
+    /// not when its app only opened with it to paste.
+    pub(super) fn went(self, support: &std::path::Path, key: &str, text: &str, sent: &send::Sent) {
+        if let (Some((bot, at)), false) = (self.0, sent.opened) {
+            crate::bots::voice::heard(support, &bot, key, text, at);
+        }
+    }
+}
+
 /// Whether a message from `from` makes a helper yours (true), gives it back to its agent
 /// (false), or changes nothing (`note_talking`).
 pub(super) fn talks(from: &From) -> Option<bool> {
@@ -811,9 +832,7 @@ pub(super) fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
     let suggested = matches!(c.from, From::Here | From::Phone) && engine.read(|b| b.session(key).and_then(|(_, s)| s.suggestions.as_ref()).is_some_and(|sg| sg.replies.iter().any(|r| r.trim() == p.text.trim())));
     let intended_pending = matches!(sender, send::Sender::Side(_)).then(|| crate::side::copy_pending_id(key, &p.side)).flatten();
     let side_sender = sender.clone();
-    // What you write to a bot's session goes in its conversation (bots/voice.rs), as of now: its
-    // prompt can be written long after, by a resume.
-    let to_bot = (talks(c.from) == Some(true)).then(|| (engine.read(|b| crate::bots::voice::speaks_for(b, key)), crate::util::now_ms()));
+    let to_bot = ToBot::of(engine, c.from, key, &p.text);
     let (mut sent, answered_question) = dispatch_side_or_send(
         || try_answer_question_from_side(engine, c, key, &p.text, &side_sender, intended_pending.as_deref()),
         || crate::outbox::send_or_hold(engine, key, &p.text, sender, p.now).map_err(words),
@@ -828,9 +847,7 @@ pub(super) fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
         }
     }
     note_talking(engine, c, key);
-    if let (Some((Some(bot), at)), false) = (&to_bot, sent.opened) {
-        crate::bots::voice::heard(bot, key, &p.text, *at);
-    }
+    to_bot.went(&crate::config::support_dir(), key, &p.text, &sent);
     if matches!(c.from, From::Device | From::Phone) && sent.opened {
         return Err(format!("It needs someone at this device: {}", sent.message));
     }

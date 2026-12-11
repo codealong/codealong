@@ -4,13 +4,16 @@ use super::*;
 
 /// Goes on with a session that isn't running where it says (`start::resume`), answering how it
 /// went as a send does, out of the archive as a send takes it. Where its harness copied it (a
-/// background job's), the copy takes its place, as a move's does.
+/// background job's), the copy takes its place, as a move's does. What you wrote goes in its
+/// bot's conversation as a send's does (`ToBot`).
 pub(super) fn resume(engine: &Handle, c: &Call) -> Result<Value, String> {
     let key = c.session()?;
     let p: params::Resume = c.read()?;
     unarchive_to_send(engine, c, key);
+    let to_bot = ToBot::of(engine, c.from, key, &p.prompt);
     let board = engine.board();
     let resumed = crate::start::resume(&board, &*cfg()?, key, &p.resume, &p.prompt, &sender_of(c.from)).map_err(words)?;
+    to_bot.went(&crate::config::support_dir(), key, &p.prompt, &resumed.sent);
     if !p.prompt.trim().is_empty() {
         note_talking(engine, c, resumed.key.as_deref().unwrap_or(key));
     }
