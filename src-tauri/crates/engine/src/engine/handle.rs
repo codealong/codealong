@@ -76,6 +76,19 @@ impl Handle {
                         guard.archived = next_archived;
                     }
                     let _ = reply.send(1);
+                } else if let Msg::Own(keys, reply) = msg {
+                    if let Ok(mut guard) = p.write() {
+                        let mut full = (*guard.board).clone();
+                        for lane in &mut full.lanes {
+                            for s in &mut lane.sessions {
+                                if keys.iter().any(|k| k == &s.key) {
+                                    s.helper = None;
+                                }
+                            }
+                        }
+                        guard.board = Arc::new(full);
+                    }
+                    let _ = reply.send(1);
                 }
             }
         });

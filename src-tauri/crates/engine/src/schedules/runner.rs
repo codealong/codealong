@@ -1015,7 +1015,7 @@ pub fn run(engine: &Handle, job: Job) {
             }
         }
         Job::Retire { id, key } => {
-            let failed = mark_done(engine, &key).err();
+            let failed = crate::actions::retire_session(engine, &key).err();
             let noted = change_runs(|r| retired(r, &id, &key, failed));
             if let Err(e) = noted {
                 eprintln!("codealong: couldn't note schedule {id}'s retired session: {e:#}");
@@ -1035,8 +1035,8 @@ pub fn run(engine: &Handle, job: Job) {
     }
 }
 
-/// Marks a bot's session done as Mark as done does (it closes where Codealong can close it, and is
-/// marked seen and archived), once another has taken its place or its bot is deleted.
+/// Marks a deleted bot's session done as Mark as done does (it closes where Codealong can close
+/// it, is marked seen and archived, and sorts its helpers since the bot is gone).
 fn mark_done(engine: &Handle, key: &str) -> std::result::Result<(), String> {
     let done = codealong_peer::api::params::Done { stop: true, archive: true, ..Default::default() };
     crate::actions::local(engine, &crate::actions::From::Here, codealong_peer::api::SESSION_DONE, key, done).map(|_| ())
@@ -1756,13 +1756,15 @@ fn fire_in(engine: &Handle, s: &Schedule, track: &Track, cfg: &crate::config::Co
     })
 }
 
-/// A bot's session started afresh (`Run::fresh_after`) takes the place of the one before, which is
-/// archived: its notes carry what that one knew, and nothing else would take the old one off your
-/// lists, where it would show as a session of yours once the new one is its bot's.
+/// A bot's session started afresh (`Run::fresh_after` or `bot fresh`) takes the place of the one
+/// before, which is archived: its notes carry what that one knew, and nothing else would take the
+/// old one off your lists, where it would show as a session of yours once the new one is its bot's.
+/// Leaves the old session's helpers untouched (`actions::retire_session`) so they transfer to the
+/// new session via `schedules::successor` rather than being archived or made yours.
 pub(crate) fn retire(engine: &Handle, s: &Schedule, before: Option<&str>, rec: &mut RunRecord) {
     let Some(before) = before.filter(|_| hands_over(s) && rec.outcome == Outcome::Started) else { return };
     if rec.session.as_deref().is_some_and(|k| k != before) {
-        if let Err(why) = mark_done(engine, before) {
+        if let Err(why) = crate::actions::retire_session(engine, before) {
             rec.said.push_str(&format!(" The session before it couldn't be marked done, so it's left a session of yours: {why}"));
         }
     }
