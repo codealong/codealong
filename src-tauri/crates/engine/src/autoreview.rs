@@ -248,6 +248,11 @@ fn made_way(r: &Round) -> bool {
 /// doesn't list the PR yet is waited for, to review it (`reviewer_of`): each machine reads GitHub
 /// at its own times, and one may not have read it yet.
 const LISTS_WITHIN_MS: i64 = 5 * 60_000;
+/// How long a machine that holds a PR by rule 2 or 3 has to start a round of its commit before
+/// the next machine in line takes over (`reviewer_of`): covers GitHub polling (`ghpoll.rs`), the
+/// settle wait on new commits (`QUIET_MS`), and starting the reviewer, with margin so a healthy
+/// first choice isn't preempted (as `schedules::machines::TAKE_OVER_MS` does for schedules).
+const TAKE_OVER_MS: i64 = 15 * 60_000;
 /// How much later than Codealong's clock GitHub may date a review Codealong submitted, which
 /// GitHub dates before Codealong hears it went (`back_with_you`): the clocks' difference, with
 /// little room for a review of yours given just after.
@@ -1084,6 +1089,12 @@ fn has_checkout(lanes: &[Lane], pr: &PrItem) -> bool {
 ///    haven't tried its commit. A machine around that comes before this one and doesn't list the
 ///    PR yet is waited for, a while from when your review was asked for: each machine reads GitHub
 ///    at its own times.
+///
+/// If the machine holding the PR by rule 2 or 3 hasn't started a round of the commit within
+/// `TAKE_OVER_MS` of when it became due (the PR's latest update, review request, author reply, or
+/// the sticky reviewer's last completed round), the turn moves down the line by one machine per
+/// `TAKE_OVER_MS` (as `schedules::machines::turn` does), until one starts a round and claims it by
+/// rule 1.
 pub fn reviewer_of<'a>(pr: &PrItem, mine: &SharedReview, machines: &'a Machines, now: i64) -> Option<(&'a Machine, Option<&'a codealong_peer::pr::AutoReview>)> {
     let me = machines.me.as_ref()?;
     let head = pr.head_oid.as_deref()?;
@@ -1130,34 +1141,39 @@ pub fn reviewer_of<'a>(pr: &PrItem, mine: &SharedReview, machines: &'a Machines,
     if at_head(mine).is_some_and(|(state, _)| state == ClaimState::Failed) {
         return None;
     }
-    // 2. The machine whose review got done last, of those around that would review it now and
-    // haven't tried its commit, which they wouldn't again by themselves. A strained machine yields
-    // the follow-up commit whenever any non-strained candidate can review it.
+    // 2 & 3. Order the eligible machines around that would review it and haven't tried its commit:
+    // the machine whose review got done last goes first (unless it is strained while another
+    // candidate isn't), then the rest by `shared::place` (waiting a while for one ahead that
+    // doesn't list the PR yet). If the holder doesn't start a round of the commit within
+    // `TAKE_OVER_MS`, the turn advances down the line (as `schedules::machines::turn` does).
     let tried = |s: &SharedReview| at_head(s).is_some_and(|(state, _)| state == ClaimState::Failed);
     let eligible = |x: &&Seat<'_, '_>| x.around && x.said.would && !tried(x.said);
     let any_unstrained = seats.iter().any(|x| eligible(&x) && !shared::strained(x.load));
-    let last = seats
+    let sticky = seats
         .iter()
         .filter(|x| eligible(x) && (!any_unstrained || !shared::strained(x.load)))
-        .filter_map(|x| Some(((x.said.last_done?, std::cmp::Reverse(x.key)), x.machine)))
+        .filter_map(|x| Some(((x.said.last_done?, std::cmp::Reverse(x.key)), x.key)))
         .max_by(|a, b| a.0.cmp(&b.0));
-    if let Some((_, m)) = last {
-        return m.map(shown);
-    }
-    // 3. The first in line that would review it and hasn't tried its commit, waiting a while for
-    // one ahead that doesn't list the PR yet.
+    let sticky_key = sticky.map(|(_, k)| k);
+    let sticky_done = sticky.map(|((at, _), _)| at);
     let asked = pr.requested_at.unwrap_or(pr.updated_at);
-    let mut line: Vec<((bool, Rank, LoadLevel, &str), Option<&'a Machine>)> = seats.iter().filter(eligible).map(|x| (shared::place(x.rank, x.load, x.key), x.machine)).collect();
+    let mut line: Vec<((bool, (bool, Rank, LoadLevel, &str)), Option<&'a Machine>)> = seats
+        .iter()
+        .filter(eligible)
+        .map(|x| ((sticky_key != Some(x.key), shared::place(x.rank, x.load, x.key)), x.machine))
+        .collect();
     let mine_place = shared::place(me.rank, me.load, &me.key);
     line.extend(
         machines
             .others
             .iter()
             .filter(|m| m.around(now) && m.rank.runs_locally() && m.pr(&pr.key).is_none() && shared::place(m.rank, m.load, &m.key) < mine_place && now - asked < LISTS_WITHIN_MS)
-            .map(|m| (shared::place(m.rank, m.load, &m.key), Some(m))),
+            .map(|m| ((true, shared::place(m.rank, m.load, &m.key)), Some(m))),
     );
     line.sort_by(|a, b| a.0.cmp(&b.0));
-    line.into_iter().next()?.1.map(shown)
+    let since = pr.updated_at.max(pr.requested_at.unwrap_or(0)).max(reply.unwrap_or(0)).max(sticky_done.unwrap_or(0));
+    let k = if since > 0 { ((now - since).max(0) / TAKE_OVER_MS) as usize } else { 0 };
+    line.get(k.min(line.len().saturating_sub(1)))?.1.map(shown)
 }
 
 /// What this machine's reviews of a PR come to, for which of your machines reviews it
@@ -1750,7 +1766,7 @@ mod tests {
             mine: false,
             review_requested: true,
             requested_by: None,
-            requested_at: Some(n as i64),
+            requested_at: Some(NOW - 60_000 + n as i64),
             reviewers_asked: Vec::new(),
             snoozed_until: None, snoozed_wake: None,
             nudge: false,
@@ -1769,7 +1785,7 @@ mod tests {
             deletions: 0,
             changed_files: 1,
             created_at: 0,
-            updated_at: 0,
+            updated_at: NOW - 60_000,
             merged_at: None,
             closed_at: None,
             lanes: Vec::new(),
@@ -2247,7 +2263,7 @@ mod tests {
 
     /// PR `n` of yours at `head`, opened by `MAKER`.
     fn mine(n: u64, head: &str) -> PrItem {
-        PrItem { mine: true, author: Some("gwen".into()), review_requested: false, primary: Some(MAKER.into()), ..pr(n, head) }
+        PrItem { mine: true, author: Some("gwen".into()), review_requested: false, requested_at: None, primary: Some(MAKER.into()), ..pr(n, head) }
     }
 
     /// Reviews of your own PRs on, and nothing else.
@@ -5417,6 +5433,100 @@ mod tests {
         let book_running_strained = peer(STUDIO, "Book", Rank::First, Some(Strained), vec![(p.clone(), true, round("reviewing", HEAD, NOW - 60_000))]);
         assert_eq!(named(reviewer(&p, Some(&running_head), true, &me(STUDIO, Rank::First, Some(Strained), vec![mini_busy]), NOW)), None);
         assert_eq!(named(reviewer(&p, None, true, &me(LAPTOP, Rank::Backup, Some(Busy), vec![book_running_strained]), NOW)), Some(("Book".into(), Some(HEAD.into()))));
+    }
+
+    #[test]
+    fn a_machine_that_doesnt_start_gives_way_to_the_next_in_line() {
+        // Rule 2 (sticky last reviewer) doesn't start a round of the new commit: after TAKE_OVER_MS
+        // the next machine in line takes over, and both machines agree so neither duplicates it.
+        let pushed = NOW;
+        let p = PrItem { updated_at: pushed, ..mine(7, NEXT) };
+        let prev_done = pushed - 2 * 60 * 60_000;
+        let studio_stuck = studio(Rank::First, vec![(p.clone(), true, round("kept", HEAD, prev_done))]);
+        let studio_track = Tracked { rounds: vec![Round::new(HEAD, ReviewStage::Kept, prev_done)], ..Tracked::default() };
+        let laptop_peer = Machine { key: LAPTOP.into(), name: "Laptop".into(), ..studio(Rank::Backup, vec![(p.clone(), true, None)]) };
+        let from_studio = Machines { me: Some(shared::Me { key: STUDIO.into(), rank: Rank::First, load: None }), others: vec![laptop_peer] };
+
+        let before = pushed + TAKE_OVER_MS - 1;
+        assert_eq!(named(reviewer(&p, None, true, &machines(Rank::Backup, vec![studio_stuck.clone()]), before)), Some(("Studio".into(), Some(HEAD.into()))));
+        assert_eq!(named(reviewer(&p, Some(&studio_track), true, &from_studio, before)), None);
+
+        let after = pushed + TAKE_OVER_MS;
+        assert_eq!(named(reviewer(&p, None, true, &machines(Rank::Backup, vec![studio_stuck.clone()]), after)), None, "backup takes over once the sticky machine hasn't started");
+        assert_eq!(named(reviewer(&p, Some(&studio_track), true, &from_studio, after)), Some(("Laptop".into(), None)), "the sticky machine agrees it's the backup's turn");
+
+        // Rule 3 (no prior rounds): a first choice that lists the PR with would=true and never
+        // starts also gives way to the backup after TAKE_OVER_MS, with both machines agreeing.
+        let fresh = PrItem { requested_at: Some(pushed), updated_at: pushed, ..pr(7, HEAD) };
+        let first_stuck = studio(Rank::First, vec![(fresh.clone(), true, None)]);
+        let backup_peer = Machine { key: LAPTOP.into(), name: "Laptop".into(), ..studio(Rank::Backup, vec![(fresh.clone(), true, None)]) };
+        let from_first = Machines { me: Some(shared::Me { key: STUDIO.into(), rank: Rank::First, load: None }), others: vec![backup_peer] };
+        assert_eq!(named(reviewer(&fresh, None, true, &machines(Rank::Backup, vec![first_stuck.clone()]), before)), Some(("Studio".into(), None)));
+        assert_eq!(named(reviewer(&fresh, None, true, &machines(Rank::Backup, vec![first_stuck]), after)), None);
+        assert_eq!(named(reviewer(&fresh, None, true, &from_first, after)), Some(("Laptop".into(), None)));
+
+        // Three machines advance one slot per TAKE_OVER_MS and stay on the last in line.
+        const DEN: &str = "cc33";
+        let sticky_backup = studio(Rank::Backup, vec![(p.clone(), true, round("kept", HEAD, prev_done))]);
+        let den_first = Machine { key: DEN.into(), name: "Den".into(), ..studio(Rank::First, vec![(p.clone(), true, None)]) };
+        let three = machines(Rank::Backup, vec![sticky_backup, den_first]);
+        assert_eq!(named(reviewer(&p, None, true, &three, before)), Some(("Studio".into(), Some(HEAD.into()))));
+        assert_eq!(named(reviewer(&p, None, true, &three, after)), Some(("Den".into(), None)));
+        assert_eq!(named(reviewer(&p, None, true, &three, pushed + 2 * TAKE_OVER_MS)), None);
+        assert_eq!(named(reviewer(&p, None, true, &three, pushed + 9 * TAKE_OVER_MS)), None);
+
+        // Rule 1 never times out: a round under way or done at NEXT stays with its machine hours
+        // later, whether on the original machine or on the backup that took over.
+        let studio_running = studio(Rank::First, vec![(p.clone(), true, round("reviewing", NEXT, pushed + 60_000))]);
+        let studio_done = studio(Rank::First, vec![(p.clone(), true, round("kept", NEXT, pushed + 120_000))]);
+        let hours = pushed + 5 * TAKE_OVER_MS;
+        assert_eq!(named(reviewer(&p, None, true, &machines(Rank::Backup, vec![studio_running]), hours)), Some(("Studio".into(), Some(NEXT.into()))));
+        assert_eq!(named(reviewer(&p, None, true, &machines(Rank::Backup, vec![studio_done]), hours)), Some(("Studio".into(), Some(NEXT.into()))));
+        let laptop_running = Tracked { rounds: vec![Round::new(NEXT, ReviewStage::Reviewing, after)], ..Tracked::default() };
+        assert_eq!(named(reviewer(&p, Some(&laptop_running), true, &machines(Rank::Backup, vec![studio_stuck.clone()]), hours)), None);
+        let laptop_running_peer = Machine { key: LAPTOP.into(), name: "Laptop".into(), ..studio(Rank::Backup, vec![(p.clone(), true, round("reviewing", NEXT, after))]) };
+        let from_studio_after = Machines { me: Some(shared::Me { key: STUDIO.into(), rank: Rank::First, load: None }), others: vec![laptop_running_peer] };
+        assert_eq!(named(reviewer(&p, Some(&studio_track), true, &from_studio_after, hours)), Some(("Laptop".into(), Some(NEXT.into()))));
+
+        // Overtaken earlier round: if the sticky machine finished HEAD after NEXT was pushed, its
+        // TAKE_OVER_MS window starts when HEAD finished, not when NEXT was pushed.
+        let finished_late = pushed + 10 * 60_000;
+        let overtaken = studio(Rank::First, vec![(p.clone(), true, round("kept", HEAD, finished_late))]);
+        assert_eq!(named(reviewer(&p, None, true, &machines(Rank::Backup, vec![overtaken.clone()]), after)), Some(("Studio".into(), Some(HEAD.into()))));
+        assert_eq!(named(reviewer(&p, None, true, &machines(Rank::Backup, vec![overtaken]), finished_late + TAKE_OVER_MS)), None);
+
+        // An author reply on an already-reviewed head also hands off after TAKE_OVER_MS if the
+        // sticky reviewer doesn't start a reply round.
+        let replied = PrItem { updated_at: pushed, ..author_replied(pushed) };
+        let studio_old = studio(Rank::First, vec![(replied.clone(), true, round("posted", HEAD, prev_done))]);
+        assert_eq!(named(reviewer(&replied, None, true, &machines(Rank::Backup, vec![studio_old.clone()]), before)), Some(("Studio".into(), Some(HEAD.into()))));
+        assert_eq!(named(reviewer(&replied, None, true, &machines(Rank::Backup, vec![studio_old]), after)), None);
+
+        // End-to-end own PR with imported rounds: owner waits while the sticky peer holds NEXT,
+        // then starts the review locally once TAKE_OVER_MS passes without the peer starting.
+        let maker = Session { status: Status::Idle, last_activity: pushed, ..fixtures::session(MAKER) };
+        let mut r = Reviewer {
+            store: Store {
+                prs: BTreeMap::from([(
+                    "o/r#7".to_string(),
+                    Tracked { rounds: vec![Round { from: Some("Studio".into()), ..Round::new(HEAD, ReviewStage::Kept, prev_done) }], ..Tracked::default() },
+                )]),
+            },
+            ..Reviewer::default()
+        };
+        let board_at = |now: i64, store: &Store| {
+            let mut b = board(vec![p.clone()], vec![maker.clone()]);
+            b.lanes[0].repo_slug = Some("o/r".into());
+            b.machines = std::sync::Arc::new(machines(Rank::Backup, vec![studio_stuck.clone()]));
+            apply(&mut b.prs, store, &own(), &Default::default(), &Default::default(), &b.lanes, &b.machines, now);
+            b
+        };
+        let b_wait = board_at(pushed, &r.store);
+        assert_eq!(b_wait.prs[0].auto_review.as_ref().and_then(|a| a.machine.as_deref()), Some("Studio"));
+        assert!(r.due(&b_wait, &own(), pushed).is_empty());
+        let b_take = board_at(after, &r.store);
+        assert_eq!(b_take.prs[0].auto_review.as_ref().and_then(|a| a.machine.as_deref()), None);
+        assert_eq!(kinds(&r.due(&b_take, &own(), after)), ["review 7 2222222 since Some(\"1111111\") by auto"]);
     }
 
     #[test]
