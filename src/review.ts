@@ -263,14 +263,25 @@ export function suggestWords(v: Verdict): string {
   return { approve: 'Suggests approving', 'request-changes': 'Suggests changes', comment: 'Suggests a comment' }[v];
 }
 
+/** What the line over a PR's box says, `reviewLineWords`. */
+export interface ReviewLineWords {
+  icon: string;
+  says: string;
+  busy: boolean;
+  approved: string | null;
+  agent: string | null;
+  since: string | null;
+}
+
 /** The line over a PR's box (PrBox.tsx): where its review stands. Once you've reviewed it, your
  *  last review leads (prStatus.ts `yourReview`): of the commit the PR's at, it says so, and of an
  *  earlier one, `since` is that commit, whose changes since the line offers. The agent's round is
  *  then `agent`, for the line's title, and your draft review on GitHub follows yours. Without one,
- *  it's an agent's round and your draft together, else that there's none yet. `busy` while an
- *  agent reviews. `approved` is the commit the agent approved before the round the line is of
- *  (the round's own suggestion says the rest), where your review doesn't lead. */
-export function reviewLineWords(pr: Pick<PrItem, 'autoReview' | 'mine' | 'lastReview' | 'headOid'>, draft: Draft | null): { icon: string; says: string; busy: boolean; approved: string | null; agent: string | null; since: string | null } {
+ *  it's an agent's round and your draft together, or your draft alone. With none of them there's
+ *  no line, rather than one saying there's no review (its Reviews tab says what's there). `busy`
+ *  while an agent reviews. `approved` is the commit the agent approved before the round the line
+ *  is of (the round's own suggestion says the rest), where your review doesn't lead. */
+export function reviewLineWords(pr: Pick<PrItem, 'autoReview' | 'mine' | 'lastReview' | 'headOid'>, draft: Draft | null): ReviewLineWords | null {
   const r = pr.autoReview;
   const yours = draft ? `your draft review${draft.count > 0 ? `, ${commentsWord(draft.count)}` : ''}` : null;
   const agent = r ? autoReviewWords(r, draft ? { draft: true, submitted: null } : undefined) : null;
@@ -286,7 +297,7 @@ export function reviewLineWords(pr: Pick<PrItem, 'autoReview' | 'mine' | 'lastRe
     return { icon: agent.icon, says: yours && r.stage === 'drafted' ? `${agent.says}: ${yours}` : agent.says, busy, approved, agent: null, since: null };
   }
   if (yours) return { icon: 'note', says: yours[0].toUpperCase() + yours.slice(1), busy: false, approved: null, agent: null, since: null };
-  return { icon: 'eye', says: pr.mine ? 'No agent review of your PR' : 'No review of yours yet', busy: false, approved: null, agent: null, since: null };
+  return null;
 }
 
 /** What Approve says on hover where you approved the commit the PR's at (prStatus.ts

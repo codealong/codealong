@@ -2176,6 +2176,8 @@ rebased or force-pushed since, there's nothing to compare (the pill says Rewritt
 Changes shows every change, saying why. In the PRs view and the PR's header, a PR that asks for
 your review after you gave one reads Re-review, its tooltip saying what yours was and whether
 commits came since, ahead of Ready to merge where your earlier approval is what has it ready.
+A PR with no review to speak of (none of yours, no agent's and no draft) has no line over its box
+at all, rather than one saying so.
 
 #### Settings for one repo, and its team's
 

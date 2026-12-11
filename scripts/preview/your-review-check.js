@@ -3,8 +3,9 @@
 // commit reads Re-review in its row, ahead of Ready to merge; its box's line leads with your
 // approval and a pill says how many commits came since, which shows what they changed under
 // Changes, where a switch goes back to all of it; a PR whose commit you approved says so, and
-// Approve reads Approved, stepped back, the agent's suggestion gone; approving a PR shows that
-// at once; and a branch rewritten since your review says so, and Changes shows all of it.
+// Approve reads Approved, stepped back, the agent's suggestion gone; a PR nobody has reviewed
+// has no line; approving one shows that at once; and a branch rewritten since your review says
+// so, and Changes shows all of it.
 // @fixture-run: scripts/preview.sh prs '' scripts/preview/your-review-check.js
 (function () {
   ['codealong.prPanelMax', 'codealong.prDetailsOpen'].forEach(function (k) { localStorage.removeItem(k); });
@@ -101,9 +102,11 @@
       check('Approve reads Approved, stepped back', approved && !approved.classList.contains('ca-btn--primary'), approved && approved.className);
       check('its tooltip says another press is another approval', approved && /^You approved c0ffee1, the commit it’s at, 5m ago\. Approving again adds another approval/.test(approved.getAttribute('title')), approved && approved.getAttribute('title'));
       check('the line under the box says ⌘⏎ approves again', /^⌘⏎ approves again/.test(text('.ca-prreview-box .ca-composer-note')), text('.ca-prreview-box .ca-composer-note'));
-      return show(picked[2], /^No review of yours yet$/);
+      press(rowOf(picked[2]));
+      return until(function () { return text('.ca-insp-call') === '#' + picked[2].number && !!button('Approve') && !q('.ca-prbox-standing'); }, 5000, '#' + picked[2].number + ' with no line over its box');
     })
     .then(function () {
+      check('a PR nobody has reviewed has no line over its box, rather than one saying so', !q('.ca-prbox-standing'));
       button('Approve').click();
       return until(function () { return line() === 'You approved c0ffee1, its latest commit' && button('Approved'); }, 3000, 'the approval showing at once');
     })
