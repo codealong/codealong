@@ -346,6 +346,8 @@ export interface SessionActions {
   moveOn?: MenuAction;
   /** The accounts `move` goes to, for a window that asks which first (MoveAccount.tsx). */
   moveAccounts?: AccountMoves;
+  /** Follows a confirmed move in place once its copy appears on the board (SessionApproval.tsx). */
+  followMove?: (copy: Promise<MoveFollow>) => void;
   /** A turn that was cut off goes on where it lives (a Codealong-hosted session) or where its
    *  account's last session did, told to carry on (`Session.cutOff`, start.rs `CARRY_ON`). */
   carryOn?: MenuAction;
@@ -671,6 +673,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     moveFolder: movesFolders ? folderMoves(lane, can.worktrees ?? [], (to) => void moveFolder(to)) : undefined,
     moveOn: suggested ? moveItem(suggested, `Move to ${suggested} and go on`) : undefined,
     moveAccounts: moveTargets.length > 0 ? { to: moveTo, targets: moveTargets, suggested, goesOn: !!goesOn, run: move } : undefined,
+    followMove: can.moving,
     carryOn: carryHow
       ? {
           label: 'Carry on',

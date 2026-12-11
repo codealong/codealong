@@ -607,12 +607,25 @@ pub fn write_handoff(
     confirmed_launch: bool,
     was_pinned: bool,
 ) -> Result<Option<u64>> {
+    write_handoff_in(&path(), key, from, moved, seen_through, confirmed_launch, was_pinned)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_handoff_in(
+    path: &Path,
+    key: &str,
+    from: &str,
+    moved: bool,
+    seen_through: Option<i64>,
+    confirmed_launch: bool,
+    was_pinned: bool,
+) -> Result<Option<u64>> {
     if key == from || key.is_empty() || from.is_empty() {
         return Ok(None);
     }
     let now = crate::util::now_ms();
     let mut leg_id = None;
-    change(|s| {
+    change_in(path, |s| {
         let entry = Entry { from: from.to_string(), how: OriginHow::Fork, at: now, helper: false, report: false, known: true };
         let mut changed = s.sessions.insert(key.to_string(), entry).is_none_or(|old| old.from != from || old.how != OriginHow::Fork || !old.known);
         if moved {

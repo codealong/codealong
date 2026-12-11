@@ -787,10 +787,34 @@ pub(crate) fn run_deferred_move(engine: &crate::engine::Handle, cfg: &Config, re
     Ok(settle_deferred_launch(engine, cfg, &after, req, outcome, was_pinned, seen_through))
 }
 
-/// Finalizes a deferred move after target startup completes: if the source stayed clean, closes
-/// its terminal/job and hands over/archives it; if a new prompt or turn arrived while the target
-/// was starting, leaves the source open and unarchived and settles the target as a kept copy.
+/// Finalizes a deferred move after target startup completes: if the source stayed clean, promotes
+/// the kept launch note to a confirmed move leg, closes its terminal/job, and hands over/archives
+/// it; if a new prompt or turn arrived while the target was starting, leaves the source open and
+/// unarchived and settles the target as a kept copy.
 pub(crate) fn settle_deferred_launch(
+    engine: &crate::engine::Handle,
+    cfg: &Config,
+    after: &Board,
+    req: &crate::agentmove::MoveRequest,
+    outcome: Outcome,
+    was_pinned: bool,
+    seen_through: Option<i64>,
+) -> Started {
+    settle_deferred_launch_with(
+        engine,
+        cfg,
+        after,
+        req,
+        outcome,
+        was_pinned,
+        seen_through,
+        |copy, from, through, pinned| crate::origins::write_handoff(copy, from, true, through, true, pinned),
+        |from, copy, id| crate::actions::hand_over_leg(engine, from, copy, id),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn settle_deferred_launch_with(
     engine: &crate::engine::Handle,
     cfg: &Config,
     after: &Board,
@@ -798,6 +822,8 @@ pub(crate) fn settle_deferred_launch(
     mut outcome: Outcome,
     was_pinned: bool,
     seen_through: Option<i64>,
+    promote: impl FnOnce(&str, &str, Option<i64>, bool) -> Result<Option<u64>>,
+    hand_over: impl FnOnce(&str, &str, Option<u64>),
 ) -> Started {
     let still_clean = after.session(&req.session).is_some_and(|(_, s)| deferred_stale_reason(s, req.at).is_none());
     if !still_clean {
@@ -812,20 +838,60 @@ pub(crate) fn settle_deferred_launch(
         });
         return outcome.started;
     }
+    let seen_through = after.session(&req.session).map(|(_, s)| s.last_activity).map_or(seen_through, |a| Some(seen_through.map_or(a, |b| a.max(b))));
+    let source_claim = crate::send::note_waking(&req.session);
+    // `run_deferred_move` launched with `keep: true` so the source stayed open during startup;
+    // `execute_as` / `start::move_to_with` therefore recorded `copy` as a kept handoff with
+    // `leg_id: None`. Promote it to a confirmed move leg before closing or handing over so a failed
+    // origins write leaves the source untouched.
+    let leg_id = match (&outcome.started.key, outcome.leg_id) {
+        (Some(_), Some(id)) => Some(id),
+        (Some(copy), None) => match promote(copy, &req.session, seen_through, was_pinned) {
+            Ok(Some(id)) => Some(id),
+            Ok(None) => return outcome.started,
+            Err(e) => {
+                let title = after.session(&req.session).map(|(_, s)| s.title.as_str()).unwrap_or(&req.session);
+                let note = format!(" Its copy started under {} ({copy}), but the move couldn't be noted, so “{title}” stays where it is: {e:#}", outcome.target_account);
+                outcome.started.message = Some(match outcome.started.message {
+                    Some(m) => format!("{m}{note}"),
+                    None => note.trim_start().to_string(),
+                });
+                return outcome.started;
+            }
+        },
+        (None, _) => None,
+    };
+    if let Some(c) = source_claim {
+        c.keep();
+    }
+    if let Some(m) = outcome.started.message.as_mut() {
+        if let Some(rest) = m.strip_prefix("Handed off ") {
+            *m = format!("Moved {rest}");
+        }
+    }
     if let Some((_, s)) = after.session(&req.session) {
+        let mut left = String::new();
         if s.live && !s.hosted {
-            let close_note = match crate::idle::close_one(after, cfg, &req.session) {
-                Ok(_) if s.attach_command.is_some() => " The old job is stopped.".to_string(),
-                Ok(_) => " Its old terminal is closed.".to_string(),
-                Err(e) => format!(" The old one is still running: {e:#}"),
-            };
+            match crate::idle::close_one(after, cfg, &req.session) {
+                Ok(_) if s.attach_command.is_some() => left.push_str(" The old job is stopped."),
+                Ok(_) => left.push_str(" Its old terminal is closed."),
+                Err(e) => left.push_str(&format!(" The old one is still running: {e:#}")),
+            }
+        }
+        if s.background.is_some() {
+            left.push_str(" It had a command running in the background: ask the new session to start it again if it's still needed.");
+        }
+        if !s.agents.is_empty() {
+            left.push_str(" It had agents running in the background: ask the new session to start them again if they're still needed.");
+        }
+        if !left.is_empty() {
             if let Some(m) = outcome.started.message.as_mut() {
-                m.push_str(&close_note);
+                m.push_str(&left);
             }
         }
     }
-    match (&outcome.started.key, outcome.leg_id) {
-        (Some(copy), Some(id)) => crate::actions::hand_over_leg(engine, &req.session, copy, Some(id)),
+    match (&outcome.started.key, leg_id) {
+        (Some(copy), Some(id)) => hand_over(&req.session, copy, Some(id)),
         (Some(_), None) => {}
         (None, _) => {
             if !outcome.native {
