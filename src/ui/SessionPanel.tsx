@@ -651,16 +651,8 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               sayKeys={!!hotkeys}
               moves={copy ? undefined : moves}
               onMove={copy ? undefined : ask}
-              above={
-                copy ? (
-                  <MovedNote to={copy} onShow={header.onShowSession} />
-                ) : (
-                  <>
-                    <BotAskOver bot={botAsk} fallbackBot={header.bot} session={s} now={now} compact={variant === 'card'} keys={keys} />
-                    <SnoozeSuggestion session={s} snooze={header.actions?.snooze} now={now} />
-                  </>
-                )
-              }
+              docked={!copy ? <BotAskOver bot={botAsk} fallbackBot={header.bot} session={s} now={now} compact={variant === 'card'} keys={keys} /> : undefined}
+              above={copy ? <MovedNote to={copy} onShow={header.onShowSession} /> : <SnoozeSuggestion session={s} snooze={header.actions?.snooze} now={now} />}
             />
           )}
           {folder !== null && terminals && (

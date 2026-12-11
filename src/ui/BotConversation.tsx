@@ -127,7 +127,13 @@ const NONE: BotEntry[] = [];
 const rowKey = (r: BotRow) => (r.kind === 'quiet' ? `q${r.entries[0].at}` : `${r.kind}${r.entry.at}${r.entry.kind}`);
 
 function Row({ row, bot, now, inSession }: { row: BotRow; bot: BotItem; now: number; inSession: (e: BotEntry) => (() => void) | undefined }) {
-  if (row.kind === 'you') return <Said item={said(row.entry, 'you')} now={now} who="You" foot={row.entry.at} />;
+  if (row.kind === 'you') {
+    if (row.entry.answers && Object.keys(row.entry.answers).length > 0) {
+      const answered: TranscriptItem = { at: row.entry.at, kind: 'result', text: '', answers: row.entry.answers, failed: false, cursor: 0, n: 0 };
+      return <Said item={answered} asked={row.asked} now={now} who="You" foot={row.entry.at} />;
+    }
+    return <Said item={said(row.entry, 'you')} now={now} who="You" foot={row.entry.at} />;
+  }
   if (row.kind === 'took-over') return <TookOver entry={row.entry} now={now} />;
   if (row.kind === 'quiet') return <Quiet entries={row.entries} now={now} inSession={inSession} />;
   if (row.kind === 'ask') return <BotAskInline bot={bot} row={row} now={now} />;

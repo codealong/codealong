@@ -6,11 +6,53 @@
 // time, with your picks in `useQuestionPicks`: the reply area's box answers a session that waits
 // on them (SessionReply.tsx), and Rewind to this question answers them again (EditFrom.tsx).
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { onDraftChange, readAnswers, readDraft, writeDraft, writtenAnswers } from '../drafts';
+import { useLatest } from '../latest';
 import { REPLY_CHORDS } from '../menus';
 import { bare, chordPressed, cmd } from '../platform';
 import type { Answers, Question, Suggestions } from '../types';
-import { Chip, cx, Icon, Rich, Seg } from './primitives';
+import { Button, Chip, cx, Icon, Rich, Seg } from './primitives';
+
+/** Whether a key press is someone editing words in another input (e.g. a composer box), so
+ *  window-level question/approval chords don't fire over it. */
+export function editingText(target: EventTarget | null): boolean {
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return target.value.trim() !== '';
+  return target instanceof HTMLElement && target.isContentEditable;
+}
+
+/** The button that minimizes a docked questions box to one line so you can read the conversation
+ *  while you think, and restores it. Shared by `SessionApproval` and `BotAskOver`. */
+export function FoldQuestions({ folded, onFold }: { folded: boolean; onFold: (on: boolean) => void }) {
+  return <Button variant="ghost" size="sm" icon={folded ? 'chevron-up' : 'chevron-down'} className="ca-approval-fold" aria-expanded={!folded} aria-label={folded ? 'Show the questions' : 'Minimize'} title={folded ? 'Show the questions' : 'Minimize, to read the conversation while you think'} onClick={() => onFold(!folded)} />;
+}
+
+/** Synchronizes a question box's picks, typed own answers, and active step with `drafts.ts` across
+ *  switches and windows (shared by `SessionApproval` and `BotAskOver`). */
+export function useQuestionDraftSync(draft: string, call: string, questions: Question[], p: QuestionPicks): void {
+  const { picks, own, at, asked, setPicks, setOwn, setStep } = p;
+  const questionsNow = useLatest(questions);
+  const heard = useRef<string | null>(null);
+  useEffect(() => {
+    const text = writtenAnswers({ call, picks, own, at });
+    if (text === heard.current) return;
+    heard.current = null;
+    if (text !== readDraft(draft)) writeDraft(draft, text);
+  }, [draft, call, picks, own, at]);
+  useEffect(
+    () =>
+      onDraftChange(draft, (text) => {
+        const there = text ? readAnswers(text, call) : { call, picks: {}, own: {}, at: 0 };
+        if (!there) return;
+        const offered = stillOffered(questionsNow.current, there.picks);
+        heard.current = writtenAnswers({ ...there, picks: offered });
+        setPicks(offered);
+        setOwn(there.own);
+        setStep({ asked, at: there.at });
+      }),
+    [draft, call, asked, questionsNow, setPicks, setOwn, setStep],
+  );
+}
 
 /** What an answer picked among a question's choices, and any words of your own: each a choice's
  *  label or words of yours, never taken apart. A harness that joins several into one string has

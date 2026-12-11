@@ -172,9 +172,21 @@ describe('a bot’s session’s panel', () => {
           session: s.key,
           n: 3,
           title: 'Dashboard refresh',
-          questions: [{ question: 'Relabel?', header: 'KSI cards', options: [{ label: 'Relabel Open' }], multiSelect: false }],
+          questions: [
+            { question: 'Relabel?', header: 'KSI cards', options: [{ label: 'Relabel Open' }], multiSelect: false },
+            { question: 'What should happen with the stale draft after relabeling?', options: [{ label: 'Archive' }], multiSelect: false },
+          ],
         },
-        { kind: 'you', at: 1_100, text: 'Relabel Open', replyTo: 'ask-done', answers: { 'Relabel?': ['Relabel Open'] } },
+        {
+          kind: 'you',
+          at: 1_100,
+          text: 'Relabel Open',
+          replyTo: 'ask-done',
+          answers: {
+            'Relabel?': ['Relabel Open'],
+            'What should happen with the stale draft after relabeling?': ['Archive'],
+          },
+        },
         {
           kind: 'ask',
           id: 'ask-line',
@@ -212,11 +224,22 @@ describe('a bot’s session’s panel', () => {
     const root = createRoot(host);
     act(() => root.render(createElement(BotConversation, { bot: { ...bot, said: 2_600 } as BotItem, session: { ...s, status: 'idle' as const }, now: 3_000, onShowSession: () => {} })));
     await settle();
-    expect(host.querySelector('.ca-botask-answered')?.textContent).toContain('Dashboard refresh');
-    expect(host.querySelector('.ca-botask-answered')?.textContent).toContain('Relabel Open');
+    // Answered ask renders as a quiet expandable ToolLine row on the left, while your answers render
+    // in the same right-aligned `<YourAnswers>` bubble as agent sessions (chip for headers, muted
+    // wrapping question text for headerless questions).
+    const past = host.querySelector('.ca-botask-past:not(.is-dismissed)')!;
+    expect(past.textContent).toContain('Asked you · Dashboard refresh');
+    act(() => past.querySelector<HTMLButtonElement>('.ca-thread-toolhead')!.click());
+    expect(past.querySelector('.ca-questions')?.textContent).toContain('Relabel Open');
+    const bubble = host.querySelector('.ca-thread-said.is-you .ca-thread-you.ca-thread-answers')!;
+    expect(bubble.querySelectorAll('.ca-thread-answered')).toHaveLength(2);
+    expect(bubble.querySelector('.ca-chip.ca-thread-asked')?.textContent).toBe('KSI cards');
+    expect(bubble.querySelector('.ca-thread-asked.is-question')?.textContent).toContain('What should happen with the stale draft');
+    expect(bubble.textContent).toContain('Relabel Open');
+    expect(bubble.textContent).toContain('Archive');
     expect(host.querySelector('.ca-botask-conv.is-line')?.textContent).toContain('Low disk');
     expect(host.querySelector('.ca-botask-conv:not(.is-line)')?.textContent).toContain('1 of 2 answered');
-    expect(host.querySelector('.ca-botask.is-dismissed')?.textContent).toContain('Dismissed · Old alert');
+    expect(host.querySelector('.ca-botask-past.is-dismissed')?.textContent).toContain('Dismissed · Old alert');
     act(() => host.querySelector<HTMLButtonElement>('.ca-botask-conv:not(.is-line) .ca-botask-conv-open')!.click());
     expect(botAskUiOf('b-sec').selected).toBe('ask-multi');
     writeDraft(botAskDraftKey('b-sec', 'ask-multi'), '');

@@ -91,7 +91,6 @@
 @import '../ui/BotFace.css';
 @import '../ui/BotConversation.css';
 @import '../ui/KinCard.css';
-@import '../ui/BotAsk.css';
 @import '../ui/dashboards/Dashboards.css';
 @import '../ui/ScheduleDialog.css';
 @import '../ui/DescriptionEditor.css';
@@ -136,6 +135,7 @@
 @import '../ui/terminal/terminal.css';
 @import '../ui/PrBox.css';
 @import '../ui/QuestionList.css';
+@import '../ui/BotAsk.css';
 @import '../ui/CopyButton.css';
 @import '../ui/Tip.css';
 @import '../ui/Working.css';

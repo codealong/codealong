@@ -4,9 +4,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { answerAhead, answerHeldAhead } from '../ahead';
 import { dismissSuggestions, sessionPending } from '../api';
 import { shortOf } from '../devices';
-import { answersDraft, onDraftChange, readAnswers, readDraft, writeDraft, writtenAnswers } from '../drafts';
+import { answersDraft, readAnswers, readDraft, writeDraft } from '../drafts';
 import { HARNESS_APP, sessionPlace } from '../harness';
-import { useLatest } from '../latest';
 import { REPLY_CHORDS } from '../menus';
 import { chordPressed, held } from '../platform';
 import { askedOf, calledOf, foldQuestions, showCall, useQuestionsFolded } from '../questionsBox';
@@ -18,7 +17,7 @@ import { dialogUp } from './focusTrap';
 import { HeldMessages, useHeldMessages } from './HeldMessages';
 import { Markdown } from './Markdown';
 import { Button, cx, Icon, Rich } from './primitives';
-import { givenBack, QuestionList, QuestionSteps, stillOffered, useQuestionPicks } from './QuestionList';
+import { editingText, FoldQuestions, givenBack, QuestionList, QuestionSteps, stillOffered, useQuestionDraftSync, useQuestionPicks } from './QuestionList';
 import { boundedSet } from './replyWays';
 import { SessionLink } from './SessionLink';
 import { SuggestedPicks, SuggestionNote, useNoteOpen } from './SuggestedReplies';
@@ -63,12 +62,6 @@ export interface CallKeys {
   denySaying: (words: string, next: boolean) => Promise<string | null>;
   /** It's questions it asks, not a call. */
   asked?: boolean;
-}
-
-/** Whether a key press is someone editing words, which ⌘⌫ deletes there. */
-function editingText(target: EventTarget | null): boolean {
-  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return target.value.trim() !== '';
-  return target instanceof HTMLElement && target.isContentEditable;
 }
 
 /** An answer that didn't go: why, when the session began waiting on the call it was for, and the
@@ -512,13 +505,6 @@ function Plan({ session, text }: { session: Session; text: string }) {
   );
 }
 
-/** The button that minimizes a box of questions it asks you to one line, to read the conversation
- *  while you think, and shows it again. It ends the box's first row: the box's tint says it asks
- *  you, and the session's header above has the way to where it runs. */
-function FoldQuestions({ folded, onFold }: { folded: boolean; onFold: (on: boolean) => void }) {
-  return <Button variant="ghost" size="sm" icon={folded ? 'chevron-up' : 'chevron-down'} className="ca-approval-fold" aria-expanded={!folded} aria-label={folded ? 'Show the questions' : 'Minimize'} title={folded ? 'Show the questions' : 'Minimize, to read the conversation while you think'} onClick={() => onFold(!folded)} />;
-}
-
 /** A box of questions minimized: the question showing, on one line, which shows the box again
  *  when clicked. */
 function FoldedQuestions({ question, more, held = 0, onFold }: { question: string; more: number; held?: number; onFold: (on: boolean) => void }) {
@@ -584,38 +570,11 @@ function Questions({ session, questions, held, onUseHeld, onDiscardHeld, draft, 
   const [kept] = useState(() => readAnswers(readDraft(draft), call));
   const offered = (q: Question): string[] => (suggested?.picks?.[q.question] ?? []).filter((l) => q.options.some((o) => o.label === l));
   const p = useQuestionPicks(questions, () => (kept ? { picks: stillOffered(questions, kept.picks), own: kept.own, at: kept.at } : { ...givenBack(questions, given), at: 0 }), offered);
-  const { picks, own, at, asked, setPicks, setOwn, setStep } = p;
-  const questionsNow = useLatest(questions);
+  const { at } = p;
   const suggesting = !!suggested && questions.some((q) => offered(q).length > 0);
   // The note the picks came with, opened from their sparkle.
   const pickNote = useNoteOpen(suggested);
-  // What you pick, write and go on to is kept as it changes, for wherever the box shows next. What
-  // another window kept (a peek and the main window on the same session) shows here as it's
-  // written there, and isn't written back: it may be older by then than what that window has.
-  const heard = useRef<string | null>(null);
-  useEffect(() => {
-    const text = writtenAnswers({ call, picks, own, at });
-    if (text === heard.current) return;
-    heard.current = null;
-    if (text !== readDraft(draft)) writeDraft(draft, text);
-  }, [draft, call, picks, own, at]);
-  useEffect(
-    () =>
-      onDraftChange(draft, (text) => {
-        // None kept there is nothing picked there: gone back to the first question with nothing
-        // picked, or answered, when this box goes too once its session says so.
-        const there = text ? readAnswers(text, call) : { call, picks: {}, own: {}, at: 0 };
-        // Another call's: this box goes once its session says so.
-        if (!there) return;
-        // That window may have them for the questions as they were.
-        const offered = stillOffered(questionsNow.current, there.picks);
-        heard.current = writtenAnswers({ ...there, picks: offered });
-        setPicks(offered);
-        setOwn(there.own);
-        setStep({ asked, at: there.at });
-      }),
-    [draft, call, asked, questionsNow, setPicks, setOwn, setStep],
-  );
+  useQuestionDraftSync(draft, call, questions, p);
   // Where Next goes, while another question has no answer; with none, the button answers.
   const { answers, ready, missing, next, go } = p;
   const answerRef = useRef((_on: boolean) => {});

@@ -181,13 +181,16 @@ describe('a bot’s open-asks tray over its composer', () => {
           terminal: 'Ghostty',
           onOpen: () => {},
           keys: true,
-          above: createElement(BotAskOver, { bot: botWith([ask1, ask2]), session: waitingSession, now: 5000, keys: true }),
+          docked: createElement(BotAskOver, { bot: botWith([ask1, ask2]), session: waitingSession, now: 5000, keys: true }),
         }),
       ),
     );
     await settle();
-    // SessionApproval owns global ⌘⏎ (Allow), so BotAskOver does not advertise ⌘⏎ while tool approval is up.
+    // BotAskOver renders as a direct sibling alongside Approval and Composer, never nested inside
+    // another `.ca-composer` (which would strip its rounded card chrome and flex sizing).
     const tray = host.querySelector('.ca-botask-tray')!;
+    expect(tray.parentElement?.closest('.ca-composer')).toBeNull();
+    // SessionApproval owns global ⌘⏎ (Allow), so BotAskOver does not advertise ⌘⏎ while tool approval is up.
     expect(tray.querySelector('.ca-composer-foot kbd')).toBeNull();
     // Switch from ask1 to ask2, fill both questions, and answer via ⌘⏎ inside the tray's own-answer box.
     act(() => tray.querySelector<HTMLButtonElement>('.ca-botask-qrow')!.click());
