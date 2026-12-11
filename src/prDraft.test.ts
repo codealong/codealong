@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { prDraft } from './api';
-import { changeDraft, draftShown, draftStamp, readAgain, reviewedWords, saysSomething, submittedWord, verdictWords } from './prDraft';
+import { changeDraft, draftShown, draftStamp, notReviewedWords, readAgain, reviewedWords, saysSomething, submittedWord, verdictWords } from './prDraft';
 import { reloadWindow } from './reload';
 import type { Draft, YourReview } from './types';
 
@@ -81,5 +81,15 @@ describe('prDraft', () => {
     expect(verdictWords('approve', draft('x', 1))).toBe('Approve, submitting your draft review and its 1 comment');
     expect(submittedWord('APPROVED')).toBe('approving it');
     expect(submittedWord('CHANGES_REQUESTED')).toBe('asking for changes');
+  });
+
+  // The engine says what wasn't done itself when GitHub refused it: said after "Didn’t approve
+  // #1776:", it said so twice in the card's strip.
+  it('says a verdict that didn’t go once', () => {
+    expect(notReviewedWords('approve', 1776, "Couldn't approve #1776: GitHub didn't answer.")).toBe("Couldn't approve #1776: GitHub didn't answer.");
+    expect(notReviewedWords('comment', 12, "Couldn't comment on #12: GitHub: gh HTTP 422")).toBe("Couldn't comment on #12: GitHub: gh HTTP 422");
+    expect(notReviewedWords('request-changes', 12, 'Write what to say first: a request for changes needs text.')).toBe('Didn’t request changes on #12: Write what to say first: a request for changes needs text.');
+    // Another PR's words are this one's reason, not what it says.
+    expect(notReviewedWords('approve', 12, "Couldn't approve #1: GitHub didn't answer.")).toBe("Didn’t approve #12: Couldn't approve #1: GitHub didn't answer.");
   });
 });

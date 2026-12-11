@@ -30,7 +30,7 @@
 // A window says only what differs: how it reports, how it opens things and shows them in
 // Codealong, what it does once the PR has left, and what it adds (a queue).
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { openUrl } from '../api';
 import { showContextMenu, type MenuAction, type MenuSpec } from '../contextMenu';
 import { middleTruncate } from '../format';
@@ -117,6 +117,8 @@ export function PrCard({ item, now, lanes, usage, reviews, can, outgoing = false
   const onSent = settles && leave ? (verdict: Verdict) => leave(LEFT[verdict]) : undefined;
   const box = usePrBox(pr, { report, usage, now, autoFocus, onSent, onFailed: can.failed });
   const tabs = usePrTab(pr);
+  // Whether GitHub didn't answer the PR's reads, which its details find and its box says.
+  const [unanswered, setUnanswered] = useState(false);
   const onDesktop = menus.useDesktopPins();
   // The merge box's dialog covers the card, as a session's card has its dialogs.
   const [placeDialogs, dialogHost] = useDialogPlace();
@@ -172,9 +174,9 @@ export function PrCard({ item, now, lanes, usage, reviews, can, outgoing = false
       <DialogHostContext.Provider value={dialogHost}>
         <PrStrip pr={pr} actions={actions} box={box} after={after} queue={queue} notice={notice} hotkeys={hotkeys} outgoing={outgoing} back={back} />
         <div className="ca-prreview-body ca-prinsp">
-          <PrDetails item={item} now={now} onMenu={menu} keys goesOn={goesOn} tabs={tabs} report={report} apps={apps} teamFiles={teamFiles} onShowSession={onShowSession} onOpenSession={onOpenSession} onShowLane={onShowLane} onLaneMenu={onLaneMenu} onSessionMenu={onSessionMenu} />
+          <PrDetails item={item} now={now} onMenu={menu} keys goesOn={goesOn} tabs={tabs} report={report} apps={apps} teamFiles={teamFiles} onShowSession={onShowSession} onOpenSession={onOpenSession} onShowLane={onShowLane} onLaneMenu={onLaneMenu} onSessionMenu={onSessionMenu} onUnanswered={setUnanswered} />
         </div>
-        <PrBoxView pr={pr} box={box} keys={{ approve: sign('approve'), comment: sign('comment') }} after={after} onShow={tabs.show} tab={tabs.tab} />
+        <PrBoxView pr={pr} box={box} keys={{ approve: sign('approve'), comment: sign('comment') }} after={after} onShow={tabs.show} tab={tabs.tab} unanswered={unanswered} />
       </DialogHostContext.Provider>
     </div>
   );

@@ -27,7 +27,7 @@ import { mergeAhead } from '../ahead';
 import { mergeBox, openUrl } from '../api';
 import { below, showContextMenu, type MenuSpec } from '../contextMenu';
 import { boxKey, commitText, confirmLabel, DELETE_KEY, deletesWith, doneWords, mainMode, mergeAsk, mergingBox, METHOD, METHODS_KEY, methodsByRepo, modeLabel, offers, opFor, pickMethod, plainlyReady, rereads, standing, type MergeForm, type MergeMode, type Tone } from '../merge';
-import { errorText, type Report } from '../report';
+import { errorText, githubDidntAnswer, type Report } from '../report';
 import { onReload, reloadCount, useReloads } from '../reload';
 import { useLatest } from '../latest';
 import { flag, readStored, writeStored } from '../stored';
@@ -82,8 +82,12 @@ function Actions({ trail, children }: Row & { children?: ReactNode }) {
   );
 }
 
+/** How the box tells a PR's details (PrInspector.tsx `PrDetails`) why it couldn't be read, or that
+ *  it was: they say GitHub not answering once for all their reads, so the box leaves that to them. */
+type Failed = (why: string | undefined) => void;
+
 /** One PR's box: its details give each PR one of its own (`key`). */
-export function MergeBox({ pr, trail, goesOn, report }: { pr: PrItem } & Row) {
+export function MergeBox({ pr, trail, goesOn, report, onFailed }: { pr: PrItem; onFailed?: Failed } & Row) {
   // Read again as the board's word on where the PR stands changes, as when its checks finish,
   // which doesn't update the PR: else it said blocked while its pills said ready to merge.
   const key = boxKey(pr);
@@ -119,6 +123,7 @@ export function MergeBox({ pr, trail, goesOn, report }: { pr: PrItem } & Row) {
   // The box last read for this PR shows while it's read again, so its buttons hold still.
   const box = read.box;
   const error = read.key === key ? read.error : undefined;
+  useEffect(() => onFailed?.(error), [onFailed, error]);
 
   // GitHub works out whether a PR can merge when it's first asked, and can take a moment to agree
   // with what the board read: read again a few times.
@@ -135,7 +140,7 @@ export function MergeBox({ pr, trail, goesOn, report }: { pr: PrItem } & Row) {
   // A merged or closed PR has nothing left to do here but delete its branch.
   if (!box || (box.state !== 'OPEN' && !offers(box).deleteBranch && !note)) {
     const row = <Actions trail={trail} />;
-    return error && !box ? (
+    return error && !box && !(onFailed && githubDidntAnswer(error)) ? (
       <div className="ca-merge">
         {row}
         <p className="ca-form-error">Couldn’t read how it merges: {error}</p>

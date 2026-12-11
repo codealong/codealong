@@ -450,8 +450,9 @@ fn failed(e: &anyhow::Error, what: &str) -> Failure {
 /// own words for a name that didn't look up ("error connecting to api.github.com" over "check your
 /// internet connection or https://githubstatus.com", seen on 2026-10-17 starting a review just
 /// after a wake), `procs::run`'s for one that took too long, and the gateway errors GitHub answers
-/// with while it's struggling, in gh's `HTTP <code>: <reason>`.
-const UNREACHABLE: &[&str] = &["error connecting to", "timed out after", "HTTP 502", "HTTP 503", "HTTP 504"];
+/// with while it's struggling, in gh's `HTTP <code>: <reason>`. And `DIDNT_ANSWER`, which
+/// `gh_failed` says in place of all of them.
+const UNREACHABLE: &[&str] = &["error connecting to", "timed out after", "HTTP 502", "HTTP 503", "HTTP 504", DIDNT_ANSWER];
 
 /// Whether a `gh` call failed for want of reaching GitHub, not because of what it asked: gh's
 /// words for it (`UNREACHABLE`), or a line ending in Go's for a connection lost or never made
@@ -459,6 +460,22 @@ const UNREACHABLE: &[&str] = &["error connecting to", "timed out after", "HTTP 5
 /// error as `util::words` has it, lines and all.
 pub fn unreachable(said: &str) -> bool {
     UNREACHABLE.iter().any(|w| said.contains(w)) || said.lines().any(|l| codealong_sys::util::GO_CONNECTION_LOST.iter().any(|w| l.trim_end().ends_with(w)))
+}
+
+/// What's said of a read from GitHub that couldn't reach it (`unreachable`), whatever `gh` said:
+/// the same words each time, as the board's notice has them (`Failure::title`), so a PR's details,
+/// whose reads all fail for it together, say it once (PrInspector.tsx, report.ts
+/// `GITHUB_DIDNT_ANSWER`, which a test holds to these words).
+pub const DIDNT_ANSWER: &str = "GitHub didn't answer.";
+
+/// A `gh` read's failure as it's said: `DIDNT_ANSWER` for one that couldn't reach GitHub, else
+/// gh's own words after "GitHub: ".
+pub(crate) fn gh_failed(e: anyhow::Error) -> anyhow::Error {
+    if unreachable(&format!("{e:#}")) {
+        anyhow!(DIDNT_ANSWER)
+    } else {
+        anyhow!("GitHub: {e}")
+    }
 }
 
 /// One PR, as the board reads PRs, for a link to one the board doesn't list; and who `gh` is
@@ -1607,6 +1624,21 @@ mod tests {
         assert!(!unreachable("GitHub: gh HTTP 404: Not Found (https://api.github.com/repos/o/r/pulls/7/files?per_page=100)"));
         assert!(!unreachable("GitHub: gh HTTP 401: Bad credentials"));
         assert!(!unreachable("its diff couldn't be kept for it to read: No space left on device"));
+        // Its own words for them, so a review that couldn't read the PR is still tried again.
+        assert!(unreachable(DIDNT_ANSWER));
+        assert!(!unreachable("GitHub didn't answer for o/r#7."));
+    }
+
+    /// Every read that couldn't reach GitHub says so in the same words, whatever gh said, so a
+    /// PR's details say it once; any other failure keeps gh's.
+    #[test]
+    fn a_read_that_didnt_reach_github_says_so_in_the_same_words() {
+        let said = |gh: &str| gh_failed(anyhow!("{gh}")).to_string();
+        assert_eq!(said("gh error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com"), "GitHub didn't answer.");
+        assert_eq!(said("error connecting to api.github.com"), "GitHub didn't answer.");
+        assert_eq!(said("gh timed out after 30s"), "GitHub didn't answer.");
+        assert_eq!(said("gh HTTP 502: Bad Gateway (https://api.github.com/graphql)"), "GitHub didn't answer.");
+        assert_eq!(said("gh HTTP 404: Not Found (https://api.github.com/repos/o/r/pulls/7/files?per_page=100)"), "GitHub: gh HTTP 404: Not Found (https://api.github.com/repos/o/r/pulls/7/files?per_page=100)");
     }
 
     #[test]

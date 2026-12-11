@@ -168,8 +168,8 @@ pub fn detail(slug: &str, number: u64) -> Result<PrDetail> {
         let files = scope.spawn(|| procs::run("gh", &["api", &format!("repos/{slug}/pulls/{number}/files?per_page=100")], None, Duration::from_secs(30)));
         (graph.join(), files.join())
     });
-    let graph = graph.map_err(|_| anyhow!("GitHub request failed"))?.map_err(|e| anyhow!("GitHub: {e}"))?;
-    let files = files.map_err(|_| anyhow!("GitHub request failed"))?.map_err(|e| anyhow!("GitHub: {e}"))?;
+    let graph = graph.map_err(|_| anyhow!("GitHub request failed"))?.map_err(crate::gh_failed)?;
+    let files = files.map_err(|_| anyhow!("GitHub request failed"))?.map_err(crate::gh_failed)?;
     parse_detail(&graph, &files)
 }
 
@@ -306,7 +306,7 @@ pub fn for_reading(pr: &codealong_model::PrItem) -> Result<(String, String, PrDe
 /// shows a diff for (REST, no GraphQL points). None when `head` doesn't follow from `since`: the
 /// branch was rebased or force-pushed, so a diff between them would hold the base's changes too.
 pub fn changes_since(slug: &str, since: &str, head: &str) -> Result<Option<String>> {
-    let out = procs::run("gh", &["api", &format!("repos/{slug}/compare/{since}...{head}")], None, Duration::from_secs(60)).map_err(|e| anyhow!("GitHub: {e}"))?;
+    let out = procs::run("gh", &["api", &format!("repos/{slug}/compare/{since}...{head}")], None, Duration::from_secs(60)).map_err(crate::gh_failed)?;
     changes_of(&out)
 }
 
@@ -347,7 +347,7 @@ pub struct Since {
 /// the files and the count of commits come whole on the first page all the same (checked
 /// 2026-10-20: 105 files and 74 commits, with one commit listed).
 pub fn since(slug: &str, from: &str, to: &str) -> Result<Since> {
-    let out = procs::run("gh", &["api", &format!("repos/{slug}/compare/{from}...{to}?per_page=1")], None, Duration::from_secs(60)).map_err(|e| anyhow!("GitHub: {e}"))?;
+    let out = procs::run("gh", &["api", &format!("repos/{slug}/compare/{from}...{to}?per_page=1")], None, Duration::from_secs(60)).map_err(crate::gh_failed)?;
     since_of(&out)
 }
 
@@ -365,7 +365,7 @@ pub(super) fn since_of(out: &str) -> Result<Since> {
 
 /// A PR's whole diff as `gh pr diff` gives it (REST, no GraphQL points).
 pub fn pr_diff(slug: &str, number: u64) -> Result<String> {
-    procs::run("gh", &["pr", "diff", &number.to_string(), "-R", slug], None, Duration::from_secs(60)).map_err(|e| anyhow!("GitHub: {e}"))
+    procs::run("gh", &["pr", "diff", &number.to_string(), "-R", slug], None, Duration::from_secs(60)).map_err(crate::gh_failed)
 }
 
 

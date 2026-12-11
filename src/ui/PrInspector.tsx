@@ -16,7 +16,10 @@
 // (MergeBox.tsx). `PrDetails` is that body on its own, which the panel and a PR's card
 // (PrCard.tsx) each scroll under the strip of what's commonly done to the PR (PrStrip.tsx:
 // Approve, Comment, Snooze, Review with, GitHub) and over the box that reviews it (PrBox.tsx),
-// fixed at their foot; the card's strip works through what waits on you too.
+// fixed at their foot; the card's strip works through what waits on you too. GitHub not
+// answering fails its reads together (its details, the merge box's, your review's), so that's
+// said once, in a card over the box (PrBox.tsx `Unanswered`), as a session's failures are over
+// its reply box; what didn't come says only that it's not read.
 //
 // The description is GitHub's own rendering (`bodyHTML`), which GitHub sanitizes; the page's
 // content security policy blocks scripts on top of that. Links in it open in the browser, but
@@ -52,7 +55,7 @@ import { PrGlyph, prIsOpen, reviewSnoozed, snoozedFrom, syncWords, type PrPlace,
 import type { Queue } from './SessionPanel';
 import { Tip } from './Tip';
 import { untilWords } from '../snooze';
-import { errorText } from '../report';
+import { errorText, githubDidntAnswer } from '../report';
 import { onReload, reloadCount, useReloads } from '../reload';
 import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { cmd, keysIn, keysSaid } from '../platform';
@@ -149,6 +152,8 @@ export interface PrDetailsProps {
   apps?: Board['apps'];
   /** The repos' team files, for the Reviews tab (AgentReview.tsx). */
   teamFiles?: TeamFile[];
+  /** Told whether GitHub didn't answer its reads, which the box says (PrBox.tsx `Unanswered`). */
+  onUnanswered?: (unanswered: boolean) => void;
 }
 
 /** How the PR's changed files open outside the window: as a diff in the editor that opens one,
@@ -204,22 +209,31 @@ interface PrInspectorProps extends Omit<PrDetailsProps, 'tabs'> {
 export function PrInspector({ report, lanes, usage, reviews, back, queue, nowhere, ...details }: PrInspectorProps) {
   const { pr } = details.item;
   const tabs = usePrTab(pr);
+  const [unanswered, setUnanswered] = useState(false);
   const box = usePrBox(pr, { report, usage, now: details.now });
   const actions = prActions(pr, box, { report, lanes, usage, reviews, now: details.now });
   return (
     <aside className="ca-insp ca-prpanel" aria-label={`#${pr.number} details`} data-find="files">
       <PrStrip pr={pr} actions={actions} box={box} hotkeys={{ nowhere }} queue={queue} back={back} panel />
       <div className="ca-prinsp ca-prpanel-body">
-        <PrDetails {...details} keys report={report} tabs={tabs} />
+        <PrDetails {...details} keys report={report} tabs={tabs} onUnanswered={setUnanswered} />
       </div>
-      <PrBoxView pr={pr} box={box} keys={{ approve: keysSaid('⌘⏎'), comment: keysSaid('⌥⌘⏎') }} ownKeys onShow={tabs.show} tab={tabs.tab} />
+      <PrBoxView pr={pr} box={box} keys={{ approve: keysSaid('⌘⏎'), comment: keysSaid('⌥⌘⏎') }} ownKeys onShow={tabs.show} tab={tabs.tab} unanswered={unanswered} />
     </aside>
   );
 }
 
+/** What a tab shows in place of the PR's details while it hasn't them: why they couldn't be read,
+ *  but for GitHub not answering, which the details say once over the tabs, or that they're being
+ *  read (`reading`). */
+function Unread({ error, reading }: { error: string | undefined; reading: string }) {
+  if (githubDidntAnswer(error)) return <p className="ca-empty">Not read.</p>;
+  return error ? <p className="ca-form-error">{error}</p> : <p className="ca-empty">{reading}</p>;
+}
+
 /** The PR itself: its header with where it lives on this Mac, the merge box, its details when
  *  they're open, then its tabs: its description, its files, your review and everyone's. */
-export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onShowLane, onLaneMenu, onSessionMenu, keys, goesOn, tabs, maximized, onMaximize, report, apps, teamFiles }: PrDetailsProps) {
+export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onShowLane, onLaneMenu, onSessionMenu, keys, goesOn, tabs, maximized, onMaximize, report, apps, teamFiles, onUnanswered }: PrDetailsProps) {
   const { pr } = item;
   // Its details, open or not as you left them for every PR.
   const [open, toggleOpen] = useDetailsOpen(DETAILS_KEY);
@@ -340,6 +354,11 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
   const stillOpen = reviewers ? openFromOthers(reviewers) : 0;
   const counted = reviewsCount(draft, stillOpen);
   const error = state.key === cacheKey ? state.error : undefined;
+  // GitHub not answering fails its reads together (the details, the merge box's, your review's):
+  // that's said once, over the box, and nowhere else (`Unread`).
+  const [boxError, setBoxError] = useState<string>();
+  const unanswered = [error, yours?.error, boxError].some(githubDidntAnswer);
+  useEffect(() => onUnanswered?.(unanswered), [onUnanswered, unanswered]);
   const requested = pr.reviewRequested && prIsOpen(pr);
 
   // Where it lives on this Mac: chips under the header, the tree with its details.
@@ -437,7 +456,7 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
         </div>
         {places.length > 0 && !open && <PanelPlaces {...placesProps} open={false} />}
       </header>
-      <MergeBox key={pr.key} pr={pr} goesOn={goesOn} report={report} />
+      <MergeBox key={pr.key} pr={pr} goesOn={goesOn} report={report} onFailed={setBoxError} />
 
       {open && (
         <dl className="ca-kv ca-prinsp-kv">
@@ -492,8 +511,8 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
 
       <div ref={(el) => void (panels.current.description = el)} className="ca-prtab-panel" role="tabpanel" id={`${idBase}-description`} aria-labelledby={`${idBase}-description-tab`} hidden={tab !== 'description'}>
         <section className="ca-insp-sec" aria-label="Description">
-          {error && <p className="ca-form-error">{error}</p>}
-          {!detail && !error && <p className="ca-empty">Loading…</p>}
+          {detail && error && !githubDidntAnswer(error) && <p className="ca-form-error">{error}</p>}
+          {!detail && <Unread error={error} reading="Loading…" />}
           {!detail && !error && <Tip place="pr" className="ca-prinsp-tip" />}
           {detail &&
             (detail.bodyHtml.trim() ? (
@@ -519,7 +538,9 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
             since={sinceScope}
           />
         ) : (
-          <section className="ca-insp-sec">{error ? <p className="ca-form-error">{error}</p> : <p className="ca-empty">Loading…</p>}</section>
+          <section className="ca-insp-sec">
+            <Unread error={error} reading="Loading…" />
+          </section>
         )}
       </div>
 
@@ -528,7 +549,9 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
         {detail && reviewers ? (
           <PrReviewers reviewers={reviewers} detail={detail} asks={asking} open={stillOpen} now={now} />
         ) : (
-          <section className="ca-insp-sec">{error ? <p className="ca-form-error">{error}</p> : <p className="ca-empty">Reading its reviews…</p>}</section>
+          <section className="ca-insp-sec">
+            <Unread error={error} reading="Reading its reviews…" />
+          </section>
         )}
       </div>
     </>

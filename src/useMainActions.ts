@@ -29,7 +29,7 @@ import { openBotDelete, openBotDialog } from './botDialog';
 import { openWhere, where } from './open';
 import type { usePins } from './pins';
 import { bare } from './platform';
-import { reviewedWords } from './prDraft';
+import { notReviewedWords, reviewedWords } from './prDraft';
 import { errorText, type Report } from './report';
 import { itemPrimaryHolds, todoAgent, todoPrompt, type TodoItem, type useTodoStore } from './todos';
 import type { Board, Lane, Pr, PrItem, Session, Todo } from './types';
@@ -127,7 +127,7 @@ export function useMainBasicActions(deps: BasicActionsDeps) {
         (before, p) =>
           reviewAhead(p, 'approve', '', false, null, before).then(
             () => void approved++,
-            (e: unknown) => void wrong.push(`Couldn’t approve #${p.number}: ${errorText(e).replace(/\.$/, '')}.`),
+            (e: unknown) => void wrong.push(`${notReviewedWords('approve', p.number, errorText(e)).replace(/\.$/, '')}.`),
           ),
         Promise.resolve(),
       );

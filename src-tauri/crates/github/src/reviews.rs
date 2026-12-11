@@ -32,7 +32,7 @@ pub(super) const EDIT_REVIEW: &str = "mutation($review: ID!, $body: String!) { u
 /// review's comments are, can't be given with `-f`.
 pub(super) fn graphql(query: &str, variables: Value) -> Result<String> {
     let input = serde_json::json!({ "query": query, "variables": variables }).to_string();
-    procs::run_stdin("gh", &["api", "graphql", "--input", "-"], &input, Duration::from_secs(60)).map_err(|e| anyhow!("GitHub: {e}"))
+    procs::run_stdin("gh", &["api", "graphql", "--input", "-"], &input, Duration::from_secs(60)).map_err(crate::gh_failed)
 }
 
 /// A PR's node id, and your review of it that you haven't submitted, if you have one.
@@ -336,7 +336,7 @@ pub fn review_with(slug: &str, number: u64, verdict: Verdict, body: &str, draft:
     }
     let args = review_args(number, verdict, body, slug)?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    procs::run("gh", &args, None, Duration::from_secs(30)).map_err(|e| anyhow!("Couldn't {} #{number}: {e}", verdict.verb()))?;
+    procs::run("gh", &args, None, Duration::from_secs(30)).map_err(|e| anyhow!("Couldn't {} #{number}: {}", verdict.verb(), crate::gh_failed(e)))?;
     Ok(Reviewed::default())
 }
 
