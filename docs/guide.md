@@ -6737,15 +6737,17 @@ one account isn't asked about. Until you answer, its session waits on you, so wh
 waits, as it would while its account is out; the question lapses once the limit lifts.
 The suggestion on a session a limit stopped (*Usage limits*) keeps to the bot's group too.
 
-Nobody answers at night, so a question left unanswered for 30 minutes while this machine's screen is
-locked is the bot's to answer: it moves itself, to the account of its group with room that the
-group would start on then. It goes only to an account of its own harness (the whole conversation
-goes) and on its own side of any boundary group (never into one nor out of one), never to one that
-skips permission prompts its session doesn't, and a session kept out of automatic moves
-(`[sessions] block_flagged_sessions`) stays. Its conversation then says it moved itself, from which
-account to which and why, and what was sent to it while it waited goes to it there. With nowhere
-like that to go it's still asked, as it is while you're at the machine; a move it tried that didn't
-go is put back to you, with a notice saying why, and left to you.
+Nobody answers at night, so once a question has gone unanswered for 30 minutes and this machine's
+screen is locked, the bot answers it itself: it moves itself, to the account of its group with room
+that the group would start on then. It goes only where the whole conversation goes (an account of
+its own harness, and not for a bot that opens in the Claude app, which would go on from a brief),
+never to one that skips permission prompts its session doesn't, and only on its own side of any
+boundary group (never into one nor out of one); a session kept out of automatic moves (`[sessions]
+block_flagged_sessions`) stays. Its conversation then says it moved itself, from which account to
+which and why, and what was sent to it while it waited goes to it there. With nowhere like that to
+go it's still asked, as it is while you're at the machine, and on Linux, where Codealong can't tell
+that the screen is locked; a move it tried that didn't go is put back to you, with a notice saying
+why, and left to you.
 
 A bot's next session that would start on an account outside a boundary group waits for you when
 the session it takes over from ran inside the group (or the one that set its status line, or asked

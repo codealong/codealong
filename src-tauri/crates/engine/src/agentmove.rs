@@ -784,7 +784,7 @@ struct NightMove {
 }
 
 /// Takes from `q` the moves bots make by themselves now (bots/switch.rs `moves_itself`): those
-/// left unanswered long enough while nobody's at this machine (`away`, asked only then).
+/// left unanswered long enough, with nobody at this machine now (`away`, asked only then).
 fn night_moves(q: &mut Queue, board: &Board, now: i64, away: impl FnOnce() -> bool) -> Vec<NightMove> {
     let asked = q.unanswered(now - crate::bots::switch::UNANSWERED_MS);
     // The window server is asked only once a move has waited that long.
