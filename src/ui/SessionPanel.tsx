@@ -558,6 +558,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   // One that moved goes on as its copy (`Session.movedTo`), which the engine sends to instead: its
   // box is the copy's, and says so (MovedNote.tsx).
   const copy = useMovedCopy(s);
+  const ownActions = copy ? undefined : header.actions;
   const [moving, setMoving] = useState<{ key: string; to: string | null; model?: string | null; modelLabel?: string | null } | null>(null);
   const ask = (to: string | null, model?: string | null, modelLabel?: string | null) => setMoving({ key, to, model, modelLabel });
   // Edit from here asks for your edit first (EditFrom.tsx), where the session's Mac takes requests
@@ -647,11 +648,11 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               onFailed={onFailed}
               onAnswered={onAnswered}
               onNext={goesOn ? onDone : undefined}
-              onAsked={copy ? undefined : header.actions?.askAside}
+              onAsked={ownActions?.askAside}
               sayKeys={!!hotkeys}
-              moves={copy ? undefined : moves}
+              moves={ownActions?.moveAccounts}
               onMove={copy ? undefined : ask}
-              onFollowMove={copy ? undefined : header.actions?.followMove}
+              onFollowMove={ownActions?.followMove}
               docked={!copy ? <BotAskOver bot={botAsk} fallbackBot={header.bot} session={s} now={now} compact={variant === 'card'} keys={keys} /> : undefined}
               above={copy ? <MovedNote to={copy} onShow={header.onShowSession} /> : <SnoozeSuggestion session={s} snooze={header.actions?.snooze} now={now} />}
             />
