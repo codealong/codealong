@@ -13,7 +13,9 @@
 //!
 //! claude-agent-acp hands a message to Claude Code at once only while nothing it asked waits for
 //! its answer (its `steeringPriority`: `later` otherwise, which is after the turn). So yours go
-//! once it says the denied call is over (`on_call_over`), not as the deny is written.
+//! once it says the denied call is over (`on_call_over`), not as the deny is written, and once
+//! you've answered whatever else it waits on you for. None go past a model or effort you picked,
+//! which the turn's end puts on first, as nothing queued does.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -23,14 +25,16 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::steer::{self, HeldSteered};
-use super::{queue, state};
+use super::{queue, state, Claim, Hosted};
 use crate::config::AccountCfg;
 
 /// How long the agent has to say a call you denied is over. One that never says leaves what you
 /// queued waiting for the turn's end.
 const OVER_WAIT: Duration = Duration::from_secs(10);
+/// How often it looks whether the session still waits on you for something else.
+const LOOK: Duration = Duration::from_millis(200);
 
-/// The last call you denied of a session whose agent hasn't said it's over yet.
+/// The last call you denied of a session, until what you queued has gone or won't.
 struct Awaited {
     call: String,
     over: Sender<()>,
@@ -46,8 +50,20 @@ fn awaited() -> MutexGuard<'static, HashMap<String, Awaited>> {
 /// A deny about to be given, whose turn takes what you queued once its agent has read it. Let go
 /// of, nothing is sent any sooner.
 pub struct Denying {
+    key: String,
     call: String,
+    /// The turn it's in: yours go into no other.
+    turn: Option<Claim>,
     over: Receiver<()>,
+}
+
+impl Drop for Denying {
+    fn drop(&mut self) {
+        let mut all = awaited();
+        if all.get(&self.key).is_some_and(|a| a.call == self.call) {
+            all.remove(&self.key);
+        }
+    }
 }
 
 /// The call `id` that the session `key` asks to make, about to be denied: None where that sends
@@ -55,7 +71,7 @@ pub struct Denying {
 /// done with the call by the time the answer returns.
 pub fn denying(key: &str, id: &str) -> Option<Denying> {
     let st = state();
-    let h = st.sessions.get(key).filter(|h| h.running)?;
+    let h = st.sessions.get(key).filter(|h| h.running && !switches_after(h))?;
     let ag = st.agents.get(&h.account)?;
     let asked = h.permissions.iter().find(|p| p.tool_call == id)?;
     if id.is_empty() || asked.plan || asked.form.is_some() || !steer::takes_into_turn(ag) {
@@ -63,36 +79,33 @@ pub fn denying(key: &str, id: &str) -> Option<Denying> {
     }
     let (said, over) = channel();
     awaited().insert(key.to_string(), Awaited { call: id.to_string(), over: said });
-    Some(Denying { call: id.to_string(), over })
+    Some(Denying { key: key.to_string(), call: id.to_string(), turn: h.turn.clone(), over })
+}
+
+/// Whether a model or effort you picked waits for the turn's end, which what's queued goes after.
+fn switches_after(h: &Hosted) -> bool {
+    h.pending_model.is_some() || h.pending_effort.is_some()
 }
 
 /// The agent of the session `key` said a tool call is over (`update`): the one you denied, when
 /// that's the one.
 pub(super) fn on_call_over(key: &str, update: &Value) {
-    let Some(call) = update.get("toolCallId").and_then(Value::as_str) else { return };
-    if let Some(denied) = take(key, call) {
-        // Nobody waits on one whose answer couldn't be written.
+    let call = update.get("toolCallId").and_then(Value::as_str);
+    if let Some(denied) = awaited().get(key).filter(|a| call == Some(a.call.as_str())) {
+        // One that's said twice, or that nobody waits on any more, goes unheard.
         let _ = denied.over.send(());
     }
 }
 
-fn take(key: &str, call: &str) -> Option<Awaited> {
-    let mut all = awaited();
-    if all.get(key)?.call != call {
-        return None;
-    }
-    all.remove(key)
-}
-
 impl Denying {
-    /// Puts what you queued for the session `key` (titled `title`) into its turn once its agent
-    /// has read the deny, on a thread of its own. `report` hears how it went when anything did:
-    /// an error only when a message left the queue without its delivery being known, since one
-    /// the agent wouldn't take is still queued, and shows there.
-    pub fn send_yours(self, key: &str, title: &str, report: impl FnOnce(Result<(), String>) + Send + 'static) {
-        let (key, title) = (key.to_string(), title.to_string());
+    /// Puts what you queued for the session (titled `title`) into its turn once its agent has
+    /// read the deny, on a thread of its own. `report` hears how it went when anything did: an
+    /// error only when a message left the queue without its delivery being known, since one the
+    /// agent wouldn't take is still queued, and shows there.
+    pub fn send_yours(self, title: &str, report: impl FnOnce(Result<(), String>) + Send + 'static) {
+        let title = title.to_string();
         let account = |name: &str| crate::config::current().ok()?.accounts.iter().find(|a| a.name == name).cloned();
-        crate::throttle::background("acp-denied-queue", move || self.put_in(&key, OVER_WAIT, account), move |went| match went.flatten() {
+        crate::throttle::background("acp-denied-queue", move || self.put_in(OVER_WAIT, account), move |went| match went.flatten() {
             Some(HeldSteered::Went) => report(Ok(())),
             Some(HeldSteered::Unknown(why)) => {
                 eprintln!("codealong: a message queued for “{title}” left the queue without an answer: {why}");
@@ -102,29 +115,44 @@ impl Denying {
         });
     }
 
-    /// Waits up to `wait` for the denied call to be over, then puts yours in, in the order you
-    /// sent them, up to the first that doesn't go. How the last tried went; None when none was.
-    fn put_in(self, key: &str, wait: Duration, account: impl Fn(&str) -> Option<AccountCfg>) -> Option<HeldSteered> {
-        if self.over.recv_timeout(wait).is_err() {
-            take(key, &self.call);
-            return None;
-        }
-        let (account_name, yours): (String, Vec<String>) = {
-            let st = state();
-            let h = st.sessions.get(key)?;
-            (h.account.clone(), h.queue.iter().filter(|m| queue::is_user(m)).map(|m| m.id.clone()).collect())
-        };
-        let a = account(&account_name)?;
+    /// Waits up to `wait` for the denied call to be over, and for you to have answered whatever
+    /// else the session asks, then puts yours in, in the order you sent them, up to the first
+    /// that doesn't go. How the last tried went; None when none was.
+    fn put_in(self, wait: Duration, account: impl Fn(&str) -> Option<AccountCfg>) -> Option<HeldSteered> {
+        self.over.recv_timeout(wait).ok()?;
         let mut went = None;
-        for id in yours {
-            let this = steer::steer_waiting(&a, key, id);
-            let stop = this != HeldSteered::Went;
+        while let Some((name, id)) = self.next_of_yours() {
+            let this = steer::steer_waiting(&account(&name)?, &self.key, id);
+            // One refused because it asked you something just then goes once you've answered.
+            let asked = matches!(this, HeldSteered::Refused(_)) && state().sessions.get(&self.key).is_some_and(|h| !h.permissions.is_empty());
+            let stop = this != HeldSteered::Went && !asked;
             went = Some(this);
             if stop {
                 break;
             }
         }
         went
+    }
+
+    /// The session's account and the first message of yours it has queued, once nothing else it
+    /// asks waits on you. None when there's none to send, or nothing to send it into: the turn
+    /// ended, you picked a model or effort for after it, or you've denied another call since,
+    /// which sends them itself.
+    fn next_of_yours(&self) -> Option<(String, String)> {
+        loop {
+            {
+                let st = state();
+                let h = st.sessions.get(&self.key).filter(|h| h.running && steer::same_turn(&self.turn, &h.turn) && !switches_after(h))?;
+                if awaited().get(&self.key).is_none_or(|a| a.call != self.call) {
+                    return None;
+                }
+                let yours = h.queue.iter().find(|m| queue::is_user(m))?;
+                if h.permissions.is_empty() {
+                    return Some((h.account.clone(), yours.id.clone()));
+                }
+            }
+            std::thread::sleep(LOOK);
+        }
     }
 }
 
@@ -136,7 +164,7 @@ mod tests {
 
     use super::super::queue::{enqueue, QueueAuthor};
     use super::super::tests::{heard, stand_in, wait_until};
-    use super::super::{answer, forms, key_of, Hosted, STEERS, STEERS_PROMPT_REQUIRED};
+    use super::super::{answer, forms, key_of, STEERS, STEERS_PROMPT_REQUIRED};
     use super::*;
     use crate::harness::Answer;
     use crate::model::{Board, Harness, Session};
@@ -215,7 +243,7 @@ mod tests {
         queue_up(&key, &[("an agent's", QueueAuthor::Agent), ("yours", QueueAuthor::User), ("Codealong's", QueueAuthor::Codealong), ("yours too", QueueAuthor::User)]);
         let denying = denying(&key, "call-p1").unwrap();
         assert_eq!(answer(&key, "call-p1", Answer::Deny).unwrap(), "Denied.");
-        assert_eq!(denying.put_in(&key, LONG, account), Some(HeldSteered::Went));
+        assert_eq!(denying.put_in(LONG, account), Some(HeldSteered::Went));
         assert!(heard(&dir)[1].contains(r#""id":"p1""#), "the deny goes first: {:?}", heard(&dir));
         assert_eq!(steered(&dir), ["yours", "yours too"]);
         assert_eq!(queued(&key), ["an agent's", "Codealong's"]);
@@ -232,28 +260,64 @@ mod tests {
         let denying = denying(&key, "call-p1").unwrap();
         answer(&key, "call-p1", Answer::Deny).unwrap();
         on_call_over(&key, &json!({ "toolCallId": "call-other", "status": "completed" }));
-        assert_eq!(denying.put_in(&key, Duration::from_millis(50), account), None);
+        assert_eq!(denying.put_in(Duration::from_millis(50), account), None);
         assert!(!awaited().contains_key(&key), "and it isn't waited for any more");
         assert!(steered(&dir).is_empty());
         assert_eq!(queued(&key), ["yours"]);
         end(name, &key, &dir);
     }
 
-    /// Of calls asked about together, the last you deny sends yours: the agent takes nothing in
-    /// while it waits on you for another.
+    /// Of calls asked about together, what you queued goes once you've answered the rest: the
+    /// agent takes nothing in while it waits on you for one, and you may allow it.
     #[test]
     fn what_you_queued_waits_while_another_call_waits_on_you() {
         let name = "test-denied-together";
         let (dir, key) = asking(name, &["p1", "p2"], true);
         queue_up(&key, &[("yours", QueueAuthor::User), ("yours too", QueueAuthor::User)]);
+        let denying = denying(&key, "call-p1").unwrap();
+        answer(&key, "call-p1", Answer::Deny).unwrap();
+        let sending = std::thread::spawn(move || denying.put_in(LONG, account));
+        // Time enough to have sent them, were it going to.
+        std::thread::sleep(LOOK * 2);
+        assert_eq!(queued(&key), ["yours", "yours too"]);
+        answer(&key, "call-p2", Answer::Allow).unwrap();
+        assert_eq!(sending.join().unwrap(), Some(HeldSteered::Went));
+        assert_eq!(steered(&dir), ["yours", "yours too"], "each once");
+        assert!(queued(&key).is_empty());
+        end(name, &key, &dir);
+    }
+
+    /// Two denied one after the other send yours once between them.
+    #[test]
+    fn a_later_deny_sends_for_the_one_before_it() {
+        let name = "test-denied-twice";
+        let (dir, key) = asking(name, &["p1", "p2"], true);
+        queue_up(&key, &[("yours", QueueAuthor::User)]);
         let first = denying(&key, "call-p1").unwrap();
         answer(&key, "call-p1", Answer::Deny).unwrap();
-        assert!(matches!(first.put_in(&key, LONG, account), Some(HeldSteered::Refused(_))));
-        assert_eq!(queued(&key), ["yours", "yours too"]);
         let last = denying(&key, "call-p2").unwrap();
         answer(&key, "call-p2", Answer::Deny).unwrap();
-        assert_eq!(last.put_in(&key, LONG, account), Some(HeldSteered::Went));
-        assert_eq!(steered(&dir), ["yours", "yours too"]);
+        assert_eq!(first.put_in(LONG, account), None);
+        assert_eq!(last.put_in(LONG, account), Some(HeldSteered::Went));
+        assert_eq!(steered(&dir), ["yours"]);
+        assert!(!awaited().contains_key(&key));
+        end(name, &key, &dir);
+    }
+
+    /// A model you picked goes on before what you queued, so neither goes before the turn ends.
+    #[test]
+    fn what_you_queued_goes_after_a_model_you_picked() {
+        let name = "test-denied-switch";
+        let (dir, key) = asking(name, &["p1"], true);
+        queue_up(&key, &[("yours", QueueAuthor::User)]);
+        let pick = || state().sessions.get_mut(&key).unwrap().pending_model = Some("opus".into());
+        let picked_after = denying(&key, "call-p1").unwrap();
+        pick();
+        assert!(denying(&key, "call-p1").is_none(), "picked before the deny");
+        answer(&key, "call-p1", Answer::Deny).unwrap();
+        assert_eq!(picked_after.put_in(LONG, account), None);
+        assert!(steered(&dir).is_empty());
+        assert_eq!(queued(&key), ["yours"]);
         end(name, &key, &dir);
     }
 
@@ -321,7 +385,7 @@ mod tests {
         let engine = crate::engine::Handle::over(board);
         let deny = json!({ "id": "call-p1", "answer": "deny", "message": "Use the staging target." });
         let said = crate::actions::local(&engine, &crate::actions::From::Phone, codealong_peer::api::SESSION_ANSWER, &key, deny).unwrap();
-        assert_eq!(said, json!("Denied it, then sent what you wrote. It goes into the turn it's taking."));
+        assert_eq!(said, json!("Denied it, then sent what you wrote. Queued: it goes into the current turn if the agent takes it, or after it."));
         wait_until("both to go in", 30, || steered(&dir).len() == 2);
         assert_eq!(steered(&dir), ["yours", "Use the staging target."]);
         wait_until("them to leave the queue", 30, || queued(&key) == ["an agent's"]);
