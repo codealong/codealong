@@ -93,6 +93,16 @@ chrome-devtools-mcp 1.15.0 (its npm package's `out/Default/gen/src`, and a headl
   (`#ensureContext`), so Chrome's prompt to allow it came then before this too. Started by npx,
   it was 5 to 20 s from `npm exec` to the server's node on this Mac under load (2026-12-11), each
   about 45 MB.
+- Chrome asks "Allow remote debugging?" for each session a server requests over `--autoConnect`,
+  with nothing to remember the answer (developer.chrome.com's "Let your coding agent debug your
+  browser session with Chrome DevTools MCP", read 2026-12-11; not watched here, since it wants a
+  click in the user's Chrome), so the server an idle stop makes way for asks again.
+- Its page ids are a count for the whole process (`McpContext.js` `nextPageId`), which goes on
+  over a reconnect, so a stale id there is "No page found"; a new process counts from 1, and the
+  id may be another tab's. 31 of its 33 tools require a `pageId`, all but `list_pages` and
+  `new_page`: `devtools/standin.rs` (`ids_gone`). It leaves when its stdin ends
+  (`bin/chrome-devtools-mcp-main.js`). Its own `--idleTimeout` only lets go of the browser: the
+  two node processes stay.
 - Harnesses open with `server/discover` (MCP 2026-07-28, which has no `initialize`): Claude Code
   2.1.346 (`id: "server-discover-probe-1"`), Codex 0.177.1 and Antigravity 1.5.29, each watched
   with a logging server on 2026-12-11. chrome-devtools-mcp 1.15.0 answers it `-32601`, though its

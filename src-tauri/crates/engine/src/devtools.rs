@@ -98,6 +98,26 @@ impl Driven {
         &self.pages
     }
 
+    /// The server was stopped while idle, and the next one counts its pages from 1: the ids are
+    /// let go of, and the pages, which may be open still, get theirs from its first list.
+    pub fn restarted(&mut self) {
+        for p in &mut self.pages {
+            p.id = None;
+        }
+        self.listed.clear();
+        self.calls.clear();
+        (self.selected, self.owed) = (None, false);
+    }
+
+    /// Gives the open pages a restart left with no id the ones `listed` has for their URLs.
+    fn find_again(&mut self, listed: &[Listed]) {
+        let mut taken: Vec<i64> = self.pages.iter().filter_map(|p| p.id).collect();
+        for p in self.pages.iter_mut().filter(|p| p.open && p.id.is_none()) {
+            p.id = listed.iter().find(|l| l.url == p.url && !taken.contains(&l.id)).map(|l| l.id);
+            taken.extend(p.id);
+        }
+    }
+
     /// Takes a line the harness sent: a tool's call is kept until its result.
     pub fn sent(&mut self, line: &Value) {
         if line.get("method").and_then(Value::as_str) != Some("tools/call") {
@@ -137,6 +157,7 @@ impl Driven {
         }
         if let Some(listed) = block(text, "## Pages") {
             self.selected = listed.iter().find(|l| l.selected).map(|l| l.id);
+            self.find_again(&listed);
             for p in &mut self.pages {
                 match p.id.and_then(|id| listed.iter().find(|l| l.id == id)) {
                     Some(l) => (p.url, p.title, p.open) = (l.url.clone(), l.title.clone(), true),
@@ -446,6 +467,20 @@ mod tests {
         call(&mut d, "list_console_messages", json!({"pageId":2}), "Page ids have changed.", 30);
         call(&mut d, "take_snapshot", json!({"pageId":1}), "## Latest page snapshot", 40);
         assert_eq!(d.pages()[0].url, "");
+    }
+
+    /// A server stopped while idle leaves its pages open in Chrome, and the next one numbers them
+    /// its own way, the user's tabs among them.
+    #[test]
+    fn finds_its_pages_again_after_the_server_was_stopped_idle() {
+        let mut d = Driven::default();
+        call(&mut d, "new_page", json!({"url":"https://a.example.com/"}), "## Pages\n1: Mail (https://mail.example.com/)\n2: A (https://a.example.com/) [selected]", 10);
+        call(&mut d, "new_page", json!({"url":"https://b.example.com/"}), "## Pages\n1: Mail (https://mail.example.com/)\n2: A (https://a.example.com/)\n3: B (https://b.example.com/) [selected]", 20);
+        d.restarted();
+        assert_eq!(urls(&d), [(None, "https://b.example.com/", true), (None, "https://a.example.com/", true)]);
+        // The user closed B meanwhile, and the mail has the id A had.
+        assert!(call(&mut d, "list_pages", json!({}), "## Pages\n1: A (https://a.example.com/) [selected]\n2: Mail (https://mail.example.com/)", 30));
+        assert_eq!(urls(&d), [(None, "https://b.example.com/", false), (Some(1), "https://a.example.com/", true)]);
     }
 
     #[test]

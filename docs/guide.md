@@ -5303,8 +5303,19 @@ changed, and the next one gets the new list. The first session after Codealong m
 chrome-devtools-mcp, with other arguments, or after its config file changed, starts it at once, as
 every session used to, and so does every session where it's told to watch its config file
 (`-- --watchConfig`, or `"watchConfig": true` in the file). A config file edited after a session
-began is read again as its server starts, and what that server answers is kept for the edited one. Once started it runs until the session lets go of it. When it can't start (no
-Node.js), the call says why, and the next call tries again.
+began is read again as its server starts, and what that server answers is kept for the edited one.
+When it can't start (no Node.js), the call says why, and the next call tries again.
+
+Once started, it's stopped again when the session has made no browser call for 15 minutes, and
+`codealong browser mcp` answers for it as before; the next call starts another. It's never stopped
+with a call unanswered, however long that takes, nor where it watches its config file. A restart
+loses what the old one held: the ids it gave the session's pages and their elements, the console
+messages and network requests it had collected, and a trace or recording under way. Pages in your
+own Chrome stay open; a browser it started itself (`-- --isolated`) closes with it, its pages and
+all. The new one numbers your tabs afresh, so an id the agent remembers could be another tab's: a
+call on a page is refused, with a word to list the pages first, until the agent has the new ids.
+Chrome asks you to allow the connection each time a server makes one, so after a quiet spell it
+asks again.
 
 ### Aside Browser
 
