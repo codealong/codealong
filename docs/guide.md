@@ -4032,7 +4032,7 @@ members = [{ account = "claude-work" }]
 ```
 
 - **Who's in it.** The accounts it lists (a boundary lists them: an empty list would let every
-  account in, and an account is in one boundary at most), each only while its provider says its
+  account in), each only while its provider says its
   sign-in is on a commercial plan. Codealong asks the provider with the account's own sign-in
   (Anthropic's profile of a Claude sign-in, the account ChatGPT lists for a Codex one) and keeps
   the answer for ten minutes while the account's files show the same sign-in; a sign-in to
@@ -4058,6 +4058,20 @@ members = [{ account = "claude-work" }]
   --helper`) starts in the group unless `--account` names where, and Codealong notes it when that
   may be outside. A start on the group itself, from the command or a schedule, lands only on a
   member whose sign-in qualifies now. Codealong's windows show everything: they're yours.
+- **One inside another.** A boundary group whose members are all in another boundary group is
+  inside it: `vault-claude` with the two Claude Code accounts of `vault`'s three, say, so that a
+  start on it lands only on those. A start on the inner group lands only on its own members whose
+  sign-in qualifies now, never on the outer group's others, and a bot on it starts its next
+  session and moves at a usage limit among them alone. Everything else goes by the outer group,
+  whichever is written first, so nothing leaves it that wouldn't have before: what a member's
+  session says reaches the outer group's members, its messages, moves and hand-offs may go to any
+  of them, a helper it starts on Auto starts on the outer group, a session that isn't a bot's may
+  move to any of them at a usage limit (it doesn't keep which group it started on), and a start
+  turned down at a limit is told of the outer group's accounts with room. Its decision model is
+  the outer group's, so the inner group names none (`config check` turns down a `decisions` line
+  on it, and Settings › Routing shows the outer group's). Two boundary groups that only partly
+  overlap are turned down; two with the same members are one boundary under two names, the first
+  listed the outer one.
 - **Letting things out.** What the group keeps in, Codealong asks you about rather than only
   turning it down. The session that asks waits on you once the turn it asked in has ended, with a
   card naming the session across the boundary (a link to it) and the group. Only you answer it,
@@ -4088,7 +4102,7 @@ members = [{ account = "claude-work" }]
   Jev's whatever `[decisions] default` says, so changing the default never sends its sessions to
   another provider, and a fallback never takes them anywhere else. Where a member's session is in
   a project that names another model, its words go to none. Settings › Routing's form for a
-  boundary group has the choice.
+  boundary group has the choice; a group inside another goes by that one's.
 - **What it doesn't do.** It holds the ways Codealong hands one session another's words: the
   `codealong` command as a session runs it, what Codealong sends sessions by itself, and Jev. It
   isn't the operating system's: an agent that can read another account's folder on disk reads its
@@ -5490,8 +5504,8 @@ decisions = "luna"             # or "none"
 
 **Which model reads what** is where your sessions' words go, so it's chosen per project, not per
 question: a project's `decisions` (Settings › Projects, Decision model), else `[decisions]
-default`. A session in a boundary group goes by its group's (see *Boundary groups*), Jev's when it
-names none, and to no model at all when its project chose another. `none` keeps a project's
+default`. A session in a boundary group goes by its group's (see *Boundary groups*; the outer one's,
+for a group inside another), Jev's when it names none, and to no model at all when its project chose another. `none` keeps a project's
 sessions from every model. A session that has worked in more than one project's worktrees (as
 the board shows it) goes only where all of them agree, as what it said in one came with it; an
 orchestrator's goes by the project it keeps watch over, and All projects' only where every project

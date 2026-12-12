@@ -918,7 +918,7 @@ members = [{ account = "claude-work", model = "opus", effort = "high" }, { accou
 name = "authorized"
 boundary = true                # a boundary: only members whose provider says they're on a commercial plan count as in it, and what its members' sessions say stays with sessions in it (`codealong account check --group authorized` for a repo's guard hook)
 decisions = "jev"              # with boundary: the one decision model that may read its sessions, or "none"; without it, Jev, whatever [decisions] default says
-members = [{ account = "claude-work" }]  # a boundary lists its members, each in one boundary at most
+members = [{ account = "claude-work" }]  # a boundary lists its members; one may sit inside another, all its members in that one, which then governs them
 
 [reviews]
 auto = false                   # an agent reviews each PR that waits on your review, and again on new commits (Settings › Automation)

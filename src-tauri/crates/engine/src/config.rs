@@ -2728,6 +2728,57 @@ mod tests {
         assert_eq!(parse(&out).unwrap(), unset);
     }
 
+    /// A boundary group may sit inside another, every one of its members in it, in either order;
+    /// two with the same members are one boundary under two names, the first listed the outer.
+    /// Two that only partly overlap are refused, and so is a decision model named on the inner
+    /// one, since the outer one's reads its members' sessions (boundary.rs `group_of`).
+    #[test]
+    fn a_boundary_group_may_sit_inside_another() {
+        let mut cfg = full();
+        for name in ["atlas-team", "kestrel-team", "orbit-team"] {
+            cfg.accounts.push(AccountCfg { name: name.into(), home: format!("~/.{name}"), ..cfg.accounts[0].clone() });
+        }
+        let boundary = |name: &str, members: &[&str]| RoutingGroupCfg {
+            name: name.into(),
+            members: members.iter().map(|m| GroupMemberCfg { account: (*m).into(), ..GroupMemberCfg::default() }).collect(),
+            boundary: true,
+            ..RoutingGroupCfg::default()
+        };
+        let outer = boundary("northwind", &["atlas-team", "kestrel-team", "codex"]);
+        let inner = boundary("northwind-claude", &["atlas-team", "kestrel-team"]);
+        for groups in [vec![outer.clone(), inner.clone()], vec![inner.clone(), outer.clone()]] {
+            cfg.routing.groups = groups;
+            assert_eq!(check(&cfg), Ok(()));
+            // Settings saves through the same check (`save_with`), and it reads back as it was.
+            let out = with_config(&render(&full()), &cfg).unwrap();
+            assert_eq!(parse(&out).unwrap(), cfg);
+        }
+        cfg.routing.groups = vec![outer.clone(), boundary("northwind-too", &["codex", "kestrel-team", "atlas-team"])];
+        assert_eq!(check(&cfg), Ok(()), "the same members");
+        // Inside, and an inner one inside that.
+        cfg.routing.groups = vec![boundary("northwind-atlas", &["atlas-team"]), inner.clone(), outer.clone()];
+        assert_eq!(check(&cfg), Ok(()), "three deep");
+
+        cfg.routing.groups = vec![outer.clone(), boundary("orbit", &["kestrel-team", "orbit-team"])];
+        assert_eq!(
+            check(&cfg).unwrap_err(),
+            "kestrel-team is in two boundary groups, northwind and orbit, and neither has all of the other's members: one boundary group can sit inside another, every one of its members in it, but not partly overlap it."
+        );
+
+        // The outer one names the model; the inner one goes by it.
+        cfg.routing.groups = vec![RoutingGroupCfg { decisions: Some("none".into()), ..outer.clone() }, inner.clone()];
+        assert_eq!(check(&cfg), Ok(()));
+        for named in ["jev", "none"] {
+            cfg.routing.groups = vec![RoutingGroupCfg { decisions: Some(named.into()), ..inner.clone() }, outer.clone()];
+            assert_eq!(
+                check(&cfg).unwrap_err(),
+                "Routing group northwind-claude is inside the boundary group northwind, whose decision model reads its members' sessions, so it names none of its own: take out its decisions line."
+            );
+        }
+        cfg.routing.groups = vec![outer.clone(), RoutingGroupCfg { decisions: Some("jev".into()), ..boundary("northwind-too", &["codex", "kestrel-team", "atlas-team"]) }];
+        assert!(check(&cfg).unwrap_err().starts_with("Routing group northwind-too is inside the boundary group northwind"), "the same members: the second listed is inside");
+    }
+
     #[test]
     fn check_routing_with_validates_efforts_against_injected_levels() {
         const LEVELS: &[(&str, &str)] = &[("low", "Low"), ("high", "High")];

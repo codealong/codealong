@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { startOptions } from '../../api';
-import { outsideMembers } from '../../boundary';
+import { outerOf, outsideMembers } from '../../boundary';
 import { choices, decisionsOf, forGroup } from '../../decisions';
 import { reorderKey } from '../../mainKeys';
 import { reviewsEverywhere } from '../../repoSettings';
@@ -89,6 +89,10 @@ function RoutingGroupDialog({
   onSubmit: () => void;
 }) {
   const fallback = draft.strategy === 'fallback';
+  // A boundary group inside another goes by that one's decision model (boundary.rs `group_of`).
+  const groups = cfg.routing?.groups ?? [];
+  const was = groups.find((g) => g.name === draft.original);
+  const outer = was && outerOf(groups, was);
   // A member dragged up or down the group's list goes there, whatever the strategy: a fallback
   // group tries them in that order.
   const membersList = useRef<HTMLDivElement>(null);
@@ -192,7 +196,12 @@ function RoutingGroupDialog({
             <AgentMenu accounts={offered} usage={usage} now={now} value={null} label="Add account" icon="plus" title="Add an account to the group, on a model" disabled={locked || offered.length === 0} onPick={(p) => setDraft({ ...draft, members: [...draft.members, memberOf(p)] })} />
           </div>
         </div>
-        {draft.decisions != null && (
+        {outer ? (
+          <div className="ca-field">
+            <span>Decision model</span>
+            <small>Its members’ sessions go by the decision model of {outer.name}, the boundary group it’s inside ({forGroup(outer) ?? 'none'}): change it there.</small>
+          </div>
+        ) : draft.decisions != null && (
           <label className="ca-field">
             <span>Decision model</span>
             <ProfileSelect value={draft.decisions || 'jev'} profiles={choices(decisionsOf(cfg), false)} onChange={(id) => setDraft({ ...draft, decisions: id === 'jev' ? '' : id })} />
@@ -321,6 +330,7 @@ export function RoutingPane({ cfg, disabled, onSave, usage, now, signIns, saveEr
             <div className="ca-settings-cards">
               {groups.map((g) => {
                 const strat = ROUTING_STRATEGIES.find((s) => s.id === (g.strategy ?? 'usage')) ?? ROUTING_STRATEGIES[0];
+                const outer = outerOf(groups, g);
                 const membersWord =
                   (g.members ?? []).length === 0
                     ? 'All enabled accounts'
@@ -330,7 +340,7 @@ export function RoutingPane({ cfg, disabled, onSave, usage, now, signIns, saveEr
                     <div className="ca-ucard-head">
                       <span className="ca-ucard-name">{g.name}</span>
                       <span className="ca-ucard-plan">{strat.label} · {membersWord}</span>
-                      {g.boundary && <span className="ca-tag">Boundary · decisions: {forGroup(g) ?? 'none'}</span>}
+                      {g.boundary && <span className="ca-tag">{outer ? `Boundary inside ${outer.name}` : 'Boundary'} · decisions: {forGroup(outer ?? g) ?? 'none'}</span>}
                       {routing.auto === g.name && <span className="ca-tag is-ok">New sessions (Auto)</span>}
                       {reviews.account === g.name && <span className="ca-tag is-ok">PR reviews</span>}
                       {reviews.own.account === g.name && <span className="ca-tag is-ok">Your PR reviews</span>}
@@ -353,7 +363,7 @@ export function RoutingPane({ cfg, disabled, onSave, usage, now, signIns, saveEr
                             useForAuto: routing.auto === g.name,
                             useForReviews: reviews.account === g.name,
                             useForOwnReviews: reviews.own.account === g.name,
-                            decisions: g.boundary ? (g.decisions?.trim() ?? '') : null,
+                            decisions: g.boundary && !outer ? (g.decisions?.trim() ?? '') : null,
                           })
                         }
                       >
