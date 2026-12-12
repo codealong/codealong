@@ -109,12 +109,17 @@ impl Driven {
         (self.selected, self.owed) = (None, false);
     }
 
-    /// Gives the open pages a restart left with no id the ones `listed` has for their URLs.
+    /// Gives the open pages a restart left with no id the ones `listed` has for their URLs, where
+    /// there's one tab and one page it can be: of two, one may be the user's own, and the session
+    /// has it only once it acts on it.
     fn find_again(&mut self, listed: &[Listed]) {
-        let mut taken: Vec<i64> = self.pages.iter().filter_map(|p| p.id).collect();
+        let lost: Vec<String> = self.pages.iter().filter(|p| p.open && p.id.is_none()).map(|p| p.url.clone()).collect();
         for p in self.pages.iter_mut().filter(|p| p.open && p.id.is_none()) {
-            p.id = listed.iter().find(|l| l.url == p.url && !taken.contains(&l.id)).map(|l| l.id);
-            taken.extend(p.id);
+            let mut tabs = listed.iter().filter(|l| l.url == p.url);
+            let one = lost.iter().filter(|u| **u == p.url).count() == 1;
+            if let (Some(tab), None, true) = (tabs.next(), tabs.next(), one) {
+                p.id = Some(tab.id);
+            }
         }
     }
 
@@ -481,6 +486,15 @@ mod tests {
         // The user closed B meanwhile, and the mail has the id A had.
         assert!(call(&mut d, "list_pages", json!({}), "## Pages\n1: A (https://a.example.com/) [selected]\n2: Mail (https://mail.example.com/)", 30));
         assert_eq!(urls(&d), [(None, "https://b.example.com/", false), (Some(1), "https://a.example.com/", true)]);
+        // The user has the same page open: neither tab is the session's until it acts on one, so
+        // where the user's goes from there isn't in its record.
+        d.restarted();
+        call(&mut d, "list_pages", json!({}), "## Pages\n1: A (https://a.example.com/) [selected]\n2: A (https://a.example.com/)", 40);
+        assert!(urls(&d).iter().all(|(id, _, open)| id.is_none() && !open));
+        call(&mut d, "list_pages", json!({}), "## Pages\n1: Bank (https://bank.example.com/) [selected]\n2: A (https://a.example.com/)", 50);
+        assert!(!urls(&d).iter().any(|(_, u, _)| u.contains("bank")));
+        call(&mut d, "take_snapshot", json!({"pageId":2}), "## Latest page snapshot", 60);
+        assert_eq!(urls(&d)[0], (Some(2), "https://a.example.com/", true));
     }
 
     #[test]

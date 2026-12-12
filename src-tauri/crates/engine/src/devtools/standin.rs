@@ -255,11 +255,14 @@ impl Standin {
         self.running = true;
     }
 
-    /// Whether the server can be stopped and answered for: what it answers is known, and it
-    /// isn't there to hear its config file change.
+    /// Whether the server can be stopped and answered for: what it answers is known, the agent
+    /// has the tool that gives it the next one's page ids (`--slim` has `navigate`, `evaluate`
+    /// and `screenshot` alone, all of them on the selected page), and it isn't there to hear its
+    /// config file change.
     pub fn can_rest(&self) -> bool {
-        let known = self.told.is_some() || self.key().is_some_and(|k| self.known.contains_key(&k));
-        known && !watches_config(&self.extra, self.config.as_deref())
+        let known = self.told.as_ref().or_else(|| self.known.get(&self.key()?));
+        let lists = known.and_then(|a| a.tools.get("tools")?.as_array()).is_some_and(|tools| tools.iter().any(|t| t["name"] == "list_pages"));
+        lists && !watches_config(&self.extra, self.config.as_deref())
     }
 
     /// An idle server was stopped: what it answered is answered here again.
@@ -380,7 +383,7 @@ mod tests {
     fn served() -> Answers {
         Answers {
             initialize: json!({ "protocolVersion": PROTOCOL, "capabilities": { "logging": {}, "tools": { "listChanged": true } }, "serverInfo": { "name": "chrome_devtools", "version": VERSION } }),
-            tools: json!({ "tools": [{ "name": "new_page" }, { "name": "click" }] }),
+            tools: json!({ "tools": [{ "name": "list_pages" }, { "name": "new_page" }, { "name": "click" }] }),
             at: 1,
         }
     }
@@ -606,6 +609,13 @@ mod tests {
         assert!(s.can_rest());
         s.rest();
         assert_eq!(result_of(s.sent(&request(2, "tools/list")))["result"], served().tools);
+        // `--slim` has no tool that lists the pages: stopped, none of its calls could go again.
+        let slim = ["--slim".to_string()];
+        let tools = json!({ "tools": [{ "name": "screenshot" }, { "name": "navigate" }, { "name": "evaluate" }] });
+        let mut s = Standin::new(&slim, None, Known::from([(key(&slim, None, PROTOCOL), Answers { tools, ..served() })]));
+        assert!(matches!(s.sent(&hello(0, PROTOCOL)), Step::Answer(_)));
+        s.started();
+        assert!(!s.can_rest());
         // One that watches its config file is there to hear it change.
         let watch = ["--watchConfig".to_string()];
         let mut s = Standin::new(&watch, None, known_for(&watch, PROTOCOL));
