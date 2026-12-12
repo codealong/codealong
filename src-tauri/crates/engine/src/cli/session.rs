@@ -578,6 +578,8 @@ struct PendingOut {
 
 pub(super) fn session_pending(c: &mut Client, key: &str, json: bool) -> Result<()> {
     let key = resolve_any_session(c, key)?;
+    // One a boundary group keeps from this session is asked of its user instead (letout.rs).
+    c.may_read_or_ask(&key)?;
     let pending = serde_json::from_value(c.act(api::SESSION_PENDING, &key, params::Session::default(), None)?).context("reading what it waits on")?;
     let out = PendingOut { session: key, pending };
     if json {
@@ -894,6 +896,8 @@ pub(super) fn session_transcript(c: &mut Client, a: &TranscriptArgs, json: bool)
     // never newer: replies suggested for it are then turned down, not put on a turn they didn't
     // see.
     let prompt_at = c.session_anywhere(&key)?.map(|(s, _)| s.last_prompt_at);
+    // One a boundary group keeps from this session is asked of its user instead (letout.rs).
+    c.may_read_or_ask(&key)?;
     let got = c.act(api::SESSION_PAGE, &key, params::Page { before: a.before, ..Default::default() }, None)?;
     let mut page: api::Page = serde_json::from_value(got).context("The conversation didn't read")?;
     if !a.full {

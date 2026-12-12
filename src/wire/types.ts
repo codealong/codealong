@@ -1930,6 +1930,20 @@ continues?: boolean, };
 
 export type ContextUse = { used: number, window?: number | null, };
 
+export type Crossing = { 
+/**
+ * That session, by its key.
+ */
+key: string, 
+/**
+ * What it's called.
+ */
+title: string, 
+/**
+ * The boundary group between them.
+ */
+group: string, };
+
 export type DashApplied = { dashboard?: Dashboard, id: string, project: string, left?: string, replaced?: DashWritten, };
 
 export type DashBody = { 
@@ -4149,6 +4163,22 @@ moveTo?: MoveAsk | null,
  * (`message: true`), which comes to the same.
  */
 wake?: WakeAsk | null, 
+/**
+ * It's the session's own agent asking to read another session that a boundary group keeps
+ * from it (`codealong session transcript`, letout.rs): Allow lets this session read that one
+ * from then on, and Deny keeps it in the group; its agent is told either way. Only you allow
+ * it: at its Mac or from a phone, not from another Mac. Devices that don't know it show it as
+ * a call to allow, whose `label` names the session and the group, which comes to the same.
+ */
+read?: Crossing | null, 
+/**
+ * It's the session's own agent's message to a session outside the boundary group it's in
+ * (`codealong session send`, letout.rs), held for you: `input` is the message, Allow sends it
+ * on in Codealong's name, saying whose it is, and Deny keeps it in; its agent is told either
+ * way. Only you allow it: at its Mac or from a phone, not from another Mac. Devices that don't
+ * know it show it as a call to allow, which comes to the same.
+ */
+leaves?: Crossing | null, 
 /**
  * Monotonic instance stamp for hosted ACP permissions/forms (`Permission::asked_at`), so
  * answering a question card or side reply rejects a replacement form that reused the same

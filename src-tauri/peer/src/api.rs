@@ -625,6 +625,20 @@ pub struct Pending {
     /// (`message: true`), which comes to the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake: Option<WakeAsk>,
+    /// It's the session's own agent asking to read another session that a boundary group keeps
+    /// from it (`codealong session transcript`, letout.rs): Allow lets this session read that one
+    /// from then on, and Deny keeps it in the group; its agent is told either way. Only you allow
+    /// it: at its Mac or from a phone, not from another Mac. Devices that don't know it show it as
+    /// a call to allow, whose `label` names the session and the group, which comes to the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<Crossing>,
+    /// It's the session's own agent's message to a session outside the boundary group it's in
+    /// (`codealong session send`, letout.rs), held for you: `input` is the message, Allow sends it
+    /// on in Codealong's name, saying whose it is, and Deny keeps it in; its agent is told either
+    /// way. Only you allow it: at its Mac or from a phone, not from another Mac. Devices that don't
+    /// know it show it as a call to allow, which comes to the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaves: Option<Crossing>,
     /// Monotonic instance stamp for hosted ACP permissions/forms (`Permission::asked_at`), so
     /// answering a question card or side reply rejects a replacement form that reused the same
     /// connection-local JSON-RPC id (`form-1`).
@@ -674,6 +688,20 @@ pub struct WakeAsk {
     /// True when this session skips permission prompts (or may) where the sending session doesn't.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub escalates: bool,
+}
+
+/// The session across a boundary group from the one whose agent asks: the one it would read
+/// (`Pending::read`), or send to (`Pending::leaves`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct Crossing {
+    /// That session, by its key.
+    pub key: String,
+    /// What it's called.
+    pub title: String,
+    /// The boundary group between them.
+    pub group: String,
 }
 
 /// Where a session's agent asks to move it (`Pending::move_to`).

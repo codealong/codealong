@@ -282,18 +282,19 @@ fn parent_may_read_account(cfg: Option<&crate::config::Config>, board: &Board, p
 /// Strips `News::OnUser` excerpts that `parent` is not authorized to read under `cfg`'s boundary
 /// groups (for example when a parent moves to an outside account while an excerpt is queued).
 fn strip_unauthorized_excerpts(cfg: Option<&crate::config::Config>, board: &Board, parent: &str, notes: &mut [Note], now: i64) {
-    strip_excerpts(board, notes, |account| parent_may_read_account(cfg, board, parent, account, now));
+    strip_excerpts(board, notes, |helper, account| crate::letout::lets(parent, helper) || parent_may_read_account(cfg, board, parent, account, now));
 }
 
-/// Strips `News::OnUser` excerpts of helpers whose account `may_read` says no to.
-fn strip_excerpts(board: &Board, notes: &mut [Note], may_read: impl Fn(&str) -> bool) {
+/// Strips `News::OnUser` excerpts of helpers that `may_read`, given the helper's key and account,
+/// says no to.
+fn strip_excerpts(board: &Board, notes: &mut [Note], may_read: impl Fn(&str, &str) -> bool) {
     for n in notes {
         if let News::OnUser(excerpt @ Some(_)) = &mut n.news {
             let account = board
                 .session(&n.helper)
                 .map(|(_, s)| s.account.as_str())
                 .or_else(|| crate::boundary::account_of_key(&n.helper));
-            if account.is_none_or(|a| !may_read(a)) {
+            if account.is_none_or(|a| !may_read(&n.helper, a)) {
                 *excerpt = None;
             }
         }
@@ -629,7 +630,8 @@ impl Reporter {
             let mut notes: Vec<Note> = std::mem::take(&mut o.notes).into_values().collect();
             // Recheck excerpt boundary access for the destination parent (e.g. if the parent
             // moved to an outside account while `OnUser` was queued).
-            strip_excerpts(board, &mut notes, |account| reads(k, account));
+            // Or one you let it read (letout.rs).
+            strip_excerpts(board, &mut notes, |helper, account| crate::letout::lets(k, helper) || reads(k, account));
             o.sending = Some(notes.clone());
             out.push(Job { session: k.clone(), notes, stopped: !matches!(to, Route::Runs) });
         }
@@ -988,7 +990,7 @@ fn plan_delivery_with(origins: &Store, board: &Board, archived: &crate::archived
         Route::Resumes(s) => (false, job.notes.iter().filter(|n| wakes_stopped(&n.news, s)).cloned().collect()),
         Route::Bot(bot) => {
             let mut notes: Vec<Note> = job.notes.iter().filter(|n| still_news(board, archived, origins, n)).cloned().collect();
-            strip_excerpts(board, &mut notes, |account| bot_may_read(cfg, board, bot, account, |a| qualifies(cfg, a, now)));
+            strip_excerpts(board, &mut notes, |_, account| bot_may_read(cfg, board, bot, account, |a| qualifies(cfg, a, now)));
             return if notes.is_empty() { DeliveryPlan::Skip } else { DeliveryPlan::Bot { bot: bot.bot.id.clone(), notes } };
         }
         Route::Copy | Route::Nowhere => return DeliveryPlan::Skip,

@@ -445,19 +445,52 @@ impl Client {
         Ok(check.account.filter(|_| check.found).map(|account| (crate::boundary::Reader { account, qualifies }, verified_session)))
     }
 
-    /// Whether the session running this command may not have what the session `key` says.
+    /// Whether the session running this command may not have what the session `key` says: one
+    /// its boundary group keeps from it, unless you let it read that one (letout.rs).
     pub(super) fn veils(&mut self, key: &str) -> Result<bool> {
         self.board()?;
         if crate::peerfeed::split_remote(key).is_some() {
             self.elsewhere();
         }
-        if self.veiled.as_ref().is_some_and(|v| v.contains(key)) {
-            return Ok(true);
-        }
-        if self.from_app && self.board.as_ref().is_some_and(|b| b.session(key).is_none()) {
+        if !self.veiled.as_ref().is_some_and(|v| v.contains(key)) && self.from_app && self.board.as_ref().is_some_and(|b| b.session(key).is_none()) {
             let _ = self.archived_by_key(key)?;
         }
-        Ok(self.veiled.as_ref().is_some_and(|v| v.contains(key)))
+        if !self.veiled.as_ref().is_some_and(|v| v.contains(key)) {
+            return Ok(false);
+        }
+        Ok(!self.reading(key, false)?.lets)
+    }
+
+    /// `veils`, and when it does, asks your user through the server to let this session read
+    /// `key` (letout.rs), saying so in the error: for a command that reads one session because
+    /// its agent asked to, not for one that lists many.
+    pub(super) fn may_read_or_ask(&mut self, key: &str) -> Result<()> {
+        if !self.veils(key)? {
+            return Ok(());
+        }
+        bail!("{}", self.reading(key, true)?.said.unwrap_or_else(|| crate::boundary::REFUSED.to_string()))
+    }
+
+    /// What the server says of this session reading `key` past its boundary group: only it knows
+    /// what you let a session read, and only it asks you. Without one, or one from before it
+    /// knew, nothing is let; nor for a session found by the variable alone, which an agent can set
+    /// to another's key, so the server, which takes the session it's told, would let what you let
+    /// that one read, or what a member may.
+    fn reading(&mut self, key: &str, ask: bool) -> Result<crate::letout::Reading> {
+        let refused = crate::letout::Reading { lets: false, said: Some(crate::boundary::REFUSED.to_string()) };
+        if self.app.is_none() || crate::peerfeed::split_remote(key).is_some() {
+            return Ok(refused);
+        }
+        let Ok((Some(me), how)) = find_me(self) else { return Ok(refused) };
+        if how == Some("environment") {
+            return Ok(refused);
+        }
+        let run = Request::Run { name: actions::READ_ASK.into(), key: key.into(), params: serde_json::to_value(actions::params::ReadAsk { ask })?, from: Some(me) };
+        Ok(match self.ask_server(&run) {
+            Some(Ok(v)) => serde_json::from_value(v).unwrap_or(refused),
+            Some(Err(e)) if !e.starts_with(server::UNKNOWN_REQUEST) && !e.contains(actions::READ_ASK) => crate::letout::Reading { lets: false, said: Some(e) },
+            _ => refused,
+        })
     }
 
     /// Queries the server's `archived_sessions` endpoint, returning `Ok(None)` when talking to an
@@ -922,6 +955,64 @@ mod tests {
         assert!(c.veils("claude:claude-work:k1").unwrap() && !c.veils("claude:claude:k2").unwrap());
         let mut person = client(None);
         assert_eq!(person.board().unwrap().lanes[0].sessions[0].excerpt.as_deref(), Some("SELECT * FROM customers"));
+    }
+
+    /// A session a boundary group keeps from the one running the command is read once you let it
+    /// (letout.rs), as the server says, and the command that reads one session asks the server
+    /// to ask you; with no server, or one from before it knew, nothing is let.
+    #[test]
+    fn a_veiled_session_is_read_once_you_let_it_and_asked_for_otherwise() {
+        let member = Session { account: "claude-work".into(), ..crate::fixtures::session("claude:claude-work:k1") };
+        let board = Board { lanes: vec![lane("/work/atlas", vec![member, crate::fixtures::session("claude:claude:k2")])], ..Board::default() };
+        // `lets`: what the server says, None for one from before the request.
+        let client = |app: bool, lets: Option<bool>| Client {
+            app: app.then(|| server::Status { pid: 1, version: "test".into(), ..Default::default() }),
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(boundary_cfg())),
+            board: Some(board.clone()),
+            unlisted_running: Default::default(),
+            from_app: false,
+            started: false,
+            said: false,
+            me: Some((Some("claude:claude:k2".into()), Some("process"))),
+            active_archived: Some(Vec::new()),
+            elsewhere: None,
+            veiled: None,
+            mock_ask: Some(Box::new(move |req| match req {
+                Request::Run { name, key, params, from } if name == actions::READ_ASK => {
+                    assert_eq!((key.as_str(), from.as_deref()), ("claude:claude-work:k1", Some("claude:claude:k2")));
+                    let said = if params["ask"] == true { "Codealong has asked them" } else { "kept" };
+                    Some(match lets {
+                        Some(lets) => Ok(serde_json::json!({ "lets": lets, "said": said })),
+                        None => Err(format!("Codealong doesn't know how to {name}.")),
+                    })
+                }
+                _ => None,
+            })),
+        };
+        let mut let_read = client(true, Some(true));
+        assert!(!let_read.veils("claude:claude-work:k1").unwrap());
+        assert!(let_read.may_read_or_ask("claude:claude-work:k1").is_ok());
+        assert!(!let_read.veils("claude:claude:k2").unwrap() && let_read.may_read_or_ask("claude:claude:k2").is_ok(), "its own side isn't asked about");
+
+        let mut kept = client(true, Some(false));
+        assert!(kept.veils("claude:claude-work:k1").unwrap());
+        assert!(kept.may_read_or_ask("claude:claude-work:k1").unwrap_err().to_string().contains("Codealong has asked them"));
+
+        for (app, lets) in [(true, None), (false, Some(true))] {
+            let mut c = client(app, lets);
+            assert!(c.veils("claude:claude-work:k1").unwrap(), "app {app}, lets {lets:?}");
+            assert_eq!(c.may_read_or_ask("claude:claude-work:k1").unwrap_err().to_string(), crate::boundary::REFUSED);
+        }
+
+        // Found by the variable alone, which an agent can point at any session, it's neither let
+        // nor asked for: the server isn't even asked.
+        let mut named = Client { me: Some((Some("claude:claude:k2".into()), Some("environment"))), mock_ask: Some(Box::new(|req| match req {
+            Request::Run { name, .. } if name == actions::READ_ASK => panic!("asked the server for a session named by the variable"),
+            _ => None,
+        })), ..client(true, Some(true)) };
+        assert!(named.veils("claude:claude-work:k1").unwrap());
+        assert_eq!(named.may_read_or_ask("claude:claude-work:k1").unwrap_err().to_string(), crate::boundary::REFUSED);
     }
 
     /// An archived agent that is still running and has no `CODEALONG_SESSION` env hint must still

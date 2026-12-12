@@ -284,6 +284,8 @@ pub fn start() -> Result<Ctx, String> {
     // Agents' messages to stopped sessions whose automatic wake is off or blocked by permissions
     // are held here for one-click "Resume & send" approval.
     crate::wakeask::start(engine.clone());
+    // Agents' asks to read a session a boundary group keeps from them, held for you to allow.
+    crate::letout::start();
     // Schedules (schedules/runner.rs): what's due, every few seconds.
     schedules::runner::spawn(engine.clone(), peers.clone());
     // Experiments (experiments/runner.rs): active bake-off runs, every few seconds.

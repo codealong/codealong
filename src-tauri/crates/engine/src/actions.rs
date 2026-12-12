@@ -46,6 +46,7 @@ pub(crate) use prompts::sent_after_with;
 pub const FORK_TERMINAL: &str = "session-fork-terminal";
 pub const MOVE: &str = "session-move";
 pub const HANDOFF: &str = "session-handoff";
+pub const READ_ASK: &str = "session-read-ask";
 pub const CLOSE: &str = "session-close";
 pub const OPEN: &str = "open-target";
 pub const PREVIEW: &str = "worktree-preview";
@@ -94,6 +95,15 @@ pub mod params {
 
     /// `session-handoff`: hand off a session to another account/provider (`handoff.rs`).
     pub use crate::handoff::HandoffParams as Handoff;
+
+    /// `session-read-ask`: whether the session running the command may read the session named,
+    /// and with `ask`, its ask to when a boundary group keeps it from it (letout.rs).
+    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+    #[serde(default)]
+    pub struct ReadAsk {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        pub ask: bool,
+    }
 
     /// `session-place`: the place to move the session to (`start::switch_place`).
     #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -362,6 +372,9 @@ const REQUESTS: &[Request] = &[
     // and keeps another session's terminal open unless asked by a person or the session itself.
     Request { name: HANDOFF, only_here: Some("Hand off a session on the machine it runs on."), here: handoff_session, wait: Some(codealong_peer::client::START_WAIT), ..ANY },
     Request { name: CLOSE, only_here: Some("Close it on the machine it runs on."), here: close, ..ANY },
+    // Whether the session running the command may read the session named, and when a boundary
+    // group keeps it, its ask to (letout.rs): the boundaries are this Mac's.
+    Request { name: READ_ASK, only_here: Some("Ask to read it on the machine it runs on."), here: read_ask, ..ANY },
     // Done ends no more than the session, and what it leaves for someone at its Mac (a question
     // about its worktree) it says. It's you who's done with a session, not an agent. A worktree
     // its harness made can take most of a minute to remove (idle.rs `exit`), and a background
@@ -854,6 +867,13 @@ pub(crate) fn boundary_may_read_in(
     else {
         return Err(format!("Couldn't verify the account of “{key}” against this machine's boundary groups. {}", crate::boundary::REFUSED));
     };
+    // What you let the session that asks read (letout.rs), while it isn't archived.
+    if let From::Command(Some(caller)) = from {
+        let kept = archived.contains(caller) || board.session(caller).is_some_and(|(_, s)| s.archived);
+        if !kept && crate::letout::lets(caller, key) {
+            return Ok(());
+        }
+    }
     // A copy that hasn't written its own record shows the one it was made from, which can be
     // another account's: that one's to read too.
     let shown = listed.and_then(transcript::shows).and_then(|k| crate::boundary::account_of_key(&k).map(String::from));
@@ -879,6 +899,34 @@ fn boundary_may(engine: &Handle, from: &From, name: &str, key: &str) -> Result<(
     // archived session keeps its account-group restriction for transcript and side-conversation reads.
     let (board, archived) = engine.snapshot();
     boundary_may_read_in(&cfg, &board, &archived, from, key)
+}
+
+/// Whether the session running the `codealong` command may read the session `key` (its `lets`),
+/// and when a boundary group keeps it from it, with `ask`, its ask to (letout.rs `hold_read`), which
+/// `said` says. A window, your phone and your own terminal read anything: nothing to ask.
+fn read_ask(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::ReadAsk = c.read()?;
+    let key = c.session()?;
+    let cfg = cfg()?;
+    let (board, archived) = engine.snapshot();
+    let Err(why) = boundary_may_read_in(&cfg, &board, &archived, c.from, key) else {
+        return to_value(crate::letout::Reading { lets: true, said: None });
+    };
+    // Only the session that ran the command can be asked on; another Mac's boundaries are its own.
+    let From::Command(Some(reader)) = c.from else { return to_value(crate::letout::Reading { lets: false, said: Some(why) }) };
+    let listed = board.session(key).or_else(|| archived.get(key)).map(|(_, s)| s);
+    let (title, account) = match listed {
+        Some(s) => (s.title.clone(), s.account.clone()),
+        None => (key.to_string(), crate::boundary::account_of_key(key).unwrap_or_default().to_string()),
+    };
+    let group = crate::boundary::group_of(&cfg, &account).map(|g| g.name.trim().to_string());
+    // Unknown to this Mac's groups (a copy showing another's record, an account it can't place):
+    // there's nothing to name for you, so it stays turned down.
+    let (Some(group), true) = (group, p.ask && board.session(reader).is_some()) else {
+        return to_value(crate::letout::Reading { lets: false, said: Some(why) });
+    };
+    let said = crate::letout::hold_read(engine, reader, key, &title, &group)?;
+    to_value(crate::letout::Reading { lets: false, said: Some(said) })
 }
 
 /// Turns down what an orchestrator's session may not ask for (schedules/orchestrate.rs

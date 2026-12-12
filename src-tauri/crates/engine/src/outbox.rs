@@ -1181,6 +1181,12 @@ pub fn send_or_hold_outcome(engine: &Handle, key: &str, text: &str, sender: Send
     };
     let before_origins = crate::origins::current_checked();
     let sent = send::send_here(engine, key, text, sender, now);
+    // An agent's message out of its boundary group waits for you to let it out (letout.rs).
+    if let (Some(By::Agent), Some(from), true, Err(e)) = (&by, &from, crate::letout::runs(), &sent) {
+        if let Some(out) = e.downcast_ref::<crate::letout::LeavesBoundary>() {
+            return crate::letout::hold_send(engine, from, &out.to, &out.title, &out.group, text, fyi).map(SendOutcome::Held);
+        }
+    }
     if let (Some(By::Agent), true, Err(e)) = (&by, crate::wakeask::runs(), &sent) {
         if let Some(wake) = e.downcast_ref::<crate::wakeask::NeedsWakeApproval>() {
             let held = crate::wakeask::hold(engine, &wake.to, &wake.title, from, text, fyi, wake.escalates, wake.bot_slug.as_deref())?;
