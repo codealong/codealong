@@ -16,7 +16,7 @@ pub(super) fn resume(engine: &Handle, c: &Call) -> Result<Value, String> {
 pub(super) fn resume_with(engine: &Handle, c: &Call, support: &std::path::Path, go_on: impl FnOnce(&crate::model::Board, &str, &params::Resume, &send::Sender) -> Result<crate::start::Resumed, String>) -> Result<Value, String> {
     let key = c.session()?;
     let p: params::Resume = c.read()?;
-    if let Some(went) = to_outgrown_bot(engine, c.from, key, &p.prompt, support) {
+    if let Some(went) = to_outgrown_bot(engine, c.from, key, &p.prompt, support, cfg) {
         return went.and_then(to_value);
     }
     unarchive_to_send(engine, c, key);

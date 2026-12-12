@@ -1035,14 +1035,18 @@ mod tests {
         let on = |s: Session| Handle::over(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", vec![s])], bots: vec![item.clone()], ..Default::default() });
         let over = crate::bots::CONTEXT_CAP + 1;
         let fired = || crate::schedules::load_runs_in(&dir).unwrap().fired.into_iter().map(|f| (f.schedule, f.text, f.codealong)).collect::<Vec<_>>();
+        // Settings are read for an agent's message alone, to see where its boundary group lets it go.
+        fn unread() -> Result<std::sync::Arc<config::Config>, String> {
+            panic!("read the settings for a message that isn't an agent's")
+        }
         let heard = || crate::bots::voice::read_in(&dir, "b-1").into_iter().map(|e| (e.kind, e.text, e.session)).collect::<Vec<_>>();
 
-        let went = to_outgrown_bot(&on(session(Status::Idle, over)), &From::Here, key, " Did we sort the folder? ", &dir).expect("to the bot").unwrap();
+        let went = to_outgrown_bot(&on(session(Status::Idle, over)), &From::Here, key, " Did we sort the folder? ", &dir, unread).expect("to the bot").unwrap();
         assert!(!went.opened && went.message.contains("past 300k tokens") && went.message.contains("Atlas"), "{went:?}");
         assert_eq!(fired(), [("b-1".to_string(), "Did we sort the folder?".to_string(), false)]);
         assert_eq!(heard(), [(crate::bots::voice::Kind::You, "Did we sort the folder?".to_string(), String::new())]);
         // An agent's goes to the bot too, told as from another session, not noted as yours.
-        assert!(to_outgrown_bot(&on(session(Status::Unread, over)), &From::Command(None), key, "The build is green.", &dir).is_some_and(|w| w.is_ok()));
+        assert!(to_outgrown_bot(&on(session(Status::Unread, over)), &From::Command(None), key, "The build is green.", &dir, unread).is_some_and(|w| w.is_ok()));
         assert_eq!(fired()[1], ("b-1".to_string(), "From another session:\n\nThe build is green.".to_string(), true));
         assert_eq!(heard().len(), 1);
 
@@ -1055,13 +1059,37 @@ mod tests {
         assert_eq!(heard().last().map(|h| h.1.as_str()), Some("And the readme?"));
 
         // Where it goes as before.
-        assert!(to_outgrown_bot(&on(session(Status::Working, over)), &From::Here, key, "Also the tests", &dir).is_none(), "into its turn");
-        assert!(to_outgrown_bot(&on(session(Status::Idle, crate::bots::CONTEXT_CAP)), &From::Here, key, "Hello", &dir).is_none(), "at the cap");
-        assert!(to_outgrown_bot(&on(session(Status::Idle, over)), &From::Device, key, "Hello", &dir).is_none(), "another device's");
-        assert!(to_outgrown_bot(&on(session(Status::Idle, over)), &From::Here, key, "  ", &dir).is_none(), "nothing written");
+        assert!(to_outgrown_bot(&on(session(Status::Working, over)), &From::Here, key, "Also the tests", &dir, unread).is_none(), "into its turn");
+        assert!(to_outgrown_bot(&on(session(Status::Idle, crate::bots::CONTEXT_CAP)), &From::Here, key, "Hello", &dir, unread).is_none(), "at the cap");
+        assert!(to_outgrown_bot(&on(session(Status::Idle, over)), &From::Device, key, "Hello", &dir, unread).is_none(), "another device's");
+        assert!(to_outgrown_bot(&on(session(Status::Idle, over)), &From::Here, key, "  ", &dir, unread).is_none(), "nothing written");
         let not_its = Handle::over(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", vec![session(Status::Idle, over)])], ..Default::default() });
-        assert!(to_outgrown_bot(&not_its, &From::Here, key, "Hello", &dir).is_none(), "no bot keeps it");
-        assert_eq!(fired().len(), 3);
+        assert!(to_outgrown_bot(&not_its, &From::Here, key, "Hello", &dir, unread).is_none(), "no bot keeps it");
+        // A command of yours for its shell runs there or is refused, never words for the next session.
+        assert!(to_outgrown_bot(&on(session(Status::Idle, over)), &From::Here, key, " !ls", &dir, unread).is_none(), "a command for its shell");
+        let mut ran = None;
+        let shell = json!({ "resume": { "place": "terminal" }, "prompt": "!ls" });
+        let resumed = resume_with(&stopped, &Call { key, params: &shell, from: &From::Here }, &dir, |_, _, p, _| {
+            ran = Some(p.prompt.clone());
+            Ok(crate::start::Resumed { key: None, sent: crate::send::sent("Resumed it in a terminal.".into()) })
+        });
+        assert!(resumed.is_ok() && ran.as_deref() == Some("!ls"), "resumed with its command: {resumed:?}");
+        // An agent whose boundary group keeps what it says in is refused as before, not passed on.
+        let mut walled = config::Config::default();
+        walled.routing.groups.push(config::RoutingGroupCfg {
+            name: "Work".into(),
+            members: vec![config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
+            boundary: true,
+            ..config::RoutingGroupCfg::default()
+        });
+        let agent = Session { account: "work".into(), ..crate::fixtures::session("claude:work:agent") };
+        let with_agent = |agent: Session| Handle::over(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", vec![session(Status::Idle, over), agent])], bots: vec![item.clone()], ..Default::default() });
+        let walled_cfg = || Ok(std::sync::Arc::new(walled.clone()));
+        assert!(to_outgrown_bot(&with_agent(agent.clone()), &From::Command(Some(agent.key.clone())), key, "The keys are in the vault.", &dir, walled_cfg).is_none(), "out of its boundary group");
+        let open = Session { account: "atlas".into(), ..crate::fixtures::session("claude:atlas:agent") };
+        assert!(to_outgrown_bot(&with_agent(open.clone()), &From::Command(Some(open.key.clone())), key, "The build is green.", &dir, walled_cfg).is_some_and(|w| w.is_ok()), "in no group");
+        assert_eq!(fired().len(), 4);
+        assert_eq!(fired()[3].1, format!("From the session “Title {}” ({}):\n\nThe build is green.", open.key, open.key));
     }
 
     /// What you send a helper from a window or your phone makes it yours; an agent's message
