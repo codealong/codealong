@@ -523,7 +523,7 @@ impl RepoSettings {
     /// Whether what `pr`'s repo's team says hasn't been read yet: nothing has been read since
     /// Codealong started, or its repo is checked out here and its base branch hasn't been read
     /// (with a file or without). What the team sets for a review (words for its reviewer, verdicts
-    /// never submitted) goes for it, so it waits for this (autoreview.rs `due`).
+    /// never submitted) goes for it, so it waits for this (autoreview/scheduling.rs `due`).
     pub fn pending(&self, pr: &PrItem) -> bool {
         if self.unread {
             return true;

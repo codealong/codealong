@@ -1,6 +1,6 @@
 // Account-level usage limit for a session whose own last turn didn't hit a limit: warns before you
 // send a new turn when its account is already at a limit this session's model spends. Mirrors
-// src-tauri/src/exhausted.rs (`check_with_model`) for active refusals on other sessions of the
+// crates/engine/src/exhausted.rs (`check_with_model`) for active refusals on other sessions of the
 // same account, and also checks Usage meters at 100% when extra usage isn't usable to carry turns
 // past the plan's limits (`Usage.extraUsable`).
 
@@ -10,13 +10,13 @@ import { untilWords } from './snooze';
 import { metersFor } from './start';
 import type { Lane, Meter, Session, Usage } from './types';
 
-/** How old a refusal may be and still count, matching start.rs / exhausted.rs `REFUSED_FOR`. */
+/** How old a refusal may be and still count, matching start/auto.rs / exhausted.rs `REFUSED_FOR`. */
 const REFUSED_FOR = 31 * 24 * 3_600_000;
 /** Minimum time until reset before offering Snooze until it lifts, matching snooze.ts `WORTH`. */
 const SNOOZE_WORTH = 5 * 60_000;
 /** Below this percent on a fresher usage read, an earlier refusal for that meter has cleared. */
 const CLEARED_UNDER = 90;
-/** Families with their own weekly limits on Claude plans, matching start.ts / start.rs `FAMILIES`. */
+/** Families with their own weekly limits on Claude plans, matching start.ts / start/auto.rs `FAMILIES`. */
 const FAMILIES = ['fable', 'opus', 'sonnet', 'haiku'];
 
 /** An active account-level usage limit that will block a new turn on this session. */

@@ -495,9 +495,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   const browserTabs = s.browserTabs ?? [];
   const tasksShown = allTasks && (s.tasks?.length ?? 0) > 0;
   // The latest started first: it's the one shown, and the rest open under it in the order they
-  // started, so the list holds still as they work.
-  // A bot's session now shows what it started that's at work or waits on you as pills under its
-  // status (BotPills.tsx), in place of their lines.
+  // started, so the list holds still as they work (rendered in KinCard.tsx).
   const tree = useMemo(() => cameTree(lineage), [lineage]);
   const came = finished ? [...tree.shown, ...tree.folded] : tree.shown;
   const listed = useMemo(() => panelTodos(todos ?? []), [todos]);

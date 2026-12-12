@@ -1,7 +1,8 @@
 //! Orchestrators: a bot that keeps watch over your sessions for you, and the schedule that wakes it
 //! to look (`Schedule::orchestrates`), one for a project, and one for All projects that takes every
 //! project without one of its own and the sessions in none (Elsewhere). Its bot (bots/mod.rs,
-//! `bot`) keeps one session going, started afresh each day with its notes carried over, quiet
+//! `bot`) keeps one session going, compacted as it fills (with its notes kept between sessions,
+//! and a periodic fresh start optional), quiet
 //! unless it asks you something, named as any bot is (`bot:orchestrator`) and doing only what a bot
 //! may. Its schedule (`To::Bot`, `schedule`) wakes it only when something it keeps watch over needs
 //! a look (`Event::Changes`): a session newly waiting on you, a
@@ -99,7 +100,7 @@ fn adopted_id(schedule: &str) -> String {
 /// its notes and what it may do, its schedule being when it looks. Orchestrator
 /// (`bot:orchestrator`) for All projects' and "Northwind orchestrator" for a project's, or with a
 /// number where a bot of yours has that name; its sessions start among Codealong's chats, in no
-/// project, quiet, afresh each day. Any bot can keep watch instead (`Op::Orchestrate`'s `bot`).
+/// project, quiet, compacted as they fill (`FRESH_AFTER`). Any bot can keep watch instead (`Op::Orchestrate`'s `bot`).
 pub fn bot(scope: &Orchestrates, account: &str, model: Option<String>, may: crate::bots::May, bots: &crate::bots::File) -> crate::bots::Bot {
     let (name, slug) = free_name(&name(scope), bots);
     crate::bots::Bot {
@@ -852,7 +853,7 @@ mod tests {
     }
 
     /// A new orchestrator's bot is named for what it keeps watch over, or with a number where a bot
-    /// of yours has that name, wears a compass, is quiet, starts afresh each day, and may do what
+    /// of yours has that name, wears a compass, is quiet, uses `FRESH_AFTER`, and may do what
     /// was asked; its schedule, named for the watch, wakes it.
     #[test]
     fn an_orchestrators_bot_is_named_as_it_is_and_may_do_what_was_asked() {

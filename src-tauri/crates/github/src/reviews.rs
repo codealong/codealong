@@ -73,7 +73,7 @@ pub fn add_to_draft(review: &str, body: &str, comments: &[LineComment]) -> Resul
 }
 
 /// How the hidden mark that names the PR and commit an agent's review was of begins
-/// (`autoreview::marker`). GitHub doesn't show it; Codealong keeps it through edits.
+/// (`autoreview/format.rs` `marker`). GitHub doesn't show it; Codealong keeps it through edits.
 pub const REVIEW_MARK: &str = "<!-- codealong-review ";
 
 /// A review's text without Codealong's hidden marks, and the marks.
