@@ -45,7 +45,9 @@ does. Add project… at its foot opens Settings › Projects with a new project'
 projects… the list. ⇧⌘S,
 ⇧⌘P, ⇧⌘T, ⇧⌘L, ⇧⌘K and ⇧⌘B go straight to Sessions, PRs, Todo, Schedules (L for later), and the
 board as Kanban and as its Map or Canvas, whichever showed last (B for board: ⇧⌘C is often a
-clipboard manager's), from a text field too. In the windows that float (the notch's session, the quick panel, the waiting window, the
+clipboard manager's), from a text field too. Codealong opens again on the view you left and on
+what was selected there (the session, PR, todo or schedule whose panel showed, and a session picked
+under a schedule), each window its own; one that's gone by then gives way to the list's first. In the windows that float (the notch's session, the quick panel, the waiting window, the
 peek and a session kept on the desktop) they bring Codealong's window forward on that view, putting
 the notch's session, the quick panel and the peek away as Open in main window does. A view in the
 sidebar shows its keys while you point at it (the folded rail says them; the Board's are those of

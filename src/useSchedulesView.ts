@@ -12,10 +12,12 @@ import { harnessSchedulesIn, scheduleAtWork, scheduleSessions, schedulesIn, sess
 import { showContextMenu } from './contextMenu';
 import type { Placed } from './lanes';
 import type { ListGroupBy } from './groups';
+import { SCHEDULE_KEY, SCHEDULE_SESSION_KEY } from './mainPrefs';
 import * as menus from './menus';
 import { ALL_PROJECTS } from './quick';
 import { errorText, type Report } from './report';
 import { blankSchedule, firstSchedule, newScheduleFolder, scheduleListing, scheduleOf, type ScheduleSort } from './schedules';
+import { textOrNone, useStored } from './stored';
 import type { Board, HarnessSchedule, Lane, Schedule, ScheduleItem } from './types';
 
 /** What the window has for it. */
@@ -46,9 +48,10 @@ export function useSchedulesView(input: SchedulesViewInput) {
   const { view, board, current, query, homes, allHomes, selectedLane, scheduleSort, scheduleGroup, groupOrder, openScheduleGroups, report, setToast, open } = input;
   // The Schedules view's selected schedule, and the one its dialog makes or changes; a session
   // selected under it, whose panel shows meanwhile; and the schedules listing every session of
-  // theirs, not only the latest run's and those at work.
-  const [scheduleId, setScheduleId] = useState<string | null>(null);
-  const [scheduleSession, setScheduleSession] = useState<string | null>(null);
+  // theirs, not only the latest run's and those at work. The two selected are kept across launches
+  // (mainPrefs.ts `SCHEDULE_KEY`): one that's gone by then is passed over below.
+  const [scheduleId, setScheduleId] = useStored(SCHEDULE_KEY, textOrNone, null);
+  const [scheduleSession, setScheduleSession] = useStored(SCHEDULE_SESSION_KEY, textOrNone, null);
   const [schedulesAll, setSchedulesAll] = useState<ReadonlySet<string>>(() => new Set());
   // The Schedules view's finished schedules are folded away until asked for.
   const [showFinished, setShowFinished] = useState(false);
