@@ -9,6 +9,90 @@
 
 use super::*;
 
+/// Lookup table matching `crate::model::home` in O(1): first non-visitor session with a key,
+/// falling back to the first visiting copy when no own copy exists.
+struct HomeIndex<'a>(HashMap<&'a str, (&'a Lane, &'a Session)>);
+
+impl<'a> HomeIndex<'a> {
+    fn new(lanes: &'a [Lane]) -> Self {
+        let mut map: HashMap<&'a str, (&'a Lane, &'a Session)> = HashMap::new();
+        for l in lanes {
+            for s in &l.sessions {
+                map.entry(s.key.as_str())
+                    .and_modify(|cur| {
+                        if cur.1.visitor.is_some() && s.visitor.is_none() {
+                            *cur = (l, s);
+                        }
+                    })
+                    .or_insert((l, s));
+            }
+        }
+        Self(map)
+    }
+
+    fn get(&self, key: &str) -> Option<(&'a Lane, &'a Session)> {
+        self.0.get(key).copied()
+    }
+}
+
+/// Lanes and sessions of one repository slug indexed by branch, in `lanes` then `sessions` order.
+#[derive(Default)]
+struct SlugIndex<'a> {
+    lanes: Vec<&'a Lane>,
+    own_by_branch: HashMap<&'a str, Vec<(&'a Lane, &'a Session)>>,
+    guests_by_branch: HashMap<&'a str, Vec<(&'a Lane, &'a Session)>>,
+    pushers_by_branch: HashMap<&'a str, Vec<(&'a Lane, &'a Session)>>,
+}
+
+/// Session and branch index built once per `pr_items` pass so PR matching never scans every
+/// lane and session (including archived ones) per PR.
+struct PrIndex<'a> {
+    home: HomeIndex<'a>,
+    by_slug: HashMap<&'a str, SlugIndex<'a>>,
+}
+
+impl<'a> PrIndex<'a> {
+    fn new(lanes: &'a [Lane], links: &'a PrLinks) -> Self {
+        let home = HomeIndex::new(lanes);
+        let mut by_slug: HashMap<&'a str, SlugIndex<'a>> = HashMap::new();
+        for l in lanes {
+            let Some(slug) = l.repo_slug.as_deref() else { continue };
+            let entry = by_slug.entry(slug).or_default();
+            entry.lanes.push(l);
+            index_lane_sessions(entry, l, links);
+        }
+        Self { home, by_slug }
+    }
+}
+
+fn index_lane_sessions<'a>(entry: &mut SlugIndex<'a>, l: &'a Lane, links: &'a PrLinks) {
+    for s in &l.sessions {
+        if s.visitor.is_some() {
+            if let Some(branch) = l.branch.as_deref() {
+                entry.guests_by_branch.entry(branch).or_default().push((l, s));
+            }
+            continue;
+        }
+        let primary = s.branch.as_deref().or(l.branch.as_deref());
+        if let Some(branch) = primary {
+            entry.own_by_branch.entry(branch).or_default().push((l, s));
+        }
+        if let Some(folder) = s.folder_branch.as_deref().filter(|b| Some(*b) != primary) {
+            entry.own_by_branch.entry(folder).or_default().push((l, s));
+        }
+        if let Some(pushed) = links.pushed.get(&s.key) {
+            let mut seen: Vec<&'a str> = Vec::new();
+            for (branch, _) in pushed {
+                let b = branch.as_str();
+                if !seen.contains(&b) {
+                    seen.push(b);
+                    entry.pushers_by_branch.entry(b).or_default().push((l, s));
+                }
+            }
+        }
+    }
+}
+
 /// Whether a checkout's remotes (`LaneSeed::head_owners`) include a PR's head owner. GitHub
 /// names owners in its own case, and a remote's URL in whatever case it was typed.
 fn has_owner(owners: &[String], owner: &str) -> bool {
@@ -93,6 +177,7 @@ pub fn pr_items(seeds: &[LaneSeed], lanes: &[Lane], prs: &HashMap<String, Vec<Pr
     let owners = owners_of(seeds);
     let polled = polled_slugs(seeds);
     let read_alone = read_alone(made);
+    let idx = PrIndex::new(lanes, links);
     let mut out = Vec::new();
     for (slug, list) in prs {
         let Some(&repo) = repos.get(slug.as_str()) else { continue };
@@ -103,7 +188,7 @@ pub fn pr_items(seeds: &[LaneSeed], lanes: &[Lane], prs: &HashMap<String, Vec<Pr
             if searched.is_some_and(|found| found.iter().any(|x| x.number == p.number) || read_alone.contains(&crate::prlinks::pr_key(&format!("{slug}#{}", p.number)))) {
                 continue;
             }
-            let mut item = pr_item(lanes, &owners, slug, repo, p, branch_freed(list, p), login, links);
+            let mut item = pr_item_with(&idx, &owners, slug, repo, p, branch_freed(list, p), login, links);
             if searched.is_some() {
                 item.review_requested = false;
                 // Nor is its last read's word on a merge still good.
@@ -120,12 +205,12 @@ pub fn pr_items(seeds: &[LaneSeed], lanes: &[Lane], prs: &HashMap<String, Vec<Pr
         let unread = |p: &&PrRaw| !read.is_some_and(|read| read.iter().any(|x| x.number == p.number));
         // The search lists only open PRs; the repo's last read has the ones that ended.
         let history = || prs.get(slug).into_iter().flatten().chain(list);
-        out.extend(list.iter().filter(unread).map(|p| pr_item(lanes, &owners, slug, repo, p, branch_freed(history(), p), login, links)));
+        out.extend(list.iter().filter(unread).map(|p| pr_item_with(&idx, &owners, slug, repo, p, branch_freed(history(), p), login, links)));
     }
     let listed: HashSet<String> = out.iter().map(|p| crate::prlinks::pr_key(&p.key)).collect();
     for (slug, list) in made {
         for p in list.iter().filter(|p| !listed.contains(&crate::prlinks::pr_key(&format!("{slug}#{}", p.number)))) {
-            out.extend(made_item(&repos, &owners, lanes, slug, p, login, links));
+            out.extend(made_item(&repos, &owners, &idx, slug, p, login, links));
         }
     }
     out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
@@ -135,14 +220,14 @@ pub fn pr_items(seeds: &[LaneSeed], lanes: &[Lane], prs: &HashMap<String, Vec<Pr
 /// A PR sessions made in a repo whose PRs aren't read (`pr_items`): in the project whose repo it's
 /// in, by its name in any case, else under the project of the session it's for. None when no
 /// session it's for is on the board, which leaves it no project.
-fn made_item(repos: &HashMap<&str, (&str, &str, Option<&str>)>, owners: &HashMap<&Path, &[String]>, lanes: &[Lane], slug: &str, p: &PrRaw, login: Option<&str>, links: &PrLinks) -> Option<PrItem> {
+fn made_item(repos: &HashMap<&str, (&str, &str, Option<&str>)>, owners: &HashMap<&Path, &[String]>, idx: &PrIndex<'_>, slug: &str, p: &PrRaw, login: Option<&str>, links: &PrLinks) -> Option<PrItem> {
     if let Some((&local, &repo)) = repos.iter().find(|(s, _)| s.eq_ignore_ascii_case(slug)) {
-        return Some(pr_item(lanes, owners, local, repo, p, None, login, links));
+        return Some(pr_item_with(idx, owners, local, repo, p, None, login, links));
     }
-    let mut item = pr_item(lanes, owners, slug, ("", slug.rsplit('/').next().unwrap_or(slug), None), p, None, login, links);
+    let mut item = pr_item_with(idx, owners, slug, ("", slug.rsplit('/').next().unwrap_or(slug), None), p, None, login, links);
     let key = crate::prlinks::pr_key(&item.key);
     let worked = links.worked.get(&key).into_iter().flatten().filter(|k| !links.unlinked.contains(&(key.clone(), (*k).clone())));
-    let project = item.primary.iter().chain(item.sessions.iter().map(|s| &s.key)).chain(worked).find_map(|k| home(lanes, k)).map(|(l, _)| l.project.clone())?;
+    let project = item.primary.iter().chain(item.sessions.iter().map(|s| &s.key)).chain(worked).find_map(|k| idx.home.get(k)).map(|(l, _)| l.project.clone())?;
     item.project = project;
     Some(item)
 }
@@ -272,9 +357,16 @@ pub fn working_elsewhere(lanes: &[Lane], pr_sessions: &BTreeMap<String, Vec<PrSe
 /// you by itself. A PR whose work is all done with (its sessions archived, or none known) waits on
 /// you by itself, so a merge left for you isn't left unseen.
 pub fn merge_waits(prs: &mut [PrItem], lanes: &[Lane], working_elsewhere: &BTreeSet<String>) {
-    let session = |k: &str| home(lanes, k).map(|(_, s)| s).filter(|s| !s.archived);
+    let home = HomeIndex::new(lanes);
+    let mut by_lane_key: HashMap<(&str, &str), &Session> = HashMap::new();
+    for l in lanes {
+        for s in &l.sessions {
+            by_lane_key.entry((l.id.as_str(), s.key.as_str())).or_insert(s);
+        }
+    }
+    let session = |k: &str| home.get(k).map(|(_, s)| s).filter(|s| !s.archived);
     // A session as the PR lists it, in the worktree it's listed under.
-    let listed = |x: &PrSession| lanes.iter().find(|l| l.id == x.lane).and_then(|l| l.sessions.iter().find(|s| s.key == x.key));
+    let listed = |x: &PrSession| by_lane_key.get(&(x.lane.as_str(), x.key.as_str())).copied();
     // In the queue, as the floating bar lists what waits on you (barfeed.rs `feed`).
     let waits = |s: &Session| s.visitor.is_none() && !s.unattended() && matches!(s.status, Status::Needs | Status::Error | Status::Unread) && s.snoozed_until.is_none() && s.aside.is_none();
     // The sessions whose strip has Merge and done for a PR already.
@@ -393,8 +485,14 @@ fn branch_freed<'a>(list: impl IntoIterator<Item = &'a PrRaw>, p: &PrRaw) -> Opt
 
 /// A PR with its worktrees and sessions, as `pr_items` says. `freed` is when an earlier PR from
 /// its branch ended (`branch_freed`), when that's known.
-pub(super) fn pr_item(lanes: &[Lane], owners: &HashMap<&Path, &[String]>, slug: &str, (project, repo, default_branch): (&str, &str, Option<&str>), p: &PrRaw, freed: Option<i64>, login: Option<&str>, links: &PrLinks) -> PrItem {
-    let here: Vec<&Lane> = lanes.iter().filter(|l| l.repo_slug.as_deref() == Some(slug)).collect();
+pub(super) fn pr_item(lanes: &[Lane], owners: &HashMap<&Path, &[String]>, slug: &str, repo: (&str, &str, Option<&str>), p: &PrRaw, freed: Option<i64>, login: Option<&str>, links: &PrLinks) -> PrItem {
+    let idx = PrIndex::new(lanes, links);
+    pr_item_with(&idx, owners, slug, repo, p, freed, login, links)
+}
+
+fn pr_item_with(idx: &PrIndex<'_>, owners: &HashMap<&Path, &[String]>, slug: &str, (project, repo, default_branch): (&str, &str, Option<&str>), p: &PrRaw, freed: Option<i64>, login: Option<&str>, links: &PrLinks) -> PrItem {
+    let slug_idx = idx.by_slug.get(slug);
+    let here: &[&Lane] = slug_idx.map_or(&[], |s| s.lanes.as_slice());
     // Whether a lane's branch of the PR's name can be the PR's: not when the PR comes from a fork
     // its checkout has no remote for. A lane with no seed to say (a test's) can.
     let holds_head = |l: &Lane| p.head_owner.as_ref().map_or(true, |o| owners.get(Path::new(&l.id)).map_or(true, |have| has_owner(have, o)));
@@ -416,21 +514,16 @@ pub(super) fn pr_item(lanes: &[Lane], owners: &HashMap<&Path, &[String]>, slug: 
     let mut sessions: Vec<PrSession> = Vec::new();
     if by_branch {
         // Sessions in their own lanes first, then ones that came to a worktree on the branch.
-        let own = here.iter().filter(|l| holds_head(l)).flat_map(|&l| {
-            // One that works here from another folder goes by this worktree's branch, and by its
-            // folder's, where it may have worked on the PR before it came (`compose`).
-            let on_branch = move |s: &Session| s.branch.as_deref().or(l.branch.as_deref()) == Some(head) || s.folder_branch.as_deref() == Some(head);
-            l.sessions.iter().filter(move |s| s.visitor.is_none() && on_branch(s) && during(s)).map(move |s| (l, s))
+        let own = slug_idx.and_then(|s| s.own_by_branch.get(head)).into_iter().flatten().copied().filter(|(l, s)| holds_head(l) && during(s));
+        let guests = slug_idx.and_then(|s| s.guests_by_branch.get(head)).into_iter().flatten().copied().filter(|(l, s)| {
+            holds_head(l)
+                && match s.visitor.as_deref() {
+                    None => false,
+                    Some(MADE_IT) => before_end(s),
+                    Some(_) => during(s),
+                }
         });
-        let guests = here.iter().filter(|l| l.branch.as_deref() == Some(head) && holds_head(l)).flat_map(|&l| {
-            let counts = move |s: &Session| match s.visitor.as_deref() {
-                None => false,
-                Some(MADE_IT) => before_end(s),
-                Some(_) => during(s),
-            };
-            l.sessions.iter().filter(move |s| counts(s)).map(move |s| (l, s))
-        });
-        let pushers = here.iter().flat_map(|&l| l.sessions.iter().filter(move |s| s.visitor.is_none() && during(s) && pushes(l, &s.key) > 0).map(move |s| (l, s)));
+        let pushers = slug_idx.and_then(|s| s.pushers_by_branch.get(head)).into_iter().flatten().copied().filter(|(l, s)| during(s) && pushes(l, &s.key) > 0);
         for (l, s) in own.chain(guests).chain(pushers) {
             if !sessions.iter().any(|x| x.key == s.key) {
                 sessions.push(PrSession { key: s.key.clone(), lane: l.id.clone(), pushes: pushes(l, &s.key), primary: None, via_helper: false });
@@ -450,16 +543,16 @@ pub(super) fn pr_item(lanes: &[Lane], owners: &HashMap<&Path, &[String]>, slug: 
             continue;
         }
         // The lane it's in, else one it visited.
-        if let Some((l, s)) = home(lanes, k) {
+        if let Some((l, s)) = idx.home.get(k) {
             sessions.push(PrSession { key: s.key.clone(), lane: l.id.clone(), pushes: pushes(l, &s.key), primary: None, via_helper: false });
         }
     }
     sessions.retain(|x| !links.unlinked.contains(&(key.clone(), x.key.clone())));
-    let (primary, primary_by) = pr_primary(lanes, &sessions, &key, links).unzip();
+    let (primary, primary_by) = pr_primary(&idx.home, &sessions, &key, links).unzip();
     // A helper's parent that took the PR over is listed on it, under its own worktree, so the PR
     // shows with it and its menu can pick it.
     if let (Some(k), Some(PrimaryBy::Helper)) = (&primary, primary_by) {
-        if let Some((l, _)) = home(lanes, k).filter(|_| !sessions.iter().any(|x| &x.key == k)) {
+        if let Some((l, _)) = idx.home.get(k).filter(|_| !sessions.iter().any(|x| &x.key == k)) {
             sessions.push(PrSession { key: k.clone(), lane: l.id.clone(), pushes: 0, primary: None, via_helper: true });
         }
     }
@@ -470,7 +563,7 @@ pub(super) fn pr_item(lanes: &[Lane], owners: &HashMap<&Path, &[String]>, slug: 
     if p.state.is_open() {
         let mut parents: Vec<String> = Vec::new();
         for x in &sessions {
-            if let Some(parent) = helper_root(lanes, &x.key) {
+            if let Some(parent) = helper_root(&idx.home, &x.key) {
                 if !links.unlinked.contains(&(key.clone(), parent.clone()))
                     && !sessions.iter().any(|s| s.key == parent)
                     && !parents.contains(&parent)
@@ -480,7 +573,7 @@ pub(super) fn pr_item(lanes: &[Lane], owners: &HashMap<&Path, &[String]>, slug: 
             }
         }
         for parent in parents {
-            if let Some((l, _)) = home(lanes, &parent) {
+            if let Some((l, _)) = idx.home.get(&parent) {
                 sessions.push(PrSession { key: parent, lane: l.id.clone(), pushes: 0, primary: None, via_helper: true });
             }
         }
@@ -638,36 +731,36 @@ pub fn turn_of(p: &PrRaw, mine: bool, login: Option<&str>, agent_posts: &HashSet
 /// and is marked done (`codealong session done`), and the PR would otherwise have nobody to tell
 /// of a review or a failing check, and no session to merge it from. Failing that, an open one goes
 /// to the session of it you marked done this week (`done_primaries`).
-fn pr_primary(lanes: &[Lane], sessions: &[PrSession], key: &str, links: &PrLinks) -> Option<(String, PrimaryBy)> {
-    let archived = |k: &str| home(lanes, k).is_some_and(|(_, s)| s.archived);
+fn pr_primary(home: &HomeIndex<'_>, sessions: &[PrSession], key: &str, links: &PrLinks) -> Option<(String, PrimaryBy)> {
+    let archived = |k: &str| home.get(k).is_some_and(|(_, s)| s.archived);
     let live: Vec<&PrSession> = sessions.iter().filter(|s| !archived(&s.key)).collect();
     if let Some(k) = links.picked.get(key).filter(|k| live.iter().any(|s| &s.key == *k)) {
         return Some((k.clone(), PrimaryBy::Picked));
     }
-    let reviews = |k: &str| reviews_pr(lanes, k);
-    let ranked = |sessions: Vec<&PrSession>| most_worked(lanes, sessions, key, links);
+    let reviews = |k: &str| reviews_pr(home, k);
+    let ranked = |sessions: Vec<&PrSession>| most_worked(home, sessions, key, links);
     if let Some(found) = ranked(live.into_iter().filter(|s| !reviews(&s.key)).collect()) {
         return Some(found);
     }
     // The one of them all that did the most, as above, when it's a helper whose parent is still
     // about and wasn't taken off the PR by hand: not a helper that only looked in on the work of
     // a session archived since.
-    let parent = |k: &str| helper_parent(lanes, k).filter(|p| !links.unlinked.contains(&(key.to_string(), p.clone())));
+    let parent = |k: &str| helper_parent(home, k).filter(|p| !links.unlinked.contains(&(key.to_string(), p.clone())));
     let (best, _) = ranked(sessions.iter().filter(|s| !reviews(&s.key)).collect())?;
     Some((parent(&best)?, PrimaryBy::Helper))
 }
 
 /// Whether the session `key` is an automatic review of a PR (`Helper::pr`), which reads a PR's
 /// work rather than doing it.
-fn reviews_pr(lanes: &[Lane], key: &str) -> bool {
-    home(lanes, key).is_some_and(|(_, s)| s.helper.as_ref().is_some_and(|h| h.pr.is_some()))
+fn reviews_pr(home: &HomeIndex<'_>, key: &str) -> bool {
+    home.get(key).is_some_and(|(_, s)| s.helper.as_ref().is_some_and(|h| h.pr.is_some()))
 }
 
 /// The one of `sessions` that did the most of PR `key`'s work, and how, as `pr_primary` ranks
 /// them: the most pushes, the one that opened it counting as one; then the earliest its records
 /// mark, then the first started.
-fn most_worked(lanes: &[Lane], sessions: Vec<&PrSession>, key: &str, links: &PrLinks) -> Option<(String, PrimaryBy)> {
-    let started = |k: &str| home(lanes, k).map_or(i64::MAX, |(_, s)| s.started_at.unwrap_or(s.last_activity));
+fn most_worked(home: &HomeIndex<'_>, sessions: Vec<&PrSession>, key: &str, links: &PrLinks) -> Option<(String, PrimaryBy)> {
+    let started = |k: &str| home.get(k).map_or(i64::MAX, |(_, s)| s.started_at.unwrap_or(s.last_activity));
     // When its records first show it.
     let mark = |k: &str| links.made.get(key).into_iter().flatten().find(|(m, _)| m == k).map(|(_, at)| crate::prlinks::mark_order(*at));
     let opener = sessions.iter().filter_map(|s| Some((mark(&s.key)?, started(&s.key), s.key.as_str()))).min().map(|(_, _, k)| k);
@@ -698,10 +791,11 @@ pub fn recently_done(s: &Session, since: i64) -> bool {
 /// account (`Session::moved_to`), whose copy went on with its work. A PR that has ended keeps none,
 /// as one whose sessions you archived before this week does.
 pub fn done_primaries(prs: &mut [PrItem], lanes: &[Lane], links: &PrLinks, since: i64) {
-    let done = |k: &str| home(lanes, k).is_some_and(|(_, s)| recently_done(s, since) && s.helper.is_none() && s.moved_to.is_none());
+    let home = HomeIndex::new(lanes);
+    let done = |k: &str| home.get(k).is_some_and(|(_, s)| recently_done(s, since) && s.helper.is_none() && s.moved_to.is_none());
     for p in prs.iter_mut().filter(|p| p.primary.is_none() && p.state.is_open()) {
         let key = crate::prlinks::pr_key(&p.key);
-        let found = most_worked(lanes, p.sessions.iter().filter(|s| done(&s.key)).collect(), &key, links);
+        let found = most_worked(&home, p.sessions.iter().filter(|s| done(&s.key)).collect(), &key, links);
         if let Some((k, by)) = found {
             (p.primary, p.primary_by) = (Some(k), Some(by));
         }
@@ -713,13 +807,13 @@ pub fn done_primaries(prs: &mut [PrItem], lanes: &[Lane], links: &PrLinks, since
 /// an automatic review, which reads a PR rather than making it. Used by `pr_primary` so an
 /// archived grandchild helper hands nudges to its active parent helper rather than jumping over it
 /// to the root.
-fn helper_parent(lanes: &[Lane], key: &str) -> Option<String> {
+fn helper_parent(home: &HomeIndex<'_>, key: &str) -> Option<String> {
     let mut cur = key;
     let mut seen: HashSet<&str> = HashSet::new();
     while seen.insert(cur) {
-        let (_, s) = home(lanes, cur)?;
+        let (_, s) = home.get(cur)?;
         let parent = s.helper.as_ref().filter(|h| h.pr.is_none())?.parent.as_deref()?;
-        let (_, p) = home(lanes, parent)?;
+        let (_, p) = home.get(parent)?;
         if !p.archived {
             return Some(p.key.clone());
         }
@@ -731,14 +825,14 @@ fn helper_parent(lanes: &[Lane], key: &str) -> Option<String> {
 /// The main conversation (bot or session) that owns the helper `key` (`Helper::parent`), walking
 /// up nested non-review helpers to the topmost unarchived parent on the board; none for a session
 /// that isn't a helper, or is an automatic review.
-fn helper_root(lanes: &[Lane], key: &str) -> Option<String> {
+fn helper_root(home: &HomeIndex<'_>, key: &str) -> Option<String> {
     let mut cur = key;
     let mut seen: HashSet<&str> = HashSet::new();
     let mut best: Option<String> = None;
     while seen.insert(cur) {
-        let (_, s) = home(lanes, cur)?;
+        let (_, s) = home.get(cur)?;
         let Some(parent) = s.helper.as_ref().filter(|h| h.pr.is_none()).and_then(|h| h.parent.as_deref()) else { break };
-        if let Some((_, p)) = home(lanes, parent) {
+        if let Some((_, p)) = home.get(parent) {
             if !p.archived {
                 best = Some(p.key.clone());
             }
@@ -1201,7 +1295,8 @@ mod tests {
         let review = Session { helper: Some(Helper { pr: Some("o/r#1".into()), ..Default::default() }), ..s("review", 5) };
         let lanes = vec![crate::fixtures::lane("/w", vec![s("a", 30), s("b", 10), s("c", 20), s("copy", 40), review])];
         let listed = |keys: &[&str]| keys.iter().map(|k| PrSession { key: (*k).into(), lane: "/w".into(), pushes: 0, primary: None, via_helper: false }).collect::<Vec<_>>();
-        let primary = |keys: &[&str], links: &PrLinks| pr_primary(&lanes, &listed(keys), "o/r#1", links).map(|(k, _)| k);
+        let home_idx = HomeIndex::new(&lanes);
+        let primary = |keys: &[&str], links: &PrLinks| pr_primary(&home_idx, &listed(keys), "o/r#1", links).map(|(k, _)| k);
         let mut links = PrLinks::default();
         // Nothing in the records: the one that started first.
         assert_eq!(primary(&["a", "b", "c"], &links).as_deref(), Some("b"));
@@ -1910,7 +2005,7 @@ mod tests {
         assert!(find_pr(&s, &prs, NOW).is_none());
         let mut main = s.clone();
         main.branch = Some("main".into());
-        assert!(find_pr(&main, &prs, NOW).is_none());
+        assert_eq!(find_pr(&main, &prs, NOW).map(|p| p.number), None);
         let mut old = pr(PrState::Merged, 0);
         old.merged_at = Some(NOW - 8 * DAY_MS);
         prs.insert("sprucehq/spark".to_string(), vec![old]);
@@ -1919,5 +2014,22 @@ mod tests {
         moved_on.head_oid = Some("ffffff0".into());
         prs.insert("sprucehq/spark".to_string(), vec![moved_on]);
         assert!(find_pr(&s, &prs, NOW).is_none(), "a reused branch drops its merged PR");
+    }
+
+    #[test]
+    fn home_index_matches_model_home_precedence() {
+        let mk = |key: &str, visitor: Option<&str>| Session { visitor: visitor.map(String::from), ..crate::fixtures::session(key) };
+        let lanes = vec![
+            crate::fixtures::lane("/work/a", vec![mk("s1", Some("worked here")), mk("s2", None), mk("s3", Some("made it"))]),
+            crate::fixtures::lane("/work/b", vec![mk("s1", None), mk("s2", None), mk("s3", Some("worked here"))]),
+        ];
+        let idx = HomeIndex::new(&lanes);
+        for key in ["s1", "s2", "s3", "missing"] {
+            assert_eq!(idx.get(key).map(|(l, s)| (l.id.as_str(), s.visitor.as_deref())), home(&lanes, key).map(|(l, s)| (l.id.as_str(), s.visitor.as_deref())), "key {key}");
+        }
+        // s1 prefers own copy in /work/b over earlier visitor in /work/a; s2 keeps first own in /work/a; s3 keeps first visitor in /work/a.
+        assert_eq!(idx.get("s1").map(|(l, _)| l.id.as_str()), Some("/work/b"));
+        assert_eq!(idx.get("s2").map(|(l, _)| l.id.as_str()), Some("/work/a"));
+        assert_eq!(idx.get("s3").map(|(l, _)| l.id.as_str()), Some("/work/a"));
     }
 }
