@@ -649,9 +649,10 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
     }
     let mut by_lane: Vec<Vec<Session>> = vec![Vec::new(); seeds.len()];
     // A worktree made inside a session's own scratch folder (Claude Code's scratchpad) also shows
-    // the session that made it, even though that session runs in another lane.
+    // the session that made it, even though that session runs in another lane. Archived sessions
+    // don't visit other lanes.
     let owners: HashMap<(Harness, String), Session> = sessions.iter().filter(|s| !s.archived).map(|s| ((s.harness, s.id.clone()), s.clone())).collect();
-    let by_key: HashMap<String, Session> = sessions.iter().map(|s| (s.key.clone(), s.clone())).collect();
+    let by_key: HashMap<String, Session> = sessions.iter().filter(|s| !s.archived).map(|s| (s.key.clone(), s.clone())).collect();
     let index = SeedIndex::new(seeds);
     let review_fallback = ReviewFallback::new(auto_reviews.0);
     let mut rescued: HashSet<String> = HashSet::new();
@@ -713,8 +714,6 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
             by_lane[i].push(s);
         }
     }
-    // Archived sessions don't visit other lanes.
-    let by_key: HashMap<String, Session> = by_key.into_iter().filter(|(_, s)| !s.archived).collect();
     // Sessions from other lanes shown here: the one that made a scratchpad worktree, and any
     // whose logs show they worked in it.
     let guests: Vec<Vec<Session>> = seeds
