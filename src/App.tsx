@@ -64,7 +64,7 @@ import { useDeviceLanes, useDevices, useObserve } from './useDevices';
 import { useTextSearch } from './useTextSearch';
 import { useLatest } from './latest';
 import { useMainKeys } from './mainKeys';
-import { HISTORY_KEY, useMainPrefs, WINDOW_PROJECT } from './mainPrefs';
+import { HISTORY_KEY, keptSelection, useKeepSelection, useMainPrefs, WINDOW_PROJECT } from './mainPrefs';
 import type { MovingSession } from './mainCan';
 import { panelKindOf, panelMaxed, selectedRow, shownSessionOf } from './mainSelection';
 import { viewGroupActs, type GroupsHas } from './mainGroups';
@@ -122,7 +122,7 @@ export function App() {
   const deviceLanes = useDeviceLanes(devices, ahead);
   useObserve(engineBoard, devices);
   const prefs = useMainPrefs(board ? (board.experimental ?? {}) : null);
-  const { view, views, setView, age, setAge, lastLayout, canvasMode, setCanvasMode, boardsOn, selectedKey, setSelectedKey } = prefs;
+  const { view, views, setView, age, setAge, lastLayout, canvasMode, setCanvasMode, boardsOn } = prefs;
 
   const [bayFilter, setBayFilter] = useState<readonly Filter[]>([]);
   // Sidebar facets (`boardLists.ts` `facetsIn`): agents/labels in Sessions, repos/labels/authors in PRs,
@@ -134,6 +134,7 @@ export function App() {
     setFacets({});
   }, []);
   const [query, setQuery] = useState('');
+  const [selectedKey, setSelectedKey] = useState(() => keptSelection(view));
   // A click on a row's PR chip or worktree heading drills the right panel into it while keeping
   // the row selected; clicking that row again clears the drill.
   const [drill, setDrill] = useState<Drill | null>(null);
@@ -185,7 +186,7 @@ export function App() {
       clearFilters();
       setSelectedKey(null);
     },
-    [setProject, clearFilters, setSelectedKey],
+    [setProject, clearFilters],
   );
 
   // Pinned sessions head the Sessions view, and pinned worktrees and PRs are kept in your order
@@ -374,7 +375,8 @@ export function App() {
   useEffect(() => {
     const top = selected?.key;
     if (selectedKey === null && top !== undefined) setSelectedKey((k) => k ?? top);
-  }, [selectedKey, selected?.key, setSelectedKey]);
+  }, [selectedKey, selected?.key]);
+  useKeepSelection(view, selected?.key);
   const activePrKey = view === 'prs' && selected?.kind === 'pr' ? selected.pr.key : null;
   useEffect(() => setDisplayedPrKey(activePrKey), [activePrKey]);
   const selectedLane = selected?.lane ?? null;

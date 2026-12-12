@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ListGroupBy } from './groups';
 import { AGES, VIEWS, viewsFor, type Age, type View } from './mainViews';
 import type { ScheduleSort } from './schedules';
-import { asText, flag, oneOf, readStored, strings, textOrNone, useStored } from './stored';
+import { asText, flag, oneOf, readStored, strings, textByName, useStored, writeStored } from './stored';
 import type { TodoSort } from './todos';
 import { toggleShown } from './boardLists';
 import type { BoardLayout } from './ui/BoardBar';
@@ -31,12 +31,32 @@ export const WINDOW_PROJECT = typeof window !== 'undefined' ? (window.__CODEALON
 export const HISTORY_KEY = WINDOW_PROJECT ? `codealong.sessionHistory:${WINDOW_PROJECT}` : 'codealong.sessionHistory';
 /** A key of this window's own: the main window's, or a project window's. */
 const windowKey = (name: string) => (WINDOW_PROJECT ? `${name}:${WINDOW_PROJECT}` : name);
-/** What each window had selected, so a relaunch opens on the page you left: the row of Sessions,
- *  PRs, Todo or Kanban, and in Schedules the schedule and the session under it. One that's gone
- *  by then is passed over as a stale pick is, for the list's first. */
-export const SELECTED_KEY = windowKey('codealong.selected');
+/** What each window had selected, so a relaunch opens on the page you left: the row each of
+ *  Sessions, PRs, Todo and Kanban showed, by view (`keptSelection`), and in Schedules the schedule
+ *  and the session under it. One that's gone by then is passed over as a stale pick is, for the
+ *  list's first. */
+const SELECTED_KEY = windowKey('codealong.selected');
 export const SCHEDULE_KEY = windowKey('codealong.schedule');
 export const SCHEDULE_SESSION_KEY = windowKey('codealong.scheduleSession');
+/** The views whose panel shows the row selected in their list. */
+const LISTS: ReadonlySet<View> = new Set<View>(['sessions', 'prs', 'todo', 'kanban']);
+const NONE_KEPT: Record<string, string> = {};
+
+/** The row `view` showed selected when this window last had it, for the window to open on. */
+export const keptSelection = (view: View): string | null => readStored(SELECTED_KEY, textByName, NONE_KEPT)[view] ?? null;
+
+/**
+ * Keeps `shown`, the row `view` shows selected, for the next launch: each view its own, and the row
+ * its panel shows rather than the key picked, which can be another view's (a todo picked before
+ * going to Sessions) or a row since gone, either of which shows the list's first instead.
+ */
+export function useKeepSelection(view: View, shown: string | undefined): void {
+  useEffect(() => {
+    if (shown === undefined || !LISTS.has(view)) return;
+    const kept = readStored(SELECTED_KEY, textByName, NONE_KEPT);
+    if (kept[view] !== shown) writeStored(SELECTED_KEY, textByName, { ...kept, [view]: shown });
+  }, [view, shown]);
+}
 
 const PROJECT_KEY = 'codealong.project';
 const VIEW_KEY = 'codealong.view';
@@ -96,8 +116,6 @@ export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean } | 
   // A project window keeps its choice to itself; the main window's is remembered.
   const [project, setProject] = useStored(WINDOW_PROJECT ? null : PROJECT_KEY, asText, WINDOW_PROJECT);
   const [storedView, setView] = useStored<View>(VIEW_KEY, VIEW_STORED, 'sessions');
-  // The row selected in Sessions, PRs, Todo or Kanban (App.tsx), as `SELECTED_KEY` says.
-  const [selectedKey, setSelectedKey] = useStored(SELECTED_KEY, textOrNone, null);
   // Boards are an experiment, off until Settings › Experimental turns them on: till then the
   // Board view isn't among the views, its keys go nowhere, and one remembered from when they were
   // on shows Sessions. Until the board comes they're as the window last saw them, so it opens as
@@ -175,8 +193,6 @@ export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean } | 
   return {
     project,
     setProject,
-    selectedKey,
-    setSelectedKey,
     setView,
     boardsOn,
     views,

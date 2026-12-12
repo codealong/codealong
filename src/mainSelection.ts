@@ -42,9 +42,10 @@ export interface SelectionHas {
  * until its copy takes its place. With nothing to hold on, the top session, else the top row.
  */
 export function selectedRow(view: View, selectedKey: string | null, visible: readonly ListRow[], has: SelectionHas): ListRow | null {
-  // Dashboards lists no rows: what was selected in another view stays out of the window's keys
-  // here, which would otherwise act on a session that isn't shown.
-  if (view === 'dashboards') return null;
+  // Dashboards lists no rows, and the canvas has a selection of its own (its cards'): what was
+  // selected in another view, or kept from the last launch, stays out of the window's keys there,
+  // which would otherwise act on a session that isn't shown.
+  if (view === 'dashboards' || view === 'canvas') return null;
   const [selectedLaneId, selectedSessionKey] = selectedKey?.split('::') ?? [];
   return (
     visible.find((r) => r.key === selectedKey) ??
