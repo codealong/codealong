@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::rollout::{error_message, event_payload, file_path_of, is_turn_event, prose_of};
+use super::rollout::{error_message, event_payload, file_path_of, format_sleep_duration, is_turn_event, prose_of};
 use crate::transcript::{clip_input, clip_output_to, item, kept_whole, stopped, text_of, Image, Item, Page, FULL_OUTPUT_MAX, IMAGES, OUTPUT_MAX};
 use crate::util::{code, one_line, read_line_at, without_cd};
 
@@ -111,7 +111,11 @@ fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item>
                 }
                 Some("Extension") => {
                     let kind = s("kind");
-                    let label = if kind == "web.search" { format!("Web search · {}", one_line(&s("query"), 80)) } else { kind };
+                    let label = match kind.as_str() {
+                        "web.search" => format!("Web search · {}", one_line(&s("query"), 80)),
+                        "clock.sleep" => sleep_label(it, p),
+                        _ => kind,
+                    };
                     vec![item(at, "tool", label)]
                 }
                 // A prompt with no words (`prose_of` has the others): only its images, when it
@@ -136,6 +140,23 @@ fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item>
             }
         }
         _ => Vec::new(),
+    }
+}
+
+/// Formats a completed `Extension` `clock.sleep` item: requested duration when it ran full term,
+/// or elapsed time beside the requested duration when interrupted early (e.g. by a mid-turn steer).
+fn sleep_label(it: &Value, payload: &Value) -> String {
+    let requested = it.get("durationMs").and_then(Value::as_i64).filter(|&d| d > 0);
+    let elapsed = payload
+        .get("started_at_ms")
+        .and_then(Value::as_i64)
+        .and_then(|start| payload.get("completed_at_ms").and_then(Value::as_i64).map(|end| end - start))
+        .filter(|&d| d >= 0);
+    match (elapsed, requested) {
+        (Some(el), Some(req)) if el + 1_000 < req => format!("Rested · {} (of {})", format_sleep_duration(el), format_sleep_duration(req)),
+        (_, Some(req)) => format!("Rested · {}", format_sleep_duration(req)),
+        (Some(el), None) => format!("Rested · {}", format_sleep_duration(el)),
+        (None, None) => "Rested".to_string(),
     }
 }
 
@@ -508,5 +529,33 @@ mod tests {
         let oversized_notes: Vec<&str> = oversized_page.items.iter().filter(|i| i.kind == "note").map(|i| i.text.as_str()).collect();
         assert_eq!(oversized_notes, ["The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account."]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn formats_clock_sleep_extension_items() {
+        let full = serde_json::json!({
+            "timestamp": "2026-12-11T22:45:00.000Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "item_completed",
+                "item": { "type": "Extension", "kind": "clock.sleep", "id": "call_1", "durationMs": 300_000 },
+                "started_at_ms": 1_797_029_000_000_i64,
+                "completed_at_ms": 1_797_029_300_000_i64
+            }
+        });
+        assert_eq!(conversation_items(&full, 1).iter().map(|i| (i.kind, i.text.as_str())).collect::<Vec<_>>(), [("tool", "Rested · 5m")]);
+
+        // Interrupted early by new input: show both elapsed and requested duration.
+        let early = serde_json::json!({
+            "timestamp": "2026-12-11T22:44:01.185Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "item_completed",
+                "item": { "type": "Extension", "kind": "clock.sleep", "id": "call_2", "durationMs": 45_000 },
+                "started_at_ms": 1_797_029_030_203_i64,
+                "completed_at_ms": 1_797_029_041_185_i64
+            }
+        });
+        assert_eq!(conversation_items(&early, 2).iter().map(|i| (i.kind, i.text.as_str())).collect::<Vec<_>>(), [("tool", "Rested · 11s (of 45s)")]);
     }
 }

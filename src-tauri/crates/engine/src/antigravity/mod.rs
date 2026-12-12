@@ -3171,7 +3171,7 @@ mod tests {
     /// list before it kept; nothing is asked twice while an answer is awaited.
     #[test]
     fn models_are_asked_again_soon_after_a_read_that_got_none() {
-        let model = |id: &str| crate::start::ModelOption { id: id.into(), label: id.into() };
+        let model = |id: &str| crate::start::ModelOption::new(id, id);
         let t = Instant::now();
         let s = |n: u64| t + Duration::from_secs(n);
         let mut kept = KeptModels { list: vec![model("kept-from-last-launch")], ask_at: None };

@@ -159,7 +159,7 @@ pub(super) fn model_names(db: &Connection) -> HashMap<String, String> {
 pub(super) fn start_models(home: &Path) -> Vec<crate::start::ModelOption> {
     let Some(db) = app_db(home).and_then(|p| crate::harness::open_database(&p)) else { return Vec::new() };
     let id = |m: &Offered| if m.id == "default" { "auto".to_string() } else { m.id.clone() };
-    offered_models(&db).into_iter().filter(|m| m.shown && crate::start::valid_model(&m.id)).map(|m| crate::start::ModelOption { id: id(&m), label: m.name }).collect()
+    offered_models(&db).into_iter().filter(|m| m.shown && crate::start::valid_model(&m.id)).map(|m| crate::start::ModelOption::new(id(&m), m.name)).collect()
 }
 
 /// A model as a session says it: by Cursor's name for it, else by its id, Auto's included.

@@ -6,7 +6,7 @@ import { outsideMembers } from '../../boundary';
 import { choices, decisionsOf, forGroup } from '../../decisions';
 import { reorderKey } from '../../mainKeys';
 import { reviewsEverywhere } from '../../repoSettings';
-import { BUFFER, modelName, withGroupRenamed, withLists } from '../../start';
+import { BUFFER, effortPhrase, modelName, withGroupRenamed, withLists } from '../../start';
 import type { Config, GroupMemberCfg, Profile, RoutingCfg, RoutingGroupCfg, RoutingStrategy, SignIn, StartAccount, Usage } from '../../types';
 import { AgentMenu, type AgentPick } from '../AgentMenu';
 import { Button, CheckBox, cx, Dialog, ReorderHint, Seg } from '../primitives';
@@ -33,7 +33,7 @@ export function movedMember(members: GroupMemberCfg[], at: number, by: -1 | 1): 
 
 /** A member on a group's card: its account, and the model and effort it names. */
 function memberWords(m: GroupMemberCfg, models: { id: string; label: string }[]): string {
-  const on = [m.model ? modelName(m.model, models) : null, m.effort ? `${m.effort} effort` : null].filter(Boolean);
+  const on = [m.model ? modelName(m.model, models) : null, m.effort ? effortPhrase(m.effort) : null].filter(Boolean);
   return on.length > 0 ? `${m.account} (${on.join(', ')})` : m.account;
 }
 

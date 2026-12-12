@@ -1055,6 +1055,18 @@ pub struct ModelOption {
     /// What `--model` gets.
     pub id: String,
     pub label: String,
+    /// Effort levels this model accepts when narrower than the account's list (Codex's
+    /// `models_cache.json` `supported_reasoning_levels`, where only newer models offer `ultra` or
+    /// `persistent`). Empty means the account's full effort list applies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub efforts: Vec<String>,
+}
+
+impl ModelOption {
+    pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self { id: id.into(), label: label.into(), efforts: Vec::new() }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

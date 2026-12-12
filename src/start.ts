@@ -65,6 +65,9 @@ export function initialChoice(accounts: StartAccount[], pick: AutoPick | null, w
 export interface ModelOption {
   id: string;
   label: string;
+  /** Effort levels this model accepts when narrower than its account's list (Codex's
+   *  `supported_reasoning_levels`). Empty or absent means the account's full list applies. */
+  efforts?: string[];
 }
 
 /** One line of the agent menu: Auto, a routing group, or an account on a model. */
@@ -125,6 +128,28 @@ export function agentOptions(accounts: StartAccount[], models: ModelOption[], pi
  *  (an account from a Mac that sends none). */
 export function ownModels(a: StartAccount | undefined, all: ModelOption[]): ModelOption[] {
   return a?.models?.length ? a.models : all;
+}
+
+/** The effort levels `model` accepts among `efforts` (the account's list): narrowed to the
+ *  model's own `efforts` when `models` lists them (Codex's `supported_reasoning_levels`),
+ *  always keeping `keep` (e.g. a live session's current effort) if present in `efforts`. */
+export function effortsForModel(
+  efforts: readonly { id: string; label: string }[],
+  models: readonly ModelOption[],
+  model: string | null | undefined,
+  keep?: string | null,
+): { id: string; label: string }[] {
+  if (efforts.length === 0) return [];
+  const allowed = model ? models.find((m) => m.id === model)?.efforts : undefined;
+  if (!allowed?.length) return [...efforts];
+  const filtered = efforts.filter((e) => allowed.includes(e.id) || (keep != null && e.id === keep));
+  return filtered.length > 0 ? filtered : [...efforts];
+}
+
+/** How an effort word reads on a chip or card: `Persistent` (a mode, not an effort depth),
+ *  else `<word> effort`. */
+export function effortPhrase(word: string): string {
+  return word.toLowerCase() === 'persistent' ? 'Persistent' : `${word} effort`;
 }
 
 /**
@@ -308,12 +333,17 @@ export function startChoice(
       : autoModel(accountInfo?.defaultModel ?? null, usage.find((u) => u.account === account), accountInfo?.usageCap)
     : null;
   const allPlaces = placesFor(choice, accounts, pick, groups, usage, now, lanes);
-  // The levels its account takes (Codex's go past Claude Code's), else those offered for any.
-  const levels = accountInfo?.efforts?.length ? accountInfo.efforts : efforts;
+  const defaultModel = accountInfo?.defaultModel ?? null;
+  const effortModel = (autoFor ? autoModelPick?.model : chosenModel) ?? defaultModel;
+  // The levels its account takes (Codex's go past Claude Code's), narrowed to the chosen model's
+  // own supported levels where the harness lists them (`ModelOption.efforts`).
+  const accountLevels = accountInfo?.efforts?.length ? accountInfo.efforts : efforts;
+  const levels = effortsForModel(accountLevels, ownModels(accountInfo, models), effortModel);
   const takesEffort = (accountInfo?.efforts?.length ?? 0) > 0;
   // The effort picked, else the one the group's member names.
   const wanted = effort === OWN_EFFORT ? null : (effort ?? (autoFor ? (activePick?.effort ?? null) : null));
-  const tuned = (!!chosenModel || !!activePick?.model || (!!wanted && takesEffort)) && allPlaces.some((p) => placeTakesModel(p.place, resuming));
+  const wantedOffered = !!wanted && levels.some((e) => e.id === wanted);
+  const tuned = (!!chosenModel || !!activePick?.model || (wantedOffered && takesEffort)) && allPlaces.some((p) => placeTakesModel(p.place, resuming));
   const places = tuned ? allPlaces.filter((p) => placeTakesModel(p.place, resuming)) : allPlaces;
   const placeNow = [place, choice ? (settledPlace(choice, accounts, pick, groups, usage, now, lanes) ?? lastPlace(choice)) : undefined].map((p) => places.find((x) => x.place === p)?.place).find(Boolean) ?? places[0]?.place ?? null;
   const maker = worktreeMaker(accountInfo, placeNow);
@@ -323,11 +353,10 @@ export function startChoice(
   const placeTakes = !!placeNow && placeTakesModel(placeNow, resuming);
   const takesAModel = placeTakes && ((accountInfo?.models?.length ?? 0) > 0 || (!!chosenModel && !!accountInfo && offersModel(accountInfo, chosenModel)));
   const modelNow = takesAModel ? (autoFor ? (autoModelPick?.model ?? null) : chosenModel) : null;
-  const defaultModel = accountInfo?.defaultModel ?? null;
   const startsOn = takesAModel ? (modelNow ?? defaultModel) : null;
   // A Mac whose Codealong doesn't know effort yet lists no levels. An account that lists no
   // models still takes one (a Codex account Codex hasn't run in has no list yet).
-  const effortTaken = placeTakes && takesEffort && modelFamily(startsOn) !== 'haiku' && levels.some((e) => e.id === wanted);
+  const effortTaken = placeTakes && takesEffort && modelFamily(startsOn) !== 'haiku' && wantedOffered;
   const effortNow = effortTaken ? wanted : null;
   return {
     agentNow,
@@ -347,9 +376,9 @@ export function startChoice(
     modelNow,
     defaultModel,
     startsOn,
-    effortModel: (autoFor ? autoModelPick?.model : chosenModel) ?? defaultModel,
+    effortModel,
     efforts: levels,
-    effortShown: wanted,
+    effortShown: wantedOffered ? wanted : null,
     effortNow,
     effortWord: levels.find((e) => e.id === effortNow)?.label ?? null,
     modelShown: modelWords(takesAModel, placeNow, harness, modelNow, defaultModel, ownModels(accountInfo, models)),
@@ -360,9 +389,10 @@ export function startChoice(
 // the words for one choice of account, model, effort and place, worked out from the choice.
 
 /** What a session starts on, for the start row and the label while it starts:
- *  " on Opus at high effort", or nothing for the account's own. */
+ *  " on Opus at high effort", " on GPT-6.3 Astra in persistent mode", or nothing for the account's own. */
 export function onModelWords(startsOn: string | null, effortWord: string | null, models: ModelOption[]): string {
-  return `${startsOn ? ` on ${modelName(startsOn, models)}` : ''}${effortWord ? ` at ${effortWord.toLowerCase()} effort` : ''}`;
+  const effort = !effortWord ? '' : effortWord.toLowerCase() === 'persistent' ? ' in persistent mode' : ` at ${effortWord.toLowerCase()} effort`;
+  return `${startsOn ? ` on ${modelName(startsOn, models)}` : ''}${effort}`;
 }
 
 /** What the agent chip says of the model: the one a session starts on where Codealong hands the
@@ -507,7 +537,7 @@ export function startingLabel(place: StartPlace, account: string, onModel: strin
 export function agentChipWords(c: { auto: boolean; group?: string | null; account: string | null; accounts: number; remote: { read: boolean; error: string | null } | null; model: string | null; effortWord: string | null }): { label: string; detail: string } {
   const none = c.remote && !c.remote.read ? (c.remote.error ? 'Couldn’t read its accounts' : 'Reading accounts…') : 'No accounts';
   const label = c.accounts === 0 ? none : c.group ? c.group : c.auto ? 'Auto' : (c.account ?? 'No account');
-  const detail = [c.auto || c.group ? c.account : null, c.model, c.effortWord ? `${c.effortWord} effort` : null].filter(Boolean).join(' · ');
+  const detail = [c.auto || c.group ? c.account : null, c.model, c.effortWord ? effortPhrase(c.effortWord) : null].filter(Boolean).join(' · ');
   return { label, detail };
 }
 

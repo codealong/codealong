@@ -1,6 +1,7 @@
 //! Builds a `Session` and background terminal tasks from a Codex `ThreadInfo` using `board`'s
 //! neutral `StatusFacts` ladder.
 
+use super::rollout::{format_sleep_duration, SleepCall};
 use super::ThreadInfo;
 use crate::board::{self, StatusFacts, TASK_ENDED_SHOWN_MS};
 use crate::config::AccountCfg;
@@ -43,6 +44,14 @@ fn codex_unanswered(th: &ThreadInfo, now: i64) -> Option<String> {
     (th.turn_open && now - th.last_ts < DAY_MS).then(|| format!("Waiting for approval? · {}", call.what))
 }
 
+/// The excerpt for an open turn currently resting inside `clock.sleep`.
+fn resting_excerpt(s: &SleepCall) -> String {
+    match s.duration_ms.filter(|&d| d > 0) {
+        Some(d) => format!("Resting · {}", format_sleep_duration(d)),
+        None => "Resting".to_string(),
+    }
+}
+
 /// Where a Codex thread came from: a fork of a thread, or made by a thread's agent.
 fn codex_origin(account: &AccountCfg, th: &ThreadInfo) -> Option<SessionOrigin> {
     let (id, how) = match (&th.forked_from, &th.started_by) {
@@ -67,7 +76,11 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
     if !th.has_turns() && asked.is_none() && !hosted_turn {
         return None;
     }
-    let fresh = now - th.last_ts < CODEX_STALE_MS;
+    let sleeping = th.sleeping.as_ref().filter(|s| {
+        let wake_at = s.duration_ms.map_or(s.at, |d| s.at.saturating_add(d));
+        now - wake_at < CODEX_STALE_MS
+    });
+    let fresh = now - th.last_ts < CODEX_STALE_MS || sleeping.is_some();
     // The app runs the threads of `~/.codex` only.
     let app_account = account.home_path() == crate::util::home().join(".codex");
     // A turn left open in a rollout no Codex process holds was cut off: the terminal UI, the app
@@ -105,8 +118,8 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
     let excerpt = match status {
         // Known from Codex's hook, else guessed from a call left without its result.
         Status::Needs => asked.as_ref().map(|(what, _)| format!("Waiting for approval · {what}")).or_else(|| th.pending_approval.clone()).or(aside).or(unanswered),
-        // What the turn was on.
-        Status::Working => th.last_user_message.clone(),
+        // What the turn was on, or that it's resting inside `clock.sleep`.
+        Status::Working => sleeping.map(resting_excerpt).or_else(|| th.last_user_message.clone()),
         _ if cut_off.is_some() => th.last_user_message.clone(),
         _ => th.last_error.clone().or_else(|| th.last_agent_message.clone()),
     };
@@ -171,7 +184,7 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
 mod tests {
     use super::*;
     use crate::board::session_headline;
-    use crate::codex::{Aside, LeftRunning, PendingCall, Terminals};
+    use crate::codex::{Aside, LeftRunning, PendingCall, SleepCall, Terminals};
     use crate::model::Need;
 
     const NOW: i64 = 1_790_200_000_000;
@@ -397,5 +410,37 @@ mod tests {
         let stale_open = ThreadInfo { turn_open: true, turn_started_at: Some(NOW - CODEX_STALE_MS - 5_000), last_ts: NOW - CODEX_STALE_MS - 1, ..th };
         let stale_s = codex_session(&a, &stale_open, None, Some(42), Some(true), false, NOW, NOW, None).unwrap();
         assert_eq!((stale_s.status, stale_s.api_error), (Status::Idle, None));
+    }
+
+    #[test]
+    fn a_sleeping_persistent_codex_turn_stays_working_past_the_stale_window() {
+        let a = acct();
+        let min = 60_000;
+        let sleep_at = NOW - 25 * min;
+        let th = ThreadInfo {
+            id: "01a26sleep".into(),
+            cwd: "/r".into(),
+            last_ts: sleep_at,
+            turn_open: true,
+            turn_started_at: Some(NOW - 30 * min),
+            last_user_message: Some("Watch the CI build until it passes".into()),
+            effort: Some("persistent".into()),
+            sleeping: Some(SleepCall { call_id: "call_s1".into(), at: sleep_at, duration_ms: Some(30 * min) }),
+            ..Default::default()
+        };
+        // 25 minutes into a 30-minute sleep (well past CODEX_STALE_MS = 15m): still Working and live.
+        let s = codex_session(&a, &th, None, None, Some(true), false, 0, NOW, None).unwrap();
+        assert_eq!((s.status, s.live, s.excerpt.as_deref()), (Status::Working, true, Some("Resting · 30m")));
+        // Once >15m past its scheduled wake time with no new events, it falls back to Idle.
+        let expired = codex_session(&a, &th, None, None, Some(true), false, 0, sleep_at + 30 * min + CODEX_STALE_MS + 1, None).unwrap();
+        assert_eq!((expired.status, expired.live), (Status::Idle, false));
+        // If no Codex process holds the rollout open, it's still immediately detected as cut off.
+        let cut = codex_session(&a, &th, None, None, Some(false), false, 0, NOW, None).unwrap();
+        assert_eq!((cut.status, cut.cut_off, cut.excerpt.as_deref()), (Status::Error, Some(sleep_at), Some("Watch the CI build until it passes")));
+        // An unanswered aside question while sleeping still surfaces as Needs you.
+        let question = codealong_peer::api::Question { question: "Ship the retry fix?".into(), header: None, options: Vec::new(), multi_select: false, form: None };
+        let asking = ThreadInfo { asked_aside: Some(Aside { id: "call_q".into(), at: sleep_at - 1_000, questions: vec![question] }), ..th };
+        let needs = codex_session(&a, &asking, None, None, Some(true), false, 0, NOW, None).unwrap();
+        assert_eq!((needs.status, needs.excerpt.as_deref()), (Status::Needs, Some("Asks you · Ship the retry fix?")));
     }
 }

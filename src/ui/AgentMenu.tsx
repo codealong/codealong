@@ -21,7 +21,7 @@
 import { useMemo, type ComponentProps } from 'react';
 import { opensNothing } from '../newSession';
 import { keysIn } from '../platform';
-import { agentChipWords, agentId, agentOptions, autoPick, effortStep, isAuto, isGroup, modelName, ownModels, parseAgent, pickFromGroup, placeNote, takesModel, type ModelOption } from '../start';
+import { agentChipWords, agentId, agentOptions, autoPick, effortsForModel, effortStep, isAuto, isGroup, modelName, ownModels, parseAgent, pickFromGroup, placeNote, takesModel, type ModelOption } from '../start';
 import type { Lane, RoutingGroup, StartAccount, StartPlace, Usage } from '../types';
 import { BoxMenu } from './ModelMenu';
 import type { PickerSection } from './Picker';
@@ -191,7 +191,8 @@ export function AgentMenu({ accounts, usage, now, value, auto, label = 'Account 
   // Auto is a line of its own, else Auto's.
   const picked = group ? pickFromGroup(group, accounts, usage, now, null, null, lanes) : value && isAuto(value.account) ? pick : null;
   const a = accounts.find((x) => x.name === (automatic ? picked?.account : value?.account));
-  const efforts = a?.efforts ?? [];
+  const modelForEffort = value?.model ?? a?.defaultModel ?? null;
+  const efforts = effortsForModel(a?.efforts ?? [], ownModels(a, models), modelForEffort, value?.effort);
   const named = automatic ? (picked?.model ?? null) : (value?.model ?? null);
   const said = value
     ? agentChipWords({
@@ -235,8 +236,11 @@ export function AgentMenu({ accounts, usage, now, value, auto, label = 'Account 
       onStep={foot && value ? (delta) => onPick({ ...value, effort: effortStep(efforts, value.effort, delta) }) : undefined}
       onPick={(id) => {
         const { choice, model } = parseAgent(id);
-        // Another account takes its own effort; another model of the same keeps the one set.
-        onPick({ account: choice, model, effort: choice === value?.account && !automatic ? value.effort : null });
+        // Another account takes its own effort; another model of the same keeps the one set while it takes it.
+        const nextAcct = accounts.find((x) => x.name === choice);
+        const nextLevels = effortsForModel(nextAcct?.efforts ?? [], ownModels(nextAcct, models), model ?? nextAcct?.defaultModel);
+        const kept = choice === value?.account && !automatic && value?.effort && nextLevels.some((e) => e.id === value.effort) ? value.effort : null;
+        onPick({ account: choice, model, effort: kept });
       }}
       onDone={onDone ?? (() => {})}
       down={down}

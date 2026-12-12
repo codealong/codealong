@@ -1882,7 +1882,7 @@ pub fn adapter(h: Harness) -> &'static dyn Adapter {
 pub fn legacy_claude_lists(accounts: &[AccountCfg]) -> (Vec<codealong_peer::api::ModelOption>, Vec<codealong_peer::api::ModelOption>) {
     let claude = adapter(Harness::Claude);
     let models = accounts.iter().find(|a| Harness::from_config(&a.harness) == Harness::Claude).map(|a| claude.models(a)).unwrap_or_default();
-    let efforts = claude.efforts().iter().map(|&(id, label)| codealong_peer::api::ModelOption { id: id.into(), label: label.into() }).collect();
+    let efforts = claude.efforts().iter().map(|&(id, label)| codealong_peer::api::ModelOption::new(id, label)).collect();
     (models, efforts)
 }
 

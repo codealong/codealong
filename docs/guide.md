@@ -3813,7 +3813,7 @@ makes one, below), the reusable ones ready for new work and the ones you pinned;
 work under way and the rest, each kept for the one piece of work it was made for, fold away
 under *N more*, which opens on a click or ⏎ and while what you type matches one of them. Then
 pick the account and model in one menu (⌘L, every account on every model it can start on, with its limits, and the effort under them: Default — showing what it resolves to, such as Default (High), with its source on hover — Low, Medium, High, Extra or Max, for Codex
-Extra high and Ultra too, ← → to change it), and where it runs, a row under the effort (⌘O opens
+Extra high, Ultra and Persistent too where the chosen model supports them, ← → to change it), and where it runs, a row under the effort (⌘O opens
 the same menu where there's more than one place to run; the chip says the place after the account and model, and each place says what it
 is on hover). Each account has a place its sessions start in, its `start` in config.toml (Settings
 › Accounts, *New sessions start in*; with none set, In Codealong for Claude Code, Codex, OpenCode
@@ -3851,7 +3851,7 @@ its own, as the app's box would send it. OpenCode starts in your terminal on you
 (`--prompt`), and so does the Codex CLI, for any Codex account (`codex -- <prompt>`, images with
 `-i`), on one of the models Codex's own `/model` picker lists for the account (`-m`; Default is
 `model` in the account's `config.toml`, or its `profile`'s) at the effort you picked
-(`model_reasoning_effort`, Low to Ultra; a model that doesn't take the level picked is asked for
+(`model_reasoning_effort`, Low to Persistent where supported; a model that doesn't take the level picked is asked for
 the nearest it does, as Codex lists them), and Antigravity's command line, `agy`, once it's
 installed (`agy -i <prompt>`, on one of the models it lists); the Antigravity app starts
 conversations only in its own window. Cursor's command line, `cursor-agent`, starts in your

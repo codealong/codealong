@@ -1034,7 +1034,7 @@ monthly = 200                  # what its plan costs you a month, in dollars: Pa
 # effort = "max"               # default effort for sessions started on this account, overriding [harnesses.<harness>] effort and the harness's own config
 
 # [harnesses.claude]           # per-harness defaults inherited by accounts of that harness unless an account sets its own override
-# effort = "high"              # Claude Code: low, medium, high, xhigh, max; Codex: low, medium, high, xhigh, max, ultra
+# effort = "high"              # Claude Code: low, medium, high, xhigh, max; Codex: low, medium, high, xhigh, max, ultra, persistent
 
 [[accounts]]
 name = "codex"

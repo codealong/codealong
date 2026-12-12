@@ -253,6 +253,6 @@ pub(super) fn models(command: &str, home: &Path) -> Vec<crate::start::ModelOptio
 
 /// `agy models` prints a line a model: what `--model` takes, a tab, and its name.
 pub(super) fn listed_models(out: &str) -> Vec<crate::start::ModelOption> {
-    out.lines().filter_map(|l| l.split_once('\t')).map(|(id, label)| (id.trim(), label.trim())).filter(|(id, label)| crate::start::valid_model(id) && !label.is_empty()).map(|(id, label)| crate::start::ModelOption { id: id.to_string(), label: label.to_string() }).collect()
+    out.lines().filter_map(|l| l.split_once('\t')).map(|(id, label)| (id.trim(), label.trim())).filter(|(id, label)| crate::start::valid_model(id) && !label.is_empty()).map(|(id, label)| crate::start::ModelOption::new(id, label)).collect()
 }
 
