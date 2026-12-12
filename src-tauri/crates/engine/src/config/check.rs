@@ -144,8 +144,11 @@ pub fn check_routing_with(cfg: &Config, efforts_of: impl Fn(&AccountCfg) -> &'st
             }
             // The outer one's model reads an inner one's sessions, so one of its own would say
             // what doesn't happen, and nothing it names may reach a model the outer didn't choose.
-            if let Some(o) = crate::boundary::outer_of(cfg, g).filter(|_| g.decisions.is_some()) {
-                return Err(format!("Routing group {name} is inside the boundary group {}, whose decision model reads its members' sessions, so it names none of its own: take out its decisions line.", o.name.trim()));
+            // Its line may repeat the outer one's, so the outer one can be set to the model an
+            // inner one already names (`none`, say) without lifting it in between.
+            let says = |g: &crate::config::RoutingGroupCfg| g.decisions.as_deref().map(str::trim).unwrap_or("jev").to_string();
+            if let Some(o) = crate::boundary::outer_of(cfg, g).filter(|o| g.decisions.is_some() && says(g) != says(o)) {
+                return Err(format!("Routing group {name} is inside the boundary group {}, whose decision model reads its members' sessions, so it names no other: take out its decisions line.", o.name.trim()));
             }
         }
         for m in &g.members {

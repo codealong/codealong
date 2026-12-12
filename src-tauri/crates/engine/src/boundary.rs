@@ -12,7 +12,7 @@
 //! - One inside another: a boundary group whose members are all in another one is inside it, as
 //!   when a start should land only on some of the outer one's accounts. The outer one keeps what
 //!   its members' sessions say, inner members' too (`group_of`), and its decision model reads
-//!   them, so the inner one names none (config check). A start on the inner one lands only on its
+//!   them, so the inner one names no other (config check). A start on the inner one lands only on its
 //!   own members that qualify. Two that only partly overlap are refused; two with the same
 //!   members are one boundary, the first listed the outer.
 //! - What's kept in: a session's text (its prompts, replies, tool calls, excerpts, what a search
@@ -185,7 +185,7 @@ pub fn start_may_read(cfg: &Config, account_or_group: &str, account: &str, quali
 /// The decision model the boundary group of `account` lets read its sessions' text: its
 /// `decisions` (a model's name, or `none`), Jev's `jev` when it names none. None for an account in
 /// no boundary group, whose sessions go by their project (decisions.rs `for_session`). A group
-/// inside it names none (config check), but the engine runs on a config written by hand without
+/// inside it names no other (config check), but the engine runs on a config written by hand without
 /// that check: where one does and says otherwise, the text goes to no model, rather than to one
 /// that group kept it from.
 pub fn decisions<'a>(cfg: &'a Config, account: &str) -> Option<&'a str> {
