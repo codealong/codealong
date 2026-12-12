@@ -247,7 +247,8 @@ mod tests {
 
     #[test]
     fn the_bundled_list_reads_and_has_the_models_sessions_use() {
-        for m in ["claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6-astra", "gemini-4-neon", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash"] {
+        // GPT-6.3 Astra ran unpriced for a day (2026-12-11) after Codex's override moved to it.
+        for m in ["claude-opus-5-5", "claude-fable-5-1", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6-astra", "gpt-6.2-astra", "gpt-6.3-astra", "gemini-4-neon", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash"] {
             assert!(bundled().contains_key(m), "{m} isn't in prices.json");
         }
     }
