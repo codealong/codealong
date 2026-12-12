@@ -27,7 +27,7 @@ pub(super) enum OrchestratorCmd {
     Stop(OrchestratorScope),
     /// Have an orchestrator look now, as something needing a look would.
     Look(OrchestratorScope),
-    /// Start an orchestrator's session afresh: the one it has is marked done, and a new one takes its first look now, going on from its notes. Its session is started afresh each day anyway.
+    /// Start an orchestrator's session afresh: the one it has is marked done, and a new one takes its first look now, going on from its notes.
     Fresh(OrchestratorScope),
 }
 
@@ -170,7 +170,7 @@ pub(super) struct ScheduleOptions {
     /// A model to start on.
     #[arg(long)]
     pub(super) model: Option<String>,
-    /// How hard Claude Code thinks; an empty one for the account's own.
+    /// How hard the agent thinks (Claude Code, Codex); an empty one for the account's default.
     #[arg(long, value_parser = OrNone(clap::builder::PossibleValuesParser::new(start::effort_levels())))]
     pub(super) effort: Option<String>,
     /// Where its sessions run. Without it, or empty, out of sight: Claude Code's background service, else in Codealong, else in Codealong's tmux with no window (a terminal behind your windows without tmux).

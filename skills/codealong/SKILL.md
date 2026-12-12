@@ -436,8 +436,8 @@ and swap (`--kill` ends them).
 
 A bot is Codealong's way to coordinate ongoing or scheduled work under a name of its own (`bot:security`):
 a standing prompt, notes kept between its sessions, a conversation of its own apart from its sessions' records, and schedules that wake it (`codealong bot
-list|show|add|edit|pause|resume|fresh|send|notes|remove|say|ask|asks|status`; users can also attach an existing session under a bot with `bot attach`). It has one session at a time, and a new one
-takes over after a day or when started afresh. When your first prompt says you're one of
+list|show|add|edit|pause|resume|fresh|send|notes|remove|say|ask|asks|status`; users can also attach an existing session under a bot with `bot attach`). It keeps one session going at a time,
+compacted as it fills (or a new one takes over when started afresh, or after `--fresh-after` if set). When your first prompt says you're one of
 Codealong's bots: read your notes first and keep them up to date as you go, since the next session
 starts from them; hand work off to helpers by default, with `--helper --report` (*Helpers*: they report to
 whichever session of the bot's is current, and your user sees one only when it needs them), and start
@@ -757,8 +757,9 @@ new session gets.
 
 ## Running a command in your user's terminal
 
-`codealong terminal run <command>` asks your user to run a command in a new tab of their own
-terminal, beside your session's: in their login shell, with their settings and sign-ins and
+`codealong terminal run <command>` asks your user to run a command in a terminal — Codealong's own
+terminal drawer by default (`[apps] run_in = "codealong"`), or a new tab of their own terminal
+beside your session's — in their login shell, with their settings and sign-ins and
 outside any sandbox. Codealong asks them to allow that exact command, every time; then the
 command runs where they can watch it and type into it, and what it printed (with its exit
 code) comes back to you. Use it for what your own shell can't or shouldn't do:
