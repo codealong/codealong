@@ -4,6 +4,7 @@ paths:
   - "src-tauri/crates/engine/src/chrometabs.rs"
   - "src-tauri/crates/engine/src/previews.rs"
   - "src-tauri/crates/engine/src/devtools.rs"
+  - "src-tauri/crates/engine/src/devtools/standin.rs"
   - "src-tauri/crates/engine/src/cli/browser.rs"
 ---
 

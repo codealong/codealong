@@ -47,7 +47,9 @@ before changing `side.rs` or `claude/side.rs`. Paths are under `src-tauri/crates
   session send <key> *)` lets that command run in `default` mode with nobody to ask: on 2.1.321
   (Haiku, 2026-11-09) a copy asked a plain question ran nothing, and one asked to tell the main
   conversation ran the command once, unrefused, with the variable in its environment, writing the
-  decision out for a conversation that hadn't seen the side one.
+  decision out for a conversation that hadn't seen the side one. A running side turn can be stopped
+  via stream-json `control_request` with `subtype: "interrupt"` (`claude/side.rs`), leaving the copy
+  alive for follow-ups while returning queued prompts to the box.
 - A conversation of its own about a PR (`claude/mod.rs` `fresh_side`, `side.rs` `ask_pr`): the
   same headless run without `--resume`, which works and writes no transcript. In `default` mode
   with nobody to ask, `gh pr diff` and `gh pr view` were refused as needing approval while
