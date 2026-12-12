@@ -298,7 +298,7 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
             watch = e.options.watch.clone();
             face = FaceAsk::of(&e.options);
             let was = bots::load()?.find(&e.bot).cloned().ok_or_else(|| no_bot(&e.bot))?;
-            let asked = Edit { id: was.id.clone(), name: e.name, options: e.options };
+            let asked = Edit::of(&was, e.name, e.options)?;
             let b = edited(c, &was, &asked)?;
             edit = face.is_some().then_some(asked);
             if b == was && face.is_none() {
@@ -386,6 +386,15 @@ struct Edit {
     id: String,
     name: Option<String>,
     options: BotOptions,
+}
+
+impl Edit {
+    /// What's asked of bot `was`, its prompt read once: one piped in (`--prompt-file -`) can't be
+    /// read again when the edit is made anew once its face is drawn (`edited_now`).
+    fn of(was: &Bot, name: Option<String>, mut options: BotOptions) -> Result<Edit> {
+        options.prompt = read_text(options.prompt.take(), options.prompt_file.take())?;
+        Ok(Edit { id: was.id.clone(), name, options })
+    }
 }
 
 /// Bot `was` as `bot edit` asked (`with_bot_options`, a new name).
@@ -831,5 +840,14 @@ mod tests {
         assert_eq!(b.prompt, "Watch the builds and the deploys.", "and as the edit asked");
         let gone = edited_now(&mut c, &bots::File { bots: Vec::new() }, &edit).unwrap_err();
         assert!(gone.to_string().contains("removed"), "{gone}");
+        // A prompt from a file, or piped in, is read once, before the face is drawn: it's gone after.
+        let dir = std::env::temp_dir().join(format!("codealong-bot-edit-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("prompt.md");
+        std::fs::write(&file, "Watch the release train.").unwrap();
+        let options = BotOptions { prompt_file: Some(file.display().to_string()), face: PictureArgs { picture: Some("kestrel.png".into()), ..Default::default() }, ..Default::default() };
+        let edit = Edit::of(&was, None, options).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(edited_now(&mut c, &now, &edit).unwrap().prompt, "Watch the release train.");
     }
 }
