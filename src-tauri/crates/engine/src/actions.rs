@@ -928,20 +928,24 @@ fn boundary_may(engine: &Handle, from: &From, name: &str, key: &str) -> Result<(
 /// `said` says. A window, your phone and your own terminal read anything: nothing to ask.
 fn read_ask(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::ReadAsk = c.read()?;
-    let key = c.session()?;
     let cfg = cfg()?;
+    read_ask_with(engine, &cfg, c.from, c.session()?, p.ask)
+}
+
+/// `read_ask` under the settings `cfg`, which a test's server is given (cli/client.rs).
+pub(crate) fn read_ask_with(engine: &Handle, cfg: &config::Config, from: &From, key: &str, ask: bool) -> Result<Value, String> {
     let (board, archived) = engine.snapshot();
     let refused = |said: String| to_value(crate::letout::Reading { lets: false, said: Some(said) });
     // One this Mac's groups can't place stays turned down: there's nothing to name for you.
-    let (title, group) = match boundary_keeper(&cfg, &board, &archived, c.from, key) {
+    let (title, group) = match boundary_keeper(cfg, &board, &archived, from, key) {
         Ok(None) => return to_value(crate::letout::Reading { lets: true, said: None }),
         Ok(Some(kept)) => kept,
         Err(why) => return refused(why),
     };
     let why = boundary_refused(&title, &group);
     // Only the session that ran the command can be asked on; another Mac's boundaries are its own.
-    let From::Command(Some(reader)) = c.from else { return refused(why) };
-    if !(p.ask && board.session(reader).is_some()) {
+    let From::Command(Some(reader)) = from else { return refused(why) };
+    if !(ask && board.session(reader).is_some()) {
         return refused(why);
     }
     let said = crate::letout::hold_read(engine, reader, key, &title, &group)?;

@@ -178,6 +178,14 @@ impl Client {
                         .and_then(|c| serde_json::to_value(c).map_err(|e| e.to_string())),
                 );
             }
+            // Whether a boundary group keeps a session from the caller, under the test's settings
+            // too, not this machine's.
+            if let Request::Run { name, key, params, from } = req {
+                if name == actions::READ_ASK {
+                    let ask = params.get("ask").and_then(Value::as_bool).unwrap_or(false);
+                    return Some(actions::read_ask_with(&ctx.engine, &check_cfg, &actions::From::Command(from.clone()), key, ask));
+                }
+            }
             let wire = serde_json::to_string(req).ok()?;
             let decoded: Request = serde_json::from_str(&wire).ok()?;
             let reply = server::handle_request_for_tests(&ctx, decoded);
