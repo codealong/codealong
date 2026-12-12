@@ -135,6 +135,19 @@ impl crate::harness::Copies for ClaudeCode {
     }
 }
 
+/// What's in `<home>/jobs` (claude/teardown.rs).
+impl crate::harness::BackgroundJobs for ClaudeCode {
+    /// `claude rm <job>` for each background job whose record names the worktree: once the
+    /// folder is gone it drops the job's state and keeps its transcript (2.1.296).
+    fn forget_worktree(&self, ctx: &crate::harness::Ctx, path: &Path) -> Vec<crate::cleanup::AccountCommand> {
+        teardown::jobs_in(&ctx.account.home_path(), path).into_iter().map(|job| teardown::forget(ctx.account, &job)).collect()
+    }
+
+    fn finished_jobs(&self, ctx: &crate::harness::Ctx) -> Vec<crate::job_sweep::Finished> {
+        teardown::finished_jobs(ctx.account)
+    }
+}
+
 impl crate::harness::Adapter for ClaudeCode {
     fn harness(&self) -> crate::model::Harness {
         crate::model::Harness::Claude
@@ -289,6 +302,10 @@ impl crate::harness::Adapter for ClaudeCode {
     }
 
     fn copies(&self) -> Option<&dyn crate::harness::Copies> {
+        Some(self)
+    }
+
+    fn background_jobs(&self) -> Option<&dyn crate::harness::BackgroundJobs> {
         Some(self)
     }
 
@@ -1278,17 +1295,6 @@ impl crate::harness::Adapter for ClaudeCode {
             return Ok(hooks);
         }
         Err(format!("{} doesn't trust {}, so Claude Code wouldn't run its WorktreeRemove hook", ctx.account.name, crate::util::tilde(main)))
-    }
-
-    /// `claude rm <job>` for each background job whose record names the worktree: once the
-    /// folder is gone it drops the job's state and keeps its transcript (2.1.296).
-    fn forget_worktree(&self, ctx: &crate::harness::Ctx, path: &Path) -> Vec<crate::cleanup::AccountCommand> {
-        teardown::jobs_in(&ctx.account.home_path(), path).into_iter().map(|job| teardown::forget(ctx.account, &job)).collect()
-    }
-
-    /// What's in `<home>/jobs` (`teardown::finished_jobs`).
-    fn finished_jobs(&self, ctx: &crate::harness::Ctx) -> Vec<crate::job_sweep::Finished> {
-        teardown::finished_jobs(ctx.account)
     }
 
     /// Trusts the folder for the account (`trust_folder`): Claude Code stops a new session at

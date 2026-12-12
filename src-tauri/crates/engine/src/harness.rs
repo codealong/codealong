@@ -107,6 +107,12 @@ pub trait Adapter: Sync {
         None
     }
 
+    /// Its background jobs, where it runs them in a service of its own that keeps their records
+    /// (`BackgroundJobs`).
+    fn background_jobs(&self) -> Option<&dyn BackgroundJobs> {
+        None
+    }
+
     /// What the session said and did after `after`.
     fn conversation_after(&self, _ctx: &Ctx, _session: &Session, _after: u64) -> Result<Page> {
         bail!("Codealong can't read {} conversations yet.", self.harness().word())
@@ -1164,19 +1170,6 @@ pub trait Adapter: Sync {
         Ok(Vec::new())
     }
 
-    /// The commands that drop what the harness keeps of the background jobs that held the
-    /// worktree at `path`, to run once it's gone (Claude Code's `claude rm <job>`): their
-    /// conversations stay.
-    fn forget_worktree(&self, _ctx: &Ctx, _path: &Path) -> Vec<crate::cleanup::AccountCommand> {
-        Vec::new()
-    }
-
-    /// The account's background jobs that aren't at work, by the records the harness keeps of them,
-    /// each with the command that drops its own (job_sweep.rs): none where it keeps none.
-    fn finished_jobs(&self, _ctx: &Ctx) -> Vec<crate::job_sweep::Finished> {
-        Vec::new()
-    }
-
     /// Gets a folder ready for a session of the account to start in, where the harness would
     /// otherwise stop to ask about it: the folder it runs in, a chat's own folder for a chat.
     fn before_start(&self, _account: &AccountCfg, _folder: &Path) {}
@@ -1373,6 +1366,19 @@ pub trait Copies: Sync {
     /// Where in the session's record the conversation that a copy of it starts with begins
     /// (`copy_starts`' `mark`): what comes before it is what the copy leaves out.
     fn before_copy(&self, ctx: &Ctx, session: &Session, mark: &str) -> Option<u64>;
+}
+
+/// The background jobs a harness runs in a service of its own (Claude Code's `claude --bg`), which
+/// keeps a record of each after it ends: what drops them (`Adapter::background_jobs`). Their
+/// conversations stay.
+pub trait BackgroundJobs: Sync {
+    /// The commands that drop the records of the jobs that held the worktree at `path`, to run once
+    /// it's gone (cleanup.rs).
+    fn forget_worktree(&self, ctx: &Ctx, path: &Path) -> Vec<crate::cleanup::AccountCommand>;
+
+    /// The account's jobs that aren't at work, by their records, each with the command that drops
+    /// its own (job_sweep.rs).
+    fn finished_jobs(&self, ctx: &Ctx) -> Vec<crate::job_sweep::Finished>;
 }
 
 /// Tells the engine a reader has something new that no file change will say (`Adapter::reader`).
