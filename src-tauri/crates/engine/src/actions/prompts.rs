@@ -774,6 +774,28 @@ impl ToBot {
     }
 }
 
+/// A message for the session a bot keeps going, once that has grown past the context cap
+/// (`bots::outgrown`) and is out of its turn, goes to the bot instead, as `codealong bot send`
+/// sends it: the bot's next run starts another session from its notes with it (bots/run.rs), and
+/// yours goes in its conversation as yours. Codealong's data folder is `support`. None for any
+/// other, which goes where it was sent: into a turn going on, as what's typed mid-turn does, or
+/// from another device, which may be its user's or an agent's there (`talks`).
+pub(super) fn to_outgrown_bot(engine: &Handle, from: &From, key: &str, text: &str, support: &std::path::Path) -> Option<Result<send::Sent, String>> {
+    let by = match from {
+        From::Here | From::Phone => None,
+        From::Command(k) => Some(k.clone().unwrap_or_default()),
+        From::Device => return None,
+    };
+    if text.trim().is_empty() {
+        return None;
+    }
+    let board = engine.board();
+    let in_turn = board.session(key).is_some_and(|(_, s)| s.live && crate::automate::in_turn(s));
+    let bot = crate::bots::outgrown(&board, key).filter(|_| !in_turn)?;
+    let went = crate::bots::send_in(support, &bot.bot, text, by.as_deref(), Some(&board), crate::util::now_ms()).map_err(words);
+    Some(went.map(|_| send::sent(format!("Its session had grown past {}k tokens of context, so {} takes this in a new one.", crate::bots::CONTEXT_CAP / 1000, bot.bot.name))))
+}
+
 /// Whether a message from `from` makes a helper yours (true), gives it back to its agent
 /// (false), or changes nothing (`note_talking`).
 pub(super) fn talks(from: &From) -> Option<bool> {
@@ -825,7 +847,8 @@ pub(crate) fn dispatch_side_or_send<T>(
 /// Sends it a prompt where it runs (send.rs), into its running turn at once with `now`: yours
 /// from a window, an agent's from the command, which is held until the session no longer waits
 /// on its user to answer a prompt (outbox.rs). From another device, one that would only open
-/// with the prompt ready to send is refused: that needs someone here.
+/// with the prompt ready to send is refused: that needs someone here. A bot's session grown past
+/// the context cap passes it to its bot (`to_outgrown_bot`).
 pub(super) fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Send = c.read()?;
     let key = c.session()?;
@@ -840,12 +863,24 @@ pub(super) fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
     let intended_pending = matches!(sender, send::Sender::Side(_)).then(|| crate::side::copy_pending_id(key, &p.side)).flatten();
     let side_sender = sender.clone();
     let to_bot = ToBot::of(engine, c.from, key, &p.text);
+    let support = crate::config::support_dir();
+    let mut outgrown = false;
     let (mut sent, answered_question) = dispatch_side_or_send(
         || try_answer_question_from_side(engine, c, key, &p.text, &side_sender, intended_pending.as_deref()),
-        || crate::outbox::send_or_hold(engine, key, &p.text, sender, p.now).map_err(words),
+        || match to_outgrown_bot(engine, c.from, key, &p.text, &support) {
+            Some(went) => {
+                outgrown = true;
+                went
+            }
+            None => crate::outbox::send_or_hold(engine, key, &p.text, sender, p.now).map_err(words),
+        },
     )?;
     if answered_question {
         note_talking(engine, c, key);
+        return to_value(sent);
+    }
+    // Its bot took it, and noted yours in its conversation as it did.
+    if outgrown {
         return to_value(sent);
     }
     if let Some(from_key) = from_agent.as_deref() {
@@ -854,7 +889,7 @@ pub(super) fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
         }
     }
     note_talking(engine, c, key);
-    to_bot.went(&crate::config::support_dir(), key, &p.text, &sent);
+    to_bot.went(&support, key, &p.text, &sent);
     if matches!(c.from, From::Device | From::Phone) && sent.opened {
         return Err(format!("It needs someone at this device: {}", sent.message));
     }

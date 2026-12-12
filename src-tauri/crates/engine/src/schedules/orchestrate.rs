@@ -1038,7 +1038,7 @@ mod tests {
         // which goes on from its notes and gets the look queued for it, has it too.
         crate::schedules::change_runs_in(&dir, |r| {
             let t = r.of.get_mut(&mine.id).unwrap();
-            crate::schedules::took_over(t, "claude:claude:next", None, 20);
+            crate::schedules::took_over(t, "claude:claude:next", None, false, 20);
             t.thread = Some("claude:claude:next".into());
         })
         .unwrap();

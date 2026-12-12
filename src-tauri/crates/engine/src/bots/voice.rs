@@ -461,7 +461,7 @@ impl Voice {
 fn took_over_words(board: &Board, bot: &str, before: &str, n: u32) -> String {
     let past = board.bots.iter().find(|i| i.bot.id == bot).and_then(|i| i.past.iter().find(|p| p.key == before));
     match past {
-        Some(p) if p.ended == crate::schedules::Ended::Full => format!("Session {n} took over: session {} had grown past {}k tokens of context", p.n, super::CONTEXT_CAP / 1000),
+        Some(p) if p.full => format!("Session {n} took over: session {} had grown past {}k tokens of context", p.n, super::CONTEXT_CAP / 1000),
         _ => format!("Session {n} took over"),
     }
 }

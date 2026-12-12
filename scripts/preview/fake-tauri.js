@@ -703,7 +703,7 @@ function withBots(out, opts) {
       quiet: false, overlap: 'skip', catchUp: 'once', notes: false, createdAt: now - 21 * day, updatedAt: now - day, whenWords: whenWords, nextAt: nextIn == null ? undefined : now + nextIn, runs: runs || [], asked: 0,
     };
   };
-  var past = function (n, fromAgo, toAgo, ended) { return { key: 'claude:claude:sec-' + n, n: n, from: now - fromAgo, to: now - toAgo, ended: ended }; };
+  var past = function (n, fromAgo, toAgo, ended, full) { return { key: 'claude:claude:sec-' + n, n: n, from: now - fromAgo, to: now - toAgo, ended: ended, full: full }; };
   var notes = '/Users/me/Library/Application Support/Codealong/bots/';
   out.bots = (out.bots || []).concat([
     {
@@ -717,7 +717,7 @@ function withBots(out, opts) {
       folder: home.lane.path, account: '', freshAfter: '1d', quiet: true, paused: !!opts.paused, may: { send: true, start: true, wake: false }, createdAt: now - 21 * day, updatedAt: now - day,
       session: key, n: 14, since: now - 6 * hour, waiting: opts.waiting ? 1 : 0, triggers: ['s-bot-sweep', 's-bot-scan'], nextAt: now + 17 * hour,
       queued: opts.waiting ? { at: now - 20 * min, why: ['Vulnerability scan: Its watch found: GHSA-9q2x'], files: [], todos: [], messages: ['A new advisory showed up: triage it.'] } : undefined,
-      past: [past(13, 30 * hour, 6 * hour, 'full'), past(12, 50 * hour, 30 * hour, 'fresh')],
+      past: [past(13, 30 * hour, 6 * hour, 'stale', true), past(12, 50 * hour, 30 * hour, 'fresh')],
       runs: [{ at: now - 14 * min, why: 'Vulnerability scan: Its watch found: GHSA-8m2c', outcome: 'sent', said: 'Sent.', session: key }, { at: now - 6 * hour, why: 'Weekday sweep: 9:00', outcome: 'started', said: 'On claude, opus', session: key }],
       project: home.lane.project, worktree: home.lane.id, notes: notes + 'b-sec/notes.md', notesAt: now - 12 * min,
       // Its status line and its conversation (bots/voice.rs), which `bot_conversation` answers.

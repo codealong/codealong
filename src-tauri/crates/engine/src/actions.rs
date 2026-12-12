@@ -1089,6 +1089,52 @@ mod tests {
         assert_eq!(said.iter().map(|e| (e.kind, e.text.as_str(), e.session.as_str(), e.n)).collect::<Vec<_>>(), [(crate::bots::voice::Kind::You, "Did we sort the folder?", key, 2)]);
     }
 
+    /// What's written to a bot's session grown past the context cap, once its turn is over, goes
+    /// to the bot, whose next run starts another session from its notes with it: sent from its box
+    /// or resuming it from there, yours noted in its conversation as yours and an agent's told as
+    /// that session's. Into a turn going on, under the cap, from another device or with nothing
+    /// written, it goes where it was sent.
+    #[test]
+    fn what_is_written_to_a_bots_session_grown_past_the_cap_goes_to_the_bot() {
+        use crate::model::{ContextUse, Session, SessionBot, Status};
+        let dir = crate::fixtures::scratch("bot-outgrown");
+        let key = "claude:northwind:bot-2";
+        let bot = crate::bots::Bot { id: "b-1".into(), slug: "atlas".into(), name: "Atlas".into(), ..Default::default() };
+        let item = crate::bots::Item { bot: bot.clone(), session: Some(key.into()), kept: Some(key.into()), n: 2, ..Default::default() };
+        let mark = SessionBot { id: "b-1".into(), slug: "atlas".into(), name: "Atlas".into(), n: 2, current: true, ..Default::default() };
+        let session = |status: Status, used: u64| Session { status, context: Some(ContextUse { used, window: Some(1_000_000) }), bot: Some(mark.clone()), ..crate::fixtures::session(key) };
+        let on = |s: Session| Handle::over(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", vec![s])], bots: vec![item.clone()], ..Default::default() });
+        let over = crate::bots::CONTEXT_CAP + 1;
+        let fired = || crate::schedules::load_runs_in(&dir).unwrap().fired.into_iter().map(|f| (f.schedule, f.text, f.codealong)).collect::<Vec<_>>();
+        let heard = || crate::bots::voice::read_in(&dir, "b-1").into_iter().map(|e| (e.kind, e.text, e.session)).collect::<Vec<_>>();
+
+        let went = to_outgrown_bot(&on(session(Status::Idle, over)), &From::Here, key, " Did we sort the folder? ", &dir).expect("to the bot").unwrap();
+        assert!(!went.opened && went.message.contains("past 300k tokens") && went.message.contains("Atlas"), "{went:?}");
+        assert_eq!(fired(), [("b-1".to_string(), "Did we sort the folder?".to_string(), false)]);
+        assert_eq!(heard(), [(crate::bots::voice::Kind::You, "Did we sort the folder?".to_string(), String::new())]);
+        // An agent's goes to the bot too, told as from another session, not noted as yours.
+        assert!(to_outgrown_bot(&on(session(Status::Unread, over)), &From::Command(None), key, "The build is green.", &dir).is_some_and(|w| w.is_ok()));
+        assert_eq!(fired()[1], ("b-1".to_string(), "From another session:\n\nThe build is green.".to_string(), true));
+        assert_eq!(heard().len(), 1);
+
+        // Resuming it, stopped, from its box: to the bot, and it isn't resumed.
+        let stopped = on(Session { live: false, ..session(Status::Idle, over) });
+        let params = json!({ "resume": { "place": "terminal" }, "prompt": "And the readme?" });
+        let resumed = resume_with(&stopped, &Call { key, params: &params, from: &From::Here }, &dir, |_, _, _, _| panic!("resumed the session grown past the cap"));
+        assert!(resumed.is_ok(), "{resumed:?}");
+        assert_eq!(fired().last().map(|f| f.1.as_str()), Some("And the readme?"));
+        assert_eq!(heard().last().map(|h| h.1.as_str()), Some("And the readme?"));
+
+        // Where it goes as before.
+        assert!(to_outgrown_bot(&on(session(Status::Working, over)), &From::Here, key, "Also the tests", &dir).is_none(), "into its turn");
+        assert!(to_outgrown_bot(&on(session(Status::Idle, crate::bots::CONTEXT_CAP)), &From::Here, key, "Hello", &dir).is_none(), "at the cap");
+        assert!(to_outgrown_bot(&on(session(Status::Idle, over)), &From::Device, key, "Hello", &dir).is_none(), "another device's");
+        assert!(to_outgrown_bot(&on(session(Status::Idle, over)), &From::Here, key, "  ", &dir).is_none(), "nothing written");
+        let not_its = Handle::over(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", vec![session(Status::Idle, over)])], ..Default::default() });
+        assert!(to_outgrown_bot(&not_its, &From::Here, key, "Hello", &dir).is_none(), "no bot keeps it");
+        assert_eq!(fired().len(), 3);
+    }
+
     /// What you send a helper from a window or your phone makes it yours; an agent's message
     /// gives it back; another Mac's, which an agent there may have sent, changes nothing.
     #[test]

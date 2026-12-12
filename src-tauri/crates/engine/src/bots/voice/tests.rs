@@ -167,18 +167,18 @@ fn a_look_reads_a_bots_session_as_its_turns_end_and_notes_one_taking_over() {
 /// earlier sessions, and a line that's always been plain stays so.
 #[test]
 fn a_session_taking_over_from_one_grown_past_the_cap_says_so() {
-    let past = |ended: crate::schedules::Ended| crate::schedules::PastSession { key: "k1".into(), n: 1, ended, ..Default::default() };
-    let on = |ended: crate::schedules::Ended| Board {
-        bots: vec![crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), ..Default::default() }, past: vec![past(ended)], ..Default::default() }],
+    let past = |ended: crate::schedules::Ended, full: bool| crate::schedules::PastSession { key: "k1".into(), n: 1, ended, full, ..Default::default() };
+    let on = |ended: crate::schedules::Ended, full: bool| Board {
+        bots: vec![crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), ..Default::default() }, past: vec![past(ended, full)], ..Default::default() }],
         ..board(vec![bot_session("k2", 2, Status::Working, 5_000)])
     };
     let said = |b: &Board| match Voice::default().due(b, |_, _, _| Known::New, |_| Some(("k1".into(), 1))).first() {
         Some(Job::TookOver { text, .. }) => text.clone(),
         other => panic!("{other:?}"),
     };
-    assert_eq!(said(&on(crate::schedules::Ended::Full)), "Session 2 took over: session 1 had grown past 300k tokens of context");
+    assert_eq!(said(&on(crate::schedules::Ended::Stale, true)), "Session 2 took over: session 1 had grown past 300k tokens of context");
     for ended in [crate::schedules::Ended::Stale, crate::schedules::Ended::Fresh, crate::schedules::Ended::Done] {
-        assert_eq!(said(&on(ended)), "Session 2 took over", "{ended:?}");
+        assert_eq!(said(&on(ended, false)), "Session 2 took over", "{ended:?}");
     }
     // A board whose bots haven't caught up with the session says nothing of why.
     assert_eq!(said(&board(vec![bot_session("k2", 2, Status::Working, 5_000)])), "Session 2 took over");

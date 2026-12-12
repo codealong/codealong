@@ -5,7 +5,8 @@ use super::*;
 /// Goes on with a session that isn't running where it says (`start::resume`), answering how it
 /// went as a send does, out of the archive as a send takes it. Where its harness copied it (a
 /// background job's), the copy takes its place, as a move's does. What you wrote goes in its
-/// bot's conversation as a send's does (`ToBot`).
+/// bot's conversation as a send's does (`ToBot`), and to its bot instead once the session has grown
+/// past the context cap (`to_outgrown_bot`).
 pub(super) fn resume(engine: &Handle, c: &Call) -> Result<Value, String> {
     resume_with(engine, c, &crate::config::support_dir(), |board, key, p, sender| crate::start::resume(board, &*cfg()?, key, &p.resume, &p.prompt, sender).map_err(words))
 }
@@ -15,6 +16,9 @@ pub(super) fn resume(engine: &Handle, c: &Call) -> Result<Value, String> {
 pub(super) fn resume_with(engine: &Handle, c: &Call, support: &std::path::Path, go_on: impl FnOnce(&crate::model::Board, &str, &params::Resume, &send::Sender) -> Result<crate::start::Resumed, String>) -> Result<Value, String> {
     let key = c.session()?;
     let p: params::Resume = c.read()?;
+    if let Some(went) = to_outgrown_bot(engine, c.from, key, &p.prompt, support) {
+        return went.and_then(to_value);
+    }
     unarchive_to_send(engine, c, key);
     let to_bot = ToBot::of(engine, c.from, key, &p.prompt);
     let board = engine.board();

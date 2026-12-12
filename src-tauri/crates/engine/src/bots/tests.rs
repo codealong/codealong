@@ -235,18 +235,18 @@ fn a_schedule_that_wakes_a_bot_names_it_by_its_id_and_runs_here_alone() {
 #[test]
 fn a_new_session_taking_over_puts_the_one_before_on_the_list_and_counts_on() {
     let mut t = Track::default();
-    took_over(&mut t, "a", None, 10);
+    took_over(&mut t, "a", None, false, 10);
     assert_eq!((t.n, t.was.len()), (1, 0));
     (t.thread, t.thread_since) = (Some("a".into()), Some(10));
-    took_over(&mut t, "a", Some(Ended::Stale), 15);
+    took_over(&mut t, "a", Some(Ended::Stale), false, 15);
     assert_eq!((t.n, t.was.len()), (1, 0), "the session it has already takes nothing over");
-    took_over(&mut t, "b", Some(Ended::Stale), 20);
+    took_over(&mut t, "b", Some(Ended::Stale), false, 20);
     assert_eq!(t.n, 2);
     assert_eq!(t.was, vec![PastSession { key: "a".into(), n: 1, from: 10, to: 20, ended: Ended::Stale, ..Default::default() }]);
     (t.thread, t.thread_since) = (Some("b".into()), Some(20));
     for i in 0..60 {
         let key = format!("k{i}");
-        took_over(&mut t, &key, None, 30 + i);
+        took_over(&mut t, &key, None, false, 30 + i);
         (t.thread, t.thread_since) = (Some(key), Some(30 + i));
     }
     assert_eq!(t.was.len(), KEEP_PAST);
@@ -604,7 +604,7 @@ fn a_bots_next_session_is_started_with_the_number_it_takes_over_with() {
     let mut t = Track::default();
     for (i, key) in ["a", "b", "c"].iter().enumerate() {
         let next = schedules::next_n(&t);
-        took_over(&mut t, key, None, 10 + i as i64);
+        took_over(&mut t, key, None, false, 10 + i as i64);
         assert_eq!(t.n, next, "{key}");
         (t.thread, t.thread_since) = (Some((*key).into()), Some(10 + i as i64));
     }
@@ -613,7 +613,7 @@ fn a_bots_next_session_is_started_with_the_number_it_takes_over_with() {
     t.was.push(PastSession { key: "c".into(), n: 3, ..PastSession::default() });
     t.thread = None;
     let next = schedules::next_n(&t);
-    took_over(&mut t, "d", None, 20);
+    took_over(&mut t, "d", None, false, 20);
     assert_eq!((next, t.n), (4, 4));
 }
 
