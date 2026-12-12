@@ -159,7 +159,8 @@ describe('RoutingPane group modal', () => {
       const cfg = baseConfig();
       const member = (account: string) => ({ account, model: '', effort: '' });
       cfg.routing!.groups = [
-        { name: 'vault-claude', strategy: 'usage', members: [member('claude')], boundary: true },
+        // Its own line, written by hand, which config check turns down: the form takes it out.
+        { name: 'vault-claude', strategy: 'usage', members: [member('claude')], boundary: true, decisions: 'luna' },
         { name: 'vault', strategy: 'usage', members: [member('claude'), member('codex')], boundary: true, decisions: 'none' },
       ];
       return cfg;
@@ -184,10 +185,53 @@ describe('RoutingPane group modal', () => {
     expect(decisionField()?.textContent).toContain('the decision model of vault, the boundary group it’s inside (none)');
     act(() => button('Save group', document.querySelector('.ca-routingdlg')!).click());
     await settle();
-    expect(saved[0].routing?.groups?.[0]).toEqual(nested().routing!.groups![0]);
+    expect(saved[0].routing?.groups?.[0]).toEqual({ ...nested().routing!.groups![0], decisions: undefined });
+    expect(saved[0].routing?.groups?.[0].decisions).toBeUndefined();
 
     act(() => button('Edit', card('vault')).click());
     expect(decisionField()?.querySelector('select')?.value).toBe('none');
+  });
+
+  it('says whether a boundary group is inside another by the members being edited', async () => {
+    const member = (account: string) => ({ account, model: '', effort: '' });
+    const twins = () => {
+      const cfg = baseConfig();
+      // The same members: the first listed is the outer one.
+      cfg.routing!.groups = [
+        { name: 'vault', strategy: 'usage', members: [member('claude')], boundary: true, decisions: 'none' },
+        { name: 'vault-too', strategy: 'usage', members: [member('claude')], boundary: true },
+      ];
+      return cfg;
+    };
+    const saved: Config[] = [];
+    renderRouting(
+      async (next) => {
+        saved.push(next);
+        return true;
+      },
+      null,
+      twins,
+    );
+    await settle();
+    const card = Array.from(document.querySelectorAll<HTMLElement>('.ca-ucard')).find((c) => c.querySelector('.ca-ucard-name')?.textContent === 'vault-too')!;
+    act(() => button('Edit', card).click());
+    const modal = document.querySelector<HTMLFormElement>('.ca-routingdlg')!;
+    const decisionField = () => Array.from(modal.querySelectorAll<HTMLElement>('.ca-field')).find((f) => f.querySelector(':scope > span')?.textContent === 'Decision model');
+    expect(decisionField()?.textContent).toContain('the decision model of vault');
+    expect(decisionField()?.querySelector('select')).toBeNull();
+
+    // codex in, claude out: no longer inside vault, so it picks its own.
+    const adder = Array.from(modal.querySelectorAll<HTMLButtonElement>('.ca-modelmenu-chip')).find((b) => b.textContent?.includes('Add account'))!;
+    act(() => adder.click());
+    await settle();
+    const codexOpt = Array.from(modal.querySelectorAll<HTMLButtonElement>('.ca-picker-opt')).find((o) => o.closest('.ca-picker-section')?.textContent?.includes('codex'))!;
+    act(() => codexOpt.click());
+    act(() => modal.querySelector<HTMLButtonElement>('button[aria-label="Take claude out of the group"]')!.click());
+    expect(decisionField()?.querySelector('select')?.value).toBe('jev');
+    expect(decisionField()?.textContent).not.toContain('the decision model of vault');
+    act(() => button('Save group', modal).click());
+    await settle();
+    expect(saved[0].routing?.groups?.[1]).toMatchObject({ name: 'vault-too', members: [{ account: 'codex' }], decisions: null });
   });
 
   it('edits a group in a lifted modal and closes once saving succeeds', async () => {
