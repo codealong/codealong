@@ -323,12 +323,10 @@ export function wakeWords(b: Pick<BotItem, 'paused' | 'nextAt' | 'waiting' | 'tr
 }
 
 /** Why one of a bot's sessions was taken over from, in a few words. */
-export function endedWords(p: Pick<SchedulePastSession, 'ended'>): string {
+export function endedWords(p: Pick<SchedulePastSession, 'ended' | 'full'>): string {
   switch (p.ended) {
     case 'stale':
-      return 'gone on long enough';
-    case 'full':
-      return 'grew past the context cap';
+      return p.full ? 'grew past the context cap' : 'gone on long enough';
     case 'fresh':
       return 'started afresh';
     case 'done':

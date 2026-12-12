@@ -910,9 +910,10 @@ enum Route<'a> {
     Resumes(&'a Session),
     /// A copy a session went on as that hasn't shown on the board yet: held for it.
     Copy,
-    /// A bot's session it's done with (marked done, or gone, with none taken over yet): to the
-    /// bot, which starts a session for it (`DeliveryPlan::Bot`). Its words are judged then, by the
-    /// bot's accounts (`bot_may_read`).
+    /// A bot's session it's done with (marked done, or gone, with none taken over yet), or the one
+    /// it keeps once that has grown past the context cap (`bots::outgrown`): to the bot, which
+    /// starts a session for it (`DeliveryPlan::Bot`) when its turn is over. Its words are judged
+    /// then, by the bot's accounts (`bot_may_read`).
     Bot(&'a crate::bots::Item),
     /// Nobody here to tell: archived and no bot's, on another Mac, or stopped where it can't be
     /// resumed.
@@ -926,6 +927,8 @@ fn route<'a>(board: &'a Board, key: &str, copy: bool, resumes: impl Fn(&Session)
         Some((lane, s)) if !s.archived => {
             if lane.device.is_some() {
                 Route::Nowhere
+            } else if let Some(bot) = crate::bots::outgrown(board, key) {
+                Route::Bot(bot)
             } else if s.live || s.hosted {
                 Route::Runs
             } else if resumes(s) {
@@ -958,8 +961,9 @@ fn still_news(board: &Board, archived: &crate::archived::ArchivedIndex, origins:
 #[derive(Debug, PartialEq)]
 enum DeliveryPlan {
     Send { target: String, live_or_hosted: bool, notes: Vec<Note> },
-    /// The session is an earlier one of a bot's, gone: the bot takes what its helpers say, as what
-    /// another session sends it (bots.rs), and its session gets it, or a new one starts for it.
+    /// The session is an earlier one of a bot's, gone, or its own grown past the context cap: the
+    /// bot takes what its helpers say, as what another session sends it (bots.rs), and its session
+    /// gets it, or a new one starts for it.
     Bot { bot: String, notes: Vec<Note> },
     Defer(String),
     Skip,
@@ -2319,6 +2323,30 @@ mod tests {
         assert_eq!(route_of(&bots_gone, true, false), "Copy", "a bot's copy not shown yet");
         let archived = Board { bots, ..on(Session { archived: true, ..boss(Status::Idle) }) };
         assert_eq!(route_of(&archived, true, false), "Bot", "a bot's, archived on a board that has it");
+    }
+
+    /// A report to the session a bot keeps going, once that has grown past the context cap, goes to
+    /// the bot, whose next run starts another session from its notes with it (runner.rs `full`),
+    /// rather than to that session, whether it runs, at work or not, or would be resumed. Under the
+    /// cap, or where its harness doesn't say, it goes to the session as before.
+    #[test]
+    fn a_report_to_a_bots_session_grown_past_the_cap_goes_to_the_bot() {
+        let bots = vec![crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), ..crate::bots::Bot::default() }, session: Some(BOSS.into()), kept: Some(BOSS.into()), ..Default::default() }];
+        let used = |used: Option<u64>, s: Session| Session { context: used.map(|used| crate::model::ContextUse { used, window: Some(1_000_000) }), ..s };
+        let on = |s: Session| Board { bots: bots.clone(), ..board(vec![s, rev(Status::Idle, 10, 40)]) };
+        let job = Job { session: BOSS.into(), notes: vec![Note { helper: REV.into(), title: "Review".into(), news: News::Ended }], stopped: false };
+        let over = Some(crate::bots::CONTEXT_CAP + 1);
+        for (why, s) in [("idle", boss(Status::Idle)), ("at work", boss(Status::Working)), ("stopped", Session { live: false, ..boss(Status::Idle) })] {
+            let b = on(used(over, s));
+            assert_eq!(plan_delivery(&Store::default(), &b, None, &job, NOW), DeliveryPlan::Bot { bot: "b-1".into(), notes: job.notes.clone() }, "{why}");
+        }
+        for under in [Some(crate::bots::CONTEXT_CAP), None] {
+            let b = on(used(under, boss(Status::Idle)));
+            assert_eq!(plan_delivery(&Store::default(), &b, None, &job, NOW), DeliveryPlan::Send { target: BOSS.into(), live_or_hosted: true, notes: job.notes.clone() }, "{under:?}");
+        }
+        // A session that's no bot's goes on whatever its size.
+        let plain = board(vec![used(over, boss(Status::Idle)), rev(Status::Idle, 10, 40)]);
+        assert!(matches!(plan_delivery(&Store::default(), &plain, None, &job, NOW), DeliveryPlan::Send { .. }));
     }
 
     /// A bot's session handed over to a copy (a Claude Code background job's resume): its runs

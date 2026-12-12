@@ -349,9 +349,9 @@ pub fn bot_cards(items: &[crate::bots::Item]) -> Vec<BotCard> {
 fn bot_past(p: &crate::schedules::PastSession) -> BotPast {
     use crate::schedules::Ended;
     let ended = match p.ended {
-        // Your other devices' cards have no word of their own for it: it went on as long as a
-        // bot's session is let to, as one that's stale did.
-        Ended::Stale | Ended::Full => BotEnded::Stale,
+        // One grown past the context cap (`PastSession::full`) too: your other devices' cards have
+        // no word of their own for it, and it went on as long as a bot's session is let to.
+        Ended::Stale => BotEnded::Stale,
         Ended::Fresh => BotEnded::Fresh,
         Ended::Done => BotEnded::Done,
         Ended::Gone => BotEnded::Gone,
@@ -1213,7 +1213,7 @@ mod tests {
             project: Some("Northwind".into()),
             triggers: vec!["s-1".into(), "s-2".into()],
             since: Some(8),
-            past: (1..=14).rev().map(|n| crate::schedules::PastSession { key: format!("claude:{account}:p{n}"), n, from: i64::from(n), to: i64::from(n) + 1, ended: crate::schedules::Ended::Stale, watched: vec![Some("acme/web".into())] }).collect(),
+            past: (1..=14).rev().map(|n| crate::schedules::PastSession { key: format!("claude:{account}:p{n}"), n, from: i64::from(n), to: i64::from(n) + 1, ended: crate::schedules::Ended::Stale, watched: vec![Some("acme/web".into())], ..Default::default() }).collect(),
             ..crate::bots::Item::default()
         };
         let snap_of = |bots: Vec<crate::bots::Item>, cfg: &crate::config::Config| snapshot_with_archived_for(&Board { bots, ..board(vec![lane("/a", vec![])]) }, &crate::archived::ArchivedIndex::default(), info("Mini"), true, false, false, Some(cfg));

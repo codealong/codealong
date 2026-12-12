@@ -54,6 +54,21 @@ pub const FRESH_AFTER: &str = "";
 /// that compacts sooner never reaches it. The same for every bot, orchestrators too: a bot's
 /// settings are in bots.json, not config.toml, and none asked for another.
 pub const CONTEXT_CAP: u64 = 300_000;
+
+/// Whether session `s` has grown past the context a bot's session goes on with (`CONTEXT_CAP`), as
+/// its harness counts its latest call (`Session::context`). A harness that doesn't say how full a
+/// session is leaves it be.
+pub fn past_cap(s: &crate::model::Session) -> bool {
+    s.context.is_some_and(|c| c.used > CONTEXT_CAP)
+}
+
+/// The bot whose session `key` is, the one its next message would find, once that session has
+/// grown past the cap (`past_cap`): what's sent to it then goes to the bot instead, whose next run
+/// starts another session from its notes with it (runner.rs `full`). None for any other session.
+pub fn outgrown<'a>(board: &'a Board, key: &str) -> Option<&'a Item> {
+    board.session(key).filter(|(_, s)| past_cap(s))?;
+    board.bots.iter().find(|b| b.session.as_deref() == Some(key))
+}
 /// What a bot is named by where a session could be: `bot:security`.
 pub const PREFIX: &str = "bot:";
 const WHAT: &str = "a list of bots";
@@ -758,29 +773,7 @@ pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, b
             schedules::change_runs_in(support, |r| r.fired.push(asked.clone()))?;
             OpResult::Sent(asked)
         }
-        Op::Send { id, text } => {
-            let bot = found(&load_in(support)?, &id)?;
-            if text.trim().is_empty() {
-                bail!("Say what to send it.");
-            }
-            let from = match by.and_then(|k| board.and_then(|b| b.session(k))) {
-                Some((_, s)) => format!("From the session “{}” ({})", s.title, s.key),
-                None if by.is_some() => "From another session".to_string(),
-                None => "From you".to_string(),
-            };
-            // Another session's words are told as its, never typed in as yours.
-            let text = match by {
-                Some(_) => format!("{from}:\n\n{}", text.trim()),
-                None => text.trim().to_string(),
-            };
-            let asked = Fired { id: schedules::fired_id(), schedule: bot.id.clone(), at: now, title: from, text, by_hand: true, codealong: by.is_some(), ..Fired::default() };
-            post_in(support, asked.clone())?;
-            // Yours goes in its conversation as you send it, whatever session takes it.
-            if by.is_none() {
-                voice::heard_in(support, &bot.id, "", 0, &asked.text, now)?;
-            }
-            OpResult::Sent(asked)
-        }
+        Op::Send { id, text } => OpResult::Sent(send_in(support, &found(&load_in(support)?, &id)?, &text, by, board, now)?),
         Op::Say { text, about } => OpResult::Said(say_in(support, by, board, &text, about, now)?),
         Op::Status { line } => OpResult::Status(status_in(support, by, board, &line, now)?),
         Op::Ask { title, text, question, choices, questions, about } => OpResult::Said(ask_in(support, by, board, &title, &text, &question, choices, questions, about, now)?),
@@ -789,6 +782,32 @@ pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, b
     };
     schedules::runner::poke();
     Ok(out)
+}
+
+/// Sends `bot` `text` (`Op::Send`), which its next run takes (bots/run.rs): from session `by`
+/// when an agent sent it, told as that session's, else yours, which goes in its conversation as
+/// you send it.
+pub(crate) fn send_in(support: &std::path::Path, bot: &Bot, text: &str, by: Option<&str>, board: Option<&Board>, now: i64) -> Result<Fired> {
+    if text.trim().is_empty() {
+        bail!("Say what to send it.");
+    }
+    let from = match by.and_then(|k| board.and_then(|b| b.session(k))) {
+        Some((_, s)) => format!("From the session “{}” ({})", s.title, s.key),
+        None if by.is_some() => "From another session".to_string(),
+        None => "From you".to_string(),
+    };
+    // Another session's words are told as its, never typed in as yours.
+    let text = match by {
+        Some(_) => format!("{from}:\n\n{}", text.trim()),
+        None => text.trim().to_string(),
+    };
+    let asked = Fired { id: schedules::fired_id(), schedule: bot.id.clone(), at: now, title: from, text, by_hand: true, codealong: by.is_some(), ..Fired::default() };
+    post_in(support, asked.clone())?;
+    // Yours goes in its conversation as you send it, whatever session takes it.
+    if by.is_none() {
+        voice::heard_in(support, &bot.id, "", 0, &asked.text, now)?;
+    }
+    Ok(asked)
 }
 
 /// Saves a bot: a new one gets an id and a slug from its name, unless it has one.

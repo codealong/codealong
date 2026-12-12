@@ -891,16 +891,16 @@ fn apply_with(runs: &mut Runs, note: &Note, current: Option<&File>) {
         }
         Note::Shown { id, run_at, key, thread } => {
             let t = runs.of.entry(id.clone()).or_default();
-            let mut ends = None;
+            let (mut ends, mut full) = (None, false);
             if let Some(r) = t.runs.iter_mut().find(|r| r.at == *run_at && r.pending.is_some()) {
                 r.pending = None;
                 r.session = Some(key.clone());
-                ends = r.ends;
+                (ends, full) = (r.ends, r.full);
             }
             if !*thread {
                 t.started = Some(key.clone());
             } else if t.thread.as_deref() != Some(key.as_str()) {
-                took_over(t, key, ends, now_ms());
+                took_over(t, key, ends, full, now_ms());
                 t.thread = Some(key.clone());
                 t.thread_since = Some(now_ms());
             }
@@ -966,7 +966,7 @@ fn apply_done(runs: &mut Runs, id: &str, done: Done) {
     if let Some(thread) = done.thread {
         // A session started to take over, not a copy going on with the one it had.
         if let (Some(key), Some(r)) = (thread.as_deref(), done.record.as_ref().filter(|r| r.outcome == Outcome::Started)) {
-            took_over(t, key, r.ends, now_ms());
+            took_over(t, key, r.ends, r.full, now_ms());
         }
         t.thread_since = thread.as_ref().map(|_| t.thread_since.filter(|_| t.thread == thread).unwrap_or_else(now_ms));
         t.thread = thread;
@@ -1451,11 +1451,13 @@ fn step_in(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Tra
     let key = match s.run.to {
         To::New => None,
         To::Thread => match target(board, s, Some(track)) {
-            // A session kept going (a bot's, a thread's) that has gone on long enough, or a bot's
-            // whose context has grown past the cap, is taken over from once its turn has ended:
-            // while it's at work or waiting on you, the run waits for it, so nothing it asked you
-            // is put away unanswered and no turn is cut short.
-            Some(k) if busy(board, &k) => Some(k),
+            // A session kept going (a bot's, a thread's) that has gone on long enough is taken
+            // over from once its turn has ended: while it's at work or waiting on you, the run
+            // waits for it, so nothing it asked you is put away unanswered and no turn is cut
+            // short. A bot's whose context has grown past the cap waits only for its turn: what it
+            // asked you (`bot ask`, a reply that asks) goes on in its bot's conversation, which the
+            // next session reads, and could hold it there for days (`automate::in_turn`).
+            Some(k) if busy(board, &k) && (in_turn(board, &k) || !full(board, s, &k)) => Some(k),
             k => k.filter(|k| !stale(s, track, now) && !full(board, s, k)),
         },
         To::Bot => return Step::Bot { bot: s.run.bot.clone() },
@@ -1804,7 +1806,13 @@ pub(crate) fn stale(s: &Schedule, track: &Track, now: i64) -> bool {
 /// run starts a new one from its notes. A harness that doesn't say how full a session is leaves it
 /// be; so does any schedule but a bot's, which has no notes to go on from.
 pub(crate) fn full(board: &Board, s: &Schedule, key: &str) -> bool {
-    hands_over(s) && board.session(key).and_then(|(_, x)| x.context).is_some_and(|c| c.used > crate::bots::CONTEXT_CAP)
+    hands_over(s) && board.session(key).is_some_and(|(_, x)| crate::bots::past_cap(x))
+}
+
+/// Whether session `key` is taking a turn: at work, or held at a prompt its harness put to you,
+/// not only asking you something once its turn is over (`automate::in_turn`).
+fn in_turn(board: &Board, key: &str) -> bool {
+    board.session(key).is_some_and(|(_, x)| x.live && crate::automate::in_turn(x))
 }
 
 /// The todos a run's for, which a new session is linked to and told of.
@@ -2548,6 +2556,17 @@ mod tests {
         assert!(full(&on(Status::Working, over), &bot, "k"), "past the cap all the same: the turn's end hands it over");
         // Its turn over, the next message starts a new session.
         assert!(matches!(step_on(&bot, &on(Status::Idle, over)), Step::Start { .. }), "{:?}", step_on(&bot, &on(Status::Idle, over)));
+        // So it does while its bot asks you something (`bot ask`), which shows it as needing you
+        // once its turn is over: the ask stays open in the bot's conversation, for the next one.
+        let asking = |used: Option<u64>| {
+            let mut b = on(Status::Idle, used);
+            let ask = crate::bots::voice::OpenAsk { id: "ask-1".into(), at: now - 1_000, title: "Roll back the deploy?".into(), ..Default::default() };
+            crate::board::apply_bot_asks(&mut b.lanes[0].sessions[0], &[ask]);
+            assert_eq!((b.lanes[0].sessions[0].status, b.lanes[0].sessions[0].asks), (Status::Needs, true));
+            b
+        };
+        assert!(matches!(step_on(&bot, &asking(over)), Step::Start { .. }), "{:?}", step_on(&bot, &asking(over)));
+        assert!(matches!(step_on(&bot, &asking(Some(120_000))), Step::Send { key } if key == "k"), "under the cap, it's sent what comes as before");
         // At the cap or under it, it goes on.
         for used in [Some(crate::bots::CONTEXT_CAP), Some(120_000)] {
             assert!(matches!(step_on(&bot, &on(Status::Idle, used)), Step::Send { key } if key == "k"), "{used:?}");

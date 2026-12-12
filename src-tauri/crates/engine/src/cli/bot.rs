@@ -553,20 +553,25 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
     if !item.past.is_empty() {
         println!("Earlier sessions:");
         for p in &item.past {
-            let why = match p.ended {
-                Ended::Stale => "gone on long enough",
-                Ended::Full => "grew past the context cap",
-                Ended::Fresh => "started afresh",
-                Ended::Done => "marked done",
-                Ended::Gone => "left the board",
-            };
-            println!("  {} · {} to {} · {why} · {}", p.n, schedules::clock_text(p.from, &Local), schedules::clock_text(p.to, &Local), p.key);
+            println!("  {} · {} to {} · {} · {}", p.n, schedules::clock_text(p.from, &Local), schedules::clock_text(p.to, &Local), ended_words(p), p.key);
         }
     }
     for r in &item.runs {
         println!("  {} · {} · {:?}{}", schedules::clock_text(r.at, &Local), r.why, r.outcome, if r.said.is_empty() { String::new() } else { format!(" · {}", one_line(&r.said, 120)) });
     }
     Ok(())
+}
+
+/// Why one of a bot's sessions was taken over from, in a few words, as src/bots.ts `endedWords`
+/// says it.
+fn ended_words(p: &schedules::PastSession) -> &'static str {
+    match p.ended {
+        Ended::Stale if p.full => "grew past the context cap",
+        Ended::Stale => "gone on long enough",
+        Ended::Fresh => "started afresh",
+        Ended::Done => "marked done",
+        Ended::Gone => "left the board",
+    }
 }
 
 /// Parses `codealong bot ask` into an `Op::Ask` or `Op::DismissAsk`.

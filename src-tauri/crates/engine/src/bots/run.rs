@@ -97,10 +97,10 @@ fn fire_with(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, track: 
         return Some(Done { record: Some(runner::record(&cause, Outcome::Queued, held.waits(), None)), queued: Some(Some(q)), cleared_next, fired: cause.fired.clone(), ..Done::default() });
     }
     let before = runner::target(board, s, Some(track));
-    let ends = ended(track, before.as_deref(), cause.fresh, before.as_deref().is_some_and(|k| runner::full(board, s, k)));
+    let (ends, full) = ended(track, before.as_deref(), cause.fresh, before.as_deref().is_some_and(|k| runner::full(board, s, k)));
     let (mut rec, to, queued) = runner::act(engine, board, cfg, s, track, step, &sent, &cause, None, None, support, None);
     if rec.outcome == Outcome::Started {
-        rec.ends = ends;
+        (rec.ends, rec.full) = (ends, full);
     }
     // Where you said it may start across a boundary: done with, whether it started or not; a
     // question you dismissed, once what waited has gone (cross.rs `went_in`).
@@ -240,10 +240,10 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
         return Some(Done { record: Some(runner::record(&cause, Outcome::Queued, held.waits(), None)), queued: Some(Some(q)), delivered: true, ..Done::default() });
     }
     let before = runner::target(&board, s, Some(track));
-    let ends = ended(track, before.as_deref(), false, before.as_deref().is_some_and(|k| runner::full(&board, s, k)));
+    let (ends, full) = ended(track, before.as_deref(), false, before.as_deref().is_some_and(|k| runner::full(&board, s, k)));
     let (mut rec, went, _) = runner::act(engine, &board, cfg, s, track, step, &sent, &cause, None, None, &support, None);
     if rec.outcome == Outcome::Started {
-        rec.ends = ends;
+        (rec.ends, rec.full) = (ends, full);
     }
     // Where you said it may start across a boundary: done with, whether it started or not; and
     // what waited for that start, taken off its runs to go, is handed back to wait for your next
@@ -269,15 +269,17 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
 /// Why the session a bot kept going is taken over from by a new one: none before its first. A new
 /// one starts while one is there only once that one's context has grown past the cap (`full`),
 /// it has gone on long enough, or it's started afresh (runner.rs `step`); with none there, the one
-/// it had was marked done or archived.
-fn ended(track: &Track, before: Option<&str>, fresh: bool, full: bool) -> Option<Ended> {
-    track.thread.as_ref()?;
-    Some(match (fresh, before) {
-        (true, _) => Ended::Fresh,
-        (false, Some(_)) if full => Ended::Full,
-        (false, Some(_)) => Ended::Stale,
-        (false, None) => Ended::Done,
-    })
+/// it had was marked done or archived. The first grown past the cap is said beside it, as Stale
+/// (`PastSession::full`).
+fn ended(track: &Track, before: Option<&str>, fresh: bool, full: bool) -> (Option<Ended>, bool) {
+    if track.thread.is_none() {
+        return (None, false);
+    }
+    match (fresh, before) {
+        (true, _) => (Some(Ended::Fresh), false),
+        (false, Some(_)) => (Some(Ended::Stale), full),
+        (false, None) => (Some(Ended::Done), false),
+    }
 }
 
 /// What a bot's new session is told: its standing prompt, who it is, the session before it and the
@@ -529,7 +531,7 @@ mod tests {
         let board = Board { lanes: vec![crate::fixtures::lane("/r", vec![grown, helper])], ..Board::default() };
         let track = Track { thread: Some(old.into()), thread_since: Some(1), n: 1, queued: Some(Queued { at: 1, why: vec!["From you".into()], messages: vec!["Check the vault.".into()], ..Queued::default() }), ..Track::default() };
         assert!(runner::full(&board, &s, old));
-        assert_eq!(ended(&track, Some(old), false, runner::full(&board, &s, old)), Some(Ended::Full));
+        assert_eq!(ended(&track, Some(old), false, runner::full(&board, &s, old)), (Some(Ended::Stale), true));
 
         let text = start_prompt(&board, &Config::default(), &s, &track, &wake_messages(&track, &[], &["And the keys.".into()]), &dir);
         assert!(text.starts_with("Watch the deploys."), "{text}");
@@ -540,9 +542,9 @@ mod tests {
 
         // Once the new one shows (runner.rs `apply`), the old one is its bot's earlier session.
         let mut t = track.clone();
-        schedules::took_over(&mut t, new, Some(Ended::Full), 2);
+        schedules::took_over(&mut t, new, Some(Ended::Stale), true, 2);
         t.thread = Some(new.into());
-        assert_eq!((t.n, t.was.len(), t.was[0].key.as_str(), t.was[0].ended), (2, 1, old, Ended::Full));
+        assert_eq!((t.n, t.was.len(), t.was[0].key.as_str(), t.was[0].ended, t.was[0].full), (2, 1, old, Ended::Stale, true));
         let runs = schedules::Runs { of: [("b-1".to_string(), t)].into(), ..Default::default() };
         let bots = super::super::File { bots: vec![bot] };
         assert_eq!(super::super::successor(&bots, &runs, old).as_deref(), Some(new), "a helper's report to the old one goes to the new");
@@ -558,11 +560,12 @@ mod tests {
     #[test]
     fn a_new_session_takes_over_for_why_the_one_before_ended() {
         let had = Track { thread: Some("k".into()), ..Track::default() };
-        assert_eq!(ended(&had, Some("k"), true, false), Some(Ended::Fresh));
-        assert_eq!(ended(&had, Some("k"), true, true), Some(Ended::Fresh), "started afresh by hand, whatever its size");
-        assert_eq!(ended(&had, Some("k"), false, false), Some(Ended::Stale));
-        assert_eq!(ended(&had, Some("k"), false, true), Some(Ended::Full));
-        assert_eq!(ended(&had, None, false, false), Some(Ended::Done));
-        assert_eq!(ended(&Track::default(), None, false, false), None, "its first has none before it");
+        assert_eq!(ended(&had, Some("k"), true, false), (Some(Ended::Fresh), false));
+        assert_eq!(ended(&had, Some("k"), true, true), (Some(Ended::Fresh), false), "started afresh by hand, whatever its size");
+        assert_eq!(ended(&had, Some("k"), false, false), (Some(Ended::Stale), false));
+        assert_eq!(ended(&had, Some("k"), false, true), (Some(Ended::Stale), true));
+        assert_eq!(ended(&had, None, false, false), (Some(Ended::Done), false));
+        assert_eq!(ended(&had, None, false, true), (Some(Ended::Done), false), "marked done: no session there to have grown");
+        assert_eq!(ended(&Track::default(), None, false, false), (None, false), "its first has none before it");
     }
 }

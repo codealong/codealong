@@ -5200,7 +5200,7 @@ repo: string,
  */
 branch?: string | null, };
 
-export type ScheduleEnded = "stale" | "full" | "fresh" | "done" | "gone";
+export type ScheduleEnded = "stale" | "fresh" | "done" | "gone";
 
 export type ScheduleEvent = "pr-merged" | "checks-failed" | "todo-ready" | "changes";
 
@@ -5392,6 +5392,13 @@ n: number,
  */
 from: number, to: number, ended: ScheduleEnded, 
 /**
+ * Taken over from because its context had grown past what a bot's session goes on with
+ * (`bots::CONTEXT_CAP`), `ended` saying Stale: a reason beside `ended` rather than one of its
+ * own, which a build from before it would fail to read the runs over, a bot's tools among them
+ * that a session started then still runs (cli/mcp.rs `speaker`).
+ */
+full?: boolean, 
+/**
  * What it kept watch over (`Track::watched`).
  */
 watched?: Array<string | null>, };
@@ -5500,6 +5507,10 @@ machine?: string,
  * over from, noted once the new one shows (`took_over`).
  */
 ends?: ScheduleEnded, 
+/**
+ * With `ends` Stale: that one had grown past the context cap (`PastSession::full`).
+ */
+full?: boolean, 
 /**
  * What waited a day for its session to take it, and was dropped (runner.rs `deliver_queued`),
  * which a notice tells you of until it runs again (`dropped_notices`).

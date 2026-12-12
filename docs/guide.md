@@ -6591,7 +6591,9 @@ has gone on as long as the bot is set to let it (How long a session of it goes o
 message starts another. The cap is the same for every bot, orchestrators included, and keeps a bot
 on a model with a million-token window from paying for all of it on every quiet check; a session
 whose harness doesn't say how full it is, or that compacts before it gets there, goes on as before.
-The bot's conversation says when a session took over for that reason (Session 5 took over: session
+Whatever that next message is, a schedule's run, a helper's report or what you write in its box
+(sending it, or resuming it stopped), it goes to the bot, and the new session takes it; what you
+write into a turn still going on goes into that turn. The bot's conversation says when a session took over for that reason (Session 5 took over: session
 4 had grown past 300k tokens of context), and its list of earlier sessions says it grew past the
 context cap. A new session starts from the standing prompt, then is told what it is
 (a bot's session that a later one takes over from), where its notes are (`bots/<id>/notes.md`, to
@@ -6601,7 +6603,8 @@ the session before it and where that one's conversation is, and the helpers stil
 then what was sent to it (with nothing sent, to go on from its notes).
 One at work or waiting on you isn't taken over from until its turn has ended, however long it has
 gone on (an orchestrator's and a thread schedule's sessions likewise); what comes meanwhile waits
-for it. The one a
+for it. One grown past the cap waits only for its turn, not for your answer to what it asked you,
+which stays open in its conversation for the next. The one a
 new session takes over from is marked done once the new one has shown, and the bot keeps the list of
 its earlier sessions, numbered, with why each was taken over from (`bot show`).
 

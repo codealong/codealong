@@ -639,6 +639,10 @@ pub struct RunRecord {
     /// over from, noted once the new one shows (`took_over`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ends: Option<Ended>,
+    /// With `ends` Stale: that one had grown past the context cap (`PastSession::full`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub full: bool,
     /// What waited a day for its session to take it, and was dropped (runner.rs `deliver_queued`),
     /// which a notice tells you of until it runs again (`dropped_notices`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
