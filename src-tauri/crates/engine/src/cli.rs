@@ -17,8 +17,10 @@
 //! - `whoami.rs`: which session runs the command (`find_me`), and `whoami`.
 //! - `session.rs`: `sessions`, `session`. `pr.rs`: `pr`. `worktree.rs`: `worktrees`, `worktree`,
 //!   `preview`, `reuse`. `todo.rs`: `todo`. `board_cmd.rs`: `board`, `canvas`.
-//! - `start_cmd.rs`: `start`. `schedule.rs`: `schedule`, `orchestrator`. `terminal.rs`:
-//!   `terminal`, with `attach.rs` for `terminal attach`. `listen.rs`: `listen`.
+//! - `start_cmd.rs`: `start`. `schedule.rs`: `schedule`, `orchestrator`. `bot.rs`: `bot`.
+//!   `dashboard_cmd.rs`: `dashboard`. `exp.rs`: `exp`. `browser.rs`: `browser`. `mcp.rs`:
+//!   the bot MCP server (`mcp`). `terminal.rs`: `terminal`, with `attach.rs` for
+//!   `terminal attach`. `listen.rs`: `listen`.
 //! - `account.rs`: `accounts`, `account check`, `mcp`. `analytics.rs`: `tokens`, `analytics`.
 //!   `devices.rs`: `devices`. `changes.rs`: `changes`. `hygiene.rs`: `hygiene`. `setup.rs`:
 //!   `status`, `server`, `config`, `install`.
@@ -191,12 +193,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ScheduleCmd,
     },
-    /// Bots: an agent Codealong keeps going for your user under a name of its own (`bot:security`), with a standing prompt (who it is, what it looks after and how), notes it keeps between its sessions, and the schedules that wake it (`schedule add --to-bot`). It has one session at a time: what's sent to it goes to that session (once its turn ends, if it's busy), and once that one has gone on long enough (a day, for a new bot) or is started afresh, the next message starts another, which goes on from its notes and is told of the one before. Its earlier sessions are archived, listed under it in the app; helpers an earlier one started report to the one it has now. A session of a bot's may start helpers and message sessions where its bot lets it, and never merges, reviews, archives or removes worktrees. `session send bot:<slug>` writes to one, as `bot send` does.
+    /// Bots: an agent Codealong keeps going for your user under a name of its own (`bot:security`), with a standing prompt (who it is, what it looks after and how), notes it keeps between its sessions, and the schedules that wake it (`schedule add --to-bot`). It has one session at a time: what's sent to it goes to that session (once its turn ends, if it's busy), compacted as it fills by default, and once started afresh (or after `--fresh-after`, when set), the next message starts another, which goes on from its notes and is told of the one before. Its earlier sessions are archived, listed under it in the app; helpers an earlier one started report to the one it has now. A session of a bot's may start helpers and message sessions where its bot lets it, and never merges, reviews, archives or removes worktrees. `session send bot:<slug>` writes to one, as `bot send` does.
     Bot {
         #[command(subcommand)]
         cmd: BotCmd,
     },
-    /// Orchestrators: a bot that keeps watch over your sessions for you (`bot:orchestrator` or `bot:<project>-orchestrator` when that name is free; `orchestrator list` gives each one's), one for a project and one for All projects (every project without one of its own, and the sessions in none). A schedule wakes it when something it keeps watch over needs a look (a session newly waiting on you, a PR approved, sent back or failing its checks where no session of its own is told, two agents in one worktree), and it reads it, tags it and suggests replies, as the codealong skill's references/orchestrate.md says; nothing runs while nothing changes. Its session is quiet unless it asks you something, started afresh each day with its notes, and listed under Bots at the top of its project's Sessions. `orchestrator list` names its bot and its schedule: `bot show` has the bot, and `schedule show` the schedule that wakes it, with its runs.
+    /// Orchestrators: a bot that keeps watch over your sessions for you (`bot:orchestrator` or `bot:<project>-orchestrator` when that name is free; `orchestrator list` gives each one's), one for a project and one for All projects (every project without one of its own, and the sessions in none). A schedule wakes it when something it keeps watch over needs a look (a session newly waiting on you, a PR approved, sent back or failing its checks where no session of its own is told, two agents in one worktree), and it reads it, tags it and suggests replies, as the codealong skill's references/orchestrate.md says; nothing runs while nothing changes. Its session is quiet unless it asks you something, compacted as it fills by default with its notes kept between sessions, and shown in the Bots band at the top of its project's Sessions. `orchestrator list` names its bot and its schedule: `bot show` has the bot, and `schedule show` the schedule that wakes it, with its runs.
     Orchestrator {
         #[command(subcommand)]
         cmd: OrchestratorCmd,
@@ -249,7 +251,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<DevicesCmd>,
     },
-    /// Run a command in a terminal of your user's, as them, once they allow it: a new tab of their terminal beside your session's, in their own shell (its settings, PATH and sign-ins, outside any sandbox), where they can watch it and type into it, and what it prints comes back to you. For what your own shell can't or shouldn't do: a sign-in that opens a browser or asks for a password (gcloud auth login, aws sso login, gh auth refresh), a command that needs their identity rather than yours, a dev server or watcher they should see. They're asked in Codealong every time, exactly the command you give, and the app opens to ask them when it isn't open. Needs a session Codealong lists running this.
+    /// Run a command in a terminal of your user's, as them, once they allow it: in Codealong's own terminal drawer by default (`[apps] run_in = "codealong"`), or a new tab of their terminal beside your session's, in their own shell (its settings, PATH and sign-ins, outside any sandbox), where they can watch it and type into it, and what it prints comes back to you. For what your own shell can't or shouldn't do: a sign-in that opens a browser or asks for a password (gcloud auth login, aws sso login, gh auth refresh), a command that needs their identity rather than yours, a dev server or watcher they should see. They're asked in Codealong every time, exactly the command you give, and the app opens to ask them when it isn't open. Needs a session Codealong lists running this.
     Terminal {
         #[command(subcommand)]
         cmd: TerminalCmd,
@@ -446,7 +448,8 @@ enum SessionCmd {
     /// account's configured Chrome profile has an open window (in the background) before a Claude
     /// in Chrome tool runs. `codex-permission-request` notes Codex's approval request for the
     /// app, and prints nothing; `session-start:<harness>` prints what `whoami --context` would for
-    /// the session of that harness it names on stdin (Codex's `SessionStart` hook).
+    /// the session of that harness it names on stdin (Codex's `SessionStart` hook); `bot-compacted`
+    /// reminds a bot's Claude Code session of its standing prompt and notes after compaction.
     #[command(hide = true)]
     Hook { event: String },
 }
@@ -1018,7 +1021,7 @@ enum AccountCmd {
 
 #[derive(Subcommand, Debug)]
 enum BrowserCmd {
-    /// An MCP server over stdio, for a harness's MCP settings (`"command": "codealong", "args": ["browser", "mcp"]`): Google's chrome-devtools-mcp, run with npx (Node.js has it) once the session first calls one of its tools, and connected to the Chrome you have open, with its sign-ins. Turn on remote debugging at chrome://inspect/#remote-debugging and allow the connection when Chrome asks. It connects to Chrome's default profile. The pages a session opens or acts on show on its card in Codealong, which brings each one back. Usage statistics are off, and pages open in the background. Arguments after `--` go to chrome-devtools-mcp (`-- --isolated` for a fresh profile, `-- --browser-url=http://127.0.0.1:9222` for a Chrome started with a debugging port).
+    /// An MCP server over stdio, for a harness's MCP settings (`"command": "codealong", "args": ["browser", "mcp"]`): Google's chrome-devtools-mcp, run with npx (Node.js has it) once the session first calls one of its tools (and stopped after 15 minutes without a browser call, starting again on the next one), connected to the Chrome you have open, with its sign-ins. Turn on remote debugging at chrome://inspect/#remote-debugging and allow the connection when Chrome asks. It connects to Chrome's default profile. The pages a session opens or acts on show on its card in Codealong, which brings each one back. Usage statistics are off, and pages open in the background. Arguments after `--` go to chrome-devtools-mcp (`-- --isolated` for a fresh profile, `-- --browser-url=http://127.0.0.1:9222` for a Chrome started with a debugging port).
     Mcp {
         /// chrome-devtools-mcp's own arguments.
         #[arg(last = true)]

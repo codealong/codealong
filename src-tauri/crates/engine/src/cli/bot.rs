@@ -156,7 +156,7 @@ pub(super) struct BotOptions {
     /// A model to start on.
     #[arg(long)]
     pub(super) model: Option<String>,
-    /// How hard Claude Code thinks; an empty one for the account's own.
+    /// How hard the agent thinks (Claude Code, Codex); an empty one for the account's default.
     #[arg(long, value_parser = OrNone(clap::builder::PossibleValuesParser::new(start::effort_levels())))]
     pub(super) effort: Option<String>,
     /// Where its sessions run. Without it, or empty, out of sight, as a helper's.
@@ -180,7 +180,7 @@ pub(super) struct BotOptions {
     /// Paused: the schedules that wake it are skipped.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) paused: Option<bool>,
-    /// Keep watch over a project's sessions for your user, as an orchestrator does (the codealong skill's references/orchestrate.md): it's woken when something there needs a look (a session newly waiting on them, a PR of theirs waiting with no session told of it, two agents in one worktree), at most every 15 minutes, and its sessions are listed first in that project's Sessions. The project by its name in Settings › Projects, or `all` for All projects: every project without a bot keeping watch of its own, and the sessions in none. One bot keeps watch over a project: this one takes it over from the bot that did, and keeps watch over nothing else. Empty (`--watch ""`) to stop.
+    /// Keep watch over a project's sessions for your user, as an orchestrator does (the codealong skill's references/orchestrate.md): it's woken when something there needs a look (a session newly waiting on them, a PR of theirs waiting with no session told of it, two agents in one worktree), at most every 15 minutes, and shows in the Bots band at the top of that project's Sessions. The project by its name in Settings › Projects, or `all` for All projects: every project without a bot keeping watch of its own, and the sessions in none. One bot keeps watch over a project: this one takes it over from the bot that did, and keeps watch over nothing else. Empty (`--watch ""`) to stop.
     #[arg(long)]
     pub(super) watch: Option<String>,
 }

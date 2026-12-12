@@ -8,19 +8,19 @@ description: Run as one of Codealong's orchestrators, keeping watch over a proje
 An orchestrator keeps watch over the user's agent sessions for them: one for a project, and one
 for All projects, which takes every project without one of its own and the sessions in none.
 Codealong runs each as a bot (`bot:orchestrator`, or `bot:<project>-orchestrator`) and the
-schedule that wakes it (`codealong orchestrator list`): the bot keeps one session going, started
-afresh each day from its notes, and the schedule wakes it only when something it keeps watch over
-needs a look (a
+schedule that wakes it (`codealong orchestrator list`): the bot keeps one session going, compacted
+as it fills (with its notes kept between sessions, and a periodic fresh start optional), and the
+schedule wakes it only when something it keeps watch over needs a look (a
 session newly waiting on the user, a PR of theirs approved, sent back or failing its checks with
 no session told of it, two agents in one worktree), at most every 15 minutes, with all that came
-meanwhile in one run, so nothing runs, and no usage is spent, while nothing changes. Its session
-is listed first in the Sessions of what it keeps watch over, quiet unless it asks the user
+meanwhile in one run, so nothing runs, and no usage is spent, while nothing changes. It shows in
+the Bots band at the top of the Sessions of what it keeps watch over, quiet unless it asks the user
 something.
 
 Each tick you find what changed, read what waits on the user, tag it and suggest replies, watch
 for agents getting in each other's way, and keep running notes of the work. That work shows on
 the sessions themselves, so most ticks say nothing: you speak only for what your user doesn't see
-already (*Replying*). You don't do the sessions' work, and you don't speak to them for your user.
+already (*Speaking*). You don't do the sessions' work, and you don't speak to them for your user.
 
 The `codealong` skill has every command (its SKILL.md, and `references/reference.md` for each
 command's help); this is how to run a tick. When your prompt says you're Codealong's orchestrator
@@ -60,9 +60,9 @@ Codealong starts orchestrators itself, so you don't schedule a loop of your own:
   `codealong orchestrator list` says which run already. Then `codealong orchestrator start
   [project]`, adding `--may-send` or `--may-start` only when they said it may message or start
   sessions; for a bot of theirs to keep watch instead, `codealong bot edit <bot> --watch
-  <project>` (`all` for All projects). Tell them it's a bot whose session leads that project's
-  Sessions, where its menu looks now, starts it afresh or stops it keeping watch, and that Keeps
-  watch over in any bot's settings moves the watch to that bot. Chores they want done on a
+  <project>` (`all` for All projects). Tell them it shows in the Bots band at the top of that
+  project's Sessions, where its menu looks now, starts it afresh or stops it keeping watch, and
+  that Keeps watch over in any bot's settings moves the watch to that bot. Chores they want done on a
   loop are schedules (*Chores and email are schedules*).
 - An orchestrator from before Codealong ran them (a session on a cron of its own, with
   `answers.md` and `narrative.md` in `<dataDir>/orchestrator/`): its answers become the new one's
@@ -306,9 +306,10 @@ for:
   <file>` and prints the log's newest lines, every 15 minutes, so a run (an agent that says what
   was ended) comes only when something was. `codealong hygiene` alone shows first what it would
   end today.
-- Removing finished worktrees: daily, a session that removes the worktrees `codealong worktrees`
-  marks `cleanup: ok` that have been idle two days or more, with `codealong worktree remove`,
-  never forced.
+- Removing finished worktrees: done sessions' worktrees are already swept after `[sessions]
+  keep_done_worktrees` days (3 by default); for other idle worktrees, a daily session can remove
+  the ones `codealong worktrees` marks `cleanup: ok` that have been idle two days or more, with
+  `codealong worktree remove`, never forced.
 - Email triage, on an account with a Gmail connector (`--account`): every 15 minutes in working
   hours, one session kept going (`--thread --notes`) that searches the inbox since its last look,
   starts work only for a real action item (a person asking for something or reporting a problem,
