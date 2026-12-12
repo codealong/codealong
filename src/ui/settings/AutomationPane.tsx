@@ -128,7 +128,7 @@ export function LimitsField({ cfg, disabled, onSave }: PaneProps) {
         <span>Clean up after a done session</span>
         <Seg className="ca-settings-theme" label="Clean up after a done session" options={keepDoneWorktreesOptions(keepDone)} value={keepDone} onPick={(id) => id !== keepDone && saveSessions({ keep_done_worktrees: id })} />
         <small>
-          Mark as done ends a session and archives it at once. The worktree made for it (a Claude Code background job’s, one Claude Code made for it, or one Codealong made) stays this long, so a session that comes back finds it as it was. Then it’s removed as Clean up worktree does it, only where nothing in it would be lost, and not while its pull request is open or another session there isn’t done. What Claude Code keeps of a background job, its record and scratch files, goes this long after the job finished, once its session is done and unless those files hold work that’s nowhere else. Its conversation stays.
+          Mark as done ends a session and archives it at once. The worktree made for it (a Claude Code background job’s, one Claude Code made for it, or one Codealong made) stays this long, so a session that comes back finds it as it was. Then it’s removed as Clean up worktree does it, only where nothing in it would be lost, and not while its pull request is open or another session there isn’t done. What Claude Code keeps of a background job, its record and scratch files, goes this long after the job finished, once its session is done, unless a git repository or worktree among those files has uncommitted files or commits on no remote. Its conversation stays.
         </small>
       </div>
     </fieldset>
