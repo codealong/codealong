@@ -1122,19 +1122,27 @@ pub enum SendOutcome {
 /// its user (`WaitsOnItsUser`), holds it in the outbox as `By::Codealong` so it is delivered once
 /// the prompt clears.
 pub(crate) fn send_or_hold_codealong(engine: &Handle, to: &str, text: &str) {
+    // Nobody waits on a notice: one that couldn't go is dropped.
+    let _ = send_or_hold_codealong_outcome(engine, to, text);
+}
+
+/// `send_or_hold_codealong`, saying whether it was sent or held, or why neither, for a message
+/// whose sender is told which (letout.rs).
+pub(crate) fn send_or_hold_codealong_outcome(engine: &Handle, to: &str, text: &str) -> Result<SendOutcome> {
     let before_origins = crate::origins::current_checked();
     let res = send::tell(engine, to, text);
-    if !RUNS.load(Ordering::SeqCst) {
-        return;
-    }
-    let Ok(now_origins) = crate::origins::current_checked() else { return };
+    let waits = res.as_ref().err().and_then(|e| e.downcast_ref::<WaitsOnItsUser>()).map(|w| w.title.clone());
+    let (Some(title), true) = (waits, RUNS.load(Ordering::SeqCst)) else { return res.map(SendOutcome::Sent) };
+    let now_origins = crate::origins::current_checked()?;
     let held = {
         let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
-        hold_codealong_on_wait(&mut out, before_origins.ok().as_deref(), &now_origins, to, text, crate::util::now_ms(), res, save)
+        hold_codealong_on_wait(&mut out, before_origins.ok().as_deref(), &now_origins, to, text, crate::util::now_ms(), &res, save)
     };
-    if held {
-        engine.hosted_changed();
+    if !held {
+        return res.map(SendOutcome::Sent);
     }
+    engine.hosted_changed();
+    Ok(SendOutcome::Held(send::sent(format!("{} is waiting on its user to answer a prompt, so Codealong sends it once they have.", quoted(&title)))))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1145,7 +1153,7 @@ fn hold_codealong_on_wait(
     to: &str,
     text: &str,
     at: i64,
-    res: Result<Sent>,
+    res: &Result<Sent>,
     save_fn: impl FnOnce(&Outbox) -> Result<()>,
 ) -> bool {
     let Err(e) = res else { return false };
@@ -2564,7 +2572,7 @@ mod tests {
         let origins = Origins::default();
         let mut out = Outbox::default();
         let waits = Err(WaitsOnItsUser { to: TO.into(), title: "Sender".into(), agent: false }.into());
-        assert!(hold_codealong_on_wait(&mut out, Some(&origins), &origins, TO, "Declined.", NOW, waits, |_| Ok(())));
+        assert!(hold_codealong_on_wait(&mut out, Some(&origins), &origins, TO, "Declined.", NOW, &waits, |_| Ok(())));
         assert_eq!(out.held.len(), 1);
         assert_eq!(out.held[0].by, By::Codealong);
         assert_eq!(out.held[0].sender(), Sender::Codealong);
