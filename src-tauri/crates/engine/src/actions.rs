@@ -310,8 +310,9 @@ const REQUESTS: &[Request] = &[
     Request { name: api::SESSION_ARCHIVE, here: archive, ..ANY },
     Request { name: api::SESSION_RENAME, here: rename, ..ANY },
     // An emblem given by hand is kept on the session's Mac, and shows wherever the session does.
+    Request { name: api::SESSION_EMBLEM, here: emblem, ..ANY },
     // Drawing one waits for the drawing, a minute or so.
-    Request { name: api::SESSION_EMBLEM, here: emblem, wait: Some(crate::emblems::DRAW_WAIT.saturating_add(Duration::from_secs(15))), ..ANY },
+    Request { name: api::SESSION_EMBLEM_DRAW, here: emblem_draw, wait: Some(crate::emblems::DRAW_WAIT.saturating_add(Duration::from_secs(15))), ..ANY },
     Request { name: api::MARK_SEEN, here: mark_seen, ..ANY },
     Request { name: api::MARK_UNREAD, here: mark_unread, ..ANY },
     // A session's agent says its own turn needs nothing from you, from the command on its Mac.
@@ -1038,7 +1039,8 @@ mod tests {
 
         let refused = ask("claude:northwind:bot", json!({ "emoji": "🦜" })).unwrap_err();
         assert!(refused.contains("bot edit kestrel"), "{refused}");
-        assert!(ask("claude:northwind:bot", json!({ "draw": "a heron" })).is_err());
+        let draw = session::emblem_draw(&engine, &Call { key: "claude:northwind:bot", params: &json!({ "words": "a heron" }), from: &From::Command(None) }).unwrap_err();
+        assert!(draw.contains("bot edit kestrel"), "{draw}");
         let shown: api::EmblemShown = typed(ask("claude:northwind:bot", json!({})).unwrap()).unwrap();
         assert!(!shown.given, "what it shows may be asked");
         assert!(ask("claude:northwind:one", json!({ "emoji": "🦜", "reset": true })).unwrap_err().contains("one of"));

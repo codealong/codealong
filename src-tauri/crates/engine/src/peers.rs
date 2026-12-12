@@ -2085,6 +2085,7 @@ mod tests {
                     "side-ask" => Ok(json!({ "id": "9-1", "key": params["key"], "turns": [{ "question": params["text"], "at": 3 }], "running": true })),
                     "side-past" => Ok(json!([{ "id": "7-1", "key": params["key"], "title": "s2", "startedAt": 1, "lastAt": 2, "turns": [{ "question": "Why?", "answer": "Because it is.", "done": true, "at": 1 }] }])),
                     "session-rename" | "mark-seen" | "session-archive" => Ok(Value::Null),
+                    "session-emblem" => Ok(json!({ "emblem": { "emoji": params["emoji"], "name": "" }, "given": true })),
                     // As a Mac does that knows it, asked to end work under way; else as one from
                     // before it does (and a stop timeout or nested operation error reaches the
                     // caller without archiving).
@@ -2456,6 +2457,12 @@ mod tests {
         let refused = a.peers.ask(&b_short, "session-send", json!({ "key": "claude:claude:s2", "text": "hi" }), Duration::from_secs(5)).unwrap_err();
         assert!(refused.contains("Remote control is off on Mini"), "{refused}");
         assert!(!b.asked.lock().unwrap().iter().any(|(m, _)| m == "session-send"), "the Mini never ran it");
+        // So does drawing a session's emblem, which runs the Mini's drawing account; an emblem
+        // given is only how the session's shown.
+        let refused = a.peers.ask(&b_short, "session-emblem-draw", json!({ "key": "claude:claude:s2", "words": "a heron" }), Duration::from_secs(5)).unwrap_err();
+        assert!(refused.contains("Remote control is off on Mini"), "{refused}");
+        assert!(!b.asked.lock().unwrap().iter().any(|(m, _)| m == "session-emblem-draw"), "the Mini never drew");
+        a.peers.ask(&b_short, "session-emblem", json!({ "key": "claude:claude:s2", "emoji": "🦩" }), Duration::from_secs(5)).unwrap();
         let on = DevicesCfg { remote_control: true, ..b.peers.0.lock().cfg.clone() };
         b.board.lock().unwrap().devices = on.clone();
         b.peers.configure(&on);

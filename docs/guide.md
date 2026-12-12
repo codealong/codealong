@@ -382,7 +382,9 @@ command waits a minute or so for and says why if it fails (`--draw` with no word
 of the words it was drawn as last, else of what the session works on). Drawing sends the words and
 the session's title to that account, so it draws only where the session's boundary group lets that
 account read them, as a bot's face does, and one picture asked for this way, or for a bot's face,
-is drawn at a time. One given this way shows whatever kind of emblem Settings › Appearance has on,
+is drawn at a time. It runs on the session's Mac, on that Mac's drawing account, so drawing for a
+session on another of your Macs needs remote control on there (Settings › Devices), as starting a
+session does; an emoji, a picture or `--reset` doesn't. One given this way shows whatever kind of emblem Settings › Appearance has on,
 and with emblems off; nothing picked or drawn later, nor a schedule's, takes its place, however its
 title changes, until `--reset` gives it back the one Codealong would. A helper given one shows its
 own rather than its session's. A bot's session wears its bot's face, which `bot edit` sets. With
