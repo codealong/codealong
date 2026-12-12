@@ -146,6 +146,50 @@ export function effortsForModel(
   return filtered.length > 0 ? filtered : [...efforts];
 }
 
+/** The nearest level in `supported` to `effort` along `all` (ordered lowest first): `effort`
+ *  itself when supported, else the nearest level below it (`persistent`/`ultra` → `max` on Luna),
+ *  else the nearest above; null when `effort` is empty or unknown in both lists. Mirrors
+ *  `codex/models.rs::nearest_effort`. */
+export function nearestEffort(
+  all: readonly { id: string }[],
+  supported: readonly { id: string }[],
+  effort: string | null | undefined,
+): string | null {
+  const level = effort?.trim();
+  if (!level) return null;
+  if (supported.some((e) => e.id === level)) return level;
+  const at = all.findIndex((e) => e.id === level);
+  if (at < 0) return null;
+  for (let i = at - 1; i >= 0; i--) {
+    if (supported.some((e) => e.id === all[i].id)) return all[i].id;
+  }
+  for (let i = at + 1; i < all.length; i++) {
+    if (supported.some((e) => e.id === all[i].id)) return all[i].id;
+  }
+  return null;
+}
+
+/** The effective default effort for a model whose supported levels are `modelEfforts`:
+ *  - When `defaultEffort` is supported by the model, returns it as-is.
+ *  - When Codealong supplies it (`account` or `harness`), `start_at` resolves it through
+ *    `nearest_effort`, so return `nearestEffort(allEfforts, modelEfforts, defaultEffort)`.
+ *  - When the harness's own config supplies an unsupported level (`native`), Codealong passes no
+ *    override and the harness chooses, so return null to omit a misleading parenthetical. */
+export function defaultEffortForModel(
+  allEfforts: readonly { id: string }[],
+  modelEfforts: readonly { id: string }[],
+  defaultEffort: string | null | undefined,
+  defaultEffortFrom?: string | null,
+): string | null {
+  const level = defaultEffort?.trim();
+  if (!level) return null;
+  if (modelEfforts.some((e) => e.id === level)) return level;
+  if (defaultEffortFrom === 'account' || defaultEffortFrom === 'harness') {
+    return nearestEffort(allEfforts, modelEfforts, level);
+  }
+  return null;
+}
+
 /** How an effort word reads on a chip or card: `Persistent` (a mode, not an effort depth),
  *  else `<word> effort`. */
 export function effortPhrase(word: string): string {
@@ -247,6 +291,9 @@ export interface StartPicks {
   newWorktree: boolean;
   /** A resume's picks (`resumeChoice`), which an app takes no model for (`placeTakesModel`). */
   resuming?: boolean;
+  /** For `resuming`: the session's current model, which Codealong keeps when resuming in
+   *  Codealong without an explicit model (`start.rs::resume_at`, `runs_on`). */
+  sessionModel?: string | null;
 }
 
 /** What the picks come to among what's offered: the account a start runs, where, on which model
@@ -290,6 +337,19 @@ export interface ChosenStart {
   modelShown: string | null;
 }
 
+function pickPlace(list: readonly { place: StartPlace }[], preferred: StartPlace | null | undefined, fallback: () => StartPlace | undefined): StartPlace | null {
+  if (preferred && list.some((x) => x.place === preferred)) return preferred;
+  const fb = fallback();
+  return (fb && list.some((x) => x.place === fb) ? fb : list[0]?.place) ?? null;
+}
+
+function isAcceptedAgent(id: string, agents: readonly AgentOption[], accounts: readonly StartAccount[]): boolean {
+  if (agents.some((o) => o.id === id)) return true;
+  const { choice: c, model: m } = parseAgent(id);
+  const a = accounts.find((x) => x.name === c);
+  return !!a && a.places.length > 0 && (!m || (takesModel(a) && offersModel(a, m)));
+}
+
 /**
  * What `picks` come to, given the accounts and what the agent menu offers (`agentOptions`, with
  * Auto's `pick` and the `first` choice). A choice with no place of its own picked opens where its
@@ -312,14 +372,8 @@ export function startChoice(
   now = 0,
   lanes: Lane[] = [],
 ): ChosenStart {
-  const { agent, effort, place, newWorktree, resuming = false } = picks;
-  const acceptedAgent = (id: string) => {
-    if (agents.some((o) => o.id === id)) return true;
-    const { choice: c, model: m } = parseAgent(id);
-    const a = accounts.find((x) => x.name === c);
-    return !!a && a.places.length > 0 && (!m || (takesModel(a) && offersModel(a, m)));
-  };
-  const agentNow = agent && acceptedAgent(agent) ? agent : first ? agentId(first, null, groups) : null;
+  const { agent, effort, place, newWorktree, resuming = false, sessionModel = null } = picks;
+  const agentNow = agent && isAcceptedAgent(agent, agents, accounts) ? agent : first ? agentId(first, null, groups) : null;
   const { choice, model: chosenModel } = agentNow ? parseAgent(agentNow) : { choice: null, model: null };
   const group = isGroup(choice, groups);
   const autoFor = isAuto(choice) || !!group;
@@ -333,19 +387,31 @@ export function startChoice(
       : autoModel(accountInfo?.defaultModel ?? null, usage.find((u) => u.account === account), accountInfo?.usageCap)
     : null;
   const allPlaces = placesFor(choice, accounts, pick, groups, usage, now, lanes);
+  const tunedPlaces = allPlaces.filter((p) => placeTakesModel(p.place, resuming));
+  const fallbackPlace = () => (choice ? (settledPlace(choice, accounts, pick, groups, usage, now, lanes) ?? lastPlace(choice)) : undefined);
+  const accountLevels = accountInfo?.efforts?.length ? accountInfo.efforts : efforts;
+  const takesEffort = (accountInfo?.efforts?.length ?? 0) > 0;
+  const explicitEffort = effort === OWN_EFFORT ? null : effort;
+  const groupEffort = effort == null && autoFor ? (activePick?.effort ?? null) : null;
+  const hasModel = !!chosenModel || !!activePick?.model;
+  const candidateTuned = (hasModel || (!!(explicitEffort ?? groupEffort) && takesEffort)) && tunedPlaces.length > 0;
+  const candidatePlace = pickPlace(candidateTuned ? tunedPlaces : allPlaces, place, fallbackPlace);
   const defaultModel = accountInfo?.defaultModel ?? null;
-  const effortModel = (autoFor ? autoModelPick?.model : chosenModel) ?? defaultModel;
+  // A Codealong resume with no explicit model continues on the session's own model (`start.rs`
+  // `runs_on`), whereas a terminal resume uses the account's default.
+  const implicitModel = resuming && candidatePlace === 'codealong' ? (sessionModel ?? defaultModel) : defaultModel;
+  const effortModel = (autoFor ? autoModelPick?.model : chosenModel) ?? implicitModel;
   // The levels its account takes (Codex's go past Claude Code's), narrowed to the chosen model's
   // own supported levels where the harness lists them (`ModelOption.efforts`).
-  const accountLevels = accountInfo?.efforts?.length ? accountInfo.efforts : efforts;
   const levels = effortsForModel(accountLevels, ownModels(accountInfo, models), effortModel);
-  const takesEffort = (accountInfo?.efforts?.length ?? 0) > 0;
-  // The effort picked, else the one the group's member names.
-  const wanted = effort === OWN_EFFORT ? null : (effort ?? (autoFor ? (activePick?.effort ?? null) : null));
+  // Explicit pick, else the routing group member's effort resolved to the nearest level this
+  // model supports (matching `codex/models.rs::nearest_effort`, so the quick panel agrees with
+  // `codealong start` rather than falling back to the account default).
+  const wanted = explicitEffort ?? nearestEffort(accountLevels, levels, groupEffort);
   const wantedOffered = !!wanted && levels.some((e) => e.id === wanted);
-  const tuned = (!!chosenModel || !!activePick?.model || (wantedOffered && takesEffort)) && allPlaces.some((p) => placeTakesModel(p.place, resuming));
-  const places = tuned ? allPlaces.filter((p) => placeTakesModel(p.place, resuming)) : allPlaces;
-  const placeNow = [place, choice ? (settledPlace(choice, accounts, pick, groups, usage, now, lanes) ?? lastPlace(choice)) : undefined].map((p) => places.find((x) => x.place === p)?.place).find(Boolean) ?? places[0]?.place ?? null;
+  const tuned = (hasModel || (wantedOffered && takesEffort)) && tunedPlaces.length > 0;
+  const places = tuned ? tunedPlaces : allPlaces;
+  const placeNow = tuned === candidateTuned ? candidatePlace : pickPlace(places, place, fallbackPlace);
   const maker = worktreeMaker(accountInfo, placeNow);
   const codealongMakesWorktree = maker === 'codealong';
   const makesWorktree = !!maker;
@@ -703,11 +769,17 @@ export function resumeAccount(a: StartAccount): StartAccount {
  * them. Without a place picked it goes on where its account's sessions last went on from here
  * (`last`), else in Codealong when offered, else in a terminal.
  */
-export function resumeChoice(account: StartAccount, models: ModelOption[], picks: ResumePicks, last: StartPlace | undefined): ChosenStart {
+export function resumeChoice(
+  account: StartAccount,
+  models: ModelOption[],
+  picks: ResumePicks,
+  last: StartPlace | undefined,
+  sessionModel?: string | null,
+): ChosenStart {
   const a = resumeAccount(account);
   const listed = a.models ?? models;
   const fallback: StartPlace = a.places.some((p) => p.place === 'codealong') ? 'codealong' : 'terminal';
-  return startChoice([a], listed, a.efforts ?? [], [], null, agentOptions([a], listed, null), a.name, { ...picks, newWorktree: false, resuming: true }, () => last ?? fallback);
+  return startChoice([a], listed, a.efforts ?? [], [], null, agentOptions([a], listed, null), a.name, { ...picks, newWorktree: false, resuming: true, sessionModel }, () => last ?? fallback);
 }
 
 /** The picks with `place` picked, from the box's place chip or its agent menu's Runs in row: a

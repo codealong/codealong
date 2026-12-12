@@ -14,6 +14,7 @@ import {
   autoPick,
   autoWhy,
   choices,
+  defaultEffortForModel,
   effortDefaultLabel,
   effortDefaultTitle,
   effortLabel,
@@ -29,6 +30,7 @@ import {
   modelMeter,
   modelName,
   modelWords,
+  nearestEffort,
   newSessionPlaces,
   newWorktreeTitle,
   onCommandLine,
@@ -744,6 +746,22 @@ describe('startChoice', () => {
     expect([astra.efforts.map((e) => e.id), astra.effortNow, astra.effortWord, astra.effortShown]).toEqual([['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'], 'persistent', 'Persistent', 'persistent']);
     const luna = startChoice([codexAcct], codexModels, codexEfforts, [], pick, agentOptions([codexAcct], codexModels, pick), 'codex', { ...none, agent: agentId('codex', 'gpt-6-luna'), effort: 'persistent' }, () => undefined);
     expect([luna.efforts.map((e) => e.id), luna.effortNow, luna.effortWord, luna.effortShown]).toEqual([['low', 'medium', 'high', 'xhigh', 'max'], null, null, null]);
+
+    const lunaEfforts = effortsForModel(codexEfforts, codexModels, 'gpt-6-luna');
+    const miniEfforts = [
+      { id: 'medium', label: 'Medium' },
+      { id: 'high', label: 'High' },
+    ];
+    expect(nearestEffort(codexEfforts, lunaEfforts, 'persistent')).toBe('max');
+    expect(nearestEffort(codexEfforts, lunaEfforts, 'ultra')).toBe('max');
+    expect(nearestEffort(codexEfforts, lunaEfforts, 'high')).toBe('high');
+    expect(nearestEffort(codexEfforts, miniEfforts, 'low')).toBe('medium');
+    expect(nearestEffort(codexEfforts, lunaEfforts, 'unknown')).toBeNull();
+    expect(defaultEffortForModel(codexEfforts, lunaEfforts, 'persistent', 'account')).toBe('max');
+    expect(defaultEffortForModel(codexEfforts, lunaEfforts, 'persistent', 'harness')).toBe('max');
+    expect(defaultEffortForModel(codexEfforts, lunaEfforts, 'persistent', 'native')).toBeNull();
+    expect(defaultEffortForModel(codexEfforts, codexEfforts, 'persistent', 'account')).toBe('persistent');
+    expect(defaultEffortForModel(codexEfforts, lunaEfforts, null, 'account')).toBeNull();
   });
 
   it('makes a new worktree on the command line or in Codealong, not in desktop apps', () => {
@@ -886,6 +904,67 @@ describe('resuming a session that isn’t running', () => {
     expect(resumeIn(c)).toEqual({ place: 'terminal', model: 'gpt-6-sol', effort: 'ultra' });
     const started = startChoice([codex], [], [], [], null, agentOptions([codex], [], null), 'codex', { ...sol, newWorktree: false }, () => undefined);
     expect([started.places.map((p) => p.place), started.placeNow, started.modelNow, started.effortNow, started.effortWord]).toEqual([['codex-app', 'terminal'], 'codex-app', 'gpt-6-sol', 'ultra', 'Ultra']);
+  });
+
+  it('filters offered efforts against the thread’s model for Codealong resumes and the account default for terminal resumes', () => {
+    const codexEfforts = [
+      { id: 'low', label: 'Low' },
+      { id: 'medium', label: 'Medium' },
+      { id: 'high', label: 'High' },
+      { id: 'xhigh', label: 'Extra high' },
+      { id: 'max', label: 'Max' },
+      { id: 'ultra', label: 'Ultra' },
+      { id: 'persistent', label: 'Persistent' },
+    ];
+    const codexModels = [
+      { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'] },
+      { id: 'gpt-6-luna', label: 'GPT-6 Luna', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    ];
+    // Account defaults to Luna, thread is on Astra: Codealong resume keeps Astra and offers Persistent,
+    // while switching back to a terminal falls back to Luna and drops Persistent.
+    const lunaDefault = fx.startAccount({
+      name: 'codex',
+      harness: 'codex',
+      places: [ghostty, codealong],
+      resumes: ['terminal', 'codealong'],
+      defaultModel: 'gpt-6-luna',
+      models: codexModels,
+      efforts: codexEfforts,
+    });
+    const persistentPick = { agent: null, effort: 'persistent', place: null };
+    const astraInCodealong = resumeChoice(lunaDefault, [], persistentPick, undefined, 'gpt-6.3-astra');
+    expect([astraInCodealong.placeNow, astraInCodealong.effortModel, astraInCodealong.efforts.map((e) => e.id), astraInCodealong.effortNow, astraInCodealong.effortShown, astraInCodealong.effortWord]).toEqual([
+      'codealong',
+      'gpt-6.3-astra',
+      ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
+      'persistent',
+      'persistent',
+      'Persistent',
+    ]);
+    const switchedToTerminal = resumeChoice(lunaDefault, [], withResumePlace(persistentPick, 'terminal'), 'codealong', 'gpt-6.3-astra');
+    expect([switchedToTerminal.placeNow, switchedToTerminal.effortModel, switchedToTerminal.efforts.map((e) => e.id), switchedToTerminal.effortNow, switchedToTerminal.effortShown]).toEqual([
+      'terminal',
+      'gpt-6-luna',
+      ['low', 'medium', 'high', 'xhigh', 'max'],
+      null,
+      null,
+    ]);
+
+    // Reverse: account defaults to Astra, thread is on Luna. Codealong resume hides Persistent until
+    // an explicit Astra override or a terminal resume (which uses the account default Astra) is chosen.
+    const astraDefault = { ...lunaDefault, defaultModel: 'gpt-6.3-astra' };
+    const lunaInCodealong = resumeChoice(astraDefault, [], persistentPick, undefined, 'gpt-6-luna');
+    expect([lunaInCodealong.placeNow, lunaInCodealong.effortModel, lunaInCodealong.efforts.map((e) => e.id), lunaInCodealong.effortNow, lunaInCodealong.effortShown]).toEqual([
+      'codealong',
+      'gpt-6-luna',
+      ['low', 'medium', 'high', 'xhigh', 'max'],
+      null,
+      null,
+    ]);
+    const lunaToTerminal = resumeChoice(astraDefault, [], withResumePlace(persistentPick, 'terminal'), 'codealong', 'gpt-6-luna');
+    expect([lunaToTerminal.placeNow, lunaToTerminal.effortModel, lunaToTerminal.effortNow, lunaToTerminal.effortShown]).toEqual(['terminal', 'gpt-6.3-astra', 'persistent', 'persistent']);
+    const explicitAstra = resumeChoice(astraDefault, [], { agent: agentId('codex', 'gpt-6.3-astra'), effort: 'persistent', place: 'codealong' }, undefined, 'gpt-6-luna');
+    expect([explicitAstra.placeNow, explicitAstra.effortModel, explicitAstra.effortNow, explicitAstra.effortShown]).toEqual(['codealong', 'gpt-6.3-astra', 'persistent', 'persistent']);
   });
 
   it('offers the chosen account’s own effort levels, and asks none of them for a level it doesn’t take', () => {
@@ -1223,6 +1302,49 @@ describe('usageCap and routing groups', () => {
     expect(groupOptionWords(group, picked, accounts, aligned, [], NOW).detail).toContain('paced · resets');
     const codexPick = pickFromGroup(group, accounts, [u('codex', 0, 3, 144), u('claude', 0, 5, 146)], NOW)!;
     expect(autoOptionWords(codexPick, accounts, [u('codex', 0, 3, 144), u('claude', 0, 5, 146)], [], NOW).detail).toContain('paced · resets');
+  });
+
+  it('resolves a routing group member’s effort to the nearest level its model supports while keeping Default distinct', () => {
+    const codexEfforts = [
+      { id: 'low', label: 'Low' },
+      { id: 'medium', label: 'Medium' },
+      { id: 'high', label: 'High' },
+      { id: 'xhigh', label: 'Extra high' },
+      { id: 'max', label: 'Max' },
+      { id: 'ultra', label: 'Ultra' },
+      { id: 'persistent', label: 'Persistent' },
+    ];
+    const codexModels = [
+      { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'] },
+      { id: 'gpt-6-luna', label: 'GPT-6 Luna', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    ];
+    const codex = fx.startAccount({
+      name: 'codex',
+      harness: 'codex',
+      places: [ghostty],
+      defaultModel: 'gpt-6-luna',
+      defaultEffort: 'low',
+      defaultEffortFrom: 'account',
+      models: codexModels,
+      efforts: codexEfforts,
+    });
+    const groups: RoutingGroup[] = [{ name: 'deep-luna', strategy: 'fallback', members: [{ account: 'codex', model: 'gpt-6-luna', effort: 'ultra' }] }];
+    const opts = agentOptions([codex], [], null, groups);
+    const chooseGroup = (effort: string | null) => startChoice([codex], [], codexEfforts, [], null, opts, 'deep-luna', { agent: 'deep-luna', effort, place: null, newWorktree: false }, () => undefined, groups, NOW);
+
+    // Ultra isn't on Luna, so it resolves to Max (matching nearest_effort) instead of dropping to account default Low.
+    const resolved = chooseGroup(null);
+    expect([resolved.modelNow, resolved.efforts.map((e) => e.id), resolved.effortNow, resolved.effortShown, resolved.effortWord]).toEqual([
+      'gpt-6-luna',
+      ['low', 'medium', 'high', 'xhigh', 'max'],
+      'max',
+      'max',
+      'Max',
+    ]);
+    // Explicit Default still clears the member's effort so the account's own default takes over.
+    const explicitDefault = chooseGroup(OWN_EFFORT);
+    expect([explicitDefault.effortNow, explicitDefault.effortShown, explicitDefault.effortWord]).toEqual([null, null, null]);
+    expect(chooseGroup('high').effortNow).toBe('high');
   });
 });
 

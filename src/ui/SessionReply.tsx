@@ -273,7 +273,7 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
   const account = accountOf(allAccounts, s);
   const [resumePicks, setResumePicks] = useState<ResumePicks>(NO_PICKS);
   useEffect(() => setResumePicks(NO_PICKS), [s.key]);
-  const resumeChosen = resumable && account ? resumeChoice(account, [], resumePicks, resumedIn(account.name)) : null;
+  const resumeChosen = resumable && account ? resumeChoice(account, [], resumePicks, resumedIn(account.name), s.model) : null;
   const resuming = offersResume(resumeChosen) ? resumeChosen : null;
   const resumeHow = resuming ? resumeIn(resuming) : null;
   const resumePlace = resumeHow ? resuming?.places.find((p) => p.place === resumeHow.place) : undefined;
