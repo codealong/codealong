@@ -219,7 +219,7 @@ function RoutingGroupDialog({
             <small>
               Its members’ sessions go by the decision model of {outer.name}, the boundary group it’s inside ({forGroup(outer) ?? 'none'}): change it there.
               {ownLine && ` Its own line in config.toml says ${ownLine}, which config check turns down: until it’s out they go to no model, and saving the group takes it out.`}
-              {ownLine === 'none' && forGroup(outer) && ` To keep them from every model, set ${outer.name}’s to none.`}
+              {ownLine === 'none' && forGroup(outer) && ` To keep them from every model, set ${outer.name}’s to none first.`}
             </small>
           </div>
         ) : draft.decisions != null && (

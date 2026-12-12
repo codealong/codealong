@@ -2765,17 +2765,22 @@ mod tests {
             "kestrel-team is in two boundary groups, northwind and orbit, and neither has all of the other's members: one boundary group can sit inside another, every one of its members in it, but not partly overlap it."
         );
 
-        // The outer one names the model; the inner one goes by it.
-        cfg.routing.groups = vec![RoutingGroupCfg { decisions: Some("none".into()), ..outer.clone() }, inner.clone()];
-        assert_eq!(check(&cfg), Ok(()));
-        for named in ["jev", "none"] {
-            cfg.routing.groups = vec![RoutingGroupCfg { decisions: Some(named.into()), ..inner.clone() }, outer.clone()];
+        // The outer one names the model; the inner one goes by it, its own line saying no other.
+        let says = |g: &RoutingGroupCfg, d: Option<&str>| RoutingGroupCfg { decisions: d.map(String::from), ..g.clone() };
+        cfg.decisions.models = vec![DecisionModelCfg { name: "luna".into(), provider: "openai".into(), model: "gpt-6-luna".into(), fallback: None }];
+        for (o, i) in [(Some("none"), None), (None, Some("jev")), (Some("none"), Some("none")), (Some("luna"), Some("luna"))] {
+            cfg.routing.groups = vec![says(&inner, i), says(&outer, o)];
+            assert_eq!(check(&cfg), Ok(()), "{o:?} {i:?}");
+        }
+        for (o, i) in [(None, Some("none")), (Some("none"), Some("jev")), (Some("luna"), Some("none"))] {
+            cfg.routing.groups = vec![says(&inner, i), says(&outer, o)];
             assert_eq!(
                 check(&cfg).unwrap_err(),
-                "Routing group northwind-claude is inside the boundary group northwind, whose decision model reads its members' sessions, so it names none of its own: take out its decisions line."
+                "Routing group northwind-claude is inside the boundary group northwind, whose decision model reads its members' sessions, so it names no other: take out its decisions line.",
+                "{o:?} {i:?}"
             );
         }
-        cfg.routing.groups = vec![outer.clone(), RoutingGroupCfg { decisions: Some("jev".into()), ..boundary("northwind-too", &["codex", "kestrel-team", "atlas-team"]) }];
+        cfg.routing.groups = vec![outer.clone(), says(&boundary("northwind-too", &["codex", "kestrel-team", "atlas-team"]), Some("none"))];
         assert!(check(&cfg).unwrap_err().starts_with("Routing group northwind-too is inside the boundary group northwind"), "the same members: the second listed is inside");
     }
 
