@@ -278,7 +278,7 @@ session still working, or one that left a command
 running in the background, isn't ended by surprise: Mark as done says so, and pressed again within
 15 seconds ends that too. A session on another Mac is done there, when that Mac lets its linked
 devices act on its sessions (remote control); otherwise it's only marked seen and archived, and the
-toast says why its terminal is still open. Here the toast says what was done, and its Undo takes it
+toast says why its terminal is still open. Here the toast says what was done (clicking it opens the acting or archived session), and its Undo takes it
 out of the archive; the windows that float (the bar, the notch, the waiting window) say only what
 didn't go as asked, such as a terminal left open, since the session leaving their list says the
 rest.
@@ -585,7 +585,9 @@ limit).
 
 A session still stopped at its limit, and still open where it stopped, is told to carry on a few
 minutes after the limit lifts, and its Limit says so; one moved to another account since isn't, as
-its copy goes on there. One Codealong runs itself stays open until you
+its copy goes on there. Once the limit lifts, a session that Codealong will carry on by itself shows
+an amber card with a spinner, a 3-minute grace countdown, and **Carry on now** beside **Move…**; one
+that nothing will carry on by itself shows **Carry on** as the card's primary button. One Codealong runs itself stays open until you
 archive it, however often Codealong restarts meanwhile; one in a terminal you closed, or a
 background job that ended, is left for you. Claude Code may carry on by itself first (its
 own Continue automatically at usage limit, 30 to 90 seconds after); then Codealong leaves it be. A
@@ -756,7 +758,10 @@ under your question, and under that the working line a session's conversation ha
 works (the square tumbling, and how long since you asked), so a copy busy for minutes on a
 slow command still reads as working. While it shows, the box under it asks the side conversation,
 not the session (its placeholder says Ask on the side): type a follow-up and press ⏎; one asked
-while the copy answers says it waits for the answer above, and is answered next. Close gives
+while the copy answers queues behind it (with **Send now**, **Edit**, and **Remove**, and ⌃⏎ sends
+into the running turn right away). While a side turn runs, the **Stop** button, ⌘., or pressing
+Escape twice stops it without stopping the main session and returns any queued questions to the box
+(stopping a second time force-ends a wedged copy). Close gives
 the box back to the session at once. A copy that's still answering when you close it answers what it
 was asked before it ends, so closing one to talk to the session loses no answer: it stays listed
 under the session as answering, and a click on it shows it to read as the answer comes (Delete there
@@ -872,8 +877,9 @@ The selected session's panel keeps its top to three lines so the conversation ha
 title with the ways to open it, mark it seen, expand the panel, its details (ⓘ: account, ID, folder,
 times) and its menu (⋯, New session here among the rest); where it stands, its worktree and branch
 (its account is under the reply box, below, or ends this line where there's no box: a session on a
-device that can't be reached from here); and the PRs it worked on (as the PRs view links them, else
-its worktree's), each a chip that says where the PR stands as its header leads with it (Ready to
+device that can't be reached from here); and the PRs it worked on (as the PRs view links them, else its worktree's, plus open PRs opened by
+helpers that report to it — and to a bot, even between sessions — which also link back to that
+session or bot on the PR's page), each a chip that says where the PR stands as its header leads with it (Ready to
 merge, Review requested, Approved, Changes requested, Draft, Merged), shows the PR's panel in place
 of the session's on a click (in the floating windows, in PRs), opens it on GitHub on a double-click
 and shows the PR's card on hover, which merges an open PR there (see *Merging*), with the todo it's
@@ -901,7 +907,7 @@ replies, their Markdown drawn (a prompt keeps its line breaks and indentation as
 and a glob written without backticks, `apps/*` or `*.ts`, isn't read as italics; LaTeX between
 `$…$`, `$$…$$`, `\(…\)` or `\[…\]` is drawn as math, there and wherever else Codealong draws
 Markdown, while dollar amounts and shell variables (`$5 to $10`, `$HOME`, `${name}`) stay as
-they are and a formula it can't draw shows as typed), and every tool call, which opens to its input and output; runs of calls fold into one
+they are and a formula it can't draw shows as typed), and every tool call, which opens to its input and output (long tool outputs keep their first and last lines with a gap between them, and expanding the call loads the full output); runs of calls fold into one
 line, and a finished turn's into one more (*Finished turns*). When it was shows under the last message of a run, not each one, at the right under yours and
 the left under the agent's: your prompt,
 then the agent's reply, whose earlier messages between its calls go without; a run ends where the
@@ -1007,8 +1013,10 @@ session here, with the way back, ⌘-click opens it where it runs, and a right-c
 A click on a todo's shows the todo, a schedule's shows it in Schedules, and a bot's shows its
 session or panel. A session's key, a todo's or schedule's id, or a bot's handle (`bot:<slug>`)
 written as code is a link the same way, and so is the sender named over a message another session
-sent or the schedule named on a schedule run's card. A link only shows what it names, and one that
-names nothing Codealong lists is its words.
+sent or the schedule named on a schedule run's card. A link to an archived session hydrates it on
+demand, so it still renders with its title, status, hover card and open action (opening it in the
+main window from the Waiting window too). A link only shows what it names, and one that
+names nothing Codealong lists or finds in the archive is its words.
 On macOS a click on one outside Codealong opens it here too: in a terminal that opens links
 (Claude Code's replies carry them under their words), a note or a chat, the main window comes
 forward on the session, todo, schedule or bot it names, and says so when there's none. Not yet on Linux.
@@ -1130,7 +1138,8 @@ A message that starts with `!` is a command rather than words, for any harness: 
 terminal under the session, or a new tab of your terminal app (Settings › General › Terminals for a
 session), in the folder the session works in, as you (*Commands in your terminal*), and once it ends
 the session gets a message from you with the command, how it ended and the last of what it printed,
-so its agent reads it as Claude Code's own `!` has it read what a command printed. It runs whatever
+rendered in the conversation as a ran command (`! command`, with its output under it and marked when
+it failed), so its agent reads it as Claude Code's own `!` has it read what a command printed. It runs whatever
 the session is doing, as it doesn't reach the session until it ends. ⌥⏎ (or ⌥-click on the button)
 hands it to the session's harness instead, to run in the session's own shell as its own `!` does:
 typed into a Claude Code or Codex terminal or a Claude Code background job's box, or run by
@@ -2020,6 +2029,8 @@ review of it got done last, which reviews its new commits as its own — unless 
 strained while another that would review it isn't, when the next commit goes to a non-strained
 machine (an already running round still finishes where it began). A first choice that hasn't
 read the PR from GitHub yet is waited for, five minutes at most from when your review was asked for.
+If the machine holding a PR doesn't start a review for the current head or reply within 15 minutes,
+the turn advances to the next eligible machine so a stalled review doesn't block it.
 The others show the review as that machine's (Agent reviewing 1a2b3c4 on Mac mini) and hold the PR
 out of what waits on you as they would for their own, and a PR that machine brought back to wait on
 you, after submitting its agent's review for you, waits on you on all of them. Try again on one of
@@ -2107,9 +2118,10 @@ are. Approve in a PR's menu and on PRs picked together submits your draft the sa
 than leave it behind a review of its own. The button's tooltip, the line under a card's box and the
 toast after say when a draft goes with it. Without a draft, the box gives a review of its own. The
 box stays at the foot of the panel and the card while the details scroll over it, with Review and
-Ask (see *Waiting on you*) at its foot, and over it, always, a line saying where the PR's review
-stands: the agent's round, your draft and its comments, or that there's none yet; a click on it
-shows the Reviews tab. Every agent review ends on what the agent would do with the PR, a `Verdict:`
+Ask (see *Waiting on you*) at its foot, and over it, when there is a review or draft to report, a
+line saying where the PR's review stands (the agent's round, your draft and its comments; a PR with
+no review yet shows no line, and when GitHub can't be reached it says so once over the box with Try
+again, cleared on reload); a click on it shows the Reviews tab. Every agent review ends on what the agent would do with the PR, a `Verdict:`
 line (approve, request changes or comment) that isn't posted: the line says what it suggests, and
 its button in the box is marked with sparkles. When it suggests requesting changes or commenting,
 and its review of the commit the PR's at hasn't been submitted, that button is the filled one and
@@ -3328,7 +3340,7 @@ tried out, each off until you do and each in a part of its own: boards (see *Boa
 with its language and then its settings under Talk (the shortcuts held to talk, and sending to
 your orchestrator as you let go) and Meetings (Listen now, how often a listening session is told
 what's new, and the offer to take a meeting's notes) (see *Voice*); analytics (see *Your part in
-the work*); and experiments (see *Experiments*). Each change is
+the work*); experiments (see *Experiments*); and dashboards (see *Dashboards*). Each change is
 saved in its place in the file,
 so comments and order stay as you wrote them. The config.toml section edits the file itself, for
 anything the form doesn't cover, and says what's wrong when it doesn't parse.
@@ -3787,7 +3799,7 @@ worktrees: the main checkout (*main*) first, then *New worktree* (where the acco
 makes one, below), the reusable ones ready for new work and the ones you pinned; the reusable ones with
 work under way and the rest, each kept for the one piece of work it was made for, fold away
 under *N more*, which opens on a click or ⏎ and while what you type matches one of them. Then
-pick the account and model in one menu (⌘L, every account on every model it can start on, with its limits, and the effort under them: Default, Low, Medium, High, Extra or Max, for Codex
+pick the account and model in one menu (⌘L, every account on every model it can start on, with its limits, and the effort under them: Default — showing what it resolves to, such as Default (High), with its source on hover — Low, Medium, High, Extra or Max, for Codex
 Extra high and Ultra too, ← → to change it), and where it runs, a row under the effort (⌘O opens
 the same menu where there's more than one place to run; the chip says the place after the account and model, and each place says what it
 is on hover). Each account has a place its sessions start in, its `start` in config.toml (Settings
@@ -5615,7 +5627,8 @@ the desktop does the same to the cards of those sessions pinned on the same scre
 
 In Sessions, Started sessions (in the View menu over the list) picks where a session another session's
 agent started goes (one started with `codealong start`, from a task the Claude app offered, or a
-thread the Codex app made for an agent). On their own, as it starts, lists it as any other session.
+thread the Codex app made for an agent). On their own, as it starts, lists it as any other session (a full session started by a bot wears a
+"Started by" chip with the bot's face on its row; double-click it to open the bot).
 Under their session lists it under the session that started it, set in as a helper is, with its own
 helpers and the sessions it started in turn, under a pinned session among the pinned ones, and under
 a bot's session under the bots' band. The
@@ -5905,7 +5918,9 @@ Antigravity and Cursor don't say, so their print runs are sessions like any othe
 ### Usage
 
 **Usage** for every account in the window's status bar, along its foot: weekly limits, 5-hour
-limits where the plan has them, per-model limits such as Fable, and time to reset. When they don't all fit, each account shows
+limits where the plan has them, per-model limits such as Fable, and time to reset. Hovering an
+account's chip shows its signed-in email under its name and plan (and in the chip's tooltip when
+closed), for every harness. When they don't all fit, each account shows
 the limit it's closest to running out of and the rest on hover; when those don't fit either, that
 limit's bar and number alone; and then the bar scrolls sideways. A toast (what something you just
 did came to, with its Undo, or what's still under way) is a line in the bar over the end of the
@@ -6463,8 +6478,8 @@ takes the watch over from that bot, its runs and what it has seen going on with 
 new bot whose standing prompt you haven't written yet, it's filled in as an orchestrator: Northwind
 orchestrator (`bot:northwind-orchestrator`), or Orchestrator (`bot:orchestrator`) for All projects,
 with a compass for its face, the prompt that has it run a tick of the skill's
-`references/orchestrate.md`, its sessions among Codealong's chats, out of sight, started afresh
-each day, and leave only to read, tag and suggest. `codealong orchestrator start [project]` makes
+`references/orchestrate.md`, its sessions among Codealong's chats, out of sight, compacted as they
+fill (with its notes kept between sessions; starting afresh periodically is optional), and leave only to read, tag and suggest. `codealong orchestrator start [project]` makes
 that one from a terminal or an agent (`--bot` has a bot of yours keep watch instead), and `codealong
 bot edit <bot> --watch <project>` (`all` for All projects, `""` for nothing) sets it from the bot's
 side. Nothing keeps watch until you have a bot do it.
@@ -6493,7 +6508,7 @@ What it does is the codealong skill's `references/orchestrate.md`.
 
 A project's orchestrator is called `<Project> orchestrator` (for example `Northwind orchestrator`)
 in Sessions, Schedules, Archived and `codealong schedule`, while the All-projects orchestrator is
-called `Orchestrator`; a name you give it yourself stays, for that day's session. Which
+called `Orchestrator`; a name you give it yourself stays for that session. Which
 project it keeps watch over is also in its bot chip's tooltip, in its place in the quick panel and
 in Send to's suggestion, and, where several are listed, on its row's chip, where Elsewhere's chats
 would be; the quick panel's search finds it by the project's name. Its session leads
@@ -6624,10 +6639,13 @@ with nothing listed under it, the band closes as a folded heading does. With no 
 band, and New bot is at the end of Sessions' bar. The bots go by name until you drag one's row
 above or below another's (or move it with ⌃⌘↑ ⌃⌘↓), then in your order, which the window keeps, a
 new bot going after the rest. A bot's row is its session's, saying what it's
-doing and where it works, with its helpers under it, at work or waiting on you (one that asks you
-something is there, not in Needs you, though Next and the count of what waits still take it) and,
+doing and where it works, listing under it only the helpers that want you (asking you something —
+kept there, not in Needs you, though Next and the count of what waits still take it — stopped with
+an error, or with a turn for you to read; busy helpers ride on the bot's helpers chip, and a
+double-click on the chip lists them all) and,
 with Started sessions set to Under their session, the sessions it started as yours (`codealong
-start` without `--helper`), whatever they wait on, as under a pinned session; a bot with no session has a row of its own all the same, its glyph a dashed ring,
+start` without `--helper`), whatever they wait on, as under a pinned session (listed on their own,
+each wears a "Started by" chip with the bot's face, double-click to open the bot); a bot with no session has a row of its own all the same, its glyph a dashed ring,
 saying what wakes it next. The band's + (New bot at the end of Sessions' bar, with none yet) makes one (Bot settings: its face,
 its name and what it's named by, where its sessions start and on what, where they run (out of
 sight, as a helper's, unless you pick a place; `--in`; a new session of it starts out of sight when
@@ -6655,8 +6673,8 @@ what a bot is. A bot's settings have Its work beside them: the schedules that wa
 schedules (Resume its schedules once paused, saved with the rest), the dashboards it keeps (a click
 shows one in Dashboards, *Dashboards*; `bot show` lists them too), the start of its notes
 (Open, Show in Finder), its sessions with why each earlier one was taken over from, and what came of
-what was sent to it lately. A bot's session's panel is a session's, with the bot's status under its
-name and a chip first among its header's chips that says whose it is (`bot:<slug>`; its tooltip says
+what was sent to it lately. A bot's session's panel is a session's, with the bot's status inline
+beside its title and a chip first among its header's chips that says whose it is (`bot:<slug>`; its tooltip says
 which of the bot's sessions it is, and for an orchestrator's what it keeps watch over), which opens
 the bot's settings; in the main window, the bot's conversation (below) is in place of the session's
 record. A bot with no session opens as its session would: its face, its name, where it works and its chip
@@ -6708,7 +6726,8 @@ without replacing one another; `codealong bot asks` (MCP `asks`) lists open asks
 until every open ask is answered or dismissed: open asks dock in a tray above the composer in the
 main window, the notch, the waiting window and the peek (the oldest expanded with `QuestionSteps`,
 any others waiting as one-line rows underneath, keeping your draft picks as you switch or minimize),
-while the conversation shows compact pointers to them and answered asks with your picks. Sending a
+while the conversation shows compact pointers to them, right-aligned bubbles for your answers, and
+settled asks folded on the left like tool-line rows (the same unified card style as agent sessions). Sending a
 regular chat message to the bot (such as a clarifying question) never closes open asks; your answer
 to an ask goes to it as a message from you with the ask and picks quoted, and dismissing closes it
 with a quiet note to the bot.
@@ -6916,21 +6935,26 @@ floating and the screen you dragged the notch to, in `bar.json`; where the main 
 `window.json` and the waiting window in `waiting.json`; what's pinned to the desktop, and where each card was left, in
 `desktop.json`; the sessions kept there from the peek, and their windows' frames, in `kept.json`;
 the boards, with each one's canvas, in `boards.json` (until there was a change to them, each
-project's canvas came from `canvas.json`, which is left as it was); the dashboards, one file each with every section's earlier versions, in `dashboards/`; which session started or was forked into which (and which
+project's canvas came from `canvas.json`, which is left as it was); the dashboards, one file each with every section's earlier versions, in `dashboards/`, and what keeper
+bots have been asked to refresh in `dashboard-asks.json`; which session started or was forked into which (and which
 started ones are its helpers), where the harness doesn't say, in `origins.json`; whether your
 latest quick-panel starts in each repo went into a new worktree, in `starts.json`; sessions linked to PRs or unlinked from them by hand, the
 PRs nudged or not and the sessions picked as their primary, in `pr-links.json`; worktrees marked
-reusable or not in `worktrees.json`, and worktrees Codealong created for sessions in
-`made-worktrees.json`; where each PR's automatic reviews stand in `reviews.json`;
+reusable or not in `worktrees.json`, worktrees Codealong created for sessions in
+`made-worktrees.json`, and done sessions' worktrees waiting for the sweep to remove them in
+`done-worktrees.json`; where each PR's automatic reviews stand in `reviews.json`;
 replies suggested for sessions, until the sessions move on, in `suggestions.json`; each session's
-emblem, the emoji a decision model picked or the picture drawn for it, in `emblems.json`; throwaway
-Antigravity side conversation IDs kept off the board in `antigravity-sides.json`; side
+emblem, the emoji a decision model picked or the picture drawn for it, in `emblems.json`; side
+conversations' history (the latest 300) in `sides.json`, throwaway
+Antigravity side conversation IDs kept off the board in `antigravity-sides.json`, and side
 conversations a previous build of the server started that still run, in `side-copies.json`; the
-pages each session drove through Chrome DevTools, for a month, in `browser-pages.json`; each command you
+pages each session drove through Chrome DevTools, for a month, in `browser-pages.json`, and cached
+Chrome DevTools MCP initialize/tools answers for lazy startup in `browser-mcp.json`; each command you
 allowed an agent to run in your terminal, with what it printed, for a week in `terminal-runs/`;
 what `codealong changes` saw at each of its last dozen looks, for a week, in `changes.json`; an
 agent's messages held for a
-session that waits on you, until they go, in `held-messages.json`; the messages sessions sent each
+session that waits on you, until they go, in `held-messages.json`, and agent messages to stopped
+sessions held for one-click Resume & send approval in `held-wakes.json`; the messages sessions sent each
 other in the last day, for the warning about two going back and forth, in `chatter.json`; the
 experiments' runs in `experiments.json`, and each run's task, diffs, reviews, its command's output
 and its judges' folders in `experiments/<run>/`; while an automatic review's second pass runs, the
@@ -6948,7 +6972,7 @@ The schedules are in `schedules.json`, watched the same way, and what happened t
 the session it keeps going, what its watch saw, the runs asked for) in `schedule-runs.json`; each
 schedule's watch and notes have a folder of their own in `schedules/`. The bots are in `bots.json`,
 each with a folder of its own in `bots/` for its notes (an orchestrator's notes and its `codealong
-changes` cursor among them); what's
+changes` cursor among them) and its conversation (`bots/<id>/conversation.jsonl`); what's
 happened to each (the session it keeps going, its earlier ones, what waits for it) is in
 `schedule-runs.json` under its id, beside the schedules'.
 Cached GitHub PR data and merged worktree heads live under `github/` (`merged-heads.json`), and
