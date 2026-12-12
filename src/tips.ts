@@ -101,7 +101,7 @@ export const TIPS: readonly Tip[] = [
   { id: 'desktop', places: BOARD, says: says`Drag a row out of the window to pin its card to the desktop, where it floats over every app.` },
   { id: 'pop-out', places: ['board', 'working'], says: says`The picture-in-picture button in a session's header pops it out into a window of its own, which floats over your other apps.` },
   { id: 'pr-chip', places: BOARD, says: says`A click on a PR's chip shows the PR beside the list, with a way back to the row. A double-click opens it on GitHub.` },
-  { id: 'send-now', places: CONVERSATION, says: says`While a session works, ${key('Enter')} waits for its step or turn to end. ${key(REPLY_CHORDS.sendNow)} sends your message into the turn at once, where its agent can take it.` },
+  { id: 'send-now', places: CONVERSATION, says: says`${key(REPLY_CHORDS.sendNow)} sends your message at once, into the turn a session is taking, where its agent can take it. With ${key('Enter')}, most hold it until a step or the turn ends.` },
   { id: 'side', places: ['session', 'waiting', 'working'], says: says`${code('/side')} and a question asks a throwaway copy of a Claude, Codex or Antigravity session. It carries on, unaware unless you ask the copy to tell it.` },
   { id: 'bang', places: ['session', 'waiting'], says: says`A message that starts with ${code('!')} runs in a terminal under the session, which is told what it printed. ${key('Alt+Enter')} runs it in the session's own shell instead.` },
   { id: 'slash', places: CONVERSATION, says: says`Type ${code('/')} in a session's box for Codealong's commands and the skills its agent can run.` },
