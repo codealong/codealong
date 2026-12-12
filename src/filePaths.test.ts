@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fileInLine, fileUrlAt, isMarkdownFile, localImagePath, pathIn } from './filePaths';
+import { fileInLine, fileUrlAt, isMarkdownFile, localFileAt, localImagePath, pathIn } from './filePaths';
 
 describe('fileInLine', () => {
   it('finds the file a call worked on where its line names it', () => {
@@ -61,6 +61,33 @@ describe('fileUrlAt', () => {
   it('rejects non-file URLs, remote hosts and bad encodings', () => {
     for (const url of ['https://example.com/a.md', 'file://otherhost/Users/me/a.md', 'file:///', 'file:///Users/%E0%A4%A/a.md', '/Users/me/a.md']) {
       expect(fileUrlAt(url), url).toBeNull();
+    }
+  });
+});
+
+describe('localFileAt', () => {
+  it('parses file:// URLs, bare absolute paths, angle-bracket paths with spaces, and ~/ paths', () => {
+    expect(localFileAt('</Users/me/Library/Application Support/Codealong/files/demo/brief.pdf>')).toEqual({
+      path: '/Users/me/Library/Application Support/Codealong/files/demo/brief.pdf',
+      line: null,
+    });
+    expect(localFileAt('</Users/me/files/report (final).pdf>')).toEqual({
+      path: '/Users/me/files/report (final).pdf',
+      line: null,
+    });
+    expect(localFileAt('/Users/me/files/packet.zip')).toEqual({ path: '/Users/me/files/packet.zip', line: null });
+    expect(localFileAt('~/projects/northwind/README.md')).toEqual({ path: '~/projects/northwind/README.md', line: null });
+    expect(localFileAt('/Users/me/projects/northwind/src/main.rs:42:7')).toEqual({ path: '/Users/me/projects/northwind/src/main.rs', line: 42 });
+    expect(localFileAt('/Users/me/projects/northwind/src/main.rs#L12-L20')).toEqual({ path: '/Users/me/projects/northwind/src/main.rs', line: 12 });
+    // A `#` that isn't a line anchor stays part of the filename.
+    expect(localFileAt('</Users/me/files/draft #2.pdf>')).toEqual({ path: '/Users/me/files/draft #2.pdf', line: null });
+    expect(localFileAt('<file:///Users/me/My%20Docs/notes.md#L5>')).toEqual({ path: '/Users/me/My Docs/notes.md', line: 5 });
+    expect(localFileAt('C:\\Users\\me\\brief.pdf')).toEqual({ path: 'C:\\Users\\me\\brief.pdf', line: null });
+  });
+
+  it('rejects web URLs, relative paths, protocol-relative URLs, and single-segment root routes', () => {
+    for (const target of ['https://example.com/a.pdf', '//cdn.example.com/a.js', 'relative/file.pdf', '/settings', '/', '~/', 'files/abc/report.pdf']) {
+      expect(localFileAt(target), target).toBeNull();
     }
   });
 });

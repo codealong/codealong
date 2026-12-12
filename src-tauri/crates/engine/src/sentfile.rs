@@ -1,6 +1,7 @@
-//! The files a session hands you (Claude Code's `SendUserFile`), read for another device that shows
-//! its conversation: a part at a time (`part`), since a film can be hundreds of megabytes and an
-//! answer is one line. Which file is only ever the session's own record's to say
+//! The files a session hands you (Claude Code's `SendUserFile`, Antigravity artifacts, or local
+//! file links written in an agent's Markdown reply), read for another device that shows its
+//! conversation: a part at a time (`part`), since a film or archive can be hundreds of megabytes
+//! and an answer is one line. Which file is only ever the session's own record's to say
 //! (`transcript::sent_at`), and any kind of file is read, as any opens on a click here. The app
 //! serves its own windows theirs (src-tauri/src/sentfiles.rs), which goes by `asks_first` too.
 
@@ -61,6 +62,301 @@ pub fn part(path: &Path, from: u64) -> Result<FilePart, String> {
     Ok(FilePart { data: data_encoding::BASE64.encode(&bytes), size: meta.len(), changed })
 }
 
+/// Top-level POSIX directories that identify a bare `/…` Markdown link as a local filesystem path
+/// rather than a web application route like `/api/v1/users` or `/settings/profile`.
+const POSIX_ROOTS: &[&str] = &[
+    "Users",
+    "home",
+    "tmp",
+    "private",
+    "var",
+    "opt",
+    "Volumes",
+    "Applications",
+    "Library",
+    "System",
+    "etc",
+    "usr",
+    "mnt",
+    "srv",
+    "root",
+    "run",
+    "workspace",
+    "workspaces",
+    "data",
+];
+
+/// Local file paths linked in Markdown (`[label](</abs/path with spaces>)`, `[label](/Users/…)`,
+/// `[label](~/…)`, `[label](file:///…)`), in first-appearance order without duplicates. Skips
+/// fenced code blocks, inline code spans, and `![alt](…)` images. Used both when enriching an
+/// agent reply's `Item::sent` for remote devices and when `transcript::sent_at` verifies a
+/// `session-sent-file` request against the session's own record.
+pub fn linked_files(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut fence: Option<(u8, usize)> = None;
+    for line in text.lines() {
+        if let Some(marker) = fence_marker(line) {
+            match fence {
+                None => {
+                    fence = Some(marker);
+                    continue;
+                }
+                Some((ch, len)) if marker.0 == ch && marker.1 >= len && line.trim_start().bytes().all(|b| b == ch || b.is_ascii_whitespace()) => {
+                    fence = None;
+                    continue;
+                }
+                Some(_) => {}
+            }
+        }
+        if fence.is_some() {
+            continue;
+        }
+        scan_line_links(line, &mut out);
+    }
+    out
+}
+
+fn fence_marker(line: &str) -> Option<(u8, usize)> {
+    let bytes = line.as_bytes();
+    let indent = bytes.iter().take_while(|&&b| b == b' ').count();
+    if indent > 3 || indent >= bytes.len() {
+        return None;
+    }
+    let ch = bytes[indent];
+    if ch != b'`' && ch != b'~' {
+        return None;
+    }
+    let count = bytes[indent..].iter().take_while(|&&b| b == ch).count();
+    (count >= 3).then_some((ch, count))
+}
+
+fn scan_line_links(line: &str, out: &mut Vec<String>) {
+    let b = line.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' && i + 1 < b.len() {
+            i += 2;
+            continue;
+        }
+        if b[i] == b'`' {
+            let ticks = b[i..].iter().take_while(|&&c| c == b'`').count();
+            i = skip_code_span(line, i + ticks, ticks);
+            continue;
+        }
+        if b[i] == b'!' && i + 1 < b.len() && b[i + 1] == b'[' {
+            if let Some((_, len)) = parse_link(&line[i + 1..], true) {
+                i += 1 + len;
+                continue;
+            }
+        }
+        if b[i] == b'[' {
+            if let Some((target, len)) = parse_link(&line[i..], false) {
+                if let Some(path) = local_file_path(target) {
+                    if !out.contains(&path) {
+                        out.push(path);
+                    }
+                }
+                i += len;
+                continue;
+            }
+        }
+        i += line[i..].chars().next().map_or(1, char::len_utf8);
+    }
+}
+
+fn skip_code_span(line: &str, start: usize, ticks: usize) -> usize {
+    let b = line.as_bytes();
+    let mut j = start;
+    while j < b.len() {
+        if b[j] == b'`' {
+            let run = b[j..].iter().take_while(|&&c| c == b'`').count();
+            if run == ticks {
+                return j + run;
+            }
+            j += run;
+            continue;
+        }
+        j += 1;
+    }
+    start
+}
+
+/// Parses `[label](<target> ...)` or `[label](target ...)` at the start of `s`, returning
+/// `(raw_target, byte_len)`.
+fn parse_link(s: &str, allow_empty_label: bool) -> Option<(&str, usize)> {
+    let rest = s.strip_prefix('[')?;
+    let close = rest.find(']')?;
+    let label = &rest[..close];
+    if (label.is_empty() && !allow_empty_label) || label.contains('[') {
+        return None;
+    }
+    let after_open = rest[close + 1..].strip_prefix('(')?;
+    let (target, end_in_after) = if let Some(inner) = after_open.strip_prefix('<') {
+        let gt = inner.find('>')?;
+        let close_paren = close_after_title(&inner[gt + 1..])?;
+        (&inner[..gt], 1 + gt + 1 + close_paren + 1)
+    } else {
+        let (target, close_paren) = parse_bare_dest(after_open)?;
+        (target, close_paren + 1)
+    };
+    Some((target, 1 + close + 1 + 1 + end_in_after))
+}
+
+/// Finds the `)` closing a link after an optional quoted title (`"..."` or `'...'`), so a `)`
+/// inside a title like `"Data (v2)"` does not prematurely end the link.
+fn close_after_title(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut i = 0;
+    let mut quote: Option<u8> = None;
+    while i < b.len() {
+        match b[i] {
+            b'\\' if quote.is_some() && i + 1 < b.len() => i += 2,
+            c if quote == Some(c) => {
+                quote = None;
+                i += 1;
+            }
+            c @ (b'"' | b'\'') if quote.is_none() => {
+                quote = Some(c);
+                i += 1;
+            }
+            b')' if quote.is_none() => return Some(i),
+            b'\n' => return None,
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// Parses a bare link destination (before optional whitespace + title) up to its closing `)`,
+/// allowing balanced `(...)` in the destination and falling back to the first `)` if unbalanced.
+fn parse_bare_dest(s: &str) -> Option<(&str, usize)> {
+    let b = s.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'(' => depth += 1,
+            b')' if depth == 0 => return (!s[..i].is_empty()).then_some((&s[..i], i)),
+            b')' => depth -= 1,
+            b' ' | b'\t' => {
+                let target = &s[..i];
+                if target.is_empty() {
+                    return None;
+                }
+                let close = close_after_title(&s[i..])?;
+                return Some((target, i + close));
+            }
+            b'\n' => return None,
+            _ => {}
+        }
+        i += 1;
+    }
+    // Unbalanced `(` in destination: fall back to the first `)`.
+    let end = s.find(')')?;
+    let target = s[..end].split_whitespace().next()?;
+    Some((target, end))
+}
+
+fn is_line_anchor(frag: &str) -> bool {
+    let s = frag.strip_prefix('L').or_else(|| frag.strip_prefix('l')).unwrap_or(frag);
+    match s.split_once('-') {
+        Some((a, b)) => {
+            let b = b.strip_prefix('L').or_else(|| b.strip_prefix('l')).unwrap_or(b);
+            !a.is_empty() && !b.is_empty() && a.bytes().all(|c| c.is_ascii_digit()) && b.bytes().all(|c| c.is_ascii_digit())
+        }
+        None => !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()),
+    }
+}
+
+fn strip_line_suffix(path: &str, win: bool) -> &str {
+    let min_prefix = if win { 3 } else { 1 };
+    let Some((head, tail)) = path.rsplit_once(':') else { return path };
+    if head.len() < min_prefix || tail.is_empty() || !tail.bytes().all(|c| c.is_ascii_digit()) {
+        return path;
+    }
+    if let Some((head2, line)) = head.rsplit_once(':') {
+        if head2.len() >= min_prefix && !line.is_empty() && line.bytes().all(|c| c.is_ascii_digit()) {
+            return head2;
+        }
+    }
+    head
+}
+
+fn is_windows_abs(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'/' || b[2] == b'\\')
+}
+
+/// Normalizes a Markdown link destination to an absolute local file path on this machine, or
+/// `None` if it is a web URL, relative path, or non-filesystem root route.
+pub fn local_file_path(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let unwrapped = trimmed.strip_prefix('<').and_then(|s| s.strip_suffix('>')).unwrap_or(trimmed);
+    if unwrapped.is_empty() || unwrapped.len() > 2048 || unwrapped.contains('\n') {
+        return None;
+    }
+    if unwrapped.get(..7).is_some_and(|h| h.eq_ignore_ascii_case("file://")) {
+        let mut rest = &unwrapped[7..];
+        if rest.get(..10).is_some_and(|h| h.eq_ignore_ascii_case("localhost/")) {
+            rest = &rest[9..];
+        }
+        if !rest.starts_with('/') {
+            return None;
+        }
+        if let Some((head, _)) = rest.split_once('#') {
+            rest = head;
+        }
+        if let Some((head, _)) = rest.split_once('?') {
+            rest = head;
+        }
+        let decoded = urlencoding::decode(rest).ok()?;
+        let mut path = decoded.as_ref();
+        if path.starts_with('/') && is_windows_abs(&path[1..]) {
+            path = &path[1..];
+        }
+        let win = is_windows_abs(path);
+        let path = strip_line_suffix(path, win);
+        if path.is_empty() || path == "/" || path.len() > 1024 || path.contains('\n') {
+            return None;
+        }
+        return Some(path.to_string());
+    }
+
+    let mut rest = unwrapped;
+    if let Some((head, frag)) = rest.split_once('#') {
+        if is_line_anchor(frag) {
+            rest = head;
+        }
+    }
+    let win = is_windows_abs(rest);
+    if !win && rest.contains("//") {
+        return None;
+    }
+    let path = strip_line_suffix(rest, win);
+    if path.is_empty() || path.len() > 1024 {
+        return None;
+    }
+    if win {
+        return (path.len() > 3).then(|| path.to_string());
+    }
+    if let Some(under_home) = path.strip_prefix("~/") {
+        let parts: Vec<&str> = under_home.split('/').collect();
+        let named = parts.iter().filter(|p| !p.is_empty()).count();
+        if named >= 1 && named + 1 >= parts.len() {
+            return Some(crate::util::expand(path).to_string_lossy().into_owned());
+        }
+        return None;
+    }
+    if let Some(after_slash) = path.strip_prefix('/') {
+        let parts: Vec<&str> = after_slash.split('/').collect();
+        let named = parts.iter().filter(|p| !p.is_empty()).count();
+        if named >= 2 && named + 1 >= parts.len() && POSIX_ROOTS.contains(&parts[0]) {
+            return Some(path.to_string());
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,5 +402,44 @@ mod tests {
         assert_eq!(part(&dir.join("gone.png"), 0), Err("gone.png is gone from the machine it was on.".into()));
         assert_eq!(part(Path::new("shots/after.png"), 0), Err("after.png is gone from the machine it was on.".into()));
         assert!(part(&dir, 0).unwrap_err().ends_with(" isn't a file."));
+    }
+
+    #[test]
+    fn linked_files_extracts_local_markdown_links_and_skips_code_images_and_routes() {
+        let md = [
+            "**[View the side-by-side comparison](</Users/me/Library/Application Support/Codealong/files/demo/brief (final).pdf>)**",
+            "[Download datasets](</Users/me/Library/Application Support/Codealong/files/demo/datasets.zip> \"Datasets\")",
+            "Duplicate [again](</Users/me/Library/Application Support/Codealong/files/demo/brief (final).pdf>).",
+            "| Name | Link |",
+            "| --- | --- |",
+            "| Notes | [notes.md](file:///Users/me/My%20Docs/notes.md#L12) |",
+            "| Code | [main.rs](/Users/me/projects/northwind/src/main.rs:42:7) |",
+            "| Draft | [draft #2](</tmp/draft #2.pdf>) |",
+            "| Home | [home guide](~/guides/setup.md) |",
+            "| Unicode | [doc](/tmp/日本.pdf) and [accent](</tmp/aé.pdf> \"Data (v2)\") and [pct](file:///tmp/100%.pdf) |",
+            "Ignored: ![inline](/Users/me/shot.png) [web](https://example.com/a.pdf) [route](/api/v1/users) [rel](docs/日本語.md) `[code](/tmp/in-code.pdf)`",
+            "```markdown",
+            "[fenced](/tmp/in-fence.pdf)",
+            "```",
+            "After fence: [ok](/var/log/report.txt)",
+        ]
+        .join("\n");
+
+        let home_guide = crate::util::expand("~/guides/setup.md").to_string_lossy().into_owned();
+        assert_eq!(
+            linked_files(&md),
+            vec![
+                "/Users/me/Library/Application Support/Codealong/files/demo/brief (final).pdf",
+                "/Users/me/Library/Application Support/Codealong/files/demo/datasets.zip",
+                "/Users/me/My Docs/notes.md",
+                "/Users/me/projects/northwind/src/main.rs",
+                "/tmp/draft #2.pdf",
+                home_guide.as_str(),
+                "/tmp/日本.pdf",
+                "/tmp/aé.pdf",
+                "/tmp/100%.pdf",
+                "/var/log/report.txt",
+            ]
+        );
     }
 }

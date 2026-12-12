@@ -125,7 +125,7 @@ pub trait Adapter: Sync {
     }
 
     /// What the session said and did at `cursor`, a place one of its items has: for the files a
-    /// call there handed you (`transcript::sent_at`), so only of a harness whose calls hand any.
+    /// call there handed you or an agent reply linked in Markdown (`transcript::sent_at`).
     fn conversation_at(&self, _ctx: &Ctx, _session: &Session, _cursor: u64) -> Result<Vec<crate::transcript::Item>> {
         Ok(Vec::new())
     }

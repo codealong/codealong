@@ -59,6 +59,50 @@ export function fileUrlAt(url: string): PathAt | null {
   return { path, line };
 }
 
+/** Parses a Markdown link target that points to a local file or folder: a `file://` URL, an
+ *  absolute POSIX/Windows path, or a `~/…` path (with optional CommonMark `<…>` wrapper, `#L12`
+ *  / `#L12-L20` fragment, or `:12` / `:12:4` line suffix). Returns null for web URLs, relative
+ *  paths, protocol-relative URLs, and single-segment root routes like `/settings`. */
+export function localFileAt(target: string): PathAt | null {
+  const trimmed = target.trim();
+  const unwrapped = trimmed.startsWith('<') && trimmed.endsWith('>') ? trimmed.slice(1, -1) : trimmed;
+  if (!unwrapped || unwrapped.length > 2048 || unwrapped.includes('\n')) return null;
+  if (/^file:\/\//i.test(unwrapped)) return fileUrlAt(unwrapped);
+
+  let rest = unwrapped;
+  let line: number | null = null;
+  const hash = rest.indexOf('#');
+  if (hash >= 0) {
+    const lm = /^L?(\d+)(?:-L?\d+)?$/i.exec(rest.slice(hash + 1));
+    if (lm) {
+      line = Number(lm[1]);
+      rest = rest.slice(0, hash);
+    }
+  }
+  const win = /^[A-Za-z]:[\\/]/.test(rest);
+  if (!win && rest.includes('//')) return null;
+  if (line == null) {
+    const colon = /^(.*?):(\d+)(?::\d+)?$/.exec(rest);
+    if (colon && colon[1] && (!win || colon[1].length > 2)) {
+      rest = colon[1];
+      line = Number(colon[2]);
+    }
+  }
+  if (!rest || rest.length > 1024) return null;
+  if (win) return { path: rest, line };
+  if (rest.startsWith('~/')) {
+    const parts = rest.slice(2).split('/');
+    const named = parts.filter(Boolean);
+    return named.length >= 1 && named.length >= parts.length - 1 ? { path: rest, line } : null;
+  }
+  if (rest.startsWith('/')) {
+    const parts = rest.slice(1).split('/');
+    const named = parts.filter(Boolean);
+    return named.length >= 2 && named.length >= parts.length - 1 ? { path: rest, line } : null;
+  }
+  return null;
+}
+
 /** Local path for an inline Markdown image (`![alt](/abs/path.png)` or `![alt](file:///…)`), when
  *  its extension is an image `sentfiles.rs` serves; null for web URLs, relative paths and non-images. */
 export function localImagePath(target: string): string | null {

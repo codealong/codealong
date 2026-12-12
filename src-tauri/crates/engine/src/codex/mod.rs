@@ -297,6 +297,10 @@ impl crate::harness::Adapter for Codex {
         crate::transcript::file_tool_output(&rollout, conversation::conversation_items_full, cursor, n)
     }
 
+    fn conversation_at(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64) -> anyhow::Result<Vec<crate::transcript::Item>> {
+        crate::transcript::file_at(&record(self, ctx, s)?, conversation_items, cursor)
+    }
+
     fn open_calls(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Vec<String> {
         record(self, ctx, s).map(|p| open_calls(&p)).unwrap_or_default()
     }

@@ -25,7 +25,7 @@
 import { createContext, Fragment, isValidElement, memo, useContext, useMemo, useState, type ReactNode } from 'react';
 import { openUrl } from '../api';
 import { BARE_SOURCE, codealongLinkOf, codealongNameOf, type CodealongLink } from '../codealongLinks';
-import { fileUrlAt, isMarkdownFile, localImagePath, pathIn, usePathKind, type PathAt } from '../filePaths';
+import { isMarkdownFile, localFileAt, localImagePath, pathIn, usePathKind, type PathAt } from '../filePaths';
 import { showLinkMenu } from '../menus';
 import { ATTRS, attrsOf, cardAt, cardFields, cardKind, COMMENT, opensCard, tonesOf, toneLabel, type Card } from '../directives';
 import { BOLD, BOLD_UNDER, ITALIC } from '../emphasis';
@@ -364,10 +364,15 @@ export function blocks(src: string, written = false): Block[] {
   return out;
 }
 
+/** Unwraps a CommonMark `<…>` link destination so angle-bracket paths and URLs resolve cleanly. */
+function linkTarget(raw: string): string {
+  return raw.startsWith('<') && raw.endsWith('>') ? raw.slice(1, -1) : raw;
+}
+
 /** A line's inline marks, each its own group: code, math (display, paren, dollar), bold, a link
  *  (words, then where), a bare link in angle brackets, a Codex follow-up (label, then attributes),
  *  a file Codex cites, italics, an image (words, then where). */
-const INLINE = String.raw`\`([^\`]+)\`|${MATH_DISPLAY_INLINE}|${MATH_PAREN}|${MATH_DOLLAR}|${BOLD}|${BOLD_UNDER}|\[([^\]]+)\]\(([^)\s]+)[^)]*\)|<(https?:\/\/[^\s>]+)>|(?<![\w:]):codex-followup\[([^\]]*)\]${ATTRS}|(?<![\w:]):codex-file-citation${ATTRS}|${ITALIC}|!\[([^\]\n]*)\]\(([^)\n]+)\)`;
+const INLINE = String.raw`\`([^\`]+)\`|${MATH_DISPLAY_INLINE}|${MATH_PAREN}|${MATH_DOLLAR}|${BOLD}|${BOLD_UNDER}|\[([^\]]+)\]\((<[^>\n]+>|[^)\s]+)[^)\n]*\)|<(https?:\/\/[^\s>]+)>|(?<![\w:]):codex-followup\[([^\]]*)\]${ATTRS}|(?<![\w:]):codex-file-citation${ATTRS}|${ITALIC}|!\[([^\]\n]*)\]\(([^)\n]+)\)`;
 
 /** A line's inline marks as elements: code first, so nothing inside backticks is read as a mark;
  *  math next, so asterisks, underscores or brackets inside a formula aren't read as emphasis or a
@@ -394,17 +399,18 @@ export function inline(text: string, links = true): ReactNode[] {
       else out.push(<MathInline key={n++} expr={expr} raw={m[0]} display={m[2] != null} />);
     } else if (m[5] != null || m[6] != null) out.push(<strong key={n++}>{inline(m[5] ?? m[6], links)}</strong>);
     else if (m[7] != null) {
-      const own = links ? codealongLinkOf(m[8]) : null;
-      const fileAt = links && !own ? fileUrlAt(m[8]) : null;
+      const target = linkTarget(m[8]);
+      const own = links ? codealongLinkOf(target) : null;
+      const fileAt = links && !own ? localFileAt(target) : null;
       out.push(
-        links && WEB.test(m[8]) ? (
-          <Link key={n++} url={m[8]}>
+        links && WEB.test(target) ? (
+          <Link key={n++} url={target}>
             {inline(m[7], false)}
           </Link>
         ) : own ? (
           <OwnLink key={n++} to={own} words={inline(m[7], false)} unknown={inline(m[7], links)} />
-        ) : links && isKeptFile(m[8]) ? (
-          <FileChip key={n++} name={m[7]} path={m[8]} />
+        ) : links && isKeptFile(target) ? (
+          <FileChip key={n++} name={m[7]} path={target} />
         ) : fileAt ? (
           <FileHref key={n++} at={fileAt}>
             {inline(m[7], false)}
@@ -476,10 +482,10 @@ function selectedIn(el: Element): boolean {
   return !!s && !s.isCollapsed && s.containsNode(el, true);
 }
 
-/** A local `file://` Markdown link (`[label](file:///…)`): underlined and clickable once the
- *  engine confirms it's on this Mac (`usePathKind`). Markdown files without a `#L` line anchor
- *  open in Codealong's in-app preview dialog; other files open in their app or your editor at
- *  the linked line. */
+/** A local file Markdown link (`[label](file:///…)`, `[label](/abs/path)`, `[label](</path with spaces>)`):
+ *  underlined and clickable once the engine confirms it's on this Mac (`usePathKind`). Markdown
+ *  files without a `#L` line anchor open in Codealong's in-app preview dialog; other files open
+ *  in their app or your editor at the linked line. */
 function FileHref({ at, children }: { at: PathAt; children: ReactNode }) {
   const away = useContext(ImagesFrom);
   const kind = usePathKind(away ? null : at.path);
