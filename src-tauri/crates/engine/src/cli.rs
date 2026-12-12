@@ -420,6 +420,8 @@ enum SessionCmd {
     },
     /// Move a session to the top of what waits on your user, as Move to top in its menu in Codealong does: the notch, the waiting window, the floating bar and the next key in every window go to it first, after any your user moved there themselves, until they send it something or mark its finished turn seen. One that's running is first once its turn ends; one whose turn they already saw waits on them again. Keep it for what other work waits on or what can't wait (a deploy held up, a PR others are blocked behind), a few at a time, and say why in --note, which shows on it with your session's name. Turned down for one your user moved there themselves (theirs to undo), while it's snoozed, and after your user moves it back to its place, until it's sent something or its status changes. --lower moves back one an agent moved. A session on another device is moved on its machine.
     Raise(RaiseArgs),
+    /// Set the emblem a session shows beside its title wherever it shows (its rows and header, the floating bar, the notch, cards, your other devices): any emoji (--emoji), a picture file (--picture), or a picture drawn now from words (--draw); --reset puts back the one Codealong gives it. One set here stays whatever kind of emblem Settings › Appearance has on, and with emblems off: nothing Codealong picks or draws later, nor a schedule's, takes its place until it's reset or set again. A helper shows the emblem of the session it works for until it's given one of its own. A bot's session wears its bot's face: set that with `bot edit --emoji`, `--picture` or `--draw`. With none of these it only says what the session shows. Any session may set any session's, on another of your machines too, as `session rename` may. Prints what it shows now.
+    Emblem(EmblemArgs),
     /// Name a session where its harness keeps names (Claude Code's /rename, a Codex thread's name, an OpenCode session's title), so the harness shows the name as Codealong does.
     Rename {
         /// The session: its key, its id, a unique start of its id, or `me`.
@@ -618,6 +620,31 @@ struct LabelArgs {
     /// A label to take off it, by name. Repeatable.
     #[arg(long, value_name = "NAME")]
     remove: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+struct EmblemArgs {
+    /// The session: its key, its id, a unique start of its id, or `me`.
+    key: String,
+    /// Any one emoji (🦜, 🛡️, 👩‍🚀), not only those Codealong picks from.
+    #[arg(long, conflicts_with_all = ["picture", "draw"])]
+    emoji: Option<String>,
+    #[command(flatten)]
+    picture: PictureArgs,
+    /// Put it back to the emblem Codealong gives it: what it was picked or drawn before, or one picked or drawn as `[emblems]` has them; none while emblems are off.
+    #[arg(long, conflicts_with_all = ["emoji", "picture", "draw"])]
+    reset: bool,
+}
+
+/// A picture for an emblem, as `session emblem` and `bot edit` take it: from a file, or drawn now.
+#[derive(Args, Debug, Default, Clone)]
+pub(super) struct PictureArgs {
+    /// A picture file on this machine: a PNG (on a Mac a JPEG, GIF or WebP too), at most 20 MB and 4096 pixels a side. A copy is kept, never the path, made 64 pixels square as a drawn one is: a plain white background made clear and the picture cut to what's on it; one with nothing clear or white round it, a photo, is cut to its middle square. It shows at 16 to 20 points, so one thing, big, on clear or white suits best, with no text or fine detail.
+    #[arg(long, value_name = "FILE", conflicts_with = "draw")]
+    pub(super) picture: Option<String>,
+    /// Draw it now, as the account that draws emblems does (Settings › Appearance): of what the words say ("a red shield with eyes"), or with none of the words it was drawn as last, else of what it's for. The words go to that account with a session's title, or a bot's name and standing prompt, so it's drawn only where their boundary group lets that account read them. Takes a minute or so and an image turn of that account's usage; the command waits for it, and says why if it fails.
+    #[arg(long, value_name = "WHAT", num_args = 0..=1, default_missing_value = "")]
+    pub(super) draw: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -1102,6 +1129,7 @@ fn run(cmd: Cmd, c: &mut Client, json: bool) -> Result<()> {
         Cmd::Session { cmd: SessionCmd::Label(a) } => session_label(c, a, json),
         Cmd::Session { cmd: SessionCmd::Raise(a) } => session_raise(c, a, json),
         Cmd::Session { cmd: SessionCmd::Snooze { key, when } } => session_snooze(c, &key, &when, json),
+        Cmd::Session { cmd: SessionCmd::Emblem(a) } => session_emblem(c, a, json),
         Cmd::Session { cmd: SessionCmd::Rename { key, name } } => session_act(c, &key, api::SESSION_RENAME, params::Rename { name, ..Default::default() }, json),
         Cmd::Session { cmd: SessionCmd::Fork { key, prompt, from: Some(cursor) } } => session_act(c, &key, api::SESSION_EDIT, params::Edit { cursor, prompt: prompt.unwrap_or_default(), ..Default::default() }, json),
         Cmd::Session { cmd: SessionCmd::Fork { key, prompt, from: None } } => session_act(c, &key, api::SESSION_FORK, params::Fork { prompt: prompt.unwrap_or_default(), ..Default::default() }, json),
@@ -1542,6 +1570,38 @@ mod tests {
         let cli = Cli::try_parse_from(["codealong", "session", "rename", "abc", "Fix the flaky test"]).unwrap();
         assert!(matches!(cli.cmd, Cmd::Session { cmd: SessionCmd::Rename { ref name, .. } } if name == "Fix the flaky test"));
         assert!(Cli::try_parse_from(["codealong", "session", "rename", "abc"]).is_err());
+        // An emblem: an emoji, a picture, one drawn from words or as it would be, put back, or only
+        // asked about; one of them at a time.
+        let emblem = |args: &[&str]| match Cli::try_parse_from(["codealong", "session", "emblem"].iter().chain(args).copied()).map(|c| c.cmd) {
+            Ok(Cmd::Session { cmd: SessionCmd::Emblem(a) }) => Ok(a),
+            Ok(other) => panic!("{other:?}"),
+            Err(e) => Err(e),
+        };
+        assert_eq!(emblem(&["me", "--emoji", "🦜"]).unwrap().emoji.as_deref(), Some("🦜"));
+        assert_eq!(emblem(&["me", "--picture", "~/kestrel.png"]).unwrap().picture.picture.as_deref(), Some("~/kestrel.png"));
+        assert_eq!(emblem(&["me", "--draw", "a red shield with eyes"]).unwrap().picture.draw.as_deref(), Some("a red shield with eyes"));
+        assert_eq!(emblem(&["me", "--draw"]).unwrap().picture.draw.as_deref(), Some(""), "drawn again, of the words it was drawn as");
+        assert!(emblem(&["me", "--reset"]).unwrap().reset);
+        let asked = emblem(&["me"]).unwrap();
+        assert!(asked.emoji.is_none() && asked.picture.picture.is_none() && asked.picture.draw.is_none() && !asked.reset);
+        for both in [&["me", "--emoji", "🦜", "--reset"][..], &["me", "--emoji", "🦜", "--draw"], &["me", "--picture", "a.png", "--draw", "x"], &["me", "--picture", "a.png", "--reset"]] {
+            assert!(emblem(both).is_err(), "{both:?}");
+        }
+        // A bot's face, the same words.
+        let edit = |args: &[&str]| match Cli::try_parse_from(["codealong", "bot", "edit", "kestrel"].iter().chain(args).copied()).map(|c| c.cmd) {
+            Ok(Cmd::Bot { cmd: BotCmd::Edit(e) }) => Ok(e.options),
+            Ok(other) => panic!("{other:?}"),
+            Err(e) => Err(e),
+        };
+        assert_eq!(edit(&["--picture", "face.png"]).unwrap().face.picture.as_deref(), Some("face.png"));
+        assert_eq!(edit(&["--draw", "a heron in a hat"]).unwrap().face.draw.as_deref(), Some("a heron in a hat"));
+        assert!(edit(&["--reset-face"]).unwrap().reset_face);
+        assert_eq!(edit(&["--drawn"]).unwrap().drawn, Some(true), "drawn in the background, as before");
+        assert_eq!(edit(&["--emoji", "🦉", "--drawn=no"]).unwrap().emoji.as_deref(), Some("🦉"));
+        for both in [&["--drawn", "--draw", "x"][..], &["--picture", "a.png", "--draw"], &["--reset-face", "--emoji", "🦉"], &["--reset-face", "--drawn=no"]] {
+            assert!(edit(both).is_err(), "{both:?}");
+        }
+        assert!(matches!(Cli::try_parse_from(["codealong", "bot", "add", "Kestrel", "--draw", "a kestrel"]).unwrap().cmd, Cmd::Bot { cmd: BotCmd::Add(ref a) } if a.options.face.draw.as_deref() == Some("a kestrel")));
         let cli = Cli::try_parse_from(["codealong", "session", "fork", "abc"]).unwrap();
         assert!(matches!(cli.cmd, Cmd::Session { cmd: SessionCmd::Fork { prompt: None, .. } }));
         let cli = Cli::try_parse_from(["codealong", "session", "fork", "abc", "Try it with the cache off"]).unwrap();

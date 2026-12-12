@@ -26,7 +26,7 @@ use crate::model::{Lane, Session, Status};
 use crate::search;
 use crate::server;
 use crate::todos::Todo;
-use crate::util::{now_ms, one_line, tilde, truncate};
+use crate::util::{expand, now_ms, one_line, tilde, truncate};
 
 use super::*;
 
@@ -1302,6 +1302,76 @@ pub(super) fn session_label(c: &mut Client, a: LabelArgs, json: bool) -> Result<
         None => println!("Labelled. Its Codealong didn't say which labels it has now: `codealong session show {}` does once it's there.", out.session),
     }
     Ok(())
+}
+
+#[derive(Serialize)]
+struct EmblemOut {
+    session: String,
+    /// What it shows beside its title now: an emoji, a picture (a kept image, `images/<name>`) or
+    /// both; null for none.
+    emblem: Option<crate::model::Emblem>,
+    /// It's one given by hand, which stays until it's reset.
+    given: bool,
+    /// The bot whose face it wears, for a bot's session (`bot:<slug>`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bot: Option<String>,
+}
+
+/// `session emblem`: asked of the Mac the session is on (actions.rs `emblem`), as the session
+/// running the command. A picture is read and made small here (`emblems::picture_file`), so only a
+/// copy goes, never the path; a drawing is waited for.
+pub(super) fn session_emblem(c: &mut Client, a: EmblemArgs, json: bool) -> Result<()> {
+    if c.app.is_none() {
+        bail!("An emblem needs Codealong's server, which couldn't be started here (`codealong server start` says why): it keeps them.");
+    }
+    let key = resolve_any_session(c, &a.key)?;
+    let me = find_me(c)?.0;
+    let (picture, name) = match a.picture.picture.as_deref() {
+        Some(file) => {
+            let path = expand(file);
+            let png = crate::emblems::picture_file(&path)?;
+            (Some(data_encoding::BASE64.encode(&png)), Some(picture_name(&path)))
+        }
+        None => (None, None),
+    };
+    let drawing = a.picture.draw.is_some();
+    if drawing && !json {
+        eprintln!("Drawing it: this takes a minute or so.");
+    }
+    let params = params::Emblem { emoji: a.emoji, picture, name, draw: a.picture.draw, reset: a.reset, ..Default::default() };
+    let wait = if drawing { crate::emblems::DRAW_WAIT.saturating_add(std::time::Duration::from_secs(20)) } else { server::WAIT };
+    let shown: api::EmblemShown = serde_json::from_value(c.act_within(api::SESSION_EMBLEM, &key, params, me, wait)?).context("reading what its Codealong answered")?;
+    let bot = c.session_anywhere(&key)?.and_then(|(s, _)| s.bot).map(|b| format!("{}{}", crate::bots::PREFIX, b.slug));
+    let out = EmblemOut { session: key, emblem: shown.emblem, given: shown.given, bot };
+    if json {
+        return print_json(&out);
+    }
+    println!("{}", emblem_said(&out));
+    Ok(())
+}
+
+/// What a picture from a file shows, for its tooltip: the file's name, words apart.
+pub(super) fn picture_name(path: &Path) -> String {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().replace(['-', '_'], " ")).unwrap_or_default();
+    crate::emblems::worded(Some(&stem)).map_or_else(|| "picture".to_string(), |s| crate::util::clip(s, 40))
+}
+
+/// What a session shows now, in a line.
+fn emblem_said(out: &EmblemOut) -> String {
+    let Some(e) = &out.emblem else {
+        return "It shows no emblem: Codealong hasn't given it one yet, or session emblems are off (Settings › Appearance).".into();
+    };
+    let what = match (&e.picture, &e.emoji) {
+        (Some(p), _) if e.name.trim().is_empty() || e.name == "picture" => format!("a picture ({}{p})", crate::attachments::IMAGES),
+        (Some(p), _) => format!("a picture of {} ({}{p})", e.name.trim(), crate::attachments::IMAGES),
+        (None, Some(emoji)) => emoji.clone(),
+        (None, None) => "nothing".into(),
+    };
+    match (&out.bot, out.given) {
+        (Some(bot), _) => format!("It shows {what}, {bot}'s face."),
+        (None, true) => format!("It shows {what}, given by hand: it stays until it's reset (`--reset`) or set again."),
+        (None, false) => format!("It shows {what}, which Codealong gave it."),
+    }
 }
 
 /// `session suggest`: asked as the session running the command, which is named with them, on

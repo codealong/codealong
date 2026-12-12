@@ -551,6 +551,29 @@ impl Handle {
         let _ = self.tx.send(Msg::BotFace(id.to_string(), face));
     }
 
+    /// Gives a session an emblem by hand, or with `Some(None)` puts back the one Codealong gives
+    /// it (emblems.rs `Store::give`), or with None changes nothing. Returns the time of the board
+    /// that shows it, as `quiet` does, and whether its emblem is one given by hand.
+    pub fn give_emblem(&self, key: &str, change: Option<Option<crate::emblems::Given>>) -> Option<(i64, bool)> {
+        let (tx, rx) = channel();
+        self.tx.send(Msg::GiveEmblem(key.to_string(), change, tx)).ok()?;
+        rx.recv_timeout(SHOWN_WAIT).ok()
+    }
+
+    /// Draws a session's emblem now, of `words` or with none as it would be drawn (engine/emblems.rs
+    /// `draw_given`), and gives it the picture: the time of the board that shows it, or why it
+    /// wasn't drawn. Waits as long as a drawing may take, on a thread of the caller's; the engine
+    /// goes on meanwhile.
+    pub fn draw_emblem(&self, key: &str, words: Option<String>) -> std::result::Result<i64, String> {
+        let (tx, rx) = channel();
+        self.tx.send(Msg::DrawGiven(key.to_string(), words, tx)).map_err(|_| "Codealong's engine stopped.".to_string())?;
+        match rx.recv_timeout(crate::emblems::DRAW_WAIT) {
+            Ok(answer) => answer,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err("The drawing took too long: it shows if it's done after all.".into()),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err("The drawing stopped partway.".into()),
+        }
+    }
+
     /// What the board lists of the side conversations may have changed (side.rs `init`).
     pub fn sides_changed(&self) {
         let _ = self.tx.send(Msg::Sides);

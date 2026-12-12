@@ -232,6 +232,11 @@ impl Client {
         decode_reply(self.ask_server(&Request::call(name, args)))
     }
 
+    /// `call_server_typed`, waiting at most `wait` for the answer: a drawing takes minutes.
+    pub(super) fn call_server_typed_within<T: DeserializeOwned>(&self, name: &str, args: Value, wait: std::time::Duration) -> Result<T> {
+        decode_reply(self.ask_server_within(&Request::call(name, args), wait))
+    }
+
     pub(super) fn note(&mut self) {
         if self.verbose && !self.said {
             self.said = true;

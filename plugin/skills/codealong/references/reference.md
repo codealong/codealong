@@ -2586,18 +2586,45 @@ Options:
           name
 
       --emoji <EMOJI>
-          An emoji its sessions show beside their titles; empty for none
+          Its face: any one emoji (🦜, 🛡️), which it and its sessions show beside their
+          names; empty for none. Where its face is a picture too (--drawn, --picture,
+          --draw), the picture shows, and the emoji where the picture can't; add
+          `--drawn=no` for the emoji alone
 
       --table
           Tables, even when piped
 
       --drawn[=<YES|NO>]
-          Its face is a picture, drawn from its name and standing prompt by the account
-          that draws emblems (`[emblems]`), its emoji showing until it's there; or not
-          (`=no`). Given to a bot whose face is drawn already, it draws another
+          Its face is a picture, drawn in the background by the account that draws
+          emblems (`[emblems]`) from its name and standing prompt, or from the words it
+          was drawn as last (`--draw`), its emoji showing until it's there; or not
+          (`=no`), which forgets those words too. Given to a bot whose face is drawn
+          already, it draws another
 
       --verbose
           Say on stderr whether Codealong's server or the files answered
+
+      --picture <FILE>
+          A picture file on this machine: a PNG (on a Mac a JPEG, GIF or WebP too), at
+          most 20 MB and 4096 pixels a side. A copy is kept, never the path, made 64
+          pixels square as a drawn one is: a plain white background made clear and the
+          picture cut to what's on it; one with nothing clear or white round it, a
+          photo, is cut to its middle square. It shows at 16 to 20 points, so one thing,
+          big, on clear or white suits best, with no text or fine detail
+
+      --draw [<WHAT>]
+          Draw it now, as the account that draws emblems does (Settings › Appearance):
+          of what the words say ("a red shield with eyes"), or with none of the words it
+          was drawn as last, else of what it's for. The words go to that account with a
+          session's title, or a bot's name and standing prompt, so it's drawn only where
+          their boundary group lets that account read them. Takes a minute or so and an
+          image turn of that account's usage; the command waits for it, and says why if
+          it fails
+
+      --reset-face
+          Put its face back to the one Codealong gives a bot: the emoji the decision
+          model picks for its name and standing prompt, as Bot settings does as you name
+          one, and no picture, the words it was drawn as forgotten
 
       --prompt <PROMPT>
           Its standing prompt: who it is, what it looks after, and how it goes about it
@@ -2710,15 +2737,42 @@ Options:
           Tables, even when piped
 
       --emoji <EMOJI>
-          An emoji its sessions show beside their titles; empty for none
+          Its face: any one emoji (🦜, 🛡️), which it and its sessions show beside their
+          names; empty for none. Where its face is a picture too (--drawn, --picture,
+          --draw), the picture shows, and the emoji where the picture can't; add
+          `--drawn=no` for the emoji alone
 
       --verbose
           Say on stderr whether Codealong's server or the files answered
 
       --drawn[=<YES|NO>]
-          Its face is a picture, drawn from its name and standing prompt by the account
-          that draws emblems (`[emblems]`), its emoji showing until it's there; or not
-          (`=no`). Given to a bot whose face is drawn already, it draws another
+          Its face is a picture, drawn in the background by the account that draws
+          emblems (`[emblems]`) from its name and standing prompt, or from the words it
+          was drawn as last (`--draw`), its emoji showing until it's there; or not
+          (`=no`), which forgets those words too. Given to a bot whose face is drawn
+          already, it draws another
+
+      --picture <FILE>
+          A picture file on this machine: a PNG (on a Mac a JPEG, GIF or WebP too), at
+          most 20 MB and 4096 pixels a side. A copy is kept, never the path, made 64
+          pixels square as a drawn one is: a plain white background made clear and the
+          picture cut to what's on it; one with nothing clear or white round it, a
+          photo, is cut to its middle square. It shows at 16 to 20 points, so one thing,
+          big, on clear or white suits best, with no text or fine detail
+
+      --draw [<WHAT>]
+          Draw it now, as the account that draws emblems does (Settings › Appearance):
+          of what the words say ("a red shield with eyes"), or with none of the words it
+          was drawn as last, else of what it's for. The words go to that account with a
+          session's title, or a bot's name and standing prompt, so it's drawn only where
+          their boundary group lets that account read them. Takes a minute or so and an
+          image turn of that account's usage; the command waits for it, and says why if
+          it fails
+
+      --reset-face
+          Put its face back to the one Codealong gives a bot: the emoji the decision
+          model picks for its name and standing prompt, as Bot settings does as you name
+          one, and no picture, the words it was drawn as forgotten
 
       --prompt <PROMPT>
           Its standing prompt: who it is, what it looks after, and how it goes about it
@@ -3835,6 +3889,18 @@ Commands:
               its place, until it's sent something or its status changes. --lower moves
               back one an agent moved. A session on another device is moved on its
               machine
+  emblem      Set the emblem a session shows beside its title wherever it shows (its
+              rows and header, the floating bar, the notch, cards, your other devices):
+              any emoji (--emoji), a picture file (--picture), or a picture drawn now
+              from words (--draw); --reset puts back the one Codealong gives it. One set
+              here stays whatever kind of emblem Settings › Appearance has on, and with
+              emblems off: nothing Codealong picks or draws later, nor a schedule's,
+              takes its place until it's reset or set again. A helper shows the emblem
+              of the session it works for until it's given one of its own. A bot's
+              session wears its bot's face: set that with `bot edit --emoji`,
+              `--picture` or `--draw`. With none of these it only says what the session
+              shows. Any session may set any session's, on another of your machines too,
+              as `session rename` may. Prints what it shows now
   rename      Name a session where its harness keeps names (Claude Code's /rename, a
               Codex thread's name, an OpenCode session's title), so the harness shows
               the name as Codealong does
@@ -4622,6 +4688,65 @@ Options:
 
       --verbose
           Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong session emblem
+
+```
+Set the emblem a session shows beside its title wherever it shows (its rows and header,
+the floating bar, the notch, cards, your other devices): any emoji (--emoji), a picture
+file (--picture), or a picture drawn now from words (--draw); --reset puts back the one
+Codealong gives it. One set here stays whatever kind of emblem Settings › Appearance has
+on, and with emblems off: nothing Codealong picks or draws later, nor a schedule's,
+takes its place until it's reset or set again. A helper shows the emblem of the session
+it works for until it's given one of its own. A bot's session wears its bot's face: set
+that with `bot edit --emoji`, `--picture` or `--draw`. With none of these it only says
+what the session shows. Any session may set any session's, on another of your machines
+too, as `session rename` may. Prints what it shows now
+
+Usage: codealong session emblem [OPTIONS] <KEY>
+
+Arguments:
+  <KEY>
+          The session: its key, its id, a unique start of its id, or `me`
+
+Options:
+      --emoji <EMOJI>
+          Any one emoji (🦜, 🛡️, 👩‍🚀), not only those Codealong picks from
+
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --picture <FILE>
+          A picture file on this machine: a PNG (on a Mac a JPEG, GIF or WebP too), at
+          most 20 MB and 4096 pixels a side. A copy is kept, never the path, made 64
+          pixels square as a drawn one is: a plain white background made clear and the
+          picture cut to what's on it; one with nothing clear or white round it, a
+          photo, is cut to its middle square. It shows at 16 to 20 points, so one thing,
+          big, on clear or white suits best, with no text or fine detail
+
+      --table
+          Tables, even when piped
+
+      --draw [<WHAT>]
+          Draw it now, as the account that draws emblems does (Settings › Appearance):
+          of what the words say ("a red shield with eyes"), or with none of the words it
+          was drawn as last, else of what it's for. The words go to that account with a
+          session's title, or a bot's name and standing prompt, so it's drawn only where
+          their boundary group lets that account read them. Takes a minute or so and an
+          image turn of that account's usage; the command waits for it, and says why if
+          it fails
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+      --reset
+          Put it back to the emblem Codealong gives it: what it was picked or drawn
+          before, or one picked or drawn as `[emblems]` has them; none while emblems are
+          off
 
   -h, --help
           Print help

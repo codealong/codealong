@@ -309,6 +309,9 @@ const REQUESTS: &[Request] = &[
     Request { name: api::SESSION_TASK_STOP, here: task_stop, ..ANY },
     Request { name: api::SESSION_ARCHIVE, here: archive, ..ANY },
     Request { name: api::SESSION_RENAME, here: rename, ..ANY },
+    // An emblem given by hand is kept on the session's Mac, and shows wherever the session does.
+    // Drawing one waits for the drawing, a minute or so.
+    Request { name: api::SESSION_EMBLEM, here: emblem, wait: Some(crate::emblems::DRAW_WAIT.saturating_add(Duration::from_secs(15))), ..ANY },
     Request { name: api::MARK_SEEN, here: mark_seen, ..ANY },
     Request { name: api::MARK_UNREAD, here: mark_unread, ..ANY },
     // A session's agent says its own turn needs nothing from you, from the command on its Mac.
@@ -1021,6 +1024,28 @@ mod tests {
         for from in [From::Command(Some("claude:claude:other".into())), From::Command(None), From::Device, From::Phone, From::Here] {
             assert_eq!(named(&asked_by(spec.clone(), &from)), (None, false, false));
         }
+    }
+
+    /// An emblem given by hand is one thing at a time, an emoji one emoji, a picture one that reads
+    /// as a PNG; a bot's session wears its bot's face, which is the bot's to change, though what
+    /// it shows may be asked.
+    #[test]
+    fn an_emblem_given_is_one_thing_and_a_bots_session_wears_its_bots() {
+        let bot = crate::model::SessionBot { id: "b-1".into(), slug: "kestrel".into(), name: "Kestrel".into(), n: 1, current: true, ..Default::default() };
+        let sessions = vec![crate::fixtures::session("claude:northwind:one"), crate::model::Session { bot: Some(bot), ..crate::fixtures::session("claude:northwind:bot") }];
+        let engine = Handle::over(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", sessions)], ..Default::default() });
+        let ask = |key: &str, params: Value| session::emblem(&engine, &Call { key, params: &params, from: &From::Command(None) });
+
+        let refused = ask("claude:northwind:bot", json!({ "emoji": "🦜" })).unwrap_err();
+        assert!(refused.contains("bot edit kestrel"), "{refused}");
+        assert!(ask("claude:northwind:bot", json!({ "draw": "a heron" })).is_err());
+        let shown: api::EmblemShown = typed(ask("claude:northwind:bot", json!({})).unwrap()).unwrap();
+        assert!(!shown.given, "what it shows may be asked");
+        assert!(ask("claude:northwind:one", json!({ "emoji": "🦜", "reset": true })).unwrap_err().contains("one of"));
+        assert!(ask("claude:northwind:one", json!({ "emoji": "two words" })).unwrap_err().contains("isn't one emoji"));
+        assert!(ask("claude:northwind:one", json!({ "picture": "bm90IGEgcGljdHVyZQ==" })).unwrap_err().contains("PNG"));
+        assert!(ask("claude:northwind:one", json!({ "picture": "not base64!" })).is_err());
+        assert!(ask("claude:northwind:gone", json!({})).is_err());
     }
 
     /// A message you send takes an archived session out of the archive, from a window, your phone

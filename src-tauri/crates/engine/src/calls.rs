@@ -1336,10 +1336,12 @@ calls! {
         Ok(crate::schedules::orchestrate::bot(&scope, "", None, crate::bots::May::default(), &bots))
     }
 
-    /// Draws a bot's face now, as Bot settings asks (Picture, Draw): what the account that draws
-    /// emblems makes of its name and standing prompt, and of what you ask for (`ask`), where its
-    /// account's boundary group lets that account read them. The picture's to pick, and is its face
-    /// once the bot is saved with it (`bot_op`'s `face`). Takes as long as the drawing does.
+    /// Draws a bot's face now, as Bot settings asks (Picture, Draw) and `bot edit --draw`: what the
+    /// account that draws emblems makes of its name and standing prompt, and of what you ask for
+    /// (`ask`), else of the words it was drawn as last (`Bot::drawn_as`), where its account's
+    /// boundary group lets that account read them. The picture's to pick, and is its face once the
+    /// bot is saved with it (`bot_op`'s `face`). Takes as long as the drawing does, one drawn by
+    /// hand at a time (`emblems::draw_by_hand`).
     fn draw_bot_face(c, bot: crate::bots::Bot, ask: Option<String>) -> Result<crate::emblems::DrawnFace, String> {
         let cfg = config::current().map_err(words)?;
         let account = crate::harness::drawing_account(&cfg).cloned().ok_or("No account can draw: add a Codex or Antigravity account in Settings › Accounts.")?;
@@ -1351,13 +1353,14 @@ calls! {
         // Apart from the other bots' pictures.
         let taken: Vec<String> = board.bots.iter().filter(|i| i.bot.id != bot.id).filter_map(|i| i.face.as_ref().filter(|f| f.picture.is_some()).map(|f| f.name.clone())).collect();
         let prompt = crate::emblems::bot_face_prompt(&bot, &taken, &cfg.emblems.prompt, ask.as_deref());
-        let (picture, name) = crate::emblems::draw(&account, &crate::emblems::drawing_dir(), &prompt).map_err(words)?;
-        Ok(crate::emblems::DrawnFace { picture, name })
+        let (picture, name) = crate::emblems::draw_by_hand(&account, &prompt).map_err(words)?;
+        Ok(crate::emblems::DrawnFace { picture, name, asked: crate::emblems::bot_face_words(&bot, ask.as_deref()) })
     }
 
     /// A change to the bots (bots/mod.rs `Op`): what it came to. A bot saved with a picture drawn
-    /// in its settings (`face`) wears it: it's kept as its face before the bot is saved, a new
-    /// bot given its id first, so the bots read back never ask for another to be drawn.
+    /// in its settings (`face`), or given it by `bot edit --picture` or `--draw`, wears it, and
+    /// keeps the words it was drawn as: it's kept as its face before the bot is saved, a new bot
+    /// given its id first, so the bots read back never ask for another to be drawn.
     fn bot_op(c, op: crate::bots::Op, face: Option<crate::emblems::DrawnFace>) -> Result<crate::bots::OpResult, String> {
         let cfg = config::current().map_err(words)?;
         let board = c.engine.board();
@@ -1371,6 +1374,7 @@ calls! {
                 bot.id = crate::bots::new_id();
             }
             bot.drawn = Some(util::now_ms());
+            bot.drawn_as = face.asked.clone();
             c.engine.bot_face(&bot.id, face);
         }
         crate::bots::apply_op(op, None, Some(&board), &cfg, util::now_ms()).map_err(words)

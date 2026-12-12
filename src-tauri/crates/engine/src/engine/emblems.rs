@@ -1,7 +1,9 @@
 //! Giving this Mac's sessions and schedules their emblems (emblems.rs), of the kind `[emblems]`
 //! has on: asking a decision model for the emoji of each that has none (`look_emblems`, its
 //! answer coming back through engine/jevasks.rs `on_jev`), or drawing the newest that has no
-//! picture, one at a time, on a background thread (`draw_emblem`, `on_emblem_drawn`).
+//! picture, one at a time, on a background thread (`draw_emblem`, `on_emblem_drawn`). And
+//! those given by hand (`codealong session emblem`): set or put back (`on_give_emblem`), or drawn
+//! now as asked (`draw_given`, `on_given_drawn`), whoever asked waiting on it.
 
 use super::*;
 
@@ -64,6 +66,8 @@ impl Engine {
             self.set_trouble(Trouble::Emblems, None);
         }
         if kind == EmblemKind::Off {
+            // Nothing looks while they're off, but those given one by hand show it, and keep it.
+            self.emblems.seen_all(board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).map(|s| s.key.as_str()), now);
             if let Some(key) = bot_faces.into_iter().next().filter(|_| self.emblems.can_draw(now)) {
                 self.draw_emblem(board, key);
             }
@@ -150,6 +154,58 @@ impl Engine {
         }
         self.mark_dirty("an emblem drawn");
         self.emblems.save(now);
+    }
+
+    /// A session is given an emblem by hand, or has the one Codealong gives it back (`Store::give`).
+    pub(super) fn on_give_emblem(&mut self, key: &str, given: Option<crate::emblems::Given>) {
+        let now = now_ms();
+        if self.emblems.give(key, given, now) {
+            self.emblems.save(now);
+            self.publish_for("an emblem given");
+        }
+    }
+
+    /// Starts drawing a session's emblem as asked by hand (`codealong session emblem --draw`), of
+    /// `words`, or with none of the words it was last drawn as, else of what it works on, as one
+    /// drawn for it would be. Only where the account that draws may read what the session's about
+    /// (its title, and what it was asked), as a bot's face is (calls.rs `draw_bot_face`). `reply`
+    /// hears how it went, however it ends.
+    pub(super) fn draw_given(&mut self, key: String, words: Option<String>, reply: std::sync::mpsc::Sender<std::result::Result<i64, String>>) {
+        let session = self.published.read().ok().and_then(|p| p.board.session(&key).map(|(_, s)| s.clone()));
+        let Some(s) = session else {
+            let _ = reply.send(Err("Codealong doesn't list that session.".into()));
+            return;
+        };
+        let Some(account) = crate::harness::drawing_account(&self.cfg).cloned() else {
+            let _ = reply.send(Err("No account can draw: add a Codex or Antigravity account in Settings › Accounts.".into()));
+            return;
+        };
+        let qualifies = crate::signin::current(&account, now_ms(), crate::signin::Ask::Never).qualifies();
+        if !crate::boundary::reads_for(&self.cfg, &s.account, &account.name, qualifies) {
+            let _ = reply.send(Err(format!("{} draws, and the boundary group of “{}” keeps what it's about from it.", account.name, s.title)));
+            return;
+        }
+        let words = crate::emblems::worded(words.as_deref()).map(str::to_string).or_else(|| self.emblems.given(&key).and_then(|g| g.asked.clone()));
+        let subject = crate::emblems::Subject::from(&s).asked(words.as_deref());
+        let prompt = crate::emblems::draw_prompt(subject, &self.emblems.taken(&key, config::EmblemKind::Drawn), &self.cfg.emblems.prompt);
+        let tx = self.tx.clone();
+        throttle::background(
+            "codealong-emblem-by-hand",
+            move || crate::emblems::draw_by_hand(&account, &prompt).map_err(crate::util::words),
+            move |drawn| {
+                let _ = tx.send(Msg::GivenDrawn(key, words, drawn.unwrap_or_else(|| Err("The drawing stopped partway.".into())), reply));
+            },
+        );
+    }
+
+    /// A picture drawn by hand for a session is its emblem, given (`Store::give`), with the words it
+    /// was drawn as; or why it wasn't, to whoever asked.
+    pub(super) fn on_given_drawn(&mut self, key: &str, words: Option<String>, drawn: std::result::Result<(String, String), String>, reply: std::sync::mpsc::Sender<std::result::Result<i64, String>>) {
+        let answer = drawn.map(|(picture, name)| {
+            self.on_give_emblem(key, Some(crate::emblems::Given { emoji: None, picture: Some(picture), name, asked: words }));
+            self.published_at()
+        });
+        let _ = reply.send(answer);
     }
 
     /// A picture picked for a bot in its settings is its face (`Store::chosen`).

@@ -1330,6 +1330,12 @@ emoji?: string,
  */
 drawn?: number | null, 
 /**
+ * The words its picture was last drawn as (Bot settings' Draw, `bot edit --draw`), which one
+ * drawn again without new words is drawn as, in place of its name and standing prompt. Read
+ * as its standing prompt is: it says what the bot is for. Gone with its picture (`tidied`).
+ */
+drawnAs?: string | null, 
+/**
  * Who it is and how it goes about things: what each of its sessions starts from, before what
  * it's sent. What a schedule that wakes it says is only what that schedule wants of it now.
  */
@@ -1596,6 +1602,12 @@ emoji?: string,
  * (Draw again). Its emoji shows until the picture is there. None for its emoji alone.
  */
 drawn?: number | null, 
+/**
+ * The words its picture was last drawn as (Bot settings' Draw, `bot edit --draw`), which one
+ * drawn again without new words is drawn as, in place of its name and standing prompt. Read
+ * as its standing prompt is: it says what the bot is for. Gone with its picture (`tidied`).
+ */
+drawnAs?: string | null, 
 /**
  * Who it is and how it goes about things: what each of its sessions starts from, before what
  * it's sent. What a schedule that wakes it says is only what that schedule wants of it now.
@@ -2369,7 +2381,12 @@ message: string,
  */
 noted: boolean, };
 
-export type DrawnFace = { picture: string, name: string, };
+export type DrawnFace = { picture: string, name: string, 
+/**
+ * The words it was drawn as, which the bot keeps once it wears it (`Bot::drawn_as`), so a
+ * picture drawn again without new words is of what they say. Macs before 2026-12-12 sent none.
+ */
+asked?: string, };
 
 export type EarApp = { bundle: string, name: string, recording: boolean, playing: boolean, };
 
