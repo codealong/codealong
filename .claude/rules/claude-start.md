@@ -179,6 +179,11 @@ under `src-tauri/crates/engine/src/`.
   missing) turns the check off. Images and files Codealong attaches went to a background start
   as `--add-dir` on their folders, refused from that version on (2026-11-16), so `before_start`
   trusts those folders too (`claude/mod.rs` `start_trusts`).
+- Cross-account dialog suppression on Codealong-moved sessions (2.1.339+/2.1.345): resuming a
+  session moved from another Claude Code account shows a cross-account confirmation dialog unless
+  `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` is set (`claude/start.rs`). Because `claude --bg` forwards
+  only a fixed env allowlist into the daemon worker, background resumes also pass
+  `--settings={"env":{"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG":"1"}}`.
 
 ## Elsewhere
 

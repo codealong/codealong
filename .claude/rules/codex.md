@@ -68,7 +68,7 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   multiple asks in one turn, MCP/permissions prompts, custom `[tui.keymap]`, or no hook),
   `codex/screen.rs` falls back to reading Codex's live `ApprovalOverlay` off the terminal screen
   (`launch::screen_of`: tmux, Rex, Codealong terminals) and answering it with arrows and Return.
-- A `SessionStart` hook (0.172.0, the 0.169.0 codex-acp runs, and the app's 0.152.1) runs once on a
+- A `SessionStart` hook (0.172.0, the 0.177.3 codex-acp runs, and the app's 0.152.1) runs once on a
   thread's first turn after `thread/start` or `thread/resume`, never on later turns, with
   `{session_id, source, transcript_path, cwd, model, permission_mode, hook_event_name}` on stdin
   (`source` startup, resume, clear, compact or fork; `session_id` the thread's id) and only
@@ -160,7 +160,9 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   `rg`'d files under Codealong's support folder outside its `cwd` (0.160, 2026-10-07). With its
   input and output closed partway through a turn, as a server becoming a new build closes them,
   the app-server ended within 4 seconds, exit 0, and an ephemeral thread writes no rollout: a
-  copy doesn't outlive the server that started it (0.172.0, 2026-12-02).
+  copy doesn't outlive the server that started it (0.172.0, 2026-12-02). Running side turns support
+  `turn/interrupt` to stop the turn and `turn/steer` (falling back to interrupting and starting a
+  new turn) for Send now (`codex/side.rs`).
 - Drawing pictures (session emblems): `codex/draw.rs` (module header). Not there (0.162.1,
   2026-10-27): `codex features list` has `image_generation` stable and on; a turn asked for a
   picture read the bundled `imagegen` skill (`~/.codex/skills/.system/imagegen/SKILL.md`) before
