@@ -99,7 +99,7 @@ use crate::util::{now_ms, truncate};
 const STEERS: &str = "_steering";
 /// Where an agent's capabilities note that `_session/steering` honors
 /// `_meta.steering.idleBehavior = "promptRequired"` (preventing untracked detached turns if the
-/// active turn ends before steering arrives: `claude-agent-acp`, not `codex-acp` 1.13.1).
+/// active turn ends before steering arrives: `claude-agent-acp` >= 0.81.2, `codex-acp` >= 2.14.1).
 const STEERS_PROMPT_REQUIRED: &str = "_steering_prompt_required";
 
 /// How long a request other than a prompt may take: starting a session loads the agent's

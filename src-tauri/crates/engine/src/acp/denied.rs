@@ -343,7 +343,7 @@ mod tests {
         change(&|h| h.running = false);
         assert!(!is_denying("call-p1"));
         change(&|h| h.running = true);
-        // codex-acp, which would start a turn of its own; agy, whose deny ends the turn.
+        // Older codex-acp (< 2.14.1), which would start a turn of its own; agy, whose deny ends the turn.
         for caps in [json!({ STEERS: true }), json!({})] {
             *state().agents[name].caps.lock().unwrap() = caps;
             assert!(!is_denying("call-p1"));

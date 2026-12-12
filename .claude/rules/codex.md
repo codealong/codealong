@@ -97,7 +97,9 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   the agent goes on, ends its turn, or sleeps in it a minute at a time waiting (2026-11-24). Your
   next message answers them, in Codex's `<send_user_message_question_reply>` envelope with each
   question's id; its terminal UI steers that into the live turn and lets an unanswered question
-  expire after 30 s. codex-acp 1.13.1 passes none of it on: `codex/aside.rs` (module header),
+  expire after 30 s. codex-acp 1.13.1 passed none of it on, and 2.14.1's async form elicitation
+  (`_meta.codex.delivery: "async"`) is refused with `-32601` (`acp/permissions.rs` `on_form`) so
+  it stays non-blocking and handled through `codex/aside.rs` (module header),
   `codex/rollout.rs` (`ThreadInfo::asked_aside`), `board/sessions.rs` (`codex_session`), and for
   a session Codealong runs `acp.rs` (`overlay`), `acp/steer.rs`, `actions/aside.rs` (`answer`).
 - Commands (`CommandExecution`, with the folder the agent chose as a `file://` URL), file edits

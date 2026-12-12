@@ -190,8 +190,15 @@ pub(super) fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params:
 
 /// A form the agent asks you to fill in (forms.rs), which waits as a permission request does.
 /// One Codealong can't show (a link to open, a field of a kind it can't ask for) is cancelled,
-/// and its agent goes on without it.
+/// and its agent goes on without it. Non-blocking async Codex questions (`_meta.codex.delivery ==
+/// "async"`, codex-acp >= 2.x) are refused with a JSON-RPC error rather than `{action: "cancel"}`
+/// (which would steer a cancellation notice into Codex) so they stay non-blocking and handled
+/// through `codex/aside.rs` + `actions/aside.rs` without detached turns.
 pub(super) fn on_form(account: &str, link: &rpc::Link, rpc: Value, params: &Value) {
+    if params.pointer("/_meta/codex/delivery").and_then(Value::as_str) == Some("async") {
+        let _ = link.refuse(&rpc, -32601, "Async questions are handled from the session record.");
+        return;
+    }
     let cancel = json!({ "action": "cancel" });
     let Some(key) = session_key(account, link, params) else {
         let _ = link.respond(&rpc, cancel);
@@ -574,5 +581,63 @@ mod tests {
             st.sessions.remove(key);
             st.agents.remove(acct);
         }
+    }
+
+    #[test]
+    fn on_form_refuses_codex_async_delivery_without_blocking_session() {
+        init(|_| {});
+        let dir = store::test_dir("acp-async-form");
+        let log = dir.join("heard.jsonl");
+        let mut cmd = std::process::Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", "while IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$1\"; done", "_", &log.to_string_lossy()]);
+        let acct = "test-perm-async-form";
+        let key = "codex:test-perm-async-form:s1";
+        let client = rpc::Client::spawn(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+        let ag = Arc::new(Agent {
+            account: acct.into(),
+            who: None,
+            packages: None,
+            told: Some(crate::acp::client_capabilities()),
+            client,
+            caps: Mutex::new(Value::Null),
+            leases: std::sync::atomic::AtomicUsize::new(0),
+        });
+        {
+            let mut st = state();
+            st.agents.insert(acct.into(), ag.clone());
+            st.sessions.insert(
+                key.into(),
+                Hosted { account: acct.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, ..Default::default() },
+            );
+        }
+        let params = json!({
+            "sessionId": "s1",
+            "mode": "form",
+            "message": "Which color?",
+            "requestedSchema": { "type": "object", "properties": { "question_0": { "type": "string", "title": "Which color?" } } },
+            "_meta": { "codex": { "delivery": "async" } }
+        });
+        on_form(acct, &ag.client, json!(77), &params);
+        assert!(state().sessions[key].permissions.is_empty(), "async question elicitation must not block the session");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let reply = loop {
+            if let Ok(text) = std::fs::read_to_string(&log) {
+                if let Some(line) = text.lines().next() {
+                    break serde_json::from_str::<Value>(line).unwrap();
+                }
+            }
+            assert!(std::time::Instant::now() < deadline, "timed out waiting for JSON-RPC refusal");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert_eq!(reply["id"], json!(77));
+        assert_eq!(reply.pointer("/error/code"), Some(&json!(-32601)));
+        assert!(reply.get("result").is_none(), "must refuse with JSON-RPC error, not action=cancel: {reply}");
+        {
+            let mut st = state();
+            st.sessions.remove(key);
+            st.agents.remove(acct);
+        }
+        drop(ag);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

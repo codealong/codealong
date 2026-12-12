@@ -1730,12 +1730,27 @@ pub(super) fn apply_recovered_switch_only(
     run_switch_worker_loop(ag, key, id, turn, Some((expected_cancel_gen, expected_queue_gen)));
 }
 
+/// Flattens ACP `SessionConfigSelectOption` entries and `SessionConfigSelectGroup` groups
+/// (`{ group, name, options: [...] }`, as `codex-acp` >= 2.x emits when custom permission
+/// profiles exist) in their listed order.
+fn select_options(option: &Value) -> Vec<&Value> {
+    let mut out = Vec::new();
+    for entry in option.get("options").and_then(Value::as_array).into_iter().flatten() {
+        if let Some(grouped) = entry.get("options").and_then(Value::as_array) {
+            out.extend(grouped.iter());
+        } else {
+            out.push(entry);
+        }
+    }
+    out
+}
+
 /// The id of a session's config option in `category` (ACP's `model`, `thought_level`) when it
 /// offers `value`.
 pub(super) fn offered_option(options: &Value, category: &str, value: &str) -> Option<String> {
     let o = options.as_array()?.iter().find(|o| o.get("category").and_then(Value::as_str) == Some(category))?;
     let id = o.get("id")?.as_str()?.to_string();
-    o.get("options")?.as_array()?.iter().any(|x| x.get("value").and_then(Value::as_str) == Some(value)).then_some(id)
+    select_options(o).into_iter().any(|x| x.get("value").and_then(Value::as_str) == Some(value)).then_some(id)
 }
 
 /// The modes a session's agent offers (its config option in the category `mode`), in its order,
@@ -1745,7 +1760,7 @@ pub(super) fn modes_offered(options: &Value, harness: Harness) -> Vec<SessionMod
     let Some(o) = options.as_array().and_then(|os| os.iter().find(|o| o.get("category").and_then(Value::as_str) == Some("mode"))) else { return Vec::new() };
     let adapter = crate::harness::adapter(harness);
     let said = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    o.get("options").and_then(Value::as_array).into_iter().flatten().filter_map(|v| {
+    select_options(o).into_iter().filter_map(|v| {
         let id = v.get("value")?.as_str()?;
         let named = adapter.mode(id).unwrap_or_else(|| SessionMode::new(ModeKind::Other, &said(v, "name"), &said(v, "description")));
         Some(named.with_id(id))
@@ -8543,5 +8558,42 @@ done
             drop(ag);
             cleanup(&acct, &key, &dir);
         }
+    }
+
+    #[test]
+    fn grouped_config_options_flatten_modes_and_lookup() {
+        let grouped = json!([{
+            "id": "mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "agent",
+            "options": [
+                {
+                    "group": "sandbox-modes",
+                    "name": "Sandbox Modes",
+                    "options": [
+                        { "value": "read-only", "name": "Read-only", "description": "Requires approval." },
+                        { "value": "workspace-write", "name": "Workspace access", "description": "Edit workspace files." },
+                        { "value": "agent", "name": "Auto review", "description": "Only ask for unsafe actions." },
+                        { "value": "agent-full-access", "name": "Full access", "description": "Unrestricted." }
+                    ]
+                },
+                {
+                    "group": "permission-profiles",
+                    "name": "Permission Profiles",
+                    "options": [
+                        { "value": "permission-profile:dev", "name": "dev", "description": "Custom dev profile." }
+                    ]
+                }
+            ]
+        }]);
+        assert_eq!(offered_option(&grouped, "mode", "agent").as_deref(), Some("mode"));
+        assert_eq!(offered_option(&grouped, "mode", "permission-profile:dev").as_deref(), Some("mode"));
+        assert_eq!(offered_option(&grouped, "mode", "missing"), None);
+        let modes = modes_offered(&grouped, Harness::Codex);
+        let ids: Vec<&str> = modes.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["read-only", "workspace-write", "agent", "agent-full-access", "permission-profile:dev"]);
+        assert_eq!(modes[2].label, "Auto review");
+        assert_eq!(modes[4].label, "dev");
     }
 }
