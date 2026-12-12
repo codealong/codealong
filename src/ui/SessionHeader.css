@@ -230,18 +230,68 @@
 /* Where a session came from and what came of it, in its panel's header: the one it came from over
    the title, the ones that came of it under it, hanging from the title by an elbow. Each is a row
    with its status, as the lists have it, that lights up under the pointer. */
-.ca-sessinsp-kids {
+@property --kids-fade-start {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --kids-fade-end {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+.ca-sessinsp-tree {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   /* Under the title's glyph, so the elbows hang from it; 4px of room each side for a row's
      hover, which reaches past it. */
   margin: -2px -4px 0 -2px;
+}
+.ca-sessinsp-kids {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
   padding: 0 4px;
-  /* A long tree scrolls in its place, eight rows high, so the conversation and the box keep
-     theirs. */
-  max-height: 168px;
+  /* A long tree scrolls in its place, just over eight rows high so a ninth row peeks in when
+     there are more, leaving the conversation and the box their room. */
+  max-height: 176px;
   overflow-y: auto;
+  --fade-size: 20px;
+  scroll-padding-block: var(--fade-size);
+  mask:
+    linear-gradient(black, black) no-clip subtract,
+    linear-gradient(to bottom, black, transparent) 0 0 / 100% var(--kids-fade-start) no-repeat no-clip,
+    linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--kids-fade-end) no-repeat no-clip;
+  animation-name: ca-kids-fade-start, ca-kids-fade-end;
+  /* Explicit non-zero duration: LightningCSS expands `animation` shorthand without a duration to
+     `0s`, which makes `fill-mode: both` jump to the end state even when the list doesn't scroll. */
+  animation-duration: 1s, 1s;
+  animation-timing-function: linear, linear;
+  animation-fill-mode: both, both;
+  animation-timeline: scroll(self block);
+  animation-range: 0px var(--fade-size), calc(100% - var(--fade-size)) 100%;
+}
+@keyframes ca-kids-fade-start {
+  to {
+    --kids-fade-start: var(--fade-size);
+  }
+}
+@keyframes ca-kids-fade-end {
+  from {
+    --kids-fade-end: var(--fade-size);
+  }
+}
+@supports not (animation-timeline: scroll()) {
+  .ca-sessinsp-kids {
+    transition: --kids-fade-start 0.2s, --kids-fade-end 0.2s;
+  }
+  .ca-sessinsp-kids.more-start {
+    --kids-fade-start: var(--fade-size);
+  }
+  .ca-sessinsp-kids.more-end {
+    --kids-fade-end: var(--fade-size);
+  }
 }
 .ca-sessinsp-kin {
   appearance: none;
@@ -345,7 +395,8 @@
 .ca-sessinsp-kid > .ca-sessinsp-kin {
   flex: 0 1 auto;
 }
-/* Under the tree, the way to what's finished: the last line of the tree, its elbow with it. */
+/* Under the tree, pinned below the scrolling rows: the way to show or hide what's finished,
+   its elbow continuing the vertical stem when rows sit above it. */
 .ca-sessinsp-kids-more {
   appearance: none;
   display: flex;
@@ -353,7 +404,7 @@
   gap: 6px;
   justify-self: start;
   height: 20px;
-  margin: 0 -4px;
+  margin: 0;
   padding: 0 4px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -362,6 +413,14 @@
   font: var(--type-caption);
   white-space: nowrap;
   cursor: default;
+}
+.ca-sessinsp-kids-more.has-above .ca-sessinsp-elbow::before {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  left: -1.5px;
+  height: 4px;
+  border-left: 1.5px solid var(--line-strong);
 }
 .ca-sessinsp-kids-more:hover {
   background: var(--surface-hover);

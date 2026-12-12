@@ -125,7 +125,7 @@ describe('cameTree', () => {
   it('keeps in sight what’s at work, waits on you or has a turn to see, waiting first, and folds what’s finished', () => {
     const lane = fx.lane();
     const at = (n: number) => fx.NOW - n * 60_000;
-    const kin = (key: string, status: Session['status'], mins: number, more: Partial<Session> = {}) => ({ lane, how: 'helper' as const, session: fx.session({ key, title: key, status, startedAt: at(mins), lastPromptAt: at(mins), ...more }) });
+    const kin = (key: string, status: Session['status'], mins: number, more: Partial<Session> = {}) => ({ lane, how: 'helper' as const, session: fx.session({ key, title: key, status, startedAt: at(mins), lastPromptAt: at(mins), lastActivity: at(mins), ...more }) });
     const to = [kin('working', 'working', 1), kin('asks', 'needs', 5), kin('idle', 'idle', 2), kin('unread', 'unread', 3), kin('failed', 'error', 9), kin('stopped', 'stopped', 4), kin('put-away', 'needs', 6, { archived: true })];
     const side = (id: string, running: boolean, more: { open?: boolean; answeredAt?: number } = {}) => ({ id, question: `why ${id}?`, asked: 1, running, open: false, startedAt: at(7), lastAt: at(7), ...more });
     const run = (key: string, status: Session['status']) => ({ lane, how: 'started' as const, session: fx.session({ key, status, startedAt: at(8), headless: true }) });
@@ -135,6 +135,26 @@ describe('cameTree', () => {
     expect(keys(tree.folded).sort()).toEqual(['answered', 'idle', 'put-away', 'runs', 'stopped']);
     // Runs come into sight while one waits on you.
     expect(keys(cameTree({ to: [], runs: [run('r1', 'idle'), run('r2', 'needs')], sides: [], starting: [] }).shown)).toEqual(['runs']);
+  });
+
+  it('orders non-working sessions by lastActivity so an older attached session with recent activity rises to the top, while working sessions hold still by when their turn began', () => {
+    const lane = fx.lane();
+    const at = (n: number) => fx.NOW - n * 60_000;
+    const kin = (key: string, over: Partial<Session>) => ({ lane, how: 'helper' as const, session: fx.session({ key, title: key, ...over }) });
+    // Started 10 days ago, active 10m ago: should sort ahead of idle helpers started and finished 45m ago.
+    const oldAttached = kin('attached', { status: 'idle', startedAt: at(10 * 24 * 60), lastPromptAt: at(12), lastActivity: at(10) });
+    const recentIdle = kin('recent-idle', { status: 'idle', startedAt: at(60), lastPromptAt: at(60), lastActivity: at(45) });
+    const olderIdle = kin('older-idle', { status: 'idle', startedAt: at(120), lastPromptAt: at(120), lastActivity: at(90) });
+    // Two working sessions: `work-new` began its turn more recently even though `work-old` ticked later.
+    const workOld = kin('work-old', { status: 'working', startedAt: at(30), statusSince: at(20), lastPromptAt: at(20), lastActivity: at(1) });
+    const workNew = kin('work-new', { status: 'working', startedAt: at(10), statusSince: at(5), lastPromptAt: at(5), lastActivity: at(4) });
+    // A side conversation whose latest follow-up happened 25m ago sorts between 10m and 45m.
+    const side = { id: 'side', question: 'why?', asked: 2, running: false, open: false, startedAt: at(200), lastAt: at(25) };
+
+    const tree = cameTree({ to: [olderIdle, recentIdle, oldAttached, workOld, workNew], runs: [], sides: [side], starting: [] });
+    const keys = (lines: ReturnType<typeof cameTree>['shown']) => lines.map((l) => (l.kind === 'kin' ? l.kin.session.key : l.kind === 'side' ? l.side.id : l.kind));
+    expect(keys(tree.shown)).toEqual(['work-new', 'work-old']);
+    expect(keys(tree.folded)).toEqual(['attached', 'side', 'recent-idle', 'older-idle']);
   });
 
   it('says one waits on you only when the board lists it so: not snoozed, nor set aside for its side conversation', () => {
@@ -147,12 +167,12 @@ describe('cameTree', () => {
 });
 
 describe('cameLines', () => {
-  it('lists what came of a session, its runs together and its side conversations among them, the latest started first', () => {
+  it('lists what came of a session, its runs together and its side conversations among them, most recently active first', () => {
     const lane = fx.lane();
     const at = (n: number) => fx.NOW - n * 60_000;
     const boss = { lane, session: fx.session({ key: 'boss', title: 'Boss' }) };
-    const fork = { lane, session: fx.session({ key: 'fork', title: 'A fork', startedAt: at(30), origin: { key: 'boss', how: 'fork' } }) };
-    const run = (key: string, mins: number) => ({ lane, session: fx.session({ key, startedAt: at(mins), headless: true, origin: { key: 'boss', how: 'started' } }) });
+    const fork = { lane, session: fx.session({ key: 'fork', title: 'A fork', startedAt: at(30), lastActivity: at(30), origin: { key: 'boss', how: 'fork' } }) };
+    const run = (key: string, mins: number) => ({ lane, session: fx.session({ key, startedAt: at(mins), lastActivity: at(mins), headless: true, origin: { key: 'boss', how: 'started' } }) });
     const homes = new Map([boss, fork, run('r1', 50), run('r2', 10)].map((p) => [p.session.key, p]));
     const side = (id: string, mins: number) => ({ id, question: `why ${id}?`, asked: 1, running: false, open: false, startedAt: at(mins), lastAt: at(mins) });
     const lineage = lineageOf(boss.session, homes, { sides: { boss: [side('s1', 5), side('s2', 40)], other: [side('x', 1)] } });
@@ -169,7 +189,7 @@ describe('cameLines', () => {
     const lane = fx.lane();
     const at = (n: number) => fx.NOW - n * 60_000;
     const boss = { lane, session: fx.session({ key: 'boss', title: 'Boss' }) };
-    const review = { lane, session: fx.session({ key: 'review', title: 'Review the diff', startedAt: at(20), helper: { parent: 'boss' } }) };
+    const review = { lane, session: fx.session({ key: 'review', title: 'Review the diff', startedAt: at(20), lastActivity: at(20), helper: { parent: 'boss' } }) };
     const homes = new Map([boss, review].map((p) => [p.session.key, p]));
     const start = { at: at(4), account: 'codex', harness: 'Codex', lane: lane.id, place: lane.callsign, helper: true, opens: 'Draft the northwind release notes', terminal: 'Rex', stuck: false, screen: null, pid: null, choices: [] };
     const untitled = { ...start, at: at(30), helper: false, opens: null };

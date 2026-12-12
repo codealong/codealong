@@ -478,6 +478,105 @@ function SessionLabels({ session: s, relabel, adds }: { session: Session; relabe
   );
 }
 
+/** What came of a session, hanging under its title as a tree: active rows (and finished ones once
+ *  opened) scroll inside `.ca-sessinsp-kids` while the `Show N finished` / `Hide finished` button
+ *  stays pinned below so it never scrolls out of sight. */
+function CameTree({
+  sessionKey,
+  tree,
+  finished,
+  onToggleFinished,
+  now,
+  onShowSession,
+  onSessionMenu,
+  onShowStarting,
+  onStartingMenu,
+}: {
+  sessionKey: string;
+  tree: { shown: CameLine[]; folded: CameLine[] };
+  finished: boolean;
+  onToggleFinished: () => void;
+  now: number;
+  onShowSession?: (lane: Lane, session: Session) => void;
+  onSessionMenu?: (lane: Lane, session: Session) => void;
+  onShowStarting?: (starting: Starting) => void;
+  onStartingMenu?: (starting: Starting) => void;
+}) {
+  const came = finished ? [...tree.shown, ...tree.folded] : tree.shown;
+  const listRef = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState({ start: false, end: false });
+  const count = came.length;
+  const firstKey = count > 0 ? cameKey(came[0]) : null;
+  const lastKey = count > 0 ? cameKey(came[count - 1]) : null;
+
+  // Fallback for WebViews without scroll-driven animations (`animation-timeline: scroll()`):
+  // observe the first and last rows inside the scroller so the top/bottom fade classes appear only
+  // when more rows sit beyond that edge.
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || count === 0) {
+      setMore((m) => (m.start || m.end ? { start: false, end: false } : m));
+      return;
+    }
+    if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('animation-timeline', 'scroll()')) return;
+    if (typeof IntersectionObserver === 'undefined') return;
+    const first = el.firstElementChild;
+    const last = el.lastElementChild;
+    if (!first || !last) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setMore((prev) => {
+          let { start, end } = prev;
+          for (const { target, intersectionRatio } of entries) {
+            if (target === first) start = intersectionRatio < 1;
+            if (target === last) end = intersectionRatio < 1;
+          }
+          return start === prev.start && end === prev.end ? prev : { start, end };
+        });
+      },
+      { root: el, threshold: 1, rootMargin: '1px' },
+    );
+    observer.observe(first);
+    if (last !== first) observer.observe(last);
+    return () => observer.disconnect();
+  }, [count, firstKey, lastKey]);
+
+  return (
+    <div className="ca-sessinsp-tree">
+      {came.length > 0 && (
+        <div ref={listRef} className={cx('ca-sessinsp-kids', more.start && 'more-start', more.end && 'more-end')} role="list" aria-label="What came of this session">
+          {came.map((line, i) => (
+            <div key={cameKey(line)} className={cx('ca-sessinsp-kid', (i < came.length - 1 || tree.folded.length > 0) && 'goes-on')} role="listitem">
+              {line.kind === 'kin' ? (
+                <KinRow kin={line.kin} now={now} onShow={onShowSession} onMenu={onSessionMenu} />
+              ) : line.kind === 'runs' ? (
+                <RunsRow runs={line.runs} now={now} onShow={onShowSession} />
+              ) : line.kind === 'starting' ? (
+                <StartingRow starting={line.starting} now={now} onShow={onShowStarting} onMenu={onStartingMenu} />
+              ) : (
+                <SideKinRow sessionKey={sessionKey} side={line.side} now={now} />
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {tree.folded.length > 0 && (
+        <button
+          type="button"
+          className={cx('ca-sessinsp-kids-more', came.length > 0 && 'has-above')}
+          aria-expanded={finished}
+          title={finished ? 'Hide what’s finished' : tree.folded.map(cameLineWords).join('\n')}
+          onClick={onToggleFinished}
+        >
+          <span className="ca-sessinsp-elbow" aria-hidden="true" />
+          <Icon name={finished ? 'chevron-up' : 'chevron-down'} size={11} />
+          {finished ? 'Hide finished' : `Show ${tree.folded.length} finished`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane, prs = [], onShowPr, onOpenPr, onPrMenu, todos, onShowTodo, lineage, schedule, onShowSchedule, bot, onBot, onShowSession, onSessionMenu, onShowStarting, onStartingMenu, onMenu, onSeen, actions, seenAbove, onKeep, keepTitle, onPopOut, poppedOut, onClose, closeTitle, renaming, onRename, device, back, maximized, onMaximize, compact, accountBelow, inMain, besideOpen }: SessionHeaderProps) {
   const [details, setDetails] = useState(false);
   const [allPrs, setAllPrs] = useState(false);
@@ -494,10 +593,8 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   const artifacts = s.artifacts ?? [];
   const browserTabs = s.browserTabs ?? [];
   const tasksShown = allTasks && (s.tasks?.length ?? 0) > 0;
-  // The latest started first: it's the one shown, and the rest open under it in the order they
-  // started, so the list holds still as they work (rendered in KinCard.tsx).
+  // Most recently active first, waiting on you above the rest (rendered in CameTree / KinCard.tsx).
   const tree = useMemo(() => cameTree(lineage), [lineage]);
-  const came = finished ? [...tree.shown, ...tree.folded] : tree.shown;
   const listed = useMemo(() => panelTodos(todos ?? []), [todos]);
   // The todo it's on: one in progress, else one still to do. Done and archived ones wait behind
   // "+N", or a count that says what they are.
@@ -607,29 +704,18 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
           {onClose && <Button variant="ghost" size="sm" icon="x" aria-label="Close" title={keysIn(closeTitle ?? 'Close: it leaves the desktop (⌘W)')} onClick={onClose} />}
         </div>
       </div>
-      {came.length + tree.folded.length > 0 && (
-        <div className="ca-sessinsp-kids" role="list" aria-label="What came of this session">
-          {came.map((line, i) => (
-            <div key={cameKey(line)} className={cx('ca-sessinsp-kid', (i < came.length - 1 || tree.folded.length > 0) && 'goes-on')} role="listitem">
-              {line.kind === 'kin' ? (
-                <KinRow kin={line.kin} now={now} onShow={onShowSession} onMenu={onSessionMenu} />
-              ) : line.kind === 'runs' ? (
-                <RunsRow runs={line.runs} now={now} onShow={onShowSession} />
-              ) : line.kind === 'starting' ? (
-                <StartingRow starting={line.starting} now={now} onShow={onShowStarting} onMenu={onStartingMenu} />
-              ) : (
-                <SideKinRow sessionKey={s.key} side={line.side} now={now} />
-              )}
-            </div>
-          ))}
-          {tree.folded.length > 0 && (
-            <button type="button" className="ca-sessinsp-kids-more" aria-expanded={finished} title={finished ? 'Hide what’s finished' : tree.folded.map(cameLineWords).join('\n')} onClick={() => setFinished(!finished)}>
-              <span className="ca-sessinsp-elbow" aria-hidden="true" />
-              <Icon name={finished ? 'chevron-up' : 'chevron-down'} size={11} />
-              {finished ? 'Hide finished' : `Show ${tree.folded.length} finished`}
-            </button>
-          )}
-        </div>
+      {tree.shown.length + tree.folded.length > 0 && (
+        <CameTree
+          sessionKey={s.key}
+          tree={tree}
+          finished={finished}
+          onToggleFinished={() => setFinished(!finished)}
+          now={now}
+          onShowSession={onShowSession}
+          onSessionMenu={onSessionMenu}
+          onShowStarting={onShowStarting}
+          onStartingMenu={onStartingMenu}
+        />
       )}
       <div className="ca-sessinsp-meta">
         {naming ? (
