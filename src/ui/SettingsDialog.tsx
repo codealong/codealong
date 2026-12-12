@@ -173,7 +173,7 @@ export function SettingsDialog({ section, onSection, focus, usage, training, mcp
       case 'sounds':
         return <SoundsPane cfg={cfg} names={view.sounds ?? []} disabled={!!broken} onSave={save} onError={setError} />;
       case 'routing':
-        return <RoutingPane cfg={cfg} disabled={!!broken} onSave={save} usage={usage} now={now} signIns={signIns ?? []} />;
+        return <RoutingPane cfg={cfg} disabled={!!broken} onSave={save} usage={usage} now={now} signIns={signIns ?? []} saveError={error} onClearError={() => setError(null)} />;
       case 'automation':
         return <AutomationPane cfg={cfg} disabled={!!broken} onSave={save} onReload={() => void load()} defaultPrompt={view.reviewPrompt ?? ''} usage={usage} now={now} lanes={lanes} teamFiles={teamFiles} focus={aim} />;
       case 'devices':
@@ -246,24 +246,19 @@ export function SettingsDialog({ section, onSection, focus, usage, training, mcp
                 </p>
               </div>
             )}
-            {error && view !== null && (
-              <p className="ca-form-error" role="alert">
-                {error}
-              </p>
-            )}
           </div>
         ) : (
           <div className={section === 'file' ? 'ca-settings-pane is-file' : 'ca-settings-pane'}>
             {gate}
             {paneOf(section)}
-            {error && section !== 'accounts' && section !== 'agents' && view !== null && (
-              <p className="ca-form-error" role="alert">
-                {error}
-              </p>
-            )}
           </div>
         )}
       </div>
+      {error && view !== null && (searching || (section !== 'accounts' && section !== 'agents')) && (
+        <p className="ca-settings-error ca-form-error" role="alert">
+          {error}
+        </p>
+      )}
     </Dialog>
   );
 }

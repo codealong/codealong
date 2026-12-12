@@ -50,7 +50,7 @@
       check('a percent picked saves to [routing] buffer', lastSave().routing.buffer === 10, JSON.stringify(lastSave().routing));
 
       button('Add routing group').click();
-      var form = await until(function () { return q('.ca-acct-form'); }, 5000, 'the new group form');
+      var form = await until(function () { return q('.ca-routingdlg'); }, 5000, 'the new group modal');
       type(q('input', form), 'overflow');
       button('Fallback', form).click();
       await until(function () { return /first account in the order below/.test(form.textContent); }, 5000, 'what Fallback does');
