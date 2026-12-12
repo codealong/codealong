@@ -11,7 +11,58 @@
         "terminalId": ""
       },
       "archivedRev": 0,
-      "bots": [],
+      "bots": [
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-1",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-1",
+          "nextAt": 5000,
+          "notes": "",
+          "past": [],
+          "paused": false,
+          "prompt": "",
+          "quiet": true,
+          "runs": [],
+          "slug": "b-1",
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        },
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-2",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-2",
+          "nextAt": 9000,
+          "notes": "",
+          "past": [],
+          "paused": false,
+          "prompt": "",
+          "quiet": true,
+          "runs": [],
+          "slug": "b-2",
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        }
+      ],
       "chatShortcut": "",
       "decisions": {
         "default": "jev",
@@ -477,7 +528,58 @@
           "terminalId": ""
         },
         "archivedRev": 0,
-        "bots": [],
+        "bots": [
+          {
+            "account": "",
+            "createdAt": 0,
+            "folder": "",
+            "freshAfter": "",
+            "id": "b-1",
+            "may": {
+              "send": true,
+              "start": true,
+              "wake": false
+            },
+            "n": 0,
+            "name": "Bot b-1",
+            "nextAt": 5000,
+            "notes": "",
+            "past": [],
+            "paused": false,
+            "prompt": "",
+            "quiet": true,
+            "runs": [],
+            "slug": "b-1",
+            "triggers": [],
+            "updatedAt": 0,
+            "waiting": 0
+          },
+          {
+            "account": "",
+            "createdAt": 0,
+            "folder": "",
+            "freshAfter": "",
+            "id": "b-2",
+            "may": {
+              "send": true,
+              "start": true,
+              "wake": false
+            },
+            "n": 0,
+            "name": "Bot b-2",
+            "nextAt": 9000,
+            "notes": "",
+            "past": [],
+            "paused": false,
+            "prompt": "",
+            "quiet": true,
+            "runs": [],
+            "slug": "b-2",
+            "triggers": [],
+            "updatedAt": 0,
+            "waiting": 0
+          }
+        ],
         "chatShortcut": "",
         "decisions": {
           "default": "jev",
@@ -946,7 +1048,58 @@
         "terminalId": ""
       },
       "archivedRev": 0,
-      "bots": [],
+      "bots": [
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-1",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-1",
+          "nextAt": 5000,
+          "notes": "",
+          "past": [],
+          "paused": false,
+          "prompt": "",
+          "quiet": true,
+          "runs": [],
+          "slug": "b-1",
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        },
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-2",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-2",
+          "nextAt": 9000,
+          "notes": "",
+          "past": [],
+          "paused": false,
+          "prompt": "",
+          "quiet": true,
+          "runs": [],
+          "slug": "b-2",
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        }
+      ],
       "chatShortcut": "",
       "decisions": {
         "default": "jev",
@@ -1453,7 +1606,58 @@
         "terminalId": ""
       },
       "archivedRev": 0,
-      "bots": [],
+      "bots": [
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-1",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-1",
+          "nextAt": 5000,
+          "notes": "",
+          "past": [],
+          "paused": false,
+          "prompt": "",
+          "quiet": true,
+          "runs": [],
+          "slug": "b-1",
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        },
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-2",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-2",
+          "nextAt": 9000,
+          "notes": "",
+          "past": [],
+          "paused": false,
+          "prompt": "",
+          "quiet": true,
+          "runs": [],
+          "slug": "b-2",
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        }
+      ],
       "chatShortcut": "",
       "decisions": {
         "default": "jev",
@@ -1959,7 +2163,58 @@
         "terminalId": ""
       },
       "archivedRev": 0,
-      "bots": [],
+      "bots": [
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-1",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-1",
+          "nextAt": 5000,
+          "notes": "",
+          "past": [],
+          "paused": false,
+          "prompt": "",
+          "quiet": true,
+          "runs": [],
+          "slug": "b-1",
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        },
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-2",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-2",
+          "nextAt": 9000,
+          "notes": "",
+          "past": [],
+          "paused": false,
+          "prompt": "",
+          "quiet": true,
+          "runs": [],
+          "slug": "b-2",
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        }
+      ],
       "chatShortcut": "",
       "decisions": {
         "default": "jev",
@@ -2534,7 +2789,58 @@
         "terminalId": ""
       },
       "archivedRev": 0,
-      "bots": [],
+      "bots": [
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-1",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-1",
+          "nextAt": 5000,
+          "notes": "",
+          "past": [],
+          "paused": false,
+          "prompt": "",
+          "quiet": true,
+          "runs": [],
+          "slug": "b-1",
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        },
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-2",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-2",
+          "nextAt": 9000,
+          "notes": "",
+          "past": [],
+          "paused": false,
+          "prompt": "",
+          "quiet": true,
+          "runs": [],
+          "slug": "b-2",
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        }
+      ],
       "chatShortcut": "",
       "decisions": {
         "default": "jev",
@@ -3081,7 +3387,58 @@
         "terminalId": ""
       },
       "archivedRev": 0,
-      "bots": [],
+      "bots": [
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-1",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-1",
+          "nextAt": 5000,
+          "notes": "",
+          "past": [],
+          "paused": false,
+          "prompt": "",
+          "quiet": true,
+          "runs": [],
+          "slug": "b-1",
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        },
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-2",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-2",
+          "nextAt": 12000,
+          "notes": "",
+          "past": [],
+          "paused": false,
+          "prompt": "",
+          "quiet": true,
+          "runs": [],
+          "slug": "b-2",
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        }
+      ],
       "chatShortcut": "",
       "decisions": {
         "default": "jev",
@@ -3549,6 +3906,33 @@
     },
     "push": {
       "base": 5,
+      "bots": [
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-2",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-2",
+          "nextAt": 12000,
+          "notes": "",
+          "past": [],
+          "paused": false,
+          "prompt": "",
+          "quiet": true,
+          "runs": [],
+          "slug": "b-2",
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        }
+      ],
       "fields": {
         "generatedAt": 6000
       },
@@ -3634,7 +4018,58 @@
         "terminalId": ""
       },
       "archivedRev": 0,
-      "bots": [],
+      "bots": [
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-1",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-1",
+          "nextAt": 5000,
+          "notes": "",
+          "past": [],
+          "paused": false,
+          "prompt": "",
+          "quiet": true,
+          "runs": [],
+          "slug": "b-1",
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        },
+        {
+          "account": "",
+          "createdAt": 0,
+          "folder": "",
+          "freshAfter": "",
+          "id": "b-2",
+          "may": {
+            "send": true,
+            "start": true,
+            "wake": false
+          },
+          "n": 0,
+          "name": "Bot b-2",
+          "nextAt": 12000,
+          "notes": "",
+          "past": [],
+          "paused": false,
+          "prompt": "",
+          "quiet": true,
+          "runs": [],
+          "slug": "b-2",
+          "triggers": [],
+          "updatedAt": 0,
+          "waiting": 0
+        }
+      ],
       "chatShortcut": "",
       "decisions": {
         "default": "jev",

@@ -3,7 +3,7 @@
 // push for a board other than the one a window has (one it missed, or one from before it
 // listened) can't be put together: the window reads the board whole instead.
 
-import type { Board, Lane, PrItem, ScheduleItem, Session, Todo } from './types';
+import type { Board, BotItem, Lane, PrItem, ScheduleItem, Session, Todo } from './types';
 
 /** A lane without its sessions. */
 type LaneHead = Omit<Lane, 'sessions'>;
@@ -14,7 +14,7 @@ export type BoardPush =
       rev: number;
       /** The board this changes. */
       base: number;
-      /** The board's own fields that changed, but its lanes, PRs, schedules and todos. */
+      /** The board's own fields that changed, but its lanes, PRs, schedules, todos and bots. */
       fields?: Partial<Board>;
       /** Fields the board no longer has. */
       gone?: string[];
@@ -28,17 +28,19 @@ export type BoardPush =
       sessions?: Record<string, Session[]>;
       /** Every PR's key, in order, when that changed. */
       prOrder?: string[];
-      /** PRs that changed; the schedules and todos below go the same way (windowfeed.rs `LISTS`). */
+      /** PRs that changed; the schedules, todos and bots below go the same way (windowfeed.rs `LISTS`). */
       prs?: PrItem[];
       scheduleOrder?: string[];
       schedules?: ScheduleItem[];
       todoOrder?: string[];
       todos?: Todo[];
+      botOrder?: string[];
+      bots?: BotItem[];
     };
 
 /** The board `push` makes of `prev`, or null when it can't be made from `prev` (it changes
- *  another board, or names a session, PR, schedule or todo `prev` doesn't have). Lanes, sessions,
- *  PRs, schedules and todos that didn't change are `prev`'s own objects. */
+ *  another board, or names a session, PR, schedule, todo or bot `prev` doesn't have). Lanes,
+ *  sessions, PRs, schedules, todos and bots that didn't change are `prev`'s own objects. */
 export function applyPush(prev: Board | null, push: BoardPush): Board | null {
   if ('full' in push) return push.full;
   if (!prev || (prev.rev ?? 0) !== push.base) return null;
@@ -46,12 +48,14 @@ export function applyPush(prev: Board | null, push: BoardPush): Board | null {
   const prs = listOf(prev.prs, push.prOrder, push.prs, (p) => p.key);
   const schedules = listOf(prev.schedules, push.scheduleOrder, push.schedules, (s) => s.id);
   const todos = listOf(prev.todos, push.todoOrder, push.todos, (t) => t.id);
-  if (!lanes || prs === null || schedules === null || todos === null) return null;
+  const bots = listOf(prev.bots, push.botOrder, push.bots, (b) => b.id);
+  if (!lanes || prs === null || schedules === null || todos === null || bots === null) return null;
   const next = { ...prev, ...push.fields, rev: push.rev, lanes };
   // A list the board doesn't have stays missing, not written in as undefined.
   if (prs) next.prs = prs;
   if (schedules) next.schedules = schedules;
   if (todos) next.todos = todos;
+  if (bots) next.bots = bots;
   for (const name of push.gone ?? []) delete (next as Record<string, unknown>)[name];
   return next;
 }
