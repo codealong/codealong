@@ -177,8 +177,8 @@ over all seven. Before changing one of them, read the file that names it below; 
   included, with `id`, `sessionId`, `state` and `cwd`: it and the folders agreed on all four. Each
   account's service answers for its own jobs alone, and which one a plain `claude` asks goes by
   the `CLAUDE_CONFIG_DIR` it inherits: from a shell that had another account's, `claude rm` found
-  no such job, so the command is run with its account's folder named, or with none for
-  `~/.claude` (`headless_env`).
+  no such job, so it's run with its account's folder named, or with none for `~/.claude`
+  (`account_command`), as `claude stop <job>` and a start with `--bg` are (`claude/start.rs`).
 
 ## Accounts
 

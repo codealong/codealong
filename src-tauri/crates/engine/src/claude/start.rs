@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::attachments::{self, Style};
+use crate::cleanup::AccountCommand;
 use crate::config::AccountCfg;
 use crate::model::{Harness, Session};
 
@@ -274,21 +275,24 @@ pub(crate) fn start_background(account: &AccountCfg, cwd: &Path, command: &str) 
 }
 
 /// Like `start_background`, with extra environment variables set on the shell that runs `command`.
+/// The account's folder is named whoever asks, an agent on another account too (`account_command`
+/// has why), and the job is no child of the session that asked.
 pub(super) fn start_background_env(account: &AccountCfg, cwd: &Path, command: &str, extra_env: &[(&str, &str)]) -> anyhow::Result<(String, Option<String>)> {
     use std::process::{Command, Stdio};
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
     let out_path = std::env::temp_dir().join(format!("codealong-bg-{}-{}.txt", std::process::id(), crate::start::new_session_id()));
     let out = std::fs::File::create(&out_path)?;
+    let (env, unset) = super::headless_env(&account.home_path());
     let mut cmd = Command::new(&shell);
     cmd.args(["-ilc", command])
         .current_dir(cwd)
-        .env_remove(crate::start::SESSION_VAR)
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
         .stderr(out);
-    for (k, v) in extra_env {
-        cmd.env(k, v);
+    for name in unset {
+        cmd.env_remove(name);
     }
+    cmd.envs(env).envs(extra_env.iter().copied());
     let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("couldn't start {shell}: {e}"))?;
     let started = Instant::now();
     let status = loop {
@@ -323,9 +327,9 @@ pub(super) fn start_background_env(account: &AccountCfg, cwd: &Path, command: &s
 /// `<account command> stop <job>` for a background job, its job read from its attach command.
 /// None for anything else, or a job id that isn't plain letters and digits, since it's typed
 /// into a shell.
-pub(super) fn stop_command(account: &crate::config::AccountCfg, attach: &str) -> Option<String> {
+pub(super) fn stop_command(account: &AccountCfg, attach: &str) -> Option<AccountCommand> {
     let (_, job) = attach.rsplit_once(" attach ")?;
-    (!job.is_empty() && job.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).then(|| format!("{} stop {job}", account.command()))
+    (!job.is_empty() && job.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).then(|| super::account_command(account, &format!("stop {job}")))
 }
 
 /// Forks session `from` (its ID, or its transcript's path quoted for the shell) into a new one
@@ -542,7 +546,7 @@ mod tests {
     #[test]
     fn stops_a_job_by_the_id_it_attaches_to() {
         let a = crate::config::AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        assert_eq!(stop_command(&a, "claude2 attach 6e07c149").as_deref(), Some("claude2 stop 6e07c149"));
+        assert_eq!(stop_command(&a, "claude2 attach 6e07c149").map(|c| c.command).as_deref(), Some("claude2 stop 6e07c149"));
         assert_eq!(stop_command(&a, "claude2 attach 6e07c149; rm -rf ~"), None);
         assert_eq!(stop_command(&a, "claude2 --resume 6e07c149"), None);
     }
@@ -793,6 +797,61 @@ mod tests {
         assert_eq!(background_session(&roster, "34b864ad").as_deref(), Some("34b864ad-b397-4f98-96fe-b06f41bb2653"));
         assert_eq!(background_session(&roster, "11111111"), None);
         assert_eq!(background_session(&roster, "99999999"), None);
+    }
+
+    /// Asked from a session of one account, as an agent's `codealong` is when no server answers, a
+    /// job still starts and stops on the account it's for. In a process of its own, started as
+    /// that session's shell would.
+    #[test]
+    fn a_job_starts_and_stops_on_its_own_account_whatever_session_asks() {
+        let Some(home) = std::env::var_os("CODEALONG_TEST_HOME").map(PathBuf::from) else {
+            let home = std::env::temp_dir().join(format!("codealong-job-account-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["claude::start::tests::a_job_starts_and_stops_on_its_own_account_whatever_session_asks", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .env("SHELL", "/bin/sh")
+                .env("CLAUDE_CONFIG_DIR", home.join(".claude-kestrel"))
+                .env("CLAUDE_CODE_SESSION_ID", "0f0f0f0f-asks")
+                .env("CLAUDE_CODE_CHILD_SESSION", "1")
+                .env(crate::start::SESSION_VAR, "claude:claude-kestrel:0f0f0f0f-asks")
+                .env_remove("XDG_CONFIG_HOME")
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(crate::util::home(), home, "never the real home folder");
+        // Stands in for `claude`: its service is the one in the folder it's told, and knows the
+        // jobs that folder's roster has.
+        let script = r#"folder="${CLAUDE_CONFIG_DIR-$HOME/.claude}"
+roster="$folder/daemon/roster.json"
+case "$1" in
+  --bg)
+    [ -z "${CLAUDE_CODE_SESSION_ID-}${CLAUDE_CODE_CHILD_SESSION-}${CODEALONG_SESSION-}" ] || { echo "a child of the session that asked"; exit 1; }
+    mkdir -p "$folder/daemon"
+    printf '{"workers":{"34b864ad":{"sessionId":"34b864ad-%s"}}}' "$EXTRA" > "$roster"
+    echo "backgrounded · 34b864ad" ;;
+  stop)
+    grep -qs "\"$2\"" "$roster" || { echo "No session matching '$2'" >&2; exit 1; }
+    rm "$roster" ;;
+esac
+"#;
+        std::fs::write(home.join("claude.sh"), script).unwrap();
+        let command = format!("sh {}", crate::util::sh_quote(&home.join("claude.sh").to_string_lossy()));
+        for folder in [".claude", ".claude-atlas"] {
+            let a = AccountCfg { name: "atlas".into(), harness: "claude".into(), home: home.join(folder).to_string_lossy().into_owned(), command: Some(command.clone()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+            let started = start_background_env(&a, &home, &format!("{command} --bg"), &[("EXTRA", "kept")]).map_err(|e| e.to_string());
+            assert_eq!(started, Ok(("34b864ad".into(), Some("34b864ad-kept".into()))), "started on {folder}");
+            let s = Session { attach_command: Some(format!("{command} attach 34b864ad")), ..Session::new(Harness::Claude, &a.name, "34b864ad-kept") };
+            crate::harness::of(&a).unwrap().stop(&crate::harness::Ctx { account: &a }, &s).unwrap();
+            assert!(!home.join(folder).join("daemon/roster.json").exists(), "stopped on {folder}");
+        }
+        std::fs::write(home.join("ran"), "").unwrap();
     }
 
     /// Starts a real background session on Haiku in a folder Claude Code trusts, checks that its
