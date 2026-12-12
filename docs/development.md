@@ -77,6 +77,23 @@ another checkout built them last (lib.rs `CHECKOUT`). Installing [`sccache`](htt
 non-incremental dependency crates (registry/git rlibs, C/C++ and assembly; not incremental
 workspace crates, proc-macros, or build scripts such as `libghostty-vt-sys`'s Zig build) on disk
 across `cargo clean`, `prune-target.sh`, and branch switches on the shared target folder.
+
+Builds of one profile queue on cargo's lock there (`Blocking waiting for file lock on build
+directory`), and that's wanted: a Mac with many agents runs short of processors and memory first,
+and more builds at once slow every one of them. So don't go around the queue with a target
+directory of your own (`CARGO_TARGET_DIR`), nor with a copy-on-write clone of the shared one
+(`cp -c -R` on APFS). A clone looks free, made in seconds with its blocks shared, but your builds
+then rewrite the workspace's crates, their incremental caches and every binary linked from them:
+one came to cost over 20 GB in two hours. `prune-target.sh` prunes the shared folder only, so a
+private one stays until someone deletes it. What to do about a long queue instead:
+
+- run the build in the background and go on with something that needs none;
+- ask cargo for less: `cargo test -p <crate> <name>` builds one crate's tests, not the workspace's;
+- commit, and have GitHub run every check with `scripts/land.sh --check`, which builds nothing here.
+
+A build that does need a folder of its own (two versions of the engine side by side, say) starts
+with a look at `df -h`, is the only one at the time, and is deleted as soon as it has served.
+
 Release builds take minutes and queue on one lock, so only `relaunch.sh` and `release.sh` make
 them; the engine the checks run is a debug build of your checkout, with its dependencies optimized
 (`scripts/engine.sh`, which builds the headless `codealong-engine` binary, `crates/engine/src/bin/codealong-engine.rs`, with no Tauri, WebKit or `dist/`). A landing builds nothing here: its checks run on GitHub (*Keeping main

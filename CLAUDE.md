@@ -164,10 +164,13 @@ scripts/{linux,windows}-vm.sh [test|build|run]  # a VM (Lima, QEMU) to build, te
 
 Every checkout and worktree builds into one directory, `codealong-target` next to the main
 checkout, so dependencies compile once and builds queue on cargo's lock (`scripts/target-dir.sh`,
-`docs/development.md` *Build and run*). Release builds are `relaunch.sh`'s and `release.sh`'s
-alone: every checkout's queue on that one lock and each takes minutes, so don't `cargo build
---release` to check a change. Use `scripts/engine.sh` (a debug build copied into
-`.preview/engine/codealong`) for snapshots and preview checks.
+`docs/development.md` *Build and run*). Don't build in a target directory of your own, nor in a
+clone of the shared one: each grows to tens of gigabytes, and nothing cleans it up while your
+session lives. Cargo's `Blocking waiting for file lock` is builds taking turns: wait it out in
+the background, or commit and have GitHub run the checks (`scripts/land.sh --check`). Release
+builds are `relaunch.sh`'s and `release.sh`'s alone: every checkout's queue on that one lock and
+each takes minutes, so don't `cargo build --release` to check a change. Use `scripts/engine.sh`
+(a debug build copied into `.preview/engine/codealong`) for snapshots and preview checks.
 
 Hand a change to the user with `scripts/relaunch.sh`: it waits its turn behind other relaunches,
 builds Codealong Dev (`src-tauri/tauri.dev.conf.json`, never the release Codealong app), quits
