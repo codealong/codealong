@@ -119,11 +119,14 @@ pub const ROUTE: &str = "route";
 /// Names a session (`key`, `name`) where its harness keeps its name. Macs before 2026-09-30
 /// refuse it as a request they don't know.
 pub const SESSION_RENAME: &str = "session-rename";
-/// Gives a session an emblem by hand (`params::Emblem`): an emoji, a picture, one drawn now from
-/// words (which takes a minute or so), or with `reset` the one its Mac gives it back; with none,
-/// only says what it shows. Answers `EmblemShown`. Macs before 2026-12-12 refuse it as a request
-/// they don't know.
+/// Gives a session an emblem by hand (`params::Emblem`): an emoji, a picture, or with `reset` the
+/// one its Mac gives it back; with none, only says what it shows. Answers `EmblemShown`. Macs
+/// before 2026-12-12 refuse it as a request they don't know.
 pub const SESSION_EMBLEM: &str = "session-emblem";
+/// Draws a session's emblem now and gives it the picture (`params::EmblemDraw`), which takes a
+/// minute or so and an image turn of the asked Mac's drawing account. Answers `EmblemShown`. Macs
+/// before 2026-12-12 refuse it as a request they don't know.
+pub const SESSION_EMBLEM_DRAW: &str = "session-emblem-draw";
 /// How a message sent to a session would reach it (`Way`), or null for one Codealong runs itself.
 /// Macs before 2026-09-30 refuse it as a request they don't know.
 pub const SESSION_WAY: &str = "session-way";
@@ -317,7 +320,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 74] = [
+pub const REQUESTS: [(&str, Reach); 75] = [
     (SESSION_PAGE, Reach::Read),
     (SESSION_NEWER, Reach::Read),
     (SESSION_TOOL_OUTPUT, Reach::Read),
@@ -351,8 +354,7 @@ pub const REQUESTS: [(&str, Reach); 74] = [
     (SESSION_OWN, Reach::Organize),
     (SESSION_ARCHIVE, Reach::Organize),
     (SESSION_RENAME, Reach::Organize),
-    // Only how it's shown, as its name is. A drawing spends an image turn of the drawing
-    // account's, as one the Mac draws for any session it's shown does.
+    // Only how it's shown, as its name is.
     (SESSION_EMBLEM, Reach::Organize),
     (SESSION_SUGGEST, Reach::Organize),
     (SESSION_TAG, Reach::Organize),
@@ -369,6 +371,8 @@ pub const REQUESTS: [(&str, Reach); 74] = [
     (SESSION_TASK_STOP, Reach::Control),
     // It runs what it's given in a shell, as you; the machine asked takes it only from a phone.
     (SESSION_RUN, Reach::Control),
+    // It runs the asked Mac's drawing account, on that account's usage, as a start does.
+    (SESSION_EMBLEM_DRAW, Reach::Control),
     (START, Reach::Control),
     (SESSION_FORK, Reach::Control),
     (SESSION_EDIT, Reach::Control),
@@ -1494,6 +1498,9 @@ mod tests {
         assert_eq!(reach(BOT_PAUSE), Some(Reach::Control));
         assert_eq!(reach(BOT_FRESH), Some(Reach::Control));
         assert_eq!(reach(BOT_DISMISS), Some(Reach::Control));
+        // A session's emblem is how it's shown, but a drawing runs the asked Mac's account.
+        assert_eq!(reach(SESSION_EMBLEM), Some(Reach::Organize));
+        assert_eq!(reach(SESSION_EMBLEM_DRAW), Some(Reach::Control));
         let mut names: Vec<&str> = REQUESTS.iter().map(|(m, _)| *m).collect();
         names.sort_unstable();
         names.dedup();

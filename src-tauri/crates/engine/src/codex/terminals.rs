@@ -187,14 +187,27 @@ pub(super) fn latest_day(sessions: &Path) -> Option<PathBuf> {
 pub(crate) const TERMINAL_UI: &str = "-c check_for_update_on_startup=false";
 
 /// A Codex command as a terminal can run it. Installing the Codex app doesn't put `codex` on the
-/// PATH, so a plain `codex` becomes the CLI inside the app when the PATH has none; a wrapper or
-/// alias of your own is left as you wrote it.
+/// PATH, so a plain `codex` becomes the CLI inside the app when the PATH has none, or when the
+/// app's is the newer (`appserver::newest_codex_binary`): an older CLI refuses the account's newer
+/// model. A wrapper or alias of your own is left as you wrote it, and so is a command that gives
+/// its own PATH.
 pub(crate) fn codex_cli(command: &str) -> String {
-    if with_program(command, "codex", "").is_none() || crate::detect::on_user_path("codex") {
+    // A test goes by made-up installations (`codex_cli_of`), not this machine's.
+    if crate::os::in_tests() || with_program(command, "codex", "").is_none() || crate::detect::codex_app_cli().is_none() {
         return command.to_string();
     }
-    let Some(cli) = crate::detect::codex_app_cli() else { return command.to_string() };
-    let quoted = crate::util::sh_quote(&cli.to_string_lossy());
+    let on_path = crate::detect::find_on_user_path("codex");
+    codex_cli_of(command, on_path.as_deref(), &super::appserver::newest_codex_binary())
+}
+
+/// `command` with `newest` in place of a plain `codex`, where that isn't the `codex` the PATH
+/// finds (`on_path`) anyway: `newest_codex_binary` says bare `codex` when the PATH's is the newer.
+fn codex_cli_of(command: &str, on_path: Option<&Path>, newest: &Path) -> String {
+    let same = |a: &Path, b: &Path| a == b || dunce::canonicalize(a).ok().zip(dunce::canonicalize(b).ok()).is_some_and(|(a, b)| a == b);
+    if crate::detect::sets_var(command, "PATH") || newest == Path::new("codex") || on_path.is_some_and(|p| same(p, newest)) {
+        return command.to_string();
+    }
+    let quoted = crate::util::sh_quote(&newest.to_string_lossy());
     with_program(command, "codex", &quoted).unwrap_or_else(|| command.to_string())
 }
 
@@ -270,6 +283,25 @@ mod tests {
         assert_eq!(p.get("app-thread"), Some(&3), "resumed by id, even one the app made");
         assert_eq!(p.get("from-app"), None);
         assert_eq!(p.get("stale"), None);
+    }
+
+    #[test]
+    fn a_terminal_runs_the_newest_codex() {
+        let brew = Path::new("/opt/homebrew/bin/codex");
+        let app = Path::new("/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex");
+        let in_app = "'/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'";
+        // The PATH's is the newer, or the only one: typed as it is, for the PATH to find.
+        assert_eq!(codex_cli_of("codex", Some(brew), Path::new("codex")), "codex");
+        // The app's is the newer, or the PATH has none.
+        assert_eq!(codex_cli_of("CODEX_HOME=~/.codex2 codex", Some(brew), app), format!("CODEX_HOME=~/.codex2 {in_app}"));
+        assert_eq!(codex_cli_of("codex", None, app), in_app);
+        // The PATH's is the app's.
+        assert_eq!(codex_cli_of("codex", Some(app), app), "codex");
+        // A wrapper of your own, and the install an account's command picked.
+        assert_eq!(codex_cli_of("my-codex --profile work", Some(brew), app), "my-codex --profile work");
+        assert_eq!(codex_cli_of("PATH=~/codex-nightly/bin:$PATH codex", Some(brew), app), "PATH=~/codex-nightly/bin:$PATH codex");
+        // A test never goes by this machine's.
+        assert_eq!(codex_cli("codex"), "codex");
     }
 
     #[test]

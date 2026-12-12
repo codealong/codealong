@@ -1334,13 +1334,18 @@ pub(super) fn session_emblem(c: &mut Client, a: EmblemArgs, json: bool) -> Resul
         }
         None => (None, None),
     };
-    let drawing = a.picture.draw.is_some();
-    if drawing && !json {
-        eprintln!("Drawing it: this takes a minute or so.");
-    }
-    let params = params::Emblem { emoji: a.emoji, picture, name, draw: a.picture.draw, reset: a.reset, ..Default::default() };
-    let wait = if drawing { crate::emblems::DRAW_WAIT.saturating_add(std::time::Duration::from_secs(20)) } else { server::WAIT };
-    let shown: api::EmblemShown = serde_json::from_value(c.act_within(api::SESSION_EMBLEM, &key, params, me, wait)?).context("reading what its Codealong answered")?;
+    // A drawing is a request of its own, which another Mac takes only with remote control on.
+    let answer = match a.picture.draw {
+        Some(words) => {
+            if !json {
+                eprintln!("Drawing it: this takes a minute or so.");
+            }
+            let words = crate::emblems::worded(Some(&words)).map(str::to_string);
+            c.act_within(api::SESSION_EMBLEM_DRAW, &key, params::EmblemDraw { words, ..Default::default() }, me, crate::emblems::DRAW_WAIT.saturating_add(std::time::Duration::from_secs(20)))?
+        }
+        None => c.act_within(api::SESSION_EMBLEM, &key, params::Emblem { emoji: a.emoji, picture, name, reset: a.reset, ..Default::default() }, me, server::WAIT)?,
+    };
+    let shown: api::EmblemShown = serde_json::from_value(answer).context("reading what its Codealong answered")?;
     let bot = c.session_anywhere(&key)?.and_then(|(s, _)| s.bot).map(|b| format!("{}{}", crate::bots::PREFIX, b.slug));
     let out = EmblemOut { session: key, emblem: shown.emblem, given: shown.given, bot };
     if json {

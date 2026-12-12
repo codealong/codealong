@@ -3900,7 +3900,9 @@ Commands:
               session wears its bot's face: set that with `bot edit --emoji`,
               `--picture` or `--draw`. With none of these it only says what the session
               shows. Any session may set any session's, on another of your machines too,
-              as `session rename` may. Prints what it shows now
+              as `session rename` may; drawing one for a session on another machine
+              needs remote control on there, since it runs that machine's drawing
+              account. Prints what it shows now
   rename      Name a session where its harness keeps names (Claude Code's /rename, a
               Codex thread's name, an OpenCode session's title), so the harness shows
               the name as Codealong does
@@ -4705,7 +4707,8 @@ takes its place until it's reset or set again. A helper shows the emblem of the 
 it works for until it's given one of its own. A bot's session wears its bot's face: set
 that with `bot edit --emoji`, `--picture` or `--draw`. With none of these it only says
 what the session shows. Any session may set any session's, on another of your machines
-too, as `session rename` may. Prints what it shows now
+too, as `session rename` may; drawing one for a session on another machine needs remote
+control on there, since it runs that machine's drawing account. Prints what it shows now
 
 Usage: codealong session emblem [OPTIONS] <KEY>
 

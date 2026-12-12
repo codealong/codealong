@@ -350,7 +350,19 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   "codealong"`; the app's thread list doesn't filter on originator for local threads.
 - The CLI inside the app bundle (0.158.0-alpha.2 in 26.924) can be older than the account's
   default model, which the API then refuses ("requires a newer version of Codex"); `-m` picks
-  another. A new folder asks to be trusted, then about new or changed hooks.
+  another. A new folder asks to be trusted, then about new or changed hooks. On a ChatGPT sign-in
+  an older CLI warns it has no metadata for the model and then fails with "The '<model>' model is
+  not supported when using Codex with a ChatGPT account": the same one-line `codex exec` on
+  `~/.codex`, set to `gpt-6.3-astra`, answered on Homebrew's 0.177.3 and failed so on the app's
+  0.171.0-alpha.13.2 and Codex.app's 0.152.1 (2026-12-12), so every emblem drawing failed while
+  the app lagged. Either copy can be the older, as each updates on its own. What runs a turn of
+  Codealong's own (a drawing, a side conversation, a terminal UI it opens) goes on the newer of
+  the app's CLI and the PATH's by `--version` (`codex-cli 0.177.3`), asked again after five
+  minutes: `codex/appserver.rs` (`newest_codex_binary`, `pick_newest_binary`),
+  `codex/terminals.rs` (`codex_cli`). The limit-reset read tries the PATH's first and falls back
+  (`codex/resets.rs` `clis`). Both the app (26.1120) and the cask lay their CLI out with a
+  `codex-package.json` beside its `bin` (`layoutVersion`, `version`, `entrypoint`), which says
+  the version without running it; Codex.app's older single `Resources/codex` has none.
 - The models an account offers, as its `/model` picker lists them, and the effort levels:
   `codex/models.rs` (`listed`, `EFFORTS`). Codex fetches the list for the account into
   `<CODEX_HOME>/models_cache.json` (`fetched_at`, `etag`, `client_version` of the client that
@@ -476,8 +488,11 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   2026-09-28). Codealong doesn't read it yet.
 - Actions (archiving, naming, making a thread) go through an app-server of Codealong's own, a
   short-lived `<the app's CLI> app-server --listen stdio://` with `CODEX_HOME` set, never the
-  CLI's daemon: `codex/appserver.rs` (header, `codex_binary`, `with_server`, `serve`). `codex
-  app-server generate-json-schema --out <dir>` dumps the protocol. Logs:
+  CLI's daemon: `codex/appserver.rs` (header, `codex_binary`, `with_server`, `serve`). The app's
+  CLI, "so the protocol matches the app's own" (since the first archive, 2026-09-24), for what the
+  app reads back as it was written: its queue (`thread/queue/*`, experimental), a thread made for
+  it to run, archives, names, hooks trusted. None of those runs a model; turns go on the newer CLI
+  (above). `codex app-server generate-json-schema --out <dir>` dumps the protocol. Logs:
   `~/Library/Logs/com.openai.codex/`. Your own app-server can't archive a thread the app has
   loaded ("thread … already has an active writer"), nor one codex-acp holds for a session
   Codealong runs, even after its `session/close`; codex-acp's `session/delete` archives it

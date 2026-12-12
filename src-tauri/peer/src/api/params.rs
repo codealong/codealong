@@ -232,9 +232,8 @@ pub struct Rename {
 
 /// `session-emblem`: what the session is given, at most one of them, or none to say what it shows.
 /// `emoji` is any one emoji; `picture` a PNG made small already, as base64, which the device asked
-/// reads again before it keeps it, with what it shows in `name`; `draw` words to draw a picture
-/// of, or empty for what the session works on (the words it was last drawn as, where it was);
-/// `reset` puts back the one Codealong gives it.
+/// reads again before it keeps it, with what it shows in `name`; `reset` puts back the one
+/// Codealong gives it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct Emblem {
@@ -246,10 +245,19 @@ pub struct Emblem {
     pub picture: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub draw: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reset: bool,
+}
+
+/// `session-emblem-draw`: `words` to draw a picture of, or none for what the session works on
+/// (the words it was last drawn as, where it was).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct EmblemDraw {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
 }
 
 /// `session-suggest`: the replies, in place of any it had; none takes them away. `picks`
