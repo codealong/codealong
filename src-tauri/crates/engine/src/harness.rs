@@ -1167,7 +1167,7 @@ pub trait Adapter: Sync {
     /// The commands that drop what the harness keeps of the background jobs that held the
     /// worktree at `path`, to run once it's gone (Claude Code's `claude rm <job>`): their
     /// conversations stay.
-    fn forget_worktree(&self, _ctx: &Ctx, _path: &Path) -> Vec<String> {
+    fn forget_worktree(&self, _ctx: &Ctx, _path: &Path) -> Vec<crate::cleanup::AccountCommand> {
         Vec::new()
     }
 
