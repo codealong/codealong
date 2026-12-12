@@ -577,6 +577,11 @@ pub fn run(program: &str, args: &[&str], cwd: Option<&Path>, timeout: Duration) 
 
 /// `run`, with `unset` left out of the program's environment.
 pub fn run_without(program: &str, args: &[&str], cwd: Option<&Path>, unset: &[&str], timeout: Duration) -> Result<String> {
+    run_with(program, args, cwd, &[], unset, timeout)
+}
+
+/// `run`, with `env` added to the program's environment and `unset` left out of it.
+pub fn run_with(program: &str, args: &[&str], cwd: Option<&Path>, env: &[(String, String)], unset: &[&str], timeout: Duration) -> Result<String> {
     #[cfg(any(test, feature = "in-tests"))]
     if let Some(answer) = stand_in::run(program, args, None, timeout) {
         return answer;
@@ -585,6 +590,9 @@ pub fn run_without(program: &str, args: &[&str], cwd: Option<&Path>, unset: &[&s
     cmd.args(args);
     for name in unset {
         cmd.env_remove(name);
+    }
+    for (name, value) in env {
+        cmd.env(name, value);
     }
     let o = drive(cmd, program, None, timeout, false)?;
     if o.ok {

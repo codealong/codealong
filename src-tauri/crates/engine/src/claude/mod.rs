@@ -1282,8 +1282,8 @@ impl crate::harness::Adapter for ClaudeCode {
 
     /// `claude rm <job>` for each background job whose record names the worktree: once the
     /// folder is gone it drops the job's state and keeps its transcript (2.1.296).
-    fn forget_worktree(&self, ctx: &crate::harness::Ctx, path: &Path) -> Vec<String> {
-        teardown::jobs_in(&ctx.account.home_path(), path).into_iter().map(|job| format!("{} rm {job}", ctx.account.command())).collect()
+    fn forget_worktree(&self, ctx: &crate::harness::Ctx, path: &Path) -> Vec<crate::cleanup::AccountCommand> {
+        teardown::jobs_in(&ctx.account.home_path(), path).into_iter().map(|job| teardown::forget(ctx.account, &job)).collect()
     }
 
     /// Trusts the folder for the account (`trust_folder`): Claude Code stops a new session at

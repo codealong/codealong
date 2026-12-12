@@ -74,6 +74,26 @@ pub struct Hook {
     pub timeout: Duration,
 }
 
+/// A harness's own command on one of your accounts (Claude Code's `claude rm <job>`), run through
+/// a login shell as a start is: the account's command can be an alias. `env` and `unset` say
+/// which account it reaches, whatever the process asking was started with: an agent's shell names
+/// its own account's folder (`CLAUDE_CONFIG_DIR`), and a plain `claude` would take it for another
+/// account's job.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AccountCommand {
+    pub command: String,
+    pub env: Vec<(String, String)>,
+    pub unset: Vec<&'static str>,
+}
+
+impl AccountCommand {
+    /// What it printed, or why it failed: its own reason, after whatever the shell's startup said.
+    pub fn run(&self, wait: Duration) -> Result<String, String> {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+        procs::run_with(&shell, &["-ilc", &self.command], None, &self.env, &self.unset, wait).map_err(|e| last_line(&e.to_string()).to_string())
+    }
+}
+
 /// What removing a worktree would do, as it stands now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
@@ -108,7 +128,7 @@ pub struct Plan {
     /// the PR merged it, and something may move the branch while the folder goes.
     pub merged: Option<String>,
     /// The harness's commands for background jobs that held it.
-    pub after: Vec<String>,
+    pub after: Vec<AccountCommand>,
     /// Why Delete worktree won't take it even so (`board::delete_refused`).
     pub refused: Option<String>,
     /// What only it has, which Delete worktree would throw away; None when git couldn't read it.
@@ -133,7 +153,7 @@ impl Plan {
         } else {
             steps.extend(self.hooks.iter().map(|h| format!("(in {main}) {}", h.command)));
         }
-        steps.extend(self.after.iter().cloned());
+        steps.extend(self.after.iter().map(|c| c.command.clone()));
         steps
     }
 
@@ -150,7 +170,7 @@ impl Plan {
         if let (Some(branch), true) = (&self.branch, self.branch_goes) {
             steps.push(format!("git -C {main} branch -D {branch}"));
         }
-        steps.extend(self.after.iter().cloned());
+        steps.extend(self.after.iter().map(|c| c.command.clone()));
         steps
     }
 }
@@ -228,7 +248,7 @@ pub fn plan(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Conf
     let unlock = lock.is_some() && !held;
     let ends_first = claude.map(|(pid, _)| pid).or_else(|| ending_pid.filter(|_| crate::worktree::is_tracked(&lane.path))).filter(|pid| Some(*pid) == ending_pid);
     let (hooks, skipped) = teardown(cfg, &main, &path);
-    let mut after: Vec<String> = Vec::new();
+    let mut after: Vec<AccountCommand> = Vec::new();
     for account in &cfg.accounts {
         let Some(adapter) = harness::of(account) else { continue };
         for command in adapter.forget_worktree(&Ctx { account }, &path) {
@@ -759,8 +779,8 @@ fn after_gone(plan: &Plan, mut said: String, mut partly: bool) -> Gone {
     crate::worktree::forget(&plan.path);
     let mut kept_jobs = Vec::new();
     for command in &plan.after {
-        if let Err(e) = login_shell(command) {
-            kept_jobs.push(format!("`{command}` failed: {}", last_line(&e)));
+        if let Err(e) = command.run(COMMAND_WAIT) {
+            kept_jobs.push(format!("`{}` failed: {e}", command.command));
         }
     }
     match (plan.after.len(), kept_jobs.is_empty()) {
@@ -888,13 +908,6 @@ pub(crate) fn own_lane<'a>(lanes: &'a [Lane], s: &Session) -> Option<&'a Lane> {
     lanes.iter().find(|l| l.device.is_none() && (Path::new(&l.path) == own || real.as_deref().is_some_and(|r| dunce::canonicalize(&l.path).is_ok_and(|p| p == r))))
 }
 
-/// Runs a harness's command through a login shell, as a start does: the account's command can be
-/// an alias. Its own reason when it fails, after whatever the shell's startup printed.
-fn login_shell(command: &str) -> Result<String, String> {
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-    procs::run(&shell, &["-ilc", command], None, COMMAND_WAIT).map_err(|e| e.to_string())
-}
-
 /// What a command said last, which is why it failed.
 fn last_line(text: &str) -> &str {
     text.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("it failed")
@@ -921,7 +934,7 @@ mod tests {
             skipped: None,
             branch_goes: true,
             merged: None,
-            after: vec!["claude rm 1df9ebbd".into()],
+            after: vec![AccountCommand { command: "claude rm 1df9ebbd".into(), env: vec![], unset: vec![] }],
             refused: None,
             lost: None,
             used: 0,

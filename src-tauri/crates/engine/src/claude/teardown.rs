@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::cleanup::Hook;
+use crate::cleanup::{AccountCommand, Hook};
+use crate::config::AccountCfg;
 
 /// How long a hook that names no `timeout` of its own runs before it's stopped, as Claude Code
 /// gives a command hook.
@@ -72,6 +73,15 @@ pub fn jobs_in(home: &Path, path: &Path) -> Vec<String> {
     jobs
 }
 
+/// `claude rm <job>` on `account`, whose service has to be the one asked: each account's knows its
+/// own jobs alone, and which one a plain `claude` reaches goes by the `CLAUDE_CONFIG_DIR` it
+/// inherits ("No session matching '<job>'", 2.1.346). So its folder is named, or for `~/.claude`
+/// taken off (`headless_env`).
+pub fn forget(account: &AccountCfg, job: &str) -> AccountCommand {
+    let (env, unset) = super::headless_env(&account.home_path());
+    AccountCommand { command: format!("{} rm {job}", account.command()), env, unset }
+}
+
 /// The worktree a job's record says it holds.
 fn worktree_of(bytes: &[u8]) -> Option<PathBuf> {
     let v: Value = serde_json::from_slice(bytes).ok()?;
@@ -92,6 +102,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join(".claude")).unwrap();
         dunce::canonicalize(&dir).unwrap()
+    }
+
+    fn account(home: &Path, command: Option<String>) -> AccountCfg {
+        AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }
     }
 
     #[test]
@@ -117,6 +131,39 @@ mod tests {
         std::fs::write(main.join(".claude/settings.local.json"), r#"{"disableAllHooks":true}"#).unwrap();
         assert!(remove_hooks(&main, &wt).is_empty());
         let _ = std::fs::remove_dir_all(&main);
+    }
+
+    /// Run from a session of one account, as an agent's `codealong worktree remove` is when no
+    /// server answers, `claude rm` still reaches the account whose job it is. In a process of its
+    /// own, started as that session's shell would.
+    #[test]
+    fn a_job_is_removed_on_its_own_account_whatever_session_asks() {
+        let Some(home) = std::env::var_os("CODEALONG_TEST_HOME").map(PathBuf::from) else {
+            let home = scratch("forget");
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["claude::teardown::tests::a_job_is_removed_on_its_own_account_whatever_session_asks", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .env("SHELL", "/bin/sh")
+                .env("CLAUDE_CONFIG_DIR", home.join(".claude-kestrel"))
+                .env_remove("XDG_CONFIG_HOME")
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(crate::util::home(), home, "never the real home folder");
+        // Stands in for `claude`: says which account's folder it was told, and what to do.
+        let claude = format!("sh {}", crate::util::sh_quote(&home.join("claude.sh").to_string_lossy()));
+        std::fs::write(home.join("claude.sh"), "printf '%s: %s' \"${CLAUDE_CONFIG_DIR-none}\" \"$*\"\n").unwrap();
+        let on = |folder: &str| {
+            forget(&account(&home.join(folder), Some(claude.clone())), "1df9ebbd").run(Duration::from_secs(30))
+        };
+        assert_eq!(on(".claude"), Ok("none: rm 1df9ebbd".into()));
+        assert_eq!(on(".claude-atlas"), Ok(format!("{}: rm 1df9ebbd", home.join(".claude-atlas").display())));
+        std::fs::write(home.join("ran"), "").unwrap();
     }
 
     #[test]
