@@ -101,7 +101,7 @@ and `cargo test -p codealong-terminals` (2026-12-05). How to take a newer revisi
   (`proc_listchildpids`, `proc_pid_rusage`, whose CPU times arm64 counts in clock ticks:
   `mach_timebase_info`, os/procs/macos.rs `tree`). A run's terminal is raw throughout: `script`
   puts its own terminal in raw mode, so the outer terminal's modes say nothing of the command's.
-- The `libghostty-vt-sys` build script clones Ghostty into its `OUT_DIR` and runs `zig build
+- With `vendored` enabled (opt-in since `d7ee10a`), the `libghostty-vt-sys` build script downloads Ghostty's source tarball into its `OUT_DIR` (SHA-256 verified) and runs `zig build
   -Demit-lib-vt`, Debug in a cargo build whose profile has debug info, else ReleaseFast; across
   targets it passes `-Dtarget` (x86_64 macOS builds from an arm64 Mac, 2026-11-03).
 
