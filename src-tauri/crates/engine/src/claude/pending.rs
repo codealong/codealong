@@ -155,19 +155,81 @@ pub(super) fn app_pending(ctx: &crate::harness::Ctx, s: &crate::model::Session) 
     })
 }
 
-/// The message a live session holds for you, while Claude Code's own record of it says it waits
-/// on a prompt, with that record. A call made since, in a session that asks about calls, may be
-/// what the prompt is for, so then it's none.
-pub(super) fn waiting_hold(a: &ClaudeCode, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<(Held, RegistryEntry)> {
-    let reg = registry_of(&ctx.account.home_path(), s.pid?).filter(|r| r.session_id == s.id && r.waits_on(PERMISSION_PROMPT))?;
-    let path = record(a, ctx, s).ok()?;
-    let held = held_in(&path)?;
-    let page = crate::transcript::file_page(&path, conversation_items, None, 40).ok()?;
-    let call_since = crate::transcript::open_tools(&page.items).last().is_some_and(|c| c.at > held.at);
-    if call_since && permission_mode(Some(&reg), std::slice::from_ref(&path)).as_deref() != Some("bypassPermissions") {
+/// A held cross-session message waiting for the user: either parsed from the transcript (`Held`),
+/// or read directly off the terminal screen (`ScreenHeld`) when the transcript missed it or when
+/// multiple messages are queued and the terminal shows which one comes first.
+pub(super) enum WaitingHold {
+    Transcript(Held),
+    Screen { id: String, screen: held::ScreenHeld, count: u32 },
+}
+
+impl WaitingHold {
+    fn id(&self) -> &str {
+        match self {
+            Self::Transcript(h) => &h.id,
+            Self::Screen { id, .. } => id,
+        }
+    }
+
+    fn from(&self) -> &str {
+        match self {
+            Self::Transcript(h) => &h.from,
+            Self::Screen { screen, .. } => &screen.from,
+        }
+    }
+
+    /// Whether pressing Deliver/Deny keys targets an unambiguous message: true when only one
+    /// message is held, or when the terminal screen showed which message is up first.
+    fn single_target(&self) -> bool {
+        match self {
+            Self::Transcript(h) => h.count <= 1,
+            Self::Screen { .. } => true,
+        }
+    }
+}
+
+/// Stable id for a held message read off the terminal screen: ties the registry's wait timestamp
+/// to the sender and preview shown on screen so an answer never hits a different message.
+fn screen_hold_id(reg: &RegistryEntry, sh: &held::ScreenHeld) -> String {
+    use sha2::{Digest, Sha256};
+    let hash: String = Sha256::digest(format!("{}\n{}", sh.from, sh.preview).as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!("screen:{}:{hash}", reg.status_updated_at.unwrap_or(0))
+}
+
+/// Reads an active "Held message from another session" dialog off the terminal screen for non-bg
+/// sessions whose terminal supports screen reads (Rex, tmux, Codealong terminals).
+fn screen_hold(reg: &RegistryEntry, s: &crate::model::Session) -> Option<held::ScreenHeld> {
+    if reg.kind.as_deref() == Some("bg") {
         return None;
     }
-    Some((held, reg))
+    let screen = crate::launch::screen_of(reg.pid, Path::new(&s.cwd)).ok().flatten()?;
+    held::from_screen(&screen)
+}
+
+/// The message a live session holds for you, while Claude Code's own record of it says it waits
+/// on a prompt, with that record. A call made since, in a session that asks about calls, may be
+/// what the prompt is for, so then the transcript entry is ignored. Falls back to reading the
+/// terminal screen when the transcript has no held entry or when multiple messages are queued so
+/// Codealong knows which message is up first.
+pub(super) fn waiting_hold(a: &ClaudeCode, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<(WaitingHold, RegistryEntry)> {
+    let reg = registry_of(&ctx.account.home_path(), s.pid?).filter(|r| r.session_id == s.id && r.waits_on(PERMISSION_PROMPT))?;
+    let transcript_held = record(a, ctx, s).ok().and_then(|path| {
+        let held = held_in(&path)?;
+        let page = crate::transcript::file_page(&path, conversation_items, None, 40).ok()?;
+        let call_since = crate::transcript::open_tools(&page.items).last().is_some_and(|c| c.at > held.at);
+        if call_since && permission_mode(Some(&reg), std::slice::from_ref(&path)).as_deref() != Some("bypassPermissions") {
+            return None;
+        }
+        Some(held)
+    });
+    if transcript_held.as_ref().is_none_or(|h| h.count > 1) {
+        if let Some(sh) = screen_hold(&reg, s) {
+            let id = screen_hold_id(&reg, &sh);
+            let count = transcript_held.map_or(1, |h| h.count);
+            return Some((WaitingHold::Screen { id, screen: sh, count }, reg));
+        }
+    }
+    transcript_held.map(|h| (WaitingHold::Transcript(h), reg))
 }
 
 /// A held message Codealong sent, as the session's conversation will show it once it's delivered
@@ -178,30 +240,50 @@ pub(super) fn held_as_shown(sent: String) -> (String, Option<String>) {
     (crate::send::from_an_agent(&sent).map_or_else(|| sent.clone(), String::from), from_key)
 }
 
-/// A held message as the panel shows it: all of it when Codealong sent it, else the first line
-/// Claude Code kept.
-pub(super) fn held_pending(ctx: &crate::harness::Ctx, s: &crate::model::Session, held: &Held, reg: &RegistryEntry) -> crate::harness::Pending {
-    let kept = || match &held.more {
-        Some(more) => format!("{}…\n\n({more} in all; its first line is all that's on record here.)", held.preview),
-        None => held.preview.clone(),
+/// A held message as the panel shows it: all of it when Codealong sent it, else the preview from
+/// the transcript or terminal screen.
+pub(super) fn held_pending(ctx: &crate::harness::Ctx, s: &crate::model::Session, hold: &WaitingHold, reg: &RegistryEntry) -> crate::harness::Pending {
+    held_pending_with(ctx, s, hold, cannot_press(ctx, reg))
+}
+
+fn held_pending_with(ctx: &crate::harness::Ctx, s: &crate::model::Session, hold: &WaitingHold, press_err: Option<String>) -> crate::harness::Pending {
+    let (label, input, from_key, cannot) = match hold {
+        WaitingHold::Transcript(held) => {
+            let kept = || match &held.more {
+                Some(more) => format!("{}…\n\n({more} in all; its first line is all that's on record here.)", held.preview),
+                None => held.preview.clone(),
+            };
+            let (input, from_key) = match held::sent_text(&s.key, held).map(held_as_shown) {
+                Some((text, from_key)) => (Some(text), from_key),
+                None => ((!held.preview.is_empty()).then(kept), None),
+            };
+            let cannot = if held.count > 1 { Some(format!("It holds {} messages, and only where it runs shows which comes first.", held.count)) } else { press_err };
+            // Several: the line names the latest, and the terminal shows the oldest first.
+            let label = if held.count > 1 { format!("{} messages, the latest from {}", held.count, held.from) } else { format!("From {}", held.from) };
+            (label, input, from_key, cannot)
+        }
+        WaitingHold::Screen { screen, count, .. } => {
+            let (input, from_key) = match held::sent_text_by_preview(&s.key, &screen.first_line).map(held_as_shown) {
+                Some((text, from_key)) => (Some(text), from_key),
+                None => ((!screen.preview.is_empty()).then(|| screen.preview.clone()), None),
+            };
+            let label = if *count > 1 { format!("From {} ({count} held)", screen.from) } else { format!("From {}", screen.from) };
+            (label, input, from_key, press_err)
+        }
     };
-    let (input, from_key) = match held::sent_text(&s.key, held).map(held_as_shown) {
-        Some((text, from_key)) => (Some(text), from_key),
-        None => ((!held.preview.is_empty()).then(kept), None),
-    };
-    let cannot = if held.count > 1 { Some(format!("It holds {} messages, and only where it runs shows which comes first.", held.count)) } else { cannot_press(ctx, reg) };
+    let always = cannot.is_none() && held::inbound_locked_by(&ctx.account.home_path(), Path::new(&s.cwd)).is_none();
+    let always_rule = always.then(|| format!("Always deliver messages from other sessions on {} (sets crossSessionInbound to \"accept\" in its settings.json).", ctx.account.name));
     crate::harness::Pending {
-        id: format!("{HELD_ID}{}", held.id),
-        // Several: the line names the latest, and the terminal shows the oldest first.
-        label: if held.count > 1 { format!("{} messages, the latest from {}", held.count, held.from) } else { format!("From {}", held.from) },
+        id: format!("{HELD_ID}{}", hold.id()),
+        label,
         input,
         cannot,
-        always: false,
+        always,
         no_once: false,
         plan: false,
         message: true,
         from_key,
-        always_rule: None,
+        always_rule,
         questions: Vec::new(),
         terminal: None,
         exiting: false,
@@ -229,46 +311,79 @@ pub(super) fn cannot_press(ctx: &crate::harness::Ctx, reg: &RegistryEntry) -> Op
     }
 }
 
-/// Delivers or denies the message a session holds, by its dialog's keys: End then Return picks
-/// Deliver wherever the focus is (its choices wrap), and Escape denies. Only while it's the only
-/// one held, since denying one leaves nothing on record to say which comes next.
+/// Sends `keys` to a session's held-message dialog (background daemon or terminal tab).
+fn press_held_keys(home: &Path, s: &crate::model::Session, reg: &RegistryEntry, keys: &[crate::launch::Key]) -> anyhow::Result<()> {
+    if reg.kind.as_deref() == Some("bg") {
+        let job = reg.job_id.as_deref().ok_or_else(|| anyhow::anyhow!("Claude Code didn't record which job it is."))?;
+        let socket = daemon_socket(home).ok_or_else(|| anyhow::anyhow!("Its account's background service isn't running."))?;
+        let writes: Vec<&[u8]> = keys.iter().map(|k| k.typed().as_bytes()).collect();
+        return daemon_type(&socket, &home.join("daemon/control.key"), job, &writes);
+    }
+    let Some(host) = crate::launch::terminal_host(reg.pid, Path::new(&s.cwd))? else {
+        anyhow::bail!("It isn't in a terminal Codealong can press keys in ({}). Open it to answer.", crate::launch::presses_keys_in());
+    };
+    for key in keys {
+        crate::launch::press_key(&host, *key)?;
+    }
+    Ok(())
+}
+
+/// Waits briefly for Claude Code's settings watcher to release the held dialog after writing
+/// `crossSessionInbound: "accept"`; returns `true` once the registry is no longer waiting on a
+/// permission prompt.
+fn waited_for_release(home: &Path, pid: u32) -> bool {
+    for _ in 0..8 {
+        if !registry_of(home, pid).is_some_and(|r| r.waits_on(PERMISSION_PROMPT)) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    !registry_of(home, pid).is_some_and(|r| r.waits_on(PERMISSION_PROMPT))
+}
+
+/// Delivers, always-delivers, or denies the message a session holds: End then Return picks
+/// Deliver wherever the focus is (its choices wrap), Escape denies, and Always sets
+/// `crossSessionInbound` to `"accept"` in the account's `settings.json` (falling back to pressing
+/// Deliver if the running session didn't auto-release from the settings reload).
 pub(super) fn answer_held(a: &ClaudeCode, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str, answer: crate::harness::Answer) -> anyhow::Result<String> {
     use crate::launch::Key;
-    let Some((held, reg)) = waiting_hold(a, ctx, s) else {
+    let Some((hold, reg)) = waiting_hold(a, ctx, s) else {
         anyhow::bail!("It isn't holding a message for you any more.");
     };
-    if held.id != id {
-        anyhow::bail!("It holds another message now, from {}. Look again before answering.", held.from);
-    }
-    if held.count > 1 {
-        anyhow::bail!("It holds {} messages, and only where it runs shows which comes first. Answer them there.", held.count);
+    if hold.id() != id {
+        anyhow::bail!("It holds another message now, from {}. Look again before answering.", hold.from());
     }
     // A call the plugin's hook handed over has its prompt up in front of this one.
     if asks::of_session(&s.id).is_some() {
         anyhow::bail!("It's asking you about something else first. Answer that, then this.");
     }
+    let home = ctx.account.home_path();
+    if answer == crate::harness::Answer::Always {
+        if let Some(who) = held::inbound_locked_by(&home, Path::new(&s.cwd)) {
+            anyhow::bail!("Can't turn on Always deliver here: {who} holds cross-session messages.");
+        }
+        held::accept_inbound(&home)?;
+        if !waited_for_release(&home, reg.pid) && hold.single_target() {
+            press_held_keys(&home, s, &reg, &[Key::End, Key::Return])?;
+        }
+        return Ok(format!("Always deliver is on for {} (crossSessionInbound: \"accept\").", ctx.account.name));
+    }
+    if !hold.single_target() {
+        let count = match &hold {
+            WaitingHold::Transcript(h) => h.count,
+            WaitingHold::Screen { count, .. } => *count,
+        };
+        anyhow::bail!("It holds {count} messages, and only where it runs shows which comes first. Answer them there.");
+    }
     let keys: &[Key] = match answer {
         crate::harness::Answer::Allow => &[Key::End, Key::Return],
         crate::harness::Answer::Deny => &[Key::Escape],
-        crate::harness::Answer::Always => anyhow::bail!("A held message is delivered or denied one at a time."),
+        crate::harness::Answer::Always => unreachable!(),
     };
-    if reg.kind.as_deref() == Some("bg") {
-        let home = ctx.account.home_path();
-        let job = reg.job_id.as_deref().ok_or_else(|| anyhow::anyhow!("Claude Code didn't record which job it is."))?;
-        let socket = daemon_socket(&home).ok_or_else(|| anyhow::anyhow!("Its account's background service isn't running."))?;
-        let writes: Vec<&[u8]> = keys.iter().map(|k| k.typed().as_bytes()).collect();
-        daemon_type(&socket, &home.join("daemon/control.key"), job, &writes)?;
-    } else {
-        let Some(host) = crate::launch::terminal_host(reg.pid, Path::new(&s.cwd))? else {
-            anyhow::bail!("It isn't in a terminal Codealong can press keys in ({}). Open it to answer.", crate::launch::presses_keys_in());
-        };
-        for key in keys {
-            crate::launch::press_key(&host, *key)?;
-        }
-    }
+    press_held_keys(&home, s, &reg, keys)?;
     Ok(match answer {
-        crate::harness::Answer::Deny => format!("Denied the message from {}; Claude Code tells its sender it was declined.", held.from),
-        _ => format!("Delivered the message from {}.", held.from),
+        crate::harness::Answer::Deny => format!("Denied the message from {}; Claude Code tells its sender it was declined.", hold.from()),
+        _ => format!("Delivered the message from {}.", hold.from()),
     })
 }
 
@@ -467,4 +582,66 @@ pub(super) fn call_input(record: &Path, id: &str) -> Option<Value> {
 pub(super) fn said_of(answers: &serde_json::Map<String, Value>) -> String {
     let picked = |a: &Value| a.as_str().map(String::from).unwrap_or_else(|| a.as_array().map(|l| l.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default());
     answers.iter().map(|(q, a)| format!("{} → {}", one_line(q, 80), picked(a))).collect::<Vec<_>>().join("; ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::AccountCfg;
+
+    fn test_account(dir: &Path) -> AccountCfg {
+        AccountCfg { name: "claude-work2".into(), harness: "claude".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }
+    }
+
+    #[test]
+    fn held_pending_offers_always_deliver_unless_repo_locks_inbound() {
+        let dir = crate::store::test_dir("pending-held-always");
+        let home = dir.join("home");
+        let cwd = dir.join("repo");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&cwd).unwrap();
+        let acct = test_account(&home);
+        let ctx = crate::harness::Ctx { account: &acct };
+        let mut s = Session::new(Harness::Claude, "claude-work2", "s1");
+        s.cwd = cwd.to_string_lossy().into_owned();
+        let hold = WaitingHold::Transcript(Held { id: "u1".into(), from: "“Windows”".into(), preview: "Findings".into(), more: None, count: 1, at: 1 });
+
+        let p = held_pending_with(&ctx, &s, &hold, None);
+        assert!(p.message && p.always && p.cannot.is_none());
+        assert!(p.always_rule.as_deref().is_some_and(|r| r.contains("crossSessionInbound")));
+
+        // Repo tightening disables Always deliver.
+        std::fs::create_dir_all(cwd.join(".claude")).unwrap();
+        std::fs::write(cwd.join(".claude/settings.json"), r#"{"crossSessionInbound":"hold"}"#).unwrap();
+        let locked = held_pending_with(&ctx, &s, &hold, None);
+        assert!(locked.message && !locked.always && locked.always_rule.is_none());
+    }
+
+    #[test]
+    fn screen_held_pending_disambiguates_multiple_held_messages() {
+        let dir = crate::store::test_dir("pending-held-screen");
+        let home = dir.join("home");
+        let cwd = dir.join("repo");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&cwd).unwrap();
+        let acct = test_account(&home);
+        let ctx = crate::harness::Ctx { account: &acct };
+        let mut s = Session::new(Harness::Claude, "claude-work2", "s1");
+        s.cwd = cwd.to_string_lossy().into_owned();
+        let hold = WaitingHold::Screen {
+            id: "screen:10:abcdef0123456789".into(),
+            screen: held::ScreenHeld { from: "“Windows”".into(), first_line: "Findings".into(), preview: "Findings body".into() },
+            count: 2,
+        };
+        let p = held_pending_with(&ctx, &s, &hold, None);
+        assert_eq!(p.id, "held:screen:10:abcdef0123456789");
+        assert_eq!(p.label, "From “Windows” (2 held)");
+        assert_eq!(p.input.as_deref(), Some("Findings body"));
+        assert!(p.cannot.is_none() && p.always);
+
+        // Without screen disambiguation, a multi-held transcript entry still reports cannot.
+        let multi = WaitingHold::Transcript(Held { id: "u2".into(), from: "“Windows”".into(), preview: "Findings".into(), more: None, count: 2, at: 1 });
+        let fallback = held_pending_with(&ctx, &s, &multi, None);
+        assert!(fallback.cannot.is_some() && !fallback.always);
+    }
 }
