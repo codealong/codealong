@@ -207,8 +207,8 @@ allowance goes unused. More in
   work to another model. One can keep watch over all of them for you.
 - **Bots.** An agent Codealong keeps going under a name of its own (`bot:triage`), with a standing
   prompt, notes it keeps between its sessions and the schedules that wake it. You, your schedules
-  and other sessions write to it by name; it keeps one session going at a time, and a new one takes
-  over from its notes each day.
+  and other sessions write to it by name; it keeps one session going at a time, compacted as it
+  fills (or replaced on a schedule when you opt in), and can ask you questions with choices.
 - **Ask on the side.** `/side <question>` asks a throwaway copy of a session, which never hears of
   it. Fork a session, or switch its model or effort, without starting over.
 - **[Boards and a canvas](#boards-and-the-canvas)**, dashboards and
@@ -643,10 +643,11 @@ you, suggests replies and flags agents getting in each other's way, without mess
 and speaks only for what you don't see already ([its skill](skills/codealong/references/orchestrate.md)).
 Each orchestrator is a bot: an agent Codealong keeps going under a name of its own, with notes it
 keeps between its sessions and a conversation view of its own apart from its sessions' records.
-Make your own with New bot at the end of Sessions' bar, or `codealong bot add`, and wake it with
-schedules or write to it by name (`bot:triage`). Any bot or session can delegate work across
-helper sessions (`codealong start --helper --report`, each in a worktree of its own when it changes
-code) that report back to it ([Helpers](skills/codealong/SKILL.md#helpers)).
+Make your own with `+` at the end of the Bots band at the top of Sessions (New bot at the end of
+Sessions' bar before you have any), or `codealong bot add`, and wake it with schedules or write to
+it by name (`bot:triage`). Any bot or session can delegate work across helper sessions
+(`codealong start --helper --report`, each in a worktree of its own when it changes code) that
+report back to it ([Helpers](skills/codealong/SKILL.md#helpers)).
 
 ### Boards and the canvas
 
@@ -745,7 +746,7 @@ From any app (change them in Settings › General):
 | ⌘1 – ⌘5 | Open the selected worktree in its terminal, editor, the Claude app, the Codex app or its preview |
 | ⌘O | Open the selected PR on GitHub |
 | ⇧⌘M | Merge the selected session's PR once it's ready, and mark the session done (it asks first) |
-| ⌃⌘↑ / ⌃⌘↓ | Move the selected pin, todo, or worktree heading (Sessions grouped by worktree) up or down |
+| ⌃⌘↑ / ⌃⌘↓ | Move the selected bot, pin, todo, or worktree heading (Sessions grouped by worktree) up or down |
 | ⌘⏎ | In the reply box: send your reply (or allow the call) and go on to the next agent waiting |
 | ⌘⌫ | Deny the call (with nothing typed in the box) |
 | ⌃⏎ | Send now, into the running turn |
@@ -982,11 +983,16 @@ dashboards = false             # the Dashboards view: pages in a project that ag
 [experiments."two-ways"]       # an experiment by name, once [experimental] experiments is on: `codealong exp run --preset two-ways`; `codealong exp presets` lists them
 arms = ["claude-work:opus", "codex+claude-work"]  # at least two, each a worker and, after a +, the account that reviews its work once; a seat is <account>[:<model>][:<effort>]
 judges = ["claude-work:opus:high", "codex"]       # blind judges, of different providers if you like, that rank the results; or one `judge`
+# judge_mode = "auto"          # auto (rank for 3+ survivors, pairwise for 2), rank, or pairwise
+# rubric = ""                  # optional extra criteria for the blind judge(s)
 # eval = "npm test"            # a command each result must pass; none needed when the judges decide
+# eval_timeout = 600           # gate command timeout in seconds (default 600 when `eval` is set)
+# skip_base_check = false      # skip running `eval` on a clean base worktree before launching arms
+# max_parallel = 2             # max concurrent trials (default 2)
 
 [voice]                        # once [experimental] voice is on (Settings › Experimental)
 locale = ""                    # the language spoken, such as "en-US"; "" for this Mac's own
-send_on_release = false        # what you say to your orchestrator is sent as you let go of the key, not put in its box first
+send_on_release = false        # what you say to the bot that keeps watch is sent as you let go of the key, not put in its box first
 tell_every = 20                # how often, in seconds, a session that listens is told what's new, at most (5 at the least)
 meetings = false               # as a meeting in your calendar is about to start, offer to take its notes; macOS asks once for your calendar
 meetings_folder = ""           # where your meetings are kept, a folder each (transcript.md, notes.md, meeting.json); "" for meetings beside this file
@@ -1007,7 +1013,7 @@ devtools_mcp = false           # every account's agents get Chrome DevTools' MCP
 [debug]
 perf_log = false               # true logs timings to ~/Library/Logs/Codealong/perf.log, on Linux ~/.local/state/codealong/perf.log (Settings › Advanced)
 
-[prices."some-new-model"]      # API prices for a model Codealong has none for yet, dollars per million tokens (the Analytics window)
+[prices."some-new-model"]      # API prices for a model Codealong has none for yet, dollars per million tokens (the Analytics window); optional overrides: cache_read, cache_write, cache_write_1h, search, above, priority, fast
 input = 3
 output = 15
 context = 1000000              # its context window in tokens, which a session's context pie fills
@@ -1075,7 +1081,8 @@ in the guide's [Files Codealong keeps](docs/guide.md#files-codealong-keeps).
 ## Privacy and safety
 
 - **Nothing of your work leaves your machine unless you turn it on.** Transcripts stay on the
-  machine that ran them, and Codealong keeps only titles, statuses and short excerpts in memory.
+  machine that ran them, and Codealong keeps only titles, statuses, short excerpts and a local
+  search index (`search-index` in the cache folder, only yours to read) on this machine.
   There's no sign-up, and no Codealong server holds anything of yours. Codealong talks only to
   your agents' providers, with their own sign-ins, for plan usage and training settings; to GitHub
   through your own `gh` sign-in; and to codealong.com to check for updates, which it answers from
@@ -1099,11 +1106,13 @@ in the guide's [Files Codealong keeps](docs/guide.md#files-codealong-keeps).
 - **Git is read-only, except for worktrees you ask for or clean up.** Codealong never commits,
   checks out, fetches or resets. When you ask for a new worktree, Claude Code and `cursor-agent`
   make their own; for other agents and sessions run in Codealong, Codealong creates a git worktree
-  under `.codealong/worktrees/` (or runs the repo's trusted `WorktreeCreate` hook). It removes a
-  worktree, and deletes its branch, only when you clean it up (Clean up worktree…, or Mark as done
-  on a session whose worktree was made for it) and nothing in it
-  would be lost: no uncommitted file, no commit that isn't on a remote (or at a merged PR's commit),
-  nothing running in it. A repo whose worktrees a hook makes has them taken down by its
+  under `.codealong/worktrees/` (or runs the repo's trusted `WorktreeCreate` hook). Clean up
+  worktree…, File › Clean up worktrees…, and the sweep that removes a done session's worktree
+  after `[sessions] keep_done_worktrees` days (3 by default) remove a worktree and delete its
+  branch only when nothing in it would be lost: no uncommitted file, no commit that isn't on a
+  remote (or at a merged PR's commit), nothing running in it. Delete worktree… (only from the app,
+  never by an agent or the CLI) names every uncommitted file and unpushed commit first and discards
+  them only after you confirm. A repo whose worktrees a hook makes has them taken down by its
   own `WorktreeRemove` hook. Git runs with `GIT_OPTIONAL_LOCKS=0`, so it never holds a lock your
   agents need. A pull request is merged only when you press Merge.
 - **Only you allow what an agent does.** Agents can see what another agent is waiting on, and deny
@@ -1162,10 +1171,11 @@ one. Follow each provider's terms for how you use your accounts.
 **Does it change my git repos?**
 Only when you ask for a new worktree (Claude Code and `cursor-agent` make their own; for other
 agents and sessions run in Codealong, Codealong creates one under `.codealong/worktrees/` or runs
-the repo's trusted `WorktreeCreate` hook), or when you clean up a worktree (removing it and its
-branch only when nothing in it would be lost: no uncommitted file and no unmerged commit that
-isn't on a remote). Otherwise it runs git read-only, and a pull request is merged only when you
-press Merge.
+the repo's trusted `WorktreeCreate` hook), when you clean up a worktree or its done-session sweep
+runs (removing it and its branch only when nothing in it would be lost: no uncommitted file and no
+unmerged commit that isn't on a remote), or when you explicitly confirm Delete worktree… in the app
+after reviewing what would be discarded. Otherwise it runs git read-only, and a pull request is
+merged only when you press Merge.
 
 **Which systems, terminals and editors does it support?**
 macOS 13 or later, on Apple silicon or Intel, and Linux under X11. On macOS, Ghostty is the best
