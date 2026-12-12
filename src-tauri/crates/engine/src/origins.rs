@@ -610,7 +610,6 @@ pub fn write_handoff(
     write_handoff_in(&path(), key, from, moved, seen_through, confirmed_launch, was_pinned)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_handoff_in(
     path: &Path,
     key: &str,

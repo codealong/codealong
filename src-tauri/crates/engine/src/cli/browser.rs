@@ -615,7 +615,6 @@ fn reporter() -> Sender<Update> {
 /// board as it is, takes `pages`; else the `session` found for it before, else the one session
 /// that could be making `call` now whose turn has it (an app's thread, which has no process of
 /// its own and gives its MCP servers none of its environment). Answers its key, or none.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn browser_pages_on(engine: &engine::Handle, pid: u32, var: Option<&str>, instance: &str, pages: Vec<Page>, session: Option<&str>, call: Option<&Call>) -> std::result::Result<Option<String>, String> {
     let cfg = crate::config::current().map_err(|e| format!("{e:#}"))?;
     let key = driving_session(engine, &cfg, pid, var, session, call, now_ms());
@@ -625,7 +624,6 @@ pub(crate) fn browser_pages_on(engine: &engine::Handle, pid: u32, var: Option<&s
     Ok(key)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn driving_session(engine: &engine::Handle, cfg: &Config, pid: u32, var: Option<&str>, session: Option<&str>, call: Option<&Call>, now: i64) -> Option<String> {
     let (board, archived) = engine.snapshot();
     let Ok((key, _)) = session_running_with(&board, archived.iter().map(|(_, s)| s), |k| Ok::<bool, std::convert::Infallible>(archived.contains(k)), cfg, pid, &[], var, now);

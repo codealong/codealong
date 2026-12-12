@@ -353,7 +353,6 @@ impl ArchiveKeyLocks {
     /// Executes one durable `ArchiveIntent` AND invokes `commit` while holding `with_key_lock(key)`
     /// so native harness state and Engine `SeenState` remain strictly ordered against concurrent
     /// explicit archive/unarchive and `B -> A` reactivations.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn run_archive_op(
         &self,
         key: &str,

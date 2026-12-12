@@ -298,7 +298,6 @@ fn reload_snapshot(key: &str, owner: &Arc<ConfigOwner>, extra: impl FnOnce(&supe
 
 /// Tunes an adopted session's optional `model`/`effort` through its `ConfigOwner` sequence so
 /// adoption never overwrites a newer `config_option_update` / `current_mode_update` notification.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn tune_adopted(ag: &Agent, key: &str, id: &str, meta: Option<(Arc<ConfigOwner>, u64)>, turn: Option<&super::Claim>, model: Option<&str>, effort: Option<&str>) -> Result<()> {
     if model.is_none() && effort.is_none() { return Ok(()); }
     let Some((owner, _)) = meta else { return Ok(()) };
