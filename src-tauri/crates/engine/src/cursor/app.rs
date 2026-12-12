@@ -609,6 +609,14 @@ pub(super) fn app_tool_output(db: &Connection, chat: &str, cursor: u64, n: u32) 
     })
 }
 
+pub(super) fn app_items_at(db: &Connection, chat: &str, cursor: u64) -> Vec<Item> {
+    let Some(idx) = cursor.checked_sub(1).map(|c| c as usize) else { return Vec::new() };
+    let ids = message_ids(db, chat);
+    let Some(entry) = ids.get(idx) else { return Vec::new() };
+    let found = messages(db, chat, std::slice::from_ref(entry));
+    found.get(&entry.0).map(|v| placed(bubble_items(v), cursor)).unwrap_or_default()
+}
+
 /// A page of an app chat's conversation, back from `before` (from the newest when none). A
 /// message's place is one more than its index among the chat's messages, and `before` and
 /// `after` count messages; a chat still generating has its last message read again by the next

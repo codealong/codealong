@@ -273,15 +273,22 @@ pub fn page_with(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: 
     page_back(|k| found(board, archived, cfg, key, &may_read, k), copied, key, before, limit)
 }
 
-/// The files the call at `(cursor, n)` in the conversation of the session `key` handed you
-/// (`Item::sent`), each a full path, as the session's own record says; none where no call there
-/// handed you any. They're what another device may read of this one's files (actions.rs
-/// `sent_file`), so nothing the device says of them counts.
+/// The files the item at `(cursor, n)` in the conversation of the session `key` handed you
+/// (`Item::sent`, or local file links in an agent reply's Markdown), each a full path, as the
+/// session's own record says; none where nothing there handed you any. They're what another device
+/// may read of this one's files (actions.rs `sent_file`), so nothing the device says of them
+/// counts.
 pub fn sent_at(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, key: &str, (cursor, n): (u64, u32), may_read: impl Fn(&str) -> Result<(), String>) -> Result<Vec<String>> {
     let copied = |s: &Session| copy_of(s, |k| crate::origins::current().origin_of(k));
     let (s, account) = copies_back(&|k: &str| found(board, archived, cfg, key, &may_read, k), &copied, key, cursor / EARLIER)?;
     let items = adapter(s.harness).conversation_at(&Ctx { account: &account }, &s, cursor % EARLIER)?;
-    Ok(items.into_iter().find(|i| i.n == n).and_then(|i| i.sent).map(|sent| sent.files).unwrap_or_default())
+    let Some(it) = items.into_iter().find(|i| i.n == n) else {
+        return Ok(Vec::new());
+    };
+    if let Some(sent) = it.sent {
+        return Ok(sent.files);
+    }
+    Ok(if it.kind == "agent" { crate::sentfile::linked_files(&it.text) } else { Vec::new() })
 }
 
 /// Full tool output for the clipped item at `(cursor, n)` in session `key`, walking back into
@@ -529,6 +536,12 @@ fn shown_in_at(mut page: Page, images: &Path, files: &Path, from_start: bool) ->
             it.glance = Some(crate::glance::of(&it.text));
             out.push(it);
             continue;
+        }
+        if it.kind == "agent" && it.sent.is_none() {
+            let linked = crate::sentfile::linked_files(&it.text);
+            if !linked.is_empty() {
+                it.sent = Some(codealong_peer::api::SentFiles { files: linked, caption: None });
+            }
         }
         if it.kind != "you" {
             out.push(it);
@@ -1605,6 +1618,35 @@ mod tests {
         for (at, n) in [(0, 0), (read, 0), (1, 0), (lines[0].find("{\"caption\"").unwrap() as u64, 0), (1 << 40, 0)] {
             assert!(sent(at, n).is_empty(), "{at}:{n}");
         }
+    }
+
+    #[test]
+    fn agent_local_file_links_populate_sent_and_match_record_at_cursor() {
+        let dir = crate::fixtures::scratch("sent-links");
+        let rollout = dir.join("rollout.jsonl");
+        let brief = "/Users/me/Library/Application Support/Codealong/files/northwind/brief.pdf";
+        let zip = "/Users/me/Library/Application Support/Codealong/files/northwind/datasets.zip";
+        let reply = format!("**[View the comparison](<{brief}>)**\n[Download datasets](<{zip}>)");
+        let line = serde_json::json!({
+            "timestamp": "2026-12-12T10:55:00Z",
+            "type": "event_msg",
+            "payload": { "type": "agent_message", "message": reply },
+        })
+        .to_string();
+        std::fs::write(&rollout, format!("{line}\n")).unwrap();
+
+        let (_kdir, images, files) = kept_dirs("sent-links-kept");
+        let page = shown_in(file_page(&rollout, crate::codex::conversation_items, None, 20).unwrap(), &images, &files);
+        assert_eq!(page.items.len(), 1);
+        let it = &page.items[0];
+        assert_eq!(it.kind, "agent");
+        let expected = vec![brief.to_string(), zip.to_string()];
+        assert_eq!(it.sent.as_ref().map(|s| s.files.clone()), Some(expected.clone()));
+
+        // Re-reading the exact line at `(cursor, n)` yields the same linked files for `session-sent-file`.
+        let at_items = file_at(&rollout, crate::codex::conversation_items, it.cursor).unwrap();
+        let found = at_items.into_iter().find(|i| i.n == it.n).unwrap();
+        assert_eq!(crate::sentfile::linked_files(&found.text), expected);
     }
 
     #[test]

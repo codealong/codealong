@@ -1486,6 +1486,19 @@ impl crate::harness::Adapter for OpenCode {
         }))
     }
 
+    fn conversation_at(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64) -> anyhow::Result<Vec<crate::transcript::Item>> {
+        let Some(db) = open(&ctx.account.home_path().join("opencode.db")) else { return Ok(Vec::new()) };
+        let Ok((at, data)) = db.query_row(
+            "SELECT time_created, data FROM session_message WHERE session_id = ?1 AND seq = ?2 AND type IN ('user', 'assistant', 'shell')",
+            rusqlite::params![&s.id, cursor as i64],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+        ) else {
+            return Ok(Vec::new());
+        };
+        let v: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
+        Ok(conversation_items(&v, cursor, at))
+    }
+
     fn open_calls(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Vec<String> {
         open_calls(&ctx.account.home_path().join("opencode.db"), &s.id)
     }

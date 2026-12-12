@@ -229,4 +229,51 @@ describe('local file links, images and Markdown previews', () => {
       spy.mockRestore();
     }
   });
+
+  it('renders angle-bracket and bare local file Markdown links (including spaces, bold, and tables) and opens them on click', async () => {
+    const BRIEF = '/Users/me/Library/Application Support/Codealong/files/northwind-demo/brief (final).pdf';
+    const ZIP = '/Users/me/Library/Application Support/Codealong/files/northwind-demo/datasets.zip';
+    const DOC = '~/projects/northwind/guide.md';
+
+    engine.answer('path_kinds', (args: Record<string, unknown>) =>
+      (args.paths as string[]).map((p) => (p === BRIEF || p === ZIP || p === DOC ? 'file' : null)),
+    );
+    engine.answer('your_editor', () => ({ id: 'zed', name: 'Zed' }));
+    engine.answer('open_file', () => null);
+    engine.answer('read_markdown', () => ({ kind: 'text', text: '# Guide\n\nHello.' }));
+
+    const md = [
+      `**[View the side-by-side comparison](<${BRIEF}>)**`,
+      `[Download both datasets](<${ZIP}> "Datasets")`,
+      '',
+      '| File | Link |',
+      '| --- | --- |',
+      `| Guide | [Read guide](${DOC}) |`,
+      '| Missing | [Gone](</Users/me/Library/Application Support/Codealong/files/missing.pdf>) |',
+    ].join('\n');
+
+    const view = mount(<Markdown text={md} />);
+    await settle();
+    await settle();
+
+    const links = [...view.el.querySelectorAll('a.ca-md-a')];
+    expect(links.map((a) => a.textContent)).toEqual(['View the side-by-side comparison', 'Download both datasets', 'Read guide']);
+    // Bold wraps the first link, and the missing file stays plain text.
+    expect(links[0].closest('strong')).not.toBeNull();
+    expect(view.el.textContent).toContain('Gone');
+
+    act(() => links[0].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    await settle();
+    act(() => links[1].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    await settle();
+    expect(engine.sent('open_file')).toEqual([{ path: BRIEF }, { path: ZIP }]);
+
+    // Markdown file link opens in-app preview.
+    act(() => links[2].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    await settle();
+    await settle();
+    expect(document.body.querySelector('.ca-dialog.ca-mdpreview h2')?.textContent).toBe('guide.md');
+
+    view.unmount();
+  });
 });

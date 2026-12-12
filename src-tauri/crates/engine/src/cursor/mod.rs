@@ -1097,6 +1097,13 @@ impl crate::harness::Adapter for Cursor {
         }
     }
 
+    fn conversation_at(&self, ctx: &Ctx, s: &Session, cursor: u64) -> anyhow::Result<Vec<crate::transcript::Item>> {
+        match s.surface {
+            Surface::App => Ok(app_items_at(&self.app_database(ctx.account)?, &s.id, cursor)),
+            Surface::Cli => crate::transcript::file_at(&self.transcript(ctx.account, s)?, transcript_items, cursor),
+        }
+    }
+
     /// The command line's chat takes a prompt typed into its terminal, or a new terminal that
     /// resumes it; one a print run has open takes nothing until that ends, nor one whose chat
     /// isn't written yet (`Chat::unwritten`), whose terminal shows what the command line asks
