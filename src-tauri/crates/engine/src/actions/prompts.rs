@@ -34,8 +34,9 @@ pub(super) fn pending(engine: &Handle, c: &Call) -> Result<Value, String> {
     to_value(pending_of(engine, c.session()?)?)
 }
 
-/// What the session `key` waits on you for: a terminal run, a move confirmation, or its harness,
-/// with any messages held by Codealong's outbox (`Pending::held`) attached.
+/// What the session `key` waits on you for: a terminal run, a move confirmation, its harness, or
+/// else an ask to read past a boundary group or a held wake, with any messages held by Codealong's
+/// outbox (`Pending::held`) attached.
 pub(super) fn pending_of(engine: &Handle, key: &str) -> Result<Option<api::Pending>, String> {
     pending_of_for(engine, key, None)
 }
@@ -55,6 +56,9 @@ fn pending_of_for(engine: &Handle, key: &str, intended_aside: Option<&str>) -> R
     };
     let board = engine.board();
     if pending.is_none() {
+        pending = crate::letout::pending_for(&board, key);
+    }
+    if pending.is_none() {
         if let Ok(cfg) = cfg() {
             pending = crate::wakeask::pending_for(&board, &cfg, key);
         }
@@ -70,7 +74,8 @@ fn pending_of_for(engine: &Handle, key: &str, intended_aside: Option<&str>) -> R
 
 /// Whether `p` is an open agent question that a free-text message can resolve in place (an
 /// `AskUserQuestion`, hosted Codex async question, or ACP question form) — never a tool
-/// permission, plan approval, held peer message, terminal run ask, move ask, exit worktree prompt,
+/// permission, plan approval, held peer message, terminal run ask, move ask, ask to read past a
+/// boundary group, exit worktree prompt,
 /// harness dialog, choices-only consent form, structured MCP form, or unanswerable prompt.
 pub(crate) fn is_answerable_question(p: &api::Pending) -> bool {
     !p.questions.is_empty()
@@ -81,6 +86,7 @@ pub(crate) fn is_answerable_question(p: &api::Pending) -> bool {
         && p.terminal.is_none()
         && p.move_to.is_none()
         && p.wake.is_none()
+        && p.read.is_none()
         && !p.plan
         && !p.message
         && !p.questions.iter().any(|q| q.form.as_ref().is_some_and(|f| f.choices_only || f.secret || f.hint.is_some()))
@@ -626,6 +632,7 @@ pub(super) fn answer_here(engine: &Handle, c: &Call) -> Result<Value, String> {
     if crate::terminal::is_id(&id) { return answer_run(engine, c, key, &id, answer, saying); }
     if crate::agentmove::is_id(&id) { return crate::agentmove::answer(engine, c, key, &id, answer, saying); }
     if crate::wakeask::is_id(&id) { return crate::wakeask::answer(engine, c, key, &id, answer, saying); }
+    if crate::letout::is_id(&id) { return crate::letout::answer(engine, c, key, &id, answer, saying); }
     if acp::hosts(key) {
         // What it asks of you there is a form (acp/forms.rs), answered with what you picked and
         // wrote, or questions its agent asked without waiting on them (actions/aside.rs).

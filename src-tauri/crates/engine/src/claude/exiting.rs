@@ -151,6 +151,8 @@ pub fn pending(ctx: &Ctx, s: &Session, reg: &RegistryEntry, screen: Option<&str>
         dialog: false,
         move_to: None,
         wake: None,
+        read: None,
+        leaves: None,
         instance: None,
         no_message_answer: false,
         held: Vec::new(),

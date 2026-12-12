@@ -1,0 +1,639 @@
+//! What a boundary group (boundary.rs) lets out when you say so: a session outside it reading one
+//! of its sessions, and one of its sessions' messages to a session outside it.
+//!
+//! Reading. An agent outside a group that asks for what one of the group's sessions said
+//! (`codealong session transcript`, `session pending`) is turned down, as boundary.rs says, and
+//! Codealong asks you instead: the command's request (`READ_ASK` in actions.rs) holds an ask here.
+//! Allow lets that session read that one session from then on (`lets`, which actions.rs
+//! `boundary_may_read_in` asks), and that session's messages to it and a helper's news of it go
+//! through too (send.rs `leaves_boundary`, helpers.rs `strip_excerpts`), since it may read them
+//! anyway; its agent is told so, with the command that reads it. Deny keeps it in, and its agent
+//! is told that. It's that conversation, to that session alone: not the group's other sessions, not
+//! its words in `codealong sessions`, and not to another session, a helper of the one let read
+//! included. An ask its session moved on from before you answered (a prompt of yours, another
+//! session's message: board `agent_seen_spent`) lapses, as a move it asks for does (agentmove.rs).
+//! What you allowed lasts until the session you let read is archived.
+//!
+//! Sending. A member's message to a session outside its group (`codealong session send`) isn't
+//! sent (`LeavesBoundary`): outbox.rs holds it here instead. Allow sends it on, in
+//! Codealong's name, saying whose it is and that you let it out, and its sender is told; Deny drops
+//! it, and its sender is told that. It's held whatever its session does meanwhile.
+//!
+//! Either way the session that asked waits on you once the turn it asked in has ended (`overlay`),
+//! with a card naming the session across the boundary and the group (`Pending::read`,
+//! `Pending::leaves`, with the message as its `input`). A held message's card is on its sender, a
+//! member, so what it says is kept from those the group keeps it from as the sender's own words are
+//! (actions.rs `READS_TEXT`). Only you allow either, at this Mac or from your phone: never the
+//! command, nor another Mac, where an agent may have asked. One left unanswered for a day goes. All
+//! of it is kept in `let-out.json` next to the config, so a relaunch keeps it.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+use codealong_peer::api;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::actions::{Call, From};
+use crate::engine::Handle;
+use crate::model::{Board, Session};
+use crate::send::{quoted, Sent};
+use crate::util::{now_ms, DAY_MS};
+
+/// How every ask's id starts (`Pending::id`), so actions/prompts.rs sends its answer here.
+const PREFIX: &str = "letout-";
+
+/// How long an ask you haven't answered stays.
+const KEEP_MS: i64 = DAY_MS;
+
+/// The most asks one session may have waiting on you at once.
+const MOST: usize = 10;
+
+pub fn is_id(id: &str) -> bool {
+    id.starts_with(PREFIX)
+}
+
+fn next_id(at: i64) -> String {
+    static N: AtomicU64 = AtomicU64::new(0);
+    format!("{PREFIX}{at}-{}", N.fetch_add(1, Ordering::Relaxed))
+}
+
+/// A session's ask to have something cross a boundary group: to read a session the group keeps
+/// from it, or to send a message out of it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Ask {
+    pub id: String,
+    /// The session that asks, by its key: the one that would read, or the message's sender.
+    pub asker: String,
+    /// The session across the boundary, by its key: the one it would read, or send to.
+    pub key: String,
+    /// What that session was called when it asked.
+    #[serde(default)]
+    pub title: String,
+    /// The boundary group it would cross.
+    #[serde(default)]
+    pub group: String,
+    /// The message it would send; none for an ask to read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// The message is a notice that wants no reply (`codealong session send --fyi`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fyi: bool,
+    /// What the session that asks was called, which a message it sends is said to be from.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub asker_title: String,
+    /// When it asked (epoch ms).
+    pub at: i64,
+}
+
+/// What you allowed: `reader` may read `key`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Grant {
+    pub reader: String,
+    pub key: String,
+    /// When you allowed it (epoch ms).
+    pub at: i64,
+}
+
+/// What `Store::ask` did.
+#[derive(Debug, PartialEq)]
+pub enum Asked {
+    Asked,
+    Already,
+    Full,
+}
+
+/// The asks and what was allowed, as `let-out.json` keeps them.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Store {
+    #[serde(default)]
+    pub asks: Vec<Ask>,
+    #[serde(default)]
+    pub grants: Vec<Grant>,
+}
+
+impl Store {
+    /// Whether you let `reader` read `key`.
+    pub fn lets(&self, reader: &str, key: &str) -> bool {
+        self.grants.iter().any(|g| g.reader == reader && g.key == key)
+    }
+
+    /// Holds `a` for you, unless the same ask waits already or its session has `MOST` waiting.
+    pub fn ask(&mut self, a: Ask) -> Asked {
+        let theirs = || self.asks.iter().filter(|o| o.asker == a.asker);
+        if theirs().any(|o| o.key == a.key && o.text == a.text) {
+            return Asked::Already;
+        }
+        if theirs().count() >= MOST {
+            return Asked::Full;
+        }
+        self.asks.push(a);
+        Asked::Asked
+    }
+
+    /// The oldest ask of `asker` still standing at `now`, for its session `s` where the board has
+    /// it (`stands`).
+    pub fn first_for(&self, asker: &str, s: Option<&Session>, now: i64) -> Option<&Ask> {
+        self.asks.iter().find(|a| a.asker == asker && stands(a, s, now))
+    }
+
+    /// Takes the ask `id` of `asker` out, letting it read what it asked to when `allow`.
+    pub fn answer(&mut self, asker: &str, id: &str, allow: bool, now: i64) -> Option<Ask> {
+        let i = self.asks.iter().position(|a| a.asker == asker && a.id == id)?;
+        let a = self.asks.remove(i);
+        if allow && a.text.is_none() && !self.lets(&a.asker, &a.key) {
+            self.grants.push(Grant { reader: a.asker.clone(), key: a.key.clone(), at: now });
+        }
+        Some(a)
+    }
+
+    /// Drops what no longer stands: asks a day old, whose session was archived, or an ask to read
+    /// its session moved on from, and what was allowed a session since archived (`archived` says
+    /// which are). Whether it changed.
+    pub fn prune(&mut self, board: &Board, archived: impl Fn(&str) -> bool, now: i64) -> bool {
+        let before = (self.asks.len(), self.grants.len());
+        self.asks.retain(|a| !archived(&a.asker) && stands(a, board.session(&a.asker).map(|(_, s)| s), now));
+        self.grants.retain(|g| !archived(&g.reader));
+        before != (self.asks.len(), self.grants.len())
+    }
+}
+
+/// Whether ask `a` still stands at `now` for its session `s`: not a day old nor archived, and an
+/// ask to read not moved on from. A message is held whatever its session does meanwhile.
+fn stands(a: &Ask, s: Option<&Session>, now: i64) -> bool {
+    now - a.at <= KEEP_MS && s.is_none_or(|s| !s.archived && (a.text.is_some() || !crate::board::agent_seen_spent(s, a.at)))
+}
+
+impl Ask {
+    /// The line it shows as, which is all a device that knows neither `Pending::read` nor
+    /// `Pending::leaves` shows, with the message.
+    fn label(&self) -> String {
+        match self.text {
+            None => format!("Read {} · kept in {}", quoted(&self.title), self.group),
+            Some(_) => format!("Send to {} · leaves {}", quoted(&self.title), self.group),
+        }
+    }
+
+    /// Its card, as `session-pending` gives it for the session that asked.
+    fn pending(&self) -> api::Pending {
+        let crossing = Some(api::Crossing { key: self.key.clone(), title: self.title.clone(), group: self.group.clone() });
+        let (read, leaves) = if self.text.is_some() { (None, crossing) } else { (crossing, None) };
+        api::Pending { id: self.id.clone(), label: self.label(), input: self.text.clone(), read, leaves, ..api::Pending::default() }
+    }
+
+    /// The message as the session it's sent to gets it, from Codealong: whose it is, and that you
+    /// let it out.
+    fn relayed(&self, text: &str) -> String {
+        let from = if self.asker_title.trim().is_empty() { "A session".to_string() } else { quoted(&self.asker_title) };
+        let reply = if self.fyi { "It's a notice: it needs no reply.".to_string() } else { format!("`codealong session send {}` replies.", self.asker) };
+        format!("{from} ({}), in the boundary group {}, sent you this, and your user let it out to you. {reply}\n\n{text}", self.asker, self.group)
+    }
+}
+
+/// An agent's message that would take what its boundary group's sessions say to a session outside
+/// the group (send.rs `leaves_boundary`): not sent, and the server holds it for its user to let
+/// out (outbox.rs, `hold_send`). Without a server, the agent is told to ask its user.
+#[derive(Debug, Clone)]
+pub(crate) struct LeavesBoundary {
+    pub(crate) to: String,
+    pub(crate) title: String,
+    pub(crate) group: String,
+}
+
+impl std::fmt::Display for LeavesBoundary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} is outside the boundary group {} your session is in, and what's said there stays there unless your user lets it out, so nothing was sent. Ask your user to send it from Codealong if they want it to go.", quoted(&self.title), self.group)
+    }
+}
+
+impl std::error::Error for LeavesBoundary {}
+
+/// What `session-read-ask` answers (actions.rs `read_ask`): whether the session running the
+/// command may read the one it named, and when it may not, what its agent is told.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Reading {
+    pub lets: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
+}
+
+static RUNS: AtomicBool = AtomicBool::new(false);
+
+fn path() -> PathBuf {
+    crate::config::support_dir().join("let-out.json")
+}
+
+fn store() -> &'static Mutex<Store> {
+    static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(crate::store::load_whole(&path(), "what boundary groups let out")))
+}
+
+fn save(st: &Store) -> anyhow::Result<()> {
+    crate::store::save_whole(&path(), st)
+}
+
+/// Starts it in the server, which is the one place asks are held and answered.
+pub fn start() {
+    let _ = store();
+    RUNS.store(true, Ordering::SeqCst);
+}
+
+/// Whether it runs here: only the server holds asks.
+pub fn runs() -> bool {
+    RUNS.load(Ordering::SeqCst)
+}
+
+/// Whether you let the session `reader` read the session `key` (actions.rs
+/// `boundary_may_read_in`). Never outside the server.
+pub fn lets(reader: &str, key: &str) -> bool {
+    runs() && store().lock().is_ok_and(|st| st.lets(reader, key))
+}
+
+/// Holds `a` for you, saved before it's said to be: what `Store::ask` did, or why it couldn't.
+fn keep(engine: &Handle, a: Ask) -> Result<Asked, String> {
+    if !runs() {
+        return Err("Only Codealong's server asks your user to let something out of a boundary group, and none answers here.".into());
+    }
+    let (board, archived) = engine.snapshot();
+    let asked = {
+        let mut st = store().lock().unwrap_or_else(|e| e.into_inner());
+        st.prune(&board, |k| archived.contains(k), a.at);
+        let asked = st.ask(a);
+        if asked == Asked::Asked {
+            if let Err(e) = save(&st) {
+                st.asks.pop();
+                return Err(format!("Codealong couldn't keep it for your user to answer ({e:#})."));
+            }
+        }
+        asked
+    };
+    if asked == Asked::Asked {
+        engine.hosted_changed();
+    }
+    Ok(asked)
+}
+
+/// Holds the session `reader`'s ask to read `key` (titled `title`, kept in `group`) for you, and
+/// says what its agent is told.
+pub fn hold_read(engine: &Handle, reader: &str, key: &str, title: &str, group: &str) -> Result<String, String> {
+    let at = now_ms();
+    let a = Ask { id: next_id(at), asker: reader.into(), key: key.into(), title: title.into(), group: group.into(), text: None, fyi: false, asker_title: String::new(), at };
+    let q = quoted(title);
+    match keep(engine, a).map_err(|e| format!("{q} is in the boundary group {group}, which your session isn't in, so what it says stays there. {e}"))? {
+        Asked::Asked => Ok(format!("{q} is in the boundary group {group}, which your session isn't in, so what it says stays there unless your user lets you read it. Codealong has asked them, on your session once this turn ends. If they allow it you'll be sent a message saying so, and `codealong session transcript {key}` reads it then. Don't ask again meanwhile.")),
+        Asked::Already => Ok(format!("Codealong has already asked your user to let you read {q}, which is in the boundary group {group}. If they allow it you'll be sent a message saying so.")),
+        Asked::Full => Err(format!("{q} is in the boundary group {group}, and {MOST} asks of yours wait on your user already, so Codealong didn't ask again.")),
+    }
+}
+
+/// Holds the session `from`'s message `text` to `to` (titled `title`, outside `group`) for you to
+/// let out, and says what its agent is told.
+pub fn hold_send(engine: &Handle, from: &str, to: &str, title: &str, group: &str, text: &str, fyi: bool) -> anyhow::Result<Sent> {
+    let at = now_ms();
+    let asker_title = engine.board().session(from).map(|(_, s)| s.title.trim().to_string()).unwrap_or_default();
+    let a = Ask { id: next_id(at), asker: from.into(), key: to.into(), title: title.into(), group: group.into(), text: Some(text.into()), fyi, asker_title, at };
+    let q = quoted(title);
+    match keep(engine, a).map_err(|e| anyhow::anyhow!("{q} is outside the boundary group {group} your session is in, so nothing was sent. {e}"))? {
+        Asked::Asked => Ok(crate::send::sent(format!("{q} is outside the boundary group {group} your session is in, so Codealong holds your message for your user to let out (for up to a day), on your session once this turn ends. If they do, it's sent to {q} in Codealong's name, saying it's from you; you'll be told either way. Don't send it again."))),
+        Asked::Already => Ok(crate::send::sent(format!("Codealong already holds that message to {q} for your user to let out of the boundary group {group}, so it wasn't held twice."))),
+        Asked::Full => anyhow::bail!("{q} is outside the boundary group {group} your session is in, and {MOST} asks of yours wait on your user already, so nothing was sent."),
+    }
+}
+
+/// The card for what the session `key` asks to let out, while an ask of its stands.
+pub fn pending_for(board: &Board, key: &str) -> Option<api::Pending> {
+    if !runs() {
+        return None;
+    }
+    let st = store().lock().ok()?;
+    let s = board.session(key).map(|(_, s)| s);
+    st.first_for(key, s, now_ms()).map(Ask::pending)
+}
+
+/// Lays what `s` asks to let out over it once the turn it asked in has ended
+/// (`board::apply_boundary_ask`).
+pub fn overlay(s: &mut Session) {
+    if !runs() {
+        return;
+    }
+    let Ok(st) = store().lock() else { return };
+    if let Some(a) = st.first_for(&s.key, Some(s), now_ms()) {
+        crate::board::apply_boundary_ask(s, a.at, a.label());
+    }
+}
+
+/// Answers the ask `id` of the session `key` (actions/prompts.rs `answer_here`): Allow lets it
+/// read the session it asked to from then on, or sends its message on; Deny keeps either in the
+/// group. Its agent is told either way. Only you allow it, from a window here or your phone.
+pub(crate) fn answer(engine: &Handle, c: &Call, key: &str, id: &str, answer: api::Answer, saying: Option<&str>) -> Result<Value, String> {
+    answer_with(engine, c, key, id, answer, saying, tell)
+}
+
+/// `answer`, telling sessions with `tell`.
+fn answer_with(engine: &Handle, c: &Call, key: &str, id: &str, answer: api::Answer, saying: Option<&str>, tell: impl Fn(&Handle, &str, String)) -> Result<Value, String> {
+    let allow = match answer {
+        api::Answer::Always => return Err("Each is answered once: allow it or deny it.".into()),
+        api::Answer::Allow if !matches!(c.from, From::Here | From::Phone) => {
+            return Err("Only you let something out of a boundary group, on its machine or from your phone.".into());
+        }
+        api::Answer::Allow => true,
+        api::Answer::Deny => false,
+    };
+    let a = {
+        let mut st = store().lock().unwrap_or_else(|e| e.into_inner());
+        let kept = st.clone();
+        let a = st.answer(key, id, allow, now_ms()).ok_or("It isn't waiting on that any more.")?;
+        if let Err(e) = save(&st) {
+            *st = kept;
+            return Err(format!("Couldn't save let-out.json: {e:#}"));
+        }
+        a
+    };
+    engine.hosted_changed();
+    let (q, group) = (quoted(&a.title), a.group.as_str());
+    let (said, told) = match (&a.text, allow) {
+        (None, true) => {
+            tell(engine, key, format!("Your user let you read {q} ({}), which is in the boundary group {group}: `codealong session transcript {}` reads it, now and from now on.", a.key, a.key));
+            return Ok(Value::String(format!("Let it read {q}.")));
+        }
+        (Some(text), true) => {
+            tell(engine, &a.key, a.relayed(text));
+            tell(engine, key, format!("Your user let your message to {q} ({}) out of the boundary group {group}: it was sent, in Codealong's name, saying it's from you.", a.key));
+            return Ok(Value::String(format!("Sent it to {q}.")));
+        }
+        (None, false) => (format!("Kept {q} in {group}."), format!("Your user kept {q} ({}) in its boundary group, {group}: you can't read it. Don't ask again unless they tell you to.", a.key)),
+        (Some(_), false) => (format!("Kept the message in {group}."), format!("Your user kept your message to {q} ({}) in the boundary group {group}: it wasn't sent. Don't send it again unless they tell you to.", a.key)),
+    };
+    tell(engine, key, told);
+    // Words you wrote with Deny go to it as yours, after Codealong's.
+    match saying {
+        Some(words) => crate::actions::sent_after(engine, c, key, words, &said),
+        None => Ok(Value::String(said)),
+    }
+}
+
+/// Tells the session `key` in Codealong's name, off this thread: what it's sent may wait for its
+/// turn.
+fn tell(engine: &Handle, key: &str, text: String) {
+    let (engine, key) = (engine.clone(), key.to_string());
+    std::thread::spawn(move || crate::outbox::send_or_hold_codealong(&engine, &key, &text));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::{lane, session};
+
+    fn ask(id: &str, asker: &str, key: &str, at: i64) -> Ask {
+        Ask { id: format!("letout-{id}"), asker: asker.into(), key: key.into(), title: "Astra review".into(), group: "authorized".into(), text: None, fyi: false, asker_title: String::new(), at }
+    }
+
+    fn message(id: &str, from: &str, to: &str, text: &str, at: i64) -> Ask {
+        Ask { title: "Multi-file skills".into(), text: Some(text.into()), asker_title: "Astra review".into(), ..ask(id, from, to, at) }
+    }
+
+    const READER: &str = "agy:antigravity:r1";
+    const SECRET: &str = "codex:codex-work:h1";
+
+    #[test]
+    fn allowing_lets_that_session_read_that_one_session_only() {
+        let mut st = Store::default();
+        assert_eq!(st.ask(ask("1", READER, SECRET, 1_000)), Asked::Asked);
+        assert!(!st.lets(READER, SECRET), "asking isn't being let");
+        let a = st.answer(READER, "letout-1", true, 2_000).unwrap();
+        assert_eq!(a.key, SECRET);
+        assert!(st.asks.is_empty());
+        assert!(st.lets(READER, SECRET));
+        assert!(!st.lets(READER, "codex:codex-work:h2"), "not the group's other sessions");
+        assert!(!st.lets("agy:antigravity:r2", SECRET), "not another session");
+        assert!(st.answer(READER, "letout-1", true, 3_000).is_none(), "answered once");
+    }
+
+    #[test]
+    fn denying_lets_nothing_and_asking_again_asks_again() {
+        let mut st = Store::default();
+        st.ask(ask("1", READER, SECRET, 1_000));
+        assert_eq!(st.ask(ask("2", READER, SECRET, 1_500)), Asked::Already);
+        assert!(st.answer(READER, "letout-1", false, 2_000).is_some());
+        assert!(!st.lets(READER, SECRET));
+        assert_eq!(st.ask(ask("3", READER, SECRET, 3_000)), Asked::Asked);
+    }
+
+    #[test]
+    fn an_ask_is_answered_only_for_the_session_that_asked() {
+        let mut st = Store::default();
+        st.ask(ask("1", READER, SECRET, 1_000));
+        assert!(st.answer("agy:antigravity:other", "letout-1", true, 2_000).is_none());
+        assert!(!st.lets("agy:antigravity:other", SECRET));
+        assert_eq!(st.asks.len(), 1);
+    }
+
+    #[test]
+    fn a_session_has_only_so_many_asks_waiting() {
+        let mut st = Store::default();
+        for n in 0..MOST {
+            assert_eq!(st.ask(ask(&n.to_string(), READER, &format!("codex:codex-work:h{n}"), 1_000)), Asked::Asked);
+        }
+        assert_eq!(st.ask(ask("x", READER, "codex:codex-work:more", 1_000)), Asked::Full);
+        assert_eq!(st.ask(ask("y", "agy:antigravity:r2", SECRET, 1_000)), Asked::Asked, "another session's are its own");
+    }
+
+    #[test]
+    fn an_ask_to_read_goes_after_a_day_or_once_its_session_moves_on() {
+        let mut st = Store::default();
+        st.ask(ask("1", READER, SECRET, 1_000));
+        let idle = session(READER);
+        assert!(st.first_for(READER, Some(&idle), 1_000 + KEEP_MS).is_some());
+        assert!(st.first_for(READER, Some(&idle), 1_001 + KEEP_MS).is_none(), "a day old");
+        // A prompt of yours after it asked: it went on to something else.
+        let moved_on = Session { last_prompt_at: 5_000, ..session(READER) };
+        assert!(st.first_for(READER, Some(&moved_on), 6_000).is_none());
+        let archived = Session { archived: true, ..session(READER) };
+        assert!(st.first_for(READER, Some(&archived), 2_000).is_none());
+    }
+
+    /// A message is held whatever its session does meanwhile, each message once, and letting one
+    /// out lets nothing be read.
+    #[test]
+    fn a_held_message_waits_for_you_however_its_session_moves_on() {
+        let mut st = Store::default();
+        assert_eq!(st.ask(message("1", SECRET, READER, "The review found two issues.", 1_000)), Asked::Asked);
+        assert_eq!(st.ask(message("2", SECRET, READER, "The review found two issues.", 1_100)), Asked::Already);
+        assert_eq!(st.ask(message("3", SECRET, READER, "And a third.", 1_200)), Asked::Asked, "another message is its own");
+        let moved_on = Session { last_prompt_at: 5_000, ..session(SECRET) };
+        assert_eq!(st.first_for(SECRET, Some(&moved_on), 6_000).map(|a| a.id.as_str()), Some("letout-1"));
+        assert!(st.first_for(SECRET, Some(&moved_on), 1_201 + KEEP_MS).is_none(), "a day old, all of them");
+        let a = st.answer(SECRET, "letout-1", true, 7_000).unwrap();
+        assert_eq!(a.text.as_deref(), Some("The review found two issues."));
+        assert!(st.grants.is_empty() && !st.lets(READER, SECRET) && !st.lets(SECRET, READER));
+    }
+
+    #[test]
+    fn pruning_drops_what_a_session_archived_since_was_let_read() {
+        let mut st = Store::default();
+        st.ask(ask("1", READER, SECRET, 1_000));
+        st.answer(READER, "letout-1", true, 2_000);
+        st.ask(ask("2", "agy:antigravity:r2", SECRET, 1_000));
+        let board = Board { lanes: vec![lane("/tmp/repo", vec![session(READER), session("agy:antigravity:r2")])], ..Default::default() };
+        assert!(!st.prune(&board, |_| false, 3_000), "nothing to drop");
+        assert!(st.prune(&board, |k| k == READER, 3_000));
+        assert!(!st.lets(READER, SECRET));
+        assert_eq!(st.asks.len(), 1);
+        assert!(st.prune(&board, |_| false, 2_000 + KEEP_MS), "the other ask is a day old");
+        assert!(st.asks.is_empty());
+    }
+
+    #[test]
+    fn its_card_names_the_session_across_and_the_group_and_shows_a_message() {
+        let crossing = |title: &str, key: &str| Some(api::Crossing { key: key.into(), title: title.into(), group: "authorized".into() });
+        let p = ask("1", READER, SECRET, 1_000).pending();
+        assert!(is_id(&p.id));
+        assert_eq!(p.label, "Read “Astra review” · kept in authorized");
+        assert_eq!((p.read, p.leaves, p.input), (crossing("Astra review", SECRET), None, None));
+        assert!(!p.always, "there's no Always");
+
+        let p = message("2", SECRET, READER, "The review found two issues.", 1_000).pending();
+        assert_eq!(p.label, "Send to “Multi-file skills” · leaves authorized");
+        assert_eq!((p.read, p.leaves), (None, crossing("Multi-file skills", READER)));
+        assert_eq!(p.input.as_deref(), Some("The review found two issues."));
+    }
+
+    #[test]
+    fn a_message_let_out_says_whose_it_is_and_how_to_answer() {
+        let said = message("1", SECRET, READER, "The review found two issues.", 1_000).relayed("The review found two issues.");
+        assert!(said.starts_with("“Astra review” (codex:codex-work:h1), in the boundary group authorized, sent you this, and your user let it out to you."), "{said}");
+        assert!(said.contains("`codealong session send codex:codex-work:h1` replies.") && said.ends_with("\n\nThe review found two issues."), "{said}");
+        let notice = Ask { fyi: true, ..message("2", SECRET, READER, "FYI", 1_000) }.relayed("FYI");
+        assert!(notice.contains("It's a notice: it needs no reply.") && !notice.contains("replies."), "{notice}");
+    }
+
+    /// Through the requests the command makes and the answers a window gives, in a home of its own
+    /// (the store is a file in it): an outside session's read is asked about, not let, until you
+    /// allow it, then it reads that session alone and has its messages; a member's message out is
+    /// held until you let it out; a Deny lets nothing, and only you allow.
+    #[test]
+    fn what_crosses_a_boundary_crosses_once_you_allow_it() {
+        use crate::actions::{boundary_may_read_in, local, READ_ASK};
+        use crate::config::{self, AccountCfg, GroupMemberCfg, RoutingGroupCfg};
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-letout-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["letout::tests::what_crosses_a_boundary_crosses_once_you_allow_it", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(crate::util::home(), PathBuf::from(own), "never the real home folder");
+        let account = |name: &str, harness: &str| AccountCfg { name: name.into(), harness: harness.into(), home: format!("/nonexistent/{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let mut cfg = config::Config { accounts: vec![account("codex-work", "codex"), account("antigravity", "antigravity")], ..Default::default() };
+        cfg.routing.groups = vec![RoutingGroupCfg {
+            name: "authorized".into(),
+            members: vec![GroupMemberCfg { account: "codex-work".into(), model: String::new(), effort: String::new() }],
+            boundary: true,
+            ..Default::default()
+        }];
+        config::write(&cfg).unwrap();
+        let cfg = config::current().unwrap();
+
+        const OTHER_READER: &str = "antigravity:antigravity:r2";
+        const READER: &str = "antigravity:antigravity:r1";
+        const OTHER_SECRET: &str = "codex:codex-work:h2";
+        let member = |key: &str| Session { account: "codex-work".into(), title: "Astra review".into(), ..session(key) };
+        let outside = |key: &str| Session { account: "antigravity".into(), title: "Multi-file skills".into(), ..session(key) };
+        let board = Board { lanes: vec![lane("/tmp/atlas", vec![member(SECRET), member(OTHER_SECRET), outside(READER), outside(OTHER_READER)])], ..Default::default() };
+        let engine = Handle::for_tests_extracted(board);
+        start();
+
+        let reading = |reader: &str, key: &str, ask: bool| -> Reading {
+            serde_json::from_value(local(&engine, &From::Command(Some(reader.into())), READ_ASK, key, serde_json::json!({ "ask": ask })).unwrap()).unwrap()
+        };
+        let may = |reader: &str, key: &str| {
+            let (board, archived) = engine.snapshot();
+            boundary_may_read_in(&cfg, &board, &archived, &From::Command(Some(reader.into())), key).is_ok()
+        };
+        let told = Mutex::new(Vec::<(String, String)>::new());
+        let record = |_: &Handle, key: &str, text: String| told.lock().unwrap().push((key.to_string(), text));
+        let answer = |key: &str, id: &str, from: &From, allow: bool| {
+            let params = serde_json::json!({ "id": id, "answer": if allow { "allow" } else { "deny" } });
+            let c = Call { key, params: &params, from };
+            answer_with(&engine, &c, key, id, if allow { api::Answer::Allow } else { api::Answer::Deny }, None, record)
+        };
+
+        // Looked at, it's turned down and nothing is asked; asked for, you're asked, once.
+        let looked = reading(READER, SECRET, false);
+        assert!(!looked.lets && looked.said.as_deref().is_some_and(|s| s.contains("authorized")), "{looked:?}");
+        assert!(pending_for(&engine.board(), READER).is_none());
+        let asked = reading(READER, SECRET, true);
+        assert!(!asked.lets && asked.said.as_deref().is_some_and(|s| s.contains("Codealong has asked them")), "{asked:?}");
+        assert!(reading(READER, SECRET, true).said.unwrap().contains("already asked"));
+        let p = pending_for(&engine.board(), READER).expect("its card");
+        assert_eq!(p.read.as_ref().map(|r| r.key.as_str()), Some(SECRET));
+        assert!(!may(READER, SECRET));
+
+        // Its agent can't allow it, nor another Mac.
+        let params = serde_json::json!({ "id": p.id, "answer": "allow" });
+        assert!(local(&engine, &From::Command(Some(READER.into())), api::SESSION_ANSWER, READER, &params).is_err());
+        assert!(answer(READER, &p.id, &From::Device, true).is_err());
+        assert!(!may(READER, SECRET));
+
+        // You allow it: that session reads that one, and its agent is told how.
+        answer(READER, &p.id, &From::Here, true).unwrap();
+        assert!(may(READER, SECRET) && reading(READER, SECRET, false).lets);
+        assert!(!may(READER, OTHER_SECRET) && !may(OTHER_READER, SECRET), "that one, to that one");
+        assert!(pending_for(&engine.board(), READER).is_none());
+        let (to, text) = told.lock().unwrap().pop().unwrap();
+        assert_eq!(to, READER);
+        assert!(text.contains(&format!("`codealong session transcript {SECRET}`")), "{text}");
+        assert!(serde_json::from_str::<Store>(&std::fs::read_to_string(path()).unwrap()).unwrap().lets(READER, SECRET), "kept for the next server");
+
+        // And so it may have that session's messages, which another outside session may not.
+        let board = engine.board();
+        let to = |key: &str| board.session(key).unwrap().1.clone();
+        let from_secret = crate::send::Sender::Agent(Some(SECRET.into()));
+        assert_eq!(crate::send::leaves_boundary(&board, &cfg, &from_secret, &to(READER)), None);
+        assert_eq!(crate::send::leaves_boundary(&board, &cfg, &from_secret, &to(OTHER_READER)).as_deref(), Some("authorized"));
+
+        // That message is held for you, on its sender, and let out in Codealong's name.
+        let held = crate::outbox::send_or_hold_outcome(&engine, OTHER_READER, "The review found two issues.", from_secret.clone(), false).unwrap();
+        let crate::outbox::SendOutcome::Held(held) = held else { panic!("sent past the boundary") };
+        assert!(held.message.contains("holds your message for your user to let out"), "{}", held.message);
+        assert!(pending_for(&engine.board(), OTHER_READER).is_none(), "not on the session it's for");
+        let p = pending_for(&engine.board(), SECRET).expect("its card");
+        assert_eq!((p.leaves.as_ref().map(|l| l.key.as_str()), p.input.as_deref()), (Some(OTHER_READER), Some("The review found two issues.")));
+        assert!(answer(SECRET, &p.id, &From::Device, true).is_err());
+        answer(SECRET, &p.id, &From::Phone, true).unwrap();
+        let tells = std::mem::take(&mut *told.lock().unwrap());
+        assert_eq!(tells.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), [OTHER_READER, SECRET]);
+        assert!(tells[0].1.contains("your user let it out to you") && tells[0].1.ends_with("The review found two issues."), "{}", tells[0].1);
+        assert!(tells[1].1.contains("it was sent"), "{}", tells[1].1);
+        assert!(!may(OTHER_READER, SECRET), "a message let out lets nothing be read");
+
+        // Denied, nothing is let or sent, and its agent is told.
+        reading(OTHER_READER, SECRET, true);
+        let p = pending_for(&engine.board(), OTHER_READER).unwrap();
+        answer(OTHER_READER, &p.id, &From::Here, false).unwrap();
+        assert!(!may(OTHER_READER, SECRET));
+        assert!(told.lock().unwrap().pop().unwrap().1.contains("kept “Astra review”"));
+        crate::outbox::send_or_hold_outcome(&engine, OTHER_READER, "Another try.", from_secret, false).unwrap();
+        let p = pending_for(&engine.board(), SECRET).unwrap();
+        answer(SECRET, &p.id, &From::Here, false).unwrap();
+        let tells = std::mem::take(&mut *told.lock().unwrap());
+        assert_eq!(tells.len(), 1, "nothing sent on");
+        assert_eq!(tells[0].0, SECRET);
+        assert!(tells[0].1.contains("it wasn't sent"), "{}", tells[0].1);
+        std::fs::write(crate::util::home().join("ran"), "").unwrap();
+    }
+}

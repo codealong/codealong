@@ -184,6 +184,20 @@ pub fn apply_move_ask(s: &mut Session, at: i64, ready_at: i64, label: String) {
     s.asks = false;
 }
 
+/// Lays an agent's ask to have something cross a boundary group (`letout.rs`: to read a session
+/// the group keeps from it, or send a message out of it) over its session once the turn it asked
+/// in has ended, as a move it asks for is (`apply_move_ask`). Which asks still stand is letout's.
+pub fn apply_boundary_ask(s: &mut Session, at: i64, label: String) {
+    if s.archived || s.status == Status::Working || s.waits_at_a_prompt() {
+        return;
+    }
+    s.status = Status::Needs;
+    s.status_since = Some(s.turn_ended.unwrap_or(at).max(at));
+    s.excerpt = Some(label);
+    s.stalled_since = None;
+    s.asks = false;
+}
+
 /// Lays another session's held wake-and-send approval (`wakeask.rs`) over its target session: it
 /// needs you to approve resuming and delivering the message, unless the session is archived,
 /// actively taking a turn, or already waiting on you at a prompt.
@@ -2504,6 +2518,33 @@ mod tests {
         let mut waiting = Session { status: Status::Needs, excerpt: Some("Bash · `ls`".into()), ..crate::fixtures::session("p") };
         apply_wake_ask(&mut waiting, NOW, "“Helper”");
         assert_eq!(waiting.excerpt.as_deref(), Some("Bash · `ls`"));
+    }
+
+    /// An agent's ask to have something cross a boundary group waits on you once the turn it asked
+    /// in has ended, as an approval.
+    #[test]
+    fn an_ask_to_cross_a_boundary_waits_on_you_once_its_turn_ends() {
+        const MIN: i64 = 60_000;
+        let label = || "Read “Astra review” · kept in authorized".to_string();
+        let asked = NOW - 5 * MIN;
+        let mut working = Session { status: Status::Working, status_since: Some(NOW - 10 * MIN), last_prompt_at: NOW - 10 * MIN, ..crate::fixtures::session("agy") };
+        apply_boundary_ask(&mut working, asked, label());
+        assert_eq!(working.status, Status::Working, "not while the turn it asked in runs");
+
+        let mut ended = Session { status: Status::Idle, turn_ended: Some(NOW - 4 * MIN), ..working.clone() };
+        apply_boundary_ask(&mut ended, asked, label());
+        assert_eq!(ended.status, Status::Needs);
+        assert_eq!(ended.status_since, Some(NOW - 4 * MIN));
+        assert_eq!(ended.need(), Some(Need::Approval));
+        assert_eq!(ended.excerpt, Some(label()));
+
+        let mut archived = Session { archived: true, status: Status::Idle, ..crate::fixtures::session("a") };
+        apply_boundary_ask(&mut archived, asked, label());
+        assert_eq!(archived.status, Status::Idle);
+
+        let mut waiting = Session { status: Status::Needs, excerpt: Some("Bash · `ls`".into()), ..crate::fixtures::session("p") };
+        apply_boundary_ask(&mut waiting, asked, label());
+        assert_eq!(waiting.excerpt.as_deref(), Some("Bash · `ls`"), "what it asks of you there comes first");
     }
 
     #[test]

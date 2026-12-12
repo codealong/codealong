@@ -410,7 +410,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
 
 /** Head icon/title, footer note, warning state, and button copy for an approval card. */
 function approvalCopy(pending: Pending, s: Session): {
-  icon: 'terminal' | 'alert' | 'arrow-up-right' | 'message-circle' | 'list-check';
+  icon: 'terminal' | 'alert' | 'arrow-up-right' | 'message-circle' | 'list-check' | 'lock';
   head: string | null;
   prose: boolean;
   says: string | null;
@@ -454,6 +454,34 @@ function approvalCopy(pending: Pending, s: Session): {
       allowLabel: 'Move',
       allowIcon: 'check',
       busy: 'Answering…',
+    };
+  }
+  if (pending.read) {
+    return {
+      icon: 'lock',
+      head: null,
+      prose: false,
+      says: `It’s in the boundary group ${pending.read.group}, which this session isn’t in. Allow lets this session read it from now on.`,
+      warn: false,
+      denies: 'Keep it in the group: its agent is told no, or write below what to do instead',
+      allows: 'Let this session read that session’s conversation, from now on',
+      allowLabel: 'Allow',
+      allowIcon: 'check',
+      busy: 'Answering…',
+    };
+  }
+  if (pending.leaves) {
+    return {
+      icon: 'lock',
+      head: null,
+      prose: true,
+      says: `It’s outside the boundary group ${pending.leaves.group} this session is in. Send lets this message out to it, in Codealong’s name.`,
+      warn: false,
+      denies: 'Keep it in the group: its agent is told it wasn’t sent, or write below what to do instead',
+      allows: 'Send this message out of the group to that session',
+      allowLabel: 'Send',
+      allowIcon: 'send',
+      busy: 'Sending…',
     };
   }
   if (pending.wake) {
@@ -526,7 +554,9 @@ function approvalCopy(pending: Pending, s: Session): {
  *  on (`ImagesFrom`), which may be another of yours. */
 function PendingLabel({ pending, session }: { pending: Pending; session: Session }) {
   const quote = pending.label.indexOf('“');
-  if (!pending.fromKey || quote < 0) return <Rich text={pending.label} now={0} />;
+  // The session a held message is from, or the one across a boundary group from this one.
+  const named = pending.fromKey ?? pending.read?.key ?? pending.leaves?.key;
+  if (!named || quote < 0) return <Rich text={pending.label} now={0} />;
   const close = pending.label.indexOf('”', quote + 1);
   const end = close >= 0 ? close + 1 : pending.label.length;
   const name = pending.label.slice(quote, end);
@@ -534,7 +564,7 @@ function PendingLabel({ pending, session }: { pending: Pending; session: Session
   return (
     <ImagesFrom.Provider value={shortOf(session.key)}>
       {pending.label.slice(0, quote)}
-      <SessionLink name={pending.fromKey} unknown={name}>
+      <SessionLink name={named} unknown={name}>
         {name}
       </SessionLink>
       {tail}

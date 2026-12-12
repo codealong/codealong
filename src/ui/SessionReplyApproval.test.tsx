@@ -186,6 +186,64 @@ describe('Reply approval box on another device', () => {
     unmount();
   });
 
+  it('asks to let a session read one its boundary group keeps from it, and allows on click', async () => {
+    const readPending: Pending = {
+      id: 'letout-1',
+      label: 'Read “Astra review” · kept in authorized',
+      input: null,
+      cannot: null,
+      read: { key: 'codex:codex-work:5e1f0a2b', title: 'Astra review', group: 'authorized' },
+    };
+    engine.answer('session_pending', () => readPending);
+    engine.answer('session_way', () => ({ kind: 'typed', app: 'Rex' }));
+    engine.answer('session_answer', () => 'Let it read “Astra review”.');
+    const { host, unmount } = renderReply(waiting({ key: 'agy:antigravity:9c41d7e0', harness: 'antigravity', account: 'antigravity', need: 'approval' }));
+    await settle();
+    await settle();
+
+    const box = host.querySelector('.ca-composer.is-approval');
+    const head = box?.querySelector('.ca-approval-head');
+    expect(head?.textContent).toContain('Read “Astra review” · kept in authorized');
+    expect(box?.querySelector('.ca-composer-note')?.textContent).toBe('It’s in the boundary group authorized, which this session isn’t in. Allow lets this session read it from now on.');
+    const footButtons = [...(box?.querySelectorAll('.ca-composer-foot button') ?? [])];
+    expect(footButtons.map((b) => b.textContent?.trim().replace(/[⌘⏎⌫]/g, ''))).toEqual(['Deny', 'Allow']);
+
+    act(() => (footButtons.find((b) => b.textContent?.includes('Allow')) as HTMLElement).click());
+    await settle();
+    const call = engine.calls.filter((c) => c.cmd === 'session_answer').at(-1);
+    expect(call?.args).toMatchObject({ key: 'agy:antigravity:9c41d7e0', id: 'letout-1', answer: 'allow' });
+    unmount();
+  });
+
+  it('holds a message out of a boundary group for you, showing it, and sends it on click', async () => {
+    const outPending: Pending = {
+      id: 'letout-2',
+      label: 'Send to “Multi-file skills” · leaves authorized',
+      input: 'The review found two issues.',
+      cannot: null,
+      leaves: { key: 'antigravity:antigravity:9c41d7e0', title: 'Multi-file skills', group: 'authorized' },
+    };
+    engine.answer('session_pending', () => outPending);
+    engine.answer('session_way', () => ({ kind: 'typed', app: 'Rex' }));
+    engine.answer('session_answer', () => 'Sent it to “Multi-file skills”.');
+    const { host, unmount } = renderReply(waiting({ key: 'codex:codex-work:5e1f0a2b', account: 'codex-work', need: 'approval' }));
+    await settle();
+    await settle();
+
+    const box = host.querySelector('.ca-composer.is-approval');
+    expect(box?.querySelector('.ca-approval-head')?.textContent).toContain('Send to “Multi-file skills” · leaves authorized');
+    expect(box?.querySelector('.ca-approval-plan')?.textContent).toContain('The review found two issues.');
+    expect(box?.querySelector('.ca-composer-note')?.textContent).toBe('It’s outside the boundary group authorized this session is in. Send lets this message out to it, in Codealong’s name.');
+    const footButtons = [...(box?.querySelectorAll('.ca-composer-foot button') ?? [])];
+    expect(footButtons.map((b) => b.textContent?.trim().replace(/[⌘⏎⌫]/g, ''))).toEqual(['Deny', 'Send']);
+
+    act(() => (footButtons.find((b) => b.textContent?.includes('Send')) as HTMLElement).click());
+    await settle();
+    const call = engine.calls.filter((c) => c.cmd === 'session_answer').at(-1);
+    expect(call?.args).toMatchObject({ key: 'codex:codex-work:5e1f0a2b', id: 'letout-2', answer: 'allow' });
+    unmount();
+  });
+
   it('highlights permission escalation on a held wake and switches to Deliver once the session is live', async () => {
     const wakePending: Pending = {
       id: 'wake-2',

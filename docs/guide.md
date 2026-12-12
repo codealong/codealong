@@ -4033,13 +4033,32 @@ members = [{ account = "claude-work" }]
   an outside session how many wait and why each came, not their words. An orchestrator that may run outside the group (on an account outside it,
   a group that reaches outside it, or Auto) is told what such a session waits on but not its
   words. A member's message to a session outside the group (`codealong session send`) isn't
-  sent: the agent is told to ask you, and you can send it from Codealong's windows. Nor does a
+  sent but held for you (*Letting things out*, below). Nor does a
   member's session move to an account outside the group when it reaches a usage limit
   (`[limits] when_hit = "move"`), and a bot's next session after one that ran inside waits for
   you to say where it starts before it starts outside (*Bots*). A helper a member's session starts (`codealong start
   --helper`) starts in the group unless `--account` names where, and Codealong notes it when that
   may be outside. A start on the group itself, from the command or a schedule, lands only on a
   member whose sign-in qualifies now. Codealong's windows show everything: they're yours.
+- **Letting things out.** What the group keeps in, Codealong asks you about rather than only
+  turning it down. The session that asks waits on you once the turn it asked in has ended, with a
+  card naming the session across the boundary (a link to it) and the group. Only you answer it,
+  at its Mac or from your phone, never an agent or another Mac, and its agent is told what you
+  chose; words you write with Deny go to it as yours. One you leave for a day goes.
+  - *Reading.* A session outside the group that asks for what a member's session said
+    (`codealong session transcript`, `session pending`): "Read “Astra review” · kept in
+    authorized". Allow lets it read that one session's conversation from then on (`session
+    transcript`, `session pending`, `session wait`, `changes`, and a helper's news of it; its line
+    in `codealong sessions` stays without its words), and have that session's messages, and its
+    agent is sent the command that reads it. It's that conversation to that session alone: not
+    the group's other sessions, nor another session, its helpers included. It lasts until the
+    session you let read is archived. An ask its session moved on from (a prompt of yours, another
+    session's message) lapses, and its agent asks again the next time it tries.
+  - *Sending.* A member's message to a session outside the group (`codealong session send`), on
+    the sender: "Send to “Multi-file skills” · leaves authorized", with the message to read
+    before it goes. Send passes it on in Codealong's name, saying which session it's from and how
+    to reply; Deny drops it. It's held whatever its sender does meanwhile, and only its words go,
+    not a way to read the rest.
 - **Decision models.** `decisions` names the one decision model that may read the group's
   sessions (see *Decision models*): one of the `[[decisions.models]]`, or `"none"`, which keeps
   them out of every model's reads of each turn and out of what the quick panel shows a model of

@@ -587,9 +587,10 @@ fn to_its_helper(board: &Board, origins: &crate::origins::Store, sender: &Sender
 /// qualify (as the server keeps it, never asked here). The group, when it would. Such a message
 /// isn't sent: Claude Code's own hold of another session's message isn't one to lean on here,
 /// since a session in another mode, or set to take such messages (`crossSessionInbound`), takes
-/// it at once, and a held one's words show on the session that holds it (`held_pending`).
+/// it at once, and a held one's words show on the session that holds it (`held_pending`). One
+/// you let read the sender (letout.rs) may have its messages.
 pub(crate) fn leaves_boundary(board: &Board, cfg: &Config, sender: &Sender, to: &Session) -> Option<String> {
-    let from = sender.agent_key()?;
+    let from = sender.agent_key().filter(|from| !crate::letout::lets(&to.key, from))?;
     // By its key when the board doesn't list it yet, as a session just started.
     let account = board.session(from).map(|(_, s)| s.account.as_str()).or_else(|| crate::boundary::account_of_key(from))?;
     let group = crate::boundary::group_of(cfg, account)?;
@@ -1212,7 +1213,7 @@ fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Con
         msg.bypasses = true;
     }
     if let Some(group) = leaves_boundary(board, cfg, sender, session) {
-        bail!("{} is outside the boundary group {group} your session is in, and what's said there stays there unless your user lets it out, so nothing was sent. Ask your user to send it from Codealong if they want it to go.", quoted(&session.title));
+        return Err(crate::letout::LeavesBoundary { to: session.key.clone(), title: session.title.clone(), group }.into());
     }
     let now_ts = crate::util::now_ms();
     let live_out = check_send_exhausted(board, cfg, session, sender, now_ts)?;

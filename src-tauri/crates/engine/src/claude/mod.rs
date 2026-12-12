@@ -398,6 +398,8 @@ impl crate::harness::Adapter for ClaudeCode {
                 dialog: false,
                 move_to: None,
                 wake: None,
+                read: None,
+                leaves: None,
                 instance: None,
                 no_message_answer: false,
                 held: Vec::new(),

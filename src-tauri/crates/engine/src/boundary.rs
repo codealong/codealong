@@ -13,8 +13,9 @@
 //!   found in it, Jev's notes on it, suggested replies), from a session on an account outside the
 //!   group and from an orchestrator that runs outside it. They get its metadata: title, status,
 //!   worktree, branch, PR and todos (`veil`). A member's message to a session outside isn't sent
-//!   (send.rs `leaves_boundary`): the agent is told to ask its user, who can send it from the
-//!   windows, which show everything: they're the person's.
+//!   (send.rs `leaves_boundary`) but held for you to let out, and an outside session that asks to
+//!   read one of them is asked of you, and reads that one once you allow it (letout.rs). The
+//!   windows show everything: they're the person's.
 //! - Which decision model may read its sessions (`decisions`, decisions.rs): the one it names
 //!   from `[[decisions.models]]`, or `none`. An absent `decisions` is Jev, whatever `[decisions]
 //!   default` says, so a change of the default never sends a boundary's sessions to another

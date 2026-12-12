@@ -627,7 +627,10 @@ in config.toml): each group's strategy, members, boundary flag, which projects d
 what it would pick now; `--account` in `codealong start` accepts a routing group name or `auto`
 (the default) as well as a single account. `codealong account check [--group <name>]` verifies an
 account's commercial sign-in against a boundary routing group (`boundary = true`, whose sessions'
-text stays inside the group and whose helpers default into it). `codealong mcp` lists the services
+text stays inside the group and whose helpers default into it). When `session transcript` turns
+down a session in a group yours isn't in, Codealong asks your user to let you read it, and a
+message of yours out of your group is held for them to let out: say so and wait for Codealong's
+message, rather than asking or sending again or working around it. `codealong mcp` lists the services
 each account reaches (*Services on other accounts*).
 
 ## Starting sessions
