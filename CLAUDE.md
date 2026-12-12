@@ -65,35 +65,47 @@ fork: the steps below aren't yours; a change lands as a pull request, with what 
 asks of one, the screenshots of every changed UI among them (`scripts/preview.sh`, light and
 dark, cropped to what changed), and the pull request template filled in.
 
-1. Work in a worktree of your own (`git worktree add ../codealong-<topic> -b <topic>
-   origin/main`, or your harness's). Before building there, `npm ci`, and `npm run build` before
-   cargo (Tauri reads `dist/`).
-2. Commit with a descriptive message and land with `scripts/land.sh` (see *Review of the pull
-   request*). It pushes your branch, opens its PR, waits for the first review pass on code
-   changes, and puts the PR in `main`'s merge queue (`ci.yml`), then runs step 3; `--check` runs
-   CI without landing. Never push to `main` by hand (only `scripts/version.sh --push` does).
-   Rebase and retest first if your branch conflicts with `origin/main`. If the queue puts a PR
-   out (`gh run view <id> --log-failed`) or a fix comes while it's queued, commit on the same
-   branch and run `land.sh` again. Report the rebased commit id `land.sh` prints.
-3. Catch up the main checkout with `scripts/catch-up-main.sh` (`land.sh` and `relaunch.sh` run
-   it). It only fast-forwards a clean `main`; if uncommitted edits or local commits block it,
-   leave it alone and say why (never stash, reset or commit another session's work).
-4. Run `scripts/relaunch.sh` from your clean worktree at `origin/main` (skip for docs/tests
-   only). The app is relaunched only once it prints `Relaunched` (or `Relaunched already` when a
-   later commit is running; `Not relaunched` / `Held` say why not).
-5. Once landed and relaunched, remove your own worktree and branch from the main checkout without
-   asking (`git worktree remove ../codealong-<topic> && git branch -d <topic>`). Leave unlanded,
-   other sessions', and harness-managed (`.claude/worktrees/<name>`) worktrees alone.
+1. Work in a worktree of your own: `git worktree add ../codealong-<topic> -b <topic>
+   origin/main`, or the one your harness made for the session. Before building there, `npm ci`,
+   and `npm run build` before cargo, because Tauri's build reads `dist/`.
+2. Commit with a descriptive message, and land it with `scripts/land.sh`; its pull request is
+   reviewed once it's open (*Review of the pull request*). It pushes your branch as it is and puts
+   its pull request in `main`'s merge queue, where GitHub runs the checks your commits call for
+   (`.github/workflows/ci.yml`) on the change as it would land, merges it when they pass, and runs
+   step 3. Nothing is checked on this Mac, so it only waits, for minutes; `scripts/land.sh
+   --check` runs the checks without landing. Never push to `main` by hand (a release's version
+   commit, `scripts/version.sh --push`, is the only exception). Rebase and retest first if your
+   branch doesn't apply on `origin/main`. When the queue puts a pull request out (`gh run view
+   <id> --log-failed` says why) or a fix comes while it's queued, commit on the same branch and
+   run `land.sh` again, which takes it out if queued, pushes the fix and queues it again. The
+   queue rebases, so `main` stays a straight line of copies with ids of their own: report the one
+   `land.sh` prints.
+3. Bring the main checkout up to `origin/main` with `scripts/catch-up-main.sh` (`land.sh` and
+   `relaunch.sh` both run it). It only fast-forwards a main checkout on `main`, so uncommitted
+   edits touching changed files or local commits stop it; when it couldn't catch up, leave the
+   checkout as it is and say why, and never stash, reset or commit another session's work.
+4. Run `scripts/relaunch.sh` from your worktree, clean and at `origin/main`, never from a
+   checkout holding other sessions' edits. Skip it when nothing the app runs changed, such as
+   docs or tests. With others building it can take many minutes; the app is relaunched once the
+   script prints `Relaunched`, not before (`Relaunched already` when a later commit is running;
+   `Not relaunched` names the running copy that didn't give way; `Held` when Hold new builds keeps
+   it for the user to switch to). A push after yours is its own session's to relaunch.
+5. Once it has landed and the relaunch is done, remove the worktree you made and its branch
+   without asking, from the main checkout (`git worktree remove ../codealong-<topic>`, then
+   `git branch -d <topic>`). Leave a worktree whose work hasn't landed, one another session made
+   or works in, and one your harness made for your session (such as `.claude/worktrees/<name>`).
 6. If a Codealong todo started the work, mark it done: `codealong todo done <id>`.
 
-- Branches predating the Oct 2026 history rewrites (`refs/pre-rewrite/main`) must be rebased with
-  `git rebase --onto origin/main $(git merge-base HEAD refs/pre-rewrite/main)`, never a plain
-  rebase/pull (see `docs/development.md` *Keeping main working*).
-- Ask before anything destructive (force-push, reset, rebasing pushed commits, deleting branches).
-  Rebasing your own unpushed branch onto `origin/main`, and step 5 cleanup, need no ask.
-- Third-party PRs land only through `gh pr merge <n>` once the user says to, never by pushing to
-  `main`; maintainer-editable fixes/rebases (`--force-with-lease`) that keep the PR's intent need
-  no ask (`docs/development.md` *Keeping main working*).
+- Branches made before the history rewrites (`refs/pre-rewrite/main`) must move their commits
+  with `git rebase --onto origin/main $(git merge-base HEAD refs/pre-rewrite/main)`, never a
+  plain rebase or `git pull` (see `docs/development.md` *Keeping main working*).
+- Ask before anything destructive: force-push, reset, rebasing commits that are already pushed,
+  deleting branches. Rebasing your own unpushed branch onto `origin/main`, and step 5 cleanup,
+  need no ask.
+- A third-party pull request lands only through `gh pr merge <n>` once your user says to, never
+  by pushing its commits to `main`. When GitHub lets us edit it, fixes and conflict rebases that
+  keep what it's for need no ask (`docs/development.md` *Keeping main working*); a fix that would
+  change what it's for goes to your user first.
 
 Open the last message of every turn that changed something with the work's status, on one
 short line. Codealong shows a session whose turn has ended by the first line of its last
@@ -150,22 +162,30 @@ scripts/check-release.sh <version>      # a release on GitHub as a download gets
 scripts/{linux,windows}-vm.sh [test|build|run]  # a VM (Lima, QEMU) to build, test and run it in
 ```
 
-Every checkout shares one target dir (`codealong-target` next to main; `scripts/target-dir.sh`).
-Release builds are `relaunch.sh`'s and `release.sh`'s alone; don't `cargo build --release` to
-check a change. Use `scripts/engine.sh` (debug build copied to `.preview/engine/codealong`) for
-snapshots and preview checks.
+Every checkout and worktree builds into one directory, `codealong-target` next to the main
+checkout, so dependencies compile once and builds queue on cargo's lock (`scripts/target-dir.sh`,
+`docs/development.md` *Build and run*). Release builds are `relaunch.sh`'s and `release.sh`'s
+alone: every checkout's queue on that one lock and each takes minutes, so don't `cargo build
+--release` to check a change. Use `scripts/engine.sh` (a debug build copied into
+`.preview/engine/codealong`) for snapshots and preview checks.
 
-Hand a change to the user with `scripts/relaunch.sh`: it queues behind other relaunches, builds
-Codealong Dev (`tauri.dev.conf.json`, never the release Codealong app), quits the running app
-(`view.rs` `take_over`), and opens the new copy from Applications (replacing the server only when
-`build.rs` `CODEALONG_ENGINE` changed). Never `pkill` the app or `codealong serve` by hand: a
-path pattern matches other sessions' shells and kills their builds.
+Hand a change to the user with `scripts/relaunch.sh`: it waits its turn behind other relaunches,
+builds Codealong Dev (`src-tauri/tauri.dev.conf.json`, never the release Codealong app), quits
+the running app (`view.rs` `take_over`), and opens the new copy from Applications. Codealong Dev
+and Codealong share their data folder (`config.toml`, todos, the socket), so one runs at a time.
+The server runs on through a relaunch, keeping the sessions it runs, unless the build changed the
+engine (`build.rs` `CODEALONG_ENGINE`), when the new app replaces it. Don't `pkill` the app or
+`codealong serve` by hand: a pattern containing the app's path matches other sessions' shells and
+kills their builds.
 
-Don't open a second visible copy of the app (it quits theirs or floats duplicate bars/cards). Use
-`scripts/preview.sh` for UI and `--snapshot` for behavior. If you must run a debug copy, give it
-its own `HOME=/tmp/ca-<topic>` (short for its socket, with no user accounts in `config.toml` so
-`install::refresh_installed` doesn't touch theirs), tell the user, and quit it when done
-(`codealong server stop` stops both; an unknown subcommand starts the app—kill by pid).
+Don't open a second copy of the app where the user can see it: opened the usual way it quits
+theirs, and a bare binary floats duplicate bars and pinned cards over every app. Check UI with
+`scripts/preview.sh` and behavior with `--snapshot`. A copy you must run to debug gets a home of
+its own (`HOME=/tmp/ca-<topic>`, short for its socket, with its own settings, todos, socket and
+server job), with none of the user's account folders in its `config.toml` so
+`install::refresh_installed` doesn't touch their skills or hooks; say so, and quit it when done
+(`codealong server stop` stops both). A debug binary run with a subcommand `main.rs` doesn't know
+starts the app; kill it by pid.
 
 The engine binary is also the `codealong` command for agents and people (`codealong --help`,
 or `skills/codealong/references/reference.md`, lists what it does). `cli.rs` has the commands as
