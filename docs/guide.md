@@ -232,7 +232,7 @@ app has no way for another program to close it.
 The worktree made for a session (a Claude Code background job's, one Claude Code made for it with
 `--worktree` or EnterWorktree, or one Codealong created under `.codealong/worktrees/` — see *New
 worktrees*) doesn't go with it at once: it stays three days, so a session that comes back finds it
-as it was, and the toast says how long (Settings › Automation › Remove a done session's worktree,
+as it was, and the toast says how long (Settings › Automation › Clean up after a done session,
 `[sessions] keep_done_worktrees`). A Claude Code session in a terminal that holds a worktree Claude
 Code made has its terminal closed rather than being sent Claude Code's own `/exit`, which would
 remove the worktree at once where it's unchanged. Once its days are up, Codealong removes it as

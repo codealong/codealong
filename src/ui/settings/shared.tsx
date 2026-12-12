@@ -77,7 +77,8 @@ export function hibernateOptions(current: number): { id: number; label: string }
 }
 
 /** How many days the worktree made for a session stays after you mark it done
- *  (`[sessions] keep_done_worktrees`, worktree_sweep.rs); 0 removes it as it's done. */
+ *  (`[sessions] keep_done_worktrees`, worktree_sweep.rs), and a finished background job's record
+ *  and scratch files after it finished (job_sweep.rs); 0 removes the worktree as it's done. */
 const KEEP_DONE_WORKTREES: { id: number; label: string }[] = [
   { id: 0, label: 'At once' },
   { id: 1, label: 'After a day' },
