@@ -132,8 +132,7 @@ function Patch({ path, text, words, seek, view, onLine }: { path: string; text: 
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (seek) box.current?.querySelector('mark')?.scrollIntoView({ block: 'center' });
-    // Only as it opens: the words changing later move nothing.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seek is read only as the diff opens; scrolling again as search words change would jump away from where you scrolled
   }, []);
   const lines = useMemo(() => parsePatch(text), [text]);
   // A file opened for what its changes mention shows them all, so none of it is below a fold.
@@ -390,8 +389,7 @@ interface PrFilesProps {
  *  WebKit holds back a resize's word while a window is hidden. */
 function useWide(el: { readonly current: Element | null }, px: number): boolean {
   const [wide, setWide] = useState(false);
-  // On every draw: the same answer again draws nothing more, so it can't go round.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally runs after every render so a tab shown from hidden remeasures when WebKit withheld ResizeObserver; setWide bails out on equal booleans
   useLayoutEffect(() => {
     const at = el.current;
     if (at) setWide(at.getBoundingClientRect().width >= px);

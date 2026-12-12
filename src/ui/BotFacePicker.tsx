@@ -66,8 +66,7 @@ export function useBotFace(draft: Bot, setDraft: Dispatch<SetStateAction<Bot>>, 
     // The picker may have asked for this name while it settled.
     const t = setTimeout(() => askedFor.current !== name && void ask(), NAME_SETTLES_MS);
     return () => clearTimeout(t);
-    // `ask` reads the draft as it is then (`latest`).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ask is recreated each render and reads latest.current; including it would reset the debounce timer on unrelated draft edits
   }, [name, picked, draft.drawn]);
   // Drawn by the account that draws emblems, named by its harness once the settings are read; a
   // face drawn already stays a choice with none.
@@ -194,8 +193,7 @@ function EmojiPane({ draft, face, onClose }: { draft: Bot; face: BotFace; onClos
   const named = !!draft.name.trim();
   useEffect(() => {
     if (named && !face.ideas && !face.picking) void face.ask();
-    // Once, as it opens: Ask again asks after that.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once as the picker opens so a failed or empty lookup doesn't re-ask automatically; Pick again asks after that
   }, []);
   const ideas = (face.ideas ?? []).slice(0, IDEAS_SHOWN);
   // One of your own leads, so what it wears is always there to see.
