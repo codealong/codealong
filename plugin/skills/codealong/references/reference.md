@@ -1978,7 +1978,7 @@ Options:
           How hard the agent thinks (Claude Code, Codex); an empty one for the account's
           default
           
-          [possible values: low, medium, high, xhigh, max, ultra]
+          [possible values: low, medium, high, xhigh, max, ultra, persistent]
 
       --in <PLACE>
           Where its sessions run. Without it, or empty, out of sight: Claude Code's
@@ -2175,7 +2175,7 @@ Options:
           How hard the agent thinks (Claude Code, Codex); an empty one for the account's
           default
           
-          [possible values: low, medium, high, xhigh, max, ultra]
+          [possible values: low, medium, high, xhigh, max, ultra, persistent]
 
       --in <PLACE>
           Where its sessions run. Without it, or empty, out of sight: Claude Code's
@@ -2623,7 +2623,7 @@ Options:
           How hard the agent thinks (Claude Code, Codex); an empty one for the account's
           default
           
-          [possible values: low, medium, high, xhigh, max, ultra]
+          [possible values: low, medium, high, xhigh, max, ultra, persistent]
 
       --in <PLACE>
           Where its sessions run. Without it, or empty, out of sight, as a helper's
@@ -2744,7 +2744,7 @@ Options:
           How hard the agent thinks (Claude Code, Codex); an empty one for the account's
           default
           
-          [possible values: low, medium, high, xhigh, max, ultra]
+          [possible values: low, medium, high, xhigh, max, ultra, persistent]
 
       --in <PLACE>
           Where its sessions run. Without it, or empty, out of sight, as a helper's
@@ -5581,7 +5581,7 @@ Options:
           default, which is your user's choice: leave it out unless they named a level.
           xhigh is what Claude Code's picker calls Extra
           
-          [possible values: low, medium, high, xhigh, max, ultra]
+          [possible values: low, medium, high, xhigh, max, ultra, persistent]
 
       --helper
           Start it as a helper of the session running this command: work for that

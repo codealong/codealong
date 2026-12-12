@@ -356,7 +356,19 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   `<CODEX_HOME>/models_cache.json` (`fetched_at`, `etag`, `client_version` of the client that
   fetched it, 0.157.1 here on 2026-10-16), each model with `slug`, `display_name`, `visibility`,
   `priority`, `default_reasoning_level` and `supported_reasoning_levels` (each `{effort,
-  description}`), `context_window` and much else. The app-server's `model/list` answers the same
+  description}`), `context_window` and much else. In 0.177.3 (checked 2026-12-12 on `gpt-6.3-astra`),
+  Codex exposes Persistent mode as the reasoning effort `"persistent"` ("Keep working on
+  long-running tasks") in `supported_reasoning_levels`, alongside `persistent_instructions` and
+  `persistent_turn_budget`; `models::listed` carries each model's known levels on `ModelOption::efforts`
+  so menus narrow to what the chosen model supports (`src/start.ts` `effortsForModel`), and
+  `codex-acp` passes `supportedReasoningEfforts` dynamically from `model/list` with no hardcoded enum.
+  While resting in a persistent turn, Codex calls `clock.sleep` (`response_item` `function_call`
+  with `name: "sleep"`, `namespace: "clock"`, `arguments: "{\"duration_ms\":…}"`), followed on wake
+  or interruption by `event_msg` `item_completed` `Extension` (`kind: "clock.sleep"`, `durationMs`,
+  `started_at_ms`, `completed_at_ms`) and `function_call_output`; `codex-acp` 1.13.1 and 2.14.1
+  both ignore `sleep` items over ACP, so the rollout is where active sleeps (`ThreadInfo::sleeping`,
+  keeping `fresh` alive past `CODEX_STALE_MS` while resting) and completed sleeps (`conversation.rs`
+  `sleep_label`) are read. The app-server's `model/list` answers the same
   list, which codex-acp offers as its `model` option (values the slugs) and its model's levels as
   `reasoning_effort` (category `thought_level`). The terminal UI takes `-m` and `-c
   model_reasoning_effort="<level>"`, after `resume` too (0.162.1's `codex resume --help`), `-c`'s

@@ -20,7 +20,7 @@
 
 import { HARNESS_WORD } from '../harness';
 import type { AccountMoves } from '../menus';
-import { agentId, agentOptions, agentOptionWords, effortStep, modelName, parseAgent, placeNote, placeTakesModel, resumeAccount, takesModel, withResumePlace, type ChosenStart, type ResumePicks } from '../start';
+import { agentId, agentOptions, agentOptionWords, effortsForModel, effortStep, modelName, parseAgent, placeNote, placeTakesModel, resumeAccount, takesModel, withResumePlace, type ChosenStart, type ResumePicks } from '../start';
 import { switchPlaceNote } from '../switchPlace';
 import type { Session, StartAccount, StartPlace } from '../types';
 import { AgentFoot, type PlaceRow } from './AgentMenu';
@@ -91,7 +91,7 @@ export function SessionAgent({ session: s, account, accounts = [], live, resume,
   const resumed = resume && account ? resumeAccount(account) : null;
   const a = resumed ?? account;
   const models = a?.models ?? [];
-  const efforts = a?.efforts ?? [];
+  const efforts = resume ? resume.chosen.efforts : effortsForModel(a?.efforts ?? [], models, s.model, s.effort);
   // What it's on, or goes on with.
   const model = resume ? resume.chosen.modelShown : s.model ? modelName(s.model, models) : null;
   const effort = resume ? resume.chosen.effortNow : (s.effort ?? null);
@@ -163,7 +163,7 @@ export function SessionAgent({ session: s, account, accounts = [], live, resume,
   const foot = resume ? (
     <AgentFoot
       // The levels as the chip says them (`xhigh`).
-      effort={efforts.length > 0 && a ? { efforts: efforts.map((e) => ({ id: e.id, label: e.id })), value: resume.picks.effort, onPick: (e) => resume.onPicks({ ...resume.picks, effort: e }), harness: a.harness, model: resume.chosen.effortModel } : null}
+      effort={efforts.length > 0 && a ? { efforts: efforts.map((e) => ({ id: e.id, label: e.id })), value: resume.chosen.effortShown, onPick: (e) => resume.onPicks({ ...resume.picks, effort: e }), harness: a.harness, model: resume.chosen.effortModel } : null}
       place={{ places: resume.chosen.places, value: resume.chosen.placeNow, onPick: pickPlace, resuming: true }}
     />
   ) : live?.switchesEffort && !live.busy && a ? (

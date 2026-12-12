@@ -149,6 +149,11 @@
 .ca-picker-foot-rows .ca-picker-foot-label {
   min-width: 52px;
 }
+.ca-picker-foot .ca-segctl {
+  flex-wrap: wrap;
+  flex-wrap: balance;
+  max-inline-size: 100%;
+}
 .ca-picker-foot .ca-segctl button {
   height: 22px;
   padding: 0 8px;

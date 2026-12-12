@@ -1238,7 +1238,7 @@ impl crate::harness::Adapter for ClaudeCode {
     // ---- Starting a session ----
 
     fn models(&self, _account: &AccountCfg) -> Vec<crate::start::ModelOption> {
-        MODELS.iter().map(|(id, label)| crate::start::ModelOption { id: id.to_string(), label: label.to_string() }).collect()
+        MODELS.iter().map(|(id, label)| crate::start::ModelOption::new(*id, *label)).collect()
     }
 
     fn takes_model(&self) -> bool {

@@ -18,6 +18,8 @@ import {
   effortDefaultTitle,
   effortLabel,
   effortNote,
+  effortPhrase,
+  effortsForModel,
   groupOptionWords,
   initialChoice,
   keepPlaceFor,
@@ -530,6 +532,8 @@ describe('what the quick panel says of a start', () => {
     expect(onModelWords('opus', null, models)).toBe(' on Opus');
     expect(onModelWords('opus', 'High', models)).toBe(' on Opus at high effort');
     expect(onModelWords(null, 'Extra', models)).toBe(' at extra effort');
+    expect(onModelWords('gpt-6.3-astra', 'Persistent', [{ id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' }])).toBe(' on GPT-6.3 Astra in persistent mode');
+    expect(onModelWords(null, 'Persistent', models)).toBe(' in persistent mode');
   });
 
   it('says on the agent chip which model, or who picks it', () => {
@@ -548,6 +552,10 @@ describe('what the quick panel says of a start', () => {
     const chip = (over: Partial<Parameters<typeof agentChipWords>[0]>) => agentChipWords({ auto: false, account: 'work', accounts: 2, remote: null, model: 'Opus', effortWord: null, ...over });
     expect(chip({})).toEqual({ label: 'work', detail: 'Opus' });
     expect(chip({ auto: true, effortWord: 'High' })).toEqual({ label: 'Auto', detail: 'work · Opus · High effort' });
+    expect(chip({ model: 'GPT-6.3 Astra', effortWord: 'Persistent' })).toEqual({ label: 'work', detail: 'GPT-6.3 Astra · Persistent' });
+    expect(effortPhrase('High')).toBe('High effort');
+    expect(effortPhrase('Persistent')).toBe('Persistent');
+    expect(effortPhrase('persistent')).toBe('Persistent');
     expect(chip({ account: null, model: null })).toEqual({ label: 'No account', detail: '' });
     expect(chip({ accounts: 0 }).label).toBe('No accounts');
     expect(chip({ accounts: 0, remote: { read: false, error: null } }).label).toBe('Reading accounts…');
@@ -708,6 +716,34 @@ describe('startChoice', () => {
     expect(choose({ agent: agentId('claude', null), place: 'claude-app', effort: 'max' }).placeNow).toBe('terminal');
     expect(choose({ agent: agentId('claude2', null), effort: 'max' })).toMatchObject({ startsOn: 'haiku', effortModel: 'haiku', effortNow: null, effortWord: null });
     expect(choose({ agent: agentId('codex', null), effort: 'max' })).toMatchObject({ takesAModel: false, effortNow: null, modelShown: 'model chosen in Codex', harness: 'codex' });
+  });
+
+  it('narrows offered efforts to what the chosen model supports', () => {
+    const codexEfforts = [
+      { id: 'low', label: 'Low' },
+      { id: 'medium', label: 'Medium' },
+      { id: 'high', label: 'High' },
+      { id: 'xhigh', label: 'Extra high' },
+      { id: 'max', label: 'Max' },
+      { id: 'ultra', label: 'Ultra' },
+      { id: 'persistent', label: 'Persistent' },
+    ];
+    const codexModels = [
+      { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'] },
+      { id: 'gpt-6-luna', label: 'GPT-6 Luna', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'gpt-6-sol', label: 'GPT-6 Sol' },
+    ];
+    expect(effortsForModel(codexEfforts, codexModels, 'gpt-6-luna').map((e) => e.id)).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(effortsForModel(codexEfforts, codexModels, 'gpt-6-luna', 'persistent').map((e) => e.id)).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'persistent']);
+    expect(effortsForModel(codexEfforts, codexModels, 'gpt-6.3-astra').map((e) => e.id)).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']);
+    expect(effortsForModel(codexEfforts, codexModels, 'gpt-6-sol').map((e) => e.id)).toEqual(codexEfforts.map((e) => e.id));
+
+    const codexAcct = fx.startAccount({ name: 'codex', harness: 'codex', places: [ghostty, codealong], defaultModel: 'gpt-6.3-astra', models: codexModels, efforts: codexEfforts });
+    const pick = autoPick([codexAcct], [], NOW);
+    const astra = startChoice([codexAcct], codexModels, codexEfforts, [], pick, agentOptions([codexAcct], codexModels, pick), 'codex', { ...none, agent: agentId('codex', 'gpt-6.3-astra'), effort: 'persistent' }, () => undefined);
+    expect([astra.efforts.map((e) => e.id), astra.effortNow, astra.effortWord, astra.effortShown]).toEqual([['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'], 'persistent', 'Persistent', 'persistent']);
+    const luna = startChoice([codexAcct], codexModels, codexEfforts, [], pick, agentOptions([codexAcct], codexModels, pick), 'codex', { ...none, agent: agentId('codex', 'gpt-6-luna'), effort: 'persistent' }, () => undefined);
+    expect([luna.efforts.map((e) => e.id), luna.effortNow, luna.effortWord, luna.effortShown]).toEqual([['low', 'medium', 'high', 'xhigh', 'max'], null, null, null]);
   });
 
   it('makes a new worktree on the command line or in Codealong, not in desktop apps', () => {

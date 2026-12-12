@@ -3785,7 +3785,13 @@ export type ModelOption = {
 /**
  * What `--model` gets.
  */
-id: string, label: string, };
+id: string, label: string, 
+/**
+ * Effort levels this model accepts when narrower than the account's list (Codex's
+ * `models_cache.json` `supported_reasoning_levels`, where only newer models offer `ultra` or
+ * `persistent`). Empty means the account's full effort list applies.
+ */
+efforts?: Array<string>, };
 
 export type Mods4 = { shift?: boolean, ctrl?: boolean, alt?: boolean, meta?: boolean, };
 

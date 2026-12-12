@@ -35,6 +35,7 @@ export function agentLine(o: AgentOption, a: StartAccount, models: ModelOption[]
 const LEVEL_TITLES: Record<string, string> = {
   max: 'Maximum reasoning depth. It can use a great many tokens; for the hardest tasks.',
   ultra: 'Maximum reasoning, with Codex handing parts of the task to agents of its own. It can use a great many tokens.',
+  persistent: 'Works autonomously on long-running tasks, resting between checks. It can use a great many tokens.',
 };
 
 /** The effort row under a model menu's lines: a setting for whichever model is chosen, so it

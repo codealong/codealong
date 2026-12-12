@@ -821,15 +821,28 @@ pub fn accounts() -> Vec<AccountInfo> {
 
 /// The models each account's command line offers, by account: what a harness reads from the
 /// account's own folder, or asks its program for, on a real Mac.
-fn models_of(account: &str) -> Vec<ModelOption> {
+fn models_of(account: &str, efforts: &[(&str, &str)]) -> Vec<ModelOption> {
+    if account == "codex" {
+        return vec![
+            ModelOption {
+                id: "gpt-5.5".into(),
+                label: "GPT-5.5".into(),
+                efforts: efforts.iter().map(|(id, _)| (*id).to_string()).collect(),
+            },
+            ModelOption {
+                id: "gpt-5.5-mini".into(),
+                label: "GPT-5.5 mini".into(),
+                efforts: ["low", "medium", "high", "xhigh", "max"].into_iter().map(str::to_string).collect(),
+            },
+        ];
+    }
     let listed: &[(&str, &str)] = match account {
         "claude" | "claude2" => &[("fable", "Fable"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")],
-        "codex" => &[("gpt-5.5", "GPT-5.5"), ("gpt-5.5-mini", "GPT-5.5 mini")],
         "cursor" => &[("auto", "Auto"), ("composer-2", "Composer 2")],
         "antigravity" => &[("gemini-3-pro", "Gemini 3 Pro"), ("gemini-3-flash", "Gemini 3 Flash")],
         _ => &[],
     };
-    listed.iter().map(|(id, label)| ModelOption { id: id.to_string(), label: label.to_string() }).collect()
+    listed.iter().map(|(id, label)| ModelOption::new(*id, *label)).collect()
 }
 
 /// Where each account can start a session, as `start::options` says it of a Mac that has every
@@ -847,8 +860,9 @@ pub fn start_options(board: &Board) -> StartOptions {
         .accounts
         .iter()
         .map(|a| {
-            let places = crate::harness::of(a).map_or_else(|| Ok(Vec::new()), |h| h.places(a, &home));
-            let models = models_of(&a.name);
+            let adapter = crate::harness::of(a);
+            let places = adapter.map_or_else(|| Ok(Vec::new()), |h| h.places(a, &home));
+            let models = models_of(&a.name, adapter.map_or(&[], |h| h.efforts()));
             let mut account = crate::start::account_options(a, places, &terminal, || models.first().map(|m| m.id.clone()), || models.clone());
             account.buffer = cfg.routing.buffer;
             if !account.efforts.is_empty() {

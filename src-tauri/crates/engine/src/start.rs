@@ -275,7 +275,7 @@ pub fn account_options(a: &AccountCfg, places: std::result::Result<Vec<Place>, S
 }
 
 fn listed(list: &[(&str, &str)]) -> Vec<ModelOption> {
-    list.iter().map(|(id, label)| ModelOption { id: id.to_string(), label: label.to_string() }).collect()
+    list.iter().map(|(id, label)| ModelOption::new(*id, *label)).collect()
 }
 
 /// An account chosen from a routing group, with the model and effort its member names: None for

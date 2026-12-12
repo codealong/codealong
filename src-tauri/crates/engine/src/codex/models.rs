@@ -9,9 +9,18 @@ use serde::Deserialize;
 use crate::start::ModelOption;
 
 /// The effort levels `-c model_reasoning_effort=<level>` takes, lowest first, named as Codex
-/// describes them (0.162.1's list). Not every model takes every level: GPT-6-Luna has no `ultra`,
-/// which is `max` with Codex handing parts of the task to agents of its own.
-pub const EFFORTS: [(&str, &str); 6] = [("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra high"), ("max", "Max"), ("ultra", "Ultra")];
+/// describes them (0.177.3's list). Not every model takes every level: GPT-6-Luna has no `ultra`,
+/// which is `max` with Codex handing parts of the task to agents of its own, and only models like
+/// GPT-6.3-Astra offer `persistent` (long-running autonomous mode with `clock.sleep` resting).
+pub const EFFORTS: [(&str, &str); 7] = [
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+    ("xhigh", "Extra high"),
+    ("max", "Max"),
+    ("ultra", "Ultra"),
+    ("persistent", "Persistent"),
+];
 
 #[derive(Deserialize)]
 struct Cache {
@@ -49,11 +58,24 @@ fn cached(home: &Path) -> Vec<Cached> {
 }
 
 /// The models Codex's picker offers the account, in its order, by the slug `-m` takes. An
-/// account Codex hasn't run in yet has no list, and offers none.
+/// account Codex hasn't run in yet has no list, and offers none. Models that name their own
+/// `supported_reasoning_levels` carry those known levels (in `EFFORTS` order) so menus only offer
+/// levels the model actually takes (`ultra`, `persistent`, …).
 pub fn listed(home: &Path) -> Vec<ModelOption> {
     let mut models: Vec<Cached> = cached(home).into_iter().filter(|m| m.visibility == "list" && crate::start::valid_model(&m.slug)).collect();
     models.sort_by_key(|m| m.priority);
-    models.into_iter().map(|m| ModelOption { label: if m.display_name.is_empty() { m.slug.clone() } else { m.display_name }, id: m.slug }).collect()
+    models
+        .into_iter()
+        .map(|m| {
+            let takes: Vec<&str> = m.supported_reasoning_levels.iter().map(|l| l.effort.as_str()).collect();
+            let efforts = if takes.is_empty() {
+                Vec::new()
+            } else {
+                EFFORTS.iter().map(|(id, _)| *id).filter(|id| takes.contains(id)).map(str::to_string).collect()
+            };
+            ModelOption { label: if m.display_name.is_empty() { m.slug.clone() } else { m.display_name }, id: m.slug, efforts }
+        })
+        .collect()
 }
 
 /// Whether the account's list has `model`, those its picker hides included: `-m` takes them too.
@@ -122,11 +144,12 @@ mod tests {
         dir
     }
 
-    /// As 0.157.1 wrote it, cut down to the fields read and one it isn't.
-    const CACHE: &str = r#"{"fetched_at":"2026-10-16T15:34:39Z","client_version":"0.157.1","models":[
+    /// As 0.157.1–0.177.3 wrote it, cut down to the fields read and one it isn't.
+    const CACHE: &str = r#"{"fetched_at":"2026-10-16T15:34:39Z","client_version":"0.177.3","models":[
         {"slug":"gpt-6-sol","display_name":"GPT-6-Sol","visibility":"list","priority":3,"context_window":272000},
         {"slug":"codex-auto-review","display_name":"Codex Auto Review","visibility":"hide","priority":43},
-        {"slug":"gpt-6-astra","display_name":"GPT-6-Astra","visibility":"list","priority":2},
+        {"slug":"gpt-6-astra","display_name":"GPT-6-Astra","visibility":"list","priority":2,"supported_reasoning_levels":[
+            {"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"},{"effort":"max"},{"effort":"ultra"},{"effort":"persistent"}]},
         {"slug":"gpt 6 bad","display_name":"Unsafe","visibility":"list","priority":1},
         {"slug":"gpt-6-luna","visibility":"list","priority":4,"supported_reasoning_levels":[
             {"effort":"low","description":"Fast responses with lighter reasoning"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"},{"effort":"max"}]},
@@ -138,14 +161,17 @@ mod tests {
         let home = scratch("codex-efforts");
         assert_eq!(nearest_effort(&home, "gpt-6-luna", "ultra"), "ultra", "without the list, what was picked");
         std::fs::write(home.join("models_cache.json"), CACHE).unwrap();
-        // Luna has no ultra: the nearest below it.
+        // Luna has no ultra or persistent: the nearest below it.
         assert_eq!(nearest_effort(&home, "gpt-6-luna", "ultra"), "max");
+        assert_eq!(nearest_effort(&home, "gpt-6-luna", "persistent"), "max");
         assert_eq!(nearest_effort(&home, "gpt-6-luna", "high"), "high");
+        // Astra takes persistent as asked.
+        assert_eq!(nearest_effort(&home, "gpt-6-astra", "persistent"), "persistent");
         // Nothing below it: the nearest above.
         assert_eq!(nearest_effort(&home, "gpt-6-mini", "low"), "medium");
         assert_eq!(nearest_effort(&home, "gpt-6-mini", "ultra"), "high");
         // A model the list doesn't have, or one that names no levels, gets what was picked.
-        assert_eq!(nearest_effort(&home, "gpt-7", "ultra"), "ultra");
+        assert_eq!(nearest_effort(&home, "gpt-7", "persistent"), "persistent");
         assert_eq!(nearest_effort(&home, "gpt-6-sol", "ultra"), "ultra");
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -155,9 +181,15 @@ mod tests {
         let home = scratch("codex-models");
         assert!(listed(&home).is_empty(), "an account Codex hasn't run in offers none");
         std::fs::write(home.join("models_cache.json"), CACHE).unwrap();
-        let models: Vec<(String, String)> = listed(&home).into_iter().map(|m| (m.id, m.label)).collect();
+        let all = listed(&home);
+        let models: Vec<(String, String)> = all.iter().map(|m| (m.id.clone(), m.label.clone())).collect();
         // Never a name that could leave its quotes on the command line.
         assert_eq!(models, [("gpt-6-astra".into(), "GPT-6-Astra".into()), ("gpt-6-sol".into(), "GPT-6-Sol".into()), ("gpt-6-luna".into(), "gpt-6-luna".into()), ("gpt-6-mini".into(), "gpt-6-mini".into())]);
+        // Models with supported_reasoning_levels carry their known levels; ones without leave it empty.
+        assert_eq!(all[0].efforts, ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
+        assert!(all[1].efforts.is_empty());
+        assert_eq!(all[2].efforts, ["low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(all[3].efforts, ["medium", "high"]);
         // `-m` takes a hidden one too.
         assert!(known(&home, "codex-auto-review") && known(&home, "gpt-6-sol"));
         assert!(!known(&home, "opus"));
@@ -195,6 +227,9 @@ mod tests {
         std::fs::write(home.join("config.toml"), "model = \"gpt-6-luna\"\n").unwrap();
         std::fs::write(home.join("models_cache.json"), r#"{"models":[{"slug":"gpt-6-luna","default_reasoning_level":"high"}]}"#).unwrap();
         assert_eq!(default_effort(&home).as_deref(), Some("high"));
+        // Persistent mode in config.toml is recognized as a valid effort level.
+        std::fs::write(home.join("config.toml"), "model = \"gpt-6-astra\"\nmodel_reasoning_effort = \"persistent\"\n").unwrap();
+        assert_eq!(default_effort(&home).as_deref(), Some("persistent"));
         let _ = std::fs::remove_dir_all(&home);
     }
 }

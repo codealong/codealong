@@ -49,7 +49,7 @@ import { againFor, againTitle, approvedWords, askAccounts, askOn, reviewLineWord
 import { showSince, useSince } from '../since';
 import { beingRead, notAsked, showSides, startingSide, useClosing, useKept, useSide, useSideView, type SideView } from '../side';
 import { useStartAccounts, useStartGroups } from '../startAccounts';
-import { AUTO, isAuto, modelName, ownModels } from '../start';
+import { AUTO, effortPhrase, isAuto, modelName, ownModels } from '../start';
 import { asText, readStored, writeStored } from '../stored';
 import type { Draft, PrItem, RoutingGroup, Side, SideKept, StartAccount, Usage, Verdict } from '../types';
 import { AgentMenu, type AgentPick } from './AgentMenu';
@@ -305,7 +305,7 @@ export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, aut
 function conversationOn(c: Side, accounts: StartAccount[]): string | null {
   const a = accounts.find((x) => x.name === c.account);
   const model = c.model ? modelName(c.model, ownModels(a, accounts.flatMap((x) => x.models ?? []))) : null;
-  return [model, c.effort ? `${c.effort} effort` : null].filter(Boolean).join(' · ') || null;
+  return [model, c.effort ? effortPhrase(c.effort) : null].filter(Boolean).join(' · ') || null;
 }
 
 /** Where the PR's review stands, over its box: a click shows its Reviews tab. Your own last

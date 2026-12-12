@@ -64,6 +64,9 @@ pub struct ThreadInfo {
     /// its approval requests (a computer-use app to allow, a command to run), so a call that
     /// stays unanswered well past how long its tool takes is the only sign one is waiting.
     pub pending_calls: Vec<PendingCall>,
+    /// An active `clock.sleep` call in an open turn (persistent mode resting between checks),
+    /// cleared when its output/completion arrives or the turn ends.
+    pub sleeping: Option<SleepCall>,
     /// The latest rate limits each turn reported, by limit id (`codex`, or a per-model one).
     pub rate_limits: BTreeMap<String, RateLimit>,
     /// Where its latest commands ran and file changes landed, oldest first.
@@ -117,6 +120,7 @@ impl ThreadInfo {
             || self.pending_approval.is_some()
             || self.asked_aside.is_some()
             || !self.pending_calls.is_empty()
+            || self.sleeping.is_some()
             || !self.work.is_empty()
             || self.context.is_some()
             || !self.terminals.running.is_empty()
@@ -136,6 +140,34 @@ pub struct PendingCall {
     /// Its input or arguments as written, up to a megabyte: where an approval's command is found
     /// whole (asks.rs). It's kept only until the call has its result.
     pub input: String,
+}
+
+/// An active `clock.sleep` call in an open turn (persistent mode resting between checks).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SleepCall {
+    pub call_id: String,
+    pub at: i64,
+    pub duration_ms: Option<i64>,
+}
+
+/// Formats a `clock.sleep` duration (`ms`) concisely for excerpts and conversation items:
+/// `<1s`, `45s`, `1m 30s`, `5m`, `1h 30m`, `24h`.
+pub(super) fn format_sleep_duration(ms: i64) -> String {
+    if ms < 500 {
+        return "<1s".to_string();
+    }
+    let total_secs = (ms + 500) / 1_000;
+    if total_secs < 60 {
+        return format!("{total_secs}s");
+    }
+    let total_mins = total_secs / 60;
+    let secs = total_secs % 60;
+    if total_mins < 60 {
+        return if secs == 0 { format!("{total_mins}m") } else { format!("{total_mins}m {secs}s") };
+    }
+    let hours = total_mins / 60;
+    let mins = total_mins % 60;
+    if mins == 0 { format!("{hours}h") } else { format!("{hours}h {mins}m") }
 }
 
 /// A rate-limit report from a `token_count` event.
@@ -1370,6 +1402,7 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
     let kind = payload.get("type").and_then(Value::as_str).unwrap_or_default();
     if matches!(kind, "task_started" | "task_complete" | "turn_aborted") {
         info.pending_calls.clear();
+        info.sleeping = None;
     }
     if let Some(p) = worked_at(v, &info.cwd) {
         note_work(&mut info.work, p);
@@ -1471,6 +1504,7 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
                 info.api_error = None;
             }
             info.pending_approval = None;
+            clear_completed_sleep(info, kind, payload);
             if let Some(asked) = super::aside::of(payload, ts.unwrap_or(info.last_ts)) {
                 info.asked_aside = Some(asked);
             } else if answers_aside(payload) {
@@ -1531,14 +1565,51 @@ fn note_call(info: &mut ThreadInfo, p: &Value, at: i64) {
     match p.get("type").and_then(Value::as_str) {
         Some("function_call" | "custom_tool_call") => {
             let name = p.get("name").and_then(Value::as_str).unwrap_or_default();
+            if is_sleep_call(name) {
+                info.sleeping = Some(SleepCall { call_id: call_id.to_string(), at, duration_ms: sleep_duration_ms(p) });
+                return;
+            }
             let Some(limit_ms) = call_limit_ms(name) else { return };
             info.pending_calls.retain(|c| c.call_id != call_id);
             let input = p.get("input").or_else(|| p.get("arguments")).and_then(Value::as_str).map(|i| i.chars().take(1 << 20).collect()).unwrap_or_default();
             info.pending_calls.push(PendingCall { call_id: call_id.to_string(), at, what: call_what(p, name), limit_ms, input });
         }
-        Some("function_call_output" | "custom_tool_call_output") => info.pending_calls.retain(|c| c.call_id != call_id),
+        Some("function_call_output" | "custom_tool_call_output") => {
+            info.pending_calls.retain(|c| c.call_id != call_id);
+            if info.sleeping.as_ref().is_some_and(|s| s.call_id == call_id) {
+                info.sleeping = None;
+            }
+        }
         _ => {}
     }
+}
+
+fn is_sleep_call(name: &str) -> bool {
+    matches!(name, "sleep" | "clock.sleep")
+}
+
+/// Clears `info.sleeping` when an `item_completed` `Extension` `clock.sleep` finishes it.
+fn clear_completed_sleep(info: &mut ThreadInfo, kind: &str, payload: &Value) {
+    if kind != "item_completed"
+        || payload.pointer("/item/type").and_then(Value::as_str) != Some("Extension")
+        || payload.pointer("/item/kind").and_then(Value::as_str) != Some("clock.sleep")
+    {
+        return;
+    }
+    let done_id = payload.pointer("/item/id").and_then(Value::as_str);
+    if info.sleeping.as_ref().is_some_and(|s| done_id.is_none_or(|id| id == s.call_id)) {
+        info.sleeping = None;
+    }
+}
+
+fn sleep_duration_ms(p: &Value) -> Option<i64> {
+    let parsed: Option<Value> = match p.get("arguments") {
+        Some(Value::String(s)) => serde_json::from_str(s).ok(),
+        Some(v @ Value::Object(_)) => Some(v.clone()),
+        _ => None,
+    };
+    let obj = parsed?;
+    obj.get("duration_ms").or_else(|| obj.get("durationMs")).and_then(Value::as_i64).filter(|&d| d >= 0)
 }
 
 /// How long a call to this tool can take before it's likely waiting on you, from 22,000
@@ -1547,7 +1618,7 @@ fn note_call(info: &mut ThreadInfo, p: &Value, at: i64) {
 /// wait by design.
 fn call_limit_ms(name: &str) -> Option<i64> {
     match name {
-        "sleep" | "wait" | "wait_agent" => None,
+        "sleep" | "clock.sleep" | "wait" | "wait_agent" => None,
         "exec" | "exec_command" | "shell" | "local_shell" | "write_stdin" => Some(4 * 60 * 1000),
         _ => Some(60 * 1000),
     }
@@ -1913,6 +1984,30 @@ mod tests {
         assert_eq!(calls, vec![("call_b", "cua_repl · js", 60_000), ("call_c", "exec", 240_000)]);
         apply_events(&mut info, r#"{"timestamp":"2026-09-25T17:34:00.000Z","type":"event_msg","payload":{"type":"turn_aborted"}}"#);
         assert!(info.pending_calls.is_empty());
+    }
+
+    #[test]
+    fn tracks_clock_sleep_calls_without_marking_them_pending_approvals() {
+        let mut info = ThreadInfo::default();
+        apply_events(&mut info, r#"{"timestamp":"2026-12-11T22:43:00.000Z","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"2026-12-11T22:43:50.201Z","type":"response_item","payload":{"type":"function_call","name":"sleep","namespace":"clock","arguments":"{\"duration_ms\":1800000}","call_id":"call_sleep_1"}}"#);
+        assert!(info.pending_calls.is_empty(), "clock.sleep never triggers approval timeouts");
+        let sleep = info.sleeping.as_ref().expect("active sleep recorded");
+        assert_eq!((sleep.call_id.as_str(), sleep.duration_ms), ("call_sleep_1", Some(1_800_000)));
+        // Completing via `Extension` `clock.sleep` clears the active sleep even before `function_call_output`.
+        apply_events(&mut info, r#"{"timestamp":"2026-12-11T22:44:01.185Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Extension","kind":"clock.sleep","id":"call_sleep_1","durationMs":1800000},"started_at_ms":1797029030203,"completed_at_ms":1797029041185}}"#);
+        assert_eq!(info.sleeping, None);
+        // `function_call_output` also clears an active `clock.sleep` call, and `turn_aborted` clears it too.
+        apply_events(&mut info, r#"{"timestamp":"2026-12-11T22:45:00.000Z","type":"response_item","payload":{"type":"function_call","name":"clock.sleep","arguments":"{\"duration_ms\":60000}","call_id":"call_sleep_2"}}"#);
+        assert!(info.sleeping.is_some());
+        apply_events(&mut info, r#"{"timestamp":"2026-12-11T22:46:00.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_sleep_2","output":"Wall time: 60.0s"}}"#);
+        assert_eq!(info.sleeping, None);
+        assert_eq!(format_sleep_duration(400), "<1s");
+        assert_eq!(format_sleep_duration(45_000), "45s");
+        assert_eq!(format_sleep_duration(90_000), "1m 30s");
+        assert_eq!(format_sleep_duration(1_800_000), "30m");
+        assert_eq!(format_sleep_duration(5_400_000), "1h 30m");
+        assert_eq!(format_sleep_duration(86_400_000), "24h");
     }
 
     #[test]

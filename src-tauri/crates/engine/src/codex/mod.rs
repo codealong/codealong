@@ -58,7 +58,7 @@ pub use conversation::{conversation_items, with_images_before};
 #[cfg(test)]
 pub use aside::Aside;
 #[cfg(test)]
-pub use rollout::PendingCall;
+pub use rollout::{PendingCall, SleepCall};
 pub use rollout::ThreadInfo;
 
 /// What the hook Codealong puts in a Codex account (hook.rs) does with the approval Codex hands
@@ -991,8 +991,10 @@ impl crate::harness::Adapter for Codex {
         // page's link carries neither.
         let unasked = || {
             let what = match (ask.model.map(|m| crate::start::model_label(self, account, m)), ask.effort) {
+                (Some(m), Some("persistent")) => format!("{m} in persistent mode"),
                 (Some(m), Some(e)) => format!("{m} at {e} effort"),
                 (Some(m), None) => m,
+                (None, Some("persistent")) => "persistent mode".to_string(),
                 (None, Some(e)) => format!("{e} effort"),
                 (None, None) => return String::new(),
             };
@@ -1131,7 +1133,11 @@ fn first_turn(went: anyhow::Result<()>, key: &str, thread: &str, text: &str, eff
             crate::launch::open_codex(&format!("{}?prompt={}", crate::launch::codex_thread_url(thread), urlencoding::encode(text)))?;
             // The thread was made on the model; the effort goes with a turn, which the app's box
             // sends at its own.
-            let effort = effort.map(|e| format!(" Set its effort to {e} there first.")).unwrap_or_default();
+            let effort = match effort {
+                Some("persistent") => " Turn on persistent mode there first.".to_string(),
+                Some(e) => format!(" Set its effort to {e} there first."),
+                None => String::new(),
+            };
             Ok(Started { key, message: waiting(&effort) })
         }
     }
@@ -1846,11 +1852,13 @@ mod tests {
         let start = |went: anyhow::Result<()>| first_turn(went, "codex:codex:t1", "t1", "hi there", Some("high")).unwrap();
         let unheard = start(Err(crate::send::MayHaveArrived("Codealong asked Codex to start a turn with this and didn't hear how it went.".into()).into()));
         let refused = start(Err(anyhow::anyhow!("No Codex window took this thread.")));
+        let refused_persistent = first_turn(Err(anyhow::anyhow!("No Codex window took this thread.")), "codex:codex:t1", "t1", "hi there", Some("persistent")).unwrap();
         let went = start(Ok(()));
         crate::procs::stand_in::set(None);
-        assert_eq!(*opened.borrow(), ["codex://threads/t1?prompt=hi%20there"]);
+        assert_eq!(*opened.borrow(), ["codex://threads/t1?prompt=hi%20there", "codex://threads/t1?prompt=hi%20there"]);
         assert_eq!((unheard.key.as_deref(), unheard.message.as_deref()), (Some("codex:codex:t1"), Some("Codealong asked Codex to start a turn with this and didn't hear how it went.")));
         assert_eq!(refused.message.as_deref(), Some("Your prompt is waiting in a new Codex thread. Send it from there. Set its effort to high there first."));
+        assert_eq!(refused_persistent.message.as_deref(), Some("Your prompt is waiting in a new Codex thread. Send it from there. Turn on persistent mode there first."));
         assert_eq!((went.key.as_deref(), went.message), (Some("codex:codex:t1"), None));
     }
 
@@ -2126,6 +2134,11 @@ mod tests {
         // thread it resumed.
         assert_eq!(terminal_args("codex -c check_for_update_on_startup=false -m gpt-6-sol -c model_reasoning_effort=\"xhigh\" Review the branch"), Some((None, None)));
         assert_eq!(terminal_args("codex -c check_for_update_on_startup=false resume -m gpt-6-sol -c model_reasoning_effort=\"xhigh\" -- 01a0e375-1c2d-7e3f-8a9b-0c1d2e3f4a5b"), Some((Some("01a0e375-1c2d-7e3f-8a9b-0c1d2e3f4a5b".into()), None)));
+        // Persistent mode goes through `-c model_reasoning_effort="persistent"` too.
+        let persistent = crate::harness::StartAsk { effort: Some("persistent"), ..ask };
+        assert_eq!(Codex.start_in_terminal(&a, &persistent).input, "codex -c check_for_update_on_startup=false -m 'gpt-6-sol' -c 'model_reasoning_effort=\"persistent\"' -- \"$CODEALONG_PROMPT\"\n");
+        let (resume_p, _) = Codex.resume(&a, &s, &crate::harness::StartAsk { prompt: "", ..persistent }).unwrap();
+        assert_eq!(resume_p, "codex -c check_for_update_on_startup=false resume -m 'gpt-6-sol' -c 'model_reasoning_effort=\"persistent\"' -- 01a0e375-1c2d-7e3f-8a9b-0c1d2e3f4a5b\n");
         // Nothing that could leave the quotes is typed.
         let odd = crate::harness::StartAsk { model: Some("x'; rm -rf ~; '"), effort: Some("high\"; x"), ..ask };
         assert_eq!(Codex.start_in_terminal(&a, &odd).input, "codex -c check_for_update_on_startup=false -- \"$CODEALONG_PROMPT\"\n");
