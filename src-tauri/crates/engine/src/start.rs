@@ -2675,6 +2675,23 @@ mod tests {
         assert_eq!(s.iter().map(|s| s.limit.as_ref().and_then(|l| l.move_to.clone())).collect::<Vec<_>>(), vec![Some("claude2".to_string()), Some("claude3".to_string())]);
     }
 
+    /// Whether an account can be started on, and whether a session may go on there, are each
+    /// asked once for the board, not once a stopped session: each answer reads the account's
+    /// files, and the board's stopped sessions include archived ones.
+    #[test]
+    fn a_limit_that_stopped_many_sessions_asks_of_each_account_once() {
+        let (targets, takes) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+        let bot = crate::model::SessionBot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), n: 1, current: true, ..Default::default() };
+        let mut s: Vec<Session> = (0..6).map(|i| limited(&format!("claude:claude:s{i}"), NOW - MIN, Some(NOW + HOUR))).collect();
+        s.push(Session { bot: Some(bot), ..limited("claude:claude:bot", NOW - MIN, Some(NOW + HOUR)) });
+        // claude2 and claude3 are full, so each session asks of its own harness's and then of codex.
+        let usages = [usage("claude2", 92.0, 40.0, Some(100)), usage("claude3", 95.0, 50.0, Some(20))];
+        limit_moves(&mut s, &claude_accounts(), None, &usages, |_| { targets.set(targets.get() + 1); true }, |_, _, _| { takes.set(takes.get() + 1); true }, NOW);
+        assert!(s.iter().all(|s| s.limit.as_ref().and_then(|l| l.move_to.as_deref()) == Some("codex")));
+        // claude2, claude3 and codex once each; from claude to each once without a bot and once with it.
+        assert_eq!((targets.get(), takes.get()), (3, 6));
+    }
+
     #[test]
     fn a_folder_another_device_asks_for_is_in_the_deepest_worktree_that_holds_it() {
         use codealong_peer::api::params::StartPick;

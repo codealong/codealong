@@ -108,8 +108,18 @@ pub fn refused_accounts(sessions: &[Session], now: i64) -> std::collections::Has
 /// this machine. `may_take` says whether a session on one account may go on at another, given the
 /// bot it's a session of: never out of its boundary group (boundary.rs), whose conversation would
 /// go with it, nor a bot's out of the bot's routing group (bots/switch.rs `in_group`).
+///
+/// Each is asked once for the whole board: `can_target` once an account, `may_take` once a
+/// pair of accounts and bot (by its id), however many sessions stopped. Both read the accounts'
+/// files (start.rs `places_of`, the sign-in a boundary group asks for), and the board's stopped
+/// sessions include archived ones: asked again for each, six sessions one week's limit stopped
+/// cost every compose some 30 ms until it lifted (2026-12-11).
 pub fn limit_moves(sessions: &mut [Session], accounts: &[AccountCfg], buffer: Option<u8>, usages: &[Usage], can_target: impl Fn(&AccountCfg) -> bool, may_take: impl Fn(&str, &str, Option<&crate::model::SessionBot>) -> bool, now: i64) {
     let refused = refused_accounts(sessions, now);
+    let targets = std::cell::RefCell::new(std::collections::HashMap::<String, bool>::new());
+    let can_target = |a: &AccountCfg| once(&targets, a.name.clone(), || can_target(a));
+    let takes = std::cell::RefCell::new(std::collections::HashMap::<(String, String, Option<String>), bool>::new());
+    let may_take = |from: &str, to: &str, bot: Option<&crate::model::SessionBot>| once(&takes, (from.to_string(), to.to_string(), bot.map(|b| b.id.clone())), || may_take(from, to, bot));
     for s in sessions.iter_mut() {
         let Some(limit) = s.limit.as_mut() else { continue };
         limit.move_to = None;
@@ -141,6 +151,16 @@ pub fn limit_moves(sessions: &mut [Session], accounts: &[AccountCfg], buffer: Op
             })
             .map(|p| p.account);
     }
+}
+
+/// `ask`'s answer for `key`, asked only the first time: `limit_moves`'s answers for the board.
+fn once<K: std::hash::Hash + Eq>(answers: &std::cell::RefCell<std::collections::HashMap<K, bool>>, key: K, ask: impl FnOnce() -> bool) -> bool {
+    if let Some(&known) = answers.borrow().get(&key) {
+        return known;
+    }
+    let answer = ask();
+    answers.borrow_mut().insert(key, answer);
+    answer
 }
 
 /// The accounts Auto prefers among those that can start sessions (`startable`, in config
