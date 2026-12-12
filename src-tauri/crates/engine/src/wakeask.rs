@@ -79,7 +79,6 @@ impl NeedsWakeApproval {
 /// Checks whether automatic waking of a stopped session is allowed, or returns a refusal
 /// (`NeedsWakeApproval` when the server should hold it for Resume & send, or a plain error when
 /// the session is archived or has no out-of-sight resume place).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_auto_wake(
     cfg: &Config,
     session: &Session,

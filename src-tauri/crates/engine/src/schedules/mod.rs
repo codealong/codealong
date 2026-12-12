@@ -1763,7 +1763,6 @@ fn waiting(id: &str, send: bool, now: i64) -> Result<OpResult> {
 /// tied to `saved.updated_at`; if that secondary cleanup fails, the error is logged rather than
 /// failing the already-committed save because the scheduler (`Note::ClearQueue` and
 /// `deliver_queued`) recovers automatically from the committed schedule state.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn save_in(support: &std::path::Path, schedule: Schedule, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64, zone: &dyn Zone) -> Result<Schedule> {
     save_replacing_in(support, schedule, &[], by, board, cfg, now, zone)
 }
