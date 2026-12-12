@@ -263,11 +263,15 @@ fn transcribe(_: &Args, rest: &[String]) -> Done {
     }
 }
 
-/// `codealong --snapshot --sweep`: the worktrees Mark as done left to remove later, and what the
-/// server's sweep would do with each now (worktree_sweep.rs `verdict`), removing none.
+/// `codealong --snapshot --sweep`: the worktrees Mark as done left to remove later, the background
+/// jobs that have finished, and what the server's sweeps would do with each now (worktree_sweep.rs
+/// and job_sweep.rs `verdict`), removing none.
 fn sweeping(_: &Args, _: &[String]) -> Done {
     let cfg = config::current().map_err(failed)?;
-    Ok(pretty(&crate::worktree_sweep::plan_now(&engine::snapshot(false, false), &cfg).map_err(failed)?))
+    let board = engine::snapshot(false, false);
+    let worktrees = crate::worktree_sweep::plan_now(&board, &cfg).map_err(failed)?;
+    let jobs = crate::job_sweep::plan_now(&board, &cfg).map_err(failed)?;
+    Ok(pretty(&serde_json::json!({ "worktrees": worktrees, "jobs": jobs })))
 }
 
 /// `codealong --snapshot --hibernate [wait]`: the sessions that would hibernate now and why the

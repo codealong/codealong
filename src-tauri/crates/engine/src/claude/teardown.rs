@@ -1,8 +1,11 @@
 //! What Claude Code knows of removing a worktree, for Codealong's own removal (cleanup.rs): the
 //! repo's `WorktreeRemove` hooks, run as Claude Code runs them, and the background jobs whose
 //! records name the worktree, which `claude rm <job>` drops once it's gone. Checked on 2.1.296
-//! (2026-10-12) in a scratch repo; see .claude/rules/claude-asks.md.
+//! (2026-10-12) in a scratch repo; see .claude/rules/claude-asks.md. And the jobs that have
+//! finished, worktree or none, which the same command drops days later (job_sweep.rs); see
+//! .claude/rules/claude-code.md.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -10,6 +13,9 @@ use serde_json::{json, Value};
 
 use crate::cleanup::{AccountCommand, Hook};
 use crate::config::AccountCfg;
+use crate::job_sweep::Finished;
+use crate::procs;
+use crate::util::mtime_ms;
 
 /// How long a hook that names no `timeout` of its own runs before it's stopped, as Claude Code
 /// gives a command hook.
@@ -71,6 +77,61 @@ pub fn jobs_in(home: &Path, path: &Path) -> Vec<String> {
         .collect();
     jobs.sort();
     jobs
+}
+
+/// What a job's record says of one that isn't at work. One `blocked` waits on you, for an answer
+/// that a session archived won't get. Any other word, `working` or one Codealong doesn't know,
+/// leaves the job alone.
+const FINISHED: [&str; 4] = ["done", "stopped", "failed", "blocked"];
+
+/// The account's background jobs that aren't at work, by their records. A `done` job's process
+/// waits an hour for its next message before the service retires it, so the record alone doesn't
+/// say nothing runs it (`running`).
+pub fn finished_jobs(account: &AccountCfg) -> Vec<Finished> {
+    let home = account.home_path();
+    let own = std::env::var_os("CLAUDE_JOB_DIR").map(PathBuf::from);
+    finished_in(account, &running(&home), own.as_deref())
+}
+
+/// `finished_jobs`, with `running` what says a process runs a job, its id or its session's, and
+/// `own` the folder of the job this process runs in.
+fn finished_in(account: &AccountCfg, running: &HashSet<String>, own: Option<&Path>) -> Vec<Finished> {
+    let Ok(entries) = std::fs::read_dir(account.home_path().join("jobs")) else { return Vec::new() };
+    let real = |p: &Path| dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let own = own.map(real);
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let job = e.file_name().to_string_lossy().into_owned();
+            let record = e.path().join("state.json");
+            let v: Value = serde_json::from_slice(&std::fs::read(&record).ok()?).ok()?;
+            let says = |key: &str| v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty());
+            if !is_job_id(&job) || !FINISHED.contains(&says("state")?) {
+                return None;
+            }
+            let (folder, session) = (real(&e.path()), says("sessionId")?.to_string());
+            Some(Finished {
+                changed: mtime_ms(&record)?,
+                worktree: says("worktreePath").map(PathBuf::from),
+                running: running.contains(&job) || running.contains(&session) || own.as_ref() == Some(&folder),
+                forget: forget(account, &job),
+                job,
+                folder,
+                session,
+            })
+        })
+        .collect()
+}
+
+/// The jobs of the account at `home` that a process runs, by their ids and their sessions': the
+/// live registry's, and the service's own roster's, so that one that doesn't read leaves the other.
+fn running(home: &Path) -> HashSet<String> {
+    let mut out: HashSet<String> = super::read_registry(home).into_iter().flat_map(|r| [r.job_id, Some(r.session_id)]).flatten().collect();
+    let roster: Value = std::fs::read(home.join("daemon/roster.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let workers = roster.get("workers").and_then(Value::as_object).into_iter().flatten();
+    let alive = |w: &Value| w.get("pid").and_then(Value::as_u64).and_then(|pid| u32::try_from(pid).ok()).is_some_and(procs::pid_alive);
+    out.extend(workers.filter(|(_, w)| alive(w)).map(|(job, _)| job.clone()));
+    out
 }
 
 /// `claude rm <job>` on `account`, whose service has to be the one asked: each account's knows its
@@ -164,6 +225,48 @@ mod tests {
         assert_eq!(on(".claude"), Ok("none: rm 1df9ebbd".into()));
         assert_eq!(on(".claude-atlas"), Ok(format!("{}: rm 1df9ebbd", home.join(".claude-atlas").display())));
         std::fs::write(home.join("ran"), "").unwrap();
+    }
+
+    /// A job that isn't at work is told by its record, and one whose process still waits for its
+    /// next message, or that this process runs in, is said to run.
+    #[test]
+    fn lists_the_jobs_that_have_finished() {
+        let home = scratch("finished");
+        let record = |id: &str, state: Value| {
+            std::fs::create_dir_all(home.join("jobs").join(id)).unwrap();
+            std::fs::write(home.join("jobs").join(id).join("state.json"), state.to_string()).unwrap();
+        };
+        record("1df9ebbd", json!({ "state": "done", "tempo": "idle", "sessionId": "s1", "cwd": "/Users/me/projects/northwind-app" }));
+        record("0e342c51", json!({ "state": "blocked", "tempo": "blocked", "sessionId": "s2", "worktreePath": "/Users/me/projects/atlas/.claude/worktrees/brave-otter" }));
+        record("2b1c0d9e", json!({ "state": "stopped", "sessionId": "s3" }));
+        record("3c2d1e0f", json!({ "state": "failed", "sessionId": "s4" }));
+        // At work, a word of a later version's, no word at all, no session, no record: left alone.
+        record("4d3e2f1a", json!({ "state": "working", "tempo": "active", "sessionId": "s5" }));
+        record("5e4f3a2b", json!({ "state": "parked", "sessionId": "s6" }));
+        record("6f5a4b3c", json!({ "sessionId": "s7" }));
+        record("7a6b5c4d", json!({ "state": "done" }));
+        std::fs::create_dir_all(home.join("jobs/8b7c6d5e/tmp")).unwrap();
+        std::fs::write(home.join("jobs/pins.json"), "[]").unwrap();
+        // The roster names a job by its id with its worker's process: this one's is alive.
+        std::fs::create_dir_all(home.join("daemon")).unwrap();
+        std::fs::write(home.join("daemon/roster.json"), json!({ "workers": { "1df9ebbd": { "pid": std::process::id() }, "2b1c0d9e": { "pid": 0x7fff_fff0 } } }).to_string()).unwrap();
+        assert_eq!(running(&home), HashSet::from(["1df9ebbd".to_string()]));
+
+        let account = account(&home, None);
+        let listed = |running: &[&str], own: Option<&Path>| {
+            let mut jobs = finished_in(&account, &running.iter().map(|s| s.to_string()).collect(), own);
+            jobs.sort_by(|a, b| a.session.cmp(&b.session));
+            jobs
+        };
+        let jobs = listed(&["1df9ebbd"], Some(&home.join("jobs/3c2d1e0f")));
+        let seen: Vec<(&str, &str, bool)> = jobs.iter().map(|j| (j.job.as_str(), j.session.as_str(), j.running)).collect();
+        assert_eq!(seen, [("1df9ebbd", "s1", true), ("0e342c51", "s2", false), ("2b1c0d9e", "s3", false), ("3c2d1e0f", "s4", true)]);
+        assert!(listed(&["s3"], None)[2].running, "known by its session too");
+        assert_eq!(jobs[0].folder, home.join("jobs/1df9ebbd"));
+        assert_eq!(Some(jobs[0].changed), mtime_ms(&home.join("jobs/1df9ebbd/state.json")));
+        assert_eq!((jobs[0].worktree.as_deref(), jobs[1].worktree.as_deref()), (None, Some(Path::new("/Users/me/projects/atlas/.claude/worktrees/brave-otter"))));
+        assert_eq!(jobs[0].forget.command, "claude rm 1df9ebbd");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

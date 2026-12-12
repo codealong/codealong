@@ -5,6 +5,7 @@ paths:
   - "src-tauri/crates/engine/src/claude/session.rs"
   - "src-tauri/crates/engine/src/claude/registry.rs"
   - "src-tauri/crates/engine/src/claude/shells.rs"
+  - "src-tauri/crates/engine/src/claude/teardown.rs"
   - "src-tauri/crates/engine/src/claude/usage.rs"
   - "src-tauri/crates/engine/src/claude/signin.rs"
   - "src-tauri/crates/engine/src/claude/mcp.rs"
@@ -25,7 +26,7 @@ Claude app's records. The rest is a file a subject, each loading for the code th
 
 The adapter, `claude/mod.rs`, loads this file alone, and what its functions rely on is spread
 over all seven. Before changing one of them, read the file that names it below; this file has
-`leftover`, `runs_its_commands`, `app_link` and `resets`.
+`leftover`, `runs_its_commands`, `app_link`, `resets` and `finished_jobs`.
 
 - `claude-transcript.md`: a transcript's lines: which are prompts, how a turn begins and ends,
   the errors and limits it stops at, usage, compaction, names and wakeups. In the adapter:
@@ -156,6 +157,28 @@ over all seven. Before changing one of them, read the file that names it below; 
   which what its attached tabs type is read from; prompts the service hands it (`reply`) didn't
   move that terminal's read time, and four jobs' terminals were all reread within the same
   second with nobody typing.
+- What a finished job leaves, and dropping it with `claude rm <job>` (2.1.346, 2026-12-12):
+  `claude/teardown.rs` (`finished_jobs`, `forget`), `job_sweep.rs`. A job's folder,
+  `<home>/jobs/<job>/` (`state.json`, `timeline.jsonl`, and `tmp/`, the agent's
+  `CLAUDE_JOB_DIR/tmp`), stays for weeks after it ends: one Mac's four accounts held about 1,100
+  of them, 73 GB in all, most of which had never held a worktree. None there was older than 29
+  days, though its service had run jobs for four months, so Claude Code may remove them itself as
+  it does transcripts, after `cleanupPeriodDays` (not looked into). `state` is `working`, `done`, `stopped`, `failed` or
+  `blocked`, and a `done` job can have its process still, in the registry and the roster's
+  `workers`, waiting for its next message. `claude rm <job>` stops such a one too, deletes the
+  whole folder before it returns (20,000 small files in `tmp/` with the rest in 2.7 s) and prints
+  `removed <job>`, with a `worktree: "<path>"` line when the record names one, gone already or
+  not; the transcript stays, and `claude --resume` lists it. It ends with an error, changing
+  nothing, as `No session matching '<job>'` where the account's service doesn't list the job, and
+  as `couldn't remove <job> — the background service may be restarting. Try again in a moment.`
+  for about one call in seven with four at once, but also every time, retried, for 20 `blocked`
+  jobs of one account, while the other accounts' `blocked` ones went (why wasn't looked into), so
+  one refused waits a day. `claude agents --json --all` lists an account's jobs, finished ones
+  included, with `id`, `sessionId`, `state` and `cwd`: it and the folders agreed on all four. Each
+  account's service answers for its own jobs alone, and which one a plain `claude` asks goes by
+  the `CLAUDE_CONFIG_DIR` it inherits: from a shell that had another account's, `claude rm` found
+  no such job, so the command is run with its account's folder named, or with none for
+  `~/.claude` (`headless_env`).
 
 ## Accounts
 

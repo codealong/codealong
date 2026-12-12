@@ -87,6 +87,7 @@ pub mod improve_model;
 mod insights;
 pub mod install;
 mod jev;
+mod job_sweep;
 pub mod launch;
 pub mod ledger;
 mod limits;

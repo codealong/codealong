@@ -1171,6 +1171,12 @@ pub trait Adapter: Sync {
         Vec::new()
     }
 
+    /// The account's background jobs that aren't at work, by the records the harness keeps of them,
+    /// each with the command that drops its own (job_sweep.rs): none where it keeps none.
+    fn finished_jobs(&self, _ctx: &Ctx) -> Vec<crate::job_sweep::Finished> {
+        Vec::new()
+    }
+
     /// Gets a folder ready for a session of the account to start in, where the harness would
     /// otherwise stop to ask about it: the folder it runs in, a chat's own folder for a chat.
     fn before_start(&self, _account: &AccountCfg, _folder: &Path) {}
