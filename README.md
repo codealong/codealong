@@ -1111,8 +1111,9 @@ in the guide's [Files Codealong keeps](docs/guide.md#files-codealong-keeps).
   after `[sessions] keep_done_worktrees` days (3 by default) remove a worktree and delete its
   branch only when nothing in it would be lost: no uncommitted file, no commit that isn't on a
   remote (or at a merged PR's commit), nothing running in it. Delete worktree… (only from the app,
-  never by an agent or the CLI) names every uncommitted file and unpushed commit first and discards
-  them only after you confirm. A repo whose worktrees a hook makes has them taken down by its
+  never by an agent or the CLI) lists the first 12 uncommitted or untracked files and the first 12
+  unpushed commits with remaining counts (ignored files are deleted too without being listed) and
+  discards them only after you confirm. A repo whose worktrees a hook makes has them taken down by its
   own `WorktreeRemove` hook. Git runs with `GIT_OPTIONAL_LOCKS=0`, so it never holds a lock your
   agents need. A pull request is merged only when you press Merge.
 - **Only you allow what an agent does.** Agents can see what another agent is waiting on, and deny
