@@ -252,7 +252,10 @@ or Cursor.
   gives it as `movedTo`: send there, and use that key from then on.
 - When your user asks, `codealong session stop <key>` stops the turn a session is taking,
   `session rename <key> "<name>"` names it, and `session fork <key> ["<prompt>"]` forks it into
-  a copy that goes on in the background, as its menu in Codealong does. `session pending <key>`
+  a copy that goes on in the background, as its menu in Codealong does. `session emblem <key|me>
+  --emoji 🦜` (or `--picture <file>`, `--draw "<what to draw>"`, `--reset`) sets the emblem it
+  shows beside its title until it's reset; a bot's face is `bot edit <bot>` with the same words.
+  `session pending <key>`
   says what a session waits on its user for, and `session answer <key> <id> deny` turns that
   down. Only deny: letting a call through, or answering a session's questions, is its user's
   to do.

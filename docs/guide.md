@@ -368,6 +368,23 @@ pills, cards on the canvas and the desktop, the list of what waits on you, and t
 rows and Jev's suggestions to send to it there, with what it is as its tooltip. Emblems are kept in `emblems.json`, the pictures with the kept images, and your other
 devices show the ones each Mac gave its sessions.
 
+An agent can give a session one of its own, itself (`me`) or another, on any of your Macs, as it
+can rename one: `codealong session emblem <session> --emoji 🦜` any one emoji, not only those
+Codealong picks from; `--picture <file>` a picture on that machine (a PNG, and on a Mac a JPEG,
+GIF or WebP, at most 20 MB), of which a copy is kept, never the path, made 64 pixels square as a
+drawn one is: a plain white background made clear and the picture cut to what's on it, or a photo
+with nothing clear or white round it cut to its middle square; `--draw "a red shield with eyes"`
+one drawn there and then by the account that draws emblems, of what the words say, which the
+command waits a minute or so for and says why if it fails (`--draw` with no words draws it again
+of the words it was drawn as last, else of what the session works on). Drawing sends the words and
+the session's title to that account, so it draws only where the session's boundary group lets that
+account read them, as a bot's face does, and one picture asked for this way, or for a bot's face,
+is drawn at a time. One given this way shows whatever kind of emblem Settings › Appearance has on,
+and with emblems off; nothing picked or drawn later, nor a schedule's, takes its place, however its
+title changes, until `--reset` gives it back the one Codealong would. A helper given one shows its
+own rather than its session's. A bot's session wears its bot's face, which `bot edit` sets. With
+none of these, the command says what the session shows.
+
 #### Rename
 
 Rename a session with ⌃⌘R (`r` elsewhere) or its right-click menu, here or wherever a session has
@@ -6714,9 +6731,14 @@ its name and standing prompt as a robot of some shape, in the style emblems are 
 kind of emblem your sessions get. Draw (Draw another, once it has one) draws it there and then, in a
 minute or so, from what you write beside it too if you do ("a red shield with eyes"), as often as
 you like: the pictures drawn line up with the one it had, to pick one, and it wears the one picked
-once you save. Not drawn there, it's drawn once you save, its emoji showing until it is
-(`codealong bot edit <slug> --drawn` too, `--drawn=no` for its emoji, and `--emoji` to give it
-one). The
+once you save. Not drawn there, it's drawn once you save, its emoji showing until it is. A picture
+drawn from words keeps them: drawn again without new words (Draw another, or `--drawn` again), it's
+drawn of the same words rather than its name and standing prompt, until other words replace them or
+its face is put back; `bot show` says them. An agent gives a bot its face with the words `session
+emblem` takes, on `codealong bot edit <slug>` or `bot add`: `--emoji` any one emoji (empty for none),
+`--picture <file>` a picture, `--draw "<words>"` one drawn there and then, waited for, `--drawn` one
+drawn in the background, `--drawn=no` its emoji alone, and `--reset-face` the emoji the decision
+model picks for it, as the settings do. The
 settings label none of their fields: each says what it is in its tooltip, and only a new bot's say
 what a bot is. A bot's settings have Its work beside them: the schedules that wake it, with Pause its
 schedules (Resume its schedules once paused, saved with the rest), the dashboards it keeps (a click

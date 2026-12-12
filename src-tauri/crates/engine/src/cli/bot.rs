@@ -7,6 +7,8 @@
 use anyhow::{anyhow, bail, Result};
 
 use crate::bots::{self, Bot, Op, OpResult};
+use crate::config::Config;
+use crate::model::Board;
 use crate::schedules::{self, rule::Local, Ended};
 use crate::util::{expand, now_ms, one_line, tilde};
 
@@ -132,12 +134,17 @@ pub(super) struct BotOptions {
     /// What it's named by: `security` for bot:security. A new bot's is made from its name.
     #[arg(long)]
     pub(super) slug: Option<String>,
-    /// An emoji its sessions show beside their titles; empty for none.
+    /// Its face: any one emoji (🦜, 🛡️), which it and its sessions show beside their names; empty for none. Where its face is a picture too (--drawn, --picture, --draw), the picture shows, and the emoji where the picture can't; add `--drawn=no` for the emoji alone.
     #[arg(long)]
     pub(super) emoji: Option<String>,
-    /// Its face is a picture, drawn from its name and standing prompt by the account that draws emblems (`[emblems]`), its emoji showing until it's there; or not (`=no`). Given to a bot whose face is drawn already, it draws another.
-    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    /// Its face is a picture, drawn in the background by the account that draws emblems (`[emblems]`) from its name and standing prompt, or from the words it was drawn as last (`--draw`), its emoji showing until it's there; or not (`=no`), which forgets those words too. Given to a bot whose face is drawn already, it draws another.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no, conflicts_with_all = ["picture", "draw"])]
     pub(super) drawn: Option<bool>,
+    #[command(flatten)]
+    pub(super) face: PictureArgs,
+    /// Put its face back to the one Codealong gives a bot: the emoji the decision model picks for its name and standing prompt, as Bot settings does as you name one, and no picture, the words it was drawn as forgotten.
+    #[arg(long, conflicts_with_all = ["emoji", "picture", "draw", "drawn"])]
+    pub(super) reset_face: bool,
     /// Its standing prompt: who it is, what it looks after, and how it goes about it.
     #[arg(long, allow_hyphen_values = true)]
     pub(super) prompt: Option<String>,
@@ -225,8 +232,10 @@ fn message_of(message: Option<String>, file: Option<String>) -> Result<String> {
 
 pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
     let now = now_ms();
-    // What `bot add` or `bot edit` said it keeps watch over, done once it's saved (`keep_watch`).
+    // What `bot add` or `bot edit` said it keeps watch over, done once it's saved (`keep_watch`),
+    // and asked of its face past what `with_bot_options` sets (`save_with_face`).
     let mut watch = None;
+    let mut face = None;
     let op = match cmd {
         BotCmd::List => {
             let items = bot_items(c)?;
@@ -278,19 +287,21 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
         }
         BotCmd::Add(a) => {
             watch = a.options.watch.clone();
+            face = FaceAsk::of(&a.options);
             let b = with_bot_options(c, Bot { name: a.name, ..Bot::default() }, a.options, true)?;
             only_yours_wakes(c, None, &b)?;
             Op::Save { bot: b }
         }
         BotCmd::Edit(e) => {
             watch = e.options.watch.clone();
+            face = FaceAsk::of(&e.options);
             let was = bots::load()?.find(&e.bot).cloned().ok_or_else(|| no_bot(&e.bot))?;
             let mut b = with_bot_options(c, was.clone(), e.options, false)?;
             only_yours_wakes(c, Some(&was), &b)?;
             if let Some(name) = e.name {
                 b.name = name;
             }
-            if b == was {
+            if b == was && face.is_none() {
                 if let Some(w) = watch {
                     return keep_watch(c, &was, &w, json);
                 }
@@ -331,7 +342,13 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
     };
     let cfg = c.cfg()?.clone();
     let board = c.board()?.clone();
-    let done = bots::apply_op(op, by.as_deref(), Some(&board), &cfg, now)?;
+    let (done, face_said) = match (op, face) {
+        (Op::Save { bot }, Some(ask)) => {
+            let (b, said) = save_with_face(c, bot, ask, by.as_deref(), &board, &cfg, now)?;
+            (OpResult::Bot(b), Some(said))
+        }
+        (op, _) => (bots::apply_op(op, by.as_deref(), Some(&board), &cfg, now)?, None),
+    };
     if let (OpResult::Bot(b), Some(w)) = (&done, watch) {
         return keep_watch(c, b, &w, json);
     }
@@ -339,7 +356,89 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
         return print_json(&done);
     }
     print_op_result(done, c.app.is_some(), had_session);
+    if let Some(said) = face_said {
+        println!("{said}");
+    }
     Ok(())
+}
+
+/// What `bot add` or `bot edit` asked of a bot's face past what `with_bot_options` sets: a
+/// picture from a file, one drawn now, or the one Codealong gives a bot back.
+enum FaceAsk {
+    Picture(std::path::PathBuf),
+    Draw(String),
+    Reset,
+}
+
+impl FaceAsk {
+    fn of(o: &BotOptions) -> Option<FaceAsk> {
+        match (&o.face.picture, &o.face.draw, o.reset_face) {
+            (Some(file), ..) => Some(FaceAsk::Picture(expand(file))),
+            (_, Some(words), _) => Some(FaceAsk::Draw(words.clone())),
+            (.., true) => Some(FaceAsk::Reset),
+            _ => None,
+        }
+    }
+}
+
+/// Saves bot `b` with the face `ask` says, through Codealong's server, which keeps the pictures
+/// and asks the decision model: a picture from a file, or one drawn now, is its face before it's
+/// saved (calls.rs `bot_op`), and a new bot is saved here first, as the session that made it. The
+/// bot as saved, and what its face is now, in a line.
+fn save_with_face(c: &mut Client, mut b: Bot, ask: FaceAsk, by: Option<&str>, board: &Board, cfg: &Config, now: i64) -> Result<(Bot, String)> {
+    if c.app.is_none() {
+        bail!("A bot's picture, or the emoji the decision model picks for it, needs Codealong's server, which couldn't be started here (`codealong server start` says why).");
+    }
+    let face = match ask {
+        FaceAsk::Reset => {
+            let ranked: Vec<String> = c.call_server_typed("bot_emoji", serde_json::json!({ "bot": b }))?;
+            b.emoji = ranked.into_iter().next().ok_or_else(|| anyhow!("The decision model picked no emoji for it: give one with --emoji."))?;
+            b.drawn = None;
+            let b = saved(bots::apply_op(Op::Save { bot: b }, by, Some(board), cfg, now)?)?;
+            let said = format!("Its face is {}, as the decision model picked it for its name and standing prompt.", b.emoji);
+            return Ok((b, said));
+        }
+        FaceAsk::Picture(path) => {
+            let png = crate::emblems::picture_file(&path)?;
+            crate::emblems::DrawnFace { picture: crate::emblems::keep_given(&png)?, name: picture_name(&path), asked: None }
+        }
+        FaceAsk::Draw(words) => {
+            eprintln!("Drawing it: this takes a minute or so.");
+            let ask = crate::emblems::worded(Some(&words));
+            c.call_server_typed_within("draw_bot_face", serde_json::json!({ "bot": b, "ask": ask }), crate::emblems::DRAW_WAIT.saturating_add(std::time::Duration::from_secs(20)))?
+        }
+    };
+    if b.id.is_empty() {
+        b = saved(bots::apply_op(Op::Save { bot: b }, by, Some(board), cfg, now)?)?;
+    }
+    let said = match &face.asked {
+        Some(words) => format!("Its face is a picture of {}, drawn as “{words}” ({}{}).", face.name, crate::attachments::IMAGES, face.picture),
+        None => format!("Its face is a picture of {} ({}{}).", face.name, crate::attachments::IMAGES, face.picture),
+    };
+    let b: Bot = c.call_server_typed("bot_op", serde_json::json!({ "op": Op::Save { bot: b }, "face": face }))?;
+    Ok((b, said))
+}
+
+/// The bot a save came to.
+fn saved(done: OpResult) -> Result<Bot> {
+    match done {
+        OpResult::Bot(b) => Ok(b),
+        _ => bail!("Saving the bot came to something else."),
+    }
+}
+
+/// What a bot wears beside its name, in words, with the words its picture was drawn as, which a
+/// picture drawn again without new words is drawn as (`Bot::drawn_as`).
+fn face_words(item: &bots::Item) -> String {
+    let b = &item.bot;
+    let drawn_as = b.drawn_as.as_deref().map(|w| format!(", drawn as “{w}”")).unwrap_or_default();
+    let emoji = Some(b.emoji.as_str()).filter(|e| !e.is_empty()).map(|e| format!(", {e} where it can't show")).unwrap_or_default();
+    match (item.face.as_ref().and_then(|f| f.picture.as_ref()), b.drawn) {
+        (Some(picture), _) => format!("a picture ({}{picture}){drawn_as}{emoji}", crate::attachments::IMAGES),
+        (None, Some(_)) => format!("a picture, still to be drawn{drawn_as}{}", Some(b.emoji.as_str()).filter(|e| !e.is_empty()).map(|e| format!(", {e} until it is")).unwrap_or_default()),
+        (None, None) if !b.emoji.is_empty() => b.emoji.clone(),
+        (None, None) => "none: its sessions show emblems of their own".into(),
+    }
 }
 
 /// Prints a human-readable summary of a `bots::Op` result in terminal mode.
@@ -425,6 +524,7 @@ pub(super) fn bot_items(c: &mut Client) -> Result<Vec<bots::Item>> {
         for i in &mut items {
             if let Some(live) = board.bots.iter().find(|b| b.bot.id == i.bot.id) {
                 i.attached = live.attached.clone();
+                i.face = live.face.clone();
             }
             i.asks = bots::voice::open_asks(&bots::voice::read_in(&support, &i.bot.id));
         }
@@ -541,6 +641,7 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
     if !item.attached.is_empty() {
         println!("Attached helpers: {}", item.attached.join(", "));
     }
+    println!("Face: {}", face_words(item));
     println!("Notes: {}{}", tilde(std::path::Path::new(&item.notes)), item.notes_at.map(|at| format!(" (written {} ago)", ago(now - at))).unwrap_or_else(|| " (none yet)".into()));
     println!("Prompt: {}", b.prompt.trim());
     if !item.asks.is_empty() {
@@ -630,7 +731,7 @@ fn with_bot_options(c: &mut Client, mut b: Bot, o: BotOptions, adding: bool) -> 
         b.slug = slug;
     }
     if let Some(emoji) = o.emoji {
-        b.emoji = emoji;
+        b.emoji = if emoji.trim().is_empty() { String::new() } else { crate::emblems::one_emoji(&emoji)? };
     }
     if let Some(drawn) = o.drawn {
         b.drawn = drawn.then(now_ms);

@@ -20,8 +20,15 @@
 //!
 //! A bot (bots/mod.rs) has a face its sessions and their helpers show in place of emblems of their
 //! own: the emoji you gave it, or, where you asked for one (`Bot::drawn`), a picture drawn from its
-//! name and standing prompt, kept under `bot_key`. It's drawn whatever kind `[emblems]` has on,
-//! before any schedule's or session's, and again when you ask for another (`Store::bots`).
+//! name and standing prompt, or from the words it was last drawn as (`Bot::drawn_as`), kept under
+//! `bot_key`. It's drawn whatever kind `[emblems]` has on, before any schedule's or session's, and
+//! again when you ask for another (`Store::bots`).
+//!
+//! A session can be given one by hand (`codealong session emblem`, `Kept::given`): any emoji, a
+//! picture from a file (`given_picture`, made small as a drawn one is), or one drawn now from words
+//! said with it (`draw_by_hand`). That one shows whatever kind `[emblems]` has on, and with emblems
+//! off, and nothing picked, drawn or taken from a schedule after replaces it until it's put back
+//! (`Store::give`). A helper given one shows its own rather than its session's.
 //!
 //! A schedule that starts sessions has one emblem, picked as a session's is from its name and
 //! prompt and kept under `schedule_key`, which each of its sessions takes (`Store::inherit`) in
@@ -32,6 +39,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, TryLockError};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -312,6 +320,18 @@ pub const DRAWN_STYLE: &str = "Flat colors and a bold, simple shape with a dark 
 /// for a Retina screen, with room to spare.
 const PICTURE_PX: usize = 64;
 
+/// The largest picture file read for an emblem (`picture_file`), and the most pixels a side of
+/// any picture decoded: what's held while it's made small is four bytes a pixel.
+const GIVEN_MAX_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_SIDE: u32 = 4096;
+/// The largest emblem picture taken from the command or another device (`keep_given`), which made
+/// it small already: a 64-pixel PNG is a few kilobytes.
+const GIVEN_PNG_MAX: usize = 256 * 1024;
+
+/// How long whoever asks for a picture drawn by hand waits for it: as long as a drawing is let run
+/// (codex/draw.rs, antigravity/draw.rs), with room.
+pub const DRAW_WAIT: Duration = Duration::from_secs(330);
+
 /// How likely, next to the likeliest, an emoji must be for a session to get it in place of one
 /// a session beside it shows: below this, the two share one rather than one getting an emoji
 /// that doesn't fit.
@@ -346,26 +366,45 @@ pub struct Subject<'a> {
     /// The prompt is only the latest it was given, where its harness keeps only that.
     latest: bool,
     color: Option<&'a str>,
+    /// What its picture is to show, in the words someone gave (`asked`): drawn as they say, from
+    /// them and its title alone.
+    ask: Option<&'a str>,
 }
 
 impl<'a> From<&'a Session> for Subject<'a> {
     fn from(s: &'a Session) -> Subject<'a> {
         let prompt = about(s);
         let latest = prompt.is_some_and(|p| s.first_prompt.as_deref().is_none_or(|f| f.trim() != p));
-        Subject { title: &s.title, bot: false, prompt, latest, color: s.color.as_deref() }
+        Subject { title: &s.title, bot: false, prompt, latest, color: s.color.as_deref(), ask: None }
     }
 }
 
 impl<'a> From<&'a Schedule> for Subject<'a> {
     fn from(s: &'a Schedule) -> Subject<'a> {
-        Subject { title: s.name.trim(), bot: false, prompt: Some(s.run.prompt.trim()).filter(|p| !p.is_empty()), latest: false, color: None }
+        Subject { title: s.name.trim(), bot: false, prompt: Some(s.run.prompt.trim()).filter(|p| !p.is_empty()), latest: false, color: None, ask: None }
     }
 }
 
 impl<'a> From<&'a crate::bots::Bot> for Subject<'a> {
     fn from(b: &'a crate::bots::Bot) -> Subject<'a> {
-        Subject { title: b.name.trim(), bot: true, prompt: Some(b.prompt.trim()).filter(|p| !p.is_empty()), latest: false, color: None }
+        Subject { title: b.name.trim(), bot: true, prompt: Some(b.prompt.trim()).filter(|p| !p.is_empty()), latest: false, color: None, ask: worded(b.drawn_as.as_deref()) }
     }
+}
+
+impl<'a> Subject<'a> {
+    /// The subject, its picture drawn as `ask` says where it says anything (`worded`), as asked by
+    /// hand: `codealong session emblem --draw`, `bot edit --draw`, Draw in Bot settings.
+    pub fn asked(mut self, ask: Option<&'a str>) -> Subject<'a> {
+        if let Some(ask) = worded(ask) {
+            self.ask = Some(ask);
+        }
+        self
+    }
+}
+
+/// Words that say something, trimmed; None for none or only spaces.
+pub fn worded(words: Option<&str>) -> Option<&str> {
+    words.map(str::trim).filter(|w| !w.is_empty())
 }
 
 /// What the key the engine asked under stands for: a schedule (`schedule_key`), a bot (`bot_key`)
@@ -444,6 +483,84 @@ fn emoji_named(name: &str) -> Option<&'static (&'static str, &'static str, &'sta
     EMOJI.iter().find(|e| e.0 == name)
 }
 
+/// The emoji in `EMOJI` that's `glyph`, with or without the variation selector that asks for it
+/// drawn as an emoji.
+fn emoji_of_glyph(glyph: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
+    let bare = |g: &str| g.trim_end_matches('\u{fe0f}').to_string();
+    EMOJI.iter().find(|e| bare(e.1) == bare(glyph))
+}
+
+/// What an emoji given by hand is called in its tooltip: its name in `EMOJI` where it's one of
+/// those, else nothing.
+pub fn emoji_name(glyph: &str) -> String {
+    emoji_of_glyph(glyph).map(|e| e.0.replace('-', " ")).unwrap_or_default()
+}
+
+/// One emoji, as it's written to be given by hand: any one, not only `EMOJI`'s, with the marks that
+/// join or vary it (a skin tone, a flag's pair of letters, a family joined by zero-width joiners, a
+/// keycap). Anything else, two of them or words, is turned down in plain words.
+pub fn one_emoji(text: &str) -> Result<String> {
+    let e = text.trim();
+    let refuse = || anyhow!("“{}” isn't one emoji: give one, such as 🦜 or 🛡️.", crate::util::clip(e, 40));
+    if e.is_empty() {
+        bail!("Give an emoji, such as 🦜 or 🛡️.");
+    }
+    // A long one is a family or a flag of a region: seven code points or so; past this it's more than one.
+    if e.chars().count() > 16 {
+        return Err(refuse());
+    }
+    let chars: Vec<char> = e.chars().collect();
+    let mut wholes = 0;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let joined = i > 0 && chars[i - 1] == '\u{200d}';
+        // Before what's an emoji itself, which a skin tone is among.
+        if mark(c) {
+            i += 1;
+            continue;
+        }
+        if regional(c) {
+            // A flag is two of these: one emoji.
+            if !chars.get(i + 1).copied().is_some_and(regional) {
+                return Err(refuse());
+            }
+            wholes += 1;
+            i += 2;
+            continue;
+        }
+        let keycap = (c.is_ascii_digit() || c == '#' || c == '*') && chars[i + 1..].contains(&'\u{20e3}');
+        if !pictographic(c) && !keycap {
+            return Err(refuse());
+        }
+        wholes += usize::from(!joined);
+        i += 1;
+    }
+    if wholes != 1 {
+        return Err(refuse());
+    }
+    Ok(e.to_string())
+}
+
+/// A code point that's an emoji, or a symbol drawn as one with its variation selector.
+fn pictographic(c: char) -> bool {
+    matches!(c as u32,
+        0xa9 | 0xae | 0x203c | 0x2049 | 0x2122 | 0x2139 | 0x2194..=0x21aa | 0x231a..=0x23ff | 0x24c2
+        | 0x25aa..=0x25fe | 0x2600..=0x27bf | 0x2934..=0x2935 | 0x2b05..=0x2b55 | 0x3030 | 0x303d
+        | 0x3297 | 0x3299 | 0x1f000..=0x1f1e5 | 0x1f200..=0x1faff)
+}
+
+/// A regional indicator letter, two of which are a flag.
+fn regional(c: char) -> bool {
+    matches!(c as u32, 0x1f1e6..=0x1f1ff)
+}
+
+/// What joins emoji or varies one: a zero-width joiner, a variation selector, a skin tone, a
+/// keycap's frame, the tags of a region's flag.
+fn mark(c: char) -> bool {
+    matches!(c as u32, 0x200d | 0xfe0e | 0xfe0f | 0x1f3fb..=0x1f3ff | 0x20e3 | 0xe0020..=0xe007f)
+}
+
 /// Jev's question: which emoji stands for what the session works on, or what a bot looks after.
 pub fn emoji_request<'a>(s: impl Into<Subject<'a>>, model: &str) -> Value {
     let s = s.into();
@@ -489,15 +606,16 @@ pub fn pick_emoji(ranking: &[(String, f64)], taken: &[String]) -> Option<&'stati
 
 /// What the account that draws is asked: one thing that stands for what the session works on,
 /// not what the sessions beside it show (`taken`), mostly in the color its harness gives it,
-/// drawn as `style` says (`DRAWN_STYLE` when it says nothing), and its name after.
+/// drawn as `style` says (`DRAWN_STYLE` when it says nothing), and its name after. Asked for in
+/// words (`Subject::asked`), it's what they say, from them and the session's title alone.
 pub fn draw_prompt<'a>(s: impl Into<Subject<'a>>, taken: &[String], style: &str) -> String {
     let s = s.into();
     if s.bot {
-        return bot_draw_prompt(&s, taken, style, None);
+        return bot_draw_prompt(&s, taken, style, s.ask);
     }
     let mut p = String::from("Draw an emblem for a coding session with your image generation tool: one picture. Use the tool directly; don't read any files or skills, and don't write code.\n\n");
     p.push_str(&format!("The session is called “{}”.", crate::util::clip(s.title, 200)));
-    if let Some(asked) = s.prompt.filter(|a| a.trim() != s.title.trim()) {
+    if let Some(asked) = s.prompt.filter(|a| s.ask.is_none() && a.trim() != s.title.trim()) {
         p.push_str(&format!(" It was asked: “{}”", crate::util::clip(asked, 600)));
     }
     p.push_str("\n\nPick one thing you can name in a word or two (an object, an animal, a plant, a place) that stands for what it works on; a pun is welcome. Draw only that thing, big, filling most of a square picture. It's shown at 16 to 20 pixels, so: one bold shape, no text or letters, no fine detail.");
@@ -506,6 +624,9 @@ pub fn draw_prompt<'a>(s: impl Into<Subject<'a>>, taken: &[String], style: &str)
     }
     if let Some(color) = s.color {
         p.push_str(&format!(" Make it mostly {color}."));
+    }
+    if let Some(ask) = s.ask {
+        p.push_str(&format!("\n\nWhat to draw is asked for in words, which come before the above: “{}”. Draw what they say, still one bold shape filling most of the square.", crate::util::clip(ask, 600)));
     }
     let style = if style.trim().is_empty() { DRAWN_STYLE } else { style.trim() };
     p.push_str(&format!("\n\nHow to draw it: {style}\n\nOnce it's drawn, answer with only the thing's name, in a word or two."));
@@ -519,12 +640,25 @@ pub fn draw_prompt<'a>(s: impl Into<Subject<'a>>, taken: &[String], style: &str)
 pub struct DrawnFace {
     pub picture: String,
     pub name: String,
+    /// The words it was drawn as, which the bot keeps once it wears it (`Bot::drawn_as`), so a
+    /// picture drawn again without new words is of what they say. Macs before 2026-12-12 sent none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub asked: Option<String>,
 }
 
-/// What the account that draws is asked for a bot's face as it's drawn in its settings: as
-/// `bot_draw_prompt`, with what you asked for (`ask`), when you said.
+/// What the account that draws is asked for a bot's face as it's drawn by hand (in its settings,
+/// `bot edit --draw`): as `bot_draw_prompt`, of what you asked for (`ask`), when you said, else of
+/// the words it was drawn as last (`Bot::drawn_as`).
 pub fn bot_face_prompt(bot: &crate::bots::Bot, taken: &[String], style: &str, ask: Option<&str>) -> String {
-    bot_draw_prompt(&Subject::from(bot), taken, style, ask.map(str::trim).filter(|a| !a.is_empty()))
+    let s = Subject::from(bot).asked(ask);
+    bot_draw_prompt(&s, taken, style, s.ask)
+}
+
+/// What one drawn by hand for a bot is drawn as: the words asked with it, or with none, those it
+/// was drawn as last (`bot_face_prompt`).
+pub fn bot_face_words(bot: &crate::bots::Bot, ask: Option<&str>) -> Option<String> {
+    worded(ask).or(worded(bot.drawn_as.as_deref())).map(str::to_string)
 }
 
 /// What the account that draws is asked for a bot's face: a robot, of whatever shape, that stands
@@ -576,10 +710,28 @@ pub fn draw(account: &AccountCfg, cwd: &Path, prompt: &str) -> Result<(String, S
     let adapter = crate::harness::of(account).ok_or_else(|| anyhow!("{} isn't an account Codealong knows how to run.", account.name))?;
     std::fs::create_dir_all(cwd).with_context(|| format!("making {}", cwd.display()))?;
     let drawn = adapter.draw(&crate::harness::Ctx { account }, cwd, prompt)?;
-    let small = shrink(&drawn.image)?;
-    let kept = crate::attachments::keep_image_in(&crate::attachments::images_dir(), &small).ok_or_else(|| anyhow!("Codealong couldn't keep the picture {} drew.", account.name))?;
-    let picture = kept.strip_prefix(crate::attachments::IMAGES).unwrap_or(&kept).to_string();
+    let picture = keep(&shrink(&drawn.image)?).with_context(|| format!("Codealong couldn't keep the picture {} drew", account.name))?;
     Ok((picture, name_of(&drawn.said)))
+}
+
+/// An emblem's picture, made small, kept as kept images are: its name, `<hash>.png`.
+fn keep(small: &[u8]) -> Result<String> {
+    let kept = crate::attachments::keep_image_in(&crate::attachments::images_dir(), small).ok_or_else(|| anyhow!("Codealong couldn't keep the picture."))?;
+    Ok(kept.strip_prefix(crate::attachments::IMAGES).unwrap_or(&kept).to_string())
+}
+
+/// `draw`, for a picture someone asked for and waits on (`codealong session emblem --draw`, Bot
+/// settings' Draw): one at a time, since each holds what asked for it for a minute or so and
+/// spends an image turn; another asked for meanwhile is turned down, saying so.
+pub fn draw_by_hand(account: &AccountCfg, prompt: &str) -> Result<(String, String)> {
+    static BY_HAND: Mutex<()> = Mutex::new(());
+    let _one = match BY_HAND.try_lock() {
+        Ok(one) => one,
+        // One that panicked drew nothing, and is over.
+        Err(TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(TryLockError::WouldBlock) => bail!("Another picture asked for is being drawn: try again once it's done, in a minute or so."),
+    };
+    draw(account, &drawing_dir(), prompt)
 }
 
 /// Where the account that draws runs: a folder of Codealong's own, with nothing in it to read.
@@ -611,6 +763,71 @@ pub fn shrink(png_bytes: &[u8]) -> Result<Vec<u8>> {
     encode(&scale_down(&px, w, h, (x0, y0, side), PICTURE_PX), PICTURE_PX)
 }
 
+/// A picture given for an emblem by hand (`picture_file`), made one as a drawn one is (`shrink`):
+/// a plain white background around the thing made clear and the picture cut to it. One with
+/// nothing clear or white round it, a photo say, is cut to the square in its middle, rather than
+/// shrunk whole into a square with clear bands.
+pub fn given_picture(bytes: &[u8]) -> Result<Vec<u8>> {
+    let (w, h, mut px) = decode(bytes)?;
+    clear_white(&mut px, w, h);
+    let at = if px.chunks_exact(4).all(|p| p[3] == 255) {
+        let side = w.min(h);
+        (((w - side) / 2) as i64, ((h - side) / 2) as i64, side as i64)
+    } else {
+        square_around(&px, w, h)
+    };
+    encode(&scale_down(&px, w, h, at, PICTURE_PX), PICTURE_PX)
+}
+
+/// What a picture for an emblem may be, in words.
+fn picture_kinds() -> &'static str {
+    if crate::os::current() == crate::os::Os::MacOs {
+        "a PNG, JPEG, GIF or WebP"
+    } else {
+        "a PNG"
+    }
+}
+
+/// The picture in the file at `path`, made an emblem (`given_picture`), as the command reads it:
+/// a copy, never the path, held to `GIVEN_MAX_BYTES` and to what `decode` reads, and anything
+/// else refused in plain words.
+pub fn picture_file(path: &Path) -> Result<Vec<u8>> {
+    let shown = crate::util::tilde(path);
+    let meta = std::fs::metadata(path).map_err(|_| anyhow!("There's no file at {shown}."))?;
+    if meta.is_dir() {
+        bail!("{shown} is a folder: give a picture file.");
+    }
+    if meta.len() > GIVEN_MAX_BYTES {
+        bail!("{shown} is over {} MB: give a smaller picture.", GIVEN_MAX_BYTES / (1024 * 1024));
+    }
+    let bytes = std::fs::read(path).with_context(|| format!("reading {shown}"))?;
+    let reads = match crate::attachments::image_kind(&bytes) {
+        Some("png") => true,
+        Some(_) => crate::os::current() == crate::os::Os::MacOs,
+        None => false,
+    };
+    if !reads {
+        bail!("{shown} isn't a picture Codealong reads: give {}.", picture_kinds());
+    }
+    given_picture(&bytes).map_err(|e| anyhow!("{shown} didn't read as a picture ({e}). Give {}.", picture_kinds()))
+}
+
+/// An emblem's picture as the command or another device sends it, made small already
+/// (`given_picture`): held to `GIVEN_PNG_MAX` and to a PNG of at most 256 pixels a side, read and
+/// written anew here, and kept as kept images are. Its kept name, `<hash>.png`.
+pub fn keep_given(png: &[u8]) -> Result<String> {
+    if png.len() > GIVEN_PNG_MAX {
+        bail!("That picture is too big for an emblem. `codealong session emblem --picture <file>` makes one small.");
+    }
+    // Only a PNG: what another device sends is never handed to another program to read.
+    if crate::attachments::image_kind(png) != Some("png") {
+        bail!("An emblem's picture comes as a PNG.");
+    }
+    let (w, h, px) = decode_within(png, 256)?;
+    let small = if (w, h) == (PICTURE_PX, PICTURE_PX) { encode(&px, PICTURE_PX)? } else { given_picture(png)? };
+    keep(&small)
+}
+
 /// A picture of another format (an Antigravity drawing is a JPEG, antigravity/draw.rs) as a PNG,
 /// by macOS's own `sips`.
 fn as_png(bytes: &[u8], ext: &str) -> Option<Vec<u8>> {
@@ -631,6 +848,12 @@ fn as_png(bytes: &[u8], ext: &str) -> Option<Vec<u8>> {
 /// A PNG's (or on macOS, another image format's) pixels as RGBA, 8 bits a channel: its width,
 /// height and pixels.
 pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>)> {
+    decode_within(bytes, MAX_SIDE)
+}
+
+/// `decode`, of a picture of at most `max_side` pixels a side, which is turned down before its
+/// pixels are read.
+fn decode_within(bytes: &[u8], max_side: u32) -> Result<(usize, usize, Vec<u8>)> {
     let png_owned;
     let bytes = if crate::attachments::image_kind(bytes) == Some("png") {
         bytes
@@ -643,6 +866,10 @@ pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>)> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().context("The drawing isn't a PNG Codealong can read")?;
+    let (iw, ih) = (reader.info().width, reader.info().height);
+    if iw > max_side || ih > max_side {
+        bail!("The picture is {iw} by {ih} pixels; at most {max_side} a side is read.");
+    }
     let mut buf = vec![0; reader.output_buffer_size().ok_or_else(|| anyhow!("The drawing is too big to read."))?];
     let info = reader.next_frame(&mut buf).context("The drawing isn't a PNG Codealong can read")?;
     let (w, h) = (info.width as usize, info.height as usize);
@@ -810,13 +1037,45 @@ pub struct Kept {
     /// When its picture was drawn, for a bot asked for another since (`Store::bots`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawn_at: Option<i64>,
+    /// The emblem given it by hand (`Store::give`), which it shows in place of what it was given
+    /// above, whatever kind is on. Builds before 2026-12-12 leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given: Option<Given>,
+}
+
+/// An emblem given a session by hand (`codealong session emblem`): an emoji, any one (`one_emoji`),
+/// or a picture, from a file (`given_picture`) or drawn as it was asked (`draw_by_hand`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Given {
+    /// The emoji itself, as it was given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
+    /// The picture: a kept image's name, `<hash>.png`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    /// What it shows, for its tooltip.
+    #[serde(default)]
+    pub name: String,
+    /// The words its picture was drawn as, which one drawn again without new words is drawn as.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<String>,
+}
+
+impl Given {
+    pub fn shown(&self) -> Option<Emblem> {
+        (self.emoji.is_some() || self.picture.is_some()).then(|| Emblem { emoji: self.emoji.clone(), picture: self.picture.clone(), name: self.name.clone() })
+    }
 }
 
 impl Kept {
-    /// What it shows when emblems are `kind`: its emoji, or its picture, with its emoji where it
-    /// has one for the windows to show when the picture doesn't load, else its emoji until it has
-    /// a picture.
+    /// What it shows when emblems are `kind`: the one given it by hand, whatever the kind; its
+    /// emoji, or its picture, with its emoji where it has one for the windows to show when the
+    /// picture doesn't load, else its emoji until it has a picture.
     fn shown(&self, kind: EmblemKind) -> Option<Emblem> {
+        if let Some(given) = &self.given {
+            return given.shown();
+        }
         let emoji = || self.emoji.as_deref().and_then(emoji_named).map(|(name, emoji, _)| Emblem { emoji: Some(emoji.to_string()), picture: None, name: name.replace('-', " ") });
         match kind {
             EmblemKind::Off => None,
@@ -828,8 +1087,11 @@ impl Kept {
         }
     }
 
-    /// Whether it has what emblems of `kind` show.
+    /// Whether it has what emblems of `kind` show: one given by hand stands for any.
     fn has(&self, kind: EmblemKind) -> bool {
+        if self.given.is_some() {
+            return true;
+        }
         match kind {
             EmblemKind::Off => true,
             EmblemKind::Emoji => self.emoji.is_some(),
@@ -886,10 +1148,40 @@ impl Store {
     }
 
     /// What the session shows when emblems are `kind`: its own, or a helper's, the emblem of the
-    /// session it works for. None until it has one.
+    /// session it works for, unless it was given one of its own by hand. None until it has one.
     pub fn emblem_of(&self, s: &Session, kind: EmblemKind) -> Option<Emblem> {
+        if let Some(given) = self.given(&s.key) {
+            return given.shown();
+        }
         let parent = s.helper.as_ref().and_then(|h| h.parent.as_deref());
         self.kept.get(parent.unwrap_or(&s.key))?.shown(kind)
+    }
+
+    /// The emblem a session was given by hand, if it was (`give`).
+    pub fn given(&self, key: &str) -> Option<&Given> {
+        self.kept.get(key)?.given.as_ref()
+    }
+
+    /// Gives a session an emblem by hand, or with none puts back the one Codealong gives it: what
+    /// it was picked or drawn before, or once it's current, one picked or drawn as any session's
+    /// is. False when that changes nothing.
+    pub fn give(&mut self, key: &str, given: Option<Given>, now: i64) -> bool {
+        if given.is_none() && self.given(key).is_none() {
+            return false;
+        }
+        let m = self.kept.entry(key.to_string()).or_default();
+        (m.given, m.seen_at) = (given, now);
+        self.failed.remove(key);
+        self.dirty = true;
+        true
+    }
+
+    /// Notes sessions on the board as still around, as `look` does, while emblems are off and
+    /// nothing looks: those given one by hand show it then too, and keep it.
+    pub fn seen_all<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>, now: i64) {
+        for k in keys {
+            self.seen(k, now);
+        }
     }
 
     /// What a bot and its sessions show: its picture where it asked for one and has it, with its
@@ -995,6 +1287,10 @@ impl Store {
             .iter()
             .filter_map(|(session, key)| {
                 let (from, had) = (self.kept.get(key)?, self.kept.get(session));
+                // One given by hand keeps it.
+                if had.is_some_and(|m| m.given.is_some()) {
+                    return None;
+                }
                 let shown = had.is_some_and(|m| m.shows_as(from));
                 let noted = had.is_some_and(|m| m.schedule.as_ref() == Some(key));
                 // One no longer on the board isn't made to look seen by taking it.
@@ -1026,10 +1322,12 @@ impl Store {
         let mut names: Vec<String> = keys
             .into_iter()
             .filter_map(|k| self.kept.get(k))
-            .filter_map(|m| match kind {
-                EmblemKind::Emoji => m.emoji.clone(),
-                EmblemKind::Drawn => m.drawn.clone(),
-                EmblemKind::Off => None,
+            .filter_map(|m| match (&m.given, kind) {
+                (_, EmblemKind::Off) => None,
+                (Some(g), EmblemKind::Emoji) => g.emoji.as_deref().and_then(emoji_of_glyph).map(|e| e.0.to_string()),
+                (Some(g), EmblemKind::Drawn) => g.picture.as_ref().map(|_| g.name.clone()),
+                (None, EmblemKind::Emoji) => m.emoji.clone(),
+                (None, EmblemKind::Drawn) => m.drawn.clone(),
             })
             .collect();
         names.sort();
@@ -1126,7 +1424,8 @@ impl Store {
     /// cleared as unused (`attachments::collect_garbage`). None while emblems.json is one that
     /// didn't read, whose pictures can't be told from unused ones.
     pub fn pictures(&self) -> Option<Vec<String>> {
-        (!self.unread).then(|| self.kept.values().filter_map(|m| m.picture.as_ref()).map(|p| format!("{}{p}", crate::attachments::IMAGES)).collect())
+        let pictures = |m: &'_ Kept| [m.picture.clone(), m.given.as_ref().and_then(|g| g.picture.clone())];
+        (!self.unread).then(|| self.kept.values().flat_map(pictures).flatten().map(|p| format!("{}{p}", crate::attachments::IMAGES)).collect())
     }
 
     /// Notes that a session with an emblem is still around.
@@ -1146,7 +1445,7 @@ impl Store {
         if !self.dirty {
             return;
         }
-        self.kept.retain(|_, m| now - m.seen_at < KEEP_MS && (m.emoji.is_some() || m.picture.is_some()));
+        self.kept.retain(|_, m| now - m.seen_at < KEEP_MS && (m.emoji.is_some() || m.picture.is_some() || m.given.is_some()));
         self.dirty = false;
         // Not over a file that didn't read: save_whole leaves it and its notice says why.
         let _ = crate::store::save_whole(&path(), &self.kept);
@@ -1339,7 +1638,7 @@ mod tests {
         let key = bot_key("b-1");
         store.start_drawing("claude:claude:other".into(), NOW - 50);
         let bot = crate::bots::Bot { id: "b-1".into(), name: "Security".into(), drawn: Some(NOW - 20), ..Default::default() };
-        store.chosen(&key, DrawnFace { picture: "abc.png".into(), name: "shield robot".into() }, NOW);
+        store.chosen(&key, DrawnFace { picture: "abc.png".into(), name: "shield robot".into(), asked: None }, NOW);
         assert_eq!(store.of_bot(&bot).and_then(|e| e.picture), Some("abc.png".to_string()));
         assert!(store.bots(&[Botted { id: "b-1", sessions: vec![], face: true, draw: bot.drawn }], NOW).is_empty(), "drawn since it was asked for");
         assert!(!store.can_draw(NOW), "the other drawing goes on");
@@ -1562,6 +1861,138 @@ mod tests {
         let (_, _, px) = decode(&full).unwrap();
         assert_eq!(&px[px.len() - 4..], &[255, 255, 255, 255]);
         assert!(shrink(b"not a png").is_err());
+    }
+
+    /// One given by hand shows whatever kind is on, emblems off too; nothing picked, drawn or taken
+    /// from a schedule after replaces it, and it's put back to what Codealong gave it. A helper
+    /// shows its session's unless it was given its own.
+    #[test]
+    fn an_emblem_given_by_hand_shows_and_stays_until_its_put_back() {
+        let mut store = Store::default();
+        let a = session("a", "Fix the flaky login test");
+        let helper = Session { helper: Some(Helper { parent: Some(a.key.clone()), ..Default::default() }), ..session("help", "Review it") };
+        let board = [("A", &a), ("A", &helper)];
+        store.answered_emoji(&a.key, &ranked(&[("test-tube", 0.9)]), NOW);
+        let parrot = Given { emoji: Some("🦜".into()), name: String::new(), ..Default::default() };
+        assert!(store.give(&a.key, Some(parrot.clone()), NOW));
+        let shown = parrot.shown();
+        for kind in [EmblemKind::Emoji, EmblemKind::Drawn, EmblemKind::Off] {
+            assert_eq!(store.emblem_of(&a, kind), shown, "{kind:?}");
+            assert_eq!(store.emblem_of(&helper, kind), shown, "a helper shows its session's: {kind:?}");
+        }
+        // Nothing's asked or drawn for it, and what comes anyway stays behind it.
+        assert!(!store.look(board, EmblemKind::Drawn, NOW).contains(&a.key));
+        store.answered_emoji(&a.key, &ranked(&[("bug", 0.9)]), NOW);
+        store.drawn(&a.key, "beaker.png".into(), "beaker".into(), NOW);
+        assert_eq!(store.emblem_of(&a, EmblemKind::Drawn), shown);
+        // Nor does a schedule's take its place.
+        store.answered_emoji(&schedule_key("s-1"), &ranked(&[("scroll", 0.9)]), NOW);
+        assert!(!store.inherit(&[Scheduled { id: "s-1", project: "A", sessions: vec![a.key.clone()], asks: true }], NOW));
+        assert_eq!(store.emblem_of(&a, EmblemKind::Emoji), shown);
+        // Its neighbours are set apart from what it shows.
+        store.look([("A", &a), ("A", &session("b", "Other"))], EmblemKind::Drawn, NOW);
+        let shield = Given { picture: Some("shield.png".into()), name: "shield".into(), asked: Some("a red shield with eyes".into()), ..Default::default() };
+        store.give(&a.key, Some(shield.clone()), NOW);
+        assert_eq!(store.taken(&session("b", "Other").key, EmblemKind::Drawn), ["shield"]);
+        assert!(store.pictures().unwrap().contains(&"images/shield.png".to_string()), "kept while it's shown");
+        // A helper given its own shows it.
+        let octopus = Given { emoji: Some("🐙".into()), name: "octopus".into(), ..Default::default() };
+        store.give(&helper.key, Some(octopus.clone()), NOW);
+        assert_eq!(store.emblem_of(&helper, EmblemKind::Emoji), octopus.shown());
+        assert_eq!(store.given(&a.key).and_then(|g| g.asked.as_deref()), Some("a red shield with eyes"));
+        // Put back: what Codealong gave it, and with nothing given, nothing to put back.
+        assert!(store.give(&a.key, None, NOW));
+        assert_eq!(store.emblem_of(&a, EmblemKind::Drawn).and_then(|e| e.picture).as_deref(), Some("beaker.png"));
+        assert_eq!(store.emblem_of(&a, EmblemKind::Off), None);
+        assert!(!store.give(&a.key, None, NOW));
+        assert!(!store.give("claude:claude:none", None, NOW) && !store.kept.contains_key("claude:claude:none"));
+        // One never given anything else asks for one once it's put back.
+        let c = session("c", "Third");
+        store.give(&c.key, Some(parrot), NOW);
+        assert!(!store.look([("A", &c)], EmblemKind::Emoji, NOW).contains(&c.key));
+        store.give(&c.key, None, NOW);
+        assert!(store.look([("A", &c)], EmblemKind::Emoji, NOW).contains(&c.key));
+    }
+
+    /// Any one emoji, with what joins or varies it; never two, words, or a shortcode.
+    #[test]
+    fn takes_any_one_emoji() {
+        for one in ["🦜", " 🛡️ ", "🛡", "👍🏽", "👩‍👩‍👧", "🇯🇵", "#️⃣", "🏴󠁧󠁢󠁳󠁣󠁴󠁿", "❤️", "🧑🏽‍🚀"] {
+            assert_eq!(one_emoji(one).ok().as_deref(), Some(one.trim()), "{one}");
+        }
+        for not in ["", "  ", "abc", "🦜🦜", "🦜 bird", ":shield:", "🇯", "#", "a🦜"] {
+            assert!(one_emoji(not).is_err(), "{not}");
+        }
+        assert_eq!(emoji_name("🦖"), "t rex");
+        assert_eq!(emoji_name("🛡"), "shield", "with or without its variation selector");
+        assert_eq!(emoji_name("🦩"), "", "not one of the list's");
+    }
+
+    /// A picture asked for in words is drawn as they say, from them and the session's title alone;
+    /// a bot's, as the words it was last drawn as where none are given.
+    #[test]
+    fn draws_what_its_asked_in_words() {
+        let s = session("a", "Speed up the search index");
+        let p = draw_prompt(Subject::from(&s).asked(Some("  a red shield with eyes ")), &[], "");
+        assert!(p.contains("“a red shield with eyes”") && p.contains("“Speed up the search index”"), "{p}");
+        assert!(!p.contains("It was asked"), "the words and its title, not its prompt: {p}");
+        assert!(!draw_prompt(Subject::from(&s).asked(Some(" ")), &[], "").contains("asked for in words"));
+        let bot = crate::bots::Bot { name: "Kestrel".into(), prompt: "Watch the builds.".into(), drawn: Some(1), drawn_as: Some("a hawk made of gears".into()), ..Default::default() };
+        assert!(draw_prompt(&bot, &[], "").contains("“a hawk made of gears”"), "drawn again as before");
+        assert!(bot_face_prompt(&bot, &[], "", None).contains("“a hawk made of gears”"));
+        assert!(bot_face_prompt(&bot, &[], "", Some("an owl")).contains("“an owl”") && !bot_face_prompt(&bot, &[], "", Some("an owl")).contains("gears"));
+        assert_eq!(bot_face_words(&bot, Some(" ")).as_deref(), Some("a hawk made of gears"));
+        assert_eq!(bot_face_words(&bot, Some("an owl")).as_deref(), Some("an owl"));
+    }
+
+    /// `w` by `h` of one color, with no white or clear about it: a photo.
+    fn photo(w: u32, h: u32) -> Vec<u8> {
+        let px: Vec<u8> = (0..w * h).flat_map(|i| if i % w < w / 2 { [20, 90, 200] } else { [30, 160, 60] }).collect();
+        let mut out = Vec::new();
+        let mut e = png::Encoder::new(&mut out, w, h);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        let mut writer = e.write_header().unwrap();
+        writer.write_image_data(&px).unwrap();
+        writer.finish().unwrap();
+        out
+    }
+
+    /// A picture given from a file is made an emblem: one on white cut to the thing on clear, a
+    /// photo that isn't square cut to its middle square rather than shrunk into clear bands.
+    #[test]
+    fn makes_a_given_picture_an_emblem() {
+        let (w, h, px) = decode(&given_picture(&photo(300, 100)).unwrap()).unwrap();
+        assert_eq!((w, h), (PICTURE_PX, PICTURE_PX));
+        assert!(px.chunks_exact(4).all(|p| p[3] == 255), "no clear bands");
+        let at = |x: usize| &px[(PICTURE_PX / 2 * w + x) * 4..(PICTURE_PX / 2 * w + x) * 4 + 3];
+        assert_eq!((at(2), at(PICTURE_PX - 3)), (&[20u8, 90, 200][..], &[30u8, 160, 60][..]), "its middle, both halves");
+        let (_, _, px) = decode(&given_picture(&picture(400, 300, (100, 50, 300, 250))).unwrap()).unwrap();
+        assert_eq!(px[3], 0, "the white round it made clear");
+        assert!(given_picture(b"not a picture").is_err());
+    }
+
+    /// A picture file is read whole only when it's one Codealong reads and not too big, and a
+    /// picture another device sends only as a small PNG.
+    #[test]
+    fn refuses_what_isnt_a_picture_it_reads() {
+        let dir = std::env::temp_dir().join(format!("codealong-emblem-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let said = |p: &Path| picture_file(p).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(said(&dir.join("none.png")).contains("There's no file"));
+        assert!(said(&dir).contains("is a folder"));
+        std::fs::write(dir.join("notes.txt"), "hello").unwrap();
+        assert!(said(&dir.join("notes.txt")).contains("isn't a picture Codealong reads"));
+        let big = std::fs::File::create(dir.join("big.png")).unwrap();
+        big.set_len(GIVEN_MAX_BYTES + 1).unwrap();
+        assert!(said(&dir.join("big.png")).contains("over 20 MB"));
+        std::fs::write(dir.join("ok.png"), picture(120, 80, (10, 10, 60, 60))).unwrap();
+        assert_eq!(decode(&picture_file(&dir.join("ok.png")).unwrap()).unwrap().0, PICTURE_PX);
+        let _ = std::fs::remove_dir_all(&dir);
+        // What another device sends: a PNG, small, never another format, nor a big one.
+        assert!(keep_given(&vec![0x89; GIVEN_PNG_MAX + 1]).unwrap_err().to_string().contains("too big"));
+        assert!(keep_given(b"\xff\xd8\xff\xe0 a jpeg").unwrap_err().to_string().contains("comes as a PNG"));
+        assert!(keep_given(&photo(300, 300)).unwrap_err().to_string().contains("at most 256 a side"));
     }
 
     /// emblems.json from before, icons on colors, reads: as nothing to show, given again.

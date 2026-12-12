@@ -278,6 +278,16 @@ pub enum Msg {
     EmblemDrawn(String, std::result::Result<(String, String), String>),
     /// A picture picked for a bot in its settings is its face (calls.rs `bot_op`), by its id.
     BotFace(String, crate::emblems::DrawnFace),
+    /// A session is given an emblem by hand, or with none has the one Codealong gives it back
+    /// (`codealong session emblem`, emblems.rs `Store::give`), or with no change at all is only
+    /// asked about; answered with the time of the board that shows it and whether its emblem is
+    /// one given by hand.
+    GiveEmblem(String, Option<Option<crate::emblems::Given>>, std::sync::mpsc::Sender<(i64, bool)>),
+    /// A session's emblem is to be drawn now, as asked in words or with none (`codealong session
+    /// emblem --draw`): answered once it's drawn and shown, or with why it wasn't.
+    DrawGiven(String, Option<String>, std::sync::mpsc::Sender<std::result::Result<i64, String>>),
+    /// That drawing, done: the session, the words, what was drawn or why not, and who waits.
+    GivenDrawn(String, Option<String>, std::result::Result<(String, String), String>, std::sync::mpsc::Sender<std::result::Result<i64, String>>),
     /// A harness's reader has something new that it read off this thread (`harness::Wake`).
     Read,
     /// The full pinned list, in order.
@@ -1262,6 +1272,14 @@ impl Engine {
                 Ok(Msg::StartAnswered(at)) => self.screens.again(at),
                 Ok(Msg::EmblemDrawn(key, drawn)) => self.on_emblem_drawn(&key, drawn),
                 Ok(Msg::BotFace(id, face)) => self.on_bot_face(&id, face),
+                Ok(Msg::GiveEmblem(key, change, reply)) => {
+                    if let Some(given) = change {
+                        self.on_give_emblem(&key, given);
+                    }
+                    let _ = reply.send((self.published_at(), self.emblems.given(&key).is_some()));
+                }
+                Ok(Msg::DrawGiven(key, words, reply)) => self.draw_given(key, words, reply),
+                Ok(Msg::GivenDrawn(key, words, drawn, reply)) => self.on_given_drawn(&key, words, drawn, reply),
                 Ok(Msg::MarkSeen(keys, at, reply)) => {
                     let now = now_ms();
                     let taken_up: Vec<String> = self.published.read().map(|p| keys.iter().filter(|k| p.board.session(k).is_some_and(|(_, s)| board::seen_takes_up(s))).cloned().collect()).unwrap_or_default();

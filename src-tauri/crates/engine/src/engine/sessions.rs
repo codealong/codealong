@@ -155,7 +155,10 @@ impl Engine {
                 .and_then(crate::bots::id_of_stand_in)
                 .and_then(|id| faces.get(id))
                 .or_else(|| by.get(parent.unwrap_or(&s.key)).and_then(|b| faces.get(b.id.as_str())));
-            if let Some(face) = face {
+            // A helper given an emblem of its own by hand shows it (emblems.rs `Store::emblem_of`);
+            // the bot's own sessions wear its face whatever they had.
+            let own = parent.is_some() && self.emblems.given(&s.key).is_some();
+            if let Some(face) = face.filter(|_| !own) {
                 s.emblem = Some(face.clone());
             }
             if let Some(b) = by.get(&s.key) {

@@ -158,6 +158,11 @@ pub struct Bot {
     /// (Draw again). Its emoji shows until the picture is there. None for its emoji alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drawn: Option<i64>,
+    /// The words its picture was last drawn as (Bot settings' Draw, `bot edit --draw`), which one
+    /// drawn again without new words is drawn as, in place of its name and standing prompt. Read
+    /// as its standing prompt is: it says what the bot is for. Gone with its picture (`tidied`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drawn_as: Option<String>,
     /// Who it is and how it goes about things: what each of its sessions starts from, before what
     /// it's sent. What a schedule that wakes it says is only what that schedule wants of it now.
     pub prompt: String,
@@ -199,6 +204,7 @@ impl Default for Bot {
             name: String::new(),
             emoji: String::new(),
             drawn: None,
+            drawn_as: None,
             prompt: String::new(),
             folder: String::new(),
             account: String::new(),
@@ -821,6 +827,8 @@ fn tidied(mut bot: Bot) -> Bot {
     };
     bot.fresh_after = bot.fresh_after.trim().to_string();
     bot.emoji = bot.emoji.trim().to_string();
+    // The words a picture was drawn as go with it.
+    bot.drawn_as = bot.drawn.and(bot.drawn_as.as_deref().map(str::trim).filter(|w| !w.is_empty()).map(str::to_string));
     if bot.account.trim() == "auto" {
         bot.account.clear();
     }

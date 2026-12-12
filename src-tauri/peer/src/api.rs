@@ -119,6 +119,11 @@ pub const ROUTE: &str = "route";
 /// Names a session (`key`, `name`) where its harness keeps its name. Macs before 2026-09-30
 /// refuse it as a request they don't know.
 pub const SESSION_RENAME: &str = "session-rename";
+/// Gives a session an emblem by hand (`params::Emblem`): an emoji, a picture, one drawn now from
+/// words (which takes a minute or so), or with `reset` the one its Mac gives it back; with none,
+/// only says what it shows. Answers `EmblemShown`. Macs before 2026-12-12 refuse it as a request
+/// they don't know.
+pub const SESSION_EMBLEM: &str = "session-emblem";
 /// How a message sent to a session would reach it (`Way`), or null for one Codealong runs itself.
 /// Macs before 2026-09-30 refuse it as a request they don't know.
 pub const SESSION_WAY: &str = "session-way";
@@ -312,7 +317,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 73] = [
+pub const REQUESTS: [(&str, Reach); 74] = [
     (SESSION_PAGE, Reach::Read),
     (SESSION_NEWER, Reach::Read),
     (SESSION_TOOL_OUTPUT, Reach::Read),
@@ -346,6 +351,9 @@ pub const REQUESTS: [(&str, Reach); 73] = [
     (SESSION_OWN, Reach::Organize),
     (SESSION_ARCHIVE, Reach::Organize),
     (SESSION_RENAME, Reach::Organize),
+    // Only how it's shown, as its name is. A drawing spends an image turn of the drawing
+    // account's, as one the Mac draws for any session it's shown does.
+    (SESSION_EMBLEM, Reach::Organize),
     (SESSION_SUGGEST, Reach::Organize),
     (SESSION_TAG, Reach::Organize),
     (PR_SNOOZE, Reach::Organize),
@@ -394,6 +402,15 @@ pub const REQUESTS: [(&str, Reach); 73] = [
     // And dismissing its ask, which tells it to drop it.
     (BOT_DISMISS, Reach::Control),
 ];
+
+/// What a session shows beside its title once `SESSION_EMBLEM` is done: its emblem, none while it
+/// has none, and whether it's one given by hand, which shows whatever kind of emblem is on.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EmblemShown {
+    pub emblem: Option<crate::model::Emblem>,
+    pub given: bool,
+}
 
 /// Who may make `method` of a device; None for a request this crate doesn't know.
 pub fn reach(method: &str) -> Option<Reach> {

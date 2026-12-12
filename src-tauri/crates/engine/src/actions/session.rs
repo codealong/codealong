@@ -216,6 +216,44 @@ pub(super) fn rename(engine: &Handle, c: &Call) -> Result<Value, String> {
     Ok(shown_at(c, at))
 }
 
+/// Gives a session an emblem by hand (`params::Emblem`), as `codealong session emblem` asks, here
+/// or from another device: any one emoji, a picture made small already, read again here before
+/// it's kept (`emblems::keep_given`), one drawn now, waited for, or with `reset` the one Codealong
+/// gives it back; with none, only what it shows. A bot's session wears its bot's face, which is the
+/// bot's to change. Answers what it shows now (`api::EmblemShown`).
+pub(super) fn emblem(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Emblem = c.read()?;
+    let key = c.session()?;
+    let (_, s) = engine.find_session(key).ok_or("Codealong doesn't list that session.")?;
+    let asked = [p.emoji.is_some(), p.picture.is_some(), p.draw.is_some(), p.reset].into_iter().filter(|a| *a).count();
+    if asked > 1 {
+        return Err("Give one of an emoji, a picture, words to draw or reset.".into());
+    }
+    if let (Some(bot), 1) = (&s.bot, asked) {
+        return Err(format!("“{}” is {}{}'s session, which wears the bot's face: change that with `codealong bot edit {} --emoji …` (or --picture, --draw).", s.title, crate::bots::PREFIX, bot.slug, bot.slug));
+    }
+    let change = match (p.emoji, p.picture, p.draw) {
+        (Some(e), ..) => {
+            let emoji = crate::emblems::one_emoji(&e).map_err(words)?;
+            Some(Some(crate::emblems::Given { name: crate::emblems::emoji_name(&emoji), emoji: Some(emoji), ..Default::default() }))
+        }
+        (_, Some(data), _) => {
+            let bytes = data_encoding::BASE64.decode(data.as_bytes()).map_err(|_| "The picture didn't arrive whole.".to_string())?;
+            let picture = crate::emblems::keep_given(&bytes).map_err(words)?;
+            let name = crate::emblems::worded(p.name.as_deref()).map_or_else(|| "picture".to_string(), |n| crate::util::clip(n, 40));
+            Some(Some(crate::emblems::Given { picture: Some(picture), name, ..Default::default() }))
+        }
+        (.., Some(words)) => {
+            engine.draw_emblem(key, Some(words))?;
+            None
+        }
+        _ => p.reset.then_some(None),
+    };
+    let given = engine.give_emblem(key, change).is_some_and(|(_, given)| given);
+    let emblem = engine.read(|b| b.session(key).and_then(|(_, s)| s.emblem.clone()));
+    to_value(api::EmblemShown { emblem, given })
+}
+
 /// Marks finished turns seen, several sessions at once (`keys`).
 pub(super) fn mark_seen(engine: &Handle, c: &Call) -> Result<Value, String> {
     let keys = c.read::<params::Keys>()?.keys;
