@@ -128,6 +128,7 @@ function startMoveFollow(
 /** A session waiting on you: what it wants to do, with Allow and Deny when it can be answered here. */
 export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered, keys, onKeys, onNext, onFollowMove }: ApprovalProps) {
   const [pending, setPending] = useState<Pending | null | undefined>(undefined);
+  const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [told, setNote] = useState<{ text: string; error: boolean } | null>(null);
   const failed = useUnanswered(s);
@@ -153,7 +154,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
     return () => {
       live = false;
     };
-  }, [s.key, s.statusSince, s.excerpt, s.lastActivity, s.heldStamp]);
+  }, [s.key, s.statusSince, s.excerpt, s.lastActivity, s.heldStamp, refresh]);
 
   const { list: heldList, discard: discardHeld } = heldMessages;
 
@@ -175,6 +176,9 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
     setNote(null);
     sayUnanswered(s.key, null);
     const since = s.statusSince ?? null;
+    // Answering a held peer message (especially denying the first of several) may advance to the
+    // next queued held message while the session's board metadata stays unchanged.
+    const refreshDelta = Number(!!pending.message);
     return deliver(pending.id)
       .then((res) => {
         const said = answerText(res);
@@ -182,6 +186,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
         writeDraft(answersDraft(s.key), '');
         setNote({ text: said, error: false });
         setPending(null);
+        setRefresh((n) => n + refreshDelta);
         onMoveResult?.(res);
         if (!onMoveResult) onAnswered?.(said);
         then?.(said);
