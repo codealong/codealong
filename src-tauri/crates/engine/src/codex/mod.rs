@@ -1103,6 +1103,12 @@ impl crate::harness::Acp for Codex {
     fn retire_idle_after(&self) -> Option<std::time::Duration> {
         Some(std::time::Duration::from_secs(15 * 60))
     }
+
+    /// `codex-acp` >= 2.14.1 honors `_meta.steering.idleBehavior = "promptRequired"`
+    /// (v1.13.1 drops `_meta` and starts an untracked detached turn when idle).
+    fn steer_prompt_required(&self) -> Option<(&'static str, (u64, u64, u64))> {
+        Some(("@agentclientprotocol/codex-acp", (2, 14, 1)))
+    }
 }
 
 /// What a start in the app says when its prompt was only filled in, with `then` after it.

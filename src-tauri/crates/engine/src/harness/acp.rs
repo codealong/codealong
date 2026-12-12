@@ -50,4 +50,11 @@ pub trait Acp: Sync {
     fn start_mode(&self, _home: &Path) -> Option<String> {
         None
     }
+
+    /// Managed ACP package name and minimum semver `(major, minor, patch)` verified to honor
+    /// `_meta.steering.idleBehavior = "promptRequired"` on `_session/steering` (acp/steer.rs).
+    /// None when the adapter does not use version-gated `_session/steering`.
+    fn steer_prompt_required(&self) -> Option<(&'static str, (u64, u64, u64))> {
+        None
+    }
 }

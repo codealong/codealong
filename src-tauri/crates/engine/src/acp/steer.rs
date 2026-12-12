@@ -36,16 +36,6 @@ use crate::config::AccountCfg;
 use crate::model::{Harness, QueuedMessage};
 use crate::rpc;
 
-/// Managed Claude ACP adapter name in `initialize`'s `agentInfo.name`.
-const CLAUDE_AGENT_ACP_NAME: &str = "@agentclientprotocol/claude-agent-acp";
-/// Minimum `claude-agent-acp` semver verified to honor `_meta.steering.idleBehavior =
-/// "promptRequired"` (v0.63.0 ignores `_meta` and starts a detached turn when idle).
-const CLAUDE_PROMPT_REQUIRED_MIN: (u64, u64, u64) = (0, 81, 2);
-/// Managed Codex ACP adapter name in `initialize`'s `agentInfo.name`.
-const CODEX_ACP_NAME: &str = "@agentclientprotocol/codex-acp";
-/// Minimum `codex-acp` semver verified to honor `_meta.steering.idleBehavior =
-/// "promptRequired"` (v1.13.1 drops `_meta` and starts a detached turn when idle).
-const CODEX_PROMPT_REQUIRED_MIN: (u64, u64, u64) = (2, 14, 1);
 /// Synthetic marker recording that `STEERS_PROMPT_REQUIRED` was validated by the version gate
 /// (or explicit `_meta.steering.promptRequired`), distinguishing it on handover from unchecked
 /// `STEERS_PROMPT_REQUIRED: true` cached by older builds.
@@ -87,9 +77,12 @@ pub(super) fn init_steering_caps(init: &Value, caps: &mut Value) {
     let steers = init.pointer("/_meta/steering/supported").and_then(Value::as_bool) == Some(true);
     let agent_name = init.pointer("/agentInfo/name").and_then(Value::as_str);
     let agent_version = init.pointer("/agentInfo/version").and_then(Value::as_str);
-    let claude_verified = agent_name == Some(CLAUDE_AGENT_ACP_NAME) && agent_version.is_some_and(|v| semver_at_least(v, CLAUDE_PROMPT_REQUIRED_MIN));
-    let codex_verified = agent_name == Some(CODEX_ACP_NAME) && agent_version.is_some_and(|v| semver_at_least(v, CODEX_PROMPT_REQUIRED_MIN));
-    let steers_prompt_required = steers && (claude_verified || codex_verified || init.pointer("/_meta/steering/promptRequired").and_then(Value::as_bool) == Some(true));
+    let version_verified = agent_name.zip(agent_version).is_some_and(|(name, ver)| {
+        crate::harness::all()
+            .filter_map(|h| h.acp()?.steer_prompt_required())
+            .any(|(pkg, min)| pkg == name && semver_at_least(ver, min))
+    });
+    let steers_prompt_required = steers && (version_verified || init.pointer("/_meta/steering/promptRequired").and_then(Value::as_bool) == Some(true));
     if !steers_prompt_required {
         if let Some(c) = caps.as_object_mut() {
             c.remove(STEERS_PROMPT_REQUIRED);
@@ -114,7 +107,7 @@ pub(super) fn init_steering_caps(init: &Value, caps: &mut Value) {
 /// - Preserves flags already stamped `STEERS_PROMPT_REQUIRED_VERIFIED` by a version-gated build.
 /// - Strips unchecked legacy `STEERS_PROMPT_REQUIRED` flags (e.g. from PR #367 on Claude 0.63.0).
 /// - Grants `STEERS_PROMPT_REQUIRED` only when `STEERS` is true and the managed package stamp
-///   proves `claude-agent-acp >= 0.81.2` or `codex-acp >= 2.14.1`.
+///   satisfies the harness adapter's `Acp::steer_prompt_required` minimum version.
 pub(super) fn migrate_handed_caps(caps: &mut Value, packages: Option<&str>, harness: Option<Harness>, session_keys: &[&str]) {
     if caps.get(STEERS_PROMPT_REQUIRED_VERIFIED).and_then(Value::as_bool) == Some(true) {
         return;
@@ -125,13 +118,10 @@ pub(super) fn migrate_handed_caps(caps: &mut Value, packages: Option<&str>, harn
     if caps.get(STEERS).and_then(Value::as_bool) != Some(true) {
         return;
     }
-    let Some((pkg_name, min_ver)) = (if harness == Some(Harness::Claude) || session_keys.iter().any(|k| k.starts_with("claude:")) {
-        Some((CLAUDE_AGENT_ACP_NAME, CLAUDE_PROMPT_REQUIRED_MIN))
-    } else if harness == Some(Harness::Codex) || session_keys.iter().any(|k| k.starts_with("codex:")) {
-        Some((CODEX_ACP_NAME, CODEX_PROMPT_REQUIRED_MIN))
-    } else {
-        None
-    }) else {
+    let adapter = harness
+        .map(crate::harness::adapter)
+        .or_else(|| session_keys.iter().find_map(|k| crate::harness::named(k.split(':').next()?)));
+    let Some((pkg_name, min_ver)) = adapter.and_then(|a| a.acp()?.steer_prompt_required()) else {
         return;
     };
     let prefix = format!("{pkg_name}@");
@@ -1655,6 +1645,8 @@ mod tests {
 
     #[test]
     fn init_caps_gates_hosted_send_now_on_verified_version_or_explicit_capability() {
+        const CLAUDE_AGENT_ACP_NAME: &str = "@agentclientprotocol/claude-agent-acp";
+        const CODEX_ACP_NAME: &str = "@agentclientprotocol/codex-acp";
         let claude_0114 = json!({
             "agentInfo": { "name": CLAUDE_AGENT_ACP_NAME, "version": "0.114.0" },
             "_meta": { "steering": { "supported": true } }
