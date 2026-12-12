@@ -107,6 +107,9 @@ function RoutingGroupDialog({
   // A boundary group inside another, with the members it has now, goes by that one's decision
   // model (boundary.rs `group_of`).
   const { outer } = draftedGroups(cfg.routing?.groups ?? [], draft);
+  // A line of its own written by hand, which config check turns down: until it's out, its
+  // members' sessions go to no model (boundary.rs `decisions`), and saving takes it out.
+  const ownLine = outer && draft.decisions && draft.decisions !== (outer.decisions?.trim() || 'jev') ? draft.decisions : null;
   // A member dragged up or down the group's list goes there, whatever the strategy: a fallback
   // group tries them in that order.
   const membersList = useRef<HTMLDivElement>(null);
@@ -213,7 +216,11 @@ function RoutingGroupDialog({
         {outer ? (
           <div className="ca-field">
             <span>Decision model</span>
-            <small>Its members’ sessions go by the decision model of {outer.name}, the boundary group it’s inside ({forGroup(outer) ?? 'none'}): change it there.</small>
+            <small>
+              Its members’ sessions go by the decision model of {outer.name}, the boundary group it’s inside ({forGroup(outer) ?? 'none'}): change it there.
+              {ownLine && ` Its own line in config.toml says ${ownLine}, which config check turns down: until it’s out they go to no model, and saving the group takes it out.`}
+              {ownLine === 'none' && forGroup(outer) && ` To keep them from every model, set ${outer.name}’s to none.`}
+            </small>
           </div>
         ) : draft.decisions != null && (
           <label className="ca-field">

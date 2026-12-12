@@ -183,6 +183,9 @@ describe('RoutingPane group modal', () => {
     act(() => button('Edit', card('vault-claude')).click());
     expect(decisionField()?.querySelector('select')).toBeNull();
     expect(decisionField()?.textContent).toContain('the decision model of vault, the boundary group it’s inside (none)');
+    // Its own line differs from vault's: until it's out, none, and saving takes it out.
+    expect(decisionField()?.textContent).toContain('Its own line in config.toml says luna, which config check turns down: until it’s out they go to no model, and saving the group takes it out.');
+    expect(decisionField()?.textContent).not.toContain('To keep them from every model');
     act(() => button('Save group', document.querySelector('.ca-routingdlg')!).click());
     await settle();
     expect(saved[0].routing?.groups?.[0]).toEqual({ ...nested().routing!.groups![0], decisions: undefined });
@@ -190,6 +193,38 @@ describe('RoutingPane group modal', () => {
 
     act(() => button('Edit', card('vault')).click());
     expect(decisionField()?.querySelector('select')?.value).toBe('none');
+  });
+
+  it('says that saving an inner group whose own line says none lets the outer one’s model read it', async () => {
+    const member = (account: string) => ({ account, model: '', effort: '' });
+    const nested = () => {
+      const cfg = baseConfig();
+      cfg.routing!.groups = [
+        { name: 'vault-claude', strategy: 'usage', members: [member('claude')], boundary: true, decisions: 'none' },
+        { name: 'vault', strategy: 'usage', members: [member('claude'), member('codex')], boundary: true },
+      ];
+      return cfg;
+    };
+    const saved: Config[] = [];
+    renderRouting(
+      async (next) => {
+        saved.push(next);
+        return true;
+      },
+      null,
+      nested,
+    );
+    await settle();
+    const card = Array.from(document.querySelectorAll<HTMLElement>('.ca-ucard')).find((c) => c.querySelector('.ca-ucard-name')?.textContent === 'vault-claude')!;
+    act(() => button('Edit', card).click());
+    const modal = document.querySelector<HTMLFormElement>('.ca-routingdlg')!;
+    const note = Array.from(modal.querySelectorAll<HTMLElement>('.ca-field')).find((f) => f.querySelector(':scope > span')?.textContent === 'Decision model')?.textContent ?? '';
+    expect(note).toContain('(jev): change it there.');
+    expect(note).toContain('Its own line in config.toml says none, which config check turns down: until it’s out they go to no model, and saving the group takes it out.');
+    expect(note).toContain('To keep them from every model, set vault’s to none.');
+    act(() => button('Save group', modal).click());
+    await settle();
+    expect(saved[0].routing?.groups?.[0].decisions).toBeUndefined();
   });
 
   it('says whether a boundary group is inside another by the members being edited', async () => {
