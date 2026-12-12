@@ -26,9 +26,10 @@ describe('applyPush', () => {
     expect(second.prs).toBe(first.prs);
     expect(second.schedules).toBe(first.schedules);
     expect(second.todos).toBe(first.todos);
+    expect(second.bots).toBe(first.bots);
   });
 
-  it('takes schedules and todos an item at a time, keeping the rest', () => {
+  it('takes schedules, todos and bots an item at a time, keeping the rest', () => {
     let board: Board | null = null;
     for (const { push } of run.slice(0, 5)) board = applyPush(board, push);
     const before = board!;
@@ -39,20 +40,25 @@ describe('applyPush', () => {
     // A todo came first and one changed; the one that didn't is kept.
     expect(after.todos.map((t) => t.id)).toEqual(['t-3', 't-1', 't-2']);
     expect(after.todos[2]).toBe(before.todos[1]);
+    // One bot's next run moved on: the other is the same object.
+    expect(after.bots![0]).toBe(before.bots![0]);
+    expect(after.bots![1]).not.toBe(before.bots![1]);
   });
 
-  it('can’t order a schedule or a todo the board doesn’t have', () => {
+  it('can’t order a schedule, todo or bot the board doesn’t have', () => {
     const first = applyPush(null, run[0].push)!;
     expect(applyPush(first, { rev: 2, base: first.rev ?? 0, todoOrder: ['nowhere'] })).toBeNull();
     expect(applyPush(first, { rev: 2, base: first.rev ?? 0, scheduleOrder: ['nowhere'] })).toBeNull();
+    expect(applyPush(first, { rev: 2, base: first.rev ?? 0, botOrder: ['nowhere'] })).toBeNull();
   });
 
   it('can’t take an item without an order that the board doesn’t have, rather than drop it', () => {
     const first = applyPush(null, run[0].push)!;
     const base = first.rev ?? 0;
     expect(applyPush(first, { rev: 2, base, todos: [{ ...first.todos[0], id: 'nowhere' }] })).toBeNull();
-    const { schedules, ...without } = first;
+    const { schedules, bots, ...without } = first;
     expect(applyPush(without, { rev: 2, base, schedules: [schedules![0]] })).toBeNull();
+    expect(applyPush(without, { rev: 2, base, bots: [bots![0]] })).toBeNull();
   });
 
   it('takes a list emptied, or an item gone from it', () => {
@@ -63,9 +69,10 @@ describe('applyPush', () => {
     const fewer = applyPush(before, { rev: base + 1, base, todoOrder: ['t-2'] })!;
     expect(fewer.todos).toEqual([before.todos[2]]);
     expect(fewer.todos[0]).toBe(before.todos[2]);
-    const none = applyPush(fewer, { rev: base + 2, base: base + 1, scheduleOrder: [], todoOrder: [] })!;
+    const none = applyPush(fewer, { rev: base + 2, base: base + 1, scheduleOrder: [], todoOrder: [], botOrder: [] })!;
     expect(none.todos).toEqual([]);
     expect(none.schedules).toEqual([]);
+    expect(none.bots).toEqual([]);
   });
 
   it('leaves a list the board doesn’t have missing', () => {

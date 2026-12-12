@@ -284,8 +284,8 @@ pub struct Board {
 }
 
 impl Board {
-    /// Clones only the board's lightweight header fields, leaving its four largest collections
-    /// (`lanes`, `prs`, `schedules`, `todos`) empty so incremental delta reconstruction
+    /// Clones only the board's lightweight header fields, leaving its five largest collections
+    /// (`lanes`, `prs`, `schedules`, `todos`, `bots`) empty so incremental delta reconstruction
     /// (`windowfeed::apply_push_with_notices`) never deep-clones those collections just to discard
     /// them. The exhaustive struct literal ensures any newly added `Board` field is a compile error.
     pub fn clone_header(&self) -> Self {
@@ -356,7 +356,7 @@ impl Board {
             repo_settings: self.repo_settings.clone(),
             schedules: Vec::new(),
             schedules_problem: self.schedules_problem.clone(),
-            bots: self.bots.clone(),
+            bots: Vec::new(),
             machines: std::sync::Arc::clone(&self.machines),
             shared_schedules: self.shared_schedules.clone(),
             archived_counts: self.archived_counts.clone(),

@@ -22,18 +22,21 @@ use crate::model::Board;
 /// A list of the board's sent an item at a time, as the sessions are: its field's name as
 /// written, the name its order goes by in a push, and its items' keys on the board, in order.
 /// Any other field goes whole when it changes. The schedules (some 270 KB, one of them changed by
-/// a check every few minutes) and the todos (some 900 KB) did: the schedules were 1.5 GB of the
-/// 2.1 GB the windows were sent in a week (perf.log, 2026-11-21 to 11-28).
+/// a check every few minutes), the todos (some 900 KB) and the bots (some 94 KB, changed as their
+/// schedules and runs moved: 53% of all window push bytes in the week to 2026-12-12) did: the
+/// schedules were 1.5 GB of the 2.1 GB the windows were sent in a week (perf.log, 2026-11-21 to
+/// 11-28).
 struct List {
     name: &'static str,
     order: &'static str,
     keys: for<'a> fn(&'a Board) -> Vec<&'a str>,
 }
 
-const LISTS: [List; 3] = [
+const LISTS: [List; 4] = [
     List { name: "prs", order: "prOrder", keys: |b| b.prs.iter().map(|p| p.key.as_str()).collect() },
     List { name: "schedules", order: "scheduleOrder", keys: |b| b.schedules.iter().map(|s| s.schedule.id.as_str()).collect() },
     List { name: "todos", order: "todoOrder", keys: |b| b.todos.iter().map(|t| t.id.as_str()).collect() },
+    List { name: "bots", order: "botOrder", keys: |b| b.bots.iter().map(|i| i.bot.id.as_str()).collect() },
 ];
 
 /// What the windows were last sent, part by part.
@@ -299,7 +302,7 @@ pub fn notices_push(base: u64, rev: u64, notices: &[crate::model::Notice]) -> se
 /// Translates a server `BoardPush` JSON payload for window fan-out, rewriting `rev` and `base` to
 /// the app's own revision sequence and patching `fields.notices` only when local app notices
 /// changed or overlapped with a server notice update. Unchanged `lanes`/`sessions`/`prs`/
-/// `schedules`/`todos` payloads pass through verbatim without re-serialization or re-hashing.
+/// `schedules`/`todos`/`bots` payloads pass through verbatim without re-serialization or re-hashing.
 pub fn translate_push(
     push_json: &str,
     board: &Board,
@@ -381,7 +384,7 @@ pub fn translate_push(
 /// Applies a `BoardPush` JSON payload (`Feed::push`) onto `prev` (whose server revision is
 /// `prev_rev`), returning the next `Board` or `Ok(None)` when the delta's `base` or referenced
 /// keys don't match `prev`. Mirrors `src/boardPush.ts` `applyPush` without re-serializing or
-/// redundantly cloning the unchanged `lanes`, `prs`, `schedules`, or `todos` arrays.
+/// redundantly cloning the unchanged `lanes`, `prs`, `schedules`, `todos`, or `bots` arrays.
 pub fn apply_push_from(prev: Option<(&Board, u64)>, push_json: &str) -> serde_json::Result<Option<Board>> {
     apply_push_with_notices(prev, None, push_json)
 }
@@ -414,6 +417,8 @@ pub fn apply_push_with_notices(
         schedules: Option<Vec<crate::schedules::Item>>,
         todo_order: Option<Vec<String>>,
         todos: Option<Vec<crate::todos::Todo>>,
+        bot_order: Option<Vec<String>>,
+        bots: Option<Vec<crate::bots::Item>>,
     }
 
     let push: WirePush<'_> = serde_json::from_str(push_json)?;
@@ -437,8 +442,11 @@ pub fn apply_push_with_notices(
     let Some(todos) = apply_list(&prev.todos, push.todo_order.as_deref(), push.todos, |t| t.id.as_str()) else {
         return Ok(None);
     };
+    let Some(bots) = apply_list(&prev.bots, push.bot_order.as_deref(), push.bots, |b| b.bot.id.as_str()) else {
+        return Ok(None);
+    };
 
-    // Clone only the lightweight board header (never `lanes`/`prs`/`schedules`/`todos`), restoring
+    // Clone only the lightweight board header (never `lanes`/`prs`/`schedules`/`todos`/`bots`), restoring
     // server-only notices when requested so local app notices never leak into `taken.notices`.
     let mut head = prev.clone_header();
     if let Some(notices) = server_notices {
@@ -470,6 +478,7 @@ pub fn apply_push_with_notices(
     next.prs = prs;
     next.schedules = schedules;
     next.todos = todos;
+    next.bots = bots;
     Ok(Some(next))
 }
 
@@ -623,6 +632,11 @@ mod tests {
         serde_json::from_value(json!({ "id": id, "title": title })).expect("a todo")
     }
 
+    fn bot(id: &str, next_at: i64) -> crate::bots::Item {
+        let bot = crate::bots::Bot { id: id.into(), slug: id.into(), name: format!("Bot {id}"), ..Default::default() };
+        crate::bots::Item { bot, next_at: Some(next_at), ..Default::default() }
+    }
+
     /// The boards a run of pushes goes through, each changing the one before as publishes do.
     fn boards() -> Vec<Board> {
         let first = Board {
@@ -633,6 +647,7 @@ mod tests {
             github_current: [("o/r".to_string(), Some(900))].into(),
             schedules: vec![schedule("s-1", 5_000), schedule("s-2", 9_000)],
             todos: vec![todo("t-1", "Write the guide"), todo("t-2", "Fix the bar")],
+            bots: vec![bot("b-1", 5_000), bot("b-2", 9_000)],
             ..Board::default()
         };
         let mut boards = vec![first];
@@ -664,11 +679,13 @@ mod tests {
             b.loading = true;
             b.github_current.clear();
         });
-        // A schedule's check moves its next run; a todo changes, and one comes ahead of the rest.
+        // A schedule's check moves its next run; a todo changes, and one comes ahead of the rest;
+        // one bot's next run moves while the other stays as it was.
         next(&|b| {
             b.schedules[1].next_at = Some(12_000);
             b.todos[0].title = "Write the guide's first part".into();
             b.todos.insert(0, todo("t-3", "Bump deps"));
+            b.bots[1].next_at = Some(12_000);
         });
         // Only the time.
         next(&|_| {});
@@ -698,7 +715,7 @@ mod tests {
         assert_eq!(one["sessions"]["/work/app"].as_array().map(|s| s.len()), Some(1));
         assert_eq!(one["sessions"]["/work/app"][0]["key"], "claude:a:2");
         assert_eq!(one["fields"].as_object().map(|f| f.keys().cloned().collect::<Vec<_>>()), Some(vec!["generatedAt".to_string()]));
-        for absent in ["lanes", "laneOrder", "sessionsOf", "prs", "prOrder", "schedules", "scheduleOrder", "todos", "todoOrder", "gone"] {
+        for absent in ["lanes", "laneOrder", "sessionsOf", "prs", "prOrder", "schedules", "scheduleOrder", "todos", "todoOrder", "bots", "botOrder", "gone"] {
             assert!(one.get(absent).is_none(), "{absent}");
         }
 
@@ -722,14 +739,16 @@ mod tests {
         assert_eq!(prs["gone"], json!(["githubCurrent"]));
         assert_eq!(prs["fields"]["loading"], true);
 
-        // Schedules and todos by id, as PRs go: only the ones that changed, and the order when it
-        // did, never the whole list as a field.
+        // Schedules, todos and bots by id, as PRs go: only the ones that changed, and the order
+        // when it did, never the whole list as a field.
         let lists = value(&pushes[5]);
         let ids = |v: &Value| v.as_array().map(|items| items.iter().map(|i| i["id"].clone()).collect::<Vec<_>>());
         assert_eq!(ids(&lists["schedules"]), Some(vec![json!("s-2")]));
         assert!(lists.get("scheduleOrder").is_none(), "the schedules' order didn't change");
         assert_eq!(ids(&lists["todos"]), Some(vec![json!("t-3"), json!("t-1")]));
         assert_eq!(lists["todoOrder"], json!(["t-3", "t-1", "t-2"]));
+        assert_eq!(ids(&lists["bots"]), Some(vec![json!("b-2")]));
+        assert!(lists.get("botOrder").is_none(), "the bots' order didn't change");
         assert_eq!(lists["fields"].as_object().map(|f| f.keys().cloned().collect::<Vec<_>>()), Some(vec!["generatedAt".to_string()]));
 
         // Nothing but the time: a few bytes.
@@ -746,10 +765,14 @@ mod tests {
         assert!(feed.push(&twice).unwrap().whole);
         assert!(feed.push(&boards[2]).unwrap().whole, "and the next, since what was sent couldn't be kept");
         assert!(!feed.push(&boards[3]).unwrap().whole);
-        // So do two schedules with one id.
+        // So do two schedules or two bots with one id.
         let mut again = boards[4].clone();
         again.schedules.push(schedule("s-1", 7_000));
         assert!(feed.push(&again).unwrap().whole);
+        assert!(feed.push(&boards[4]).unwrap().whole);
+        let mut dup_bot = boards[5].clone();
+        dup_bot.bots.push(bot("b-1", 7_000));
+        assert!(feed.push(&dup_bot).unwrap().whole);
     }
 
     /// The pushes `boards` go through, with each board as a window should have it once the push

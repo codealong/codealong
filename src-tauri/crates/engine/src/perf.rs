@@ -503,6 +503,10 @@ impl Counters {
             ("pinnedPrs", hash_of(&board.pinned_prs)),
             ("githubLogin", hash_of(&board.github_login)),
             ("theme", hash_of(&board.theme)),
+            ("schedules", hash_of(&board.schedules)),
+            ("todos", hash_of(&board.todos)),
+            ("bots", hash_of(&board.bots)),
+            ("sides", hash_of(&board.sides)),
         ];
         let mut rest: Vec<&str> = parts.iter().filter(|(k, h)| self.rest.get(*k) != Some(h)).map(|(k, _)| *k).collect();
         self.rest = parts.iter().map(|(k, h)| (k.to_string(), *h)).collect();
@@ -836,6 +840,18 @@ Total number in stack (recursive counted multiple, when >=5):
         assert_eq!(diff(&mut seen, vec![("a".into(), 1), ("b".into(), 3)].into_iter()), 1);
         assert_eq!(diff(&mut seen, vec![("b".into(), 3)].into_iter()), 0);
         assert_eq!(seen.len(), 1);
+    }
+
+    #[test]
+    fn publish_line_names_bots_schedules_todos_and_sides_when_they_change() {
+        let mut counters = Counters::default();
+        let mut board = Board::default();
+        let _ = counters.publish_line(&board, Duration::ZERO, Duration::ZERO, Duration::ZERO, None, 0);
+        board.bots.push(crate::bots::Item::default());
+        let line = counters.publish_line(&board, Duration::ZERO, Duration::ZERO, Duration::ZERO, Some(Duration::from_millis(10)), 0);
+        assert!(line.contains("0 of 0 prs, bots;"), "{line}");
+        let unchanged = counters.publish_line(&board, Duration::ZERO, Duration::ZERO, Duration::ZERO, Some(Duration::from_millis(10)), 0);
+        assert!(unchanged.contains("0 of 0 prs, nothing else;"), "{unchanged}");
     }
 
     /// The log is cut once it passes its limit, and the process that didn't cut it follows the
