@@ -1152,16 +1152,6 @@ fn shell_cwd(s: &Schedule, board: &Board, home: &std::path::Path) -> std::result
     }
 }
 
-/// The shell a schedule's commands run in: your login shell on Unix, or Git Bash (`procs::sh`) on
-/// Windows, where there is no Unix login-shell entry.
-fn schedule_shell() -> std::result::Result<String, String> {
-    if crate::os::is_windows() {
-        crate::procs::sh().map_err(crate::util::words)
-    } else {
-        Ok(crate::launch::login_shell())
-    }
-}
-
 /// Runs a schedule command with an optional findings file (`CODEALONG_FINDINGS`) and timeout,
 /// storing its state directory under `support/schedules/<id>`. When `shell_override` is `None`,
 /// runs via the user's login shell (`-lc`) on Unix or Git Bash on Windows; tests can pass a clean
@@ -1171,7 +1161,7 @@ fn run_command_at(support: &std::path::Path, s: &Schedule, command: &str, since:
     match shell_override {
         Some(sh) => run_command_with_shell(support, sh, &["-c", command], s, since, cwd, findings, timeout),
         None => {
-            let shell = schedule_shell()?;
+            let shell = crate::launch::command_shell()?;
             run_command_with_shell(support, &shell, &["-lc", command], s, since, cwd, findings, timeout)
         }
     }
@@ -3403,7 +3393,7 @@ mod tests {
 
     #[test]
     fn schedule_shell_uses_windows_sh_not_unix_login_shell_on_windows() {
-        crate::os::as_if(crate::os::Os::Windows, || match schedule_shell() {
+        crate::os::as_if(crate::os::Os::Windows, || match crate::launch::command_shell() {
             Ok(sh) => assert_ne!(sh, "/bin/zsh", "Windows must not fall back to /bin/zsh"),
             Err(why) => assert!(why.contains("Git Bash"), "{why}"),
         });

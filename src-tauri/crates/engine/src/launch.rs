@@ -319,6 +319,16 @@ pub(crate) fn login_shell() -> String {
     os::tty::resolved_login_shell()
 }
 
+/// The shell a command line of yours runs in with no terminal (a schedule's, an account's): your
+/// login shell, or on Windows, which has none, Git Bash (`procs::sh`).
+pub(crate) fn command_shell() -> std::result::Result<String, String> {
+    if os::is_windows() {
+        crate::procs::sh().map_err(crate::util::words)
+    } else {
+        Ok(login_shell())
+    }
+}
+
 /// Where the next launcher goes, one number per launch so two at once never share a file.
 static LAUNCHES: AtomicU64 = AtomicU64::new(0);
 
