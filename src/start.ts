@@ -213,25 +213,31 @@ interface PaceCandidate {
   lastStarted: number;
 }
 
-/** Scores a measured candidate for `pace`: remaining budget room per hour until reset, scaled by
+/** Scores a measured candidate for `pace`: tightest per-budget sustainable burn rate, scaled by
  *  short-window headroom and damped by active/recent sessions (start/auto.rs `pace_score`). */
 function paceScore(meters: Meter[], cap: number, active: number, now: number): { score: number; reset: number | null } {
   const weekly = meters.filter(isWeeklyReset);
   const monthly = meters.filter(isMonthlyReset);
   const budget = weekly.length > 0 ? weekly : monthly;
   const shortPct = meters.filter((m) => !isWeeklyReset(m) && !isMonthlyReset(m)).reduce((hi, m) => Math.max(hi, m.percent), 0);
-  let budgetPct = 0;
+  let baseRate = cap / WEEK_HOURS;
   let reset: number | null = null;
-  let hoursLeft = WEEK_HOURS;
   if (budget.length > 0) {
-    budgetPct = Math.max(...budget.map((m) => m.percent));
-    const resets = budget.filter((m) => m.resetsAt !== null && m.resetsAt > now).map((m) => m.resetsAt as number);
-    reset = resets.length > 0 ? Math.min(...resets) : null;
-    hoursLeft = reset !== null ? Math.max((reset - now) / HOUR_MS, PACE_MIN_HOURS) : weekly.length > 0 ? WEEK_HOURS : MONTH_HOURS;
+    const defaultHours = weekly.length > 0 ? WEEK_HOURS : MONTH_HOURS;
+    const started = budget.filter((m) => !(m.model !== null && m.resetsAt === null && m.percent === 0));
+    const activeBudget = started.length > 0 ? started : budget;
+    const limiting = activeBudget
+      .map((m) => {
+        const r = m.resetsAt !== null && m.resetsAt > now ? m.resetsAt : null;
+        const hours = r !== null ? Math.max((r - now) / HOUR_MS, PACE_MIN_HOURS) : defaultHours;
+        return { rate: Math.max(0, cap - m.percent) / hours, reset: r, percent: m.percent };
+      })
+      .sort((a, b) => a.rate - b.rate || b.percent - a.percent || (a.reset ?? Infinity) - (b.reset ?? Infinity))[0];
+    baseRate = limiting.rate;
+    reset = limiting.reset;
   }
-  const budgetRem = Math.max(0, cap - budgetPct);
   const shortHeadroom = Math.max(0, cap - shortPct) / cap;
-  return { score: ((budgetRem / hoursLeft) * shortHeadroom) / (1 + active), reset };
+  return { score: (baseRate * shortHeadroom) / (1 + active), reset };
 }
 
 /** Picks a member by burn-rate pace (start/auto.rs `pace_pick_indexed`). */
@@ -269,13 +275,21 @@ function pickByPace(candidates: PaceCandidate[], usage: Usage[], now: number): {
 function sessionMatchesMember(
   s: { account: string; model?: string | null },
   m: { account: StartAccount; explicitModel: string | null; checkModel: string | null },
-  pool: { account: StartAccount; explicitModel: string | null }[],
+  pool: { account: StartAccount; explicitModel: string | null; checkModel: string | null }[],
 ): boolean {
   if (s.account !== m.account.name) return false;
-  if (pool.filter((x) => x.account.name === m.account.name).length <= 1) return true;
-  const targetModel = m.explicitModel ?? m.checkModel;
-  if (targetModel) return !!s.model && modelMatches(s.model, targetModel);
-  return !s.model || !pool.some((x) => x.account.name === m.account.name && x.explicitModel && modelMatches(s.model!, x.explicitModel));
+  const peers = pool.filter((x) => x.account.name === m.account.name);
+  if (peers.length <= 1) return true;
+  const target = (x: { explicitModel: string | null; checkModel: string | null }) => x.explicitModel ?? x.checkModel;
+  const mine = target(m);
+  if (!s.model) return !mine;
+  const sm = s.model.toLowerCase();
+  if (peers.some((x) => target(x)?.toLowerCase() === sm)) return mine?.toLowerCase() === sm;
+  const bestLen = peers.reduce((hi, x) => {
+    const t = target(x);
+    return t && modelMatches(s.model!, t) ? Math.max(hi, t.length) : hi;
+  }, 0);
+  return bestLen > 0 ? !!mine && modelMatches(s.model, mine) && mine.length === bestLen : !mine;
 }
 
 function pickByUsage(candidates: UsageCandidate[], usage: Usage[], now: number): { index: number; pick: AutoPick } | null {
@@ -352,6 +366,7 @@ export function pickFromGroup(
   model: string | null = null,
   avoid: Harness | null = null,
   lanes: Lane[] = [],
+  reviewsOnly = false,
 ): AutoPick | null {
   const can = startable(accounts);
   const refused = refusedAccounts(lanes, now);
@@ -398,7 +413,7 @@ export function pickFromGroup(
   const allLocal = targetLanes(lanes)
     .flatMap((l) => l.sessions)
     .filter((s) => !s.visitor);
-  const recent = allLocal.filter((s) => !s.helper);
+  const recent = allLocal.filter((s) => (reviewsOnly ? !!s.helper?.pr : !s.helper));
   const lastMember = (m: (typeof pool)[number]) =>
     Math.max(0, ...recent.filter((s) => sessionMatchesMember(s, m, pool)).map((s) => s.startedAt ?? s.lastActivity));
   if (group.strategy === 'pace') {

@@ -1150,6 +1150,35 @@ describe('usageCap and routing groups', () => {
     const opusWorking = [fx.lane({ id: '/r', sessions: [fx.session({ key: 'op', account: 'claude', harness: 'claude', model: 'claude-opus-5-5', live: true, status: 'working', startedAt: NOW - 2 * 60_000 })] })];
     expect(pickFromGroup(multi, accounts, [u('claude', 0, 10, 144)], NOW, null, null, opusWorking)?.model).toBe('sonnet');
 
+    // Independently resetting weekly and per-model meters stay paired: 80% weekly (150h) + 5% Fable (1h)
+    // is bounded by the weekly rate rather than 10%/hr.
+    const splitResets = fx.usage({
+      account: 'claude',
+      meters: [
+        fx.meter({ key: 'week', label: 'Week', window: 'Weekly, all models', percent: 80, resetsAt: NOW + 150 * HOUR }),
+        fx.meter({ key: 'model:Fable', label: 'Fable', window: 'Weekly, Fable only', model: 'Fable', percent: 5, resetsAt: NOW + HOUR }),
+      ],
+    });
+    const withFable: RoutingGroup = { ...group, members: [{ account: 'claude', model: 'fable' }, { account: 'codex' }] };
+    expect(pickFromGroup(withFable, accounts, [splitResets, u('codex', 0, 15, 24)], NOW)?.account).toBe('codex');
+    // Unstarted 0% per-model pool alongside an expiring pool doesn't mask the expiring pool.
+    const agLike = fx.usage({
+      account: 'codex',
+      harness: 'codex',
+      meters: [
+        fx.meter({ key: 'model:Gemini', label: 'Gemini', window: 'Weekly, Gemini models', model: 'Gemini', percent: 39, resetsAt: NOW + 4 * HOUR }),
+        fx.meter({ key: 'model:Claude & GPT', label: 'Claude & GPT', window: 'Weekly, Claude & GPT models', model: 'Claude & GPT', percent: 0, resetsAt: null }),
+      ],
+    });
+    expect(pickFromGroup(group, accounts, [u('claude', 0, 0, 144), agLike], NOW)?.account).toBe('codex');
+
+    // Overlapping model names on one account (`gpt-5.4` vs `gpt-5.4-mini`) don't double-charge one session.
+    const overlapping: RoutingGroup = { ...group, members: [{ account: 'claude', model: 'gpt-5.4' }, { account: 'claude', model: 'gpt-5.4-mini' }] };
+    const sBase = fx.session({ key: 'g1', account: 'claude', harness: 'claude', model: 'gpt-5.4', live: true, status: 'working', startedAt: NOW - 2 * 60_000 });
+    expect(pickFromGroup(overlapping, accounts, [u('claude', 0, 10, 144)], NOW, null, null, [fx.lane({ id: '/r', sessions: [sBase] })])?.model).toBe('gpt-5.4-mini');
+    const sMini = fx.session({ key: 'g2', account: 'claude', harness: 'claude', model: 'gpt-5.4-mini', live: true, status: 'working', startedAt: NOW - 60_000 });
+    expect(pickFromGroup(overlapping, accounts, [u('claude', 0, 10, 144)], NOW, null, null, [fx.lane({ id: '/r', sessions: [sBase, sMini] })])?.model).toBe('gpt-5.4');
+
     // `avoid` keeps off the author's harness.
     expect(pickFromGroup(group, accounts, expiring, NOW, null, 'claude')?.account).toBe('codex');
 

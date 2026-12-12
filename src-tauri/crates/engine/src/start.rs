@@ -318,6 +318,29 @@ fn model_matches(session_model: &str, member_model: &str) -> bool {
         || (sf.is_some() && sf == mf && sm.ends_with("[1m]") == mm.ends_with("[1m]"))
 }
 
+/// Whether a session on `account` / `session_model` belongs to `target` among `peers` (all group
+/// members sharing `account`). Exact case-insensitive matches take precedence over fuzzy aliases,
+/// and among fuzzy aliases the longest match wins so overlapping names (`gpt-5.4` vs
+/// `gpt-5.4-mini`) don't double-charge one session. `src/start.ts` `sessionMatchesMember` has the
+/// same rule.
+fn member_matches_session(session_model: Option<&str>, target: Option<&str>, peers: &[Option<&str>]) -> bool {
+    if peers.len() <= 1 {
+        return true;
+    }
+    let Some(sm) = session_model else {
+        return target.is_none();
+    };
+    if peers.iter().flatten().any(|t| t.eq_ignore_ascii_case(sm)) {
+        return target.is_some_and(|t| t.eq_ignore_ascii_case(sm));
+    }
+    let best_len = peers.iter().flatten().filter(|t| model_matches(sm, t)).map(|t| t.len()).max();
+    match (target, best_len) {
+        (Some(t), Some(best)) => model_matches(sm, t) && t.len() == best,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 /// Picks an account and model from `group` according to its strategy (`usage`, `pace`,
 /// `alternate-harness`, `round-robin` or `fallback`), passing over accounts that are turned off,
 /// refused at a limit (`refused_accounts`), or at their `usage_cap`, and keeping off `avoid`
@@ -440,31 +463,21 @@ pub fn pick_from_group_in(
         let (idx, _) = auto_pick_indexed(&cs, usages, now)?;
         slice.get(idx).map(|m| picked(m))
     };
-    let member_matches_session = |m: &Member, account: &str, session_model: Option<&str>| {
+    let matches_member = |m: &Member, account: &str, session_model: Option<&str>| {
         if account != m.account.name {
             return false;
         }
-        let shared = pool.iter().filter(|x| x.account.name == m.account.name).count() > 1;
-        if !shared {
-            return true;
+        fn target<'b>(x: &'b Member<'_>) -> Option<&'b str> {
+            x.explicit_model.as_deref().or(x.check_model.as_deref())
         }
-        if let Some(em) = m.explicit_model.as_deref().or(m.check_model.as_deref()) {
-            session_model.is_some_and(|sm| model_matches(sm, em))
-        } else {
-            session_model.is_none_or(|sm| {
-                !pool
-                    .iter()
-                    .filter(|x| x.account.name == m.account.name)
-                    .filter_map(|x| x.explicit_model.as_deref())
-                    .any(|em| model_matches(sm, em))
-            })
-        }
+        let peers: Vec<Option<&str>> = pool.iter().filter(|x| x.account.name == m.account.name).map(|x| target(x)).collect();
+        member_matches_session(session_model, target(m), &peers)
     };
-    let last_member = |m: &Member| recent.iter().filter(|(ra, _, rm, _)| member_matches_session(m, ra, rm.as_deref())).map(|(_, _, _, at)| *at).max().unwrap_or(0);
+    let last_member = |m: &Member| recent.iter().filter(|(ra, _, rm, _)| matches_member(m, ra, rm.as_deref())).map(|(_, _, _, at)| *at).max().unwrap_or(0);
     let active_member = |m: &Member| {
         sessions
             .iter()
-            .filter(|s| s.visitor.is_none() && member_matches_session(m, &s.account, s.model.as_deref()))
+            .filter(|s| s.visitor.is_none() && matches_member(m, &s.account, s.model.as_deref()))
             .filter(|s| {
                 let at = s.started_at.unwrap_or(s.last_activity);
                 (s.live && s.status == crate::model::Status::Working) || (at > 0 && at <= now && now - at < PACE_ACTIVE_MS)
@@ -2517,6 +2530,56 @@ mod tests {
         assert_eq!(
             pick_from_group_in(&multi, &cfg, &[usage("claude", 0.0, 10.0, Some(144))], &[working_opus], &[], &[], None, None, NOW, home, |_| true).and_then(|p| p.model),
             Some("sonnet".into())
+        );
+
+        // Independently resetting weekly and per-model meters stay paired: an 80%-used weekly
+        // limit (150h) with a 5%-used model limit (1h) is limited by its weekly rate, not 10%/hr.
+        let mut split_resets = usage("claude", 0.0, 80.0, Some(150));
+        split_resets.meters.push(Meter { key: "model:Fable".into(), label: "Fable".into(), window: "Weekly, Fable only".into(), percent: 5.0, resets_at: Some(NOW + HOUR), severity: Severity::Normal, model: Some("Fable".into()) });
+        let with_fable = RoutingGroupCfg {
+            members: vec![
+                GroupMemberCfg { account: "claude".into(), model: "fable".into(), effort: String::new() },
+                member("codex"),
+            ],
+            ..group.clone()
+        };
+        assert_eq!(picked(&with_fable, &[split_resets, usage("codex", 0.0, 15.0, Some(24))], &[], &[], None).as_deref(), Some("codex"));
+        // An unstarted 0% per-model pool alongside an expiring per-model pool (e.g. unsplit
+        // Antigravity Gemini 39%/4h + Claude & GPT 0%/None) doesn't mask the expiring pool.
+        let ag_like = Usage {
+            account: "codex".into(),
+            harness: Harness::Codex,
+            meters: vec![
+                Meter { key: "model:Gemini".into(), label: "Gemini".into(), window: "Weekly, Gemini models".into(), percent: 39.0, resets_at: Some(NOW + 4 * HOUR), severity: Severity::Normal, model: Some("Gemini".into()) },
+                Meter { key: "model:Claude & GPT".into(), label: "Claude & GPT".into(), window: "Weekly, Claude & GPT models".into(), percent: 0.0, resets_at: None, severity: Severity::Normal, model: Some("Claude & GPT".into()) },
+            ],
+            ..usage("codex", 0.0, 0.0, None)
+        };
+        assert_eq!(picked(&group, &[usage("claude", 0.0, 0.0, Some(144)), ag_like], &[], &[], None).as_deref(), Some("codex"));
+
+        // Overlapping model names on the same account (`gpt-5.4` vs `gpt-5.4-mini`) don't
+        // double-charge one active/recent session to both members.
+        let overlapping = RoutingGroupCfg {
+            members: vec![
+                GroupMemberCfg { account: "claude".into(), model: "gpt-5.4".into(), effort: String::new() },
+                GroupMemberCfg { account: "claude".into(), model: "gpt-5.4-mini".into(), effort: String::new() },
+            ],
+            ..group.clone()
+        };
+        let s_base = Session { account: "claude".into(), model: Some("gpt-5.4".into()), live: true, status: crate::model::Status::Working, started_at: Some(NOW - 2 * 60_000), ..crate::fixtures::session("claude:claude:g1") };
+        let r_base = vec![("claude".to_string(), Harness::Claude, Some("gpt-5.4".to_string()), NOW - 2 * 60_000)];
+        assert_eq!(
+            pick_from_group_in(&overlapping, &cfg, &[usage("claude", 0.0, 10.0, Some(144))], &[s_base.clone()], &r_base, &[], None, None, NOW, home, |_| true).and_then(|p| p.model),
+            Some("gpt-5.4-mini".into())
+        );
+        let s_mini = Session { account: "claude".into(), model: Some("gpt-5.4-mini".into()), live: true, status: crate::model::Status::Working, started_at: Some(NOW - 60_000), ..crate::fixtures::session("claude:claude:g2") };
+        let r_both = vec![
+            ("claude".to_string(), Harness::Claude, Some("gpt-5.4".to_string()), NOW - 2 * 60_000),
+            ("claude".to_string(), Harness::Claude, Some("gpt-5.4-mini".to_string()), NOW - 60_000),
+        ];
+        assert_eq!(
+            pick_from_group_in(&overlapping, &cfg, &[usage("claude", 0.0, 10.0, Some(144))], &[s_base, s_mini], &r_both, &[], None, None, NOW, home, |_| true).and_then(|p| p.model),
+            Some("gpt-5.4".into())
         );
 
         // `avoid` keeps off the author's harness.

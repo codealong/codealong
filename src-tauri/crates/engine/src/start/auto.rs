@@ -272,25 +272,35 @@ pub(super) struct PaceCandidate<'a> {
     pub last_started: i64,
 }
 
-/// Scores a measured candidate for `pace`: remaining budget room per hour until reset, scaled by
+/// Scores a measured candidate for `pace`: the tightest per-budget sustainable burn rate
+/// (`(cap - percent) / hours_left`, keeping each budget paired with its own reset), scaled by
 /// short-window (5h) headroom and damped by active/recent sessions.
 fn pace_score(meters: &[&Meter], cap: f64, active: usize, now: i64) -> (f64, Option<i64>) {
     let weekly: Vec<&Meter> = meters.iter().copied().filter(|m| is_weekly_reset(m)).collect();
     let monthly: Vec<&Meter> = meters.iter().copied().filter(|m| is_monthly_reset(m)).collect();
     let budget: &[&Meter] = if !weekly.is_empty() { &weekly } else { &monthly };
     let short_pct = meters.iter().filter(|m| !is_weekly_reset(m) && !is_monthly_reset(m)).map(|m| m.percent).fold(0.0, f64::max);
-    let (budget_pct, reset, hours_left) = if !budget.is_empty() {
-        let pct = budget.iter().map(|m| m.percent).fold(0.0, f64::max);
+    let (base_rate, reset) = if !budget.is_empty() {
         let default_hours = if !weekly.is_empty() { WEEK_HOURS } else { MONTH_HOURS };
-        let reset = budget.iter().filter_map(|m| m.resets_at).filter(|&at| at > now).min();
-        let hours = reset.map_or(default_hours, |at| ((at - now) as f64 / HOUR_MS).max(PACE_MIN_HOURS));
-        (pct, reset, hours)
+        // Ignore unstarted 0% per-model pools (e.g. an untouched Claude & GPT pool on Antigravity)
+        // when another budget meter on the account is active, so they don't mask an expiring pool.
+        let started: Vec<&Meter> = budget.iter().copied().filter(|m| !(m.model.is_some() && m.resets_at.is_none() && m.percent == 0.0)).collect();
+        let active_budget: &[&Meter] = if !started.is_empty() { &started } else { budget };
+        active_budget
+            .iter()
+            .map(|m| {
+                let reset = m.resets_at.filter(|&at| at > now);
+                let hours = reset.map_or(default_hours, |at| ((at - now) as f64 / HOUR_MS).max(PACE_MIN_HOURS));
+                ((cap - m.percent).max(0.0) / hours, reset, m.percent)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(b.2.total_cmp(&a.2)).then(a.1.unwrap_or(i64::MAX).cmp(&b.1.unwrap_or(i64::MAX))))
+            .map(|(rate, reset, _)| (rate, reset))
+            .unwrap()
     } else {
-        (0.0, None, WEEK_HOURS)
+        (cap / WEEK_HOURS, None)
     };
-    let budget_rem = (cap - budget_pct).max(0.0);
     let short_headroom = (cap - short_pct).max(0.0) / cap;
-    let score = (budget_rem / hours_left) * short_headroom / (1.0 + active as f64);
+    let score = base_rate * short_headroom / (1.0 + active as f64);
     (score, reset)
 }
 

@@ -180,6 +180,31 @@ describe('reviewPicks', () => {
       { kind: 'review', label: 'opencode in Codealong', account: 'opencode' },
       { kind: 'codex-app', label: 'The Codex app’s own review' },
     ]);
+    // Review-group tie-breakers follow PR review history (matching engine `reviews_only = true`),
+    // so an older PR review on the first unmeasured member moves a Pace group to the second.
+    const now = 1_800_000_000_000;
+    const paceGroups = [{ name: 'reviewers', strategy: 'pace' as const, members: [{ account: 'opencode', model: '' }, { account: 'claude', model: '' }] }];
+    const pastReview = [
+      fx.lane({
+        id: '/repo',
+        sessions: [
+          fx.session({
+            key: 'opencode:opencode:r1',
+            account: 'opencode',
+            harness: 'opencode',
+            live: false,
+            status: 'stopped',
+            startedAt: now - 3_600_000,
+            helper: { pr: 'owner/repo#7', parent: null, report: false, yours: false },
+          }),
+        ],
+      }),
+    ];
+    expect(reviewPicks(more, [], now, true, ownGroup, true, paceGroups, pastReview)[0]).toEqual({
+      kind: 'review',
+      label: 'reviewers (claude) in the background, as Settings says',
+      account: null,
+    });
   });
   it('offers no choice of one, and without a checkout only Codex’s own review page', () => {
     expect(reviewPicks(ACCOUNTS, [], 0, true).map((p) => p.label)).toEqual(['claude in the background', 'The Codex app’s own review']);
