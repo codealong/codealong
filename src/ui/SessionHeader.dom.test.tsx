@@ -372,4 +372,60 @@ describe('the session header’s browser tab chips', () => {
     act(() => root.unmount());
     el.remove();
   });
+
+  it('keeps both scroll-fade fallback classes off on a short list and toggles only clipped edges when IntersectionObserver reports overflow', () => {
+    const origIO = globalThis.IntersectionObserver;
+    const origCSS = globalThis.CSS;
+    let notify: ((entries: Array<{ target: Element; intersectionRatio: number }>) => void) | null = null;
+    const observed: Element[] = [];
+    class FakeIO {
+      constructor(cb: (entries: Array<{ target: Element; intersectionRatio: number }>) => void) {
+        notify = cb;
+      }
+      observe(target: Element) {
+        observed.push(target);
+      }
+      disconnect() {}
+    }
+    // Simulate a WebView without scroll-driven animations (e.g. Safari 18).
+    Object.defineProperty(globalThis, 'CSS', { value: { supports: () => false }, configurable: true });
+    Object.defineProperty(globalThis, 'IntersectionObserver', { value: FakeIO, configurable: true });
+
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const lane = fx.lane({ id: '/r/app', project: 'Northwind' });
+    const at = (mins: number) => fx.NOW - mins * 60_000;
+    const h1 = { lane, how: 'helper' as const, session: fx.session({ key: 'claude:claude:h1', title: 'First', status: 'working', startedAt: at(1), statusSince: at(1), lastActivity: at(1) }) };
+    const h2 = { lane, how: 'helper' as const, session: fx.session({ key: 'claude:claude:h2', title: 'Second', status: 'working', startedAt: at(2), statusSince: at(2), lastActivity: at(2) }) };
+
+    try {
+      act(() =>
+        root.render(
+          <SessionHeader
+            lane={lane}
+            session={fx.session({ key: 'claude:claude:boss', title: 'Boss' })}
+            lineage={{ from: null, to: [h1, h2], runs: [], sides: [], starting: [] }}
+            apps={fx.board().apps}
+            now={fx.NOW}
+            onOpen={() => {}}
+          />,
+        ),
+      );
+      const kids = el.querySelector('.ca-sessinsp-kids')!;
+      expect(observed.length).toBe(2);
+      // Short list: both first and last rows fully visible -> neither edge faded.
+      act(() => notify?.([{ target: observed[0], intersectionRatio: 1 }, { target: observed[1], intersectionRatio: 1 }]));
+      expect(kids.classList.contains('more-start')).toBe(false);
+      expect(kids.classList.contains('more-end')).toBe(false);
+      // Overflow at bottom only -> only `more-end`.
+      act(() => notify?.([{ target: observed[0], intersectionRatio: 1 }, { target: observed[1], intersectionRatio: 0.4 }]));
+      expect(kids.classList.contains('more-start')).toBe(false);
+      expect(kids.classList.contains('more-end')).toBe(true);
+    } finally {
+      act(() => root.unmount());
+      el.remove();
+      Object.defineProperty(globalThis, 'IntersectionObserver', { value: origIO, configurable: true });
+      Object.defineProperty(globalThis, 'CSS', { value: origCSS, configurable: true });
+    }
+  });
 });

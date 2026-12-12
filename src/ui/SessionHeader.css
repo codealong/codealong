@@ -263,14 +263,21 @@
     linear-gradient(black, black) no-clip subtract,
     linear-gradient(to bottom, black, transparent) 0 0 / 100% var(--kids-fade-start) no-repeat no-clip,
     linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--kids-fade-end) no-repeat no-clip;
-  animation-name: ca-kids-fade-start, ca-kids-fade-end;
-  /* Explicit non-zero duration: LightningCSS expands `animation` shorthand without a duration to
-     `0s`, which makes `fill-mode: both` jump to the end state even when the list doesn't scroll. */
-  animation-duration: 1s, 1s;
-  animation-timing-function: linear, linear;
-  animation-fill-mode: both, both;
-  animation-timeline: scroll(self block);
-  animation-range: 0px var(--fade-size), calc(100% - var(--fade-size)) 100%;
+}
+/* Gate the scroll-driven animations behind @supports: a WebView without `animation-timeline`
+   would otherwise run them on the document clock and hold `--kids-fade-start` at 20px after 1s
+   even when the list does not overflow. */
+@supports (animation-timeline: scroll()) {
+  .ca-sessinsp-kids {
+    animation-name: ca-kids-fade-start, ca-kids-fade-end;
+    /* Explicit non-zero duration: LightningCSS expands `animation` shorthand without a duration to
+       `0s`, which makes `fill-mode: both` jump to the end state even when the list doesn't scroll. */
+    animation-duration: 1s, 1s;
+    animation-timing-function: linear, linear;
+    animation-fill-mode: both, both;
+    animation-timeline: scroll(self block);
+    animation-range: 0px var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  }
 }
 @keyframes ca-kids-fade-start {
   to {
@@ -375,7 +382,9 @@
   border-bottom-left-radius: 4px;
 }
 /* One with another under it: its thread goes on down to the next one's (├ rather than └), across
-   the row's height and the gap between rows. */
+   the row's height and the gap between rows. The last row stops at its own bottom edge so it
+   doesn't add 4px of overflow to the scroller; `.ca-sessinsp-kids-more.has-above` bridges the
+   remaining 4px up from below. */
 .ca-sessinsp-kid.goes-on .ca-sessinsp-elbow::after {
   content: '';
   position: absolute;
@@ -383,6 +392,9 @@
   left: -1.5px;
   height: 21px;
   border-left: 1.5px solid var(--line-strong);
+}
+.ca-sessinsp-kid:last-child.goes-on .ca-sessinsp-elbow::after {
+  height: 17px;
 }
 /* One that came of it and, beside the latest, the way to the rest: quiet until it's wanted. The
    pages it made have the same way to theirs, beside the latest one's chip among the links. */
