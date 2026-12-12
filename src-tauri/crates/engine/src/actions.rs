@@ -854,11 +854,31 @@ pub(crate) fn boundary_may_read_in(
     from: &From,
     key: &str,
 ) -> Result<(), String> {
+    match boundary_keeper(cfg, board, archived, from, key)? {
+        None => Ok(()),
+        Some((title, group)) => Err(boundary_refused(&title, &group)),
+    }
+}
+
+/// What a session `group` keeps from the one asking is turned down with.
+fn boundary_refused(title: &str, group: &str) -> String {
+    format!("“{title}” is in the boundary group {group}. {}", crate::boundary::REFUSED)
+}
+
+/// The session `key`'s title and the boundary group that keeps what it says from `from`, if one
+/// does (`boundary_may_read_in`).
+fn boundary_keeper(
+    cfg: &config::Config,
+    board: &crate::model::Board,
+    archived: &crate::archived::ArchivedIndex,
+    from: &From,
+    key: &str,
+) -> Result<Option<(String, String)>, String> {
     if !is_restricted(from) {
-        return Ok(());
+        return Ok(None);
     }
     if !cfg.routing.groups.iter().any(|g| g.boundary) {
-        return Ok(());
+        return Ok(None);
     }
     let listed = board.session(key).or_else(|| archived.get(key)).map(|(_, s)| s);
     let Some((account, title)) = listed
@@ -867,24 +887,26 @@ pub(crate) fn boundary_may_read_in(
     else {
         return Err(format!("Couldn't verify the account of “{key}” against this machine's boundary groups. {}", crate::boundary::REFUSED));
     };
-    // What you let the session that asks read (letout.rs), while it isn't archived.
-    if let From::Command(Some(caller)) = from {
-        let kept = archived.contains(caller) || board.session(caller).is_some_and(|(_, s)| s.archived);
-        if !kept && crate::letout::lets(caller, key) {
-            return Ok(());
-        }
-    }
+    // The session that asks, for what you let it read (letout.rs) while it isn't archived.
+    let caller = match from {
+        From::Command(Some(caller)) if !(archived.contains(caller) || board.session(caller).is_some_and(|(_, s)| s.archived)) => Some(caller.as_str()),
+        _ => None,
+    };
     // A copy that hasn't written its own record shows the one it was made from, which can be
-    // another account's: that one's to read too.
+    // another account's: that one's to read too, and another group's to let read.
     let shown = listed.and_then(transcript::shows).and_then(|k| crate::boundary::account_of_key(&k).map(String::from));
     for account in std::iter::once(account).chain(shown) {
         let Some(group) = crate::boundary::group_of(cfg, &account) else { continue };
+        let group = group.name.trim();
+        if caller.is_some_and(|caller| crate::letout::lets_in(caller, key, group)) {
+            continue;
+        }
         let reader = boundary_reader_for(cfg, board, archived, from);
         if !crate::boundary::may_read(cfg, reader.as_ref(), &account) {
-            return Err(format!("“{title}” is in the boundary group {}. {}", group.name.trim(), crate::boundary::REFUSED));
+            return Ok(Some((title, group.to_string())));
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 fn boundary_may(engine: &Handle, from: &From, name: &str, key: &str) -> Result<(), String> {
@@ -909,24 +931,21 @@ fn read_ask(engine: &Handle, c: &Call) -> Result<Value, String> {
     let key = c.session()?;
     let cfg = cfg()?;
     let (board, archived) = engine.snapshot();
-    let Err(why) = boundary_may_read_in(&cfg, &board, &archived, c.from, key) else {
-        return to_value(crate::letout::Reading { lets: true, said: None });
+    let refused = |said: String| to_value(crate::letout::Reading { lets: false, said: Some(said) });
+    // One this Mac's groups can't place stays turned down: there's nothing to name for you.
+    let (title, group) = match boundary_keeper(&cfg, &board, &archived, c.from, key) {
+        Ok(None) => return to_value(crate::letout::Reading { lets: true, said: None }),
+        Ok(Some(kept)) => kept,
+        Err(why) => return refused(why),
     };
+    let why = boundary_refused(&title, &group);
     // Only the session that ran the command can be asked on; another Mac's boundaries are its own.
-    let From::Command(Some(reader)) = c.from else { return to_value(crate::letout::Reading { lets: false, said: Some(why) }) };
-    let listed = board.session(key).or_else(|| archived.get(key)).map(|(_, s)| s);
-    let (title, account) = match listed {
-        Some(s) => (s.title.clone(), s.account.clone()),
-        None => (key.to_string(), crate::boundary::account_of_key(key).unwrap_or_default().to_string()),
-    };
-    let group = crate::boundary::group_of(&cfg, &account).map(|g| g.name.trim().to_string());
-    // Unknown to this Mac's groups (a copy showing another's record, an account it can't place):
-    // there's nothing to name for you, so it stays turned down.
-    let (Some(group), true) = (group, p.ask && board.session(reader).is_some()) else {
-        return to_value(crate::letout::Reading { lets: false, said: Some(why) });
-    };
+    let From::Command(Some(reader)) = c.from else { return refused(why) };
+    if !(p.ask && board.session(reader).is_some()) {
+        return refused(why);
+    }
     let said = crate::letout::hold_read(engine, reader, key, &title, &group)?;
-    to_value(crate::letout::Reading { lets: false, said: Some(said) })
+    refused(said)
 }
 
 /// Turns down what an orchestrator's session may not ask for (schedules/orchestrate.rs

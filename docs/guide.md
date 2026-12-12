@@ -4052,13 +4052,17 @@ members = [{ account = "claude-work" }]
     in `codealong sessions` stays without its words), and have that session's messages, and its
     agent is sent the command that reads it. It's that conversation to that session alone: not
     the group's other sessions, nor another session, its helpers included. It lasts until the
-    session you let read is archived. An ask its session moved on from (a prompt of yours, another
-    session's message) lapses, and its agent asks again the next time it tries.
+    session you let read is archived. A copy that still shows the conversation it was made from,
+    which another group keeps, is asked about once more, naming that group. An ask its session
+    moved on from (a prompt of yours, another session's message) lapses, and its agent asks again
+    the next time it tries.
   - *Sending.* A member's message to a session outside the group (`codealong session send`), on
     the sender: "Send to “Multi-file skills” · leaves authorized", with the message to read
     before it goes. Send passes it on in Codealong's name, saying which session it's from and how
-    to reply; Deny drops it. It's held whatever its sender does meanwhile, and only its words go,
-    not a way to read the rest.
+    to reply, and its sender is told it went (or that it goes once the session it's for has
+    answered a prompt it waits on). One that can't be sent, to a session Codealong can't reach,
+    stays held, and you're told why. Deny drops it. It's held whatever its sender
+    does meanwhile, and only its words go, not a way to read the rest.
 - **Decision models.** `decisions` names the one decision model that may read the group's
   sessions (see *Decision models*): one of the `[[decisions.models]]`, or `"none"`, which keeps
   them out of every model's reads of each turn and out of what the quick panel shows a model of
