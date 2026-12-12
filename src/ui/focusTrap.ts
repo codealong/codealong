@@ -8,6 +8,16 @@ import { typed } from '../platform';
 
 const STOPS = 'a[href], button, input, select, textarea, [tabindex]';
 
+/** Mounted focus-trapped dialogs in open order: only the topmost handles Tab or owns shortcuts
+ *  scoped to its dialog (such as Settings' ⌘F). */
+const traps: HTMLElement[] = [];
+
+/** Whether `el` belongs to the topmost focus-trapped dialog (or none is up). */
+export function isTopDialog(el: Element | null): boolean {
+  const top = traps[traps.length - 1];
+  return !top || (el !== null && top.contains(el));
+}
+
 /** Whether a dialog is up, so the keys of what's behind it (a list's, a session's chords, the
  *  queue's, ⌘⏎ allowing what a session waits on) don't act: a dialog a session's panel opens
  *  (MoveAccount.tsx) is in a window whose keys work on that session. */
@@ -56,9 +66,11 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     const box = ref.current;
     if (!box) return;
+    traps.push(box);
     if (!box.contains(document.activeElement)) box.focus({ preventScroll: true });
     // After the page's own handlers, so a field that uses Tab itself keeps it.
     const onKey = (e: KeyboardEvent) => {
+      if (traps[traps.length - 1] !== box) return;
       if (e.key !== 'Tab' || e.defaultPrevented || !typed(e)) return;
       const stops = tabStops(box);
       const active = document.activeElement as HTMLElement | null;
@@ -69,6 +81,8 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>): void {
     };
     document.addEventListener('keydown', onKey);
     return () => {
+      const at = traps.indexOf(box);
+      if (at >= 0) traps.splice(at, 1);
       document.removeEventListener('keydown', onKey);
       // Back to what had it, unless something has taken the keyboard since.
       const now = document.activeElement;

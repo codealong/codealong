@@ -3,8 +3,9 @@ import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, engine, settle } from '../../testing/dom';
-import type { Config, StartAccount } from '../../types';
+import type { Config, ConfigView, StartAccount } from '../../types';
 import { Dialog } from '../primitives';
+import { SettingsDialog } from '../SettingsDialog';
 import { RoutingPane } from './RoutingPane';
 
 HTMLElement.prototype.scrollIntoView ??= () => {};
@@ -34,9 +35,13 @@ function baseConfig(): Config {
       { name: 'codex', harness: 'codex', home: '~/.codex', disabled: false },
     ],
     projects: [],
+    decisions: { models: [] },
     routing: {
       auto: 'personal',
-      groups: [{ name: 'personal', strategy: 'usage', members: [{ account: 'claude', model: '', effort: '' }] }],
+      groups: [
+        { name: 'personal', strategy: 'usage', members: [{ account: 'claude', model: '', effort: '' }] },
+        { name: 'authorized', strategy: 'usage', members: [{ account: 'claude', model: '', effort: '' }], boundary: true },
+      ],
     },
     reviews: {
       auto: false,
@@ -48,6 +53,26 @@ function baseConfig(): Config {
       own: { auto: false, account: '', model: '', effort: '', prompt: '', send: false, drafts: false },
     },
   } as unknown as Config;
+}
+
+function configView(cfg: Config): ConfigView {
+  return {
+    config: cfg,
+    text: '',
+    path: '~/Library/Application Support/Codealong/config.toml',
+    error: null,
+    terminals: [],
+    editors: [],
+    browsers: [],
+    chromeProfiles: [],
+    reviewPrompt: '',
+    sounds: [],
+    defaultShortcuts: {},
+    tmuxInstalled: false,
+    holdsSessions: [],
+    asideInstalled: false,
+    asideProfiles: [],
+  } as unknown as ConfigView;
 }
 
 function button(label: string, within: ParentNode = document): HTMLButtonElement {
@@ -90,6 +115,42 @@ function renderRouting(saveImpl: (next: Config) => Promise<boolean>, initialErro
     host.remove();
   };
   return { host, onSettingsClose };
+}
+
+function renderRealSettings(saveError?: string) {
+  const cfg = baseConfig();
+  engine.answer('get_config', configView(cfg));
+  engine.answer('start_options', [startAccount('claude', 'claude'), startAccount('codex', 'codex')]);
+  engine.answer('save_config', () => {
+    if (saveError) throw new Error(saveError);
+    return undefined;
+  });
+  const onClose = vi.fn();
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  act(() => {
+    root.render(
+      <SettingsDialog
+        section="routing"
+        onSection={() => {}}
+        focus={null}
+        usage={[]}
+        apps={{ terminal: 'Ghostty', editor: 'Zed' }}
+        theme="light"
+        onPickTheme={() => {}}
+        now={1_700_000_000_000}
+        onClose={onClose}
+        onOpenConfig={() => {}}
+        lanes={[]}
+        teamFiles={[]}
+      />,
+    );
+  });
+  unmount = () => {
+    act(() => root.unmount());
+    host.remove();
+  };
+  return { host, onClose };
 }
 
 describe('RoutingPane group modal', () => {
@@ -147,6 +208,31 @@ describe('RoutingPane group modal', () => {
     expect(stillOpen!.querySelector('[role="alert"]')?.textContent).toContain('two boundary groups');
   });
 
+  it('disables the boundary decision-model select while saving is pending', async () => {
+    let finish!: (ok: boolean) => void;
+    renderRouting(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await settle();
+
+    const edits = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).filter((b) => b.textContent?.trim() === 'Edit');
+    act(() => edits[1].click());
+    const modal = document.querySelector<HTMLFormElement>('.ca-routingdlg')!;
+    const select = modal.querySelector<HTMLSelectElement>('select');
+    expect(select).not.toBeNull();
+    expect(select!.matches(':disabled')).toBe(false);
+
+    act(() => button('Save group', modal).click());
+    expect(select!.matches(':disabled')).toBe(true);
+
+    act(() => finish(true));
+    await settle();
+    expect(document.querySelector('.ca-routingdlg')).toBeNull();
+  });
+
   it('closes only the routing group modal on Escape without closing Settings', async () => {
     const { onSettingsClose } = renderRouting(async () => true);
     await settle();
@@ -159,5 +245,75 @@ describe('RoutingPane group modal', () => {
     });
     expect(document.querySelector('.ca-routingdlg')).toBeNull();
     expect(onSettingsClose).not.toHaveBeenCalled();
+  });
+
+  it('keeps Tab, Shift+Tab, and Cmd+F inside the routing modal rather than Settings behind it', async () => {
+    renderRealSettings();
+    await settle();
+
+    act(() => button('Edit').click());
+    await settle();
+    const modal = document.querySelector<HTMLFormElement>('.ca-routingdlg')!;
+    const settings = document.querySelector<HTMLElement>('.ca-settings')!;
+    const search = settings.querySelector<HTMLInputElement>('input[aria-label="Search settings"]')!;
+
+    // Give focusable elements non-empty rects so tabStops() sees controls in both dialogs.
+    const rect = [new DOMRect(10, 10, 80, 24)] as unknown as DOMRectList;
+    for (const el of document.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], [tabindex]')) {
+      el.getClientRects = () => rect;
+    }
+
+    const nameInput = modal.querySelector<HTMLInputElement>('input')!;
+    const closeBtn = modal.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+    const saveBtn = button('Save group', modal);
+
+    // Tab from the last stop in the modal wraps to the modal's Close button, not Settings'.
+    act(() => {
+      saveBtn.focus();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(closeBtn);
+    expect(settings.contains(document.activeElement)).toBe(false);
+
+    // Shift+Tab from the first stop wraps to Save group, not Settings' Done button.
+    act(() => {
+      closeBtn.focus();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(saveBtn);
+
+    // Tab from an interior stop (nameInput) is not hijacked by Settings' outer focus trap.
+    act(() => {
+      nameInput.focus();
+      const ev = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      document.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(false);
+    });
+    expect(document.activeElement).toBe(nameInput);
+
+    // Cmd+F does not steal focus to Settings' search field behind the modal.
+    act(() => {
+      nameInput.focus();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).not.toBe(search);
+    expect(document.querySelector('.ca-routingdlg')).not.toBeNull();
+  });
+
+  it('pins a non-modal Settings save error outside the scrollable pane above the footer', async () => {
+    renderRealSettings('claude-work is in two boundary groups, authorized and authorized-claude; an account can be in one.');
+    await settle();
+
+    const pane = document.querySelector<HTMLElement>('.ca-settings-pane')!;
+    const remove = button('Remove', pane);
+    act(() => remove.click());
+    await settle();
+
+    const settings = document.querySelector<HTMLElement>('.ca-settings')!;
+    const alert = settings.querySelector<HTMLElement>('.ca-settings-error[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert!.textContent).toContain('two boundary groups');
+    expect(pane.contains(alert)).toBe(false);
+    expect(alert!.nextElementSibling?.classList.contains('ca-dialog-foot')).toBe(true);
   });
 });
