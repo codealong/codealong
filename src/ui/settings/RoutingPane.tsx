@@ -61,6 +61,21 @@ interface RoutingGroupDraft {
   decisions?: string | null;
 }
 
+/** The groups once `draft` is saved, with the one it saves as (`entry`) and the boundary group
+ *  that one is inside, by the members the draft has now. What the form doesn't show (whether it's
+ *  a boundary) stays as config.toml has it. A group inside another names no decision model of its
+ *  own, the outer one's reading its members' sessions (boundary.rs `outer_of`), so it saves
+ *  without one, a line written by hand included. */
+export function draftedGroups(groups: RoutingGroupCfg[], draft: RoutingGroupDraft): { entry: RoutingGroupCfg; groups: RoutingGroupCfg[]; outer?: RoutingGroupCfg } {
+  const was = groups.find((g) => g.name === draft.original);
+  const placed = (e: RoutingGroupCfg) => (draft.original ? groups.map((g) => (g.name === draft.original ? e : g)) : [...groups, e]);
+  const group: RoutingGroupCfg = { ...was, name: draft.name.trim(), strategy: draft.strategy, members: draft.members };
+  const outer = outerOf(placed(group), group);
+  const decisions = outer ? { decisions: undefined } : draft.decisions != null ? { decisions: draft.decisions || null } : {};
+  const entry = { ...group, ...decisions };
+  return { entry, groups: placed(entry), outer };
+}
+
 /** Modal editor for adding or editing a routing group, keeping Save group / Cancel apart from
  *  Settings' Done button and keeping the draft open when saving fails. */
 function RoutingGroupDialog({
@@ -89,10 +104,9 @@ function RoutingGroupDialog({
   onSubmit: () => void;
 }) {
   const fallback = draft.strategy === 'fallback';
-  // A boundary group inside another goes by that one's decision model (boundary.rs `group_of`).
-  const groups = cfg.routing?.groups ?? [];
-  const was = groups.find((g) => g.name === draft.original);
-  const outer = was && outerOf(groups, was);
+  // A boundary group inside another, with the members it has now, goes by that one's decision
+  // model (boundary.rs `group_of`).
+  const { outer } = draftedGroups(cfg.routing?.groups ?? [], draft);
   // A member dragged up or down the group's list goes there, whatever the strategy: a fallback
   // group tries them in that order.
   const membersList = useRef<HTMLDivElement>(null);
@@ -276,10 +290,7 @@ export function RoutingPane({ cfg, disabled, onSave, usage, now, signIns, saveEr
   };
   const submitGroup = async () => {
     if (!draft || !draft.name.trim() || saving) return;
-    // What the form doesn't show (whether it's a boundary) stays as config.toml has it.
-    const was = groups.find((g) => g.name === draft.original);
-    const entry: RoutingGroupCfg = { ...was, name: draft.name.trim(), strategy: draft.strategy, members: draft.members, ...(draft.decisions != null ? { decisions: draft.decisions || null } : {}) };
-    const nextGroups = draft.original ? groups.map((g) => (g.name === draft.original ? entry : g)) : [...groups, entry];
+    const { entry, groups: nextGroups } = draftedGroups(groups, draft);
     const nextAuto = draft.useForAuto ? entry.name : draft.original && routing.auto === draft.original ? '' : routing.auto;
     const wasReviewGroup = !!draft.original && reviews.account === draft.original;
     const nextReviewAcct = draft.useForReviews ? entry.name : wasReviewGroup ? '' : reviews.account;
@@ -363,7 +374,7 @@ export function RoutingPane({ cfg, disabled, onSave, usage, now, signIns, saveEr
                             useForAuto: routing.auto === g.name,
                             useForReviews: reviews.account === g.name,
                             useForOwnReviews: reviews.own.account === g.name,
-                            decisions: g.boundary && !outer ? (g.decisions?.trim() ?? '') : null,
+                            decisions: g.boundary ? (g.decisions?.trim() ?? '') : null,
                           })
                         }
                       >

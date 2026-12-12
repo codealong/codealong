@@ -184,9 +184,14 @@ pub fn start_may_read(cfg: &Config, account_or_group: &str, account: &str, quali
 
 /// The decision model the boundary group of `account` lets read its sessions' text: its
 /// `decisions` (a model's name, or `none`), Jev's `jev` when it names none. None for an account in
-/// no boundary group, whose sessions go by their project (decisions.rs `for_session`).
+/// no boundary group, whose sessions go by their project (decisions.rs `for_session`). A group
+/// inside it names none (config check), but the engine runs on a config written by hand without
+/// that check: where one does and says otherwise, the text goes to no model, rather than to one
+/// that group kept it from.
 pub fn decisions<'a>(cfg: &'a Config, account: &str) -> Option<&'a str> {
-    group_of(cfg, account).map(|g| g.decisions.as_deref().map(str::trim).unwrap_or("jev"))
+    let model = group_of(cfg, account)?.decisions.as_deref().map(str::trim).unwrap_or("jev");
+    let mut named = cfg.routing.groups.iter().filter(|g| g.boundary && lists(g, account)).filter_map(|g| g.decisions.as_deref().map(str::trim));
+    Some(if named.all(|d| d == model) { model } else { "none" })
 }
 
 /// A session as a reader outside its boundary has it: its metadata, none of what was said. The
@@ -409,6 +414,29 @@ mod tests {
         cfg.routing.groups[0].decisions = None;
         cfg.decisions.default = "luna".into();
         assert_eq!(decisions(&cfg, "claude-work"), Some("jev"), "whatever the default is");
+    }
+
+    /// The outer group's model reads an inner group's members' sessions; one the inner group
+    /// names otherwise, which config check turns down but a config written by hand may have,
+    /// keeps their text from every model, wherever it's written.
+    #[test]
+    fn an_inner_group_that_names_another_decision_model_keeps_the_text_from_every_model() {
+        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
+        let outer = RoutingGroupCfg { name: "northwind".into(), members: vec![member("atlas-team"), member("orbit-team")], boundary: true, ..RoutingGroupCfg::default() };
+        let inner = RoutingGroupCfg { name: "northwind-atlas".into(), members: vec![member("atlas-team")], boundary: true, decisions: Some("none".into()), ..RoutingGroupCfg::default() };
+        let text = "[[accounts]]\nname = \"atlas-team\"\nharness = \"claude\"\nhome = \"~/.atlas-team\"\n\n[[accounts]]\nname = \"orbit-team\"\nharness = \"claude\"\nhome = \"~/.orbit-team\"\n\n[[routing.groups]]\nname = \"northwind-atlas\"\nboundary = true\ndecisions = \"none\"\nmembers = [{ account = \"atlas-team\" }]\n\n[[routing.groups]]\nname = \"northwind\"\nboundary = true\nmembers = [{ account = \"atlas-team\" }, { account = \"orbit-team\" }]\n";
+        let loaded = crate::config::load_text(text).unwrap();
+        assert!(crate::harness::check_config(&loaded).unwrap_err().starts_with("Routing group northwind-atlas is inside the boundary group northwind"), "check turns it down");
+        assert_eq!((decisions(&loaded, "atlas-team"), decisions(&loaded, "orbit-team")), (Some("none"), Some("jev")), "the engine runs on it");
+        for groups in [vec![outer.clone(), inner.clone()], vec![inner.clone(), outer.clone()]] {
+            let mut cfg = Config::default();
+            cfg.routing.groups = groups;
+            assert_eq!(decisions(&cfg, "atlas-team"), Some("none"));
+            cfg.routing.groups.iter_mut().for_each(|g| g.decisions = Some("luna".into()));
+            assert_eq!(decisions(&cfg, "atlas-team"), Some("luna"), "the same model");
+            cfg.routing.groups.iter_mut().filter(|g| g.name == "northwind").for_each(|g| g.decisions = None);
+            assert_eq!(decisions(&cfg, "atlas-team"), Some("none"), "another than the outer one's Jev");
+        }
     }
 
     #[test]

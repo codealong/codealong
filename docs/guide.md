@@ -4068,8 +4068,10 @@ members = [{ account = "claude-work" }]
   of them, a helper it starts on Auto starts on the outer group, a session that isn't a bot's may
   move to any of them at a usage limit (it doesn't keep which group it started on), and a start
   turned down at a limit is told of the outer group's accounts with room. Its decision model is
-  the outer group's, so the inner group names none (`config check` turns down a `decisions` line
-  on it, and Settings › Routing shows the outer group's). Two boundary groups that only partly
+  the outer group's, so the inner group names none: `config check` turns down a `decisions` line
+  on it, one written there anyway keeps its members' sessions from every model where it differs
+  from the outer group's, and saving the group in Settings › Routing, which shows the outer
+  group's, takes it out. Two boundary groups that only partly
   overlap are turned down; two with the same members are one boundary under two names, the first
   listed the outer one.
 - **Letting things out.** What the group keeps in, Codealong asks you about rather than only
