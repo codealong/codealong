@@ -21,8 +21,11 @@ use ts_rs::{Config as TsConfig, TypeVisitor, TS};
 use crate::model;
 
 /// The files the board's model is in.
-const FILES: [(&str, &str); 3] = [
+const FILES: [(&str, &str); 6] = [
     ("peer/src/model.rs", include_str!("../peer/src/model.rs")),
+    ("peer/src/usage.rs", include_str!("../peer/src/usage.rs")),
+    ("peer/src/bots.rs", include_str!("../peer/src/bots.rs")),
+    ("peer/src/side.rs", include_str!("../peer/src/side.rs")),
     ("crates/model/src/core.rs", include_str!("../crates/model/src/core.rs")),
     ("crates/engine/src/model.rs", include_str!("../crates/engine/src/model.rs")),
 ];
@@ -145,6 +148,7 @@ fn others() -> Vec<Pair> {
             codealong_peer::api: FormField, GroupMember, HeldMessage, ModeSwitched, MoveAsk, Pending, Question, ResumeIn, Route, RoutingGroup, Sent, Side, SideKept, SideTurn, StartAccount, StartOptions, StartSpec, Started, ToolOutput, Unqueued, WakeAsk
         ),
         of!(codealong_peer::pr: CommitText, MergeBox, Turn),
+        of!(codealong_peer::bots: BotAsk, BotConversation, BotEntry, BotStatusLine),
         of!(codealong_peer::glance: Glance),
     ]
     .into_iter()
@@ -153,9 +157,19 @@ fn others() -> Vec<Pair> {
 }
 
 /// The model's structs no interface mirrors, each with why.
-const UNMIRRORED: [(&str, &str); 2] = [
+const UNMIRRORED: [(&str, &str); 12] = [
     ("RepoSummary", "typed in place, as `ProjectSummary.repos`"),
     ("AppNames", "typed in place, as `Board.apps`"),
+    ("BotCard", "peer-to-peer bot summary sent between linked devices (`codealong-peer`), not to the desktop app's windows"),
+    ("BotPast", "peer-to-peer earlier bot session summary sent between linked devices (`codealong-peer`), not to the desktop app's windows"),
+    ("BotPage", "peer-to-peer bot conversation page response sent between linked devices (`codealong-peer`), not to the desktop app's windows"),
+    ("BotSend", "peer-to-peer bot send request params (`codealong-peer`), not sent to the desktop app's windows"),
+    ("BotAnswer", "peer-to-peer bot ask answer params (`codealong-peer`), not sent to the desktop app's windows"),
+    ("BotPause", "peer-to-peer bot pause request params (`codealong-peer`), not sent to the desktop app's windows"),
+    ("BotFresh", "peer-to-peer bot start-afresh request params (`codealong-peer`), not sent to the desktop app's windows"),
+    ("BotDismiss", "peer-to-peer bot ask dismiss params (`codealong-peer`), not sent to the desktop app's windows"),
+    ("BotChanged", "peer-to-peer bot state change reply (`codealong-peer`), not sent to the desktop app's windows"),
+    ("BotSent", "peer-to-peer bot send reply (`codealong-peer`), not sent to the desktop app's windows"),
 ];
 
 fn literal(name: &str) -> String {
