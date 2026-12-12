@@ -1210,10 +1210,16 @@ impl crate::harness::Adapter for Antigravity {
         lower.contains("antigravity") || (email_domains && lower.contains("gemini"))
     }
 
-    /// The sign-in is in the keychain, or from before, a token file under ~/.gemini; only
-    /// whether it's there is read.
+    /// The sign-in is mirrored in `antigravity-oauth-token`, in the keychain, or from before in
+    /// `jetski-standalone-oauth-token`; no keychain secret is read here.
     fn signed_in(&self, home: &Path) -> (bool, Option<String>) {
-        (signed_in(home), None)
+        signed_in_info(home)
+    }
+
+    /// Reads the signed-in email from `antigravity-oauth-token` alone, without touching the OS
+    /// keychain.
+    fn local_sign_in(&self, account: &AccountCfg) -> Option<crate::signin::Local> {
+        crate::signin::local_email(local_oauth_email(&account.home_path()))
     }
 
     /// The command line signs in as it starts; without it, the app does from its own window.

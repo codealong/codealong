@@ -17,11 +17,14 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`.
   command line's flags. `agy` is a Go binary signed by Google that updates itself; its
   installer puts it in `~/.local/bin` and adds that to the PATH in `~/.zshrc`.
 - The two folders under `~/.gemini`, read as one account, and the shared sign-in:
-  `antigravity/mod.rs` (`folders`, `signed_in`). A separately installed IDE uses
-  `antigravity-ide`. The sign-in was a token file (mode 600) until `agy` 1.3.4 moved it into the
+  `antigravity/mod.rs` (`folders`, `signed_in`, `local_sign_in`) and `antigravity/usage.rs`
+  (`signed_in_info`, `local_oauth_email`, `token_email`). A separately installed IDE uses
+  `antigravity-ide`. The sign-in was a token file (`~/.gemini/jetski-standalone-oauth-token`, mode
+  600, carrying a JWT `id_token` with an `email` claim) until `agy` 1.3.4 moved it into the
   login keychain (service `gemini`, account `antigravity`; go-keyring, whose item `security
-  find-generic-password` without `-w` finds without a prompt) and deleted the file, on a sign-in
-  on 2026-10-13. `~/.gemini/config` holds the skills, plugins and MCP servers both share (`mcp_config.json`, which
+  find-generic-password` without `-w` finds without a prompt), and newer `agy` (1.5.x,
+  `compositeTokenStorage`) mirrors every save/refresh/logout to
+  `~/.gemini/antigravity-cli/antigravity-oauth-token` with `id_token_email`. `~/.gemini/config` holds the skills, plugins and MCP servers both share (`mcp_config.json`, which
   was in the app's own folder before; `antigravity/mod.rs` `Antigravity::mcp`). Checked with `agy mcp list`
   (2026-12-04): `agy` only loads `~/.gemini/config/mcp_config.json` and does not fall back to
   `<account_home>/mcp_config.json` even when `~/.gemini/config` has no `mcp_config.json` yet. The

@@ -7,6 +7,9 @@ use super::*;
 /// Where `agy` 1.3.4 keeps the sign-in it shares with the app, in the login keychain.
 const KEYCHAIN_SERVICE: &str = "gemini";
 const KEYCHAIN_ACCOUNT: &str = "antigravity";
+/// The file store `agy`'s `compositeTokenStorage` mirrors its sign-in into inside its folder (and
+/// falls back to when the keychain is unavailable or the token exceeds its size limit).
+const OAUTH_TOKEN_FILE: &str = "antigravity-oauth-token";
 /// The token file, beside the folders under ~/.gemini, that the sign-in was before `agy` moved
 /// it into the keychain.
 const TOKEN_FILE: &str = "jetski-standalone-oauth-token";
@@ -16,11 +19,111 @@ const KEYCHAIN_TIMEOUT: Duration = Duration::from_secs(10);
 /// waits for a sign-in in the browser rather than exit.
 const USAGE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Whether the account kept in `home` is signed in: the keychain holds the sign-in, or the token
-/// file is there. Reads no secret.
+fn has_keychain() -> bool {
+    crate::os::current() == crate::os::Os::MacOs && crate::os::secrets::keychain_has(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, KEYCHAIN_TIMEOUT)
+}
+
+fn read_keychain() -> Option<String> {
+    (crate::os::current() == crate::os::Os::MacOs)
+        .then(|| crate::os::secrets::keychain_read(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, KEYCHAIN_TIMEOUT))
+        .flatten()
+}
+
+/// Decodes a `StoredToken` blob from either go-keyring (`go-keyring-base64:` / `-encoded:` hex)
+/// or a plain JSON token file (`antigravity-oauth-token`, `jetski-standalone-oauth-token`).
+pub(super) fn decode_token_blob(raw: &str) -> Option<Value> {
+    let raw = raw.trim();
+    let bytes = match (raw.strip_prefix("go-keyring-base64:"), raw.strip_prefix("go-keyring-encoded:")) {
+        (Some(b64), _) => data_encoding::BASE64.decode(b64.as_bytes()).ok(),
+        (_, Some(hex)) => data_encoding::HEXLOWER_PERMISSIVE.decode(hex.as_bytes()).ok(),
+        _ => Some(raw.as_bytes().to_vec()),
+    };
+    bytes.and_then(|b| serde_json::from_slice(&b).ok())
+}
+
+/// The signed-in Google account email carried in a decoded `StoredToken`: `id_token_email` as
+/// current `agy` writes it, else the `email` claim of `id_token` (a JWT, in older token blobs).
+pub(super) fn token_email(v: &Value) -> Option<String> {
+    if let Some(email) = v.get("id_token_email").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(email.to_string());
+    }
+    let jwt = v.get("id_token").and_then(Value::as_str)?;
+    let payload = jwt.split('.').nth(1)?;
+    let bytes = data_encoding::BASE64URL_NOPAD.decode(payload.trim_end_matches('=').as_bytes()).ok()?;
+    let claims: Value = serde_json::from_slice(&bytes).ok()?;
+    claims.get("email").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+/// The active `antigravity-oauth-token` mirror inside `home`'s folders (preferring the most
+/// recently modified one, breaking ties toward the CLI folder).
+fn oauth_token_file(home: &Path) -> Option<PathBuf> {
+    folders(home)
+        .into_iter()
+        .filter_map(|f| {
+            let p = f.path.join(OAUTH_TOKEN_FILE);
+            p.is_file().then(|| (crate::util::mtime_ms(&p).unwrap_or(0), f.cli, p))
+        })
+        .max_by_key(|(mtime, cli, _)| (*mtime, *cli))
+        .map(|(_, _, p)| p)
+}
+
+fn legacy_token_file(home: &Path) -> Option<PathBuf> {
+    home.parent().map(|p| p.join(TOKEN_FILE)).filter(|p| p.is_file())
+}
+
+fn read_file_email(path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    token_email(&decode_token_blob(&raw)?)
+}
+
+/// The signed-in email from `antigravity-oauth-token` alone: fast, keychain-free, and never reads
+/// a potentially stale legacy `jetski-standalone-oauth-token`.
+pub(super) fn local_oauth_email(home: &Path) -> Option<String> {
+    read_file_email(&oauth_token_file(home)?)
+}
+
+/// Whether the account kept in `home` is signed in, and its email when a local token file says so
+/// without reading any keychain secret.
+pub(super) fn signed_in_info(home: &Path) -> (bool, Option<String>) {
+    signed_in_info_with(home, has_keychain)
+}
+
+fn signed_in_info_with(home: &Path, keychain_present: impl FnOnce() -> bool) -> (bool, Option<String>) {
+    if let Some(path) = oauth_token_file(home) {
+        return (true, read_file_email(&path));
+    }
+    if keychain_present() {
+        return (true, None);
+    }
+    if let Some(legacy) = legacy_token_file(home) {
+        return (true, read_file_email(&legacy));
+    }
+    (false, None)
+}
+
+/// Whether the account kept in `home` is signed in: the token file is there, or the keychain
+/// holds the sign-in. Reads no secret.
 pub(super) fn signed_in(home: &Path) -> bool {
-    home.parent().is_some_and(|p| p.join(TOKEN_FILE).is_file())
-        || crate::os::secrets::keychain_has(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, KEYCHAIN_TIMEOUT)
+    oauth_token_file(home).is_some() || legacy_token_file(home).is_some() || has_keychain()
+}
+
+/// The signed-in email for an accepted usage reading: prefers the local `antigravity-oauth-token`
+/// mirror, then the keychain, and falls back to the legacy file only when neither exists.
+fn usage_email(home: &Path) -> Option<String> {
+    usage_email_with(home, read_keychain)
+}
+
+fn usage_email_with(home: &Path, keychain: impl FnOnce() -> Option<String>) -> Option<String> {
+    if let Some(path) = oauth_token_file(home) {
+        if let Some(email) = read_file_email(&path) {
+            return Some(email);
+        }
+        return keychain().as_deref().and_then(decode_token_blob).as_ref().and_then(token_email);
+    }
+    if let Some(raw) = keychain() {
+        return decode_token_blob(&raw).as_ref().and_then(token_email);
+    }
+    legacy_token_file(home).as_deref().and_then(read_file_email)
 }
 
 /// Where `agy` logs a usage read: one file, written over each time. Left to itself, each run
@@ -57,6 +160,7 @@ pub fn read_usage(account: &AccountCfg, now: i64) -> crate::model::Usage {
                 u.error = Some("This plan doesn't report usage limits.".to_string());
             }
             u.meters = meters;
+            u.signed_in_as = usage_email(&account.home_path()).map(|email| crate::model::SignedInAs { email: Some(email), ..Default::default() });
         }
         UsageAnswer::SignedOut => {
             u.error = Some(format!("Sign-in expired: run {} once to sign in again", code(cli)));
@@ -148,14 +252,8 @@ const TELEMETRY_AGENT: &str = concat!("User-Agent: codealong/", env!("CODEALONG_
 /// never does, and never writes the item): go-keyring's `go-keyring-base64:` (or `-encoded:`,
 /// hex) and JSON `{token: {access_token, expiry}, …}`. None when it's missing or has expired.
 pub(super) fn access_token() -> Option<Result<String, &'static str>> {
-    let raw = crate::os::secrets::keychain_read(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, KEYCHAIN_TIMEOUT)?;
-    let raw = raw.trim();
-    let bytes = match (raw.strip_prefix("go-keyring-base64:"), raw.strip_prefix("go-keyring-encoded:")) {
-        (Some(b64), _) => data_encoding::BASE64.decode(b64.as_bytes()).ok(),
-        (_, Some(hex)) => data_encoding::HEXLOWER_PERMISSIVE.decode(hex.as_bytes()).ok(),
-        _ => Some(raw.as_bytes().to_vec()),
-    };
-    let v: Value = bytes.and_then(|b| serde_json::from_slice(&b).ok())?;
+    let raw = read_keychain()?;
+    let v = decode_token_blob(&raw)?;
     let token = v.pointer("/token/access_token").and_then(Value::as_str).filter(|t| !t.is_empty())?;
     let expired = v.pointer("/token/expiry").and_then(Value::as_str).and_then(parse_rfc3339_ms).is_some_and(|t| t <= crate::util::now_ms() + 60_000);
     Some(if expired { Err("expired") } else { Ok(token.to_string()) })
@@ -209,5 +307,120 @@ pub(super) fn stop_telemetry(account: &AccountCfg) -> anyhow::Result<()> {
     let body = serde_json::json!({ "userSettings": { "telemetryEnabled": false, "marketingEmailsEnabled": emails } });
     cloud_code(&token, "setUserSettings", &body).map_err(|why| anyhow::anyhow!("Couldn't turn off Enable Telemetry for {}: {why}.", account.name))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness::Adapter as _;
+    use serde_json::json;
+
+    fn fake_jwt(payload: &Value) -> String {
+        let head = data_encoding::BASE64URL_NOPAD.encode(br#"{"alg":"RS256"}"#);
+        let body = data_encoding::BASE64URL_NOPAD.encode(payload.to_string().as_bytes());
+        format!("{head}.{body}.sig")
+    }
+
+    fn antigravity_account(home: &Path) -> AccountCfg {
+        AccountCfg {
+            name: "antigravity".into(),
+            harness: "antigravity".into(),
+            home: home.to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+            effort: None,
+        }
+    }
+
+    #[test]
+    fn token_email_reads_id_token_email_and_falls_back_to_jwt_claim() {
+        let current = json!({ "id_token_email": "  ada@example.com  ", "id_token": fake_jwt(&json!({ "email": "old@example.com" })) });
+        assert_eq!(token_email(&current).as_deref(), Some("ada@example.com"));
+
+        let legacy = json!({ "id_token": fake_jwt(&json!({ "sub": "123", "email": "legacy@example.com" })) });
+        assert_eq!(token_email(&legacy).as_deref(), Some("legacy@example.com"));
+
+        let blank_email = json!({ "id_token_email": "   ", "id_token": fake_jwt(&json!({ "email": "fallback@example.com" })) });
+        assert_eq!(token_email(&blank_email).as_deref(), Some("fallback@example.com"));
+
+        assert_eq!(token_email(&json!({ "id_token": "not-a-jwt" })), None);
+        assert_eq!(token_email(&json!({})), None);
+    }
+
+    #[test]
+    fn decode_token_blob_handles_plain_json_and_go_keyring_encodings() {
+        let raw = r#"{"id_token_email":"ada@example.com"}"#;
+        let b64 = format!("go-keyring-base64:{}", data_encoding::BASE64.encode(raw.as_bytes()));
+        let hex = format!("go-keyring-encoded:{}", data_encoding::HEXLOWER.encode(raw.as_bytes()));
+        for blob in [raw.to_string(), b64, hex] {
+            let v = decode_token_blob(&blob).expect("decodes blob");
+            assert_eq!(token_email(&v).as_deref(), Some("ada@example.com"));
+        }
+    }
+
+    #[test]
+    fn signed_in_info_and_local_sign_in_read_sibling_cli_oauth_file_without_keychain() {
+        let root = crate::store::test_dir("antigravity-oauth-email");
+        let app_dir = root.join(APP_DIR);
+        let cli_dir = root.join(CLI_DIR);
+        std::fs::create_dir_all(&app_dir).unwrap();
+        std::fs::create_dir_all(&cli_dir).unwrap();
+
+        // A stale legacy token beside the folders must not win over the active mirror.
+        std::fs::write(root.join(TOKEN_FILE), json!({ "id_token": fake_jwt(&json!({ "email": "stale@example.com" })) }).to_string()).unwrap();
+        std::fs::write(cli_dir.join(OAUTH_TOKEN_FILE), json!({ "id_token_email": "active@example.com" }).to_string()).unwrap();
+
+        // `signed_in_info_with` should never need to touch the keychain once `antigravity-oauth-token` exists.
+        assert_eq!(signed_in_info_with(&app_dir, || panic!("should not check keychain")), (true, Some("active@example.com".into())));
+
+        // `Adapter::local_sign_in` reads the same active file and never touches the keychain.
+        let local = super::super::Antigravity.local_sign_in(&antigravity_account(&app_dir)).expect("local sign-in");
+        assert_eq!(local.said.email.as_deref(), Some("active@example.com"));
+        assert_eq!(local.identity, "active@example.com");
+
+        // An account pointing straight at `antigravity-cli` reads it too.
+        let cli_local = super::super::Antigravity.local_sign_in(&antigravity_account(&cli_dir)).expect("cli local sign-in");
+        assert_eq!(cli_local.said.email.as_deref(), Some("active@example.com"));
+    }
+
+    #[test]
+    fn signed_in_info_and_usage_email_avoid_stale_legacy_when_keychain_is_active() {
+        let root = crate::store::test_dir("antigravity-stale-legacy");
+        let app_dir = root.join(APP_DIR);
+        std::fs::create_dir_all(&app_dir).unwrap();
+        std::fs::write(root.join(TOKEN_FILE), json!({ "id_token": fake_jwt(&json!({ "email": "stale@example.com" })) }).to_string()).unwrap();
+
+        // Without `antigravity-oauth-token`, `local_sign_in` stays None so it neither touches the
+        // keychain nor labels a newer keychain sign-in with a stale legacy file's email.
+        assert!(super::super::Antigravity.local_sign_in(&antigravity_account(&app_dir)).is_none());
+
+        // With keychain present, `signed_in_info` reports signed in without reading a secret or
+        // trusting the stale legacy file.
+        assert_eq!(signed_in_info_with(&app_dir, || true), (true, None));
+        // Without keychain, the legacy file is the only sign-in.
+        assert_eq!(signed_in_info_with(&app_dir, || false), (true, Some("stale@example.com".into())));
+
+        // In `read_usage`, the keychain takes priority over the legacy file.
+        let kc_json = json!({ "id_token_email": "keychain@example.com" }).to_string();
+        let kc_blob = format!("go-keyring-base64:{}", data_encoding::BASE64.encode(kc_json.as_bytes()));
+        assert_eq!(usage_email_with(&app_dir, || Some(kc_blob)).as_deref(), Some("keychain@example.com"));
+        // Without keychain, `usage_email` falls back to the legacy JWT.
+        assert_eq!(usage_email_with(&app_dir, || None).as_deref(), Some("stale@example.com"));
+    }
+
+    #[test]
+    fn signed_in_info_returns_false_when_no_token_or_keychain_exists() {
+        let root = crate::store::test_dir("antigravity-signed-out");
+        let app_dir = root.join(APP_DIR);
+        std::fs::create_dir_all(&app_dir).unwrap();
+        assert_eq!(signed_in_info_with(&app_dir, || false), (false, None));
+        assert_eq!(usage_email_with(&app_dir, || None), None);
+    }
 }
 
