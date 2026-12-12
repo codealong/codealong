@@ -18,6 +18,9 @@ export const flag: Codec<boolean> = { parse: (raw) => raw === '1', format: (on) 
 /** Text, as it is. */
 export const asText: Codec<string> = { parse: (raw) => raw, format: (value) => value };
 
+/** Text, or none: none takes the key out. */
+export const textOrNone: Codec<string | null> = { parse: (raw) => raw, format: (value) => value };
+
 /** One of `ids`, written as it is; anything else reads as missing. */
 export function oneOf<T extends string>(ids: readonly T[]): Codec<T> {
   return { parse: (raw) => (ids.includes(raw as T) ? (raw as T) : undefined), format: (value) => value };

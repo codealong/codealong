@@ -57,3 +57,27 @@ describe('pausing the schedule the panel shows', () => {
     expect(view.current.selectedSchedule?.id).toBe('s-alpha');
   });
 });
+
+describe('the schedule selected, across a relaunch', () => {
+  it('opens on the one it was left on, and on the first listed once that one is gone', () => {
+    engine.answer('harness_schedules', []);
+    window.localStorage.setItem('codealong.schedule', 's-bravo');
+    const view = mountHook(useSchedulesView, input(fx.board({ schedules: [item('s-alpha', 'Alpha'), item('s-bravo', 'Bravo')] })));
+    expect(view.current.selectedSchedule?.id).toBe('s-bravo');
+    view.unmount();
+    // Deleted in the meantime: the first listed, as with none kept.
+    const later = mountHook(useSchedulesView, input(fx.board({ schedules: [item('s-alpha', 'Alpha')] })));
+    expect(later.current.selectedSchedule?.id).toBe('s-alpha');
+  });
+
+  it('keeps the one picked, and the session picked under it', () => {
+    engine.answer('harness_schedules', []);
+    const view = mountHook(useSchedulesView, input(fx.board({ schedules: [item('s-alpha', 'Alpha'), item('s-bravo', 'Bravo')] })));
+    act(() => {
+      view.current.setScheduleId('s-bravo');
+      view.current.setScheduleSession('claude:claude:atlas-run');
+    });
+    expect(window.localStorage.getItem('codealong.schedule')).toBe('s-bravo');
+    expect(window.localStorage.getItem('codealong.scheduleSession')).toBe('claude:claude:atlas-run');
+  });
+});

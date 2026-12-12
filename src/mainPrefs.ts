@@ -1,12 +1,12 @@
-// Persisted view, sort, group, age, density, and panel-width preferences for the main window
-// (App.tsx). Each stored preference is validated through its codec so stale or unknown values
+// Persisted view, selection, sort, group, age, density, and panel-width preferences for the main
+// window (App.tsx). Each stored preference is validated through its codec so stale or unknown values
 // fall back cleanly to defaults.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ListGroupBy } from './groups';
 import { AGES, VIEWS, viewsFor, type Age, type View } from './mainViews';
 import type { ScheduleSort } from './schedules';
-import { asText, flag, oneOf, readStored, strings, useStored } from './stored';
+import { asText, flag, oneOf, readStored, strings, textOrNone, useStored } from './stored';
 import type { TodoSort } from './todos';
 import { toggleShown } from './boardLists';
 import type { BoardLayout } from './ui/BoardBar';
@@ -29,6 +29,14 @@ declare global {
 export const WINDOW_PROJECT = typeof window !== 'undefined' ? (window.__CODEALONG_PROJECT__ ?? null) : null;
 /** Each window keeps its own session navigation history. */
 export const HISTORY_KEY = WINDOW_PROJECT ? `codealong.sessionHistory:${WINDOW_PROJECT}` : 'codealong.sessionHistory';
+/** A key of this window's own: the main window's, or a project window's. */
+const windowKey = (name: string) => (WINDOW_PROJECT ? `${name}:${WINDOW_PROJECT}` : name);
+/** What each window had selected, so a relaunch opens on the page you left: the row of Sessions,
+ *  PRs, Todo or Kanban, and in Schedules the schedule and the session under it. One that's gone
+ *  by then is passed over as a stale pick is, for the list's first. */
+export const SELECTED_KEY = windowKey('codealong.selected');
+export const SCHEDULE_KEY = windowKey('codealong.schedule');
+export const SCHEDULE_SESSION_KEY = windowKey('codealong.scheduleSession');
 
 const PROJECT_KEY = 'codealong.project';
 const VIEW_KEY = 'codealong.view';
@@ -88,6 +96,8 @@ export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean } | 
   // A project window keeps its choice to itself; the main window's is remembered.
   const [project, setProject] = useStored(WINDOW_PROJECT ? null : PROJECT_KEY, asText, WINDOW_PROJECT);
   const [storedView, setView] = useStored<View>(VIEW_KEY, VIEW_STORED, 'sessions');
+  // The row selected in Sessions, PRs, Todo or Kanban (App.tsx), as `SELECTED_KEY` says.
+  const [selectedKey, setSelectedKey] = useStored(SELECTED_KEY, textOrNone, null);
   // Boards are an experiment, off until Settings › Experimental turns them on: till then the
   // Board view isn't among the views, its keys go nowhere, and one remembered from when they were
   // on shows Sessions. Until the board comes they're as the window last saw them, so it opens as
@@ -165,6 +175,8 @@ export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean } | 
   return {
     project,
     setProject,
+    selectedKey,
+    setSelectedKey,
     setView,
     boardsOn,
     views,

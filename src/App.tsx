@@ -122,7 +122,7 @@ export function App() {
   const deviceLanes = useDeviceLanes(devices, ahead);
   useObserve(engineBoard, devices);
   const prefs = useMainPrefs(board ? (board.experimental ?? {}) : null);
-  const { view, views, setView, age, setAge, lastLayout, canvasMode, setCanvasMode, boardsOn } = prefs;
+  const { view, views, setView, age, setAge, lastLayout, canvasMode, setCanvasMode, boardsOn, selectedKey, setSelectedKey } = prefs;
 
   const [bayFilter, setBayFilter] = useState<readonly Filter[]>([]);
   // Sidebar facets (`boardLists.ts` `facetsIn`): agents/labels in Sessions, repos/labels/authors in PRs,
@@ -134,7 +134,6 @@ export function App() {
     setFacets({});
   }, []);
   const [query, setQuery] = useState('');
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   // A click on a row's PR chip or worktree heading drills the right panel into it while keeping
   // the row selected; clicking that row again clears the drill.
   const [drill, setDrill] = useState<Drill | null>(null);
@@ -186,7 +185,7 @@ export function App() {
       clearFilters();
       setSelectedKey(null);
     },
-    [setProject, clearFilters],
+    [setProject, clearFilters, setSelectedKey],
   );
 
   // Pinned sessions head the Sessions view, and pinned worktrees and PRs are kept in your order
@@ -375,7 +374,7 @@ export function App() {
   useEffect(() => {
     const top = selected?.key;
     if (selectedKey === null && top !== undefined) setSelectedKey((k) => k ?? top);
-  }, [selectedKey, selected?.key]);
+  }, [selectedKey, selected?.key, setSelectedKey]);
   const activePrKey = view === 'prs' && selected?.kind === 'pr' ? selected.pr.key : null;
   useEffect(() => setDisplayedPrKey(activePrKey), [activePrKey]);
   const selectedLane = selected?.lane ?? null;

@@ -35,6 +35,55 @@ if (!Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = () => {};
 }
 
+/** Answers what the main window asks of the engine as it opens, with `board` for the board, and
+ *  says which commands it answered. */
+function stubEngine(board: ReturnType<typeof makeBoard>): CommandName[] {
+  const stubbed: CommandName[] = [];
+  const stub = <K extends CommandName>(cmd: K, reply: Reply<K>) => {
+    stubbed.push(cmd);
+    engine.answer(cmd, reply);
+  };
+  const emptyPage = { items: [], before: null, after: 0 };
+  stub('get_board', board);
+  stub('devices', devicesView());
+  stub('setup_needed', false);
+  stub('boards_list', []);
+  stub('desktop_pins', []);
+  stub('bar_mode', { mode: 'floating', notch: null, keepOpen: false });
+  stub('terminal_windows', []);
+  stub('update_status', { current: '0.38.0', state: 'idle' });
+  stub('quick_shortcut', (args) => ({ which: (args.which as ShortcutKeys | undefined) ?? 'quick', shortcut: '', error: null }));
+  stub('session_windows', []);
+  stub('take_opened_link', null);
+  stub('side_get', null);
+  stub('session_page', emptyPage);
+  stub('session_newer', emptyPage);
+  stub('session_way', { kind: 'typed', app: 'Terminal' });
+  stub('session_stream', null);
+  return stubbed;
+}
+
+/** Opens the main window on the page, runs `check` once the board shows, and closes it. */
+async function withApp(check: (container: HTMLElement) => void): Promise<void> {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(createElement(App));
+    });
+    await settle();
+    await settle();
+    check(container);
+    expect(errorSpy).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    errorSpy.mockRestore();
+  }
+}
+
 describe('App root smoke', () => {
   it('mounts against the stand-in engine and renders sessions from the board', async () => {
     const now = Date.now();
@@ -56,49 +105,58 @@ describe('App root smoke', () => {
       projects: [{ name: 'Acme', lanes: 1, repos: [{ name: 'smoke', lanes: 1, folder: false }] }],
     });
 
-    const stubbed: CommandName[] = [];
-    const stub = <K extends CommandName>(cmd: K, reply: Reply<K>) => {
-      stubbed.push(cmd);
-      engine.answer(cmd, reply);
-    };
-    const emptyPage = { items: [], before: null, after: 0 };
-    stub('get_board', board);
-    stub('devices', devicesView());
-    stub('setup_needed', false);
-    stub('boards_list', []);
-    stub('desktop_pins', []);
-    stub('bar_mode', { mode: 'floating', notch: null, keepOpen: false });
-    stub('terminal_windows', []);
-    stub('update_status', { current: '0.38.0', state: 'idle' });
-    stub('quick_shortcut', (args) => ({ which: (args.which as ShortcutKeys | undefined) ?? 'quick', shortcut: '', error: null }));
-    stub('session_windows', []);
-    stub('take_opened_link', null);
-    stub('side_get', null);
-    stub('session_page', emptyPage);
-    stub('session_newer', emptyPage);
-    stub('session_way', { kind: 'typed', app: 'Terminal' });
-    stub('session_stream', null);
-
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root = createRoot(container);
-
-    try {
-      await act(async () => {
-        root.render(createElement(App));
-      });
-      await settle();
-      await settle();
+    const stubbed = stubEngine(board);
+    await withApp((container) => {
       expect(container.textContent).toContain('Verify root shell mount');
       expect(engine.unanswered).toEqual([]);
       const called = new Set(engine.calls.map((c) => c.cmd));
       expect(stubbed.filter((cmd) => !called.has(cmd))).toEqual([]);
-      expect(errorSpy).not.toHaveBeenCalled();
-    } finally {
-      await act(async () => root.unmount());
-      container.remove();
-      errorSpy.mockRestore();
-    }
+    });
+  });
+});
+
+describe('the row selected, across a relaunch', () => {
+  const now = Date.now();
+  const at = (key: string, title: string, ago: number) =>
+    makeSession({ key, id: key.split(':').pop()!, title, status: 'unread', live: true, lastActivity: now - ago, statusSince: now - ago });
+  // Sorted by status, Sessions lists the one waiting longest first: `top`, then `below`.
+  const top = at('claude:claude:northwind-top', 'Waiting longer', 60_000);
+  const below = at('claude:claude:northwind-below', 'Waiting less', 10_000);
+  const lane = makeLane({ id: '/r/northwind', path: '/r/northwind', project: 'Northwind', repo: 'northwind', callsign: 'northwind', sessions: [below, top] });
+  const board = makeBoard({
+    generatedAt: now,
+    rev: 1,
+    loading: false,
+    lanes: [lane],
+    projects: [{ name: 'Northwind', lanes: 1, repos: [{ name: 'northwind', lanes: 1, folder: false }] }],
+  });
+  /** The sessions whose conversation the panel read, in order. */
+  const read = () => engine.sent('session_page').map((a) => a.key);
+
+  it('opens on the session it was left on, not the top one', async () => {
+    window.localStorage.setItem('codealong.view', 'sessions');
+    window.localStorage.setItem('codealong.selected', `${lane.id}::${below.key}`);
+    stubEngine(board);
+    await withApp(() => {
+      expect(read()).toContain(below.key);
+      expect(read()).not.toContain(top.key);
+    });
+  });
+
+  it('keeps what it shows, for the next launch', async () => {
+    stubEngine(board);
+    await withApp(() => {
+      // With none kept, it shows the top one, and keeps that.
+      expect(read()).toContain(top.key);
+      expect(window.localStorage.getItem('codealong.selected')).toBe(`${lane.id}::${top.key}`);
+    });
+  });
+
+  it('shows the top one in place of a session that has gone since', async () => {
+    window.localStorage.setItem('codealong.selected', `${lane.id}::claude:claude:northwind-gone`);
+    stubEngine(board);
+    await withApp(() => {
+      expect(read()).toContain(top.key);
+    });
   });
 });
