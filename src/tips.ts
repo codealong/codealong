@@ -10,14 +10,14 @@
 // first.
 //
 // A tip says its keys through the tables the windows run on (menus.ts `CHORDS`, queue.ts
-// `QUEUE_CHORDS`, snooze.ts `SNOOZE_CHORDS`, menus.ts `PR_CHORDS`), so it follows them, and a
-// shortcut that works in every app as config.toml sets it, so a tip about one that's off doesn't
-// show. The words go stale when what they describe changes: change the
+// `QUEUE_CHORDS`, snooze.ts `SNOOZE_CHORDS`, menus.ts `PR_CHORDS` and `REPLY_CHORDS`), so it
+// follows them, and a shortcut that works in every app as config.toml sets it, so a tip about one
+// that's off doesn't show. The words go stale when what they describe changes: change the
 // tip here with it. Like all UI copy, a tip is sentence case and plain words, one or two short
 // sentences (tips.test.ts holds the length).
 
 import { VIEW_CHORDS } from './mainKeys';
-import { CHORDS, PR_CHORDS, SUGGESTION_CHORDS } from './menus';
+import { CHORDS, PR_CHORDS, REPLY_CHORDS, SUGGESTION_CHORDS } from './menus';
 import { QUEUE_CHORDS } from './queue';
 import { shortcutKeys, shortcutLabel } from './quick';
 import { SNOOZE_CHORDS } from './snooze';
@@ -101,6 +101,7 @@ export const TIPS: readonly Tip[] = [
   { id: 'desktop', places: BOARD, says: says`Drag a row out of the window to pin its card to the desktop, where it floats over every app.` },
   { id: 'pop-out', places: ['board', 'working'], says: says`The picture-in-picture button in a session's header pops it out into a window of its own, which floats over your other apps.` },
   { id: 'pr-chip', places: BOARD, says: says`A click on a PR's chip shows the PR beside the list, with a way back to the row. A double-click opens it on GitHub.` },
+  { id: 'send-now', places: CONVERSATION, says: says`While a session works, ${key('Enter')} waits for its step or turn to end. ${key(REPLY_CHORDS.sendNow)} sends your message into the turn at once, where its agent can take it.` },
   { id: 'side', places: ['session', 'waiting', 'working'], says: says`${code('/side')} and a question asks a throwaway copy of a Claude, Codex or Antigravity session. It carries on, unaware unless you ask the copy to tell it.` },
   { id: 'bang', places: ['session', 'waiting'], says: says`A message that starts with ${code('!')} runs in a terminal under the session, which is told what it printed. ${key('Alt+Enter')} runs it in the session's own shell instead.` },
   { id: 'slash', places: CONVERSATION, says: says`Type ${code('/')} in a session's box for Codealong's commands and the skills its agent can run.` },
@@ -135,6 +136,7 @@ export const TIPS: readonly Tip[] = [
   { id: 'own-review', places: ['pr', 'session'], says: says`Settings › Automation can have an agent on another model review the PRs your sessions open, and hand its review back to each one’s primary session.` },
   { id: 'pr-draft', places: ['pr', 'waiting'], says: says`A PR's Reviews tab shows your draft review as it will go, over everyone's. Edit or remove its comments there, then Approve or Comment to submit it.` },
   { id: 'pr-nudge', places: ['pr', 'session'], says: says`Nudge its session on updates, in a PR's menu, tells its primary session of reviews, failing checks and conflicts.` },
+  { id: 'done-comes-back', places: ['pr', 'session'], says: says`You can mark a PR's session done while it's in review. With its nudge on, a review or failing check that asks for work that week brings it back.` },
   { id: 'team-settings', places: ['pr'], says: says`A repo's ${code('.codealong/config.toml')} shares its review and nudge settings with everyone who works on it, once merged.` },
   { id: 'pr-links', places: ['session', 'pr', 'working'], says: says`Point at a PR linked in a conversation to see where it stands: its review, checks and the sessions that worked on it.` },
   { id: 'quick-tab', places: QUICK_PANEL, says: says`${key('Tab')} on a session answers it in the waiting window; ${key('Alt+Enter')} opens it where it runs.` },
@@ -151,11 +153,12 @@ export const TIPS: readonly Tip[] = [
   { id: 'sidebar', places: BOARD, says: says`${key('Ctrl+Cmd+S')} opens the sidebar for its filters and saved views, and folds it back to a rail of the views.` },
   { id: 'labels', places: BOARD, says: says`Labels, in a session's right-click menu, puts on it the labels todos wear. Double-click one on a row to see only the sessions with it.` },
   // Not `canvas`, which told of Canvas as a view of its own: whoever saw that sees this as new.
-  { id: 'boards', places: BOARD, says: says`Boards, in Settings › Experimental, lay your work out in Kanban columns or on a canvas, each card where you put it.` },
+  { id: 'boards', places: BOARD, says: says`Boards, in Settings › Experimental, lay your work out on a map of what's related, in Kanban columns, or on a canvas you arrange.` },
   { id: 'preview', places: BOARD, says: says`Set preview URL…, in a worktree's right-click menu, gives it a globe that opens its app, green while its server runs.` },
   { id: 'clean-up', places: BOARD, says: says`Clean up worktree…, in a worktree's right-click menu, removes it only where nothing in it would be lost, and says why not.` },
   { id: 'schedules', places: ['board', 'end'], says: says`${key(VIEW_CHORDS.schedules)} shows Schedules: each starts a session, messages one or runs a command when its time comes or something happens, a deploy say.` },
-  { id: 'bots', places: ['board', 'end'], says: says`New bot, in Sessions' bar, keeps an agent going under a name: one session at a time, with notes it keeps, woken by schedules or what you send it.` },
+  { id: 'bots', places: ['board', 'end'], says: says`New bot, in Sessions, keeps an agent going under a name: one session at a time, with notes it keeps, woken by schedules or what you send it.` },
+  { id: 'bot-helper', places: BOARD, says: says`Drag a session onto a bot in Sessions to make it the bot's helper: its turns report to the bot, not you, until you pick Make it my own.` },
   { id: 'close-stale', places: BOARD, says: says`File › Close stale terminals… lists the terminal tabs nothing was typed or printed in for a day or more, to close the ones you pick.` },
   { id: 'clean-up-worktrees', places: BOARD, says: says`File › Clean up worktrees… lists the worktrees unused for a week, to remove the ones with nothing to lose, naming what the rest hold.` },
   { id: 'close-idle', places: BOARD, says: says`File › Close idle sessions… closes the ones that sat idle for a day or more. Each conversation is kept, to resume.` },
@@ -167,6 +170,7 @@ export const TIPS: readonly Tip[] = [
   { id: 'emblem-kinds', places: BOARD, says: says`Session emblems, in Settings › Appearance, give each session an emoji a model picks or a picture an agent draws, so the ones side by side read apart.` },
   { id: 'emblem-prompt', places: ['board', 'working'], says: says`Drawn emblems follow a prompt of yours in Settings › Appearance: “Pixel art on a 16 by 16 grid”, say.` },
   { id: 'devices', places: BOARD, says: says`Link your other machines in Settings › Devices, and their sessions show here beside yours.` },
+  { id: 'chrome-setup', places: BOARD, says: says`Agents can use the Chrome you have open. Settings › Accounts says what a Claude Code, Codex or Antigravity account needs for it, and helps set it up.` },
   { id: 'zoom', places: BOARD, says: says`${key('Cmd+=')} and ${key('Cmd+-')} make the windows bigger or smaller, and ${key('Cmd+0')} puts them back.` },
   { id: 'agents', places: ['board', 'session'], says: says`Agents can run the ${code('codealong')} command to list todos, message other sessions and start work.` },
   { id: 'terminal-run', places: ['board', 'session'], says: says`An agent can ask to run a command in your terminal, as you: a sign-in, say. Allow runs it under the session, and what it prints goes back.` },
