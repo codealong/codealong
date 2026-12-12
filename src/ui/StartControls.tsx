@@ -5,7 +5,7 @@
 
 import { usageNote } from '../harness';
 import type { AgentOption, AutoPick, ModelOption } from '../start';
-import { accountHeadWords, agentOptionWords, autoOptionWords, effortDefaultLabel, effortDefaultTitle, effortNote, groupOptionWords, isAuto, pickFromGroup } from '../start';
+import { accountHeadWords, agentOptionWords, autoOptionWords, defaultEffortForModel, effortDefaultLabel, effortDefaultTitle, effortNote, groupOptionWords, isAuto, pickFromGroup } from '../start';
 import type { Harness, Lane, Meter, RoutingGroup, StartAccount, StartPlace, Usage } from '../types';
 import type { PickerOption, PickerSection } from './Picker';
 import { Icon, Kbd, Seg } from './primitives';
@@ -44,6 +44,7 @@ const LEVEL_TITLES: Record<string, string> = {
  *  `takesEffort` is whether the chosen one does. */
 export function EffortFoot({
   efforts,
+  allEfforts,
   value,
   onPick,
   harness,
@@ -56,6 +57,9 @@ export function EffortFoot({
   keys = true,
 }: {
   efforts: { id: string; label: string }[];
+  /** Full account effort list (lowest first), used to resolve an unsupported configured default
+   *  to the nearest level `efforts` supports (matching `codex/models.rs::nearest_effort`). */
+  allEfforts?: { id: string; label: string }[];
   value: string | null;
   onPick: (e: string | null) => void;
   harness: Harness | null;
@@ -70,10 +74,11 @@ export function EffortFoot({
 }) {
   if (efforts.length === 0) return null;
   const levels = efforts.map((e) => ({ id: e.id as string | null, label: e.label, title: LEVEL_TITLES[e.id] }));
+  const effectiveDefault = defaultEffortForModel(allEfforts ?? efforts, efforts, defaultEffort, defaultEffortFrom);
   const defOption = {
     id: null as string | null,
-    label: effortDefaultLabel(efforts, defaultEffort),
-    title: effortDefaultTitle(harness, defaultEffort, defaultEffortFrom, accountName, efforts),
+    label: effortDefaultLabel(efforts, effectiveDefault),
+    title: effortDefaultTitle(harness, effectiveDefault, effectiveDefault ? defaultEffortFrom : null, accountName, efforts),
   };
   return (
     <>

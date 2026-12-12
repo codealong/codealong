@@ -211,6 +211,7 @@ export function AgentMenu({ accounts, usage, now, value, auto, label = 'Account 
       <AgentFoot
         effort={{
           efforts,
+          allEfforts: a.efforts,
           value: value.effort,
           onPick: (effort) => onPick({ ...value, effort }),
           harness: a.harness,

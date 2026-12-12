@@ -284,6 +284,7 @@ export function QuickBar(props: QuickBarProps) {
     <AgentFoot
       effort={{
         efforts,
+        allEfforts: accountInfo?.efforts,
         value: effortShown,
         onPick: pickEffort,
         harness,
