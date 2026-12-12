@@ -9,12 +9,13 @@ use crate::config::AccountCfg;
 use crate::model::{Harness, Meter, Session, Severity, Usage};
 
 /// Why Auto starts the account it does: its weekly limit resets soonest, so its room is the
-/// first to be lost (`reset`); it has the most room (`room`); or there are no numbers to go by
-/// (`first`).
+/// first to be lost (`reset`); its burn rate to reset leads (`pace`); it has the most room
+/// (`room`); or there are no numbers to go by (`first`).
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum AutoReason {
     Reset,
+    Pace,
     Room,
     First,
 }
@@ -239,6 +240,103 @@ fn is_weekly_reset(m: &Meter) -> bool {
     }
     let w = m.window.trim().to_ascii_lowercase();
     w.starts_with("weekly") || w.is_empty() || m.window == m.key
+}
+
+/// Whether `m` is a monthly budget limit (`"Monthly, …"`), used by `pace_pick_indexed` when an
+/// account has no weekly limit. `src/start.ts` `isMonthlyReset` has the same rule.
+fn is_monthly_reset(m: &Meter) -> bool {
+    !is_weekly_reset(m) && m.window.trim().to_ascii_lowercase().starts_with("monthly")
+}
+
+/// Minimum hours until reset when scoring burn-rate pace, so an expiring window leads without
+/// dividing by near-zero.
+const PACE_MIN_HOURS: f64 = 1.0;
+/// Assumed window for an unstarted (`resets_at: None`) weekly or monthly meter so a 0% rolling
+/// pool joins rotation instead of waiting behind every started clock.
+const WEEK_HOURS: f64 = 7.0 * 24.0;
+const MONTH_HOURS: f64 = 30.0 * 24.0;
+const HOUR_MS: f64 = 3_600_000.0;
+
+/// How long after a session starts it still counts as in-flight load for `pace`, covering usage
+/// meter polling lag and burst launches (`src/start.ts` `PACE_ACTIVE_MS`).
+pub(super) const PACE_ACTIVE_MS: i64 = 15 * 60 * 1000;
+
+/// One member offered to `pace_pick_indexed`, with its live/recent in-flight session count and
+/// last start timestamp for tie-breaking.
+pub(super) struct PaceCandidate<'a> {
+    pub name: &'a str,
+    pub model: Option<&'a str>,
+    pub usage_cap: Option<u8>,
+    pub buffer: Option<u8>,
+    pub active: usize,
+    pub last_started: i64,
+}
+
+/// Scores a measured candidate for `pace`: remaining budget room per hour until reset, scaled by
+/// short-window (5h) headroom and damped by active/recent sessions.
+fn pace_score(meters: &[&Meter], cap: f64, active: usize, now: i64) -> (f64, Option<i64>) {
+    let weekly: Vec<&Meter> = meters.iter().copied().filter(|m| is_weekly_reset(m)).collect();
+    let monthly: Vec<&Meter> = meters.iter().copied().filter(|m| is_monthly_reset(m)).collect();
+    let budget: &[&Meter] = if !weekly.is_empty() { &weekly } else { &monthly };
+    let short_pct = meters.iter().filter(|m| !is_weekly_reset(m) && !is_monthly_reset(m)).map(|m| m.percent).fold(0.0, f64::max);
+    let (budget_pct, reset, hours_left) = if !budget.is_empty() {
+        let pct = budget.iter().map(|m| m.percent).fold(0.0, f64::max);
+        let default_hours = if !weekly.is_empty() { WEEK_HOURS } else { MONTH_HOURS };
+        let reset = budget.iter().filter_map(|m| m.resets_at).filter(|&at| at > now).min();
+        let hours = reset.map_or(default_hours, |at| ((at - now) as f64 / HOUR_MS).max(PACE_MIN_HOURS));
+        (pct, reset, hours)
+    } else {
+        (0.0, None, WEEK_HOURS)
+    };
+    let budget_rem = (cap - budget_pct).max(0.0);
+    let short_headroom = (cap - short_pct).max(0.0) / cap;
+    let score = (budget_rem / hours_left) * short_headroom / (1.0 + active as f64);
+    (score, reset)
+}
+
+/// Picks a member by burn-rate pace (`RoutingStrategy::Pace`): among clear measured members (under
+/// `usage_cap - buffer`), picks the highest `(cap - budget_pct) / hours_left * short_headroom /
+/// (1 + active)`, breaking ties by least-recently-started; falls back to least-recently-started
+/// unmeasured members, then least-full measured members when all are inside their buffer or cap.
+/// `src/start.ts`'s `pickByPace` has the same rule.
+pub(super) fn pace_pick_indexed(candidates: &[PaceCandidate], usages: &[Usage], now: i64) -> Option<(usize, AutoPick)> {
+    struct Paced<'a> {
+        idx: usize,
+        name: &'a str,
+        clear: bool,
+        full: f64,
+        score: f64,
+        reset: Option<i64>,
+        last: i64,
+    }
+    let mut measured: Vec<Paced> = Vec::new();
+    let mut unknown: Vec<(usize, &PaceCandidate)> = Vec::new();
+    for (idx, c) in candidates.iter().enumerate() {
+        let u = usages.iter().find(|u| u.account == c.name);
+        if u.is_some_and(|u| u.needs_sign_in) {
+            continue;
+        }
+        let meters: Vec<&Meter> = u.map(|u| u.meters.iter().filter(|m| spends(c.model, m.model.as_deref(), &u.meters)).collect()).unwrap_or_default();
+        if meters.is_empty() {
+            unknown.push((idx, c));
+            continue;
+        }
+        let cap = cap_pct(c.usage_cap);
+        let full = meters.iter().map(|m| m.percent).fold(0.0, f64::max);
+        let clear = !meters.iter().any(|m| near(m, c.usage_cap)) && full < buffer_line(c.usage_cap, c.buffer);
+        let (score, reset) = pace_score(&meters, cap, c.active, now);
+        measured.push(Paced { idx, name: c.name, clear, full, score, reset, last: c.last_started });
+    }
+    if let Some(best) = measured.iter().filter(|m| m.clear).min_by(|a, b| b.score.total_cmp(&a.score).then(a.last.cmp(&b.last)).then(a.idx.cmp(&b.idx))) {
+        return Some((best.idx, AutoPick { account: best.name.to_string(), reason: AutoReason::Pace, resets_at: best.reset }));
+    }
+    if let Some(&(idx, c)) = unknown.iter().min_by(|a, b| a.1.last_started.cmp(&b.1.last_started).then(a.0.cmp(&b.0))) {
+        return Some((idx, AutoPick { account: c.name.to_string(), reason: AutoReason::First, resets_at: None }));
+    }
+    if let Some(best) = measured.iter().min_by(|a, b| a.full.total_cmp(&b.full).then(a.last.cmp(&b.last)).then(a.idx.cmp(&b.idx))) {
+        return Some((best.idx, AutoPick { account: best.name.to_string(), reason: AutoReason::Room, resets_at: None }));
+    }
+    candidates.first().map(|c| (0, AutoPick { account: c.name.to_string(), reason: AutoReason::First, resets_at: None }))
 }
 
 pub(super) fn auto_pick_indexed(candidates: &[Candidate], usages: &[Usage], now: i64) -> Option<(usize, AutoPick)> {

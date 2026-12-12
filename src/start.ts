@@ -107,8 +107,8 @@ function near(m: Meter, cap?: number | null): boolean {
  *  lost (`reset`); it has the most room (`room`); or there are no numbers to go by (`first`). */
 export interface AutoPick {
   account: string;
-  reason: 'reset' | 'room' | 'first';
-  /** The weekly reset, for `reset`. */
+  reason: 'reset' | 'pace' | 'room' | 'first';
+  /** The weekly reset, for `reset` or `pace`. */
   resetsAt: number | null;
   /** The explicit model a routing group member set, when Auto or a group picked one. */
   model?: string | null;
@@ -190,6 +190,92 @@ function isWeeklyReset(m: Meter): boolean {
   if (m.key.slice('model:'.length).includes(':')) return false;
   const w = m.window.trim().toLowerCase();
   return w.startsWith('weekly') || w === '' || m.window === m.key;
+}
+
+/** Whether `m` is a monthly budget limit (`"Monthly, …"`), used by `pickByPace` when an account
+ *  has no weekly limit. start/auto.rs `is_monthly_reset` has the same rule. */
+function isMonthlyReset(m: Meter): boolean {
+  return !isWeeklyReset(m) && m.window.trim().toLowerCase().startsWith('monthly');
+}
+
+const PACE_MIN_HOURS = 1;
+const WEEK_HOURS = 7 * 24;
+const MONTH_HOURS = 30 * 24;
+const HOUR_MS = 3_600_000;
+const PACE_ACTIVE_MS = 15 * 60 * 1000;
+
+interface PaceCandidate {
+  name: string;
+  on: string | null;
+  usageCap?: number | null;
+  buffer?: number | null;
+  active: number;
+  lastStarted: number;
+}
+
+/** Scores a measured candidate for `pace`: remaining budget room per hour until reset, scaled by
+ *  short-window headroom and damped by active/recent sessions (start/auto.rs `pace_score`). */
+function paceScore(meters: Meter[], cap: number, active: number, now: number): { score: number; reset: number | null } {
+  const weekly = meters.filter(isWeeklyReset);
+  const monthly = meters.filter(isMonthlyReset);
+  const budget = weekly.length > 0 ? weekly : monthly;
+  const shortPct = meters.filter((m) => !isWeeklyReset(m) && !isMonthlyReset(m)).reduce((hi, m) => Math.max(hi, m.percent), 0);
+  let budgetPct = 0;
+  let reset: number | null = null;
+  let hoursLeft = WEEK_HOURS;
+  if (budget.length > 0) {
+    budgetPct = Math.max(...budget.map((m) => m.percent));
+    const resets = budget.filter((m) => m.resetsAt !== null && m.resetsAt > now).map((m) => m.resetsAt as number);
+    reset = resets.length > 0 ? Math.min(...resets) : null;
+    hoursLeft = reset !== null ? Math.max((reset - now) / HOUR_MS, PACE_MIN_HOURS) : weekly.length > 0 ? WEEK_HOURS : MONTH_HOURS;
+  }
+  const budgetRem = Math.max(0, cap - budgetPct);
+  const shortHeadroom = Math.max(0, cap - shortPct) / cap;
+  return { score: ((budgetRem / hoursLeft) * shortHeadroom) / (1 + active), reset };
+}
+
+/** Picks a member by burn-rate pace (start/auto.rs `pace_pick_indexed`). */
+function pickByPace(candidates: PaceCandidate[], usage: Usage[], now: number): { index: number; pick: AutoPick } | null {
+  const measured: { index: number; name: string; clear: boolean; full: number; score: number; reset: number | null; last: number }[] = [];
+  const unknown: { index: number; c: PaceCandidate }[] = [];
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    const u = usage.find((x) => x.account === c.name);
+    if (u?.needsSignIn) continue;
+    const meters = u ? metersFor(u, c.on) : [];
+    if (meters.length === 0) {
+      unknown.push({ index: i, c });
+      continue;
+    }
+    const cap = capOf(c.usageCap);
+    const full = Math.max(...meters.map((m) => m.percent));
+    const clear = !meters.some((m) => near(m, c.usageCap)) && full < bufferLine(c.usageCap, c.buffer);
+    const { score, reset } = paceScore(meters, cap, c.active, now);
+    measured.push({ index: i, name: c.name, clear, full, score, reset, last: c.lastStarted });
+  }
+  const clear = measured.filter((m) => m.clear).sort((a, b) => b.score - a.score || a.last - b.last || a.index - b.index);
+  if (clear.length > 0) return { index: clear[0].index, pick: { account: clear[0].name, reason: 'pace', resetsAt: clear[0].reset } };
+  if (unknown.length > 0) {
+    unknown.sort((a, b) => a.c.lastStarted - b.c.lastStarted || a.index - b.index);
+    return { index: unknown[0].index, pick: { account: unknown[0].c.name, reason: 'first', resetsAt: null } };
+  }
+  if (measured.length > 0) {
+    measured.sort((a, b) => a.full - b.full || a.last - b.last || a.index - b.index);
+    return { index: measured[0].index, pick: { account: measured[0].name, reason: 'room', resetsAt: null } };
+  }
+  return candidates[0] ? { index: 0, pick: { account: candidates[0].name, reason: 'first', resetsAt: null } } : null;
+}
+
+function sessionMatchesMember(
+  s: { account: string; model?: string | null },
+  m: { account: StartAccount; explicitModel: string | null; checkModel: string | null },
+  pool: { account: StartAccount; explicitModel: string | null }[],
+): boolean {
+  if (s.account !== m.account.name) return false;
+  if (pool.filter((x) => x.account.name === m.account.name).length <= 1) return true;
+  const targetModel = m.explicitModel ?? m.checkModel;
+  if (targetModel) return !!s.model && modelMatches(s.model, targetModel);
+  return !s.model || !pool.some((x) => x.account.name === m.account.name && x.explicitModel && modelMatches(s.model!, x.explicitModel));
 }
 
 function pickByUsage(candidates: UsageCandidate[], usage: Usage[], now: number): { index: number; pick: AutoPick } | null {
@@ -309,10 +395,36 @@ export function pickFromGroup(
     const chosen = slice[res.index];
     return { ...res.pick, account: chosen.account.name, model: chosen.explicitModel, effort: chosen.effort };
   };
+  const allLocal = targetLanes(lanes)
+    .flatMap((l) => l.sessions)
+    .filter((s) => !s.visitor);
+  const recent = allLocal.filter((s) => !s.helper);
+  const lastMember = (m: (typeof pool)[number]) =>
+    Math.max(0, ...recent.filter((s) => sessionMatchesMember(s, m, pool)).map((s) => s.startedAt ?? s.lastActivity));
+  if (group.strategy === 'pace') {
+    const activeMember = (m: (typeof pool)[number]) =>
+      allLocal.filter((s) => {
+        if (!sessionMatchesMember(s, m, pool)) return false;
+        const at = s.startedAt ?? s.lastActivity;
+        return (s.live && s.status === 'working') || (at > 0 && at <= now && now - at < PACE_ACTIVE_MS);
+      }).length;
+    const res = pickByPace(
+      pool.map((m) => ({
+        name: m.account.name,
+        on: m.checkModel,
+        usageCap: m.account.usageCap,
+        buffer: m.account.buffer,
+        active: activeMember(m),
+        lastStarted: lastMember(m),
+      })),
+      usage,
+      now,
+    );
+    if (!res) return null;
+    const chosen = pool[res.index];
+    return { ...res.pick, account: chosen.account.name, model: chosen.explicitModel, effort: chosen.effort };
+  }
   if (group.strategy === 'alternate-harness') {
-    const recent = targetLanes(lanes)
-      .flatMap((l) => l.sessions)
-      .filter((s) => !s.visitor && !s.helper);
     const harnesses: Harness[] = [];
     for (const m of pool) {
       if (!harnesses.includes(m.account.harness)) harnesses.push(m.account.harness);
@@ -322,24 +434,6 @@ export function pickFromGroup(
     return byUsage(pool.filter((m) => m.account.harness === chosenHarness));
   }
   if (group.strategy === 'round-robin') {
-    const recent = targetLanes(lanes)
-      .flatMap((l) => l.sessions)
-      .filter((s) => !s.visitor && !s.helper);
-    const lastMember = (m: (typeof pool)[number]) => {
-      const shared = pool.filter((x) => x.account.name === m.account.name).length > 1;
-      const targetModel = m.explicitModel ?? m.checkModel;
-      return Math.max(
-        0,
-        ...recent
-          .filter((s) => {
-            if (s.account !== m.account.name) return false;
-            if (!shared) return true;
-            if (targetModel) return !!s.model && modelMatches(s.model, targetModel);
-            return !s.model || !pool.some((x) => x.account.name === m.account.name && x.explicitModel && modelMatches(s.model!, x.explicitModel));
-          })
-          .map((s) => s.startedAt ?? s.lastActivity),
-      );
-    };
     const chosen = pool.reduce((best, m) => (lastMember(m) < lastMember(best) ? m : best));
     return { account: chosen.account.name, reason: 'first', resetsAt: null, model: chosen.explicitModel, effort: chosen.effort };
   }
@@ -873,6 +967,10 @@ export function agentChipWords(c: { auto: boolean; group?: string | null; accoun
 /** Why Auto starts the account and model it does. `fallback`: it isn't one of the preferred
  *  accounts, which are all near a limit. */
 export function autoWhy(p: AutoPick, spent: Meter | null, fallback: boolean, now: number): string {
+  if (p.reason === 'pace') {
+    if (spent) return `${spent.label}’s week is ${Math.round(spent.percent)}% used`;
+    return p.resetsAt ? `paced · resets ${resetsPhrase(p.resetsAt, now)}` : 'paced';
+  }
   if (fallback) return 'preferred accounts are near their limits';
   if (spent) return `${spent.label}’s week is ${Math.round(spent.percent)}% used`;
   if (p.reason === 'reset' && p.resetsAt) return `week resets ${resetsPhrase(p.resetsAt, now)}`;
@@ -896,7 +994,7 @@ export function groupOptionWords(group: RoutingGroup, pick: AutoPick, accounts: 
   const a = accounts.find((x) => x.name === pick.account);
   const m = pick.model ? { model: pick.model, spent: null } : autoModel(a?.defaultModel ?? null, usage.find((u) => u.account === pick.account), a?.usageCap);
   const model = m.model ?? a?.defaultModel ?? null;
-  const strat = group.strategy === 'alternate-harness' ? 'alternates harnesses' : group.strategy === 'round-robin' ? 'round robin' : autoWhy(pick, m.spent, false, now);
+  const strat = group.strategy === 'alternate-harness' ? 'alternates harnesses' : group.strategy === 'round-robin' ? 'round robin' : autoWhy(pick, m.spent, false, now) || (group.strategy === 'pace' ? 'paced' : '');
   return {
     text: `${group.name} ${pick.account} ${a ? HARNESS_WORD[a.harness] : ''} ${model ?? ''}`,
     detail: [pick.account, model ? modelName(model, models) : null, strat].filter(Boolean).join(' · '),

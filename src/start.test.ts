@@ -1069,5 +1069,95 @@ describe('usageCap and routing groups', () => {
     // Default picked is the account's own, not the member's.
     expect([started(OWN_EFFORT).effortNow, started(OWN_EFFORT).effortShown]).toEqual([null, null]);
   });
+
+  // start.rs's a_pace_group_balances_burn_rate_short_headroom_and_active_load tests the same cases.
+  it('pace routing group balances burn rate, short-window headroom, and active load', () => {
+    const accounts = [
+      fx.startAccount({ name: 'claude', harness: 'claude', places: [ghostty], models: [{ id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }] }),
+      fx.startAccount({ name: 'claude2', harness: 'claude', places: [ghostty] }),
+      fx.startAccount({ name: 'codex', harness: 'codex', places: [ghostty] }),
+      fx.startAccount({ name: 'cursor', harness: 'cursor', places: [ghostty] }),
+    ];
+    const group: RoutingGroup = {
+      name: 'personal',
+      strategy: 'pace',
+      members: [{ account: 'claude' }, { account: 'claude2' }, { account: 'codex' }],
+    };
+    const u = (account: string, sessionPct: number, weekPct: number, resetHours: number | null) =>
+      fx.usage({
+        account,
+        meters: [
+          fx.meter({ key: 'session', label: '5h', window: '5-hour session', percent: sessionPct }),
+          fx.meter({ key: 'week', label: 'Week', window: 'Weekly, all models', percent: weekPct, resetsAt: resetHours == null ? null : NOW + resetHours * HOUR }),
+        ],
+      });
+
+    // Aligned resets rotate as usage ticks up rather than draining the earlier one to 85%.
+    const aligned = [u('codex', 0, 3, 144), u('claude', 0, 0, 146)];
+    expect(pickFromGroup(group, accounts, aligned, NOW)).toMatchObject({ account: 'claude', reason: 'pace', resetsAt: NOW + 146 * HOUR });
+    expect(pickFromGroup(group, accounts, [u('codex', 0, 3, 144), u('claude', 0, 5, 146)], NOW)?.account).toBe('codex');
+
+    // Expiring-soon account leads on burn rate.
+    const expiring = [u('claude2', 20, 39, 4), u('codex', 0, 3, 144), u('claude', 0, 0, 146)];
+    expect(pickFromGroup(group, accounts, expiring, NOW)?.account).toBe('claude2');
+
+    // Hot 5h window cools an account down in favor of a cooler sibling.
+    expect(pickFromGroup(group, accounts, [u('codex', 0, 3, 144), u('claude', 60, 0, 146)], NOW)?.account).toBe('codex');
+
+    // Active (working) or recently started (<15m) sessions spread burst launches proportionally.
+    const spread = [u('claude2', 0, 6, 72), u('claude', 0, 0, 144), u('codex', 0, 0, 144)];
+    expect(pickFromGroup(group, accounts, spread, NOW)?.account).toBe('claude2');
+    const sC2 = fx.session({ key: 's1', account: 'claude2', harness: 'claude', live: true, status: 'working', startedAt: NOW - 30 * 60_000 });
+    expect(pickFromGroup(group, accounts, spread, NOW, null, null, [fx.lane({ id: '/r', sessions: [sC2] })])?.account).toBe('claude');
+    const sC1 = fx.session({ key: 's2', account: 'claude', harness: 'claude', live: true, status: 'idle', startedAt: NOW - 5 * 60_000 });
+    expect(pickFromGroup(group, accounts, spread, NOW, null, null, [fx.lane({ id: '/r', sessions: [sC2, sC1] })])?.account).toBe('codex');
+    const sCx = fx.session({ key: 's3', account: 'codex', harness: 'codex', live: true, status: 'idle', startedAt: NOW - 2 * 60_000 });
+    expect(pickFromGroup(group, accounts, spread, NOW, null, null, [fx.lane({ id: '/r', sessions: [sC2, sC1, sCx] })])?.account).toBe('claude2');
+    const oldIdle = fx.session({ key: 's4', account: 'claude2', harness: 'claude', live: true, status: 'idle', startedAt: NOW - 20 * 60_000 });
+    expect(pickFromGroup(group, accounts, spread, NOW, null, null, [fx.lane({ id: '/r', sessions: [oldIdle] })])?.account).toBe('claude2');
+
+    // Exact ties break by least-recently-started.
+    const tied = [u('claude', 0, 0, 144), u('codex', 0, 0, 144)];
+    const olderLane = [fx.lane({ id: '/r', sessions: [fx.session({ key: 's5', account: 'claude', harness: 'claude', startedAt: NOW - 60 * 60_000 })] })];
+    expect(pickFromGroup(group, accounts, tied, NOW, null, null, olderLane)?.account).toBe('codex');
+
+    // Unstarted rolling weekly pool (resetsAt: null, 0%) assumes 7d and enters rotation.
+    const unstarted = fx.usage({ account: 'codex', harness: 'codex', meters: [fx.meter({ key: 'week', label: 'Week', window: 'Weekly', percent: 0, resetsAt: null })] });
+    expect(pickFromGroup(group, accounts, [u('claude', 0, 20, 150), unstarted], NOW)?.account).toBe('codex');
+
+    // Monthly limits (Cursor) yield early in the month and surge in their final days.
+    const withCursor: RoutingGroup = { ...group, members: [{ account: 'claude' }, { account: 'cursor' }] };
+    const monthly = (hours: number) =>
+      fx.usage({
+        account: 'cursor',
+        harness: 'cursor',
+        meters: [fx.meter({ key: 'model:Cursor', label: 'Cursor', window: 'Monthly, Cursor models', model: 'Cursor', percent: 0, resetsAt: NOW + hours * HOUR })],
+      });
+    expect(pickFromGroup(withCursor, accounts, [u('claude', 0, 0, 144), monthly(16 * 24)], NOW)?.account).toBe('claude');
+    expect(pickFromGroup(withCursor, accounts, [u('claude', 0, 0, 144), monthly(48)], NOW)?.account).toBe('cursor');
+
+    // Buffer and cap protection: clear members lead, then unmeasured; once all are in buffer, least-full wins.
+    expect(pickFromGroup(group, accounts, [u('claude2', 0, 86, 4), u('claude', 0, 50, 144)], NOW)?.account).toBe('claude');
+    expect(pickFromGroup(group, accounts, [u('claude2', 0, 88, 4), u('claude', 0, 86, 144)], NOW)).toMatchObject({ account: 'codex', reason: 'first' });
+    expect(pickFromGroup(group, accounts, [u('claude2', 0, 88, 4), u('claude', 0, 86, 144), u('codex', 0, 89, 144)], NOW)).toMatchObject({ account: 'claude', reason: 'room' });
+
+    // Empty members paces across all enabled accounts equally.
+    const every: RoutingGroup = { ...group, members: [] };
+    expect(pickFromGroup(every, accounts, [u('claude', 0, 30, 144), u('claude2', 0, 30, 144), u('codex', 0, 0, 144)], NOW)?.account).toBe('codex');
+
+    // Multi-model members on the same account isolate active load to their own model.
+    const multi: RoutingGroup = { ...group, members: [{ account: 'claude', model: 'opus' }, { account: 'claude', model: 'sonnet' }] };
+    const opusWorking = [fx.lane({ id: '/r', sessions: [fx.session({ key: 'op', account: 'claude', harness: 'claude', model: 'claude-opus-5-5', live: true, status: 'working', startedAt: NOW - 2 * 60_000 })] })];
+    expect(pickFromGroup(multi, accounts, [u('claude', 0, 10, 144)], NOW, null, null, opusWorking)?.model).toBe('sonnet');
+
+    // `avoid` keeps off the author's harness.
+    expect(pickFromGroup(group, accounts, expiring, NOW, null, 'claude')?.account).toBe('codex');
+
+    // Menu wording describes pace with its reset time, even on a non-first harness via Auto.
+    const picked = pickFromGroup(group, accounts, aligned, NOW)!;
+    expect(groupOptionWords(group, picked, accounts, aligned, [], NOW).detail).toContain('paced · resets');
+    const codexPick = pickFromGroup(group, accounts, [u('codex', 0, 3, 144), u('claude', 0, 5, 146)], NOW)!;
+    expect(autoOptionWords(codexPick, accounts, [u('codex', 0, 3, 144), u('claude', 0, 5, 146)], [], NOW).detail).toContain('paced · resets');
+  });
 });
 

@@ -130,6 +130,8 @@
       await until(function () { return order().join() === [names[1], names[0]].join(); }, 5000, '⌃⌘↓ moving the first down');
 
       // On another strategy they drag the same.
+      button('Pace', form).click();
+      await until(function () { return /burn rate needed to spend/.test(form.textContent); }, 5000, 'what Pace does');
       button('Round robin', form).click();
       await until(function () { return /least-recently-used first/.test(form.textContent); }, 5000, 'what Round robin does');
       held = rows(form)[0];

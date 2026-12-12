@@ -16,6 +16,7 @@ import type { PaneProps } from './shared';
 
 const ROUTING_STRATEGIES: { id: RoutingStrategy; label: string; says: string }[] = [
   { id: 'usage', label: 'Most room', says: 'Picks the account whose weekly limit resets soonest, or that has the most room under its usage cap.' },
+  { id: 'pace', label: 'Pace', says: 'Balances starts by the burn rate needed to spend each account’s remaining room before its reset, factoring in 5-hour headroom and active sessions.' },
   { id: 'alternate-harness', label: 'Alternate harnesses', says: 'Rotates across harnesses (Claude Code, Codex, OpenCode…), picking the least-recently-used harness and the account with the most room in it.' },
   { id: 'round-robin', label: 'Round robin', says: 'Rotates evenly across every roomy account in the group, least-recently-used first.' },
   { id: 'fallback', label: 'Fallback', says: 'Starts on the first account in the order below until it gets within the room kept for running sessions of its usage cap, then the next. Once every one is that close, the one with the most room.' },
