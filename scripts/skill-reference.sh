@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Writes the skill's command reference from the engine binary's --help texts. Run after changing
-# src-tauri/src/cli.rs; a cargo test fails while the file is out of date.
+# src-tauri/crates/engine/src/cli.rs (or cli/*.rs); a cargo test fails while the file is out of date.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 engine="$(scripts/engine.sh)"

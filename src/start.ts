@@ -67,7 +67,7 @@ export function capOf(usageCap?: number | null): number {
 }
 
 /** Where an account's buffer starts: below it, a start there leaves the sessions running on it
- *  their room (start.rs `buffer_line`). */
+ *  their room (start/auto.rs `buffer_line`). */
 function bufferLine(usageCap?: number | null, buffer?: number | null): number {
   return Math.max(0, capOf(usageCap) - (buffer ?? BUFFER));
 }
