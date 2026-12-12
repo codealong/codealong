@@ -260,8 +260,7 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
   // A tab shown from outside the bar (the line over the box) comes into view from its start.
   useLayoutEffect(() => {
     if (tabs.shown > 0) panels.current[tab]?.scrollIntoView({ block: 'start' });
-    // Only as it's asked for: the tab changing on its own moves nothing.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tabs.shown counts external show requests; including tab would scroll on ordinary tab switches
   }, [tabs.shown]);
   // Your review on GitHub, read while its tab shows, and for a draft the agent made.
   const yours = useYourReview(pr, tab === 'review' || pr.autoReview?.stage === 'drafted');
