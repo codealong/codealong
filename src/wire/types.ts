@@ -5200,7 +5200,7 @@ repo: string,
  */
 branch?: string | null, };
 
-export type ScheduleEnded = "stale" | "fresh" | "done" | "gone";
+export type ScheduleEnded = "stale" | "full" | "fresh" | "done" | "gone";
 
 export type ScheduleEvent = "pr-merged" | "checks-failed" | "todo-ready" | "changes";
 

@@ -4,9 +4,9 @@
 //! one session at a time: the first message to it starts one, the rest go to it (once its turn
 //! ends, when it's at work or waiting on you). That session goes on, its harness compacting its
 //! conversation as it fills, and is handed its standing prompt again once it has (bots/prompt.rs
-//! `compacted`). When it's set to go on only so long (`fresh_after`, none for a new bot), or you
-//! start it afresh, or it's marked done, the next message starts another, which goes on from the
-//! notes and is told of the one before it. The one
+//! `compacted`). When its context has grown past `CONTEXT_CAP`, or it's set to go on only so long
+//! (`fresh_after`, none for a new bot), or you start it afresh, or it's marked done, the next
+//! message starts another, which goes on from the notes and is told of the one before it. The one
 //! it took over from is marked done once the new one has shown (runner.rs `retire`), and the bot
 //! keeps a list of them (`Track::was`), so its earlier sessions are a click away and never among
 //! your sessions.
@@ -44,8 +44,16 @@ use crate::schedules::{self, rule::Zone, Fired, Leaving, PastSession, RunRecord,
 use crate::start::Place;
 
 /// How long a new bot's session goes on before the next message starts another: for good, its
-/// harness compacting its conversation as it fills. A bot is set to start afresh only when asked.
+/// harness compacting its conversation as it fills, until its context outgrows `CONTEXT_CAP`. A
+/// bot is set to start afresh after a while only when asked.
 pub const FRESH_AFTER: &str = "";
+/// How much context, in tokens, a bot's session goes on with: once its harness says the latest call
+/// sent more (`Session::context`), the bot's next message starts another session from its notes
+/// (runner.rs `full`), never cutting a turn short. On a model with a million-token window a session
+/// kept for good otherwise runs near full, and every quiet check it makes pays for all of it; one
+/// that compacts sooner never reaches it. The same for every bot, orchestrators too: a bot's
+/// settings are in bots.json, not config.toml, and none asked for another.
+pub const CONTEXT_CAP: u64 = 300_000;
 /// What a bot is named by where a session could be: `bot:security`.
 pub const PREFIX: &str = "bot:";
 const WHAT: &str = "a list of bots";

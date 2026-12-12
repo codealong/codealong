@@ -717,7 +717,7 @@ function withBots(out, opts) {
       folder: home.lane.path, account: '', freshAfter: '1d', quiet: true, paused: !!opts.paused, may: { send: true, start: true, wake: false }, createdAt: now - 21 * day, updatedAt: now - day,
       session: key, n: 14, since: now - 6 * hour, waiting: opts.waiting ? 1 : 0, triggers: ['s-bot-sweep', 's-bot-scan'], nextAt: now + 17 * hour,
       queued: opts.waiting ? { at: now - 20 * min, why: ['Vulnerability scan: Its watch found: GHSA-9q2x'], files: [], todos: [], messages: ['A new advisory showed up: triage it.'] } : undefined,
-      past: [past(13, 30 * hour, 6 * hour, 'stale'), past(12, 50 * hour, 30 * hour, 'fresh')],
+      past: [past(13, 30 * hour, 6 * hour, 'full'), past(12, 50 * hour, 30 * hour, 'fresh')],
       runs: [{ at: now - 14 * min, why: 'Vulnerability scan: Its watch found: GHSA-8m2c', outcome: 'sent', said: 'Sent.', session: key }, { at: now - 6 * hour, why: 'Weekday sweep: 9:00', outcome: 'started', said: 'On claude, opus', session: key }],
       project: home.lane.project, worktree: home.lane.id, notes: notes + 'b-sec/notes.md', notesAt: now - 12 * min,
       // Its status line and its conversation (bots/voice.rs), which `bot_conversation` answers.
@@ -842,7 +842,8 @@ function botSaid(key, now) {
     // Session 13's, which the archive has once 14 took over.
     entry('you', 401, { text: 'Anything due today?' }),
     entry('reply', 400, { session: 'claude:claude:sec-13', n: 13, from: at(401), heard: at(401), text: 'Session 13 kept the triage notes current; nothing is due today.' }),
-    entry('took-over', 360, { text: 'Session 14 took over' }),
+    // Taken over from as session 13 had grown past the context cap (bots/voice.rs `took_over_words`).
+    entry('took-over', 360, { text: 'Session 14 took over: session 13 had grown past 300k tokens of context' }),
     entry('post', 355, { text: 'This week’s sweep: six obligations open, two due within two days. I’ve started a helper on each of those two; the other four have a schedule or a helper on them already. Nothing needs you yet.', about: ['claude:claude:search-filters', 'codex:codex:api-pagination'] }),
     entry('turn', 300, { from: at(301), cause: 'Vulnerability scan', text: 'GHSA-8m2c: not in any lockfile we use.' }),
     entry('turn', 260, { from: at(261), cause: 'Your helper “Check branch protection on every repo”', text: 'It reported 9 of 11 repos done, and it’s still at work.' }),

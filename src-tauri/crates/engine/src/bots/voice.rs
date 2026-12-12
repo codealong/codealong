@@ -378,8 +378,8 @@ pub enum Job {
     /// as the board had it, which a read reads through, though its record's last item can be
     /// earlier (a line that makes no item: Codex's `task_complete`).
     Read { bot: String, key: String, n: u32, from: i64, last: i64, failed: bool },
-    /// Session `key` took over for the bot.
-    TookOver { bot: String, key: String, n: u32, at: i64 },
+    /// Session `key` took over for the bot, said as `text` (`took_over_words`).
+    TookOver { bot: String, key: String, n: u32, at: i64, text: String },
 }
 
 /// Where each bot's session stood at the last look: the engine's side of their conversations.
@@ -415,7 +415,7 @@ impl Voice {
                             self.read.entry(s.key.clone()).or_insert(read);
                         }
                     }
-                    Some((k, _)) if *k != s.key => jobs.push(Job::TookOver { bot: bot.id.clone(), key: s.key.clone(), n: bot.n, at: s.started_at.unwrap_or(s.last_activity) }),
+                    Some((k, _)) if *k != s.key => jobs.push(Job::TookOver { bot: bot.id.clone(), key: s.key.clone(), n: bot.n, at: s.started_at.unwrap_or(s.last_activity), text: took_over_words(board, &bot.id, k, bot.n) }),
                     _ => {}
                 }
                 self.current.insert(bot.id.clone(), (s.key.clone(), bot.n));
@@ -455,6 +455,17 @@ impl Voice {
     }
 }
 
+/// What a bot's conversation says as its session `n` takes over from `before`: why, where the one
+/// before had grown past the context a bot's session goes on with (runner.rs `full`), since nobody
+/// asked for that one; the bot's list of its earlier sessions says why for the rest.
+fn took_over_words(board: &Board, bot: &str, before: &str, n: u32) -> String {
+    let past = board.bots.iter().find(|i| i.bot.id == bot).and_then(|i| i.past.iter().find(|p| p.key == before));
+    match past {
+        Some(p) if p.ended == crate::schedules::Ended::Full => format!("Session {n} took over: session {} had grown past {}k tokens of context", p.n, super::CONTEXT_CAP / 1000),
+        _ => format!("Session {n} took over"),
+    }
+}
+
 /// Does `jobs`, from a worker: reads what each session recorded into its bot's conversation, and
 /// makes a session quiet or not by whether its turns said something to you.
 pub fn run(engine: &crate::engine::Handle, voice: &Mutex<Voice>, jobs: Vec<Job>) {
@@ -464,8 +475,8 @@ pub fn run(engine: &crate::engine::Handle, voice: &Mutex<Voice>, jobs: Vec<Job>)
             Job::Hush { key } => {
                 engine.quiet(vec![key], true);
             }
-            Job::TookOver { bot, key, n, at } => {
-                let entry = Entry { kind: Kind::TookOver, at, session: key, n, text: format!("Session {n} took over"), ..Entry::default() };
+            Job::TookOver { bot, key, n, at, text } => {
+                let entry = Entry { kind: Kind::TookOver, at, session: key, n, text, ..Entry::default() };
                 if let Err(e) = append_in(&support, &bot, &[entry]) {
                     eprintln!("codealong: couldn't note a bot's new session in its conversation: {e:#}");
                 }

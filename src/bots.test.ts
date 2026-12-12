@@ -177,7 +177,7 @@ describe('the helpers a bot’s session may list that Sessions lists nowhere', (
 
 describe('a bot’s earlier sessions', () => {
   it('says why each was taken over from', () => {
-    expect(['stale', 'fresh', 'done', 'gone'].map((ended) => endedWords({ ended: ended as 'stale' }))).toEqual(['gone on long enough', 'started afresh', 'marked done', 'left the board']);
+    expect(['stale', 'full', 'fresh', 'done', 'gone'].map((ended) => endedWords({ ended: ended as 'stale' }))).toEqual(['gone on long enough', 'grew past the context cap', 'started afresh', 'marked done', 'left the board']);
   });
 
   it('tells a helper an earlier one started, which works for the bot now', () => {

@@ -6479,7 +6479,8 @@ new bot whose standing prompt you haven't written yet, it's filled in as an orch
 orchestrator (`bot:northwind-orchestrator`), or Orchestrator (`bot:orchestrator`) for All projects,
 with a compass for its face, the prompt that has it run a tick of the skill's
 `references/orchestrate.md`, its sessions among Codealong's chats, out of sight, compacted as they
-fill (with its notes kept between sessions; starting afresh periodically is optional), and leave only to read, tag and suggest. `codealong orchestrator start [project]` makes
+fill (with its notes kept between sessions, a new one taking over from them past 300k tokens of
+context as for any bot; starting afresh periodically is optional), and leave only to read, tag and suggest. `codealong orchestrator start [project]` makes
 that one from a terminal or an agent (`--bot` has a bot of yours keep watch instead), and `codealong
 bot edit <bot> --watch <project>` (`all` for All projects, `""` for nothing) sets it from the bot's
 side. Nothing keeps watch until you have a bot do it.
@@ -6580,12 +6581,19 @@ sent to it: by the schedules that wake it, by you, by other sessions and by the 
 The bot is what lasts; its session doesn't. The first message to it starts one, the rest go to it
 (while it's at work, or waits on you for something its harness holds, once its turn ends or that's
 answered, as a schedule's runs do; several in one message, or going on with it out of sight when
-it stopped). That session goes on for good, its harness compacting its conversation as it fills:
-once a Claude Code session of a bot's has been compacted, it's handed again what it was told as it
-started (its standing prompt, what it is, where its notes are), which the summary may have cut
-short. Once it has gone on as long as the bot is set to let it (How long a session of it goes on, or
-`--fresh-after`; none for a new bot), is started afresh (`bot fresh`), or is marked done, the
-next message starts another. A new session starts from the standing prompt, then is told what it is
+it stopped). That session goes on, its harness compacting its conversation as it fills: once a
+Claude Code session of a bot's has been compacted, it's handed again what it was told as it started
+(its standing prompt, what it is, where its notes are), which the summary may have cut short. Once
+its context has grown past 300k tokens (as its harness counts its latest call: for Claude Code the
+input, cache-read and cache-write tokens of its last reply, the figure its context meter shows),
+has gone on as long as the bot is set to let it (How long a session of it goes on, or
+`--fresh-after`; none for a new bot), is started afresh (`bot fresh`), or is marked done, the next
+message starts another. The cap is the same for every bot, orchestrators included, and keeps a bot
+on a model with a million-token window from paying for all of it on every quiet check; a session
+whose harness doesn't say how full it is, or that compacts before it gets there, goes on as before.
+The bot's conversation says when a session took over for that reason (Session 5 took over: session
+4 had grown past 300k tokens of context), and its list of earlier sessions says it grew past the
+context cap. A new session starts from the standing prompt, then is told what it is
 (a bot's session that a later one takes over from), where its notes are (`bots/<id>/notes.md`, to
 read first and keep up to date), that what it hands off goes to helpers (`codealong start --helper
 --report`) unless you'll take it up or steer it yourself, when it starts a session of yours and says so,

@@ -120,7 +120,7 @@
     })
     .then(function (face) {
       check('its work shows what wakes it', /Weekday sweep/.test(face.textContent) && /Vulnerability scan/.test(face.textContent), face.textContent.slice(0, 300));
-      check('and the sessions before this one', /Session 13/.test(face.textContent) && /gone on long enough/.test(face.textContent) && /started afresh/.test(face.textContent));
+      check('and the sessions before this one', /Session 13/.test(face.textContent) && /grew past the context cap/.test(face.textContent) && /started afresh/.test(face.textContent));
       all('button', q('.ca-botdlg')).filter(function (b) { return b.textContent.trim() === 'Cancel'; })[0].click();
       return until(function () { return !q('.ca-botdlg'); }, 3000, 'its settings closed');
     })

@@ -97,7 +97,7 @@ fn fire_with(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, track: 
         return Some(Done { record: Some(runner::record(&cause, Outcome::Queued, held.waits(), None)), queued: Some(Some(q)), cleared_next, fired: cause.fired.clone(), ..Done::default() });
     }
     let before = runner::target(board, s, Some(track));
-    let ends = ended(track, before.as_deref(), cause.fresh);
+    let ends = ended(track, before.as_deref(), cause.fresh, before.as_deref().is_some_and(|k| runner::full(board, s, k)));
     let (mut rec, to, queued) = runner::act(engine, board, cfg, s, track, step, &sent, &cause, None, None, support, None);
     if rec.outcome == Outcome::Started {
         rec.ends = ends;
@@ -240,7 +240,7 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
         return Some(Done { record: Some(runner::record(&cause, Outcome::Queued, held.waits(), None)), queued: Some(Some(q)), delivered: true, ..Done::default() });
     }
     let before = runner::target(&board, s, Some(track));
-    let ends = ended(track, before.as_deref(), false);
+    let ends = ended(track, before.as_deref(), false, before.as_deref().is_some_and(|k| runner::full(&board, s, k)));
     let (mut rec, went, _) = runner::act(engine, &board, cfg, s, track, step, &sent, &cause, None, None, &support, None);
     if rec.outcome == Outcome::Started {
         rec.ends = ends;
@@ -267,12 +267,14 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
 }
 
 /// Why the session a bot kept going is taken over from by a new one: none before its first. A new
-/// one starts while one is there only once that one has gone on long enough, or it's started
-/// afresh (runner.rs `step`); with none there, the one it had was marked done or archived.
-fn ended(track: &Track, before: Option<&str>, fresh: bool) -> Option<Ended> {
+/// one starts while one is there only once that one's context has grown past the cap (`full`),
+/// it has gone on long enough, or it's started afresh (runner.rs `step`); with none there, the one
+/// it had was marked done or archived.
+fn ended(track: &Track, before: Option<&str>, fresh: bool, full: bool) -> Option<Ended> {
     track.thread.as_ref()?;
     Some(match (fresh, before) {
         (true, _) => Ended::Fresh,
+        (false, Some(_)) if full => Ended::Full,
         (false, Some(_)) => Ended::Stale,
         (false, None) => Ended::Done,
     })
@@ -505,12 +507,62 @@ mod tests {
         assert!(matches!(jobs.as_slice(), [runner::Job::Deliver { queued, .. }] if queued.messages.len() == 2), "{jobs:?}");
     }
 
+    /// A session grown past the context cap hands over as one started afresh does: the next is told
+    /// of the one before, of the helpers still at work for it, and what waited and what's new, in
+    /// that order, with its notes to read first; the one before goes on the bot's list as having
+    /// grown past the cap; what a helper says to it after goes to the new one; and a question it
+    /// asked you stays open, the bot's conversation being one across its sessions.
+    #[test]
+    fn a_session_grown_past_the_cap_hands_over_what_it_had() {
+        use super::super::voice::{self, Entry, Kind};
+        let dir = crate::fixtures::scratch("bot-full-handover");
+        let bot = super::super::Bot { id: "b-1".into(), slug: "kestrel".into(), name: "Kestrel".into(), prompt: "Watch the deploys.".into(), ..Default::default() };
+        let s = super::super::schedule(&bot);
+        let (old, new) = ("claude:atlas:old", "claude:atlas:new");
+        let grown = crate::model::Session { status: Status::Idle, context: Some(crate::model::ContextUse { used: super::super::CONTEXT_CAP + 50_000, window: Some(1_000_000) }), ..crate::fixtures::session(old) };
+        let helper = crate::model::Session {
+            status: Status::Working,
+            title: "Audit the keys".into(),
+            helper: Some(crate::model::Helper { parent: Some(old.into()), pr: None, report: true, yours: false }),
+            ..crate::fixtures::session("claude:atlas:h")
+        };
+        let board = Board { lanes: vec![crate::fixtures::lane("/r", vec![grown, helper])], ..Board::default() };
+        let track = Track { thread: Some(old.into()), thread_since: Some(1), n: 1, queued: Some(Queued { at: 1, why: vec!["From you".into()], messages: vec!["Check the vault.".into()], ..Queued::default() }), ..Track::default() };
+        assert!(runner::full(&board, &s, old));
+        assert_eq!(ended(&track, Some(old), false, runner::full(&board, &s, old)), Some(Ended::Full));
+
+        let text = start_prompt(&board, &Config::default(), &s, &track, &wake_messages(&track, &[], &["And the keys.".into()]), &dir);
+        assert!(text.starts_with("Watch the deploys."), "{text}");
+        assert!(text.contains(&format!("your notes, {}:", super::super::folder_in(&dir, "b-1").join("notes.md").display())), "{text}");
+        assert!(text.contains("in its session 2.") && text.contains(&format!("Session 1 came before you ({old})")), "{text}");
+        assert!(text.contains("Still at work for you, and reporting to you: “Audit the keys” (claude:atlas:h)."), "{text}");
+        assert!(text.ends_with("Check the vault.\n\nAnd the keys."), "what waited, then what's new: {text}");
+
+        // Once the new one shows (runner.rs `apply`), the old one is its bot's earlier session.
+        let mut t = track.clone();
+        schedules::took_over(&mut t, new, Some(Ended::Full), 2);
+        t.thread = Some(new.into());
+        assert_eq!((t.n, t.was.len(), t.was[0].key.as_str(), t.was[0].ended), (2, 1, old, Ended::Full));
+        let runs = schedules::Runs { of: [("b-1".to_string(), t)].into(), ..Default::default() };
+        let bots = super::super::File { bots: vec![bot] };
+        assert_eq!(super::super::successor(&bots, &runs, old).as_deref(), Some(new), "a helper's report to the old one goes to the new");
+        assert!(super::super::sessions(&bots, &runs)[new].current && !super::super::sessions(&bots, &runs)[old].current);
+
+        // What it asked you before it was taken over from is still open.
+        let ask = Entry { kind: Kind::Ask, id: "ask-1".into(), at: 10, session: old.into(), n: 1, text: "Roll back the deploy?".into(), choices: vec!["Yes".into(), "No".into()], ..Entry::default() };
+        let took = Entry { kind: Kind::TookOver, at: 20, session: new.into(), n: 2, text: "Session 2 took over: session 1 had grown past 300k tokens of context".into(), ..Entry::default() };
+        voice::append_in(&dir, "b-1", &[ask, took]).unwrap();
+        assert_eq!(voice::open_asks(&voice::read_in(&dir, "b-1")).iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["ask-1"]);
+    }
+
     #[test]
     fn a_new_session_takes_over_for_why_the_one_before_ended() {
         let had = Track { thread: Some("k".into()), ..Track::default() };
-        assert_eq!(ended(&had, Some("k"), true), Some(Ended::Fresh));
-        assert_eq!(ended(&had, Some("k"), false), Some(Ended::Stale));
-        assert_eq!(ended(&had, None, false), Some(Ended::Done));
-        assert_eq!(ended(&Track::default(), None, false), None, "its first has none before it");
+        assert_eq!(ended(&had, Some("k"), true, false), Some(Ended::Fresh));
+        assert_eq!(ended(&had, Some("k"), true, true), Some(Ended::Fresh), "started afresh by hand, whatever its size");
+        assert_eq!(ended(&had, Some("k"), false, false), Some(Ended::Stale));
+        assert_eq!(ended(&had, Some("k"), false, true), Some(Ended::Full));
+        assert_eq!(ended(&had, None, false, false), Some(Ended::Done));
+        assert_eq!(ended(&Track::default(), None, false, false), None, "its first has none before it");
     }
 }

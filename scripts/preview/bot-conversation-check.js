@@ -54,7 +54,7 @@
         );
         titleEl.textContent = origTitle;
       }
-      check('where another session took over is a line across', /Session 14 took over/.test((q('.ca-botconv-took', log) || {}).textContent || ''));
+      check('where another session took over is a line across, saying why where it outgrew the context cap', /Session 14 took over: session 13 had grown past 300k tokens of context/.test((q('.ca-botconv-took', log) || {}).textContent || ''));
       var saids = all('.ca-botconv-said', log).map(function (s) { return s.textContent; });
       check('what it said to you shows whole', saids.some(function (t) { return /This week’s sweep/.test(t); }) && saids.some(function (t) { return /One: the session-signing key rotation/.test(t); }), saids.join(' | ').slice(0, 300));
       check('what a post is about shows as links to them', all('.ca-botconv-about .ca-sesslink', log).length >= 2, (q('.ca-botconv-about', log) || {}).innerHTML);

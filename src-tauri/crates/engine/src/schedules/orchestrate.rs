@@ -1,8 +1,8 @@
 //! Orchestrators: a bot that keeps watch over your sessions for you, and the schedule that wakes it
 //! to look (`Schedule::orchestrates`), one for a project, and one for All projects that takes every
 //! project without one of its own and the sessions in none (Elsewhere). Its bot (bots/mod.rs,
-//! `bot`) keeps one session going, compacted as it fills (with its notes kept between sessions,
-//! and a periodic fresh start optional), quiet
+//! `bot`) keeps one session going, compacted as it fills (with its notes kept between sessions, a
+//! new one taking over from them past `bots::CONTEXT_CAP`, and a periodic fresh start optional), quiet
 //! unless it asks you something, named as any bot is (`bot:orchestrator`) and doing only what a bot
 //! may. Its schedule (`To::Bot`, `schedule`) wakes it only when something it keeps watch over needs
 //! a look (`Event::Changes`): a session newly waiting on you, a
@@ -79,8 +79,8 @@ const SHARED: &str = "shared:";
 /// How a PR's move is told apart (`found`): one that's yours doesn't wait out the gap either, as
 /// its states in between would go unnoted, and the one it ends at be told against the last.
 const PR_MOVE: &str = "pr:";
-/// How long its session goes on, as a new bot's does (bots/mod.rs `FRESH_AFTER`): for good, its
-/// harness compacting it as it fills, unless it's set to start afresh.
+/// How long its session goes on, as a new bot's does (bots/mod.rs `FRESH_AFTER`): its harness
+/// compacting it as it fills, until it outgrows `bots::CONTEXT_CAP` or it's set to start afresh.
 pub const FRESH_AFTER: &str = crate::bots::FRESH_AFTER;
 
 /// Whether a schedule is an orchestrator that runs: one that's paused or finished keeps watch over
