@@ -80,8 +80,10 @@ lists, a subject each). Adding one:
    - starting (start.rs): `places`, `start_in_terminal`, `runs_in_background` with
      `background_command` and `start_in_background`, `app_link` and `start_in_app`, `models`,
      `takes_model`, `offers_model`, `efforts`, `default_model`, `makes_worktrees`, `isolates`,
-     `setup_worktree`, `teardown`, `forget_worktree`, `before_start`, `app_projects`;
-   - its background jobs' records once they've finished (job_sweep.rs): `finished_jobs`;
+     `setup_worktree`, `teardown`, `before_start`, `app_projects`;
+   - `background_jobs`, where it runs them in a service of its own that keeps their records
+     (`BackgroundJobs`): `forget_worktree` as the worktree one held goes (cleanup.rs), and
+     `finished_jobs` for the sweep of the rest (job_sweep.rs);
    - search (search.rs): `search_files` and `prose` for records that are files of lines, `said`
      for messages kept in a database;
    - the token ledger (ledger.rs): `records_tokens`, then `token_files`, `token_use` and (when

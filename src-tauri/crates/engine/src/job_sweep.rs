@@ -8,11 +8,12 @@
 //!
 //! It looks as the worktrees' sweep does, once an hour and after it (`worktree_sweep::spawn`), and
 //! a job stays (`verdict`):
-//! - while it's at work, which the harness's own list leaves out (`Adapter::finished_jobs`), and
+//! - while it's at work, which the harness's own list leaves out (`BackgroundJobs::finished_jobs`), and
 //!   while a process still runs it, or it's the one this process runs in;
 //! - while its session is on the board and not archived, or is live: one Codealong no longer lists
 //!   is done with. So nothing goes before the board has its account's sessions;
-//! - while another such session works in its scratch folder, which would go from under it;
+//! - while another such session works in its scratch folder, which would go from under it, or a
+//!   terminal with no prompt yet is open in a worktree there;
 //! - while a repository in there has something only it has (`unsaved_in`): an agent may work in a
 //!   clone or a worktree it made beside its other scratch files. A clean clone of what's on a
 //!   remote goes with them;
@@ -57,7 +58,8 @@ fn path() -> PathBuf {
     support_dir().join("finished-jobs.json")
 }
 
-/// A background job that isn't at work, by its harness's record of it (`Adapter::finished_jobs`).
+/// A background job that isn't at work, by its harness's record of it
+/// (`BackgroundJobs::finished_jobs`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Finished {
     /// Its short id, as its harness names it.
@@ -99,15 +101,17 @@ fn has_read(board: &Board, archived: &ArchivedIndex, account: &str) -> bool {
     !board.loading && (board.usage.iter().any(|u| u.account == account) || sessions(board, archived).any(|s| s.account == account))
 }
 
-/// Why `keepers` keep a job of `harness`, when one does. Its session is known by its id alone: a
-/// conversation moved to another account goes on there under the same one.
-fn kept_by(job: &Finished, harness: Harness, keepers: &[&Session]) -> Option<String> {
+/// Why `keepers` keep a job of `harness`, when one does, or a session too new for the board
+/// (`ArchivedIndex::unlisted_running`). Its session is known by its id alone: a conversation moved
+/// to another account goes on there under the same one.
+fn kept_by(job: &Finished, harness: Harness, keepers: &[&Session], archived: &ArchivedIndex) -> Option<String> {
     let own = keepers.iter().find(|s| s.harness == harness && s.id == job.session);
     if let Some(s) = own {
         return Some(if s.archived { format!("its session, “{}”, is live", s.title) } else { format!("its session, “{}”, isn't done", s.title) });
     }
     let inside = |path: &str| cleanup::path_in_worktree(path, &job.folder, Some(&job.folder));
-    keepers.iter().find(|s| inside(&s.cwd) || s.own_worktree.as_deref().is_some_and(inside)).map(|s| format!("“{}” works in its folder", s.title))
+    let works_there = keepers.iter().find(|s| inside(&s.cwd) || s.own_worktree.as_deref().is_some_and(inside)).map(|s| format!("“{}” works in its folder", s.title));
+    works_there.or_else(|| archived.unlisted_running().keys().any(|lane| inside(lane)).then(|| "a terminal is open in its folder".into()))
 }
 
 /// What a job's scratch files at `folder` hold that's nowhere else: a repository with uncommitted
@@ -189,13 +193,14 @@ fn plan(board: &Board, archived: &ArchivedIndex, cfg: &Config, store: &Store, no
     let mut out = Vec::new();
     for account in &cfg.accounts {
         let Some(adapter) = harness::of(account) else { continue };
+        let Some(jobs) = adapter.background_jobs() else { continue };
         let read = has_read(board, archived, &account.name);
-        for job in adapter.finished_jobs(&Ctx { account }) {
+        for job in jobs.finished_jobs(&Ctx { account }) {
             if only.is_some_and(|f| f != job.folder) {
                 continue;
             }
             let verdict = match read {
-                true => verdict(&job, kept_by(&job, adapter.harness(), &keepers), store.kept.get(&*job.folder.to_string_lossy()), wait_ms(cfg), now, &|p| p.exists()),
+                true => verdict(&job, kept_by(&job, adapter.harness(), &keepers, archived), store.kept.get(&*job.folder.to_string_lossy()), wait_ms(cfg), now, &|p| p.exists()),
                 false => Verdict::Stays("its account's sessions aren't on the board".into()),
             };
             out.push(Planned { account: account.name.clone(), job: job.job, session: job.session, changed_at: job.changed, verdict, folder: job.folder, forget: job.forget });
@@ -341,7 +346,7 @@ mod tests {
         let kept = |sessions: Vec<Session>, archived: Vec<Session>| {
             let (board, mut rest) = (board_with(vec![lane("/r", sessions)]), board_with(vec![lane("/r", archived)]));
             let archived = ArchivedIndex::extract(&mut rest);
-            kept_by(&finished("s1"), Harness::Claude, &keepers(&board, &archived))
+            kept_by(&finished("s1"), Harness::Claude, &keepers(&board, &archived), &archived)
         };
         assert_eq!(kept(vec![ended("s1", false)], vec![]).as_deref(), Some("its session, “Title s1”, isn't done"));
         // Archived, it's done with, whether the board still has it or the index does.
@@ -370,10 +375,18 @@ mod tests {
         crate::os::files::symlink(&real, dir.join("linked")).unwrap();
         let job = Finished { folder: real.join("jobs/1df9ebbd"), ..finished("s1") };
         let by_link = dir.join("linked/jobs/1df9ebbd/tmp/kestrel").to_string_lossy().into_owned();
-        let kept = |s: Session| kept_by(&job, Harness::Claude, &[&s]);
+        let kept = |s: Session| kept_by(&job, Harness::Claude, &[&s], &ArchivedIndex::default());
         assert_eq!(kept(Session { cwd: by_link.clone(), ..ended("s2", false) }).as_deref(), Some("“Title s2” works in its folder"));
         assert_eq!(kept(Session { own_worktree: Some(by_link), ..ended("s2", false) }).as_deref(), Some("“Title s2” works in its folder"));
         assert_eq!(kept(Session { cwd: real.join("jobs/0e342c51/tmp").to_string_lossy().into_owned(), ..ended("s2", false) }), None);
+        // A terminal with no prompt yet has no row of its own: the worktree it's in has its count.
+        let opened = |worktree: &str| {
+            let mut archived = ArchivedIndex::default();
+            archived.set_unlisted_running(BTreeMap::from([(real.join(worktree).to_string_lossy().into_owned(), 1)]));
+            kept_by(&job, Harness::Claude, &[], &archived)
+        };
+        assert_eq!(opened("jobs/1df9ebbd/tmp/kestrel").as_deref(), Some("a terminal is open in its folder"));
+        assert_eq!(opened("jobs/0e342c51/tmp/kestrel"), None);
     }
 
     /// Real repositories in a job's scratch folder: work that's nowhere else keeps the job, a

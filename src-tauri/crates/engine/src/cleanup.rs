@@ -17,7 +17,7 @@
 //! down, so that runs as its harness would run it (`Adapter::teardown`). Without one, `git
 //! worktree remove`, never forced, then its branch with `git branch -d`, which keeps a branch with
 //! work merged nowhere. Either way it went when the folder is gone. Then what a background job
-//! that held it keeps of it (`Adapter::forget_worktree`); the job's conversation stays.
+//! that held it keeps of it (`BackgroundJobs::forget_worktree`); the job's conversation stays.
 //!
 //! Delete worktree is the one way past the check (`discard`): you're shown what only the worktree
 //! has (`Plan::lost`, its files and commits by name), and then it goes with them, forced, and its
@@ -250,8 +250,8 @@ pub fn plan(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Conf
     let (hooks, skipped) = teardown(cfg, &main, &path);
     let mut after: Vec<AccountCommand> = Vec::new();
     for account in &cfg.accounts {
-        let Some(adapter) = harness::of(account) else { continue };
-        for command in adapter.forget_worktree(&Ctx { account }, &path) {
+        let Some(jobs) = harness::of(account).and_then(|h| h.background_jobs()) else { continue };
+        for command in jobs.forget_worktree(&Ctx { account }, &path) {
             if !after.contains(&command) {
                 after.push(command);
             }
