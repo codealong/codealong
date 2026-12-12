@@ -175,31 +175,31 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   does. codex-acp 1.13.1 asks "Implement this plan?" with `implement_plan` (allow_once) and
   `revise_plan` (reject_once). Which option each of Codealong's answers gives: `acp/permissions.rs`
   (`pick`, `clears_context`).
-- `@agentclientprotocol/codex-acp` 1.13.1 runs `codex app-server` from the `@openai/codex` it
-  depends on, with `CODEX_HOME` (`codex/mod.rs`, `Acp::launch`). It asks for 0.156.1, which
-  OpenAI's server doesn't offer its newer models to ("not supported when using Codex with a
-  ChatGPT account" — 0.156.1 for GPT-6.2-Astra, 0.169.0 for GPT-6.3-Astra), so the adapters'
-  package.json overrides it to 0.177.3, which 1.13.1 runs (`acp/install.rs` `OVERRIDES`,
-  2026-12-11). A model Codex's own terminal offers and a session in
-  Codealong refuses that way wants a newer override. `CODEX_PATH` would run another Codex
-  instead, which Codealong doesn't set. The session id is the thread id, and the
+- `@agentclientprotocol/codex-acp` 2.14.1 runs `codex app-server` from `@openai/codex` (`^0.177.3`,
+  pinned in `acp/install.rs` `OVERRIDES` to `0.177.3` so older Codex versions don't get refused
+  models — 0.156.1 refused GPT-6.2-Astra on 2026-11-17; 0.169.0 refused GPT-6.3-Astra on
+  2026-12-11), with `CODEX_HOME` (`codex/mod.rs`, `Acp::launch`). A model Codex's own terminal
+  offers and a session in Codealong refuses that way wants a newer override. `CODEX_PATH` would run
+  another Codex instead, which Codealong doesn't set. The session id is the thread id, and the
   rollout is an ordinary one with `originator: "codealong"`. The board gives such a session no
   process; its commands carry the thread's ID in `CODEX_THREAD_ID`, which is how the `codealong`
-  command run there finds its session however it was run (`cli/whoami.rs` `hosted_above`). With `approvals_reviewer =
-  "auto_review"` in config.toml it doesn't ask: its reviewer model decides. It can put a prompt
-  into the running turn, which Codealong uses only for answers to questions Codex asked without
-  waiting on them (`acp/steer.rs`, `codex/aside.rs`): the extension request
-  `_session/steering {sessionId, prompt}` (`turn/steer` underneath), offered in `initialize`'s
-  answer as `_meta.steering.supported` (checked 2026-10-13). Its `outcome` is `injected`,
-  `failed`, or `startedNewTurn` when the turn had ended, a turn it starts itself whose end no
-  answer reports, so `acp.rs` would show it done while it runs, and a queued prompt sent then
-  would start a turn over it; because 1.13.1 drops `_meta` in `parseSessionSteerParams` and
-  ignores `idleBehavior: "promptRequired"`, hosted Send now (`acp::can_steer`, `acp/steer.rs`) is
-  gated to adapters that honor `idleBehavior: "promptRequired"` (`claude-agent-acp`, which returns
-  `promptRequired` when no turn is in flight so Codealong can fall back cleanly without a detached
-  turn). Its `thread/status/changed` comes as a `session_info_update` with
-  `_meta.codex.threadStatus`, which might mark that end (not checked). A `session/prompt` during a
-  turn starts a new turn rather than steering.
+  command run there finds its session however it was run (`cli/whoami.rs` `hosted_above`). With
+  `approvals_reviewer = "auto_review"` in config.toml it doesn't ask: its reviewer model decides.
+  Its `mode` config option offers `read-only`, `workspace-write`, `agent` ("Auto review", default),
+  `agent-full-access`, plus custom permission profiles grouped as `SessionConfigSelectGroup`
+  (`acp/options.rs` `select_options`). It puts a prompt into the running turn via `_session/steering
+  {sessionId, prompt, _meta}` (`turn/steer` underneath), advertised in `initialize` as
+  `_meta.steering.supported: true` (checked 2026-12-12 on 2.14.1 over stdio). Unlike 1.13.1 (which
+  dropped `_meta` and started an untracked `startedNewTurn` when idle), 2.14.1 honors
+  `_meta.steering.idleBehavior = "promptRequired"`, returning `{outcome: "promptRequired", reason:
+  "noRunningTurn"}` when idle or on non-steerable compact/review turns and `{outcome: "injected"}`
+  mid-turn, so hosted Send now (`acp::can_steer`, `acp/steer.rs`) enables it for `codex-acp >=
+  2.14.1` alongside `claude-agent-acp >= 0.81.2`. Its `AsyncQuestionElicitations` sends non-blocking
+  `elicitation/create` forms marked `_meta.codex.delivery: "async"` (and treats `{action: "cancel"}`
+  as a steered cancellation message, or `"accept"` when idle as a detached turn); `acp/permissions.rs`
+  `on_form` refuses those with JSON-RPC `-32601` so `codex-acp` closes them silently and Codealong
+  keeps handling async questions via `codex/aside.rs` + `actions/aside.rs`. A `session/prompt`
+  during a turn starts a new turn rather than steering.
 - `opencode acp` (built in) is a client of OpenCode's service; its ids are the `ses_…` rows.
   Where it's installed and the PATH it gets: `acp.rs` (`adapter_path`).
 - `agy acp` (built in, checked on `agy` 1.5.14–1.5.15, 2026-11-22/23; `antigravity/mod.rs`

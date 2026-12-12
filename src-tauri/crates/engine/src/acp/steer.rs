@@ -1,6 +1,6 @@
 //! A message put into the turn a session Codealong runs is taking, where its agent takes that:
 //! - `_session/steering {sessionId, prompt, _meta}` (`claude-agent-acp` >= 0.81.2 and `codex-acp`
-//!   1.13.1), advertised in `initialize`'s answer as `_meta.steering.supported`, which answers
+//!   >= 2.14.1), advertised in `initialize`'s answer as `_meta.steering.supported`, which answers
 //!   `injected`, `promptRequired` when the turn had already settled (opt-in via
 //!   `_meta.steering.idleBehavior`), `startedNewTurn`, or `failed`; or
 //! - a concurrent `session/prompt` (`agy acp`, since 1.5.0), which injects the prompt into the
@@ -10,11 +10,11 @@
 //!
 //! Hosted Send now (`can_steer`, `steer_now`, `steer_queued`) requires either an adapter that
 //! honors `_meta.steering.idleBehavior = "promptRequired"` (`steer_prompt_required`:
-//! `claude-agent-acp` >= 0.81.2 or explicit `_meta.steering.promptRequired: true`) or concurrent
-//! `session/prompt` steering (`steer_prompt`, `agy acp`), because older `claude-agent-acp` (e.g.
-//! v0.63.0) and `codex-acp` 1.13.1 drop `_meta` and start an untracked detached turn if the
-//! active turn ended before injection. `steer` remains available for Codex async-aside answers
-//! (`actions/aside.rs`).
+//! `claude-agent-acp` >= 0.81.2, `codex-acp` >= 2.14.1, or explicit
+//! `_meta.steering.promptRequired: true`) or concurrent `session/prompt` steering (`steer_prompt`,
+//! `agy acp`), because older `claude-agent-acp` (e.g. v0.63.0) and `codex-acp` (e.g. v1.13.1) drop
+//! `_meta` and start an untracked detached turn if the active turn ended before injection. `steer`
+//! remains available for Codex async-aside answers (`actions/aside.rs`).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -41,6 +41,11 @@ const CLAUDE_AGENT_ACP_NAME: &str = "@agentclientprotocol/claude-agent-acp";
 /// Minimum `claude-agent-acp` semver verified to honor `_meta.steering.idleBehavior =
 /// "promptRequired"` (v0.63.0 ignores `_meta` and starts a detached turn when idle).
 const CLAUDE_PROMPT_REQUIRED_MIN: (u64, u64, u64) = (0, 81, 2);
+/// Managed Codex ACP adapter name in `initialize`'s `agentInfo.name`.
+const CODEX_ACP_NAME: &str = "@agentclientprotocol/codex-acp";
+/// Minimum `codex-acp` semver verified to honor `_meta.steering.idleBehavior =
+/// "promptRequired"` (v1.13.1 drops `_meta` and starts a detached turn when idle).
+const CODEX_PROMPT_REQUIRED_MIN: (u64, u64, u64) = (2, 14, 1);
 /// Synthetic marker recording that `STEERS_PROMPT_REQUIRED` was validated by the version gate
 /// (or explicit `_meta.steering.promptRequired`), distinguishing it on handover from unchecked
 /// `STEERS_PROMPT_REQUIRED: true` cached by older builds.
@@ -83,7 +88,8 @@ pub(super) fn init_steering_caps(init: &Value, caps: &mut Value) {
     let agent_name = init.pointer("/agentInfo/name").and_then(Value::as_str);
     let agent_version = init.pointer("/agentInfo/version").and_then(Value::as_str);
     let claude_verified = agent_name == Some(CLAUDE_AGENT_ACP_NAME) && agent_version.is_some_and(|v| semver_at_least(v, CLAUDE_PROMPT_REQUIRED_MIN));
-    let steers_prompt_required = steers && (claude_verified || init.pointer("/_meta/steering/promptRequired").and_then(Value::as_bool) == Some(true));
+    let codex_verified = agent_name == Some(CODEX_ACP_NAME) && agent_version.is_some_and(|v| semver_at_least(v, CODEX_PROMPT_REQUIRED_MIN));
+    let steers_prompt_required = steers && (claude_verified || codex_verified || init.pointer("/_meta/steering/promptRequired").and_then(Value::as_bool) == Some(true));
     if !steers_prompt_required {
         if let Some(c) = caps.as_object_mut() {
             c.remove(STEERS_PROMPT_REQUIRED);
@@ -108,7 +114,7 @@ pub(super) fn init_steering_caps(init: &Value, caps: &mut Value) {
 /// - Preserves flags already stamped `STEERS_PROMPT_REQUIRED_VERIFIED` by a version-gated build.
 /// - Strips unchecked legacy `STEERS_PROMPT_REQUIRED` flags (e.g. from PR #367 on Claude 0.63.0).
 /// - Grants `STEERS_PROMPT_REQUIRED` only when `STEERS` is true and the managed package stamp
-///   proves `claude-agent-acp >= 0.81.2`.
+///   proves `claude-agent-acp >= 0.81.2` or `codex-acp >= 2.14.1`.
 pub(super) fn migrate_handed_caps(caps: &mut Value, packages: Option<&str>, harness: Option<Harness>, session_keys: &[&str]) {
     if caps.get(STEERS_PROMPT_REQUIRED_VERIFIED).and_then(Value::as_bool) == Some(true) {
         return;
@@ -119,16 +125,21 @@ pub(super) fn migrate_handed_caps(caps: &mut Value, packages: Option<&str>, harn
     if caps.get(STEERS).and_then(Value::as_bool) != Some(true) {
         return;
     }
-    let is_claude = harness == Some(Harness::Claude) || session_keys.iter().any(|k| k.starts_with("claude:"));
-    if !is_claude {
+    let Some((pkg_name, min_ver)) = (if harness == Some(Harness::Claude) || session_keys.iter().any(|k| k.starts_with("claude:")) {
+        Some((CLAUDE_AGENT_ACP_NAME, CLAUDE_PROMPT_REQUIRED_MIN))
+    } else if harness == Some(Harness::Codex) || session_keys.iter().any(|k| k.starts_with("codex:")) {
+        Some((CODEX_ACP_NAME, CODEX_PROMPT_REQUIRED_MIN))
+    } else {
+        None
+    }) else {
         return;
-    }
-    let prefix = format!("{CLAUDE_AGENT_ACP_NAME}@");
+    };
+    let prefix = format!("{pkg_name}@");
     let verified_pkg = packages.is_some_and(|stamp| {
         stamp
             .split(',')
             .filter_map(|p| p.trim().strip_prefix(&prefix))
-            .any(|v| semver_at_least(v, CLAUDE_PROMPT_REQUIRED_MIN))
+            .any(|v| semver_at_least(v, min_ver))
     });
     if verified_pkg {
         if let Some(c) = caps.as_object_mut() {
@@ -1652,8 +1663,12 @@ mod tests {
             "agentInfo": { "name": CLAUDE_AGENT_ACP_NAME, "version": "0.63.0" },
             "_meta": { "steering": { "supported": true } }
         });
-        let codex_init = json!({
-            "agentInfo": { "name": "@agentclientprotocol/codex-acp", "version": "1.13.1" },
+        let codex_113 = json!({
+            "agentInfo": { "name": CODEX_ACP_NAME, "version": "1.13.1" },
+            "_meta": { "steering": { "supported": true } }
+        });
+        let codex_214 = json!({
+            "agentInfo": { "name": CODEX_ACP_NAME, "version": "2.14.1" },
             "_meta": { "steering": { "supported": true } }
         });
         let explicit_init = json!({
@@ -1662,39 +1677,48 @@ mod tests {
         });
         let claude_caps = init_caps(&claude_0114);
         let old_claude_caps = init_caps(&claude_063);
-        let codex_caps = init_caps(&codex_init);
+        let old_codex_caps = init_caps(&codex_113);
+        let codex_caps = init_caps(&codex_214);
         let explicit_caps = init_caps(&explicit_init);
         assert_eq!(claude_caps.get(STEERS_PROMPT_REQUIRED), Some(&Value::Bool(true)));
         assert_eq!(claude_caps.get(STEERS_PROMPT_REQUIRED_VERIFIED), Some(&Value::Bool(true)));
         assert_eq!(old_claude_caps.get(STEERS), Some(&Value::Bool(true)));
         assert_eq!(old_claude_caps.get(STEERS_PROMPT_REQUIRED), None, "v0.63.0 ignores idleBehavior and must not pass");
+        assert_eq!(old_codex_caps.get(STEERS), Some(&Value::Bool(true)));
+        assert_eq!(old_codex_caps.get(STEERS_PROMPT_REQUIRED), None, "codex-acp v1.13.1 drops _meta and must not pass");
         assert_eq!(codex_caps.get(STEERS), Some(&Value::Bool(true)));
-        assert_eq!(codex_caps.get(STEERS_PROMPT_REQUIRED), None);
+        assert_eq!(codex_caps.get(STEERS_PROMPT_REQUIRED), Some(&Value::Bool(true)));
+        assert_eq!(codex_caps.get(STEERS_PROMPT_REQUIRED_VERIFIED), Some(&Value::Bool(true)));
         assert_eq!(explicit_caps.get(STEERS_PROMPT_REQUIRED), Some(&Value::Bool(true)));
         assert_eq!(explicit_caps.get(STEERS_PROMPT_REQUIRED_VERIFIED), Some(&Value::Bool(true)));
 
-        // SemVer precedence & malformed-version rejection: `0.81.2-rc.1` and `0.81.2.1` must fail,
-        // while `0.81.2`, `0.81.2+build`, and `0.81.3-rc.1` pass.
-        for (ver, expected) in [
-            ("0.81.2", true),
-            ("v0.81.2+build.7", true),
-            ("0.81.3-rc.1", true),
-            ("0.81.2-rc.1", false),
-            ("0.81.2-rc.1+build.1", false),
-            ("0.81.2.1", false),
-            ("0.81.2+", false),
-            ("0.81.2-", false),
+        // SemVer precedence & malformed-version rejection for Claude and Codex adapters.
+        for (name, ver, expected) in [
+            (CLAUDE_AGENT_ACP_NAME, "0.81.2", true),
+            (CLAUDE_AGENT_ACP_NAME, "v0.81.2+build.7", true),
+            (CLAUDE_AGENT_ACP_NAME, "0.81.3-rc.1", true),
+            (CLAUDE_AGENT_ACP_NAME, "0.81.2-rc.1", false),
+            (CLAUDE_AGENT_ACP_NAME, "0.81.2-rc.1+build.1", false),
+            (CLAUDE_AGENT_ACP_NAME, "0.81.2.1", false),
+            (CLAUDE_AGENT_ACP_NAME, "0.81.2+", false),
+            (CLAUDE_AGENT_ACP_NAME, "0.81.2-", false),
+            (CODEX_ACP_NAME, "2.14.1", true),
+            (CODEX_ACP_NAME, "v2.14.1+build.3", true),
+            (CODEX_ACP_NAME, "2.15.0-preview.1", true),
+            (CODEX_ACP_NAME, "2.14.1-preview.2", false),
+            (CODEX_ACP_NAME, "2.13.0", false),
+            (CODEX_ACP_NAME, "1.13.1", false),
         ] {
             let caps = init_caps(&json!({
-                "agentInfo": { "name": CLAUDE_AGENT_ACP_NAME, "version": ver },
+                "agentInfo": { "name": name, "version": ver },
                 "_meta": { "steering": { "supported": true } }
             }));
-            assert_eq!(caps.get(STEERS_PROMPT_REQUIRED) == Some(&Value::Bool(true)), expected, "version {ver}");
+            assert_eq!(caps.get(STEERS_PROMPT_REQUIRED) == Some(&Value::Bool(true)), expected, "{name} version {ver}");
         }
 
-        // Codex with a second prompt waiting must not be steerable via hosted Send now, while aside `steer` still works.
+        // Old codex-acp (1.13.1) with a second prompt waiting must not be steerable via hosted Send now, while aside `steer` still works.
         let acct = "test-codex-gate";
-        let (dir, key) = setup(acct, Harness::Codex, &steer_script("startedNewTurn"), codex_caps);
+        let (dir, key) = setup(acct, Harness::Codex, &steer_script("startedNewTurn"), old_codex_caps);
         let (q1, _q2) = {
             let mut st = state();
             let h = st.sessions.get_mut(&key).unwrap();
@@ -1703,11 +1727,51 @@ mod tests {
         assert!(!can_steer(&key));
         assert!(steer_queued(&account(acct, "codex"), &key, &q1.id, None).is_err());
         assert_eq!(state().sessions[&key].queue.len(), 2, "both queued prompts stay untouched");
-        assert!(heard(&dir).is_empty(), "codex-acp must not receive _session/steering from hosted Send now");
+        assert!(heard(&dir).is_empty(), "codex-acp 1.13.1 must not receive _session/steering from hosted Send now");
         assert!(steer(&key, "aside answer").unwrap().is_some());
         assert_eq!(heard(&dir).len(), 1);
         assert!(!heard(&dir)[0].contains("idleBehavior"), "{}", heard(&dir)[0]);
         cleanup(acct, &key, &dir);
+
+        // Verified codex-acp (>= 2.14.1) enables hosted Send now and sends `idleBehavior: "promptRequired"`.
+        let acct_new = "test-codex-214-steer";
+        let (dir_new, key_new) = setup(acct_new, Harness::Codex, &steer_script("injected"), codex_caps.clone());
+        let (cq1, cq2) = {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key_new).unwrap();
+            (queue::enqueue(h, "send now".into(), Some(QueueAuthor::User)), queue::enqueue(h, "stay queued".into(), Some(QueueAuthor::User)))
+        };
+        assert!(can_steer(&key_new));
+        let steered = steer_queued(&account(acct_new, "codex"), &key_new, &cq1.id, None).unwrap();
+        assert_eq!(steered.message, "Sent into the turn it's taking.");
+        assert!(steered.interrupted);
+        let sent: Value = serde_json::from_str(&heard(&dir_new)[0]).unwrap();
+        assert_eq!(sent["method"], "_session/steering");
+        assert_eq!(sent.pointer("/params/_meta/steering/idleBehavior"), Some(&json!("promptRequired")));
+        assert_eq!(sent.pointer("/params/prompt/0/text"), Some(&json!("send now")));
+        let remaining: Vec<String> = state().sessions[&key_new].queue.iter().map(|m| m.id.clone()).collect();
+        assert_eq!(remaining, vec![cq2.id]);
+        cleanup(acct_new, &key_new, &dir_new);
+
+        // Verified codex-acp returning `promptRequired` (e.g. non-steerable compact/review turn or
+        // racing turn end) promotes the message to priority_next without starting a detached turn.
+        let acct_pr = "test-codex-214-prompt-required";
+        let pr_script = r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"_session/steering"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"outcome\":\"promptRequired\",\"reason\":\"noRunningTurn\"}}";; esac; done"#;
+        let (dir_pr, key_pr) = setup(acct_pr, Harness::Codex, pr_script, codex_caps);
+        let (pq1, pq2) = {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key_pr).unwrap();
+            (queue::enqueue(h, "first".into(), Some(QueueAuthor::User)), queue::enqueue(h, "second".into(), Some(QueueAuthor::User)))
+        };
+        let promoted = steer_queued(&account(acct_pr, "codex"), &key_pr, &pq2.id, None).unwrap();
+        assert_eq!(promoted.message, "Sent: its turn had just ended, so it goes next.");
+        assert!(!promoted.interrupted);
+        let st = state();
+        let h = &st.sessions[&key_pr];
+        assert_eq!(h.priority_next.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![pq2.id.as_str()]);
+        assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![pq1.id.as_str()]);
+        drop(st);
+        cleanup(acct_pr, &key_pr, &dir_pr);
     }
 
     #[test]

@@ -3260,6 +3260,15 @@ done
         super::super::steer::migrate_handed_caps(&mut explicit_caps, None, Some(crate::model::Harness::Claude), &[key.as_str()]);
         assert_eq!(explicit_caps.get(super::super::STEERS_PROMPT_REQUIRED), Some(&json!(true)));
 
+        // Codex handover migration: 1.13.1 stays blocked (and strips unchecked legacy flag), 2.14.1 upgrades cleanly.
+        let codex_key = "codex:codex-work:s1";
+        let mut codex_old = json!({ super::super::STEERS: true, super::super::STEERS_PROMPT_REQUIRED: true });
+        super::super::steer::migrate_handed_caps(&mut codex_old, Some("@agentclientprotocol/codex-acp@1.13.1"), Some(crate::model::Harness::Codex), &[codex_key]);
+        assert_eq!(codex_old.get(super::super::STEERS_PROMPT_REQUIRED), None);
+        let mut codex_new = json!({ super::super::STEERS: true });
+        super::super::steer::migrate_handed_caps(&mut codex_new, Some("@agentclientprotocol/codex-acp@2.14.1"), Some(crate::model::Harness::Codex), &[codex_key]);
+        assert_eq!(codex_new.get(super::super::STEERS_PROMPT_REQUIRED), Some(&json!(true)));
+
         state().sessions.remove(&key);
         if let Some(ag) = state().agents.remove(account) {
             let _ = ag.client.notify("test/exit", serde_json::json!({}));
