@@ -6259,7 +6259,8 @@ hibernate_after: number,
 /**
  * The worktree made for a session stays this many days after you mark the session done, so
  * a session that comes back finds it as it was, before the server removes it where nothing
- * in it would be lost (worktree_sweep.rs). 0 removes it as the session is done.
+ * in it would be lost (worktree_sweep.rs). 0 removes it as the session is done. A background
+ * job's record stays as long once it has finished and its session is done (job_sweep.rs).
  */
 keep_done_worktrees: number, 
 /**

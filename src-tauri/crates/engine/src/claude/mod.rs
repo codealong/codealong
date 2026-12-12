@@ -1286,6 +1286,11 @@ impl crate::harness::Adapter for ClaudeCode {
         teardown::jobs_in(&ctx.account.home_path(), path).into_iter().map(|job| teardown::forget(ctx.account, &job)).collect()
     }
 
+    /// What's in `<home>/jobs` (`teardown::finished_jobs`).
+    fn finished_jobs(&self, ctx: &crate::harness::Ctx) -> Vec<crate::job_sweep::Finished> {
+        teardown::finished_jobs(ctx.account)
+    }
+
     /// Trusts the folder for the account (`trust_folder`): Claude Code stops a new session at
     /// its trust prompt in a folder it hasn't trusted, where the default answer quits, and
     /// `--bg` refuses to start there. You chose the folder, as answering the prompt would. A

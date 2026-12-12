@@ -893,7 +893,8 @@ pub struct SessionsCfg {
     pub hibernate_after: u32,
     /// The worktree made for a session stays this many days after you mark the session done, so
     /// a session that comes back finds it as it was, before the server removes it where nothing
-    /// in it would be lost (worktree_sweep.rs). 0 removes it as the session is done.
+    /// in it would be lost (worktree_sweep.rs). 0 removes it as the session is done. A background
+    /// job's record stays as long once it has finished and its session is done (job_sweep.rs).
     #[serde(default = "keep_done_worktrees")]
     pub keep_done_worktrees: u32,
     /// A session the quick panel starts where nothing of its own opens (in the background, in

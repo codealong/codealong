@@ -301,7 +301,8 @@ pub fn start() -> Result<Ctx, String> {
         let sessions = board.lanes.iter().flat_map(|l| &l.sessions).chain(archived.iter().map(|(_, s)| s));
         sessions.filter(|s| s.tasks.iter().any(|t| t.ended_at.is_none())).map(|s| s.key.clone()).collect()
     });
-    // Worktrees Mark as done left for later go once their days are up (worktree_sweep.rs).
+    // Worktrees Mark as done left for later go once their days are up (worktree_sweep.rs), and the
+    // records of background jobs that have finished (job_sweep.rs).
     crate::worktree_sweep::spawn(engine.clone());
     // Sessions waiting to be ended once their turn has, between the boards it publishes.
     agentdone::spawn(engine.clone());

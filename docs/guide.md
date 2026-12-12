@@ -246,6 +246,18 @@ that list, as does another branch checked out in its folder, and marking a sessi
 it back, its days counted again. A removal that fails is a notice.
 `codealong --snapshot --sweep` says what it would do with each now.
 
+Claude Code keeps a record of every background job, and the scratch folder its agent worked in
+(`<config folder>/jobs/<job>`), long after the job has finished, and that can come to many
+gigabytes. So at the same look, Codealong drops each account's finished jobs (done, stopped, failed,
+or left waiting on an answer) with `claude rm <job>`, worktree or none, once the record hasn't
+changed for the same `[sessions] keep_done_worktrees` days and the session is archived, or no longer
+listed in Codealong at all. The conversation stays, and `claude --resume` still lists it. Not a job
+that a process still runs, nor one whose scratch folder another session works in, nor one whose
+worktree is still there, which goes first and takes the record with it. At most 30 go at a look, the
+longest finished first, so months of them take a day or so. One Claude Code refuses to remove is
+tried again a day later, and what went is in the server's log. `codealong --snapshot --sweep` lists
+these too.
+
 Set to At once, a session that holds a worktree made for it has its job stopped or terminal closed
 and the worktree removed after it, as Clean up worktree… does (see [Clean up worktrees](#clean-up-worktrees)),
 unless something in it would be lost: then it stays, and the toast says why ("1 commit on no
@@ -6941,8 +6953,9 @@ started ones are its helpers), where the harness doesn't say, in `origins.json`;
 latest quick-panel starts in each repo went into a new worktree, in `starts.json`; sessions linked to PRs or unlinked from them by hand, the
 PRs nudged or not and the sessions picked as their primary, in `pr-links.json`; worktrees marked
 reusable or not in `worktrees.json`, worktrees Codealong created for sessions in
-`made-worktrees.json`, and done sessions' worktrees waiting for the sweep to remove them in
-`done-worktrees.json`; where each PR's automatic reviews stand in `reviews.json`;
+`made-worktrees.json`, done sessions' worktrees waiting for the sweep to remove them in
+`done-worktrees.json`, and the finished background jobs Claude Code wouldn't remove, with when it
+was last asked, in `finished-jobs.json`; where each PR's automatic reviews stand in `reviews.json`;
 replies suggested for sessions, until the sessions move on, in `suggestions.json`; each session's
 emblem, the emoji a decision model picked or the picture drawn for it, in `emblems.json`; side
 conversations' history (the latest 300) in `sides.json`, throwaway
