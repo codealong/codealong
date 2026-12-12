@@ -375,6 +375,10 @@ impl crate::harness::Adapter for Aside {
         transcript::tool_output(&ctx.account.home_path(), &session.id, cursor, n)
     }
 
+    fn conversation_at(&self, ctx: &Ctx, session: &Session, cursor: u64) -> Result<Vec<crate::transcript::Item>> {
+        transcript::items_at(&ctx.account.home_path(), &session.key, &session.id, cursor)
+    }
+
     fn targets(&self, s: &Session, o: &Opens) -> Vec<Target> {
         vec![o.way(s, "aside", "app", "Open in Aside".into(), format!("{} · the browser window for this session", o.who), true, false)]
     }

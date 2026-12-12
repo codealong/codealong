@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Result};
 use serde_json::Value;
 
-use crate::transcript::{clip_input, clip_output_to, file_newer, file_page, file_tool_output, item, Item, Page, FULL_OUTPUT_MAX, OUTPUT_MAX};
+use crate::transcript::{clip_input, clip_output_to, file_at, file_newer, file_page, file_tool_output, item, Item, Page, FULL_OUTPUT_MAX, OUTPUT_MAX};
 use crate::util::{code, one_line, truncate};
 
 use super::db;
@@ -59,6 +59,17 @@ pub fn page(home: &Path, key: &str, id: &str, before: Option<u64>, limit: usize)
         bail!("No transcript found for Aside session {id}.");
     }
     Ok(turns_page(&turns, before, limit))
+}
+
+/// Reads items at `cursor` from `messages.jsonl`, or matching `cursor` in `session_turns` /
+/// retained turns when an ephemeral session has no JSONL file on disk.
+pub fn items_at(home: &Path, key: &str, id: &str, cursor: u64) -> Result<Vec<Item>> {
+    if let Some(path) = find(home, id) {
+        return file_at(&path, line_items, cursor);
+    }
+    let turns = db::read_turns(home, id);
+    let turns = if turns.is_empty() { super::retained_turns(key) } else { turns };
+    Ok(turns_items(&turns).into_iter().filter(|i| i.cursor == cursor).collect())
 }
 
 /// Reads items written after `after`.

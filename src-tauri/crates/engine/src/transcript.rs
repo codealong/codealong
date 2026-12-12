@@ -1647,6 +1647,46 @@ mod tests {
         let at_items = file_at(&rollout, crate::codex::conversation_items, it.cursor).unwrap();
         let found = at_items.into_iter().find(|i| i.n == it.n).unwrap();
         assert_eq!(crate::sentfile::linked_files(&found.text), expected);
+
+        // Full `page_with` -> `sent_at` round-trip through adapter dispatch (covering Aside JSONL).
+        let aside_home = dir.join("aside-home");
+        let sid = "aside-sent-1";
+        let sdir = aside_home.join("sessions").join(format!("2026-12-12_{sid}"));
+        std::fs::create_dir_all(&sdir).unwrap();
+        let msg = serde_json::json!({
+            "timestamp": 1_797_112_000_000i64,
+            "role": "assistant",
+            "content": [{ "type": "text", "text": reply }],
+        })
+        .to_string();
+        std::fs::write(sdir.join("messages.jsonl"), format!("{msg}\n")).unwrap();
+
+        let key = Session::key_for(crate::model::Harness::Aside, "aside-test", sid);
+        let session = Session::new(crate::model::Harness::Aside, "aside-test", sid);
+        let lane = crate::model::Lane { sessions: vec![session], ..crate::model::Lane::new("/tmp/northwind", "Northwind", "app") };
+        let board = Board { lanes: vec![lane], ..Board::default() };
+        let archived = crate::archived::ArchivedIndex::default();
+        let mut cfg = Config::default();
+        cfg.accounts.push(crate::config::AccountCfg {
+            name: "aside-test".into(),
+            harness: "aside".into(),
+            home: aside_home.to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+            effort: None,
+        });
+
+        let aside_page = page_with(&board, &archived, &cfg, &key, None, 20, |_| Ok(())).unwrap();
+        assert_eq!(aside_page.items.len(), 1);
+        let aside_it = &aside_page.items[0];
+        assert_eq!(aside_it.sent.as_ref().map(|s| s.files.clone()), Some(expected.clone()));
+        assert_eq!(sent_at(&board, &archived, &cfg, &key, (aside_it.cursor, aside_it.n), |_| Ok(())).unwrap(), expected);
     }
 
     #[test]
