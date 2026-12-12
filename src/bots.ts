@@ -327,6 +327,8 @@ export function endedWords(p: Pick<SchedulePastSession, 'ended'>): string {
   switch (p.ended) {
     case 'stale':
       return 'gone on long enough';
+    case 'full':
+      return 'grew past the context cap';
     case 'fresh':
       return 'started afresh';
     case 'done':

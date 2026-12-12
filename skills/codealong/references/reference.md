@@ -97,14 +97,14 @@ Commands:
                 after and how), notes it keeps between its sessions, and the schedules
                 that wake it (`schedule add --to-bot`). It has one session at a time:
                 what's sent to it goes to that session (once its turn ends, if it's
-                busy), compacted as it fills by default, and once started afresh (or
-                after `--fresh-after`, when set), the next message starts another, which
-                goes on from its notes and is told of the one before. Its earlier
-                sessions are archived, listed under it in the app; helpers an earlier
-                one started report to the one it has now. A session of a bot's may start
-                helpers and message sessions where its bot lets it, and never merges,
-                reviews, archives or removes worktrees. `session send bot:<slug>` writes
-                to one, as `bot send` does
+                busy), compacted as it fills by default, and once its context has grown
+                past 300k tokens or it's started afresh (or after `--fresh-after`, when
+                set), the next message starts another, which goes on from its notes and
+                is told of the one before. Its earlier sessions are archived, listed
+                under it in the app; helpers an earlier one started report to the one it
+                has now. A session of a bot's may start helpers and message sessions
+                where its bot lets it, and never merges, reviews, archives or removes
+                worktrees. `session send bot:<slug>` writes to one, as `bot send` does
   orchestrator  Orchestrators: a bot that keeps watch over your sessions for you
                 (`bot:orchestrator` or `bot:<project>-orchestrator` when that name is
                 free; `orchestrator list` gives each one's), one for a project and one
@@ -115,7 +115,8 @@ Commands:
                 one worktree), and it reads it, tags it and suggests replies, as the
                 codealong skill's references/orchestrate.md says; nothing runs while
                 nothing changes. Its session is quiet unless it asks you something,
-                compacted as it fills by default with its notes kept between sessions,
+                compacted as it fills by default with its notes kept between sessions
+                (past 300k tokens of context, the next look starts another from them),
                 and shown in the Bots band at the top of its project's Sessions.
                 `orchestrator list` names its bot and its schedule: `bot show` has the
                 bot, and `schedule show` the schedule that wakes it, with its runs
@@ -2422,13 +2423,13 @@ Bots: an agent Codealong keeps going for your user under a name of its own
 (`bot:security`), with a standing prompt (who it is, what it looks after and how), notes
 it keeps between its sessions, and the schedules that wake it (`schedule add --to-bot`).
 It has one session at a time: what's sent to it goes to that session (once its turn
-ends, if it's busy), compacted as it fills by default, and once started afresh (or after
-`--fresh-after`, when set), the next message starts another, which goes on from its
-notes and is told of the one before. Its earlier sessions are archived, listed under it
-in the app; helpers an earlier one started report to the one it has now. A session of a
-bot's may start helpers and message sessions where its bot lets it, and never merges,
-reviews, archives or removes worktrees. `session send bot:<slug>` writes to one, as `bot
-send` does
+ends, if it's busy), compacted as it fills by default, and once its context has grown
+past 300k tokens or it's started afresh (or after `--fresh-after`, when set), the next
+message starts another, which goes on from its notes and is told of the one before. Its
+earlier sessions are archived, listed under it in the app; helpers an earlier one
+started report to the one it has now. A session of a bot's may start helpers and message
+sessions where its bot lets it, and never merges, reviews, archives or removes
+worktrees. `session send bot:<slug>` writes to one, as `bot send` does
 
 Usage: codealong bot [OPTIONS] <COMMAND>
 
@@ -2443,8 +2444,9 @@ Commands:
           prompt (--prompt or --prompt-file): who it is, what it looks after and how,
           what each of its sessions starts from. Its sessions start in the worktree
           you're in (--worktree for another, --chat for none), are quiet, and go on in
-          one session that's compacted as it fills, unless --fresh-after says how long
-          one goes on before the next takes over from its notes. Wake it with schedules
+          one session that's compacted as it fills until its context grows past 300k
+          tokens, when the next message starts another from its notes, as it does sooner
+          where --fresh-after says how long one goes on. Wake it with schedules
           (`schedule add --to-bot <bot>`), or write to it (`bot send`). Made by an
           agent, it's that agent's. Prints it
   edit    Change a bot in place: it keeps its id, its sessions and its notes. Only
@@ -2562,10 +2564,11 @@ A new bot: an agent Codealong keeps going for your user under a name of its own
 (`bot:security`), one session at a time. Give it a name and a standing prompt (--prompt
 or --prompt-file): who it is, what it looks after and how, what each of its sessions
 starts from. Its sessions start in the worktree you're in (--worktree for another,
---chat for none), are quiet, and go on in one session that's compacted as it fills,
-unless --fresh-after says how long one goes on before the next takes over from its
-notes. Wake it with schedules (`schedule add --to-bot <bot>`), or write to it (`bot
-send`). Made by an agent, it's that agent's. Prints it
+--chat for none), are quiet, and go on in one session that's compacted as it fills until
+its context grows past 300k tokens, when the next message starts another from its notes,
+as it does sooner where --fresh-after says how long one goes on. Wake it with schedules
+(`schedule add --to-bot <bot>`), or write to it (`bot send`). Made by an agent, it's
+that agent's. Prints it
 
 Usage: codealong bot add [OPTIONS] <NAME>
 
@@ -2639,7 +2642,8 @@ Options:
       --fresh-after <FRESH_AFTER>
           Once its session started this long ago (`1d`, `12h`), the next message starts
           another, from its notes; empty for never (a new bot's), its session compacted
-          as it fills
+          as it fills. Past 300k tokens of context, the next message starts another all
+          the same
 
       --quiet[=<YES|NO>]
           Its sessions are quiet (a new bot's are): a turn they end isn't Your turn, so
@@ -2759,7 +2763,8 @@ Options:
       --fresh-after <FRESH_AFTER>
           Once its session started this long ago (`1d`, `12h`), the next message starts
           another, from its notes; empty for never (a new bot's), its session compacted
-          as it fills
+          as it fills. Past 300k tokens of context, the next message starts another all
+          the same
 
       --quiet[=<YES|NO>]
           Its sessions are quiet (a new bot's are): a turn they end isn't Your turn, so
@@ -3196,10 +3201,11 @@ needs a look (a session newly waiting on you, a PR approved, sent back or failin
 checks where no session of its own is told, two agents in one worktree), and it reads
 it, tags it and suggests replies, as the codealong skill's references/orchestrate.md
 says; nothing runs while nothing changes. Its session is quiet unless it asks you
-something, compacted as it fills by default with its notes kept between sessions, and
-shown in the Bots band at the top of its project's Sessions. `orchestrator list` names
-its bot and its schedule: `bot show` has the bot, and `schedule show` the schedule that
-wakes it, with its runs
+something, compacted as it fills by default with its notes kept between sessions (past
+300k tokens of context, the next look starts another from them), and shown in the Bots
+band at the top of its project's Sessions. `orchestrator list` names its bot and its
+schedule: `bot show` has the bot, and `schedule show` the schedule that wakes it, with
+its runs
 
 Usage: codealong orchestrator [OPTIONS] <COMMAND>
 

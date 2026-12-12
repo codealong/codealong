@@ -437,7 +437,7 @@ and swap (`--kill` ends them).
 A bot is Codealong's way to coordinate ongoing or scheduled work under a name of its own (`bot:security`):
 a standing prompt, notes kept between its sessions, a conversation of its own apart from its sessions' records, and schedules that wake it (`codealong bot
 list|show|add|edit|pause|resume|fresh|send|notes|remove|say|ask|asks|status`; users can also attach an existing session under a bot with `bot attach`). It keeps one session going at a time,
-compacted as it fills (or a new one takes over when started afresh, or after `--fresh-after` if set). When your first prompt says you're one of
+compacted as it fills (a new one takes over from its notes once its context has grown past 300k tokens, when started afresh, or after `--fresh-after` if set). When your first prompt says you're one of
 Codealong's bots: read your notes first and keep them up to date as you go, since the next session
 starts from them; hand work off to helpers by default, with `--helper --report` (*Helpers*: they report to
 whichever session of the bot's is current, and your user sees one only when it needs them), and start

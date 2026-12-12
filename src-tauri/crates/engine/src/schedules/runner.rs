@@ -1441,12 +1441,12 @@ fn step_in(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Tra
     let key = match s.run.to {
         To::New => None,
         To::Thread => match target(board, s, Some(track)) {
-            // A session kept going (a bot's, a thread's) that has gone on long
-            // enough is taken over from once its turn has ended: while it's at work or waiting on
-            // you, the run waits for it, so nothing it asked you is put away unanswered and no turn
-            // is cut short.
+            // A session kept going (a bot's, a thread's) that has gone on long enough, or a bot's
+            // whose context has grown past the cap, is taken over from once its turn has ended:
+            // while it's at work or waiting on you, the run waits for it, so nothing it asked you
+            // is put away unanswered and no turn is cut short.
             Some(k) if busy(board, &k) => Some(k),
-            k => k.filter(|_| !stale(s, track, now)),
+            k => k.filter(|k| !stale(s, track, now) && !full(board, s, k)),
         },
         To::Bot => return Step::Bot { bot: s.run.bot.clone() },
         To::Session => match target(board, s, Some(track)) {
@@ -1787,6 +1787,14 @@ pub(crate) fn thread_after(s: &Schedule, to: &Option<String>) -> Option<Option<S
 pub(crate) fn stale(s: &Schedule, track: &Track, now: i64) -> bool {
     let Some(after) = duration_ms(&s.run.fresh_after) else { return false };
     track.thread_since.is_some_and(|since| now - since >= after)
+}
+
+/// Whether a bot's session `key` has grown past the context a bot's session goes on with
+/// (`bots::CONTEXT_CAP`), as its harness counts its latest call (`Session::context`), so the next
+/// run starts a new one from its notes. A harness that doesn't say how full a session is leaves it
+/// be; so does any schedule but a bot's, which has no notes to go on from.
+pub(crate) fn full(board: &Board, s: &Schedule, key: &str) -> bool {
+    hands_over(s) && board.session(key).and_then(|(_, x)| x.context).is_some_and(|c| c.used > crate::bots::CONTEXT_CAP)
 }
 
 /// The todos a run's for, which a new session is linked to and told of.
@@ -2507,6 +2515,39 @@ mod tests {
         // Not a day on, it's sent to.
         let lately = Track { thread_since: Some(now - 1000), ..track.clone() };
         assert!(matches!(step_in(&on(Status::Idle), &atlas(), &s, &lately, "Look", &[], now, std::path::Path::new(HOME)), Step::Send { key } if key == "k"));
+    }
+
+    /// A bot's session whose context has grown past the cap is taken over from on the bot's next
+    /// message, once its turn has ended, however recently it started; one under the cap, one whose
+    /// harness says nothing of its context, and another schedule's thread are sent to as before.
+    #[test]
+    fn a_bots_session_grown_past_the_context_cap_is_taken_over_from_on_its_next_message() {
+        let bot = Schedule { bot: Some("northwind-watch".into()), run: Run { to: To::Thread, account: "atlas".into(), place: Some(Place::Terminal), prompt: "Look".into(), ..Run::default() }, ..schedule("b-1", When::Fired) };
+        let now = 10 * DAY_MS;
+        // Started a minute ago: only its size takes it over.
+        let track = Track { thread: Some("k".into()), thread_since: Some(now - 60_000), ..armed(1) };
+        let on = |status: Status, used: Option<u64>| Board {
+            lanes: vec![lane("/r", vec![Session { status, account: "atlas".into(), context: used.map(|used| crate::model::ContextUse { used, window: Some(1_000_000) }), ..session("k") }])],
+            ..board()
+        };
+        let step_on = |s: &Schedule, b: &Board| step_in(b, &atlas(), s, &track, "Look", &[], now, std::path::Path::new(HOME));
+        let over = Some(crate::bots::CONTEXT_CAP + 1);
+        // Mid-turn, or waiting on you: what's sent waits for that turn, never cutting it short.
+        assert!(matches!(step_on(&bot, &on(Status::Working, over)), Step::Wait { key, needs_you: false } if key == "k"));
+        assert!(matches!(step_on(&bot, &on(Status::Needs, over)), Step::Wait { key, needs_you: true } if key == "k"));
+        assert!(full(&on(Status::Working, over), &bot, "k"), "past the cap all the same: the turn's end hands it over");
+        // Its turn over, the next message starts a new session.
+        assert!(matches!(step_on(&bot, &on(Status::Idle, over)), Step::Start { .. }), "{:?}", step_on(&bot, &on(Status::Idle, over)));
+        // At the cap or under it, it goes on.
+        for used in [Some(crate::bots::CONTEXT_CAP), Some(120_000)] {
+            assert!(matches!(step_on(&bot, &on(Status::Idle, used)), Step::Send { key } if key == "k"), "{used:?}");
+        }
+        // A harness that doesn't say how full its session is leaves the bot as it is.
+        assert!(matches!(step_on(&bot, &on(Status::Idle, None)), Step::Send { key } if key == "k"));
+        assert!(!full(&on(Status::Idle, None), &bot, "k"));
+        // A thread schedule, which has no notes to go on from, keeps its session whatever its size.
+        let thread = Schedule { bot: None, ..bot.clone() };
+        assert!(matches!(step_on(&thread, &on(Status::Idle, over)), Step::Send { key } if key == "k"));
     }
 
     #[test]

@@ -150,7 +150,7 @@ fn a_look_reads_a_bots_session_as_its_turns_end_and_notes_one_taking_over() {
     v.looked("k1", Some(4_000));
     // Another session takes over.
     let jobs = v.due(&board(vec![bot_session("k2", 2, Status::Unread, 5_000)]), |_, _, _| Known::New, |_| None);
-    assert_eq!(jobs[0], Job::TookOver { bot: "b-1".into(), key: "k2".into(), n: 2, at: 5_000 });
+    assert_eq!(jobs[0], Job::TookOver { bot: "b-1".into(), key: "k2".into(), n: 2, at: 5_000, text: "Session 2 took over".into() });
     assert!(matches!(&jobs[1], Job::Read { key, from: 0, n: 2, .. } if key == "k2"), "{jobs:?}");
     // After a restart, the log says which session it last had.
     let mut after = Voice::default();
@@ -160,6 +160,28 @@ fn a_look_reads_a_bots_session_as_its_turns_end_and_notes_one_taking_over() {
     let mut earlier = bot_session("k0", 0, Status::Unread, 9_000);
     earlier.bot.as_mut().unwrap().current = false;
     assert!(Voice::default().due(&board(vec![earlier, crate::fixtures::session("plain")]), new_here, |_| None).is_empty());
+}
+
+/// A session that takes over because the one before had grown past the context cap says so in the
+/// bot's conversation, which nobody would otherwise know of; other reasons are on its list of
+/// earlier sessions, and a line that's always been plain stays so.
+#[test]
+fn a_session_taking_over_from_one_grown_past_the_cap_says_so() {
+    let past = |ended: crate::schedules::Ended| crate::schedules::PastSession { key: "k1".into(), n: 1, ended, ..Default::default() };
+    let on = |ended: crate::schedules::Ended| Board {
+        bots: vec![crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), ..Default::default() }, past: vec![past(ended)], ..Default::default() }],
+        ..board(vec![bot_session("k2", 2, Status::Working, 5_000)])
+    };
+    let said = |b: &Board| match Voice::default().due(b, |_, _, _| Known::New, |_| Some(("k1".into(), 1))).first() {
+        Some(Job::TookOver { text, .. }) => text.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(said(&on(crate::schedules::Ended::Full)), "Session 2 took over: session 1 had grown past 300k tokens of context");
+    for ended in [crate::schedules::Ended::Stale, crate::schedules::Ended::Fresh, crate::schedules::Ended::Done] {
+        assert_eq!(said(&on(ended)), "Session 2 took over", "{ended:?}");
+    }
+    // A board whose bots haven't caught up with the session says nothing of why.
+    assert_eq!(said(&board(vec![bot_session("k2", 2, Status::Working, 5_000)])), "Session 2 took over");
 }
 
 #[test]

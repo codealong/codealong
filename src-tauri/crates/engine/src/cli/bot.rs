@@ -18,7 +18,7 @@ pub(super) enum BotCmd {
     List,
     /// One bot in full: its standing prompt, where its sessions start, the session it keeps going and the ones before it, the schedules that wake it, and what came of what was sent to it lately.
     Show { bot: String },
-    /// A new bot: an agent Codealong keeps going for your user under a name of its own (`bot:security`), one session at a time. Give it a name and a standing prompt (--prompt or --prompt-file): who it is, what it looks after and how, what each of its sessions starts from. Its sessions start in the worktree you're in (--worktree for another, --chat for none), are quiet, and go on in one session that's compacted as it fills, unless --fresh-after says how long one goes on before the next takes over from its notes. Wake it with schedules (`schedule add --to-bot <bot>`), or write to it (`bot send`). Made by an agent, it's that agent's. Prints it.
+    /// A new bot: an agent Codealong keeps going for your user under a name of its own (`bot:security`), one session at a time. Give it a name and a standing prompt (--prompt or --prompt-file): who it is, what it looks after and how, what each of its sessions starts from. Its sessions start in the worktree you're in (--worktree for another, --chat for none), are quiet, and go on in one session that's compacted as it fills until its context grows past 300k tokens, when the next message starts another from its notes, as it does sooner where --fresh-after says how long one goes on. Wake it with schedules (`schedule add --to-bot <bot>`), or write to it (`bot send`). Made by an agent, it's that agent's. Prints it.
     Add(BotAddArgs),
     /// Change a bot in place: it keeps its id, its sessions and its notes. Only what's given changes; a yes-or-no option is turned off with `=no` (`--quiet=no`). Prints it.
     Edit(BotEditArgs),
@@ -162,7 +162,7 @@ pub(super) struct BotOptions {
     /// Where its sessions run. Without it, or empty, out of sight, as a helper's.
     #[arg(long = "in", value_parser = OrNone(clap::builder::PossibleValuesParser::new(PlaceArg::value_variants().iter().filter_map(ValueEnum::to_possible_value))))]
     pub(super) place: Option<String>,
-    /// Once its session started this long ago (`1d`, `12h`), the next message starts another, from its notes; empty for never (a new bot's), its session compacted as it fills.
+    /// Once its session started this long ago (`1d`, `12h`), the next message starts another, from its notes; empty for never (a new bot's), its session compacted as it fills. Past 300k tokens of context, the next message starts another all the same.
     #[arg(long)]
     pub(super) fresh_after: Option<String>,
     /// Its sessions are quiet (a new bot's are): a turn they end isn't Your turn, so it shows only when it asks your user something.
@@ -519,8 +519,8 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
         starts.push_str("; quiet");
     }
     match b.fresh_after.trim() {
-        "" => starts.push_str("; one session for good, compacted as it fills"),
-        after => starts.push_str(&format!("; a new session after {after}")),
+        "" => starts.push_str(&format!("; one session, compacted as it fills, a new one past {}k tokens of context", bots::CONTEXT_CAP / 1000)),
+        after => starts.push_str(&format!("; a new session after {after} or past {}k tokens of context", bots::CONTEXT_CAP / 1000)),
     }
     println!("{starts}");
     let may: Vec<&str> = [(b.may.start, "start sessions"), (b.may.send, "message sessions"), (b.wakes(), "resume stopped sessions and message ones that skip permission prompts as you")].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).collect();
@@ -555,6 +555,7 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
         for p in &item.past {
             let why = match p.ended {
                 Ended::Stale => "gone on long enough",
+                Ended::Full => "grew past the context cap",
                 Ended::Fresh => "started afresh",
                 Ended::Done => "marked done",
                 Ended::Gone => "left the board",

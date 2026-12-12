@@ -349,7 +349,9 @@ pub fn bot_cards(items: &[crate::bots::Item]) -> Vec<BotCard> {
 fn bot_past(p: &crate::schedules::PastSession) -> BotPast {
     use crate::schedules::Ended;
     let ended = match p.ended {
-        Ended::Stale => BotEnded::Stale,
+        // Your other devices' cards have no word of their own for it: it went on as long as a
+        // bot's session is let to, as one that's stale did.
+        Ended::Stale | Ended::Full => BotEnded::Stale,
         Ended::Fresh => BotEnded::Fresh,
         Ended::Done => BotEnded::Done,
         Ended::Gone => BotEnded::Gone,

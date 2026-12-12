@@ -34,12 +34,16 @@ pub struct PastSession {
 pub enum Ended {
     /// It had gone on as long as its schedule lets one (`Run::fresh_after`).
     Stale,
+    /// Its context had grown past what a bot's session goes on with (`bots::CONTEXT_CAP`).
+    Full,
     /// It was started afresh (`Op::Fresh`).
     Fresh,
     /// It was marked done, or archived.
     Done,
-    /// It left the board.
+    /// It left the board; and a reason a later build gives that this one doesn't know, so the
+    /// runs it's kept with still read.
     #[default]
+    #[serde(other)]
     Gone,
 }
 

@@ -9,7 +9,8 @@ An orchestrator keeps watch over the user's agent sessions for them: one for a p
 for All projects, which takes every project without one of its own and the sessions in none.
 Codealong runs each as a bot (`bot:orchestrator`, or `bot:<project>-orchestrator`) and the
 schedule that wakes it (`codealong orchestrator list`): the bot keeps one session going, compacted
-as it fills (with its notes kept between sessions, and a periodic fresh start optional), and the
+as it fills (with its notes kept between sessions, a new one taking over from them once its
+context passes 300k tokens, and a periodic fresh start optional), and the
 schedule wakes it only when something it keeps watch over needs a look (a
 session newly waiting on the user, a PR of theirs approved, sent back or failing its checks with
 no session told of it, two agents in one worktree), at most every 15 minutes, with all that came
@@ -264,7 +265,8 @@ Note it as you run the loop, and feed it back:
 ## The notes
 
 Your notes file (the prompt names it) is the running picture of the work, for your user and for
-the session that takes over from you tomorrow or after a compaction. Keep its top sections current
+the session that takes over from you (once yours has grown past 300k tokens of context, say) or
+after a compaction. Keep its top sections current
 and add to the log only when something changed:
 
 ```markdown

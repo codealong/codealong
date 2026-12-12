@@ -208,7 +208,8 @@ allowance goes unused. More in
 - **Bots.** An agent Codealong keeps going under a name of its own (`bot:triage`), with a standing
   prompt, notes it keeps between its sessions and the schedules that wake it. You, your schedules
   and other sessions write to it by name; it keeps one session going at a time, compacted as it
-  fills (or replaced on a schedule when you opt in), and can ask you questions with choices.
+  fills and replaced from its notes once its context passes 300k tokens (or on a schedule when you
+  opt in), and can ask you questions with choices.
 - **Ask on the side.** `/side <question>` asks a throwaway copy of a session, which never hears of
   it. Fork a session, or switch its model or effort, without starting over.
 - **[Boards and a canvas](#boards-and-the-canvas)**, dashboards and
