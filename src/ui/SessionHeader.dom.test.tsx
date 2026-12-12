@@ -332,4 +332,44 @@ describe('the session header’s browser tab chips', () => {
     act(() => root.unmount());
     el.remove();
   });
+
+  it('pins Show/Hide finished outside the scrolling helper list and orders finished helpers by lastActivity', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const lane = fx.lane({ id: '/r/app', project: 'Northwind' });
+    const at = (mins: number) => fx.NOW - mins * 60_000;
+    const active = { lane, how: 'helper' as const, session: fx.session({ key: 'claude:claude:active', title: 'Active helper', status: 'working', startedAt: at(5), statusSince: at(5), lastActivity: at(1) }) };
+    const oldAttached = { lane, how: 'helper' as const, session: fx.session({ key: 'claude:claude:attached', title: 'Asset pack brainstorming', status: 'idle', startedAt: at(10 * 24 * 60), lastActivity: at(10) }) };
+    const recentIdle = { lane, how: 'helper' as const, session: fx.session({ key: 'claude:claude:idle', title: 'Log triage fix', status: 'idle', startedAt: at(60), lastActivity: at(45) }) };
+
+    act(() =>
+      root.render(
+        <SessionHeader
+          lane={lane}
+          session={fx.session({ key: 'claude:claude:boss', title: 'Boss' })}
+          lineage={{ from: null, to: [recentIdle, oldAttached, active], runs: [], sides: [], starting: [] }}
+          apps={fx.board().apps}
+          now={fx.NOW}
+          onOpen={() => {}}
+        />,
+      ),
+    );
+
+    const kids = el.querySelector('.ca-sessinsp-kids')!;
+    const more = el.querySelector<HTMLButtonElement>('.ca-sessinsp-kids-more')!;
+    expect(more.textContent?.trim()).toBe('Show 2 finished');
+    // The toggle lives outside the scrollable `.ca-sessinsp-kids` container so it stays visible when scrolled.
+    expect(kids.contains(more)).toBe(false);
+    expect(more.classList.contains('has-above')).toBe(true);
+    expect(kids.nextElementSibling).toBe(more);
+
+    act(() => more.click());
+    expect(more.textContent?.trim()).toBe('Hide finished');
+    expect(kids.contains(more)).toBe(false);
+    const titles = [...el.querySelectorAll('.ca-sessinsp-kids .ca-sessinsp-kin-title')].map((n) => n.textContent);
+    expect(titles).toEqual(['Active helper', 'Asset pack brainstorming', 'Log triage fix']);
+
+    act(() => root.unmount());
+    el.remove();
+  });
 });

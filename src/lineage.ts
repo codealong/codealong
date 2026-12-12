@@ -182,21 +182,31 @@ export function sortStarting(starts: readonly Starting[] | undefined): Starting[
 
 /** One line under a session's title for what came of it (SessionHeader.tsx): a session, its
  *  headless runs together (the latest first), a side conversation, or a start whose session
- *  isn't here yet, with when it started. */
+ *  isn't here yet, with the timestamp it orders by. */
 export type CameLine = { kind: 'kin'; kin: Kin; at: number } | { kind: 'runs'; runs: Kin[]; at: number } | { kind: 'side'; side: SideGlance; at: number } | { kind: 'starting'; starting: Starting; at: number };
 
-/** What came of a session, a line each, the latest started first: it's the one the header shows,
- *  and the rest open under it in the order they started, so the list holds still as they work.
- *  A start stuck in its terminal comes before them all: it waits on you, so it isn't folded away. */
+/** When a session in what came of another last moved, for ordering its tree (SessionHeader.tsx):
+ *  a working session goes by when its turn began (`statusSince`, else `lastPromptAt` / `startedAt`)
+ *  so active rows hold still as they stream; every other session goes by `lastActivity`, matching
+ *  the age printed on its row so an older session attached to a bot surfaces where its recent
+ *  activity puts it. */
+function cameSessionAt(s: Session): number {
+  if (s.status === 'working') return s.statusSince || s.lastPromptAt || s.startedAt || s.lastActivity;
+  return s.lastActivity;
+}
+
+/** What came of a session, a line each, most recently active first (working ones by when their
+ *  turn began, so the list holds still as they work; the rest and side conversations by their
+ *  last activity, matching the age shown on each row). A start stuck in its terminal comes before
+ *  them all: it waits on you, so it isn't folded away. */
 export function cameLines(lineage: Pick<Lineage, 'to' | 'runs' | 'sides' | 'starting'> | null | undefined): CameLine[] {
-  const started = (s: Session) => s.startedAt ?? s.lastPromptAt;
   const lines: CameLine[] = [
-    ...(lineage?.to ?? []).map((kin): CameLine => ({ kind: 'kin', kin, at: started(kin.session) })),
-    ...(lineage?.sides ?? []).map((side): CameLine => ({ kind: 'side', side, at: side.startedAt })),
+    ...(lineage?.to ?? []).map((kin): CameLine => ({ kind: 'kin', kin, at: cameSessionAt(kin.session) })),
+    ...(lineage?.sides ?? []).map((side): CameLine => ({ kind: 'side', side, at: side.lastAt })),
     ...(lineage?.starting ?? []).map((starting): CameLine => ({ kind: 'starting', starting, at: starting.at })),
   ];
-  const runs = [...(lineage?.runs ?? [])].sort((a, b) => started(b.session) - started(a.session));
-  if (runs.length > 0) lines.push({ kind: 'runs', runs, at: started(runs[0].session) });
+  const runs = [...(lineage?.runs ?? [])].sort((a, b) => cameSessionAt(b.session) - cameSessionAt(a.session));
+  if (runs.length > 0) lines.push({ kind: 'runs', runs, at: cameSessionAt(runs[0].session) });
   const waits = (l: CameLine) => l.kind === 'starting' && l.starting.stuck;
   return lines.sort((a, b) => Number(waits(b)) - Number(waits(a)) || b.at - a.at);
 }
