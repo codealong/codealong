@@ -444,4 +444,28 @@ describe('Reply approval box on another device', () => {
     expect(answered).toHaveBeenCalledWith('Always deliver is on for claude-work2.');
     unmount();
   });
+
+  it('refreshes pending after denying the first of two screen-backed held messages even when session metadata is unchanged', async () => {
+    const queue: Array<Pending | null> = [
+      { id: 'held:screen:10:first', label: 'From “Helper A” (2 held)', input: 'First message body', cannot: null, message: true, always: true },
+      { id: 'held:screen:10:second', label: 'From “Helper B”', input: 'Second message body', cannot: null, message: true, always: true },
+    ];
+    let reads = 0;
+    engine.answer('session_pending', () => queue[Math.min(reads++, queue.length - 1)]);
+    engine.answer('session_way', () => ({ kind: 'typed', app: 'Rex' }));
+    engine.answer('session_answer', () => 'Denied the message from “Helper A”.');
+    const { host, unmount } = renderReply(waiting({ key: 'claude:claude-work2:local-2', harness: 'claude', account: 'claude-work2' }));
+    await settle();
+    await settle();
+
+    expect(host.querySelector('.ca-approval-label')?.textContent).toContain('Helper A');
+    const denyBtn = [...host.querySelectorAll('.ca-composer.is-approval .ca-composer-foot button')].find((b) => b.textContent?.includes('Deny')) as HTMLButtonElement;
+    act(() => denyBtn.click());
+    await settle();
+    await settle();
+
+    expect(host.querySelector('.ca-approval-label')?.textContent).toContain('Helper B');
+    expect(host.querySelector('.ca-approval-plan')?.textContent).toContain('Second message body');
+    unmount();
+  });
 });

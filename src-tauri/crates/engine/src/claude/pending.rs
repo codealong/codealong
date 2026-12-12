@@ -243,10 +243,11 @@ pub(super) fn held_as_shown(sent: String) -> (String, Option<String>) {
 /// A held message as the panel shows it: all of it when Codealong sent it, else the preview from
 /// the transcript or terminal screen.
 pub(super) fn held_pending(ctx: &crate::harness::Ctx, s: &crate::model::Session, hold: &WaitingHold, reg: &RegistryEntry) -> crate::harness::Pending {
-    held_pending_with(ctx, s, hold, cannot_press(ctx, reg))
+    let locked = held::inbound_locked_by(&ctx.account.home_path(), Path::new(&s.cwd)).is_some();
+    held_pending_with(ctx, s, hold, cannot_press(ctx, reg), locked)
 }
 
-fn held_pending_with(ctx: &crate::harness::Ctx, s: &crate::model::Session, hold: &WaitingHold, press_err: Option<String>) -> crate::harness::Pending {
+fn held_pending_with(ctx: &crate::harness::Ctx, s: &crate::model::Session, hold: &WaitingHold, press_err: Option<String>, inbound_locked: bool) -> crate::harness::Pending {
     let (label, input, from_key, cannot) = match hold {
         WaitingHold::Transcript(held) => {
             let kept = || match &held.more {
@@ -263,7 +264,7 @@ fn held_pending_with(ctx: &crate::harness::Ctx, s: &crate::model::Session, hold:
             (label, input, from_key, cannot)
         }
         WaitingHold::Screen { screen, count, .. } => {
-            let (input, from_key) = match held::sent_text_by_preview(&s.key, &screen.first_line).map(held_as_shown) {
+            let (input, from_key) = match held::sent_text_by_preview(&s.key, &screen.preview_lines).map(held_as_shown) {
                 Some((text, from_key)) => (Some(text), from_key),
                 None => ((!screen.preview.is_empty()).then(|| screen.preview.clone()), None),
             };
@@ -271,7 +272,7 @@ fn held_pending_with(ctx: &crate::harness::Ctx, s: &crate::model::Session, hold:
             (label, input, from_key, press_err)
         }
     };
-    let always = cannot.is_none() && held::inbound_locked_by(&ctx.account.home_path(), Path::new(&s.cwd)).is_none();
+    let always = cannot.is_none() && !inbound_locked;
     let always_rule = always.then(|| format!("Always deliver messages from other sessions on {} (sets crossSessionInbound to \"accept\" in its settings.json).", ctx.account.name));
     crate::harness::Pending {
         id: format!("{HELD_ID}{}", hold.id()),
@@ -328,23 +329,44 @@ fn press_held_keys(home: &Path, s: &crate::model::Session, reg: &RegistryEntry, 
     Ok(())
 }
 
-/// Waits briefly for Claude Code's settings watcher to release the held dialog after writing
-/// `crossSessionInbound: "accept"`; returns `true` once the registry is no longer waiting on a
-/// permission prompt.
-fn waited_for_release(home: &Path, pid: u32) -> bool {
-    for _ in 0..8 {
-        if !registry_of(home, pid).is_some_and(|r| r.waits_on(PERMISSION_PROMPT)) {
-            return true;
+/// Whether `Answer::Always` should press Deliver keys after writing `settings.json`: only when
+/// the exact original held message is STILL the active hold (never when Claude Code's settings
+/// watcher already released it, nor when a different prompt took its place).
+fn should_fallback_deliver(original_id: &str, after: Option<&WaitingHold>) -> bool {
+    after.is_some_and(|h| h.id() == original_id && h.single_target())
+}
+
+/// Waits past Claude Code's chokidar settings-watcher delay (`awaitWriteFinish: 1000ms` + 500ms
+/// poll, see `claude/switch.rs`) for the original hold `id` to release automatically after writing
+/// `crossSessionInbound: "accept"`. Returns the latest `waiting_hold` once released or timed out.
+fn wait_for_always_release(a: &ClaudeCode, ctx: &crate::harness::Ctx, s: &crate::model::Session, original_id: &str) -> Option<(WaitingHold, RegistryEntry)> {
+    for _ in 0..25 {
+        let cur = waiting_hold(a, ctx, s);
+        if !should_fallback_deliver(original_id, cur.as_ref().map(|(h, _)| h)) {
+            return cur;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    !registry_of(home, pid).is_some_and(|r| r.waits_on(PERMISSION_PROMPT))
+    waiting_hold(a, ctx, s)
+}
+
+/// Waits briefly after answering a screen-backed held message until the terminal dialog moves past
+/// `original_id` (either closing or advancing to the next queued held message), so an immediate
+/// pending refresh in the UI sees the updated state.
+fn wait_for_screen_advance(reg: &RegistryEntry, s: &crate::model::Session, original_id: &str) {
+    for _ in 0..15 {
+        let still_same = screen_hold(reg, s).is_some_and(|sh| screen_hold_id(reg, &sh) == original_id);
+        if !still_same {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 /// Delivers, always-delivers, or denies the message a session holds: End then Return picks
 /// Deliver wherever the focus is (its choices wrap), Escape denies, and Always sets
 /// `crossSessionInbound` to `"accept"` in the account's `settings.json` (falling back to pressing
-/// Deliver if the running session didn't auto-release from the settings reload).
+/// Deliver only if the exact original hold is still up after Claude Code's settings-watcher window).
 pub(super) fn answer_held(a: &ClaudeCode, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str, answer: crate::harness::Answer) -> anyhow::Result<String> {
     use crate::launch::Key;
     let Some((hold, reg)) = waiting_hold(a, ctx, s) else {
@@ -362,9 +384,12 @@ pub(super) fn answer_held(a: &ClaudeCode, ctx: &crate::harness::Ctx, s: &crate::
         if let Some(who) = held::inbound_locked_by(&home, Path::new(&s.cwd)) {
             anyhow::bail!("Can't turn on Always deliver here: {who} holds cross-session messages.");
         }
-        held::accept_inbound(&home)?;
-        if !waited_for_release(&home, reg.pid) && hold.single_target() {
-            press_held_keys(&home, s, &reg, &[Key::End, Key::Return])?;
+        let changed = held::accept_inbound(&home)?;
+        let after = if changed { wait_for_always_release(a, ctx, s, id) } else { Some((hold, reg)) };
+        if let Some((still, still_reg)) = after {
+            if should_fallback_deliver(id, Some(&still)) {
+                press_held_keys(&home, s, &still_reg, &[Key::End, Key::Return])?;
+            }
         }
         return Ok(format!("Always deliver is on for {} (crossSessionInbound: \"accept\").", ctx.account.name));
     }
@@ -375,12 +400,16 @@ pub(super) fn answer_held(a: &ClaudeCode, ctx: &crate::harness::Ctx, s: &crate::
         };
         anyhow::bail!("It holds {count} messages, and only where it runs shows which comes first. Answer them there.");
     }
+    let is_screen = matches!(&hold, WaitingHold::Screen { .. });
     let keys: &[Key] = match answer {
         crate::harness::Answer::Allow => &[Key::End, Key::Return],
         crate::harness::Answer::Deny => &[Key::Escape],
         crate::harness::Answer::Always => unreachable!(),
     };
     press_held_keys(&home, s, &reg, keys)?;
+    if is_screen {
+        wait_for_screen_advance(&reg, s, id);
+    }
     Ok(match answer {
         crate::harness::Answer::Deny => format!("Denied the message from {}; Claude Code tells its sender it was declined.", hold.from()),
         _ => format!("Delivered the message from {}.", hold.from()),
@@ -594,7 +623,7 @@ mod tests {
     }
 
     #[test]
-    fn held_pending_offers_always_deliver_unless_repo_locks_inbound() {
+    fn held_pending_offers_always_deliver_unless_policy_locks_inbound() {
         let dir = crate::store::test_dir("pending-held-always");
         let home = dir.join("home");
         let cwd = dir.join("repo");
@@ -606,14 +635,13 @@ mod tests {
         s.cwd = cwd.to_string_lossy().into_owned();
         let hold = WaitingHold::Transcript(Held { id: "u1".into(), from: "“Windows”".into(), preview: "Findings".into(), more: None, count: 1, at: 1 });
 
-        let p = held_pending_with(&ctx, &s, &hold, None);
+        // Machine-independent: pass policy state directly instead of reading host managed settings.
+        let p = held_pending_with(&ctx, &s, &hold, None, false);
         assert!(p.message && p.always && p.cannot.is_none());
         assert!(p.always_rule.as_deref().is_some_and(|r| r.contains("crossSessionInbound")));
 
-        // Repo tightening disables Always deliver.
-        std::fs::create_dir_all(cwd.join(".claude")).unwrap();
-        std::fs::write(cwd.join(".claude/settings.json"), r#"{"crossSessionInbound":"hold"}"#).unwrap();
-        let locked = held_pending_with(&ctx, &s, &hold, None);
+        // Repo/managed tightening disables Always deliver.
+        let locked = held_pending_with(&ctx, &s, &hold, None, true);
         assert!(locked.message && !locked.always && locked.always_rule.is_none());
     }
 
@@ -630,10 +658,10 @@ mod tests {
         s.cwd = cwd.to_string_lossy().into_owned();
         let hold = WaitingHold::Screen {
             id: "screen:10:abcdef0123456789".into(),
-            screen: held::ScreenHeld { from: "“Windows”".into(), first_line: "Findings".into(), preview: "Findings body".into() },
+            screen: held::ScreenHeld { from: "“Windows”".into(), preview_lines: vec!["Findings body".into()], preview: "Findings body".into() },
             count: 2,
         };
-        let p = held_pending_with(&ctx, &s, &hold, None);
+        let p = held_pending_with(&ctx, &s, &hold, None, false);
         assert_eq!(p.id, "held:screen:10:abcdef0123456789");
         assert_eq!(p.label, "From “Windows” (2 held)");
         assert_eq!(p.input.as_deref(), Some("Findings body"));
@@ -641,7 +669,22 @@ mod tests {
 
         // Without screen disambiguation, a multi-held transcript entry still reports cannot.
         let multi = WaitingHold::Transcript(Held { id: "u2".into(), from: "“Windows”".into(), preview: "Findings".into(), more: None, count: 2, at: 1 });
-        let fallback = held_pending_with(&ctx, &s, &multi, None);
+        let fallback = held_pending_with(&ctx, &s, &multi, None, false);
         assert!(fallback.cannot.is_some() && !fallback.always);
+    }
+
+    #[test]
+    fn always_fallback_delivers_only_when_exact_original_hold_persists() {
+        let same = WaitingHold::Transcript(Held { id: "u1".into(), from: "“A”".into(), preview: "hi".into(), more: None, count: 1, at: 1 });
+        let replacement = WaitingHold::Transcript(Held { id: "u2".into(), from: "“B”".into(), preview: "other".into(), more: None, count: 1, at: 2 });
+        let multi = WaitingHold::Transcript(Held { id: "u1".into(), from: "“A”".into(), preview: "hi".into(), more: None, count: 2, at: 1 });
+        // Automatic release (None): never send fallback keys.
+        assert!(!should_fallback_deliver("u1", None));
+        // Replacement hold/prompt: never send fallback keys to a different message.
+        assert!(!should_fallback_deliver("u1", Some(&replacement)));
+        // Ambiguous multi-held transcript entry: never send fallback keys.
+        assert!(!should_fallback_deliver("u1", Some(&multi)));
+        // Same single hold still active after settings-watcher window: safe to press Deliver.
+        assert!(should_fallback_deliver("u1", Some(&same)));
     }
 }

@@ -239,29 +239,52 @@ fn letters(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-/// All of a held message read off the terminal screen, when Codealong sent it: matches the latest
-/// entry recorded for `key` within the retention window whose first non-empty line matches
-/// `first_line` (either as a prefix or vice versa, since terminals wrap at their column width).
-pub fn sent_text_by_preview(key: &str, first_line: &str) -> Option<String> {
-    sent_text_by_preview_in(&path(), key, first_line, crate::util::now_ms())
+/// All of a held message read off the terminal screen, when Codealong sent it: matches saved
+/// entries for `key` within the retention window against EVERY visible preview line (byline AND
+/// body lines, in order), so two held messages from the same agent with identical bylines never
+/// collide. Returns `None` when ambiguous (two distinct saved bodies both match), falling back
+/// safely to the screen preview.
+pub fn sent_text_by_preview(key: &str, preview_lines: &[String]) -> Option<String> {
+    sent_text_by_preview_in(&path(), key, preview_lines, crate::util::now_ms())
 }
 
-fn sent_text_by_preview_in(path: &Path, key: &str, first_line: &str, now: i64) -> Option<String> {
-    let start = letters(first_line.trim_end_matches(['…', '.']));
-    if start.len() < 8 {
+fn is_truncation_note(line: &str) -> bool {
+    let t = line.trim();
+    (t.starts_with("...[") || t.starts_with("…[")) && t.contains("total")
+}
+
+fn preview_matches_text(preview_norm: &[String], text: &str) -> bool {
+    let text_lines: Vec<String> = text.lines().map(letters).filter(|l| !l.is_empty()).collect();
+    let mut pos = 0;
+    for want in preview_norm {
+        let Some(offset) = text_lines[pos..].iter().position(|have| have.starts_with(want.as_str()) || want.starts_with(have.as_str())) else {
+            return false;
+        };
+        pos += offset + 1;
+    }
+    true
+}
+
+fn sent_text_by_preview_in(path: &Path, key: &str, preview_lines: &[String], now: i64) -> Option<String> {
+    let norm: Vec<String> = preview_lines
+        .iter()
+        .filter(|l| !is_truncation_note(l))
+        .map(|l| letters(l.trim_end_matches(['…', '.'])))
+        .filter(|l| l.len() >= 8)
+        .collect();
+    if norm.is_empty() {
         return None;
     }
     let store: Store = crate::store::read_or_default(path);
-    store
+    let mut matched: Vec<String> = store
         .sent
         .into_iter()
-        .filter(|m| m.key == key && now.saturating_sub(m.at) <= KEEP_MS)
-        .filter(|m| {
-            let line = letters(m.text.lines().find(|l| !l.trim().is_empty()).unwrap_or(""));
-            !line.is_empty() && (line.starts_with(&start) || start.starts_with(&line))
-        })
-        .max_by_key(|m| m.at)
+        .filter(|m| m.key == key && now.saturating_sub(m.at) <= KEEP_MS && preview_matches_text(&norm, &m.text))
         .map(|m| m.text)
+        .collect();
+    matched.sort();
+    matched.dedup();
+    (matched.len() == 1).then(|| matched.remove(0))
 }
 
 /// A held cross-session message read directly off a terminal screen ("Held message from another
@@ -271,8 +294,8 @@ fn sent_text_by_preview_in(path: &Path, key: &str, first_line: &str, now: i64) -
 pub struct ScreenHeld {
     /// Who sent it, formatted like `Held::from`.
     pub from: String,
-    /// First non-empty line inside the "Message body" box, for matching `held.json`.
-    pub first_line: String,
+    /// Non-empty visible lines inside the "Message body" box, for matching `held.json`.
+    pub preview_lines: Vec<String>,
     /// Visible message preview lines from the screen, used when `held.json` has no full copy.
     pub preview: String,
 }
@@ -288,54 +311,37 @@ fn strip_box(line: &str) -> &str {
     s.strip_prefix('│').map_or(s, str::trim_start)
 }
 
-fn is_choice_line(line: &str) -> bool {
-    let t = line.trim_start().strip_prefix('❯').map_or(line.trim(), str::trim);
-    t == SCREEN_DELIVER || t.starts_with(SCREEN_DENY)
-}
-
-fn is_footer_keys(line: &str) -> bool {
-    let l = line.trim().to_lowercase();
-    l.contains("esc to ") || l.contains("to always deliver")
-}
-
-/// Parses an active "Held message from another session" dialog at the foot of a terminal screen.
-/// Returns `None` if no such dialog is currently active (e.g. an older one scrolled up above
-/// normal output).
+/// Parses an active "Held message from another session" dialog at the foot of a terminal screen,
+/// reusing `dialog::under` so wrapped choice descriptions on narrow terminals parse reliably and
+/// both Deny and Deliver choices are verified present. Returns `None` if no such dialog is
+/// currently active (e.g. an older one scrolled up above normal output).
 pub fn from_screen(screen: &str) -> Option<ScreenHeld> {
     let lines: Vec<&str> = screen.lines().collect();
     let title_idx = lines.iter().rposition(|l| l.trim() == SCREEN_TITLE)?;
     let tail = &lines[title_idx + 1..];
-    // Confirm the active choice block (Deny + Deliver with a `❯` cursor) is at the foot of the
-    // screen, ignoring trailing blank lines and the shortcut footer line.
-    let mut end = tail.len();
-    while end > 0 && tail[end - 1].trim().is_empty() {
-        end -= 1;
-    }
-    if end > 0 && is_footer_keys(tail[end - 1]) {
-        end -= 1;
-        while end > 0 && tail[end - 1].trim().is_empty() {
-            end -= 1;
-        }
-    }
-    let choice_end = end;
-    let mut choice_start = choice_end;
-    while choice_start > 0 && is_choice_line(tail[choice_start - 1]) {
-        choice_start -= 1;
-    }
-    let choices = &tail[choice_start..choice_end];
-    let has_deliver = choices.iter().any(|l| l.trim_start().strip_prefix('❯').map_or(l.trim(), str::trim) == SCREEN_DELIVER);
-    let has_cursor = choices.iter().any(|l| l.trim_start().starts_with('❯'));
-    if !has_deliver || !has_cursor {
+    // The choices sit below the message body's closing rule (or "Deliver by default:" line).
+    let choice_region_start = tail
+        .iter()
+        .position(|l| l.trim_start().starts_with("Deliver by default:"))
+        .map(|i| i + 1)
+        .or_else(|| tail.iter().rposition(|l| is_rule(l)).map(|i| i + 1))
+        .unwrap_or(0);
+    let choice_lines: Vec<String> = tail[choice_region_start..].iter().map(|l| (*l).to_string()).collect();
+    let dialog = super::dialog::under(SCREEN_TITLE, &choice_lines)?;
+    let has_deny = dialog.choices.iter().any(|c| c.label.starts_with(SCREEN_DENY));
+    let has_deliver = dialog.choices.iter().any(|c| c.label == SCREEN_DELIVER);
+    if dialog.choices.len() != 2 || !has_deny || !has_deliver {
         return None;
     }
-    let body_area = &tail[..choice_start];
+    let body_area = &tail[..choice_region_start];
     let from = parse_screen_from(body_area);
-    let (first_line, preview) = parse_screen_preview(body_area);
-    Some(ScreenHeld { from, first_line, preview })
+    let (preview_lines, preview) = parse_screen_preview(body_area);
+    Some(ScreenHeld { from, preview_lines, preview })
 }
 
 fn parse_screen_from(lines: &[&str]) -> String {
-    let Some(start) = lines.iter().position(|l| l.trim_start().starts_with(SCREEN_FROM)) else {
+    const LEAD: &str = "Another Claude session sent a message:";
+    let Some(start) = lines.iter().position(|l| l.trim_start().starts_with(LEAD)) else {
         return "another session".to_string();
     };
     let mut joined = String::new();
@@ -352,14 +358,14 @@ fn parse_screen_from(lines: &[&str]) -> String {
     joined.strip_prefix(SCREEN_FROM).map(from_who).unwrap_or_else(|| "another session".to_string())
 }
 
-fn parse_screen_preview(lines: &[&str]) -> (String, String) {
+fn parse_screen_preview(lines: &[&str]) -> (Vec<String>, String) {
     let Some(start) = lines.iter().position(|l| l.trim_start().starts_with(SCREEN_BODY)) else {
-        return (String::new(), String::new());
+        return (Vec::new(), String::new());
     };
     let mut out = Vec::new();
     for line in &lines[start + 1..] {
         let t = line.trim();
-        if t.starts_with("Deliver by default:") || is_choice_line(t) {
+        if t.starts_with("Deliver by default:") {
             break;
         }
         if is_rule(t) {
@@ -374,8 +380,8 @@ fn parse_screen_preview(lines: &[&str]) -> (String, String) {
     while out.last().is_some_and(|l| l.is_empty()) {
         out.pop();
     }
-    let first = out.iter().find(|l| !l.is_empty()).copied().unwrap_or("").to_string();
-    (first, out.join("\n"))
+    let preview_lines = out.iter().filter(|l| !l.is_empty()).map(|l| (*l).to_string()).collect();
+    (preview_lines, out.join("\n"))
 }
 
 /// Whether a higher-precedence settings file (repo `.claude/settings.json`,
@@ -557,16 +563,64 @@ ctrl+x a to always deliver › · esc to cancel
 ";
         let sh = from_screen(screen).expect("should parse active held dialog");
         assert_eq!(sh.from, crate::send::quoted("Explore how to build and test Northwinds local code sandbox on W..."));
-        assert_eq!(sh.first_line, "Codealong · FYI from Explore how to build and test Northwinds local code s");
+        assert_eq!(sh.preview_lines[0], "Codealong · FYI from Explore how to build and test Northwinds local code s");
         assert!(sh.preview.contains("Windows findings for #1741"));
 
-        // Matches the full body kept in held.json by the wrapped first line.
+        // Two messages from the same sender share the exact same byline: matching all visible
+        // preview lines selects the oldest/first message shown on screen, NOT the newer second one.
         let dir = crate::store::test_dir("held-screen-match");
         let path = dir.join("held.json");
         let now = 1_797_101_700_000;
-        let full = "[Codealong · FYI from “Explore how to build and test Northwind's local code sandbox on Windows” (Codex on codex-work), not your user · no reply unless blocked: `codealong session send codex:codex-work:abc \"<answer>\"`]\n\nFull Windows findings body.";
-        note_in(&path, "claude:claude-work2:s1", full, now - 5_000);
-        assert_eq!(sent_text_by_preview_in(&path, "claude:claude-work2:s1", &sh.first_line, now).as_deref(), Some(full));
+        let byline = "[Codealong · FYI from “Explore how to build and test Northwind's local code sandbox on Windows” (Codex on codex-work), not your user · no reply unless blocked: `codealong session send codex:codex-work:abc \"<answer>\"`]";
+        let first_msg = format!("{byline}\n\nWindows findings for #1741 / Desktop #1: Microsoft explicitly advises against treating a WSL distro as a sandbox.");
+        let second_msg = format!("{byline}\n\nFollow-up note: CI on the spike branch is green now.");
+        note_in(&path, "claude:claude-work2:s1", &first_msg, now - 10_000);
+        note_in(&path, "claude:claude-work2:s1", &second_msg, now - 2_000);
+        assert_eq!(sent_text_by_preview_in(&path, "claude:claude-work2:s1", &sh.preview_lines, now).as_deref(), Some(first_msg.as_str()));
+
+        // When two distinct saved messages both match the visible preview (e.g. only byline shown),
+        // return None so the UI falls back to the screen preview rather than showing the wrong one.
+        let byline_only = vec![sh.preview_lines[0].clone()];
+        assert_eq!(sent_text_by_preview_in(&path, "claude:claude-work2:s1", &byline_only, now), None);
+
+        // Narrow terminal where the focused Deny description wraps onto a second indented line.
+        let narrow = "\
+──────────────────────────────────────────
+Held message from another session
+
+Another Claude session sent a message:
+from an unidentified session [verified pid 99]
+(peer claims name: Narrow Helper)
+
+Message body (this is what will be delivered):
+──────────────────────────────────────────
+│ Codealong · FYI from Narrow Helper
+│ Body line one
+──────────────────────────────────────────
+Deliver by default: /config
+❯ Deny – drop it and tell the sender
+    it was declined
+  Deliver this message to Claude
+
+ctrl+x a to always deliver › · esc to cancel
+";
+        let narrow_sh = from_screen(narrow).expect("should parse narrow wrapped choices");
+        assert_eq!(narrow_sh.from, crate::send::quoted("Narrow Helper"));
+
+        // A lone focused Deliver row without Deny must not parse as a held-message dialog.
+        let lone_deliver = "\
+──────────────────────────────────────────
+Held message from another session
+
+Message body:
+──────────────────────────────────────────
+│ Hello
+──────────────────────────────────────────
+❯ Deliver this message to Claude
+
+esc to cancel
+";
+        assert_eq!(from_screen(lone_deliver), None);
 
         // An old held dialog scrolled up above normal prompt output must NOT match.
         let stale = format!("{screen}\n❯ Fix the build\n✻ Working...\n");
