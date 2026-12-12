@@ -812,12 +812,16 @@ mod tests {
                 .args(["claude::start::tests::a_job_starts_and_stops_on_its_own_account_whatever_session_asks", "--exact", "--nocapture"])
                 .env("HOME", &home)
                 .env("CODEALONG_TEST_HOME", &home)
-                .env("SHELL", "/bin/sh")
+                .env("SHELL", crate::procs::posix_tool("sh"))
                 .env("CLAUDE_CONFIG_DIR", home.join(".claude-kestrel"))
                 .env("CLAUDE_CODE_SESSION_ID", "0f0f0f0f-asks")
                 .env("CLAUDE_CODE_CHILD_SESSION", "1")
                 .env(crate::start::SESSION_VAR, "claude:claude-kestrel:0f0f0f0f-asks")
                 .env_remove("XDG_CONFIG_HOME")
+                // Startup files of whoever runs the tests, which could name a real account's folder.
+                .env_remove("ENV")
+                .env_remove("BASH_ENV")
+                .env_remove("ZDOTDIR")
                 .output()
                 .unwrap();
             let ran = home.join("ran").exists();
@@ -827,8 +831,9 @@ mod tests {
         };
         assert_eq!(crate::util::home(), home, "never the real home folder");
         // Stands in for `claude`: its service is the one in the folder it's told, and knows the
-        // jobs that folder's roster has.
-        let script = r#"folder="${CLAUDE_CONFIG_DIR-$HOME/.claude}"
+        // jobs that folder's roster has. It touches no folder but the test's own.
+        let script = r#"folder="${CLAUDE_CONFIG_DIR-$CODEALONG_TEST_HOME/.claude}"
+case "$folder" in "$CODEALONG_TEST_HOME"*) ;; *) echo "not the test's folder: $folder" >&2; exit 1 ;; esac
 roster="$folder/daemon/roster.json"
 case "$1" in
   --bg)
@@ -842,7 +847,7 @@ case "$1" in
 esac
 "#;
         std::fs::write(home.join("claude.sh"), script).unwrap();
-        let command = format!("sh {}", crate::util::sh_quote(&home.join("claude.sh").to_string_lossy()));
+        let command = format!("{} {}", crate::util::sh_quote(&crate::procs::posix_tool("sh")), crate::util::sh_quote(&home.join("claude.sh").to_string_lossy()));
         for folder in [".claude", ".claude-atlas"] {
             let a = AccountCfg { name: "atlas".into(), harness: "claude".into(), home: home.join(folder).to_string_lossy().into_owned(), command: Some(command.clone()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
             let started = start_background_env(&a, &home, &format!("{command} --bg"), &[("EXTRA", "kept")]).map_err(|e| e.to_string());
