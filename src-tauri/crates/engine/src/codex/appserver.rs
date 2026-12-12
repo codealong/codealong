@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
@@ -40,10 +40,17 @@ pub fn codex_binary() -> PathBuf {
 /// The newest Codex CLI available on this machine — comparing the app's bundled CLI with `codex`
 /// on the user's PATH — for live model runs (`side`, `fresh_side`, `draw`). An older app bundle
 /// lags behind Homebrew/npm upgrades and rejects newer models (such as `gpt-6.3-astra`) with
-/// "not supported when using Codex with a ChatGPT account".
+/// "not supported when using Codex with a ChatGPT account". Returns bare `"codex"` whenever the
+/// PATH CLI wins (or when no app bundle is installed) so `procs::command` keeps its full PATH
+/// resolution (skipping broken-shebang wrappers, etc.).
 pub fn newest_codex_binary() -> PathBuf {
-    pick_newest_binary(crate::detect::codex_app_cli(), crate::detect::find_on_user_path("codex"), cli_version)
+    let path_cli = crate::detect::find_on_user_path("codex");
+    pick_newest_binary(crate::detect::codex_app_cli(), path_cli, cli_version)
 }
+
+/// How long a probed `--version` answer is reused before re-probing (bounded so a version-manager
+/// shim whose own file doesn't change picks up upgrades on a long-lived server).
+const VERSION_TTL: Duration = Duration::from_secs(5 * 60);
 
 /// Parsed SemVer version from `codex --version` (`codex-cli 0.177.3`, `codex-cli 0.171.0-alpha.13.2`),
 /// ordered so final releases beat prereleases of the same tuple and numeric prerelease parts
@@ -62,7 +69,8 @@ fn parse_codex_version(output: &str) -> Option<CodexVersion> {
         let w = w.strip_prefix('v').unwrap_or(w);
         w.as_bytes().first().is_some_and(u8::is_ascii_digit).then_some(w)
     })?;
-    let (core, pre_str) = token.split_once('+').map_or(token, |(c, _)| c).split_once('-').map_or((token.split_once('+').map_or(token, |(c, _)| c), None), |(c, p)| (c, Some(p)));
+    let no_build = token.split_once('+').map_or(token, |(c, _)| c);
+    let (core, pre_str) = no_build.split_once('-').map_or((no_build, None), |(c, p)| (c, Some(p)));
     let mut nums = core.split('.');
     let major = nums.next()?.parse().ok()?;
     let minor = nums.next()?.parse().ok()?;
@@ -83,47 +91,52 @@ fn parse_codex_version(output: &str) -> Option<CodexVersion> {
     Some(CodexVersion { major, minor, patch, release: pre_str.is_none(), pre })
 }
 
-fn binary_stamp(path: &Path) -> Option<(PathBuf, u128, u64)> {
-    let real = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let meta = std::fs::metadata(&real).ok()?;
-    let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
-    Some((real, mtime, meta.len()))
+#[derive(Default)]
+struct VersionCache {
+    entries: HashMap<PathBuf, (Instant, CodexVersion)>,
+}
+
+impl VersionCache {
+    fn get(&self, path: &Path, now: Instant) -> Option<CodexVersion> {
+        let (at, ver) = self.entries.get(path)?;
+        (now.saturating_duration_since(*at) < VERSION_TTL).then(|| ver.clone())
+    }
+
+    fn insert(&mut self, path: &Path, now: Instant, ver: CodexVersion) {
+        self.entries.insert(path.to_path_buf(), (now, ver));
+    }
 }
 
 fn cli_version(path: &Path) -> Option<CodexVersion> {
-    static CACHE: OnceLock<Mutex<HashMap<(PathBuf, u128, u64), CodexVersion>>> = OnceLock::new();
-    let stamp = binary_stamp(path);
-    if let Some(key) = &stamp {
-        if let Some(v) = CACHE.get_or_init(Default::default).lock().ok().and_then(|m| m.get(key).cloned()) {
-            return Some(v);
-        }
+    static CACHE: OnceLock<Mutex<VersionCache>> = OnceLock::new();
+    let now = Instant::now();
+    if let Some(ver) = CACHE.get_or_init(Default::default).lock().ok().and_then(|c| c.get(path, now)) {
+        return Some(ver);
     }
     let out = procs::run(&path.to_string_lossy(), &["--version"], None, Duration::from_secs(3)).ok()?;
     let ver = parse_codex_version(&out)?;
-    if let Some(key) = stamp {
-        if let Ok(mut m) = CACHE.get_or_init(Default::default).lock() {
-            m.insert(key, ver.clone());
-        }
+    if let Ok(mut cache) = CACHE.get_or_init(Default::default).lock() {
+        cache.insert(path, Instant::now(), ver.clone());
     }
     Some(ver)
 }
 
 fn pick_newest_binary(app_cli: Option<PathBuf>, path_cli: Option<PathBuf>, version_of: impl Fn(&Path) -> Option<CodexVersion>) -> PathBuf {
-    match (app_cli, path_cli) {
-        (Some(app), Some(path)) => {
-            let same = dunce::canonicalize(&app).ok().zip(dunce::canonicalize(&path).ok()).is_some_and(|(a, b)| a == b);
-            if same {
-                return app;
-            }
-            match (version_of(&path), version_of(&app)) {
-                (Some(pv), Some(av)) if pv > av => path,
-                (Some(_), None) => path,
-                _ => app,
-            }
-        }
-        (Some(app), None) => app,
-        (None, Some(path)) => path,
-        (None, None) => PathBuf::from("codex"),
+    let Some(app) = app_cli else {
+        return PathBuf::from("codex");
+    };
+    let Some(path) = path_cli else {
+        return app;
+    };
+    let same = dunce::canonicalize(&app).ok().zip(dunce::canonicalize(&path).ok()).is_some_and(|(a, b)| a == b);
+    if same {
+        return app;
+    }
+    let bare = PathBuf::from("codex");
+    match (version_of(&bare), version_of(&app)) {
+        (Some(pv), Some(av)) if pv > av => bare,
+        (Some(_), None) => bare,
+        _ => app,
     }
 }
 
@@ -593,25 +606,48 @@ mod tests {
 
     #[test]
     fn pick_newest_binary_prefers_newer_path_cli_over_stale_app_bundle() {
-        let app = PathBuf::from("/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex");
-        let brew = PathBuf::from("/opt/homebrew/bin/codex");
-        let versions = |app_v: Option<&str>, brew_v: Option<&str>| {
-            let (app, brew) = (app.clone(), brew.clone());
-            let (av, bv) = (app_v.and_then(parse_codex_version), brew_v.and_then(parse_codex_version));
-            pick_newest_binary(Some(app.clone()), Some(brew.clone()), move |p| if p == brew { bv.clone() } else if p == app { av.clone() } else { None })
+        let dir = crate::store::test_dir("codex-newest-binary");
+        let app = dir.join("app-codex");
+        let path_cli = dir.join("path-codex");
+        std::fs::write(&app, b"app").unwrap();
+        std::fs::write(&path_cli, b"path").unwrap();
+        let bare = PathBuf::from("codex");
+        let versions = |app_v: Option<&str>, path_v: Option<&str>| {
+            let (app, path_cli, bare) = (app.clone(), path_cli.clone(), bare.clone());
+            let (av, pv) = (app_v.and_then(parse_codex_version), path_v.and_then(parse_codex_version));
+            pick_newest_binary(Some(app.clone()), Some(path_cli), move |p| if p == bare { pv.clone() } else if p == app { av.clone() } else { None })
         };
-        // Stale app bundle (0.171 alpha) vs newer Homebrew CLI (0.177.3) -> picks Homebrew.
-        assert_eq!(versions(Some("codex-cli 0.171.0-alpha.13.2"), Some("codex-cli 0.177.3")), brew);
-        // Newer app bundle vs older Homebrew CLI -> picks app bundle.
+        // Stale app bundle (0.171 alpha) vs newer PATH CLI (0.177.3) -> returns bare `codex`.
+        assert_eq!(versions(Some("codex-cli 0.171.0-alpha.13.2"), Some("codex-cli 0.177.3")), bare);
+        // Newer app bundle vs older PATH CLI -> picks app bundle.
         assert_eq!(versions(Some("codex-cli 0.178.0"), Some("codex-cli 0.177.3")), app);
         // Equal versions or unreadable versions -> keeps app bundle tiebreaker.
         assert_eq!(versions(Some("codex-cli 0.177.3"), Some("codex-cli 0.177.3")), app);
         assert_eq!(versions(None, None), app);
-        // Only PATH CLI readable -> picks PATH CLI.
-        assert_eq!(versions(None, Some("codex-cli 0.177.3")), brew);
-        // Single candidate or neither -> no version lookup required.
-        assert_eq!(pick_newest_binary(None, Some(brew.clone()), |_| panic!("unused")), brew);
+        // Only PATH CLI readable -> returns bare `codex`.
+        assert_eq!(versions(None, Some("codex-cli 0.177.3")), bare);
+        // No app bundle -> preserves bare `codex` fallback without probing.
+        assert_eq!(pick_newest_binary(None, Some(path_cli.clone()), |_| panic!("unused")), bare);
+        // Only app bundle or neither -> no version lookup required.
         assert_eq!(pick_newest_binary(Some(app.clone()), None, |_| panic!("unused")), app);
-        assert_eq!(pick_newest_binary(None, None, |_| panic!("unused")), PathBuf::from("codex"));
+        assert_eq!(pick_newest_binary(None, None, |_| panic!("unused")), bare);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn version_cache_reprobes_shim_after_ttl_expires() {
+        let mut cache = VersionCache::default();
+        let shim = Path::new("codex");
+        let t0 = Instant::now();
+        let old = parse_codex_version("codex-cli 0.171.0-alpha.13.2").unwrap();
+        let new = parse_codex_version("codex-cli 0.177.3").unwrap();
+        assert_eq!(cache.get(shim, t0), None);
+        cache.insert(shim, t0, old.clone());
+        // Before TTL: returns cached version without re-probing.
+        assert_eq!(cache.get(shim, t0 + VERSION_TTL - Duration::from_secs(1)), Some(old));
+        // After TTL: entry expires so a shim whose own file didn't change is re-probed and picks up 0.177.3.
+        assert_eq!(cache.get(shim, t0 + VERSION_TTL), None);
+        cache.insert(shim, t0 + VERSION_TTL, new.clone());
+        assert_eq!(cache.get(shim, t0 + VERSION_TTL + Duration::from_secs(1)), Some(new));
     }
 }
