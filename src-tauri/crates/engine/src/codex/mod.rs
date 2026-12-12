@@ -350,7 +350,7 @@ impl crate::harness::Adapter for Codex {
     fn side(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path) -> anyhow::Result<crate::side::Recipe> {
         let turn = self.records(ctx.account, s).first().map(|p| last_turn(p)).unwrap_or_default();
         Ok(crate::side::Recipe {
-            program: appserver::codex_binary(),
+            program: appserver::newest_codex_binary(),
             args: ["app-server", "--listen", "stdio://"].iter().map(|a| a.to_string()).collect(),
             env: vec![("CODEX_HOME".into(), ctx.account.home_path().to_string_lossy().into_owned())],
             unset: Vec::new(),
@@ -366,7 +366,7 @@ impl crate::harness::Adapter for Codex {
 
     fn fresh_side(&self, ctx: &crate::harness::Ctx, cwd: &Path, rules: &str, _reads: &Path, on: crate::side::RunsOn) -> anyhow::Result<crate::side::Recipe> {
         Ok(crate::side::Recipe {
-            program: appserver::codex_binary(),
+            program: appserver::newest_codex_binary(),
             args: ["app-server", "--listen", "stdio://"].iter().map(|a| a.to_string()).collect(),
             env: vec![("CODEX_HOME".into(), ctx.account.home_path().to_string_lossy().into_owned())],
             unset: Vec::new(),
