@@ -117,16 +117,13 @@ pub fn linked_files(text: &str) -> Vec<String> {
 }
 
 fn fence_marker(line: &str) -> Option<(u8, usize)> {
-    let bytes = line.as_bytes();
-    let indent = bytes.iter().take_while(|&&b| b == b' ').count();
-    if indent > 3 || indent >= bytes.len() {
-        return None;
-    }
-    let ch = bytes[indent];
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    let bytes = trimmed.as_bytes();
+    let ch = *bytes.first()?;
     if ch != b'`' && ch != b'~' {
         return None;
     }
-    let count = bytes[indent..].iter().take_while(|&&b| b == ch).count();
+    let count = bytes.iter().take_while(|&&b| b == ch).count();
     (count >= 3).then_some((ch, count))
 }
 
@@ -135,7 +132,7 @@ fn scan_line_links(line: &str, out: &mut Vec<String>) {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'\\' && i + 1 < b.len() {
-            i += 2;
+            i += 1 + line[i + 1..].chars().next().map_or(0, char::len_utf8);
             continue;
         }
         if b[i] == b'`' {
@@ -202,33 +199,47 @@ fn parse_link(s: &str, allow_empty_label: bool) -> Option<(&str, usize)> {
     Some((target, 1 + close + 1 + 1 + end_in_after))
 }
 
-/// Finds the `)` closing a link after an optional quoted title (`"..."` or `'...'`), so a `)`
-/// inside a title like `"Data (v2)"` does not prematurely end the link.
+/// Matches optional whitespace, an optional quoted title (`"..."` or `'...'`), optional
+/// whitespace, and the closing `)` at the start of `s`, returning the byte offset of `)`.
+/// Rejects unquoted trailing words so `[report](/tmp/report draft.pdf)` does not silently resolve
+/// to `/tmp/report`.
 fn close_after_title(s: &str) -> Option<usize> {
     let b = s.as_bytes();
     let mut i = 0;
-    let mut quote: Option<u8> = None;
-    while i < b.len() {
-        match b[i] {
-            b'\\' if quote.is_some() && i + 1 < b.len() => i += 2,
-            c if quote == Some(c) => {
-                quote = None;
-                i += 1;
+    while i < b.len() && (b[i] == b' ' || b[i] == b'\t') {
+        i += 1;
+    }
+    if i < b.len() && (b[i] == b'"' || b[i] == b'\'') {
+        let quote = b[i];
+        i += 1;
+        let mut closed = false;
+        while i < b.len() {
+            if b[i] == b'\\' && i + 1 < b.len() {
+                i += 1 + s[i + 1..].chars().next().map_or(0, char::len_utf8);
+                continue;
             }
-            c @ (b'"' | b'\'') if quote.is_none() => {
-                quote = Some(c);
+            if b[i] == quote {
                 i += 1;
+                closed = true;
+                break;
             }
-            b')' if quote.is_none() => return Some(i),
-            b'\n' => return None,
-            _ => i += 1,
+            if b[i] == b'\n' {
+                return None;
+            }
+            i += 1;
+        }
+        if !closed {
+            return None;
+        }
+        while i < b.len() && (b[i] == b' ' || b[i] == b'\t') {
+            i += 1;
         }
     }
-    None
+    (i < b.len() && b[i] == b')').then_some(i)
 }
 
-/// Parses a bare link destination (before optional whitespace + title) up to its closing `)`,
-/// allowing balanced `(...)` in the destination and falling back to the first `)` if unbalanced.
+/// Parses a bare link destination (allowing balanced `(...)` in the destination) followed by
+/// optional whitespace + quoted title + `)`. Rejects unquoted spaces and unbalanced `(`.
 fn parse_bare_dest(s: &str) -> Option<(&str, usize)> {
     let b = s.as_bytes();
     let mut depth = 0usize;
@@ -239,22 +250,18 @@ fn parse_bare_dest(s: &str) -> Option<(&str, usize)> {
             b')' if depth == 0 => return (!s[..i].is_empty()).then_some((&s[..i], i)),
             b')' => depth -= 1,
             b' ' | b'\t' => {
-                let target = &s[..i];
-                if target.is_empty() {
+                if depth > 0 || i == 0 {
                     return None;
                 }
                 let close = close_after_title(&s[i..])?;
-                return Some((target, i + close));
+                return Some((&s[..i], i + close));
             }
             b'\n' => return None,
             _ => {}
         }
         i += 1;
     }
-    // Unbalanced `(` in destination: fall back to the first `)`.
-    let end = s.find(')')?;
-    let target = s[..end].split_whitespace().next()?;
-    Some((target, end))
+    None
 }
 
 fn is_line_anchor(frag: &str) -> bool {
@@ -417,10 +424,16 @@ mod tests {
             "| Draft | [draft #2](</tmp/draft #2.pdf>) |",
             "| Home | [home guide](~/guides/setup.md) |",
             "| Unicode | [doc](/tmp/日本.pdf) and [accent](</tmp/aé.pdf> \"Data (v2)\") and [pct](file:///tmp/100%.pdf) |",
-            "Ignored: ![inline](/Users/me/shot.png) [web](https://example.com/a.pdf) [route](/api/v1/users) [rel](docs/日本語.md) `[code](/tmp/in-code.pdf)`",
+            "| Balanced | [page](/Users/me/app/(auth)/page.tsx#L10) |",
+            "Backslash before multibyte must not panic: C:\\日本語 and [after](/tmp/after.txt).",
+            "Ignored: ![inline](/Users/me/shot.png) [web](https://example.com/a.pdf) [route](/api/v1/users) [rel](docs/日本語.md) [unquoted](/tmp/report draft.pdf) `[code](/tmp/in-code.pdf)`",
             "```markdown",
             "[fenced](/tmp/in-fence.pdf)",
             "```",
+            "- List item with indented fenced example:",
+            "    ```markdown",
+            "    [indented-fenced](/tmp/in-indented-fence.pdf)",
+            "    ```",
             "After fence: [ok](/var/log/report.txt)",
         ]
         .join("\n");
@@ -438,6 +451,8 @@ mod tests {
                 "/tmp/日本.pdf",
                 "/tmp/aé.pdf",
                 "/tmp/100%.pdf",
+                "/Users/me/app/(auth)/page.tsx",
+                "/tmp/after.txt",
                 "/var/log/report.txt",
             ]
         );

@@ -372,7 +372,7 @@ function linkTarget(raw: string): string {
 /** A line's inline marks, each its own group: code, math (display, paren, dollar), bold, a link
  *  (words, then where), a bare link in angle brackets, a Codex follow-up (label, then attributes),
  *  a file Codex cites, italics, an image (words, then where). */
-const INLINE = String.raw`\`([^\`]+)\`|${MATH_DISPLAY_INLINE}|${MATH_PAREN}|${MATH_DOLLAR}|${BOLD}|${BOLD_UNDER}|\[([^\]]+)\]\((<[^>\n]+>|[^)\s]+)[^)\n]*\)|<(https?:\/\/[^\s>]+)>|(?<![\w:]):codex-followup\[([^\]]*)\]${ATTRS}|(?<![\w:]):codex-file-citation${ATTRS}|${ITALIC}|!\[([^\]\n]*)\]\(([^)\n]+)\)`;
+const INLINE = String.raw`\`([^\`]+)\`|${MATH_DISPLAY_INLINE}|${MATH_PAREN}|${MATH_DOLLAR}|${BOLD}|${BOLD_UNDER}|\[([^\]]+)\]\((<[^>\n]+>|(?:[^()\s\n]|\([^()\s\n]*\))+)(?:\s+(?:"(?:\\.|[^"\n])*"|'(?:\\.|[^'\n])*'))?\s*\)|<(https?:\/\/[^\s>]+)>|(?<![\w:]):codex-followup\[([^\]]*)\]${ATTRS}|(?<![\w:]):codex-file-citation${ATTRS}|${ITALIC}|!\[([^\]\n]*)\]\(([^)\n]+)\)`;
 
 /** A line's inline marks as elements: code first, so nothing inside backticks is read as a mark;
  *  math next, so asterisks, underscores or brackets inside a formula aren't read as emphasis or a

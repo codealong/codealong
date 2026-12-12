@@ -234,17 +234,22 @@ describe('local file links, images and Markdown previews', () => {
     const BRIEF = '/Users/me/Library/Application Support/Codealong/files/northwind-demo/brief (final).pdf';
     const ZIP = '/Users/me/Library/Application Support/Codealong/files/northwind-demo/datasets.zip';
     const DOC = '~/projects/northwind/guide.md';
+    const PAGE = '/Users/me/projects/northwind/app/(auth)/page.tsx';
+    const PREFIX = '/tmp/report';
 
     engine.answer('path_kinds', (args: Record<string, unknown>) =>
-      (args.paths as string[]).map((p) => (p === BRIEF || p === ZIP || p === DOC ? 'file' : null)),
+      (args.paths as string[]).map((p) => (p === BRIEF || p === ZIP || p === DOC || p === PAGE || p === PREFIX ? 'file' : null)),
     );
     engine.answer('your_editor', () => ({ id: 'zed', name: 'Zed' }));
     engine.answer('open_file', () => null);
+    engine.answer('edit_file', () => null);
     engine.answer('read_markdown', () => ({ kind: 'text', text: '# Guide\n\nHello.' }));
 
     const md = [
       `**[View the side-by-side comparison](<${BRIEF}>)**`,
-      `[Download both datasets](<${ZIP}> "Datasets")`,
+      `[Download both datasets](<${ZIP}> "Datasets (v2)")`,
+      `[Auth page](${PAGE}#L10)`,
+      `[Unquoted space](${PREFIX} draft.pdf)`,
       '',
       '| File | Link |',
       '| --- | --- |',
@@ -257,10 +262,11 @@ describe('local file links, images and Markdown previews', () => {
     await settle();
 
     const links = [...view.el.querySelectorAll('a.ca-md-a')];
-    expect(links.map((a) => a.textContent)).toEqual(['View the side-by-side comparison', 'Download both datasets', 'Read guide']);
-    // Bold wraps the first link, and the missing file stays plain text.
+    expect(links.map((a) => a.textContent)).toEqual(['View the side-by-side comparison', 'Download both datasets', 'Auth page', 'Read guide']);
+    // Bold wraps the first link, and the unquoted-space / missing links stay plain text.
     expect(links[0].closest('strong')).not.toBeNull();
     expect(view.el.textContent).toContain('Gone');
+    expect(view.el.textContent).toContain(`[Unquoted space](${PREFIX} draft.pdf)`);
 
     act(() => links[0].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
     await settle();
@@ -268,8 +274,13 @@ describe('local file links, images and Markdown previews', () => {
     await settle();
     expect(engine.sent('open_file')).toEqual([{ path: BRIEF }, { path: ZIP }]);
 
-    // Markdown file link opens in-app preview.
+    // Balanced parentheses in bare path open the full path in the editor at line 10.
     act(() => links[2].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    await settle();
+    expect(engine.sent('edit_file')).toEqual([{ path: PAGE, line: 10 }]);
+
+    // Markdown file link opens in-app preview.
+    act(() => links[3].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
     await settle();
     await settle();
     expect(document.body.querySelector('.ca-dialog.ca-mdpreview h2')?.textContent).toBe('guide.md');
