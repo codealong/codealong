@@ -32,7 +32,7 @@ pub const FILES_VAR: &str = "CODEALONG_FILES";
 pub use codealong_peer::api::{GroupMember, ModelOption, Place, PlaceOption, ResumeIn, RoutingGroup, StartAccount, StartOptions, StartSpec, Started};
 
 mod auto;
-use auto::{auto_pick_indexed, in_buffer, FAMILIES};
+use auto::{auto_pick_indexed, in_buffer, pace_pick_indexed, PaceCandidate, FAMILIES, PACE_ACTIVE_MS};
 pub use auto::{auto_model, auto_pick, limit_moves, near_limit, preferred_names, refused_accounts, spends, AutoPick, AutoReason, Candidate, BUFFER};
 
 /// What a start does. `--snapshot --start-plan` prints it.
@@ -318,7 +318,7 @@ fn model_matches(session_model: &str, member_model: &str) -> bool {
         || (sf.is_some() && sf == mf && sm.ends_with("[1m]") == mm.ends_with("[1m]"))
 }
 
-/// Picks an account and model from `group` according to its strategy (`usage`,
+/// Picks an account and model from `group` according to its strategy (`usage`, `pace`,
 /// `alternate-harness`, `round-robin` or `fallback`), passing over accounts that are turned off,
 /// refused at a limit (`refused_accounts`), or at their `usage_cap`, and keeping off `avoid`
 /// whenever another harness in the group can take the start.
@@ -440,8 +440,54 @@ pub fn pick_from_group_in(
         let (idx, _) = auto_pick_indexed(&cs, usages, now)?;
         slice.get(idx).map(|m| picked(m))
     };
+    let member_matches_session = |m: &Member, account: &str, session_model: Option<&str>| {
+        if account != m.account.name {
+            return false;
+        }
+        let shared = pool.iter().filter(|x| x.account.name == m.account.name).count() > 1;
+        if !shared {
+            return true;
+        }
+        if let Some(em) = m.explicit_model.as_deref().or(m.check_model.as_deref()) {
+            session_model.is_some_and(|sm| model_matches(sm, em))
+        } else {
+            session_model.is_none_or(|sm| {
+                !pool
+                    .iter()
+                    .filter(|x| x.account.name == m.account.name)
+                    .filter_map(|x| x.explicit_model.as_deref())
+                    .any(|em| model_matches(sm, em))
+            })
+        }
+    };
+    let last_member = |m: &Member| recent.iter().filter(|(ra, _, rm, _)| member_matches_session(m, ra, rm.as_deref())).map(|(_, _, _, at)| *at).max().unwrap_or(0);
+    let active_member = |m: &Member| {
+        sessions
+            .iter()
+            .filter(|s| s.visitor.is_none() && member_matches_session(m, &s.account, s.model.as_deref()))
+            .filter(|s| {
+                let at = s.started_at.unwrap_or(s.last_activity);
+                (s.live && s.status == crate::model::Status::Working) || (at > 0 && at <= now && now - at < PACE_ACTIVE_MS)
+            })
+            .count()
+    };
     match group.strategy {
         config::RoutingStrategy::Usage => by_usage(&pool),
+        config::RoutingStrategy::Pace => {
+            let cs: Vec<PaceCandidate> = pool
+                .iter()
+                .map(|m| PaceCandidate {
+                    name: &m.account.name,
+                    model: m.check_model.as_deref(),
+                    usage_cap: m.account.usage_cap,
+                    buffer: cfg.routing.buffer,
+                    active: active_member(m),
+                    last_started: last_member(m),
+                })
+                .collect();
+            let (idx, _) = pace_pick_indexed(&cs, usages, now)?;
+            pool.get(idx).map(|m| picked(m))
+        }
         config::RoutingStrategy::AlternateHarness => {
             let mut harnesses: Vec<Harness> = Vec::new();
             for m in &pool {
@@ -454,36 +500,7 @@ pub fn pick_from_group_in(
             let in_harness: Vec<&Member> = pool.into_iter().filter(|m| m.harness == chosen).collect();
             by_usage(&in_harness)
         }
-        config::RoutingStrategy::RoundRobin => {
-            let last_member = |m: &Member| {
-                let shared = pool.iter().filter(|x| x.account.name == m.account.name).count() > 1;
-                recent
-                    .iter()
-                    .filter(|(ra, _, rm, _)| {
-                        if ra != &m.account.name {
-                            return false;
-                        }
-                        if !shared {
-                            return true;
-                        }
-                        if let Some(em) = m.explicit_model.as_deref().or(m.check_model.as_deref()) {
-                            rm.as_deref().is_some_and(|sm| model_matches(sm, em))
-                        } else {
-                            rm.as_deref().is_none_or(|sm| {
-                                !pool
-                                    .iter()
-                                    .filter(|x| x.account.name == m.account.name)
-                                    .filter_map(|x| x.explicit_model.as_deref())
-                                    .any(|em| model_matches(sm, em))
-                            })
-                        }
-                    })
-                    .map(|(_, _, _, at)| *at)
-                    .max()
-                    .unwrap_or(0)
-            };
-            pool.iter().min_by_key(|m| last_member(m)).map(|m| picked(m))
-        }
+        config::RoutingStrategy::RoundRobin => pool.iter().min_by_key(|m| last_member(m)).map(|m| picked(m)),
         // The members in their order, each until it's within its buffer; once every one is, the
         // buffers are the sessions' running there, so the most room.
         config::RoutingStrategy::Fallback => match pool.iter().find(|m| m.clear) {
@@ -2402,6 +2419,108 @@ mod tests {
         let picked_every = |us: &[Usage]| pick_from_group_in(&every, &cfg, us, &[], &[], &[], None, None, NOW, home, |_| true).map(|p| p.account);
         assert_eq!(picked_every(&roomy).as_deref(), Some("claude"));
         assert_eq!(picked_every(&[usage("claude", 10.0, 89.0, None), usage("claude2", 10.0, 88.0, None), usage("codex", 10.0, 86.0, None)]).as_deref(), Some("codex"));
+    }
+
+    // start.test.ts's "pace routing group" tests the same cases.
+    #[test]
+    fn a_pace_group_balances_burn_rate_short_headroom_and_active_load() {
+        use config::{GroupMemberCfg, RoutingGroupCfg, RoutingStrategy};
+        let home = Path::new("/Users/me");
+        let cfg = Config {
+            accounts: vec![
+                account("claude", "claude", "/Users/me/.claude", Some("claude")),
+                account("claude2", "claude", "/Users/me/.claude2", Some("claude2")),
+                account("codex", "codex", "/Users/me/.codex", Some("codex")),
+            ],
+            ..Config::default()
+        };
+        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
+        let group = RoutingGroupCfg { name: "personal".into(), strategy: RoutingStrategy::Pace, members: vec![member("claude"), member("claude2"), member("codex")], ..RoutingGroupCfg::default() };
+        let picked = |g: &RoutingGroupCfg, us: &[Usage], sessions: &[Session], recent: &[(String, Harness, Option<String>, i64)], avoid: Option<Harness>| {
+            pick_from_group_in(g, &cfg, us, sessions, recent, &[], None, avoid, NOW, home, |_| true).map(|p| p.account)
+        };
+
+        // Accounts resetting near the same time rotate as usage ticks up rather than draining the earlier one to 85%.
+        let aligned = [usage("codex", 0.0, 3.0, Some(144)), usage("claude", 0.0, 0.0, Some(146))];
+        assert_eq!(picked(&group, &aligned, &[], &[], None).as_deref(), Some("claude"));
+        let after_claude = [usage("codex", 0.0, 3.0, Some(144)), usage("claude", 0.0, 5.0, Some(146))];
+        assert_eq!(picked(&group, &after_claude, &[], &[], None).as_deref(), Some("codex"));
+
+        // An account expiring soon still leads when its required burn rate is higher.
+        let expiring = [usage("claude2", 20.0, 39.0, Some(4)), usage("codex", 0.0, 3.0, Some(144)), usage("claude", 0.0, 0.0, Some(146))];
+        assert_eq!(picked(&group, &expiring, &[], &[], None).as_deref(), Some("claude2"));
+
+        // A hot 5h window cools an account down in favor of a sibling with comparable weekly pace.
+        let hot_5h = [usage("codex", 0.0, 3.0, Some(144)), usage("claude", 60.0, 0.0, Some(146))];
+        assert_eq!(picked(&group, &hot_5h, &[], &[], None).as_deref(), Some("codex"));
+
+        // Active (working) or recently started (<15m) sessions spread burst launches proportionally to burn rate.
+        let spread = [usage("claude2", 0.0, 6.0, Some(72)), usage("claude", 0.0, 0.0, Some(144)), usage("codex", 0.0, 0.0, Some(144))];
+        assert_eq!(picked(&group, &spread, &[], &[], None).as_deref(), Some("claude2"));
+        let working_c2 = Session { account: "claude2".into(), live: true, status: crate::model::Status::Working, started_at: Some(NOW - 30 * 60_000), ..crate::fixtures::session("claude:claude2:s1") };
+        assert_eq!(picked(&group, &spread, &[working_c2.clone()], &[], None).as_deref(), Some("claude"));
+        let recent_c1 = Session { account: "claude".into(), live: true, status: crate::model::Status::Idle, started_at: Some(NOW - 5 * 60_000), ..crate::fixtures::session("claude:claude:s1") };
+        assert_eq!(picked(&group, &spread, &[working_c2.clone(), recent_c1.clone()], &[], None).as_deref(), Some("codex"));
+        // Once every account has one active session, claude2 (2x burn rate) takes the next start.
+        let recent_cx = Session { account: "codex".into(), live: true, status: crate::model::Status::Idle, started_at: Some(NOW - 2 * 60_000), ..crate::fixtures::session("codex:codex:s1") };
+        assert_eq!(picked(&group, &spread, &[working_c2, recent_c1, recent_cx], &[], None).as_deref(), Some("claude2"));
+        // Idle sessions older than 15m no longer count as in-flight load.
+        let old_idle = Session { account: "claude2".into(), live: true, status: crate::model::Status::Idle, started_at: Some(NOW - 20 * 60_000), ..crate::fixtures::session("claude:claude2:old") };
+        assert_eq!(picked(&group, &spread, &[old_idle], &[], None).as_deref(), Some("claude2"));
+
+        // Exact score ties break by least-recently-started, alternating instead of sticking to config order.
+        let tied = [usage("claude", 0.0, 0.0, Some(144)), usage("codex", 0.0, 0.0, Some(144))];
+        let recent_tie = vec![("claude".to_string(), Harness::Claude, None, NOW - 60 * 60_000)];
+        assert_eq!(picked(&group, &tied, &[], &recent_tie, None).as_deref(), Some("codex"));
+
+        // An unstarted weekly rolling pool (resets_at = None, 0%) assumes 7d and enters rotation once others are busy or used.
+        let unstarted = Usage {
+            account: "codex".into(),
+            harness: Harness::Codex,
+            meters: vec![Meter { key: "week".into(), label: "Week".into(), window: "Weekly".into(), percent: 0.0, resets_at: None, severity: Severity::Normal, model: None }],
+            ..usage("codex", 0.0, 0.0, None)
+        };
+        assert_eq!(picked(&group, &[usage("claude", 0.0, 20.0, Some(150)), unstarted], &[], &[], None).as_deref(), Some("codex"));
+
+        // Monthly limits (Cursor) yield to weekly early in the month, then lead in their final days.
+        let cursor_cs = [
+            PaceCandidate { name: "claude", model: None, usage_cap: None, buffer: None, active: 0, last_started: 0 },
+            PaceCandidate { name: "cursor", model: None, usage_cap: None, buffer: None, active: 0, last_started: 0 },
+        ];
+        let monthly = |pct: f64, hours: i64| Usage {
+            account: "cursor".into(),
+            harness: Harness::Cursor,
+            meters: vec![Meter { key: "model:Cursor".into(), label: "Cursor".into(), window: "Monthly, Cursor models".into(), percent: pct, resets_at: Some(NOW + hours * HOUR), severity: Severity::Normal, model: Some("Cursor".into()) }],
+            ..usage("cursor", 0.0, 0.0, None)
+        };
+        assert_eq!(pace_pick_indexed(&cursor_cs, &[usage("claude", 0.0, 0.0, Some(144)), monthly(0.0, 16 * 24)], NOW).map(|(_, p)| p.account).as_deref(), Some("claude"));
+        assert_eq!(pace_pick_indexed(&cursor_cs, &[usage("claude", 0.0, 0.0, Some(144)), monthly(0.0, 48)], NOW).map(|(_, p)| p.account).as_deref(), Some("cursor"));
+
+        // Members inside their buffer yield to clear members, then unmeasured members; once all are in buffer, least-full wins.
+        assert_eq!(picked(&group, &[usage("claude2", 0.0, 86.0, Some(4)), usage("claude", 0.0, 50.0, Some(144))], &[], &[], None).as_deref(), Some("claude"));
+        assert_eq!(picked(&group, &[usage("claude2", 0.0, 88.0, Some(4)), usage("claude", 0.0, 86.0, Some(144))], &[], &[], None).as_deref(), Some("codex"));
+        assert_eq!(picked(&group, &[usage("claude2", 0.0, 88.0, Some(4)), usage("claude", 0.0, 86.0, Some(144)), usage("codex", 0.0, 89.0, Some(144))], &[], &[], None).as_deref(), Some("claude"));
+
+        // Empty members paces across all enabled accounts equally (not locked to the first harness).
+        let every = RoutingGroupCfg { members: Vec::new(), ..group.clone() };
+        assert_eq!(picked(&every, &[usage("claude", 0.0, 30.0, Some(144)), usage("claude2", 0.0, 30.0, Some(144)), usage("codex", 0.0, 0.0, Some(144))], &[], &[], None).as_deref(), Some("codex"));
+
+        // Multi-model members on the same account isolate active load to their own model.
+        let multi = RoutingGroupCfg {
+            members: vec![
+                GroupMemberCfg { account: "claude".into(), model: "opus".into(), effort: String::new() },
+                GroupMemberCfg { account: "claude".into(), model: "sonnet".into(), effort: String::new() },
+            ],
+            ..group.clone()
+        };
+        let working_opus = Session { account: "claude".into(), model: Some("claude-opus-5-5".into()), live: true, status: crate::model::Status::Working, started_at: Some(NOW - 2 * 60_000), ..crate::fixtures::session("claude:claude:op") };
+        assert_eq!(
+            pick_from_group_in(&multi, &cfg, &[usage("claude", 0.0, 10.0, Some(144))], &[working_opus], &[], &[], None, None, NOW, home, |_| true).and_then(|p| p.model),
+            Some("sonnet".into())
+        );
+
+        // `avoid` keeps off the author's harness.
+        assert_eq!(picked(&group, &expiring, &[], &[], Some(Harness::Claude)).as_deref(), Some("codex"));
     }
 
     #[test]

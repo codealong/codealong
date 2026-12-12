@@ -371,6 +371,9 @@ pub enum RoutingStrategy {
     /// The member with the soonest weekly reset or the most room under its `usage_cap`.
     #[default]
     Usage,
+    /// Rotates across members by the burn rate needed to spend their remaining room before reset,
+    /// damped by short-window usage and in-flight sessions.
+    Pace,
     /// Rotates across harnesses least-recently-used, then picks the best account of that
     /// harness by usage room.
     AlternateHarness,
@@ -385,6 +388,7 @@ impl RoutingStrategy {
     pub fn as_str(self) -> &'static str {
         match self {
             RoutingStrategy::Usage => "usage",
+            RoutingStrategy::Pace => "pace",
             RoutingStrategy::AlternateHarness => "alternate-harness",
             RoutingStrategy::RoundRobin => "round-robin",
             RoutingStrategy::Fallback => "fallback",
@@ -2685,6 +2689,12 @@ mod tests {
                     name: "overflow".into(),
                     strategy: RoutingStrategy::Fallback,
                     members: vec![GroupMemberCfg { account: "codex".into(), model: String::new(), effort: "xhigh".into() }, GroupMemberCfg { account: "claude".into(), model: "sonnet".into(), effort: "high".into() }],
+                    ..RoutingGroupCfg::default()
+                },
+                RoutingGroupCfg {
+                    name: "balanced".into(),
+                    strategy: RoutingStrategy::Pace,
+                    members: vec![GroupMemberCfg { account: "claude".into(), model: String::new(), effort: String::new() }, GroupMemberCfg { account: "codex".into(), model: String::new(), effort: String::new() }],
                     ..RoutingGroupCfg::default()
                 },
             ],

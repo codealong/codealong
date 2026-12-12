@@ -5081,7 +5081,7 @@ boundary?: boolean,
  */
 decisions?: string | null, };
 
-export type RoutingStrategy = "usage" | "alternate-harness" | "round-robin" | "fallback";
+export type RoutingStrategy = "usage" | "pace" | "alternate-harness" | "round-robin" | "fallback";
 
 export type RunIn = "codealong" | "terminal";
 
