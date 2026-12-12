@@ -65,9 +65,10 @@ impl Engine {
         if kind != EmblemKind::Drawn && !drawn_bots {
             self.set_trouble(Trouble::Emblems, None);
         }
+        // Those given one by hand show it whatever's on, and keep it while they're listed, whether
+        // or not anything looks at them below.
+        self.emblems.listed(board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).map(|s| s.key.as_str()), now);
         if kind == EmblemKind::Off {
-            // Nothing looks while they're off, but those given one by hand show it, and keep it.
-            self.emblems.seen_all(board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).map(|s| s.key.as_str()), now);
             if let Some(key) = bot_faces.into_iter().next().filter(|_| self.emblems.can_draw(now)) {
                 self.draw_emblem(board, key);
             }

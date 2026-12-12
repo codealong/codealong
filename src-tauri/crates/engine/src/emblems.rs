@@ -1176,9 +1176,10 @@ impl Store {
         true
     }
 
-    /// Notes sessions on the board as still around, as `look` does, while emblems are off and
-    /// nothing looks: those given one by hand show it then too, and keep it.
-    pub fn seen_all<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>, now: i64) {
+    /// Notes the sessions this Mac's board lists as still around, whatever kind is on: `look` sees
+    /// only those a decision model or the account that draws may read, or none with emblems off,
+    /// and one given an emblem by hand keeps it while it's listed.
+    pub fn listed<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>, now: i64) {
         for k in keys {
             self.seen(k, now);
         }
@@ -1382,12 +1383,16 @@ impl Store {
 
     /// A session's picture is drawn: the kept image's name, and what it shows. It's of what the
     /// session (or bot) was as it started, so one asked for since is drawn again (`bots`).
+    /// One picked or given since it started (`chosen`, a bot's picture from a file) stays.
     pub fn drawn(&mut self, key: &str, picture: String, name: String, now: i64) {
         let since = self.drawing_since.filter(|_| self.drawing.as_deref() == Some(key)).unwrap_or(now);
         (self.drawing, self.drawing_since) = (None, None);
         self.draw_failed = None;
         self.failed.remove(key);
         let m = self.kept.entry(key.to_string()).or_default();
+        if m.drawn_at.is_some_and(|at| at > since) {
+            return;
+        }
         m.picture = Some(picture);
         m.drawn = Some(name);
         m.drawn_at = Some(since);
@@ -1428,6 +1433,12 @@ impl Store {
         (!self.unread).then(|| self.kept.values().flat_map(pictures).flatten().map(|p| format!("{}{p}", crate::attachments::IMAGES)).collect())
     }
 
+    /// Drops what `save` doesn't keep: emblems of sessions not seen for a month, and those that
+    /// show nothing.
+    fn prune(&mut self, now: i64) {
+        self.kept.retain(|_, m| now - m.seen_at < KEEP_MS && (m.emoji.is_some() || m.picture.is_some() || m.given.is_some()));
+    }
+
     /// Notes that a session with an emblem is still around.
     fn seen(&mut self, key: &str, now: i64) {
         if let Some(m) = self.kept.get_mut(key) {
@@ -1445,7 +1456,7 @@ impl Store {
         if !self.dirty {
             return;
         }
-        self.kept.retain(|_, m| now - m.seen_at < KEEP_MS && (m.emoji.is_some() || m.picture.is_some() || m.given.is_some()));
+        self.prune(now);
         self.dirty = false;
         // Not over a file that didn't read: save_whole leaves it and its notice says why.
         let _ = crate::store::save_whole(&path(), &self.kept);
@@ -1912,6 +1923,40 @@ mod tests {
         assert!(!store.look([("A", &c)], EmblemKind::Emoji, NOW).contains(&c.key));
         store.give(&c.key, None, NOW);
         assert!(store.look([("A", &c)], EmblemKind::Emoji, NOW).contains(&c.key));
+    }
+
+    /// One given by hand stays while its session is listed, though nothing looks at it (no
+    /// decision model for its project, or emblems off); one no longer listed goes after a month.
+    #[test]
+    fn an_emblem_given_by_hand_stays_while_its_session_is_listed() {
+        let mut store = Store::default();
+        let parrot = Given { emoji: Some("🦩".into()), ..Default::default() };
+        store.give("claude:claude:listed", Some(parrot.clone()), NOW);
+        store.give("claude:claude:gone", Some(parrot), NOW);
+        let later = NOW + KEEP_MS + DAY_MS;
+        for at in (NOW..=later).step_by(DAY_MS as usize * 2) {
+            store.listed(["claude:claude:listed"], at);
+        }
+        store.prune(later);
+        assert!(store.given("claude:claude:listed").is_some());
+        assert!(store.given("claude:claude:gone").is_none());
+    }
+
+    /// A picture picked for a bot while one was being drawn for it stays, and the drawing that
+    /// started before it is let go; one that started after it is its face.
+    #[test]
+    fn a_face_picked_while_one_is_drawn_stays() {
+        let mut store = Store::default();
+        let key = bot_key("b-1");
+        store.start_drawing(key.clone(), NOW);
+        store.chosen(&key, DrawnFace { picture: "kite.png".into(), name: "kite".into(), asked: None }, NOW + 10);
+        store.drawn(&key, "robot.png".into(), "robot".into(), NOW + 60);
+        assert_eq!(store.kept[&key].picture.as_deref(), Some("kite.png"));
+        assert_eq!(store.kept[&key].drawn_at, Some(NOW + 10));
+        assert!(store.can_draw(NOW + 61), "what was being drawn is over");
+        store.start_drawing(key.clone(), NOW + 100);
+        store.drawn(&key, "robot.png".into(), "robot".into(), NOW + 160);
+        assert_eq!(store.kept[&key].picture.as_deref(), Some("robot.png"));
     }
 
     /// Any one emoji, with what joins or varies it; never two, words, or a shortcode.

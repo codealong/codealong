@@ -236,6 +236,8 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
     // and asked of its face past what `with_bot_options` sets (`save_with_face`).
     let mut watch = None;
     let mut face = None;
+    // What `bot edit` said, made again of the bot as it is once its face is drawn (`edited_now`).
+    let mut edit = None;
     let op = match cmd {
         BotCmd::List => {
             let items = bot_items(c)?;
@@ -296,11 +298,9 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
             watch = e.options.watch.clone();
             face = FaceAsk::of(&e.options);
             let was = bots::load()?.find(&e.bot).cloned().ok_or_else(|| no_bot(&e.bot))?;
-            let mut b = with_bot_options(c, was.clone(), e.options, false)?;
-            only_yours_wakes(c, Some(&was), &b)?;
-            if let Some(name) = e.name {
-                b.name = name;
-            }
+            let asked = Edit { id: was.id.clone(), name: e.name, options: e.options };
+            let b = edited(c, &was, &asked)?;
+            edit = face.is_some().then_some(asked);
             if b == was && face.is_none() {
                 if let Some(w) = watch {
                     return keep_watch(c, &was, &w, json);
@@ -344,7 +344,7 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
     let board = c.board()?.clone();
     let (done, face_said) = match (op, face) {
         (Op::Save { bot }, Some(ask)) => {
-            let (b, said) = save_with_face(c, bot, ask, by.as_deref(), &board, &cfg, now)?;
+            let (b, said) = save_with_face(c, bot, ask, edit.as_ref(), by.as_deref(), &board, &cfg, now)?;
             (OpResult::Bot(b), Some(said))
         }
         (op, _) => (bots::apply_op(op, by.as_deref(), Some(&board), &cfg, now)?, None),
@@ -381,11 +381,37 @@ impl FaceAsk {
     }
 }
 
+/// What `bot edit` asked of a bot, past its face.
+struct Edit {
+    id: String,
+    name: Option<String>,
+    options: BotOptions,
+}
+
+/// Bot `was` as `bot edit` asked (`with_bot_options`, a new name).
+fn edited(c: &mut Client, was: &Bot, e: &Edit) -> Result<Bot> {
+    let mut b = with_bot_options(c, was.clone(), e.options.clone(), false)?;
+    only_yours_wakes(c, Some(was), &b)?;
+    if let Some(name) = &e.name {
+        b.name = name.clone();
+    }
+    Ok(b)
+}
+
+/// What `bot edit` asked, made again of the bot as the file has it now: its face took a minute
+/// or more to draw, and a change saved meanwhile (paused, a new prompt, what it may do) stays. A
+/// bot removed meanwhile isn't saved again.
+fn edited_now(c: &mut Client, file: &bots::File, e: &Edit) -> Result<Bot> {
+    let was = file.find(&e.id).cloned().ok_or_else(|| anyhow!("The bot was removed while its face was drawn, so nothing was saved."))?;
+    edited(c, &was, e)
+}
+
 /// Saves bot `b` with the face `ask` says, through Codealong's server, which keeps the pictures
 /// and asks the decision model: a picture from a file, or one drawn now, is its face before it's
-/// saved (calls.rs `bot_op`), and a new bot is saved here first, as the session that made it. The
-/// bot as saved, and what its face is now, in a line.
-fn save_with_face(c: &mut Client, mut b: Bot, ask: FaceAsk, by: Option<&str>, board: &Board, cfg: &Config, now: i64) -> Result<(Bot, String)> {
+/// saved (calls.rs `bot_op`), and a new bot is saved here first, as the session that made it; a
+/// bot edited (`edit`) is saved as it is once the face is there (`edited_now`). The bot as saved,
+/// and what its face is now, in a line.
+fn save_with_face(c: &mut Client, mut b: Bot, ask: FaceAsk, edit: Option<&Edit>, by: Option<&str>, board: &Board, cfg: &Config, now: i64) -> Result<(Bot, String)> {
     if c.app.is_none() {
         bail!("A bot's picture, or the emoji the decision model picks for it, needs Codealong's server, which couldn't be started here (`codealong server start` says why).");
     }
@@ -408,7 +434,9 @@ fn save_with_face(c: &mut Client, mut b: Bot, ask: FaceAsk, by: Option<&str>, bo
             c.call_server_typed_within("draw_bot_face", serde_json::json!({ "bot": b, "ask": ask }), crate::emblems::DRAW_WAIT.saturating_add(std::time::Duration::from_secs(20)))?
         }
     };
-    if b.id.is_empty() {
+    if let Some(e) = edit {
+        b = edited_now(c, &bots::load()?, e)?;
+    } else if b.id.is_empty() {
         b = saved(bots::apply_op(Op::Save { bot: b }, by, Some(board), cfg, now)?)?;
     }
     let said = match &face.asked {
@@ -782,4 +810,26 @@ fn with_bot_options(c: &mut Client, mut b: Bot, o: BotOptions, adding: bool) -> 
         b.paused = paused;
     }
     Ok(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A bot edited with a face drawn for it is saved as it is once the face is there, with what
+    /// the edit asked: a pause saved while it was drawn stays, and a bot removed meanwhile isn't
+    /// made again.
+    #[test]
+    fn an_edit_waits_for_its_face_and_keeps_what_changed_meanwhile() {
+        let mut c = Client { app: None, verbose: false, cfg: None, board: Some(Board::default()), unlisted_running: Default::default(), from_app: false, started: false, said: false, me: None, active_archived: None, elsewhere: None, veiled: None, mock_ask: None };
+        let was = Bot { id: "b-1".into(), name: "Kestrel".into(), slug: "kestrel".into(), prompt: "Watch the builds.".into(), ..Bot::default() };
+        let options = BotOptions { prompt: Some("Watch the builds and the deploys.".into()), face: PictureArgs { draw: Some("a kestrel".into()), ..Default::default() }, ..Default::default() };
+        let edit = Edit { id: was.id.clone(), name: None, options };
+        let now = bots::File { bots: vec![Bot { paused: true, ..was.clone() }] };
+        let b = edited_now(&mut c, &now, &edit).unwrap();
+        assert!(b.paused, "paused while its face was drawn");
+        assert_eq!(b.prompt, "Watch the builds and the deploys.", "and as the edit asked");
+        let gone = edited_now(&mut c, &bots::File { bots: Vec::new() }, &edit).unwrap_err();
+        assert!(gone.to_string().contains("removed"), "{gone}");
+    }
 }
