@@ -759,19 +759,12 @@ impl crate::harness::Adapter for ClaudeCode {
     }
 
     /// A background job stops under its account's service, which keeps the conversation
-    /// (`claude stop <job>`). Run through a login shell, as a start is: the account's command
-    /// can be an alias.
+    /// (`claude stop <job>`).
     fn stop(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<String> {
         let Some(command) = s.attach_command.as_deref().and_then(|attach| stop_command(ctx.account, attach)) else {
             anyhow::bail!("It isn't a background job, so it closes with its terminal.");
         };
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-        if let Err(e) = procs::run(&shell, &["-ilc", &command], None, std::time::Duration::from_secs(30)) {
-            // Claude Code's own reason comes last, after whatever the shell's startup printed.
-            let said = e.to_string();
-            let why = said.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("it failed").to_string();
-            anyhow::bail!("Couldn't stop the job: {why}");
-        }
+        command.run(std::time::Duration::from_secs(30)).map_err(|why| anyhow::anyhow!("Couldn't stop the job: {why}"))?;
         Ok(format!("Stopped “{}”. Its conversation is kept and resumes like any other.", s.title))
     }
 
@@ -1768,6 +1761,15 @@ pub(crate) fn headless_env(home: &Path) -> (Vec<(String, String)>, Vec<&'static 
     // And it's no child of whatever session the app may have been started from.
     let unset = [usual.then_some("CLAUDE_CONFIG_DIR"), Some("CLAUDE_CODE_SESSION_ID"), Some("CLAUDE_CODE_CHILD_SESSION"), Some("CODEALONG_SESSION")].into_iter().flatten().collect();
     (env, unset)
+}
+
+/// The account's own command with `args`, for its background service (`claude stop <job>`). Each
+/// account's service knows its own jobs alone, and which one a plain `claude` reaches goes by the
+/// `CLAUDE_CONFIG_DIR` it inherits ("No session matching '<job>'", 2.1.346). So its folder is
+/// named, or for `~/.claude` taken off (`headless_env`).
+fn account_command(account: &AccountCfg, args: &str) -> crate::cleanup::AccountCommand {
+    let (env, unset) = headless_env(&account.home_path());
+    crate::cleanup::AccountCommand { command: format!("{} {args}", account.command()), env, unset }
 }
 
 /// What `--resume` goes on from for a session under `account`: its ID, or, while it has no

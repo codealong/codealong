@@ -134,13 +134,9 @@ fn running(home: &Path) -> HashSet<String> {
     out
 }
 
-/// `claude rm <job>` on `account`, whose service has to be the one asked: each account's knows its
-/// own jobs alone, and which one a plain `claude` reaches goes by the `CLAUDE_CONFIG_DIR` it
-/// inherits ("No session matching '<job>'", 2.1.346). So its folder is named, or for `~/.claude`
-/// taken off (`headless_env`).
+/// `claude rm <job>` on `account`, whose service has to be the one asked (`account_command`).
 pub fn forget(account: &AccountCfg, job: &str) -> AccountCommand {
-    let (env, unset) = super::headless_env(&account.home_path());
-    AccountCommand { command: format!("{} rm {job}", account.command()), env, unset }
+    super::account_command(account, &format!("rm {job}"))
 }
 
 /// The worktree a job's record says it holds.
