@@ -21,6 +21,11 @@
 //! file (`--watchConfig`, or the file's own `watchConfig`), whose changes only a running server
 //! hears. The config file is read again as a server starts, since it can have changed since the
 //! session began: what that server answered is kept under the config it read.
+//!
+//! A server that sat idle is stopped (cli/browser.rs `REST_AFTER`), and the stand-in answers for
+//! it again (`rest`), where it can (`can_rest`). The next one counts its pages from 1 as that one
+//! did, so an id the agent remembers could be another page's, a tab of the user's among them:
+//! a call on a page is refused until the agent has had a list from the new one (`relisted`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -156,6 +161,15 @@ enum Asked {
     Tools,
 }
 
+/// The tools that act on no page, and whose answers list the pages with their ids: every other
+/// one of chrome-devtools-mcp's takes a `pageId`, or acts on the page it has selected.
+const LISTS_PAGES: [&str; 2] = ["list_pages", "new_page"];
+
+/// Whether an answer to a call of `tool` gives the agent the pages' ids.
+pub fn lists_pages(tool: &str) -> bool {
+    LISTS_PAGES.contains(&tool)
+}
+
 /// One session's stand-in.
 #[derive(Debug)]
 pub struct Standin {
@@ -171,11 +185,14 @@ pub struct Standin {
     /// The harness's requests whose answers are to be kept, and what came of them so far.
     asked: Vec<(Value, Asked)>,
     heard_initialize: Option<Value>,
+    /// An idle server was stopped, and the agent hasn't had a list of pages since: the ids it
+    /// knows are that one's.
+    ids_gone: bool,
 }
 
 impl Standin {
     pub fn new(extra: &[String], config: Option<Vec<u8>>, known: Known) -> Standin {
-        Standin { extra: extra.to_vec(), config, known, hello: None, told: None, running: false, asked: Vec::new(), heard_initialize: None }
+        Standin { extra: extra.to_vec(), config, known, hello: None, told: None, running: false, asked: Vec::new(), heard_initialize: None, ids_gone: false }
     }
 
     /// The key for this session's protocol version, once the harness said it.
@@ -201,6 +218,11 @@ impl Standin {
         if method == Some("initialize") && !self.running {
             self.hello = Some(line.clone());
             self.told = self.key().filter(|_| !watches_config(&self.extra, self.config.as_deref())).and_then(|k| self.known.get(&k)).cloned();
+        }
+        if let (true, Some("tools/call"), Some(id)) = (self.ids_gone, method, id) {
+            if !line.pointer("/params/name").and_then(Value::as_str).is_some_and(lists_pages) {
+                return Step::Answer(ids_gone(id));
+            }
         }
         if self.running || self.told.is_none() {
             self.asking(method, id);
@@ -231,6 +253,26 @@ impl Standin {
     /// chrome-devtools-mcp runs now.
     pub fn started(&mut self) {
         self.running = true;
+    }
+
+    /// Whether the server can be stopped and answered for: what it answers is known, and it
+    /// isn't there to hear its config file change.
+    pub fn can_rest(&self) -> bool {
+        let known = self.told.is_some() || self.key().is_some_and(|k| self.known.contains_key(&k));
+        known && !watches_config(&self.extra, self.config.as_deref())
+    }
+
+    /// An idle server was stopped: what it answered is answered here again.
+    pub fn rest(&mut self) {
+        if self.told.is_none() {
+            self.told = self.key().and_then(|k| self.known.get(&k)).cloned();
+        }
+        (self.running, self.ids_gone) = (false, true);
+    }
+
+    /// The agent had a list of pages from the server that runs now.
+    pub fn relisted(&mut self) {
+        self.ids_gone = false;
     }
 
     /// The harness's `initialize`, under Codealong's own id, for a server started after the
@@ -289,6 +331,14 @@ impl Standin {
 /// The answer to request `id`.
 fn answer(id: &Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+/// The answer to call `id` on a page whose id is a stopped server's (`Standin::ids_gone`). It says
+/// what to do next: the agent reads it, as it does chrome-devtools-mcp's own "Page ids have
+/// changed" when Chrome was restarted under it.
+fn ids_gone(id: &Value) -> Value {
+    let text = "Nothing was done: the browser tools' server was stopped after a while without a call, so the page ids, element uids, console messages and network requests from before are gone. Call list_pages to see the open pages, then try again with the new ids.";
+    answer(id, json!({ "content": [{ "type": "text", "text": text }], "isError": true }))
 }
 
 /// The answer to request `id`, of a method chrome-devtools-mcp hasn't.
@@ -518,6 +568,49 @@ mod tests {
         let on_windows = file(&local.join("Google/cd4a/config.json"));
         let found = crate::os::as_if(crate::os::Os::Windows, || config_file(&[], vars(&[("LOCALAPPDATA", local.to_string_lossy().into_owned())]), &home));
         assert_eq!(found, Some(on_windows));
+    }
+
+    /// A new server counts its pages from 1 again: a call with an id from before could act on a
+    /// tab of the user's, so none goes to it until the agent has had its list.
+    #[test]
+    fn refuses_calls_on_pages_after_a_rest_until_they_are_listed() {
+        let call = |id: i64, tool: &str| json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": tool, "arguments": {} } });
+        let mut s = Standin::new(&[], None, known_for(&[], PROTOCOL));
+        s.sent(&hello(0, PROTOCOL));
+        s.started();
+        assert_eq!(s.sent(&call(1, "click")), Step::Pass);
+        assert!(s.can_rest());
+        s.rest();
+        assert_eq!(result_of(s.sent(&request(2, "tools/list")))["result"], served().tools);
+        let refused = result_of(s.sent(&call(3, "click")));
+        assert_eq!(refused["result"]["isError"], true);
+        assert!(refused["result"]["content"][0]["text"].as_str().unwrap().contains("list_pages"), "{refused}");
+        // Listing them starts the next one; till its answer comes, the ids are still the old ones.
+        assert_eq!(s.sent(&call(4, "list_pages")), Step::Pass);
+        s.started();
+        assert!(matches!(s.sent(&call(5, "click")), Step::Answer(_)));
+        s.relisted();
+        assert_eq!(s.sent(&call(6, "click")), Step::Pass);
+    }
+
+    #[test]
+    fn rests_only_where_it_can_answer_for_the_server() {
+        // Started with its session: once what it answered is kept.
+        let mut s = Standin::new(&[], None, Known::new());
+        s.sent(&hello(0, PROTOCOL));
+        s.started();
+        s.heard(&answer(&json!(0), served().initialize), 50);
+        assert!(!s.can_rest());
+        s.sent(&request(1, "tools/list"));
+        s.heard(&answer(&json!(1), served().tools), 50);
+        assert!(s.can_rest());
+        s.rest();
+        assert_eq!(result_of(s.sent(&request(2, "tools/list")))["result"], served().tools);
+        // One that watches its config file is there to hear it change.
+        let watch = ["--watchConfig".to_string()];
+        let mut s = Standin::new(&watch, None, known_for(&watch, PROTOCOL));
+        s.sent(&hello(0, PROTOCOL));
+        assert!(!s.can_rest());
     }
 
     #[test]
