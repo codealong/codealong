@@ -124,10 +124,11 @@ export function useSchedulesView(input: SchedulesViewInput) {
     else if (p) open(p.lane, p.session.openTarget);
   };
   // Paused or resumed, a schedule moves to another of the list's sections (schedules.ts
-  // `scheduleSections`): the one the panel shows as the first listed, none picked yet, is picked,
-  // so the panel and its switch stay on it rather than going on to the next first one.
+  // `scheduleSections`): the one the panel shows as the first listed, none picked yet (or the one
+  // picked, kept from the last launch, gone since), is picked, so the panel and its switch stay on
+  // it rather than going on to the next first one.
   const pauseSchedule = (x: ScheduleItem, paused: boolean) => {
-    if (scheduleId == null && selectedSchedule?.id === x.id) setScheduleId(x.id);
+    if (scheduleId !== x.id && selectedSchedule?.id === x.id) setScheduleId(x.id);
     scheduleDone(scheduleOp({ op: 'pause', id: x.id, paused }));
   };
   const newSchedule = () => setScheduleEdit(blankSchedule(newScheduleFolder(board?.lanes ?? [], current, selectedLane, board?.pinnedWorktrees ?? [])));

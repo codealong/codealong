@@ -48,6 +48,17 @@ describe('pausing the schedule the panel shows', () => {
     ]);
   });
 
+  it('keeps the panel on it when the one kept from the last launch has gone since', async () => {
+    engine.answer('schedule_op', null);
+    engine.answer('harness_schedules', []);
+    window.localStorage.setItem('codealong.schedule', 's-gone');
+    const view = mountHook(useSchedulesView, input(fx.board({ schedules: [item('s-alpha', 'Alpha'), item('s-bravo', 'Bravo')] })));
+    expect(view.current.selectedSchedule?.id).toBe('s-alpha');
+    await act(async () => view.current.pauseSchedule(view.current.selectedSchedule!, true));
+    view.rerender(input(fx.board({ schedules: [item('s-alpha', 'Alpha', true), item('s-bravo', 'Bravo')] })));
+    expect(view.current.selectedSchedule?.id).toBe('s-alpha');
+  });
+
   it('leaves the selection alone for one paused from another row’s menu', async () => {
     engine.answer('schedule_op', null);
     engine.answer('harness_schedules', []);

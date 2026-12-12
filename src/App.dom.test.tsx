@@ -122,20 +122,23 @@ describe('the row selected, across a relaunch', () => {
   // Sorted by status, Sessions lists the one waiting longest first: `top`, then `below`.
   const top = at('claude:claude:northwind-top', 'Waiting longer', 60_000);
   const below = at('claude:claude:northwind-below', 'Waiting less', 10_000);
-  const lane = makeLane({ id: '/r/northwind', path: '/r/northwind', project: 'Northwind', repo: 'northwind', callsign: 'northwind', sessions: [below, top] });
-  const board = makeBoard({
-    generatedAt: now,
-    rev: 1,
-    loading: false,
-    lanes: [lane],
-    projects: [{ name: 'Northwind', lanes: 1, repos: [{ name: 'northwind', lanes: 1, folder: false }] }],
-  });
+  const boardOf = (sessions: ReturnType<typeof makeSession>[]) =>
+    makeBoard({
+      generatedAt: now,
+      rev: 1,
+      loading: false,
+      lanes: [makeLane({ id: '/r/northwind', path: '/r/northwind', project: 'Northwind', repo: 'northwind', callsign: 'northwind', sessions })],
+      projects: [{ name: 'Northwind', lanes: 1, repos: [{ name: 'northwind', lanes: 1, folder: false }] }],
+    });
+  const board = boardOf([below, top]);
+  const rowKey = (s: { key: string }) => `/r/northwind::${s.key}`;
+  const kept = () => JSON.parse(window.localStorage.getItem('codealong.selected') ?? '{}') as Record<string, string>;
   /** The sessions whose conversation the panel read, in order. */
   const read = () => engine.sent('session_page').map((a) => a.key);
 
   it('opens on the session it was left on, not the top one', async () => {
     window.localStorage.setItem('codealong.view', 'sessions');
-    window.localStorage.setItem('codealong.selected', `${lane.id}::${below.key}`);
+    window.localStorage.setItem('codealong.selected', JSON.stringify({ sessions: rowKey(below) }));
     stubEngine(board);
     await withApp(() => {
       expect(read()).toContain(below.key);
@@ -143,17 +146,25 @@ describe('the row selected, across a relaunch', () => {
     });
   });
 
-  it('keeps what it shows, for the next launch', async () => {
+  it('keeps the row the panel showed, even when the key picked was another view’s', async () => {
+    // A todo was picked before going to Sessions: the panel shows the top session, and that's kept.
+    window.localStorage.setItem('codealong.selected', JSON.stringify({ todo: 'todo:northwind-chosen' }));
     stubEngine(board);
     await withApp(() => {
-      // With none kept, it shows the top one, and keeps that.
       expect(read()).toContain(top.key);
-      expect(window.localStorage.getItem('codealong.selected')).toBe(`${lane.id}::${top.key}`);
+      expect(kept()).toEqual({ todo: 'todo:northwind-chosen', sessions: rowKey(top) });
+    });
+    // Next launch, `below` has waited longest and tops the list: the panel is on the one it showed.
+    const reordered = boardOf([at(below.key, below.title, 120_000), top]);
+    stubEngine(reordered);
+    await withApp(() => {
+      expect(read()).toContain(top.key);
+      expect(read()).not.toContain(below.key);
     });
   });
 
   it('shows the top one in place of a session that has gone since', async () => {
-    window.localStorage.setItem('codealong.selected', `${lane.id}::claude:claude:northwind-gone`);
+    window.localStorage.setItem('codealong.selected', JSON.stringify({ sessions: rowKey({ key: 'claude:claude:northwind-gone' }) }));
     stubEngine(board);
     await withApp(() => {
       expect(read()).toContain(top.key);

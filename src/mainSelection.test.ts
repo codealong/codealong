@@ -134,6 +134,11 @@ describe('the panel on the right', () => {
     expect(selected('dashboards', row.kestrel.key, [], { activeSessions: [row.kestrel] })).toBeNull();
   });
 
+  it('selects nothing on the canvas, whose cards have a selection of their own', () => {
+    // Nor do the canvas's: ⇧⌘E there with no card selected doesn't mark the session done.
+    expect(selected('canvas', row.kestrel.key, [], { activeSessions: [row.kestrel] })).toBeNull();
+  });
+
   it('is each view’s own with nothing selected', () => {
     expect(VIEWS.map((v) => [v.id, panelKindOf(v.id, on())])).toEqual([
       ['sessions', 'lane'],
