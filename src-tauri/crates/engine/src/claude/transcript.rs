@@ -1622,7 +1622,7 @@ fn unwrap_pastes(text: &str) -> String {
 /// `queued_command`), its own or another agent's, marked `human` and told by the line it opens
 /// with (`turns::whose`). An older wakeup is told only by the `scheduled_task_fire` line before
 /// it (turns.rs), and still passes for yours here.
-fn not_your_prompt(v: &Value) -> bool {
+pub(super) fn not_your_prompt(v: &Value) -> bool {
     let queued = || {
         let p = v.pointer("/attachment/prompt")?;
         p.as_str().or_else(|| p.as_array()?.iter().find_map(|i| i.get("text")?.as_str())).map(String::from)

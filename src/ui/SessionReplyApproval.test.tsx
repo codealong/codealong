@@ -401,4 +401,47 @@ describe('Reply approval box on another device', () => {
     expect(answeredDeny).toHaveBeenCalledWith('Kept it on claude.');
     denied.unmount();
   });
+
+  it('shows Deny, Always deliver, and Deliver for a held peer message and sends always on click', async () => {
+    const heldPending: Pending = {
+      id: 'held:u1',
+      label: 'From “Windows local sandbox”',
+      input: 'Windows findings for #1741.',
+      cannot: null,
+      message: true,
+      always: true,
+      alwaysRule: 'Always deliver messages from other sessions on claude-work2 (sets crossSessionInbound to "accept" in its settings.json).',
+    };
+    const answers: Array<{ key: string; id: string; answer: string }> = [];
+    engine.answer('session_pending', () => heldPending);
+    engine.answer('session_way', () => ({ kind: 'typed', app: 'Rex' }));
+    engine.answer('session_answer', (args: unknown) => {
+      answers.push(args as { key: string; id: string; answer: string });
+      return 'Always deliver is on for claude-work2.';
+    });
+    const answered = vi.fn();
+    const { host, unmount } = renderReply(
+      waiting({ key: 'claude:claude-work2:local-1', harness: 'claude', account: 'claude-work2' }),
+      undefined,
+      undefined,
+      answered,
+    );
+    await settle();
+    await settle();
+
+    const buttons = [...host.querySelectorAll('.ca-composer.is-approval .ca-composer-foot button')];
+    const labels = buttons.map((b) => b.textContent?.trim());
+    expect(labels.some((l) => l?.includes('Deny'))).toBe(true);
+    expect(labels.some((l) => l === 'Always deliver')).toBe(true);
+    expect(labels.some((l) => l?.includes('Deliver') && l !== 'Always deliver')).toBe(true);
+
+    const alwaysBtn = buttons.find((b) => b.textContent?.trim() === 'Always deliver') as HTMLButtonElement;
+    expect(alwaysBtn.title).toContain('crossSessionInbound');
+    act(() => alwaysBtn.click());
+    await settle();
+
+    expect(answers).toEqual([{ key: 'claude:claude-work2:local-1', id: 'held:u1', answer: 'always', answers: null, message: null }]);
+    expect(answered).toHaveBeenCalledWith('Always deliver is on for claude-work2.');
+    unmount();
+  });
 });

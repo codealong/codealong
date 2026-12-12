@@ -395,7 +395,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
         </Button>
         {pending.always && (
           <Button size="sm" disabled={busy} title={pending.alwaysRule ?? 'Allows this call, and calls like it from now on.'} onClick={() => answer('always')}>
-            Always
+            {copy.alwaysLabel}
           </Button>
         )}
         {!pending.noOnce && (
@@ -418,6 +418,7 @@ function approvalCopy(pending: Pending, s: Session): {
   denies: string;
   allows: string;
   allowLabel: string;
+  alwaysLabel: string;
   allowIcon: 'check' | 'send';
   busy: string;
 } {
@@ -432,6 +433,7 @@ function approvalCopy(pending: Pending, s: Session): {
       denies: 'Tell it no, or write below what to do instead',
       allows: 'Run it: what it prints goes back to its agent',
       allowLabel: 'Allow',
+      alwaysLabel: 'Always',
       allowIcon: 'check',
       busy: 'Answering…',
     };
@@ -452,6 +454,7 @@ function approvalCopy(pending: Pending, s: Session): {
       denies: 'Stay on this account, or write below what to do instead',
       allows: `Move this session to ${mv.account}`,
       allowLabel: 'Move',
+      alwaysLabel: 'Always',
       allowIcon: 'check',
       busy: 'Answering…',
     };
@@ -466,6 +469,7 @@ function approvalCopy(pending: Pending, s: Session): {
       denies: 'Keep it in the group: its agent is told no, or write below what to do instead',
       allows: 'Let this session read that session’s conversation, from now on',
       allowLabel: 'Allow',
+      alwaysLabel: 'Always',
       allowIcon: 'check',
       busy: 'Answering…',
     };
@@ -480,6 +484,7 @@ function approvalCopy(pending: Pending, s: Session): {
       denies: 'Keep it in the group: its agent is told it wasn’t sent, or write below what to do instead',
       allows: 'Send this message out of the group to that session',
       allowLabel: 'Send',
+      alwaysLabel: 'Always',
       allowIcon: 'send',
       busy: 'Sending…',
     };
@@ -502,6 +507,7 @@ function approvalCopy(pending: Pending, s: Session): {
       denies: 'Drop it: its sender is told it was declined, or write below to reply yourself',
       allows: live ? 'Deliver this message to the session as that session’s words' : `Resume this session ${w.place} and send this message as that session’s words`,
       allowLabel: live ? 'Deliver' : 'Resume & send',
+      alwaysLabel: 'Always',
       allowIcon: live ? 'check' : 'send',
       busy: live ? 'Answering…' : 'Resuming…',
     };
@@ -516,6 +522,7 @@ function approvalCopy(pending: Pending, s: Session): {
       denies: 'Keep it planning, or write below what to change',
       allows: 'Approve the plan',
       allowLabel: 'Allow',
+      alwaysLabel: 'Always',
       allowIcon: 'check',
       busy: 'Answering…',
     };
@@ -530,6 +537,7 @@ function approvalCopy(pending: Pending, s: Session): {
       denies: 'Drop it: its sender is told it was declined',
       allows: 'Give it to the session as that session’s message',
       allowLabel: 'Deliver',
+      alwaysLabel: 'Always deliver',
       allowIcon: 'check',
       busy: 'Answering…',
     };
@@ -543,6 +551,7 @@ function approvalCopy(pending: Pending, s: Session): {
     denies: s.hosted || pending.noOnce ? 'Tell it no, and it carries on' : 'Stop the turn, or write below what to do instead',
     allows: 'Allow this call once',
     allowLabel: 'Allow',
+    alwaysLabel: 'Always',
     allowIcon: 'check',
     busy: 'Answering…',
   };

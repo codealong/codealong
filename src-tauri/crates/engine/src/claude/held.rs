@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::conversation::line_peer;
-use super::transcript::you_typed;
+use super::transcript::{not_your_prompt, you_typed};
 use crate::util::{parse_rfc3339_ms, scan_lines_back};
 
 /// How a held message's line starts (2.1.292): `Held peer message — from <address>[ [verified
@@ -39,8 +39,17 @@ const PREVIEW: &str = "; preview: «";
 const RELEASED: &str = "Released ";
 const APPROVED: &str = "(you approved it)";
 /// What it writes when a message you delivered went nowhere after all ("That held message was NOT
-/// delivered…", "That held message was already resolved…").
-const LOST: &str = "That held message was ";
+/// delivered…", "That held message was already resolved…", "That held message wasn't delivered…").
+const LOST: &str = "That held message was";
+/// What it writes when a held message expires unanswered ("A held message was dropped because
+/// nobody answered in time…", 2.1.345).
+const DROPPED: &str = "A held message was dropped ";
+/// Title of Claude Code's terminal dialog for a held cross-session message.
+const SCREEN_TITLE: &str = "Held message from another session";
+const SCREEN_FROM: &str = "Another Claude session sent a message: from ";
+const SCREEN_BODY: &str = "Message body";
+const SCREEN_DELIVER: &str = "Deliver this message to Claude";
+const SCREEN_DENY: &str = "Deny";
 
 /// A message a session holds for you to allow, from its transcript's line.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -71,7 +80,10 @@ pub(super) enum Hold {
 }
 
 pub(super) fn hold_of(v: &Value) -> Option<Hold> {
-    if you_typed(v) && line_peer(v).is_none() {
+    // A prompt Codealong resumed or delivered itself (another agent's message, a scheduled
+    // wakeup, or Codealong's own notice) runs underneath an open held-message dialog without
+    // dismissing it, even though Claude Code marks it `origin.kind = "human"`.
+    if you_typed(v) && line_peer(v).is_none() && !not_your_prompt(v) {
         return Some(Hold::Typed);
     }
     if v.get("type").and_then(Value::as_str) != Some("system") {
@@ -86,13 +98,7 @@ pub(super) fn hold_of(v: &Value) -> Option<Hold> {
             Some((said, more)) => (said.trim().to_string(), more_of(more)),
             None => (String::new(), None),
         };
-        let claimed = who.split_once(CLAIMS).and_then(|(_, n)| n.strip_suffix(')')).map(str::trim).filter(|n| !n.is_empty());
-        let address = who.split(" [verified pid").next().unwrap_or(who).split(CLAIMS).next().unwrap_or(who).trim();
-        let from = match claimed {
-            Some(name) => crate::send::quoted(name),
-            None if !address.is_empty() => address.to_string(),
-            None => "another session".to_string(),
-        };
+        let from = from_who(who);
         let at = v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0);
         let id = v.get("uuid").and_then(Value::as_str).unwrap_or_default().to_string();
         return Some(Hold::Held(Held { id, from, preview, more, count, at }));
@@ -101,7 +107,19 @@ pub(super) fn hold_of(v: &Value) -> Option<Hold> {
         let count = rest.split(' ').next()?.parse().ok()?;
         return rest.contains(" held cross-session ").then(|| Hold::Released { count, all: !rest.contains(APPROVED) });
     }
-    text.starts_with(LOST).then_some(Hold::Released { count: 1, all: false })
+    (text.starts_with(LOST) || text.starts_with(DROPPED)).then_some(Hold::Released { count: 1, all: false })
+}
+
+/// Who a held message is from, parsed from Claude Code's `<address> [verified pid N] (peer claims
+/// name: <name>)` clause: the claimed name in quotes, else the address, else "another session".
+fn from_who(who: &str) -> String {
+    let claimed = who.split_once(CLAIMS).and_then(|(_, n)| n.strip_suffix(')')).map(str::trim).filter(|n| !n.is_empty());
+    let address = who.split(" [verified pid").next().unwrap_or(who).split(CLAIMS).next().unwrap_or(who).trim();
+    match claimed {
+        Some(name) => crate::send::quoted(name),
+        None if !address.is_empty() => address.to_string(),
+        None => "another session".to_string(),
+    }
 }
 
 /// "3 lines, 1113 characters" from ` …[3 lines, 1113 chars total — expand to review before
@@ -221,6 +239,210 @@ fn letters(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
+/// All of a held message read off the terminal screen, when Codealong sent it: matches the latest
+/// entry recorded for `key` within the retention window whose first non-empty line matches
+/// `first_line` (either as a prefix or vice versa, since terminals wrap at their column width).
+pub fn sent_text_by_preview(key: &str, first_line: &str) -> Option<String> {
+    sent_text_by_preview_in(&path(), key, first_line, crate::util::now_ms())
+}
+
+fn sent_text_by_preview_in(path: &Path, key: &str, first_line: &str, now: i64) -> Option<String> {
+    let start = letters(first_line.trim_end_matches(['…', '.']));
+    if start.len() < 8 {
+        return None;
+    }
+    let store: Store = crate::store::read_or_default(path);
+    store
+        .sent
+        .into_iter()
+        .filter(|m| m.key == key && now.saturating_sub(m.at) <= KEEP_MS)
+        .filter(|m| {
+            let line = letters(m.text.lines().find(|l| !l.trim().is_empty()).unwrap_or(""));
+            !line.is_empty() && (line.starts_with(&start) || start.starts_with(&line))
+        })
+        .max_by_key(|m| m.at)
+        .map(|m| m.text)
+}
+
+/// A held cross-session message read directly off a terminal screen ("Held message from another
+/// session"), used when the transcript didn't surface it or when multiple messages are queued and
+/// the terminal shows which one is up first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScreenHeld {
+    /// Who sent it, formatted like `Held::from`.
+    pub from: String,
+    /// First non-empty line inside the "Message body" box, for matching `held.json`.
+    pub first_line: String,
+    /// Visible message preview lines from the screen, used when `held.json` has no full copy.
+    pub preview: String,
+}
+
+fn is_rule(line: &str) -> bool {
+    let t = line.trim();
+    t.chars().count() >= 8 && t.chars().all(|c| matches!(c, '─' | '━' | '▔'))
+}
+
+fn strip_box(line: &str) -> &str {
+    let t = line.trim_end_matches(|c: char| c.is_whitespace() || c == '│');
+    let s = t.trim_start();
+    s.strip_prefix('│').map_or(s, str::trim_start)
+}
+
+fn is_choice_line(line: &str) -> bool {
+    let t = line.trim_start().strip_prefix('❯').map_or(line.trim(), str::trim);
+    t == SCREEN_DELIVER || t.starts_with(SCREEN_DENY)
+}
+
+fn is_footer_keys(line: &str) -> bool {
+    let l = line.trim().to_lowercase();
+    l.contains("esc to ") || l.contains("to always deliver")
+}
+
+/// Parses an active "Held message from another session" dialog at the foot of a terminal screen.
+/// Returns `None` if no such dialog is currently active (e.g. an older one scrolled up above
+/// normal output).
+pub fn from_screen(screen: &str) -> Option<ScreenHeld> {
+    let lines: Vec<&str> = screen.lines().collect();
+    let title_idx = lines.iter().rposition(|l| l.trim() == SCREEN_TITLE)?;
+    let tail = &lines[title_idx + 1..];
+    // Confirm the active choice block (Deny + Deliver with a `❯` cursor) is at the foot of the
+    // screen, ignoring trailing blank lines and the shortcut footer line.
+    let mut end = tail.len();
+    while end > 0 && tail[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+    if end > 0 && is_footer_keys(tail[end - 1]) {
+        end -= 1;
+        while end > 0 && tail[end - 1].trim().is_empty() {
+            end -= 1;
+        }
+    }
+    let choice_end = end;
+    let mut choice_start = choice_end;
+    while choice_start > 0 && is_choice_line(tail[choice_start - 1]) {
+        choice_start -= 1;
+    }
+    let choices = &tail[choice_start..choice_end];
+    let has_deliver = choices.iter().any(|l| l.trim_start().strip_prefix('❯').map_or(l.trim(), str::trim) == SCREEN_DELIVER);
+    let has_cursor = choices.iter().any(|l| l.trim_start().starts_with('❯'));
+    if !has_deliver || !has_cursor {
+        return None;
+    }
+    let body_area = &tail[..choice_start];
+    let from = parse_screen_from(body_area);
+    let (first_line, preview) = parse_screen_preview(body_area);
+    Some(ScreenHeld { from, first_line, preview })
+}
+
+fn parse_screen_from(lines: &[&str]) -> String {
+    let Some(start) = lines.iter().position(|l| l.trim_start().starts_with(SCREEN_FROM)) else {
+        return "another session".to_string();
+    };
+    let mut joined = String::new();
+    for line in &lines[start..] {
+        let t = line.trim();
+        if t.is_empty() || is_rule(t) || t.starts_with(SCREEN_BODY) {
+            break;
+        }
+        if !joined.is_empty() {
+            joined.push(' ');
+        }
+        joined.push_str(t);
+    }
+    joined.strip_prefix(SCREEN_FROM).map(from_who).unwrap_or_else(|| "another session".to_string())
+}
+
+fn parse_screen_preview(lines: &[&str]) -> (String, String) {
+    let Some(start) = lines.iter().position(|l| l.trim_start().starts_with(SCREEN_BODY)) else {
+        return (String::new(), String::new());
+    };
+    let mut out = Vec::new();
+    for line in &lines[start + 1..] {
+        let t = line.trim();
+        if t.starts_with("Deliver by default:") || is_choice_line(t) {
+            break;
+        }
+        if is_rule(t) {
+            continue;
+        }
+        let cleaned = strip_box(line);
+        if cleaned.is_empty() && out.is_empty() {
+            continue;
+        }
+        out.push(cleaned);
+    }
+    while out.last().is_some_and(|l| l.is_empty()) {
+        out.pop();
+    }
+    let first = out.iter().find(|l| !l.is_empty()).copied().unwrap_or("").to_string();
+    (first, out.join("\n"))
+}
+
+/// Whether a higher-precedence settings file (repo `.claude/settings.json`,
+/// `.claude/settings.local.json`, or managed settings) holds or refuses `crossSessionInbound`,
+/// which an account's own `"accept"` in `<home>/settings.json` cannot override.
+pub(super) fn inbound_locked_by(home: &Path, cwd: &Path) -> Option<&'static str> {
+    let files = super::mode::settings_files(home, cwd);
+    inbound_locked_in(&files[1..])
+}
+
+fn inbound_locked_in(higher_files: &[PathBuf]) -> Option<&'static str> {
+    for (i, path) in higher_files.iter().enumerate() {
+        let Ok(bytes) = std::fs::read(path) else { continue };
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else { continue };
+        if matches!(v.get("crossSessionInbound").and_then(Value::as_str), Some("hold" | "refuse")) {
+            return Some(if i + 1 == higher_files.len() { "managed settings" } else { "this repository’s settings" });
+        }
+    }
+    None
+}
+
+/// Sets `"crossSessionInbound": "accept"` in the account's `settings.json`, preserving every
+/// other key and its formatting. Returns `false` when already set to `"accept"`.
+pub(super) fn accept_inbound(home: &Path) -> anyhow::Result<bool> {
+    accept_inbound_in(&home.join("settings.json"))
+}
+
+fn accept_inbound_in(file: &Path) -> anyhow::Result<bool> {
+    if std::fs::read_to_string(file).is_ok_and(|t| matches!(with_accept_inbound(&t), Ok(None))) {
+        return Ok(false);
+    }
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let _lock = super::trust::StateLock::take(file)?;
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}".to_string(),
+        Err(e) => return Err(e.into()),
+    };
+    let Some(next) = with_accept_inbound(&text)? else { return Ok(false) };
+    crate::util::write_whole(file, &next)?;
+    Ok(true)
+}
+
+fn with_accept_inbound(text: &str) -> anyhow::Result<Option<String>> {
+    use crate::jsonedit::Node;
+    use serde_json::value::RawValue;
+    let mut top = Node::entries(text)?;
+    let already = top.iter().rev().find(|(k, _)| k == "crossSessionInbound").is_some_and(|(_, v)| {
+        matches!(v, Node::Raw(r) if serde_json::from_str::<Value>(r.get()).ok().and_then(|v| v.as_str().map(String::from)).as_deref() == Some("accept"))
+    });
+    if already {
+        return Ok(None);
+    }
+    let val = RawValue::from_string(serde_json::to_string("accept")?)?;
+    match top.iter_mut().rev().find(|(k, _)| k == "crossSessionInbound") {
+        Some((_, v)) => *v = Node::Raw(val),
+        None => top.push(("crossSessionInbound".to_string(), Node::Raw(val))),
+    }
+    let mut out = serde_json::to_string_pretty(&Node::Object(top))?;
+    if text.ends_with('\n') || text == "{}" {
+        out.push('\n');
+    }
+    Ok(Some(out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,7 +513,93 @@ mod tests {
         assert_eq!(held.map(|h| (h.id, h.count)), Some(("b".into(), 1)));
         // Another session's message delivered on its own is no answer to the dialog.
         let peer = serde_json::json!({ "type": "user", "isMeta": true, "origin": { "kind": "peer", "name": "Other", "body": "hi" }, "message": { "role": "user", "content": "<cross-session-message from-name=\"Other\">\nhi\n</cross-session-message>" } }).to_string();
-        assert!(held_in(&file("held-peer", &[a, peer])).is_some());
+        assert!(held_in(&file("held-peer", &[a.clone(), peer])).is_some());
+        // A Codealong-resumed agent message (marked `origin.kind = "human"` by Claude Code) runs
+        // underneath the open dialog and must NOT clear the held message.
+        let resumed = typed(&format!("{}\n\n[Codealong · message from “Kestrel Project” (Claude Code), not your user]\n\nGo ahead.", crate::send::RESUMED_FOR_A_MESSAGE));
+        assert_eq!(held_in(&file("held-resumed", &[a.clone(), resumed])).map(|h| h.id), Some("a".into()));
+        // A Codealong own message or scheduled wakeup doesn't clear a held message either.
+        let codealong = typed(&crate::send::by_codealong("PR #7 checks passed."));
+        assert_eq!(held_in(&file("held-codealong", &[a.clone(), codealong])).map(|h| h.id), Some("a".into()));
+        let sched = serde_json::json!({ "type": "user", "timestamp": "2026-10-07T16:40:00.000Z", "origin": { "kind": "human" }, "turnOrigin": "scheduled", "message": { "role": "user", "content": "Check CI" } }).to_string();
+        assert_eq!(held_in(&file("held-sched", &[a.clone(), sched])).map(|h| h.id), Some("a".into()));
+        // An expired held message or delivery failure clears the hold.
+        let dropped = system("A held message was dropped because nobody answered in time. To wait longer, change \"Dialog expiry\" in /config.");
+        assert_eq!(held_in(&file("held-dropped", &[a.clone(), dropped])), None);
+        let refused = system("That held message wasn't delivered: cross-session messaging was turned off.");
+        assert_eq!(held_in(&file("held-refused", &[a, refused])), None);
+    }
+
+    #[test]
+    fn parses_held_dialog_from_terminal_screen_and_matches_sent_text() {
+        let screen = "\
+  apps/app/src/console/conversations/ConversationInput.tsx
+
+──────────────────────────────────────────────────────────────────────────────
+Held message from another session
+
+Another Claude session sent a message: from an unidentified session [verified pid 27178] (peer claims name: Explore how to build and test Northwinds local code sandbox on W...)
+
+The sender did not attest its permission mode, and this session bypasses permission prompts.
+
+Message body (this is what will be delivered):
+──────────────────────────────────────────────────────────────────────────────
+│ Codealong · FYI from Explore how to build and test Northwinds local code s
+│
+│ Windows findings for #1741 / Desktop #1: Microsoft explicitly advises ag
+│ ...[3 lines, 972 chars total – full body will be delivered on approve]
+──────────────────────────────────────────────────────────────────────────────
+Deliver by default: /config → Messaging → Messages from your other sessions
+❯ Deny – drop it and tell the sender it was declined
+  Deliver this message to Claude
+
+ctrl+x a to always deliver › · esc to cancel
+";
+        let sh = from_screen(screen).expect("should parse active held dialog");
+        assert_eq!(sh.from, crate::send::quoted("Explore how to build and test Northwinds local code sandbox on W..."));
+        assert_eq!(sh.first_line, "Codealong · FYI from Explore how to build and test Northwinds local code s");
+        assert!(sh.preview.contains("Windows findings for #1741"));
+
+        // Matches the full body kept in held.json by the wrapped first line.
+        let dir = crate::store::test_dir("held-screen-match");
+        let path = dir.join("held.json");
+        let now = 1_797_101_700_000;
+        let full = "[Codealong · FYI from “Explore how to build and test Northwind's local code sandbox on Windows” (Codex on codex-work), not your user · no reply unless blocked: `codealong session send codex:codex-work:abc \"<answer>\"`]\n\nFull Windows findings body.";
+        note_in(&path, "claude:claude-work2:s1", full, now - 5_000);
+        assert_eq!(sent_text_by_preview_in(&path, "claude:claude-work2:s1", &sh.first_line, now).as_deref(), Some(full));
+
+        // An old held dialog scrolled up above normal prompt output must NOT match.
+        let stale = format!("{screen}\n❯ Fix the build\n✻ Working...\n");
+        assert_eq!(from_screen(&stale), None);
+    }
+
+    #[test]
+    fn accept_inbound_updates_settings_json_and_respects_repo_locks() {
+        let dir = crate::store::test_dir("held-accept-inbound");
+        let settings = dir.join("settings.json");
+        // Creates settings.json when absent.
+        assert!(accept_inbound_in(&settings).unwrap());
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+        assert_eq!(v["crossSessionInbound"], "accept");
+        // No-op when already set to "accept".
+        assert!(!accept_inbound_in(&settings).unwrap());
+
+        // Preserves existing keys when updating from "hold".
+        std::fs::write(&settings, "{\n  \"model\": \"opus\",\n  \"crossSessionInbound\": \"hold\"\n}\n").unwrap();
+        assert!(accept_inbound_in(&settings).unwrap());
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+        assert_eq!(v["model"], "opus");
+        assert_eq!(v["crossSessionInbound"], "accept");
+
+        // Higher-precedence repo or managed settings lock out Always deliver.
+        let repo = dir.join("repo.json");
+        let managed = dir.join("managed.json");
+        assert_eq!(inbound_locked_in(&[repo.clone(), managed.clone()]), None);
+        std::fs::write(&repo, r#"{"crossSessionInbound":"hold"}"#).unwrap();
+        assert_eq!(inbound_locked_in(&[repo.clone(), managed.clone()]), Some("this repository’s settings"));
+        std::fs::remove_file(&repo).unwrap();
+        std::fs::write(&managed, r#"{"crossSessionInbound":"refuse"}"#).unwrap();
+        assert_eq!(inbound_locked_in(&[repo, managed]), Some("managed settings"));
     }
 
     #[test]
