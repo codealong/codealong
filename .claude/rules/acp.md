@@ -177,9 +177,10 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   (`pick`, `clears_context`).
 - `@agentclientprotocol/codex-acp` 1.13.1 runs `codex app-server` from the `@openai/codex` it
   depends on, with `CODEX_HOME` (`codex/mod.rs`, `Acp::launch`). It asks for 0.156.1, which
-  OpenAI's server doesn't offer GPT-6.2-Astra or -Sol to ("not supported when using Codex with a
-  ChatGPT account"), so the adapters' package.json overrides it to 0.169.0, which 1.13.1 runs
-  (`acp/install.rs` `OVERRIDES`, 2026-11-17). A model Codex's own terminal offers and a session in
+  OpenAI's server doesn't offer its newer models to ("not supported when using Codex with a
+  ChatGPT account" — 0.156.1 for GPT-6.2-Astra, 0.169.0 for GPT-6.3-Astra), so the adapters'
+  package.json overrides it to 0.177.3, which 1.13.1 runs (`acp/install.rs` `OVERRIDES`,
+  2026-12-11). A model Codex's own terminal offers and a session in
   Codealong refuses that way wants a newer override. `CODEX_PATH` would run another Codex
   instead, which Codealong doesn't set. The session id is the thread id, and the
   rollout is an ordinary one with `originator: "codealong"`. The board gives such a session no

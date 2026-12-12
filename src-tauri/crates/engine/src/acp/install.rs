@@ -23,10 +23,11 @@ pub const PACKAGES: [(&str, &str); 2] = [("@agentclientprotocol/claude-agent-acp
 /// Packages the adapters run, at versions Codealong picks over the ones the adapters ask for:
 /// npm's `overrides` in the folder's package.json, so the folder holds one copy of each. codex-acp
 /// 1.13.1 asks for Codex 0.156.1, which OpenAI's server doesn't offer its newer models to: the
-/// list it fetches leaves out GPT-6.2-Astra and GPT-6.2-Sol, and a turn asking for one is refused
-/// as "not supported when using Codex with a ChatGPT account" (2026-11-17). 1.13.1 runs 0.169.0's
-/// app-server, a turn on `gpt-6.2-astra` with a command in it included (checked 2026-11-17).
-pub const OVERRIDES: [(&str, &str); 1] = [("@openai/codex", "0.169.0")];
+/// list it fetches leaves out newer models, and a turn asking for one is refused as "not supported
+/// when using Codex with a ChatGPT account" (0.156.1 for GPT-6.2-Astra on 2026-11-17; 0.169.0 for
+/// GPT-6.3-Astra on 2026-12-11). 1.13.1 runs 0.177.3's app-server, a turn on `gpt-6.3-astra` with
+/// a command in it included (checked 2026-12-11).
+pub const OVERRIDES: [(&str, &str); 1] = [("@openai/codex", "0.177.3")];
 
 /// How long npm may take to install the adapters: under a minute on a good connection, and
 /// it's stopped rather than left to hold `codealong install` for good on a bad one.
