@@ -44,7 +44,7 @@ fn read_events(jsonl: &str) -> Ran {
 }
 
 pub fn draw(home: &Path, cwd: &Path, prompt: &str) -> Result<Drawn> {
-    let codex = super::appserver::codex_binary();
+    let codex = super::appserver::newest_codex_binary();
     let args = ["exec", "--ephemeral", "--json", "--skip-git-repo-check", "--sandbox", "read-only", prompt];
     let env = [("CODEX_HOME".to_string(), home.to_string_lossy().into_owned())];
     let out = crate::procs::run_in(&codex.to_string_lossy(), &args, cwd, &env, "", TIMEOUT)?;
