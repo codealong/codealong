@@ -12,6 +12,7 @@ import { useLatest } from '../latest';
 import { held, keysIn } from '../platform';
 import { findWords, foundIn, spansIn, type Piece } from '../settingsFind';
 import { clipsIn } from './clips';
+import { isTopDialog } from './focusTrap';
 import { Button, Icon } from './primitives';
 import { useEscape } from './useDismiss';
 
@@ -164,6 +165,7 @@ export function SettingsFindField({ inputRef, value, onChange, autoFocus }: Sett
     // Nothing behind Settings takes keys while it's up (mainKeys.ts, `dialogUp`).
     const onKey = (e: KeyboardEvent) => {
       if (!held(e, 'Cmd') || e.key.toLowerCase() !== 'f') return;
+      if (!isTopDialog(inputRef.current)) return;
       e.preventDefault();
       inputRef.current?.focus();
       inputRef.current?.select();

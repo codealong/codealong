@@ -119,6 +119,7 @@ function RoutingGroupDialog({
       }
     >
       <div className="ca-dialog-body ca-routingdlg-body">
+        <fieldset className="ca-settings-fields" disabled={locked}>
         <label className="ca-field">
           <span>Name</span>
           <input value={draft.name} autoFocus={!draft.original} placeholder="reviewers" spellCheck={false} autoCapitalize="off" autoCorrect="off" disabled={locked} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
@@ -213,6 +214,7 @@ function RoutingGroupDialog({
             <span>Reviews of pull requests your sessions open</span>
           </label>
         </div>
+        </fieldset>
       </div>
       {error && (
         <p className="ca-routingdlg-error ca-form-error" role="alert">
