@@ -9,6 +9,12 @@
 //!   commercial plan (signin.rs `SignIn::qualifies`). A member whose sign-in doesn't qualify is
 //!   outside: it may not read the group's sessions, and the hook check says no. Its own sessions
 //!   are still the group's to keep, since it may have read what they hold while it qualified.
+//! - One inside another: a boundary group whose members are all in another one is inside it, as
+//!   when a start should land only on some of the outer one's accounts. The outer one keeps what
+//!   its members' sessions say, inner members' too (`group_of`), and its decision model reads
+//!   them, so the inner one names none (config check). A start on the inner one lands only on its
+//!   own members that qualify. Two that only partly overlap are refused; two with the same
+//!   members are one boundary, the first listed the outer.
 //! - What's kept in: a session's text (its prompts, replies, tool calls, excerpts, what a search
 //!   found in it, Jev's notes on it, suggested replies), from a session on an account outside the
 //!   group and from an orchestrator that runs outside it. They get its metadata: title, status,
@@ -39,9 +45,28 @@ pub fn account_of_key(key: &str) -> Option<&str> {
     Some(account).filter(|a| !a.is_empty())
 }
 
-/// The boundary group an account is listed in (config.rs lets it be in one).
+/// The boundary group that keeps an account's sessions: of those that list it, the outermost,
+/// which has every other one's members (config check lets one boundary group sit inside another,
+/// not partly overlap it), whatever order they're written in; of two with the same members, the
+/// first listed. Reads, messages, moves, hand-offs, a bot's next session and the decision model
+/// all go by this one, so a group inside it never lets out what it keeps in.
 pub fn group_of<'a>(cfg: &'a Config, account: &str) -> Option<&'a RoutingGroupCfg> {
-    cfg.routing.groups.iter().find(|g| g.boundary && lists(g, account))
+    let listing = || cfg.routing.groups.iter().filter(|g| g.boundary && lists(g, account));
+    // Two that partly overlap, which config check refuses but the engine runs on: the first.
+    listing().find(|g| listing().all(|o| has_all(g, o))).or_else(|| listing().next())
+}
+
+/// Whether every member of `inner` is one of `outer`'s.
+pub fn has_all(outer: &RoutingGroupCfg, inner: &RoutingGroupCfg) -> bool {
+    inner.members.iter().all(|m| lists(outer, m.account.trim()))
+}
+
+/// The boundary group a boundary group sits inside, which keeps its members' sessions
+/// (`group_of`): none for one inside no other, or that isn't a boundary. A start on the inner one
+/// still lands only on its own members (start.rs `resolve_group`).
+pub fn outer_of<'a>(cfg: &'a Config, g: &RoutingGroupCfg) -> Option<&'a RoutingGroupCfg> {
+    let first = g.members.first().filter(|_| g.boundary)?;
+    group_of(cfg, first.account.trim()).filter(|o| o.name.trim() != g.name.trim() && has_all(o, g))
 }
 
 fn lists(g: &RoutingGroupCfg, account: &str) -> bool {
@@ -314,6 +339,41 @@ mod tests {
         assert!(!same_side(&cfg, "kestrel-team", "kestrel", true), "out of the boundary");
         assert!(same_side(&cfg, "kestrel", "atlas", false), "outside every boundary");
         assert!(!same_side(&cfg, "kestrel", "kestrel-team", true), "into a boundary");
+    }
+
+    /// Of a boundary group and one inside it, the outer one keeps what every member's sessions
+    /// say, whichever is written first: what may leave doesn't loosen for an account in both, and
+    /// the outer one's decision model reads them. Of two with the same members, the first listed.
+    #[test]
+    fn the_outer_of_two_boundary_groups_keeps_their_sessions() {
+        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
+        let outer = RoutingGroupCfg { name: "northwind".into(), members: vec![member("atlas-team"), member("kestrel-team"), member("orbit-team")], boundary: true, decisions: Some("none".into()), ..RoutingGroupCfg::default() };
+        let inner = RoutingGroupCfg { name: "northwind-claude".into(), members: vec![member("kestrel-team"), member("atlas-team")], boundary: true, ..RoutingGroupCfg::default() };
+        let name = |g: Option<&RoutingGroupCfg>| g.map(|g| g.name.clone());
+        for groups in [vec![outer.clone(), inner.clone()], vec![inner.clone(), outer.clone()]] {
+            let mut cfg = Config::default();
+            cfg.routing.groups = groups;
+            for account in ["atlas-team", "kestrel-team", "orbit-team"] {
+                assert_eq!(name(group_of(&cfg, account)), Some("northwind".into()), "{account}");
+            }
+            assert_eq!(name(outer_of(&cfg, &inner)), Some("northwind".into()));
+            assert_eq!(name(outer_of(&cfg, &outer)), None);
+            // What an inner member's sessions say reaches the outer one's members and nobody else.
+            assert!(may_read(&cfg, Some(&reader("orbit-team", true)), "atlas-team"));
+            assert!(!may_read(&cfg, Some(&reader("solo", true)), "atlas-team"));
+            assert!(!may_read(&cfg, Some(&reader("orbit-team", false)), "atlas-team"));
+            assert!(may_send(&cfg, "atlas-team", "orbit-team", true) && !may_send(&cfg, "atlas-team", "solo", true));
+            assert!(same_side(&cfg, "kestrel-team", "orbit-team", true) && !same_side(&cfg, "solo", "kestrel-team", true));
+            assert_eq!(decisions(&cfg, "atlas-team"), Some("none"));
+            // What a start on the inner one may read and be given, as its members would.
+            assert!(reads_for(&cfg, "northwind-claude", "orbit-team", true) && !reads_for(&cfg, "northwind-claude", "solo", true));
+            assert!(start_may_read(&cfg, "northwind-claude", "orbit-team", |_| true) && !start_may_read(&cfg, "northwind", "atlas-team", |a| a != "orbit-team"));
+            assert!(stays_inside(&cfg, &outer, "northwind-claude"));
+        }
+        let mut cfg = Config::default();
+        let again = RoutingGroupCfg { name: "northwind-too".into(), decisions: None, ..outer.clone() };
+        cfg.routing.groups = vec![again.clone(), outer.clone()];
+        assert_eq!((name(group_of(&cfg, "atlas-team")), name(outer_of(&cfg, &outer)), name(outer_of(&cfg, &again))), (Some("northwind-too".into()), Some("northwind-too".into()), None), "the same members");
     }
 
     #[test]

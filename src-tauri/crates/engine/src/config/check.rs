@@ -135,11 +135,17 @@ pub fn check_routing_with(cfg: &Config, efforts_of: impl Fn(&AccountCfg) -> &'st
             return Err(format!("Routing group {name} names a decision model, which only a boundary group (boundary = true) does."));
         }
         if g.boundary {
-            for m in &g.members {
-                let other = cfg.routing.groups.iter().find(|o| o.boundary && o.name.trim() != name && o.members.iter().any(|x| x.account.trim() == m.account.trim()));
-                if let Some(o) = other {
-                    return Err(format!("{} is in two boundary groups, {name} and {}; an account can be in one.", m.account.trim(), o.name.trim()));
+            // One may sit inside another, whose rules then keep its members (boundary.rs `group_of`).
+            for o in cfg.routing.groups.iter().filter(|o| o.boundary && o.name.trim() != name) {
+                let shared = g.members.iter().map(|m| m.account.trim()).find(|a| o.members.iter().any(|x| x.account.trim() == *a));
+                if let Some(acc) = shared.filter(|_| !crate::boundary::has_all(g, o) && !crate::boundary::has_all(o, g)) {
+                    return Err(format!("{acc} is in two boundary groups, {name} and {}, and neither has all of the other's members: one boundary group can sit inside another, every one of its members in it, but not partly overlap it.", o.name.trim()));
                 }
+            }
+            // The outer one's model reads an inner one's sessions, so one of its own would say
+            // what doesn't happen, and nothing it names may reach a model the outer didn't choose.
+            if let Some(o) = crate::boundary::outer_of(cfg, g).filter(|_| g.decisions.is_some()) {
+                return Err(format!("Routing group {name} is inside the boundary group {}, whose decision model reads its members' sessions, so it names none of its own: take out its decisions line.", o.name.trim()));
             }
         }
         for m in &g.members {

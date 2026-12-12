@@ -374,6 +374,30 @@ mod tests {
         assert!(moves_itself(&board, &cfg, NOW + UNANSWERED_MS, true, &asked, |a| a.name != "claude3").is_empty(), "claude3's sign-in doesn't qualify");
     }
 
+    /// A bot on a boundary group inside another is moved only within its own group, whichever is
+    /// written first: the outer one's other members have room and may have its conversation, but
+    /// aren't its. A bot on the outer one may go to them.
+    #[test]
+    fn a_bot_on_a_boundary_inside_another_moves_only_within_its_own() {
+        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
+        let outer = RoutingGroupCfg { name: "vault".into(), members: vec![member("claude"), member("claude2"), member("claude3")], boundary: true, ..RoutingGroupCfg::default() };
+        let inner = RoutingGroupCfg { name: "vault-pair".into(), members: vec![member("claude2"), member("claude3")], boundary: true, ..RoutingGroupCfg::default() };
+        let to = |reqs: Vec<MoveRequest>| reqs.into_iter().map(|r| r.target_account).collect::<Vec<_>>();
+        for groups in [vec![outer.clone(), inner.clone()], vec![inner.clone(), outer.clone()]] {
+            let cfg = Config { routing: crate::config::RoutingCfg { groups, ..Default::default() }, ..cfg() };
+            // A start on a boundary group asks the board whether its members' sign-ins qualify.
+            let signed = |a: &str| crate::signin::SignIn { account: a.into(), commercial: true, verified: true, ..Default::default() };
+            let b = Board { sign_ins: ["claude", "claude2", "claude3"].map(signed).to_vec(), ..board("vault-pair", NOW - 60_000) };
+            assert_eq!(to(proposed(&cfg, &b, false, None)), vec!["claude3"]);
+            let mut full = b.clone();
+            let limit = SessionLimit { meter: Some("session".into()), resets_at: Some(NOW + HOUR), at: NOW - 10_000, ..Default::default() };
+            full.lanes[0].sessions.push(Session { status: Status::Error, last_activity: NOW - 10_000, limit: Some(limit), ..Session::new(Harness::Claude, "claude3", "t") });
+            assert!(proposed(&cfg, &full, false, None).is_empty(), "claude has room, in vault, but isn't in vault-pair");
+            full.bots[0].bot.account = "vault".into();
+            assert_eq!(to(proposed(&cfg, &full, false, None)), vec!["claude"], "a bot on the outer one");
+        }
+    }
+
     /// By itself it goes only where the whole conversation goes: a bot that opens in the Claude
     /// app would go on from a brief, so it's still put to you.
     #[test]

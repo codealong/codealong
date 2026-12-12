@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { outsideMembers } from './boundary';
+import { boundaryOf, outerOf, outsideMembers } from './boundary';
 import type { RoutingGroupCfg, SignIn } from './types';
 
 const group: RoutingGroupCfg = { name: 'authorized', strategy: 'usage', boundary: true, members: [{ account: 'atlas-work' }, { account: 'kestrel' }, { account: 'northwind' }] };
@@ -17,5 +17,30 @@ describe('outsideMembers', () => {
   it('says nothing of a group that isn’t a boundary, or a sign-in not read yet', () => {
     expect(outsideMembers({ ...group, boundary: false }, [signIn('kestrel', 'max', false, true)])).toEqual([]);
     expect(outsideMembers(group, [])).toEqual([]);
+  });
+});
+
+describe('boundaryOf and outerOf', () => {
+  const boundary = (name: string, accounts: string[], decisions?: string): RoutingGroupCfg => ({ name, strategy: 'usage', boundary: true, members: accounts.map((account) => ({ account })), decisions });
+  const outer = boundary('northwind', ['atlas-team', 'kestrel-team', 'orbit-team'], 'none');
+  const inner = boundary('northwind-claude', ['kestrel-team', 'atlas-team']);
+
+  it('give the outer one, whichever is written first, as boundary.rs does', () => {
+    for (const groups of [[outer, inner], [inner, outer]]) {
+      for (const account of ['atlas-team', 'kestrel-team', 'orbit-team']) expect(boundaryOf(groups, account)?.name).toBe('northwind');
+      expect(boundaryOf(groups, 'solo')).toBeUndefined();
+      expect(outerOf(groups, inner)?.name).toBe('northwind');
+      expect(outerOf(groups, outer)).toBeUndefined();
+    }
+    const deep = boundary('northwind-atlas', ['atlas-team']);
+    expect(outerOf([deep, inner, outer], deep)?.name).toBe('northwind');
+    expect(outerOf([outer, { ...inner, boundary: false }], { ...inner, boundary: false })).toBeUndefined();
+  });
+
+  it('take the first listed of two with the same members', () => {
+    const again = { ...outer, name: 'northwind-too', decisions: undefined };
+    expect(boundaryOf([again, outer], 'atlas-team')?.name).toBe('northwind-too');
+    expect(outerOf([again, outer], outer)?.name).toBe('northwind-too');
+    expect(outerOf([again, outer], again)).toBeUndefined();
   });
 });

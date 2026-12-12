@@ -376,6 +376,26 @@ mod tests {
         assert!(!err2.contains("claude-work"), "must not suggest boundary account to non-boundary start: {err2}");
     }
 
+    /// A start refused on a member of a boundary group inside another is offered the accounts with
+    /// room in the outer one, which keeps the member's sessions, whichever is written first: the
+    /// start names an account, not the group it came from.
+    #[test]
+    fn start_error_offers_the_outer_boundarys_accounts_with_room() {
+        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
+        let outer = RoutingGroupCfg { name: "northwind".into(), strategy: RoutingStrategy::Usage, members: vec![member("atlas-team"), member("kestrel-team"), member("orbit-team")], boundary: true, decisions: None };
+        let inner = RoutingGroupCfg { name: "northwind-claude".into(), members: vec![member("atlas-team"), member("kestrel-team")], ..outer.clone() };
+        let names = ["atlas-team", "kestrel-team", "orbit-team", "solo"];
+        let mut b = board_with(vec![limited("claude:atlas-team:s1", Some("session"), NOW - 5 * MIN, Some(NOW + HOUR), Some("opus"))], vec![]);
+        b.sign_ins = names.iter().map(|n| crate::signin::SignIn { account: (*n).into(), commercial: true, verified: true, ..Default::default() }).collect();
+        let spec = StartSpec { lane_id: "/work".into(), account: "atlas-team".into(), place: Place::Background, prompt: "do work".into(), model: None, effort: None, worktree: false, todos: vec![], from: None, helper: false, report: false };
+        for groups in [vec![outer.clone(), inner.clone()], vec![inner.clone(), outer.clone()]] {
+            let cfg = Config { accounts: names.map(acct).to_vec(), routing: crate::config::RoutingCfg { groups, ..Default::default() }, ..Config::default() };
+            let out = check_with_model(&b, "atlas-team", None, NOW).unwrap();
+            let err = start_error(&b, &cfg, &spec, &out, NOW);
+            assert!(err.contains("kestrel-team, orbit-team have room.") && !err.contains("solo"), "{err}");
+        }
+    }
+
     #[test]
     fn send_error_does_not_suggest_starting_a_new_session() {
         let s = limited("claude:claude-work:s1", Some("session"), NOW - 5 * MIN, Some(NOW + 45 * MIN), Some("opus"));

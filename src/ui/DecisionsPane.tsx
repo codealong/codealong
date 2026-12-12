@@ -5,6 +5,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { decisionKeys, openUrl, setDecisionKey, testDecider } from '../api';
+import { outerOf } from '../boundary';
 import { choices, decisionsOf, forGroup, modelsOf, newModelProblem, provider, PROVIDERS, providersInUse, type Provider, withModels, withoutModel } from '../decisions';
 import { keysIn } from '../platform';
 import { errorText } from '../report';
@@ -230,7 +231,7 @@ export function DecisionsPane({ cfg, disabled, onSave }: { cfg: Config; disabled
             {models.map((m) => {
               const p = provider(m.provider);
               const projects = cfg.projects.filter((x) => x.decisions === m.name).map((x) => x.name);
-              const bounded = groups.filter((g) => forGroup(g) === m.name).map((g) => g.name);
+              const bounded = groups.filter((g) => forGroup(outerOf(groups, g) ?? g) === m.name).map((g) => g.name);
               return (
                 <div key={m.name} className="ca-ucard">
                   <div className="ca-ucard-head">

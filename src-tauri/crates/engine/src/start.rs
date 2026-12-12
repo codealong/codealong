@@ -2818,6 +2818,34 @@ mod tests {
         assert!(["kestrel", "atlas"].contains(&on(&inside_full, "kestrel-team").as_str()));
     }
 
+    /// A start on a boundary group inside another lands only on its own members whose sign-in
+    /// qualifies, never on the outer one's others, whichever is written first; and a bot's next
+    /// session on it keeps to it, the outer one's members having more room.
+    #[test]
+    fn a_start_on_a_boundary_inside_another_lands_only_on_its_own_members() {
+        use config::{GroupMemberCfg, RoutingGroupCfg};
+        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
+        let names = ["atlas-team", "kestrel-team", "orbit-team"];
+        let outer = RoutingGroupCfg { name: "northwind".into(), boundary: true, members: names.iter().map(|n| member(n)).collect(), ..RoutingGroupCfg::default() };
+        let inner = RoutingGroupCfg { name: "northwind-claude".into(), boundary: true, members: vec![member("atlas-team"), member("kestrel-team")], ..RoutingGroupCfg::default() };
+        let signed = |account: &str, ok: bool| crate::signin::SignIn { account: account.into(), commercial: ok, verified: ok, ..Default::default() };
+        let board = |qualify: [bool; 3], usage: Vec<Usage>| Board { usage, sign_ins: names.iter().zip(qualify).map(|(n, ok)| signed(n, ok)).collect(), ..Board::default() };
+        // orbit-team, in the outer group only, has the most room throughout.
+        let usages = |kestrel: f64| vec![usage("atlas-team", 10.0, 60.0, Some(100)), usage("kestrel-team", 10.0, kestrel, Some(100)), usage("orbit-team", 1.0, 1.0, Some(100))];
+        for groups in [vec![outer.clone(), inner.clone()], vec![inner.clone(), outer.clone()]] {
+            let cfg = Config { accounts: names.iter().map(|n| account(n, "claude", &format!("/Users/me/.{n}"), Some("claude"))).collect(), routing: config::RoutingCfg { groups, ..Default::default() }, ..Config::default() };
+            let picked = |board: &Board| resolve_group(&cfg, Some(board), "northwind-claude", None, &[], None, None, false, NOW, |_| true).map(|r| r.map(|p| p.account));
+            for _ in 0..3 {
+                assert!(picked(&board([true; 3], usages(20.0))).is_some_and(|r| r.is_ok_and(|a| a != "orbit-team")));
+            }
+            assert_eq!(picked(&board([false, true, true], usages(99.0))), Some(Ok("kestrel-team".to_string())), "the one member that qualifies, though at its cap");
+            assert!(picked(&board([false, false, true], usages(20.0))).is_some_and(|r| r.is_err_and(|e| e.starts_with("no member of the boundary group northwind-claude"))));
+            let next = |board: &Board, last: &str| super::pick_except(&cfg, Some(board), "northwind-claude", None, None, None, None, false, NOW, Path::new("/Users/me"), Some(last)).map(|p| p.account).unwrap();
+            assert_eq!(next(&board([true; 3], usages(20.0)), "atlas-team"), "kestrel-team", "a bot's next session");
+            assert_eq!(next(&board([true; 3], usages(99.0)), "atlas-team"), "atlas-team", "the other at its cap: the last one again");
+        }
+    }
+
     #[test]
     fn starts_nothing_on_an_account_turned_off() {
         let dir = |name: &str| crate::fixtures::scratch(name).to_string_lossy().into_owned();

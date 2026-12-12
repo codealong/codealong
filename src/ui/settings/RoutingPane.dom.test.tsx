@@ -81,14 +81,14 @@ function button(label: string, within: ParentNode = document): HTMLButtonElement
   return found;
 }
 
-function renderRouting(saveImpl: (next: Config) => Promise<boolean>, initialError: string | null = null) {
+function renderRouting(saveImpl: (next: Config) => Promise<boolean>, initialError: string | null = null, initial: () => Config = baseConfig) {
   engine.answer('start_options', [startAccount('claude', 'claude'), startAccount('codex', 'codex')]);
   const onSettingsClose = vi.fn();
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
 
   function Harness() {
-    const [cfg, setCfg] = useState(baseConfig);
+    const [cfg, setCfg] = useState(initial);
     const [error, setError] = useState<string | null>(initialError);
     const onSave = async (next: Config): Promise<boolean> => {
       setError(null);
@@ -96,7 +96,7 @@ function renderRouting(saveImpl: (next: Config) => Promise<boolean>, initialErro
       if (ok) {
         setCfg(next);
       } else {
-        setError('claude-work is in two boundary groups, authorized and authorized-claude; an account can be in one.');
+        setError("kestrel-team is in two boundary groups, northwind and orbit, and neither has all of the other's members: one boundary group can sit inside another, every one of its members in it, but not partly overlap it.");
       }
       return ok;
     };
@@ -154,6 +154,42 @@ function renderRealSettings(saveError?: string) {
 }
 
 describe('RoutingPane group modal', () => {
+  it('says a boundary group inside another goes by that one’s decision model, and saves it naming none', async () => {
+    const nested = () => {
+      const cfg = baseConfig();
+      const member = (account: string) => ({ account, model: '', effort: '' });
+      cfg.routing!.groups = [
+        { name: 'vault-claude', strategy: 'usage', members: [member('claude')], boundary: true },
+        { name: 'vault', strategy: 'usage', members: [member('claude'), member('codex')], boundary: true, decisions: 'none' },
+      ];
+      return cfg;
+    };
+    const saved: Config[] = [];
+    renderRouting(
+      async (next) => {
+        saved.push(next);
+        return true;
+      },
+      null,
+      nested,
+    );
+    await settle();
+    const card = (name: string) => Array.from(document.querySelectorAll<HTMLElement>('.ca-ucard')).find((c) => c.querySelector('.ca-ucard-name')?.textContent === name)!;
+    expect(card('vault-claude').querySelector('.ca-tag')?.textContent).toBe('Boundary inside vault · decisions: none');
+    expect(card('vault').querySelector('.ca-tag')?.textContent).toBe('Boundary · decisions: none');
+    const decisionField = () => Array.from(document.querySelectorAll<HTMLElement>('.ca-routingdlg .ca-field')).find((f) => f.querySelector(':scope > span')?.textContent === 'Decision model');
+
+    act(() => button('Edit', card('vault-claude')).click());
+    expect(decisionField()?.querySelector('select')).toBeNull();
+    expect(decisionField()?.textContent).toContain('the decision model of vault, the boundary group it’s inside (none)');
+    act(() => button('Save group', document.querySelector('.ca-routingdlg')!).click());
+    await settle();
+    expect(saved[0].routing?.groups?.[0]).toEqual(nested().routing!.groups![0]);
+
+    act(() => button('Edit', card('vault')).click());
+    expect(decisionField()?.querySelector('select')?.value).toBe('none');
+  });
+
   it('edits a group in a lifted modal and closes once saving succeeds', async () => {
     const saved: Config[] = [];
     renderRouting(async (next) => {
@@ -301,7 +337,7 @@ describe('RoutingPane group modal', () => {
   });
 
   it('pins a non-modal Settings save error outside the scrollable pane above the footer', async () => {
-    renderRealSettings('claude-work is in two boundary groups, authorized and authorized-claude; an account can be in one.');
+    renderRealSettings("kestrel-team is in two boundary groups, northwind and orbit, and neither has all of the other's members: one boundary group can sit inside another, every one of its members in it, but not partly overlap it.");
     await settle();
 
     const pane = document.querySelector<HTMLElement>('.ca-settings-pane')!;
