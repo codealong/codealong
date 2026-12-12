@@ -81,6 +81,7 @@ lists, a subject each). Adding one:
      `background_command` and `start_in_background`, `app_link` and `start_in_app`, `models`,
      `takes_model`, `offers_model`, `efforts`, `default_model`, `makes_worktrees`, `isolates`,
      `setup_worktree`, `teardown`, `forget_worktree`, `before_start`, `app_projects`;
+   - its background jobs' records once they've finished (job_sweep.rs): `finished_jobs`;
    - search (search.rs): `search_files` and `prose` for records that are files of lines, `said`
      for messages kept in a database;
    - the token ledger (ledger.rs): `records_tokens`, then `token_files`, `token_use` and (when

@@ -205,7 +205,6 @@ mod tests {
                 .args(["claude::teardown::tests::a_job_is_removed_on_its_own_account_whatever_session_asks", "--exact", "--nocapture"])
                 .env("HOME", &home)
                 .env("CODEALONG_TEST_HOME", &home)
-                .env("SHELL", "/bin/sh")
                 .env("CLAUDE_CONFIG_DIR", home.join(".claude-kestrel"))
                 .env_remove("XDG_CONFIG_HOME")
                 .output()
@@ -217,8 +216,10 @@ mod tests {
         };
         assert_eq!(crate::util::home(), home, "never the real home folder");
         // Stands in for `claude`: says which account's folder it was told, and what to do.
-        let claude = format!("sh {}", crate::util::sh_quote(&home.join("claude.sh").to_string_lossy()));
+        let claude = format!("{} {}", crate::util::sh_quote(&procs::posix_tool("sh")), crate::util::sh_quote(&home.join("claude.sh").to_string_lossy()));
         std::fs::write(home.join("claude.sh"), "printf '%s: %s' \"${CLAUDE_CONFIG_DIR-none}\" \"$*\"\n").unwrap();
+        // A shell that finds no startup file of yours may offer to write one.
+        std::fs::write(home.join(".zshrc"), "").unwrap();
         let on = |folder: &str| {
             forget(&account(&home.join(folder), Some(claude.clone())), "1df9ebbd").run(Duration::from_secs(30))
         };

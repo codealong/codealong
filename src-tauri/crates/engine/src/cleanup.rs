@@ -48,7 +48,7 @@ const COMMAND_WAIT: Duration = Duration::from_secs(60);
 const ENDING_WAIT: Duration = Duration::from_secs(15);
 
 /// How long each of the check's git commands gets: one that runs out keeps the worktree.
-const CHECK_WAIT: Duration = Duration::from_secs(60);
+pub(crate) const CHECK_WAIT: Duration = Duration::from_secs(60);
 
 /// The most files and folders looked at for another repository in a worktree's ignored folders:
 /// one with more stays, as it couldn't be looked through. A worktree of a large web app with its
@@ -89,7 +89,7 @@ pub struct AccountCommand {
 impl AccountCommand {
     /// What it printed, or why it failed: its own reason, after whatever the shell's startup said.
     pub fn run(&self, wait: Duration) -> Result<String, String> {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+        let shell = crate::launch::command_shell()?;
         procs::run_with(&shell, &["-ilc", &self.command], None, &self.env, &self.unset, wait).map_err(|e| last_line(&e.to_string()).to_string())
     }
 }
@@ -462,12 +462,20 @@ fn repo_inside(path: &Path) -> Result<Option<PathBuf>, String> {
     }
     let status = procs::run("git", &["-C", dir.as_ref(), "status", "--porcelain=v2", "-z", "--ignored=matching", "--untracked-files=normal"], None, CHECK_WAIT)
         .map_err(|e| format!("git couldn't say what it ignores ({})", last_line(&e.to_string())))?;
-    let mut folders: Vec<PathBuf> = status
+    let folders: Vec<PathBuf> = status
         .split('\0')
         .filter_map(|entry| entry.strip_prefix("! ").or_else(|| entry.strip_prefix("? ")))
         .map(|p| path.join(p.trim_end_matches('/')))
         .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()))
         .collect();
+    find_repo(path, folders, &mut |_| true)
+}
+
+/// The first repository in `folders`, all inside `path`, that `is_it` says yes to: a folder with a
+/// `.git`, a worktree's file as well as a repository's own folder. Each is looked through whole, but
+/// for links and what's in a `.git`. Err when a folder can't be read, or there are too many files
+/// to look through (`MOST_LOOKED_AT`).
+pub(crate) fn find_repo(path: &Path, mut folders: Vec<PathBuf>, is_it: &mut dyn FnMut(&Path) -> bool) -> Result<Option<PathBuf>, String> {
     let mut looked = 0;
     while let Some(folder) = folders.pop() {
         let entries = std::fs::read_dir(&folder).map_err(|e| format!("couldn't look in {}: {e}", folder.strip_prefix(path).unwrap_or(&folder).display()))?;
@@ -477,7 +485,10 @@ fn repo_inside(path: &Path) -> Result<Option<PathBuf>, String> {
                 return Err("too many ignored or untracked files in it to look through for another repository".into());
             }
             if e.file_name() == ".git" {
-                return Ok(Some(folder));
+                if is_it(&folder) {
+                    return Ok(Some(folder));
+                }
+                continue;
             }
             if e.file_type().is_ok_and(|k| k.is_dir()) {
                 folders.push(e.path());
@@ -542,7 +553,7 @@ fn saved_from_connectors(path: &Path) -> Option<String> {
 
 /// Whether `candidate` (a session's `cwd` or `own_worktree`) sits inside `worktree`, matching
 /// either raw paths or canonical paths across symlinks.
-fn path_in_worktree(candidate: &str, worktree: &Path, worktree_real: Option<&Path>) -> bool {
+pub(crate) fn path_in_worktree(candidate: &str, worktree: &Path, worktree_real: Option<&Path>) -> bool {
     if candidate.is_empty() {
         return false;
     }
@@ -876,7 +887,7 @@ fn throw_out(plan: &Plan, seen: &str, running: &dyn Fn() -> usize, marked_reusab
 }
 
 /// "1 uncommitted file", "3 uncommitted files"; "2 commits on no remote".
-fn count(n: u32, one: &str, many: &str) -> String {
+pub(crate) fn count(n: u32, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
@@ -909,7 +920,7 @@ pub(crate) fn own_lane<'a>(lanes: &'a [Lane], s: &Session) -> Option<&'a Lane> {
 }
 
 /// What a command said last, which is why it failed.
-fn last_line(text: &str) -> &str {
+pub(crate) fn last_line(text: &str) -> &str {
     text.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("it failed")
 }
 

@@ -13,11 +13,17 @@
 //! - while its session is on the board and not archived, or is live: one Codealong no longer lists
 //!   is done with. So nothing goes before the board has its account's sessions;
 //! - while another such session works in its scratch folder, which would go from under it;
+//! - while a repository in there has something only it has (`unsaved_in`): an agent may work in a
+//!   clone or a worktree it made beside its other scratch files. A clean clone of what's on a
+//!   remote goes with them;
 //! - while the worktree it holds is there: that goes first, and takes the record with it;
 //! - for its days, counted from when its record last changed;
 //! - for a day after its harness refused, as Claude Code does for a job its background service
-//!   won't let go, and now and then for any (finished-jobs.json has which). That's no notice:
-//!   nothing is lost, and it's tried again.
+//!   won't let go, and now and then for any. That's no notice: nothing is lost, and it's tried
+//!   again.
+//!
+//! The repositories are looked for, and the harness asked, only for a job that's otherwise due, and
+//! one either keeps is noted (finished-jobs.json) and left for a day.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -27,11 +33,12 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::archived::ArchivedIndex;
-use crate::cleanup::AccountCommand;
+use crate::cleanup::{self, AccountCommand};
 use crate::config::{support_dir, Config};
 use crate::engine::Handle;
 use crate::harness::{self, Ctx};
 use crate::model::{Board, Harness, Session};
+use crate::procs;
 use crate::store;
 use crate::util::DAY_MS;
 use crate::worktree_sweep::{wait_ms, Kept, Verdict};
@@ -71,9 +78,10 @@ pub struct Finished {
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 struct Store {
-    /// The jobs whose harness refused, by their folder.
+    /// The jobs that were due and stayed, by their folder: something in it would be lost, or their
+    /// harness refused.
     #[serde(default)]
-    refused: BTreeMap<String, Kept>,
+    kept: BTreeMap<String, Kept>,
 }
 
 /// The sessions on this machine's board that keep a job: not archived, or live all the same.
@@ -98,16 +106,51 @@ fn kept_by(job: &Finished, harness: Harness, keepers: &[&Session]) -> Option<Str
     if let Some(s) = own {
         return Some(if s.archived { format!("its session, “{}”, is live", s.title) } else { format!("its session, “{}”, isn't done", s.title) });
     }
-    keepers.iter().find(|s| Path::new(&s.cwd).starts_with(&job.folder)).map(|s| format!("“{}” works in its folder", s.title))
+    let inside = |path: &str| cleanup::path_in_worktree(path, &job.folder, Some(&job.folder));
+    keepers.iter().find(|s| inside(&s.cwd) || s.own_worktree.as_deref().is_some_and(inside)).map(|s| format!("“{}” works in its folder", s.title))
 }
 
-/// What becomes of `job` now, after `wait_ms`: `kept` is why a session keeps it (`kept_by`),
-/// `refused` when its harness last refused, and `exists` says whether a folder is there.
-fn verdict(job: &Finished, kept: Option<String>, refused: Option<&Kept>, wait_ms: i64, now: i64, exists: &dyn Fn(&Path) -> bool) -> Verdict {
+/// What a job's scratch files at `folder` hold that's nowhere else: a repository with uncommitted
+/// files or commits on no remote. One that can't be checked, or too many files to look through for
+/// them, counts too.
+fn unsaved_in(folder: &Path) -> Option<String> {
+    let mut why = None;
+    let looked = cleanup::find_repo(folder, vec![folder.to_path_buf()], &mut |repo| {
+        why = unsaved(repo).map(|what| format!("{} in its folder {what}", repo.strip_prefix(folder).unwrap_or(repo).display()));
+        why.is_some()
+    });
+    looked.err().or(why)
+}
+
+/// What only the repository or worktree at `repo` has. A worktree's branches and stashes are its
+/// repository's, which stays, so only its own HEAD counts there.
+fn unsaved(repo: &Path) -> Option<String> {
+    let dir = repo.to_string_lossy();
+    // `core.fsmonitor` names a program for status to run, and what an agent cloned or unpacked here
+    // is anyone's; its own watcher would be started for a folder about to go, too.
+    let git = |args: &[&str]| procs::run("git", &[&["-C", dir.as_ref(), "-c", "core.fsmonitor=false"], args].concat(), None, cleanup::CHECK_WAIT);
+    let own: &[&str] = if repo.join(".git").is_dir() { &["--branches", "--glob=refs/stas[h]"] } else { &[] };
+    let checked = || -> anyhow::Result<(u32, u32)> {
+        let files = git(&["status", "--porcelain", "--untracked-files=all"])?.lines().count() as u32;
+        // `--ignore-missing`: a repository with no commit yet has no HEAD.
+        let commits = git(&[&["rev-list", "--count", "--ignore-missing", "HEAD"], own, &["--not", "--remotes"]].concat())?;
+        Ok((files, commits.trim().parse()?))
+    };
+    match checked() {
+        Ok((0, 0)) => None,
+        Ok((0, n)) => Some(format!("has {}", cleanup::count(n, "commit on no remote", "commits on no remote"))),
+        Ok((n, _)) => Some(format!("has {}", cleanup::count(n, "uncommitted file", "uncommitted files"))),
+        Err(e) => Some(format!("couldn't be checked ({})", cleanup::last_line(&e.to_string()))),
+    }
+}
+
+/// What becomes of `job` now, after `wait_ms`: `session` is why a session keeps it (`kept_by`),
+/// `kept` when it was last due and stayed, and `exists` says whether a folder is there.
+fn verdict(job: &Finished, session: Option<String>, kept: Option<&Kept>, wait_ms: i64, now: i64, exists: &dyn Fn(&Path) -> bool) -> Verdict {
     if job.running {
         return Verdict::Stays("it still runs".into());
     }
-    if let Some(why) = kept {
+    if let Some(why) = session {
         return Verdict::Stays(why);
     }
     if job.worktree.as_deref().is_some_and(exists) {
@@ -117,8 +160,8 @@ fn verdict(job: &Finished, kept: Option<String>, refused: Option<&Kept>, wait_ms
     if now < due {
         return Verdict::Until(due);
     }
-    match refused {
-        Some(r) if now < r.at + DAY_MS => Verdict::Stays(r.why.clone()),
+    match kept {
+        Some(k) if now < k.at + DAY_MS => Verdict::Stays(k.why.clone()),
         _ => Verdict::Goes,
     }
 }
@@ -152,7 +195,7 @@ fn plan(board: &Board, archived: &ArchivedIndex, cfg: &Config, store: &Store, no
                 continue;
             }
             let verdict = match read {
-                true => verdict(&job, kept_by(&job, adapter.harness(), &keepers), store.refused.get(&*job.folder.to_string_lossy()), wait_ms(cfg), now, &|p| p.exists()),
+                true => verdict(&job, kept_by(&job, adapter.harness(), &keepers), store.kept.get(&*job.folder.to_string_lossy()), wait_ms(cfg), now, &|p| p.exists()),
                 false => Verdict::Stays("its account's sessions aren't on the board".into()),
             };
             out.push(Planned { account: account.name.clone(), job: job.job, session: job.session, changed_at: job.changed, verdict, folder: job.folder, forget: job.forget });
@@ -166,35 +209,41 @@ fn plan(board: &Board, archived: &ArchivedIndex, cfg: &Config, store: &Store, no
 /// `codealong --snapshot --sweep`.
 pub fn plan_now(board: &Board, cfg: &Config) -> anyhow::Result<Vec<Planned>> {
     let store = store::read(&path(), WHAT)?.unwrap_or_default();
-    Ok(plan(board, &ArchivedIndex::default(), cfg, &store, crate::util::now_ms(), None))
+    let mut jobs = plan(board, &ArchivedIndex::default(), cfg, &store, crate::util::now_ms(), None);
+    for p in jobs.iter_mut().filter(|p| p.verdict == Verdict::Goes) {
+        if let Some(why) = unsaved_in(&p.folder) {
+            p.verdict = Verdict::Stays(why);
+        }
+    }
+    Ok(jobs)
 }
 
-/// Drops up to `MOST_AT_ONCE` of the jobs that are due, and returns the ones their harness
-/// refused, by folder. Each is looked at again on the board as it is by its turn (`snapshot`):
-/// the ones before it take a while, and its session may be back at work. `forget` runs the
-/// harness's command, and what came of each goes to `say`.
+/// Drops up to `MOST_AT_ONCE` of the jobs that are due, and returns the ones that stay, by folder:
+/// something in them would be lost, or their harness refused. Each is looked at again on the board
+/// as it is by its turn (`snapshot`): the ones before it take a while, and its session may be back
+/// at work. `forget` runs the harness's command, and what came of each goes to `say`.
 fn drop_due(snapshot: &dyn Fn() -> (Arc<Board>, Arc<ArchivedIndex>), cfg: &Config, store: &Store, now: i64, forget: &dyn Fn(&AccountCommand) -> Result<String, String>, say: &dyn Fn(String)) -> Vec<(String, Kept)> {
     let (board, archived) = snapshot();
     let goes = |p: &Planned| p.verdict == Verdict::Goes;
     let due: Vec<Planned> = plan(&board, &archived, cfg, store, now, None).into_iter().filter(goes).take(MOST_AT_ONCE).collect();
-    let mut refused = Vec::new();
+    let mut stay = Vec::new();
     for p in due {
         let (board, archived) = snapshot();
         if !plan(&board, &archived, cfg, store, now, Some(&p.folder)).iter().any(goes) {
             continue;
         }
-        let why = match forget(&p.forget) {
+        let why = match unsaved_in(&p.folder).map_or_else(|| forget(&p.forget), Err) {
             Ok(_) if !p.folder.exists() => {
                 say(format!("Removed the finished background job {} of {}, with its scratch files; its conversation stays.", p.job, p.account));
                 continue;
             }
             Ok(_) => format!("`{}` ran, but its folder is still there", p.forget.command),
-            Err(why) => format!("`{}` failed: {why}", p.forget.command),
+            Err(why) => why,
         };
         say(format!("The finished background job {} of {} stays for another day: {why}", p.job, p.account));
-        refused.push((p.folder.to_string_lossy().into_owned(), Kept { at: now, why }));
+        stay.push((p.folder.to_string_lossy().into_owned(), Kept { at: now, why }));
     }
-    refused
+    stay
 }
 
 /// A look. What it dropped, and what wouldn't go, is in the server's log.
@@ -205,14 +254,15 @@ pub fn look(engine: &Handle, cfg: &Config, now: i64) {
         None
     });
     let store: Store = store.unwrap_or_default();
-    let refused = drop_due(&|| engine.snapshot(), cfg, &store, now, &|c| c.run(FORGET_WAIT), &|said| eprintln!("{said}"));
+    let forget = |c: &AccountCommand| c.run(FORGET_WAIT).map_err(|why| format!("`{}` failed: {why}", c.command));
+    let stay = drop_due(&|| engine.snapshot(), cfg, &store, now, &forget, &|said| eprintln!("{said}"));
     let spent = |folder: &str, kept: &Kept| now >= kept.at + DAY_MS || !Path::new(folder).exists();
-    if refused.is_empty() && !store.refused.iter().any(|(f, k)| spent(f, k)) {
+    if stay.is_empty() && !store.kept.iter().any(|(f, k)| spent(f, k)) {
         return;
     }
     let saved = store::change(&path(), WHAT, |store: &mut Store| {
-        store.refused.retain(|f, k| !spent(f, k));
-        store.refused.extend(refused);
+        store.kept.retain(|f, k| !spent(f, k));
+        store.kept.extend(stay);
         true
     });
     // `noted` has the windows say one that can't be written.
@@ -278,11 +328,11 @@ mod tests {
     }
 
     #[test]
-    fn a_job_its_harness_refused_waits_a_day() {
+    fn a_job_that_was_due_and_stayed_waits_a_day() {
         let tried = AT + WAIT;
-        let refused = Kept { at: tried, why: "`claude rm 1df9ebbd` failed: couldn't remove 1df9ebbd".into() };
-        let on = |now: i64| verdict(&finished("s1"), None, Some(&refused), WAIT, now, &|_| false);
-        assert_eq!(on(tried + DAY_MS - 1), Verdict::Stays(refused.why.clone()));
+        let kept = Kept { at: tried, why: "`claude rm 1df9ebbd` failed: couldn't remove 1df9ebbd".into() };
+        let on = |now: i64| verdict(&finished("s1"), None, Some(&kept), WAIT, now, &|_| false);
+        assert_eq!(on(tried + DAY_MS - 1), Verdict::Stays(kept.why.clone()));
         assert_eq!(on(tried + DAY_MS), Verdict::Goes);
     }
 
@@ -310,9 +360,80 @@ mod tests {
         assert_eq!(kept(vec![], vec![inside(true)]), None);
     }
 
+    /// A session's folder is known for one in a job's however its path is written, by a link to the
+    /// account's folder here, and so is the worktree it holds.
+    #[test]
+    fn a_session_that_reaches_a_jobs_folder_by_a_link_keeps_it() {
+        let dir = scratch("job-sweep-link");
+        let real = dunce::canonicalize(&*dir).unwrap().join("northwind");
+        std::fs::create_dir_all(real.join("jobs/1df9ebbd/tmp/kestrel")).unwrap();
+        crate::os::files::symlink(&real, dir.join("linked")).unwrap();
+        let job = Finished { folder: real.join("jobs/1df9ebbd"), ..finished("s1") };
+        let by_link = dir.join("linked/jobs/1df9ebbd/tmp/kestrel").to_string_lossy().into_owned();
+        let kept = |s: Session| kept_by(&job, Harness::Claude, &[&s]);
+        assert_eq!(kept(Session { cwd: by_link.clone(), ..ended("s2", false) }).as_deref(), Some("“Title s2” works in its folder"));
+        assert_eq!(kept(Session { own_worktree: Some(by_link), ..ended("s2", false) }).as_deref(), Some("“Title s2” works in its folder"));
+        assert_eq!(kept(Session { cwd: real.join("jobs/0e342c51/tmp").to_string_lossy().into_owned(), ..ended("s2", false) }), None);
+    }
+
+    /// Real repositories in a job's scratch folder: work that's nowhere else keeps the job, a
+    /// worktree's of a repository elsewhere and a clone's alike, and a clean clone doesn't.
+    #[test]
+    fn a_repository_in_a_jobs_folder_keeps_it_only_for_what_nothing_else_has() {
+        let dir = scratch("job-sweep-repos");
+        let dir = dunce::canonicalize(&*dir).unwrap();
+        let wait = Duration::from_secs(60);
+        let git = |at: &Path, args: &[&str]| procs::run("git", &[&["-C", at.to_str().unwrap(), "-c", "user.name=t", "-c", "user.email=t@t"], args].concat(), None, wait).unwrap();
+        let app = dir.join("northwind-app");
+        std::fs::create_dir_all(&app).unwrap();
+        git(&app, &["init", "-q", "-b", "main"]);
+        std::fs::write(app.join("README.md"), "hello\n").unwrap();
+        git(&app, &["add", "."]);
+        git(&app, &["commit", "-q", "-m", "init"]);
+        let job = dir.join("jobs/1df9ebbd");
+        let tmp = job.join("tmp");
+        std::fs::create_dir_all(tmp.join("out/deep")).unwrap();
+        std::fs::write(tmp.join("out/deep/build.log"), "").unwrap();
+        assert_eq!(unsaved_in(&job), None, "no repository at all");
+
+        // A clone of it, clean, its one commit on its remote.
+        let clone = tmp.join("out/clone");
+        procs::run("git", &["clone", "-q", app.to_str().unwrap(), clone.to_str().unwrap()], None, wait).unwrap();
+        assert_eq!(unsaved_in(&job), None);
+        std::fs::write(clone.join("notes.txt"), "").unwrap();
+        assert_eq!(unsaved_in(&job).as_deref(), Some("tmp/out/clone in its folder has 1 uncommitted file"));
+        // Set aside, it's still only here; so is a commit on a branch that isn't checked out.
+        git(&clone, &["stash", "-q", "--include-untracked"]);
+        assert!(unsaved_in(&job).is_some_and(|w| w.ends_with("commits on no remote")), "{:?}", unsaved_in(&job));
+        git(&clone, &["stash", "drop", "-q"]);
+        assert_eq!(unsaved_in(&job), None);
+        git(&clone, &["checkout", "-q", "-b", "fix-dates"]);
+        git(&clone, &["commit", "-q", "--allow-empty", "-m", "fix"]);
+        git(&clone, &["checkout", "-q", "main"]);
+        assert_eq!(unsaved_in(&job).as_deref(), Some("tmp/out/clone in its folder has 1 commit on no remote"));
+        std::fs::remove_dir_all(&clone).unwrap();
+
+        // A worktree of the repository elsewhere, whose own commits are on its remote.
+        procs::run("git", &["clone", "-q", "--bare", app.to_str().unwrap(), dir.join("origin.git").to_str().unwrap()], None, wait).unwrap();
+        git(&app, &["remote", "add", "origin", dir.join("origin.git").to_str().unwrap()]);
+        git(&app, &["fetch", "-q", "origin"]);
+        // A branch of its repository's own, which isn't the worktree's to lose.
+        git(&app, &["checkout", "-q", "-b", "elsewhere"]);
+        git(&app, &["commit", "-q", "--allow-empty", "-m", "elsewhere"]);
+        git(&app, &["checkout", "-q", "main"]);
+        let worktree = tmp.join("kestrel");
+        git(&app, &["worktree", "add", "-q", "--detach", worktree.to_str().unwrap()]);
+        assert_eq!(unsaved_in(&job), None);
+        std::fs::write(worktree.join("README.md"), "hello again\n").unwrap();
+        assert_eq!(unsaved_in(&job).as_deref(), Some("tmp/kestrel in its folder has 1 uncommitted file"));
+        // Its repository gone, nothing can say.
+        std::fs::remove_dir_all(app.join(".git")).unwrap();
+        assert!(unsaved_in(&job).is_some_and(|w| w.starts_with("tmp/kestrel in its folder couldn't be checked (")));
+    }
+
     /// Two accounts with records of their own in a folder of this test's: nothing goes before the
     /// board has an account's sessions, a look drops the longest finished first and no more than
-    /// its share, and one refused is left for a day while the others go.
+    /// its share, and one that stays is left for a day while the others go.
     #[test]
     fn a_look_drops_the_longest_finished_first_and_leaves_what_it_shouldnt_touch() {
         let dir = scratch("job-sweep");
@@ -354,20 +475,26 @@ mod tests {
         assert_eq!(drop_due(&snapshot(&loading), &cfg, &Store::default(), now, &forget, &quiet), []);
         assert!(asked.borrow().is_empty(), "not while the board is still read");
 
-        let refused = drop_due(&snapshot(&board), &cfg, &Store::default(), now, &forget, &quiet);
+        // One with work of its own in its scratch files isn't asked about at all.
+        let repo = dir.join("northwind/jobs/00000002/tmp/atlas");
+        std::fs::create_dir_all(&repo).unwrap();
+        procs::run("git", &["init", "-q", repo.to_str().unwrap()], None, Duration::from_secs(60)).unwrap();
+        std::fs::write(repo.join("draft.md"), "").unwrap();
+        let stay = drop_due(&snapshot(&board), &cfg, &Store::default(), now, &forget, &quiet);
         let ids = |ns: &[usize]| ns.iter().map(|n| format!("{n:08x}")).collect::<Vec<_>>();
         // 3's session is on the board and not done.
-        let first: Vec<usize> = (0..=MOST_AT_ONCE).filter(|n| *n != 3).collect();
+        let first: Vec<usize> = (0..=MOST_AT_ONCE).filter(|n| *n != 2 && *n != 3).collect();
         assert_eq!(asked.take(), ids(&first));
         let northwind = |n: usize| dunce::canonicalize(dir.join("northwind/jobs").join(format!("{n:08x}"))).unwrap().to_string_lossy().into_owned();
-        assert_eq!(refused, [(northwind(1), Kept { at: now, why: "`northwind rm 00000001` failed: couldn't remove 00000001 — the background service may be restarting. Try again in a moment.".into() })]);
+        let kept = |why: &str| Kept { at: now, why: why.into() };
+        assert_eq!(stay, [(northwind(1), kept("couldn't remove 00000001 — the background service may be restarting. Try again in a moment.")), (northwind(2), kept("tmp/atlas in its folder has 1 uncommitted file"))]);
 
-        // The next look leaves the one refused and takes the rest.
-        let store = Store { refused: refused.into_iter().collect() };
+        // The next look leaves the two that stayed and takes the rest.
+        let store = Store { kept: stay.into_iter().collect() };
         assert_eq!(drop_due(&snapshot(&board), &cfg, &store, now + 3_600_000, &forget, &quiet), []);
         assert_eq!(asked.take(), ids(&(MOST_AT_ONCE + 1..MOST_AT_ONCE + 5).collect::<Vec<_>>()));
         assert!(fresh.exists() && unread.exists(), "its days aren't up; its account isn't on the board yet");
-        assert!(Path::new(&northwind(3)).exists());
+        assert!(Path::new(&northwind(3)).exists() && repo.join("draft.md").exists());
     }
 
     /// A look takes a while, and a session can come back during it: each job is looked at again
