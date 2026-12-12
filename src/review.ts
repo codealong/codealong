@@ -102,7 +102,7 @@ export function reviewPicks(accounts: StartAccount[], usage: Usage[], now: numbe
   const named = settingsReviewer(reviews, mine);
   const set = named.account ? can.find((a) => a.name === named.account) : undefined;
   const group = named.account ? isGroup(named.account, groups) : undefined;
-  const groupPick = group ? pickFromGroup(group, can, usage, now, named.model || null, null, lanes) : null;
+  const groupPick = group ? pickFromGroup(group, can, usage, now, named.model || null, null, lanes, true) : null;
   const groupAccount = groupPick ? can.find((a) => a.name === groupPick.account) : undefined;
   const pick = named.account || named.avoids ? null : autoPick(can, usage, now, null, null, lanes);
   const picked = pick ? can.find((a) => a.name === pick.account) : undefined;
