@@ -21,7 +21,7 @@
   var tries = 0;
   var go = setInterval(function () {
     tries += 1;
-    var form = document.querySelector('.ca-acct-form');
+    var form = document.querySelector('.ca-routingdlg');
     if (step === 0 && document.querySelector('.ca-side-config')) {
       document.querySelector('.ca-side-config').click();
       step = 1;

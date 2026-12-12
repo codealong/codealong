@@ -550,3 +550,30 @@
   gap: var(--space-1);
   min-width: 0;
 }
+/* Modal editor for a routing group (RoutingPane.tsx `RoutingGroupDialog`), lifted over Settings so
+   Save group / Cancel stand apart from Settings' Done button. */
+.ca-dialog.ca-routingdlg {
+  width: min(560px, 100%);
+}
+.ca-routingdlg-body {
+  gap: var(--space-4);
+  padding-top: var(--space-3);
+}
+.ca-routingdlg-body .ca-field input,
+.ca-routingdlg-body .ca-settings-select {
+  max-width: 440px;
+}
+/* Member pickers open upward over Name and Strategy where the modal has room, aligned with the
+   chip so Add account isn't clipped above the footer. */
+.ca-routingdlg .ca-modelmenu .ca-picker.is-up {
+  left: 0;
+  right: auto;
+  max-height: min(260px, 45vh);
+}
+/* Pinned above the dialog foot so a rejected save is never hidden below a scrolled pane. */
+.ca-settings-error,
+.ca-routingdlg-error {
+  padding: var(--space-2) var(--space-5);
+  border-top: 1px solid var(--line);
+  background: var(--alert-tint);
+}
