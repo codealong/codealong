@@ -1497,6 +1497,12 @@ impl crate::harness::Acp for ClaudeCode {
     fn session_meta(&self) -> Option<Value> {
         Some(serde_json::json!({ "claudeCode": { "options": { "perTaskStopAffordance": true } } }))
     }
+
+    /// `claude-agent-acp` >= 0.81.2 honors `_meta.steering.idleBehavior = "promptRequired"`
+    /// (v0.63.0 ignores `_meta` and starts an untracked detached turn when idle).
+    fn steer_prompt_required(&self) -> Option<(&'static str, (u64, u64, u64))> {
+        Some(("@agentclientprotocol/claude-agent-acp", (0, 81, 2)))
+    }
 }
 
 

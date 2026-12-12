@@ -1185,10 +1185,9 @@ until this turn ends, with Edit and Remove, and goes once the turn ends (after a
 you picked meanwhile takes effect), a turn each. They're kept across restarts and updates. Yours go
 ahead of Codealong's own messages and other agents', in the order you sent them; a newer automatic
 review of a PR takes the place of an older one still waiting, and Codealong's messages waiting one
-after another go in one turn together, each still its own line to edit or remove. In a Claude Code
-or Antigravity session it runs, each has Send now (the bolt) too, which puts just that one into the
-running turn and leaves the rest waiting; a Codex or OpenCode session's wait for the turn to end.
-In a Claude Code session it runs, denying a call the agent asks to make sends yours into the turn
+after another go in one turn together, each still its own line to edit or remove. In a Claude Code, Codex or Antigravity session it runs, each has Send now (the bolt) too, which puts just that one into the
+running turn and leaves the rest waiting; an OpenCode session's wait for the turn to end.
+In a Claude Code or Codex session it runs, denying a call the agent asks to make sends yours into the turn
 too, in the order you sent them, since the agent carries on with that turn and would otherwise try
 something else with them unread; Codealong's and other agents' still wait for the turn to end. When it waits
 on you for another call too, they go once you've answered that, and after a model or effort you picked
@@ -1497,7 +1496,7 @@ after the turn, Aside Browser once the step it's on ends, and a session Codealon
 turn ends), and Send now (⌃⏎, as in Claude Code, which Send's tooltip says; the box has no button
 of its own for it) sends it into the turn at once where the session can take it so: Claude Code's send now in its terminal or
 background job, which moves a running command to the background so the agent reads it straight away,
-a Claude Code or Antigravity session Codealong runs, and Codex's, OpenCode's and Aside Browser's
+a Claude Code, Codex or Antigravity session Codealong runs, and Codex's, OpenCode's and Aside Browser's
 steer. A message the Codex app or Codealong already holds in its queue has a Send now
 of its own in the conversation (above). A stuck session takes a message too, as its own terminal would:
 one stuck mid-turn once the step it's stuck on ends, as its placeholder says (no Send now there),
