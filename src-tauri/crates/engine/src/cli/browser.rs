@@ -742,7 +742,7 @@ mod tests {
 
     /// What chrome-devtools-mcp answers `initialize` with, as far as the harness reads it.
     const SERVED: &str = r#"{"protocolVersion":"2025-06-18","capabilities":{"logging":{},"tools":{"listChanged":true}},"serverInfo":{"name":"chrome_devtools","version":"1.15.0"}}"#;
-    const TOOLS: &str = r#"{"tools":[{"name":"new_page"},{"name":"take_snapshot"}]}"#;
+    const TOOLS: &str = r#"{"tools":[{"name":"list_pages"},{"name":"new_page"},{"name":"take_snapshot"}]}"#;
 
     /// A stand-in for chrome-devtools-mcp: it writes a line to `started` as it starts and each
     /// line it's sent to `got`, and answers each request as the real one would, its tools
