@@ -619,4 +619,39 @@ fn repeated_queued_bot_message_after_answered_turn_is_logged_and_answered() {
         "already-answered 'continue' must not steal Turn 2's prompt from queued 'continue': {log:?}",
     );
     assert!(read_queued_in(&dir, "b-1").is_empty());
+
+    // Start afresh retires session 2 (`n = 2`) while its `"continue"` is unanswered; a queued
+    // `"continue"` delivered in session 3 (`n = 3`) must NOT have its prompt reserved by the
+    // retired session's unanswered entry.
+    let key2 = "claude:claude:bot-queued-repeat-s2";
+    let key3 = "claude:claude:bot-queued-repeat-s3";
+    heard_in(&dir, "b-1", key2, 2, "continue", 4_000).unwrap();
+    append_in(&dir, "b-1", &[Entry { kind: Kind::TookOver, at: 4_500, session: key3.into(), n: 3, text: "Started afresh.".into(), ..Entry::default() }]).unwrap();
+    note_queued_in(&dir, "b-1", key3, "q-takeover", 3, "continue", 5_000);
+    let mut s3 = bot_session(key3, 3, Status::Working, 5_000);
+    s3.queued = vec![QueuedMessage::new("q-takeover", 5_000, "continue")];
+    let _ = v.due_in(&dir, &Board { generated_at: 5_100, ..board(vec![s3.clone()]) }, |_, _, _| Known::New, |_| Some((key3.into(), 3)));
+
+    s3.status = Status::Unread;
+    s3.queued.clear();
+    s3.last_prompt_at = 5_500;
+    s3.last_activity = 6_000;
+    let jobs = v.due_in(&dir, &Board { generated_at: 6_100, ..board(vec![s3]) }, |_, _, _| Known::New, |_| Some((key3.into(), 3)));
+    let Job::Read { bot, key: jkey, n, from, last, failed, still_queued, board_at } = &jobs[0] else { panic!("{jobs:?}") };
+    let turn3 = vec![item(5_500, "you", "continue"), item(6_000, "agent", "Fresh session reply.")];
+    let (_, speaks) = take_in_with(&dir, bot, jkey, *n, *from, *last, *failed, still_queued, *board_at, |_| Ok(crate::transcript::Page { items: turn3.clone(), before: None, after: 2 })).unwrap();
+    assert_eq!(speaks, Some(true));
+
+    let after = read_in(&dir, "b-1");
+    assert_eq!(
+        after[4..].iter().map(|e| (e.kind, e.session.as_str(), e.text.as_str(), e.heard)).collect::<Vec<_>>(),
+        vec![
+            (Kind::You, key2, "continue", None),
+            (Kind::TookOver, key3, "Started afresh.", None),
+            (Kind::You, key3, "continue", None),
+            (Kind::Reply, key3, "Fresh session reply.", Some(5_500)),
+        ],
+        "retired session's unanswered 'continue' must not steal session 3's queued prompt: {after:?}",
+    );
+    assert!(read_queued_in(&dir, "b-1").is_empty());
 }

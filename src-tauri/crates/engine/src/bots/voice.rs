@@ -755,13 +755,18 @@ fn pages<'a>(on: impl Fn(&dyn Fn(&Board) -> Result<crate::transcript::Page>) -> 
     move |before| on(&|b: &Board| crate::transcript::page_with(b, archived, cfg, key, before, LIMIT, |_| Ok(())))
 }
 
+/// Entries you wrote that haven't been answered yet (excluding Codealong's crossing-boundary
+/// answers, which go to no session).
+fn awaiting_entries(log: &[Entry]) -> impl Iterator<Item = &Entry> {
+    let answered = log.iter().filter_map(|e| e.heard).max().unwrap_or(i64::MIN);
+    log.iter().filter(move |e| e.kind == Kind::You && e.at > answered && !e.reply_to.as_deref().is_some_and(super::cross::is_question))
+}
+
 /// What you wrote that its sessions are still to answer, with when each was sent: not your
 /// answer to Codealong's own question about a crossing (cross.rs), which went to no session, and
 /// would otherwise stand before what you wrote after it, which `closing` takes in order.
 fn awaiting(log: &[Entry]) -> Vec<(i64, String)> {
-    let answered = log.iter().filter_map(|e| e.heard).max().unwrap_or(i64::MIN);
-    let routing = |e: &Entry| e.reply_to.as_deref().is_some_and(super::cross::is_question);
-    log.iter().filter(|e| e.kind == Kind::You && e.at > answered && !routing(e)).map(|e| (e.at, e.text.clone())).collect()
+    awaiting_entries(log).map(|e| (e.at, e.text.clone())).collect()
 }
 
 /// Reads session `key`'s turns since `from`, `read` reading its pages, into bot `bot`'s
@@ -793,8 +798,12 @@ fn take_in_with(
         }
     };
     let log = read_in(support, bot);
+    let session_awaiting: Vec<(i64, String)> = awaiting_entries(&log)
+        .filter(|e| e.session.is_empty() || same_session(e, key, n))
+        .map(|e| (e.at, e.text.clone()))
+        .collect();
+    let confirmed = reconcile_queued_in(support, bot, key, n, &session_awaiting, &items, still_queued, last, board_at);
     let mut yours = awaiting(&log);
-    let confirmed = reconcile_queued_in(support, bot, key, n, &yours, &items, still_queued, last, board_at);
     yours.extend(confirmed.iter().map(|e| (e.at, e.text.clone())));
     yours.sort_by_key(|(at, _)| *at);
     let posts: Vec<i64> = log.iter().filter(|e| matches!(e.kind, Kind::Post | Kind::Ask) && same_session(e, key, n)).map(|e| e.at).collect();
