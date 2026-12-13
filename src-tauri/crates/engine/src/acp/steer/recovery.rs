@@ -64,6 +64,10 @@ pub(in crate::acp) struct SteerRecoverySnapshot {
     pub(in crate::acp) superseded: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(in crate::acp) deferred_returned: Vec<QueuedMessage>,
+    /// Timestamp (`now_ms`) when a queued `bot_voice` prompt went on the wire, carried across
+    /// handover so `SteerHandoff::on_settled(Ok)` emits `Change::UserSent` once delivered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::acp) user_sent_at: Option<i64>,
 }
 
 #[derive(Debug, Default)]
@@ -132,6 +136,7 @@ pub(in crate::acp) fn snapshot_recovery(rec: &Arc<Mutex<HandoffRecovery>>) -> Op
             prev_outcome: r.prev_outcome.clone(),
             superseded: r.superseded,
             deferred_returned: r.deferred_returned.clone(),
+            user_sent_at: r.user_sent.as_ref().map(|(_, at)| *at),
         })
     } else {
         None

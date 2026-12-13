@@ -83,6 +83,7 @@ impl SteerHandoff {
         rollback_guard: RollbackGuard,
     ) -> (Self, Arc<Mutex<HandoffRecovery>>) {
         let steer_id = snap.queued.as_ref().map(|(m, _, _)| m.id.clone());
+        let user_sent = snap.user_sent_at.and_then(|at| snap.queued.as_ref().filter(|(m, _, _)| m.bot_voice).map(|(m, _, _)| (m.clone(), at)));
         let recovery = Arc::new(Mutex::new(HandoffRecovery {
             state: HandoffState::HandedOff,
             queued: snap.queued,
@@ -97,7 +98,7 @@ impl SteerHandoff {
             deferred_returned: snap.deferred_returned,
             prev_recovery: None,
             prev_prompt: None,
-            user_sent: None,
+            user_sent,
         }));
         rollback_guard.attach_recovery(turn.clone(), recovery.clone());
         rollback_guard.set_rpc(ag, req_id);
@@ -272,6 +273,7 @@ impl SteerHandoff {
                             let mut rec = self.recovery.lock().unwrap_or_else(|e| e.into_inner());
                             if rec.state == HandoffState::TimedOut {
                                 rec.state = HandoffState::NewFailed;
+                                rec.user_sent = None;
                                 (Some((rec.queued.take(), rec.direct.take(), std::mem::take(&mut rec.direct_before_ids), rec.steer_id.clone(), rec.superseded, rec.prev_cancel_gen, rec.prev_outcome.take(), std::mem::take(&mut rec.deferred_returned))), HandoffState::NewFailed)
                             } else {
                                 (None, rec.state)
@@ -368,6 +370,7 @@ impl SteerHandoff {
                             if rec.state == HandoffState::FallbackSettled {
                                 (true, None)
                             } else {
+                                rec.user_sent = None;
                                 (false, rec.prev_outcome.take().map(|prev| (prev, rec.queued.take(), rec.direct.take(), std::mem::take(&mut rec.direct_before_ids), rec.steer_id.clone(), rec.superseded, rec.prev_cancel_gen, std::mem::take(&mut rec.deferred_returned))))
                             }
                         };
@@ -850,18 +853,19 @@ pub(in crate::acp) fn settle_timed_out_delivered_handoff(
     new_turn: &Claim,
     rec: &Arc<Mutex<HandoffRecovery>>,
     result: Option<&Value>,
-) -> Option<i64> {
-    let (steer_id, deferred) = {
+) -> (Option<i64>, Option<(HeldPrompt, i64)>) {
+    let (steer_id, deferred, user_sent) = {
         let mut r = rec.lock().unwrap_or_else(|e| e.into_inner());
         if r.state == HandoffState::FallbackSettled {
-            return None;
+            return (None, None);
         }
         r.state = HandoffState::FallbackSettled;
+        let user_sent = r.user_sent.take();
         r.queued = None;
         r.direct = None;
         r.prev_outcome = None;
         r.prev_settled = None;
-        (r.steer_id.clone(), std::mem::take(&mut r.deferred_returned))
+        (r.steer_id.clone(), std::mem::take(&mut r.deferred_returned), user_sent)
     };
     clear_matching_recovery(h, new_turn);
     flush_matching_steering(h, steer_id.as_deref(), None);
@@ -875,13 +879,13 @@ pub(in crate::acp) fn settle_timed_out_delivered_handoff(
             let now = crate::util::now_ms();
             let _ = super::super::finish_turn_fields(h, new_turn, &Ok(v.clone()), false, Some(began), now);
             (h.running, h.turn, h.superseded, h.since) = (false, None, None, now);
-            return Some(began);
+            return (Some(began), user_sent);
         }
         if let Some(prev_id) = h.superseded.as_ref().filter(|s| s.prev_turn.is(new_turn)).map(|s| s.prev_prompt_id) {
             let _ = notify_superseded(h, new_turn, Some(prev_id), Ok(v.clone()));
         }
     }
-    None
+    (None, user_sent)
 }
 
 fn clear_matching_recovery(h: &mut Hosted, claim: &Claim) -> bool {
@@ -1341,18 +1345,22 @@ pub(in crate::acp) fn finish_prompt_steer_after_write(
     }
 
     let mut need_persist = had_queued;
-    let (fallback_under_lock, user_sent) = {
+    // Do NOT emit `Change::UserSent` here: a clean handoff of the previous turn can return
+    // `Steered` while the replacement `session/prompt` is still awaiting acceptance (and may still
+    // be rejected by `-32603` -> `recover_delayed_steer`). `SteerHandoff::on_settled(Ok)` (or
+    // `settle_timed_out_delivered_handoff`) emits `UserSent` once delivery is confirmed.
+    let fallback_under_lock = {
         let mut st = state();
-        let (fallback, steer_id, prev_rec, user_sent) = {
+        let (fallback, steer_id, prev_rec) = {
             let mut rec = prep.recovery.lock().unwrap_or_else(|e| e.into_inner());
             if rec.state == HandoffState::FallbackSettled {
-                (true, None, None, None)
+                (true, None, None)
             } else {
-                (false, rec.steer_id.clone(), rec.prev_recovery.take(), rec.user_sent.take())
+                (false, rec.steer_id.clone(), rec.prev_recovery.take())
             }
         };
         if fallback {
-            (true, None)
+            true
         } else {
             if let Some(h) = st.sessions.get_mut(key) {
                 if let Some((_, prev_rec)) = prev_rec {
@@ -1368,7 +1376,7 @@ pub(in crate::acp) fn finish_prompt_steer_after_write(
                     h.superseded = None;
                 }
             }
-            (false, user_sent)
+            false
         }
     };
     if fallback_under_lock {
@@ -1377,9 +1385,6 @@ pub(in crate::acp) fn finish_prompt_steer_after_write(
     }
     let warn = if need_persist { persist_after_delivery(key) } else { None };
     drop(_settled_guard);
-    if let Some((msg, at)) = user_sent {
-        queue::notify_user_sent(key, &msg, at);
-    }
     notify(Change::Board);
     let message = match warn {
         Some(w) => format!("Sent into the turn it's taking (couldn't save queue state: {w})."),

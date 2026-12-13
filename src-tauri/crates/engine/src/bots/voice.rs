@@ -27,8 +27,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 
-use crate::model::{Board, Status};
+use crate::model::{Board, QueuedMessage, Status};
 use crate::transcript::Item;
 
 /// How many items of a session's record a page of a look reads: the turns since the last look.
@@ -50,6 +51,7 @@ pub use codealong_peer::bots::{legacy_ask_key as legacy_key, BotAsk as OpenAsk, 
 /// A bot's conversation and its status line, in its folder.
 const LOG: &str = "conversation.jsonl";
 const STATUS: &str = "status.json";
+const QUEUED: &str = "queued.json";
 
 pub fn path_in(support: &Path, id: &str) -> PathBuf {
     super::folder_in(support, id).join(LOG)
@@ -57,6 +59,10 @@ pub fn path_in(support: &Path, id: &str) -> PathBuf {
 
 fn status_path_in(support: &Path, id: &str) -> PathBuf {
     super::folder_in(support, id).join(STATUS)
+}
+
+fn queued_path_in(support: &Path, id: &str) -> PathBuf {
+    super::folder_in(support, id).join(QUEUED)
 }
 
 /// Whether `path` is a bot's conversation or its status line, which a window shows as they
@@ -217,7 +223,11 @@ pub fn closing(items: &[Item], yours: &[(i64, String)], posts: &[i64], session: 
             let asked = t.prompts.iter().map(|p| p.at).max().unwrap_or(began);
             let ended = t.done.last().map_or(asked, |d| d.at.max(asked));
             let mut heard = None;
-            while let Some((y, _)) = unheard.next_if(|(y, text)| takes(t, *y, text)) {
+            let claimed_later = |y: i64, text: &str| {
+                !t.prompts.iter().any(|p| y <= p.at + SLACK_MS && holds(&p.text, text))
+                    && turns[i + 1..].iter().any(|later| later.prompts.iter().any(|p| y <= p.at + SLACK_MS && holds(&p.text, text)))
+            };
+            while let Some((y, _)) = unheard.next_if(|(y, text)| takes(t, *y, text) && !claimed_later(*y, text)) {
                 heard = Some(*y);
             }
             let words = t.done.iter().rev().find(|d| d.kind == "agent").map(|d| d.text.trim().to_string()).unwrap_or_default();
@@ -374,102 +384,206 @@ pub fn last_session(entries: &[Entry]) -> Option<(String, u32)> {
 pub enum Job {
     /// A turn began: its session is quiet till it's said something.
     Hush { key: String },
-    /// A queued message you sent to a non-hosted bot session left its harness's queue without
-    /// being removed or explicitly steered: note it in the bot's conversation before reading turns.
-    Heard { bot: String, key: String, n: u32, text: String, at: i64 },
     /// Its turns since `from` ended: read them into its conversation. `last` is its last activity
     /// as the board had it, which a read reads through, though its record's last item can be
-    /// earlier (a line that makes no item: Codex's `task_complete`).
-    Read { bot: String, key: String, n: u32, from: i64, last: i64, failed: bool },
+    /// earlier (a line that makes no item: Codex's `task_complete`). `still_queued` and
+    /// `board_at` let `take_in` reconcile durable non-hosted queued entries against real
+    /// transcript prompts (distinguishing actual delivery from native removal like `popAll`).
+    Read { bot: String, key: String, n: u32, from: i64, last: i64, failed: bool, still_queued: HashSet<String>, board_at: i64 },
     /// Session `key` took over for the bot, said as `text` (`took_over_words`).
     TookOver { bot: String, key: String, n: u32, at: i64, text: String },
 }
 
-/// A message you sent to a non-hosted bot session that its harness queued (`Sent::queued`): kept
-/// out of `conversation.jsonl` while queued so Remove/Edit leaves no ghost entry, and flushed
-/// when steered (`take_queued`) or once it leaves `Session::queued` (`drain_dequeued`).
-#[derive(Clone, Debug, PartialEq)]
+/// A message you sent to a non-hosted bot session that its harness queued (`Sent::queued`), stored
+/// durably in `bots/<id>/queued.json` so it survives server replacement, kept out of
+/// `conversation.jsonl` while queued so Remove/Edit or native cancellation (`popAll`) leaves no
+/// ghost entry, and confirmed against real transcript prompts (or explicit `session_steer`) before
+/// logging `Kind::You`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 struct QueuedUser {
     id: String,
-    bot: crate::model::SessionBot,
+    session: String,
+    n: u32,
     text: String,
     at: i64,
+    #[serde(default)]
     seen: bool,
+    /// When `id` was first noticed missing from `Session::queued` with no matching transcript
+    /// prompt yet; gives slow transcript flushes (`rollout.jsonl`) a `SLACK_MS` grace window
+    /// before pruning natively removed entries (`Up`/`popAll`, Codex delete) from `queued.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gone_at: Option<i64>,
 }
 
-static QUEUED_USERS: std::sync::LazyLock<Mutex<HashMap<String, Vec<QueuedUser>>>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+fn read_queued_in(support: &Path, bot: &str) -> Vec<QueuedUser> {
+    let path = queued_path_in(support, bot);
+    if !path.exists() {
+        return Vec::new();
+    }
+    crate::store::read(&path, "a bot's queued messages").ok().flatten().unwrap_or_default()
+}
 
-/// Remembers a user message queued on non-hosted bot session `key` under `id`, to be logged in
-/// `bot`'s conversation only once it is actually sent rather than removed or edited.
-pub fn note_queued(key: &str, id: &str, bot: &crate::model::SessionBot, text: &str, at: i64) {
+fn change_queued_in<R>(support: &Path, bot: &str, f: impl FnOnce(&mut Vec<QueuedUser>) -> (bool, R)) -> Option<R> {
+    let path = queued_path_in(support, bot);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut out = None;
+    let res = crate::store::change(&path, "a bot's queued messages", |list: &mut Vec<QueuedUser>| {
+        let (dirty, val) = f(list);
+        out = Some(val);
+        dirty
+    });
+    if let Err(e) = res {
+        eprintln!("codealong: couldn't update queued messages for bot {bot}: {e:#}");
+    }
+    out
+}
+
+/// Persists a user message queued on non-hosted bot session `key` under `id`, to be logged in
+/// `bot`'s conversation only once confirmed delivered rather than removed or edited.
+pub fn note_queued_in(support: &Path, bot: &str, key: &str, id: &str, n: u32, text: &str, at: i64) {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return;
     }
-    let mut map = QUEUED_USERS.lock().unwrap_or_else(|e| e.into_inner());
-    map.entry(key.to_string()).or_default().push(QueuedUser { id: id.to_string(), bot: bot.clone(), text: trimmed.to_string(), at, seen: false });
+    change_queued_in(support, bot, |list| {
+        list.push(QueuedUser { id: id.to_string(), session: key.to_string(), n, text: trimmed.to_string(), at, seen: false, gone_at: None });
+        (true, ())
+    });
 }
 
-/// Drops a removed/edited queued message `id` from `key`'s pending bot-voice map and updates IDs
-/// of any sibling messages that the harness popped and re-queued (`requeued`).
-pub fn drop_queued(key: &str, id: &str, requeued: &[codealong_peer::api::Requeued]) {
-    let mut map = QUEUED_USERS.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(list) = map.get_mut(key) else { return };
-    list.retain(|q| q.id != id);
-    for q in list.iter_mut() {
-        if let Some(r) = requeued.iter().find(|r| r.was == q.id) {
-            q.id = r.now.clone();
-            q.seen = false;
-        }
+/// Drops a removed/edited queued message `id` from `bot`'s durable queue store and updates IDs of
+/// any sibling messages that the harness popped and re-queued (`requeued`).
+pub fn drop_queued_in(support: &Path, bot: &str, key: &str, id: &str, requeued: &[codealong_peer::api::Requeued]) {
+    if !queued_path_in(support, bot).exists() {
+        return;
     }
-    if list.is_empty() {
-        map.remove(key);
+    change_queued_in(support, bot, |list| {
+        let before = list.len();
+        list.retain(|q| !(q.session == key && q.id == id));
+        let mut changed = list.len() != before;
+        for q in list.iter_mut().filter(|q| q.session == key) {
+            if let Some(r) = requeued.iter().find(|r| r.was == q.id) {
+                q.id = r.now.clone();
+                q.seen = false;
+                q.gone_at = None;
+                changed = true;
+            }
+        }
+        (changed, ())
+    });
+}
+
+/// Notes a queued user message `id` on non-hosted bot session `key` in `bot`'s conversation once
+/// `session_steer` (Send now) succeeds, removing it from `queued.json`.
+pub fn take_queued_in(support: &Path, bot: &str, key: &str, id: &str, at: i64) {
+    if !queued_path_in(support, bot).exists() {
+        return;
     }
-}
-
-/// Notes a queued user message `id` on non-hosted bot session `key` in its bot's conversation once
-/// `session_steer` (Send now) succeeds.
-pub fn take_queued(support: &Path, key: &str, id: &str, at: i64) {
-    let taken = {
-        let mut map = QUEUED_USERS.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(list) = map.get_mut(key) else { return };
-        let Some(pos) = list.iter().position(|q| q.id == id) else { return };
-        let q = list.remove(pos);
-        if list.is_empty() {
-            map.remove(key);
-        }
-        q
-    };
-    heard(support, &taken.bot, key, &taken.text, at);
-}
-
-/// Emits `Job::Heard` for any pending non-hosted queued user messages on `key` that have left
-/// `still_queued`, guarding against stale boards composed before the send.
-fn drain_dequeued(key: &str, still_queued: &[crate::model::QueuedMessage], in_turn: bool, last_prompt_at: i64, last_activity: i64, board_at: i64) -> Vec<Job> {
-    let mut map = QUEUED_USERS.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(list) = map.get_mut(key) else { return Vec::new() };
-    let mut jobs = Vec::new();
-    let mut keep = Vec::with_capacity(list.len());
-    for mut q in list.drain(..) {
-        if still_queued.iter().any(|m| m.id == q.id) {
-            q.seen = true;
-            keep.push(q);
-            continue;
-        }
-        let left = q.seen || (!in_turn && last_activity > q.at) || board_at > q.at + 5_000;
-        if left {
-            let at = if in_turn && last_prompt_at >= q.at { last_prompt_at } else { q.at };
-            jobs.push(Job::Heard { bot: q.bot.id, key: key.to_string(), n: q.bot.n, text: q.text, at });
+    let taken = change_queued_in(support, bot, |list| {
+        if let Some(pos) = list.iter().position(|q| q.session == key && q.id == id) {
+            (true, Some(list.remove(pos)))
         } else {
-            keep.push(q);
+            (false, None)
+        }
+    })
+    .flatten();
+    if let Some(q) = taken {
+        if let Err(e) = heard_in(support, bot, key, q.n, &q.text, at) {
+            eprintln!("codealong: couldn't note what you wrote to {bot} in its conversation: {e:#}");
         }
     }
-    if keep.is_empty() {
-        map.remove(key);
-    } else {
-        *list = keep;
+}
+
+/// Marks queued messages currently visible on `board` as `seen` and reports whether `key` has any
+/// pending non-hosted queued message that has left `still_queued` and needs transcript
+/// reconciliation (either delivered or natively removed).
+fn sync_queued_seen_in(support: &Path, bot: &str, key: &str, still_queued: &[QueuedMessage], in_turn: bool, last_activity: i64, board_at: i64) -> bool {
+    let current = read_queued_in(support, bot);
+    if !current.iter().any(|q| q.session == key) {
+        return false;
     }
-    jobs
+    let ids: HashSet<&str> = still_queued.iter().map(|m| m.id.as_str()).collect();
+    let needs_seen = current.iter().any(|q| q.session == key && ids.contains(q.id.as_str()) && (!q.seen || q.gone_at.is_some()));
+    let list = if needs_seen {
+        change_queued_in(support, bot, |list| {
+            let mut changed = false;
+            for q in list.iter_mut().filter(|q| q.session == key && ids.contains(q.id.as_str())) {
+                if !q.seen || q.gone_at.is_some() {
+                    q.seen = true;
+                    q.gone_at = None;
+                    changed = true;
+                }
+            }
+            (changed, list.clone())
+        })
+        .unwrap_or(current)
+    } else {
+        current
+    };
+    list.iter().filter(|q| q.session == key && !ids.contains(q.id.as_str())).any(|q| match q.gone_at {
+        Some(since) => board_at >= since + SLACK_MS,
+        None => q.seen || (!in_turn && last_activity > q.at) || board_at > q.at + 5_000,
+    })
+}
+
+/// Reconciles pending non-hosted queued messages for `(bot, key)` against real transcript `items`:
+/// - Prompts already matched by an existing `Kind::You` in `log` are excluded first so a queued
+///   duplicate cannot steal an earlier turn's prompt.
+/// - A queued entry matched by an unclaimed non-withdrawn prompt in `items` is confirmed delivered,
+///   returned as a `Kind::You` entry at `p.at`, and removed from `queued.json`.
+/// - A queued entry missing from `still_queued` with no matching prompt gets a `SLACK_MS` grace
+///   window (`gone_at`) for delayed transcript flushes, then drops cleanly without logging.
+#[allow(clippy::too_many_arguments)]
+fn reconcile_queued_in(support: &Path, bot: &str, key: &str, n: u32, log: &[Entry], items: &[Item], still_queued: &HashSet<String>, last: i64, board_at: i64) -> Vec<Entry> {
+    if !queued_path_in(support, bot).exists() {
+        return Vec::new();
+    }
+    let prompts: Vec<&Item> = items.iter().filter(|it| is_prompt(it) && !it.withdrawn).collect();
+    change_queued_in(support, bot, |list| {
+        if !list.iter().any(|q| q.session == key) {
+            return (false, Vec::new());
+        }
+        let mut used: HashSet<usize> = HashSet::new();
+        for e in log.iter().filter(|e| e.kind == Kind::You && same_session(e, key, n)) {
+            if let Some((idx, _)) = prompts.iter().enumerate().find(|(i, p)| !used.contains(i) && e.at <= p.at + SLACK_MS && holds(&p.text, &e.text)) {
+                used.insert(idx);
+            }
+        }
+        let mut delivered = Vec::new();
+        let mut keep = Vec::with_capacity(list.len());
+        let mut changed = false;
+        for mut q in list.drain(..) {
+            if q.session != key {
+                keep.push(q);
+                continue;
+            }
+            let min_at = if still_queued.contains(&q.id) { q.at } else { q.at - SLACK_MS };
+            if let Some((idx, p)) = prompts.iter().enumerate().find(|(i, p)| !used.contains(i) && p.at >= min_at && holds(&p.text, &q.text)) {
+                used.insert(idx);
+                delivered.push(Entry { kind: Kind::You, at: p.at, text: q.text, session: key.to_string(), n: if q.n > 0 { q.n } else { n }, ..Entry::default() });
+                changed = true;
+                continue;
+            }
+            let gone = !still_queued.contains(&q.id) && (q.seen || last > q.at || board_at > q.at + 5_000);
+            if !gone {
+                changed |= q.gone_at.take().is_some();
+                keep.push(q);
+            } else if q.gone_at.is_some_and(|since| board_at >= since + SLACK_MS) {
+                changed = true;
+            } else {
+                if q.gone_at.is_none() {
+                    q.gone_at = Some(board_at);
+                    changed = true;
+                }
+                keep.push(q);
+            }
+        }
+        *list = keep;
+        (changed, delivered)
+    })
+    .unwrap_or_default()
 }
 
 /// Where each bot's session stood at the last look: the engine's side of their conversations.
@@ -491,6 +605,23 @@ impl Voice {
     /// for a session or a bot. A copy that takes its session's place (the same number) goes on
     /// from where its original was read, and isn't a session taking over.
     pub fn due(&mut self, board: &Board, known: impl Fn(&str, &str, u32) -> Known, last: impl Fn(&str) -> Option<(String, u32)>) -> Vec<Job> {
+        self.due_with(board, known, last, |_, _, _, _, _, _| false)
+    }
+
+    /// `due` backed by Codealong's data folder `support`, also syncing `seen` flags on durable
+    /// non-hosted queued user entries (`queued.json`) and requesting a transcript read whenever
+    /// one leaves `Session::queued` so delivery can be distinguished from native removal.
+    pub fn due_in(&mut self, support: &Path, board: &Board, known: impl Fn(&str, &str, u32) -> Known, last: impl Fn(&str) -> Option<(String, u32)>) -> Vec<Job> {
+        self.due_with(board, known, last, |bot, key, queued, in_turn, last_activity, board_at| sync_queued_seen_in(support, bot, key, queued, in_turn, last_activity, board_at))
+    }
+
+    fn due_with(
+        &mut self,
+        board: &Board,
+        known: impl Fn(&str, &str, u32) -> Known,
+        last: impl Fn(&str) -> Option<(String, u32)>,
+        check_queued: impl Fn(&str, &str, &[QueuedMessage], bool, i64, i64) -> bool,
+    ) -> Vec<Job> {
         let mut jobs = Vec::new();
         for lane in board.lanes.iter().filter(|l| l.device.is_none()) {
             for s in lane.sessions.iter().filter(|s| s.visitor.is_none() && !s.archived) {
@@ -510,7 +641,7 @@ impl Voice {
                 }
                 self.current.insert(bot.id.clone(), (s.key.clone(), bot.n));
                 let in_turn = crate::automate::in_turn(s);
-                jobs.extend(drain_dequeued(&s.key, &s.queued, in_turn, s.last_prompt_at, s.last_activity, board.generated_at));
+                let queued_vanished = check_queued(&bot.id, &s.key, &s.queued, in_turn, s.last_activity, board.generated_at);
                 // Read from where its log left off; a new session from its start; and a bot whose
                 // conversation begins now from this turn, or from now if it's not in one.
                 let read = *self.read.entry(s.key.clone()).or_insert_with(|| match known(&bot.id, &s.key, bot.n) {
@@ -526,10 +657,11 @@ impl Voice {
                     continue;
                 }
                 self.working.remove(&s.key);
-                if s.last_activity <= read || !self.reading.insert(s.key.clone()) {
+                if (s.last_activity <= read && !queued_vanished) || !self.reading.insert(s.key.clone()) {
                     continue;
                 }
-                jobs.push(Job::Read { bot: bot.id.clone(), key: s.key.clone(), n: bot.n, from: read, last: s.last_activity, failed: s.status == Status::Error });
+                let still_queued = s.queued.iter().map(|m| m.id.clone()).collect();
+                jobs.push(Job::Read { bot: bot.id.clone(), key: s.key.clone(), n: bot.n, from: read, last: s.last_activity, failed: s.status == Status::Error, still_queued, board_at: board.generated_at });
             }
         }
         jobs
@@ -566,19 +698,14 @@ pub fn run(engine: &crate::engine::Handle, voice: &Mutex<Voice>, jobs: Vec<Job>)
             Job::Hush { key } => {
                 engine.quiet(vec![key], true);
             }
-            Job::Heard { bot, key, n, text, at } => {
-                if let Err(e) = heard_in(&support, &bot, &key, n, &text, at) {
-                    eprintln!("codealong: couldn't note what you wrote to {bot} in its conversation: {e:#}");
-                }
-            }
             Job::TookOver { bot, key, n, at, text } => {
                 let entry = Entry { kind: Kind::TookOver, at, session: key, n, text, ..Entry::default() };
                 if let Err(e) = append_in(&support, &bot, &[entry]) {
                     eprintln!("codealong: couldn't note a bot's new session in its conversation: {e:#}");
                 }
             }
-            Job::Read { bot, key, n, from, last, failed } => {
-                let to = look(engine, &support, &bot, &key, n, from, failed).map(|to| to.max(last));
+            Job::Read { bot, key, n, from, last, failed, still_queued, board_at } => {
+                let to = look(engine, &support, &bot, &key, n, from, last, failed, &still_queued, board_at).map(|to| to.max(last));
                 voice.lock().unwrap_or_else(|e| e.into_inner()).looked(&key, to);
             }
         }
@@ -608,10 +735,11 @@ fn since(mut read: impl FnMut(Option<u64>) -> Result<crate::transcript::Page>, f
 
 /// Reads session `key`'s turns since `from` into bot `bot`'s conversation: how far it read, none
 /// when it couldn't.
-fn look(engine: &crate::engine::Handle, support: &Path, bot: &str, key: &str, n: u32, from: i64, failed: bool) -> Option<i64> {
+#[allow(clippy::too_many_arguments)]
+fn look(engine: &crate::engine::Handle, support: &Path, bot: &str, key: &str, n: u32, from: i64, last: i64, failed: bool, still_queued: &HashSet<String>, board_at: i64) -> Option<i64> {
     let cfg = crate::config::current().ok()?;
     let archived = engine.archived();
-    let (to, speaks) = take_in(support, bot, key, n, from, failed, pages(|f| engine.read(f), &archived, &cfg, key))?;
+    let (to, speaks) = take_in_with(support, bot, key, n, from, last, failed, still_queued, board_at, pages(|f| engine.read(f), &archived, &cfg, key))?;
     if let Some(speaks) = speaks {
         engine.quiet(vec![key.to_string()], !speaks);
     }
@@ -638,7 +766,24 @@ fn awaiting(log: &[Entry]) -> Vec<(i64, String)> {
 /// Reads session `key`'s turns since `from`, `read` reading its pages, into bot `bot`'s
 /// conversation: how far it read, and whether what it added speaks to you (none when it added
 /// nothing). None when it couldn't.
+#[cfg(test)]
 fn take_in(support: &Path, bot: &str, key: &str, n: u32, from: i64, failed: bool, read: impl FnMut(Option<u64>) -> Result<crate::transcript::Page>) -> Option<(i64, Option<bool>)> {
+    take_in_with(support, bot, key, n, from, from, failed, &HashSet::new(), from, read)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn take_in_with(
+    support: &Path,
+    bot: &str,
+    key: &str,
+    n: u32,
+    from: i64,
+    last: i64,
+    failed: bool,
+    still_queued: &HashSet<String>,
+    board_at: i64,
+    read: impl FnMut(Option<u64>) -> Result<crate::transcript::Page>,
+) -> Option<(i64, Option<bool>)> {
     let items = match since(read, from) {
         Ok(items) => items,
         Err(e) => {
@@ -647,14 +792,20 @@ fn take_in(support: &Path, bot: &str, key: &str, n: u32, from: i64, failed: bool
         }
     };
     let log = read_in(support, bot);
-    let yours = awaiting(&log);
+    let confirmed = reconcile_queued_in(support, bot, key, n, &log, &items, still_queued, last, board_at);
+    let mut yours = awaiting(&log);
+    yours.extend(confirmed.iter().map(|e| (e.at, e.text.clone())));
+    yours.sort_by_key(|(at, _)| *at);
     let posts: Vec<i64> = log.iter().filter(|e| matches!(e.kind, Kind::Post | Kind::Ask) && same_session(e, key, n)).map(|e| e.at).collect();
-    let entries = closing(&items, &yours, &posts, key, n, failed);
+    let closed = closing(&items, &yours, &posts, key, n, failed);
+    let speaks = (!closed.is_empty()).then(|| closed.iter().any(Entry::speaks));
+    let mut entries = confirmed;
+    entries.extend(closed);
+    entries.sort_by_key(|e| (e.at, e.kind != Kind::You));
     if let Err(e) = append_in(support, bot, &entries) {
         eprintln!("codealong: couldn't write a bot's conversation: {e:#}");
         return None;
     }
-    let speaks = (!entries.is_empty()).then(|| entries.iter().any(Entry::speaks));
     Some((items.iter().map(|i| i.at).max().unwrap_or(from).max(from), speaks))
 }
 

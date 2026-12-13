@@ -203,9 +203,10 @@ export function QueuedMessagesList({ session: s, queue, now, answeredBelow = fal
           </NotYetSaid>
         );
       })}
-      {/* Why one taken out didn't come out cleanly, where it's no longer held to say it
-          under; the words of one you were editing are still yours to write again. */}
-      {unheld?.removing && !queued.some((m) => m.id === unheld.id) && (
+      {/* Why a removal or Send now didn't go through cleanly, where the message is no longer held
+          to say it under (e.g. an uncertain post-write steer timeout that didn't requeue); the
+          words of one you were editing are still yours to write again. */}
+      {unheld && !queued.some((m) => m.id === unheld.id) && (
         <div className="ca-thread-askrow" role="alert">
           <span>{unheld.why}</span>
           {unheld.words != null && !aside && (

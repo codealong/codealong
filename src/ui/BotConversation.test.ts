@@ -336,4 +336,39 @@ describe('a bot’s session’s panel', () => {
 
     act(() => root.unmount());
   });
+
+  it('keeps a failed Send now alert visible when the message has left the queue', async () => {
+    engine.answer('bot_conversation', {
+      start: 0,
+      entries: [{ kind: 'reply', at: 1_000, from: 900, session: s.key, n: 3, text: 'Ready.' }],
+    });
+    engine.answer('session_steer', () => Promise.reject(new Error("Couldn't confirm Send now (timed out): it may have already reached the agent, so it wasn't put back in the queue.")));
+
+    const busy = {
+      ...s,
+      status: 'working' as const,
+      hosted: true,
+      steerable: true,
+      lastPromptAt: 1_900,
+      queued: [{ id: 'acp-q-uncertain', at: 2_000, text: 'Do not send twice' }],
+    };
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => root.render(createElement(BotConversation, { bot: { ...bot, said: 1_000 } as BotItem, session: busy, now: 3_000, onShowSession: () => {}, answeredBelow: true })));
+    await settle();
+
+    act(() => host.querySelector<HTMLButtonElement>('.ca-thread-sendnow')!.click());
+    await settle();
+
+    // Board updates with the queue now empty (uncertain delivery wasn't requeued): standalone
+    // alert must still remain visible until dismissed.
+    act(() => root.render(createElement(BotConversation, { bot: { ...bot, said: 1_000 } as BotItem, session: { ...busy, queued: [] }, now: 3_100, onShowSession: () => {}, answeredBelow: true })));
+    await settle();
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Couldn't confirm Send now (timed out)");
+    act(() => alert!.querySelector<HTMLButtonElement>('button[aria-label="Stop showing this"]')!.click());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    act(() => root.unmount());
+  });
 });

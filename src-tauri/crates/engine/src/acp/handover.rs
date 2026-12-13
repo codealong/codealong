@@ -3623,6 +3623,7 @@ done
                     prev_outcome: None,
                     superseded: false,
                     deferred_returned: vec![steer_draft.clone()],
+                    user_sent_at: None,
                 }),
                 unflushed_pause: None,
                 queue_dirty: false,
@@ -3709,6 +3710,7 @@ done
                 prev_outcome: Some(super::super::steer::SettledOutcome::Err("refused".into())),
                 superseded: false,
                 deferred_returned: vec![deferred_later.clone()],
+                user_sent_at: None,
             }),
             unflushed_pause: None,
             queue_dirty: false,
@@ -4616,6 +4618,7 @@ done
             prev_outcome: Some(super::super::steer::SettledOutcome::Err("refused".into())),
             superseded: false,
             deferred_returned: vec![deferred_b.clone()],
+            user_sent_at: None,
         };
         let sess_st_x = HandedSession {
             key: key_st_x.clone(),

@@ -387,6 +387,7 @@ pub(super) fn persist_timed_out_rollbacks(sync: &super::remember::SyncGuard, pic
     let mut keys_order: Vec<String> = Vec::new();
     let mut done_turns: HashMap<String, Option<i64>> = HashMap::new();
     let mut idle_priority_dispatch: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut delivered_user_sends: Vec<(String, HeldPrompt, i64)> = Vec::new();
     for (key, msg_id, outcome, orig_turn, orig_cancel_gen, recovery) in pending {
         eprintln!("codealong: handover rollback drain timed out for {key} ({outcome:?}); flushing durable queue state before exec.");
         if !done_turns.contains_key(&key) {
@@ -401,8 +402,12 @@ pub(super) fn persist_timed_out_rollbacks(sync: &super::remember::SyncGuard, pic
                         flush_matching_steering(h, Some(id), None);
                     }
                     if let Some((ref new_turn, ref rec)) = recovery {
-                        if let Some(began) = prompt::settle_timed_out_delivered_handoff(h, new_turn, rec, result.as_ref()) {
+                        let (began, user_sent) = prompt::settle_timed_out_delivered_handoff(h, new_turn, rec, result.as_ref());
+                        if let Some(began) = began {
                             done_turns.insert(key.clone(), Some(began));
+                        }
+                        if let Some((msg, at)) = user_sent {
+                            delivered_user_sends.push((key.clone(), msg, at));
                         }
                     }
                 }
@@ -456,6 +461,9 @@ pub(super) fn persist_timed_out_rollbacks(sync: &super::remember::SyncGuard, pic
         if idle_priority_dispatch.contains(&key) || has_idle_runnable {
             super::remember::mark_idle_priority_dispatch_locked(sync, &key);
         }
+    }
+    for (key, msg, at) in delivered_user_sends {
+        queue::notify_user_sent(&key, &msg, at);
     }
 }
 
@@ -7618,6 +7626,7 @@ done
             prev_outcome: Some(prompt::SettledOutcome::Ok(json!({ "stopReason": "cancelled" }))),
             superseded: false,
             deferred_returned: Vec::new(),
+            user_sent_at: None,
         };
         let guard = RollbackGuard::new(acct, &key, Some(draft_a.id.clone()), Some(turn_a.clone()), 0);
         let (handoff_a, rec_a) = SteerHandoff::from_handed(&key, &turn_a, snap, ag.clone(), 99, guard);
@@ -12598,5 +12607,93 @@ done
         assert_eq!(super::super::mark_bot_voice(&key, "acp-q-returned"), super::super::BotVoiceMark::Dropped);
 
         cleanup(acct, &key, &dir);
+    }
+
+    /// Concurrent `session/prompt` steering (`agy acp`) must NOT emit `Change::UserSent` when the
+    /// previous turn settles cleanly while the replacement prompt is still awaiting acceptance:
+    /// - If Antigravity later rejects the replacement (`-32603`) and `recover_delayed_steer`
+    ///   retries it through `resolve_starting_sent`, `UserSent` is emitted exactly ONCE.
+    /// - If Stop arrives before the delayed rejection so it returns to drafts (`h.returned`),
+    ///   `UserSent` is emitted ZERO times.
+    #[test]
+    fn prompt_steer_delayed_rejection_emits_user_sent_once_on_retry_and_never_on_return_to_drafts() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        // Case 1: clean handoff -> delayed `-32603` rejection -> automatic retry succeeds -> 1 UserSent.
+        {
+            let acct = "test-agy-bot-voice-retry";
+            let dir = store::test_dir(acct);
+            let active = dir.join("active");
+            let saw_steer = dir.join("saw_steer");
+            let prev_gate = dir.join("prev_gate");
+            let reject_gate = dir.join("reject_gate");
+            let script = agy_delayed_reject_script(&active, &saw_steer, &prev_gate, "end_turn", &reject_gate);
+            let key = key_of(Harness::Antigravity, acct, "s1");
+            let ag = stand_in(acct, &script, &dir);
+            *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
+            state().sessions.insert(key.clone(), Hosted { account: acct.into(), id: "s1".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, ..Default::default() });
+            let a = account(acct, "antigravity");
+            let _ = queue::take_user_sent_spy(&key);
+
+            send(&a, &key, "turn 1", None).unwrap();
+            wait_until("turn 1 prompt_id recorded", 10, || state().sessions[&key].prompt_id.is_some());
+            let q = super::super::send_as(&a, &key, "Retry bot prompt", None, Some(QueueAuthor::User)).unwrap();
+            let qid = q.queued.unwrap();
+            assert_eq!(super::super::mark_bot_voice(&key, &qid), super::super::BotVoiceMark::Tracked);
+
+            let (key_bg, id_bg, a_bg) = (key.clone(), qid.clone(), a.clone());
+            let t = std::thread::spawn(move || steer_queued(&a_bg, &key_bg, &id_bg, None));
+            wait_until("adapter saw steer prompt", 10, || saw_steer.exists());
+            std::fs::write(&prev_gate, "go").unwrap();
+            t.join().unwrap().unwrap();
+            assert!(queue::take_user_sent_spy(&key).is_empty(), "must NOT emit UserSent before replacement prompt is accepted/settled");
+
+            // Now reject the replacement prompt: `recover_delayed_steer` puts it back in the queue
+            // and the turn loop retries it once (which ends cleanly with end_turn).
+            std::fs::write(&reject_gate, "go").unwrap();
+            wait_until("retry finishes cleanly", 10, || !state().sessions[&key].running);
+            let sent = queue::take_user_sent_spy(&key);
+            assert_eq!(sent.len(), 1, "delayed rejection + retry must emit UserSent exactly once: {sent:?}");
+            assert_eq!(sent[0].0, "Retry bot prompt");
+            cleanup(acct, &key, &dir);
+        }
+
+        // Case 2: clean handoff -> Stop -> delayed `-32603` rejection -> returned to drafts -> 0 UserSent.
+        {
+            let acct = "test-agy-bot-voice-stop";
+            let dir = store::test_dir(acct);
+            let active = dir.join("active");
+            let saw_steer = dir.join("saw_steer");
+            let prev_gate = dir.join("prev_gate");
+            let reject_gate = dir.join("reject_gate");
+            let script = agy_delayed_reject_script(&active, &saw_steer, &prev_gate, "end_turn", &reject_gate);
+            let key = key_of(Harness::Antigravity, acct, "s1");
+            let ag = stand_in(acct, &script, &dir);
+            *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
+            state().sessions.insert(key.clone(), Hosted { account: acct.into(), id: "s1".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, ..Default::default() });
+            let a = account(acct, "antigravity");
+            let _ = queue::take_user_sent_spy(&key);
+
+            send(&a, &key, "turn 1", None).unwrap();
+            wait_until("turn 1 prompt_id recorded", 10, || state().sessions[&key].prompt_id.is_some());
+            let q = super::super::send_as(&a, &key, "Stopped bot prompt", None, Some(QueueAuthor::User)).unwrap();
+            let qid = q.queued.unwrap();
+            assert_eq!(super::super::mark_bot_voice(&key, &qid), super::super::BotVoiceMark::Tracked);
+
+            let (key_bg, id_bg, a_bg) = (key.clone(), qid.clone(), a.clone());
+            let t = std::thread::spawn(move || steer_queued(&a_bg, &key_bg, &id_bg, None));
+            wait_until("adapter saw steer prompt", 10, || saw_steer.exists());
+            std::fs::write(&prev_gate, "go").unwrap();
+            t.join().unwrap().unwrap();
+            assert!(queue::take_user_sent_spy(&key).is_empty(), "must NOT emit UserSent on clean handoff alone");
+
+            cancel(&key).unwrap();
+            std::fs::write(&reject_gate, "go").unwrap();
+            wait_until("stopped delayed rejection settles", 10, || !state().sessions[&key].running);
+            assert!(queue::take_user_sent_spy(&key).is_empty(), "rejected prompt returned to drafts must emit zero UserSent");
+            let returned: Vec<String> = state().sessions[&key].returned.iter().map(|m| m.text.clone()).collect();
+            assert_eq!(returned, vec!["Stopped bot prompt"]);
+            cleanup(acct, &key, &dir);
+        }
     }
 }
