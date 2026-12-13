@@ -6,7 +6,7 @@
 // @ts-expect-error no @types/node
 import { spawnSync } from 'node:child_process';
 // @ts-expect-error no @types/node
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 // @ts-expect-error no @types/node
 import { tmpdir } from 'node:os';
 // @ts-expect-error no @types/node
@@ -121,6 +121,17 @@ test("a build script's output goes a week after the script last ran, and no soon
   expect(existsSync(`${old}.gone`)).toBe(false);
 });
 
+test('what a link in the build directory leads to is left as it is', () => {
+  const old = scriptRun('ghostty-1a', 30 * DAY);
+  const elsewhere = join(checkout, 'elsewhere');
+  renameSync(join(debug, 'build'), elsewhere);
+  symlinkSync(elsewhere, join(debug, 'build'));
+
+  prune('0');
+
+  expect(existsSync(old)).toBe(true);
+});
+
 test('a folder under its cap, on a volume with room, is left as it is', () => {
   const old = library('old', 30 * DAY);
 
@@ -154,6 +165,7 @@ test('what a build read within the hour stays, however far over the folder is', 
 
   expect(existsSync(hourAgo)).toBe(false);
   expect(existsSync(now)).toBe(true);
+  expect(log()).toContain(': pruned what went unused for an hour, to ');
 });
 
 test('a volume short of space has a folder under its cap pruned, but not below what it keeps', () => {

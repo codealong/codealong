@@ -161,6 +161,12 @@ def built_found(build, now, days):
     return found
 
 
+def is_own(folder):
+    """Whether it's a folder of the build directory's, and not a link to one somewhere else, where
+    what's old isn't this script's to delete."""
+    return os.path.isdir(folder) and not os.path.islink(folder)
+
+
 def profiles():
     """Each profile's folder, which has deps and cargo's lock: debug and release at the top, and a
     target's release a level down."""
@@ -174,9 +180,9 @@ def profiles():
                 continue
             for n in names:
                 p = os.path.join(d, n)
-                if not os.path.isdir(p) or os.path.islink(p):
+                if not is_own(p):
                     continue
-                if os.path.isdir(os.path.join(p, "deps")) and os.path.exists(os.path.join(p, ".cargo-lock")):
+                if is_own(os.path.join(p, "deps")) and os.path.exists(os.path.join(p, ".cargo-lock")):
                     found.append(p)
                 else:
                     below.append(p)
@@ -207,7 +213,7 @@ def prune_profile(profile, days):
                 pass
     for name, folders_found in (("incremental", incremental_found), ("build", built_found)):
         folder = os.path.join(profile, name)
-        if os.path.isdir(folder):
+        if is_own(folder):
             found += folders_found(folder, now, days)
     freed = 0
     lock = os.open(os.path.join(profile, ".cargo-lock"), os.O_RDWR)
@@ -258,7 +264,8 @@ def prune_if_over():
         held, free = stands()
         if held <= down_to:
             break
-    age = f"{days:g} days" if days > 1 else f"{days * 24:g} hours"
+    hours = round(days * 24)
+    age = f"{days} days" if days > 1 else "an hour" if hours == 1 else f"{hours} hours"
     print(f"{said}: pruned what went unused for {age}, to {held:.1f} GB, with {free:.0f} GB free.")
 
 
