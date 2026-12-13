@@ -412,6 +412,32 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     expect(box().value).toBe(PROMPT);
   });
 
+  it('keeps a delayed rejection out of another project and lets that opening start on its own', async () => {
+    setPlatform(platform);
+    const on = board({ apps: { ...board().apps, sessionTarget: { name: 'Atlas Desktop', accounts: ['northwind'] } } });
+    const click = () => act(() => Array.from(document.querySelectorAll<HTMLButtonElement>('.ca-quick-chip')).find((b) => b.textContent === 'Start in Atlas Desktop')!.click());
+    await panel({ board: on });
+    const requests: ((reason: string) => void)[] = [];
+    engine.answer('start_in_app', () => new Promise<never>((_, reject) => requests.push(reject)));
+    await write(PROMPT);
+    click();
+    await settle();
+    await open({ project: 'Atlas', laneId: SITE }, on);
+    await write('Fix the footer');
+    click();
+    await settle();
+    expect(requests).toHaveLength(2);
+    expect(box().value).toBe('');
+    did();
+    requests[0]('First declined');
+    await settle();
+    expect(box().value).toBe('');
+    expect(did()).toEqual([]);
+    requests[1]('Second declined');
+    await settle();
+    expect(box().value).toBe('Fix the footer');
+  });
+
   it('starts a session on what’s typed with ⌘⏎, from the box and from anywhere else in the panel, with ⇧ held too', async () => {
     setPlatform(platform);
     for (const chord of ['Cmd+Enter', 'Shift+Cmd+Enter']) {

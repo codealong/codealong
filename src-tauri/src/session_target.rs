@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{config, model, os::sock::UnixStream, util};
+use crate::{config, model, os::sock::UnixStream, start, util};
 
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -32,20 +32,27 @@ struct Launch<'a> {
     prompt: &'a str,
 }
 
-pub fn send(board: &model::Board, request: AppStart) -> Result<(), String> {
-    let cfg = config::current().map_err(util::words)?;
+fn prepare<'a>(cfg: &'a config::Config, request: &'a AppStart, cwd: &'a str) -> Result<(&'a config::SessionTargetCfg, Launch<'a>), String> {
     let target = cfg.apps.session_target.as_ref().filter(|t| t.name == request.target && t.accounts.contains(&request.account))
         .ok_or("That app or account is no longer available.")?;
+    target.check(&cfg.accounts)?;
     let account = cfg.accounts.iter().find(|a| a.name == request.account).ok_or("Choose an account again.")?;
-    let lane = board.lanes.iter().find(|l| l.id == request.lane_id && l.device.is_none() && !l.starts_chats)
-        .ok_or("Choose an existing worktree on this machine.")?;
+    account.ensure_on().map_err(util::words)?;
     if request.prompt.trim().is_empty() {
         return Err("Write a first prompt.".into());
     }
-    let launch = Launch {
-        version: 1, cwd: &lane.path, account: &account.name, harness: &account.harness,
-        model: request.model.as_deref(), effort: request.effort.as_deref(), prompt: &request.prompt,
-    };
+    let (model, effort) = start::app_tuning(cfg, account, request.model.as_deref(), request.effort.as_deref()).map_err(util::words)?;
+    Ok((target, Launch {
+        version: 1, cwd, account: &account.name, harness: &account.harness,
+        model, effort, prompt: &request.prompt,
+    }))
+}
+
+pub fn send(board: &model::Board, request: AppStart) -> Result<(), String> {
+    let cfg = config::current().map_err(util::words)?;
+    let lane = board.lanes.iter().find(|l| l.id == request.lane_id && l.device.is_none() && !l.starts_chats)
+        .ok_or("Choose an existing worktree on this machine.")?;
+    let (target, launch) = prepare(&cfg, &request, &lane.path)?;
     let socket = UnixStream::connect(util::expand(&target.socket))
         .map_err(|_| format!("Open {} on this machine and try again.", target.name))?;
     socket.set_write_timeout(Some(Duration::from_secs(5))).map_err(util::words)?;
@@ -78,6 +85,37 @@ fn handoff(mut socket: impl Read + Write, launch: &Launch<'_>) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_direct_edit_is_checked_at_handoff_and_model_settings_follow_the_account() {
+        let mut cfg = config::load_text(r#"
+            [apps.session_target]
+            name = "Atlas"
+            socket = "relative.sock"
+            accounts = ["work"]
+            [harnesses.claude]
+            effort = "medium"
+            [[accounts]]
+            name = "work"
+            harness = "claude"
+            home = "~/.work"
+            effort = "high"
+        "#).unwrap();
+        let mut request = AppStart {
+            target: "Atlas".into(), lane_id: "atlas".into(), account: "work".into(),
+            model: None, effort: None, prompt: "Check the filters".into(),
+        };
+        assert!(prepare(&cfg, &request, "atlas").err().unwrap().contains("absolute"));
+        cfg.apps.session_target.as_mut().unwrap().socket = "~/.atlas/start.sock".into();
+        cfg.accounts[0].disabled = true;
+        assert!(prepare(&cfg, &request, "atlas").err().unwrap().contains("turned off"));
+        cfg.accounts[0].disabled = false;
+        assert_eq!(prepare(&cfg, &request, "atlas").unwrap().1.effort, Some("high"));
+        cfg.accounts[0].effort = None;
+        assert_eq!(prepare(&cfg, &request, "atlas").unwrap().1.effort, Some("medium"));
+        request.effort = Some("low".into());
+        assert_eq!(prepare(&cfg, &request, "atlas").unwrap().1.effort, Some("low"));
+    }
 
     struct Connection {
         reply: &'static [u8],

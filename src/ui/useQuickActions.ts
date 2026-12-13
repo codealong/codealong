@@ -74,7 +74,7 @@ export interface QuickActionsArgs {
   noteDone: (did: RouteChoice, via: RouteNote['via']) => void;
 }
 
-export function useQuickActions(args: QuickActionsArgs) {
+export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<number>) {
   const {
     board,
     input,
@@ -375,7 +375,7 @@ export function useQuickActions(args: QuickActionsArgs) {
   };
 
   return {
-    barActions: { keepPlace, appStart: appStartFor(args, reopen) },
+    barActions: { keepPlace, appStart: appStartFor(args, reopen, opensNow) },
     reopen,
     openSession,
     openHere,
