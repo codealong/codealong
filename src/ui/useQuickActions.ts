@@ -19,6 +19,7 @@ import { keepPlaceFailed, newSessionPlaces, onModelWords, ownModels, startDoes, 
 import { newTodo, primaryHolds, todoPrompt, withAttachments } from '../todos';
 import type { Attachment, Board, DeviceView, Harness, Lane, PrItem, RouteChoice, RouteNote, Session, StartAccount, StartOptions, StartPlace, StartSpec, Todo } from '../types';
 import { COMPOSE } from '../quickRows';
+import { appStartFor } from './startInApp';
 import type { Heard } from './useQuickDictation';
 
 export interface QuickActionsArgs {
@@ -374,6 +375,7 @@ export function useQuickActions(args: QuickActionsArgs) {
   };
 
   return {
+    barActions: { keepPlace, appStart: appStartFor(args, reopen) },
     reopen,
     openSession,
     openHere,
@@ -388,7 +390,6 @@ export function useQuickActions(args: QuickActionsArgs) {
     openPr,
     revealPr,
     showPr,
-    keepPlace,
     start,
     send,
     saveTodo,

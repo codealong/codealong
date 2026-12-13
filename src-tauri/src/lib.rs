@@ -61,6 +61,7 @@ mod peek;
 mod place_cmd;
 mod pointer;
 mod quick;
+mod session_target;
 mod sentfiles;
 mod updates;
 mod view;

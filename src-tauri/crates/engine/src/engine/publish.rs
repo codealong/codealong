@@ -122,6 +122,7 @@ impl Engine {
     fn compose_with_occupancy_wakes(&self, wakes: &mut crate::acp::OverlayWakes) -> (Board, std::collections::BTreeMap<String, usize>) {
         let now = now_ms();
         let apps = AppNames {
+            session_target: self.cfg.apps.session_target.as_ref().map(|target| target.shown()),
             terminal: launch::terminal_name(&self.cfg.apps.terminal),
             terminal_id: self.cfg.apps.terminal.clone(),
             editor: editors::name(&self.cfg.apps.editor),

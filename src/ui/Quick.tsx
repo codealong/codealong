@@ -732,7 +732,7 @@ export function Quick() {
     openPr,
     revealPr,
     showPr,
-    keepPlace,
+    barActions,
     start,
     send,
     saveTodo,
@@ -1182,7 +1182,7 @@ export function Quick() {
             pickPlace={pickPlace}
             stepEffort={stepEffort}
             pickEffort={pickEffort}
-            keepPlace={keepPlace}
+            {...barActions}
             toDevice={toDevice}
             setError={setError}
           />

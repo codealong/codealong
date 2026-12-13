@@ -649,6 +649,7 @@ pub fn board(now: i64) -> Board {
     let c = Cast::at(now);
     let cfg = &c.cfg;
     let apps = AppNames {
+        session_target: cfg.apps.session_target.as_ref().map(|target| target.shown()),
         terminal: crate::launch::terminal_name(&cfg.apps.terminal),
         terminal_id: cfg.apps.terminal.clone(),
         editor: crate::editors::name(&cfg.apps.editor),

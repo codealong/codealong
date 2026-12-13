@@ -345,7 +345,7 @@ at: number,
  */
 said: string, };
 
-export type AppNames = { terminal: string, terminalId: string, editor: string, editorId: string, 
+export type AppNames = { sessionTarget?: SessionTarget, terminal: string, terminalId: string, editor: string, editorId: string, 
 /**
  * The editors installed here, in menu order: the Open in menus list the ones besides
  * `editor_id`, and a folder opens in one with the target `l|editor|<id>`.
@@ -364,6 +364,8 @@ newTerminal?: NewTerminal,
  * `[apps] run_in`: where a session's new terminals and the commands run from it open.
  */
 runIn?: RunIn, };
+
+export type AppStart = { target: string, laneId: string, account: string, model: string | null, effort: string | null, prompt: string, };
 
 export type AppearanceCfg = { theme: Theme, 
 /**
@@ -389,7 +391,11 @@ show_keys: boolean,
  */
 tools: ToolDisplay, };
 
-export type AppsCfg = { terminal: string, editor: string, 
+export type AppsCfg = { 
+/**
+ * A second way to start a session, in a local app listening on a Unix socket.
+ */
+session_target?: SessionTargetCfg, terminal: string, editor: string, 
 /**
  * Preferred browser for opening links when no profile is picked (`""` for system default,
  * `"aside"`, or `"chrome"`), and whose profiles list first in link menus.
@@ -6268,6 +6274,10 @@ export type SessionOrigin = {
 key: string, how: OriginHow, };
 
 export type SessionSpent = { total: Spent, models: Array<Spent>, };
+
+export type SessionTarget = { name: string, accounts: Array<string>, };
+
+export type SessionTargetCfg = { name: string, socket: string, accounts: Array<string>, };
 
 export type SessionsCfg = { 
 /**

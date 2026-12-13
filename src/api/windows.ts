@@ -5,7 +5,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { PrTab } from '../agentReview';
 import type { AgentTask } from '../agentTasks';
 import type { NewSession } from '../newSession';
-import type { Attachment, BarFeed, BarNote, Board, DesktopFeed, DesktopPinned, Lane, LineageFeed, MeetingAhead, PeekOpen, PeekShown, PrAt, Session, ShortcutStatus, Started, StartSpec } from '../types';
+import type { AppStart, Attachment, BarFeed, BarNote, Board, DesktopFeed, DesktopPinned, Lane, LineageFeed, MeetingAhead, PeekOpen, PeekShown, PrAt, Session, ShortcutStatus, Started, StartSpec } from '../types';
 import type { JsonValue } from '../wire/types';
 import { pageZoom } from '../zoom';
 import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent, windowLabel } from './core';
@@ -570,6 +570,12 @@ export function onWaitingOpen(cb: (context: WaitingOpen | null) => void): () => 
 /** Calls `cb` when the waiting window is put away. */
 export function onWaitingHidden(cb: () => void): () => void {
   return onWindowEvent('waiting-hidden', () => cb());
+}
+
+/** Hand the first prompt to the app on this machine that will host the session. */
+export async function startInApp(request: AppStart): Promise<void> {
+  if (!inTauri) throw new Error('Starting a session needs the app.');
+  return appCall('start_in_app', { request });
 }
 
 /** Starts a session from the quick panel and brings the app it started in forward. */

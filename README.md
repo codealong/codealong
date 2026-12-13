@@ -837,6 +837,15 @@ close_command_tabs_after = 10   # minutes after a command Codealong runs in your
 tmux = "when-locked"           # sessions Codealong starts run in tmux, shown in your terminal: "always"; "when-locked", only while the screen is locked, when Ghostty can't start one; "never" (Settings › General). Either but never, Background starts of agents with no background service run in tmux with no window
 run_in = "codealong"           # a session's new terminals (⌃`) and the commands you run from it open in a terminal of Codealong's own under the session; "terminal" opens them in your terminal app
 
+# An optional second start button in the quick panel for these accounts in local worktrees.
+# The listening app gets one newline-terminated JSON object with version (1), cwd, account,
+# harness, model, effort and prompt. It answers with {"ok":true} or {"ok":false,"error":"…"}
+# and a newline. Use only a trusted app with a private socket. Return still starts as usual.
+# [apps.session_target]
+# name = "Atlas Desktop"
+# socket = "~/.atlas/start.sock"
+# accounts = ["claude", "codex"]
+
 [appearance]
 theme = "system"               # follows the system; or "light", "dark"
 zoom = 100                     # the windows and the cards in the notch and peek, in percent, 50 to 200 (⌘= ⌘- ⌘0)
