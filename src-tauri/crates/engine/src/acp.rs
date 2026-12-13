@@ -70,7 +70,7 @@ pub use queue::{ack_returned, drop_stale_reviews, glance as glance_batched, mark
 pub(crate) use queue::format_batch;
 use queue::HeldPrompt;
 pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle, close, close_when_idle, delete_held, is_live, release, send_live_if};
-pub(crate) use release::KeepWorktree;
+pub(crate) use release::{adapter_pid, KeepWorktree};
 #[cfg(test)]
 pub(crate) use release::{with_held_running_for_test, with_unloaded_hosted_for_test};
 #[cfg(test)]

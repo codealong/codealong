@@ -136,11 +136,52 @@ pub(super) fn by_process_with<'a>(board: &'a Board, extra: impl IntoIterator<Ite
     session_above(chain, &live).or_else(|| hosted_above(chain, &live, |p| procs::environment(p).map(|env| crate::harness::started_under(&env)).unwrap_or_default()))
 }
 
-/// For paging, require a live process match on the server. A session name in an environment
-/// variable alone, or the words of an open tool call, can't authorize an interruption.
-pub(crate) fn paging_caller<'a>(board: &'a Board, extra: impl IntoIterator<Item = &'a Session>, pid: u32) -> Option<String> {
+/// For paging, the socket peer must descend from the session's process or its actual live
+/// adapter. The latter is shared: require the harness's ID and an unanswered page command
+/// in that same session's record too. Never fall back to CODEALONG_SESSION.
+pub(crate) fn paging_caller<'a>(board: &'a Board, extra: impl IntoIterator<Item = &'a Session>, pid: u32, cfg: &Config, check: bool) -> Option<String> {
     let chain = chain_with_refresh(pid, chain_of, procs::refresh_snapshot);
-    by_process_with(board, extra, &chain)
+    let scope: Vec<u32> = chain.iter().map(|(p, _)| *p).take_while(|p| *p != std::process::id()).collect();
+    let live: Vec<&Session> = all_sessions(board).into_iter().map(|(s, _)| s).chain(extra).filter(|s| s.live).collect();
+    let args = ["session".to_string(), "page".to_string(), "me".to_string()];
+    paging_in(&scope, &live, crate::acp::adapter_pid, |p| {
+        procs::environment(p).map(|env| crate::harness::started_under(&env)).unwrap_or_default()
+    }, |s| {
+        let Some(account) = cfg.accounts.iter().find(|a| a.name == s.account) else { return false };
+        // A harness may still be writing its call when the command first gets here.
+        let calls = || crate::harness::adapter(s.harness).open_calls(&crate::harness::Ctx { account }, s);
+        let found = || calls().iter().any(|call| runs_command(call, &args) && call.contains("session page me") && call.contains("--check") == check);
+        if found() { return true; }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        found()
+    })
+}
+
+fn paging_in(
+    chain: &[u32],
+    live: &[&Session],
+    adapter: impl Fn(&str) -> Option<u32>,
+    under: impl Fn(u32) -> Vec<(Harness, String)>,
+    calling: impl Fn(&Session) -> bool,
+) -> Option<String> {
+    let mut terminals = live.iter().filter(|s| !s.hosted && s.pid.is_some_and(|pid| chain.iter().skip(1).any(|p| *p == pid)));
+    if let Some(s) = terminals.next() {
+        return terminals.next().is_none().then(|| s.key.clone());
+    }
+    let hosted: Vec<_> = live.iter().filter(|s| s.hosted).filter_map(|s| {
+        let pid = adapter(&s.key)?;
+        chain.iter().position(|p| *p == pid).map(|i| (i, *s))
+    }).collect();
+    let &(at, _) = hosted.first()?;
+    let inherited = under(chain[at]);
+    let mut ids = chain[..at].iter().flat_map(|p| under(*p)).filter(|id| !inherited.contains(id));
+    let id = ids.next()?;
+    if ids.any(|other| other != id) {
+        return None;
+    }
+    let mut matches = hosted.iter().filter(|(i, s)| *i == at && (s.harness, &s.id) == (id.0, &id.1));
+    let (_, s) = matches.next()?;
+    (matches.next().is_none() && calling(s)).then(|| s.key.clone())
 }
 
 /// Reads `pid`'s process chain, refreshing any cached OS process snapshot once on a miss so a
@@ -592,6 +633,23 @@ mod tests {
         // A session's own shell finds it, a `claude -p` started from another's the nearer one.
         assert_eq!(session_above(&chain(&[(50, "codealong"), (51, "zsh"), (300, "claude"), (60, "codealong")]), &live).as_deref(), Some("claude:claude:agent"));
         assert_eq!(session_above(&chain(&[(50, "codealong"), (51, "zsh"), (300, "claude"), (52, "zsh"), (100, "claude")]), &live).as_deref(), Some("claude:claude:agent"));
+    }
+
+    #[test]
+    fn paging_requires_the_sessions_actual_adapter_and_an_unambiguous_call() {
+        let hosted = |id: &str| Session { id: id.into(), hosted: true, pid: None, ..session(&format!("claude:atlas:{id}"), true, None) };
+        let (mine, other) = (hosted("oak"), hosted("birch"));
+        let caller = |pid, shell: &str, open: &str| {
+            paging_in(&[50, 51, 52, 53], &[&mine, &other], |_| Some(pid), |p| match p {
+                50 => vec![(Harness::Claude, "oak".into())],
+                51 => vec![(Harness::Claude, shell.into())],
+                _ => vec![],
+            }, |s| s.id == open)
+        };
+        assert_eq!(caller(53, "oak", "oak"), Some(mine.key.clone()));
+        assert_eq!(caller(60, "oak", "oak"), None);
+        assert_eq!(caller(53, "birch", "oak"), None);
+        assert_eq!(caller(53, "oak", "birch"), None);
     }
 
     /// A Claude Code session Codealong ran over ACP was found only by its record of the command,
