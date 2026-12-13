@@ -780,7 +780,7 @@ impl ToBot {
                     crate::bots::voice::heard(support, &bot, key, text, at);
                 }
             } else {
-                crate::bots::voice::note_queued(key, id, &bot, text, at);
+                crate::bots::voice::note_queued_in(support, &bot.id, key, id, bot.n, text, at);
             }
             return;
         }

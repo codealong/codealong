@@ -1096,7 +1096,7 @@ mod tests {
         tell(&From::Here, before, "To the one it had before", &went);
         tell(&From::Here, now, "Only on the clipboard", &crate::send::opened("Open in its app.".into()));
         tell(&From::Here, now, "Queued while busy", &crate::send::Sent { queued: Some("q-held-1".into()), ..crate::send::sent("Queued.".into()) });
-        crate::bots::voice::drop_queued(now, "q-held-1", &[]);
+        crate::bots::voice::drop_queued_in(&dir, "b-1", now, "q-held-1", &[]);
         assert_eq!(heard().len(), 2, "{:?}", heard());
     }
 
