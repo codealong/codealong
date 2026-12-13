@@ -265,7 +265,7 @@ pub(super) const EXPERIMENTAL_COMMENT: &str = "# Features still being tried out,
 pub(super) const VOICE_COMMENT: &str = "# Voice, once [experimental] voice is on. locale: the language spoken, such as \"en-US\"; \"\" for this Mac's own.\n# send_on_release: what you say to your orchestrator is sent as you let go of the key, not put in its box\n# first. tell_every: how often, in seconds, a session that listens is told what's new, at most.\n# meetings: as a meeting in your calendar is about to start, offer to take its notes, in a folder of its own\n# under meetings_folder (\"\" for meetings beside this file), by a session on meeting_account (an account, a\n# routing group, or \"\" for Auto) and meeting_model, meeting_lead minutes before it starts, but for the\n# calendars in meeting_calendars_off (by id; Settings lists them). meeting_countdown: from how many minutes\n# before, the notch, the floating bar and the Meetings button count down to it (0 for none).\n";
 pub(super) const REPOS_COMMENT: &str = "# Your settings for one repo's pull requests, over [reviews] and [pull_requests] and over what the repo's\n# .codealong/config.toml sets for its team. Settings › Automation sets them with the repo picked.\n";
 pub(super) const ASIDE_COMMENT: &str = "# Aside Browser integration: tracks Aside agent sessions from ~/.aside/accounts.json outside [[accounts]],\n# links `aside` CLI/MCP tool calls as helpers, and records Aside token usage. `exclude` lists account IDs\n# (`u/0`, `u/1`, ...) to skip; `command` overrides the `aside` CLI path.\n";
-pub(super) const BROWSER_COMMENT: &str = "# devtools_mcp: every account's agents get Chrome DevTools' MCP server (`chrome-devtools`, run by\n# `codealong browser mcp`), in the Codealong plugin for Claude Code and in each other agent's own MCP\n# settings; a `chrome-devtools` server of your own stays as it is. Turned off, Codealong's goes again.\n";
+pub(super) const BROWSER_COMMENT: &str = "# devtools_mcp: every account's agents get Chrome DevTools' MCP server (`chrome-devtools`, run by\n# `codealong browser mcp`), in the Codealong plugin for Claude Code and in each other agent's own MCP\n# settings; a `chrome-devtools` server of your own stays as it is. Turned off, Codealong's goes again.\n# allow_own_connections: when Chrome asks \"Allow remote debugging?\" for a session's chrome-devtools-mcp, Codealong\n# presses Allow, if every connection Chrome has open came from one Codealong started. macOS only, and it needs\n# Accessibility for Codealong (System Settings › Privacy & Security › Accessibility).\n";
 /// What config.toml says above `[sounds]`: where the OS keeps the sounds it can name.
 pub(super) fn sounds_comment() -> String {
     format!("# A sound when something starts to wait on you. needs_you: a session asks you something, waits on a call\n# to allow, or stops with an error. your_turn: a session's turn ended. review_requested: a pull request asks\n# for your review. meeting: a meeting in your calendar is about to start, with [voice] meetings on. {}\n", crate::os::sound::names_said())
@@ -888,6 +888,10 @@ pub fn with_config(text: &str, cfg: &Config) -> Result<String> {
     if cfg.browser != BrowserCfg::default() || doc.get("browser").is_some() {
         ensure_table(&mut doc, "browser", BROWSER_COMMENT);
         set_value(&mut doc["browser"]["devtools_mcp"], Value::from(cfg.browser.devtools_mcp));
+        // Written once it's on, and kept as a value from then on.
+        if cfg.browser.allow_own_connections || doc["browser"].get("allow_own_connections").is_some() {
+            set_value(&mut doc["browser"]["allow_own_connections"], Value::from(cfg.browser.allow_own_connections));
+        }
     }
 
     ensure_table(&mut doc, "debug", &debug_comment());
@@ -1636,6 +1640,9 @@ pub fn render(cfg: &Config) -> String {
         s.push_str(BROWSER_COMMENT);
         s.push_str("[browser]\n");
         s.push_str(&format!("devtools_mcp = {}\n", cfg.browser.devtools_mcp));
+        if cfg.browser.allow_own_connections {
+            s.push_str("allow_own_connections = true\n");
+        }
     }
     s.push('\n');
     s.push_str(&debug_comment());

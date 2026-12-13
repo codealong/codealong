@@ -652,6 +652,12 @@ pub struct BrowserCfg {
     /// turned off, what Codealong put in is taken out again.
     #[serde(default)]
     pub devtools_mcp: bool,
+    /// Codealong presses Allow when Chrome asks "Allow remote debugging?" for a session's
+    /// chrome-devtools-mcp, and only when every connection Chrome has open on the port comes
+    /// from one a `codealong browser mcp` started (devtools/allow.rs). macOS only, with
+    /// Accessibility allowed for the app. Off by default.
+    #[serde(default)]
+    pub allow_own_connections: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -1395,7 +1401,7 @@ mod tests {
             experimental: ExperimentalCfg { boards: true, voice: true, analytics: true, experiments: true, dashboards: true, glass: false },
             voice: VoiceCfg { locale: "en-GB".into(), send_on_release: true, tell_every: 45, meetings: true, meetings_folder: "~/Meetings".into(), meeting_account: String::new(), meeting_model: "haiku".into(), meeting_lead: 2, meeting_countdown: 10, meeting_calendars_off: vec!["C1".into(), "C2".into()] },
             aside: AsideCfg { enabled: true, exclude: vec![1], command: None },
-            browser: BrowserCfg { devtools_mcp: true },
+            browser: BrowserCfg { devtools_mcp: true, allow_own_connections: true },
             debug: DebugCfg::default(),
             prices: BTreeMap::new(),
             experiments: BTreeMap::new(),
@@ -2449,6 +2455,23 @@ mod tests {
         // Off again keeps the table, the value changed in place.
         assert!(with_config(&out, &full()).unwrap().contains("[browser]\ndevtools_mcp = false\n"));
         assert!(parse("[browser]\ndevtools_mcp = \"yes\"\n").is_err(), "`codealong config check` says it's wrong");
+    }
+
+    #[test]
+    fn allowing_chromes_prompt_is_off_until_the_file_turns_it_on() {
+        assert!(!toml::from_str::<Config>("").unwrap().browser.allow_own_connections);
+        assert!(!parse("[browser]\ndevtools_mcp = true\n").unwrap().browser.allow_own_connections);
+        let mut on = full();
+        on.browser.allow_own_connections = true;
+        let out = with_config(&render(&full()), &on).unwrap();
+        assert!(out.contains("[browser]\ndevtools_mcp = false\nallow_own_connections = true\n"), "{out}");
+        assert_eq!(parse(&out).unwrap(), on);
+        assert_eq!(parse(&render(&on)).unwrap(), on);
+        // Off again keeps it, the value changed in place; a file without it doesn't get it.
+        assert!(with_config(&out, &full()).unwrap().contains("allow_own_connections = false\n"));
+        let mut mcp = full();
+        mcp.browser.devtools_mcp = true;
+        assert!(!with_config(&render(&full()), &mcp).unwrap().contains("allow_own_connections ="));
     }
 
     #[test]

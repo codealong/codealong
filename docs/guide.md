@@ -5431,7 +5431,8 @@ command. An agent sees a server that came or went in its next session; `codealon
 the PATH your shell has in a terminal, your .zshrc read, so a Node.js from fnm or nvm is found by an
 agent in an app opened from the Dock too) connected to the Chrome you have open, with
 its sign-ins: turn on remote debugging at
-`chrome://inspect/#remote-debugging`, and allow the connection when Chrome asks. It reaches Chrome's
+`chrome://inspect/#remote-debugging`, and allow the connection when Chrome asks (or have Codealong
+allow its own, below). It reaches Chrome's
 default profile only, opens its pages in the background, and leaves chrome-devtools-mcp's usage
 statistics off; arguments after `--` go to chrome-devtools-mcp (`-- --isolated` for a fresh profile
 of its own). Every tab of that profile is in its list, yours among them, so a session's chips are
@@ -5473,6 +5474,21 @@ messages and network requests it had collected, and a trace or recording under w
 own Chrome stay open; a browser it started itself (`-- --isolated`) closes with it, with its pages
 and whatever you or the agent signed in to there. The new one numbers your tabs afresh, so an id the agent remembers could be another tab's: a
 call on a page is refused, with a word to list the pages first, until the agent has the new ids.
+
+Chrome asks "Allow remote debugging?" each time a server connects, and doesn't remember the answer:
+each session asks, and asks again after its 15 idle minutes. With `[browser] allow_own_connections =
+true` (macOS only, off by default), Codealong presses Allow for you, but only while every connection
+Chrome has open on its debugging port came from a chrome-devtools-mcp that a `codealong browser mcp`
+started. With any other program connected, or one Codealong can't see (another user's), the prompt
+is left for you, and the server's log says why. `codealong browser mcp` tells the server when its
+chrome-devtools-mcp may be connecting (at its first call, and at a call that has waited three
+seconds, as a server that lost Chrome connects again), and the server looks for the prompt for 20
+seconds after. Pressing it takes Accessibility: the first time, macOS asks you to turn Codealong on
+in System Settings › Privacy & Security › Accessibility, and until you do, a notice says the prompt
+wasn't answered. It goes by the prompt's English words, so Chrome in another language is left alone,
+and it finds no Chrome window while the screen is locked. What gets in without asking is then only
+what goes through Codealong's relay, whose pages show on the session's card, though any program
+running as you could start one of those too.
 Chrome asks you to allow the connection each time a server makes one, so after a quiet spell it
 asks again.
 

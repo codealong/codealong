@@ -5,6 +5,8 @@ paths:
   - "src-tauri/crates/engine/src/previews.rs"
   - "src-tauri/crates/engine/src/devtools.rs"
   - "src-tauri/crates/engine/src/devtools/standin.rs"
+  - "src-tauri/crates/engine/src/devtools/allow.rs"
+  - "src-tauri/crates/sys/src/os/accessibility.rs"
   - "src-tauri/crates/engine/src/cli/browser.rs"
 ---
 
@@ -96,8 +98,19 @@ chrome-devtools-mcp 1.15.0 (its npm package's `out/Default/gen/src`, and a headl
   about 45 MB.
 - Chrome asks "Allow remote debugging?" for each session a server requests over `--autoConnect`,
   with nothing to remember the answer (developer.chrome.com's "Let your coding agent debug your
-  browser session with Chrome DevTools MCP", read 2026-12-11; not watched here, since it wants a
-  click in the user's Chrome), so the server an idle stop makes way for asks again.
+  browser session with Chrome DevTools MCP", read 2026-12-11), so the server an idle stop makes
+  way for asks again. Watched on Chrome 154 (2026-12-13), with a bare WebSocket to the path in
+  `DevToolsActivePort`: the prompt is a sheet (`AXSheet`) on Chrome's front window, whose
+  Accessibility tree holds an `AXHeading` "Allow remote debugging?" and three `AXButton`s,
+  "Turn off in settings", "Cancel" and "Allow", their titles and descriptions alike; System
+  Events' `AXPress` on Cancel answered it. Until it's answered the connection is open at both
+  ends (ESTABLISHED, Chrome's in the browser process, which also holds the listener) and the
+  WebSocket upgrade unanswered; Cancel closed it (1006). chrome-devtools-mcp's end is held by its
+  `chrome-devtools-mcp` node process, under `npm exec`, under the relay. With the screen locked,
+  Accessibility listed no Chrome windows at all, so nothing there can be pressed.
+  devtools/allow.rs presses it.
+- `--autoConnect` with `--userDataDir=<folder>` reads `DevToolsActivePort` from that folder
+  (`BrowserManager.js`), which lets a relay run under another HOME reach your Chrome.
 - Its page ids are a count for the whole process (`McpContext.js` `nextPageId`), which goes on
   over a reconnect, so a stale id there is "No page found"; a new process counts from 1, and the
   id may be another tab's. 31 of its 33 tools require a `pageId`, all but `list_pages` and

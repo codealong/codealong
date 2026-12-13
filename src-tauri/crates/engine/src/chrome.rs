@@ -109,6 +109,17 @@ pub fn data_dir() -> PathBuf {
     crate::os::dirs::app_data(&home(), "Google/Chrome", "google-chrome", "Local/Google/Chrome/User Data")
 }
 
+/// The port Chrome takes debugging connections on while remote debugging is on: the first line of
+/// `DevToolsActivePort` in its data folder, which chrome-devtools-mcp's `--autoConnect` reads too
+/// (the second is the browser's path on it).
+pub fn debugging_port() -> Option<u16> {
+    port_in(&std::fs::read_to_string(data_dir().join("DevToolsActivePort")).ok()?)
+}
+
+fn port_in(active_port: &str) -> Option<u16> {
+    active_port.lines().next()?.trim().parse().ok().filter(|&p| p > 0)
+}
+
 /// Aside Browser's Chromium data folder, with a folder for each profile and `Local State`.
 pub fn aside_data_dir() -> PathBuf {
     crate::os::dirs::app_data(&home(), "Aside", "aside", "Local/Aside/User Data")
@@ -679,6 +690,15 @@ fn windows_command(browser: Browser) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `DevToolsActivePort` as Chrome writes it: the port, then the browser's path on it.
+    #[test]
+    fn the_debugging_port_is_the_files_first_line() {
+        assert_eq!(port_in("9222\n/devtools/browser/abc\n"), Some(9222));
+        assert_eq!(port_in("0\n"), None);
+        assert_eq!(port_in(""), None);
+        assert_eq!(port_in("nine\n"), None);
+    }
 
     const STATE: &str = r#"{"profile": {
         "profiles_order": ["Default", "Profile 12", "Profile 3", "Profile 4"],

@@ -1010,6 +1010,7 @@ exclude = []                   # Aside profiles to leave out, by their number in
 
 [browser]
 devtools_mcp = false           # every account's agents get Chrome DevTools' MCP server (`chrome-devtools`): in the Codealong plugin for Claude Code, in each other agent's own MCP settings; off takes out only Codealong's
+# allow_own_connections = true # press Allow when Chrome asks "Allow remote debugging?", only while every connection to it came from Codealong's chrome-devtools-mcp (macOS, with Accessibility for Codealong)
 
 [debug]
 perf_log = false               # true logs timings to ~/Library/Logs/Codealong/perf.log, on Linux ~/.local/state/codealong/perf.log (Settings › Advanced)

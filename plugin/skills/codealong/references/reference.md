@@ -5804,11 +5804,13 @@ Commands:
         after 15 minutes without a browser call, starting again on the next one),
         connected to the Chrome you have open, with its sign-ins. Turn on remote
         debugging at chrome://inspect/#remote-debugging and allow the connection when
-        Chrome asks. It connects to Chrome's default profile. The pages a session opens
-        or acts on show on its card in Codealong, which brings each one back. Usage
-        statistics are off, and pages open in the background. Arguments after `--` go to
-        chrome-devtools-mcp (`-- --isolated` for a fresh profile, `--
-        --browser-url=http://127.0.0.1:9222` for a Chrome started with a debugging port)
+        Chrome asks, or set `[browser] allow_own_connections = true` for Codealong to
+        allow its own (macOS, with Accessibility for Codealong). It connects to Chrome's
+        default profile. The pages a session opens or acts on show on its card in
+        Codealong, which brings each one back. Usage statistics are off, and pages open
+        in the background. Arguments after `--` go to chrome-devtools-mcp (`--
+        --isolated` for a fresh profile, `-- --browser-url=http://127.0.0.1:9222` for a
+        Chrome started with a debugging port)
   help  Print this message or the help of the given subcommand(s)
 
 Options:
@@ -5833,11 +5835,13 @@ An MCP server over stdio, for a harness's MCP settings (`"command": "codealong",
 the session first calls one of its tools (and stopped after 15 minutes without a browser
 call, starting again on the next one), connected to the Chrome you have open, with its
 sign-ins. Turn on remote debugging at chrome://inspect/#remote-debugging and allow the
-connection when Chrome asks. It connects to Chrome's default profile. The pages a
-session opens or acts on show on its card in Codealong, which brings each one back.
-Usage statistics are off, and pages open in the background. Arguments after `--` go to
-chrome-devtools-mcp (`-- --isolated` for a fresh profile, `--
---browser-url=http://127.0.0.1:9222` for a Chrome started with a debugging port)
+connection when Chrome asks, or set `[browser] allow_own_connections = true` for
+Codealong to allow its own (macOS, with Accessibility for Codealong). It connects to
+Chrome's default profile. The pages a session opens or acts on show on its card in
+Codealong, which brings each one back. Usage statistics are off, and pages open in the
+background. Arguments after `--` go to chrome-devtools-mcp (`-- --isolated` for a fresh
+profile, `-- --browser-url=http://127.0.0.1:9222` for a Chrome started with a debugging
+port)
 
 Usage: codealong browser mcp [OPTIONS] [-- <EXTRA>...]
 

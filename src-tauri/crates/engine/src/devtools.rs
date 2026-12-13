@@ -23,6 +23,7 @@
 //! The list has every tab of the profile, the user's own among them: a session drove only the
 //! pages it opened, selected or acted on, and only those are its.
 
+pub mod allow;
 pub mod standin;
 
 use std::collections::BTreeMap;

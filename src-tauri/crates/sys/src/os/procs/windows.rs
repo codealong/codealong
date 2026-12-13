@@ -1087,3 +1087,9 @@ mod tests {
         assert_eq!(tree.pids[0], me);
     }
 }
+
+/// Nothing asks on Windows: only macOS answers Chrome's prompt for Codealong's own connections to it
+/// (devtools/allow.rs), which is what reads them.
+pub fn sockets_on(_port: u16) -> Vec<super::Socket> {
+    Vec::new()
+}

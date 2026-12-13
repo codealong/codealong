@@ -1,0 +1,320 @@
+//! Pressing Allow on Chrome's "Allow remote debugging?" for Codealong's own connections, with
+//! `[browser] allow_own_connections` on. Chrome asks each time a program connects to the Chrome
+//! you have open (`--autoConnect`), and nothing remembers the answer (.claude/rules/chrome.md):
+//! with a chrome-devtools-mcp for each session, stopped while idle, that's a prompt for every
+//! session and every return from idle.
+//!
+//! A `codealong browser mcp` tells the server when its chrome-devtools-mcp may be connecting: at
+//! the first call of a tool it passes on, and at one that goes unanswered a while, as a server
+//! that lost Chrome connects again (cli/browser.rs `Update::Connecting`). The server knows it by
+//! the socket's other end, which can't be made up, and takes it only from a process whose command
+//! line is `codealong browser mcp` (`is_relay`). For `WATCH` after, it looks for Chrome's prompt
+//! (os/accessibility.rs), and presses Allow only when every connection Chrome holds open on its
+//! debugging port comes from a process a `codealong browser mcp` started (`ours`). A connection
+//! from anything else, or from a process it can't see (another user's), leaves the prompt for
+//! you. That holds what's let in to what goes through the relay, whose pages show on a session's
+//! card; anything running as you could start one, as it could any program.
+//!
+//! It goes by the prompt's English words: Chrome in another language is never pressed. Pressing
+//! takes Accessibility for the app the server runs from (System Settings › Privacy & Security ›
+//! Accessibility): until it's on, macOS is asked once to ask you, and a notice says why nothing is
+//! pressed.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use crate::engine::{Handle, Trouble};
+use crate::os::accessibility::{self, Pressed};
+use crate::procs::{PsLine, Socket};
+
+/// What Chrome's prompt says, as Chrome 144 and later have it in English (seen on Chrome 154,
+/// 2026-12-13): a sheet on the window in front, with this heading and the buttons "Turn off in
+/// settings", "Cancel" and "Allow".
+pub const HEADING: &str = "Allow remote debugging?";
+pub const ALLOW: &str = "Allow";
+
+/// How long after a relay asks the server looks for the prompt: chrome-devtools-mcp connects as
+/// soon as it has the call, and Chrome asks at once.
+const WATCH: Duration = Duration::from_secs(20);
+
+/// How often it looks meanwhile, and how long after pressing it looks again: the sheet takes a
+/// moment to go, and a second connection's prompt follows the first.
+const EVERY: Duration = Duration::from_millis(500);
+const AFTER_PRESSING: Duration = Duration::from_secs(1);
+
+/// How far up from a connection's process its relay is looked for: chrome-devtools-mcp's node is
+/// two below it (`codealong browser mcp` › `npm exec` › `chrome-devtools-mcp`).
+const MOST_UP: usize = 8;
+
+/// How long the one `ps` that lists the processes may take.
+const PS_WAIT: Duration = Duration::from_secs(5);
+
+/// Whether a command line is `codealong browser mcp`'s, by any path to it (a link to the app's
+/// binary, the binary in the app) and with any arguments after.
+pub fn is_relay(command: &str) -> bool {
+    let Some((program, rest)) = command.split_once(" browser mcp") else { return false };
+    (rest.is_empty() || rest.starts_with(' ')) && (program == "codealong" || program.ends_with("/codealong"))
+}
+
+/// Whether process `pid`, or one above it, is a relay, by the processes `procs` lists.
+fn started_by_relay(pid: u32, procs: &[PsLine]) -> bool {
+    let mut at = pid;
+    for _ in 0..=MOST_UP {
+        let Some(p) = procs.iter().find(|p| p.pid == at) else { return false };
+        if is_relay(&p.command) {
+            return true;
+        }
+        if p.ppid <= 1 {
+            return false;
+        }
+        at = p.ppid;
+    }
+    false
+}
+
+/// Whether Allow may be pressed: every connection Chrome holds open on `port` has at its other end
+/// a socket of a process a relay started. The processes, or why not.
+pub fn ours(port: u16, sockets: &[Socket], procs: &[PsLine]) -> Result<Vec<u32>, String> {
+    let held: Vec<&Socket> = sockets.iter().filter(|s| s.open && s.local.port() == port).collect();
+    if held.is_empty() {
+        return Err("no connection to Chrome is open".into());
+    }
+    let mut from = Vec::new();
+    for s in held {
+        let Some(client) = sockets.iter().find(|c| c.local == s.remote && c.remote == s.local) else {
+            return Err(format!("the connection from {} is no process of yours", s.remote));
+        };
+        if !started_by_relay(client.pid, procs) {
+            let command = procs.iter().find(|p| p.pid == client.pid).map_or("a process that has gone", |p| p.command.as_str());
+            return Err(format!("the connection from process {} ({command}) isn't Codealong's", client.pid));
+        }
+        from.push(client.pid);
+    }
+    Ok(from)
+}
+
+/// Until when the server looks for the prompt, and whether a thread is looking.
+#[derive(Debug, Default)]
+pub struct Watch {
+    until: Option<Instant>,
+    looking: bool,
+}
+
+impl Watch {
+    /// A relay asked at `now`: whether a thread has to be started to look.
+    pub fn on_asked(&mut self, now: Instant) -> bool {
+        self.until = Some(self.until.map_or(now + WATCH, |u| u.max(now + WATCH)));
+        !std::mem::replace(&mut self.looking, true)
+    }
+
+    /// Whether to look again at `now`: no once the watch is over, when the thread stops.
+    pub fn on_look(&mut self, now: Instant) -> bool {
+        let go_on = self.until.is_some_and(|u| now < u);
+        if !go_on {
+            (self.until, self.looking) = (None, false);
+        }
+        go_on
+    }
+
+    /// The thread ended without saying so (it panicked): the next ask starts another.
+    pub fn on_lost(&mut self) {
+        self.looking = false;
+    }
+}
+
+static WATCHING: Mutex<Watch> = Mutex::new(Watch { until: None, looking: false });
+
+fn watching() -> std::sync::MutexGuard<'static, Watch> {
+    WATCHING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The server's side of a relay's ask: `pid` is the process at the socket's other end. Watches
+/// for the prompt when the setting is on and the asker is a relay; says why not otherwise.
+pub fn asked(engine: &Handle, pid: Option<u32>) -> Result<(), String> {
+    let cfg = crate::config::current().map_err(|e| format!("{e:#}"))?;
+    // A notice from before it was turned off goes with it.
+    if !cfg.browser.allow_own_connections {
+        engine.went(Trouble::ChromeAllow, Ok(()));
+        return Ok(());
+    }
+    let pid = pid.ok_or("Only a caller the socket names may ask.")?;
+    if !crate::procs::command_line(pid).is_some_and(|c| is_relay(&c)) {
+        return Err("Only codealong browser mcp asks this.".into());
+    }
+    if !crate::os::is_macos() {
+        let why = crate::os::only_on_macos("Answering Chrome's prompt for Codealong's own connections");
+        engine.went(Trouble::ChromeAllow, Err(why.to_string()));
+        return Ok(());
+    }
+    if !accessibility::trusted(false) {
+        static ASKED: AtomicBool = AtomicBool::new(false);
+        // macOS asks once a run: it lists the app in System Settings with its switch off.
+        if !ASKED.swap(true, Ordering::Relaxed) {
+            eprintln!("{}", untrusted());
+            accessibility::trusted(true);
+        }
+        engine.went(Trouble::ChromeAllow, Err(untrusted()));
+        return Ok(());
+    }
+    engine.went(Trouble::ChromeAllow, Ok(()));
+    if watching().on_asked(Instant::now()) {
+        eprintln!("Looking for Chrome's remote debugging prompt, for codealong browser mcp (process {pid}).");
+        let engine = engine.clone();
+        crate::throttle::background("chrome-allow", move || look(&engine), |done| {
+            if done.is_none() {
+                watching().on_lost();
+            }
+        });
+    }
+    Ok(())
+}
+
+fn untrusted() -> String {
+    let app = app_name();
+    format!("Codealong can't press Allow when Chrome asks to let its sessions debug it: turn on {app} in System Settings › Privacy & Security › Accessibility.")
+}
+
+/// The app the server runs from, as System Settings lists it: Codealong, or Codealong Dev.
+fn app_name() -> String {
+    let exe = std::env::current_exe().unwrap_or_default();
+    exe.ancestors().find_map(|p| p.file_name()?.to_str()?.strip_suffix(".app").map(str::to_string)).unwrap_or_else(|| "Codealong".into())
+}
+
+/// Looks for the prompt until the watch is over.
+fn look(engine: &Handle) {
+    let mut left: Option<String> = None;
+    while watching().on_look(Instant::now()) {
+        let wait = match look_once() {
+            Ok(Some(Ok(from))) => {
+                eprintln!("Allowed Chrome's remote debugging for Codealong's chrome-devtools-mcp (process {from:?}).");
+                engine.went(Trouble::ChromeAllow, Ok(()));
+                AFTER_PRESSING
+            }
+            // Said once a watch: it's looked at again until the watch is over.
+            Ok(Some(Err(why))) => {
+                if left.as_ref() != Some(&why) {
+                    eprintln!("Left Chrome's remote debugging prompt for you: {why}.");
+                    left = Some(why);
+                }
+                EVERY
+            }
+            Ok(None) => EVERY,
+            Err(e) => {
+                let why = if accessibility::trusted(false) { format!("Accessibility didn't press Allow in Chrome's prompt: {e:#}.") } else { untrusted() };
+                engine.went(Trouble::ChromeAllow, Err(why));
+                EVERY
+            }
+        };
+        std::thread::sleep(wait);
+    }
+}
+
+/// One look: None when Chrome shows no prompt, else whether Allow was pressed, for which
+/// processes, or why not.
+fn look_once() -> anyhow::Result<Option<Result<Vec<u32>, String>>> {
+    let Some(port) = crate::chrome::debugging_port() else { return Ok(None) };
+    let Some(chrome) = crate::procs::sockets_on(port).into_iter().find(|s| s.listening).map(|s| s.pid) else { return Ok(None) };
+    let mut verdict = Err(String::new());
+    let pressed = accessibility::press_on_sheet(chrome, HEADING, ALLOW, || {
+        // As they are with the prompt shown: the connection it asks about is open.
+        let listed = crate::procs::list(PS_WAIT);
+        verdict = ours(port, &crate::procs::sockets_on(port), &listed.lines);
+        verdict.is_ok()
+    })?;
+    Ok((pressed != Pressed::NotShown).then_some(verdict))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(pid: u32, ppid: u32, command: &str) -> PsLine {
+        PsLine { pid, ppid, tty: "??".into(), cpu: None, command: command.into() }
+    }
+
+    fn socket(pid: u32, local: &str, remote: &str) -> Socket {
+        Socket { pid, local: local.parse().unwrap(), remote: remote.parse().unwrap(), listening: false, open: true }
+    }
+
+    /// The processes chrome-devtools-mcp runs as under a relay, as `ps` listed them (2026-12-13),
+    /// and a script of yours beside them.
+    fn procs() -> Vec<PsLine> {
+        vec![
+            line(1712, 1, "/Applications/Northwind.app/Contents/MacOS/northwind"),
+            line(31611, 1712, "/Users/me/.local/bin/codealong browser mcp"),
+            line(42084, 31611, "npm exec chrome-devtools-mcp@1.15.0 --no-usage-statistics --backgroundNewPages --autoConnect"),
+            line(42119, 42084, "chrome-devtools-mcp"),
+            line(500, 1712, "node /Users/me/projects/atlas/scrape.js"),
+            line(4775, 1, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+        ]
+    }
+
+    #[test]
+    fn a_relay_is_codealong_browser_mcp_by_any_path() {
+        assert!(is_relay("/Users/me/.local/bin/codealong browser mcp"));
+        assert!(is_relay("/Applications/Codealong Dev.app/Contents/MacOS/codealong browser mcp -- --isolated"));
+        assert!(is_relay("codealong browser mcp"));
+        assert!(!is_relay("/usr/local/bin/notcodealong browser mcp"));
+        assert!(!is_relay("codealong browser mcpx"));
+        assert!(!is_relay("codealong browser"));
+        assert!(!is_relay("node scrape.js codealong browser mcp"));
+    }
+
+    /// Chrome's end of each connection is matched to the process at the other: one a relay
+    /// started may be let in, and with anything else open on the port, nothing is.
+    #[test]
+    fn only_connections_a_relay_started_are_ours() {
+        let listener = Socket { pid: 4775, local: "127.0.0.1:9222".parse().unwrap(), remote: "0.0.0.0:0".parse().unwrap(), listening: true, open: false };
+        let relays = vec![listener.clone(), socket(4775, "127.0.0.1:9222", "127.0.0.1:63707"), socket(42119, "127.0.0.1:63707", "127.0.0.1:9222")];
+        assert_eq!(ours(9222, &relays, &procs()), Ok(vec![42119]));
+
+        // A script of yours connected too: the prompt may be for it.
+        let mut with_script = relays.clone();
+        with_script.extend([socket(4775, "127.0.0.1:9222", "127.0.0.1:50001"), socket(500, "127.0.0.1:50001", "127.0.0.1:9222")]);
+        assert!(ours(9222, &with_script, &procs()).unwrap_err().contains("process 500 (node /Users/me/projects/atlas/scrape.js)"));
+
+        // One whose other end isn't to be seen: another user's process.
+        let mut unseen = relays.clone();
+        unseen.push(socket(4775, "127.0.0.1:9222", "127.0.0.1:50002"));
+        assert!(ours(9222, &unseen, &procs()).unwrap_err().contains("127.0.0.1:50002 is no process of yours"));
+
+        // One whose process went before `ps` listed it.
+        let gone = vec![listener.clone(), socket(4775, "127.0.0.1:9222", "127.0.0.1:50003"), socket(600, "127.0.0.1:50003", "127.0.0.1:9222")];
+        assert!(ours(9222, &gone, &procs()).unwrap_err().contains("a process that has gone"));
+
+        // A closing connection on Chrome's side asks nothing; with none open there's none to let in.
+        let closing = Socket { open: false, ..socket(4775, "127.0.0.1:9222", "127.0.0.1:50004") };
+        assert!(ours(9222, &[listener.clone(), closing], &procs()).is_err());
+
+        // Over IPv6 alike, and a connection to another port is none of its business.
+        let v6 = vec![socket(4775, "[::1]:9222", "[::1]:63800"), socket(42119, "[::1]:63800", "[::1]:9222"), socket(500, "127.0.0.1:50005", "127.0.0.1:3000")];
+        assert_eq!(ours(9222, &v6, &procs()), Ok(vec![42119]));
+    }
+
+    /// A relay found further up than chrome-devtools-mcp ever is doesn't count, and a loop in
+    /// the listing ends.
+    #[test]
+    fn a_relay_is_looked_for_a_few_levels_up() {
+        let mut deep: Vec<PsLine> = vec![line(10, 1, "codealong browser mcp")];
+        deep.extend((11..=20).map(|p| line(p, p - 1, "sh")));
+        assert!(started_by_relay(12, &deep));
+        assert!(!started_by_relay(20, &deep));
+        assert!(!started_by_relay(7, &[line(7, 8, "a"), line(8, 7, "b")]));
+    }
+
+    /// A watch lasts `WATCH` from the last ask, one thread looking; once over, the next ask
+    /// starts another.
+    #[test]
+    fn a_watch_lasts_from_the_last_ask() {
+        let t0 = Instant::now();
+        let mut w = Watch::default();
+        assert!(w.on_asked(t0));
+        assert!(!w.on_asked(t0 + Duration::from_secs(10)), "one thread looks");
+        assert!(w.on_look(t0 + WATCH + Duration::from_secs(5)));
+        assert!(!w.on_look(t0 + WATCH + Duration::from_secs(10)));
+        assert!(w.on_asked(t0 + WATCH + Duration::from_secs(11)), "the thread stopped");
+        w.on_lost();
+        assert!(w.on_asked(t0 + WATCH + Duration::from_secs(12)), "a thread that panicked is started again");
+    }
+}
