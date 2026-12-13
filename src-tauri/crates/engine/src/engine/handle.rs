@@ -662,9 +662,9 @@ impl Handle {
         self.todo_at(op, None, wait)
     }
 
-    pub(crate) fn todo_at(&self, op: TodoOp, version: Option<i64>, wait: Duration) -> std::result::Result<i64, String> {
+    pub(crate) fn todo_at(&self, op: TodoOp, expected: Option<todos::Expected>, wait: Duration) -> std::result::Result<i64, String> {
         let (tx, rx) = channel();
-        self.tx.send(Msg::Todo(op, version, tx)).map_err(|_| "Codealong's engine stopped.".to_string())?;
+        self.tx.send(Msg::Todo(op, expected, tx)).map_err(|_| "Codealong's engine stopped.".to_string())?;
         rx.recv_timeout(wait).map_err(|_| "Codealong is busy; the change will show when it catches up.".to_string())?
     }
 

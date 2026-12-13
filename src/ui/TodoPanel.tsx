@@ -18,7 +18,7 @@ import { absolute, ago, middleTruncate } from '../format';
 import { branchLabel } from '../lanes';
 import { blockedBy, cantWaitOn, dependents, depsOf, isOpen, itemSection, newId, nextColor, SECTION_WORD, sectionOf, STATUSES, STATUS_WORD, todoSuggestions, waitsOnTodos, worthSuggesting, type TodoItem, type TodoOp } from '../todos';
 import type { Label, Lane, Session, Todo, TodoHint, TodoSuggested } from '../types';
-import { DescriptionEditor } from './DescriptionEditor';
+import { DescriptionEditor, useTodoDraft } from './DescriptionEditor';
 import { DetailsButton, PanelPlaces, TODO_PRIMARY, useDetailsOpen, type ShowSession } from './PanelSession';
 import { PickList, PickPanel, PickRow } from './PickPanel';
 import { Button, Chip, cx, headerMenu, Icon, Seg } from './primitives';
@@ -61,9 +61,9 @@ function useSuggested(todo: Todo, on: boolean): TodoSuggested | null {
 }
 
 /** The title, as a heading you can type in. Return or leaving it saves. */
-function TitleField({ value, onSave }: { value: string; onSave: (title: string) => void }) {
-  const [draft, setDraft] = useState(value);
+export function TitleField({ value, onSave }: { value: string; onSave: (title: string) => void }) {
   const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useTodoDraft(value, focused);
   const ref = useRef<HTMLTextAreaElement>(null);
   // The latest save, so a new board (and with it a new callback) doesn't restart the wait.
   const save = useRef(onSave);
@@ -72,9 +72,6 @@ function TitleField({ value, onSave }: { value: string; onSave: (title: string) 
   const cancelled = useRef(false);
   const latest = useRef({ draft, value, focused });
   latest.current = { draft, value, focused };
-  useEffect(() => {
-    if (!focused) setDraft(value);
-  }, [value, focused]);
   useEffect(() => {
     if (!focused || draft.trim() === value.trim()) return;
     const id = window.setTimeout(() => save.current(draft), 600);

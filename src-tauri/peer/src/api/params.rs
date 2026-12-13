@@ -651,5 +651,5 @@ pub struct TodoList {
 #[serde(tag = "op", rename_all = "kebab-case", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum TodoChange {
     Create { id: String, title: String, description: String, project: String },
-    Update { id: String, updated_at: i64, title: Option<String>, description: Option<String>, project: Option<String>, status: Option<super::TodoStatus> },
+    Update { id: String, version: u64, title: Option<String>, description: Option<String>, project: Option<String>, status: Option<super::TodoStatus> },
 }

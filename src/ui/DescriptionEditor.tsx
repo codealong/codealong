@@ -183,9 +183,20 @@ interface DescriptionEditorProps {
   onError: (message: string) => void;
 }
 
+/** Focus alone doesn't make the words a draft. Until you type, and once the board has what
+ *  you typed, follow its changes even with the cursor here. Otherwise a save from the phone
+ *  starts an autosave of the old words back over it. */
+export function useTodoDraft(value: string, editing: boolean) {
+  const [typed, setDraft] = useState<string | null>(null);
+  useEffect(() => {
+    if (!editing || typed === value) setDraft(null);
+  }, [editing, typed, value]);
+  return [typed ?? value, setDraft] as const;
+}
+
 export function DescriptionEditor({ value, onSave, onError }: DescriptionEditorProps) {
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value);
+  const [draft, setDraft] = useTodoDraft(value, editing);
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -206,11 +217,6 @@ export function DescriptionEditor({ value, onSave, onError }: DescriptionEditorP
     },
     [],
   );
-
-  // While you're not editing, the text follows the saved one (another window may change it).
-  useEffect(() => {
-    if (!editing) setDraft(value);
-  }, [value, editing]);
 
   // Saves a moment after you stop typing, and when you leave.
   useEffect(() => {

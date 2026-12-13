@@ -308,7 +308,7 @@ pub enum Msg {
     Ping(Instant),
     /// A change to a todo or to the labels, with the version a phone edited when it sent one.
     /// The reply is the time of the board that shows it.
-    Todo(TodoOp, Option<i64>, Sender<std::result::Result<i64, String>>),
+    Todo(TodoOp, Option<todos::Expected>, Sender<std::result::Result<i64, String>>),
     /// A session started from todos (one, or several on one prompt): its worktree (none for a
     /// new one), and the session's key when Codealong chose its ID, or the start to wait for.
     TodoStarted { ids: Vec<String>, lane: Option<String>, session: Option<String>, pending: Option<todos::PendingStart> },
@@ -1193,8 +1193,8 @@ impl Engine {
                     self.publish_for("zoom");
                 }
                 Ok(Msg::Ping(sent)) => perf::lag("engine", sent.elapsed()),
-                Ok(Msg::Todo(op, version, reply)) => {
-                    let _ = reply.send(self.change_todos(op, version));
+                Ok(Msg::Todo(op, expected, reply)) => {
+                    let _ = reply.send(self.change_todos(op, expected));
                 }
                 Ok(Msg::JevDone(id, answer)) => self.on_jev(id, answer),
                 Ok(Msg::DismissTodoHint(id)) => self.dismiss_todo_hint(id),
