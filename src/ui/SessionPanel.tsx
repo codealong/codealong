@@ -56,7 +56,7 @@ import { cardZoom, scaleOf } from '../zoom';
 import { EditDialog, RewindDialog } from './EditFrom';
 import { MoveDialog } from './MoveAccount';
 import { Button, cx, DialogHostContext, Icon, OneLine, PanelBack, Rich, useDialogPlace, type PanelBackTo } from './primitives';
-import { runFolder } from './RunButton';
+import { RunContext, runFolder } from './RunButton';
 import { SessionBlocker } from './SessionBlocker';
 import { SessionHeader, type SessionHeaderProps } from './SessionHeader';
 import { Reply } from './SessionReply';
@@ -598,7 +598,9 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               }}
             />
           )}
-          {!inTerminal && botPart.shown}
+          {/* A bot's conversation is its session's replies, so its shell blocks run as the
+              record's do: for its session, in its folder. */}
+          {!inTerminal && <RunContext.Provider value={run ?? null}>{botPart.shown}</RunContext.Provider>}
           {!inTerminal && botPart.record && <SessionThread
             key={s.key}
             session={s}
