@@ -20,12 +20,19 @@ impl Engine {
 
     /// A change to the todos from a window or the command, and the time of the board that
     /// shows it.
-    pub(super) fn change_todos(&mut self, op: TodoOp) -> std::result::Result<i64, String> {
+    pub(super) fn change_todos(&mut self, op: TodoOp, version: Option<i64>) -> std::result::Result<i64, String> {
         let lanes = self.lane_index();
         // Under the lock the command takes too, and against the file as it is now, so
         // a change the command made a moment ago isn't written over.
         let lock = self.lock_todos()?;
         self.reload_todos();
+        // A phone edits a snapshot, sometimes minutes old. Check it under the same lock as
+        // the write, so a command or a window that just changed it wins.
+        if let (TodoOp::Update { id, .. }, Some(at)) = (&op, version) {
+            if !self.todos.todos.iter().any(|t| &t.id == id && t.updated_at == at && t.archived_at.is_none()) {
+                return Err("This todo changed on its Mac. Refresh Todos and open it again.".into());
+            }
+        }
         let changed = match self.todos_unreadable {
             // A change now would be lost when the file is fixed, so it's turned away.
             true => Err(self.trouble(Trouble::Todos).cloned().unwrap_or_default()),
@@ -33,6 +40,10 @@ impl Engine {
         }?;
         if changed {
             self.save_todos();
+            if let Some(error) = self.trouble(Trouble::Todos).cloned() {
+                self.load_todos();
+                return Err(error);
+            }
             drop(lock);
             // Now rather than on the next tick: the window waits for it.
             self.publish_for("todos changed");
@@ -159,7 +170,7 @@ mod tests {
         e.load_todos();
         let said = |e: &Engine| e.notices().into_iter().find(|n| n.key == "todos-lock").map(|n| n.text);
         let labels = |name: &str| TodoOp::Labels { labels: vec![todos::Label { id: "l1".into(), name: name.into(), color: "blue".into() }] };
-        e.change_todos(labels("first")).unwrap();
+        e.change_todos(labels("first"), None).unwrap();
         let before = std::fs::read_to_string(todos::path()).unwrap();
         assert!(before.contains("first") && said(&e).is_none());
 
@@ -167,7 +178,7 @@ mod tests {
         let lock = todos::path().with_extension("json.lock");
         std::fs::remove_file(&lock).unwrap();
         std::fs::create_dir(&lock).unwrap();
-        let why = e.change_todos(labels("second")).unwrap_err();
+        let why = e.change_todos(labels("second"), None).unwrap_err();
         assert!(why.starts_with("Couldn't lock todos.json: "), "{why}");
         assert_eq!(said(&e), Some(why));
         e.todos_started(vec!["t1".into()], None, Some("claude:claude:a".into()), None);
@@ -176,8 +187,16 @@ mod tests {
 
         // With the lock back, changes go through and the notice goes.
         std::fs::remove_dir(&lock).unwrap();
-        e.change_todos(labels("second")).unwrap();
+        e.change_todos(labels("second"), None).unwrap();
         assert!(std::fs::read_to_string(todos::path()).unwrap().contains("second"));
+        let id = "t-atlas".to_string();
+        e.change_todos(TodoOp::Create { todo: todos::Todo { id: id.clone(), title: "First".into(), ..Default::default() } }, None).unwrap();
+        let at = e.todos.todos[0].updated_at;
+        let edit = |title: &str| TodoOp::Update { id: id.clone(), patch: todos::TodoPatch { title: Some(title.into()), ..Default::default() } };
+        assert!(e.change_todos(edit("Old"), Some(at - 1)).is_err());
+        assert_eq!(e.todos.todos[0].title, "First");
+        e.change_todos(edit("New"), Some(at)).unwrap();
+        assert_eq!(e.todos.todos[0].title, "New");
         assert_eq!(said(&e), None);
         std::fs::write(home().join("ran"), "").unwrap();
     }

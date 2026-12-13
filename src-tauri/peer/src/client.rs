@@ -426,9 +426,13 @@ impl Client {
                 return Err("That device isn't linked with this one any more.".into());
             };
             let name = inner.name_of(&st, &key);
-            let Some(tx) = st.conns.get(&key).map(|c| c.tx.clone()) else {
+            let Some(conn) = st.conns.get(&key) else {
                 return Err(format!("{name} isn't connected."));
             };
+            if matches!(method, api::TODO_LIST | api::TODO_CHANGE) && !conn.knows.iter().any(|k| k == proto::TODO_LIST) {
+                return Err(format!("Update Codealong on {name} to use Todos."));
+            }
+            let tx = conn.tx.clone();
             let id = inner.ids.fetch_add(1, Ordering::SeqCst);
             let (s, r) = channel();
             st.pending.insert(id, (key, s));
@@ -442,6 +446,15 @@ impl Client {
                 Err(if acts { format!("{name} didn't answer in time, so it may still have done it: look before you ask again.") } else { format!("{name} didn't answer in time.") })
             }
         }
+    }
+
+    /// The device's todos, read when the phone shows them.
+    pub fn todo_list(&self, device: &str, done: bool) -> std::result::Result<Vec<api::TodoCard>, String> {
+        read(self.ask(device, api::TODO_LIST, of(params::TodoList { done }), READ_WAIT)?)
+    }
+
+    pub fn todo_change(&self, device: &str, change: params::TodoChange) -> std::result::Result<(), String> {
+        self.ask(device, api::TODO_CHANGE, of(change), ACT_WAIT).map(|_| ())
     }
 
     /// A page of a session's conversation on `device`, back from `before` (from the newest when
@@ -1238,7 +1251,7 @@ fn write_json<T: Serialize>(path: &Path, v: &T) {
 /// opts out of `proto::SCHEDULES` and `proto::ARCHIVED` and continues receiving archived rows
 /// inline on `FeedMsg::lanes`.
 fn watcher_knows() -> Vec<String> {
-    proto::KNOWS.into_iter().filter(|k| *k != proto::SCHEDULES && *k != proto::ARCHIVED && *k != proto::ARCHIVED_HINTS).map(String::from).collect()
+    proto::KNOWS.into_iter().filter(|k| !matches!(*k, proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST)).map(String::from).collect()
 }
 
 #[cfg(test)]
@@ -1268,6 +1281,20 @@ mod tests {
         assert!(c.ask(&hex[..10], "session-page", Value::Null, Duration::from_millis(10)).unwrap_err().contains("isn't connected"));
         c.unlink(&hex).unwrap();
         assert!(Client::new(dir.clone(), SecretKey::generate(), "iPhone".into(), "0.1.0".into(), proto::PHONE, Box::new(|| {})).devices().is_empty());
+    }
+
+    #[test]
+    fn an_older_mac_is_not_asked_to_read_or_change_todos() {
+        let dir = crate::fixtures::scratch("old-todos");
+        let key = proto::key_hex(&SecretKey::generate().public());
+        save_linked(&dir, &[Linked { key: key.clone(), name: "Mini".into(), linked_at: 1 }]);
+        let client = Client::new(dir.to_path_buf(), SecretKey::generate(), "Phone".into(), "1".into(), proto::PHONE, Box::new(|| {}));
+        let (tx, rx) = channel();
+        client.0.lock().conns.insert(key.clone(), Conn { serial: 1, knows: vec![proto::BOTS.into()], tx, close: Arc::new(|| {}), name: "Mini".into(), app: "1".into(), linked_there: true, since: 1 });
+        for method in [api::TODO_LIST, api::TODO_CHANGE] {
+            assert!(client.ask(&key, method, json!({}), Duration::ZERO).unwrap_err().contains("Update Codealong"));
+        }
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]
@@ -1346,6 +1373,8 @@ mod tests {
         let knows = watcher_knows();
         assert!(!knows.iter().any(|k| k == proto::SCHEDULES));
         assert!(!knows.iter().any(|k| k == proto::ARCHIVED));
+        assert!(!knows.iter().any(|k| k == proto::TODO_LIST));
+        assert!(proto::KNOWS.contains(&proto::TODO_LIST));
         assert!(knows.iter().any(|k| k == proto::PRS));
         assert!(knows.iter().any(|k| k == proto::BOTS), "a phone keeps a Mac's bots");
     }

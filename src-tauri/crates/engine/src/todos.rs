@@ -52,8 +52,8 @@ pub(crate) const NEW_PRIMARY_MS: i64 = 5 * 60 * 1000;
 /// A session that says it started this long before the start still counts: clocks and
 /// transcript timestamps don't agree to the millisecond.
 const PENDING_SLACK_MS: i64 = 60 * 1000;
-const MAX_TITLE: usize = 300;
-const MAX_DESCRIPTION: usize = 100_000;
+pub(crate) const MAX_TITLE: usize = 300;
+pub(crate) const MAX_DESCRIPTION: usize = 100_000;
 const MAX_LABEL: usize = 40;
 const MAX_WAITING_NOTE: usize = 200;
 
@@ -286,7 +286,7 @@ pub struct Primary {
     pub since: i64,
 }
 
-#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Todo {

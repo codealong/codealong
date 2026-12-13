@@ -28,6 +28,7 @@ mod device;
 mod lifecycle;
 mod prompts;
 mod session;
+mod todos;
 
 use device::*;
 use lifecycle::*;
@@ -446,6 +447,8 @@ const REQUESTS: &[Request] = &[
     // with pausing one and starting it afresh, which the command has `bot pause` and `bot fresh` for,
     // and dismissing its ask, which it has `bot ask --dismiss` for.
     Request { name: api::BOT_CONVERSATION, here: bots::bot_conversation, ..ANY },
+    Request { name: api::TODO_LIST, here: todos::list, command: todos::local_command, ..ANY },
+    Request { name: api::TODO_CHANGE, here: todos::change, command: todos::local_command, ..ANY },
     Request { name: api::BOT_SEND, here: bots::bot_send, command: bots::bot_is_yours, ..ANY },
     Request { name: api::BOT_ANSWER, here: bots::bot_answer, command: bots::bot_is_yours, ..ANY },
     Request { name: api::BOT_PAUSE, here: bots::bot_pause, command: bots::bot_run_is_yours, ..ANY },

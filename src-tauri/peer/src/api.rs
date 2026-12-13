@@ -264,6 +264,10 @@ pub const ACCOUNT_SIGN_IN_CODE: &str = "account-sign-in-code";
 pub const ACCOUNT_SIGN_IN_STATE: &str = "account-sign-in-state";
 /// Stops a running sign-in (`id`) that isn't done.
 pub const ACCOUNT_SIGN_IN_CANCEL: &str = "account-sign-in-cancel";
+/// A linked phone reads open or completed todos, as a list of `TodoCard`s.
+pub const TODO_LIST: &str = "todo-list";
+/// Creates or changes a todo from your phone, answering once the board shows it.
+pub const TODO_CHANGE: &str = "todo-change";
 /// A page of one of the device's bots' conversations (`params::BotPage`), as its windows read one,
 /// answering `bots::BotConversation`. It hands over what the bot's sessions said, so a machine
 /// outside a boundary group the bot or its sessions run in is refused it, as it is a session's
@@ -320,7 +324,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 75] = [
+pub const REQUESTS: [(&str, Reach); 77] = [
     (SESSION_PAGE, Reach::Read),
     (SESSION_NEWER, Reach::Read),
     (SESSION_TOOL_OUTPUT, Reach::Read),
@@ -343,6 +347,8 @@ pub const REQUESTS: [(&str, Reach); 75] = [
     (IMAGE_READ, Reach::Read),
     (SENT_FILE, Reach::Read),
     (BOT_CONVERSATION, Reach::Read),
+    (TODO_LIST, Reach::Read),
+    (TODO_CHANGE, Reach::Control),
     (MARK_SEEN, Reach::Organize),
     (MARK_UNREAD, Reach::Organize),
     (SESSION_SNOOZE, Reach::Organize),
@@ -1043,6 +1049,47 @@ pub enum Way {
 // ---- side conversations (`side-ask`, `side-get`, `side-past`, `Msg::Side`) ----
 
 pub use crate::side::{Side, SideKept, SideTurn};
+
+/// A todo as its Mac lists it. The description keeps attachment references as written,
+/// with neither local paths substituted nor files sent.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TodoCard {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub project: String,
+    pub section: TodoSection,
+    pub status: TodoStatus,
+    pub updated_at: i64,
+    pub done_at: Option<i64>,
+    pub due: Option<String>,
+    pub labels: Vec<crate::model::Label>,
+    pub sessions: Vec<String>,
+    /// What it's waiting for or what to review.
+    pub note: Option<String>,
+    /// Titles of the open todos it depends on.
+    pub blocked_by: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum TodoSection {
+    InProgress,
+    Review,
+    Ready,
+    Waiting,
+    Done,
+}
+
+/// What you can set. Waiting and review are sections the Mac works out separately.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum TodoStatus {
+    Todo,
+    InProgress,
+    Done,
+}
 
 // ---- bots (`bot-conversation`, `bot-send`, `bot-answer`, `bot-pause`, `bot-fresh`, `bot-dismiss`, `FeedMsg::bots`) ----
 

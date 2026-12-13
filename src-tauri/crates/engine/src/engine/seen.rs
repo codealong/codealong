@@ -354,7 +354,7 @@ mod tests {
         let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
         e.load_config();
         e.load_todos();
-        e.change_todos(TodoOp::Labels { labels: vec![todos::Label { id: "l1".into(), name: "Bug".into(), color: "red".into() }] }).unwrap();
+        e.change_todos(TodoOp::Labels { labels: vec![todos::Label { id: "l1".into(), name: "Bug".into(), color: "red".into() }] }, None).unwrap();
         let key = "claude:claude:a".to_string();
         assert_eq!(e.on_label(std::slice::from_ref(&key), &["bug".into(), "Release".into()], &[]), Ok(true));
         let release = e.todos.labels.iter().find(|l| l.name == "Release").expect("made").id.clone();
