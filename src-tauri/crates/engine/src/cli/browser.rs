@@ -139,6 +139,11 @@ const END_GRACE: Duration = Duration::from_secs(2);
 /// 2.2% longer than 30, so waiting longer saves few restarts.
 const REST_AFTER: Duration = Duration::from_secs(15 * 60);
 
+/// How long a call of a tool goes unanswered before the server is told chrome-devtools-mcp may
+/// be waiting on Chrome's prompt (`Update::Connecting`): one that lost Chrome connects again at
+/// its next call, and Chrome asks again. A server's first call tells it at once.
+const ASKING_AFTER: Duration = Duration::from_secs(3);
+
 /// What starts chrome-devtools-mcp: `command`, or a stand-in for it in the tests.
 type Start<'a> = &'a mut dyn FnMut() -> std::io::Result<std::process::Command>;
 
@@ -170,10 +175,13 @@ enum Stage {
     Left,
 }
 
-/// A request the server has and hasn't answered, and the tool it calls, if it's a call.
+/// A request the server has and hasn't answered, and the tool it calls, if it's a call: when it
+/// went, and whether the server was told it may be waiting on Chrome's prompt.
 struct Open {
     id: Value,
     tool: Option<String>,
+    sent: Instant,
+    told: bool,
 }
 
 /// What the relay's threads share: the one that reads the harness, the one that starts
@@ -206,6 +214,8 @@ struct Relay {
     open: Vec<Open>,
     /// When the server last started, was given a call or answered one.
     used: Instant,
+    /// The running server has been given a call of a tool, which connects it to Chrome.
+    called: bool,
     rest_after: Duration,
     events: (Sender<Event>, Receiver<Event>),
 }
@@ -213,7 +223,7 @@ struct Relay {
 impl Relay {
     fn new(standin: Standin, config: Box<dyn Fn() -> Option<Vec<u8>> + Send + Sync>, known_at: PathBuf, out: Out, report: Sender<Update>, gone: Arc<dyn Fn() + Send + Sync>, rest_after: Duration) -> Relay {
         let shared = Shared { standin: Mutex::new(standin), config, out, driven: Mutex::default(), report, known_at, gone };
-        Relay { shared: Arc::new(shared), server: Arc::default(), client: None, starting: None, open: Vec::new(), used: Instant::now(), rest_after, events: channel() }
+        Relay { shared: Arc::new(shared), server: Arc::default(), client: None, starting: None, open: Vec::new(), used: Instant::now(), called: false, rest_after, events: channel() }
     }
 
     /// Takes the harness's lines until its input ends, or a line can't go on; the exit code.
@@ -231,7 +241,8 @@ impl Relay {
             let _ = lines.send(Event::End);
         });
         let code = loop {
-            let event = match self.rests_in() {
+            let wakes_in = [self.rests_in(), self.asking_in()].into_iter().flatten().min();
+            let event = match wakes_in {
                 None => self.events.1.recv().map_err(|_| RecvTimeoutError::Disconnected),
                 // What came already goes first, however long it waited.
                 Some(wait) => self.events.1.recv_timeout(wait),
@@ -239,7 +250,10 @@ impl Relay {
             let event = match event {
                 Ok(event) => event,
                 Err(RecvTimeoutError::Timeout) => {
-                    self.rest();
+                    if self.rests_in().is_some_and(|d| d.is_zero()) {
+                        self.rest();
+                    }
+                    self.tell_asking();
                     continue;
                 }
                 // The relay holds a sender of its own, so there's always a next one.
@@ -283,6 +297,24 @@ impl Relay {
         idle.then(|| self.rest_after.saturating_sub(self.used.elapsed()))
     }
 
+    /// How long until a call that's still unanswered has waited `ASKING_AFTER`, for the server
+    /// to be told. None with none that hasn't been.
+    fn asking_in(&self) -> Option<Duration> {
+        self.open.iter().filter(|o| o.tool.is_some() && !o.told).map(|o| ASKING_AFTER.saturating_sub(o.sent.elapsed())).min()
+    }
+
+    /// Tells the server chrome-devtools-mcp may be waiting on Chrome's prompt, once for the calls
+    /// that have waited `ASKING_AFTER`.
+    fn tell_asking(&mut self) {
+        let mut asking = false;
+        for o in self.open.iter_mut().filter(|o| o.tool.is_some() && !o.told && o.sent.elapsed() >= ASKING_AFTER) {
+            (o.told, asking) = (true, true);
+        }
+        if asking {
+            let _ = self.shared.report.send(Update::Connecting);
+        }
+    }
+
     /// Stops the idle server, on a thread of its own: the harness is read meanwhile, and its next
     /// call starts another.
     fn rest(&mut self) {
@@ -299,10 +331,15 @@ impl Relay {
         match (v.get("method").and_then(Value::as_str), v.get("id").filter(|id| !id.is_null())) {
             (Some(_), Some(id)) => {
                 // Pings and lists don't keep it: a harness may send those by itself.
+                let first = tool.is_some() && !self.called;
                 if tool.is_some() {
-                    self.used = Instant::now();
+                    (self.used, self.called) = (Instant::now(), true);
                 }
-                self.open.push(Open { id: id.clone(), tool });
+                // Its first call connects the server to Chrome, which asks at once.
+                if first {
+                    let _ = self.shared.report.send(Update::Connecting);
+                }
+                self.open.push(Open { id: id.clone(), tool, sent: Instant::now(), told: first });
             }
             // One that's cancelled gets no answer, though the server may be a while letting go.
             (Some("notifications/cancelled"), None) => {
@@ -401,7 +438,7 @@ impl Relay {
         };
         lock(&self.shared.standin).started();
         *lock(&self.server.stage) = Stage::Up;
-        (self.client, self.used) = (Some(client), Instant::now());
+        (self.client, self.used, self.called) = (Some(client), Instant::now(), false);
         let sent = waiting.iter().all(|v| self.send(v));
         (!sent).then_some(0)
     }
@@ -533,10 +570,13 @@ fn save_known(at: &std::path::Path, key: &str, answers: standin::Answers) {
     let _ = store::save(at, &known);
 }
 
-/// What the reporter is told: the session's pages as they are now, or a call the harness made.
+/// What the reporter is told: the session's pages as they are now, a call the harness made, or
+/// that chrome-devtools-mcp may be connecting to Chrome, which then asks whether to let it in
+/// (devtools/allow.rs).
 enum Update {
     Pages(Vec<Page>),
     Call(Call),
+    Connecting,
 }
 
 /// What the reporter has for the server, and the session the server found for it.
@@ -560,6 +600,7 @@ impl Report {
             Update::Pages(pages) => self.pages = pages,
             Update::Call(_) if self.session.is_some() => return,
             Update::Call(call) => self.call = Some(call),
+            Update::Connecting => return,
         }
         (self.due, self.tries) = (true, 0);
     }
@@ -594,7 +635,13 @@ fn reporter() -> Sender<Update> {
         loop {
             let next = if report.due { rx.recv_timeout(AGAIN_AFTER) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) };
             match next {
-                Ok(update) => std::iter::once(update).chain(rx.try_iter()).for_each(|u| report.take(u)),
+                Ok(update) => std::iter::once(update).chain(rx.try_iter()).for_each(|u| match u {
+                    // Asked at once, beside what's reported: the prompt waits on it.
+                    Update::Connecting => {
+                        std::thread::spawn(|| server::ask_within(&Request::BrowserAllow, ASK_WAIT));
+                    }
+                    u => report.take(u),
+                }),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -779,6 +826,9 @@ echo ended >> 'ENDED'"#;
         /// How often the relay took a server's stopping for the end.
         gone: Arc<AtomicUsize>,
         done: Option<std::thread::JoinHandle<i32>>,
+        /// What the relay told its reporter, and how many times it said Chrome may be asking.
+        reports: Receiver<Update>,
+        connecting: std::cell::Cell<usize>,
     }
 
     impl Talk {
@@ -809,17 +859,24 @@ echo ended >> 'ENDED'"#;
             let lost = gone.clone();
             // chrome-devtools-mcp's config file is `config.json` here.
             let file = folder.join("config.json");
+            let (report, reports) = channel();
             let done = std::thread::spawn(move || {
                 let mut start = move || {
                     counted.fetch_add(1, Ordering::SeqCst);
                     if broken { Err(std::io::Error::from(std::io::ErrorKind::NotFound)) } else { Ok(fake(&folder, tools)) }
                 };
-                let (report, _pages) = channel();
                 let config = move || std::fs::read(&file).ok();
                 let relay = Relay::new(Standin::new(&[], config(), known), Box::new(config), at, Arc::new(Mutex::new(Said(said, Vec::new()))), report, Arc::new(move || { lost.fetch_add(1, Ordering::SeqCst); }), rest_after);
                 relay.run(std::io::BufReader::new(Lines { rx, line: Vec::new(), at: 0 }), &mut start)
             });
-            Talk { dir, to: Some(to), from, starts, gone, done: Some(done) }
+            Talk { dir, to: Some(to), from, starts, gone, done: Some(done), reports, connecting: std::cell::Cell::new(0) }
+        }
+
+        /// How many times the relay has said chrome-devtools-mcp may be waiting on Chrome's prompt.
+        fn connecting(&self) -> usize {
+            let more = self.reports.try_iter().filter(|u| matches!(u, Update::Connecting)).count();
+            self.connecting.set(self.connecting.get() + more);
+            self.connecting.get()
         }
 
         fn release(&self) {
@@ -1086,6 +1143,42 @@ echo ended >> 'ENDED'"#;
         assert_eq!(s.tool(6, "take_snapshot"), ("called".into(), false));
         assert_eq!((s.starts(), s.started(), s.ended()), (2, 2, 1));
         assert_eq!(s.calls(), [json!(1), json!(5), json!(6)]);
+        assert_eq!(s.end().0, 0);
+    }
+
+    /// The reporter hears that chrome-devtools-mcp may be waiting on Chrome's prompt at a server's
+    /// first call, which connects it, and at a call that waits a while, as one that lost Chrome
+    /// connects again at its next call; not at a quick call, a list or a ping.
+    #[test]
+    fn the_server_is_told_when_chrome_may_be_asking() {
+        let s = Talk::new(knowing("browser-asking", TOOLS), TOOLS, false);
+        s.hello();
+        assert_eq!(s.ask(1, "tools/list", json!({})).0["result"], serde_json::from_str::<Value>(TOOLS).unwrap());
+        assert_eq!(s.ask(2, "ping", json!({})).0["result"], json!({}));
+        assert_eq!(s.connecting(), 0);
+        assert_eq!(s.tool(3, "list_pages"), ("called".into(), false));
+        assert_eq!(s.connecting(), 1);
+        assert_eq!(s.tool(4, "take_snapshot"), ("called".into(), false));
+        assert_eq!(s.connecting(), 1, "a quick call");
+        std::fs::write(s.dir.join("hold"), "").unwrap();
+        s.send(json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": { "name": "take_snapshot", "arguments": {} } }));
+        let since = Instant::now();
+        while s.connecting() < 2 {
+            assert!(since.elapsed() < Duration::from_secs(30), "a call that waits is never told");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::fs::remove_file(s.dir.join("hold")).unwrap();
+        assert_eq!(s.heard()["id"], 5);
+        assert_eq!(s.connecting(), 2, "told once for it");
+        assert_eq!(s.end().0, 0);
+
+        // A server started again after it rested is told at its first call too.
+        let s = Talk::restless(knowing("browser-asking-again", TOOLS));
+        s.hello();
+        assert_eq!(s.tool(1, "list_pages"), ("called".into(), false));
+        s.until_ended(1);
+        assert_eq!(s.tool(2, "list_pages"), ("called".into(), false));
+        assert_eq!((s.starts(), s.connecting()), (2, 2));
         assert_eq!(s.end().0, 0);
     }
 

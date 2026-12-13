@@ -763,6 +763,19 @@ mod proc_tree_tests {
     }
 }
 
+/// A TCP socket one of your processes holds with a given port at one end (`sockets_on`): the
+/// listener, a connection it accepted, or one connected to it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Socket {
+    pub pid: u32,
+    pub local: std::net::SocketAddr,
+    /// The other end; unspecified for a listener.
+    pub remote: std::net::SocketAddr,
+    pub listening: bool,
+    /// Connected at both ends (TCP's ESTABLISHED).
+    pub open: bool,
+}
+
 /// A TCP port one of your processes listens on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Listener {

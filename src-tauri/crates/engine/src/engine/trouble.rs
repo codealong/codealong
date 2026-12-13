@@ -68,15 +68,18 @@ pub enum Trouble {
     /// Why a worktree Mark as done left to remove later failed to go, or done-worktrees.json
     /// couldn't be read or saved (worktree_sweep.rs).
     Sweep,
+    /// Why Allow wasn't pressed when Chrome asked to let a session's chrome-devtools-mcp in, with
+    /// `[browser] allow_own_connections` on (devtools/allow.rs).
+    ChromeAllow,
     /// What the engine's own thread fell over on, when it did and carried on (`run_guarded`).
     Engine,
 }
 
 impl Trouble {
     #[cfg(test)]
-    const ALL: [Trouble; 23] = {
+    const ALL: [Trouble; 24] = {
         use Trouble::*;
-        [Engine, Config, Watch, Repos, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, Paging, Nudges, TerminalRuns, Reconnect, Rerequests, Unlocked, Helpers, HeldMessages, HeldQueue, Emblems, Sweep]
+        [Engine, Config, Watch, Repos, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, Paging, Nudges, TerminalRuns, Reconnect, Rerequests, Unlocked, Helpers, HeldMessages, HeldQueue, Emblems, Sweep, ChromeAllow]
     };
 
     /// Its notice's key, which the windows know a notice by, and its title.
@@ -105,6 +108,7 @@ impl Trouble {
             Trouble::HeldQueue => ("held-queue", "A message may not have reached its session"),
             Trouble::Emblems => ("emblems", "An emblem wasn't drawn"),
             Trouble::Sweep => ("worktree-sweep", "A worktree wasn't removed"),
+            Trouble::ChromeAllow => ("chrome-allow", "Chrome's prompt wasn't answered"),
         }
     }
 }
@@ -202,6 +206,7 @@ impl Engine {
             trouble(Trouble::HeldQueue),
             trouble(Trouble::Emblems),
             trouble(Trouble::Sweep),
+            trouble(Trouble::ChromeAllow),
             said("reviews", "A pull request wasn't reviewed", review.map(|s| &s.text)).map(|n| Notice { review_again: review.and_then(|s| s.again.clone()), ..n }),
             said("team-files", "A repo's team settings aren't used", team_files.as_ref()),
             said("clones", "A repo wasn't cloned for its review", clones.as_ref()),
@@ -295,7 +300,7 @@ mod tests {
         }
         assert_eq!(
             keys(&engine),
-            ["engine", "config", "watch", "repos", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "paging", "nudges", "terminal-runs", "reconnect", "rerequests", "unlocked", "helpers", "held-messages", "held-queue", "emblems", "worktree-sweep"]
+            ["engine", "config", "watch", "repos", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "paging", "nudges", "terminal-runs", "reconnect", "rerequests", "unlocked", "helpers", "held-messages", "held-queue", "emblems", "worktree-sweep", "chrome-allow"]
         );
     }
 

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use super::{Listed, Listener};
+use super::{Listed, Listener, Socket};
 
 /// What the kernel keeps about one of your processes: its parent and start. None once it's
 /// gone, and for another user's process.
@@ -410,25 +410,27 @@ fn tty_cached(cache: &std::sync::Mutex<HashMap<u32, std::path::PathBuf>>, dev: u
     Some(path)
 }
 
-/// Every TCP port your processes listen on, from the kernel: one pass over the process table
-/// and each process's sockets, starting no `lsof`. With 730 of your processes holding 1,400
-/// sockets it took 4 to 6 ms, at a load of 15 to 25 (2026-09-28). The kernel doesn't answer
-/// for other users' processes, so they're left out.
-pub fn listeners() -> Vec<Listener> {
-    // `struct socket_fdinfo` (sys/proc_info.h) is 792 bytes on 64-bit macOS; these are the
-    // offsets of the fields read, from the SDK's layout. `listeners_are_found` checks them
-    // against a port the test opens.
-    const PROC_PIDFDSOCKETINFO: libc::c_int = 3;
-    const SIZE: usize = 792;
-    const SOI_KIND: usize = 256;
-    const SOCKINFO_TCP: i32 = 2;
-    const INSI_LPORT: usize = 268;
-    const INSI_VFLAG: usize = 288;
-    const INI_IPV6: u8 = 2;
-    const INSI_LADDR: usize = 312;
-    const TCPSI_STATE: usize = 344;
-    const TSI_S_LISTEN: i32 = 1;
+// `struct socket_fdinfo` (sys/proc_info.h) is 792 bytes on 64-bit macOS; these are the offsets
+// of the fields read, from the SDK's layout: `in_sockinfo` from 264, its ports first, then
+// `tcp_sockinfo`'s state at 344. `listeners_are_found` and `sockets_on_a_port_are_found` check
+// them against ports the tests open.
+const PROC_PIDFDSOCKETINFO: libc::c_int = 3;
+const SOCKET_INFO: usize = 792;
+const SOI_KIND: usize = 256;
+const SOCKINFO_TCP: i32 = 2;
+const INSI_FPORT: usize = 264;
+const INSI_LPORT: usize = 268;
+const INSI_VFLAG: usize = 288;
+const INI_IPV6: u8 = 2;
+const INSI_FADDR: usize = 296;
+const INSI_LADDR: usize = 312;
+const TCPSI_STATE: usize = 344;
+const TSI_S_LISTEN: i32 = 1;
+const TSI_S_ESTABLISHED: i32 = 4;
 
+/// Your processes, each with what the kernel says of it in short: the kernel doesn't answer for
+/// other users' processes, so they're left out.
+fn your_processes() -> Vec<(libc::c_int, libc::proc_bsdshortinfo)> {
     // SAFETY: getuid can't fail.
     let me = unsafe { libc::getuid() };
     // SAFETY: with no buffer, proc_listallpids says how many processes there are.
@@ -437,45 +439,80 @@ pub fn listeners() -> Vec<Listener> {
     // SAFETY: proc_listallpids writes at most the buffer's size in pids, and says how many.
     let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr() as *mut libc::c_void, (pids.len() * std::mem::size_of::<libc::c_int>()) as libc::c_int) }.max(0) as usize;
     pids.truncate(n.min(pids.len()));
+    pids.into_iter()
+        .filter(|&p| p > 0)
+        .filter_map(|pid| {
+            // SAFETY: proc_pidinfo fills a plain-old-data struct of the size we pass.
+            let short = unsafe {
+                let mut info: libc::proc_bsdshortinfo = std::mem::zeroed();
+                let size = std::mem::size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
+                let got = libc::proc_pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO, 0, &mut info as *mut _ as *mut libc::c_void, size);
+                (got == size).then_some(info)
+            };
+            short.filter(|i| i.pbsi_uid == me).map(|i| (pid, i))
+        })
+        .collect()
+}
+
+/// Each TCP socket among `pid`'s descriptors `fds`, as `socket_fdinfo`'s bytes.
+fn each_tcp_socket(pid: libc::c_int, fds: &[libc::proc_fdinfo], mut each: impl FnMut(&[u8])) {
+    let mut buf = [0u64; SOCKET_INFO / 8];
+    for fd in fds {
+        if fd.proc_fdtype as libc::c_int != libc::PROX_FDTYPE_SOCKET {
+            continue;
+        }
+        // SAFETY: proc_pidfdinfo writes at most SOCKET_INFO bytes into `buf`, which holds that many.
+        let got = unsafe { libc::proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, buf.as_mut_ptr() as *mut libc::c_void, SOCKET_INFO as libc::c_int) };
+        if got as usize != SOCKET_INFO {
+            continue;
+        }
+        // SAFETY: the bytes of the buffer just filled.
+        let b = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, SOCKET_INFO) };
+        if int_at(b, SOI_KIND) == SOCKINFO_TCP {
+            each(b);
+        }
+    }
+}
+
+fn int_at(b: &[u8], at: usize) -> i32 {
+    i32::from_ne_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+}
+
+/// A socket's port at `at`, which it keeps in network order.
+fn port_at(b: &[u8], at: usize) -> u16 {
+    u16::from_be_bytes([b[at], b[at + 1]])
+}
+
+/// A socket's address at `at`: an IPv6 one, or an IPv4 one in the last four of its 16 bytes.
+fn addr_at(b: &[u8], at: usize) -> std::net::IpAddr {
+    if b[INSI_VFLAG] & INI_IPV6 != 0 {
+        let mut a = [0u8; 16];
+        a.copy_from_slice(&b[at..at + 16]);
+        std::net::Ipv6Addr::from(a).into()
+    } else {
+        std::net::Ipv4Addr::new(b[at + 12], b[at + 13], b[at + 14], b[at + 15]).into()
+    }
+}
+
+/// Every TCP port your processes listen on, from the kernel: one pass over the process table
+/// and each process's sockets, starting no `lsof`. With 730 of your processes holding 1,400
+/// sockets it took 4 to 6 ms, at a load of 15 to 25 (2026-09-28). The kernel doesn't answer
+/// for other users' processes, so they're left out.
+pub fn listeners() -> Vec<Listener> {
     let mut fds: Vec<libc::proc_fdinfo> = Vec::with_capacity(256);
-    let mut buf = [0u64; SIZE / 8];
     let mut out: Vec<Listener> = Vec::new();
-    for pid in pids.into_iter().filter(|&p| p > 0) {
-        // SAFETY: proc_pidinfo fills a plain-old-data struct of the size we pass.
-        let short = unsafe {
-            let mut info: libc::proc_bsdshortinfo = std::mem::zeroed();
-            let size = std::mem::size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
-            let got = libc::proc_pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO, 0, &mut info as *mut _ as *mut libc::c_void, size);
-            (got == size).then_some(info)
-        };
-        let Some(short) = short.filter(|i| i.pbsi_uid == me) else { continue };
+    for (pid, short) in your_processes() {
         list_fds(pid, &mut fds);
         let mut ports: Vec<(u16, std::net::IpAddr)> = Vec::new();
-        for fd in &fds {
-            if fd.proc_fdtype as libc::c_int != libc::PROX_FDTYPE_SOCKET {
-                continue;
+        each_tcp_socket(pid, &fds, |b| {
+            if int_at(b, TCPSI_STATE) != TSI_S_LISTEN {
+                return;
             }
-            // SAFETY: proc_pidfdinfo writes at most SIZE bytes into `buf`, which holds that many.
-            let got = unsafe { libc::proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, buf.as_mut_ptr() as *mut libc::c_void, SIZE as libc::c_int) };
-            if got as usize != SIZE {
-                continue;
-            }
-            // SAFETY: the bytes of the buffer just filled.
-            let b = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, SIZE) };
-            let int = |at: usize| i32::from_ne_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
-            if int(SOI_KIND) != SOCKINFO_TCP || int(TCPSI_STATE) != TSI_S_LISTEN {
-                continue;
-            }
-            // The port is kept as the socket has it, in network order.
-            let port = u16::from_be_bytes([b[INSI_LPORT], b[INSI_LPORT + 1]]);
-            let addr: std::net::IpAddr = if b[INSI_VFLAG] & INI_IPV6 != 0 {
-                let mut a = [0u8; 16];
-                a.copy_from_slice(&b[INSI_LADDR..INSI_LADDR + 16]);
-                let a = std::net::Ipv6Addr::from(a);
-                if a.is_unspecified() { std::net::Ipv6Addr::LOCALHOST.into() } else { a.into() }
-            } else {
-                let a = std::net::Ipv4Addr::new(b[INSI_LADDR + 12], b[INSI_LADDR + 13], b[INSI_LADDR + 14], b[INSI_LADDR + 15]);
-                if a.is_unspecified() { std::net::Ipv4Addr::LOCALHOST.into() } else { a.into() }
+            let port = port_at(b, INSI_LPORT);
+            let addr = match addr_at(b, INSI_LADDR) {
+                std::net::IpAddr::V6(a) if a.is_unspecified() => std::net::Ipv6Addr::LOCALHOST.into(),
+                std::net::IpAddr::V4(a) if a.is_unspecified() => std::net::Ipv4Addr::LOCALHOST.into(),
+                a => a,
             };
             match ports.iter_mut().find(|(p, _)| *p == port) {
                 // Listening on both families: IPv4 is reached the same way everywhere.
@@ -483,7 +520,7 @@ pub fn listeners() -> Vec<Listener> {
                 Some(_) => {}
                 None => ports.push((port, addr)),
             }
-        }
+        });
         if ports.is_empty() {
             continue;
         }
@@ -493,6 +530,33 @@ pub fn listeners() -> Vec<Listener> {
         let cwd = cwd_of(pid).unwrap_or_default();
         let started_ms = proc_start_ms(pid).unwrap_or(0);
         out.extend(ports.into_iter().map(|(port, addr)| Listener { pid, port, addr, name: name.clone(), cwd: cwd.clone(), started_ms }));
+    }
+    out
+}
+
+/// Every TCP socket of your processes with `port` at either end: the one listening on it, those
+/// it accepted, and those connected to it. From the kernel, in one pass as `listeners` makes;
+/// other users' processes are left out, so a connection from one of theirs shows only at its
+/// listener's end.
+pub fn sockets_on(port: u16) -> Vec<Socket> {
+    let mut fds: Vec<libc::proc_fdinfo> = Vec::with_capacity(256);
+    let mut out: Vec<Socket> = Vec::new();
+    for (pid, _) in your_processes() {
+        list_fds(pid, &mut fds);
+        each_tcp_socket(pid, &fds, |b| {
+            let (local, remote) = (port_at(b, INSI_LPORT), port_at(b, INSI_FPORT));
+            if local != port && remote != port {
+                return;
+            }
+            let state = int_at(b, TCPSI_STATE);
+            out.push(Socket {
+                pid: pid as u32,
+                local: std::net::SocketAddr::new(addr_at(b, INSI_LADDR), local),
+                remote: std::net::SocketAddr::new(addr_at(b, INSI_FADDR), remote),
+                listening: state == TSI_S_LISTEN,
+                open: state == TSI_S_ESTABLISHED,
+            });
+        });
     }
     out
 }
@@ -698,6 +762,23 @@ fn procargs_environment(buf: &[u8]) -> Option<HashMap<String, String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A listener, the connection it accepted and the one connected to it, each with its ends as
+    /// the kernel has them: `socket_fdinfo`'s offsets read right.
+    #[test]
+    fn sockets_on_a_port_are_found() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = listener.local_addr().unwrap();
+        let client = std::net::TcpStream::connect(at).unwrap();
+        let (_accepted, from) = listener.accept().unwrap();
+        assert_eq!(from, client.local_addr().unwrap());
+        let found: Vec<Socket> = sockets_on(at.port()).into_iter().filter(|s| s.pid == std::process::id()).collect();
+        let me = std::process::id();
+        assert!(found.contains(&Socket { pid: me, local: at, remote: "0.0.0.0:0".parse().unwrap(), listening: true, open: false }), "{found:?}");
+        assert!(found.contains(&Socket { pid: me, local: at, remote: from, listening: false, open: true }), "{found:?}");
+        assert!(found.contains(&Socket { pid: me, local: from, remote: at, listening: false, open: true }), "{found:?}");
+        assert_eq!(found.len(), 3, "{found:?}");
+    }
 
     #[test]
     fn reads_the_environment_past_the_arguments_empty_ones_too() {

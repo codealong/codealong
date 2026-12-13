@@ -1690,7 +1690,14 @@ export type BrowserCfg = {
  * other harnesses' own MCP settings list it (install.rs `devtools_mcp`). Off by default;
  * turned off, what Codealong put in is taken out again.
  */
-devtools_mcp: boolean, };
+devtools_mcp: boolean, 
+/**
+ * Codealong presses Allow when Chrome asks "Allow remote debugging?" for a session's
+ * chrome-devtools-mcp, and only when every connection Chrome has open on the port comes
+ * from one a `codealong browser mcp` started (devtools/allow.rs). macOS only, with
+ * Accessibility allowed for the app. Off by default.
+ */
+allow_own_connections: boolean, };
 
 export type BrowserKind = "chrome" | "aside";
 

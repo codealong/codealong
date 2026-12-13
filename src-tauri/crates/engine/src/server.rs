@@ -157,6 +157,11 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         call: Option<crate::devtools::Call>,
     },
+    /// A `codealong browser mcp` whose chrome-devtools-mcp may be connecting to Chrome, which then
+    /// asks whether to let it in: the server presses Allow for it with `[browser]
+    /// allow_own_connections` on (devtools/allow.rs). It goes by the process at the socket's other
+    /// end alone.
+    BrowserAllow,
     /// Your other devices (peers.rs) as Settings › Devices shows them, with how many worktrees and
     /// sessions each has in place of the worktrees themselves.
     Devices,
@@ -1285,6 +1290,7 @@ where
             let pid = crate::os::sock::peer_pid(out).unwrap_or(pid);
             Dispatch::Reply(answered(crate::cli::account_check_on(&ctx.engine, pid, &args, session_var.as_deref(), group.as_deref())))
         }
+        Ok(Request::BrowserAllow) => Dispatch::Reply(answered(crate::devtools::allow::asked(&ctx.engine, crate::os::sock::peer_pid(out)))),
         Ok(Request::BrowserPages { pid, session_var, instance, pages, session, call }) => {
             let pid = crate::os::sock::peer_pid(out).unwrap_or(pid);
             Dispatch::Reply(answered(crate::cli::browser_pages_on(&ctx.engine, pid, session_var.as_deref(), &instance, pages, session.as_deref(), call.as_ref())))
@@ -1532,6 +1538,8 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
         Request::Page { .. } => Reply::err("Paging requires a verified socket caller."),
         Request::AccountCheck { pid, args, session_var, group } => answered(crate::cli::account_check_on(engine, pid, &args, session_var.as_deref(), group.as_deref())),
         Request::BrowserPages { pid, session_var, instance, pages, session, call } => answered(crate::cli::browser_pages_on(engine, pid, session_var.as_deref(), &instance, pages, session.as_deref(), call.as_ref())),
+        // `connection` answers it by the socket's own process; this is for an asker with none.
+        Request::BrowserAllow => answered(crate::devtools::allow::asked(engine, None)),
         Request::Start { spec } => answered(crate::start::start_here(engine, &spec).map_err(crate::util::words)),
         Request::PrReview { pr, account } => answered(crate::autoreview::review_now(engine, &ctx.reviews, &pr, account.as_deref()).map(|()| crate::autoreview::begun(&ctx.reviews, &pr))),
         Request::ExperimentOp { op } => answered(crate::experiments::report::apply_op(Some(engine), op).map_err(crate::util::words)),
