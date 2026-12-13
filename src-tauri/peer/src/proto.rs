@@ -170,7 +170,9 @@ pub const ARCHIVED: &str = "archived";
 pub const ARCHIVED_HINTS: &str = "archived-hints";
 pub const BOTS: &str = "bots";
 pub const BOT_ASKS: &str = "bot-asks";
-pub const KNOWS: [&str; 20] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS];
+/// This machine answers a phone's todo-list and todo-change requests.
+pub const TODO_LIST: &str = "todo-list";
+pub const KNOWS: [&str; 21] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

@@ -637,3 +637,19 @@ pub struct SideTurnAct {
 /// `bot-conversation`, `bot-send`, `bot-answer`, `bot-pause`, `bot-fresh`, `bot-dismiss`: kept
 /// with the bots' other shapes.
 pub use crate::bots::{BotAnswer, BotDismiss, BotFresh, BotPage, BotPause, BotSend};
+
+/// `todo-list`: open by default, completed on request. Archived ones stay on the Mac.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct TodoList {
+    pub done: bool,
+}
+
+/// `todo-change`: the phone picks a new id once per draft so retrying can't add a second
+/// copy. An edit names only the fields that changed, and the version the phone saw.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "op", rename_all = "kebab-case", rename_all_fields = "camelCase", deny_unknown_fields)]
+pub enum TodoChange {
+    Create { id: String, title: String, description: String, project: String },
+    Update { id: String, updated_at: i64, title: Option<String>, description: Option<String>, project: Option<String>, status: Option<super::TodoStatus> },
+}

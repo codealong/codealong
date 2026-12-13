@@ -6426,6 +6426,12 @@ install script, have you trust the developer on the phone once the app is on it,
 with this Mac by a link code. With a free Apple developer team
 the app runs for a week before it needs installing again, which the same button does.
 
+The iPhone app's *Todos* page asks each connected Mac for its open or completed todos.
+Archived todos stay on their Mac. A linked phone or tablet can read the list and open linked
+sessions. With remote control on there, it can also create a todo, edit its title, description
+or project, change its status, mark it done or reopen it. The Mac keeps the list. If a todo
+changed there while you edited it, refresh and open it again.
+
 The iPhone app has a Mac's bots too (see *Bots*), from Codealong 0.48 or later there (a build from
 2026-12-10 or later). Their faces lead By project and Recent, as the band of faces leads the Mac's
 Sessions, and of those bots only the active ones' sessions are listed in rows under them. A tap on a

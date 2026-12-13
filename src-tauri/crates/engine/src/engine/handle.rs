@@ -659,8 +659,12 @@ impl Handle {
     /// window, since a command has nothing else to show meanwhile and the engine answers late
     /// while it scans at launch.
     pub fn todo_within(&self, op: TodoOp, wait: Duration) -> std::result::Result<i64, String> {
+        self.todo_at(op, None, wait)
+    }
+
+    pub(crate) fn todo_at(&self, op: TodoOp, version: Option<i64>, wait: Duration) -> std::result::Result<i64, String> {
         let (tx, rx) = channel();
-        self.tx.send(Msg::Todo(op, tx)).map_err(|_| "Codealong's engine stopped.".to_string())?;
+        self.tx.send(Msg::Todo(op, version, tx)).map_err(|_| "Codealong's engine stopped.".to_string())?;
         rx.recv_timeout(wait).map_err(|_| "Codealong is busy; the change will show when it catches up.".to_string())?
     }
 
