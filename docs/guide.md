@@ -6846,7 +6846,8 @@ todos and PRs as links under it), the turns in a row
 that said nothing to you folded into a line (what woke the first, how many more; a click opens a line
 each), a turn that failed in full, and a line across where another session took over. While its
 session works on what you wrote, its reply shows as it's written, under its working line; while it
-works on anything else, a line says so, with Watch it in the session; and between turns while any
+works on anything else, a line says so; your messages queued while it's at work show below with
+Send now, Edit and Remove; and between turns while any
 of its reporting helpers are still active, a waiting line says how many it waits on. A quiet turn's words show
 with their marks (bold, code, links). The page button to the right of the header's open button
 shows the session's record in the conversation's place, under a bar that says which session it is

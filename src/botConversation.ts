@@ -5,6 +5,7 @@
 // (`showBotSession`), through its menu's Show the session or a turn's In the session.
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { SLACK_MS as AHEAD_SLACK_MS, type Ahead } from './aheadModel';
 import { codealongNameOf, botLink, scheduleLink, sessionLink, todoLink } from './codealongLinks';
 import { onDraftChange, readAnswers, readDraft } from './drafts';
 import { plainOf } from './threadFind';
@@ -205,6 +206,34 @@ export function unanswered(entries: readonly BotEntry[]): BotEntry[] {
 /** How long before what you wrote shows as its turn's prompt it may have been noted (voice.rs
  *  `SLACK_MS`): it's noted as it's sent. */
 const SLACK_MS = 2_000;
+
+/** Your messages to a bot's session still on their way, less the ones its conversation has
+ *  recorded as `you` (not answers to a bot ask, which go through `bot_answer` rather than the
+ *  reply box). Matches each send in order against a `you` entry from about when it was sent,
+ *  checking trimmed text when both carry text so a quick follow-up doesn't match an earlier entry
+ *  before it lands. */
+export function inBotConversation(sends: readonly Ahead[], entries: readonly BotEntry[]): { showing: Ahead[]; found: string[] } {
+  const said = entries.filter((e) => e.kind === 'you' && !e.replyTo);
+  const used = new Set<number>();
+  const showing: Ahead[] = [];
+  const found: string[] = [];
+  for (const a of [...sends].sort((x, y) => x.at - y.at)) {
+    if (a.change.kind !== 'send') continue;
+    const want = a.change.text.trim();
+    const i = said.findIndex((e, j) => {
+      if (used.has(j) || e.at < a.at - AHEAD_SLACK_MS) return false;
+      const got = (e.text ?? '').trim();
+      return !want || !got || got === want;
+    });
+    if (i >= 0) {
+      used.add(i);
+      found.push(a.id);
+    } else {
+      showing.push(a);
+    }
+  }
+  return { showing, found };
+}
 
 /** Whether session `s`'s turn now answers what you wrote: it's at work, something you wrote is
  *  unanswered, and its turn began once the first of that was sent. What you wrote while another

@@ -67,21 +67,19 @@
 // `FIND_IN` names is what's searched, the whole conversation's pages read for it, and a run of
 // calls opens to show the ones it finds.
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { delivered, heldWords, inRecord, steerAhead, unqueueAhead, useAhead } from '../ahead';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { delivered, inRecord } from '../ahead';
 import { onHostedStream, sessionNewer, sessionPage, sessionStream } from '../api';
 import { shortOf } from '../devices';
-import { addToDraft, putBack } from '../drafts';
+import { putBack } from '../drafts';
 import { snippet } from '../todos';
-import { editsHeld, removesHeld, sendsHeldNow } from '../harness';
-import type { DeviceTag, Question, QueuedMessage, Session, TranscriptItem, TranscriptPage } from '../types';
+import type { DeviceTag, Question, Session, TranscriptItem, TranscriptPage } from '../types';
 import { saidToYou, type ToYou } from '../botConversation';
 import type { MenuSpec } from '../contextMenu';
 import { ImagesFrom } from './DescriptionEditor';
 import { FollowUpContext } from './Markdown';
 import { ThreadGrows } from './SentFiles';
 import { Button, cx, Icon, Rich } from './primitives';
-import { useAside } from '../side';
 import { needOf } from '../lanes';
 import { showsCall, useShownCall } from '../questionsBox';
 import { RunContext, type RunPlace } from './RunButton';
@@ -99,9 +97,10 @@ import { asCue, saysNothing, toldIn } from '../listening';
 import { foldQuietRuns, isScheduleStart } from '../orchestrators';
 import { Told } from './Listening';
 import { CodealongCard, PeerCard, peerLabel } from './MessageCard';
+import { QueuedMessagesList, useQueuedMessages } from './QueuedMessages';
 import { useToolDisplay } from '../toolDisplay';
 import { foldTurns, hasAnswers, itemKey as keyOf, rowsOf, type ThreadRow } from '../turnFolds';
-import { flash, HeldCard, heldItem, NotYetSaid, queuedKey, queuedState, questionsLine, Said, ThreadToolOutput, ToolLine, ToolRun, TurnFoldView, uneditable, Unsaid, useToolOutputLoader, Writing, YourPrompt, type CallState } from './ThreadRows';
+import { flash, queuedKey, questionsLine, Said, ThreadToolOutput, ToolLine, ToolRun, TurnFoldView, Unsaid, useToolOutputLoader, Writing, YourPrompt, type CallState } from './ThreadRows';
 
 export { questionsLine, rowsOf, YourPrompt };
 
@@ -761,53 +760,12 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
   const told = useMemo(() => new Map(items.filter((it) => it.kind === 'codealong').flatMap((it) => [toldIn(it.text)].flatMap((t) => (t ? [[it, t] as const] : [])))), [items]);
   const undrawn = useCallback((it: TranscriptItem) => told.size > 0 && it.kind === 'agent' && saysNothing(it.text), [told]);
   const rawRows = useMemo(() => rowsOf(folded, toolDisplay), [folded, toolDisplay]);
-  // Your messages to it still on their way, less the ones its record has now.
-  const ahead = useAhead();
-  const sends = useMemo(() => ahead.filter((a) => a.change.kind === 'send' && a.change.key === s.key), [ahead, s.key]);
-  const { showing: sent, found } = useMemo(() => inRecord(sends, items), [sends, items]);
-  // What its harness or Codealong holds until the turn ends, as the board lists it (the Codex
-  // app's queue, Claude Code's queue, hosted ACP sessions), which has it after a relaunch, and one
-  // sent from elsewhere too: one of yours it holds, by the id its send went under, shows there
-  // rather than twice. One you sent into the turn from there (Send now) shows as a message sent
-  // instead, and one you took out (Remove, Edit) not at all.
-  const removals = useMemo(() => ahead.flatMap((a) => (a.change.kind === 'unqueue' && a.change.key === s.key ? [{ id: a.change.id, going: a.doneAt == null }] : [])), [ahead, s.key]);
-  const queued = useMemo(() => {
-    const steered = new Set(sends.flatMap((a) => (a.change.kind === 'send' && a.change.steers ? [a.change.steers] : [])));
-    const removed = new Set(removals.map((r) => r.id));
-    return (s.queued ?? []).filter((m) => !steered.has(m.id) && !removed.has(m.id));
-  }, [s.queued, sends, removals]);
-  // Why the last Send now, Edit or Remove on a held message didn't go through, by its id, with
-  // the words an Edit was taking back.
-  const [unheld, setUnheld] = useState<{ id: string; why: string; removing: boolean; words?: string } | null>(null);
-  const steer = (m: QueuedMessage) => {
-    setUnheld(null);
-    steerAhead(s, m).catch((e: unknown) => setUnheld({ id: m.id, why: errorText(e), removing: false }));
-  };
-  const unqueue = (m: QueuedMessage) => {
-    setUnheld(null);
-    unqueueAhead(s, m).catch((e: unknown) => setUnheld({ id: m.id, why: errorText(e), removing: true }));
-  };
-  // It comes out as you start rather than changing where it's held once you're done: a turn takes
-  // in what it holds as a step ends, which is often sooner than you'd finish. Its words go in the
-  // box once it's out, so one the turn took first isn't there to send twice.
-  const edit = (m: QueuedMessage, words: string) => {
-    setUnheld(null);
-    unqueueAhead(s, m).then(
-      () => addToDraft(s.key, words),
-      (e: unknown) => setUnheld({ id: m.id, why: errorText(e), removing: true, words }),
-    );
-  };
-  // The box below is its side conversation's while one shows, and what's written for the session
-  // waits behind it.
-  const aside = useAside(s.key);
-  // While one is being taken out, yours that were held stay out of sight too, since Claude Code
-  // gives them all back and they go in again under new ids (`unqueueAhead`), and nothing else is
-  // done to what's held until it's over.
-  const removing = removals.some((r) => r.going);
-  const showing = useMemo(() => {
-    const held = new Set(queued.map((m) => m.id));
-    return sent.filter((a) => a.queuedAs == null || (!held.has(a.queuedAs) && !removing));
-  }, [sent, queued, removing]);
+  // Your messages to it still on their way, less the ones its record has now, and what its
+  // harness or Codealong holds until the turn ends (QueuedMessages.tsx).
+  const queue = useQueuedMessages(s);
+  const { queued, visibleSends } = queue;
+  const { showing: sent, found } = useMemo(() => inRecord(queue.sends, items), [queue.sends, items]);
+  const showing = useMemo(() => visibleSends(sent), [visibleSends, sent]);
   // A live ACP stream holds its text until the next tool call or turn end, even after the harness
   // has already flushed that exact message to its transcript: suppress the duplicate once recorded.
   const recorded = useMemo(() => {
@@ -1022,93 +980,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
                 </div>
               )}
               {/* After the turn that's running, which they wait on. */}
-              {queued.map((m) => {
-                const words = heldWords(sends, m);
-                const noEdit = uneditable(words, aside);
-                // Hosted ACP sessions hold their queue in Codealong until the current turn ends
-                // (never between steps, and without Claude Code's terminal give-all-back quirk).
-                const queueHarness = s.hosted ? null : s.harness;
-                const sendNow = s.steerable && <Button variant="ghost" size="sm" icon="bolt" className="ca-thread-sendnow" title={sendsHeldNow(queueHarness)} aria-label="Send now" disabled={removing} onClick={() => steer(m)} />;
-                const remove = <Button variant="ghost" size="sm" icon="trash" className="ca-thread-unqueue" title={removesHeld(queueHarness)} aria-label="Remove" disabled={removing} onClick={() => unqueue(m)} />;
-                const why = unheld?.id === m.id && (
-                  <div className="ca-thread-askrow" role="alert">
-                    <span>{unheld.why}</span>
-                  </div>
-                );
-                // Codealong's own, or another session's, shows as it will once it goes in
-                // (MessageCard.tsx), saying it's queued where it would say when; it offers Send now
-                // and Remove, but no Edit: what it says isn't yours to rewrite.
-                const held = heldItem(m);
-                if (held)
-                  return (
-                    <Fragment key={queuedKey(m)}>
-                      <HeldCard
-                        item={held}
-                        at={m.at}
-                        now={now}
-                        sessionKey={s.key}
-                        onMenu={onMenu}
-                        side={
-                          <>
-                            <span className="ca-meta" title={queuedState(queueHarness)}>
-                              Queued
-                            </span>
-                            {(s.steerable || s.hosted) && (
-                              <span className="ca-thread-heldacts">
-                                {sendNow}
-                                {remove}
-                              </span>
-                            )}
-                          </>
-                        }
-                      />
-                      {why}
-                    </Fragment>
-                  );
-                return (
-                  <NotYetSaid
-                    key={queuedKey(m)}
-                    prompt={queuedKey(m)}
-                    text={m.text}
-                    state={queuedState(queueHarness)}
-                    // While the turn would take it sooner (`steerable`), each held message offers
-                    // Send now, Edit and Remove; hosted ACP sessions hold the queue in Codealong
-                    // so they offer Edit and Remove even when their adapter can't steer mid-turn,
-                    // and use hosted copy rather than terminal Claude's multi-message caveats.
-                    action={
-                      (s.steerable || s.hosted) && (
-                        <span className="ca-thread-heldacts">
-                          {sendNow}
-                          {answeredBelow && <Button variant="ghost" size="sm" icon="pencil" className="ca-thread-editheld" title={noEdit ?? editsHeld(queueHarness)} aria-label="Edit" disabled={removing || noEdit != null} onClick={() => words != null && edit(m, words)} />}
-                          {remove}
-                        </span>
-                      )
-                    }
-                  >
-                    {why}
-                  </NotYetSaid>
-                );
-              })}
-              {/* Why one taken out didn't come out cleanly, where it's no longer held to say it
-                  under; the words of one you were editing are still yours to write again. */}
-              {unheld?.removing && !queued.some((m) => m.id === unheld.id) && (
-                <div className="ca-thread-askrow" role="alert">
-                  <span>{unheld.why}</span>
-                  {unheld.words != null && !aside && (
-                    <Button
-                      size="sm"
-                      icon="pencil"
-                      onClick={() => {
-                        addToDraft(s.key, unheld.words ?? '');
-                        setUnheld(null);
-                      }}
-                    >
-                      Put in the box
-                    </Button>
-                  )}
-                  <Button variant="ghost" size="sm" icon="x" title="Stop showing this" aria-label="Stop showing this" onClick={() => setUnheld(null)} />
-                </div>
-              )}
+              <QueuedMessagesList session={s} queue={queue} now={now} answeredBelow={answeredBelow} onMenu={onMenu} />
             </div>
           </ThreadGrows.Provider>
           </ThreadToolOutput.Provider>

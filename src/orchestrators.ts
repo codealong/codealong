@@ -127,10 +127,15 @@ export function orchestratorActions(s: Session, report: Report): { look?: MenuAc
  *  resumed with it comes as Codealong's (`send::by_codealong`), as do the rest. */
 const FROM_SCHEDULE = /\n\nThis comes from the schedule “[^\n]*$/;
 
+/** Whether `text` ends with Codealong's schedule-run paragraph (`FROM_SCHEDULE`). */
+export function isScheduleText(text: string): boolean {
+  return FROM_SCHEDULE.test(text);
+}
+
 /** Whether an item is the opening prompt of a scheduled session, recorded as yours though
  *  Codealong sent it (`FROM_SCHEDULE`). */
 export function isScheduleStart(it: TranscriptItem): boolean {
-  return it.kind === 'you' && FROM_SCHEDULE.test(it.text);
+  return it.kind === 'you' && isScheduleText(it.text);
 }
 
 /** An orchestrator's conversation with each run that found nothing to tell you folded into a

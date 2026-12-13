@@ -68,10 +68,6 @@
   color: var(--ink-3);
   font: var(--type-meta);
 }
-.ca-botconv-atwork .ca-linkbtn {
-  font: var(--type-meta);
-  white-space: nowrap;
-}
 
 /* A turn's way to its session's record: an icon, there on the turn under the pointer or the
    keyboard, so a list of turns doesn't repeat it on every line. Hidden by one class, so each way of
@@ -159,12 +155,11 @@
   border-top: 1px solid var(--line);
 }
 
-/* Its session at work on what you didn't write, with the way to watch it there. */
+/* Its session at work on what you didn't write. */
 .ca-botconv-atwork {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  justify-content: space-between;
 }
 
 /* Over its session's record: the way back, which session it is, and its earlier ones. */

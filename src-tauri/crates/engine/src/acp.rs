@@ -65,7 +65,7 @@ pub use permissions::{answer, answer_form, form_instance, pending};
 use permissions::{on_form, on_permission, on_withdrawn, reply_to_instance, Permission};
 #[cfg(test)]
 use permissions::{offered, pending_of, pick, Offered, PLAN};
-pub use queue::{ack_returned, drop_stale_reviews, glance as glance_batched, parse_batch_items as batched, queued_review_refs, unqueue, QueueAuthor};
+pub use queue::{ack_returned, drop_stale_reviews, glance as glance_batched, mark_bot_voice, parse_batch_items as batched, queued_review_refs, unqueue, BotVoiceMark, QueueAuthor};
 #[cfg(test)]
 pub(crate) use queue::format_batch;
 use queue::HeldPrompt;
@@ -113,11 +113,11 @@ const CUT_OFF_PROMPT_MS: i64 = 5 * 60_000;
 
 /// What changed, for whoever shows it.
 pub enum Change {
-    /// A turn started or ended, a permission request came or went, a process started or
-    /// ended: the board needs composing again.
+    /// A turn, permission or process changed: the board needs composing again.
     Board,
     /// The reply being written, for a panel showing the session.
     Stream(Stream),
+    UserSent { key: String, text: String, at: i64 },
 }
 
 /// The reply being written; it goes to other devices watching the session too, so it's in
@@ -1563,7 +1563,7 @@ fn run_turn_step(ag: &Arc<Agent>, key: &str, step: TurnStart) -> Option<TurnStep
             ready_model(ag, key, &id, &turn);
             let Ok(Some(is_held)) = queue::mark_starting_in_flight(key, &turn, began, Some((&text, author))) else { return None };
             let prompt = prompt_blocks_in(&text, ag.can("image"), &crate::attachments::images_dir(), &crate::attachments::files_dir());
-            let turn_hook = turn.clone();
+            let (turn_hook, sent_at) = (turn.clone(), now_ms());
             let started = ag.client.try_start_request_if_watched("session/prompt", json!({ "sessionId": id, "prompt": prompt }), None, Box::new(move |ans| turn_hook.mark_settled_from_answer(ans)), || turn.try_send(is_held));
             let Some(started) = started else {
                 if !queue::repark_blocked_starting(key, &turn, began) { if let Some(b) = began { note_turn(key, b, TurnMark::Done); } }
@@ -1571,7 +1571,7 @@ fn run_turn_step(ag: &Arc<Agent>, key: &str, step: TurnStart) -> Option<TurnStep
             };
             let (req_id_opt, r) = match started {
                 Ok((req_id, rx)) => {
-                    queue::resolve_starting_sent(key, &turn, req_id);
+                    queue::resolve_starting_sent(key, &turn, req_id, sent_at);
                     (Some(req_id), ag.client.finish_request(req_id, rx, None).map_err(|e| ag.failure("session/prompt", e)))
                 }
                 Err((e, wrote_any)) => {
@@ -5910,8 +5910,8 @@ done
 
             let turn = Claim::default();
             // Equal millisecond timestamps exercise FIFO preservation without relying on `at`.
-            let starting = HeldPrompt { id: "acp-q-1".into(), at: 100, text: "First queued".into(), author: Some(QueueAuthor::User) };
-            let later = HeldPrompt { id: "acp-q-2".into(), at: 100, text: "Second queued".into(), author: Some(QueueAuthor::User) };
+            let starting = HeldPrompt { id: "acp-q-1".into(), at: 100, text: "First queued".into(), author: Some(QueueAuthor::User), bot_voice: false };
+            let later = HeldPrompt { id: "acp-q-2".into(), at: 100, text: "Second queued".into(), author: Some(QueueAuthor::User), bot_voice: false };
             state().sessions.insert(
                 key.clone(),
                 Hosted {
@@ -5966,7 +5966,7 @@ done
 
             // Now the pipe write resolves.
             if write_ok {
-                queue::resolve_starting_sent(&key, &turn, 42);
+                queue::resolve_starting_sent(&key, &turn, 42, 0);
                 let h = state().sessions[&key].clone();
                 assert!(h.starting_prompt.is_none());
                 assert!(h.returned.is_empty(), "{mode}/ok: sent prompt must not duplicate into returned");
@@ -6151,7 +6151,7 @@ done
         let account = "test-steer-fallback-orig-id";
         let key = key_of(Harness::Antigravity, account, "s1");
         remember_in(&hosted_path, Remembered::new(Harness::Antigravity, account.into(), "s1".into(), "/w".into())).unwrap();
-        let orig = HeldPrompt { id: "acp-q-orig-steer-1".into(), at: 500, text: "Steered prompt A".into(), author: Some(QueueAuthor::User) };
+        let orig = HeldPrompt { id: "acp-q-orig-steer-1".into(), at: 500, text: "Steered prompt A".into(), author: Some(QueueAuthor::User), bot_voice: false };
         state().sessions.insert(
             key.clone(),
             Hosted {

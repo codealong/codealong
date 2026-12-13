@@ -666,6 +666,19 @@ function withBots(out, opts) {
     home.session.waitingHelpers = { working: 2, waiting: opts.asks ? 1 : 0, since: now - (opts.asks ? 7 : 4) * min };
     home.session.stoppable = false;
   }
+  if (opts.queued) {
+    home.session.hosted = true;
+    home.session.steerable = true;
+    home.session.queued = [
+      { id: 'acp-q-user-1', at: now - 15e3, text: 'Also check whether any repo is still on Node 18.' },
+      {
+        id: 'acp-q-own-1',
+        at: now - 10e3,
+        text: '[Codealong · PR news · not from your user; reply here]\n\nPR #61 was approved by ken.',
+        own: { said: 'PR #61 was approved by ken.', glance: { about: 'pr', parts: [{ line: 'PR #61 was approved by ken.' }] } },
+      },
+    ];
+  }
   window.__BOT_KEY__ = key;
   // Its helpers: the next sessions after it, not its own.
   var others = all.filter(function (x) { return x.session.key !== key; }).sort(function (a, b) { return b.session.lastActivity - a.session.lastActivity; });
@@ -724,7 +737,7 @@ function withBots(out, opts) {
       status: { line: '2 at work · 1 asks you · a PR to review · next sweep 9:00', at: now - 5 * min, session: key }, said: now - min,
     },
   ]);
-  window.__BOT_SAID__ = botSaid(key, now);
+  window.__BOT_SAID__ = opts.atWork ? botSaid(key, now).slice(0, -1) : botSaid(key, now);
   // With `asking`, two open asks (a single-question ask and a multi-question ask, bots/voice.rs
   // `open_asks`), which the engine lays over its session (board/overlays.rs `apply_bot_asks`).
   if (opts.asking) {
@@ -1679,6 +1692,8 @@ window.__TAURI_INTERNALS__ = {
     // A session Codealong runs: the reply it's writing, which a check can set.
     if (cmd === 'session_stream') return Promise.resolve(window.__stream || null);
     if (cmd === 'session_cancel') return Promise.resolve('Stopped it (in the preview nothing is pressed anywhere).');
+    if (cmd === 'session_steer') return Promise.resolve('Sent into the turn (in the preview nothing is sent).');
+    if (cmd === 'session_unqueue') return Promise.resolve({ message: 'Removed from queue (in the preview nothing is changed).', requeued: [] });
     // Terminals of Codealong's own (terminals.rs): one opens with a sample screen (a prompt,
     // colors, a table drawn with box characters, a wide character), a window showing it is sent
     // it whole, and what's typed is echoed on the prompt's line, as a shell would.

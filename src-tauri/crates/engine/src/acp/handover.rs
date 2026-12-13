@@ -2935,7 +2935,7 @@ done
     /// both pre-#331 string arrays and #331 structured `{id, at, text}` arrays on upgrade.
     #[test]
     fn handover_queue_serde_supports_rollback_legacy_and_pr331_formats() {
-        let q = HeldPrompt { id: "acp-q-331-7".into(), at: 1_700_000_000_000, text: "keep my id".into(), author: None };
+        let q = HeldPrompt { id: "acp-q-331-7".into(), at: 1_700_000_000_000, text: "keep my id".into(), author: None, bot_voice: false };
         let sample = HandedSession {
             key: "antigravity:a:s1".into(),
             id: "s1".into(),

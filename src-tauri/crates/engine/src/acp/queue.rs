@@ -122,6 +122,11 @@ pub(super) struct HeldPrompt {
     pub(super) text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) author: Option<QueueAuthor>,
+    /// True when queued from a user send to a bot's current session (`ToBot`), so the bot's
+    /// conversation notes it once it actually goes on the wire (`Change::UserSent`) rather than
+    /// while it is still queued and editable or removable.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) bot_voice: bool,
 }
 
 impl HeldPrompt {
@@ -136,7 +141,7 @@ impl HeldPrompt {
 
 impl From<QueuedMessage> for HeldPrompt {
     fn from(m: QueuedMessage) -> Self {
-        Self { id: m.id, at: m.at, text: m.text, author: None }
+        Self { id: m.id, at: m.at, text: m.text, author: None, bot_voice: false }
     }
 }
 
@@ -208,7 +213,7 @@ pub(super) fn make(text: String) -> HeldPrompt {
 pub(super) fn make_as(text: String, author: Option<QueueAuthor>) -> HeldPrompt {
     let at = now_ms();
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    HeldPrompt { id: format!("acp-q-{at}-{seq}"), at, text, author }
+    HeldPrompt { id: format!("acp-q-{at}-{seq}"), at, text, author, bot_voice: false }
 }
 
 /// Restores a dequeued priority head (`entry`) back to the front of `priority_next`, preserving
@@ -390,6 +395,96 @@ pub(super) fn prepare_enqueue(
 /// Verifies `queue_gen` and `turn_id` on commit so a concurrent Stop/exit drain can never be
 /// overwritten with stale queued items. Returns `Ok(None)` if the session is no longer running
 /// or its queue changed underneath the write (caller retries against live state).
+/// Outcome of marking a freshly queued hosted ACP prompt for deferred bot voice logging.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BotVoiceMark {
+    /// Still queued or starting: ACP will emit `Change::UserSent` when it actually goes on the wire.
+    Tracked,
+    /// Already returned to the reply box on Stop or failure without going on the wire.
+    Dropped,
+    /// Already went onto the wire before `mark_bot_voice` ran: caller should note it immediately.
+    AlreadySent,
+}
+
+/// Marks the freshly queued hosted ACP prompt `id` so `Change::UserSent` records it in its bot's
+/// conversation once it is actually dispatched rather than while still queued. Searches `key` first
+/// and falls back across hosted sessions in case `send` forwarded to a moved copy.
+pub fn mark_bot_voice(key: &str, id: &str) -> BotVoiceMark {
+    let sync = lock_turn_sync();
+    let (found_key, mark) = {
+        let mut st = state();
+        let mut try_host = |h: &mut Hosted| -> Option<BotVoiceMark> {
+            for m in h.queue.iter_mut().chain(h.priority_next.iter_mut()) {
+                if m.id == id {
+                    m.bot_voice = true;
+                    return Some(BotVoiceMark::Tracked);
+                }
+            }
+            if let Some(sp) = h.starting_prompt.as_mut().filter(|sp| sp.msg.id == id) {
+                sp.msg.bot_voice = true;
+                return Some(BotVoiceMark::Tracked);
+            }
+            if let Some(sc) = h.steering.as_mut().filter(|sc| sc.msg.id == id) {
+                sc.msg.bot_voice = true;
+                return Some(BotVoiceMark::Tracked);
+            }
+            if let Some((_, rec)) = &h.steer_recovery {
+                let mut r = rec.lock().unwrap_or_else(|e| e.into_inner());
+                let cloned = if let Some((ref mut msg, _, _)) = r.queued.as_mut().filter(|(m, _, _)| m.id == id) {
+                    msg.bot_voice = true;
+                    Some(msg.clone())
+                } else {
+                    None
+                };
+                if let Some(msg) = cloned {
+                    if r.user_sent.is_none() {
+                        r.user_sent = Some((msg, now_ms()));
+                    }
+                    return Some(BotVoiceMark::Tracked);
+                }
+            }
+            if h.returned.iter().any(|m| m.id == id) {
+                return Some(BotVoiceMark::Dropped);
+            }
+            None
+        };
+        if let Some(m) = st.sessions.get_mut(key).and_then(&mut try_host) {
+            (Some(key.to_string()), m)
+        } else if let Some((k, m)) = st.sessions.iter_mut().find_map(|(k, h)| try_host(h).map(|m| (k.clone(), m))) {
+            (Some(k), m)
+        } else {
+            (None, BotVoiceMark::AlreadySent)
+        }
+    };
+    if mark == BotVoiceMark::Tracked {
+        if let Some(k) = found_key.as_deref() {
+            note_queue_locked(&sync, k);
+        }
+    }
+    mark
+}
+
+/// Emits `Change::UserSent` when a queued user-authored bot prompt (`HeldPrompt::bot_voice`) is
+/// actually sent onto the wire, shortening expanded attachment paths back to their window form.
+pub(in crate::acp) fn notify_user_sent(key: &str, msg: &HeldPrompt, at: i64) {
+    if msg.bot_voice {
+        let text = crate::attachments::shorten(&msg.text);
+        if !text.trim().is_empty() {
+            #[cfg(test)]
+            USER_SENT_SPY.lock().unwrap_or_else(|e| e.into_inner()).entry(key.to_string()).or_default().push((text.clone(), at));
+            notify(Change::UserSent { key: key.to_string(), text, at });
+        }
+    }
+}
+
+#[cfg(test)]
+static USER_SENT_SPY: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<(String, i64)>>>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+pub(in crate::acp) fn take_user_sent_spy(key: &str) -> Vec<(String, i64)> {
+    USER_SENT_SPY.lock().unwrap_or_else(|e| e.into_inner()).remove(key).unwrap_or_default()
+}
+
 pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author: Option<QueueAuthor>, held: Option<&HeldPrompt>) -> Result<Option<String>> {
     enqueue_running_with(sync, key, text, author, held, write_queue, try_note_queue_locked)
 }
@@ -660,7 +755,7 @@ pub(super) fn take_next_prompt(h: &mut Hosted) -> Option<(HeldPrompt, Vec<HeldPr
     h.queue_gen = h.queue_gen.wrapping_add(1);
     let bodies: Vec<&str> = drained.iter().map(|m| crate::send::from_codealong(&m.text).unwrap_or(&m.text)).collect();
     let text = format_batch(&bodies);
-    let msg = HeldPrompt { id: drained[0].id.clone(), at: drained.last().unwrap().at, text, author: Some(QueueAuthor::Codealong) };
+    let msg = HeldPrompt { id: drained[0].id.clone(), at: drained.last().unwrap().at, text, author: Some(QueueAuthor::Codealong), bot_voice: false };
     Some((msg, drained, false))
 }
 
@@ -1073,24 +1168,28 @@ pub(super) fn resolve_starting_failed_zero_byte_recovery(key: &str, turn: &Claim
 
 /// Commits the successful `session/prompt` pipe write: records `prompt_id` when `turn` is still
 /// current, clears `starting_prompt` owned by `turn`, releases any `deferred_returned` prompts
-/// into `Hosted::returned`, and removes `in_flight` from `hosted.json`.
-pub(super) fn resolve_starting_sent(key: &str, turn: &Claim, req_id: u64) {
+/// into `Hosted::returned`, removes `in_flight` from `hosted.json`, and emits `Change::UserSent`
+/// when a queued bot user prompt (`sp.held && sp.msg.bot_voice`) was dispatched.
+pub(super) fn resolve_starting_sent(key: &str, turn: &Claim, req_id: u64, sent_at: i64) {
     let sync = lock_turn_sync();
-    let (still_owned, cleared, released_deferred) = {
+    let (still_owned, cleared, released_deferred, sent_held) = {
         let mut st = state();
-        st.sessions.get_mut(key).map_or((false, false, false), |h| {
+        st.sessions.get_mut(key).map_or((false, false, false, None), |h| {
             let still_owned = h.turn.as_ref().is_some_and(|t| t.is(turn));
             if still_owned {
                 h.prompt_id = Some(req_id);
                 h.recovering_cut = None;
             }
             if h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.as_ref().is_none_or(|c| c.is(turn))) {
-                let mut deferred = h.starting_prompt.take().map(|sp| sp.deferred_returned).unwrap_or_default();
-                let had_deferred = !deferred.is_empty();
-                h.returned.append(&mut deferred);
-                (still_owned, true, had_deferred)
+                let Some(mut sp) = h.starting_prompt.take() else {
+                    return (still_owned, false, false, None);
+                };
+                let had_deferred = !sp.deferred_returned.is_empty();
+                h.returned.append(&mut sp.deferred_returned);
+                let sent_held = sp.held.then_some(sp.msg);
+                (still_owned, true, had_deferred, sent_held)
             } else {
-                (still_owned, false, false)
+                (still_owned, false, false, None)
             }
         })
     };
@@ -1098,6 +1197,9 @@ pub(super) fn resolve_starting_sent(key: &str, turn: &Claim, req_id: u64) {
         note_queue_locked(&sync, key);
     }
     drop(sync);
+    if let Some(msg) = sent_held {
+        notify_user_sent(key, &msg, sent_at);
+    }
     if released_deferred {
         notify(Change::Board);
     }
@@ -1748,10 +1850,19 @@ mod tests {
     #[test]
     fn held_prompt_serde_accepts_with_and_without_author() {
         let modern: Vec<HeldPrompt> = serde_json::from_str(r#"[{"id":"acp-q-1","at":123,"text":"hello","author":"user"}]"#).unwrap();
-        assert_eq!(modern, vec![HeldPrompt { id: "acp-q-1".into(), at: 123, text: "hello".into(), author: Some(QueueAuthor::User) }]);
+        assert_eq!(modern, vec![HeldPrompt { id: "acp-q-1".into(), at: 123, text: "hello".into(), author: Some(QueueAuthor::User), bot_voice: false }]);
 
         let no_author: Vec<HeldPrompt> = serde_json::from_str(r#"[{"id":"acp-q-2","at":124,"text":"legacy"}]"#).unwrap();
-        assert_eq!(no_author, vec![HeldPrompt { id: "acp-q-2".into(), at: 124, text: "legacy".into(), author: None }]);
+        assert_eq!(no_author, vec![HeldPrompt { id: "acp-q-2".into(), at: 124, text: "legacy".into(), author: None, bot_voice: false }]);
+
+        // `bot_voice` omits itself when false (wire-compatible) and round-trips when true.
+        let plain_json = serde_json::to_string(&modern[0]).unwrap();
+        assert!(!plain_json.contains("bot_voice"), "false bot_voice must be omitted: {plain_json}");
+        let bot_prompt = HeldPrompt { bot_voice: true, ..modern[0].clone() };
+        let bot_json = serde_json::to_string(&bot_prompt).unwrap();
+        assert!(bot_json.contains(r#""bot_voice":true"#), "{bot_json}");
+        let decoded: HeldPrompt = serde_json::from_str(&bot_json).unwrap();
+        assert_eq!(decoded, bot_prompt);
     }
 
     fn sample_pr(repo: &str, num: u64) -> PrItem {

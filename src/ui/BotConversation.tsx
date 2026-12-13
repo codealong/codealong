@@ -2,12 +2,14 @@
 // you wrote, its replies and what it said by itself, the turns something else woke it for folded
 // into a line, and where another of its sessions took over. Its session's record is a step away:
 // the header's Session shows it, a turn's own button finds the turn's words there (ThreadFind.tsx),
-// and the header's Conversation goes back. While its session works on what you wrote, its reply shows as it's written;
-// while it works on anything else, a line says so, with a way to watch it in the session.
+// and the header's Conversation goes back. While its session works on what you wrote, its reply
+// shows as it's written; while it works on anything else, a line says so; and your messages queued
+// for its turn show below with Send now, Edit and Remove (QueuedMessages.tsx).
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { delivered } from '../ahead';
 import { botConversation, onHostedStream, sessionPage, sessionStream, showMain } from '../api';
-import { aboutText, answersYou, BOT_PAGE, botRows, landingWords, toYouIn, type ToYou, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, type BotRow, type BotShown } from '../botConversation';
+import { aboutText, answersYou, BOT_PAGE, botRows, inBotConversation, landingWords, toYouIn, type ToYou, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, type BotRow, type BotShown } from '../botConversation';
 import { sessionNamed } from '../codealongLinks';
 import { below, showContextMenu } from '../contextMenu';
 import { absolute, agoPhrase, count, duration } from '../format';
@@ -19,7 +21,8 @@ import { inline, Markdown } from './Markdown';
 import { linkHost } from './PrLink';
 import { keysIn } from '../platform';
 import { Button, cx, Icon } from './primitives';
-import { Said, Writing } from './ThreadRows';
+import { QueuedMessagesList, useQueuedMessages } from './QueuedMessages';
+import { Said, Unsaid, Writing } from './ThreadRows';
 import type { FindAsk } from './ThreadFind';
 import { Waiting, Working, WorkingLine } from './Working';
 
@@ -39,9 +42,13 @@ export interface BotConversationProps {
   now: number;
   /** Shows its session's record, finding `words` there where there are some. */
   onShowSession?: (words: string | null) => void;
+  /** True when the reply box below sends to this session, enabling Edit on queued messages. */
+  answeredBelow?: boolean;
+  /** Opens where a non-hosted session runs when an optimistic send goes unconfirmed. */
+  onOpen?: () => void;
 }
 
-export function BotConversation({ bot, session, now, onShowSession }: BotConversationProps) {
+export function BotConversation({ bot, session, now, onShowSession, answeredBelow = false, onOpen }: BotConversationProps) {
   const [shown, setShown] = useState<BotShown | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -76,6 +83,14 @@ export function BotConversation({ bot, session, now, onShowSession }: BotConvers
   };
   const mine = shown?.bot === bot.id ? shown : null;
   const entries = mine?.entries ?? NONE;
+  const queue = useQueuedMessages(session, { userOnly: true });
+  const { visibleSends } = queue;
+  const { showing: sent, found } = useMemo(() => inBotConversation(queue.sends, entries), [queue.sends, entries]);
+  const showing = useMemo(() => visibleSends(sent), [visibleSends, sent]);
+  const yours = showing.length + queue.queued.length;
+  useEffect(() => {
+    for (const id of found) delivered(id);
+  }, [found]);
   const follow = useCallback(() => {
     const el = scroller.current;
     if (el && atEnd.current) el.scrollTop = el.scrollHeight;
@@ -85,7 +100,13 @@ export function BotConversation({ bot, session, now, onShowSession }: BotConvers
     if (el && before.current != null) el.scrollTop += el.scrollHeight - before.current;
     before.current = null;
     follow();
-  }, [entries, follow]);
+  }, [entries, queue.unheld, follow]);
+  const shownSends = useRef(0);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && yours > shownSends.current) el.scrollTop = el.scrollHeight;
+    shownSends.current = yours;
+  }, [yours]);
   const rows = botRows(entries);
   const answering = !!session && answersYou(entries, session);
   const current = (e: BotEntry) => !!session && (e.session === session.key || (e.n != null && e.n === bot.n));
@@ -113,11 +134,13 @@ export function BotConversation({ bot, session, now, onShowSession }: BotConvers
           Codealong couldn’t read the conversation: {failed}
         </p>
       )}
-      {!!mine && entries.length === 0 && <p className="ca-empty">Nothing said yet. What you write below goes to {bot.name}, and its replies show here; what else wakes it shows only when it has something to tell you.</p>}
+      {!!mine && entries.length === 0 && yours === 0 && <p className="ca-empty">Nothing said yet. What you write below goes to {bot.name}, and its replies show here; what else wakes it shows only when it has something to tell you.</p>}
       {rows.map((r) => (
         <Row key={rowKey(r)} row={r} bot={bot} now={now} inSession={inSession} />
       ))}
-      {session?.status === 'working' ? (answering ? <Answering bot={bot} session={session} now={now} onGrow={follow} /> : <AtWork session={session} onWatch={onShowSession && (() => onShowSession(null))} />) : session && waitingOnHelpers(session) ? <Waiting session={session} onGrow={follow} /> : null}
+      {session && showing.map((a) => <Unsaid key={a.id} ahead={a} sessionKey={session.key} onOpen={session.hosted ? undefined : onOpen} />)}
+      {session?.status === 'working' ? (answering ? <Answering bot={bot} session={session} now={now} onGrow={follow} /> : <AtWork session={session} />) : session && waitingOnHelpers(session) ? <Waiting session={session} onGrow={follow} /> : null}
+      {session && <QueuedMessagesList session={session} queue={queue} now={now} answeredBelow={answeredBelow} />}
     </div>
   );
 }
@@ -270,16 +293,11 @@ function lastWords(items: readonly TranscriptItem[]): string | null {
   return last?.kind === 'agent' && last.text.trim() ? last.text : null;
 }
 
-/** Its session at work on something you didn't write, with the way to watch it there. */
-function AtWork({ session: s, onWatch }: { session: Session; onWatch?: () => void }) {
+/** Its session at work on something you didn't write. */
+function AtWork({ session: s }: { session: Session }) {
   return (
     <div className="ca-botconv-atwork">
       <WorkingLine since={s.lastPromptAt ?? null} word="At work" />
-      {onWatch && (
-        <button type="button" className="ca-linkbtn" onClick={onWatch}>
-          Watch it in the session ›
-        </button>
-      )}
     </div>
   );
 }
@@ -340,7 +358,7 @@ export function BotStatus({ status, now }: { status: BotStatusLine; now: number 
  *  two (`button`). A search's hit in the record (`find`: the main window's search, the quick
  *  panel's) asks for it, on its words. While the panel shows its terminal (`terminal`), which
  *  stands in for both, there's neither, nor the button. */
-export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, find: FindAsk | null | undefined, terminal = false): { shown: ReactNode; record: boolean; find: FindAsk | null; button?: ReactNode; toYou?: ToYou } {
+export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, find: FindAsk | null | undefined, terminal = false, answeredBelow = false, onOpen?: () => void): { shown: ReactNode; record: boolean; find: FindAsk | null; button?: ReactNode; toYou?: ToYou } {
   const view = useBotView(s.key);
   const toYou = useToYou(bot && !terminal && view.session ? bot : null, s.key);
   const has = !!bot;
@@ -350,7 +368,7 @@ export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, f
   }, [has, s.key, words, n]);
   if (!bot) return { shown: null, record: true, find: find ?? null };
   if (terminal) return { shown: null, record: false, find: null };
-  if (!view.session) return { shown: <BotConversation bot={bot} session={s} now={now} onShowSession={(w) => showBotSession(s.key, w)} />, record: false, find: null, button: <BotViewButton bot={bot} record={false} onClick={() => showBotSession(s.key, null)} /> };
+  if (!view.session) return { shown: <BotConversation bot={bot} session={s} now={now} onShowSession={(w) => showBotSession(s.key, w)} answeredBelow={answeredBelow} onOpen={onOpen} />, record: false, find: null, button: <BotViewButton bot={bot} record={false} onClick={() => showBotSession(s.key, null)} /> };
   return { shown: <BotSessionBar bot={bot} now={now} />, record: true, find: view.find, button: <BotViewButton bot={bot} record onClick={() => showBotConversation(s.key)} />, toYou };
 }
 
