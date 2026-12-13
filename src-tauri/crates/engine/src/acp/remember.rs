@@ -1132,7 +1132,7 @@ mod tests {
         let key = key_of(Harness::Antigravity, "antigravity", "s-q");
         remember_in(&path, Remembered::new(Harness::Antigravity, "antigravity".into(), "s-q".into(), "/w".into())).unwrap();
 
-        let q1 = HeldPrompt { id: "acp-q-1".into(), at: 100, text: "Follow up".into(), author: Some(queue::QueueAuthor::User) };
+        let q1 = HeldPrompt { id: "acp-q-1".into(), at: 100, text: "Follow up".into(), author: Some(queue::QueueAuthor::User), bot_voice: false };
         let r1 = QueuedMessage::new("acp-q-0", 50, "Earlier");
         state().sessions.insert(
             key.clone(),
@@ -1167,8 +1167,8 @@ mod tests {
         // creates the entry under the file lock rather than silently succeeding without writing.
         std::fs::write(&path, "[]").unwrap();
         let key = key_of(Harness::Antigravity, "antigravity", "s-missing");
-        let in_flight = HeldPrompt { id: "acp-q-1".into(), at: 100, text: "Sent just before crash".into(), author: Some(queue::QueueAuthor::User) };
-        let waiting = HeldPrompt { id: "acp-q-2".into(), at: 200, text: "Still waiting".into(), author: Some(queue::QueueAuthor::User) };
+        let in_flight = HeldPrompt { id: "acp-q-1".into(), at: 100, text: "Sent just before crash".into(), author: Some(queue::QueueAuthor::User), bot_voice: false };
+        let waiting = HeldPrompt { id: "acp-q-2".into(), at: 200, text: "Still waiting".into(), author: Some(queue::QueueAuthor::User), bot_voice: false };
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -1218,7 +1218,7 @@ mod tests {
 
         // Upgrade from a parent-build (`d08a89973`) row where Stop drained B into `returned` while
         // A stayed in `in_flight` with equal millisecond timestamps: restores `[A, B]` in FIFO order.
-        let a = HeldPrompt { id: "acp-q-100-1".into(), at: 100, text: "Earlier A".into(), author: Some(queue::QueueAuthor::User) };
+        let a = HeldPrompt { id: "acp-q-100-1".into(), at: 100, text: "Earlier A".into(), author: Some(queue::QueueAuthor::User), bot_voice: false };
         let b = QueuedMessage::new("acp-q-100-2", 100, "Later B");
         let mut parent_row = Remembered::new(Harness::Antigravity, "antigravity".into(), "s-upgrade".into(), "/w".into());
         parent_row.turn = Some(1000);
@@ -1230,7 +1230,7 @@ mod tests {
         // Creating a missing entry while waiting on an unanswered permission must record a paused
         // turn (as `sync_turn` does), never an active cut-off turn eligible for auto Carry on.
         let perm_key = key_of(Harness::Antigravity, "antigravity", "s-perm");
-        let q_perm = HeldPrompt { id: "acp-q-p1".into(), at: 300, text: "Queued during wait".into(), author: Some(queue::QueueAuthor::User) };
+        let q_perm = HeldPrompt { id: "acp-q-p1".into(), at: 300, text: "Queued during wait".into(), author: Some(queue::QueueAuthor::User), bot_voice: false };
         let perm = super::super::Permission {
             rpc: serde_json::json!(1),
             tool_call: "t1".into(),
@@ -1310,8 +1310,9 @@ mod tests {
             at: 100,
             text: crate::send::by_codealong("Selected review"),
             author: Some(queue::QueueAuthor::Codealong),
+            bot_voice: false,
         };
-        let user_waiting = HeldPrompt { id: "acp-q-100-2".into(), at: 101, text: "User waiting".into(), author: Some(queue::QueueAuthor::User) };
+        let user_waiting = HeldPrompt { id: "acp-q-100-2".into(), at: 101, text: "User waiting".into(), author: Some(queue::QueueAuthor::User), bot_voice: false };
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -1351,8 +1352,8 @@ mod tests {
 
         // Idle cold recovery with a user prompt in `priority_next` returns it exactly once (even
         // if a legacy file also lists the ID in `priority_next` or `returned`).
-        let user_prio = HeldPrompt { id: "acp-q-200-1".into(), at: 200, text: "User priority".into(), author: Some(queue::QueueAuthor::User) };
-        let user_other = HeldPrompt { id: "acp-q-200-2".into(), at: 201, text: "User second".into(), author: Some(queue::QueueAuthor::User) };
+        let user_prio = HeldPrompt { id: "acp-q-200-1".into(), at: 200, text: "User priority".into(), author: Some(queue::QueueAuthor::User), bot_voice: false };
+        let user_other = HeldPrompt { id: "acp-q-200-2".into(), at: 201, text: "User second".into(), author: Some(queue::QueueAuthor::User), bot_voice: false };
         let mut idle_row = Remembered::new(Harness::Claude, "claude".into(), "s-idle".into(), "/w".into());
         idle_row.queue = vec![user_prio.clone(), user_other.clone()];
         idle_row.priority_next = vec![user_prio.clone()];

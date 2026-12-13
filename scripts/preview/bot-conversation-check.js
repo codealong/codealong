@@ -9,7 +9,7 @@
 // said still says what starts one.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-conversation-check.js
 (function () {
-  window.__BOTS__ = { started: true };
+  window.__BOTS__ = { started: true, queued: true };
   localStorage.setItem('codealong.project', 'All projects');
   // Every bot listed in rows, not only the active ones a window starts with (BotsBand.tsx).
   localStorage.setItem('codealong.botsShown', 'all');
@@ -64,6 +64,18 @@
       check('folded, none shows its words', !/not in any lockfile/.test(log.textContent));
       check('your messages show as yours', all('.ca-thread-said.is-you', log).some(function (y) { return /What’s left before Friday/.test(y.textContent); }));
       check('your last question is answered as it’s written', /Two things, and neither needs you yet/.test((q('.ca-botconv-said.is-writing', log) || {}).textContent || ''));
+      var held = all('.ca-thread-said.is-you.is-ahead', log);
+      check(
+        'queued user messages show with Send now, Edit and Remove, while non-user queued messages stay out',
+        held.length === 1 &&
+          /Also check whether any repo is still on Node 18/.test(held[0].textContent || '') &&
+          /Queued until this turn ends/.test(held[0].textContent || '') &&
+          !!q('.ca-thread-sendnow', held[0]) &&
+          !!q('.ca-thread-editheld', held[0]) &&
+          !!q('.ca-thread-unqueue', held[0]) &&
+          !/PR #61 was approved by ken/.test(log.textContent || ''),
+        held.map(function (h) { return h.textContent; }).join(' | '),
+      );
       q('.ca-botconv-quiet-head', quiet[0]).click();
       return until(function () { return all('.ca-botconv-quiet-list li', log).length === 3; }, 3000, 'the quiet turns opened');
     })
@@ -105,6 +117,16 @@
     .then(function () {
       q('.ca-sessinsp-tools .ca-botconv-view').click();
       return until(function () { return q('.ca-botconv'); }, 3000, 'the conversation once more');
+    })
+    .then(function () {
+      var log = q('.ca-botconv');
+      var editBtn = q('.ca-thread-said.is-you.is-ahead .ca-thread-editheld', log);
+      check('editing a queued user message in the conversation puts it in the reply box', !!editBtn);
+      editBtn.click();
+      return until(function () {
+        var box = q('.ca-composer-field textarea');
+        return sent('session_unqueue').some(function (a) { return a.id === 'acp-q-user-1'; }) && box && /Also check whether any repo is still on Node 18/.test(box.value);
+      }, 3000, 'queued message moved to reply box');
     })
     .then(function () {
       // A turn of session 13, which the archive has: shown from there, at its words, once the

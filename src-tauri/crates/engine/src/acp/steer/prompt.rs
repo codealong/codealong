@@ -97,6 +97,7 @@ impl SteerHandoff {
             deferred_returned: snap.deferred_returned,
             prev_recovery: None,
             prev_prompt: None,
+            user_sent: None,
         }));
         rollback_guard.attach_recovery(turn.clone(), recovery.clone());
         rollback_guard.set_rpc(ag, req_id);
@@ -145,15 +146,16 @@ impl SteerHandoff {
                 run_on_settled_before_lock_hook(&self.key);
                 let guard = self.rollback_guard.take();
                 let sync = lock_turn_sync();
-                let (fallback_settled, changed) = {
+                let (fallback_settled, changed, user_sent) = {
                     let mut st = state();
                     let had_disk = recovery_had_disk_returned(&self.recovery);
-                    let (fallback, transitioned, steer_id, deferred) = {
+                    let (fallback, transitioned, steer_id, deferred, user_sent) = {
                         let mut rec = self.recovery.lock().unwrap_or_else(|e| e.into_inner());
                         if rec.state == HandoffState::FallbackSettled {
-                            (true, false, None, Vec::new())
+                            (true, false, None, Vec::new(), None)
                         } else {
                             let def = if st_now == HandoffState::TimedOut { std::mem::take(&mut rec.deferred_returned) } else { Vec::new() };
+                            let user_sent = rec.user_sent.take();
                             rec.queued = None;
                             rec.direct = None;
                             rec.prev_outcome = None;
@@ -161,11 +163,11 @@ impl SteerHandoff {
                             if trans {
                                 rec.state = HandoffState::HandedOff;
                             }
-                            (false, trans, rec.steer_id.clone(), def)
+                            (false, trans, rec.steer_id.clone(), def, user_sent)
                         }
                     };
                     if fallback {
-                        (true, false)
+                        (true, false, None)
                     } else if let Some(h) = st.sessions.get_mut(&self.key) {
                         clear_matching_recovery(h, &self.new_turn);
                         let mut changed = had_disk | flush_matching_steering(h, steer_id.as_deref(), None) | flush_recovery_chain_deferred(h, &self.recovery);
@@ -179,9 +181,9 @@ impl SteerHandoff {
                             merge_steering_returned(&mut h.returned, None, &[], &[], &deferred);
                             changed = true;
                         }
-                        (false, changed)
+                        (false, changed, user_sent)
                     } else {
-                        (false, false)
+                        (false, false, user_sent)
                     }
                 };
                 if fallback_settled {
@@ -192,9 +194,15 @@ impl SteerHandoff {
                 if changed {
                     note_queue_locked(&sync, &self.key);
                     drop(sync);
+                    if let Some((msg, at)) = user_sent {
+                        queue::notify_user_sent(&self.key, &msg, at);
+                    }
                     notify(Change::Board);
                 } else {
                     drop(sync);
+                    if let Some((msg, at)) = user_sent {
+                        queue::notify_user_sent(&self.key, &msg, at);
+                    }
                 }
                 if st_now == HandoffState::Pending {
                     let _ = self.tx.send(SteerSignal::NewSettled(NewSteerOutcome::Ok(guard)));
@@ -1333,18 +1341,18 @@ pub(in crate::acp) fn finish_prompt_steer_after_write(
     }
 
     let mut need_persist = had_queued;
-    let fallback_under_lock = {
+    let (fallback_under_lock, user_sent) = {
         let mut st = state();
-        let (fallback, steer_id, prev_rec) = {
+        let (fallback, steer_id, prev_rec, user_sent) = {
             let mut rec = prep.recovery.lock().unwrap_or_else(|e| e.into_inner());
             if rec.state == HandoffState::FallbackSettled {
-                (true, None, None)
+                (true, None, None, None)
             } else {
-                (false, rec.steer_id.clone(), rec.prev_recovery.take())
+                (false, rec.steer_id.clone(), rec.prev_recovery.take(), rec.user_sent.take())
             }
         };
         if fallback {
-            true
+            (true, None)
         } else {
             if let Some(h) = st.sessions.get_mut(key) {
                 if let Some((_, prev_rec)) = prev_rec {
@@ -1360,7 +1368,7 @@ pub(in crate::acp) fn finish_prompt_steer_after_write(
                     h.superseded = None;
                 }
             }
-            false
+            (false, user_sent)
         }
     };
     if fallback_under_lock {
@@ -1369,6 +1377,9 @@ pub(in crate::acp) fn finish_prompt_steer_after_write(
     }
     let warn = if need_persist { persist_after_delivery(key) } else { None };
     drop(_settled_guard);
+    if let Some((msg, at)) = user_sent {
+        queue::notify_user_sent(key, &msg, at);
+    }
     notify(Change::Board);
     let message = match warn {
         Some(w) => format!("Sent into the turn it's taking (couldn't save queue state: {w})."),
@@ -1475,6 +1486,7 @@ pub(in crate::acp) fn finish_prompt_steer_as(
         }
     };
 
+    let sent_at = crate::util::now_ms();
     let started = if preflight_ok {
         let queued_id = queued.as_ref().map(|(msg, _, _)| msg.id.as_str());
         let handle = rollback_guard.handle();
@@ -1688,6 +1700,7 @@ pub(in crate::acp) fn finish_prompt_steer_as(
         }
         let mut rec = prep.recovery.lock().unwrap_or_else(|e| e.into_inner());
         rec.steer_id = steer_id;
+        rec.user_sent = queued.as_ref().filter(|(msg, _, _)| msg.bot_voice).map(|(msg, _, _)| (msg.clone(), sent_at));
         rec.queued = queued;
         // Direct steers record `rec.direct` and `rec.direct_before_ids` under `state()` at claim
         // time (`prep_prompt_steer_direct`); populate only as a fallback for direct callers in tests.

@@ -766,11 +766,25 @@ impl ToBot {
     }
 
     /// Notes `text` in the bot's conversation, in Codealong's data folder `support`, once it went:
-    /// not when its app only opened with it to paste.
+    /// not when its app only opened with it to paste, and not while it is still queued (so Edit,
+    /// Remove or Stop never leaves a ghost entry; hosted ACP queues emit `Change::UserSent` once
+    /// dispatched, and non-hosted queues are tracked in `bots::voice` until steered or dequeued).
     pub(super) fn went(self, support: &std::path::Path, key: &str, text: &str, sent: &send::Sent) {
-        if let (Some((bot, at)), false) = (self.0, sent.opened) {
-            crate::bots::voice::heard(support, &bot, key, text, at);
+        let Some((bot, at)) = self.0 else { return };
+        if sent.opened {
+            return;
         }
+        if let Some(id) = sent.queued.as_deref() {
+            if crate::acp::hosts(key) {
+                if crate::acp::mark_bot_voice(key, id) == crate::acp::BotVoiceMark::AlreadySent {
+                    crate::bots::voice::heard(support, &bot, key, text, at);
+                }
+            } else {
+                crate::bots::voice::note_queued(key, id, &bot, text, at);
+            }
+            return;
+        }
+        crate::bots::voice::heard(support, &bot, key, text, at);
     }
 }
 

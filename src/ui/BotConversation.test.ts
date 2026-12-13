@@ -4,9 +4,9 @@ import { act, engine, mountHook, settle } from '../testing/dom';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { botAskDraftKey, botAskUiOf, botViewOf, selectBotAsk, showBotConversation, showBotSession } from '../botConversation';
-import { writeDraft, writtenAnswers } from '../drafts';
+import { readDraft, writeDraft, writtenAnswers } from '../drafts';
 import * as fx from '../testing/fixtures';
-import type { BotItem } from '../types';
+import type { BotItem, QueuedMessage } from '../types';
 import type { FindAsk } from './ThreadFind';
 import { BotConversation, useBotPanel } from './BotConversation';
 
@@ -244,6 +244,96 @@ describe('a bot’s session’s panel', () => {
     expect(botAskUiOf('b-sec').selected).toBe('ask-multi');
     writeDraft(botAskDraftKey('b-sec', 'ask-multi'), '');
     selectBotAsk('b-sec', null);
+    act(() => root.unmount());
+  });
+
+  it('shows queued user messages with Send now, Edit and Remove, hides non-user queued items, and omits Watch it in the session', async () => {
+    engine.answer('bot_conversation', {
+      start: 0,
+      entries: [{ kind: 'reply', at: 1_000, from: 900, session: s.key, n: 3, text: 'Morning sweep complete.' }],
+    });
+    engine.answer('session_steer', 'Sent into the turn.');
+    engine.answer('session_unqueue', { message: 'Removed.', requeued: [] });
+
+    const userQ1: QueuedMessage = { id: 'acp-q-1', at: 2_000, text: 'Check PR #42 next' };
+    const userQ2: QueuedMessage = { id: 'acp-q-2', at: 2_100, text: 'Also check lockfiles' };
+    const codealongQ: QueuedMessage = {
+      id: 'acp-q-3',
+      at: 2_200,
+      text: '[Codealong · PR news · not from your user; reply here]\n\nPR #42 approved.',
+      own: { said: 'PR #42 approved.', glance: { about: 'pr', parts: [{ line: 'PR #42 approved.' }] } },
+    };
+    const peerQ: QueuedMessage = {
+      id: 'acp-q-4',
+      at: 2_300,
+      text: '[Codealong · message from “Helper” · reply here]\n\nFinished scan.',
+      said: 'Finished scan.',
+      from: 'Helper',
+    };
+    const schedQ: QueuedMessage = {
+      id: 'acp-q-5',
+      at: 2_400,
+      text: 'Run sweep.\n\nThis comes from the schedule “Weekday sweep”: 9:00.',
+    };
+    const busy = {
+      ...s,
+      status: 'working' as const,
+      hosted: true,
+      steerable: true,
+      lastPromptAt: 1_900,
+      queued: [userQ1, userQ2, codealongQ, peerQ, schedQ],
+    };
+
+    writeDraft(s.key, '');
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => root.render(createElement(BotConversation, { bot: { ...bot, said: 1_000 } as BotItem, session: busy, now: 3_000, onShowSession: () => {}, answeredBelow: true })));
+    await settle();
+
+    // AtWork shows "At work" without "Watch it in the session", while the reply's ShowTurn stays.
+    expect(host.querySelector('.ca-botconv-atwork')?.textContent).toContain('At work');
+    expect(host.textContent).not.toContain('Watch it in the session');
+    expect(host.querySelector('.ca-botconv-said .ca-botconv-show')).not.toBeNull();
+
+    // Only user queued messages show — Codealong, peer, and schedule queued items stay out.
+    const queuedBubbles = host.querySelectorAll('.ca-thread-said.is-you.is-ahead');
+    expect(queuedBubbles).toHaveLength(2);
+    expect(queuedBubbles[0].textContent).toContain('Check PR #42 next');
+    expect(queuedBubbles[0].textContent).toContain('Queued until this turn ends');
+    expect(queuedBubbles[1].textContent).toContain('Also check lockfiles');
+    expect(host.textContent).not.toContain('PR #42 approved');
+    expect(host.textContent).not.toContain('Finished scan');
+    expect(host.textContent).not.toContain('Weekday sweep');
+
+    // Edit removes the queued message and puts its words into the session's reply draft.
+    const editBtn = queuedBubbles[1].querySelector<HTMLButtonElement>('.ca-thread-editheld')!;
+    expect(editBtn.getAttribute('aria-label')).toBe('Edit');
+    act(() => editBtn.click());
+    await settle();
+    expect(engine.sent('session_unqueue')).toEqual([{ key: s.key, id: 'acp-q-2' }]);
+    expect(readDraft(s.key)).toBe('Also check lockfiles');
+    writeDraft(s.key, '');
+
+    // Send now steers the queued message immediately.
+    const sendNowBtn = queuedBubbles[0].querySelector<HTMLButtonElement>('.ca-thread-sendnow')!;
+    expect(sendNowBtn.getAttribute('aria-label')).toBe('Send now');
+    act(() => sendNowBtn.click());
+    await settle();
+    expect(engine.sent('session_steer')).toEqual([{ key: s.key, id: 'acp-q-1' }]);
+
+    // Non-steerable hosted session still offers Edit and Remove without Send now.
+    const nonSteerable = { ...busy, steerable: false, queued: [{ id: 'acp-q-6', at: 2_500, text: 'Wait for end' }] };
+    act(() => root.render(createElement(BotConversation, { bot: { ...bot, said: 1_000 } as BotItem, session: nonSteerable, now: 3_000, onShowSession: () => {}, answeredBelow: true })));
+    await settle();
+    const bubble = host.querySelector('.ca-thread-said.is-you.is-ahead[data-prompt="queued:acp-q-6"]')!;
+    expect(bubble.querySelector('.ca-thread-sendnow')).toBeNull();
+    expect(bubble.querySelector('.ca-thread-editheld')).not.toBeNull();
+    const removeBtn = bubble.querySelector<HTMLButtonElement>('.ca-thread-unqueue')!;
+    expect(removeBtn.getAttribute('aria-label')).toBe('Remove');
+    act(() => removeBtn.click());
+    await settle();
+    expect(engine.sent('session_unqueue')).toContainEqual({ key: s.key, id: 'acp-q-6' });
+
     act(() => root.unmount());
   });
 });

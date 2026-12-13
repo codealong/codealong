@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { aboutText, answersYou, backToConversation, botRows, suggestedAnswer, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, showBotSessionFind, saidToYou, toYouIn, unanswered, withEarlier, withTail, type BotShown } from './botConversation';
+import type { Ahead } from './aheadModel';
+import { aboutText, answersYou, backToConversation, botRows, inBotConversation, suggestedAnswer, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, showBotSessionFind, saidToYou, toYouIn, unanswered, withEarlier, withTail, type BotShown } from './botConversation';
 import type { BotEntry, Session } from './types';
 
 const entry = (kind: BotEntry['kind'], at: number, more: Partial<BotEntry> = {}): BotEntry => ({ kind, at, ...more });
@@ -198,5 +199,29 @@ describe('a bot’s conversation', () => {
     expect(saidToYou(toYou, { kind: 'agent', text: 'The deploy failed.', at: 60_000 })).toBe(false);
     expect(saidToYou(toYou, { kind: 'you', text: 'The deploy failed.', at: 1_400 })).toBe(false);
     expect(saidToYou(undefined, { kind: 'agent', text: 'The deploy failed.', at: 1_400 })).toBe(false);
+  });
+
+  it('reconciles optimistic sends against recorded you entries by order, time, and text', () => {
+    const send = (id: string, at: number, text: string): Ahead => ({
+      id,
+      at,
+      doneAt: at,
+      shownAt: null,
+      change: { kind: 'send', key: 'claude:claude:sec', text, working: true, starts: true },
+    });
+    const recorded: BotEntry[] = [
+      entry('you', 1_000, { text: 'First question' }),
+      // Answers to a bot ask go through bot_answer, never matching reply-box sends.
+      entry('you', 1_200, { text: 'Apply', replyTo: 'ask-1' }),
+    ];
+    // Quick follow-up within SLACK_MS with different text must NOT match the earlier entry.
+    expect(inBotConversation([send('a1', 1_000, 'First question'), send('a2', 1_200, 'Second question')], recorded)).toEqual({
+      showing: [send('a2', 1_200, 'Second question')],
+      found: ['a1'],
+    });
+    expect(inBotConversation([send('a3', 1_200, 'Apply')], recorded)).toEqual({
+      showing: [send('a3', 1_200, 'Apply')],
+      found: [],
+    });
   });
 });

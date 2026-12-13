@@ -120,7 +120,9 @@ pub(super) fn steer(engine: &Handle, c: &Call) -> Result<Value, String> {
         }
         let steer = || adapter.steer_queued(&harness::Ctx { account: &account }, s, &p.id);
         let said = if adapter.steer_queued_stops() { stops::noted(Stop::SendNow, &s.key, &s.title, &stops::who(&board, c.from), steer) } else { steer() };
-        said.map(Value::String).map_err(words)
+        let msg = said.map_err(words)?;
+        crate::bots::voice::take_queued(&crate::config::support_dir(), key, &p.id, now_ms());
+        Ok(Value::String(msg))
     })
 }
 
@@ -138,6 +140,7 @@ pub(super) fn unqueue(engine: &Handle, c: &Call) -> Result<Value, String> {
         let (cfg, board) = (cfg()?, engine.board());
         let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
         let removed = harness::adapter(s.harness).remove_queued(&harness::Ctx { account: &account }, s, &p.id).map_err(words)?;
+        crate::bots::voice::drop_queued(key, &p.id, &removed.requeued);
         serde_json::to_value(removed).map_err(words)
     })
 }

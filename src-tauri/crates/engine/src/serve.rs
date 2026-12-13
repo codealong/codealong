@@ -329,6 +329,11 @@ pub fn start() -> Result<Ctx, String> {
                 watchers.stream(s.clone());
                 views::emit("hosted-stream", &s);
             }
+            acp::Change::UserSent { key, text, at } => {
+                if let Some(bot) = engine.read(|b| crate::bots::voice::speaks_for(b, &key)) {
+                    crate::bots::voice::heard(&crate::config::support_dir(), &bot, &key, &text, at);
+                }
+            }
         });
     }
     if acp::any_running() {

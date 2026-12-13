@@ -100,6 +100,9 @@ pub(in crate::acp) struct HandoffRecovery {
     /// Superseded `(prev_turn, prev_prompt_id)` owned before this steer so handover timeout
     /// fallback can restore turn ownership and `prev_recovery` if `prev` is still pending.
     pub(in crate::acp) prev_prompt: Option<(Claim, u64)>,
+    /// Queued user-authored bot prompt `(msg, sent_at)` awaiting at-most-once `Change::UserSent`
+    /// emission once the replacement `session/prompt` hands off or settles cleanly.
+    pub(in crate::acp) user_sent: Option<(HeldPrompt, i64)>,
 }
 
 /// Visits `rec` and any parked `prev_recovery` chain one mutex lock at a time so nested

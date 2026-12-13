@@ -452,3 +452,73 @@ fn an_answer_about_crossing_a_boundary_waits_for_no_reply() {
     let got = closing(&items, &awaiting(&[routed, yours]), &[], "k", 6, false);
     assert_eq!((got[0].kind, got[0].heard), (Kind::Reply, Some(950)));
 }
+
+/// Non-hosted queued user messages to a bot stay out of `conversation.jsonl` while held so Remove
+/// and Edit leave no ghost entry (while remapping sibling IDs on Claude's re-queue), log once on
+/// Send now (`take_queued`), and flush as `Job::Heard` ahead of `Job::Read` once the harness pops
+/// them automatically — never flushed prematurely by a stale board composed before the send.
+#[test]
+fn non_hosted_queued_bot_messages_defer_until_sent_or_dropped() {
+    let dir = crate::fixtures::scratch("bot-queued-voice");
+    let key = "claude:claude:bot-queued-nonhosted";
+    let bot = SessionBot { id: "b-1".into(), slug: "security".into(), name: "Security".into(), n: 4, current: true, ..SessionBot::default() };
+
+    // 1. Queued message isn't written yet, and a stale board without it doesn't flush it early.
+    note_queued(key, "q-remove", &bot, "Drop me", 1_000);
+    note_queued(key, "q-steer", &bot, "Steer me", 1_050);
+    note_queued(key, "q-auto", &bot, "Run after turn", 1_100);
+    assert!(read_in(&dir, "b-1").is_empty());
+
+    let mut v = Voice::default();
+    let mut s = bot_session(key, 4, Status::Working, 1_100);
+    s.last_prompt_at = 900;
+    let stale = Board { generated_at: 1_200, ..board(vec![s.clone()]) };
+    let jobs = v.due(&stale, |_, _, _| Known::Read(800), |_| Some((key.into(), 4)));
+    assert!(!jobs.iter().any(|j| matches!(j, Job::Heard { .. })), "stale board must not flush: {jobs:?}");
+
+    // 2. Once a board lists them, they are marked seen and stay pending while held.
+    s.queued = vec![
+        crate::model::QueuedMessage::new("q-remove", 1_000, "Drop me"),
+        crate::model::QueuedMessage::new("q-steer", 1_050, "Steer me"),
+        crate::model::QueuedMessage::new("q-auto", 1_100, "Run after turn"),
+    ];
+    let held_board = Board { generated_at: 1_500, ..board(vec![s.clone()]) };
+    let jobs = v.due(&held_board, |_, _, _| Known::Read(800), |_| Some((key.into(), 4)));
+    assert!(jobs.is_empty(), "{jobs:?}");
+
+    // 3. Remove drops `q-remove` cleanly and remaps sibling IDs from `requeued`.
+    drop_queued(
+        key,
+        "q-remove",
+        &[
+            codealong_peer::api::Requeued { was: "q-steer".into(), now: "q-steer-2".into() },
+            codealong_peer::api::Requeued { was: "q-auto".into(), now: "q-auto-2".into() },
+        ],
+    );
+    assert!(read_in(&dir, "b-1").is_empty());
+
+    // 4. Send now (`take_queued`) logs `q-steer-2` immediately with the steer timestamp.
+    take_queued(&dir, key, "q-steer-2", 2_000);
+    let log = read_in(&dir, "b-1");
+    assert_eq!(log.len(), 1);
+    assert_eq!((log[0].kind, log[0].text.as_str(), log[0].at), (Kind::You, "Steer me", 2_000));
+
+    // 5. Remaining `q-auto-2` is seen on the board, then popped by the harness as the turn ends:
+    // `Voice::due` emits `Job::Heard` BEFORE `Job::Read` so `closing` matches it as `Kind::Reply`.
+    s.queued = vec![crate::model::QueuedMessage::new("q-auto-2", 1_100, "Run after turn")];
+    assert!(v.due(&Board { generated_at: 2_200, ..board(vec![s.clone()]) }, |_, _, _| Known::Read(800), |_| Some((key.into(), 4))).is_empty());
+
+    s.queued.clear();
+    s.status = Status::Unread;
+    s.last_prompt_at = 3_000;
+    s.last_activity = 3_500;
+    let done_board = Board { generated_at: 3_600, ..board(vec![s]) };
+    let jobs = v.due(&done_board, |_, _, _| Known::Read(800), |_| Some((key.into(), 4)));
+    assert_eq!(
+        jobs,
+        vec![
+            Job::Heard { bot: "b-1".into(), key: key.into(), n: 4, text: "Run after turn".into(), at: 1_100 },
+            Job::Read { bot: "b-1".into(), key: key.into(), n: 4, from: 800, last: 3_500, failed: false },
+        ]
+    );
+}

@@ -1418,6 +1418,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
         notify(Change::Board);
     };
 
+    let sent_at = crate::util::now_ms();
     let wire = send_steer_guarded(&ag.0, key, &session_id, &msg.text, &orig_turn, orig_prompt_id, orig_cancel_gen, Some(&msg.id), true, timeout, images, files, Some(guard));
     if matches!(wire, SteerWire::Outcome(SteerOutcome::StartedNewTurn, _)) {
         set(key, mark_autonomous);
@@ -1436,6 +1437,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
             }
             let warn = persist_after_delivery(key);
             drop(_guard);
+            queue::notify_user_sent(key, &msg, sent_at);
             notify(Change::Board);
             let message = match warn {
                 Some(w) => format!("Sent into the turn it's taking (couldn't save queue state: {w})."),
@@ -1452,6 +1454,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
             }
             let _ = persist_after_delivery(key);
             drop(_guard);
+            queue::notify_user_sent(key, &msg, sent_at);
             notify(Change::Board);
             Ok(Steered { message: "Sent: its turn had just ended, so it starts another with it.".into(), interrupted: false })
         }
@@ -3710,12 +3713,12 @@ while [ ! -f '{gate}' ]; do sleep 0.05; done
             running: false,
             turn: None,
             queue: vec![
-                queue::HeldPrompt { id: user_msg.id.clone(), at: user_msg.at, text: "User waiting".into(), author: Some(QueueAuthor::User) },
-                queue::HeldPrompt { id: review2.id.clone(), at: review2.at, text: crate::send::by_codealong("Automated PR review 2"), author: Some(QueueAuthor::Codealong) },
+                queue::HeldPrompt { id: user_msg.id.clone(), at: user_msg.at, text: "User waiting".into(), author: Some(QueueAuthor::User), bot_voice: false },
+                queue::HeldPrompt { id: review2.id.clone(), at: review2.at, text: crate::send::by_codealong("Automated PR review 2"), author: Some(QueueAuthor::Codealong), bot_voice: false },
             ],
             ..Default::default()
         };
-        let r1_held = queue::HeldPrompt { id: review1.id.clone(), at: review1.at, text: crate::send::by_codealong("Automated PR review 1"), author: Some(QueueAuthor::Codealong) };
+        let r1_held = queue::HeldPrompt { id: review1.id.clone(), at: review1.at, text: crate::send::by_codealong("Automated PR review 1"), author: Some(QueueAuthor::Codealong), bot_voice: false };
         clean_ho.steering = Some(SteerClaim::new(r1_held.clone(), vec![user_msg.id.clone()], vec![review2.id.clone()]));
         rollback_steer_claim(&mut clean_ho, r1_held, &[user_msg.id.clone()], &[review2.id.clone()], &orig_turn, 0, true);
         assert!(clean_ho.steering.is_none());
@@ -11480,7 +11483,7 @@ done
         // Now `resolve_starting_sent` runs after `turn` already detached, hits a one-shot transient
         // write failure, and MUST retry immediately so the delivered prompt is cleared from disk!
         super::super::remember::set_write_queue_hook(hosted_path.clone(), Some(Box::new(|| Some(Err(anyhow!("one-shot failure after let_go"))))));
-        queue::resolve_starting_sent(&key, &turn, 42);
+        queue::resolve_starting_sent(&key, &turn, 42, 0);
         let _sync = lock_turn_sync();
         assert!(!super::super::remember::has_unflushed_queue(&key));
         assert!(load_remembered_in(&hosted_path, 5000)[0].returned.is_empty(), "detached resolve_starting_sent must retry and clear delivered prompt on disk");
@@ -12521,6 +12524,79 @@ done
             err.as_deref().is_some_and(|e| e.contains("Queued switch failed") && e.contains("model switch rejected")),
             "turn_switch_err must survive handover and appear in h.error after end_turn: {err:?}"
         );
+        cleanup(acct, &key, &dir);
+    }
+
+    /// Hosted bot user messages queued via `send_as_for_bot` emit `Change::UserSent` only when
+    /// actually dispatched (via `steer_queued` or post-turn `resolve_starting_sent`), never while
+    /// queued, never when unqueued/removed, and never for non-bot or direct sends.
+    #[test]
+    fn hosted_bot_queued_prompts_emit_user_sent_only_when_dispatched_or_steered() {
+        let acct = "test-bot-voice-queue";
+        let (dir, key) = setup(acct, Harness::Claude, &steer_script("injected"), claude_steer_caps());
+        let a = account(acct, "claude");
+        let _ = queue::take_user_sent_spy(&key);
+
+        // Queue a bot user prompt, an unqueued bot user prompt, and a non-bot user prompt.
+        let q_steer = super::super::send_as(&a, &key, "Steer bot prompt", None, Some(QueueAuthor::User)).unwrap();
+        assert_eq!(super::super::mark_bot_voice(&key, q_steer.queued.as_deref().unwrap()), super::super::BotVoiceMark::Tracked);
+        let q_drop = super::super::send_as(&a, &key, "Removed bot prompt", None, Some(QueueAuthor::User)).unwrap();
+        assert_eq!(super::super::mark_bot_voice(&key, q_drop.queued.as_deref().unwrap()), super::super::BotVoiceMark::Tracked);
+        let q_plain = super::super::send_as(&a, &key, "Non-bot prompt", None, Some(QueueAuthor::User)).unwrap();
+        assert!(q_steer.queued.is_some() && q_drop.queued.is_some() && q_plain.queued.is_some());
+        assert!(queue::take_user_sent_spy(&key).is_empty(), "queueing must not emit UserSent");
+
+        // Removing a queued bot prompt emits nothing.
+        super::super::unqueue(&key, q_drop.queued.as_deref().unwrap()).unwrap();
+        assert!(queue::take_user_sent_spy(&key).is_empty(), "unqueueing must not emit UserSent");
+
+        // Steering the queued bot prompt emits UserSent once with its text.
+        steer_queued(&a, &key, q_steer.queued.as_deref().unwrap(), None).unwrap();
+        let steered = queue::take_user_sent_spy(&key);
+        assert_eq!(steered.len(), 1, "{steered:?}");
+        assert_eq!(steered[0].0, "Steer bot prompt");
+
+        // Steering a non-bot queued prompt does NOT emit UserSent.
+        steer_queued(&a, &key, q_plain.queued.as_deref().unwrap(), None).unwrap();
+        assert!(queue::take_user_sent_spy(&key).is_empty(), "non-bot prompt must not emit UserSent");
+
+        // Post-turn dispatch (`take_next_for` -> `resolve_starting_sent`) emits for `held: true, bot_voice: true`
+        // and does NOT emit for direct sends (`held: false`).
+        let q_next = super::super::send_as(&a, &key, "After turn prompt", None, Some(QueueAuthor::User)).unwrap();
+        assert_eq!(super::super::mark_bot_voice(&key, q_next.queued.as_deref().unwrap()), super::super::BotVoiceMark::Tracked);
+        let next_turn = Claim::default();
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.turn = Some(next_turn.clone());
+            let popped = queue::take_next_for(h, Some(next_turn.clone()));
+            assert_eq!(popped.as_deref(), Some("After turn prompt"));
+        }
+        queue::resolve_starting_sent(&key, &next_turn, 77, 5_000);
+        let dispatched = queue::take_user_sent_spy(&key);
+        assert_eq!(dispatched, vec![("After turn prompt".to_string(), 5_000)]);
+
+        // Direct send (`held: false`) does not emit UserSent so ToBot doesn't double-log.
+        let direct_turn = Claim::default();
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.turn = Some(direct_turn.clone());
+            let mut direct_msg = queue::make_as("Direct".into(), Some(QueueAuthor::User));
+            direct_msg.bot_voice = true;
+            h.starting_prompt = Some(queue::StartingPrompt::new(direct_msg, Some(direct_turn.clone())));
+        }
+        queue::resolve_starting_sent(&key, &direct_turn, 78, 6_000);
+        assert!(queue::take_user_sent_spy(&key).is_empty());
+
+        // Already-dispatched ID reports AlreadySent; returned ID reports Dropped.
+        assert_eq!(super::super::mark_bot_voice(&key, "acp-q-already-gone"), super::super::BotVoiceMark::AlreadySent);
+        {
+            let mut st = state();
+            st.sessions.get_mut(&key).unwrap().returned.push(QueuedMessage::new("acp-q-returned", 10, "Stopped"));
+        }
+        assert_eq!(super::super::mark_bot_voice(&key, "acp-q-returned"), super::super::BotVoiceMark::Dropped);
+
         cleanup(acct, &key, &dir);
     }
 }

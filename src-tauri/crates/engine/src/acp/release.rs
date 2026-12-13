@@ -999,7 +999,7 @@ mod tests {
         let q_key = key_of(Harness::Claude, account, "s-queued");
         let mut r_queued = Remembered::new(Harness::Claude, account.into(), "s-queued".into(), work_s.clone());
         r_queued.turn = Some(1000);
-        r_queued.queue.push(super::super::HeldPrompt { id: "acp-q-1".into(), at: 1001, text: "Run after restart".into(), author: Some(super::super::QueueAuthor::User) });
+        r_queued.queue.push(super::super::HeldPrompt { id: "acp-q-1".into(), at: 1001, text: "Run after restart".into(), author: Some(super::super::QueueAuthor::User), bot_voice: false });
         super::super::remember_in(&hosted_path, r_queued.clone()).unwrap();
         let mut h_queued = r_queued.into_hosted(2000);
         h_queued.remembered_file = Some(hosted_path.clone());
