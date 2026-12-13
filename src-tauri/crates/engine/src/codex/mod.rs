@@ -1338,7 +1338,11 @@ impl Reader {
     /// is read where Codex put it back, under `sessions`, at once: the watcher may not have said
     /// so yet, and a thread quiet since before the look isn't read there by itself
     /// (`rollout_files`), so it would leave the board, and a message sent as it's unarchived
-    /// (actions.rs `unarchive_to_send`) wouldn't find it.
+    /// (actions.rs `unarchive_to_send`) wouldn't find it. One archived leaves `sessions`, where
+    /// Codex moved it from, at once too: the board the engine publishes as it archives one is
+    /// the board a window waits for before it stops hiding the session (`Handle::archive`), and
+    /// with its old rollout still read there, the session came back to the lists until the
+    /// watcher or the next tick said it had gone.
     fn refresh_archived(&mut self, accounts: &[AccountCfg], look: &Look) {
         for a in accounts {
             let home = a.home_path();
@@ -1346,6 +1350,8 @@ impl Reader {
             let ids = look.seen.archived_ids("codex", &a.name);
             let back: HashSet<String> = self.rollouts.iter().filter(|(path, (acct, _))| acct == &a.name && path.starts_with(&dir)).filter_map(|(path, _)| thread_id_of(path)).filter(|id| !ids.contains(id)).collect();
             self.rollouts.retain(|path, (acct, _)| acct != &a.name || !path.starts_with(&dir) || (path.exists() && thread_id_of(path).map(|id| ids.contains(&id)).unwrap_or(false)));
+            // One Codex wouldn't archive stays where it was, read as archived in Codealong only.
+            self.rollouts.retain(|path, (acct, _)| acct != &a.name || path.starts_with(&dir) || path.exists() || !thread_id_of(path).is_some_and(|id| ids.contains(&id)));
             let back = if back.is_empty() { Vec::new() } else { rollout_files(&home, i64::MAX, &back) };
             for (path, m) in archived_rollout_files(&home, &ids).into_iter().chain(back) {
                 if !self.rollouts.contains_key(&path) {
@@ -2413,6 +2419,46 @@ mod tests {
         let look = Look { seen: &seen, ..look };
         reader.archives_changed(accounts, &look);
         assert_eq!(listed(&reader, &look), [(key, false)]);
+    }
+
+    /// A thread archived from Codealong is listed only as archived on the board the engine
+    /// publishes as it archives it, though nothing on disk has said yet that its rollout left
+    /// `sessions`: a window waits for that board before it stops hiding the session. One Codex
+    /// wouldn't archive stays where it is, archived in Codealong only.
+    #[test]
+    fn a_thread_archived_leaves_the_board_at_once() {
+        use crate::harness::Reader as _;
+        let home = crate::fixtures::scratch("codex-archive");
+        let rollout = |id: &str| format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":\"/codealong-test-missing-repo\",\"thread_source\":\"user\"}}}}\n{{\"timestamp\":\"2026-09-01T18:01:00.000Z\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_complete\",\"last_agent_message\":\"Finished.\"}}}}\n");
+        let (moved, kept) = ("01a0d54c-7f02-7623-95b3-a3110c0f9673", "01a0d54c-7f02-7623-95b3-a3110c0f9674");
+        let (live, archived) = (home.join("sessions/2026/09/01"), home.join("archived_sessions"));
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::create_dir_all(&archived).unwrap();
+        let name = |id: &str| format!("rollout-2026-09-01T18-00-00-{id}.jsonl");
+        for id in [moved, kept] {
+            std::fs::write(live.join(name(id)), rollout(id)).unwrap();
+        }
+        let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let accounts = std::slice::from_ref(&account);
+        let key = |id: &str| Session::key_for(Harness::Codex, "studio", id);
+        let now = crate::util::now_ms();
+        let seen = crate::state::SeenState::default();
+        let look = Look { seen: &seen, since: 0, now, ps: Default::default() };
+        let mut reader = Reader::default();
+        reader.scan(accounts, &look);
+        let listed = |r: &Reader, look: &Look| {
+            let mut l = r.sessions(&account, look).iter().map(|s| (s.key.clone(), s.archived)).collect::<Vec<_>>();
+            l.sort();
+            l
+        };
+        assert_eq!(listed(&reader, &look), [(key(moved), false), (key(kept), false)]);
+
+        // Codex moved one; the other it kept, open elsewhere (`archived_in_codex`).
+        std::fs::rename(live.join(name(moved)), archived.join(name(moved))).unwrap();
+        let shelved = crate::state::SeenState { archived: vec![crate::state::ArchivedSession { key: key(moved), at: now, only_here: false }, crate::state::ArchivedSession { key: key(kept), at: now, only_here: true }], ..Default::default() };
+        let look = Look { seen: &shelved, ..look };
+        reader.archives_changed(accounts, &look);
+        assert_eq!(listed(&reader, &look), [(key(moved), true), (key(kept), true)]);
     }
 
     #[test]
