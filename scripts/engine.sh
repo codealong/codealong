@@ -76,6 +76,8 @@ for _ in 1 2 3; do
       rm -f "$own/codealong-ear"
     fi
     echo "$state" >"$own/state"
+    # A build is what fills the shared directory: pruned in the background when it's too big.
+    nohup scripts/prune-target.sh --if-over >/dev/null 2>&1 &
     echo "$PWD/$own/codealong"
     exit 0
   fi
