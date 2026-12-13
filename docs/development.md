@@ -78,6 +78,16 @@ non-incremental dependency crates (registry/git rlibs, C/C++ and assembly; not i
 workspace crates, proc-macros, or build scripts such as `libghostty-vt-sys`'s Zig build) on disk
 across `cargo clean`, `prune-target.sh`, and branch switches on the shared target folder.
 
+That folder is pruned by its size. After a relaunch, a landing or an engine build for the checks,
+`scripts/prune-target.sh --if-over` looks at it in the background, at most once every ten minutes.
+Over 25 GB, or over 15 GB while its volume has less than 50 GB free, it deletes what no build has
+used for 2 days, then for 1 day, and so on down to an hour, until the folder is a fifth under what
+it may hold. It deletes under cargo's lock, a batch at a time, so a prune waits for the build that's
+running and the next build waits only for a batch. `<target>/prune.log` has a line for each prune.
+`CODEALONG_TARGET_CAP_GB`, `CODEALONG_TARGET_FREE_GB` and `CODEALONG_TARGET_KEEP_GB` change the 25,
+50 and 15; `scripts/prune-target.sh <days>` prunes by hand, whatever the size. The script's header
+says what counts as used, and where the numbers come from.
+
 Builds of one profile queue on cargo's lock there (`Blocking waiting for file lock on build
 directory`), and that's wanted: a Mac with many agents runs short of processors and memory first,
 and more builds at once slow every one of them. So don't go around the queue with a target

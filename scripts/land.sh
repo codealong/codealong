@@ -1151,6 +1151,9 @@ main() {
   fi
   take_turn
   which_repository
+  # What was built by hand for this landing starts no check of the shared build directory, so it's
+  # checked here, and pruned in the background when it's too big.
+  nohup scripts/prune-target.sh --if-over >/dev/null 2>&1 &
 
   # The commit to land is the one asked for, all the way: nothing here rewrites it, so there's
   # no moment in which what another session commits in this checkout could take its place.

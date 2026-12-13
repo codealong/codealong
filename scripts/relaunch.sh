@@ -323,12 +323,9 @@ else
   where="not in origin/main"
 fi
 [ -n "$built" ] || where="$where, with uncommitted changes"
-# The shared build directory grows by gigabytes a day, so once a day a relaunch prunes what no
-# build has used for days, in the background (prune-target.sh; its last run's line is in prune.log).
-if [ -z "$(find "$target/pruned" -mtime -1 2>/dev/null)" ]; then
-  touch "$target/pruned"
-  nohup scripts/prune-target.sh >"$target/prune.log" 2>&1 &
-fi
+# The shared build directory grows by gigabytes an hour on a busy day, so it's pruned, in the
+# background, when it's over its cap or its volume is short of space.
+nohup scripts/prune-target.sh --if-over >/dev/null 2>&1 &
 # The main checkout is brought up to origin/main too (landing's step 3), and says how that went.
 scripts/catch-up-main.sh
 if [ -z "$took" ]; then
