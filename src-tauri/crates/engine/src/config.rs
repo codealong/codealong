@@ -783,7 +783,24 @@ fn default_waiting() -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct SessionTargetCfg {
+    pub name: String,
+    pub socket: String,
+    pub accounts: Vec<String>,
+}
+
+impl SessionTargetCfg {
+    pub fn shown(&self) -> crate::model::SessionTarget {
+        crate::model::SessionTarget { name: self.name.clone(), accounts: self.accounts.clone() }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct AppsCfg {
+    /// A second way to start a session, in a local app listening on a Unix socket.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub session_target: Option<SessionTargetCfg>,
     #[serde(default = "default_terminal")]
     pub terminal: String,
     #[serde(default = "default_editor")]
@@ -815,7 +832,7 @@ pub struct AppsCfg {
 
 impl Default for AppsCfg {
     fn default() -> Self {
-        AppsCfg { terminal: default_terminal(), editor: default_editor(), browser: String::new(), new_terminal: NewTerminal::default(), move_pointer: false, close_command_tabs_after: default_close_command_tabs_after(), tmux: TmuxUse::default(), run_in: RunIn::default() }
+        AppsCfg { session_target: None, terminal: default_terminal(), editor: default_editor(), browser: String::new(), new_terminal: NewTerminal::default(), move_pointer: false, close_command_tabs_after: default_close_command_tabs_after(), tmux: TmuxUse::default(), run_in: RunIn::default() }
     }
 }
 

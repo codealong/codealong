@@ -388,6 +388,30 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     expect([await key('Esc'), inSendTo(), box().value]).toEqual([[true, []], false, PROMPT]);
   });
 
+  it('offers a local app for its named accounts, preserving the usual keyboard start and restoring a declined prompt', async () => {
+    setPlatform(platform);
+    const button = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.ca-quick-chip')).find((b) => b.textContent === 'Start in Atlas Desktop');
+    const on = (accounts: string[]) => board({ apps: { ...board().apps, sessionTarget: { name: 'Atlas Desktop', accounts } } });
+    await panel();
+    expect(button()).toBeUndefined();
+    await panel({ board: on(['other']) });
+    expect(button()).toBeUndefined();
+    await panel({ board: on(['northwind']) });
+    expect(button()?.disabled).toBe(true);
+    await write(PROMPT);
+    expect(await key('Cmd+Enter')).toEqual([true, [HIDE, start(PROMPT)]]);
+    await panel({ board: on(['northwind']) });
+    engine.answer('start_in_app', () => Promise.reject('Start cancelled.'));
+    await write(PROMPT);
+    expect(button()?.disabled).toBe(false);
+    act(() => button()!.click());
+    await settle();
+    const calls = did();
+    expect(calls.slice(0, 2)).toEqual([HIDE, `start_in_app ${JSON.stringify({ request: { target: 'Atlas Desktop', laneId: APP, account: 'northwind', model: null, effort: null, prompt: PROMPT } })}`]);
+    expect(calls.some((c) => c.startsWith('start_from_quick'))).toBe(false);
+    expect(box().value).toBe(PROMPT);
+  });
+
   it('starts a session on what’s typed with ⌘⏎, from the box and from anywhere else in the panel, with ⇧ held too', async () => {
     setPlatform(platform);
     for (const chord of ['Cmd+Enter', 'Shift+Cmd+Enter']) {

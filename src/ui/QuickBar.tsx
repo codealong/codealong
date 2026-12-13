@@ -2,6 +2,7 @@
 // Picker menus, folder-path lookup, and AgentFoot (effort/place/default controls).
 
 import { useEffect, useMemo, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { AppStartButton, type AppStartChoice } from './startInApp';
 import { addFolder } from '../api';
 import { deviceLabel } from '../devices';
 import { tildePath } from '../format';
@@ -26,6 +27,7 @@ const AUTO_STARTS =
   `An account at its usage cap (90% by default) has no room. Decided when you start.`;
 
 export interface QuickBarProps {
+  appStart?: AppStartChoice | null;
   board: Board | null;
   devices: DevicesView | null;
   macs: DeviceView[];
@@ -415,6 +417,7 @@ export function QuickBar(props: QuickBarProps) {
           />
         )}
       </div>
+      <AppStartButton choice={props.appStart} listen={listen} newWorktree={inNewWorktree} />
     </div>
   );
 }

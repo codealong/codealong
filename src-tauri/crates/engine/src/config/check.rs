@@ -253,6 +253,16 @@ pub fn check_with(cfg: &Config, efforts_of: impl Fn(&AccountCfg) -> &'static [(&
     if cfg.scan.iter().any(|s| s.trim().is_empty()) {
         return Err("A scan folder is empty.".into());
     }
+    if let Some(target) = &cfg.apps.session_target {
+        if target.name.trim().is_empty() || !expand(&target.socket).is_absolute() || target.accounts.is_empty() {
+            return Err("[apps.session_target] needs a name, an absolute socket path and at least one account.".into());
+        }
+        for name in &target.accounts {
+            if !cfg.accounts.iter().any(|a| a.name == *name) {
+                return Err(format!("[apps.session_target] has no matching account for {name:?}."));
+            }
+        }
+    }
     let browser = cfg.apps.browser.trim();
     if !browser.is_empty() && crate::chrome::Browser::from_id(browser).is_none() {
         return Err(format!("[apps] browser is {browser:?}; use \"aside\", \"chrome\", or \"\" for the system default."));
