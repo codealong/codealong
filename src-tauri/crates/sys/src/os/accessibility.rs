@@ -78,8 +78,10 @@ mod imp {
         }
     }
 
+    /// None for null, which is never wrapped: dropped, it would be released, and CFRelease
+    /// crashes on null.
     fn owned(cf: CFTypeRef) -> Option<Owned> {
-        (!cf.is_null()).then_some(Owned(cf))
+        (!cf.is_null()).then(|| Owned(cf))
     }
 
     /// A string as Core Foundation takes one: NSString is toll-free bridged to CFString.
@@ -193,6 +195,17 @@ mod imp {
             }
         }
         Ok(Pressed::NotShown)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// A null that a Core Foundation call gives back is none, and nothing is released.
+        #[test]
+        fn null_is_never_released() {
+            assert!(owned(std::ptr::null()).is_none());
+        }
     }
 }
 

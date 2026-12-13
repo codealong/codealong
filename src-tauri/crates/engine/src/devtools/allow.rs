@@ -10,9 +10,9 @@
 //! the socket's other end, which can't be made up, and takes it only from a process whose command
 //! line is `codealong browser mcp` (`is_relay`). For `WATCH` after, it looks for Chrome's prompt
 //! (os/accessibility.rs), and presses Allow only when every connection Chrome holds open on its
-//! debugging port comes from a process a `codealong browser mcp` started (`ours`). A connection
-//! from anything else, or from a process it can't see (another user's), leaves the prompt for
-//! you. That holds what's let in to what goes through the relay, whose pages show on a session's
+//! debugging port comes from a chrome-devtools-mcp a `codealong browser mcp` started (`ours`). A
+//! connection from anything else, or from a process it can't see (another user's), leaves the
+//! prompt for you, and so does the setting turned off meanwhile. That holds what's let in to what goes through the relay, whose pages show on a session's
 //! card; anything running as you could start one, as it could any program.
 //!
 //! It goes by the prompt's English words: Chrome in another language is never pressed. Pressing
@@ -51,17 +51,38 @@ const MOST_UP: usize = 8;
 const PS_WAIT: Duration = Duration::from_secs(5);
 
 /// Whether a command line is `codealong browser mcp`'s, by any path to it (a link to the app's
-/// binary, the binary in the app) and with any arguments after.
+/// binary, the binary in the app) and with any arguments after. `ps` ends it with a newline.
 pub fn is_relay(command: &str) -> bool {
-    let Some((program, rest)) = command.split_once(" browser mcp") else { return false };
+    let Some((program, rest)) = command.trim().split_once(" browser mcp") else { return false };
     (rest.is_empty() || rest.starts_with(' ')) && (program == "codealong" || program.ends_with("/codealong"))
 }
 
-/// Whether process `pid`, or one above it, is a relay, by the processes `procs` lists.
+/// Whether a command line is chrome-devtools-mcp's: the name its node process gives itself, as
+/// `ps` lists it, or node running it from its package.
+fn is_devtools_mcp(command: &str) -> bool {
+    let Some((program, rest)) = crate::util::program_and_rest(command) else { return false };
+    match crate::util::program_name(program) {
+        "chrome-devtools-mcp" => true,
+        "node" => rest.split_whitespace().next().is_some_and(|script| script.contains("/chrome-devtools-mcp/")),
+        _ => false,
+    }
+}
+
+/// A process's name without its arguments, which can hold what's private (a token, an address).
+fn name_of(command: &str) -> &str {
+    crate::util::program_and_rest(command).map_or("", |(program, _)| crate::util::program_name(program))
+}
+
+/// Whether process `pid` is a chrome-devtools-mcp with a relay above it, by the processes `procs`
+/// lists.
 fn started_by_relay(pid: u32, procs: &[PsLine]) -> bool {
+    let line = |pid: u32| procs.iter().find(|p| p.pid == pid);
+    if !line(pid).is_some_and(|p| is_devtools_mcp(&p.command)) {
+        return false;
+    }
     let mut at = pid;
     for _ in 0..=MOST_UP {
-        let Some(p) = procs.iter().find(|p| p.pid == at) else { return false };
+        let Some(p) = line(at) else { return false };
         if is_relay(&p.command) {
             return true;
         }
@@ -74,7 +95,8 @@ fn started_by_relay(pid: u32, procs: &[PsLine]) -> bool {
 }
 
 /// Whether Allow may be pressed: every connection Chrome holds open on `port` has at its other end
-/// a socket of a process a relay started. The processes, or why not.
+/// a socket of a chrome-devtools-mcp a relay started. The processes, or why not, which names a
+/// process by its program alone.
 pub fn ours(port: u16, sockets: &[Socket], procs: &[PsLine]) -> Result<Vec<u32>, String> {
     let held: Vec<&Socket> = sockets.iter().filter(|s| s.open && s.local.port() == port).collect();
     if held.is_empty() {
@@ -86,8 +108,8 @@ pub fn ours(port: u16, sockets: &[Socket], procs: &[PsLine]) -> Result<Vec<u32>,
             return Err(format!("the connection from {} is no process of yours", s.remote));
         };
         if !started_by_relay(client.pid, procs) {
-            let command = procs.iter().find(|p| p.pid == client.pid).map_or("a process that has gone", |p| p.command.as_str());
-            return Err(format!("the connection from process {} ({command}) isn't Codealong's", client.pid));
+            let name = procs.iter().find(|p| p.pid == client.pid).map_or("a process that has gone", |p| name_of(&p.command));
+            return Err(format!("the connection from process {} ({name}) isn't Codealong's chrome-devtools-mcp", client.pid));
         }
         from.push(client.pid);
     }
@@ -108,9 +130,10 @@ impl Watch {
         !std::mem::replace(&mut self.looking, true)
     }
 
-    /// Whether to look again at `now`: no once the watch is over, when the thread stops.
-    pub fn on_look(&mut self, now: Instant) -> bool {
-        let go_on = self.until.is_some_and(|u| now < u);
+    /// Whether to look again at `now`, with the setting `on` or not: no once the watch is over or
+    /// the setting is off, when the thread stops.
+    pub fn on_look(&mut self, now: Instant, on: bool) -> bool {
+        let go_on = on && self.until.is_some_and(|u| now < u);
         if !go_on {
             (self.until, self.looking) = (None, false);
         }
@@ -181,10 +204,15 @@ fn app_name() -> String {
     exe.ancestors().find_map(|p| p.file_name()?.to_str()?.strip_suffix(".app").map(str::to_string)).unwrap_or_else(|| "Codealong".into())
 }
 
-/// Looks for the prompt until the watch is over.
+/// Whether `[browser] allow_own_connections` is on now.
+fn turned_on() -> bool {
+    crate::config::current().is_ok_and(|c| c.browser.allow_own_connections)
+}
+
+/// Looks for the prompt until the watch is over, or the setting is turned off.
 fn look(engine: &Handle) {
     let mut left: Option<String> = None;
-    while watching().on_look(Instant::now()) {
+    while watching().on_look(Instant::now(), turned_on()) {
         let wait = match look_once() {
             Ok(Some(Ok(from))) => {
                 eprintln!("Allowed Chrome's remote debugging for Codealong's chrome-devtools-mcp (process {from:?}).");
@@ -217,6 +245,10 @@ fn look_once() -> anyhow::Result<Option<Result<Vec<u32>, String>>> {
     let Some(chrome) = crate::procs::sockets_on(port).into_iter().find(|s| s.listening).map(|s| s.pid) else { return Ok(None) };
     let mut verdict = Err(String::new());
     let pressed = accessibility::press_on_sheet(chrome, HEADING, ALLOW, || {
+        if !turned_on() {
+            verdict = Err("allow_own_connections is off".into());
+            return false;
+        }
         // As they are with the prompt shown: the connection it asks about is open.
         let listed = crate::procs::list(PS_WAIT);
         verdict = ours(port, &crate::procs::sockets_on(port), &listed.lines);
@@ -255,6 +287,8 @@ mod tests {
         assert!(is_relay("/Users/me/.local/bin/codealong browser mcp"));
         assert!(is_relay("/Applications/Codealong Dev.app/Contents/MacOS/codealong browser mcp -- --isolated"));
         assert!(is_relay("codealong browser mcp"));
+        // As `ps -o command=` prints the one install.rs writes.
+        assert!(is_relay("/Users/me/.local/bin/codealong browser mcp\n"));
         assert!(!is_relay("/usr/local/bin/notcodealong browser mcp"));
         assert!(!is_relay("codealong browser mcpx"));
         assert!(!is_relay("codealong browser"));
@@ -272,7 +306,9 @@ mod tests {
         // A script of yours connected too: the prompt may be for it.
         let mut with_script = relays.clone();
         with_script.extend([socket(4775, "127.0.0.1:9222", "127.0.0.1:50001"), socket(500, "127.0.0.1:50001", "127.0.0.1:9222")]);
-        assert!(ours(9222, &with_script, &procs()).unwrap_err().contains("process 500 (node /Users/me/projects/atlas/scrape.js)"));
+        let why = ours(9222, &with_script, &procs()).unwrap_err();
+        assert!(why.contains("process 500 (node)"), "{why}");
+        assert!(!why.contains("scrape.js"), "its arguments are left out: {why}");
 
         // One whose other end isn't to be seen: another user's process.
         let mut unseen = relays.clone();
@@ -292,15 +328,25 @@ mod tests {
         assert_eq!(ours(9222, &v6, &procs()), Ok(vec![42119]));
     }
 
-    /// A relay found further up than chrome-devtools-mcp ever is doesn't count, and a loop in
-    /// the listing ends.
+    /// Only chrome-devtools-mcp counts, under a relay no further up than it ever is: not
+    /// another process the relay's children started, and a loop in the listing ends.
     #[test]
-    fn a_relay_is_looked_for_a_few_levels_up() {
+    fn only_chrome_devtools_mcp_under_a_relay_counts() {
+        assert!(started_by_relay(42119, &procs()));
+        let mut under = procs();
+        under.push(line(700, 42084, "/bin/sh -c curl http://127.0.0.1:9222/json"));
+        under.push(line(701, 31611, "node /Users/me/projects/atlas/scrape.js"));
+        under.push(line(702, 31611, "node /Users/me/.npm/_npx/c0b2/node_modules/chrome-devtools-mcp/build/src/index.js --autoConnect"));
+        assert!(!started_by_relay(700, &under), "another of the relay's descendants");
+        assert!(!started_by_relay(701, &under));
+        assert!(started_by_relay(702, &under), "node running chrome-devtools-mcp's package");
+        assert!(!started_by_relay(500, &under), "one no relay started");
         let mut deep: Vec<PsLine> = vec![line(10, 1, "codealong browser mcp")];
         deep.extend((11..=20).map(|p| line(p, p - 1, "sh")));
-        assert!(started_by_relay(12, &deep));
-        assert!(!started_by_relay(20, &deep));
-        assert!(!started_by_relay(7, &[line(7, 8, "a"), line(8, 7, "b")]));
+        deep.extend([line(21, 11, "chrome-devtools-mcp"), line(22, 20, "chrome-devtools-mcp")]);
+        assert!(started_by_relay(21, &deep));
+        assert!(!started_by_relay(22, &deep), "too far down");
+        assert!(!started_by_relay(7, &[line(7, 8, "chrome-devtools-mcp"), line(8, 7, "b")]));
     }
 
     /// A watch lasts `WATCH` from the last ask, one thread looking; once over, the next ask
@@ -311,10 +357,14 @@ mod tests {
         let mut w = Watch::default();
         assert!(w.on_asked(t0));
         assert!(!w.on_asked(t0 + Duration::from_secs(10)), "one thread looks");
-        assert!(w.on_look(t0 + WATCH + Duration::from_secs(5)));
-        assert!(!w.on_look(t0 + WATCH + Duration::from_secs(10)));
+        assert!(w.on_look(t0 + WATCH + Duration::from_secs(5), true));
+        assert!(!w.on_look(t0 + WATCH + Duration::from_secs(10), true));
         assert!(w.on_asked(t0 + WATCH + Duration::from_secs(11)), "the thread stopped");
         w.on_lost();
         assert!(w.on_asked(t0 + WATCH + Duration::from_secs(12)), "a thread that panicked is started again");
+        // Turned off during a watch, the thread stops at its next look, and the next ask starts
+        // another.
+        assert!(!w.on_look(t0 + WATCH + Duration::from_secs(13), false));
+        assert!(w.on_asked(t0 + WATCH + Duration::from_secs(14)));
     }
 }
