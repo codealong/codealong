@@ -81,13 +81,17 @@ pub(super) fn start_mode(ag: &Agent, id: &str, answer: Value) -> Result<Value> {
 
 /// Puts session `key` (`id`), just picked up (`answer`) and its options published, in its start
 /// mode (`start_mode_for`) and, with no model asked for (`asked`), back on the model it ran on
-/// (`put_back_on`). Returns what `start_mode_for` does.
+/// (`put_back_on`). Returns what `start_mode_for` does, the answer listing the options as they
+/// stand once it's back on that model: they're published again after, with an older sequence,
+/// and the options it was picked up with would bring back an option the model it's back on
+/// doesn't have (`merge_options`: a level, put back on a model without levels).
 pub(super) fn picked_up(ag: &Agent, key: &str, id: &str, answer: Value, gate: &SwitchGate<'_>, meta: Option<(Arc<ConfigOwner>, u64)>, asked: Option<&str>) -> Result<(Value, Option<u64>)> {
-    let started = start_mode_for(ag, key, id, answer, gate)?;
-    if let Some(model) = asked.is_none().then(|| resumed_model(ag, id)).flatten() {
-        put_back_on(ag, key, id, meta, &model);
+    let (mut answer, mode_seq) = start_mode_for(ag, key, id, answer, gate)?;
+    let back_on = asked.is_none().then(|| resumed_model(ag, id)).flatten().and_then(|model| put_back_on(ag, key, id, meta, &model));
+    if let (Some(options), Some(o)) = (back_on, answer.as_object_mut()) {
+        o.insert("configOptions".into(), options);
     }
-    Ok(started)
+    Ok((answer, mode_seq))
 }
 
 /// The model `ag` puts session `id` back on as it picks it up with none asked for, where its
@@ -103,20 +107,23 @@ fn resumed_model(ag: &Agent, id: &str) -> Option<String> {
 /// sequence, and a switch asked for meanwhile comes after (`apply_inherited_before_prompt`). One
 /// picked up on no model is put on it once its agent lists models (`NoModel::asked`), and one
 /// that can't go back on it goes on with what its agent picked it up on, as it did before.
-fn put_back_on(ag: &Agent, key: &str, id: &str, meta: Option<(Arc<ConfigOwner>, u64)>, model: &str) {
-    let Some((harness, _)) = &ag.who else { return };
+/// Returns its options after, when it was put back on it.
+fn put_back_on(ag: &Agent, key: &str, id: &str, meta: Option<(Arc<ConfigOwner>, u64)>, model: &str) -> Option<Value> {
+    let (harness, _) = ag.who.as_ref()?;
     let on = {
         let mut st = state();
-        let Some(h) = st.sessions.get_mut(key) else { return };
+        let h = st.sessions.get_mut(key)?;
         if let Some(none) = h.no_model.as_mut() {
             none.asked.get_or_insert_with(|| model.to_string());
         }
         h.options.clone()
     };
     if lists_no_model(&on) || active_model(&on, *harness).as_deref() == Some(model) {
-        return;
+        return None;
     }
     if let Err(e) = tune_adopted(ag, key, id, meta, None, Some(model), None) {
         eprintln!("codealong: couldn't put {key} back on {model} as it was picked up: {e:#}");
+        return None;
     }
+    state().sessions.get(key).map(|h| h.options.clone()).filter(|now| active_model(now, *harness).as_deref() == Some(model))
 }
