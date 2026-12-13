@@ -2,6 +2,7 @@
 //! `elicitation/create`, `$/cancel_request`), and the user's answers (`pending`, `answer`,
 //! `answer_form`, `reply_to`).
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use anyhow::{anyhow, bail, Result};
@@ -120,12 +121,71 @@ pub fn form_instance(key: &str, id: &str) -> Option<i64> {
 /// How a plan to approve reads, as Claude Code's own does in a terminal (`claude::transcript::PLAN`).
 pub(super) const PLAN: &str = "Plan";
 
+/// The tool calls of a session under way, as their agent announced them, by `toolCallId`: what
+/// its `tool_call` said of each, and each `tool_call_update` since, until one says it's completed
+/// or failed. A permission request's `toolCall` is an update to a call its agent may have
+/// announced already, and codex-acp 2.14.1 asks to approve an MCP tool's call with the call's id
+/// alone (`ElicitationReporter.permission`), its title and arguments only in the `tool_call`, so
+/// `on_permission` fills in what a request leaves out from here (`fill`).
+#[derive(Clone, Debug, Default)]
+pub(super) struct Calls(HashMap<String, Value>);
+
+/// What a call's announcement says that a permission request for it may leave out.
+const ANNOUNCED: [&str; 3] = ["title", "name", "rawInput"];
+
+/// Whether a call's field says nothing: missing, null or empty (codex-acp announces a call with
+/// no title as `title: ""`).
+fn blank(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => true,
+        Some(Value::String(s)) => s.is_empty(),
+        Some(Value::Object(o)) => o.is_empty(),
+        Some(_) => false,
+    }
+}
+
+impl Calls {
+    /// Takes in what a `tool_call` or `tool_call_update` says of its call, and lets the call go
+    /// once it's over, which it says.
+    pub(super) fn on_update(&mut self, u: &Value) -> bool {
+        let over = matches!(u.get("status").and_then(Value::as_str), Some("completed" | "failed"));
+        let Some(id) = u.get("toolCallId").and_then(Value::as_str) else { return over };
+        if over {
+            self.0.remove(id);
+        } else {
+            let known = self.0.entry(id.to_string()).or_insert_with(|| json!({}));
+            for field in ANNOUNCED.into_iter().filter(|f| !blank(u.get(*f))) {
+                known[field] = u[field].clone();
+            }
+        }
+        over
+    }
+
+    /// A permission request's `call`, with what it leaves out that its announcement said.
+    fn fill(&self, call: &Value) -> Value {
+        let known = call.get("toolCallId").and_then(Value::as_str).and_then(|id| self.0.get(id));
+        let mut call = call.clone();
+        if let (Some(known), Some(fields)) = (known, call.as_object_mut()) {
+            for field in ANNOUNCED.into_iter().filter(|f| !blank(known.get(*f))) {
+                if blank(fields.get(field)) {
+                    fields.insert(field.into(), known[field].clone());
+                }
+            }
+        }
+        call
+    }
+}
+
 pub(super) fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params: &Value) {
     let Some(key) = session_key(account, link, params) else {
         let _ = link.respond(&rpc, json!({ "outcome": { "outcome": "cancelled" } }));
         return;
     };
-    let call = params.get("toolCall").unwrap_or(&Value::Null);
+    let call = &{
+        let asked = params.get("toolCall").unwrap_or(&Value::Null);
+        let st = state();
+        st.sessions.get(&key).map_or_else(|| asked.clone(), |h| h.calls.fill(asked))
+    };
     let title = call.get("title").and_then(Value::as_str).unwrap_or("A tool call");
     let name = call.get("name").and_then(Value::as_str).or_else(|| call.pointer("/_meta/claudeCode/toolName").and_then(Value::as_str));
     let raw = call.get("rawInput").filter(|v| !v.is_null() && v.as_object().map_or(true, |o| !o.is_empty()));

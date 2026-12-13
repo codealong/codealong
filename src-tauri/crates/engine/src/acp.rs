@@ -219,6 +219,7 @@ struct Hosted {
     replaying: bool,
     text: String,
     tool: Option<String>,
+    calls: permissions::Calls,
     /// Why the last turn failed, when it did.
     error: Option<String>,
     /// Its config options as the agent last listed them (`configOptions`), for switching its model.
@@ -715,8 +716,7 @@ fn on_update(account: &str, link: &rpc::Link, params: &Value) {
             }
             "tool_call" | "tool_call_update" => {
                 h.text.clear();
-                let status = u.get("status").and_then(Value::as_str);
-                if matches!(status, Some("completed") | Some("failed")) {
+                if h.calls.on_update(u) {
                     h.tool = None;
                     denied::on_call_over(&key, u);
                 } else if let Some(title) = u.get("title").and_then(Value::as_str) {
@@ -1433,7 +1433,7 @@ fn begin(h: &mut Hosted) -> Claim {
     h.not_cut_off = None;
     h.carry_on_aborted = false;
     h.text.clear();
-    h.tool = None;
+    (h.tool, h.calls) = (None, Default::default());
     turn
 }
 
@@ -1517,7 +1517,7 @@ fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool
     let (cut_mid_work, paused_cut) = (cut && h.permissions.is_empty() && !turn.is_cancelled(), cut && !(h.permissions.is_empty() && !turn.is_cancelled()));
     if cut_mid_work { (h.cut_off, h.cut_off_shown, h.not_cut_off, h.claimed_cut, h.claimed_cut_turn) = (began, None, None, None, None); } else if paused_cut { h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now))); }
     if cut { (h.pending_model, h.pending_effort, h.inherited_switch, h.succeeded_switch, h.after_prompt_switch, h.inherited_applying) = (None, None, (None, None), (None, None), None, false); }
-    (h.prompt_id, h.tool, h.recovering_cut, h.carry_on_aborted, h.unflushed_pause) = (None, None, None, false, None);
+    (h.prompt_id, h.tool, h.calls, h.recovering_cut, h.carry_on_aborted, h.unflushed_pause) = (None, None, Default::default(), None, false, None);
     permissions::clear_for_turn(h, turn, cut);
     h.text.clear();
     h.error = match r {
@@ -5041,6 +5041,52 @@ done"#
             }),
         );
         assert_eq!(pending(&key).unwrap().input.as_deref(), Some(crate::transcript::clip_input(&long).as_str()));
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// codex-acp 2.14.1 announces an MCP tool's call with its title and arguments, and then asks to
+    /// approve it with only the call's id: the card reads what the announcement said, as long as
+    /// the call is under way, and what the request says itself comes first.
+    #[test]
+    fn on_permission_fills_a_call_asked_by_its_id_from_its_announcement() {
+        let dir = store::test_dir("acp-mcp-perm");
+        let account = "test-adapter-mcp-perm";
+        let key = key_of(Harness::Codex, account, "s1");
+        state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, ..Default::default() });
+        let ag = stand_in(account, "while IFS= read -r _; do :; done", &dir);
+        let link = ag.client.link();
+        let input = json!({ "server": "kestrel", "tool": "eval", "arguments": { "code": "1 + 1", "title": "Add" } });
+        let update = |kind: &str, status: &str| {
+            let call = json!({ "sessionUpdate": kind, "toolCallId": "call_mcp", "title": "kestrel: eval", "kind": "execute", "status": status, "rawInput": input });
+            json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "s1", "update": call } })
+        };
+        let ask = |id: &str, call: Value| {
+            let options = json!([{ "optionId": "approved", "name": "Allow", "kind": "allow_once" }, { "optionId": "decline", "name": "Deny", "kind": "reject_once" }]);
+            json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": { "sessionId": "s1", "toolCall": call, "options": options } })
+        };
+        let by_id = json!({ "toolCallId": "call_mcp", "kind": "execute", "status": "pending" });
+
+        hear(account, &link, &update("tool_call", "in_progress"));
+        hear(account, &link, &ask("1", by_id.clone()));
+        let p = pending(&key).expect("pending permission");
+        assert_eq!((p.id.as_str(), p.label.as_str()), ("call_mcp", "kestrel: eval"));
+        assert_eq!(p.input, Some(serde_json::to_string_pretty(&input).unwrap()));
+
+        // What the request says of its call itself is what's shown.
+        state().sessions.get_mut(&key).unwrap().permissions.clear();
+        hear(account, &link, &ask("2", json!({ "toolCallId": "call_mcp", "title": "Run kestrel?", "rawInput": { "command": "eval" } })));
+        let p = pending(&key).unwrap();
+        assert_eq!((p.label.as_str(), p.input.as_deref()), ("Run kestrel?", Some("eval")));
+
+        // Once the call is over it's let go: a request about it reads as one about a call unknown.
+        state().sessions.get_mut(&key).unwrap().permissions.clear();
+        hear(account, &link, &update("tool_call_update", "completed"));
+        hear(account, &link, &ask("3", by_id));
+        let p = pending(&key).unwrap();
+        assert_eq!((p.label.as_str(), p.input.as_deref()), ("A tool call", None));
+
         state().sessions.remove(&key);
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);

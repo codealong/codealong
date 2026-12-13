@@ -199,7 +199,11 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   as a steered cancellation message, or `"accept"` when idle as a detached turn); `acp/permissions.rs`
   `on_form` refuses those with JSON-RPC `-32601` so `codex-acp` closes them silently and Codealong
   keeps handling async questions via `codex/aside.rs` + `actions/aside.rs`. A `session/prompt`
-  during a turn starts a new turn rather than steering.
+  during a turn starts a new turn rather than steering. 2.14.1 asks to approve an MCP tool's call
+  with only the call's id (`toolCall: {toolCallId, kind: "execute", status: "pending"}`; its title
+  `<server>: <tool>` and `rawInput` `{server, tool, arguments}` only in the `tool_call` that
+  announced it, "Run MCP tool?" only in a v2 client's `_meta.permission_prompt`), so Codealong
+  fills it in from the announced call (`acp/permissions.rs` `Calls`).
 - `opencode acp` (built in) is a client of OpenCode's service; its ids are the `ses_…` rows.
   Where it's installed and the PATH it gets: `acp.rs` (`adapter_path`).
 - `agy acp` (built in, checked on `agy` 1.5.14–1.5.15, 2026-11-22/23; `antigravity/mod.rs`
