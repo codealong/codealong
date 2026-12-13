@@ -254,14 +254,7 @@ pub fn check_with(cfg: &Config, efforts_of: impl Fn(&AccountCfg) -> &'static [(&
         return Err("A scan folder is empty.".into());
     }
     if let Some(target) = &cfg.apps.session_target {
-        if target.name.trim().is_empty() || !expand(&target.socket).is_absolute() || target.accounts.is_empty() {
-            return Err("[apps.session_target] needs a name, an absolute socket path and at least one account.".into());
-        }
-        for name in &target.accounts {
-            if !cfg.accounts.iter().any(|a| a.name == *name) {
-                return Err(format!("[apps.session_target] has no matching account for {name:?}."));
-            }
-        }
+        target.check(&cfg.accounts)?;
     }
     let browser = cfg.apps.browser.trim();
     if !browser.is_empty() && crate::chrome::Browser::from_id(browser).is_none() {
@@ -377,3 +370,18 @@ pub fn check_sounds(sounds: &SoundsCfg) -> std::result::Result<(), String> {
     Ok(())
 }
 
+
+impl super::SessionTargetCfg {
+    /// A hand-edited file can be loaded without a Settings save or a config check.
+    pub fn check(&self, accounts: &[AccountCfg]) -> Result<(), String> {
+        if self.name.trim().is_empty() || !expand(&self.socket).is_absolute() || self.accounts.is_empty() {
+            return Err("[apps.session_target] needs a name, an absolute socket path and at least one account.".into());
+        }
+        for name in &self.accounts {
+            if !accounts.iter().any(|a| a.name == *name) {
+                return Err(format!("[apps.session_target] has no matching account for {name:?}."));
+            }
+        }
+        Ok(())
+    }
+}

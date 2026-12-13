@@ -1161,6 +1161,14 @@ fn tunes(adapter: &dyn Adapter, place: Place, resuming: bool) -> bool {
         }
 }
 
+/// A local session target takes the same model names and effort levels as a command-line
+/// start, including a configured default brought to the nearest level its model supports.
+pub fn app_tuning<'a>(cfg: &'a Config, account: &'a AccountCfg, model: Option<&'a str>, effort: Option<&'a str>) -> Result<(Option<&'a str>, Option<&'a str>)> {
+    let adapter = adapter_of(account);
+    let (model, effort) = tuning(adapter, Place::Terminal, false, model, effort.or_else(|| cfg.default_effort_for(account)))?;
+    Ok((model, effort.map(|level| adapter.effort_for(account, model, level))))
+}
+
 /// The model and effort asked for, where `place` takes them (`tunes`); elsewhere they're left
 /// out. One the harness doesn't take is an error.
 fn tuning<'a>(adapter: &dyn Adapter, place: Place, resuming: bool, model: Option<&'a str>, effort: Option<&'a str>) -> Result<(Option<&'a str>, Option<&'a str>)> {

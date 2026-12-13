@@ -786,7 +786,7 @@ export function Quick() {
     opener,
     choiceForAgent,
     noteDone,
-  });
+  }, opensNow);
   startRef.current = start;
 
   const listenToIt = () =>
