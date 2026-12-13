@@ -5252,13 +5252,19 @@ done"#
         std::fs::create_dir_all(&app_home).unwrap();
         let listed = |level: &str| {
             json!([
-                { "id": "model", "category": "model", "currentValue": "gemini-4-neon", "options": [{ "value": "gemini-4-neon" }] },
+                { "id": "model", "category": "model", "currentValue": "gemini-4-neon", "options": [{ "value": "gemini-4-neon" }, { "value": "gemini-pro-orchestrator-neon" }] },
                 { "id": "thought_level", "category": "thought_level", "currentValue": level, "options": [{ "value": "high" }, { "value": "xhigh" }] },
                 { "id": "mode", "category": "mode", "currentValue": "default", "options": [{ "value": "default" }] },
             ])
         };
         std::fs::write(dir.join("high"), listed("high").to_string()).unwrap();
         std::fs::write(dir.join("xhigh"), listed("xhigh").to_string()).unwrap();
+        // A model without levels lists none.
+        let levelless = json!([
+            { "id": "model", "category": "model", "currentValue": "gemini-pro-orchestrator-neon", "options": [{ "value": "gemini-4-neon" }, { "value": "gemini-pro-orchestrator-neon" }] },
+            { "id": "mode", "category": "mode", "currentValue": "default", "options": [{ "value": "default" }] },
+        ]);
+        std::fs::write(dir.join("levelless"), levelless.to_string()).unwrap();
         let answer = |file: &str| format!(r#"echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":$(cat '{}')}}}}""#, dir.join(file).display());
         // It picks each session up on high, whatever it ran on.
         let script = [
@@ -5266,6 +5272,7 @@ done"#
             format!(r#"*'"method":"session/resume"'*) {};;"#, answer("high")),
             format!(r#"*'"configId":"thought_level"'*'"value":"xhigh"'*) {};;"#, answer("xhigh")),
             format!(r#"*'"configId":"thought_level"'*'"value":"high"'*) {};;"#, answer("high")),
+            format!(r#"*'"configId":"model"'*'"value":"gemini-pro-orchestrator-neon"'*) {};;"#, answer("levelless")),
             r#"*'"method":"session/prompt"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}";; esac; done"#.to_string(),
         ]
         .join(" ");
@@ -5322,11 +5329,19 @@ done"#
         assert_eq!(said()[5..], ["session/resume s3", "session/set_config_option s3 thought_level xhigh", "session/set_config_option s3 thought_level high", "session/prompt s3 Third"]);
         assert_eq!(model_of(&key).as_deref(), Some("gemini-4-neon-high"));
 
+        // Back on a model without levels, it's on that alone: the options it was picked up with,
+        // older, don't bring their level back.
+        let key = out("s5", "gemini-pro-orchestrator-neon");
+        assert_eq!(send(&a, &key, "Fourth", None).unwrap().message, "Sent.");
+        wait_until("the fourth turn to end", 10, || state().sessions[&key].loaded && !state().sessions[&key].running);
+        assert_eq!(said()[9..], ["session/resume s5", "session/set_config_option s5 model gemini-pro-orchestrator-neon", "session/prompt s5 Fourth"]);
+        assert_eq!(model_of(&key).as_deref(), Some("gemini-pro-orchestrator-neon"));
+
         // Taken on with a model asked for, it goes on that one rather than the one it ran on.
         crate::antigravity::record_turn_model(&cli_home, "s4", "gemini-4-neon-xhigh");
         let key = adopt(&a, "s4", &dir, "", Some("gemini-4-neon-high"), None).unwrap();
         keys.push(key.clone());
-        assert!(!said()[9..].iter().any(|l| l.contains("xhigh")), "{:?}", said());
+        assert!(!said()[12..].iter().any(|l| l.contains("xhigh")), "{:?}", said());
         assert_eq!(model_of(&key).as_deref(), Some("gemini-4-neon-high"));
 
         for key in keys {
