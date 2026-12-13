@@ -17,6 +17,7 @@ pub use codealong_terminals as terminals;
 pub use codealong_terminals::runner as terminal_runner;
 
 mod accountpoll;
+mod paging;
 mod acp;
 mod actions;
 mod analytics;

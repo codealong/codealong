@@ -138,6 +138,8 @@ pub enum Request {
         #[serde(default)]
         group: Option<String>,
     },
+    /// Ask the local user's pager for attention. Only the socket can identify the caller.
+    Page { note: Option<String>, check: bool },
     /// The pages a session's `codealong browser mcp` drove, as it has them now (devtools.rs). The
     /// session is found as `AccountCheck`'s is, by the process at the socket's other end (`pid`
     /// where the OS doesn't say), else `session_var`; else the `session` a reply named before,
@@ -1276,6 +1278,9 @@ where
             }
         }
         // By the process at the other end, which the asker can't make up, where the OS says.
+        Ok(Request::Page { note, check }) => {
+            Dispatch::Reply(answered(crate::paging::request(&ctx.engine, crate::os::sock::peer_pid(out), note.as_deref(), check).map_err(crate::util::words)))
+        }
         Ok(Request::AccountCheck { pid, args, session_var, group }) => {
             let pid = crate::os::sock::peer_pid(out).unwrap_or(pid);
             Dispatch::Reply(answered(crate::cli::account_check_on(&ctx.engine, pid, &args, session_var.as_deref(), group.as_deref())))
@@ -1524,6 +1529,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
         },
         Request::Accounts => answered(engine.accounts_as_kept().map_err(crate::util::words)),
         // `connection` answers it by the socket's own process; this is for an asker with none.
+        Request::Page { .. } => Reply::err("Paging requires a verified socket caller."),
         Request::AccountCheck { pid, args, session_var, group } => answered(crate::cli::account_check_on(engine, pid, &args, session_var.as_deref(), group.as_deref())),
         Request::BrowserPages { pid, session_var, instance, pages, session, call } => answered(crate::cli::browser_pages_on(engine, pid, session_var.as_deref(), &instance, pages, session.as_deref(), call.as_ref())),
         Request::Start { spec } => answered(crate::start::start_here(engine, &spec).map_err(crate::util::words)),

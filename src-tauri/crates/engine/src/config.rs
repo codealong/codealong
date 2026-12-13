@@ -71,6 +71,9 @@ pub struct Config {
     pub routing: RoutingCfg,
     #[serde(default)]
     pub sessions: SessionsCfg,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub paging: Option<PagingCfg>,
     #[serde(default)]
     pub reviews: ReviewsCfg,
     #[serde(default)]
@@ -101,6 +104,18 @@ pub struct Config {
     pub experiments: BTreeMap<String, crate::experiments::PresetCfg>,
 }
 
+/// The sessions that may interrupt you. Pushover's keys and the device they address stay
+/// together in the OS secret store, outside the settings the app and agents read.
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(default, deny_unknown_fields)]
+pub struct PagingCfg {
+    pub enabled: bool,
+    pub allow: Vec<String>,
+    pub include_note: bool,
+    pub session_link: bool,
+}
+
 impl Default for Config {
     fn default() -> Self {
         Config {
@@ -121,6 +136,7 @@ impl Default for Config {
             limits: LimitsCfg::default(),
             routing: RoutingCfg::default(),
             sessions: SessionsCfg::default(),
+            paging: None,
             reviews: ReviewsCfg::default(),
             pull_requests: PullRequestsCfg::default(),
             repos: BTreeMap::new(),
@@ -1349,6 +1365,7 @@ mod tests {
                     ..RoutingGroupCfg::default()
                 }],
             },
+            paging: Some(PagingCfg { enabled: true, allow: vec!["bot:nightly".into()], include_note: false, session_link: true }),
             sessions: SessionsCfg { block_flagged_sessions: false, continue_after_network_error: false, continue_after_sign_in: false, continue_after_restart: false, resume_for_sessions_it_started: false, resume_for_any_session: false, resume_for_pr_news: false, live_replies: true, hibernate_after: 0, keep_done_worktrees: 7, show_started: false, agent_move: AgentMove::Move },
             reviews: ReviewsCfg { auto: true, account: "claude".into(), model: "opus".into(), effort: String::new(), other_harness: true, drafts: true, prompt: "Start two subagents.\nThen combine their findings.".into(), start: ReviewStart::Codealong, post: ReviewPost::None, submit: ReviewSubmit::Approve, auto_approve: false, reviewers: Vec::new(), verify: true, verify_account: String::new(), verify_model: String::new(), own: OwnReviewsCfg::default(), team_instructions: String::new(), never_submit: Vec::new() },
             pull_requests: PullRequestsCfg { nudge_by_default: true, nudge_about: NudgeAbout::FeedbackAndChecks, triage_nudges: true, nudge_bots: Vec::new(), rerequest_after_fixes: false, reviews_first: true },
@@ -1785,6 +1802,7 @@ mod tests {
             limits: LimitsCfg::default(),
             routing: RoutingCfg::default(),
             sessions: SessionsCfg::default(),
+            paging: None,
             reviews: ReviewsCfg::default(),
             pull_requests: PullRequestsCfg::default(),
             repos: BTreeMap::new(),
@@ -1813,6 +1831,21 @@ mod tests {
         // Back to suggesting keeps the table, the value changed in place.
         assert!(with_config(&out, &full()).unwrap().contains("[limits]\nwhen_hit = \"suggest\""));
         assert!(parse(&"[limits]\nwhen_hit = \"wait\"\n".to_string()).is_err());
+    }
+
+    #[test]
+    fn paging_is_opt_in_and_settings_keep_the_grants_and_privacy_choices() {
+        let old = render(&full());
+        assert!(!old.contains("[paging]"));
+        let off = parse("[paging]\nallow = [\"bot:nightly\"]\n").unwrap().paging.unwrap();
+        assert!(!off.enabled && !off.include_note && !off.session_link);
+        let on = PagingCfg { enabled: true, include_note: true, ..off };
+        let cfg = Config { paging: Some(on.clone()), ..full() };
+        let text = with_config(&old, &cfg).unwrap();
+        assert_eq!(parse(&text).unwrap().paging, Some(on));
+        let off = Config { paging: Some(PagingCfg::default()), ..cfg };
+        assert_eq!(parse(&with_config(&text, &off).unwrap()).unwrap().paging, off.paging);
+        assert!(parse("[paging]\ntoken = \"keep this out of settings\"").is_err());
     }
 
     #[test]

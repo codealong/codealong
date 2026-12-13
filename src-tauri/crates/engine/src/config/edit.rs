@@ -474,6 +474,17 @@ pub fn save_text_with(text: &str, efforts_of: impl Fn(&AccountCfg) -> &'static [
 }
 
 
+fn set_paging(doc: &mut toml_edit::DocumentMut, paging: Option<&super::PagingCfg>) {
+    use toml_edit::{Array, Value};
+    let Some(p) = paging else { return };
+    ensure_table(doc, "paging", "# Allow only these session keys, bot:<slug> or schedule:<id> to page you through Pushover.\n");
+    let t = &mut doc["paging"];
+    set_value(&mut t["enabled"], Value::from(p.enabled));
+    set_value(&mut t["allow"], Value::Array(Array::from_iter(p.allow.iter().map(String::as_str))));
+    set_value(&mut t["include_note"], Value::from(p.include_note));
+    set_value(&mut t["session_link"], Value::from(p.session_link));
+}
+
 /// `text` with every setting set to `cfg`'s, each in its place; tables the file doesn't have
 /// yet are added, commented as a new file would be.
 pub fn with_config(text: &str, cfg: &Config) -> Result<String> {
@@ -629,6 +640,7 @@ pub fn with_config(text: &str, cfg: &Config) -> Result<String> {
     }
 
     set_routing(&mut doc, &cfg.routing);
+    set_paging(&mut doc, cfg.paging.as_ref());
 
     // Like [updates]: only a file that has the table or turns one of these off gets it.
     if cfg.sessions != SessionsCfg::default() || doc.get("sessions").is_some() {
@@ -1402,6 +1414,9 @@ pub fn render(cfg: &Config) -> String {
         set_routing(&mut routing, &cfg.routing);
         s.push_str(&routing.to_string());
     }
+    let mut paging = toml_edit::DocumentMut::new();
+    set_paging(&mut paging, cfg.paging.as_ref());
+    s.push_str(&paging.to_string());
     if cfg.sessions != SessionsCfg::default() {
         s.push('\n');
         s.push_str(SESSIONS_COMMENT);

@@ -97,7 +97,7 @@ use self::whoami::*;
 use self::worktree::*;
 pub(crate) use self::account::account_check_on;
 pub(crate) use self::browser::browser_pages_on;
-pub(crate) use self::whoami::caller_session_for_pid;
+pub(crate) use self::whoami::{caller_session_for_pid, paging_caller};
 
 const ABOUT: &str = "Codealong from the command line: the todo list, every agent session on this machine, the worktrees they run in, and the accounts they run on.";
 const LONG_ABOUT: &str = "Codealong from the command line: the todo list, every agent session on this machine, the worktrees they run in, and the accounts they run on.
@@ -420,6 +420,18 @@ enum SessionCmd {
     },
     /// Move a session to the top of what waits on your user, as Move to top in its menu in Codealong does: the notch, the waiting window, the floating bar and the next key in every window go to it first, after any your user moved there themselves, until they send it something or mark its finished turn seen. One that's running is first once its turn ends; one whose turn they already saw waits on them again. Keep it for what other work waits on or what can't wait (a deploy held up, a PR others are blocked behind), a few at a time, and say why in --note, which shows on it with your session's name. Turned down for one your user moved there themselves (theirs to undo), while it's snoozed, and after your user moves it back to its place, until it's sent something or its status changes. --lower moves back one an agent moved. A session on another device is moved on its machine.
     Raise(RaiseArgs),
+    /// Page your user through Pushover from your own live session, only when they asked you to interrupt them. Repeats every 30 seconds for up to five minutes until acknowledged. Requires the local server, a caller it can identify by process and explicit permission in [paging]. Never enable paging or put yourself on the allow list.
+    Page {
+        /// Only the calling session can page.
+        #[arg(value_parser = ["me"])]
+        key: String,
+        /// A short, non-sensitive reason. Sent only with [paging] include_note, never from a boundary group.
+        #[arg(long)]
+        note: Option<String>,
+        /// Check permission and whether keys are stored, without contacting Pushover or ringing.
+        #[arg(long)]
+        check: bool,
+    },
     /// Set the emblem a session shows beside its title wherever it shows (its rows and header, the floating bar, the notch, cards, your other devices): any emoji (--emoji), a picture file (--picture), or a picture drawn now from words (--draw); --reset puts back the one Codealong gives it. One set here stays whatever kind of emblem Settings › Appearance has on, and with emblems off: nothing Codealong picks or draws later, nor a schedule's, takes its place until it's reset or set again. A helper shows the emblem of the session it works for until it's given one of its own. A bot's session wears its bot's face: set that with `bot edit --emoji`, `--picture` or `--draw`. With none of these it only says what the session shows. Any session may set any session's, on another of your machines too, as `session rename` may; drawing one for a session on another machine needs remote control on there, since it runs that machine's drawing account. Prints what it shows now.
     Emblem(EmblemArgs),
     /// Name a session where its harness keeps names (Claude Code's /rename, a Codex thread's name, an OpenCode session's title), so the harness shows the name as Codealong does.
@@ -1128,6 +1140,7 @@ fn run(cmd: Cmd, c: &mut Client, json: bool) -> Result<()> {
         Cmd::Session { cmd: SessionCmd::Tag(a) } => session_tag(c, a, json),
         Cmd::Session { cmd: SessionCmd::Label(a) } => session_label(c, a, json),
         Cmd::Session { cmd: SessionCmd::Raise(a) } => session_raise(c, a, json),
+        Cmd::Session { cmd: SessionCmd::Page { note, check, .. } } => session_page(c, note, check, json),
         Cmd::Session { cmd: SessionCmd::Snooze { key, when } } => session_snooze(c, &key, &when, json),
         Cmd::Session { cmd: SessionCmd::Emblem(a) } => session_emblem(c, a, json),
         Cmd::Session { cmd: SessionCmd::Rename { key, name } } => session_act(c, &key, api::SESSION_RENAME, params::Rename { name, ..Default::default() }, json),
@@ -1386,6 +1399,17 @@ mod tests {
     use crate::config::Config;
     use crate::model::Session;
     use crate::todos::{self, Todo, TodoStatus};
+
+    #[test]
+    fn paging_only_asks_for_the_caller_and_never_takes_keys_on_the_command_line() {
+        let page = |args: &[&str]| Cli::try_parse_from([&["codealong", "session", "page"], args].concat()).map(|c| c.cmd);
+        assert!(matches!(page(&["me", "--note", "Look now"]), Ok(Cmd::Session { cmd: SessionCmd::Page { note: Some(n), check: false, .. } }) if n == "Look now"));
+        assert!(matches!(page(&["me", "--check"]), Ok(Cmd::Session { cmd: SessionCmd::Page { check: true, .. } })));
+        assert!(page(&["other"]).is_err());
+        assert!(page(&["me", "--device", "elsewhere"]).is_err());
+        assert!(Cli::try_parse_from(["codealong", "config", "pushover", "--device", "phone"]).is_ok());
+        assert!(Cli::try_parse_from(["codealong", "config", "pushover", "--device", "phone", "--token", "abc"]).is_err());
+    }
 
     #[test]
     fn the_command_line_parses() {

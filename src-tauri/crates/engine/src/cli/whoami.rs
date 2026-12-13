@@ -136,6 +136,13 @@ pub(super) fn by_process_with<'a>(board: &'a Board, extra: impl IntoIterator<Ite
     session_above(chain, &live).or_else(|| hosted_above(chain, &live, |p| procs::environment(p).map(|env| crate::harness::started_under(&env)).unwrap_or_default()))
 }
 
+/// For paging, require a live process match on the server. A session name in an environment
+/// variable alone, or the words of an open tool call, can't authorize an interruption.
+pub(crate) fn paging_caller<'a>(board: &'a Board, extra: impl IntoIterator<Item = &'a Session>, pid: u32) -> Option<String> {
+    let chain = chain_with_refresh(pid, chain_of, procs::refresh_snapshot);
+    by_process_with(board, extra, &chain)
+}
+
 /// Reads `pid`'s process chain, refreshing any cached OS process snapshot once on a miss so a
 /// newly launched CLI isn't rejected due to a stale Windows Toolhelp cache.
 fn chain_with_refresh(pid: u32, mut read: impl FnMut(u32) -> Vec<(u32, String)>, mut refresh: impl FnMut()) -> Vec<(u32, String)> {
