@@ -767,6 +767,33 @@ Your own account listed in `codealong mcp` means a tool you haven't found (Claud
 tools back until a tool search loads them) or one added since your session started, which only a
 new session gets.
 
+## Driving Chrome
+
+With `[browser] devtools_mcp` on, every account's agents have an MCP server named
+`chrome-devtools` (`codealong browser mcp`), Google's Chrome DevTools MCP connected to the Chrome
+your user has open, with its sign-ins. The pages you open or act on show on your session's card.
+Every tab of their profile is in its list, theirs among them: act only on the pages your task is
+about.
+
+Chrome asks your user "Allow remote debugging?" each time a server connects, and doesn't remember
+the answer. With `[browser] allow_own_connections = true` (macOS), Codealong presses Allow itself,
+but only while every connection to Chrome's debugging port comes from a chrome-devtools-mcp that
+`codealong browser mcp` started, so:
+
+- Don't tell your user to click Allow while it's on (`codealong config show` says): your first
+  call waits a moment and goes on.
+- Don't connect anything else to Chrome's debugging port (a script with puppeteer or Playwright,
+  `curl` to `127.0.0.1:9222`): while another program is connected, the prompt is left for your
+  user, yours included.
+- A call that times out after 60 seconds waited on that prompt unanswered. Don't call it in a
+  loop. Tell your user once that Chrome is asking them to allow it, and, with the setting off,
+  that they can have Codealong answer it for its own connections (macOS asks them to give
+  Codealong Accessibility the first time). With it on, the prompt still waits for them until
+  Codealong has Accessibility (a notice, "Chrome's prompt wasn't answered", says so), while
+  their screen is locked, and while another program is connected.
+- A `chrome-devtools` server started before Codealong had this doesn't ask for it: reconnecting
+  the MCP server (`/mcp` in Claude Code) or a new session does.
+
 ## Running a command in your user's terminal
 
 `codealong terminal run <command>` asks your user to run a command in a terminal — Codealong's own
