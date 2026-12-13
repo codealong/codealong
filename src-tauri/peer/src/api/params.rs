@@ -146,6 +146,52 @@ pub struct RunCommand {
     pub fresh: bool,
 }
 
+/// `terminal-watch`: the terminal `id` under the session, watched while `on`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct TerminalWatch {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    pub id: String,
+    pub on: bool,
+}
+
+/// `terminal-input`: what's typed into the terminal `id` under the session, in order, then
+/// `paste`, which `force` sends even where it would run commands as it's pasted.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct TerminalInput {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    pub id: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<crate::terminal::Input>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paste: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub force: bool,
+}
+
+/// `terminal-open`: a new shell under the session, at `size` when the device says one.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct TerminalOpen {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<crate::terminal::Size>,
+}
+
+/// `terminal-resize`: the terminal `id` under the session, at `size`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct TerminalResize {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    pub id: String,
+    pub size: crate::terminal::Size,
+}
+
 /// `session-model`: the model, as its account's list names it (`opus`, `haiku[1m]`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]

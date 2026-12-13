@@ -18,6 +18,8 @@
 //! - `side`: side conversations (`Side`, `SideTurn`, `SideKept`) as devices share and keep them.
 //! - `bots`: a Mac's bots as another device lists them (`BotCard`), and their conversations
 //!   (`BotConversation`, `BotEntry`).
+//! - `terminal`: Codealong's own terminals as another device shows them and types into them: a
+//!   session's terminals, their screens as frames of what changed, and what's typed.
 //! - `client`: a device that only watches: it links, keeps feeds and asks, and answers nothing.
 //!
 //! `fixtures` is the tests' own: the sessions, lanes and scratch folders they build on, which the
@@ -41,5 +43,6 @@ pub mod pr;
 pub mod proto;
 pub mod schedules;
 pub mod side;
+pub mod terminal;
 pub mod usage;
 pub mod wire;

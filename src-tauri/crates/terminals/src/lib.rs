@@ -729,6 +729,12 @@ pub fn resize(id: &str, size: Size) -> Result<(), String> {
     send(id, Msg::Resize(size))
 }
 
+/// Another device's size for a terminal it shows (a phone's), which, unlike a window's, a terminal
+/// opened later doesn't start at: it would be a phone's size in the Mac's drawer.
+pub fn size_for(id: &str, size: Size) -> Result<(), String> {
+    send(id, Msg::Resize(sane(size)))
+}
+
 /// A window's colors for a terminal, which one opened without a window's then starts in.
 pub fn theme(id: &str, theme: Theme) -> Result<(), String> {
     last_given().1 = Some(theme.clone());

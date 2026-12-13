@@ -28,6 +28,7 @@ mod device;
 mod lifecycle;
 mod prompts;
 mod session;
+mod terminals;
 mod todos;
 
 use device::*;
@@ -411,6 +412,13 @@ const REQUESTS: &[Request] = &[
     // its agent asks with `codealong terminal run`, which you allow. Nor another Mac's, where an
     // agent may have asked (`elsewhere`, `run_command`); a phone's is yours, as a window's is.
     Request { name: api::SESSION_RUN, here: run_command, command: run_is_yours, ..ANY },
+    // A session's terminals of Codealong's own, for your phone (actions/terminals.rs): listed and
+    // watched as its conversation is read, and typed into, opened and sized only by you.
+    Request { name: api::SESSION_TERMINALS, here: terminals::session_terminals, ..ANY },
+    Request { name: api::TERMINAL_WATCH, here: terminals::terminal_watch, command: terminals::terminal_is_yours, ..ANY },
+    Request { name: api::TERMINAL_INPUT, here: terminals::terminal_input, command: terminals::terminal_is_yours, ..ANY },
+    Request { name: api::TERMINAL_OPEN, here: terminals::terminal_open, command: terminals::terminal_is_yours, ..ANY },
+    Request { name: api::TERMINAL_RESIZE, here: terminals::terminal_resize, command: terminals::terminal_is_yours, ..ANY },
     // Which blocks with no language get Run, on a device that shows this one's sessions.
     Request { name: api::SHELL_COMMANDS, here: |_, _| to_value(crate::runcode::commands()), ..ANY },
     // A session listens through the microphone and the audio of the Mac it runs on, which are
@@ -750,6 +758,10 @@ fn elsewhere(req: &Request, from: &From) -> Result<(), String> {
     // The other Mac runs a command only for you at its windows or your phone (`run_command`).
     if req.name == api::SESSION_RUN {
         return Err("Run it on the machine the session runs on.".into());
+    }
+    // Nor types into a terminal of its, opens one or sizes one for another Mac (actions/terminals.rs).
+    if matches!(req.name, api::TERMINAL_INPUT | api::TERMINAL_OPEN | api::TERMINAL_RESIZE) {
+        return Err("Type into its terminal on the machine it runs on.".into());
     }
     // The other device would take it as its user's, and not as an agent's, which may mark done
     // only its own session and those it started (agentdone.rs).

@@ -29,6 +29,7 @@ use crate::api::{self, params};
 use crate::feed::Replica;
 use crate::net::{Iroh, Ticket};
 use crate::proto::{self, Msg, VERSION};
+use crate::terminal;
 use crate::wire::Wire;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -62,6 +63,9 @@ const PR_WAIT: Duration = Duration::from_secs(150);
 /// How long an image is given to go one way or the other: a few megabytes, over whatever
 /// connection the phone has.
 const IMAGE_WAIT: Duration = Duration::from_secs(60);
+
+/// The requests about a Mac's terminals, which only a Mac that says `proto::TERMINALS` is asked.
+const TERMINAL_REQUESTS: [&str; 5] = [api::SESSION_TERMINALS, api::TERMINAL_WATCH, api::TERMINAL_INPUT, api::TERMINAL_OPEN, api::TERMINAL_RESIZE];
 
 /// A device this one is linked with, as `devices.json` keeps it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -134,6 +138,9 @@ struct State {
     /// Side conversations of the sessions this device asked about, as each device last said, by
     /// device key.
     sides: HashMap<String, Sides>,
+    /// The screens of the terminals this device watches (`terminal_watch`), by device key, then
+    /// terminal id, kept from the frames each sends (`Msg::Terminal`).
+    terminals: HashMap<String, HashMap<String, terminal::Screen>>,
     cache_dirty: bool,
 }
 
@@ -432,6 +439,9 @@ impl Client {
             if matches!(method, api::TODO_LIST | api::TODO_CHANGE) && !conn.knows.iter().any(|k| k == proto::TODO_LIST) {
                 return Err(format!("Update Codealong on {name} to use Todos."));
             }
+            if TERMINAL_REQUESTS.contains(&method) && !conn.knows.iter().any(|k| k == proto::TERMINALS) {
+                return Err(format!("Update Codealong on {name} to use its terminals from here."));
+            }
             let tx = conn.tx.clone();
             let id = inner.ids.fetch_add(1, Ordering::SeqCst);
             let (s, r) = channel();
@@ -683,6 +693,71 @@ impl Client {
     pub fn stream(&self, device: &str, key: &str) -> Option<api::Stream> {
         let hex = self.key_of(device)?;
         self.0.lock().streams.get(&hex).and_then(|m| m.get(key)).cloned()
+    }
+
+    /// Whether `device` answers the requests about its terminals (`proto::TERMINALS`), as far as
+    /// its connection says: false while it isn't connected.
+    pub fn knows_terminals(&self, device: &str) -> bool {
+        let Some(hex) = self.key_of(device) else { return false };
+        self.0.lock().conns.get(&hex).is_some_and(|c| c.knows.iter().any(|k| k == proto::TERMINALS))
+    }
+
+    /// The terminals of Codealong's own under a session on `device` (`key` there).
+    pub fn terminals(&self, device: &str, key: &str) -> std::result::Result<Vec<terminal::Tab>, String> {
+        read(self.ask(device, api::SESSION_TERMINALS, of(params::Session { key: key.into() }), READ_WAIT)?)
+    }
+
+    /// Watches the terminal `id` under a session on `device`, or stops with `on` false: its
+    /// frames come from then on and its screen is kept (`terminal_screen`). Said again before
+    /// `terminal::WATCH_FOR` is up, or the Mac stops sending them; a screen already kept is kept
+    /// through that, and through the connection going and coming back, until the Mac's next
+    /// whole frame.
+    pub fn terminal_watch(&self, device: &str, key: &str, id: &str, on: bool) -> std::result::Result<(), String> {
+        let hex = self.key_of(device).ok_or("That device isn't linked with this one any more.")?;
+        // Kept before asking, so the whole frame the Mac sends as it starts isn't dropped.
+        if on {
+            self.0.lock().terminals.entry(hex.clone()).or_default().entry(id.to_string()).or_default();
+        } else if let Some(t) = self.0.lock().terminals.get_mut(&hex) {
+            t.remove(id);
+        }
+        let asked = self.ask(&hex, api::TERMINAL_WATCH, of(params::TerminalWatch { key: key.into(), id: id.into(), on }), READ_WAIT).map(|_| ());
+        if on && asked.is_err() {
+            if let Some(t) = self.0.lock().terminals.get_mut(&hex) {
+                t.remove(id);
+            }
+        }
+        asked
+    }
+
+    /// The screen of a terminal this device watches on `device`, as its frames have drawn it.
+    pub fn terminal_screen(&self, device: &str, id: &str) -> Option<terminal::Screen> {
+        let hex = self.key_of(device)?;
+        self.0.lock().terminals.get(&hex).and_then(|t| t.get(id)).cloned()
+    }
+
+    /// How many frames of a watched terminal have been taken in, which changes as its screen does:
+    /// a view that polls reads the screen again only when it has.
+    pub fn terminal_rev(&self, device: &str, id: &str) -> Option<u64> {
+        let hex = self.key_of(device)?;
+        self.0.lock().terminals.get(&hex).and_then(|t| t.get(id)).map(|s| s.rev)
+    }
+
+    /// Types into the terminal `id` under a session on `device`: `inputs` in order, then `paste`.
+    /// False when the paste was held back because it would run commands as it's pasted, which
+    /// `force` sends anyway. Needs remote control there.
+    pub fn terminal_input(&self, device: &str, key: &str, id: &str, inputs: Vec<terminal::Input>, paste: Option<String>, force: bool) -> std::result::Result<bool, String> {
+        read(self.ask(device, api::TERMINAL_INPUT, of(params::TerminalInput { key: key.into(), id: id.into(), inputs, paste, force }), ACT_WAIT)?)
+    }
+
+    /// Opens a new shell under a session on `device`, in the folder it works in, at `size` when
+    /// given. Needs remote control there.
+    pub fn terminal_open(&self, device: &str, key: &str, size: Option<terminal::Size>) -> std::result::Result<terminal::Tab, String> {
+        read(self.ask(device, api::TERMINAL_OPEN, of(params::TerminalOpen { key: key.into(), size }), ACT_WAIT)?)
+    }
+
+    /// Sizes the terminal `id` under a session on `device` to `size`. Needs remote control there.
+    pub fn terminal_resize(&self, device: &str, key: &str, id: &str, size: terminal::Size) -> std::result::Result<(), String> {
+        self.ask(device, api::TERMINAL_RESIZE, of(params::TerminalResize { key: key.into(), id: id.into(), size }), ACT_WAIT).map(|_| ())
     }
 
     /// Stops the turn a session on `device` is taking (one whose feed says `stoppable`). Says what
@@ -1203,6 +1278,15 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Sender<Msg>, msg: Msg
             } else {
                 replies.insert(s.key.clone(), s);
             }
+        }
+        // A frame of a terminal this device watches, drawn by whoever shows it as it polls
+        // (`terminal_rev`): many a second while its program prints, too often to read the feeds
+        // again for each.
+        Msg::Terminal(frame) => {
+            if let Some(screen) = st.terminals.get_mut(key).and_then(|t| t.get_mut(&frame.id)) {
+                screen.apply(frame);
+            }
+            return;
         }
         Msg::Side(side) => {
             let sides = st.sides.entry(key.to_string()).or_default();

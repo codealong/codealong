@@ -356,8 +356,13 @@ pub fn start() -> Result<Ctx, String> {
     let living = config::support_dir().join("terminals.json");
     let lived = terminals::living_before(&living);
     {
-        let engine = engine.clone();
-        terminals::init(|frame| views::emit("terminal-frame", frame), move || engine.terminals_changed(), living);
+        let (engine, watchers) = (engine.clone(), peers.clone());
+        // Linked devices watching a terminal get its frames too (a phone showing it).
+        let frames = move |frame: &terminals::Frame| {
+            watchers.terminal(frame);
+            views::emit("terminal-frame", frame);
+        };
+        terminals::init(frames, move || engine.terminals_changed(), living);
     }
     // The terminals the server handed over as it became this build, before the socket answers, so
     // the first board a window gets has them.
