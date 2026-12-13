@@ -6532,6 +6532,22 @@ bot is any linked phone's; writing to it, answering or dismissing its asks, paus
 it afresh act on its Mac as you, so they need remote control on there. No other Mac does those:
 they're yours, from the bot's own Mac or your phone.
 
+The iPhone app has a session's terminals too, those of Codealong's own on its Mac (the drawer under
+its box, and the tab a command of yours runs in), from a build of Codealong there from 2026-12-13
+or later; an older one says to update it. When a command the session ran waits for you to type
+something, its note over the box is a card with the last lines of that terminal's screen, a row of
+keys (Return, Space, q, y, n, Esc, Ctrl-C, the arrows) and Type into its terminal. That card, or
+Terminal in the session's menu, opens a sheet with each of the session's terminals as a tab, drawn
+live in color at the Mac's size (drag sideways for the rest, or pinch), with the phone's keyboard
+and a bar of the keys it lacks (Esc, Tab, Ctrl, the arrows), paste, a new shell in the session's
+folder, and Fit to this phone, which gives the terminal the phone's size until the sheet closes.
+Its screen is sent to the phone only while the phone shows it, as what changed, at most ten times
+a second. Watching is any linked phone's; typing, pasting, a new shell and sizing one act on its
+Mac as you, so they need remote control on there, and each is written to that Mac's devices.log
+(not what was typed). No other Mac and no `codealong` command types into a session's terminal:
+only you, there or from your phone. A command in a tab of Ghostty or Terminal can't be read or
+typed into from the phone, and is answered there.
+
 Each machine names its own projects, and another machine's worktrees go into this one's by their
 repos. To have the same work be the same project on both, under the same name, Sync projects on a
 linked machine's card opens the quick panel on a chat of its own with a prompt that lists that

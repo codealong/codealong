@@ -108,6 +108,26 @@ pub const SESSION_TASK_STOP: &str = "session-task-stop";
 /// machine, where an agent may have asked. Machines before 2026-11-15 refuse it as a request they
 /// don't know.
 pub const SESSION_RUN: &str = "session-run-command";
+/// The terminals of Codealong's own under a session (`params::Session`), each as a
+/// `terminal::Tab`, the one whose question the session waits on you for marked `waits`. Macs
+/// before `proto::TERMINALS` refuse it as a request they don't know.
+pub const SESSION_TERMINALS: &str = "session-terminals";
+/// Sends this connection a terminal of a session's screen as it changes (`params::TerminalWatch`,
+/// `proto::Msg::Terminal`): a whole frame first, then what changed. A watch lapses unless it's
+/// said again within `terminal::WATCH_FOR`; `on` false stops it. Asked only of a Mac that says
+/// `proto::TERMINALS`, by a device that says it too.
+pub const TERMINAL_WATCH: &str = "terminal-watch";
+/// Types into a terminal of a session's (`params::TerminalInput`): keys and text, as the Mac's
+/// drawer sends them, or a paste, answering false when a paste was held back because it would run
+/// commands as it's pasted, which `force` sends anyway. Only you type: at the Mac or from your
+/// phone, never the command or another Mac, where an agent may have asked.
+pub const TERMINAL_INPUT: &str = "terminal-input";
+/// Opens a new shell under a session, in the folder it works in (`params::TerminalOpen`),
+/// answering its `terminal::Tab`. Only you open one, as with `TERMINAL_INPUT`.
+pub const TERMINAL_OPEN: &str = "terminal-open";
+/// Sizes a terminal of a session's to a device's screen (`params::TerminalResize`), as a window
+/// showing it does, which redraws it for that size there too. Only you, as with `TERMINAL_INPUT`.
+pub const TERMINAL_RESIZE: &str = "terminal-resize";
 /// What a new terminal's shell on the machine takes as a command's first word: the programs on
 /// its PATH and the shell's own, answering a list of names. A block in a reply with no language
 /// gets Run where each of its lines starts with one. Machines before 2026-11-15 refuse it as a
@@ -324,7 +344,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 77] = [
+pub const REQUESTS: [(&str, Reach); 82] = [
     (SESSION_PAGE, Reach::Read),
     (SESSION_NEWER, Reach::Read),
     (SESSION_TOOL_OUTPUT, Reach::Read),
@@ -377,6 +397,13 @@ pub const REQUESTS: [(&str, Reach); 77] = [
     (SESSION_TASK_STOP, Reach::Control),
     // It runs what it's given in a shell, as you; the machine asked takes it only from a phone.
     (SESSION_RUN, Reach::Control),
+    // A terminal's screen is read as a session's conversation is; typing into one, opening one and
+    // sizing one act as you there.
+    (SESSION_TERMINALS, Reach::Read),
+    (TERMINAL_WATCH, Reach::Read),
+    (TERMINAL_INPUT, Reach::Control),
+    (TERMINAL_OPEN, Reach::Control),
+    (TERMINAL_RESIZE, Reach::Control),
     // It runs the asked Mac's drawing account, on that account's usage, as a start does.
     (SESSION_EMBLEM_DRAW, Reach::Control),
     (START, Reach::Control),
@@ -1548,6 +1575,12 @@ mod tests {
         // A session's emblem is how it's shown, but a drawing runs the asked Mac's account.
         assert_eq!(reach(SESSION_EMBLEM), Some(Reach::Organize));
         assert_eq!(reach(SESSION_EMBLEM_DRAW), Some(Reach::Control));
+        // Reading a terminal is reading; typing into one, opening one and sizing one are you.
+        assert_eq!(reach(SESSION_TERMINALS), Some(Reach::Read));
+        assert_eq!(reach(TERMINAL_WATCH), Some(Reach::Read));
+        assert_eq!(reach(TERMINAL_INPUT), Some(Reach::Control));
+        assert_eq!(reach(TERMINAL_OPEN), Some(Reach::Control));
+        assert_eq!(reach(TERMINAL_RESIZE), Some(Reach::Control));
         let mut names: Vec<&str> = REQUESTS.iter().map(|(m, _)| *m).collect();
         names.sort_unstable();
         names.dedup();

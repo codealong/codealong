@@ -390,12 +390,17 @@ pub fn input_label(asks: &str) -> String {
 /// nothing goes on: its agent waits on the run, or the session on what it prints. A run in your
 /// terminal app is left out: Codealong can't read the screen of a tab of its.
 pub fn overlay_input(s: &mut Session, now: i64, asking: impl Fn(&str) -> Option<(String, i64)>) {
-    if s.running.is_none() {
-        return;
-    }
-    let runs = yours_runs(&s.key, s.last_prompt_at, now).into_iter().chain(waited_runs(&s.key, now));
-    let Some((asks, since)) = runs.filter_map(|r| r.own_terminal).filter_map(|id| asking(&id)).min_by_key(|(_, since)| *since) else { return };
+    let Some((_, asks, since)) = input_terminal(s, now, asking) else { return };
     crate::board::apply_terminal_input(s, since, input_label(&asks));
+}
+
+/// The terminal of Codealong's whose question the session waits on you for (`overlay_input`), by
+/// id, with what it asks and since when: the one that asked first among the runs the session waits
+/// on, its agent's or yours. Another device answers it there (actions/terminals.rs).
+pub fn input_terminal(s: &Session, now: i64, asking: impl Fn(&str) -> Option<(String, i64)>) -> Option<(String, String, i64)> {
+    s.running.as_ref()?;
+    let runs = yours_runs(&s.key, s.last_prompt_at, now).into_iter().chain(waited_runs(&s.key, now));
+    runs.filter_map(|r| r.own_terminal).filter_map(|id| asking(&id).map(|(asks, since)| (id, asks, since))).min_by_key(|(_, _, since)| *since)
 }
 
 /// Holds a request as a connection would, for other modules' tests; the receiver hears its answer.

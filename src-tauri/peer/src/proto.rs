@@ -88,6 +88,9 @@ pub enum Msg {
     /// session's (`api::SIDE_ASK`, `api::SIDE_GET`, `api::SIDE_PAST`, `api::SIDE_CLOSE`) and says
     /// it knows `SIDES`: the same as the sender's own windows are told, in the same order.
     Side(crate::api::Side),
+    /// A terminal's screen as it changes, for a device watching it (`api::TERMINAL_WATCH`) that
+    /// says it knows `TERMINALS`: a whole frame first, then what changed since the last sent.
+    Terminal(crate::terminal::Frame),
     /// A message from a newer device that this one doesn't know. It's skipped; devices from before
     /// this ended the connection on one, so new messages go only to devices that say they know them.
     #[serde(other)]
@@ -144,7 +147,10 @@ pub const TABLET: &str = "tablet";
 /// reads multi-question / multi-open bot asks (`BotCard::asks`, `BotEntryKind::Dismiss`, and
 /// structured `BotEntry` / `BotAsk` / `BotAnswer` fields): a device that doesn't say it gets
 /// `BotEntryKind::Dismiss` entries omitted and fallback `text`/`choices` filled on `ask` entries
-/// when reading `api::BOT_CONVERSATION`.
+/// when reading `api::BOT_CONVERSATION`. `TERMINALS` says it reads a terminal's frames
+/// (`Msg::Terminal`) and, from a Mac, that it answers the requests about its terminals
+/// (`api::SESSION_TERMINALS`, `api::TERMINAL_WATCH`, `api::TERMINAL_INPUT`, `api::TERMINAL_OPEN`,
+/// `api::TERMINAL_RESIZE`): a device asks only a Mac that says it.
 pub const HAVE: &str = "have";
 pub const WATCH: &str = "watch";
 pub const CURSOR: &str = "cursor";
@@ -172,7 +178,8 @@ pub const BOTS: &str = "bots";
 pub const BOT_ASKS: &str = "bot-asks";
 /// This machine answers a phone's todo-list and todo-change requests.
 pub const TODO_LIST: &str = "todo-list";
-pub const KNOWS: [&str; 21] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST];
+pub const TERMINALS: &str = "terminals";
+pub const KNOWS: [&str; 22] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {
@@ -313,6 +320,7 @@ mod tests {
             Msg::Have { lanes: HashMap::from([("/a".to_string(), 7u64)]) },
             Msg::Stream(crate::api::Stream { key: "claude:claude:9f".into(), text: "Looking at".into(), tool: None }),
             Msg::Side(crate::api::Side { id: "1-1".into(), key: "claude:claude:9f".into(), turns: vec![crate::api::SideTurn { question: "Why?".into(), answer: "Because".into(), ..Default::default() }], running: true, ..Default::default() }),
+            Msg::Terminal(crate::terminal::Frame { id: "t-1".into(), seq: 3, cols: 80, rows: 24, full: true, lines: vec![crate::terminal::Line { y: 0, runs: vec![crate::terminal::Run { x: 0, look: 0, cells: vec!["$".into()] }] }], looks: vec![Default::default()], ..Default::default() }),
             Msg::Req { id: 7, method: "search".into(), params: serde_json::json!({"words": ["webhook"]}) },
             Msg::Res { id: 7, ok: false, result: None, error: Some("no".into()) },
             Msg::LinkAsk { secret: None },

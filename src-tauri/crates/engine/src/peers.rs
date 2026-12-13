@@ -42,6 +42,7 @@ use crate::peerproto::{self, Msg, VERSION};
 use crate::tailnet;
 use crate::util::now_ms;
 
+mod terms;
 mod view;
 pub use view::{AskView, DeviceFound, DeviceView, DevicesView, FoundView, MeView, ProjectThere, COLORS};
 use view::{caught_up, color_of, project_here, repos_here, short_of};
@@ -383,6 +384,8 @@ struct State {
     /// connection it has. Kept across its connections, so an answer it asked for goes on reaching
     /// it after it comes back.
     sides_asked: HashMap<String, HashSet<String>>,
+    /// The terminals here linked devices watch, and their frames waiting to go (terms.rs).
+    terminals: terms::Watches,
     /// Active remote `archived_sessions` caller batches (bounded non-blockingly by `ARCHIVED_RPC_MAX`).
     archived_batches: usize,
     /// Outstanding `api::ARCHIVED_SESSIONS` RPCs per peer key (held until `Msg::Res` or disconnect).
@@ -1249,6 +1252,7 @@ fn feed_loop(inner: Arc<Inner>) {
         // Woken when the next feed is due, rather than at the next look after it.
         let next = if st.cfg.enabled { feeds_behind(&st).into_iter().filter_map(|(_, _, at)| at).min() } else { None };
         wait = next.map_or(FEEDER_WAIT, |t| t.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(5), FEEDER_WAIT));
+        wait = Inner::send_terminals(&mut st, Instant::now()).map_or(wait, |d| wait.min(d.max(Duration::from_millis(5))));
     }
 }
 
@@ -1519,8 +1523,8 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Out, running: &Arc<At
         }
         // Which sessions' replies this connection wants as they're written: authorized against
         // boundary groups for non-watching peers before registering in `conn.watching`.
-        Msg::Req { id, method, params } if method == codealong_peer::api::SESSION_WATCH => {
-            let res = inner.watch_sessions(key, serial, params);
+        Msg::Req { id, method, params } if method == codealong_peer::api::SESSION_WATCH || method == codealong_peer::api::TERMINAL_WATCH => {
+            let res = if method == codealong_peer::api::SESSION_WATCH { inner.watch_sessions(key, serial, params) } else { inner.watch_terminal(key, serial, params) };
             let reply = match res {
                 Ok(()) => Msg::Res { id, ok: true, result: None, error: None },
                 Err(e) => Msg::Res { id, ok: false, result: None, error: Some(e) },
@@ -1675,7 +1679,7 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Out, running: &Arc<At
             return;
         }
         // Another Mac's replies aren't shown here yet: its panel reads the conversation.
-        Msg::Stream(_) => return,
+        Msg::Stream(_) | Msg::Terminal(_) => return,
         // A side conversation asked about here, of a session there.
         Msg::Side(mut side) => {
             let linked = Inner::is_linked(&inner.lock(), key);
@@ -2084,7 +2088,8 @@ mod tests {
                     "bot-dismiss" => Ok(json!({ "message": "Dismissed Security's ask." })),
                     "side-ask" => Ok(json!({ "id": "9-1", "key": params["key"], "turns": [{ "question": params["text"], "at": 3 }], "running": true })),
                     "side-past" => Ok(json!([{ "id": "7-1", "key": params["key"], "title": "s2", "startedAt": 1, "lastAt": 2, "turns": [{ "question": "Why?", "answer": "Because it is.", "done": true, "at": 1 }] }])),
-                    "session-rename" | "mark-seen" | "session-archive" => Ok(Value::Null),
+                    "session-rename" | "mark-seen" | "session-archive" | "terminal-watch" => Ok(Value::Null),
+                    "terminal-input" => Ok(json!(true)),
                     "session-emblem" => Ok(json!({ "emblem": { "emoji": params["emoji"], "name": "" }, "given": true })),
                     // As a Mac does that knows it, asked to end work under way; else as one from
                     // before it does (and a stop timeout or nested operation error reaches the
@@ -2308,6 +2313,59 @@ mod tests {
 
     /// A phone keeps a Mac's bots from its feed and reads their conversations as any linked device
     /// may, and writes to them, as yours, only once remote control is on there.
+    /// A frame as a terminal here makes it: the rows `lines` from the top, whole or not.
+    fn term_frame(seq: u64, full: bool, lines: &[(u16, &str)]) -> crate::terminals::Frame {
+        use crate::terminals::screen;
+        let lines = lines.iter().map(|(y, t)| screen::Line { y: *y, runs: vec![screen::Run { x: 0, look: 0, cells: t.chars().map(String::from).collect() }] }).collect();
+        screen::Frame { id: "t-1".into(), seq, cols: 20, rows: 3, full, lines, looks: vec![screen::Look::default()], cursor: None, fg: 0xffffff, bg: 0, scroll: screen::Scroll::default(), mouse: false }
+    }
+
+    #[test]
+    fn a_phone_watches_a_terminal_and_types_into_it_with_remote_control_on() {
+        let mac = device("Mini", vec![lane("/Users/sam/app", vec![session("claude:claude:s2", Status::Needs)])]);
+        let secret = "00112233445566778899".to_string();
+        mac.peers.0.lock().codes.push((secret.clone(), now_ms() + LINK_CODE_FOR_MS));
+        let code = Ticket { key: mac.peers.0.me.get().unwrap().key, secret }.encode();
+        let phone = codealong_peer::client::Client::new(mac.dir.with_extension("phone"), SecretKey::generate(), "iPhone".into(), "0.1.0".into(), peerproto::PHONE, Box::new(|| {}));
+        assert_eq!(phone.link_wire(&code, reconnect(&mac)).unwrap(), "Mini");
+        let d = phone.devices().remove(0);
+        until("the Mac's hello", || phone.knows_terminals(&d.short));
+        // Nothing is sent of a terminal nobody watches.
+        mac.peers.terminal(&term_frame(1, true, &[(0, "before")]));
+        assert!(phone.terminal_screen(&d.short, "t-1").is_none());
+
+        // Watching reads, so it needs no remote control; the terminal is watched for every device.
+        phone.terminal_watch(&d.short, "claude:claude:s2", "t-1", true).unwrap();
+        let (method, asked) = mac.asked.lock().unwrap().last().cloned().unwrap();
+        assert_eq!((method.as_str(), &asked["params"]), ("terminal-watch", &json!({ "key": "claude:claude:s2", "id": "t-1", "on": true })));
+        // What changed before a whole frame came can't be drawn, so it isn't sent.
+        mac.peers.terminal(&term_frame(2, false, &[(1, "early")]));
+        mac.peers.terminal(&term_frame(3, true, &[(0, "Continue? [y/N]")]));
+        until("the whole frame", || phone.terminal_screen(&d.short, "t-1").is_some_and(|s| s.whole));
+        assert_eq!(phone.terminal_screen(&d.short, "t-1").unwrap().text(), ["Continue? [y/N]", "", ""]);
+        // What changed comes after, merged.
+        mac.peers.terminal(&term_frame(4, false, &[(1, "y")]));
+        mac.peers.terminal(&term_frame(5, false, &[(2, "Restoring…")]));
+        until("what changed", || phone.terminal_screen(&d.short, "t-1").is_some_and(|s| s.text() == ["Continue? [y/N]", "y", "Restoring…"]));
+
+        // Typing acts as you, so it needs remote control there.
+        let enter = codealong_peer::terminal::Input::Key { code: "Enter".into(), text: None, mods: Default::default() };
+        let typed = phone.terminal_input(&d.short, "claude:claude:s2", "t-1", vec![enter.clone()], None, false);
+        assert!(typed.unwrap_err().contains("Remote control is off on Mini"));
+        let on = DevicesCfg { remote_control: true, ..mac.peers.0.lock().cfg.clone() };
+        mac.board.lock().unwrap().devices = on.clone();
+        mac.peers.configure(&on);
+        assert!(phone.terminal_input(&d.short, "claude:claude:s2", "t-1", vec![enter], None, false).unwrap());
+        let (method, asked) = mac.asked.lock().unwrap().last().cloned().unwrap();
+        assert_eq!((method.as_str(), &asked["params"]["inputs"], &asked["watching"]), ("terminal-input", &json!([{ "kind": "key", "code": "Enter", "mods": {} }]), &json!(true)));
+
+        // Stopped, nothing more of it is kept or sent.
+        phone.terminal_watch(&d.short, "claude:claude:s2", "t-1", false).unwrap();
+        assert_eq!(mac.asked.lock().unwrap().last().unwrap().1["params"]["on"], json!(false));
+        assert!(phone.terminal_screen(&d.short, "t-1").is_none());
+        assert!(!mac.peers.0.lock().terminals.watched("t-1", Instant::now()));
+    }
+
     #[test]
     fn a_phone_keeps_a_macs_bots_and_writes_to_them_with_remote_control_on() {
         let mac = device("Mini", vec![lane("/Users/sam/app", vec![session("claude:claude:s2", Status::Idle)])]);
