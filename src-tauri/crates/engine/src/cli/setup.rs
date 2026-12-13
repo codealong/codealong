@@ -22,7 +22,13 @@ use super::*;
 pub(super) enum ConfigCmd {
     /// The settings as the app reads them, the file's path and text, its error if it doesn't parse, the terminal and editor profiles, and accounts found on this machine that aren't configured.
     Show,
-    /// Set up Pushover in your own terminal. Asks for an application token (https://pushover.net/apps/build) and personal user key (https://pushover.net), checks the device and saves them together in the OS secret store. Sends no page. In config.toml set [paging] enabled = true and allow = ["<full session key>", "bot:<slug>", "schedule:<id>"] for just the callers you choose. include_note and session_link are off by default.
+    /// Set up Bark for iPhone in your own terminal. Asks for a device key with input hidden and saves it with the server in the OS secret store. No key check or page is sent. In config.toml set [paging] provider = "bark", enabled = true and allow = ["<full session key>", "bot:<slug>", "schedule:<id>"] for just the callers you choose.
+    Bark {
+        /// For your own server, give its HTTPS address without a path or key. Defaults to https://api.day.app.
+        #[arg(long)]
+        server: Option<String>,
+    },
+    /// Set up Pushover in your own terminal. Asks for an application token (https://pushover.net/apps/build) and personal user key (https://pushover.net), checks the device and saves them together in the OS secret store. Sends no page. In config.toml set [paging] provider = "pushover" (the default), enabled = true and allow = ["<full session key>", "bot:<slug>", "schedule:<id>"] for just the callers you choose. include_note and session_link are off by default.
     Pushover {
         /// One device name from your Pushover dashboard.
         #[arg(long)]
@@ -216,26 +222,41 @@ fn config_view() -> ConfigOut {
     ConfigOut { view: config::view(), discovered: crate::detect::unlisted().unwrap_or_default() }
 }
 
+fn paging_terminal() -> Result<console::Term> {
+    use std::io::IsTerminal;
+    let term = console::Term::stderr();
+    if !term.is_term() || !std::io::stdin().is_terminal() {
+        bail!("Run setup in your own interactive terminal. Don't send the keys to an agent.");
+    }
+    Ok(term)
+}
+
+fn paging_saved(said: &str, json: bool) -> Result<()> {
+    if json {
+        return print_json(&serde_json::json!({ "said": said }));
+    }
+    println!("{said}");
+    Ok(())
+}
+
 pub(super) fn config_cmd(cmd: ConfigCmd, json: bool) -> Result<()> {
     match cmd {
+        ConfigCmd::Bark { server } => {
+            let term = paging_terminal()?;
+            term.write_str("Bark device key (hidden, key only): ")?;
+            let key = term.read_secure_line()?;
+            crate::paging::setup_bark(server.as_deref(), &key)?;
+            paging_saved("Bark device key saved locally. Set provider = \"bark\" and choose who can page you in [paging] in config.toml.", json)
+        }
         ConfigCmd::Pushover { device } => {
-            use std::io::IsTerminal;
-            let term = console::Term::stderr();
-            if !term.is_term() || !std::io::stdin().is_terminal() {
-                bail!("Run setup in your own interactive terminal. Don't send the keys to an agent.");
-            }
+            let term = paging_terminal()?;
             term.write_line("Get both keys at https://pushover.net. Input is hidden.")?;
             term.write_str("Application token: ")?;
             let token = term.read_secure_line()?;
             term.write_str("Personal user key: ")?;
             let user = term.read_secure_line()?;
-            crate::paging::setup(&token, &user, &device)?;
-            let said = "Pushover device verified and keys saved. Choose who can page you in [paging] in config.toml.";
-            if json {
-                return print_json(&serde_json::json!({ "said": said }));
-            }
-            println!("{said}");
-            Ok(())
+            crate::paging::setup_pushover(&token, &user, &device)?;
+            paging_saved("Pushover device verified and keys saved. Set provider = \"pushover\" and choose who can page you in [paging] in config.toml.", json)
         }
         ConfigCmd::Show => {
             let out = config_view();

@@ -477,8 +477,11 @@ pub fn save_text_with(text: &str, efforts_of: impl Fn(&AccountCfg) -> &'static [
 fn set_paging(doc: &mut toml_edit::DocumentMut, paging: Option<&super::PagingCfg>) {
     use toml_edit::{Array, Value};
     let Some(p) = paging else { return };
-    ensure_table(doc, "paging", "# Allow only these session keys, bot:<slug> or schedule:<id> to page you through Pushover.\n");
+    ensure_table(doc, "paging", "# Allow only these session keys, bot:<slug> or schedule:<id> to page you through Pushover or Bark.\n");
     let t = &mut doc["paging"];
+    if p.provider != super::PagingProvider::default() || t.get("provider").is_some() {
+        set_value(&mut t["provider"], Value::from(p.provider.as_str()));
+    }
     set_value(&mut t["enabled"], Value::from(p.enabled));
     set_value(&mut t["allow"], Value::Array(Array::from_iter(p.allow.iter().map(String::as_str))));
     set_value(&mut t["include_note"], Value::from(p.include_note));

@@ -1,6 +1,8 @@
 //! An agent paging its user, only from this machine's own socket. It's the caller's session
 //! that needs attention. No destination, session key or credentials come from the request.
-//! Pushover handles repeats and acknowledgment, including when the machine sleeps.
+//! Pushover handles repeats and acknowledgment, including when the machine sleeps. Bark
+//! rings on the phone itself for up to 30 seconds from a single push.
+//! https://github.com/Finb/bark-server/blob/master/docs/API_V2.md
 //! https://pushover.net/api and https://pushover.net/api/receipts
 
 use std::path::Path;
@@ -12,22 +14,24 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::config::{self, Config, PagingCfg};
+use crate::config::{self, Config, PagingCfg, PagingProvider};
 use crate::model::{Board, Session};
 use crate::{boundary, engine, http, os, schedules, store, throttle, util};
 
-const SERVICE: &str = "Codealong Pushover";
-const SETUP: &str = "Run `codealong config pushover --device <name>` in your own terminal to set up Pushover.";
+const PUSHOVER: &str = "Codealong Pushover";
+const PUSHOVER_SETUP: &str = "Run `codealong config pushover --device <name>` in your own terminal to set up Pushover.";
+const BARK: &str = "Codealong Bark";
+const BARK_SETUP: &str = "Run `codealong config bark` in your own terminal to set up Bark.";
 const EXPIRE: i64 = 300;
 const GENERIC: &str = "An agent needs your attention.";
 
-struct Destination {
+struct Pushover {
     token: String,
     user: String,
     device: String,
 }
 
-impl Destination {
+impl Pushover {
     // Only characters safe inside the OS secret store's quotes. A single item keeps a change
     // of account and destination atomic.
     fn new(token: &str, user: &str, device: &str) -> Result<Self> {
@@ -39,9 +43,9 @@ impl Destination {
     }
 
     fn read() -> Result<Self> {
-        let item = os::secrets::read(SERVICE).context(SETUP)?;
-        let (token, rest) = item.split_once(':').context(SETUP)?;
-        let (user, device) = rest.split_once(':').context(SETUP)?;
+        let item = os::secrets::read(PUSHOVER).context(PUSHOVER_SETUP)?;
+        let (token, rest) = item.split_once(':').context(PUSHOVER_SETUP)?;
+        let (user, device) = rest.split_once(':').context(PUSHOVER_SETUP)?;
         Self::new(token, user, device)
     }
 
@@ -74,13 +78,114 @@ impl Destination {
 }
 
 /// Checks and saves a destination without paging it. Never return either key, even on failure.
-pub fn setup(token: &str, user: &str, device: &str) -> Result<()> {
-    let d = Destination::new(token.trim(), user.trim(), device.trim())?;
+pub fn setup_pushover(token: &str, user: &str, device: &str) -> Result<()> {
+    let d = Pushover::new(token.trim(), user.trim(), device.trim())?;
     d.validate()?;
     let item = format!("{}:{}:{}", d.token, d.user, d.device);
-    ensure!(os::secrets::save(SERVICE, &item).is_ok() && os::secrets::read(SERVICE).as_ref() == Some(&item),
-        "Couldn't save the Pushover keys in the OS secret store.");
+    save(PUSHOVER, &item)
+}
+
+fn save(service: &str, item: &str) -> Result<()> {
+    ensure!(os::secrets::save(service, item).is_ok() && os::secrets::read(service).as_deref() == Some(item),
+        "Couldn't save the {service} settings in the OS secret store.");
     Ok(())
+}
+
+struct Bark {
+    server: String,
+    key: String,
+}
+
+impl Bark {
+    // Keep the server and key in one secret. A settings change must never redirect a stored
+    // key to a different server. Only store characters safe inside the keychain's quotes.
+    fn new(server: &str, key: &str) -> Result<Self> {
+        const BAD_SERVER: &str = "Give Bark's HTTPS server address only, without a key, path or credentials.";
+        let host = server.strip_prefix("https://").context(BAD_SERVER)?;
+        let host = host.strip_suffix('/').unwrap_or(host);
+        ensure!(!host.is_empty() && host.bytes().all(|c| c.is_ascii_alphanumeric() || b".-:[]".contains(&c)), BAD_SERVER);
+        let url = url::Url::parse(server).ok().context(BAD_SERVER)?;
+        ensure!(url.has_host() && url.port() != Some(0), BAD_SERVER);
+        ensure!((1..=256).contains(&key.len()) && key.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c)),
+            "Paste one Bark device key using letters, digits, underscores or hyphens. Leave out the server address.");
+        Ok(Self { server: url.origin().ascii_serialization(), key: key.into() })
+    }
+
+    fn read() -> Result<Self> {
+        let item = os::secrets::read(BARK).context(BARK_SETUP)?;
+        let (key, server) = item.split_once(':').context(BARK_SETUP)?;
+        Self::new(server, key)
+    }
+
+    fn send(&self, page: &Page) -> Result<()> {
+        let mut body = json!({
+            "device_key": self.key, "title": "Codealong", "body": page.message,
+            "level": "critical", "sound": "alarm", "call": "1",
+        });
+        if let Some(url) = &page.link {
+            body["url"] = json!(url);
+        }
+        let url = format!("{}/push", self.server);
+        let response = http::call("POST", &url, &[], Some(&body), Duration::from_secs(10)).ok()
+            .context("Couldn't reach Bark. The page may already be on its way.")?;
+        ensure!(response.status == 200, "Bark returned HTTP {}.", response.status);
+        ensure!(response.json().and_then(|v| v["code"].as_u64()) == Some(200),
+            "Couldn't confirm that Bark accepted the page. Check your server and device key.");
+        Ok(())
+    }
+}
+
+/// Bark's registration check would put the device key in the URL. Keep setup local and
+/// send it only in the JSON body of an authorized page.
+pub fn setup_bark(server: Option<&str>, key: &str) -> Result<()> {
+    let d = Bark::new(server.unwrap_or("https://api.day.app"), key.trim())?;
+    save(BARK, &format!("{}:{}", d.key, d.server))
+}
+
+enum Destination {
+    Pushover(Pushover),
+    Bark(Bark),
+}
+
+impl Destination {
+    fn check(provider: PagingProvider) -> Result<&'static str> {
+        match provider {
+            PagingProvider::Pushover => {
+                ensure!(os::secrets::has(PUSHOVER), PUSHOVER_SETUP);
+                Ok("Paging is allowed and Pushover keys are saved. No page sent.")
+            }
+            PagingProvider::Bark => {
+                ensure!(os::secrets::has(BARK), BARK_SETUP);
+                Ok("Paging is allowed and a Bark key is saved. This check doesn't verify the key or send a page.")
+            }
+        }
+    }
+
+    fn read(provider: PagingProvider) -> Result<Self> {
+        match provider {
+            PagingProvider::Pushover => {
+                let d = Pushover::read()?;
+                d.validate()?;
+                Ok(Self::Pushover(d))
+            }
+            PagingProvider::Bark => Ok(Self::Bark(Bark::read()?)),
+        }
+    }
+
+    fn send(self, page: Page, engine: &engine::Handle, waiting: Arc<Waiting>) -> Result<String> {
+        let what = if page.message == GENERIC { "a generic page" } else { "the page with your note" };
+        match self {
+            Self::Pushover(d) => {
+                let receipt = d.send(&page)?;
+                page.watch(engine.clone(), waiting, d.token, receipt);
+                Ok(format!("Pushover accepted {what}. Repeats every 30 seconds for up to five minutes unless acknowledged. Don't page again."))
+            }
+            Self::Bark(d) => {
+                d.send(&page)?;
+                Ok(format!("Bark accepted {what}. Requested up to 30 seconds of ringing. Don't page again."))
+            }
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -102,6 +207,7 @@ fn post(endpoint: &str, body: &Value) -> Result<Reply> {
 }
 
 struct Page {
+    provider: PagingProvider,
     key: String,
     grant: String,
     message: String,
@@ -171,7 +277,7 @@ fn grant_for(paging: &PagingCfg, s: &Session, board: &Board, dir: &Path) -> Resu
 }
 
 fn plan(cfg: &Config, board: &Board, dir: &Path, key: &str, note: Option<&str>) -> Result<Page> {
-    let paging = cfg.paging.as_ref().filter(|p| p.enabled).context("Paging is off. See [paging] in config.toml and `codealong config pushover --help`.")?;
+    let paging = cfg.paging.as_ref().filter(|p| p.enabled).context("Paging is off. See [paging] in config.toml and `codealong config bark --help` or `codealong config pushover --help`.")?;
     let (lane, s) = board.session(key).context("The session asking to page isn't on this machine's board.")?;
     ensure!(lane.device.is_none() && s.live && !s.archived && s.snoozed_until.is_none(), "Only a live local session that isn't archived or snoozed can page.");
     let grant = grant_for(paging, s, board, dir)?;
@@ -181,11 +287,11 @@ fn plan(cfg: &Config, board: &Board, dir: &Path, key: &str, note: Option<&str>) 
     // iPhone reads the key verbatim, including its colons. Omit an unsafe path altogether.
     let simple = key.bytes().all(|c| c.is_ascii_alphanumeric() || b":._-".contains(&c));
     let link = (outside && paging.session_link && simple).then(|| format!("codealong://session/{key}"));
-    Ok(Page { key: key.into(), grant, message, link })
+    Ok(Page { provider: paging.provider, key: key.into(), grant, message, link })
 }
 
 /// One page per machine per five minutes, even across restarts. Reserve before sending:
-/// a timeout doesn't tell us whether Pushover accepted it.
+/// a timeout doesn't tell us whether the provider accepted it.
 fn reserve(dir: &Path, now: i64) -> Result<()> {
     let path = dir.join("last-page.json");
     let _lock = store::lock(&path)?;
@@ -197,7 +303,7 @@ fn reserve(dir: &Path, now: i64) -> Result<()> {
 
 impl Page {
     fn stop(&self, cfg: &Config, board: &Board) -> bool {
-        if !cfg.paging.as_ref().is_some_and(|p| p.enabled && p.allow.contains(&self.grant)) {
+        if !cfg.paging.as_ref().is_some_and(|p| p.enabled && p.provider == self.provider && p.allow.contains(&self.grant)) {
             return true;
         }
         !board.loading && board.session(&self.key).is_none_or(|(_, s)| {
@@ -244,12 +350,10 @@ pub fn request(engine: &engine::Handle, pid: Option<u32>, note: Option<&str>, ch
     let dir = config::support_dir();
     let page = plan(&cfg, &board, &dir, &key, None)?;
     if check {
-        ensure!(os::secrets::has(SERVICE), SETUP);
-        return Ok(Report { session: key, said: "Paging is allowed and Pushover keys are saved. No page sent.".into() });
+        return Ok(Report { session: key, said: Destination::check(page.provider)?.into() });
     }
     let waiting = listen(&key);
-    let d = Destination::read()?;
-    d.validate()?;
+    let d = Destination::read(page.provider)?;
     // A keychain prompt or validation may have taken time. Apply the current settings and
     // check for a reply before committing to a page.
     let current = config::current()?;
@@ -257,10 +361,8 @@ pub fn request(engine: &engine::Handle, pid: Option<u32>, note: Option<&str>, ch
     ensure!(!waiting.answered.load(Ordering::Relaxed) && !page.stop(&current, &board), "The request is no longer current.");
     let page = plan(&current, &board, &dir, &key, note)?;
     reserve(&dir, util::now_ms())?;
-    let receipt = d.send(&page)?;
-    let said = if page.message == GENERIC { "Pushover accepted a generic page." } else { "Pushover accepted the page with your note." };
-    page.watch(engine.clone(), waiting, d.token, receipt);
-    Ok(Report { session: key, said: format!("{said} Repeats every 30 seconds for up to five minutes unless acknowledged. Don't page again.") })
+    let said = d.send(page, engine, waiting)?;
+    Ok(Report { session: key, said })
 }
 
 #[cfg(test)]
@@ -409,9 +511,9 @@ mod tests {
 
     #[test]
     fn only_valid_keys_and_one_active_device_are_saved() {
-        assert!(Destination::new("short", USER, "phone").is_err());
+        assert!(Pushover::new("short", USER, "phone").is_err());
         for bad in ["", "a,b", "phone:tablet", "phone\""] {
-            assert!(Destination::new(TOKEN, USER, bad).is_err());
+            assert!(Pushover::new(TOKEN, USER, bad).is_err());
         }
         stand_in::set(Some(Box::new(|program, args, input, _| {
             assert!(!args.join(" ").contains(TOKEN));
@@ -428,9 +530,109 @@ mod tests {
             }
         })));
         os::as_if(os::Os::Linux, || {
-            assert!(setup(TOKEN, USER, "missing").is_err());
-            setup(TOKEN, USER, "phone").unwrap();
-            assert_eq!(Destination::read().unwrap().device, "phone");
+            assert!(setup_pushover(TOKEN, USER, "missing").is_err());
+            setup_pushover(TOKEN, USER, "phone").unwrap();
+            assert_eq!(Pushover::read().unwrap().device, "phone");
+        });
+        stand_in::set(None);
+    }
+
+    fn request_body(input: &str) -> Value {
+        let data = input.lines().find_map(|s| s.strip_prefix("data-binary = ")).unwrap();
+        serde_json::from_str(&serde_json::from_str::<String>(data).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn bark_setup_keeps_one_https_origin_and_key_together_and_checks_locally() {
+        for invalid in ["", "http://bark.example.com", "https://user@host", "https://host/key", "https://host?x=1", "https://host/#x", "https://host\n", "https://host:0", "https://{one,two}.example.com"] {
+            assert!(Bark::new(invalid, TOKEN).is_err());
+        }
+        for invalid in ["", "two,keys", "key:other", "https://api.day.app/key", "key\nnext", "key\""] {
+            assert!(Bark::new("https://api.day.app", invalid).is_err());
+        }
+        for (server, expected) in [(None, "https://api.day.app"), (Some("https://bark.example.com:8443/"), "https://bark.example.com:8443")] {
+            let mut saved = String::new();
+            stand_in::set(Some(Box::new(move |program, args, input, _| {
+                assert_eq!(program, "secret-tool");
+                assert!(!args.join(" ").contains(TOKEN));
+                assert!(args.contains(&BARK));
+                match args[0] {
+                    "store" => { saved = input.unwrap().trim().to_string(); Ok(String::new()) }
+                    "lookup" => Ok(saved.clone()),
+                    _ => panic!(),
+                }
+            })));
+            os::as_if(os::Os::Linux, || {
+                setup_bark(server, TOKEN).unwrap();
+                let check = Destination::check(PagingProvider::Bark).unwrap();
+                assert!(check.contains("Bark") && !check.contains(TOKEN));
+                let Destination::Bark(d) = Destination::read(PagingProvider::Bark).unwrap() else { panic!() };
+                assert_eq!((d.server.as_str(), d.key.as_str()), (expected, TOKEN));
+            });
+            stand_in::set(None);
+        }
+    }
+
+    #[test]
+    fn bark_uses_one_critical_push_with_only_the_allowed_details() {
+        let dir = scratch("page-bark");
+        let mut cfg = settings(KEY);
+        let b = board(session(KEY));
+        let pushover = plan(&cfg, &b, &dir, KEY, None).unwrap();
+        assert_eq!(pushover.provider, PagingProvider::Pushover);
+        cfg.paging.as_mut().unwrap().provider = PagingProvider::Bark;
+        assert!(pushover.stop(&cfg, &b));
+        for details in [false, true] {
+            let p = cfg.paging.as_mut().unwrap();
+            p.include_note = details;
+            p.session_link = details;
+            let page = plan(&cfg, &b, &dir, KEY, Some("Check the build\nprivate")).unwrap();
+            assert_eq!(page.provider, PagingProvider::Bark);
+            let server = if details { "https://bark.example.com:8443" } else { "https://api.day.app" };
+            let mut calls = 0;
+            stand_in::set(Some(Box::new(move |program, args, input, _| {
+                calls += 1;
+                assert_eq!(calls, 1);
+                assert_eq!(program, http::curl());
+                assert!(!args.join(" ").contains(TOKEN));
+                let input = input.unwrap();
+                assert_eq!(input.lines().next().unwrap(), format!("url = \"{server}/push\""));
+                assert!(input.contains("request = \"POST\""));
+                let mut expected = json!({"title":"Codealong","device_key":TOKEN,"body":GENERIC,"level":"critical","sound":"alarm","call":"1"});
+                if details {
+                    expected["body"] = json!("Check the build");
+                    expected["url"] = json!(format!("codealong://session/{KEY}"));
+                }
+                assert_eq!(request_body(input), expected);
+                Ok("{\"code\":200,\"message\":\"success\"}\n200".into())
+            })));
+            let d = Destination::Bark(Bark::new(server, TOKEN).unwrap());
+            let said = d.send(page, &engine::Handle::over(b.clone()), listen(KEY)).unwrap();
+            assert!(said.contains("Bark") && !said.contains("acknowledged") && !said.contains(TOKEN));
+            stand_in::set(None);
+        }
+    }
+
+    #[test]
+    fn bark_fails_closed_without_exposing_a_key_or_falling_back() {
+        let dir = scratch("page-bark-errors");
+        let page = plan(&settings(KEY), &board(session(KEY)), &dir, KEY, None).unwrap();
+        let d = Bark::new("https://api.day.app", TOKEN).unwrap();
+        for response in ["{\"code\":400}\n200", "{\"code\":200}\n500", "{}\n200", "bad\n200", "error"] {
+            stand_in::set(Some(Box::new(move |_, _, _, _| {
+                if response == "error" { bail!("{TOKEN}"); }
+                Ok(response.to_string())
+            })));
+            assert!(!format!("{:#}", d.send(&page).unwrap_err()).contains(TOKEN));
+        }
+        stand_in::set(Some(Box::new(|program, args, _, _| {
+            assert_eq!(program, "secret-tool");
+            assert!(args.contains(&BARK));
+            Ok(String::new())
+        })));
+        os::as_if(os::Os::Linux, || {
+            assert!(Destination::check(PagingProvider::Bark).is_err());
+            assert!(Destination::read(PagingProvider::Bark).is_err());
         });
         stand_in::set(None);
     }
@@ -439,14 +641,13 @@ mod tests {
     fn emergency_pages_use_receipts_and_keep_keys_out_of_arguments_and_errors() {
         let dir = scratch("page-send");
         let page = plan(&settings(KEY), &board(session(KEY)), &dir, KEY, Some("private")).unwrap();
-        let d = Destination::new(TOKEN, USER, "phone").unwrap();
+        let d = Pushover::new(TOKEN, USER, "phone").unwrap();
         stand_in::set(Some(Box::new(|program, args, input, _| {
             assert_eq!(program, http::curl());
             assert!(!args.join(" ").contains(TOKEN));
             let input = input.unwrap();
             assert!(input.contains("https://api.pushover.net/1/messages.json"));
-            let data = input.lines().find_map(|s| s.strip_prefix("data-binary = ")).unwrap();
-            let body: Value = serde_json::from_str(&serde_json::from_str::<String>(data).unwrap()).unwrap();
+            let body = request_body(input);
             assert_eq!(body, json!({"title":"Codealong","message":GENERIC,"token":TOKEN,"user":USER,"device":"phone","priority":2,"retry":30,"expire":300}));
             Ok("{\"status\":1,\"receipt\":\"abc123\"}\n200".into())
         })));

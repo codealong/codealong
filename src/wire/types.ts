@@ -4014,7 +4014,9 @@ height: number, viewW: number, viewH: number,
  */
 recent?: Array<string>, };
 
-export type PagingCfg = { enabled: boolean, allow: Array<string>, include_note: boolean, session_link: boolean, };
+export type PagingCfg = { enabled: boolean, provider: PagingProvider, allow: Array<string>, include_note: boolean, session_link: boolean, };
+
+export type PagingProvider = "pushover" | "bark";
 
 export type PartState = "reviewing" | "done" | "skipped" | "failed";
 

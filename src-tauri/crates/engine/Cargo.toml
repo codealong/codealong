@@ -49,6 +49,7 @@ sha2 = "0.11"
 toml = "1"
 toml_edit = "0.25"
 ts-rs = { version = "12.0.1", optional = true, features = ["serde-json-impl", "no-serde-warnings"] }
+url = "2"
 urlencoding = "2"
 
 [dev-dependencies]
