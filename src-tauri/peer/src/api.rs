@@ -1061,7 +1061,7 @@ pub struct TodoCard {
     pub project: String,
     pub section: TodoSection,
     pub status: TodoStatus,
-    pub updated_at: i64,
+    pub version: u64,
     pub done_at: Option<i64>,
     pub due: Option<String>,
     pub labels: Vec<crate::model::Label>,

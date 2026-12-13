@@ -57,8 +57,8 @@ fn card(t: &Todo, board: &Board) -> TodoCard {
             TodoStatus::InProgress => api::TodoStatus::InProgress,
             TodoStatus::Done => api::TodoStatus::Done,
         },
-        updated_at: t.updated_at,
-        done_at: t.done_at,
+        version: todos::version(t),
+        done_at: t.done_at.or_else(|| (t.status == TodoStatus::Done).then_some(t.updated_at)),
         due: t.due.clone(),
         labels: t.labels.iter().filter_map(|id| board.labels.iter().find(|l| &l.id == id).cloned()).collect(),
         sessions: t.sessions.clone(),
@@ -69,14 +69,14 @@ fn card(t: &Todo, board: &Board) -> TodoCard {
 
 pub(super) fn change(engine: &Handle, c: &Call) -> Result<Value, String> {
     phone(c)?;
-    let (op, version) = operation(c.read()?)?;
-    engine.todo_at(op, version, std::time::Duration::from_secs(20))?;
+    let (op, expected) = operation(c.read()?)?;
+    engine.todo_at(op, Some(expected), std::time::Duration::from_secs(20))?;
     Ok(Value::Null)
 }
 
 /// Only these fields cross the link. The Mac keeps the clock, the links, the labels and the
 /// waiting and review rules, exactly as for edits in a window here.
-fn operation(change: params::TodoChange) -> Result<(TodoOp, Option<i64>), String> {
+fn operation(change: params::TodoChange) -> Result<(TodoOp, todos::Expected), String> {
     use params::TodoChange::*;
     let (title, description, project) = match &change {
         Create { title, description, project, .. } => (Some(title), Some(description), Some(project)),
@@ -89,15 +89,15 @@ fn operation(change: params::TodoChange) -> Result<(TodoOp, Option<i64>), String
         return Err("The description or project name is too long.".into());
     }
     Ok(match change {
-        Create { id, title, description, project } => (TodoOp::Create { todo: Todo { id, title, description, project, ..Default::default() } }, None),
-        Update { id, updated_at, title, description, project, status } => {
+        Create { id, title, description, project } => (TodoOp::Create { todo: Todo { id, title, description, project, ..Default::default() } }, todos::Expected::New),
+        Update { id, version, title, description, project, status } => {
             let status = status.map(|s| match s {
                 api::TodoStatus::Todo => TodoStatus::Todo,
                 api::TodoStatus::InProgress => TodoStatus::InProgress,
                 api::TodoStatus::Done => TodoStatus::Done,
             });
             let patch = TodoPatch { title, description, project, status, ..Default::default() };
-            (TodoOp::Update { id, patch }, Some(updated_at))
+            (TodoOp::Update { id, patch }, todos::Expected::Version(version))
         }
     })
 }
@@ -141,13 +141,13 @@ mod tests {
             (store.apply(op, &todos::LaneIndex::default(), 7).unwrap(), at)
         };
         let create = json!({"op":"create","id":"t-1","title":"Run tests","description":"All packages","project":"Atlas"});
-        assert_eq!(apply(create.clone()), (true, None));
-        assert_eq!(apply(create), (false, None));
-        assert_eq!(apply(json!({"op":"update","id":"t-1","updatedAt":7,"title":"Build","status":"done"})), (true, Some(7)));
-        assert_eq!(apply(json!({"op":"update","id":"t-1","updatedAt":7,"status":"todo"})), (true, Some(7)));
+        assert_eq!(apply(create.clone()), (true, todos::Expected::New));
+        assert_eq!(apply(create), (false, todos::Expected::New));
+        assert_eq!(apply(json!({"op":"update","id":"t-1","version":7,"title":"Build","status":"done"})), (true, todos::Expected::Version(7)));
+        assert_eq!(apply(json!({"op":"update","id":"t-1","version":7,"status":"todo"})), (true, todos::Expected::Version(7)));
         let t = &store.todos[0];
         assert_eq!((&*t.title, &*t.description, &*t.project, t.status), ("Build", "All packages", "Atlas", TodoStatus::Todo));
         assert!(typed::<params::TodoChange>(json!({"op":"delete","id":"t-1"})).is_err());
-        assert!(typed::<params::TodoChange>(json!({"op":"update","id":"t-1","updatedAt":7,"archived":true})).is_err());
+        assert!(typed::<params::TodoChange>(json!({"op":"update","id":"t-1","version":7,"archived":true})).is_err());
     }
 }

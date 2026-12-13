@@ -567,6 +567,42 @@ fn one_line(s: &str, max: usize) -> String {
     clip(&s.split_whitespace().collect::<Vec<_>>().join(" "), max)
 }
 
+/// A phone's edit is based on one read of this todo. Include its content because a
+/// hand-written list can omit dates and get ids by position. Ignore snooze times,
+/// which the board drops as they expire even when the file hasn't changed.
+pub(crate) fn version(t: &Todo) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut snapshot = t.clone();
+    snapshot.snoozed_until = None;
+    serde_json::to_vec(&snapshot).expect("a todo serializes").hash(&mut h);
+    h.finish()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Expected {
+    New,
+    Version(u64),
+}
+
+impl Expected {
+    pub(crate) fn check(self, store: &TodoStore, op: &TodoOp) -> Result<(), String> {
+        match (self, op) {
+            (Self::New, TodoOp::Create { todo }) => {
+                // A retry after the reply was lost succeeds only for the same draft.
+                if let Some(t) = store.todos.iter().find(|t| t.id == todo.id) {
+                    if t.archived_at.is_some() || t.title != one_line(&todo.title, MAX_TITLE) || t.description != clip(&todo.description, MAX_DESCRIPTION) || t.project != one_line(&todo.project, 200) {
+                        return Err("This todo was already saved with different content. Refresh Todos and edit the saved copy.".into());
+                    }
+                }
+                Ok(())
+            }
+            (Self::Version(v), TodoOp::Update { id, .. }) if store.todos.iter().any(|t| &t.id == id && t.archived_at.is_none() && version(t) == v) => Ok(()),
+            _ => Err("This todo changed on its Mac. Refresh Todos and open it again.".into()),
+        }
+    }
+}
+
 fn push_unique(list: &mut Vec<String>, item: &str) -> bool {
     if item.is_empty() || list.iter().any(|x| x == item) {
         return false;
@@ -1845,6 +1881,20 @@ mod tests {
 
     fn board(sessions: &[(&'static str, bool)]) -> Board {
         Board(lanes(), sessions.iter().copied().collect())
+    }
+
+    #[test]
+    fn phone_edits_check_the_content_even_for_positional_ids_and_create_retries() {
+        let read = |titles: &[&str]| repaired(TodoStore { todos: titles.iter().map(|title| Todo { title: title.to_string(), ..Default::default() }).collect(), ..Default::default() });
+        let before = read(&["First"]);
+        let after = read(&["New", "First"]);
+        let expected = Expected::Version(version(&before.todos[0]));
+        let done = TodoOp::Update { id: "t-1".into(), patch: TodoPatch { status: Some(TodoStatus::Done), ..Default::default() } };
+        assert!(expected.check(&before, &done).is_ok());
+        assert!(expected.check(&after, &done).is_err());
+        let create = |title: &str| TodoOp::Create { todo: Todo { id: "t-1".into(), title: title.into(), ..Default::default() } };
+        assert!(Expected::New.check(&before, &create(" First ")).is_ok());
+        assert!(Expected::New.check(&before, &create("Corrected")).is_err());
     }
 
     fn primary(s: &TodoStore) -> Option<&str> {
