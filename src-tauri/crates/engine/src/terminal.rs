@@ -398,9 +398,17 @@ pub fn overlay_input(s: &mut Session, now: i64, asking: impl Fn(&str) -> Option<
 /// id, with what it asks and since when: the one that asked first among the runs the session waits
 /// on, its agent's or yours. Another device answers it there (actions/terminals.rs).
 pub fn input_terminal(s: &Session, now: i64, asking: impl Fn(&str) -> Option<(String, i64)>) -> Option<(String, String, i64)> {
-    s.running.as_ref()?;
-    let runs = yours_runs(&s.key, s.last_prompt_at, now).into_iter().chain(waited_runs(&s.key, now));
-    runs.filter_map(|r| r.own_terminal).filter_map(|id| asking(&id).map(|(asks, since)| (id, asks, since))).min_by_key(|(_, _, since)| *since)
+    run_terminals(s, now).into_iter().filter_map(|id| asking(&id).map(|(asks, since)| (id, asks, since))).min_by_key(|(_, _, since)| *since)
+}
+
+/// The terminals of Codealong's that the runs the session waits on are in, its agent's or yours,
+/// asking or not: what it waits on is answered there in more than one keystroke, and the
+/// question goes as the first is typed (actions/terminals.rs).
+pub fn run_terminals(s: &Session, now: i64) -> Vec<String> {
+    if s.running.is_none() {
+        return Vec::new();
+    }
+    yours_runs(&s.key, s.last_prompt_at, now).into_iter().chain(waited_runs(&s.key, now)).filter_map(|r| r.own_terminal).collect()
 }
 
 /// Holds a request as a connection would, for other modules' tests; the receiver hears its answer.
@@ -1771,6 +1779,24 @@ mod tests {
 
     // One test, as the runs waited on are one store for the whole process: another test's runs,
     // noted or forgotten on a clock of its own, would come and go in the middle of this one's.
+    #[test]
+    fn a_run_another_session_waits_on_stays_its_to_answer_after_its_question() {
+        let key = "claude:claude:waits-on-a-restore";
+        let run = Run { id: "run-test-restore".into(), session: "claude:claude:runs-the-restore".into(), command: "./scripts/restore.sh atlas".into(), terminal: "Codealong".into(), own_terminal: Some("term-restore".into()), allowed_at: 1_000, ..Default::default() };
+        // Waited on now, as the runs other tests note are waited on long before, and forgotten.
+        let t = now_ms();
+        let mut s = crate::fixtures::session(key);
+        assert!(run_terminals(&s, t).is_empty(), "nothing runs for it");
+        assert!(note_waited(&RunStatus { run, state: State::Running, exit_code: None, ended_at: None }, key, t));
+        overlay_running(&mut s, t + 100);
+        assert_eq!(run_terminals(&s, t + 100), ["term-restore"]);
+        let asking = |id: &str| (id == "term-restore").then(|| ("Restore the atlas clone? [y/N]".to_string(), t + 50));
+        assert_eq!(input_terminal(&s, t + 100, asking).map(|(id, ..)| id).as_deref(), Some("term-restore"));
+        // Typed `y` into, it asks nothing until Return: still the session's to type into.
+        assert_eq!(input_terminal(&s, t + 200, |_| None), None);
+        assert_eq!(run_terminals(&s, t + 200), ["term-restore"]);
+    }
+
     #[test]
     fn a_run_shows_running_there_on_the_session_that_waits_on_it() {
         let key = "claude:claude:terminal-running-test";
