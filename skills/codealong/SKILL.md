@@ -123,12 +123,12 @@ through the list for something to do. What follows is for when they've asked.
   session's `raised` says it's first in that queue (`session raise`), and who moved it there.
   This machine's only, unless `--devices` adds the user's other machines': their keys start with
   `@<short>:`, and a `session` command given one asks that machine.
-- `codealong session page me` pages your user's phone through Pushover. Only when they explicitly
-  asked you to page them and the condition they gave has happened. Run it directly, once. It can
-  ring through silent mode and repeats until acknowledged or five minutes pass. Use `--check`
-  to check permission without paging. An optional `--note` is for a short, non-sensitive reason
-  that may show on the lock screen. If refused or uncertain, report it here. Never grant yourself
-  permission, ask for keys or retry the page.
+- `codealong session page me` pages your user's phone only when they explicitly asked you to
+  page them and the condition they gave has happened. Run it directly, once. It can ring through
+  silent mode. Bark requests up to 30 seconds of ringing. Pushover repeats until acknowledged
+  or five minutes pass. Use `--check` to check permission without paging. An optional `--note`
+  is for a short, non-sensitive reason that may show on the lock screen. If refused or uncertain,
+  report it here. Never change providers, grant yourself permission, ask for keys or retry the page.
 - `codealong sessions find <words>` searches titles and names, excerpts, worktrees, branches
   and PRs, and what was said (prompts and replies) in sessions active in the last two weeks
   (`[search] days` in config.toml), leaving out your own session. Sessions the words name come

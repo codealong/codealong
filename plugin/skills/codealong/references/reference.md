@@ -3889,11 +3889,12 @@ Commands:
               its place, until it's sent something or its status changes. --lower moves
               back one an agent moved. A session on another device is moved on its
               machine
-  page        Page your user through Pushover from your own live session, only when they
-              asked you to interrupt them. Repeats every 30 seconds for up to five
-              minutes until acknowledged. Requires the local server, a caller it can
-              identify by process and explicit permission in [paging]. Never enable
-              paging or put yourself on the allow list
+  page        Page your user from your own live session, only when they asked you to
+              interrupt them. Bark requests up to 30 seconds of ringing. Pushover
+              repeats every 30 seconds for up to five minutes until acknowledged.
+              Requires the local server, a caller it can identify by process and
+              explicit permission in [paging]. Never enable paging or put yourself on
+              the allow list
   emblem      Set the emblem a session shows beside its title wherever it shows (its
               rows and header, the floating bar, the notch, cards, your other devices):
               any emoji (--emoji), a picture file (--picture), or a picture drawn now
@@ -4703,10 +4704,11 @@ Options:
 ## codealong session page
 
 ```
-Page your user through Pushover from your own live session, only when they asked you to
-interrupt them. Repeats every 30 seconds for up to five minutes until acknowledged.
-Requires the local server, a caller it can identify by process and explicit permission
-in [paging]. Never enable paging or put yourself on the allow list
+Page your user from your own live session, only when they asked you to interrupt them.
+Bark requests up to 30 seconds of ringing. Pushover repeats every 30 seconds for up to
+five minutes until acknowledged. Requires the local server, a caller it can identify by
+process and explicit permission in [paging]. Never enable paging or put yourself on the
+allow list
 
 Usage: codealong session page [OPTIONS] <KEY>
 
@@ -4725,8 +4727,8 @@ Options:
           from a boundary group
 
       --check
-          Check permission and whether keys are stored, without contacting Pushover or
-          ringing
+          Check permission and whether keys are stored, without contacting the paging
+          service or ringing
 
       --table
           Tables, even when piped
@@ -5869,12 +5871,18 @@ Commands:
   show      The settings as the app reads them, the file's path and text, its error if
             it doesn't parse, the terminal and editor profiles, and accounts found on
             this machine that aren't configured
+  bark      Set up Bark for iPhone in your own terminal. Asks for a device key with
+            input hidden and saves it with the server in the OS secret store. No key
+            check or page is sent. In config.toml set [paging] provider = "bark",
+            enabled = true and allow = ["<full session key>", "bot:<slug>",
+            "schedule:<id>"] for just the callers you choose
   pushover  Set up Pushover in your own terminal. Asks for an application token
             (https://pushover.net/apps/build) and personal user key
             (https://pushover.net), checks the device and saves them together in the OS
-            secret store. Sends no page. In config.toml set [paging] enabled = true and
-            allow = ["<full session key>", "bot:<slug>", "schedule:<id>"] for just the
-            callers you choose. include_note and session_link are off by default
+            secret store. Sends no page. In config.toml set [paging] provider =
+            "pushover" (the default), enabled = true and allow = ["<full session key>",
+            "bot:<slug>", "schedule:<id>"] for just the callers you choose. include_note
+            and session_link are off by default
   check     Whether a config.toml parses and passes the app's checks: the live one, or
             FILE. With --repo, a repo's team settings instead (.codealong/config.toml,
             as FOLDER's working tree has them; they go for the team once merged into the
@@ -5918,15 +5926,43 @@ Options:
           Print help
 ```
 
+## codealong config bark
+
+```
+Set up Bark for iPhone in your own terminal. Asks for a device key with input hidden and
+saves it with the server in the OS secret store. No key check or page is sent. In
+config.toml set [paging] provider = "bark", enabled = true and allow = ["<full session
+key>", "bot:<slug>", "schedule:<id>"] for just the callers you choose
+
+Usage: codealong config bark [OPTIONS]
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --server <SERVER>
+          For your own server, give its HTTPS address without a path or key. Defaults to
+          https://api.day.app
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
 ## codealong config pushover
 
 ```
 Set up Pushover in your own terminal. Asks for an application token
 (https://pushover.net/apps/build) and personal user key (https://pushover.net), checks
 the device and saves them together in the OS secret store. Sends no page. In config.toml
-set [paging] enabled = true and allow = ["<full session key>", "bot:<slug>",
-"schedule:<id>"] for just the callers you choose. include_note and session_link are off
-by default
+set [paging] provider = "pushover" (the default), enabled = true and allow = ["<full
+session key>", "bot:<slug>", "schedule:<id>"] for just the callers you choose.
+include_note and session_link are off by default
 
 Usage: codealong config pushover [OPTIONS] --device <DEVICE>
 

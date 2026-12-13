@@ -104,13 +104,33 @@ pub struct Config {
     pub experiments: BTreeMap<String, crate::experiments::PresetCfg>,
 }
 
-/// The sessions that may interrupt you. Pushover's keys and the device they address stay
-/// together in the OS secret store, outside the settings the app and agents read.
+/// A single provider for this machine. Existing paging configurations use Pushover.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum PagingProvider {
+    #[default]
+    Pushover,
+    Bark,
+}
+
+impl PagingProvider {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pushover => "pushover",
+            Self::Bark => "bark",
+        }
+    }
+}
+
+/// The sessions that may interrupt you. Each provider's keys and destination stay together
+/// in the OS secret store, outside the settings the app and agents read.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(default, deny_unknown_fields)]
 pub struct PagingCfg {
     pub enabled: bool,
+    pub provider: PagingProvider,
     pub allow: Vec<String>,
     pub include_note: bool,
     pub session_link: bool,
@@ -1365,7 +1385,7 @@ mod tests {
                     ..RoutingGroupCfg::default()
                 }],
             },
-            paging: Some(PagingCfg { enabled: true, allow: vec!["bot:nightly".into()], include_note: false, session_link: true }),
+            paging: Some(PagingCfg { enabled: true, provider: PagingProvider::Bark, allow: vec!["bot:nightly".into()], include_note: false, session_link: true }),
             sessions: SessionsCfg { block_flagged_sessions: false, continue_after_network_error: false, continue_after_sign_in: false, continue_after_restart: false, resume_for_sessions_it_started: false, resume_for_any_session: false, resume_for_pr_news: false, live_replies: true, hibernate_after: 0, keep_done_worktrees: 7, show_started: false, agent_move: AgentMove::Move },
             reviews: ReviewsCfg { auto: true, account: "claude".into(), model: "opus".into(), effort: String::new(), other_harness: true, drafts: true, prompt: "Start two subagents.\nThen combine their findings.".into(), start: ReviewStart::Codealong, post: ReviewPost::None, submit: ReviewSubmit::Approve, auto_approve: false, reviewers: Vec::new(), verify: true, verify_account: String::new(), verify_model: String::new(), own: OwnReviewsCfg::default(), team_instructions: String::new(), never_submit: Vec::new() },
             pull_requests: PullRequestsCfg { nudge_by_default: true, nudge_about: NudgeAbout::FeedbackAndChecks, triage_nudges: true, nudge_bots: Vec::new(), rerequest_after_fixes: false, reviews_first: true },
@@ -1839,7 +1859,10 @@ mod tests {
         assert!(!old.contains("[paging]"));
         let off = parse("[paging]\nallow = [\"bot:nightly\"]\n").unwrap().paging.unwrap();
         assert!(!off.enabled && !off.include_note && !off.session_link);
-        let on = PagingCfg { enabled: true, include_note: true, ..off };
+        assert_eq!(off.provider, PagingProvider::Pushover);
+        assert!(parse("[paging]\nprovider = \"unknown\"").is_err());
+        assert!(parse("[paging]\nprovider = \"bark\"\ndevice_key = \"keep out\"").is_err());
+        let on = PagingCfg { enabled: true, provider: PagingProvider::Bark, include_note: true, ..off };
         let cfg = Config { paging: Some(on.clone()), ..full() };
         let text = with_config(&old, &cfg).unwrap();
         assert_eq!(parse(&text).unwrap().paging, Some(on));

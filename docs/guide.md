@@ -4733,11 +4733,26 @@ and once you put one an agent moved back in line, it can't move it up again unti
 sent something or its status changes. A session on
 another device is moved on its Mac, as a snooze is.
 
-#### Paging your phone with Pushover
+#### Paging your phone with Bark or Pushover
 
 If you tell an agent “Page me if the build fails”, it can run `codealong session page me`.
 Moving a session to the top of your queue never pages you. Paging is off until you set it up
-on the machine that runs the agent.
+on the machine that runs the agent. Choose one service. Codealong calls it directly.
+
+**Bark for iPhone**
+
+Install [Bark](https://github.com/Finb/Bark) and allow notifications and Critical Alerts.
+Run `codealong config bark` in your own terminal. At the hidden prompt paste just the device
+key, the part after `https://api.day.app/` and before the next slash in Bark's example URL.
+The public service is free. For a [self-hosted server](https://github.com/Finb/bark-server),
+run `codealong config bark --server https://bark.example.com` with your own HTTPS address
+and use that server's key. Give just the server name and optional port, without a path.
+
+Codealong keeps the key and server together in the OS secret store. Setup and `--check`
+don't send the key anywhere, so only a page tests delivery. Bark gets one critical notification
+request with up to 30 seconds of ringing. Codealong can't stop that sound once sent.
+
+**Pushover for iPhone or Android**
 
 1. Install [Pushover](https://pushover.net/) on your phone and allow notifications. To hear pages
    through silent mode, enable Critical Alerts in Pushover on iPhone, or alarm playback for
@@ -4747,11 +4762,18 @@ on the machine that runs the agent.
    your Pushover dashboard. Paste the application's API token and your personal user key at the
    hidden prompts. Codealong verifies the destination without sending a page and keeps the keys
    and device together in the OS secret store. Run it again to replace them.
-3. In Settings › config.toml, list just the callers you trust. For example, to allow one bot,
-   one schedule and one ordinary session, replace these examples with your own and save.
+   Codealong checks the device before each page because [Pushover](https://pushover.net/api)
+   can deliver to all your devices if a name becomes invalid.
+
+**Who can page you**
+
+In Settings › config.toml, set `provider` to `"bark"` or `"pushover"` (the default when
+omitted). Only that service is used, even if it fails. Replace these examples with just the
+callers you trust and save.
 
 ```toml
 [paging]
+provider = "bark"
 enabled = true
 allow = ["bot:nightly", "schedule:s-daily", "claude:atlas:oak"]
 ```
@@ -4763,23 +4785,23 @@ or a terminal whose key was inferred later, use its full session key. Pausing a 
 suspends its grant. Helpers need their own permission. A page needs a live local session
 Codealong can identify by process. For hosted sessions the agent must run the command directly
 and its harness must record the call. Archived or snoozed sessions can't page. Ask the agent
-to run `codealong session page me --check` to check permission and whether
-keys are stored without sending a page.
+to run `codealong session page me --check` to check permission and whether the chosen
+service's keys are stored without sending a page.
 
-Pushover gets “An agent needs your attention.” To send a short reason with
+By default the service gets “An agent needs your attention.” To send a short reason with
 `codealong session page me --note "The build failed"`, add `include_note = true` under
 `[paging]`. To include a link to the session, add `session_link = true`. Those options share the
-first line of the note (up to 240 characters) or the session key with Pushover, and a note can
-appear on your lock screen. Both stay off for boundary groups. Codealong checks that your
-device is active before each send because [Pushover](https://pushover.net/api) can deliver
-to all your devices if a name becomes invalid.
+first line of the note (up to 240 characters) or the session key with the service, and a note
+can appear on your lock screen. Both stay off for boundary groups.
 
 Pushover repeats the page every 30 seconds for up to five minutes. Acknowledge it in Pushover
 to stop it. The running server also asks Pushover to stop when you reply in Codealong, snooze
-or archive the session, remove its grant, or set `enabled = false` to turn paging off for
-everyone. If the computer goes to sleep or the server restarts, acknowledge on the phone.
-One page attempt per machine per five minutes, even if the server didn't get an answer.
-An accepted page means Pushover took it. Only you can tell whether you heard it.
+or archive the session, remove its grant, change providers or set `enabled = false` to turn
+paging off for everyone. If the computer goes to sleep or the server restarts, acknowledge on the phone.
+
+Codealong allows one page attempt per machine per five minutes across both services, even if
+the server didn't get an answer. An accepted page means the service took it. Only you can
+tell whether you heard it.
 
 #### Suggested replies
 

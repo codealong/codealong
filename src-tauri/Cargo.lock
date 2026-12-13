@@ -685,6 +685,7 @@ dependencies = [
  "toml",
  "toml_edit",
  "ts-rs",
+ "url",
  "urlencoding",
 ]
 
