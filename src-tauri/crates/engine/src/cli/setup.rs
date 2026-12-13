@@ -22,6 +22,12 @@ use super::*;
 pub(super) enum ConfigCmd {
     /// The settings as the app reads them, the file's path and text, its error if it doesn't parse, the terminal and editor profiles, and accounts found on this machine that aren't configured.
     Show,
+    /// Set up Pushover in your own terminal. Asks for an application token (https://pushover.net/apps/build) and personal user key (https://pushover.net), checks the device and saves them together in the OS secret store. Sends no page. In config.toml set [paging] enabled = true and allow = ["<full session key>", "bot:<slug>", "schedule:<id>"] for just the callers you choose. include_note and session_link are off by default.
+    Pushover {
+        /// One device name from your Pushover dashboard.
+        #[arg(long)]
+        device: String,
+    },
     /// Whether a config.toml parses and passes the app's checks: the live one, or FILE. With --repo, a repo's team settings instead (.codealong/config.toml, as FOLDER's working tree has them; they go for the team once merged into the branch its pull requests merge into).
     Check {
         file: Option<String>,
@@ -212,6 +218,25 @@ fn config_view() -> ConfigOut {
 
 pub(super) fn config_cmd(cmd: ConfigCmd, json: bool) -> Result<()> {
     match cmd {
+        ConfigCmd::Pushover { device } => {
+            use std::io::IsTerminal;
+            let term = console::Term::stderr();
+            if !term.is_term() || !std::io::stdin().is_terminal() {
+                bail!("Run setup in your own interactive terminal. Don't send the keys to an agent.");
+            }
+            term.write_line("Get both keys at https://pushover.net. Input is hidden.")?;
+            term.write_str("Application token: ")?;
+            let token = term.read_secure_line()?;
+            term.write_str("Personal user key: ")?;
+            let user = term.read_secure_line()?;
+            crate::paging::setup(&token, &user, &device)?;
+            let said = "Pushover device verified and keys saved. Choose who can page you in [paging] in config.toml.";
+            if json {
+                return print_json(&serde_json::json!({ "said": said }));
+            }
+            println!("{said}");
+            Ok(())
+        }
         ConfigCmd::Show => {
             let out = config_view();
             if json {

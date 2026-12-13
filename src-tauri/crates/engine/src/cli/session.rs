@@ -787,6 +787,19 @@ pub(super) fn session_snooze(c: &mut Client, key: &str, when: &SnoozeWhen, json:
     SnoozeOut { key, until, said }.print(json)
 }
 
+/// A page goes to the local user's phone. Only the server can identify who's asking.
+pub(super) fn session_page(c: &Client, note: Option<String>, check: bool, json: bool) -> Result<()> {
+    if c.app.is_none() {
+        bail!("Paging needs a connection to Codealong's server.");
+    }
+    let report: crate::paging::Report = ask_typed(&server::Request::Page { note, check })?;
+    if json {
+        return print_json(&report);
+    }
+    println!("{}", report.said);
+    Ok(())
+}
+
 /// `session raise`: asked as the session running the command, which is named with it, through
 /// the app, which keeps the move (as it keeps a snooze) on the session's Mac.
 pub(super) fn session_raise(c: &mut Client, a: RaiseArgs, json: bool) -> Result<()> {

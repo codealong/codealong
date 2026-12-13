@@ -28,6 +28,7 @@ codealong-peer = { path = "../../peer" }
 codealong-sys = { path = "../sys" }
 codealong-terminals = { path = "../terminals" }
 codealong-vt = { path = "../../vt" }
+console = { version = "0.16", default-features = false, features = ["std"] }
 data-encoding = "2"
 dirs = "7"
 dunce = "1"

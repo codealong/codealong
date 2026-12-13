@@ -1873,7 +1873,7 @@ export type Config = { scan: Array<string>, apps: AppsCfg, appearance: Appearanc
  * Per-harness defaults (`[harnesses.<harness>]`), inherited by accounts of that harness
  * unless an account overrides them.
  */
-harnesses?: { [key in string]: HarnessCfg }, projects: Array<ProjectCfg>, decisions: DecisionsCfg, emblems: EmblemsCfg, search: SearchCfg, devices: DevicesCfg, updates: UpdatesCfg, limits: LimitsCfg, routing: RoutingCfg, sessions: SessionsCfg, reviews: ReviewsCfg, pull_requests: PullRequestsCfg, 
+harnesses?: { [key in string]: HarnessCfg }, projects: Array<ProjectCfg>, decisions: DecisionsCfg, emblems: EmblemsCfg, search: SearchCfg, devices: DevicesCfg, updates: UpdatesCfg, limits: LimitsCfg, routing: RoutingCfg, sessions: SessionsCfg, paging?: PagingCfg, reviews: ReviewsCfg, pull_requests: PullRequestsCfg, 
 /**
  * Your settings for particular repos, `[repos."github.com/owner/name"]`, by repo.
  */
@@ -4013,6 +4013,8 @@ height: number, viewW: number, viewH: number,
  * Its last scroll positions, newest last, each with how long ago.
  */
 recent?: Array<string>, };
+
+export type PagingCfg = { enabled: boolean, allow: Array<string>, include_note: boolean, session_link: boolean, };
 
 export type PartState = "reviewing" | "done" | "skipped" | "failed";
 

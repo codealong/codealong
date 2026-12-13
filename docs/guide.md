@@ -4733,6 +4733,52 @@ and once you put one an agent moved back in line, it can't move it up again unti
 sent something or its status changes. A session on
 another device is moved on its Mac, as a snooze is.
 
+#### Paging your phone with Pushover
+
+If you tell an agent “Page me if the build fails”, it can run `codealong session page me`.
+Moving a session to the top of your queue never pages you. Paging is off until you set it up
+on the machine that runs the agent.
+
+1. Install [Pushover](https://pushover.net/) on your phone and allow notifications. To hear pages
+   through silent mode, enable Critical Alerts in Pushover on iPhone, or alarm playback for
+   emergency messages on Android. Check the volume there.
+2. [Register an application](https://pushover.net/apps/build) for Codealong. In your own terminal
+   run `codealong config pushover --device phone`, replacing `phone` with one device name from
+   your Pushover dashboard. Paste the application's API token and your personal user key at the
+   hidden prompts. Codealong verifies the destination without sending a page and keeps the keys
+   and device together in the OS secret store. Run it again to replace them.
+3. In Settings › config.toml, list just the callers you trust. For example, to allow one bot,
+   one schedule and one ordinary session, replace these examples with your own and save.
+
+```toml
+[paging]
+enabled = true
+allow = ["bot:nightly", "schedule:s-daily", "claude:atlas:oak"]
+```
+
+Use a full session key from `codealong sessions`, a bot's slug from `codealong bot list`, or
+a schedule's full id from `codealong schedule list`. A bot grant follows its current session.
+A schedule grant covers the sessions it starts or keeps going, excluding sessions it only sends
+to. Pausing the bot or schedule suspends its grant. Helpers need their own permission. A page
+needs a live local session Codealong can identify by process. Archived or snoozed sessions can't
+page. Ask the agent to run `codealong session page me --check` to check permission and whether
+keys are stored without sending a page.
+
+Pushover gets “An agent needs your attention.” To send a short reason with
+`codealong session page me --note "The build failed"`, add `include_note = true` under
+`[paging]`. To include a link to the session, add `session_link = true`. Those options share the
+first line of the note (up to 240 characters) or the session key with Pushover, and a note can
+appear on your lock screen. Both stay off for boundary groups. Codealong checks that your
+device is active before each send because [Pushover](https://pushover.net/api) can deliver
+to all your devices if a name becomes invalid.
+
+Pushover repeats the page every 30 seconds for up to five minutes. Acknowledge it in Pushover
+to stop it. The running server also asks Pushover to stop when you reply in Codealong, snooze
+or archive the session, remove its grant, or set `enabled = false` to turn paging off for
+everyone. If the computer goes to sleep or the server restarts, acknowledge on the phone.
+One page attempt per machine per five minutes, even if the server didn't get an answer.
+An accepted page means Pushover took it. Only you can tell whether you heard it.
+
 #### Suggested replies
 
 An agent that reads your sessions for you can suggest what you might answer each one: start a
