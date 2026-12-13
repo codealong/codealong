@@ -507,6 +507,7 @@ pub(super) fn use_held(engine: &Handle, c: &Call) -> Result<Value, String> {
     let outcome = answer_question_with_message(engine, c, key, &p.pending_id, expected_instance, &held.text, &formatted, sender, HeldDispatch::Claimed(held.leg_id));
     let (resp, answered) = finalize_use_held(outcome, |end| crate::outbox::finish_claim_as(engine, &p.held_id, end));
     if answered {
+        crate::paging::replied(c.from, key, None);
         forget_suggested(engine, c.from, key);
         note_talking(engine, c, key);
     }
@@ -559,6 +560,7 @@ pub(super) fn answer_call(engine: &Handle, c: &Call) -> Result<Value, String> {
     }
     // Answering what it waited on (a question, a permission, or words in place of the call)
     // answers what was suggested and tagged on it, as a message does (`send_prompt`).
+    crate::paging::replied(c.from, c.session()?, None);
     forget_suggested(engine, c.from, c.session()?);
     Ok(said)
 }
@@ -901,6 +903,7 @@ pub(super) fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
             None => crate::outbox::send_or_hold(engine, key, &p.text, sender, p.now).map_err(words),
         },
     )?;
+    crate::paging::replied(c.from, key, Some(&sent));
     if answered_question {
         note_talking(engine, c, key);
         return to_value(sent);

@@ -1000,8 +1000,11 @@ fn counted(t: &mut Track, r: &RunRecord, on_the_day: bool, now: i64, zone: &dyn 
             _ => RunDay { day, runs: 1 },
         });
     }
-    if r.outcome == Outcome::Started && r.session.is_some() {
-        t.started = r.session.clone();
+    if r.outcome == Outcome::Started {
+        t.confirmed_start = r.session.clone();
+        if r.session.is_some() {
+            t.started = r.session.clone();
+        }
     }
 }
 
@@ -2435,6 +2438,7 @@ mod tests {
         let now = ms(&z, 2026, 10, 20, 9, 0);
         let mut t = Track::default();
         counted(&mut t, &RunRecord { outcome: Outcome::Started, session: Some("k".into()), ..RunRecord::default() }, true, now, &z);
+        assert_eq!(t.confirmed_start.as_deref(), Some("k"));
         for _ in 0..40 {
             let skip = RunRecord { outcome: Outcome::Skipped, ..RunRecord::default() };
             counted(&mut t, &skip, true, now, &z);

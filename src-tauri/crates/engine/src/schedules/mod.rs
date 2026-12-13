@@ -494,6 +494,10 @@ pub struct Track {
     /// run is skipped (`Overlap::Skip`). Kept apart from `runs`, which only keeps the latest few.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started: Option<String>,
+    /// Only a key returned by the launcher can carry a paging grant. A session matched later
+    /// by account, folder and time (runner::shown) is a guess, even once it is in the history.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirmed_start: Option<String>,
     /// How many runs went on which day (days since 1970 on this Mac's clock), for `per_day`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub day: Option<RunDay>,

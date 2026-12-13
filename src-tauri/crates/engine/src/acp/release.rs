@@ -68,8 +68,15 @@ pub(super) fn harness_of(key: &str) -> Option<Harness> {
 /// Whether the hosted session `key` currently has a live, loaded, writable adapter process (rather
 /// than being stopped/unloaded after an adapter exit or server restart).
 pub fn is_live(key: &str) -> bool {
+    adapter_pid(key).is_some()
+}
+
+/// The live process holding this session, even across a server handover. All the sessions
+/// loaded on the same account may share it.
+pub(crate) fn adapter_pid(key: &str) -> Option<u32> {
     let st = state();
-    st.sessions.get(key).is_some_and(|h| h.loaded && !h.teardown.is_active() && alive(&st, &h.account))
+    let h = st.sessions.get(key).filter(|h| h.loaded && !h.teardown.is_active())?;
+    st.agents.get(&h.account).filter(|a| a.client.is_writable()).map(|a| a.client.pid())
 }
 
 /// Sends `text` to `key` ONLY if `key` is currently loaded in a live, writable ACP adapter —

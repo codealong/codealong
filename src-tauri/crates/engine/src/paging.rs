@@ -4,6 +4,8 @@
 //! https://pushover.net/api and https://pushover.net/api/receipts
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -102,38 +104,66 @@ fn post(endpoint: &str, body: &Value) -> Result<Reply> {
 struct Page {
     key: String,
     grant: String,
-    prompt_at: i64,
     message: String,
     link: Option<String>,
+}
+
+// A reply may arrive even while the keychain or Pushover is being consulted. Keep each
+// request's own signal until its watch ends, including when two requests race to reserve.
+struct Waiting {
+    key: String,
+    answered: AtomicBool,
+}
+
+static WAITING: Mutex<Vec<Weak<Waiting>>> = Mutex::new(Vec::new());
+
+fn listen(key: &str) -> Arc<Waiting> {
+    let waiting = Arc::new(Waiting { key: key.into(), answered: AtomicBool::new(false) });
+    let mut all = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|w| w.strong_count() != 0);
+    all.push(Arc::downgrade(&waiting));
+    waiting
+}
+
+/// An answer or a message, including one queued before it reaches the harness. A schedule
+/// can write as Sender::You too, but never answers here from a window or phone.
+pub(crate) fn replied(from: &crate::actions::From, key: &str, sent: Option<&crate::send::Sent>) {
+    use crate::actions::From;
+    if !matches!(from, From::Here | From::Phone) || sent.is_some_and(|s| s.opened) {
+        return;
+    }
+    for w in WAITING.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(Weak::upgrade) {
+        if w.key == key {
+            w.answered.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+fn active(grant: &str, s: &Session, board: &Board) -> bool {
+    if let Some(slug) = grant.strip_prefix("bot:") {
+        return s.bot.as_ref().is_some_and(|b| b.current && !b.paused && b.slug == slug);
+    }
+    if let Some(id) = grant.strip_prefix("schedule:") {
+        return board.schedules.iter().any(|i| i.schedule.id == id && !i.schedule.paused && match i.schedule.run.to {
+            schedules::To::Thread => i.thread.as_deref() == Some(&s.key),
+            schedules::To::New => true,
+            _ => false,
+        });
+    }
+    grant == s.key
 }
 
 fn grant_for(paging: &PagingCfg, s: &Session, board: &Board, dir: &Path) -> Result<String> {
     if paging.allow.contains(&s.key) {
         return Ok(s.key.clone());
     }
-    if let Some(bot) = s.bot.as_ref().filter(|b| b.current && !b.paused) {
-        let grant = format!("bot:{}", bot.slug);
-        if paging.allow.contains(&grant) {
-            return Ok(grant);
-        }
-    }
-    // Only sessions a schedule started or keeps going. Sending to an existing session
-    // doesn't give it permission to page.
-    if paging.allow.iter().any(|a| a.starts_with("schedule:")) {
-        let mut file = schedules::load_in(dir)?;
-        file.schedules.retain(|sch| !sch.paused && paging.allow.contains(&format!("schedule:{}", sch.id)));
-        if file.schedules.is_empty() {
-            bail!("No active schedule in [paging] allow can page for this session.");
-        }
-        let mut runs = schedules::load_runs_in(dir)?;
-        // A pending start can be matched to a likely session for display. For a permission,
-        // wait until the scheduler has actually recorded the key.
-        for track in runs.of.values_mut() {
-            track.runs.retain(|r| r.session.is_some());
-        }
-        for (id, keys) in schedules::own_sessions(&file, &runs, board) {
-            if keys.contains(&s.key) {
-                return Ok(format!("schedule:{id}"));
+    let mut grants = paging.allow.iter().filter(|g| active(g, s, board)).peekable();
+    if grants.peek().is_some() {
+        let runs = schedules::load_runs_in(dir)?;
+        for grant in grants {
+            let Some(id) = grant.strip_prefix("schedule:").or_else(|| s.bot.as_ref().map(|b| b.id.as_str())) else { continue };
+            if runs.of.get(id).and_then(|t| t.confirmed_start.as_ref()) == Some(&s.key) {
+                return Ok(grant.clone());
             }
         }
     }
@@ -146,12 +176,12 @@ fn plan(cfg: &Config, board: &Board, dir: &Path, key: &str, note: Option<&str>) 
     ensure!(lane.device.is_none() && s.live && !s.archived && s.snoozed_until.is_none(), "Only a live local session that isn't archived or snoozed can page.");
     let grant = grant_for(paging, s, board, dir)?;
     let outside = boundary::group_of(cfg, &s.account).is_none();
-    let message = note.filter(|_| outside && paging.include_note).map(|n| util::one_line(n, 240))
+    let message = note.filter(|_| outside && paging.include_note).and_then(|n| n.split(['\r', '\n']).next()).map(|n| util::one_line(n, 240))
         .filter(|n| !n.is_empty()).unwrap_or_else(|| GENERIC.to_string());
     // iPhone reads the key verbatim, including its colons. Omit an unsafe path altogether.
     let simple = key.bytes().all(|c| c.is_ascii_alphanumeric() || b":._-".contains(&c));
     let link = (outside && paging.session_link && simple).then(|| format!("codealong://session/{key}"));
-    Ok(Page { key: key.into(), grant, prompt_at: s.last_prompt_at, message, link })
+    Ok(Page { key: key.into(), grant, message, link })
 }
 
 /// One page per machine per five minutes, even across restarts. Reserve before sending:
@@ -171,18 +201,18 @@ impl Page {
             return true;
         }
         !board.loading && board.session(&self.key).is_none_or(|(_, s)| {
-            s.archived || s.snoozed_until.is_some() || s.last_prompt_at > self.prompt_at
+            s.archived || s.snoozed_until.is_some() || !active(&self.grant, s, board)
         })
     }
 
     // Pushover stops on acknowledgment itself. Ask it to stop early on a reply in Codealong
     // or a revoked grant too. Nothing persisted here can replay a page.
-    fn watch(self, engine: engine::Handle, token: String, receipt: String) {
+    fn watch(self, engine: engine::Handle, waiting: Arc<Waiting>, token: String, receipt: String) {
         let report = engine.clone();
         throttle::background("page", move || {
             let started = util::now_ms();
             while util::now_ms() - started < EXPIRE * 1000 {
-                if config::current().is_ok_and(|cfg| engine.read(|b| self.stop(&cfg, b))) {
+                if waiting.answered.load(Ordering::Relaxed) || config::current().is_ok_and(|cfg| engine.read(|b| self.stop(&cfg, b))) {
                     return post(&format!("receipts/{receipt}/cancel"), &json!({"token": token})).is_ok();
                 }
                 std::thread::sleep(Duration::from_secs(3));
@@ -204,32 +234,32 @@ pub struct Report {
     pub said: String,
 }
 
-/// The socket's own PID, never a session or PID claimed by the caller. Use the process part
-/// of `whoami` only, without the command text or CODEALONG_SESSION fallback.
+/// The socket's own PID, never a session or PID claimed by the caller.
 pub fn request(engine: &engine::Handle, pid: Option<u32>, note: Option<&str>, check: bool) -> Result<Report> {
     let pid = pid.context("Couldn't verify the process asking to page.")?;
     let (board, archived) = engine.try_snapshot()?;
-    let key = crate::cli::paging_caller(&board, archived.iter().map(|(_, s)| s), pid)
+    let cfg = config::current()?;
+    let key = crate::cli::paging_caller(&board, archived.iter().map(|(_, s)| s), pid, &cfg, check)
         .context("Can't identify a live session by its process. Run `codealong session page me` directly from that session.")?;
     let dir = config::support_dir();
-    let cfg = config::current()?;
     let page = plan(&cfg, &board, &dir, &key, None)?;
     if check {
         ensure!(os::secrets::has(SERVICE), SETUP);
         return Ok(Report { session: key, said: "Paging is allowed and Pushover keys are saved. No page sent.".into() });
     }
+    let waiting = listen(&key);
     let d = Destination::read()?;
     d.validate()?;
     // A keychain prompt or validation may have taken time. Apply the current settings and
     // check for a reply before committing to a page.
     let current = config::current()?;
     let board = engine.board();
-    ensure!(!page.stop(&current, &board), "The request is no longer current.");
+    ensure!(!waiting.answered.load(Ordering::Relaxed) && !page.stop(&current, &board), "The request is no longer current.");
     let page = plan(&current, &board, &dir, &key, note)?;
     reserve(&dir, util::now_ms())?;
     let receipt = d.send(&page)?;
     let said = if page.message == GENERIC { "Pushover accepted a generic page." } else { "Pushover accepted the page with your note." };
-    page.watch(engine.clone(), d.token, receipt);
+    page.watch(engine.clone(), waiting, d.token, receipt);
     Ok(Report { session: key, said: format!("{said} Repeats every 30 seconds for up to five minutes unless acknowledged. Don't page again.") })
 }
 
@@ -277,28 +307,37 @@ mod tests {
     #[test]
     fn grants_follow_current_bots_and_owned_schedule_sessions_only() {
         let dir = scratch("page-schedule");
-        let bot = |current, paused| board(Session { bot: Some(SessionBot { slug: "nightly".into(), current, paused, ..SessionBot::default() }), ..session(KEY) });
-        let cfg = settings("bot:nightly");
-        assert!(plan(&cfg, &bot(true, false), &dir, KEY, None).is_ok());
-        assert!(plan(&cfg, &bot(false, false), &dir, KEY, None).is_err());
-        assert!(plan(&cfg, &bot(true, true), &dir, KEY, None).is_err());
-
-        use schedules::{File, Run, Runs, Schedule, To, Track};
-        let b = board(session(KEY));
-        let cfg = settings("schedule:daily");
-        let runs = Runs { of: [("daily".into(), Track { thread: Some(KEY.into()), ..Track::default() })].into(), ..Runs::default() };
+        use schedules::{runner, Item, Run, Runs, Schedule, To, Track};
+        let known = Track { confirmed_start: Some(KEY.into()), ..Default::default() };
+        let mut runs = Runs { of: [("daily".into(), known.clone()), ("night".into(), known)].into(), ..Runs::default() };
         store::save(&dir.join("schedule-runs.json"), &runs).unwrap();
-        for (to, paused, allowed) in [(To::Session, false, false), (To::Thread, true, false), (To::Thread, false, true)] {
-            let s = Schedule { id: "daily".into(), paused, run: Run { to, ..Run::default() }, ..Schedule::default() };
-            store::save(&dir.join("schedules.json"), &File { schedules: vec![s], ..File::default() }).unwrap();
-            assert_eq!(plan(&cfg, &b, &dir, KEY, None).is_ok(), allowed);
+        let bot = |current, paused| board(Session { bot: Some(SessionBot { id: "night".into(), slug: "nightly".into(), current, paused, ..SessionBot::default() }), ..session(KEY) });
+        let cfg = settings("bot:nightly");
+        let page = plan(&cfg, &bot(true, false), &dir, KEY, None).unwrap();
+        for b in [bot(false, false), bot(true, true), board(session(KEY))] {
+            assert!(plan(&cfg, &b, &dir, KEY, None).is_err());
+            assert!(page.stop(&cfg, &b));
+        }
+
+        let cfg = settings("schedule:daily");
+        let scheduled = |to, paused| {
+            let schedule = Schedule { id: "daily".into(), paused, run: Run { to, ..Run::default() }, ..Schedule::default() };
+            Board { schedules: vec![Item { schedule, thread: Some(KEY.into()), ..Item::default() }], ..board(session(KEY)) }
+        };
+        let b = scheduled(To::Thread, false);
+        let page = plan(&cfg, &b, &dir, KEY, None).unwrap();
+        assert!(!page.stop(&cfg, &b));
+        for other in [scheduled(To::Session, false), scheduled(To::Thread, true), board(session(KEY))] {
+            assert!(plan(&cfg, &other, &dir, KEY, None).is_err());
+            assert!(page.stop(&cfg, &other));
         }
         let pending = schedules::Pending { lane: "/r".into(), account: "claude".into(), at: 1000 };
-        let run = schedules::RunRecord { pending: Some(pending), ..Default::default() };
-        let runs = Runs { of: [("daily".into(), Track { runs: vec![run], ..Track::default() })].into(), ..Runs::default() };
+        let run = schedules::RunRecord { at: 1000, outcome: schedules::Outcome::Started, pending: Some(pending), ..Default::default() };
+        runs.of.insert("daily".into(), Track { runs: vec![run], ..Track::default() });
+        runner::apply(&mut runs, &runner::Note::Shown { id: "daily".into(), run_at: 1000, key: KEY.into(), thread: true });
+        assert_eq!(runs.of["daily"].thread.as_deref(), Some(KEY));
         store::save(&dir.join("schedule-runs.json"), &runs).unwrap();
-        let possible = board(Session { started_at: Some(1001), ..session(KEY) });
-        assert!(plan(&cfg, &possible, &dir, KEY, None).is_err());
+        assert!(plan(&cfg, &b, &dir, KEY, None).is_err());
     }
 
     #[test]
@@ -315,6 +354,9 @@ mod tests {
         assert_eq!(details(&cfg), (GENERIC.into(), Some(format!("codealong://session/{KEY}"))));
         cfg.paging.as_mut().unwrap().include_note = true;
         assert_eq!(details(&cfg).0, "Review the build");
+        for note in ["\nprivate", ":::details\nprivate", "  \rprivate"] {
+            assert_eq!(plan(&cfg, &b, &dir, KEY, Some(note)).unwrap().message, GENERIC);
+        }
         cfg.routing.groups.push(config::RoutingGroupCfg {
             boundary: true, members: vec![config::GroupMemberCfg { account: "atlas".into(), ..Default::default() }], ..Default::default()
         });
@@ -329,11 +371,30 @@ mod tests {
         let page = plan(&cfg, &b, &dir, KEY, None).unwrap();
         b.lanes[0].sessions[0].last_activity = 80;
         assert!(!page.stop(&cfg, &b));
-        assert!(page.stop(&cfg, &board(Session { last_prompt_at: 11, ..session(KEY) })));
+        // A scheduled prompt can advance this too. Only a reply from a window or phone counts.
+        assert!(!page.stop(&cfg, &board(Session { last_prompt_at: 11, ..session(KEY) })));
         assert!(page.stop(&cfg, &board(Session { snoozed_until: Some(100), ..session(KEY) })));
         assert!(page.stop(&settings("other"), &b));
         cfg.paging.as_mut().unwrap().enabled = false;
         assert!(page.stop(&cfg, &b));
+    }
+
+    #[test]
+    fn a_queued_reply_from_the_phone_stops_only_the_page_it_answers() {
+        use crate::actions::From;
+        let queued = crate::send::Sent { queued: Some("q1".into()), ..crate::send::sent("Queued.".into()) };
+        let w = listen(KEY);
+        replied(&From::Phone, "claude:atlas:birch", Some(&queued));
+        replied(&From::Device, KEY, Some(&queued));
+        replied(&From::Command(None), KEY, Some(&queued));
+        replied(&From::Here, KEY, Some(&crate::send::opened("Ready to paste.".into())));
+        assert!(!w.answered.load(Ordering::Relaxed));
+        replied(&From::Phone, KEY, Some(&queued));
+        assert!(w.answered.load(Ordering::Relaxed));
+        let next = listen(KEY);
+        assert!(!next.answered.load(Ordering::Relaxed));
+        replied(&From::Here, KEY, None);
+        assert!(next.answered.load(Ordering::Relaxed));
     }
 
     #[test]
