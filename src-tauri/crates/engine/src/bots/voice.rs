@@ -529,14 +529,15 @@ fn sync_queued_seen_in(support: &Path, bot: &str, key: &str, still_queued: &[Que
 }
 
 /// Reconciles pending non-hosted queued messages for `(bot, key)` against real transcript `items`:
-/// - Prompts already matched by an existing `Kind::You` in `log` are excluded first so a queued
-///   duplicate cannot steal an earlier turn's prompt.
+/// - Prompts already claimed by messages still `awaiting` a reply (`awaiting(&log)`) are excluded
+///   first so a queued duplicate cannot steal an unanswered turn's prompt, while already-answered
+///   historical `Kind::You` entries never steal a repeated message in a later turn.
 /// - A queued entry matched by an unclaimed non-withdrawn prompt in `items` is confirmed delivered,
 ///   returned as a `Kind::You` entry at `p.at`, and removed from `queued.json`.
 /// - A queued entry missing from `still_queued` with no matching prompt gets a `SLACK_MS` grace
 ///   window (`gone_at`) for delayed transcript flushes, then drops cleanly without logging.
 #[allow(clippy::too_many_arguments)]
-fn reconcile_queued_in(support: &Path, bot: &str, key: &str, n: u32, log: &[Entry], items: &[Item], still_queued: &HashSet<String>, last: i64, board_at: i64) -> Vec<Entry> {
+fn reconcile_queued_in(support: &Path, bot: &str, key: &str, n: u32, awaiting_you: &[(i64, String)], items: &[Item], still_queued: &HashSet<String>, last: i64, board_at: i64) -> Vec<Entry> {
     if !queued_path_in(support, bot).exists() {
         return Vec::new();
     }
@@ -546,8 +547,8 @@ fn reconcile_queued_in(support: &Path, bot: &str, key: &str, n: u32, log: &[Entr
             return (false, Vec::new());
         }
         let mut used: HashSet<usize> = HashSet::new();
-        for e in log.iter().filter(|e| e.kind == Kind::You && same_session(e, key, n)) {
-            if let Some((idx, _)) = prompts.iter().enumerate().find(|(i, p)| !used.contains(i) && e.at <= p.at + SLACK_MS && holds(&p.text, &e.text)) {
+        for (at, text) in awaiting_you {
+            if let Some((idx, _)) = prompts.iter().enumerate().find(|(i, p)| !used.contains(i) && *at <= p.at + SLACK_MS && holds(&p.text, text)) {
                 used.insert(idx);
             }
         }
@@ -792,8 +793,8 @@ fn take_in_with(
         }
     };
     let log = read_in(support, bot);
-    let confirmed = reconcile_queued_in(support, bot, key, n, &log, &items, still_queued, last, board_at);
     let mut yours = awaiting(&log);
+    let confirmed = reconcile_queued_in(support, bot, key, n, &yours, &items, still_queued, last, board_at);
     yours.extend(confirmed.iter().map(|e| (e.at, e.text.clone())));
     yours.sort_by_key(|(at, _)| *at);
     let posts: Vec<i64> = log.iter().filter(|e| matches!(e.kind, Kind::Post | Kind::Ask) && same_session(e, key, n)).map(|e| e.at).collect();

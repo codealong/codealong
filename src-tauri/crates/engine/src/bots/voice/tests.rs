@@ -568,3 +568,55 @@ fn non_hosted_queued_bot_messages_defer_until_sent_or_dropped() {
     );
     assert!(read_queued_in(&dir, "b-1").is_empty(), "all resolved queued entries cleaned up after grace window");
 }
+
+/// Repeating identical text (e.g. `"continue"`) in a later queued turn after an earlier turn with
+/// the same text was already answered must not let the historical `Kind::You` entry steal the new
+/// turn's prompt during transcript reconciliation.
+#[test]
+fn repeated_queued_bot_message_after_answered_turn_is_logged_and_answered() {
+    let dir = crate::fixtures::scratch("bot-queued-repeat");
+    let key = "claude:claude:bot-queued-repeat";
+    let mut v = Voice::default();
+
+    // Turn 1: send "continue" immediately and read its reply in a first pass.
+    heard_in(&dir, "b-1", key, 1, "continue", 1_000).unwrap();
+    let mut s = bot_session(key, 1, Status::Unread, 1_500);
+    s.last_prompt_at = 1_050;
+    let jobs = v.due_in(&dir, &Board { generated_at: 1_600, ..board(vec![s.clone()]) }, |_, _, _| Known::Read(0), |_| Some((key.into(), 1)));
+    let Job::Read { bot, key: jkey, n, from, last, failed, still_queued, board_at } = &jobs[0] else { panic!("{jobs:?}") };
+    let turn1 = vec![item(1_050, "you", "continue"), item(1_500, "agent", "First step done.")];
+    let (to, speaks) = take_in_with(&dir, bot, jkey, *n, *from, *last, *failed, still_queued, *board_at, |_| Ok(crate::transcript::Page { items: turn1.clone(), before: None, after: 2 })).unwrap();
+    v.looked(jkey, Some(to.max(*last)));
+    assert_eq!(speaks, Some(true));
+
+    // Turn 2: queue the exact same text "continue" during a later turn, then deliver & read it in
+    // a second separate pass.
+    note_queued_in(&dir, "b-1", key, "q-repeat", 1, "continue", 2_000);
+    s.status = Status::Working;
+    s.queued = vec![QueuedMessage::new("q-repeat", 2_000, "continue")];
+    let _ = v.due_in(&dir, &Board { generated_at: 2_100, ..board(vec![s.clone()]) }, |_, _, _| Known::Read(1_500), |_| Some((key.into(), 1)));
+
+    s.status = Status::Unread;
+    s.queued.clear();
+    s.last_prompt_at = 2_500;
+    s.last_activity = 3_000;
+    let jobs = v.due_in(&dir, &Board { generated_at: 3_100, ..board(vec![s]) }, |_, _, _| Known::Read(1_500), |_| Some((key.into(), 1)));
+    assert_eq!(jobs.len(), 1);
+    let Job::Read { bot, key: jkey, n, from, last, failed, still_queued, board_at } = &jobs[0] else { panic!("{jobs:?}") };
+    let turn2 = vec![item(2_500, "you", "continue"), item(3_000, "agent", "Second step done.")];
+    let (_, speaks) = take_in_with(&dir, bot, jkey, *n, *from, *last, *failed, still_queued, *board_at, |_| Ok(crate::transcript::Page { items: turn2.clone(), before: None, after: 2 })).unwrap();
+    assert_eq!(speaks, Some(true));
+
+    let log = read_in(&dir, "b-1");
+    assert_eq!(
+        log.iter().map(|e| (e.kind, e.text.as_str(), e.heard)).collect::<Vec<_>>(),
+        vec![
+            (Kind::You, "continue", None),
+            (Kind::Reply, "First step done.", Some(1_000)),
+            (Kind::You, "continue", None),
+            (Kind::Reply, "Second step done.", Some(2_500)),
+        ],
+        "already-answered 'continue' must not steal Turn 2's prompt from queued 'continue': {log:?}",
+    );
+    assert!(read_queued_in(&dir, "b-1").is_empty());
+}
