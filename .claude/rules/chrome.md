@@ -108,6 +108,10 @@ chrome-devtools-mcp 1.15.0 (its npm package's `out/Default/gen/src`, and a headl
   WebSocket upgrade unanswered; Cancel closed it (1006). chrome-devtools-mcp's end is held by its
   `chrome-devtools-mcp` node process, under `npm exec`, under the relay. With the screen locked,
   Accessibility listed no Chrome windows at all, so nothing there can be pressed.
+  chrome-devtools-mcp 1.15.0 connects twice as it starts, so Chrome asks twice: in two runs
+  through `codealong browser mcp` (2026-12-13, unlocked), its node process's first connection was
+  gone within a second, the server pressed Allow for each (two `Allowed` lines in server.log for
+  the one process), and `list_pages` answered 2.7 to 3 s after it was sent.
   devtools/allow.rs presses it.
 - `--autoConnect` with `--userDataDir=<folder>` reads `DevToolsActivePort` from that folder
   (`BrowserManager.js`), which lets a relay run under another HOME reach your Chrome.
