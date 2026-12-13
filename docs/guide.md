@@ -3789,7 +3789,9 @@ too, as its own terminal does it: the turn goes on, and its next step runs on th
 effort. One Codealong runs switches at once between turns (one that isn't loaded, after a server
 restart say, is taken up again in its agent's process to be switched) and queues the switch while a turn runs
 (including while it waits on you), applying it as soon as that turn ends and before any queued
-prompt starts its turn. A terminal session waits for your answer while it waits on you, while a
+prompt starts its turn. One it takes up again goes on with the model and level it ran on: `agy`
+takes an Antigravity conversation up on its default level, so Codealong sets it back on the one
+its latest turn ran on before your prompt goes. A terminal session waits for your answer while it waits on you, while a
 move to another account from the same menu doesn't. Claude Code asks before a switch to another model while the conversation is cached for
 what it's on ("Your next response will be slower"), mid-turn too; Codealong answers yes, as
 picking it meant. It also saves what it's switched to as the account's default for new sessions;

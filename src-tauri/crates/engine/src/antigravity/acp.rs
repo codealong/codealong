@@ -96,6 +96,41 @@ pub(super) fn start_mode(home: &Path) -> Option<String> {
     (!mode.is_empty() && mode != "default").then_some(mode)
 }
 
+/// The model session `id` goes back on as Codealong picks it up again (`Acp::resumed_model`):
+/// `agy acp`'s `session/resume` puts a session on the default model and level whatever it ran
+/// on (1.5.30, 2026-12-13: a conversation that had run on `gemini-4-neon-xhigh` for five days
+/// went on with `-high` from the prompt sent as its server's restart had it picked up again),
+/// so it goes back on the one its latest turn ran on (`turn_model`), in whichever of the
+/// account's folders keeps its record.
+pub(super) fn resumed_model(home: &Path, id: &str) -> Option<String> {
+    let folder = super::folders(home).into_iter().find(|f| super::keeps_record(&f.path, id))?;
+    super::turn_model(&folder.path, id)
+}
+
+/// Adds a row to conversation `id`'s `executor_metadata` in `folder` saying its turn ran on
+/// `model` (`TURN_MODEL`), as `agy` writes one, for the tests that pick a session up.
+#[cfg(test)]
+pub(crate) fn record_turn_model(folder: &Path, id: &str, model: &str) {
+    fn varint(mut n: u64, out: &mut Vec<u8>) {
+        while n >= 0x80 {
+            out.push((n as u8) | 0x80);
+            n >>= 7;
+        }
+        out.push(n as u8);
+    }
+    fn part(field: u64, bytes: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        varint(field << 3 | 2, &mut out);
+        varint(bytes.len() as u64, &mut out);
+        [out, bytes.to_vec()].concat()
+    }
+    let row = part(10, &part(1, &part(28, model.as_bytes())));
+    std::fs::create_dir_all(folder.join("conversations")).unwrap();
+    let db = rusqlite::Connection::open(folder.join("conversations").join(format!("{id}.db"))).unwrap();
+    db.execute_batch("CREATE TABLE IF NOT EXISTS executor_metadata (idx INTEGER PRIMARY KEY, data BLOB);").unwrap();
+    db.execute("INSERT INTO executor_metadata (data) VALUES (?1)", [row]).unwrap();
+}
+
 pub(super) fn starts_skipping_permissions(account: &AccountCfg) -> bool {
     let flag = account.command.as_deref().is_some_and(|cmd| {
         cmd.split_whitespace().any(|w| matches!(w, "--dangerously-skip-permissions" | "--yolo" | "always-proceed" | "--mode=always-proceed"))
@@ -147,6 +182,24 @@ mod tests {
         // Today, none of what's left is a week old.
         super::prune_worker_logs(&log, SystemTime::now());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 5);
+    }
+
+    /// A session picked up again goes back on the model and level its latest turn ran on, read
+    /// from whichever of the account's folders keeps its record: the command line's, for an
+    /// account whose home is the app's.
+    #[test]
+    fn a_picked_up_session_goes_back_on_its_latest_turns_model() {
+        let root = crate::fixtures::scratch("agy-acp-resumed-model");
+        let app_home = root.join(APP_DIR);
+        let cli_home = root.join(CLI_DIR);
+        std::fs::create_dir_all(&app_home).unwrap();
+        assert_eq!(Antigravity.resumed_model(&app_home, "c1"), None, "no record");
+        super::record_turn_model(&cli_home, "c1", "gemini-4-neon-xhigh");
+        assert_eq!(Antigravity.resumed_model(&app_home, "c1").as_deref(), Some("gemini-4-neon-xhigh"));
+        assert_eq!(Antigravity.resumed_model(&cli_home, "c1").as_deref(), Some("gemini-4-neon-xhigh"));
+        super::record_turn_model(&cli_home, "c1", "gemini-4-neon-high");
+        assert_eq!(Antigravity.resumed_model(&app_home, "c1").as_deref(), Some("gemini-4-neon-high"), "the latest turn's");
+        assert_eq!(Antigravity.resumed_model(&app_home, "c2"), None, "another conversation's");
     }
 
     #[test]

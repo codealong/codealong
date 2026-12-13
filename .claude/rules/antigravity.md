@@ -363,8 +363,11 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`.
   `toolPermission: "always-proceed"` with no non-default `agentMode` (never for plans or
   `ask_question`). Shell commands it runs receive `ANTIGRAVITY_CONVERSATION_ID=<id>`
   (`Antigravity::session_var`, `cli/whoami.rs` `hosted_above`). `session/resume` reopens a CLI
-  conversation without replaying history and resets `configOptions` to the default model until
-  tuned. Sending a concurrent `session/prompt` while a turn is running steers that turn (since
+  conversation without replaying history and resets `configOptions` to the default model and
+  level until tuned (1.5.30, 2026-12-13: a session on `gemini-4-neon-xhigh` for five days went on
+  with `-high` once a server restart had it picked up again), so Codealong puts one it picks up
+  with no model asked for back on the one its latest turn ran on (`turn_model`) before the prompt
+  goes (`antigravity/acp.rs` `resumed_model`, `acp/start_mode.rs` `picked_up`). Sending a concurrent `session/prompt` while a turn is running steers that turn (since
   1.5.0, checked on 1.5.22, 2026-12-02): the prior `session/prompt` returns `end_turn` as
   superseded and the new `session/prompt` stays open until the turn ends (or returns `-32603`
   without superseding on failure): `acp/steer.rs`. `cli_args` ignores `acp` (both front and `--worker` processes) so `agy acp` isn't
