@@ -1,15 +1,21 @@
 //! What a session Codealong runs is opened with and put in, by its harness, as it starts and as
 //! it's picked up again: the options its adapter takes from the client in `_meta`
-//! (`Acp::session_meta`: Claude Code's `perTaskStopAffordance`), and the mode, where its
+//! (`Acp::session_meta`: Claude Code's `perTaskStopAffordance`), the mode, where its
 //! agent starts every session in a default of its own whatever the account's settings start its
 //! terminal UI in (`Acp::start_mode`: Antigravity's `agentMode`, which `agy acp`'s
-//! `session/new` passes over and `session/resume` puts back to `default`).
+//! `session/new` passes over and `session/resume` puts back to `default`), and the model, where
+//! its agent picks every session up on a default of its own whatever it ran on
+//! (`Acp::resumed_model`: Antigravity's level, which `agy acp`'s `session/resume` puts back to
+//! its default).
+
+use std::sync::Arc;
 
 use anyhow::Result;
 use serde_json::Value;
 
-use super::options::{set_config_for, ConfigApply, SwitchGate, SwitchSlotKind};
-use super::{client_capabilities, current_option, offered_option, Agent};
+use super::modelless::lists_no_model;
+use super::options::{active_model, set_config_for, tune_adopted, ConfigApply, ConfigOwner, SwitchGate, SwitchSlotKind};
+use super::{client_capabilities, current_option, offered_option, state, Agent};
 use crate::model::Harness;
 
 /// What Codealong tells an adapter of `harness`, which it goes by for as long as it runs
@@ -71,4 +77,46 @@ pub(super) fn start_mode_for(ag: &Agent, key: &str, id: &str, mut answer: Value,
 /// from `session/new` or a pick-up) with the options it lists after.
 pub(super) fn start_mode(ag: &Agent, id: &str, answer: Value) -> Result<Value> {
     start_mode_for(ag, "", id, answer, &SwitchGate::None).map(|(v, _)| v)
+}
+
+/// Puts session `key` (`id`), just picked up (`answer`) and its options published, in its start
+/// mode (`start_mode_for`) and, with no model asked for (`asked`), back on the model it ran on
+/// (`put_back_on`). Returns what `start_mode_for` does.
+pub(super) fn picked_up(ag: &Agent, key: &str, id: &str, answer: Value, gate: &SwitchGate<'_>, meta: Option<(Arc<ConfigOwner>, u64)>, asked: Option<&str>) -> Result<(Value, Option<u64>)> {
+    let started = start_mode_for(ag, key, id, answer, gate)?;
+    if let Some(model) = asked.is_none().then(|| resumed_model(ag, id)).flatten() {
+        put_back_on(ag, key, id, meta, &model);
+    }
+    Ok(started)
+}
+
+/// The model `ag` puts session `id` back on as it picks it up with none asked for, where its
+/// harness's agent picks every session up on a default of its own (`Acp::resumed_model`).
+fn resumed_model(ag: &Agent, id: &str) -> Option<String> {
+    let (harness, home) = ag.who.as_ref()?;
+    crate::harness::adapter(*harness).acp()?.resumed_model(home, id)
+}
+
+/// Puts session `key` (`id`) back on `model` where the options its agent picked it up with say
+/// it's on another, through its `ConfigOwner` (`meta`), as a model asked for at a pick-up is
+/// (acp.rs `adopt`): what comes of it outlasts the options published after with an older
+/// sequence, and a switch asked for meanwhile comes after (`apply_inherited_before_prompt`). One
+/// picked up on no model is put on it once its agent lists models (`NoModel::asked`), and one
+/// that can't go back on it goes on with what its agent picked it up on, as it did before.
+fn put_back_on(ag: &Agent, key: &str, id: &str, meta: Option<(Arc<ConfigOwner>, u64)>, model: &str) {
+    let Some((harness, _)) = &ag.who else { return };
+    let on = {
+        let mut st = state();
+        let Some(h) = st.sessions.get_mut(key) else { return };
+        if let Some(none) = h.no_model.as_mut() {
+            none.asked.get_or_insert_with(|| model.to_string());
+        }
+        h.options.clone()
+    };
+    if lists_no_model(&on) || active_model(&on, *harness).as_deref() == Some(model) {
+        return;
+    }
+    if let Err(e) = tune_adopted(ag, key, id, meta, None, Some(model), None) {
+        eprintln!("codealong: couldn't put {key} back on {model} as it was picked up: {e:#}");
+    }
 }

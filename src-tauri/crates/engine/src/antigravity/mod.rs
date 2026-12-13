@@ -35,6 +35,8 @@ use processes::open_logs;
 pub use processes::{processes, Background, Process};
 #[cfg(test)]
 use processes::{cli_args, held_conversation, is_app_agent, processes_excluding};
+#[cfg(test)]
+pub(crate) use acp::record_turn_model;
 
 use rusqlite::types::Value as Sql;
 use rusqlite::Connection;
@@ -1739,6 +1741,10 @@ impl crate::harness::Acp for Antigravity {
 
     fn start_mode(&self, home: &Path) -> Option<String> {
         acp::start_mode(home)
+    }
+
+    fn resumed_model(&self, home: &Path, id: &str) -> Option<String> {
+        acp::resumed_model(home, id)
     }
 }
 

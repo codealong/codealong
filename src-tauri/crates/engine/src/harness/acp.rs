@@ -51,6 +51,15 @@ pub trait Acp: Sync {
         None
     }
 
+    /// The model, as `--model` takes it, that session `id` is put back on as it's picked up
+    /// again without one asked for (`acp/start_mode.rs` `picked_up`), where the adapter's
+    /// pick-up puts every session on its own default whatever the session ran on: the one the
+    /// account's records in `home` say its latest turn ran on. None leaves it on what the agent
+    /// picks it up on, as claude-agent-acp and codex-acp go on with the session's own.
+    fn resumed_model(&self, _home: &Path, _id: &str) -> Option<String> {
+        None
+    }
+
     /// Managed ACP package name and minimum semver `(major, minor, patch)` verified to honor
     /// `_meta.steering.idleBehavior = "promptRequired"` on `_session/steering` (acp/steer.rs).
     /// None when the adapter does not use version-gated `_session/steering`.

@@ -1395,7 +1395,7 @@ fn load_with_meta(ag: &Agent, key: &str, id: &str, cwd: &str, asked_model: Optio
     });
     if let Some(r) = persist { remember_for(key, r); } else if moved { note_cwd(key); }
     let gate = load_owner.as_ref().map_or(options::SwitchGate::None, |(o, _, mg)| options::SwitchGate::StartupMode { owner: o, snap_mode_gen: *mg });
-    let (answer, mode_seq) = start_mode::start_mode_for(ag, key, id, answer, &gate)?;
+    let (answer, mode_seq) = start_mode::picked_up(ag, key, id, answer, &gate, base_meta, asked_model)?;
     let final_meta = load_owner.as_ref().map(|(o, s, _)| (Arc::clone(o), mode_seq.unwrap_or(*s)));
     let options = answer.get("configOptions").cloned().unwrap_or_default();
     set(key, |h| { h.loaded = true; options::publish_load_options(h, final_meta.as_ref(), options, asked_model); });
@@ -5233,6 +5233,105 @@ done"#
         assert_eq!(state().sessions[&key].no_model, None);
 
         state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `agy acp` picks every session up on its default level (2026-12-13: a session on
+    /// `gemini-4-neon-xhigh` went on with `-high` once its server's restart had it picked up
+    /// again), so a send to one that isn't loaded puts it back on the model and level its latest
+    /// turn ran on before the prompt goes. One picked up on that already, or on a model asked for,
+    /// is left so, and a switch asked for while it was out comes after.
+    #[test]
+    fn a_picked_up_antigravity_session_goes_back_on_its_level_before_the_prompt() {
+        init(|_| {});
+        let account = "test-agy-resumed-level";
+        let dir = store::test_dir("acp-agy-resumed-level");
+        let app_home = dir.join("antigravity");
+        let cli_home = dir.join("antigravity-cli");
+        std::fs::create_dir_all(&app_home).unwrap();
+        let listed = |level: &str| {
+            json!([
+                { "id": "model", "category": "model", "currentValue": "gemini-4-neon", "options": [{ "value": "gemini-4-neon" }] },
+                { "id": "thought_level", "category": "thought_level", "currentValue": level, "options": [{ "value": "high" }, { "value": "xhigh" }] },
+                { "id": "mode", "category": "mode", "currentValue": "default", "options": [{ "value": "default" }] },
+            ])
+        };
+        std::fs::write(dir.join("high"), listed("high").to_string()).unwrap();
+        std::fs::write(dir.join("xhigh"), listed("xhigh").to_string()).unwrap();
+        let answer = |file: &str| format!(r#"echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":$(cat '{}')}}}}""#, dir.join(file).display());
+        // It picks each session up on high, whatever it ran on.
+        let script = [
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p'); case "$line" in"#.to_string(),
+            format!(r#"*'"method":"session/resume"'*) {};;"#, answer("high")),
+            format!(r#"*'"configId":"thought_level"'*'"value":"xhigh"'*) {};;"#, answer("xhigh")),
+            format!(r#"*'"configId":"thought_level"'*'"value":"high"'*) {};;"#, answer("high")),
+            r#"*'"method":"session/prompt"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}";; esac; done"#.to_string(),
+        ]
+        .join(" ");
+        let mut cmd = stand_in_sh(&script);
+        cmd.arg(dir.join("heard"));
+        let ag = connect_as(account, Some((Harness::Antigravity, app_home.clone())), None, cmd, std::fs::File::create(dir.join("log")).unwrap()).unwrap();
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
+        state().agents.insert(account.into(), ag);
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": app_home.to_string_lossy() })).unwrap();
+        let cwd = dir.to_string_lossy().into_owned();
+        let said = || {
+            heard(&dir)
+                .iter()
+                .map(|l| {
+                    let v: Value = serde_json::from_str(l).unwrap();
+                    let p = &v["params"];
+                    let what = [&p["sessionId"], &p["configId"], &p["value"], &p["prompt"][0]["text"]].iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(" ");
+                    format!("{} {what}", v["method"].as_str().unwrap_or(""))
+                })
+                .collect::<Vec<_>>()
+        };
+        let model_of = |key: &str| {
+            let mut s = Session { harness: Harness::Antigravity, ..crate::fixtures::session(key) };
+            overlay(&mut s, 0);
+            s.model
+        };
+        let mut keys = Vec::new();
+        let mut out = |id: &str, ran_on: &str| {
+            crate::antigravity::record_turn_model(&cli_home, id, ran_on);
+            let key = key_of(Harness::Antigravity, account, id);
+            state().sessions.insert(key.clone(), Hosted { account: account.into(), id: id.into(), cwd: cwd.clone(), ..Default::default() });
+            keys.push(key.clone());
+            key
+        };
+
+        // Its latest turn ran on xhigh: it goes back on xhigh before the prompt.
+        let key = out("s1", "gemini-4-neon-xhigh");
+        assert_eq!(send(&a, &key, "First", None).unwrap().message, "Sent.");
+        wait_until("the first turn to end", 10, || state().sessions[&key].loaded && !state().sessions[&key].running);
+        assert_eq!(said(), ["session/resume s1", "session/set_config_option s1 thought_level xhigh", "session/prompt s1 First"]);
+        assert_eq!(model_of(&key).as_deref(), Some("gemini-4-neon-xhigh"));
+
+        // Its latest turn ran on high, which it's picked up on: nothing to set.
+        let key = out("s2", "gemini-4-neon-high");
+        assert_eq!(send(&a, &key, "Second", None).unwrap().message, "Sent.");
+        wait_until("the second turn to end", 10, || state().sessions[&key].loaded && !state().sessions[&key].running);
+        assert_eq!(said()[3..], ["session/resume s2", "session/prompt s2 Second"]);
+
+        // A switch to high asked for while it was out comes after it goes back on xhigh.
+        let key = out("s3", "gemini-4-neon-xhigh");
+        set(&key, |h| h.pending_model = Some("gemini-4-neon-high".into()));
+        assert_eq!(send(&a, &key, "Third", None).unwrap().message, "Sent.");
+        wait_until("the third turn to end", 10, || state().sessions[&key].loaded && !state().sessions[&key].running);
+        assert_eq!(said()[5..], ["session/resume s3", "session/set_config_option s3 thought_level xhigh", "session/set_config_option s3 thought_level high", "session/prompt s3 Third"]);
+        assert_eq!(model_of(&key).as_deref(), Some("gemini-4-neon-high"));
+
+        // Taken on with a model asked for, it goes on that one rather than the one it ran on.
+        crate::antigravity::record_turn_model(&cli_home, "s4", "gemini-4-neon-xhigh");
+        let key = adopt(&a, "s4", &dir, "", Some("gemini-4-neon-high"), None).unwrap();
+        keys.push(key.clone());
+        assert!(!said()[9..].iter().any(|l| l.contains("xhigh")), "{:?}", said());
+        assert_eq!(model_of(&key).as_deref(), Some("gemini-4-neon-high"));
+
+        for key in keys {
+            state().sessions.remove(&key);
+        }
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);
     }
