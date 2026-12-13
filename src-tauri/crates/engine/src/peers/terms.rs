@@ -31,6 +31,10 @@ struct Conn {
 struct Watch {
     /// Its watch lapses then, unless it's said again.
     until: Instant,
+    /// The sessions it's read as: the one it was asked for, and the one the terminal is under
+    /// when that's another's, whose run it waits on. A device whose reads are checked is sent a
+    /// frame only while it may read each (`send_terminals`).
+    sessions: Vec<String>,
     /// A whole frame has come since it began watching: what changed means something to it.
     whole: bool,
     /// What's waiting to go to it, merged.
@@ -40,18 +44,23 @@ struct Watch {
 impl Watches {
     /// Connection `serial` of `device` watches terminal `id` from `now` (or stops, `on` false). Says
     /// whether any connection still watches it, which the terminal's own watch goes by.
-    fn on_watch(&mut self, device: &str, serial: u64, id: &str, on: bool, now: Instant) -> bool {
+    fn on_watch(&mut self, device: &str, serial: u64, id: &str, on: Option<Vec<String>>, now: Instant) -> bool {
         let conn = self.by.entry(device.to_string()).or_default();
         if conn.serial != serial {
             *conn = Conn { serial, ..Default::default() };
         }
-        if on {
-            let w = conn.terminals.entry(id.to_string()).or_insert(Watch { until: now, whole: false, waiting: None });
-            w.until = now + term::WATCH_FOR;
+        if let Some(sessions) = on {
+            let w = conn.terminals.entry(id.to_string()).or_insert(Watch { until: now, sessions: Vec::new(), whole: false, waiting: None });
+            (w.until, w.sessions) = (now + term::WATCH_FOR, sessions);
         } else {
             conn.terminals.remove(id);
         }
         self.watched(id, now)
+    }
+
+    /// A device no longer linked watches nothing.
+    pub(super) fn forget(&mut self, device: &str) {
+        self.by.remove(device);
     }
 
     /// Whether any connection watches terminal `id`.
@@ -77,7 +86,8 @@ impl Watches {
     /// The frames due to go now, by connection (the device's key and serial), each connection's
     /// at most every `SEND_EVERY`; and how long until the next are due, when some wait. Watches
     /// that lapsed are let go.
-    fn due(&mut self, now: Instant) -> (Vec<(String, u64, Vec<Frame>)>, Option<Duration>) {
+    #[allow(clippy::type_complexity)]
+    fn due(&mut self, now: Instant) -> (Vec<(String, u64, Vec<(Frame, Vec<String>)>)>, Option<Duration>) {
         let (mut due, mut next) = (Vec::new(), None::<Duration>);
         self.by.retain(|_, c| {
             c.terminals.retain(|_, w| w.until > now);
@@ -93,7 +103,7 @@ impl Watches {
                 continue;
             }
             c.sent_at = Some(now);
-            due.push((device.clone(), c.serial, c.terminals.values_mut().filter_map(|w| w.waiting.take()).collect()));
+            due.push((device.clone(), c.serial, c.terminals.values_mut().filter_map(|w| w.waiting.take().map(|f| (f, w.sessions.clone()))).collect()));
         }
         (due, next)
     }
@@ -148,26 +158,45 @@ impl Inner {
             st.linked.iter().find(|l| l.key == device).is_some_and(Linked::watches)
         };
         self.may_read_session(watching, &p.key)?;
+        // Read as the session it's under too, when that's another's (actions/terminals.rs).
+        let owner = crate::terminals::list().into_iter().find(|g| g.id == p.id).map(|g| g.session).filter(|s| !s.is_empty() && *s != p.key);
+        let sessions = std::iter::once(p.key.clone()).chain(owner).collect();
         // Noted before the terminal's asked for a whole frame, so that frame isn't missed.
-        let any = self.lock().terminals.on_watch(device, serial, &p.id, p.on, Instant::now());
+        let any = self.lock().terminals.on_watch(device, serial, &p.id, p.on.then_some(sessions), Instant::now());
         let on = codealong_peer::api::params::TerminalWatch { on: any, ..p.clone() };
         let asked = (self.hooks.answer)(codealong_peer::api::TERMINAL_WATCH, serde_json::to_value(on).unwrap_or_default(), watching).map(|_| ());
         if asked.is_err() && p.on {
-            self.lock().terminals.on_watch(device, serial, &p.id, false, Instant::now());
+            self.lock().terminals.on_watch(device, serial, &p.id, None, Instant::now());
         }
         asked
     }
 
-    /// Sends each connection the frames due to it, and says how long until the next are due.
-    pub(super) fn send_terminals(st: &mut State, now: Instant) -> Option<Duration> {
+    /// Sends each connection the frames due to it, and says how long until the next are due: to
+    /// a device still linked, and to one whose reads are checked (another Mac) only while it may
+    /// read the sessions a terminal is under, as the replies streamed to it are.
+    pub(super) fn send_terminals<'a>(&'a self, mut st: MutexGuard<'a, State>, now: Instant) -> (MutexGuard<'a, State>, Option<Duration>) {
         let (due, next) = st.terminals.due(now);
+        let linked: HashMap<String, bool> = st.linked.iter().map(|l| (l.key.clone(), l.watches())).collect();
+        let checked = if due.iter().any(|(device, ..)| linked.get(device) == Some(&false)) {
+            drop(st);
+            let checked = (self.config().ok(), (self.hooks.snapshot)());
+            st = self.lock();
+            Some(checked)
+        } else {
+            None
+        };
+        let may = |k: &str| checked.as_ref().is_some_and(|(cfg, (b, a))| cfg.as_deref().is_some_and(|c| crate::actions::boundary_may_read_in(c, b, a, &crate::actions::From::Device, k).is_ok()));
         for (device, serial, frames) in due {
+            let Some(&trusted) = linked.get(&device) else {
+                st.terminals.forget(&device);
+                continue;
+            };
             let Some(c) = st.conns.get(&device).filter(|c| c.serial == serial) else { continue };
-            for f in frames {
+            for (f, _) in frames.into_iter().filter(|(_, sessions)| trusted || sessions.iter().all(|k| may(k))) {
                 let _ = c.tx.send(Msg::Terminal(f));
             }
         }
-        next
+        (st, next)
     }
 }
 
@@ -183,14 +212,14 @@ mod tests {
     fn a_connection_gets_nothing_before_a_whole_frame_then_what_changed_merged() {
         let t0 = Instant::now();
         let mut w = Watches::default();
-        assert!(w.on_watch("phone", 1, "t-1", true, t0));
+        assert!(w.on_watch("phone", 1, "t-1", on(), t0));
         // A frame of what changed, made before the whole one the watch asked for: it couldn't be drawn.
         w.on_frame(&frame(false, 0, "early"), t0);
         assert!(w.due(t0).0.is_empty());
         w.on_frame(&frame(true, 0, "$ ls"), t0);
         let (due, _) = w.due(t0);
         assert_eq!(due.len(), 1);
-        assert!(due[0].2[0].full);
+        assert!(due[0].2[0].0.full);
         // Two more within SEND_EVERY go as one, after it.
         let t1 = t0 + Duration::from_millis(20);
         w.on_frame(&frame(false, 1, "a"), t1);
@@ -200,29 +229,37 @@ mod tests {
         assert_eq!(next, Some(Duration::from_millis(80)));
         let (due, next) = w.due(t0 + SEND_EVERY);
         assert_eq!((due.len(), due[0].2.len(), next), (1, 1, None));
-        assert_eq!(due[0].2[0].lines.iter().map(|l| l.y).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(due[0].2[0].0.lines.iter().map(|l| l.y).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(due[0].2[0].1, ["claude:claude:s2"], "with the sessions it's read as");
     }
 
     #[test]
     fn a_watch_lapses_unless_said_again_and_a_new_connection_starts_over() {
         let t0 = Instant::now();
         let mut w = Watches::default();
-        w.on_watch("phone", 1, "t-1", true, t0);
+        w.on_watch("phone", 1, "t-1", on(), t0);
         assert!(w.watched("t-1", t0 + Duration::from_secs(19)));
         assert!(!w.watched("t-1", t0 + term::WATCH_FOR));
         // Said again, it holds on.
-        w.on_watch("phone", 1, "t-1", true, t0 + Duration::from_secs(10));
+        w.on_watch("phone", 1, "t-1", on(), t0 + Duration::from_secs(10));
         assert!(w.watched("t-1", t0 + term::WATCH_FOR));
         // Another device still watching keeps the terminal's watch on as one stops.
-        w.on_watch("tablet", 4, "t-1", true, t0);
-        assert!(w.on_watch("phone", 1, "t-1", false, t0));
-        assert!(!w.on_watch("tablet", 4, "t-1", false, t0));
+        w.on_watch("tablet", 4, "t-1", on(), t0);
+        assert!(w.on_watch("phone", 1, "t-1", None, t0));
+        assert!(!w.on_watch("tablet", 4, "t-1", None, t0));
         // The phone's next connection has to wait for a whole frame again.
-        w.on_watch("phone", 1, "t-1", true, t0);
+        w.on_watch("phone", 1, "t-1", on(), t0);
         w.on_frame(&frame(true, 0, "x"), t0);
-        w.on_watch("phone", 2, "t-1", true, t0);
+        w.on_watch("phone", 2, "t-1", on(), t0);
         w.on_frame(&frame(false, 1, "y"), t0);
         assert!(w.due(t0).0.is_empty());
+        // Unlinked, it watches nothing.
+        w.forget("phone");
+        assert!(!w.watched("t-1", t0));
+    }
+
+    fn on() -> Option<Vec<String>> {
+        Some(vec!["claude:claude:s2".into()])
     }
 
     /// What the windows are sent is what another device is: the same JSON, read as the peer

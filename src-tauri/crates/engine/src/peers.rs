@@ -1078,6 +1078,7 @@ impl Inner {
         self.change_linked(st, |linked| linked.retain(|l| l.key != key))?;
         st.replicas.remove(key);
         st.sides_asked.remove(key);
+        st.terminals.forget(key);
         if let Some(c) = st.conns.get_mut(key) {
             c.outbox.set_trusted(false);
         }
@@ -1252,7 +1253,9 @@ fn feed_loop(inner: Arc<Inner>) {
         // Woken when the next feed is due, rather than at the next look after it.
         let next = if st.cfg.enabled { feeds_behind(&st).into_iter().filter_map(|(_, _, at)| at).min() } else { None };
         wait = next.map_or(FEEDER_WAIT, |t| t.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(5), FEEDER_WAIT));
-        wait = Inner::send_terminals(&mut st, Instant::now()).map_or(wait, |d| wait.min(d.max(Duration::from_millis(5))));
+        let (locked, next_frame) = inner.send_terminals(st, Instant::now());
+        st = locked;
+        wait = next_frame.map_or(wait, |d| wait.min(d.max(Duration::from_millis(5))));
     }
 }
 
@@ -2364,6 +2367,46 @@ mod tests {
         assert_eq!(mac.asked.lock().unwrap().last().unwrap().1["params"]["on"], json!(false));
         assert!(phone.terminal_screen(&d.short, "t-1").is_none());
         assert!(!mac.peers.0.lock().terminals.watched("t-1", Instant::now()));
+
+        // Unlinked while it watches, it's sent nothing more of it.
+        phone.terminal_watch(&d.short, "claude:claude:s2", "t-1", true).unwrap();
+        assert!(mac.peers.0.lock().terminals.watched("t-1", Instant::now()));
+        {
+            let mut st = mac.peers.0.lock();
+            let key = st.linked[0].key.clone();
+            mac.peers.0.forget(&mut st, &key).unwrap();
+        }
+        assert!(!mac.peers.0.lock().terminals.watched("t-1", Instant::now()));
+    }
+
+    #[test]
+    fn a_mac_watching_a_terminal_is_sent_it_only_while_it_may_read_the_session() {
+        let mut s = session("claude:personal:s3", Status::Needs);
+        s.account = "personal".into();
+        let mac = device("Mini", vec![lane("/Users/sam/app", vec![s])]);
+        let mut cfg = crate::config::Config::default();
+        let work = crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() };
+        cfg.routing.groups.push(crate::config::RoutingGroupCfg { name: "Work".into(), members: vec![work], boundary: true, ..Default::default() });
+        *mac.peers.0.test_config.lock().unwrap() = Some(Ok(Arc::new(cfg)));
+        let secret = "00112233445566778899".to_string();
+        mac.peers.0.lock().codes.push((secret.clone(), now_ms() + LINK_CODE_FOR_MS));
+        let code = Ticket { key: mac.peers.0.me.get().unwrap().key, secret }.encode();
+        let other = codealong_peer::client::Client::new(mac.dir.with_extension("other"), SecretKey::generate(), "Studio".into(), "0.1.0".into(), peerproto::MAC, Box::new(|| {}));
+        assert_eq!(other.link_wire(&code, reconnect(&mac)).unwrap(), "Mini");
+        let d = other.devices().remove(0);
+        until("the Mac's hello", || other.knows_terminals(&d.short));
+        other.terminal_watch(&d.short, "claude:personal:s3", "t-1", true).unwrap();
+        mac.peers.terminal(&term_frame(1, true, &[(0, "$ make")]));
+        until("the whole frame", || other.terminal_screen(&d.short, "t-1").is_some_and(|s| s.whole));
+
+        // Its session goes into a boundary group: what its terminal shows stops going to the Mac,
+        // and watching it again is refused.
+        mac.board.lock().unwrap().lanes[0].sessions[0].account = "work".into();
+        mac.peers.terminal(&term_frame(2, false, &[(1, "the work secret")]));
+        // Several of its sends' worth of time (peers/terms.rs `SEND_EVERY`).
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(other.terminal_screen(&d.short, "t-1").unwrap().text(), ["$ make", "", ""]);
+        assert!(other.terminal_watch(&d.short, "claude:personal:s3", "t-1", true).unwrap_err().contains("Work"));
     }
 
     #[test]

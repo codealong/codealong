@@ -18,11 +18,11 @@ const DEVICES: &str = "devices";
 /// marked, and listed even when it's another session's run the session waits on.
 pub(super) fn session_terminals(engine: &Handle, c: &Call) -> Result<Value, String> {
     let key = c.session()?;
-    let waits = waits_on(engine, key)?;
+    let (waits, runs) = runs_of(engine, key)?;
     let mut tabs: Vec<Tab> = terminals::glances().remove(key).unwrap_or_default().into_iter().map(|g| tab(g, waits.as_deref())).collect();
-    if let Some(id) = waits.as_deref().filter(|id| !tabs.iter().any(|t| t.id == *id)) {
-        tabs.extend(terminals::list().into_iter().filter(|g| g.id == id).map(|g| tab(g, Some(id))));
-    }
+    let others = terminals::list().into_iter().filter(|g| g.session != key && runs.contains(&g.id));
+    // Another session's run is listed only where that session may be read.
+    tabs.extend(others.filter(|g| owner_may(engine, c.from, g).is_ok()).map(|g| tab(g, waits.as_deref())));
     to_value(tabs)
 }
 
@@ -31,7 +31,7 @@ pub(super) fn session_terminals(engine: &Handle, c: &Call) -> Result<Value, Stri
 pub(super) fn terminal_watch(engine: &Handle, c: &Call) -> Result<Value, String> {
     let key = c.session()?;
     let p: params::TerminalWatch = c.read()?;
-    let g = of_session(engine, key, &p.id)?;
+    let g = of_session(engine, c.from, key, &p.id)?;
     terminals::watch(&g.id, DEVICES, p.on)?;
     Ok(Value::Null)
 }
@@ -43,7 +43,7 @@ pub(super) fn terminal_input(engine: &Handle, c: &Call) -> Result<Value, String>
     let key = c.session()?;
     yours(c.from)?;
     let p: params::TerminalInput = c.read()?;
-    let g = of_session(engine, key, &p.id)?;
+    let g = of_session(engine, c.from, key, &p.id)?;
     if !g.running {
         return Err("That terminal's process has ended.".into());
     }
@@ -76,7 +76,7 @@ pub(super) fn terminal_resize(engine: &Handle, c: &Call) -> Result<Value, String
     let key = c.session()?;
     yours(c.from)?;
     let p: params::TerminalResize = c.read()?;
-    let g = of_session(engine, key, &p.id)?;
+    let g = of_session(engine, c.from, key, &p.id)?;
     terminals::size_for(&g.id, size(p.size))?;
     Ok(Value::Null)
 }
@@ -95,20 +95,36 @@ fn yours(from: &From) -> Result<(), String> {
     }
 }
 
-/// The id of the terminal whose question the session `key` waits on you for, if one is.
-fn waits_on(engine: &Handle, key: &str) -> Result<Option<String>, String> {
+/// The id of the terminal whose question the session `key` waits on you for, if one is, and the
+/// terminals the runs it waits on are in, asking or not.
+fn runs_of(engine: &Handle, key: &str) -> Result<(Option<String>, Vec<String>), String> {
     let (_, s) = engine.find_session(key).ok_or("Codealong doesn't list that session.")?;
-    Ok(crate::terminal::input_terminal(&s, now_ms(), terminals::asking).map(|(id, _, _)| id))
+    let now = now_ms();
+    Ok((crate::terminal::input_terminal(&s, now, terminals::asking).map(|(id, _, _)| id), crate::terminal::run_terminals(&s, now)))
 }
 
-/// The terminal `id`, when it's one of the session's, or the one whose question it waits on.
-fn of_session(engine: &Handle, key: &str, id: &str) -> Result<Glance, String> {
+/// The terminal `id`, when it's one of the session's, or one a run it waits on is in, which
+/// stays the session's to answer after its question goes, and is read only where its own
+/// session may be.
+fn of_session(engine: &Handle, from: &From, key: &str, id: &str) -> Result<Glance, String> {
     let g = terminals::list().into_iter().find(|g| g.id == id).ok_or("That terminal has closed.")?;
-    if g.session == key || waits_on(engine, key)?.as_deref() == Some(id) {
-        Ok(g)
-    } else {
-        Err("That terminal isn't one of the session's.".into())
+    if g.session == key {
+        return Ok(g);
     }
+    if !runs_of(engine, key)?.1.iter().any(|r| r == id) {
+        return Err("That terminal isn't one of the session's.".into());
+    }
+    owner_may(engine, from, &g)?;
+    Ok(g)
+}
+
+/// Whether `from` may read the session a terminal is under, as reading that session's
+/// conversation would be (a boundary group's, from another Mac).
+fn owner_may(engine: &Handle, from: &From, g: &Glance) -> Result<(), String> {
+    if g.session.is_empty() {
+        return Ok(());
+    }
+    super::boundary_may(engine, from, api::TERMINAL_WATCH, &g.session)
 }
 
 /// A terminal as another device lists it.
