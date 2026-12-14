@@ -1212,6 +1212,13 @@ pub fn had<'a>(board: &'a Board, key: &str) -> Option<&'a Item> {
     board.bots.iter().find(|b| b.kept.as_deref() == Some(key) || b.past.iter().any(|p| p.key == key))
 }
 
+/// The bot that has gone on without session `key` (`had`): one of its earlier sessions, or the one
+/// it kept going once that's marked done or gone, until another takes over. What's written to it
+/// goes to the bot instead, as `passes_on` has it for the command.
+pub fn gone_on_from<'a>(board: &'a Board, key: &str) -> Option<&'a Item> {
+    had(board, key).filter(|b| b.session.as_deref() != Some(key))
+}
+
 /// Whether `helper` was explicitly put under the bot whose current session is `parent`.
 pub fn is_attached_to(board: &Board, helper: &str, parent: &str) -> bool {
     board.bots.iter().any(|b| b.session.as_deref() == Some(parent) && b.attached.iter().any(|k| k == helper))

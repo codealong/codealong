@@ -800,6 +800,34 @@ impl ToBot {
 /// keeps in (`send::leaves_boundary`), to be refused as before; or from another device, which may
 /// be its user's or an agent's there (`talks`).
 pub(super) fn to_outgrown_bot(engine: &Handle, from: &From, key: &str, text: &str, support: &std::path::Path, cfg: impl FnOnce() -> Result<std::sync::Arc<config::Config>, String>) -> Option<Result<send::Sent, String>> {
+    let board = engine.board();
+    let (_, session) = board.session(key)?;
+    let in_turn = session.live && crate::automate::in_turn(session);
+    let bot = crate::bots::outgrown(&board, key).filter(|_| !in_turn)?;
+    let went = pass_to_bot(&board, from, session, &bot.bot, text, support, cfg)?;
+    Some(went.map(|_| send::sent(format!("Its session had grown past {}k tokens of context, so {} takes this in a new one.", crate::bots::CONTEXT_CAP / 1000, bot.bot.name))))
+}
+
+/// A message for a session its bot has gone on from (`bots::gone_on_from`): one of its earlier
+/// sessions, or its last once marked done, goes to the bot instead, as `codealong session send`
+/// sends it, and the session is left done. Taken out of the archive and resumed, it would be a
+/// session of yours that no longer speaks for its bot, listed among the rest. None as
+/// `to_outgrown_bot` has it, and for one at work, which takes it into its turn.
+pub(super) fn to_bot_gone_on(engine: &Handle, from: &From, key: &str, text: &str, support: &std::path::Path, cfg: impl FnOnce() -> Result<std::sync::Arc<config::Config>, String>) -> Option<Result<send::Sent, String>> {
+    let (board, archived) = engine.snapshot();
+    let bot = crate::bots::gone_on_from(&board, key)?;
+    let (_, session) = board.session(key).or_else(|| archived.get(key))?;
+    if session.live && crate::automate::in_turn(session) {
+        return None;
+    }
+    let went = pass_to_bot(&board, from, session, &bot.bot, text, support, cfg)?;
+    Some(went.map(|_| send::sent(format!("{} has gone on in a new session since this one, so it takes this there.", bot.bot.name))))
+}
+
+/// Sends `text`, written to `session`, to `bot` instead, as `codealong bot send` sends it: yours
+/// noted in its conversation as yours, an agent's told as that session's. None where it goes to
+/// the session after all (`to_outgrown_bot`).
+fn pass_to_bot(board: &crate::model::Board, from: &From, session: &crate::model::Session, bot: &crate::bots::Bot, text: &str, support: &std::path::Path, cfg: impl FnOnce() -> Result<std::sync::Arc<config::Config>, String>) -> Option<Result<(), String>> {
     let by = match from {
         From::Here | From::Phone if send::shell_command(text) => return None,
         From::Here | From::Phone => None,
@@ -809,19 +837,14 @@ pub(super) fn to_outgrown_bot(engine: &Handle, from: &From, key: &str, text: &st
     if text.trim().is_empty() {
         return None;
     }
-    let board = engine.board();
-    let (_, session) = board.session(key)?;
-    let in_turn = session.live && crate::automate::in_turn(session);
-    let bot = crate::bots::outgrown(&board, key).filter(|_| !in_turn)?;
     if by.as_deref().is_some_and(|k| !k.is_empty()) {
         match cfg() {
-            Ok(cfg) if send::leaves_boundary(&board, &cfg, &sender_of(from), session).is_some() => return None,
+            Ok(cfg) if send::leaves_boundary(board, &cfg, &sender_of(from), session).is_some() => return None,
             Ok(_) => {}
             Err(e) => return Some(Err(e)),
         }
     }
-    let went = crate::bots::send_in(support, &bot.bot, text, by.as_deref(), Some(&board), crate::util::now_ms()).map_err(words);
-    Some(went.map(|_| send::sent(format!("Its session had grown past {}k tokens of context, so {} takes this in a new one.", crate::bots::CONTEXT_CAP / 1000, bot.bot.name))))
+    Some(crate::bots::send_in(support, bot, text, by.as_deref(), Some(board), crate::util::now_ms()).map(|_| ()).map_err(words))
 }
 
 /// Whether a message from `from` makes a helper yours (true), gives it back to its agent
@@ -876,7 +899,8 @@ pub(crate) fn dispatch_side_or_send<T>(
 /// from a window, an agent's from the command, which is held until the session no longer waits
 /// on its user to answer a prompt (outbox.rs). From another device, one that would only open
 /// with the prompt ready to send is refused: that needs someone here. A bot's session grown past
-/// the context cap passes it to its bot (`to_outgrown_bot`).
+/// the context cap passes it to its bot (`to_outgrown_bot`), and so does one its bot has gone on
+/// from, before anything takes it out of the archive (`to_bot_gone_on`).
 pub(super) fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Send = c.read()?;
     let key = c.session()?;
@@ -889,6 +913,12 @@ pub(super) fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
 
 pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender: send::Sender) -> Result<Value, String> {
     let key = c.session()?;
+    let support = crate::config::support_dir();
+    if let Some(went) = to_bot_gone_on(engine, c.from, key, &p.text, &support, cfg) {
+        let sent = went?;
+        crate::paging::replied(c.from, key, Some(&sent));
+        return to_value(sent);
+    }
     unarchive_to_send(engine, c, key);
     let from_agent = sender.agent_key().map(str::to_string);
     // One of the replies suggested for it, sent as it was written.
@@ -896,7 +926,6 @@ pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender:
     let intended_pending = matches!(sender, send::Sender::Side(_)).then(|| crate::side::copy_pending_id(key, &p.side)).flatten();
     let side_sender = sender.clone();
     let to_bot = ToBot::of(engine, c.from, key, &p.text);
-    let support = crate::config::support_dir();
     let mut outgrown = false;
     let (mut sent, answered_question) = dispatch_side_or_send(
         || try_answer_question_from_side(engine, c, key, &p.text, &side_sender, intended_pending.as_deref()),
