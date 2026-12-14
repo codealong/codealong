@@ -14,9 +14,12 @@ export function useStartPicks() {
   const [agent, setAgent] = useState<string | null>(null);
   // `--effort` for the agent chosen; null is the account's own.
   const [effort, setEffort] = useState<string | null>(null);
-  const [place, setPlace] = useState<StartPlace | null>(null);
+  // A local app is a one-start choice in the quick panel, never a StartPlace on the wire.
+  const [destination, setPlace] = useState<StartPlace | { app: string } | null>(null);
+  const place = typeof destination === 'string' ? destination : null;
+  const appName = destination && typeof destination === 'object' ? destination.app : null;
   const [newWorktree, setNewWorktree] = useState(false);
-  return { agent, setAgent, effort, setEffort, place, setPlace, newWorktree, setNewWorktree };
+  return { agent, setAgent, effort, setEffort, place, appName, setPlace, newWorktree, setNewWorktree };
 }
 
 /** What the picks come to among what `options` offers, and the agent menu's and places' steps.
@@ -37,7 +40,7 @@ export function useStartChoice(picks: ReturnType<typeof useStartPicks>, options:
   const pick = useMemo(() => autoPick(accounts, usage, now, null, autoGroup, lanes), [accounts, usage, now, autoGroup, lanes]);
   const agents = useMemo(() => agentOptions(accounts, models, pick, groups, usage, now, lanes), [accounts, models, pick, groups, usage, now, lanes]);
   const first = useMemo(() => initialChoice(accounts, pick, undefined, groups, usage, now, lanes), [accounts, pick, groups, usage, now, lanes]);
-  const chosen = startChoice(accounts, models, anyEfforts, usage, pick, agents, first, { agent, effort, place, newWorktree }, () => undefined, groups, now, lanes);
+  const chosen = startChoice(accounts, models, anyEfforts, usage, pick, agents, first, { agent, effort, place, newWorktree, inApp: !!picks.appName }, () => undefined, groups, now, lanes);
   const { choice, chosenModel } = chosen;
 
   /** Picks a line of the agent menu. A model is asked for on the command line or of Codealong's
@@ -47,7 +50,9 @@ export function useStartChoice(picks: ReturnType<typeof useStartPicks>, options:
     const { choice: c, model } = parseAgent(id);
     setAgent(id);
     const settled = c ? settledPlace(c, accounts, pick, groups, usage, now, lanes) : null;
-    setPlace((p) => (model && p && placeTakesModel(p) ? p : settled));
+    // Keep a selected app even while moving to an account it doesn't take. The start
+    // row explains which accounts work instead of silently switching destinations.
+    setPlace((p) => (p && (typeof p === 'object' || (model && placeTakesModel(p))) ? p : settled));
   };
 
   /** Picks where it opens. The apps choose their model: an account on a model becomes the account

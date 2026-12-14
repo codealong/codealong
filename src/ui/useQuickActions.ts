@@ -19,7 +19,8 @@ import { keepPlaceFailed, newSessionPlaces, onModelWords, ownModels, startDoes, 
 import { newTodo, primaryHolds, todoPrompt, withAttachments } from '../todos';
 import type { Attachment, Board, DeviceView, Harness, Lane, PrItem, RouteChoice, RouteNote, Session, StartAccount, StartOptions, StartPlace, StartSpec, Todo } from '../types';
 import { COMPOSE } from '../quickRows';
-import { appStartFor } from './startInApp';
+import type { useStartPicks } from '../useStartChoice';
+import { useAppStart } from './startInApp';
 import type { Heard } from './useQuickDictation';
 
 export interface QuickActionsArgs {
@@ -74,7 +75,7 @@ export interface QuickActionsArgs {
   noteDone: (did: RouteChoice, via: RouteNote['via']) => void;
 }
 
-export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<number>) {
+export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<number>, picks: ReturnType<typeof useStartPicks>) {
   const {
     board,
     input,
@@ -249,10 +250,17 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
       .catch((e: unknown) => setError(keepPlaceFailed(e)));
   };
 
+  const appStart = useAppStart(args, picks, reopen, opensNow);
+  const destinations = appStart ? [...places, { place: 'app' as const, label: appStart.name }] : places;
+
   /** Starts a session: in the worktree chosen below, or where a suggestion says; on what's typed,
    *  or on a `prompt` of the panel's own (Switch to Codealong Dev?'s). */
   const start = (over?: { lane: Lane; newWorktree: boolean; agent?: string; only?: string[]; prompt?: string }, flip = false) => {
     if (hearingHere) return;
+    if (appStart?.selected) {
+      if (!over) void appStart.launch();
+      return;
+    }
     const whereLane = over?.lane ?? startLane;
     const sgChoice = over ? choiceForAgent(over.agent, over.newWorktree, over.only, over.lane) : null;
     const targetAccount = sgChoice ? sgChoice.account : account;
@@ -375,7 +383,7 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
   };
 
   return {
-    barActions: { keepPlace, appStart: appStartFor(args, reopen, opensNow) },
+    barActions: { keepPlace, appStart, destinations },
     reopen,
     openSession,
     openHere,

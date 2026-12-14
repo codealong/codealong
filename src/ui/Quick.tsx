@@ -94,7 +94,6 @@ import {
   onModelWords,
   ownModels,
   startChoice,
-  startHappens,
   startTitleWords,
   startWhereWords,
 } from '../start';
@@ -123,7 +122,7 @@ import { cardHeight, HEIGHT, LISTEN_HEIGHT, useQuickSize } from './useQuickSize'
 import { useKeysShown } from '../keysShown';
 import { onQuickBoxKey, useQuickKeys, type PickerKind } from '../quickKeys';
 import { useRemoteOptions } from '../useRemoteOptions';
-import { ListenAsked, ListenRow, QuickFold, QuickNotes, StartRow, TodoStrip } from './QuickBits';
+import { ListenAsked, ListenRow, QuickFold, QuickNotes, StartRow, startRowWords, TodoStrip } from './QuickBits';
 import { GroupLabel, GroupNotes, QuickRow, SuggestedStandIn, type RowsShown } from './QuickRows';
 import { COMPOSE, deskPin, deskTitle, rowSections, type MoreRow, type Row, type SendToRow } from '../quickRows';
 import { QuickBar } from './QuickBar';
@@ -534,11 +533,11 @@ export function Quick() {
   }, [board, current, query, inSendTo, withArchived, now, quickArchived.sendableExtra]);
 
   const terminalName = places.find((p) => p.place === 'terminal')?.label ?? 'The terminal';
-  const placeShown = places.find((p) => p.place === placeNow);
   const onModel = onModelWords(startsOn, effortWord, ownModels(accountInfo, models));
   const behind = places.find((p) => p.place === 'background')?.behind ?? false;
 
-  const routePrompt = query ? withShots(withAttachments(query, attached)) : '';
+  // A local app starts in the selected worktree. An alternate start suggestion can't hand off there.
+  const routePrompt = query && !startPicks.appName ? withShots(withAttachments(query, attached)) : '';
   const {
     routes,
     routeFor,
@@ -678,7 +677,7 @@ export function Quick() {
     writeStored(DRAFT_KEY, draftCodec, listen ? draft : nextDraft(fullPrompt, todoIds, draft, improve?.shots));
   }, [fullPrompt, todoIds, draft, improve, listen]);
   const firstFound = asSearch && !inSendTo ? (keys.find((k) => k !== 'sendto' && k !== COMPOSE) ?? keys[0]) : keys[0];
-  const active = activeKey && keys.includes(activeKey) ? activeKey : startLeads && !inSendTo ? COMPOSE : firstFound;
+  const active = activeKey && keys.includes(activeKey) ? activeKey : (startLeads || startPicks.appName) && !inSendTo ? COMPOSE : firstFound;
 
   useEffect(() => {
     scrolledByYou.current = false;
@@ -701,21 +700,6 @@ export function Quick() {
   useViewKeys(() => {
     if (!holdsPromptNow.current) void hideQuick();
   });
-
-  const ready = !!lane && !!account && !!placeNow;
-  const happens = startHappens({
-    lane,
-    account,
-    place: placeNow,
-    mac: deviceNow ? { name: deviceInfo?.name ?? null, error: remote?.error ?? null } : null,
-    reading: !board || board.loading,
-    newWorktree: inNewWorktree,
-    onModel,
-    prompted,
-    terminal: terminalName,
-    behind,
-  });
-  const newToCodex = placeNow === 'codex-app' && !prompted && !!lane && !!startOptionsNow && !startOptionsNow.codexProjects.includes(lane.path);
 
   const {
     reopen,
@@ -786,8 +770,21 @@ export function Quick() {
     opener,
     choiceForAgent,
     noteDone,
-  }, opensNow);
+  }, opensNow, startPicks);
   startRef.current = start;
+
+  const { ready, happens, newToCodex } = startRowWords({
+    lane,
+    account,
+    place: placeNow,
+    mac: deviceNow ? { name: deviceInfo?.name ?? null, error: remote?.error ?? null } : null,
+    reading: !board || board.loading,
+    newWorktree: inNewWorktree,
+    onModel,
+    prompted,
+    terminal: terminalName,
+    behind,
+  }, startOptionsNow?.codexProjects, barActions.appStart);
 
   const listenToIt = () =>
     listenState.listenToIt({
@@ -912,7 +909,10 @@ export function Quick() {
 
   /* ---- Keys ---- */
 
-  const togglePicker = (k: PickerKind) => setPicker((p) => (p === k ? null : k));
+  const togglePicker = (k: PickerKind) => {
+    if (picker === k) refocus();
+    setPicker((p) => (p === k ? null : k));
+  };
   const [stepsPlace, setStepsPlace] = useState(false);
 
   const recallAt = (at: number, el: HTMLTextAreaElement) => {
@@ -968,7 +968,7 @@ export function Quick() {
 
   const onInputKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) =>
     onQuickBoxKey(e, { hearingHere, listen, inSendTo, rows, keys, active, recallable, recall, attached, setError, listenToIt, activate, closeSendTo, move, pickSkill, answerSession, answerIn, start: (flip) => start(undefined, flip), recallAt });
-  useQuickKeys({ askingDev, folded, picker, inSendTo, hearingHere, listen, projects, numbered, active, query, sendable, calmer, repoNow, macs, places, stepsPlace, setPicker, togglePicker, setStepsPlace, refocus, openSendTo, closeSendTo, pickProject, activate, toggleArchived, takeCalmer, listenToIt, start });
+  useQuickKeys({ askingDev, folded, picker, inSendTo, hearingHere, listen, projects, numbered, active, query, sendable, calmer, repoNow, macs, places: barActions.destinations, stepsPlace, setPicker, togglePicker, setStepsPlace, refocus, openSendTo, closeSendTo, pickProject, activate, toggleArchived, takeCalmer, listenToIt, start });
 
   /* ---- Render ---- */
 
@@ -1110,7 +1110,7 @@ export function Quick() {
               {happens}
               {skillLeftOut && ` ${skillLeftOut}`}
               {alreadyOn}
-              {attached.length + shots.length > 0 && attachmentsNote(attached.length + shots.length)}
+              {!barActions.appStart?.selected && attached.length + shots.length > 0 && attachmentsNote(attached.length + shots.length)}
               {newToCodex && ' Codex adds this folder as a project if it isn’t one yet.'}
               {deviceNow && forTodos.length > 0 && todosStayNote(forTodos.length)}
             </StartRow>
@@ -1168,7 +1168,6 @@ export function Quick() {
             harness={harness}
             places={places}
             placeNow={placeNow}
-            placeShown={placeShown}
             effortModel={effortModel}
             effortShown={effortShown}
             choice={choice}
