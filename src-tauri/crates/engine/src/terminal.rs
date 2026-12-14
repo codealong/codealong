@@ -2817,14 +2817,17 @@ mod tests {
     fn only_a_command_that_reports_back_prints_through_in_an_external_tab() {
         for reports in [true, false] {
             let d = crate::fixtures::scratch("terminal-pager");
+            // The login shell gets the last word over its inherited environment. Run must set
+            // its defaults after that, and leave an agent's command with the profile's choice.
+            std::fs::write(d.join(".profile"), "export PAGER=from_profile PSQL_PAGER=from_profile GIT_PAGER=from_profile GH_PAGER=from_profile\n").unwrap();
             std::fs::write(d.join(COMMAND), "sh -c 'echo pagers=$PAGER,$PSQL_PAGER,$GIT_PAGER,$GH_PAGER'\n").unwrap();
             let run = Run { reports, ..Default::default() };
             let text = no_script(wrapper(&d, &run, Duration::ZERO));
             let sh = crate::procs::posix_tool("sh");
             let out = std::process::Command::new(&sh).arg("-c").arg(text).env("SHELL", &sh).env("HOME", &*d)
-                .env_remove("ENV").env_remove("BASH_ENV").env("PAGER", "less").env("PSQL_PAGER", "less").env("GIT_PAGER", "less").env("GH_PAGER", "less").output().unwrap();
+                .env_remove("ENV").env_remove("BASH_ENV").output().unwrap();
             let shown = String::from_utf8_lossy(&out.stdout);
-            let expected = if reports { "pagers=cat,cat,cat,cat" } else { "pagers=less,less,less,less" };
+            let expected = if reports { "pagers=cat,cat,cat,cat" } else { "pagers=from_profile,from_profile,from_profile,from_profile" };
             assert!(shown.lines().any(|line| line == expected), "{shown}");
         }
     }
