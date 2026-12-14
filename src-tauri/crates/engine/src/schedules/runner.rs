@@ -388,12 +388,14 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
     // which it starts then (claude/mod.rs `rename`), and once what that prompt set off has been
     // written (`NAME_AFTER_MS`), counted from the prompt, which can come long after the start (an
     // app's waits for you to send it). Noted first, so it's once, whatever comes of it; a session
-    // the name doesn't reach goes by the title its harness gave it.
+    // the name doesn't reach goes by the title its harness gave it. One whose harness took the name
+    // as it started (`StartAsk::name`) goes by it already, and is left be.
     for s in &file.schedules {
         for r in runs.of.get(&s.id).map_or(&[][..], |t| t.runs.as_slice()) {
             let Some(name) = &r.name else { continue };
             let session = r.session.as_deref().and_then(|k| board.session(k)).map(|(_, session)| session);
             match session.filter(|session| crate::emblems::about(session).is_some()) {
+                Some(session) if session.title.trim() == name.trim() => notes.push(Note::Named { id: s.id.clone(), run_at: r.at }),
                 Some(session) if now - session.last_prompt_at.max(r.at) >= NAME_AFTER_MS => {
                     jobs.push(Job::Name { key: session.key.clone(), name: name.clone() });
                     notes.push(Note::Named { id: s.id.clone(), run_at: r.at });
@@ -1591,9 +1593,10 @@ fn start_author(s: &Schedule, cause: &Cause) -> Option<crate::acp::QueueAuthor> 
 }
 
 /// Does a step: what it came to, and the session it went to (a copy, where its harness copied
-/// the session to go on with it), and the run left waiting.
+/// the session to go on with it), and the run left waiting. A session it starts goes by `name`
+/// (`run_name`) from its start, where its harness takes one then.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, step: Step, prompt: &str, cause: &Cause, file_ref: Option<&str>, file_path: Option<&str>, support: &std::path::Path, shell_override: Option<&str>) -> (RunRecord, Option<String>, Option<Queued>) {
+pub(crate) fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, step: Step, prompt: &str, cause: &Cause, name: Option<&str>, file_ref: Option<&str>, file_path: Option<&str>, support: &std::path::Path, shell_override: Option<&str>) -> (RunRecord, Option<String>, Option<Queued>) {
     let now = now_ms();
     match step {
         Step::Fail { why } => (record(cause, Outcome::Failed, why, None), None, None),
@@ -1601,7 +1604,8 @@ pub(crate) fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s
             let clean = StartSpec { from: None, helper: false, report: false, ..spec.clone() };
             // A bot's session has its own tools (cli/mcp.rs), numbered as it will be once it shows.
             let tools = s.bot.as_ref().map(|_| crate::bots::tools::BotTools { bot: s.id.clone(), n: super::next_n(track) });
-            match crate::start::start_here_as(engine, &clean, start_author(s, cause), tools.as_ref()).map_err(crate::util::words) {
+            let name = name.and_then(|n| crate::harness::session_name(n).ok());
+            match crate::start::start_here_as(engine, &clean, start_author(s, cause), tools.as_ref(), name.as_deref()).map_err(crate::util::words) {
                 Ok(started) => {
                     let said = format!("On {}{}", spec.account, spec.model.as_deref().map(|m| format!(", {m}")).unwrap_or_default());
                     if let (Some(key), true) = (&started.key, s.quiet) {
@@ -1738,7 +1742,7 @@ fn fire_in(engine: &Handle, s: &Schedule, track: &Track, cfg: &crate::config::Co
         false => step(&board, cfg, s, track, &prompt, &todos, now),
     };
     let before = target(&board, s, Some(track));
-    let (mut rec, to, queued) = act(engine, &board, cfg, s, track, step, &prompt, &cause, file_ref.as_deref(), file_path.as_deref(), support, shell_override);
+    let (mut rec, to, queued) = act(engine, &board, cfg, s, track, step, &prompt, &cause, name.as_deref(), file_ref.as_deref(), file_path.as_deref(), support, shell_override);
     retire(engine, s, before.as_deref(), &mut rec);
     rec.name = name.filter(|_| rec.outcome == Outcome::Started);
     Some(Done {
@@ -1912,10 +1916,11 @@ fn deliver_queued(engine: &Handle, id: &str, q: Queued) -> Option<Done> {
     // What waited goes now, or it's dropped after a day, and you're told (`dropped_notices`): a
     // session that held it that long isn't coming back for it.
     let Some((step, dropped)) = after_waiting(step(&board, &cfg, &s, &track, &prompt, &todos, now), &board, &s, &track, &q, now) else { return back() };
+    let name = run_name(&s, &cause);
     let before = target(&board, &s, Some(&track));
-    let (mut rec, went, _) = act(engine, &board, &cfg, &s, &track, step, &prompt, &cause, None, None, &crate::config::support_dir(), None);
+    let (mut rec, went, _) = act(engine, &board, &cfg, &s, &track, step, &prompt, &cause, name.as_deref(), None, None, &crate::config::support_dir(), None);
     retire(engine, &s, before.as_deref(), &mut rec);
-    rec.name = run_name(&s, &cause).filter(|_| rec.outcome == Outcome::Started);
+    rec.name = name.filter(|_| rec.outcome == Outcome::Started);
     rec.dropped = dropped;
     Some(Done { record: Some(rec), thread: thread_after(&s, &went), follows: (s.run.to == To::Session).then(|| s.run.session.trim().to_string()), delivered: true, ..Done::default() })
 }
@@ -2800,6 +2805,11 @@ mod tests {
         let old = now - PENDING_MS - 1;
         let (jobs, notes) = plan_of(&runs(rec(old, Some("Deploys"))), &on(None));
         assert!(!jobs.iter().any(|j| matches!(j, Job::Name { .. })) && notes.contains(&Note::Named { id: "a".into(), run_at: old }));
+        // Named as it started (`StartAsk::name`), it goes by the name already: noted as soon as it
+        // has a prompt, and not named again into its conversation.
+        let titled = Board { lanes: vec![lane("/r", vec![Session { first_prompt: Some("Look".into()), last_prompt_at: now - 1000, title: "Deploys".into(), ..session("new") }])], ..board() };
+        let (jobs, notes) = plan_of(&runs(rec(now - 1000, Some("Deploys"))), &titled);
+        assert!(!jobs.iter().any(|j| matches!(j, Job::Name { .. })) && notes.contains(&Note::Named { id: "a".into(), run_at: now - 1000 }));
     }
 
     /// A one-off follow-up on a deploy (`--watch … --once`) runs for the first deploy, and no

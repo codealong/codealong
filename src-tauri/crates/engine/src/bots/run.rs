@@ -98,7 +98,8 @@ fn fire_with(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, track: 
     }
     let before = runner::target(board, s, Some(track));
     let (ends, full) = ended(track, before.as_deref(), cause.fresh, before.as_deref().is_some_and(|k| runner::full(board, s, k)));
-    let (mut rec, to, queued) = runner::act(engine, board, cfg, s, track, step, &sent, &cause, None, None, support, None);
+    let name = runner::run_name(s, &cause);
+    let (mut rec, to, queued) = runner::act(engine, board, cfg, s, track, step, &sent, &cause, name.as_deref(), None, None, support, None);
     if rec.outcome == Outcome::Started {
         (rec.ends, rec.full) = (ends, full);
     }
@@ -108,7 +109,7 @@ fn fire_with(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, track: 
         super::cross::went_in(support, &s.id, rec.outcome == Outcome::Started, runner::went(&rec));
     }
     runner::retire(engine, s, before.as_deref(), &mut rec);
-    rec.name = runner::run_name(s, &cause).filter(|_| rec.outcome == Outcome::Started);
+    rec.name = name.filter(|_| rec.outcome == Outcome::Started);
     // Waiting, it waits with what waited (act's queue begins from it); gone, what waited went too.
     let consumed = queued.is_some() || runner::went(&rec);
     let queued = match queued {
@@ -241,7 +242,8 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
     }
     let before = runner::target(&board, s, Some(track));
     let (ends, full) = ended(track, before.as_deref(), false, before.as_deref().is_some_and(|k| runner::full(&board, s, k)));
-    let (mut rec, went, _) = runner::act(engine, &board, cfg, s, track, step, &sent, &cause, None, None, &support, None);
+    let name = runner::run_name(s, &cause);
+    let (mut rec, went, _) = runner::act(engine, &board, cfg, s, track, step, &sent, &cause, name.as_deref(), None, None, &support, None);
     if rec.outcome == Outcome::Started {
         (rec.ends, rec.full) = (ends, full);
     }
@@ -254,7 +256,7 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
     }
     let handed_back = (approved && !runner::went(&rec)).then(|| Some(q.clone()));
     runner::retire(engine, s, before.as_deref(), &mut rec);
-    rec.name = runner::run_name(s, &cause).filter(|_| rec.outcome == Outcome::Started);
+    rec.name = name.filter(|_| rec.outcome == Outcome::Started);
     rec.dropped = dropped;
     Some(Done {
         queued: handed_back,

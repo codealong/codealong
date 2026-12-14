@@ -547,7 +547,7 @@ pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prom
 
     // A bot's session handed over goes on as the bot's, with its tools; a copy kept beside it isn't.
     let tools = copy_tools(s, ask);
-    let (started, in_terminal, actual_place) = start::launch(board, cfg, &spec, Some(crate::acp::QueueAuthor::Codealong), tools.as_ref())?;
+    let (started, in_terminal, actual_place) = start::launch(board, cfg, &spec, Some(crate::acp::QueueAuthor::Codealong), tools.as_ref(), None)?;
     let mut leg_id = None;
     if let Some(copy) = &started.key {
         let copy_claim = crate::send::note_waking(copy);

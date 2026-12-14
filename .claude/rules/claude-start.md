@@ -51,6 +51,12 @@ under `src-tauri/crates/engine/src/`.
   is first written (so a copy closed before its first prompt still writes nothing, which
   `closed_copies` and `fork_args` rely on), and with `--bg` sets `nameSource: "user"` in the job
   record, keeping Claude Code's auto-titler from renaming the copy on its next turn.
+- A new session takes `--name <title>` (`-n`) as well. Checked with `--bg` on 2.1.346
+  (2026-12-13): the transcript's first lines are `custom-title` and `agent-name` with it, re-stamped
+  as the session goes on, the job's `state.json` says `nameSource: "user"`, and no `ai-title` is
+  written, so the board shows the name from the session's first line. A schedule's and a bot's
+  sessions start with it, in a terminal and in the background (`StartAsk::name`, `claude/mod.rs`
+  `start_in_terminal`, `background_command`); the terminal form wasn't checked on its own.
 - A copy that goes only as far as a point in the conversation (Edit from here):
   `--resume-session-at <uuid>` (and `--resume-drops-turn`) is for print mode only, and ignored
   elsewhere, `--bg` too (2.1.305's help), so the Agent SDK's `forkSession(id, {dir,
