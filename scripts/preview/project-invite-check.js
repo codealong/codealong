@@ -1,0 +1,55 @@
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions Kestrel scripts/preview/project-invite-check.js
+// Hosting, inviting and publishing are three different decisions. The confirmation
+// must name the same room and repository scope as the preview.
+(async function () {
+  var v = null;
+  var changes = [];
+  var options = {activity: false, titles: false, conversations: false, todos: false};
+  mockInvoke({
+    team_view: function () { return JSON.parse(JSON.stringify(v)); },
+    team_change: function (args) {
+      changes.push(args);
+      var c = args.change;
+      if (c.kind === 'create') {
+        v = {
+          me: 'me', host: 'me', room: 'room', waiting: false, online: true, pending: [],
+          members: [{id: 'me', name: c.name, comment: true}], channels: ['general'],
+          active: [], messages: [], queued: [], unread: [], options: options, localKeys: {}, error: null,
+        };
+      }
+      if (c.kind === 'invite') return 'made-up-code';
+      if (c.kind === 'publish') v.options = c.options;
+      return null;
+    },
+    team_preview: {scope: 'pinned', feed: {worktrees: [{id: 'w', repo: 'test/shop', sessions: [], branch: 'main', pr: null}], todos: []}},
+  });
+  function button(word) {
+    return all('.ca-team button').find(function (b) { return b.textContent.trim() === word; });
+  }
+  var toggle = await waitFor('.ca-team-toggle');
+  toggle.click();
+  var box = await waitFor('.ca-team-start input');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, 'Sam');
+  box.dispatchEvent(new Event('input', {bubbles: true}));
+  var start = await waitFor(function () { return q('.ca-team-start button[type=submit]:enabled'); });
+  start.click();
+  var invite = await waitFor(function () { return button('Create invitation'); });
+  invite.click();
+  await waitFor('.ca-team input[readonly]');
+  check('host and invitation publish nothing', changes.length === 2 && !v.options.activity);
+  check('read only by default', changes[1].change.comment === false);
+  var activity = all('.ca-team label').find(function (el) { return el.textContent.includes('Repositories'); });
+  activity.querySelector('input').click();
+  var preview = await waitFor(function () { return button('Preview sharing'); });
+  preview.click();
+  var publish = await waitFor(function () { return button('Share with this team'); });
+  check('preview names a repo before consent', q('.ca-team-preview').textContent.includes('test/shop') && changes.length === 2);
+  publish.click();
+  var stop = await waitFor(function () { return button('Stop sharing my work'); });
+  check('bound to room and repo selection', changes[2].room === 'room' && changes[2].change.scope === 'pinned');
+  check('metadata only', v.options.activity && !v.options.conversations && !v.options.titles && !v.options.todos);
+  stop.click();
+  await waitFor(function () { return !v.options.activity; });
+  check('can withdraw', !v.options.activity);
+  done();
+})().catch(stopped);

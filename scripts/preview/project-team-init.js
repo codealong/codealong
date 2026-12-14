@@ -1,0 +1,42 @@
+// A project both people have checked out. Their sessions and private correspondence
+// are distinct, but it is the same pull request. Used only in the headless preview.
+(function () {
+  function member(id, name) { return { id: id, name: name, comment: true }; }
+  function work(id, title, branch) {
+    var session = { id: 'session-' + id, title: title, status: id === 'one' ? 'working' : 'idle', at: Date.now(), conversation: true };
+    var pr = { number: 84, state: 'open', passed: 4, failed: 0, pending: 1 };
+    return { member: id, presence: { looking: null, typing: false }, feed: {
+      worktrees: [{ id: id, repo: 'northwind/shop', branch: branch, pr: pr, sessions: [session] }], todos: []
+    } };
+  }
+  var topic = { kind: 'session', owner: 'two', id: 'session-two' };
+  var view = {
+    me: 'one', host: 'one', room: 'room', waiting: false, online: true, pending: [],
+    members: [member('one', 'Alex'), member('two', 'Sam')], channels: ['general', 'release'],
+    active: [work('one', 'Check invoice totals', 'billing'), work('two', 'Handle duplicate payments', 'checkout')],
+    messages: [], queued: [], unread: [], options: { activity: true, titles: true, conversations: true, todos: false },
+    localKeys: { 'session-one': 'local' }, error: null
+  };
+  function message(id, author, topic, body, anchor) {
+    view.messages.push({ id: id, author: author, at: Date.now(), post: {
+      topic: topic, body: body, reply: null, mention: [], link: null, action: 'discuss', anchor: anchor
+    } });
+  }
+  message('first', 'two', topic, 'Could you check the retry case before we merge?', 'turn-two');
+  message('response', 'one', topic, 'Yes, I can cover that in the invoice test.', null);
+  message('private', 'two', {kind: 'direct', to: 'one'}, 'Private lunch plans', null);
+  window.teamFixture = view;
+  mockInvoke({
+    team_view: function () { return JSON.parse(JSON.stringify(view)); },
+    team_page: {before: null, turns: [
+      {id: 'turn-one', agent: false, text: 'Prevent duplicate charges if a customer submits the order twice.'},
+      {id: 'turn-two', agent: true, text: 'I added a check for an existing payment before creating a new one. The test now verifies that both requests return the same receipt.'}
+    ]},
+    team_change: function (args) {
+      var c = args.change;
+      if (c.kind === 'post') view.messages.push({id: 'new', author: 'one', at: Date.now(), post: c.post});
+      return null;
+    }
+  });
+  waitFor('.ca-team-toggle').then(function (b) { b.click(); });
+})();

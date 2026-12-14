@@ -68,6 +68,7 @@ import { LabelPicker } from './LabelPicker';
 import { ModeLabel } from './ModeLabel';
 import { OpenInMenu } from './Inspector';
 import { PreviewChip } from './PreviewBits';
+import { TeamButton } from './ProjectTeam';
 import { ProjectIcon, ProjectPrefix, useProjectAvatar } from './ProjectSaid';
 import { PrChipCard } from './PrLink';
 import { AccountLabel, BranchLabel, Button, cx, HarnessChip, headerMenu, Icon, PanelBack, STATUS_WORD, SessionEmblem, SessionGlyph, type PanelBackTo } from './primitives';
@@ -770,6 +771,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
         <BackgroundChip session={s} now={now} open={tasksShown} onToggle={() => setAllTasks(!tasksShown)} />
         <PreviewChip preview={lane.preview} now={now} onOpen={() => onOpen('l|preview')} />
         <InsightChips session={s} />
+        <TeamButton session={s.key} />
         <PeerTalkChips session={s} now={now} onShowSession={onShowSession} onSessionMenu={onSessionMenu} />
         <OtherOwnerChips session={s} prs={prs} todo={current} onShowSession={onShowSession} />
         <SessionLabels session={s} relabel={actions?.relabel} adds={!compact} />

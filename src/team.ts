@@ -1,0 +1,97 @@
+// The project has one list of work. Only a repo's PR number identifies the same thing
+// across machines. Session and checkout IDs are meaningful only alongside their publisher.
+import type { ProjectFeed, SharedPull, TeamMessage, TeamTopic, TeamView } from './types';
+
+export type Destination = 'work' | 'members' | 'inbox' | TeamTopic;
+export type OpenTeam = (to: Destination, message?: string) => void;
+
+export function locationOf(view: TeamView, m: TeamMessage): TeamTopic {
+  const t = m.post.topic;
+  return t.kind === 'direct' && m.author !== view.me ? { kind: 'direct', to: m.author } : t;
+}
+
+export function topicKey(t: Destination) {
+  if (typeof t === 'string') return t;
+  switch (t.kind) {
+    case 'channel': return JSON.stringify([t.kind, t.name]);
+    case 'direct': return JSON.stringify([t.kind, t.to]);
+    case 'session': return JSON.stringify([t.kind, t.owner, t.id]);
+    case 'pull': return JSON.stringify([t.kind, t.repo, t.number]);
+  }
+}
+
+export function person(v: TeamView, id: string) {
+  return v.members.find((m) => m.id === id)?.name ?? 'Former member';
+}
+
+export function sessionOf(v: TeamView, t: Extract<TeamTopic, {kind: 'session'}>) {
+  const member = v.active.find((a) => a.member === t.owner);
+  for (const w of member?.feed.worktrees ?? []) {
+    const session = w.sessions.find((s) => s.id === t.id);
+    if (session) return session;
+  }
+  return null;
+}
+
+export function topicLabel(v: TeamView, t: TeamTopic) {
+  switch (t.kind) {
+    case 'channel': return '#' + t.name;
+    case 'direct': return person(v, t.to);
+    case 'session': return person(v, t.owner) + ' · ' + (sessionOf(v, t)?.title || 'Session ' + t.id.slice(0, 6));
+    case 'pull': return t.repo + ' #' + t.number;
+  }
+}
+
+export function canPost(view: TeamView, topic: TeamTopic) {
+  if (topic.kind === 'direct') return view.members.some((m) => m.id === topic.to && m.id !== view.me);
+  if (topic.kind === 'channel') return view.channels.includes(topic.name);
+  return !!view.members.find((m) => m.id === view.me)?.comment &&
+    (topic.kind !== 'session' || view.members.some((m) => m.id === topic.owner));
+}
+
+export function workOf(v: TeamView, member = '', query = '') {
+  const trees: { owner: string; tree: ProjectFeed['worktrees'][number] }[] = [];
+  const pulls = new Map<string, { repo: string; pr: SharedPull; owners: string[] }>();
+  const tasks: { owner: string; task: ProjectFeed['todos'][number] }[] = [];
+  const matches = (s: string) => s.toLowerCase().includes(query.trim().toLowerCase());
+  for (const { member: owner, feed } of v.active) {
+    if (member && owner !== member) continue;
+    for (const w of feed.worktrees) {
+      const all = matches([person(v, owner), w.repo, w.branch, w.pr ? '#' + w.pr.number : ''].join(' '));
+      const sessions = all ? w.sessions : w.sessions.filter((s) => matches(s.title ?? ''));
+      if (!all && !sessions.length) continue;
+      trees.push({ owner, tree: { ...w, sessions } });
+      if (w.pr) {
+        const key = topicKey({ kind: 'pull', repo: w.repo, number: w.pr.number });
+        const p = pulls.get(key) ?? { repo: w.repo, pr: w.pr, owners: [] as string[] };
+        if (!p.owners.includes(owner)) p.owners.push(owner);
+        pulls.set(key, p);
+      }
+    }
+    for (const task of feed.todos) if (matches(person(v, owner) + ' ' + task.title)) tasks.push({ owner, task });
+  }
+  trees.sort((a, b) => a.tree.repo.localeCompare(b.tree.repo) || (a.tree.branch ?? '').localeCompare(b.tree.branch ?? ''));
+  return { trees, pulls, tasks };
+}
+
+export function messagesFor(v: TeamView, t: TeamTopic) {
+  const key = topicKey(t);
+  return v.messages.filter((m) => topicKey(locationOf(v, m)) === key);
+}
+
+export function unreadFor(v: TeamView) {
+  const ids = new Set(v.unread);
+  const counts = new Map<string, number>();
+  for (const m of v.messages) {
+    if (!ids.has(m.id)) continue;
+    const k = topicKey(locationOf(v, m));
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  return (t: TeamTopic) => counts.get(topicKey(t)) ?? 0;
+}
+
+// A draft is always a local, editable suggestion. Never invoke send or paste in a terminal.
+export function draftFrom(v: TeamView, messages: TeamMessage[]) {
+  return messages.map((m) => 'Feedback from ' + person(v, m.author) + ' on ' + topicLabel(v, locationOf(v, m)) +
+    '\n' + m.post.body.split('\n').map((line) => '> ' + line).join('\n')).join('\n\n');
+}
