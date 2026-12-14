@@ -1516,6 +1516,7 @@ mod tests {
         for actor in [Caller::Unverified, Caller::Agent("some session".into())] {
             c.caller = actor;
             assert!(team_view(&c, "P".into(), None).is_err());
+            assert!(team_preview(&c, "P".into(), Default::default()).is_err());
             assert!(team_change(&c, "P".into(), None, crate::sharing::team::TeamChange::Leave).is_err());
             assert!(team_page(&c, "P".into(), "other".into(), "anything".into(), None).is_err());
         }

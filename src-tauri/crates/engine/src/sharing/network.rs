@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufReader, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 use anyhow::{anyhow, bail, ensure, Result};
 use serde::{de::DeserializeOwned, Serialize};
@@ -18,7 +18,8 @@ use super::{team::*, PublishOptions};
 const BATCH: usize = 32;
 const MAX: usize = 8 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(12);
-static SERVER: Mutex<Option<Arc<Service>>> = Mutex::new(None);
+static SERVER: OnceLock<Arc<Service>> = OnceLock::new();
+static START: Mutex<Option<(i64, String)>> = Mutex::new(None);
 
 #[derive(Default)]
 struct State {
@@ -55,27 +56,45 @@ pub fn resume(engine: Handle) {
 }
 
 fn service(engine: &Handle, create: bool) -> Result<Option<Arc<Service>>> {
-    let mut server = SERVER.lock().map_err(|_| anyhow!("Project sharing stopped."))?;
-    if server.is_none() {
-        let path = path();
-        let mut local = store::read::<Local>(&path, "shared projects")?.unwrap_or_default();
-        if !create && local.rooms.is_empty() { return Ok(None); }
-        ensure!(!crate::os::in_tests(), "Project networking is disabled in tests.");
-        let key = devicekey::project_key(local.me.is_empty())?;
-        let me = peerproto::key_hex(&key.public());
-        ensure!(local.me.is_empty() || local.me == me, "The project key changed.");
-        local.me = me;
-        let s = Arc::new(Service {
-            engine: engine.clone(), path, net: Iroh::for_projects(key)?,
-            state: Mutex::new(State { local, ..State::default() }),
-        });
-        let accept = s.clone();
-        std::thread::Builder::new().name("project-listener".into()).spawn(move || accept.listen())?;
-        let send = s.clone();
-        std::thread::Builder::new().name("project-sync".into()).spawn(move || send.tick())?;
-        *server = Some(s);
+    if let Some(s) = SERVER.get() { return Ok(Some(s.clone())); }
+    if !create && !path().exists() { return Ok(None); }
+    // A slow or unavailable login keychain must not serialize every open window.
+    let mut last = START.try_lock().map_err(|_| anyhow!("Project sharing is starting."))?;
+    if let Some(s) = SERVER.get() { return Ok(Some(s.clone())); }
+    if let Some((until, error)) = &*last {
+        if now_ms() < *until { bail!("{error}"); }
     }
-    Ok(server.clone())
+    match start_service(engine, create) {
+        Ok(s) => {
+            *last = None;
+            if let Some(server) = &s { let _ = SERVER.set(server.clone()); }
+            Ok(s)
+        }
+        Err(err) => {
+            *last = Some((now_ms() + 30_000, err.to_string()));
+            Err(err)
+        }
+    }
+}
+
+fn start_service(engine: &Handle, create: bool) -> Result<Option<Arc<Service>>> {
+    let path = path();
+    let mut local = store::read::<Local>(&path, "shared projects")?.unwrap_or_default();
+    if !create && local.rooms.is_empty() { return Ok(None); }
+    ensure!(!crate::os::in_tests(), "Project networking is disabled in tests.");
+    let key = devicekey::project_key(local.me.is_empty())?;
+    let me = peerproto::key_hex(&key.public());
+    ensure!(local.me.is_empty() || local.me == me, "The project key changed.");
+    local.me = me;
+    let s = Arc::new(Service {
+        engine: engine.clone(), path, net: Iroh::for_projects(key)?,
+        state: Mutex::new(State { local, ..State::default() }),
+    });
+    let accept = s.clone();
+    std::thread::Builder::new().name("project-listener".into()).spawn(move || accept.listen())?;
+    let send = s.clone();
+    std::thread::Builder::new().name("project-sync".into()).spawn(move || send.tick())?;
+    Ok(Some(s))
 }
 
 fn started(engine: &Handle) -> Result<Arc<Service>> {
@@ -138,7 +157,7 @@ pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: 
             r.member(&me)?;
             let mut live = state.live.get(&r.id).cloned().unwrap_or_default();
             match action {
-                TeamChange::Seen { ids } => r.seen.extend(ids),
+                TeamChange::Seen { ids } => r.mark_seen(ids),
                 TeamChange::Publish { options, scope } => {
                     if options.activity {
                         let p = r.publication.preview(&cfg, &engine.board(), options)?;
@@ -314,8 +333,11 @@ impl State {
         if let ProjectRequest::Join { secret, name, .. } = request {
             ensure!(r.host == *me, "Only the creator handles invitations.");
             if r.member(actor).is_err() {
-                l.knock(actor, &secret, &name, now)?;
-                return Ok(ProjectReply::Waiting);
+                return Ok(match l.knock(actor, &secret, &name, now) {
+                    Ok(()) => ProjectReply::Waiting,
+                    Err(_) if l.declined.get(actor).is_some_and(|until| now < *until) => ProjectReply::Denied,
+                    Err(_) => ProjectReply::Expired,
+                });
             }
             return Ok(ProjectReply::Delivered);
         }
@@ -374,6 +396,7 @@ impl State {
         let mut changed = false;
         match reply {
             ProjectReply::Waiting => {}
+            ProjectReply::Expired if r.waiting.is_some() => l.expired = true,
             ProjectReply::Delivered if r.waiting.is_some() => {
                 r.waiting = None;
                 changed = true;
@@ -392,7 +415,7 @@ impl State {
                 r.members = members;
                 r.channels = channels;
                 r.log.extend(messages);
-                r.failed.extend(rejected);
+                if !rejected.is_empty() { l.refused_until = now + 60_000; }
                 let n = r.outbox.len();
                 r.outbox.retain(|m| !sent.iter().any(|e| e.id == m.id) && match &m.post.topic {
                     TeamTopic::Direct { to } => r.members.iter().any(|a| &a.id == to),
@@ -423,13 +446,23 @@ impl Service {
     fn tick(self: Arc<Self>) {
         let busy = Arc::new(Mutex::new(BTreeSet::new()));
         loop {
-            let projects: Vec<_> = self.lock().local.rooms.iter().filter(|(_, r)| !r.revoked).map(|(p, r)| (p.clone(), r.id.clone())).collect();
+            let projects = {
+                let state = self.lock();
+                let now = now_ms();
+                state.local.rooms.iter().filter(|(_, r)| !r.revoked &&
+                    !state.live.get(&r.id).is_some_and(|l| l.expired || l.retry.is_waiting(now)))
+                    .map(|(p, r)| (p.clone(), r.id.clone())).collect::<Vec<_>>()
+            };
             for (project, room) in projects {
                 if !busy.lock().unwrap().insert(room.clone()) { continue; }
                 let (s, busy) = (self.clone(), busy.clone());
                 std::thread::spawn(move || {
-                    if let Err(e) = s.sync(&project, &room) {
-                        s.lock().live.entry(room.clone()).or_default().error = Some(e.to_string());
+                    let result = s.sync(&project, &room);
+                    if let Some(live) = s.lock().live.get_mut(&room) {
+                        match result {
+                            Ok(()) => live.retry.reset(),
+                            Err(e) => live.retry_after(now_ms(), e.to_string()),
+                        }
                     }
                     busy.lock().unwrap().remove(&room);
                 });
@@ -468,7 +501,11 @@ impl Service {
             self.lock().update(project, room, answer, &posts, hash, &self.path)?;
         }
         self.deliver(project, room)?;
-        ensure!(!oversized, "Activity is too large to share. Try hiding titles or todos.");
+        if oversized {
+            if let Some(l) = self.lock().live.get_mut(room) {
+                l.error = Some("Activity is too large to share. Try hiding titles or todos.".into());
+            }
+        }
         Ok(())
     }
 
@@ -546,7 +583,7 @@ mod tests {
         let dir = scratch("team");
         let path = dir.join("sharing.json");
         assert!(matches!(state.handle(&b, join(), 1, &path).unwrap(), ProjectReply::Waiting));
-        assert!(state.handle(&c, join(), 2, &path).is_err());
+        assert!(matches!(state.handle(&c, join(), 2, &path).unwrap(), ProjectReply::Expired));
         assert!(state.handle(&b, sync(&id, vec![]), 2, &path).is_err());
         let live = state.live.get_mut(&id).unwrap();
         let r = state.local.rooms.get_mut("Local name").unwrap();
@@ -626,6 +663,56 @@ mod tests {
         assert!(client.local.rooms["Beta"].revoked);
         assert!(client.local.rooms["Beta"].outbox.is_empty());
     }
+
+    #[test]
+    fn pending_guest_has_a_full_approval_window_and_can_retry_after_a_host_restart() {
+        let (a, b) = (key(), key());
+        let mut host = State::default();
+        host.local.me = a.clone();
+        let mut room = Room::create("Home", &a, "Alex").unwrap();
+        let id = room.id.clone();
+        let l = host.live.entry(id.clone()).or_default();
+        let code = room.manage(l, TeamChange::Invite { comment: true }, 0).unwrap().unwrap();
+        let mut guest = State::default();
+        guest.local.me = b.clone();
+        guest.local.add("Work", Room::join("Work", &b, "Sam", &code).unwrap()).unwrap();
+        let secret = guest.local.rooms["Work"].waiting.as_ref().unwrap().1.clone();
+        let join = || ProjectRequest::Join { room: id.clone(), name: "Sam".into(), secret: secret.clone() };
+        host.local.add("Home", room).unwrap();
+        let path = scratch("join-again").join("test.json");
+        assert!(matches!(host.handle(&b, join(), 599_999, &path).unwrap(), ProjectReply::Waiting));
+        assert!(matches!(host.handle(&b, join(), 800_000, &path).unwrap(), ProjectReply::Waiting));
+        assert_eq!(host.live[&id].pending.len(), 1);
+        host.live.clear();
+        let answer = host.handle(&b, join(), 800_001, &path).unwrap();
+        assert!(matches!(answer, ProjectReply::Expired));
+        guest.update("Work", &id, answer, &[], String::new(), &path).unwrap();
+        let r = &guest.local.rooms["Work"];
+        assert!(r.waiting.is_some() && !r.revoked);
+        let v = r.view(&b, &guest.live[&id], 800_002);
+        assert!(v.waiting && v.error.unwrap().contains("new code"));
+    }
+
+    #[test]
+    fn read_receipts_need_a_message_and_an_old_refusal_cannot_hide_a_connection_error() {
+        let a = key();
+        let mut r = Room::create("P", &a, "One").unwrap();
+        r.post(&a, post(&a, TeamTopic::Channel { name: "general".into() }).post, 0).unwrap();
+        let id = r.log[0].id.clone();
+        r.mark_seen(vec!["junk".into(), id.clone()]);
+        assert_eq!(r.seen, BTreeSet::from([id]));
+        let mut live = Live { refused_until: 60_000, ..Default::default() };
+        assert!(r.view(&a, &live, 0).error.unwrap().contains("refused"));
+        assert!(r.view(&a, &live, 60_000).error.is_none());
+        live.retry_after(1, "Waiting for host".into());
+        assert!(live.retry.is_waiting(3_000));
+        assert_eq!(r.view(&a, &live, 3_000).error.as_deref(), Some("Waiting for host"));
+        live.retry_after(5_000, "Waiting".into());
+        assert!(live.retry.is_waiting(12_000));
+        for _ in 0..20 { live.retry_after(50_000, "Waiting".into()); }
+        assert!(!live.retry.is_waiting(110_000));
+    }
+
 
     // Three fresh project identities, no user keychain or real shared work. Requires the
     // public iroh discovery service. Run by hand with project_three_members -- --ignored.
