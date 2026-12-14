@@ -5870,7 +5870,10 @@ their chips say so too (*The session panel*), and so does `codealong changes`.
 `[sessions] resume_for_any_session = false` (Settings › Automation) keeps automatic resumes to
 sessions linked by `codealong start`: the session that started another, and the ones it started,
 when the start said which session it made (as for helpers, below), as well as `--report` news from
-a session's helpers. `resume_for_sessions_it_started = false` as well turns automatic resumes off.
+a session's helpers. A bot's, an orchestrator's or a thread schedule's session that its own start
+made counts as having started what its earlier sessions started, as it's listed under it: its
+message to a helper an earlier one started resumes it. `resume_for_sessions_it_started = false` as
+well turns automatic resumes off.
 A bot you let wake sessions (May wake sessions, below) has a stopped session resumed automatically
 for its own session's messages whatever these say (helpers it starts do not inherit May wake
 sessions). When an agent messages a stopped, unarchived session that automatic waking doesn't

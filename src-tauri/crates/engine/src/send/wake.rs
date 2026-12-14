@@ -30,6 +30,34 @@ pub(crate) fn ensure_may_resume(sender: &Sender, title: &str) -> Result<()> {
     Ok(())
 }
 
+/// Which session a start says made another (`origins::Store`), and which session stands for that
+/// one now: where it moved (`follow_move`), or the session a bot, an orchestrator or a thread
+/// schedule keeps going in its place, which its own start made (`schedules::confirmed_successor`).
+/// The board lists the helpers an earlier session of theirs started under the one now, which they
+/// report to (engine/sessions.rs `apply_origins`), so that one's messages to them, and theirs to
+/// it, go as along their start (`wakes`, send.rs `is_known_helper`). The schedules' runs are read
+/// only when that's asked.
+pub(crate) struct Starts<'a> {
+    pub(super) origins: &'a crate::origins::Store,
+    pub(super) runs: std::cell::OnceCell<crate::schedules::Runs>,
+}
+
+impl<'a> Starts<'a> {
+    pub(super) fn new(origins: &'a crate::origins::Store) -> Self {
+        Starts { origins, runs: std::cell::OnceCell::new() }
+    }
+
+    /// Whether `to` stands for `starter`, a session a start names: it is that session, where it
+    /// moved, or the session its schedule's start made to keep going in its place.
+    pub(super) fn stands_for(&self, starter: &str, to: &str, exists: impl Fn(&str) -> bool) -> bool {
+        let moved = self.origins.follow_move(starter, exists);
+        // A runs file that doesn't read has no successors: such a message goes as before, held
+        // for you rather than taken along a link nothing shows.
+        let runs = self.runs.get_or_init(|| crate::schedules::load_runs().unwrap_or_default());
+        moved == to || crate::schedules::confirmed_successor(runs, &moved, |start, now| self.origins.confirmed_copy(start, now)).as_deref() == Some(to)
+    }
+}
+
 /// How a start links a session that isn't running to the agent's that sends it a message, which
 /// Codealong resumes it for (`wakes`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,8 +72,10 @@ pub(super) enum Link {
 
 /// Where an agent's message resumes the session it's for, which isn't running, and how a start
 /// links them: a message from any session, with `[sessions] resume_for_any_session` on, else only
-/// one along a start that said which session it made (`origins::Store::known_starter_of`), with
-/// `[sessions] resume_for_sessions_it_started` on, or one from a bot you let wake sessions
+/// one along a start that said which session it made (`origins::Store::known_starter_of`), from
+/// or to the session that stands for the one it names (`Starts::stands_for`: a bot's session now,
+/// for one its earlier session started), with `[sessions] resume_for_sessions_it_started` on, or
+/// one from a bot you let wake sessions
 /// (`Message::from_bot`). Agents hand each other work and report on it
 /// (`codealong session send`), and Claude Code's background service ends a job left idle at its
 /// prompt for an hour, so the session a message is for has often stopped: a session waiting to
@@ -60,16 +90,16 @@ pub(super) enum Link {
 /// and as a resume's prompt it would act on it unasked. None for
 /// a message from no session, which goes no further than an agent's does (`agent_routes`); an
 /// error says why one from a session isn't resumed.
-pub(super) fn wakes(cfg: &Config, origins: &crate::origins::Store, exists: impl Fn(&str) -> bool, msg: &Message, session: &Session, routes: &[Route], holds: impl FnOnce() -> bool, place: impl FnOnce() -> Option<Place>) -> Result<Option<(Place, Link)>> {
+pub(super) fn wakes(cfg: &Config, starts: &Starts, exists: impl Fn(&str) -> bool, msg: &Message, session: &Session, routes: &[Route], holds: impl FnOnce() -> bool, place: impl FnOnce() -> Option<Place>) -> Result<Option<(Place, Link)>> {
     let Some(from) = msg.sender.agent_key() else { return Ok(None) };
     let resumes = routes.iter().any(|r| matches!(r, Route::Resume));
     if session.live || !resumes {
         return Ok(None);
     }
-    let starter = |k: &str| origins.known_starter_of(k).map(|p| origins.follow_move(p, &exists));
-    let link = if starter(from).as_deref() == Some(session.key.as_str()) {
+    let started = |child: &str, by: &str| starts.origins.known_starter_of(child).is_some_and(|p| starts.stands_for(p, by, &exists));
+    let link = if started(from, &session.key) {
         Link::StartedYours
-    } else if starter(&session.key).as_deref() == Some(from) {
+    } else if started(&session.key, from) {
         Link::YoursStarted
     } else {
         Link::Neither
@@ -231,7 +261,7 @@ fn wake_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::tests::{board_with, Stand};
+    use super::super::tests::{board_with, starts_in, Stand};
     use super::super::Way;
     use crate::model::{Harness, Status};
 
@@ -259,7 +289,7 @@ mod tests {
         let message = |board: &Board, from: &str, holds: bool| {
             let sender = Sender::Agent(Some(from.into()));
             let msg = Message::new(board, &cfg, "PR #12 merged.", &sender, false);
-            let woken = wakes(&cfg, &origins, |k| board.session(k).is_some(), &msg, &notes, &[Route::Resume], || holds, || Some(Place::Background)).map_err(|e| e.to_string());
+            let woken = wakes(&cfg, &starts_in(&origins), |k| board.session(k).is_some(), &msg, &notes, &[Route::Resume], || holds, || Some(Place::Background)).map_err(|e| e.to_string());
             (msg.bypasses, woken)
         };
         assert_eq!(message(&with_bot(true, true), now, true), (true, Ok(Some((Place::Background, Link::Neither)))));
@@ -282,14 +312,14 @@ mod tests {
         let sender = Sender::Agent(Some(helper_key.into()));
         let msg = Message::new(&board_with_helper, &cfg, "Rebuild launcher.", &sender, false);
         assert!(!msg.bypasses, "helper of a waking bot must not inherit bypasses");
-        let err = wakes(&cfg, &origins, |k| board_with_helper.session(k).is_some(), &msg, &notes, &[Route::Resume], || true, || Some(Place::Background)).unwrap_err();
+        let err = wakes(&cfg, &starts_in(&origins), |k| board_with_helper.session(k).is_some(), &msg, &notes, &[Route::Resume], || true, || Some(Place::Background)).unwrap_err();
         let wake = err.downcast_ref::<crate::wakeask::NeedsWakeApproval>().expect("helper wake refusal must carry NeedsWakeApproval");
         assert!(wake.escalates, "target holding messages should mark escalates");
         assert_eq!(wake.bot_slug, None, "helper is not the bot's own session");
 
         // An archived stopped session never yields NeedsWakeApproval even when the setting is off.
         let archived_notes = Session { archived: true, ..notes.clone() };
-        let err = wakes(&cfg, &origins, |k| board_with_helper.session(k).is_some(), &msg, &archived_notes, &[Route::Resume], || false, || Some(Place::Background)).unwrap_err();
+        let err = wakes(&cfg, &starts_in(&origins), |k| board_with_helper.session(k).is_some(), &msg, &archived_notes, &[Route::Resume], || false, || Some(Place::Background)).unwrap_err();
         assert!(err.downcast_ref::<crate::wakeask::NeedsWakeApproval>().is_none(), "archived sessions must never be held for Resume & send");
         assert!(err.to_string().contains("archived it or marked it done"));
     }
@@ -319,7 +349,7 @@ mod tests {
         let wakes_for = |cfg: &Config, sender: &Sender, s: &Session, routes: &[Route], bypasses: bool, holds: bool| {
             let mut msg = Message::new(&board, cfg, "PR #1199 is open.", sender, false);
             msg.bypasses = bypasses;
-            wakes(cfg, &origins, |k| board.session(k).is_some(), &msg, s, routes, || holds, || Some(Place::Background)).map_err(|e| e.to_string())
+            wakes(cfg, &starts_in(&origins), |k| board.session(k).is_some(), &msg, s, routes, || holds, || Some(Place::Background)).map_err(|e| e.to_string())
         };
         let woken = |link| Ok(Some((Place::Background, link)));
         assert_eq!(wakes_for(&cfg, &senders[0], &boss, &resumes, false, false), woken(Link::StartedYours));
@@ -344,7 +374,7 @@ mod tests {
         assert_eq!(wakes_for(&cfg, &senders[3], &boss, &resumes, true, true), woken(Link::Neither));
         let mut msg = Message::new(&board, &cfg, "hi", &senders[3], false);
         msg.bypasses = true;
-        assert!(wakes(&cfg, &origins, |k| board.session(k).is_some(), &msg, &boss, &resumes, || false, || None).unwrap_err().to_string().contains("can't resume it out of sight"));
+        assert!(wakes(&cfg, &starts_in(&origins), |k| board.session(k).is_some(), &msg, &boss, &resumes, || false, || None).unwrap_err().to_string().contains("can't resume it out of sight"));
 
         // With any session's turned off, only along a start, either way.
         let mut starts = Config::default();
@@ -364,7 +394,7 @@ mod tests {
         let moved_board = Board { lanes: vec![crate::fixtures::lane("/w", vec![Session { archived: true, ..boss.clone() }, boss2.clone(), child.clone()])], ..Board::default() };
         let wakes_moved = |sender: &Sender, s: &Session| {
             let msg = Message::new(&moved_board, &starts, "Update.", sender, false);
-            wakes(&starts, &moved_origins, |k| moved_board.session(k).is_some(), &msg, s, &resumes, || false, || Some(Place::Background)).map_err(|e| e.to_string())
+            wakes(&starts, &starts_in(&moved_origins), |k| moved_board.session(k).is_some(), &msg, s, &resumes, || false, || Some(Place::Background)).map_err(|e| e.to_string())
         };
         assert_eq!(wakes_moved(&senders[0], &boss2), woken(Link::StartedYours));
         assert_eq!(wakes_moved(&Sender::Agent(Some("claude:claude:boss2".into())), &child), woken(Link::YoursStarted));
