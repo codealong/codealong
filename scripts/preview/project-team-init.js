@@ -34,6 +34,10 @@
     ]},
     team_change: function (args) {
       var c = args.change;
+      if (c.kind === 'seen') {
+        view.unread = view.unread.filter(function (id) { return !c.ids.includes(id); });
+        return wait(150).then(function () { window.teamRead = true; return null; });
+      }
       if (c.kind === 'post') view.messages.push({id: 'new', author: 'one', at: Date.now(), post: c.post});
       return null;
     }
