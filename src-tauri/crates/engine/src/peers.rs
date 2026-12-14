@@ -725,6 +725,15 @@ impl Peers {
         Err("The other device didn't answer in time.".into())
     }
 
+    /// Address a bot by its stable id even if a different session takes over during a send.
+    pub fn bot_for_session(&self, key: &str) -> Option<String> {
+        let (short, session) = peerfeed::split_remote(key)?;
+        let st = self.0.lock();
+        let link = st.linked.iter().find(|l| short_of(&l.key) == short)?;
+        let bot = st.replicas.get(&link.key)?.replica.bots.iter().find(|b| b.session.as_deref() == Some(session))?;
+        Some(peerfeed::remote_key(short, &bot.id))
+    }
+
     /// What a linked device is called, by its short id, for words about it.
     pub fn name(&self, short: &str) -> String {
         let st = self.0.lock();
@@ -1155,6 +1164,12 @@ impl Inner {
             }
         }
         let started = std::time::Instant::now();
+        // An agent return address is always relative to the authenticated connection.
+        let mut params = params;
+        if matches!(method, codealong_peer::api::HELPER_START | codealong_peer::api::AGENT_MESSAGE | codealong_peer::api::HELPER_DONE) {
+            let object = params.as_object_mut().ok_or("Missing agent request.")?;
+            object.insert("device".into(), Value::String(short_of(from).to_string()));
+        }
         let mut got = (self.hooks.answer)(method, params, watching);
         if let Ok(v) = &mut got {
             if !peerfeed::knows_every_harness(&knows) {
@@ -2080,7 +2095,7 @@ mod tests {
                     }
                     "session-page" => Ok(json!({ "items": [], "before": null, "after": 0, "key": params["key"] })),
                     "search" => Ok(json!({ "hits": [{ "key": "claude:claude:s1", "snippet": "the webhook", "you": true, "at": 5 }], "building": false, "off": false })),
-                    "session-send" => Ok(json!({ "message": "Sent.", "opened": false })),
+                    "session-send" | codealong_peer::api::AGENT_MESSAGE => Ok(json!({ "message": "Sent.", "opened": false })),
                     "session-stream" | "side-get" | "side-close" | "side-forget" => Ok(Value::Null),
                     "bot-conversation" => Ok(json!({ "entries": [{ "kind": "post", "at": 2, "text": "PR #7 waits on you.", "session": "claude:claude:s2", "n": 1 }], "start": 0 })),
                     "bot-send" | "bot-answer" => Ok(json!({ "message": "Sent to Security.", "entry": { "kind": "you", "at": 3, "text": params["text"] } })),
@@ -2558,6 +2573,11 @@ mod tests {
         let refused = a.peers.ask(&b_short, "session-send", json!({ "key": "claude:claude:s2", "text": "hi" }), Duration::from_secs(5)).unwrap_err();
         assert!(refused.contains("Remote control is off on Mini"), "{refused}");
         assert!(!b.asked.lock().unwrap().iter().any(|(m, _)| m == "session-send"), "the Mini never ran it");
+        assert!(a.peers.view().devices[0].delegation);
+        for method in [codealong_peer::api::AGENT_MESSAGE, codealong_peer::api::HELPER_START, codealong_peer::api::HELPER_DONE, codealong_peer::api::BOT_DESKTOP] {
+            let refused = a.peers.ask(&b_short, method, json!({}), Duration::from_secs(5)).unwrap_err();
+            assert!(refused.contains("Remote control is off on Mini"), "{method}: {refused}");
+        }
         // So does drawing a session's emblem, which runs the Mini's drawing account; an emblem
         // given is only how the session's shown.
         let refused = a.peers.ask(&b_short, "session-emblem-draw", json!({ "key": "claude:claude:s2", "words": "a heron" }), Duration::from_secs(5)).unwrap_err();
@@ -2571,6 +2591,19 @@ mod tests {
         assert_eq!(sent["message"], "Sent.");
         // An agent on the other Mac may have asked it: what it sends isn't taken as yours.
         assert_eq!(b.asked.lock().unwrap().last().unwrap().1["watching"], false);
+
+        // The receiving machine derives the return address from the connection.
+        a.peers.ask(&b_short, codealong_peer::api::AGENT_MESSAGE, json!({ "device": "third", "key": "claude:claude:s2", "text": "hi" }), Duration::from_secs(5)).unwrap();
+        assert_eq!(b.asked.lock().unwrap().last().unwrap().1["params"]["device"], short_of(&key_of(&a)));
+        let mut h = session("claude:claude:h", Status::Working);
+        let parent = peerfeed::remote_key(short_of(&key_of(&a)), "bot:b");
+        h.helper = Some(crate::model::Helper { parent: Some(parent.clone()), report: true, ..Default::default() });
+        h.delegation = Some("ticket".into());
+        b.board.lock().unwrap().lanes[0].sessions.push(h);
+        b.peers.publish(&b.board.lock().unwrap());
+        until("a to see its helper on b", || a.peers.view().lanes.iter().flat_map(|l| &l.sessions).any(|h| {
+            h.delegation.as_deref() == Some("ticket") && h.helper.as_ref().and_then(|h| h.parent.as_ref()) == Some(&parent)
+        }));
 
         // The link is kept on disk on both sides.
         assert!(load_linked(&a.dir).iter().any(|l| l.key == key_of(&b) && l.name == "Mini"));

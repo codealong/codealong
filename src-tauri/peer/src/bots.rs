@@ -336,6 +336,9 @@ pub struct BotCard {
     /// The project of the worktree it starts in, which lists it there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// Id of the worktree for a bot without a current session, relative to its home device.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
 }
 
 /// One of a bot's earlier sessions, as its card lists it (`BotCard::past`).

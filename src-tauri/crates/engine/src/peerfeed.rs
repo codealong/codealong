@@ -341,6 +341,7 @@ pub fn bot_cards(items: &[crate::bots::Item]) -> Vec<BotCard> {
             problem: i.problem.clone(),
             said: i.said,
             project: i.project.clone(),
+            worktree: i.worktree.clone(),
         })
         .collect()
 }
@@ -783,14 +784,63 @@ pub fn perf_line(to: &str, msg: &FeedMsg) -> String {
     format!("feed to {to}: {kb:.1} KB, {what}: {} lanes, {partial} of them with only their sessions that changed, {sessions} sessions", msg.lanes.len())
 }
 
+/// A session link in a bot post was written relative to its home machine.
+pub fn qualify_about(short: &str, about: &mut [String]) {
+    for entry in about {
+        let key = entry.strip_prefix("codealong://session/").unwrap_or(entry);
+        if split_remote(key).is_none() && crate::boundary::account_of_key(key).is_some() {
+            *entry = remote_key(short, key);
+        }
+    }
+}
+
+/// Expose only what the feed shared, scoped to the home machine even for same-named bots.
+pub fn bots_for_windows(short: &str, cards: &[BotCard], lanes: &[Lane]) -> Vec<crate::bots::Item> {
+    use crate::bots::{Bot, Item};
+    use crate::schedules::{Ended, PastSession};
+    use codealong_peer::bots::BotEnded;
+    let qualify = |key: &String| remote_key(short, key);
+    cards.iter().map(|card| {
+        let id = qualify(&card.id);
+        let here = |l: &&Lane| l.device.as_ref().is_some_and(|d| d.short == short);
+        let lane = lanes.iter().filter(here).find(|l| l.sessions.iter().any(|s| s.bot.as_ref().is_some_and(|b| b.id == id && b.current)))
+            .or_else(|| card.worktree.as_ref().and_then(|key| lanes.iter().find(|l| l.id == qualify(key))))
+            .or_else(|| lanes.iter().filter(here).find(|l| card.project.as_ref().map_or(l.starts_chats, |p| p == &l.project)));
+        let mut status = card.status.clone();
+        if let Some(line) = status.as_mut().filter(|s| !s.session.is_empty()) { line.session = qualify(&line.session); }
+        let bot = Bot { id, slug: card.slug.clone(), name: card.name.clone(), emoji: card.emoji.clone().unwrap_or_default(), paused: card.paused, ..Default::default() };
+        let past = card.past.iter().map(|p| PastSession {
+            key: qualify(&p.key), n: p.n, from: p.from, to: p.to,
+            ended: match p.ended { BotEnded::Fresh => Ended::Fresh, BotEnded::Stale => Ended::Stale, BotEnded::Done => Ended::Done, BotEnded::Gone => Ended::Gone },
+            ..Default::default()
+        }).collect();
+        let mut asks = if card.asks.is_empty() { card.ask.iter().cloned().collect() } else { card.asks.clone() };
+        for ask in &mut asks {
+            if !ask.session.is_empty() { ask.session = qualify(&ask.session); }
+            qualify_about(short, &mut ask.about);
+        }
+        Item {
+            bot, past, asks, n: card.n, since: card.since, waiting: card.waiting as usize, starting: card.starting,
+            face: card.face.clone(), status, next_at: card.next_at, problem: card.problem.clone(), said: card.said,
+            project: card.project.as_ref().map(|p| lane.map_or_else(|| p.clone(), |l| l.project.clone())), worktree: lane.map(|l| l.id.clone()).or_else(|| card.worktree.as_ref().map(qualify)),
+            session: card.session.as_ref().map(qualify), kept: card.kept.as_ref().map(qualify), ..Default::default()
+        }
+    }).collect()
+}
+
 fn rewrite_session_for_windows(short: &str, s: &mut crate::model::Session) {
     s.key = remote_key(short, &s.key);
-    // It came from a session on that device too, and a helper helps one there.
+    // A remote parent already names its own device. The window resolves its own prefix
+    // and follows bot succession once it has both halves of the board.
+    let qualify = |k: &str| if split_remote(k).is_some() { k.to_owned() } else { remote_key(short, k) };
+    if let Some(bot) = &mut s.bot {
+        bot.id = remote_key(short, &bot.id);
+    }
     if let Some(o) = &mut s.origin {
-        o.key = remote_key(short, &o.key);
+        o.key = qualify(&o.key);
     }
     if let Some(p) = s.helper.as_mut().and_then(|h| h.parent.as_mut()) {
-        *p = remote_key(short, p);
+        *p = qualify(p);
     }
     // Its read as this Mac shows one, whatever an older Mac's held of it.
     if let Some(i) = s.insight.as_mut() {
@@ -1248,8 +1298,15 @@ mod tests {
             problem: Some("It can't start.".into()),
             said: Some(9),
             project: Some("Northwind".into()),
+            worktree: None,
         };
         assert_eq!((cards[0].past.len(), cards[0].past[0].n, cards[0].past[11].n), (12, 14, 3), "the latest twelve, the latest first");
+        let other = bots_for_windows("mini", &cards, &[]);
+        assert_eq!(other[0].bot.id, "@mini:b-1");
+        assert_eq!(other[0].session.as_deref(), Some("@mini:claude:work:s1"));
+        assert_eq!(other[0].asks[0].session, "@mini:claude:work:s1");
+        assert_eq!(other[0].past[0].key, "@mini:claude:work:p14");
+        assert_eq!(other[0].status.as_ref().unwrap().session, "@mini:claude:work:s1");
         assert_eq!(cards, [expected, BotCard { id: "b-2".into(), slug: "b-2".into(), name: "Bot b-2".into(), status: Some(crate::bots::voice::StatusLine { line: "All quiet".into(), at: 5, session: "claude:atlas:s1".into() }), session: Some("claude:atlas:s1".into()), kept: Some("claude:atlas:s1".into()), ..cards[1].clone() }]);
         let mut replica = Replica::default();
         replica.apply(FeedMsg { full: true, bots: Some(cards), ..Default::default() });

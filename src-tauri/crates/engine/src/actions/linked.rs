@@ -1,0 +1,221 @@
+//! Starts, messages and completion across linked desktops. The sending server looks up the
+//! local caller and the receiving server supplies the device from the connection. An agent
+//! never gets a window's authority, even when the destination is a bot.
+use super::*;
+use crate::bots::{self as local, Op};
+use crate::peerfeed::{remote_key, split_remote};
+
+pub(super) fn requires(_: &Value) -> Option<(&'static str, &'static str)> {
+    Some((codealong_peer::proto::DELEGATION, "to coordinate sessions across machines."))
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Author {
+    session: String,
+    bot: Option<String>,
+}
+
+impl Author {
+    fn owner(&self) -> String {
+        self.bot.as_ref().map(|id| format!("bot:{id}")).unwrap_or_else(|| self.session.clone())
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Envelope {
+    device: String,
+    author: Author,
+    #[serde(default)]
+    ticket: String,
+}
+
+fn envelope(c: &Call) -> Result<Envelope, String> {
+    let e: Envelope = c.read()?;
+    if !matches!(c.from, From::Device) || e.device.is_empty() || !safe_key(&e.author.session) || !safe_key(&e.author.owner()) {
+        return Err("Missing the linked session that asked.".into());
+    }
+    Ok(e)
+}
+
+// The return address is shown verbatim in a reply command.
+pub(crate) fn safe_key(key: &str) -> bool {
+    key.contains(':') && key.bytes().all(|b| b.is_ascii_alphanumeric() || b".:_-/".contains(&b))
+}
+
+pub(super) fn forward(engine: &Handle, peers: &Peers, req: &Request, from: &From, device: &str, own: &str, mut params: Value) -> Result<Value, String> {
+    let From::Command(Some(key)) = from else { return Err("Run this from the session asking for it.".into()) };
+    let board = engine.board();
+    let (_, s) = board.session(key).filter(|(_, s)| !s.archived).ok_or("The sending session is no longer here.")?;
+    let cfg = cfg()?;
+    if crate::boundary::group_of(&cfg, &s.account).is_some() {
+        return Err("A session in a boundary group keeps its work on this machine.".into());
+    }
+    let bot = local::keeping(&board, key);
+    if s.bot.is_some() && bot.is_none() {
+        return Err("The bot has moved on to another session.".into());
+    }
+    let author = Author { session: key.clone(), bot: bot.map(|b| b.id.clone()) };
+    let object = params.as_object_mut().ok_or("Missing request.")?;
+    object.insert("author".into(), to_value(&author)?);
+    if req.name == api::HELPER_START {
+        if peers.knows(device, codealong_peer::proto::DELEGATION) != Some(true) {
+            return Err(format!("Connect and update Codealong on {} before starting a helper there.", peers.name(device)));
+        }
+        if let Some(b) = bot {
+            if b.helper_device != "auto" && (b.helper_device.is_empty() || !b.helper_device.starts_with(device)) {
+                return Err("That machine isn't enabled for this bot’s helpers. Check Bot settings on its home machine.".into());
+            }
+        }
+        let ticket = crate::start::new_session_id();
+        object.insert("ticket".into(), json!(ticket));
+        if spec_of(&params)?.report {
+            crate::delegation::register(&ticket, device, &author.owner(), key)?;
+        }
+    }
+    ask_there(peers, req, from, device, own, params)
+}
+
+pub(super) fn start(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let e = envelope(c)?;
+    if e.ticket.is_empty() || !e.ticket.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return Err("Invalid helper start id.".into());
+    }
+    let mut spec = spec_of(c.params)?;
+    spec.lane_id = c.session()?.into();
+    spec.todos.clear();
+    spec.helper = true;
+    let owner = remote_key(&e.device, &e.author.owner());
+    spec.from = Some(format!("{owner}#{}", e.ticket));
+    if crate::boundary::group_of(&*cfg()?, &spec.account).is_some() {
+        return Err("A helper in a boundary group stays on its own machine.".into());
+    }
+    let author = crate::acp::QueueAuthor::for_start(&spec);
+    to_value(crate::start::start_here_as(engine, &spec, author, None).map_err(words)?)
+}
+
+fn readable(engine: &Handle, key: &str) -> Result<(), String> {
+    let (board, archived) = engine.snapshot();
+    boundary_may_read_in(&*cfg()?, &board, &archived, &From::Device, key)
+}
+
+pub(super) fn message(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let e = envelope(c)?;
+    let key = c.session()?;
+    let sender = remote_key(&e.device, &e.author.owner());
+    let p: params::Send = c.read()?;
+    let board = engine.board();
+    if let Some(bot) = key.strip_prefix("bot:").and_then(|id| local::find_item(&board.bots, id))
+        .or_else(|| local::had(&board, key)).or_else(|| board.bots.iter().find(|i| i.session.as_deref() == Some(key))) {
+        let cfg = cfg()?;
+        let reader = boundary_reader_for(&cfg, &board, &Default::default(), &From::Device);
+        if reader.as_ref().is_some_and(|r| local::kept_out(&cfg, r, bot)) {
+            return Err("This bot works inside a boundary group.".into());
+        }
+        let by = if p.fyi { send::Sender::AgentFyi(Some(sender.clone())) } else { send::Sender::Agent(Some(sender.clone())) };
+        let text = send::format_for_question(&board, &p.text, &by);
+        local::send_in(&config::support_dir(), &bot.bot, &text, Some(&sender), Some(&board), crate::util::now_ms()).map_err(words)?;
+        crate::chatter::record_and_warn(&board, &sender, &format!("bot:{}", bot.bot.id));
+        return to_value(crate::send::sent(format!("Sent to {}.", bot.bot.name)));
+    }
+    readable(engine, key)?;
+    let from = From::Command(Some(sender));
+    send_prompt(engine, &Call { from: &from, ..*c })
+}
+
+pub(super) fn done(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let e = envelope(c)?;
+    let key = c.session()?;
+    let parent = remote_key(&e.device, &e.author.owner());
+    readable(engine, key)?;
+    let board = engine.board();
+    let helper = board.session(key).and_then(|(_, s)| s.helper.as_ref()).filter(|h| !h.yours);
+    if helper.and_then(|h| h.parent.as_deref()) != Some(&parent) {
+        return Err("Only the session that started this remote helper may mark it done.".into());
+    }
+    let from = From::Command(Some(parent.clone()));
+    lifecycle::done_for_agent(engine, &Call { from: &from, ..*c }, Some(&parent), key, false)
+}
+
+/// Only conversation operations are shared. Settings, notes and schedules belong to the home.
+pub(crate) fn desktop_id(op: &mut Op) -> Option<&mut String> {
+    match op {
+        Op::Send { id, .. } | Op::Answer { id, .. } | Op::DismissAsk { id, .. } => Some(id),
+        _ => None,
+    }
+}
+
+pub(super) fn desktop(engine: &Handle, c: &Call) -> Result<Value, String> {
+    if !matches!(c.from, From::Device) {
+        return Err("Write to the bot in its window.".into());
+    }
+    let mut op: Op = c.read()?;
+    let id = desktop_id(&mut op).ok_or("Open the bot’s settings on its home machine.")?;
+    let board = engine.board();
+    let cfg = cfg()?;
+    let (b, archived) = engine.snapshot();
+    let reader = boundary_reader_for(&cfg, &b, &archived, c.from);
+    let item = board.bots.iter().find(|i| i.bot.id == *id).ok_or("That bot is gone.")?;
+    if reader.as_ref().is_some_and(|r| local::kept_out(&cfg, r, item)) {
+        return Err("Open this bot on its home machine. It works inside a boundary group.".into());
+    }
+    match local::apply_op(op, None, Some(&board), &cfg, crate::util::now_ms()).map_err(words)? {
+        local::OpResult::Sent(fired) => to_value(Reply::Sent(fired)),
+        local::OpResult::Said(entry) => to_value(Reply::Said(entry)),
+        _ => Err("Unexpected bot reply.".into()),
+    }
+}
+
+// OpResult is untagged and the variants have defaults. Name the two that can cross the link.
+#[derive(serde::Serialize, serde::Deserialize)]
+enum Reply {
+    Sent(crate::schedules::Fired),
+    Said(local::voice::Entry),
+}
+
+pub(crate) fn remote_op(c: &crate::calls::Ctx, op: &mut Op) -> Option<Result<local::OpResult, String>> {
+    let id = desktop_id(op)?;
+    let (device, own) = split_remote(id)?;
+    let device = device.to_owned();
+    *id = own.to_owned();
+    let window = match c.caller {
+        crate::calls::Caller::User => true,
+        crate::calls::Caller::Pid(pid) => crate::views::list().iter().any(|v| v.pid == pid),
+        _ => false,
+    };
+    if !window { return Some(Err("Write to the bot in its window.".into())) }
+    Some(run_on(&c.engine, &c.peers, api::BOT_DESKTOP, Some(&device), op).and_then(typed).map(|reply| match reply {
+        Reply::Sent(f) => local::OpResult::Sent(f),
+        Reply::Said(e) => local::OpResult::Said(e),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_linked_desktop_provides_an_agent_return_address() {
+        let params = json!({"device": "mini", "author": {"session": "codex:acct:one", "bot": "b-2"}});
+        let call = Call { key: "/repo", params: &params, from: &From::Device };
+        assert_eq!(envelope(&call).unwrap().author.owner(), "bot:b-2");
+        assert!(envelope(&Call { from: &From::Command(Some("codex:acct:one".into())), ..call }).is_err());
+        assert!(envelope(&Call { from: &From::Phone, ..call }).is_err());
+        for key in ["", "@third:some:acct:key", "bad:key#receipt", "command:a;echo"] {
+            assert!(!safe_key(key));
+        }
+        for method in [api::HELPER_START, api::HELPER_DONE, api::AGENT_MESSAGE, api::BOT_DESKTOP] {
+            assert!(command_may_ask(method, &params).is_err());
+            assert_eq!((find(method).unwrap().knows)(&params).unwrap().0, codealong_peer::proto::DELEGATION);
+        }
+    }
+
+    #[test]
+    fn bot_controls_cover_the_new_requests_and_desktop_only_accepts_conversation_changes() {
+        let may = local::Bot::default().may;
+        assert!(local::refused(api::AGENT_MESSAGE, "Bot", "bot", local::May { send: false, ..may }).is_some());
+        assert!(local::refused(api::HELPER_START, "Bot", "bot", local::May { start: false, ..may }).is_some());
+        assert!(desktop_id(&mut Op::Save { bot: Default::default() }).is_none());
+        let mut op = Op::Send { id: "@mini:b".into(), text: "Hello".into() };
+        assert_eq!(desktop_id(&mut op).unwrap(), "@mini:b");
+    }
+}

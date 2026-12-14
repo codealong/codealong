@@ -13,11 +13,12 @@ import { enterEndsTalk } from '../talk';
 import { below } from '../contextMenu';
 import { absolute, ago, agoPhrase, resetsPhrase, tildePath } from '../format';
 import { errorText, type Report } from '../report';
+import { replyUnavailable } from '../devices';
 import { scopeWords } from '../orchestrators';
 import { OUTCOME_ICON, OUTCOME_WORD, whenIcon } from '../schedules';
 import { AUTO, isAuto } from '../start';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
-import type { Bot, BotItem, DashKept, Emblem, Lane, Pr, ScheduleItem, Session, SessionBot, Usage } from '../types';
+import type { Bot, BotItem, DeviceView, DashKept, Emblem, Lane, Pr, ScheduleItem, Session, SessionBot, Usage } from '../types';
 import { AgentMenu } from './AgentMenu';
 import { BoxMenu } from './ModelMenu';
 import { BoxText, Button, Chip, headerMenu, Icon, SessionEmblem, SessionGlyph, cx } from './primitives';
@@ -294,7 +295,7 @@ function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage
         />
         <div className="ca-composer-footrow">
           <div className="ca-composer-tools ca-composer-who">
-            <BoxMenu
+            {!bot.id.startsWith('@') && <BoxMenu
               kind="place"
               sections={[{ key: 'places', options: places.map((p) => ({ id: p.id || OUT_OF_SIGHT, text: p.label, label: p.label, lead: <span className="ca-picker-check">{p.id === place.id ? <Icon name="check" size={14} /> : null}</span> })) }]}
               value={place.id || OUT_OF_SIGHT}
@@ -308,11 +309,11 @@ function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage
                 pick({ place: to.id || null }, `${bot.name}’s sessions run ${to.id ? `in ${to.label}` : 'out of sight'} now.`);
               }}
               onDone={() => box.current?.focus()}
-            />
+            />}
             <span className="ca-boxplace ca-botbox-who">{botHandle(bot)}</span>
           </div>
           <div className="ca-composer-buttons">
-            <AgentMenu
+            {!bot.id.startsWith('@') && <AgentMenu
               accounts={accounts}
               usage={usage}
               now={now}
@@ -328,7 +329,7 @@ function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage
                 pick({ ...change, place: to }, `${bot.name}’s sessions start on ${change.account || 'Auto'}${change.model ? `, ${change.model}` : ''}${moved} now.`);
               }}
               onDone={() => box.current?.focus()}
-            />
+            />}
             <TalkButton box={box} onFailed={(why) => report.error(why)} />
             <button type="button" className="ca-composer-send" aria-label="Send" title={keysIn('Send (⏎): a session starts for it, from its standing prompt and notes')} disabled={!text.trim() || sending} onClick={send}>
               <Icon name="arrow-up" size={16} stroke={2} />
@@ -348,6 +349,7 @@ export interface BotPanelProps {
   /** Its row's stand-in (bots.ts `standIn`), whose glyph its header wears, in its lane. */
   session: Session;
   lane: Lane;
+  device?: DeviceView | null;
   now: number;
   /** The accounts' usage, for the chip its box says its account on, and the board's worktrees,
    *  which Auto's groups pick by. */
@@ -373,10 +375,11 @@ const BOT_PR_CHIPS = 3;
  *  to it, a header with its face, its name, where it works and its `bot:` chip, which opens its
  *  settings (where its standing prompt and its work are), an empty conversation that says what
  *  wakes it next, and the box, which starts its session with what's written. */
-export function BotPanel({ bot, session, lane, now, usage, lanes, onEdit, onMenu, report, queue, hotkeys, prs = [], onShowPr, onOpenPr, onPrMenu }: BotPanelProps) {
+export function BotPanel({ bot, session, lane, device, now, usage, lanes, onEdit, onMenu, report, queue, hotkeys, prs = [], onShowPr, onOpenPr, onPrMenu }: BotPanelProps) {
   const [allPrs, setAllPrs] = useState(false);
   const acts = botActions(bot, report, onEdit);
   const said = noSessionWords(bot, now);
+  const unavailable = replyUnavailable(device, true);
   return (
     <aside className="ca-insp ca-sessinsp ca-botinsp" aria-label={`The bot ${bot.name}`}>
       <QueueStrip
@@ -384,7 +387,7 @@ export function BotPanel({ bot, session, lane, now, usage, lanes, onEdit, onMenu
         hotkeys={hotkeys}
         of="this bot"
         say={said}
-        buttons={[
+        buttons={lane.device ? [] : [
           { label: acts.fresh.label, title: 'Start a session for it now, from its standing prompt and notes', run: acts.fresh.run },
           { label: acts.pause.label, title: bot.paused ? 'Let its schedules wake it again' : 'Its schedules are skipped until you resume them; what you and other sessions write still reaches it', run: acts.pause.run },
           { label: 'Edit', title: 'Change its standing prompt, where it works and what it may do', run: onEdit },
@@ -399,10 +402,11 @@ export function BotPanel({ bot, session, lane, now, usage, lanes, onEdit, onMenu
           </h3>
           {bot.status && <BotStatus status={bot.status} now={now} />}
           <div className="ca-sessinsp-tools">
-            {onMenu && <Button variant="ghost" size="sm" icon="dots" aria-label="More" aria-haspopup="menu" title="Wake it, pause its schedules, or change it" onClick={(e) => onMenu(below(e.currentTarget))} />}
+            {!lane.device && onMenu && <Button variant="ghost" size="sm" icon="dots" aria-label="More" aria-haspopup="menu" title="Wake it, pause its schedules, or change it" onClick={(e) => onMenu(below(e.currentTarget))} />}
           </div>
         </div>
         <div className="ca-sessinsp-meta">
+          {device && <><span>{device.name}</span><span aria-hidden="true">·</span></>}
           <span>{bot.paused ? 'Its schedules paused' : bot.starting ? 'Starting' : 'No session'}</span>
           <span aria-hidden="true">·</span>
           <span className="ca-sessinsp-lane is-plain" title={tildePath(lane.path)}>
@@ -410,7 +414,7 @@ export function BotPanel({ bot, session, lane, now, usage, lanes, onEdit, onMenu
           </span>
         </div>
         <div className="ca-sessinsp-links">
-          <BotChip bot={session.bot ?? { id: bot.id, slug: bot.slug, name: bot.name, n: bot.n, current: false, paused: bot.paused }} showIcon={!(bot.face?.picture || bot.face?.emoji)} none now={now} onOpen={onEdit} />
+          <BotChip bot={session.bot ?? { id: bot.id, slug: bot.slug, name: bot.name, n: bot.n, current: false, paused: bot.paused }} showIcon={!(bot.face?.picture || bot.face?.emoji)} none now={now} onOpen={lane.device ? undefined : onEdit} />
           {(allPrs ? prs : prs.slice(0, BOT_PR_CHIPS)).map((pr) => (
             <PrChipCard key={pr.url} pr={pr} onShow={onShowPr && (() => onShowPr(pr))} onOpen={onOpenPr && (() => onOpenPr(pr))} onMenu={onPrMenu && (() => onPrMenu(pr))} />
           ))}
@@ -423,15 +427,21 @@ export function BotPanel({ bot, session, lane, now, usage, lanes, onEdit, onMenu
       </header>
       {/* Its conversation lasts across its sessions, and shows while it has none. */}
       {bot.said != null ? (
-        <BotConversation bot={bot} session={null} now={now} />
+        <BotConversation online={device?.online} bot={bot} session={null} now={now} />
       ) : (
         <div className="ca-thread ca-botinsp-empty">
           <p className="ca-botinsp-said">{bot.starting ? 'Its session is starting.' : 'No session yet: what you write below starts one, from its standing prompt and notes.'}</p>
           {!bot.starting && <p className="ca-empty">{wakeWords(bot, now)}</p>}
         </div>
       )}
-      <BotAskOver bot={bot} now={now} />
-      <BotBox bot={bot} usage={usage} lanes={lanes} now={now} report={report} />
+      {unavailable ? (
+        <p className="ca-sessinsp-remote" role="status">{unavailable}</p>
+      ) : (
+        <>
+          <BotAskOver bot={bot} now={now} />
+          <BotBox bot={bot} usage={usage} lanes={lanes} now={now} report={report} />
+        </>
+      )}
     </aside>
   );
 }

@@ -598,6 +598,11 @@ calls! {
     /// into the turn it's taking at once (Send now). Only Codealong's windows call this, so what
     /// it sends is what you typed.
     fn send_to_session(c, key: String, text: String, now: Option<bool>) -> Result<api::Sent, String> {
+        if let Some(id) = c.peers.bot_for_session(&key) {
+            let mut op = crate::bots::Op::Send { id, text };
+            actions::linked::remote_op(c, &mut op).ok_or("Missing bot device.")??;
+            return Ok(crate::send::sent("Sent to the bot on its home machine.".into()));
+        }
         actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_SEND, &key, actions::params::Send { text, now: now.unwrap_or(false), ..Default::default() })?)
     }
 
@@ -1365,6 +1370,9 @@ calls! {
         let cfg = config::current().map_err(words)?;
         let board = c.engine.board();
         let mut op = op;
+        if let Some(result) = actions::linked::remote_op(c, &mut op) {
+            return result;
+        }
         if let (crate::bots::Op::Save { bot }, Some(face)) = (&mut op, face) {
             // Only a bot that will save wears it.
             if let Some(why) = crate::bots::wont_save(bot, &cfg) {
@@ -1383,6 +1391,15 @@ calls! {
     /// A page of a bot's conversation (bots/voice.rs): its last `limit` entries, or those before
     /// the `before`th.
     fn bot_conversation(c, bot: String, before: Option<u32>, limit: u32) -> Result<crate::bots::voice::Conversation, String> {
+        if let Some((device, id)) = crate::peerfeed::split_remote(&bot) {
+            let ask = actions::params::BotPage { bot: id.into(), before, limit };
+            let mut page: crate::bots::voice::Conversation = actions::typed(actions::run_on(&c.engine, &c.peers, api::BOT_CONVERSATION, Some(device), ask)?)?;
+            for entry in &mut page.entries {
+                if !entry.session.is_empty() { entry.session = crate::peerfeed::remote_key(device, &entry.session); }
+                crate::peerfeed::qualify_about(device, &mut entry.about);
+            }
+            return Ok(page);
+        }
         Ok(crate::bots::voice::page_in(&config::support_dir(), &bot, before, limit.clamp(1, 1_000)))
     }
 

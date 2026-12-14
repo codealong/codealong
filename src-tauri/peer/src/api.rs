@@ -63,6 +63,13 @@ pub const START: &str = "start";
 /// device asks it first (`codealong start --device`), so the device picks by its own folders,
 /// settings and usage. Macs before 2026-10-20 refuse it as a request they don't know.
 pub const START_PICK: &str = "start-pick";
+/// A helper start carries its agent parent. Older peers must never take it as a plain start.
+pub const HELPER_START: &str = "helper-start";
+/// A session's words and its return address, always attributed to an agent.
+pub const AGENT_MESSAGE: &str = "agent-message";
+pub const HELPER_DONE: &str = "helper-done";
+/// A linked desktop window's chat or answer, separate from agent requests.
+pub const BOT_DESKTOP: &str = "bot-desktop";
 /// The reply a session Codealong runs (over ACP) is writing, as it stands.
 pub const SESSION_STREAM: &str = "session-stream";
 /// The sessions whose replies to send this connection as they're written (`Msg::Stream`), in
@@ -344,7 +351,11 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 82] = [
+pub const REQUESTS: [(&str, Reach); 86] = [
+    (HELPER_DONE, Reach::Control),
+    (HELPER_START, Reach::Control),
+    (AGENT_MESSAGE, Reach::Control),
+    (BOT_DESKTOP, Reach::Control),
     (SESSION_PAGE, Reach::Read),
     (SESSION_NEWER, Reach::Read),
     (SESSION_TOOL_OUTPUT, Reach::Read),

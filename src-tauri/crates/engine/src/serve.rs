@@ -233,6 +233,7 @@ pub fn start() -> Result<Ctx, String> {
     side::take_over_copies();
     // Your other devices (peers.rs). They come before the engine, which publishes to them, and ask
     // it for the board and for answers once it's there.
+    let linked_helpers = crate::delegation::Reports::start();
     let engine_slot: Arc<OnceLock<Handle>> = Default::default();
     let peers = {
         let (boards, answers, runs) = (engine_slot.clone(), engine_slot.clone(), engine_slot.clone());
@@ -248,6 +249,7 @@ pub fn start() -> Result<Ctx, String> {
                     // The engine goes by what they run too (nudges.rs `running_elsewhere`), and the
                     // apps show them beside the board.
                     if let Some(engine) = runs.get() {
+                        linked_helpers.on_devices(engine, &view);
                         engine.peer_lanes(&view.lanes, &view.pr_sessions);
                         engine.peer_machines(view.machines.clone());
                     }

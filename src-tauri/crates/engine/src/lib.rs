@@ -56,6 +56,7 @@ mod cycle;
 mod decisions;
 mod detect;
 mod devicekey;
+mod delegation;
 mod dismissed;
 pub mod ear;
 mod echo;

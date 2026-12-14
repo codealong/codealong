@@ -34,7 +34,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObj
 import type { AccountLimit } from '../accountLimit';
 import { runCommand } from '../api';
 import { below, showContextMenu, type MenuAction, type MenuGroup, type MenuSpec } from '../contextMenu';
-import { shortOf } from '../devices';
+import { replyUnavailable, shortOf } from '../devices';
 import { useKeptSessions } from '../kept';
 import { asideable, seenable, waitsOnYou } from '../lanes';
 import { CHORDS, chordSigns, doneLabel, doneTitle, type SessionActions } from '../menus';
@@ -536,7 +536,8 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const reusing = !!idleRunner;
   const runFolderNow = folder === null ? null : (idleRunner?.folder || folder);
   // The box goes under the conversation unless the session's device can't be reached from here.
-  const replies = !device || (device.online && device.remoteControl);
+  const unavailable = replyUnavailable(device, !!header.bot && !!s.bot?.current);
+  const replies = !unavailable;
   const key = s.key;
   const run = useMemo(
     () =>
@@ -575,7 +576,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   // A bot's session now shows its bot's conversation (BotConversation.tsx), and its record when
   // asked for, from the header's Session, its menu or a turn's own button, and back from the
   // header's Conversation.
-  const botPart = useBotPanel(s, variant === 'panel' && s.bot?.current ? header.bot : undefined, now, find, inTerminal, replies, openIt);
+  const botPart = useBotPanel(s, variant === 'panel' && s.bot?.current ? header.bot : undefined, now, find, inTerminal, replies, openIt, device?.online);
   const toBox = () => document.querySelector<HTMLTextAreaElement>(`[data-shows-session="${CSS.escape(key)}"] .ca-composer-field textarea`)?.focus();
   // Kept in a window of its own (kept.rs), the panel stays as it was, and its pop-out button shows
   // that its window is open and brings it forward on a click.
@@ -585,7 +586,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
     <FileTerminalSession.Provider value={folder !== null && terminals ? key : null}>
           {/* The way back goes on the strip where there's one, else over the header. */}
           <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} session={s} actions={header.actions} onSeen={header.onSeen} back={hotkeys ? header.back : undefined} />
-          <SessionHeader {...header} onBot={header.bot && variant === 'panel' ? () => header.bot && openBotDialog(header.bot) : undefined} back={hotkeys ? undefined : header.back} seenAbove={!!hotkeys} compact={variant === 'card'} accountBelow={replies} inMain={variant === 'panel'} onPopOut={popOut} poppedOut={poppedOut} besideOpen={botPart.button} />
+          <SessionHeader {...header} onBot={!lane.device && header.bot && variant === 'panel' ? () => header.bot && openBotDialog(header.bot) : undefined} back={hotkeys ? undefined : header.back} seenAbove={!!hotkeys} compact={variant === 'card'} accountBelow={replies} inMain={variant === 'panel'} onPopOut={popOut} poppedOut={poppedOut} besideOpen={botPart.button} />
           {home && <SessionViewSwitch sessionKey={key} home={home} view={view} />}
           {inTerminal && home && (
             <SessionTerminal
@@ -627,14 +628,8 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
           {!inTerminal && waiting && report && <WaitingRuns runs={waiting} atPrompt={waitsOnYou(s)} steerable={!!s.steerable} report={report} />}
           {!inTerminal && listening && <LiveStrip sessionKey={s.key} listening={listening} />}
           {!copy && <SessionBlocker session={s} now={now} actions={header.actions} onMove={moves && (() => ask(null))} accountLimit={accountLimit} />}
-          {inTerminal ? null : device && !device.online ? (
-            <p className="ca-sessinsp-remote" role="status">
-              {device.name} isn't connected, so nothing can reach this session from here right now.
-            </p>
-          ) : device && !device.remoteControl ? (
-            <p className="ca-sessinsp-remote" role="status">
-              {device.name} doesn't take prompts from your other devices. To send from here, turn on <b>Let my linked devices act on sessions here</b> in Settings › Devices on {device.name}.
-            </p>
+          {inTerminal ? null : unavailable ? (
+            <p className="ca-sessinsp-remote" role="status">{unavailable}</p>
           ) : (
             <Reply
               session={copy?.session ?? s}

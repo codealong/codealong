@@ -852,7 +852,7 @@ impl Client {
     pub(super) fn act(&mut self, name: &str, key: &str, params: impl Serialize, from: Option<String>) -> Result<Value> {
         // A repo's own teardown can take minutes: removing a worktree, and Mark as done on a
         // background job, which removes the worktree it made.
-        let wait = if name == api::WORKTREE_REMOVE || name == api::SESSION_DONE { REMOVAL_WAIT } else { server::WAIT };
+        let wait = if matches!(name, api::WORKTREE_REMOVE | api::SESSION_DONE | api::HELPER_DONE) { REMOVAL_WAIT } else { server::WAIT };
         self.act_within(name, key, params, from, wait)
     }
 

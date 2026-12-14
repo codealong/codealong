@@ -234,7 +234,11 @@ fn merge_owed(to: &mut Owed, from: Owed) {
 /// prompt it was answering, `SAID_MS` or less before its last activity.
 fn reported(last_sent: Option<&LastSent>, s: &Session, parent: &str) -> bool {
     let Some(at) = last_sent.and_then(|f| f(&s.key, parent)) else { return false };
-    at >= s.last_prompt_at && s.last_activity - at <= SAID_MS
+    reported_at(at, s.last_prompt_at, s.last_activity)
+}
+
+pub(crate) fn reported_at(at: i64, prompt: i64, activity: i64) -> bool {
+    at >= prompt && activity - at <= SAID_MS
 }
 
 /// Whether helper `s` reported to its parent (by `parent_raw`, current `parent`, recorded starter
@@ -1021,10 +1025,7 @@ fn deliver(engine: &Handle, job: &Job) -> Result<Delivered, String> {
     match plan {
         DeliveryPlan::Skip => Ok(Delivered::Skipped),
         DeliveryPlan::Defer(copy) => Ok(Delivered::Deferred(copy)),
-        DeliveryPlan::Bot { bot, notes } => {
-            let asked = crate::schedules::Fired { id: crate::schedules::fired_id(), schedule: bot, at: now, title: "Its helpers".into(), text: words(&notes), by_hand: true, codealong: true, ..Default::default() };
-            crate::bots::post(asked).map(|_| Delivered::Sent(None)).map_err(|e| format!("{e:#}"))
-        }
+        DeliveryPlan::Bot { bot, notes } => tell_bot(&bot, &notes, now).map(|_| Delivered::Sent(None)),
         DeliveryPlan::Send { target, live_or_hosted, notes } => {
             let text = words(&notes);
             if live_or_hosted {
@@ -1036,6 +1037,23 @@ fn deliver(engine: &Handle, job: &Job) -> Result<Delivered, String> {
                 }
             }
         }
+    }
+}
+
+pub(crate) fn tell_bot(id: &str, notes: &[Note], now: i64) -> Result<(), String> {
+    let asked = crate::schedules::Fired { id: crate::schedules::fired_id(), schedule: id.into(), at: now, title: "Its helpers".into(), text: words(notes), by_hand: true, codealong: true, ..Default::default() };
+    crate::bots::post(asked).map_err(|e| format!("{e:#}"))
+}
+
+/// The home device reuses local delivery, including moves and wake settings.
+/// A blocked parent or a pending handover can take the same news on a later look.
+pub(crate) fn deliver_remote(engine: &Handle, job: &Job) -> Result<bool, String> {
+    match deliver(engine, job)? {
+        Delivered::Sent(copy) => {
+            if let Some((from, to)) = copy { crate::actions::hand_over(engine, &from, &to); }
+            Ok(true)
+        }
+        Delivered::Deferred(_) | Delivered::Skipped => Ok(false),
     }
 }
 

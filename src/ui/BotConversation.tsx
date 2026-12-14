@@ -36,6 +36,7 @@ export function revealSessionKey(key: string, lane: string | null | undefined, w
 }
 
 export interface BotConversationProps {
+  online?: boolean;
   bot: BotItem;
   /** Its session now, none while it has none. */
   session: Session | null;
@@ -48,7 +49,7 @@ export interface BotConversationProps {
   onOpen?: () => void;
 }
 
-export function BotConversation({ bot, session, now, onShowSession, answeredBelow = false, onOpen }: BotConversationProps) {
+export function BotConversation({ bot, session, online, now, onShowSession, answeredBelow = false, onOpen }: BotConversationProps) {
   const [shown, setShown] = useState<BotShown | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -70,7 +71,7 @@ export function BotConversation({ bot, session, now, onShowSession, answeredBelo
     return () => {
       live = false;
     };
-  }, [bot.id, bot.said]);
+  }, [bot.id, bot.said, online]);
   const readEarlier = () => {
     if (!shown) return;
     botConversation(bot.id, shown.start, BOT_PAGE).then(
@@ -358,7 +359,7 @@ export function BotStatus({ status, now }: { status: BotStatusLine; now: number 
  *  two (`button`). A search's hit in the record (`find`: the main window's search, the quick
  *  panel's) asks for it, on its words. While the panel shows its terminal (`terminal`), which
  *  stands in for both, there's neither, nor the button. */
-export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, find: FindAsk | null | undefined, terminal = false, answeredBelow = false, onOpen?: () => void): { shown: ReactNode; record: boolean; find: FindAsk | null; button?: ReactNode; toYou?: ToYou } {
+export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, find: FindAsk | null | undefined, terminal = false, answeredBelow = false, onOpen?: () => void, online?: boolean): { shown: ReactNode; record: boolean; find: FindAsk | null; button?: ReactNode; toYou?: ToYou } {
   const view = useBotView(s.key);
   const toYou = useToYou(bot && !terminal && view.session ? bot : null, s.key);
   const has = !!bot;
@@ -368,7 +369,7 @@ export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, f
   }, [has, s.key, words, n]);
   if (!bot) return { shown: null, record: true, find: find ?? null };
   if (terminal) return { shown: null, record: false, find: null };
-  if (!view.session) return { shown: <BotConversation bot={bot} session={s} now={now} onShowSession={(w) => showBotSession(s.key, w)} answeredBelow={answeredBelow} onOpen={onOpen} />, record: false, find: null, button: <BotViewButton bot={bot} record={false} onClick={() => showBotSession(s.key, null)} /> };
+  if (!view.session) return { shown: <BotConversation online={online} bot={bot} session={s} now={now} onShowSession={(w) => showBotSession(s.key, w)} answeredBelow={answeredBelow} onOpen={onOpen} />, record: false, find: null, button: <BotViewButton bot={bot} record={false} onClick={() => showBotSession(s.key, null)} /> };
   return { shown: <BotSessionBar bot={bot} now={now} />, record: true, find: view.find, button: <BotViewButton bot={bot} record onClick={() => showBotConversation(s.key)} />, toYou };
 }
 

@@ -772,8 +772,7 @@ fn unnamed_place(a: &AccountCfg, offered: &[Place], hidden: bool) -> Result<Plac
 /// The start `codealong start` run here would make of what another device's command was given
 /// (`codealong start --device`), for that device to send back as a start: in the worktree its
 /// folder is in (`~/` this Mac's home), else in its repo's main checkout here, or a chat of its
-/// own, on what `pick` gives. A helper, todos and the session that asked are the asking device's,
-/// so it has none of them.
+/// own, on what `pick` gives. The linked helper start supplies its parent after placement.
 pub fn picked(board: &Board, cfg: &Config, asked: &codealong_peer::api::params::StartPick, now: i64, home: &Path) -> Result<StartSpec> {
     let lane_id = if asked.chat {
         config::chats_dir().to_string_lossy().into_owned()
@@ -791,8 +790,14 @@ pub fn picked(board: &Board, cfg: &Config, asked: &codealong_peer::api::params::
     } else {
         main_checkout(board, &asked.repo)?
     };
-    let p = pick(cfg, Some(board), &asked.account, project_at(board, &lane_id), asked.place, asked.model.as_deref(), asked.effort.as_deref(), false, now, home)?;
-    Ok(StartSpec { lane_id, account: p.account, place: p.place, prompt: String::new(), model: p.model, effort: p.effort, worktree: false, todos: Vec::new(), from: None, helper: false, report: false })
+    let p = pick(cfg, Some(board), &asked.account, project_at(board, &lane_id), asked.place, asked.model.as_deref(), asked.effort.as_deref(), asked.helper, now, home)?;
+    if asked.helper && crate::boundary::group_of(cfg, &p.account).is_some() {
+        bail!("A helper in a boundary group stays on its own machine.");
+    }
+    if asked.helper && crate::exhausted::check(board, cfg, &p.account, p.model.as_deref(), now).is_some() {
+        bail!("{} is at a usage limit.", p.account);
+    }
+    Ok(StartSpec { lane_id, account: p.account, place: p.place, prompt: String::new(), model: p.model, effort: p.effort, worktree: false, todos: Vec::new(), from: None, helper: asked.helper, report: false })
 }
 
 /// The main checkout of `repo` (`owner/name`, as either name GitHub has for it) among the board's

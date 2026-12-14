@@ -6022,7 +6022,7 @@ half an hour, and after that, for up to a day, only one that opens with the prom
 with and whose process began as the start did (or, its process gone, that began then itself, as
 one found only once the app is opened again): a terminal UI can stop on a screen of its own
 before it makes its session (Codex's question about its background server) until you answer it. A session whose process
-began before a start was asked for is never that start's. A helper you made your own is held as any agent is; a start another Mac asks for makes no helper. An existing session you explicitly put under a bot (*Put under bot*, `codealong bot attach`) is trusted in both directions with that bot's current session, just like a helper the bot started itself. The automatic review of a PR a session
+began before a start was asked for is never that start's. A helper you made your own is held as any agent is; a linked helper has a parent on the Mac that asked for it. An existing session you explicitly put under a bot (*Put under bot*, `codealong bot attach`) is trusted in both directions with that bot's current session, just like a helper the bot started itself. The automatic review of a PR a session
 opened isn't held either, while `[reviews.own] send` hands reviews back (see *Reviews of your own
 pull requests*): it's listed under that session, which is sent its review anyway, and what it says
 there is about that review, often an answer to what the session asked it. Only a session a round of
@@ -6503,12 +6503,46 @@ session there (an approval only its own terminal or app can answer says where, n
 rather than offering to open it here): ⌘D in the quick panel picks the Mac, and `codealong start
 --device <name> --prompt …` has that Mac pick the worktree (a folder there, a path under your home
 being the same path under its home, or by default its main checkout of the repo you're in), the
-account and the place as `codealong start` run there would. A start there takes no todo and makes no
-helper, as both are this Mac's. The command sees your other Macs' sessions as the windows do:
+account and the place as `codealong start` run there would. A start there takes no todo. The command sees your other Macs' sessions as the windows do:
 `codealong sessions --devices` lists them, their keys starting with `@<short>:`, and `session show`,
 `transcript`, `wait`, `pending`, `label`, `snooze`, `tag` and the rest take one of those keys or its
-id and ask that Mac, as the windows ask it (a message to it, or marking it done, isn't the
-command's to do there). The images you paste into a message or a start for another device go there with it, and
+id and ask that Mac, as the windows ask it.
+
+**Bots and helpers across machines.** A bot has one home. Settings, notes, schedules and the
+session that speaks for it stay there. In Sessions, its face names that machine. Open it on
+either machine to read the same conversation and status, send a message or answer a question.
+Writing needs remote control on the home machine. When the home machine goes away, its last
+card stays visible. The bot resumes there when it comes back.
+
+In Bot settings on the home machine, choose where helpers run. **Helpers on this machine** is
+the default. **Helpers on any available machine** lets Codealong choose for a chat or a new
+worktree in the current repo. You can also pick a linked machine by name. From a terminal on
+the home machine, use `codealong bot edit <slug> --helper-device auto`, `here` or the machine's
+name. A bot still needs permission to start sessions.
+
+Any session can ask for a helper on another machine. These examples run inside a session.
+
+```sh
+codealong start --helper --report --device "Mac mini" --new-worktree --prompt "Check the build"
+codealong start --helper --report --device auto --chat --prompt "Compare the two proposals"
+```
+
+Replace the name with one from `codealong devices`. Both machines need a version that supports
+linked helpers. Automatic placement considers connected machines with remote control enabled,
+tries the least busy first and favors this one on a tie. Each checks its own checkout, accounts,
+limits and available ways to run the session. An existing checkout or an explicit folder stays
+here unless the command names a device. Nothing copies uncommitted work between machines.
+Helpers for sessions in a boundary group stay on their machine. Use `--dry-run` to check a
+choice. Once a start goes out, a lost reply never causes a second launch on another machine.
+
+Use the returned `@<short>:` key with `codealong session wait`, `session send` and `session done`.
+The command carries the sending agent's return address. Only the parent can finish a remote
+helper, and only once it has stopped working and needs nothing from you. A helper keeps
+running if the parent disconnects. For `--report`, the home machine checks the helper's latest
+turn when they reconnect and remembers what it reported. A bot's reports follow it to its next
+session. A question for you stays on the helper.
+
+The images you paste into a message or a start for another device go there with it, and
 the images in another device's conversations come from it as they show; any other file you attach
 stays on the Mac you attached it on, so a message with one for another device isn't sent. Devices
 find each other on your tailnet when Tailscale runs, and reach linked devices

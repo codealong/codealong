@@ -1,15 +1,50 @@
 import { describe, expect, it } from 'vitest';
-import { botActive, botBadge, botFaces, botMenu, botOfStandIn, botsListedRows, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
+import { botOfItem, botActive, botBadge, botFaces, botMenu, botOfStandIn, botsListedRows, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
 import { ALL_PROJECTS } from './quick';
-import { lane, prItem, session } from './testing/fixtures';
+import { board, devicesView, lane, prItem, session } from './testing/fixtures';
 import type { BotItem, ScheduleItem, Session } from './types';
 import type { SessionItem } from './ui/SessionsView';
+
+import { linkedSessions } from './devices';
+import { helperPlaces } from './ui/BotDialog';
 
 const NOW = 1_800_000_000_000;
 
 function bot(id: string, over: Partial<BotItem> = {}): BotItem {
   return { id, slug: id, name: `Bot ${id}`, prompt: 'Keep watch.', folder: '', account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 0, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md', ...over };
 }
+
+describe('bots on linked machines', () => {
+  it('never uses a local chat as a remote bot’s stand-in when that machine is filtered out', () => {
+    const remote = bot('@mini:watch');
+    const here = [lane({ startsChats: true })];
+    expect(botRows([remote], [], here, NOW)).toEqual([]);
+    expect(botRowTarget(remote, here)).toBeNull();
+  });
+
+  it('preserves the selected worker even when it is no longer in the device list', () => {
+    const item = bot('watch', { helperDevice: 'missing-device' });
+    expect(botOfItem(item).helperDevice).toBe('missing-device');
+    expect(helperPlaces(devicesView(), item.helperDevice).map((o) => o.id)).toEqual(['', 'auto', 'missing-device']);
+  });
+
+  it('keeps names separate, follows the current bot on either machine and counts only live work', () => {
+    const view = devicesView({ bots: [bot('@mini:watch', { slug: 'watch', session: '@mini:parent' })] });
+    const h = (key: string, machine: string) => session({ key, status: 'working', delegation: 'launch', helper: { parent: `@${machine}:bot:watch`, report: true } });
+    const here = board({ bots: [bot('watch', { session: 'new' })], lanes: [lane({ sessions: [session({ key: 'new' }), h('local', 'mini')] })] });
+    const mini = lane({ id: '@mini:/app', device: { short: 'mini', name: 'Mini', color: 'teal', online: true, lastSeen: null },
+      sessions: [session({ key: '@mini:parent' }), h('@mini:remote', view.me.short)] });
+    const both = linkedSessions(here, view, [mini]);
+    expect(both.board?.bots?.map((b) => b.id)).toEqual(['watch', '@mini:watch']);
+    expect(both.board?.lanes[0].sessions[1].helper?.parent).toBe('@mini:parent');
+    expect(both.deviceLanes[0].sessions[1].helper?.parent).toBe('new');
+    expect(both.board?.lanes[0].sessions[0].waitingHelpers?.working).toBe(1);
+    expect(both.deviceLanes[0].sessions[0].waitingHelpers?.working).toBe(1);
+    expect(here.lanes[0].sessions[0].waitingHelpers).toBeFalsy();
+    const away = linkedSessions(here, view, [{ ...mini, device: { ...mini.device!, online: false } }]);
+    expect(away.board?.lanes[0].sessions[0].waitingHelpers).toBeFalsy();
+  });
+});
 
 describe('the bots a view lists', () => {
   it('lists a project’s under it and every one under All projects, by name', () => {

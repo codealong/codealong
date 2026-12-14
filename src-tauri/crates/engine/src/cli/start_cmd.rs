@@ -38,8 +38,9 @@ pub(super) struct StartArgs {
     /// The worktree to run in: a path, or `.` (the default). With --device, a folder on that device, where a path under your home here is the same path under its home, and `.` is this repo's main checkout there.
     #[arg(long, default_value = ".")]
     pub(super) worktree: String,
+    /// With --helper, auto picks a machine for a chat or fresh worktree. Existing worktrees stay here. A bot uses its helper setting when omitted.
     /// Start it on another of your machines, by name or short id (`codealong devices` lists them), which needs remote control on there. That machine picks the worktree, account, model and place as `codealong start` run there would, from its own folders, accounts and settings; the session it starts is listed here as one of that device's.
-    #[arg(long, conflicts_with_all = ["todo", "take", "helper"])]
+    #[arg(long, conflicts_with_all = ["todo", "take"])]
     pub(super) device: Option<String>,
     /// Start in a fresh git worktree (via the harness's `--worktree` flag when it has one, else Codealong creates it in `.codealong/worktrees/`).
     #[arg(long)]
@@ -82,8 +83,13 @@ pub(super) fn place_of(p: PlaceArg) -> Place {
 
 pub(super) fn start_cmd(c: &mut Client, a: &StartArgs, json: bool) -> Result<()> {
     let given = read_text(a.prompt.clone(), a.prompt_file.clone())?;
-    if let Some(device) = &a.device {
-        return start_on_device(c, a, given, device, json);
+    if a.helper {
+        if let Some((name, short, spec)) = helper_pick(c, a)? {
+            return launch_there(c, a, given, name, short, spec, json);
+        }
+    } else if let Some(device) = &a.device {
+        let (name, short, spec) = remote_pick(c, a, device)?;
+        return launch_there(c, a, given, name, short, spec, json);
     }
     // Codealong's chats are a lane like any other, by their folder, which start.rs gives a chat
     // of its own.
@@ -219,8 +225,7 @@ fn started_line(started: &start::Started, on: &str) -> String {
 /// run there would (`api::START_PICK`), and then starts it as it does a window's start from here
 /// (actions.rs `start_there`). Only through the app, which holds the link, so neither request can
 /// end up started on this Mac.
-fn start_on_device(c: &mut Client, a: &StartArgs, prompt: Option<String>, device: &str, json: bool) -> Result<()> {
-    let prompt = prompt.ok_or_else(|| anyhow!("Give --prompt or --prompt-file."))?;
+fn remote_pick(c: &mut Client, a: &StartArgs, device: &str) -> Result<(String, String, StartSpec)> {
     if c.app.is_none() {
         bail!("Starting a session on another device needs Codealong's server, which couldn't be started here (`codealong server start` says why).");
     }
@@ -230,6 +235,12 @@ fn start_on_device(c: &mut Client, a: &StartArgs, prompt: Option<String>, device
     }
     let (key, name) = which_device(&view, device, &[Listed::Linked])?;
     let short: String = key.chars().take(10).collect();
+    if a.helper {
+        let d = view.devices.iter().map(|r| &r.device).find(|d| d.key == key).ok_or_else(|| anyhow!("No link to {name}."))?;
+        if !d.online || !d.linked_back || d.loading { bail!("{name} isn't ready to start a helper.") }
+        if !d.delegation { bail!("Update Codealong on {name} to run helpers there.") }
+        if !d.remote_control { bail!("Turn on remote control on {name} to run helpers there.") }
+    }
     let (folder, repo) = match a.worktree.as_str() {
         _ if a.chat => (String::new(), String::new()),
         // The device finds its own checkout of this repo.
@@ -241,12 +252,20 @@ fn start_on_device(c: &mut Client, a: &StartArgs, prompt: Option<String>, device
         // Under your home here, it's the same folder under that device's home.
         w => (tilde(Path::new(&util::resolve(&std::env::current_dir()?.to_string_lossy(), w))), String::new()),
     };
-    let asked = params::StartPick { folder, repo, chat: a.chat, account: a.account.clone(), place: a.place.map(place_of), model: a.model.clone(), effort: a.effort.clone() };
+    let asked = params::StartPick { helper: a.helper, folder, repo, chat: a.chat, account: a.account.clone(), place: a.place.map(place_of), model: a.model.clone(), effort: a.effort.clone() };
     let from = find_me(c)?.0;
     let ask = |method: &str, at: &str, params: Value| ask_app(&Request::Run { name: method.into(), key: crate::peerfeed::remote_key(&short, at), params, from: from.clone() }).map_err(|e| device_said(e, &name));
     let mut spec: StartSpec = serde_json::from_value(ask(api::START_PICK, "", serde_json::to_value(&asked)?)?).context("reading where the device would start it")?;
-    spec.prompt = prompt;
+    if a.helper && !spec.helper {
+        bail!("Update Codealong on {name} to run helpers there.");
+    }
     spec.worktree = a.new_worktree;
+    spec.report = a.report;
+    Ok((name, short, spec))
+}
+
+fn launch_there(c: &mut Client, a: &StartArgs, prompt: Option<String>, name: String, short: String, mut spec: StartSpec, json: bool) -> Result<()> {
+    spec.prompt = prompt.ok_or_else(|| anyhow!("Give --prompt or --prompt-file."))?;
     if a.dry_run {
         if json {
             return print_json(&serde_json::json!({ "device": name, "spec": spec }));
@@ -255,12 +274,80 @@ fn start_on_device(c: &mut Client, a: &StartArgs, prompt: Option<String>, device
         return Ok(());
     }
     let lane = spec.lane_id.clone();
-    let started: start::Started = serde_json::from_value(ask(api::START, &lane, serde_json::to_value(params::Start { spec })?)?).context("reading the device's reply")?;
+    let method = if a.helper { api::HELPER_START } else { api::START };
+    let request = Request::Run { name: method.into(), key: crate::peerfeed::remote_key(&short, &lane), params: serde_json::to_value(params::Start { spec })?, from: find_me(c)?.0 };
+    let started: start::Started = serde_json::from_value(ask_app(&request).map_err(|e| device_said(e, &name))?).context("reading the device's reply")?;
     if json {
         return print_json(&started);
     }
     println!("{}", started_line(&started, &format!(" on {name}")));
     Ok(())
+}
+
+/// Existing checkouts may have uncommitted changes. Automatic placement only considers other
+/// machines for independent work. Never retry a launch on another device after a lost reply.
+fn helper_pick(c: &mut Client, a: &StartArgs) -> Result<Option<(String, String, StartSpec)>> {
+    let Some(me) = find_me(c)?.0 else { bail!("--helper needs a session to work for.") };
+    orchestrator_guard(c, api::START)?;
+    let board = c.raw_board()?;
+    let setting = crate::bots::keeping(board, &me).map(|b| b.helper_device.clone());
+    let account = board.session(&me).map(|(_, s)| s.account.clone());
+    let portable = portable_helper(a);
+    let selected = a.device.as_deref().or_else(|| if portable { setting.as_deref() } else { None }).unwrap_or_default();
+    if selected.is_empty() || selected == "here" || (selected == "auto" && !portable) {
+        return Ok(None);
+    }
+    let cfg = c.cfg()?.clone();
+    if account.as_deref().is_some_and(|a| crate::boundary::group_of(&cfg, a).is_some()) || setting.as_deref() == Some("") {
+        if selected == "auto" { return Ok(None) }
+        bail!("This session’s helpers stay on this machine. Check its boundary group or bot settings.");
+    }
+    if selected != "auto" {
+        let picked = remote_pick(c, a, selected)?;
+        if setting.as_deref().is_some_and(|key| key != "auto" && !key.starts_with(&picked.1)) {
+            bail!("That machine isn't enabled for this bot’s helpers. Check Bot settings on its home machine.");
+        }
+        return Ok(Some(picked));
+    }
+    if let Some(fixed) = setting.as_deref().filter(|s| *s != "auto") {
+        return remote_pick(c, a, fixed).map(Some);
+    }
+    if c.app.is_none() { return Ok(None) }
+    let view = ask_devices_summary()?;
+    let mut reasons = Vec::new();
+    for device in candidates(&view) {
+        if device.is_empty() {
+            let board = c.board()?;
+            let asked = params::StartPick { chat: a.chat, folder: std::env::current_dir()?.to_string_lossy().into_owned(), account: a.account.clone(), place: a.place.map(place_of), model: a.model.clone(), effort: a.effort.clone(), helper: true, ..Default::default() };
+            match start::picked(board, &cfg, &asked, now_ms(), &util::home()) {
+                Ok(_) => return Ok(None),
+                Err(e) => reasons.push(e.to_string()),
+            }
+        } else {
+            match remote_pick(c, a, &device) {
+                Ok(pick) => return Ok(Some(pick)),
+                Err(e) => reasons.push(e.to_string()),
+            }
+        }
+    }
+    bail!("No machine could start this helper. {}", reasons.join(" "))
+}
+
+fn portable_helper(a: &StartArgs) -> bool {
+    a.todo.is_empty() && !a.take && (a.chat || (a.new_worktree && a.worktree == "."))
+}
+
+fn candidates(view: &server::DevicesSummary) -> Vec<String> {
+    use codealong_peer::model::LoadLevel;
+    let level = |l: &Option<crate::model::Load>| l.as_ref().map_or(LoadLevel::Busy, |l| l.level);
+    let mut picks = vec![(level(&view.me.load), String::new())];
+    for d in view.devices.iter().map(|r| &r.device) {
+        if view.enabled && d.online && d.linked_back && d.remote_control && d.delegation && !d.loading {
+            picks.push((level(&d.load), d.short.clone()));
+        }
+    }
+    picks.sort();
+    picks.into_iter().map(|(_, key)| key).collect()
 }
 
 /// What the app said of a request it put to the device `name`: a device or an app from before the
@@ -286,14 +373,49 @@ fn device_said(e: anyhow::Error, name: &str) -> anyhow::Error {
 mod tests {
     use super::*;
 
-    /// A start on another Mac is that Mac's: its todos and helpers are this one's, so neither goes
+    #[test]
+    fn placement_keeps_local_checkouts_and_todos_here() {
+        let portable = |args: &[&str]| {
+            let args = ["codealong", "start", "--helper"].into_iter().chain(args.iter().copied());
+            let Cmd::Start(a) = Cli::try_parse_from(args).unwrap().cmd else { panic!() };
+            portable_helper(&a)
+        };
+        assert!(portable(&["--chat", "--prompt", "Review"]));
+        assert!(portable(&["--new-worktree", "--prompt", "Review"]));
+        assert!(!portable(&["--new-worktree", "--todo", "t-a"]));
+        assert!(!portable(&["--new-worktree", "--worktree", "/other", "--prompt", "Review"]));
+        assert!(!portable(&["--prompt", "Review"]));
+    }
+
+    #[test]
+    fn placement_prefers_here_on_a_tie_and_only_considers_connected_ready_workers() {
+        use codealong_peer::model::LoadLevel::*;
+        let load = |level| Some(crate::model::Load { level, cpus: 4, per_cpu: None, memory_free: None, memory_short: false });
+        let mut view = server::DevicesSummary { enabled: true, ..Default::default() };
+        view.me.load = load(Busy);
+        let worker = |short: &str, level| server::DeviceSummary { device: crate::peers::DeviceView {
+            short: short.into(), load: load(level), online: true, remote_control: true, linked_back: true, delegation: true, ..Default::default()
+        }, ..Default::default() };
+        view.devices = vec![worker("busy", Busy), worker("free", Calm), worker("strained", Strained)];
+        assert_eq!(candidates(&view), ["free", "", "busy", "strained"]);
+        view.devices[0].device.online = false;
+        view.devices[1].device.remote_control = false;
+        view.devices[2].device.delegation = false;
+        assert_eq!(candidates(&view), [""]);
+        view.devices = vec![worker("ready", Calm)];
+        view.enabled = false;
+        assert_eq!(candidates(&view), [""]);
+    }
+
+    /// A remote start may be a helper, while todos stay here. Errors say
     /// with it, and what it says back is said to be its.
     #[test]
     fn a_start_on_another_device_takes_a_prompt_and_says_whose_words_are_whose() {
         let Cmd::Start(s) = Cli::try_parse_from(["codealong", "start", "--device", "mini", "--prompt", "Fix it", "--worktree", "~/projects/northwind", "--in", "background"]).unwrap().cmd else { panic!() };
         assert_eq!((s.device.as_deref(), s.worktree.as_str(), s.place), (Some("mini"), "~/projects/northwind", Some(PlaceArg::Background)));
         assert!(Cli::try_parse_from(["codealong", "start", "--device", "mini", "--chat", "--prompt", "What's new?"]).is_ok());
-        for other in [&["--todo", "t-a"][..], &["--helper", "--prompt", "Review it"], &["--todo", "t-a", "--take"]] {
+        assert!(Cli::try_parse_from(["codealong", "start", "--device", "mini", "--helper", "--report", "--prompt", "Review it"]).is_ok());
+        for other in [&["--todo", "t-a"][..], &["--todo", "t-a", "--take"]] {
             let line: Vec<&str> = ["codealong", "start", "--device", "mini"].into_iter().chain(other.iter().copied()).collect();
             assert!(Cli::try_parse_from(line).is_err(), "{other:?}");
         }

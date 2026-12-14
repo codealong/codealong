@@ -18,7 +18,8 @@ import { tildePath } from '../format';
 import { laneBranch, laneGroups } from '../quick';
 import { scheduleLanes } from '../schedules';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
-import type { Board, Bot, BotItem, StartPlace } from '../types';
+import { deviceLabel } from '../devices';
+import type { Board, Bot, BotItem, DevicesView, StartPlace } from '../types';
 import { AgentPromptBox } from './AgentPromptBox';
 import { BotDeleteDialog } from './BotDelete';
 import { BotWork } from './BotFace';
@@ -79,13 +80,14 @@ export function slugOf(name: string): string {
 export interface BotDialogProps {
   /** The bot to change, or none for a new one. */
   bot: BotItem | null;
+  devices?: DevicesView | null;
   board: Board;
   now: number;
   /** Where a new one's sessions start: the worktree the window has selected, if any. */
   folder?: string;
 }
 
-export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
+export function BotDialog({ bot, board, devices, now, folder = '' }: BotDialogProps) {
   const [draft, setDraft] = useState<Bot>(() => (bot ? botOfItem(bot) : newBot(folder)));
   const [slugTouched, setSlugTouched] = useState(!!bot);
   const [error, setError] = useState<string | null>(null);
@@ -225,6 +227,15 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
             options={FRESH.some((f) => f.id === draft.freshAfter) ? FRESH : [...FRESH, { id: draft.freshAfter, label: `New session after ${draft.freshAfter}` }]}
             onPick={(freshAfter) => setDraft({ ...draft, freshAfter })}
           />
+          {(devices?.enabled || draft.helperDevice) && (
+            <Select
+              label="Where helpers run"
+              title="For chats and fresh worktrees. Automatic placement checks load, the repo and available accounts. Work in an existing checkout stays here."
+              value={draft.helperDevice ?? ''}
+              options={helperPlaces(devices, draft.helperDevice)}
+              onPick={(helperDevice) => setDraft({ ...draft, helperDevice })}
+            />
+          )}
           <div className="ca-scheddlg-checks">
             <label className="ca-check" title="Its sessions don't wait on you when they end their turn: only when they ask you something">
               <CheckBox checked={draft.quiet} onChange={(quiet) => setDraft({ ...draft, quiet })} />
@@ -267,4 +278,19 @@ function DialogTop({ bot, tab, onTab }: { bot: BotItem; tab: 'settings' | 'work'
       />
     </div>
   );
+}
+
+/** Keep a saved destination visible even after unlinking, so editing a bot can't silently
+ *  send its next helper somewhere else. */
+export function helperPlaces(devices?: DevicesView | null, current?: string) {
+  const options = [
+    { id: '', label: 'Helpers on this machine' },
+    { id: 'auto', label: 'Helpers on any available machine' },
+  ];
+  for (const d of devices?.devices ?? []) {
+    const state = !d.online ? ' (away)' : !d.remoteControl ? ' (remote control off)' : !d.delegation ? ' (update needed)' : '';
+    options.push({ id: d.key, label: `Helpers on ${deviceLabel(d.name)}${state}` });
+  }
+  if (current && !options.some((o) => o.id === current)) options.push({ id: current, label: `Helpers on ${current.slice(0, 10)} (unavailable)` });
+  return options;
 }

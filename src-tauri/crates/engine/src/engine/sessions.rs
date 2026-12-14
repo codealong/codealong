@@ -264,6 +264,7 @@ impl Engine {
                 continue;
             }
             let parent = store.helper_of(&s.key).and_then(|(p, report)| {
+                let p = crate::delegation::identify(s, p);
                 let resolved = moves.follow(p, |k| keys.contains(k));
                 // A helper an earlier session of a bot's (an orchestrator's, a thread's) started
                 // works for it: for the session it keeps going now, which it's listed under and
@@ -275,7 +276,7 @@ impl Engine {
             // goes to the bot, which starts one (helpers.rs `plan_delivery`).
             let from_store = board::helper_of(
                 parent.as_ref().map(|(p, r)| (p.as_str(), *r)),
-                |k| keys.contains(k) || crate::bots::of_session(&self.bots, &self.schedule_runs, k).is_some(),
+                |k| crate::peerfeed::split_remote(k).is_some() || keys.contains(k) || crate::bots::of_session(&self.bots, &self.schedule_runs, k).is_some(),
                 reviewers.get(s.key.as_str()).copied(),
             );
             if from_store.is_some() {
@@ -967,6 +968,22 @@ mod tests {
         );
         let h1 = only_kept.iter().find(|s| s.key == "claude:claude:h1").unwrap();
         assert_eq!(h1.helper.as_ref().and_then(|h| h.parent.as_deref()), Some("claude:claude2:boss"));
+    }
+
+    #[test]
+    fn a_linked_helper_keeps_its_parent_even_though_no_remote_lane_is_in_the_engine_board() {
+        use super::*;
+        let (tx, _rx) = channel();
+        let e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let mut store = origins::Store::default();
+        let s = Session::new(Harness::Claude, "claude", "h");
+        store.sessions.insert(s.key.clone(), origins::Entry { from: "@home:bot:b-1#abc".into(), how: crate::model::OriginHow::Started, at: 1, helper: true, report: true, known: true });
+        let h = e.apply_origins(vec![s], &store).pop().unwrap();
+        assert_eq!(h.delegation.as_deref(), Some("abc"));
+        assert_eq!(h.origin.unwrap().key, "@home:bot:b-1");
+        let helper = h.helper.unwrap();
+        assert_eq!(helper.parent.as_deref(), Some("@home:bot:b-1"));
+        assert!(helper.report);
     }
 
     #[test]

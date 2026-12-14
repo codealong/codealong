@@ -39,3 +39,17 @@ net.rs use them, and how devices are tested, moved from CLAUDE.md. Paths are und
 - Sends from another device to real sessions are fine to test, with remote control on.
   `CODEALONG_DEVICE_KEY=<hex>` gives a second copy of the app a device key of its own
   (`crates/engine/src/devicekey.rs`).
+
+## Linked helpers and desktop bot conversations
+
+`proto::DELEGATION` gates linked helper starts, completion, agent messages and desktop writes
+to bots. The receiving machine stamps the short id from the connection. The sending engine
+looks up the session and, for a bot, its stable id. `actions/linked.rs` keeps an agent's byline
+separate from a desktop user's message. The worker's origin carries a launch id through pending
+starts and moves. `delegation.rs` matches it with the receipt the home kept before dispatch,
+so reconnecting with a completed turn can report it. The receipt never supplies the contents
+of another session's reply. Reports name that session for the parent to read.
+
+The worker never imports the parent's board. `peerfeed.rs` qualifies bot cards and session keys
+for windows. An already qualified parent keeps its own prefix. `devices.ts` resolves the address
+against both boards and the bot's current session for display only.

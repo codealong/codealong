@@ -545,13 +545,13 @@ pub(crate) fn format_for_question(board: &Board, text: &str, sender: &Sender) ->
 
 /// Whether `helper` is still a helper of `parent` on the board and was started as one by a start
 /// that said which session it made (`origins::Store::known_helper_of`), following any move of the
-/// session that started it (`origins::Store::follow_move`). One found only by matching its start to
-/// the next session in its worktree (`origins::resolve`) isn't, nor one you made your own
-/// (`Session::helper` gone, state.rs `own`).
+/// session that started it. A remote start's receipt suffix isn't part of the parent address.
 fn is_known_helper(board: &Board, origins: &crate::origins::Store, helper: &str, parent: &str) -> bool {
     let helps = board.session(helper).is_some_and(|(_, s)| s.helper.as_ref().and_then(|h| h.parent.as_deref()) == Some(parent));
     let exists = |k: &str| board.session(k).is_some();
-    helps && (crate::bots::is_attached_to(board, helper, parent) || origins.known_helper_of(helper).is_some_and(|p| origins.follow_move(p, exists) == parent))
+    helps && (crate::bots::is_attached_to(board, helper, parent) || origins.known_helper_of(helper).is_some_and(|p| {
+        if crate::peerfeed::split_remote(p).is_some() { p.split('#').next() == Some(parent) } else { origins.follow_move(p, exists) == parent }
+    }))
 }
 
 /// Whether an agent's message comes from a helper the session it goes to started
