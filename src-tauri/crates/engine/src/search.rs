@@ -93,8 +93,9 @@ impl FileText {
 struct FileState {
     harness: Harness,
     offset: u64,
-    /// Which file was read (`os::files::id`), when it had last been written then (`written`), and
-    /// its bytes before `offset` (`mark_at`): a file at the path that isn't that one, one written
+    /// Which file was read (`os::files::id`, of which `catch_up` compares the inode, since the
+    /// device is numbered anew as the Mac starts), when it had last been written then (`written`),
+    /// and its bytes before `offset` (`mark_at`): a file at the path that isn't that one, one written
     /// since without growing (a secret scrubbed from it, say), or one whose bytes there changed is
     /// read again from the start (`catch_up`).
     id: Option<(u64, u64)>,
@@ -899,8 +900,11 @@ fn catch_up_capped(path: &Path, f: &mut FileState, cap: usize) -> u64 {
     let id = crate::os::files::id(&file);
     // Another file at the path (one written anew and moved there), this one written over without
     // growing, or written over before where the read stopped: what was read of it isn't what's
-    // there now.
-    let other = matches!((f.id, id), (Some(was), Some(is)) if was != is);
+    // there now. Another file is told by its inode alone, not its device: a volume's device number
+    // is given as it mounts, and one Mac's home volume was 16777233 before a restart and 16777231
+    // after, so every part a saved index took back was read again from the start (6.8 GB for
+    // 1,676 of 1,677 files, 65 s, 2026-12-13).
+    let other = matches!((f.id, id), (Some(was), Some(is)) if was.1 != is.1);
     let rewritten = meta.len() == f.offset && f.modified.is_some_and(|m| written(&meta) != Some(m));
     if f.offset > 0 && (other || rewritten || mark_at(&file, f.offset) != Some(f.mark)) {
         *f = FileState::new(f.text.key.clone(), f.harness);
@@ -1544,6 +1548,41 @@ mod tests {
         assert!(matches!(next.save_when(|_| true), Some(Ok((_, 2)))));
         let (_, kept) = saved::load(&cache.join("search-index")).unwrap();
         assert_eq!(kept.into_iter().find(|k| k.key == key("a")).unwrap().into_state(Harness::Claude).text.entries().count(), 3);
+    }
+
+    #[test]
+    fn a_saved_index_is_taken_back_after_the_mac_restarts_and_numbers_its_volumes_anew() {
+        use std::io::Write;
+        let (home, cache) = (crate::fixtures::scratch("search-saved-restart"), crate::fixtures::scratch("search-saved-restart-cache"));
+        let dir = home.join("projects/p");
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = transcript(&[(true, "wind the brass clock"), (false, "The clock is wound.")]);
+        std::fs::write(dir.join("a.jsonl"), &a).unwrap();
+        let first = saving_store(&cache, claude_scope(&home, 14));
+        assert_eq!(first.warm_with(|| {}), a.len() as u64);
+        first.save_when(|_| true).unwrap().unwrap();
+
+        // The Mac starts again: the same file, its inode as it was, on a volume with another number.
+        let at = cache.join("search-index");
+        let (saved_at, kept) = saved::load(&at).unwrap();
+        let renumbered: Vec<saved::Keep> = kept
+            .into_iter()
+            .map(|k| {
+                let path = k.path();
+                let st = k.into_state(Harness::Claude);
+                let (dev, ino) = st.id.unwrap();
+                saved::Keep { path, id: (dev + 2, ino), modified: st.modified, offset: st.offset, mark: st.mark, text: st.text }
+            })
+            .collect();
+        saved::save(&at, saved_at, &renumbered).unwrap();
+
+        let more = transcript(&[(false, "It chimes on the hour.")]);
+        std::fs::OpenOptions::new().append(true).open(dir.join("a.jsonl")).unwrap().write_all(more.as_bytes()).unwrap();
+        let next = saving_store(&cache, claude_scope(&home, 14));
+        assert_eq!(next.warm_with(|| {}), more.len() as u64, "only what was added is read");
+        let key = crate::model::Session::key_for(Harness::Claude, "cc", "a");
+        assert_eq!(found(&next, "brass clock"), [key.clone()]);
+        assert_eq!(found(&next, "chimes hour"), [key]);
     }
 
     #[test]
