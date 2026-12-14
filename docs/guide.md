@@ -14,6 +14,7 @@ it is, how to install it and how to get going. The settings file is annotated in
 - [Opening things where they live](#opening-things-where-they-live)
 - [What Codealong works out](#what-codealong-works-out)
 - [Tidying up](#tidying-up)
+- [Project teams](#project-teams)
 - [Your other devices](#your-other-devices)
 - [For agents](#for-agents)
 - [Codealong's server](#codealongs-server)
@@ -6489,6 +6490,82 @@ where no other worktree has it, whatever it holds; a Claude Code background job'
 it does for Clean up. One that changed since you were shown it (a new commit, a file added, changed
 or put in another's place, another branch checked out) stays, to be looked at again. The command line has no way to do it: an agent removes only what loses
 nothing.
+
+## Project teams
+
+*Choose a project, then the people button beside its name.*
+
+A team puts everyone's shared work in one project. Each person keeps a normal local project,
+which can have a different name, folders and checkouts on their machine. A team belongs to
+one project. For two shared projects, invite each other twice. Use **Settings › Projects** to
+set up a project first. All projects and Elsewhere have no team.
+
+### Invite someone
+
+1. Pick **Start a team**, enter the name others will see and pick **Start team**. Keep that
+   Mac online. Its Codealong server hosts membership, channels and project discussions even
+   with the window closed.
+2. In **Members & sharing**, create an invitation and send the code privately. A code works
+   once, for ten minutes. A replacement invalidates the previous unused code. By default a
+   viewer can see shared work and chat in channels and direct messages. Tick **Also allow
+   session and PR comments** for someone who will review work with you.
+3. The other person chooses their local project, opens **Project team**, picks **Join with a
+   code**, gives their name and pastes the code. Compare the start of their identity with the
+   one on your request before approving it. A name alone doesn't identify a person.
+4. Each person chooses what to publish. In **Members & sharing**, turn on activity, pick any
+   additional details, then **Preview sharing**. Check the worktrees, sessions and todos
+   listed. **Share with this team** starts live updates.
+
+### What others can see
+
+Starting or joining leaves all your work private. Activity shares repositories, branches,
+PR numbers and checks, session status and activity times. Session titles, prompt and agent
+text, and project todo titles and completion are three separate choices. Approval covers
+existing and future work in those repositories, including new worktrees. A new repository
+matched by a project pattern needs a fresh preview. Todo sharing includes unlinked project
+todos. Work linked outside the approved scope, sessions on linked devices, protected accounts
+and bot sessions are excluded.
+
+Conversation sharing makes **earlier turns too** available to everyone in the team. Codealong
+shows plain prompt and response text. It omits structured tool output, terminal controls,
+attachments and approval prompts. The text itself can still contain code, paths and secrets.
+Review it before enabling this. **Stop sharing my work** withdraws live activity and conversation
+access. Other people can keep what they've already seen.
+
+### Discuss work
+
+- In **Project activity**, filter by person or search. Each checkout shows its owner. Two
+  people working on the same PR see a single PR in the list. **Follow** opens what someone
+  else is looking at in the team. Private conversations never announce their topic or typing.
+- Open a session or PR to discuss it. The owner can also open **Discussion** in a shared
+  session's header. **Comment** on a particular turn, reply, resolve a comment, suggest a
+  change, request changes or leave a handoff. Review decisions stay in Codealong. Only the
+  person running an agent can give it instructions or answer an approval.
+- Check one or more messages. **Draft for agent** adds the selected, attributed feedback to
+  your own session's editable draft. **Draft for bot** does the same for a local bot with an
+  active session in this project. **Draft new session** opens the quick panel. You can
+  also select shared turns and draft a new session from those excerpts. You choose whether
+  to send. A team member never gets access to your shell or a way to start an agent on your Mac.
+- The host can add channels. Messages, linked work and mentions in them and in session and
+  PR discussions are visible to the whole team, including people who join later. Choose a
+  person's name under **Direct messages** for a private exchange. **Inbox** searches your
+  message history and can show just mentions. Read state is yours.
+
+### Offline and leaving
+
+Project connections use iroh and a separate key from your personal devices. No Devices
+setup is needed. The host orders project messages. A session's owner serves its turns on
+demand. Direct messages go between the two participants, including between two guests.
+Queued messages wait on the sender's machine. Keep the host and both participants online for
+delivery. Live activity expires when a person disconnects.
+
+The host can change comment permission, remove a member or close the team. A guest can
+leave. A membership change takes effect on the host immediately. Guests need fresh membership
+from the host and lose access after a short timeout if disconnected. Leaving or closing
+removes your local team history. Others keep previous messages. Membership, choices,
+messages and queued posts are kept in `project-sharing.json` beside the config. Other
+people's live work and conversation pages are kept in memory only.
+
 
 ## Your other devices
 

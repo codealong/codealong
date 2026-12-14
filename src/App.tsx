@@ -31,8 +31,8 @@ import { useBusyNotice } from './ui/useServerWait';
 import { focusAtEnd } from './ui/focusTrap';
 import { useDoneHelpers } from './ui/DoneHelpers';
 import { Button, cx } from './ui/primitives';
+import { ProjectTeam, TeamButton } from './ui/ProjectTeam';
 import { ProjectSwitcher } from './ui/ProjectSwitcher';
-import { ProjectIcons, projectIconMap, ProjectShown } from './ui/ProjectSaid';
 import { usePrLinks } from './ui/PrLink';
 import type { PrRowItem } from './ui/PrsView';
 import { Resizer } from './ui/Resizer';
@@ -901,7 +901,7 @@ export function App() {
         history={sessionHistory}
         historyTitle={historyTitle}
         onTravel={(dir) => travel.current(dir, false)}
-        switcher={<ProjectSwitcher logoStatus={logoStatus} projects={projects} current={current} total={lists.totalLanes} actions={lists.actions} onPick={pickProject} onOpenWindow={switcherWindow} onAddProject={() => openSettings('projects', NEW_PROJECT)} onEditProjects={() => openSettings('projects')} />}
+        switcher={<><ProjectSwitcher logoStatus={logoStatus} projects={projects} current={current} total={lists.totalLanes} actions={lists.actions} onPick={pickProject} onOpenWindow={switcherWindow} onAddProject={() => openSettings('projects', NEW_PROJECT)} onEditProjects={() => openSettings('projects')} /><TeamButton /></>}
         onQuick={() => newSession({ laneId: startLaneId })}
         onShowListening={(l) => reveal.current({ kind: 'session', laneId: l.laneId, key: l.key })}
         onListen={() => void showQuick({ listen: true, project: projectNow.current, opener: windowLabel() })}
@@ -1191,10 +1191,10 @@ export function App() {
       />
     </div>
   );
-  const projectIcons = useMemo(() => projectIconMap(projects), [projects]);
   return (
-    <ProjectShown.Provider value={current}>
-      <ProjectIcons.Provider value={projectIcons}>{page}</ProjectIcons.Provider>
-    </ProjectShown.Provider>
+    <ProjectTeam project={current} projects={projects} bots={board?.bots} homeOf={(key) => homes.get(key) ?? allHomes.get(key)}
+      onShow={mainActs.showSessionFromPanel} onNew={(prompt) => newSession({ laneId: startLaneId, prompt })} report={setToast}>
+      {page}
+    </ProjectTeam>
   );
 }
