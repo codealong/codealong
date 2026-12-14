@@ -12,10 +12,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{boundary, config::Config, decisions, model::{Board, Lane, Session, ELSEWHERE}, peerproto, transcript};
+pub mod team;
+pub mod network;
 use codealong_peer::sharing::{ProjectFeed, SharedWorktree, SharedSession, SharedPull, SharedPage, SharedTurn, SharedTask};
 
-/// A project may keep growing through repo patterns. The publisher confirms concrete repos
-/// (and individual folders for lanes without a slug) first. Only new worktrees follow a repo.
+/// Activity publishes worktrees, branch names, PR status and session status. Titles, conversation
+/// text and the titles of project todos each require a separate opt-in.
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct PublishOptions {
@@ -25,6 +27,8 @@ pub struct PublishOptions {
     pub todos: bool,
 }
 
+/// A project may keep growing through repo patterns. The publisher confirms concrete repos
+/// (and individual folders for lanes without a slug) first. Only new worktrees follow a repo.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Publication {
     salt: String,
@@ -125,6 +129,7 @@ impl Publication {
                 }),
             });
         }
+        // A todo assigned directly to the project needs no links. Every link it does have must be shared.
         if self.options.todos {
             let visible: BTreeSet<_> = out.keys.values().collect();
             out.feed.todos = board.todos.iter().filter(|t| {
@@ -157,7 +162,8 @@ impl Publication {
         if !view.feed.session(id).is_some_and(|s| s.conversation) {
             bail!("Conversation unavailable.");
         }
-        let page = transcript::page(board, cfg, &view.keys[id], before, 50).map_err(|_| anyhow::anyhow!("Conversation unavailable."))?;
+        let key = view.keys.get(id).ok_or_else(|| anyhow::anyhow!("Conversation unavailable."))?;
+        let page = transcript::page(board, cfg, key, before, 50).map_err(|_| anyhow::anyhow!("Conversation unavailable."))?;
         Ok(self.words(id, page))
     }
 
@@ -224,6 +230,9 @@ mod tests {
     fn visits_boundary_accounts_and_cross_project_todos_do_not_travel() {
         let (mut cfg, mut b, mut p) = example();
         p.options = PublishOptions { activity: true, titles: true, conversations: true, todos: true };
+        b.todos.push(Todo { project: "P".into(), ..Todo::default() });
+        assert_eq!(p.project_view(&cfg, &b).feed.todos.len(), 1);
+        b.todos.clear();
         b.todos.push(Todo { project: "P".into(), sessions: vec!["private-key".into()], ..Todo::default() });
         assert_eq!(p.project_view(&cfg, &b).feed.todos.len(), 1);
         let mut visit = lane("/q", vec![Session { visitor: Some("worked here".into()), ..session("private-key") }]);

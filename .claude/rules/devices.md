@@ -72,3 +72,14 @@ payload digest before installing anything. It can replay a partial write. A rece
 completed install or a refusal survives subsequent moves back. `bots/transfer.rs` keeps
 previous sessions relative to their original machines. Preserve a third machine's prefix,
 and strip the reader's own when displaying the history or assigning reporting helpers.
+
+## Project members
+
+These are other people. Keep their connections on the separate project keychain entry and
+`codealong/project/1` endpoint. Only `peer/src/sharing.rs` messages go over it. No personal
+device links, phone privileges or actions. `sharing.rs` cuts a fresh publication from approved
+repos on the local board. Its salt, project id and membership live in `project-sharing.json`
+through store.rs. Only the creator orders project posts. Direct messages and conversation
+pages go between the two members themselves. The host needs to be online for membership
+refresh. The opt-in peer test `project_and_personal_connections_are_distinct` exercises the
+protocol split with real iroh endpoints.

@@ -11,6 +11,7 @@ export * from './api/prs';
 export * from './api/settings';
 export * from './api/todos';
 export * from './api/devices';
+export * from './api/team';
 export * from './api/terminals';
 export * from './api/voice';
 export * from './api/windows';
