@@ -1323,6 +1323,16 @@ calls! {
         crate::bots::home::request(&c.engine, &c.peers, choice).map_err(words)
     }
 
+    fn bot_move_status(c, bot: String) -> Result<Option<crate::bots::home::PendingMove>, String> {
+        user_only(c, "Check a move in Bot settings.")?;
+        crate::bots::home::pending(&c.peers, &bot).map_err(words)
+    }
+
+    fn cancel_bot_move(c, bot: String, ticket: Option<String>) -> Result<String, String> {
+        user_only(c, "Only you can cancel a bot move, in Bot settings or your own terminal.")?;
+        crate::bots::home::cancel(&config::support_dir(), &bot, ticket.as_deref()).map_err(words)
+    }
+
     /// A linked bot's wake schedules, after applying an optional edit at home.
     fn bot_schedules(c, bot: String, save: Option<schedules::Schedule>) -> Result<Vec<schedules::Schedule>, String> {
         user_only(c, "Open linked schedules in the bot’s window.")?;

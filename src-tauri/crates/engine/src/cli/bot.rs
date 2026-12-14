@@ -25,8 +25,11 @@ pub(super) enum BotCmd {
         /// Bot slug, name or id on this machine.
         bot: String,
         /// Destination machine by name or short id.
-        #[arg(long)]
-        device: String,
+        #[arg(long, required_unless_present = "cancel")]
+        device: Option<String>,
+        /// Cancel the pending move. If transfer has begun, the destination must confirm it hasn't installed the bot.
+        #[arg(long, conflicts_with_all = ["device", "account", "worktree", "dry_run"])]
+        cancel: bool,
         /// Choose an account or group on the destination, or auto. Changing accounts resets the model and effort.
         #[arg(long)]
         account: Option<String>,
@@ -278,7 +281,13 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
     // What `bot edit` said, made again of the bot as it is once its face is drawn (`edited_now`).
     let mut edit = None;
     let op = match cmd {
-        BotCmd::Move { bot, device, account, worktree, dry_run } => return move_bot(c, json, bot, device, account, worktree, dry_run),
+        BotCmd::Move { bot, cancel: true, .. } => {
+            let message: String = c.call_server_typed("cancel_bot_move", serde_json::json!({ "bot": bot, "ticket": null }))?;
+            if json { return print_json(&message) }
+            println!("{message}");
+            return Ok(());
+        }
+        BotCmd::Move { bot, device, account, worktree, dry_run, .. } => return move_bot(c, json, bot, device.context("Choose a destination with --device.")?, account, worktree, dry_run),
         BotCmd::List => {
             let items = bot_items(c)?;
             if json {
@@ -878,8 +887,10 @@ mod tests {
     #[test]
     fn moving_a_bot_needs_a_destination_and_keeps_the_account_and_checkout_for_preview() {
         assert!(Cli::try_parse_from(["codealong", "bot", "move", "patrol"]).is_err());
+        assert!(Cli::try_parse_from(["codealong", "bot", "move", "patrol", "--cancel"]).is_ok());
+        assert!(Cli::try_parse_from(["codealong", "bot", "move", "patrol", "--cancel", "--device", "Mini"]).is_err());
         let args = ["codealong", "bot", "move", "patrol", "--device", "Mac mini", "--account", "work", "--worktree", "/mini/api", "--dry-run"];
-        let Cmd::Bot { cmd: BotCmd::Move { bot, device, account, worktree, dry_run } } = Cli::try_parse_from(args).unwrap().cmd else { panic!() };
+        let Cmd::Bot { cmd: BotCmd::Move { bot, device: Some(device), account, worktree, dry_run, cancel: false } } = Cli::try_parse_from(args).unwrap().cmd else { panic!() };
         assert_eq!((bot.as_str(), device.as_str(), account.as_deref(), worktree.as_deref(), dry_run), ("patrol", "Mac mini", Some("work"), Some("/mini/api"), true));
     }
 

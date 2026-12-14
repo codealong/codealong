@@ -35,5 +35,13 @@
   await until(() => !q('.ca-botmove'), 5000, 'move requested');
   const commits = sent('bot_home').map((a) => a.choice).filter((c) => c.commit);
   check('one move, with the confirmed destination', commits.length === 1 && commits[0].reviewed === 'latest' && commits[0].device === '9f8e7d6c5b' && commits[0].account === 'codex' && commits[0].folder === path);
+  mockInvoke({ bot_move_status: () => ({ device: 'Mac mini', ticket: 'transfer-1', cancelling: false }), cancel_bot_move: () => 'Move cancelled.' });
+  (await until(() => all('.ca-sessinsp-head .ca-botchip').find((e) => /bot:security/.test(e.textContent) && /Session/.test(e.title)), 5000, 'bot chip again')).click();
+  const cancel = await until(() => all('.ca-botmove button').find((b) => b.textContent === 'Cancel move'), 5000, 'pending move');
+  check('names the destination', q('.ca-botmove').textContent.includes('Mac mini'));
+  cancel.click();
+  await until(() => !q('.ca-botmove'), 5000, 'cancelled');
+  const requests = sent('cancel_bot_move');
+  check('only cancels the displayed move', requests.length === 1 && requests[0].ticket === 'transfer-1' && requests[0].bot === commits[0].bot);
   done();
 })().catch(stopped);

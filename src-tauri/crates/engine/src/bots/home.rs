@@ -9,6 +9,7 @@ use crate::{actions, config::{self, Config}, engine::Handle, model::Board, peerf
 use anyhow::{anyhow, bail, ensure, Result};
 use codealong_peer::api;
 use serde::{Deserialize, Serialize};
+use std::{path::PathBuf, sync::{Arc, Mutex}, time::SystemTime};
 use std::{collections::{BTreeMap, BTreeSet, HashSet}, path::Path, sync::atomic::{AtomicBool, Ordering}};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -59,11 +60,12 @@ pub(crate) struct Request {
 enum Action {
     Check(Offer, Choice),
     Accept { ticket: String, bundle: Box<Bundle> },
+    Cancel { ticket: String },
     Schedules { bot: String, save: Option<Schedule> },
 }
 
 #[derive(Serialize, Deserialize)]
-enum Receipt { Installed, Refused(String) }
+enum Receipt { Installed, Installing, Refused(String) }
 
 fn ask<T: serde::de::DeserializeOwned>(peers: &Peers, device: &str, action: Action) -> Result<T> {
     let request = Request { device: String::new(), action };
@@ -81,6 +83,7 @@ pub(crate) fn answer(engine: &Handle, request: Request) -> Result<serde_json::Va
             let reply = accept(&dir, &board, &cfg, &request.device, &ticket, &bundle, |id, face| engine.bot_face(id, face))?;
             Ok(serde_json::to_value(reply)?)
         }
+        Action::Cancel { ticket } => Ok(serde_json::to_value(refuse(&dir, &request.device, &ticket)?)?),
         Action::Schedules { bot, save } => {
             let item = board.bots.iter().find(|b| b.bot.id == bot).ok_or_else(|| anyhow!("The bot is no longer here."))?;
             let _guard = lock(&dir)?;
@@ -145,14 +148,90 @@ struct Outgoing {
     offer: Offer,
     updated: i64,
     frozen: bool,
+    #[serde(default)]
+    cancelling: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct PendingMove {
+    pub ticket: String,
+    pub device: String,
+    pub cancelling: bool,
+}
+
+pub(crate) fn pending(peers: &Peers, id: &str) -> Result<Option<PendingMove>> {
+    let j = read(&config::support_dir())?;
+    Ok(j.out.filter(|o| o.offer.bot.id == id).map(|o| PendingMove {
+        device: peers.name(&o.device), ticket: o.ticket, cancelling: o.cancelling,
+    }))
+}
+
+// Before sealing nothing could have left. After that, remember the cancellation even
+// across a restart and ask the other machine first. Its receipt decides which home runs.
+pub(crate) fn cancel(dir: &Path, bot: &str, ticket: Option<&str>) -> Result<String> {
+    let _guard = lock(dir)?;
+    let mut j = read(dir)?;
+    let out = j.out.as_mut().filter(|o| {
+        ticket.is_none_or(|t| t == o.ticket) && (super::File { bots: vec![o.offer.bot.clone()] }).find(bot).is_some()
+    }).ok_or_else(|| anyhow!("There’s no matching move in progress here."))?;
+    let message = if out.frozen {
+        out.cancelling = true;
+        "Cancellation requested. Waiting for the other machine to confirm whether it already moved."
+    } else {
+        j.out = None;
+        "Move cancelled. The bot stayed here."
+    };
+    save(dir, &j)?;
+    schedules::runner::poke();
+    Ok(message.into())
+}
+
+fn refuse(dir: &Path, device: &str, ticket: &str) -> Result<Receipt> {
+    let _guard = lock(dir)?;
+    let mut j = read(dir)?;
+    let key = format!("{device}/{ticket}");
+    if j.received.contains(&key) { return Ok(Receipt::Installed) }
+    if j.installing.as_ref().is_some_and(|(k, ..)| k == &key) { return Ok(Receipt::Installing) }
+    let why = j.refused.entry(key).or_insert_with(|| "Move cancelled.".into()).clone();
+    save(dir, &j)?;
+    Ok(Receipt::Refused(why))
 }
 
 fn read(dir: &Path) -> Result<Journal> {
     Ok(store::read(&dir.join(FILE), "bot moves")?.unwrap_or_default())
 }
 
+// Publishing and checking for work happen much more often than a transfer. Keep completed
+// receipts for late deliveries, but parse them only once per change on these hot paths.
+// All decisions that change state still read directly from disk under the journal lock.
+struct Cached {
+    path: PathBuf,
+    modified: SystemTime,
+    size: u64,
+    journal: Arc<Journal>,
+}
+
+static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
+
+fn snapshot(dir: &Path) -> Option<Arc<Journal>> {
+    let path = dir.join(FILE);
+    let meta = path.metadata().ok()?;
+    let modified = meta.modified().ok()?;
+    let size = meta.len();
+    let mut slot = CACHE.lock().ok()?;
+    if let Some(c) = &*slot {
+        if c.path == path && c.modified == modified && c.size == size { return Some(c.journal.clone()) }
+    }
+    let journal = Arc::new(read(dir).ok()?);
+    *slot = Some(Cached { path, modified, size, journal: journal.clone() });
+    Some(journal)
+}
+
 fn save(dir: &Path, journal: &Journal) -> Result<()> {
-    store::write_private_synced(&dir.join(FILE), serde_json::to_vec(journal)?)
+    store::write_private_synced(&dir.join(FILE), serde_json::to_vec(journal)?)?;
+    if let Ok(mut slot) = CACHE.lock() { *slot = None; }
+    Ok(())
 }
 
 pub(crate) fn lock(dir: &Path) -> Result<store::Lock> {
@@ -205,8 +284,14 @@ pub(crate) fn schedule_edit(dir: &Path, op: &schedules::Op) -> Result<store::Loc
             &schedule.id
         }
         Remove { id } | Pause { id, .. } | Run { id } | Fresh { id } | Fire { id, .. } | SendWaiting { id } | DropWaiting { id } => id,
-        Orchestrate { .. } => {
-            ensure!(j.out.is_none() && j.installing.is_none(), "Finish the bot move first.");
+        Orchestrate { bot, project, .. } => {
+            use schedules::orchestrate::{find, Orchestrates};
+            if let Some(name) = bot {
+                if let Some(b) = super::load_in(dir)?.find(name) { allowed(&j, &b.id)?; }
+            }
+            if let Some(watch) = find(&schedules::load_in(dir)?, &Orchestrates::of(project.as_deref())) {
+                allowed(&j, &watch.id)?;
+            }
             return Ok(guard);
         }
     };
@@ -238,7 +323,7 @@ pub(crate) fn request(engine: &Handle, peers: &Peers, choice: Choice) -> Result<
     ensure!(super::load_in(&dir)?.find(&offer.bot.id) == Some(&offer.bot), "Bot settings changed. Try again.");
     let mut mapped = offer.mapped(&plan);
     if mapped.bot.helper_device == d.key { mapped.bot.helper_device.clear(); }
-    journal.out = Some(Outgoing { ticket: crate::start::new_session_id(), device: d.short.clone(), from: view.me.short, offer: mapped, updated: offer.bot.updated_at, frozen: false });
+    journal.out = Some(Outgoing { ticket: crate::start::new_session_id(), device: d.short.clone(), from: view.me.short, offer: mapped, updated: offer.bot.updated_at, frozen: false, cancelling: false });
     save(&dir, &journal)?;
     plan.pending = true;
     schedules::runner::poke();
@@ -293,9 +378,9 @@ static SENDING: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn tick(engine: &Handle, peers: &Peers, busy: &HashSet<String>) {
     let dir = config::support_dir();
-    if !dir.join(FILE).exists() || SENDING.load(Ordering::Relaxed) { return }
-    let Ok(j) = read(&dir) else { return };
-    let ready = j.out.filter(|o| !o.offer.ids().iter().any(|id| busy.contains(id)));
+    if SENDING.load(Ordering::Relaxed) { return }
+    let Some(j) = snapshot(&dir) else { return };
+    let ready = j.out.as_ref().filter(|o| !o.offer.ids().iter().any(|id| busy.contains(id))).cloned();
     if ready.is_none() && j.helpers.values().all(BTreeMap::is_empty) { return }
     if SENDING.swap(true, Ordering::AcqRel) { return }
     let (engine, peers) = (engine.clone(), peers.clone());
@@ -309,8 +394,8 @@ pub(crate) fn tick(engine: &Handle, peers: &Peers, busy: &HashSet<String>) {
 }
 
 pub(crate) fn carried(dir: &Path, items: &mut [Item]) {
-    if items.is_empty() || !dir.join(FILE).exists() { return }
-    let Ok(j) = read(dir) else { return };
+    if items.is_empty() { return }
+    let Some(j) = snapshot(dir) else { return };
     for item in items {
         if let Some(keys) = j.helpers.get(&item.bot.id) {
             item.carried.extend(keys.keys().cloned());
@@ -336,14 +421,28 @@ fn reports(dir: &Path, board: &Board, view: &crate::peers::DevicesView) -> Resul
     let _guard = lock(dir)?;
     let mut j = read(dir)?;
     let mut changed = false;
+    let online: HashSet<_> = view.devices.iter().filter(|d| d.online && !d.loading).map(|d| d.short.as_str()).collect();
+    let ready = |key: &str| split_remote(key).map_or(!board.loading, |(d, _)| online.contains(d));
+    let sessions: BTreeMap<_, _> = board.lanes.iter().chain(&view.lanes).flat_map(|l| &l.sessions)
+        .map(|s| (s.key.as_str(), s)).collect();
     for (id, keys) in &mut j.helpers {
-        if j.out.as_ref().is_some_and(|o| o.offer.bot.id == *id) || !board.bots.iter().any(|b| b.bot.id == *id) { continue }
+        if keys.is_empty() || j.out.as_ref().is_some_and(|o| o.offer.bot.id == *id) { continue }
+        if !board.bots.iter().any(|b| b.bot.id == *id) {
+            if super::load_in(dir)?.find(id).is_none() { keys.clear(); changed = true; }
+            continue
+        }
+        // An offline or partial feed says nothing about a missing helper. Only forget
+        // it when its home can tell us it has gone, was archived or is now the user's.
+        let before = keys.len();
+        keys.retain(|key, _| !ready(key) || sessions.get(key.as_str()).is_some_and(|s| {
+            !s.archived && !s.helper.as_ref().is_some_and(|h| h.yours || !h.report)
+        }));
+        changed |= keys.len() != before;
         for (key, prompt) in keys {
-            let Some(s) = board.lanes.iter().chain(view.lanes.iter().filter(|l| l.device.as_ref().is_some_and(|d| d.online)))
-                .flat_map(|l| &l.sessions).find(|s| s.key == *key) else { continue };
-            if s.last_prompt_at <= *prompt || s.archived || crate::board::reporting_helper_state(s).is_some() { continue }
-            let own = s.helper.as_ref().is_some_and(|h| h.yours || !h.report);
-            if !own && !board.automation_blocked(key) && s.visitor.is_none() {
+            if !ready(key) { continue }
+            let Some(s) = sessions.get(key.as_str()) else { continue };
+            if s.last_prompt_at <= *prompt || crate::board::reporting_helper_state(s).is_some() { continue }
+            if !board.automation_blocked(key) && s.visitor.is_none() {
                 let note = crate::helpers::Note { helper: key.clone(), title: "Helper".into(), news: crate::helpers::News::Ended };
                 let token = format!("moved:{key}:{}", s.last_prompt_at);
                 schedules::change_runs_in(dir, |r| {
@@ -357,71 +456,101 @@ fn reports(dir: &Path, board: &Board, view: &crate::peers::DevicesView) -> Resul
             changed = true;
         }
     }
-    if changed { save(dir, &j)?; }
+    if changed {
+        j.helpers.retain(|_, keys| !keys.is_empty());
+        save(dir, &j)?;
+    }
     Ok(())
 }
 
-fn send(dir: &Path, engine: &Handle, peers: &Peers, mut out: Outgoing) -> Result<()> {
-    let path = dir.join("bot-move-payload.json");
-    let cfg = config::current()?;
+const PAYLOAD: &str = "bot-move-payload.json";
+
+fn freeze(dir: &Path, engine: &Handle, cfg: &Config, view: &crate::peers::DevicesView, capable: bool, out: &Outgoing) -> Result<bool> {
+    // A destination can disappear during a long turn. Keep accepting posts and allow
+    // a local cancellation until the link is back and the payload is ready to go.
+    if !capable || !view.devices.iter().any(|d| d.short == out.device && d.online && d.remote_control) { return Ok(false) }
+    ensure!(view.me.short == out.from, "This move belongs to another machine.");
     let id = out.offer.bot.id.clone();
-    let view = peers.view();
-    if !out.frozen {
-        let board = engine.board();
-        let Some(item) = board.bots.iter().find(|b| b.bot.id == id) else { bail!("Waiting for the bot to appear.") };
-        if item.starting || item.session.as_ref().and_then(|k| board.session(k)).is_some_and(|(_,s)| crate::automate::in_turn(s) || !s.queued.is_empty()) {
-            return Ok(());
-        }
-        let _guard = lock(dir)?;
-        let mut j = read(dir)?;
-        // A job can have finished writing its new session before the board caught up.
-        let runs = schedules::load_runs_in(dir)?;
-        if runs.of.get(&id).is_some_and(|t| t.thread != item.kept || t.runs.iter().any(|r| r.pending.is_some())) {
-            return Ok(());
-        }
-        ensure!(j.out.as_ref().is_some_and(|o| o.ticket == out.ticket), "This move was replaced.");
-        out.frozen = true;
-        j.out = Some(out.clone());
-        // No request can leave until both the payload and its frozen marker are durable.
-        // The journal lock also covers posts that don't go through a window (helper reports).
-        let packed = (|| -> Result<()> {
-            ensure!(item.bot.updated_at == out.updated && super::load_in(dir)?.find(&id) == Some(&item.bot), "The bot changed. Preview the move again.");
-            // A final scheduled run can have marked a one-off finished during the drain.
-            let latest = transfer::wakes(dir, &id)?;
-            ensure!(latest.len() == out.offer.wakes.len(), "The schedules changed. Preview the move again.");
-            for wake in &mut out.offer.wakes {
-                let current = latest.iter().find(|s| s.id == wake.id).ok_or_else(|| anyhow!("A schedule changed. Preview the move again."))?;
-                wake.updated_at = current.updated_at;
-                wake.finished_at = current.finished_at;
-            }
-            super::voice::before_move(engine, dir, &board, item)?;
-            let helpers = helper_keys(&board, &view, item, &out.device, j.helpers.get(&id));
-            let bundle = Bundle::pack(dir, out.offer.clone(), item, &cfg, &out.from, &out.device, helpers)?;
-            store::write_private_synced(&path, serde_json::to_vec(&bundle)?)?;
-            Ok(())
-        })();
-        if let Err(e) = packed {
-            j.out = None;
-            save(dir, &j)?;
-            return Err(e);
-        }
-        save(dir, &j)?;
+    let board = engine.board();
+    let Some(item) = board.bots.iter().find(|b| b.bot.id == id) else { bail!("Waiting for the bot to appear.") };
+    if item.starting || item.session.as_ref().and_then(|k| board.session(k)).is_some_and(|(_,s)| crate::automate::in_turn(s) || !s.queued.is_empty()) {
+        return Ok(false);
     }
-    let bundle: Bundle = store::read(&path, "a bot move")?.ok_or_else(|| anyhow!("Missing the saved transfer."))?;
-    ensure!(bundle.offer.bot.id == id && view.me.short == out.from, "This transfer belongs to another bot or machine.");
-    let action = Action::Accept { ticket: out.ticket.clone(), bundle: Box::new(bundle) };
-    let receipt: Receipt = ask(peers, &out.device, action).map_err(|e| anyhow!("Waiting for {} to confirm the move. Will retry. {e}", peers.name(&out.device)))?;
     let _guard = lock(dir)?;
     let mut j = read(dir)?;
-    ensure!(j.out.as_ref().is_some_and(|o| o.ticket == out.ticket), "This move was replaced.");
-    if let Receipt::Refused(why) = receipt {
+    // A job can have finished writing its new session before the board caught up.
+    let runs = schedules::load_runs_in(dir)?;
+    if runs.of.get(&id).is_some_and(|t| t.thread != item.kept || t.runs.iter().any(|r| r.pending.is_some())) {
+        return Ok(false);
+    }
+    if !j.out.as_ref().is_some_and(|o| o.ticket == out.ticket && !o.frozen) { return Ok(false) }
+    let mut out = out.clone();
+    // No request can leave until both the payload and its frozen marker are durable.
+    // The journal lock also covers posts that don't go through a window (helper reports).
+    let packed = (|| -> Result<()> {
+        ensure!(item.bot.updated_at == out.updated && super::load_in(dir)?.find(&id) == Some(&item.bot), "The bot changed. Preview the move again.");
+        // A final scheduled run can have marked a one-off finished during the drain.
+        let latest = transfer::wakes(dir, &id)?;
+        ensure!(latest.len() == out.offer.wakes.len(), "The schedules changed. Preview the move again.");
+        for wake in &mut out.offer.wakes {
+            let current = latest.iter().find(|s| s.id == wake.id).ok_or_else(|| anyhow!("A schedule changed. Preview the move again."))?;
+            wake.updated_at = current.updated_at;
+            wake.finished_at = current.finished_at;
+        }
+        super::voice::before_move(engine, dir, &board, item)?;
+        let helpers = helper_keys(&board, view, item, &out.device, j.helpers.get(&id));
+        let bundle = Bundle::pack(dir, out.offer.clone(), item, cfg, &out.from, &out.device, helpers)?;
+        store::write_private_synced(&dir.join(PAYLOAD), serde_json::to_vec(&bundle)?)?;
+        Ok(())
+    })();
+    if let Err(e) = packed {
         j.out = None;
         save(dir, &j)?;
-        std::fs::remove_file(&path)?;
-        bail!("The bot stayed here. {why}");
+        return Err(e);
     }
-    finish(dir, &mut j, &out)?;
-    std::fs::remove_file(path)?;
+    out.frozen = true;
+    j.out = Some(out);
+    save(dir, &j)?;
+    Ok(true)
+}
+
+fn send(dir: &Path, engine: &Handle, peers: &Peers, out: Outgoing) -> Result<()> {
+    let view = peers.view();
+    let capable = peers.knows(&out.device, codealong_peer::proto::BOT_HOME) == Some(true);
+    if !out.frozen && !freeze(dir, engine, config::current()?.as_ref(), &view, capable, &out)? { return Ok(()) }
+    ensure!(view.me.short == out.from, "This transfer belongs to another machine.");
+    let request = |action| -> Result<Receipt> {
+        ask(peers, &out.device, action).map_err(|e| anyhow!("Waiting for {} to confirm the move. Will retry. {e}", peers.name(&out.device)))
+    };
+    if out.cancelling {
+        let receipt = request(Action::Cancel { ticket: out.ticket.clone() })?;
+        // A partial install has committed to finishing. Retry the same payload below.
+        if !matches!(receipt, Receipt::Installing) { return settle(dir, &out, receipt) }
+    }
+    let bundle: Bundle = store::read(&dir.join(PAYLOAD), "a bot move")?.ok_or_else(|| anyhow!("Missing the saved transfer."))?;
+    ensure!(bundle.offer.bot.id == out.offer.bot.id, "This transfer belongs to another bot.");
+    let receipt = request(Action::Accept { ticket: out.ticket.clone(), bundle: Box::new(bundle) })?;
+    settle(dir, &out, receipt)
+}
+
+fn settle(dir: &Path, out: &Outgoing, receipt: Receipt) -> Result<()> {
+    let _guard = lock(dir)?;
+    let mut j = read(dir)?;
+    let Some(current) = j.out.as_ref().filter(|o| o.ticket == out.ticket && o.frozen) else { return Ok(()) };
+    match receipt {
+        Receipt::Installed => finish(dir, &mut j, out)?,
+        Receipt::Installing => bail!("Waiting for installation to finish."),
+        Receipt::Refused(why) => {
+            let cancelled = current.cancelling;
+            j.out = None;
+            save(dir, &j)?;
+            std::fs::remove_file(dir.join(PAYLOAD))?;
+            schedules::runner::poke();
+            if !cancelled { bail!("The bot stayed here. {why}"); }
+            return Ok(());
+        }
+    }
+    std::fs::remove_file(dir.join(PAYLOAD))?;
     Ok(())
 }
 
@@ -478,13 +607,113 @@ mod tests {
         (board, bundle)
     }
 
+    fn draining(dir: &Path, bundle: &Bundle) -> (Outgoing, crate::peers::DevicesView) {
+        let out = Outgoing { ticket: "move".into(), device: "mini".into(), from: "book".into(),
+            offer: bundle.offer.clone(), updated: bundle.offer.bot.updated_at, frozen: false, cancelling: false };
+        save(dir, &Journal { out: Some(out.clone()), ..Default::default() }).unwrap();
+        let mut view = crate::peers::DevicesView::default();
+        view.me.short = "book".into();
+        view.devices.push(crate::peers::DeviceView { short: "mini".into(), online: true, remote_control: true, ..Default::default() });
+        (out, view)
+    }
+
+    #[test]
+    fn a_move_drains_only_its_own_work_and_can_be_cancelled_locally_before_it_leaves() {
+        let dir = scratch("move-drain");
+        let cfg = bots::tests::atlas();
+        let (mut board, bundle) = example(&dir, &cfg);
+        let (out, mut view) = draining(&dir, &bundle);
+        let watch = |bot| schedules::Op::Orchestrate { bot, project: None, account: String::new(), model: None, start: None, send: None };
+        assert!(schedule_edit(&dir, &watch(None)).is_ok());
+        assert!(schedule_edit(&dir, &watch(Some("patrol".into()))).is_err());
+        let engine = Handle::over(board.clone());
+        board.bots[0].starting = true;
+        assert!(!freeze(&dir, &Handle::over(board), &cfg, &view, true, &out).unwrap());
+        assert!(!freeze(&dir, &engine, &cfg, &view, false, &out).unwrap());
+        view.devices[0].remote_control = false;
+        assert!(!freeze(&dir, &engine, &cfg, &view, true, &out).unwrap());
+        view.devices[0].remote_control = true;
+        view.devices[0].online = false;
+        assert!(!freeze(&dir, &engine, &cfg, &view, true, &out).unwrap());
+        assert!(can_post(&dir, "b-1").is_ok());
+        assert!(cancel(&dir, "another", None).is_err());
+        assert!(cancel(&dir, "patrol", Some("old")).is_err());
+        cancel(&dir, "bot:patrol", None).unwrap();
+        assert!(read(&dir).unwrap().out.is_none());
+        view.devices[0].online = true;
+        assert!(!freeze(&dir, &engine, &cfg, &view, true, &out).unwrap());
+        assert!(!dir.join(PAYLOAD).exists());
+        assert!(schedule_edit(&dir, &watch(Some("patrol".into()))).is_ok());
+    }
+
+    #[test]
+    fn cancelling_a_sealed_move_requires_a_receipt_and_a_late_delivery_cannot_undo_it() {
+        let (a, b) = (scratch("move-cancel"), scratch("move-cancel-to"));
+        let cfg = bots::tests::atlas();
+        let (board, bundle) = example(&a, &cfg);
+        let (out, view) = draining(&a, &bundle);
+        assert!(freeze(&a, &Handle::over(board), &cfg, &view, true, &out).unwrap());
+        let payload: Bundle = store::read(&a.join(PAYLOAD), "bundle").unwrap().unwrap();
+        cancel(&a, "b-1", Some("move")).unwrap();
+        assert!(read(&a).unwrap().out.unwrap().cancelling);
+        assert!(can_post(&a, "b-1").is_err());
+        let reply = refuse(&b, "book", "move").unwrap();
+        assert!(matches!(refuse(&b, "book", "move").unwrap(), Receipt::Refused(_)));
+        settle(&a, &out, reply).unwrap();
+        assert!(!a.join(PAYLOAD).exists());
+        assert!(read(&a).unwrap().out.is_none());
+        assert!(can_post(&a, "b-1").is_ok());
+        let late = accept(&b, &Board::default(), &cfg, "book", "move", &payload, |_,_| {}).unwrap();
+        assert!(matches!(late, Receipt::Refused(_)));
+        assert!(bots::load_in(&b).unwrap().bots.is_empty());
+    }
+
+    #[test]
+    fn cancelling_after_a_lost_receipt_finishes_the_move_instead_of_resuming_two_copies() {
+        let (a, b) = (scratch("move-cancel-late"), scratch("move-already-installed"));
+        let cfg = bots::tests::atlas();
+        let (board, bundle) = example(&a, &cfg);
+        let (out, view) = draining(&a, &bundle);
+        assert!(freeze(&a, &Handle::over(board), &cfg, &view, true, &out).unwrap());
+        let payload: Bundle = store::read(&a.join(PAYLOAD), "bundle").unwrap().unwrap();
+        let receipt = accept(&b, &Board::default(), &cfg, "book", "move", &payload, |_,_| {}).unwrap();
+        assert!(matches!(receipt, Receipt::Installed));
+        cancel(&a, "patrol", None).unwrap();
+        settle(&a, &out, refuse(&b, "book", "move").unwrap()).unwrap();
+        assert!(bots::load_in(&a).unwrap().bots.is_empty());
+        assert_eq!(bots::load_in(&b).unwrap().bots.len(), 1);
+        assert!(!a.join(PAYLOAD).exists());
+    }
+
+    #[test]
+    fn a_pack_error_or_a_destination_refusal_releases_the_sender() {
+        let a = scratch("move-unpackable");
+        let cfg = bots::tests::atlas();
+        let (board, bundle) = example(&a, &cfg);
+        let engine = Handle::over(board);
+        let (out, view) = draining(&a, &bundle);
+        let status = a.join("bots/b-1/status.json");
+        store::write_private(&status, b"broken").unwrap();
+        assert!(freeze(&a, &engine, &cfg, &view, true, &out).is_err());
+        assert!(read(&a).unwrap().out.is_none());
+        assert!(can_post(&a, "b-1").is_ok());
+        assert!(!a.join(PAYLOAD).exists());
+        std::fs::remove_file(status).unwrap();
+        let (out, view) = draining(&a, &bundle);
+        assert!(freeze(&a, &engine, &cfg, &view, true, &out).unwrap());
+        assert!(settle(&a, &out, Receipt::Refused("Conflict".into())).is_err());
+        assert!(read(&a).unwrap().out.is_none());
+        assert!(can_post(&a, "b-1").is_ok());
+        assert!(!a.join(PAYLOAD).exists());
+    }
+
     #[test]
     fn move_keeps_watch_cursors_questions_and_queue_and_replays_a_lost_receipt_only_once() {
         let (a, b) = (scratch("move-from"), scratch("move-to"));
         let cfg = bots::tests::atlas();
         let (_, bundle) = example(&a, &cfg);
         let mut j = read(&a).unwrap();
-        let out = Outgoing { ticket: "move".into(), device: "mini".into(), from: "book".into(), offer: bundle.offer.clone(), updated: 0, frozen: false };
+        let out = Outgoing { ticket: "move".into(), device: "mini".into(), from: "book".into(), offer: bundle.offer.clone(), updated: 0, frozen: false, cancelling: false };
         j.out = Some(out.clone());
         save(&a, &j).unwrap();
         assert!(can_post(&a, "b-1").is_ok());
@@ -582,6 +811,7 @@ mod tests {
         save(&b, &j).unwrap();
         store::write_private(&b.join("bots/b-1/notes.md"), b"day one").unwrap();
         assert!(can_post(&b, "b-1").is_err());
+        assert!(matches!(refuse(&b, "book", "part").unwrap(), Receipt::Installing));
         bundle.offer.bot.paused = true;
         let install = |payload: &Bundle| accept(&b, &Board::default(), &cfg, "book", "part", payload, |_,_| {});
         assert!(install(&bundle).is_err());
@@ -612,6 +842,7 @@ mod tests {
         let mut linked = board.lanes.pop().unwrap();
         linked.device = Some(crate::model::DeviceTag { short: "book".into(), name: "Book".into(), color: "blue".into(), online: true, last_seen: None });
         linked.sessions[0].key = "@book:claude:atlas:child".into();
+        view.devices.push(crate::peers::DeviceView { short: "book".into(), online: true, ..Default::default() });
         view.lanes = vec![linked];
         reports(&dir, &board, &view).unwrap();
         assert_eq!(schedules::load_runs_in(&dir).unwrap().fired.len(), 1);
@@ -621,6 +852,18 @@ mod tests {
         assert_eq!(r.fired.len(), 2);
         assert_eq!(r.fired[1].schedule, "b-1");
         assert!(r.fired[1].text.contains("@book:claude:atlas:child"));
+        let mut items = board.bots.clone();
+        carried(&dir, &mut items);
+        assert_eq!(items[0].carried, ["@book:claude:atlas:child"]);
+        view.lanes.clear();
+        for (online, loading) in [(false, false), (true, true), (true, false)] {
+            view.devices[0].online = online;
+            view.devices[0].loading = loading;
+            reports(&dir, &board, &view).unwrap();
+            items[0].carried.clear();
+            carried(&dir, &mut items);
+            assert_eq!(items[0].carried.is_empty(), online && !loading);
+        }
     }
 
     #[test]
