@@ -3,6 +3,7 @@
 //! the two sides can't drift apart:
 //!
 //! - `proto`: the messages, and each side's proof that it holds its device key.
+//! - `sharing`: the smaller public view of one project for other people.
 //! - `feed`: a device's worktrees and sessions as it sends them, and the copy another keeps.
 //! - `model`: the worktrees and sessions themselves, as the board shows them.
 //! - `usage`: an account's plan usage: its limits, how close each is, and who it's signed in as.
@@ -42,6 +43,7 @@ pub mod net;
 pub mod pr;
 pub mod proto;
 pub mod schedules;
+pub mod sharing;
 pub mod side;
 pub mod terminal;
 pub mod usage;

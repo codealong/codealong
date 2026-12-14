@@ -106,6 +106,7 @@ mod orgavatars;
 mod origins;
 mod outbox;
 pub mod peerfeed;
+pub mod sharing;
 pub mod peers;
 pub mod perf;
 mod prasks;
