@@ -28,14 +28,24 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
 pub struct Iroh {
     rt: Arc<Runtime>,
     ep: Endpoint,
+    protocol: &'static [u8],
 }
 
 impl Iroh {
     /// Starts this device's endpoint, on number 0's relays and address lookup.
     pub fn start(key: SecretKey) -> Result<Iroh> {
+        Self::for_protocol(key, ALPN)
+    }
+
+    /// The project endpoint speaks only its own protocol. Old clients can't fall back to linking.
+    pub fn for_projects(key: SecretKey) -> Result<Iroh> {
+        Self::for_protocol(key, b"codealong/project/1")
+    }
+
+    fn for_protocol(key: SecretKey, protocol: &'static [u8]) -> Result<Iroh> {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("iroh").on_thread_start(user_initiated).enable_all().build()?;
-        let ep = rt.block_on(Endpoint::builder(presets::N0).secret_key(key).alpns(vec![ALPN.to_vec()]).bind()).map_err(|e| anyhow!("iroh didn't start: {e}"))?;
-        Ok(Iroh { rt: Arc::new(rt), ep })
+        let ep = rt.block_on(Endpoint::builder(presets::N0).secret_key(key).alpns(vec![protocol.to_vec()]).bind()).map_err(|e| anyhow!("iroh didn't start: {e}"))?;
+        Ok(Iroh { rt: Arc::new(rt), ep, protocol })
     }
 
     /// Waits for another device to connect; None once the endpoint has closed. The connection is
@@ -58,7 +68,7 @@ impl Iroh {
         let rt = self.rt.clone();
         self.rt.block_on(async move {
             tokio::time::timeout(CONNECT_TIMEOUT, async {
-                let conn = self.ep.connect(EndpointAddr::from(key), ALPN).await.map_err(|e| anyhow!("{e}"))?;
+                let conn = self.ep.connect(EndpointAddr::from(key), self.protocol).await.map_err(|e| anyhow!("{e}"))?;
                 let (send, recv) = conn.open_bi().await.map_err(|e| anyhow!("{e}"))?;
                 Ok::<Wire, anyhow::Error>(wire(rt, conn, send, recv))
             })

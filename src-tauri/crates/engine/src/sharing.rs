@@ -1,0 +1,255 @@
+//! Project sharing is independent of personal device links. Only this projection, made from the
+//! local board, may leave the machine. The same function supplies the publisher's preview and the
+//! ids that may be opened. In particular, a visitor or a copied conversation can't confer access
+//! to another project. Files, terminal activity, account names and approval details have no fields
+//! in the public view.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use anyhow::{bail, ensure, Result};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::{boundary, config::Config, decisions, model::{Board, Lane, Session, ELSEWHERE}, peerproto, transcript};
+use codealong_peer::sharing::{ProjectFeed, SharedWorktree, SharedSession, SharedPull, SharedPage, SharedTurn, SharedTask};
+
+/// A project may keep growing through repo patterns. The publisher confirms concrete repos
+/// (and individual folders for lanes without a slug) first. Only new worktrees follow a repo.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct PublishOptions {
+    pub activity: bool,
+    pub titles: bool,
+    pub conversations: bool,
+    pub todos: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Publication {
+    salt: String,
+    project: String,
+    sources: BTreeSet<String>,
+    pub options: PublishOptions,
+}
+
+fn source(l: &Lane) -> String {
+    match &l.repo_slug {
+        Some(slug) => format!("repo:{slug}"),
+        None => format!("path:{}", l.path),
+    }
+}
+
+fn local(l: &Lane, project: &str) -> bool {
+    l.project == project && l.device.is_none() && !l.hidden && !l.chats && !l.starts_chats
+}
+
+fn configured(cfg: &Config, board: &Board, project: &str) -> bool {
+    !board.loading && project != ELSEWHERE && !project.is_empty()
+        && board.project_rules == cfg.projects && cfg.projects.iter().filter(|p| p.name == project).count() == 1
+}
+
+/// Raw session keys and lane paths are kept only here, for the publisher's local actions.
+#[derive(Default)]
+pub struct Projection {
+    pub feed: ProjectFeed,
+    pub keys: BTreeMap<String, String>,
+}
+
+impl Publication {
+    pub fn new(project: &str) -> Self {
+        Self { salt: peerproto::nonce(), project: project.to_owned(), sources: BTreeSet::new(), options: Default::default() }
+    }
+
+    pub fn project(&self) -> &str {
+        &self.project
+    }
+
+    pub fn preview(&self, cfg: &Config, board: &Board, options: PublishOptions) -> Result<Self> {
+        ensure!(configured(cfg, board, &self.project), "Wait for a configured project to finish loading.");
+        let sources = board.lanes.iter().filter(|l| local(l, &self.project)).map(source).collect();
+        Ok(Self { sources, options, ..self.clone() })
+    }
+
+    /// Compare with the preview the person actually approved, including a wildcard match that
+    /// arrived while the sheet was open.
+    pub fn scope(&self) -> String {
+        self.id("scope", &serde_json::to_string(&self.sources).expect("source strings"))
+    }
+
+    fn id(&self, kind: &str, key: &str) -> String {
+        let mut hash = Sha256::new();
+        hash.update(self.salt.as_bytes());
+        hash.update(kind.as_bytes());
+        hash.update(key.as_bytes());
+        data_encoding::HEXLOWER.encode(&hash.finalize()[..16])
+    }
+
+    fn includes(&self, l: &Lane) -> bool {
+        local(l, &self.project) && self.sources.contains(&source(l))
+    }
+
+    pub fn project_view(&self, cfg: &Config, board: &Board) -> Projection {
+        if !self.options.activity || !configured(cfg, board, &self.project) {
+            return Projection::default();
+        }
+        let mut out = Projection::default();
+        let mut outside = BTreeSet::new();
+        let mut inside = BTreeSet::new();
+        for lane in &board.lanes {
+            if self.includes(lane) {
+                inside.insert(&lane.id);
+            } else {
+                outside.extend(lane.sessions.iter().map(|s| &s.key));
+            }
+        }
+        for lane in board.lanes.iter().filter(|l| inside.contains(&l.id)) {
+            let mut sessions = Vec::new();
+            for s in &lane.sessions {
+                if outside.contains(&s.key) || !self.share_session(cfg, board, s) {
+                    continue;
+                }
+                let id = self.id("session", &s.key);
+                out.keys.insert(id.clone(), s.key.clone());
+                sessions.push(SharedSession {
+                    id, status: s.status, at: s.last_activity, title: self.options.titles.then(|| crate::util::clip(&s.title, 180)),
+                    conversation: self.options.conversations,
+                });
+            }
+            out.feed.worktrees.push(SharedWorktree {
+                id: self.id("lane", &lane.id),
+                repo: lane.repo_slug.clone().unwrap_or_else(|| lane.repo.clone()),
+                branch: lane.branch.clone(), sessions,
+                pr: lane.pr.as_ref().map(|p| SharedPull {
+                    number: p.number, state: p.state, passed: p.checks.passed, failed: p.checks.failed, pending: p.checks.pending,
+                }),
+            });
+        }
+        if self.options.todos {
+            let visible: BTreeSet<_> = out.keys.values().collect();
+            out.feed.todos = board.todos.iter().filter(|t| {
+                t.project == self.project && t.archived_at.is_none() && t.worktrees.iter().all(|id| inside.contains(id))
+                    && t.sessions.iter().all(|k| visible.contains(k)) && t.primary.as_ref().is_none_or(|p| visible.contains(&p.session))
+            }).map(|t| SharedTask { id: self.id("todo", &t.id), title: crate::util::clip(&t.title, 180), done: t.done_at.is_some() }).collect();
+        }
+        out
+    }
+
+    fn share_session(&self, cfg: &Config, board: &Board, s: &Session) -> bool {
+        if s.archived || s.origin.is_some() || s.visitor.is_some() || s.bot.is_some() || s.orchestrator.is_some()
+            || !s.watched.is_empty() || boundary::group_of(cfg, &s.account).is_some() || crate::board::started_as_orchestrator(s) {
+            return false;
+        }
+        // Check the actual working folders too. A session can start in one project and move,
+        // or visit a repo that a wildcard just added to this same project.
+        let covered = |cwd: &str| {
+            board.lanes.iter().filter(|l| !l.path.is_empty() && Path::new(cwd).starts_with(&l.path))
+                .max_by_key(|l| l.path.len()).is_some_and(|l| self.includes(l))
+        };
+        covered(&s.cwd) && s.work.iter().all(|p| covered(p))
+            && decisions::session_projects(cfg, &board.lanes, &s.key) == Some(vec![Some(self.project.clone())])
+    }
+
+    /// Read only the named session's own record. The caller never supplies a local session key,
+    /// and no request traverses an origin, the archive, or another machine.
+    pub fn conversation(&self, cfg: &Config, board: &Board, id: &str, before: Option<u64>) -> Result<SharedPage> {
+        let view = self.project_view(cfg, board);
+        if !view.feed.session(id).is_some_and(|s| s.conversation) {
+            bail!("Conversation unavailable.");
+        }
+        let page = transcript::page(board, cfg, &view.keys[id], before, 50).map_err(|_| anyhow::anyhow!("Conversation unavailable."))?;
+        Ok(self.words(id, page))
+    }
+
+    fn words(&self, id: &str, page: transcript::Page) -> SharedPage {
+        let turns = page.items.into_iter().filter(|i| matches!(i.kind, "you" | "agent") && !i.withdrawn && !i.earlier && i.input.is_none() && !i.shell)
+            .map(|i| SharedTurn {
+                id: self.id("turn", &format!("{id}.{}.{}.{}", i.cursor, i.n, i.text)),
+                at: i.at, agent: i.kind == "agent", text: crate::util::truncate(&i.text, 16384),
+            }).collect();
+        SharedPage { turns, before: page.before }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::{lane, session};
+    use crate::todos::Todo;
+
+    fn example() -> (Config, Board, Publication) {
+        let cfg = Config { projects: vec![serde_json::from_str(r#"{"name":"P","repos":["github.com/test/*"]}"#).unwrap()], ..Config::default() };
+        let mut l = lane("/r", vec![session("private-key")]);
+        l.repo_slug = Some("test/r".into());
+        l.sessions[0].excerpt = Some("customer details".into());
+        let b = Board { project_rules: cfg.projects.clone(), lanes: vec![l], ..Board::default() };
+        let p = Publication::new("P").preview(&cfg, &b, PublishOptions { activity: true, ..Default::default() }).unwrap();
+        (cfg, b, p)
+    }
+
+    #[test]
+    fn metadata_is_an_allowlist_with_private_project_specific_ids() {
+        let (cfg, b, p) = example();
+        let v = p.project_view(&cfg, &b);
+        let json = serde_json::to_string(&v.feed).unwrap();
+        for term in ["private-key", "customer", "account", "title\":\"", "cwd", "path", "terminal"] {
+            assert!(!json.contains(term), "{json}");
+        }
+        assert_eq!(v.keys.len(), 1);
+        assert_eq!(p.project_view(&cfg, &b).feed, v.feed);
+        let other = Publication::new("P").preview(&cfg, &b, p.options.clone()).unwrap();
+        assert_ne!(other.project_view(&cfg, &b).keys, v.keys);
+        assert!(p.conversation(&cfg, &b, v.keys.keys().next().unwrap(), None).is_err());
+        assert_eq!(Publication::new("P").project_view(&cfg, &b).feed, ProjectFeed::default());
+    }
+
+    #[test]
+    fn an_approved_repo_grows_worktrees_but_a_wildcard_cannot_grow_the_grant() {
+        let (cfg, mut b, p) = example();
+        let mut added = lane("/new", vec![]);
+        added.repo_slug = Some("test/new".into());
+        b.lanes.push(added);
+        b.lanes.push(Lane { repo_slug: Some("test/r".into()), ..lane("/second", vec![]) });
+        let v = p.project_view(&cfg, &b);
+        assert_eq!(v.feed.worktrees.len(), 2);
+        assert!(v.feed.worktrees.iter().all(|w| w.repo == "test/r"));
+        assert_ne!(p.preview(&cfg, &b, p.options.clone()).unwrap().scope(), p.scope());
+        b.lanes[0].sessions[0].work.push("/new/src".into());
+        assert!(p.project_view(&cfg, &b).keys.is_empty());
+        b.project_rules.clear();
+        assert!(p.project_view(&cfg, &b).feed.worktrees.is_empty());
+    }
+
+    #[test]
+    fn visits_boundary_accounts_and_cross_project_todos_do_not_travel() {
+        let (mut cfg, mut b, mut p) = example();
+        p.options = PublishOptions { activity: true, titles: true, conversations: true, todos: true };
+        b.todos.push(Todo { project: "P".into(), sessions: vec!["private-key".into()], ..Todo::default() });
+        assert_eq!(p.project_view(&cfg, &b).feed.todos.len(), 1);
+        let mut visit = lane("/q", vec![Session { visitor: Some("worked here".into()), ..session("private-key") }]);
+        visit.project = "Q".into();
+        b.lanes.push(visit);
+        assert!(p.project_view(&cfg, &b).keys.is_empty());
+        assert!(p.project_view(&cfg, &b).feed.todos.is_empty());
+        b.lanes.pop();
+        let account = &b.lanes[0].sessions[0].account;
+        cfg.routing.groups.push(serde_json::from_value(serde_json::json!({"name":"protected", "boundary":true, "members":[{"account":account}]})).unwrap());
+        assert!(p.project_view(&cfg, &b).keys.is_empty());
+    }
+
+    #[test]
+    fn conversations_keep_only_messages_and_anchors_change_if_text_is_rewritten() {
+        let p = Publication::new("P");
+        let page = |text| transcript::Page {
+            items: vec![transcript::item(1, "tool", "private"), transcript::item(2, "agent", text),
+                transcript::Item { input: Some("command".into()), ..transcript::item(3, "you", "command output") },
+                transcript::Item { withdrawn: true, ..transcript::item(3, "you", "private") },
+                transcript::Item { earlier: true, ..transcript::item(4, "agent", "private") }],
+            before: Some(1), after: 10,
+        };
+        let first = p.words("s", page("a\nb"));
+        assert_eq!(first.turns.len(), 1);
+        assert_eq!(first.turns[0].text, "a\nb");
+        assert_ne!(first.turns[0].id, p.words("s", page("next")).turns[0].id);
+    }
+}
