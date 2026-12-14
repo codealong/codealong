@@ -46,6 +46,74 @@ const waiting = (over: Partial<Session> = {}): Session =>
     ...over,
   });
 
+describe('Reading a hosted tool call before allowing it', () => {
+  const code = "const app = await cua.getApp('Atlas')\n  await app.getState()";
+  const title = 'Finding the export menu in Atlas';
+  const request = { server: 'cua_repl', tool: 'js', arguments: { code, title } };
+  const input = JSON.stringify(request, null, 2);
+  const pending: Pending = { id: 'call-export', label: 'cua_repl: js', input, cannot: null, always: true };
+
+  async function show(over: Partial<Pending> = {}) {
+    engine.answer('session_pending', () => ({ ...pending, ...over }));
+    engine.answer('session_way', () => ({ kind: 'hosted' }));
+    const reply = renderReply(waiting({ hosted: true }), 'Mac mini');
+    await settle();
+    await settle();
+    return reply;
+  }
+
+  it('leads with the description and exact code, keeps the tool visible and lets you inspect the original request', async () => {
+    const { host, unmount } = await show();
+    const label = host.querySelector('.ca-approval-label');
+    expect(label?.textContent).toBe(title + ' ' + pending.label);
+    const body = () => host.querySelector('.ca-approval-input')?.textContent;
+    expect(body()).toBe(code);
+    const toggle = host.querySelector<HTMLButtonElement>('.ca-approval-head button')!;
+    expect(toggle.textContent).toBe('Show JSON');
+    act(() => toggle.click());
+    expect(body()).toBe(input);
+    expect(toggle.textContent).toBe('Show code');
+    act(() => toggle.click());
+    expect(body()).toBe(code);
+    expect(engine.sent('session_answer')).toHaveLength(0);
+    engine.answer('session_answer', () => 'Allowed once.');
+    const allow = host.querySelector<HTMLButtonElement>('.is-approval .ca-composer-foot .ca-btn--primary')!;
+    act(() => allow.click());
+    await settle();
+    expect(engine.sent('session_answer')).toMatchObject([{ id: pending.id, answer: 'allow' }]);
+    unmount();
+  });
+
+  it('shows a timeout and keeps the title literal even when the call has to be answered elsewhere', async () => {
+    const literal = 'Read <b>Atlas</b>';
+    const { host, unmount } = await show({
+      cannot: 'Answer on the other device.',
+      input: JSON.stringify({ ...request, arguments: { title: literal, code, timeout_ms: 12000 } }),
+    });
+    expect(host.querySelector('.ca-approval-label')?.textContent).toContain(literal);
+    expect(host.querySelector('.ca-approval-tool')?.textContent).toContain('12000 ms timeout');
+    expect(host.querySelector('.ca-approval-input')?.textContent).toBe(code);
+    expect(host.querySelector('.is-approval .ca-composer-foot button')).toBeNull();
+    unmount();
+  });
+
+  it.each([
+    '{unfinished',
+    JSON.stringify({ ...request, tool: 'other' }),
+    JSON.stringify({ ...request, extra: true }),
+    JSON.stringify({ ...request, arguments: { code, title, target: 'alternate' } }),
+    JSON.stringify({ ...request, arguments: { title } }),
+    JSON.stringify({ ...request, arguments: { title: ' ', code } }),
+    JSON.stringify({ ...request, arguments: { title, code, timeout_ms: 'unknown' } }),
+  ])('leaves the full input visible for %s', async (input) => {
+    const { host, unmount } = await show({ input });
+    expect(host.querySelector('.ca-approval-label')?.textContent).toBe(pending.label);
+    expect(host.querySelector('.ca-approval-input')?.textContent).toBe(input);
+    expect(host.querySelector('.ca-approval-head button')).toBeNull();
+    unmount();
+  });
+});
+
 describe('Reply approval box on another device', () => {
   it('shows the remote device name without a broken local terminal button when pending is null', async () => {
     engine.answer('session_pending', () => null);

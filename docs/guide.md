@@ -1342,6 +1342,11 @@ don't say, so their sessions have none.
 
 #### Approvals and questions
 
+When an MCP tool asks to run code in a session Codealong runs, the approval card shows the
+agent’s description, the tool name and the exact code. **Show JSON** reveals the full request
+and **Show code** switches back. You can copy either view. If the request has no description
+or carries arguments beyond the title, code and optional timeout, the card shows it in full.
+
 When a session waits on you to allow a tool call, the call shows just above the box, in a tinted
 card as wide as it, with Allow (⌘⏎) and Deny (⌘⌫, with nothing written in the box, and the
 session stays shown so you can say what to do

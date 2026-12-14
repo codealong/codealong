@@ -377,6 +377,20 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.ca-approval-label.is-code {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: var(--space-2);
+}
+.ca-approval-label.is-code bdi {
+  max-height: 4lh;
+  overflow: auto;
+}
+.ca-approval-tool {
+  color: var(--ink-2);
+  font: var(--type-code);
+}
 
 .ca-approval-input {
   margin: 0;
