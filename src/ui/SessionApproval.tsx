@@ -295,7 +295,9 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
               <FoldQuestions folded={false} onFold={fold} />
             </div>
             <SuggestionNote suggestions={picked} note={pickedNote} />
-            <QuestionList questions={pending.questions} suggested={picked?.picks} why={picked?.why} />
+            <ImagesFrom.Provider value={shortOf(s.key)}>
+              <QuestionList questions={pending.questions} suggested={picked?.picks} why={picked?.why} />
+            </ImagesFrom.Provider>
             <HeldMessages session={s} held={heldList} busy={busy} onDiscard={discardHeld} />
             <div className="ca-composer-foot">
               <span className="ca-composer-note" title={remoteWhere ? pending.cannot : undefined}>
@@ -702,20 +704,23 @@ function Questions({ session, questions, held, onUseHeld, onDiscardHeld, draft, 
   return (
     <div className="ca-composer is-approval is-questions">
       {form?.says && <Plan session={form.session} text={form.says} />}
-      <QuestionSteps
-        questions={questions}
-        picks={p}
-        busy={busy}
-        choicesOnly={exiting || dialog}
-        suggested={suggested}
-        tools={
-          <>
-            {suggesting && suggested && onDismissSuggested && <SuggestedPicks suggestions={suggested} note={pickNote} onDismiss={onDismissSuggested} />}
-            <FoldQuestions folded={false} onFold={onFold} />
-          </>
-        }
-        onAnswer={() => answerRef.current(true)}
-      />
+      {/* A question's words are Markdown: the files they name are on the session's device. */}
+      <ImagesFrom.Provider value={shortOf(session.key)}>
+        <QuestionSteps
+          questions={questions}
+          picks={p}
+          busy={busy}
+          choicesOnly={exiting || dialog}
+          suggested={suggested}
+          tools={
+            <>
+              {suggesting && suggested && onDismissSuggested && <SuggestedPicks suggestions={suggested} note={pickNote} onDismiss={onDismissSuggested} />}
+              <FoldQuestions folded={false} onFold={onFold} />
+            </>
+          }
+          onAnswer={() => answerRef.current(true)}
+        />
+      </ImagesFrom.Provider>
       {suggesting && <SuggestionNote suggestions={suggested} note={pickNote} />}
       <HeldMessages session={session} held={held} busy={busy} onUseAsAnswer={onUseHeld} onDiscard={onDiscardHeld} />
       <div className="ca-composer-foot">

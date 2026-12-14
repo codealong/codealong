@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
-import { act, engine } from '../testing/dom';
+import { act, engine, settle } from '../testing/dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
-import type { Question } from '../types';
+import * as fx from '../testing/fixtures';
+import type { Pending, Question, Session, TranscriptItem } from '../types';
+import { RewindDialog } from './EditFrom';
 import { QuestionList, QuestionSteps, useQuestionPicks } from './QuestionList';
+import { Approval } from './SessionApproval';
 
 let root: Root | null = null;
 let host: HTMLDivElement | null = null;
@@ -87,5 +90,57 @@ describe('a choice to pick', () => {
     act(() => (list as HTMLElement).click());
     expect(list.getAttribute('aria-checked')).toBe('true');
     expect(engine.sent('session_answer')).toHaveLength(0);
+  });
+});
+
+// A question's words are Markdown, whose full paths written as code open their file once the
+// engine says it's there. A session on another device names files on that device: nothing is
+// looked up on this one, in the box that answers it, the one that shows it answered elsewhere, or
+// Rewind's.
+describe('a path in a question', () => {
+  const asking = (path: string): Question => ({ question: `Sign off \`${path}\` as rendered?`, options: [{ label: 'Yes' }, { label: 'Not yet' }] });
+  const pending = (q: Question, cannot: string | null = null): Pending => ({ id: 'ask-path', label: `Asks you · ${q.question}`, input: null, cannot, questions: [q] }) as Pending;
+  const looked = (path: string) => engine.sent('path_kinds').some((a) => (a.paths as string[]).includes(path));
+  const approval = (s: Session) => <Approval session={s} terminal="Ghostty" onOpen={() => {}} />;
+
+  it('is looked up for a session on this Mac', async () => {
+    const path = '/Users/me/projects/northwind-app/report-local.pdf';
+    engine.answer('session_pending', () => pending(asking(path)));
+    engine.answer('path_kinds', (a: { paths: string[] }) => a.paths.map(() => 'file'));
+    const el = mount(approval(fx.session({ key: 'claude:claude:local-ask', status: 'needs' })));
+    await settle();
+    await settle();
+    expect(el.querySelector('.ca-question-text code')?.textContent).toBe(path);
+    expect(looked(path)).toBe(true);
+  });
+
+  it('isn’t, for a session on another device, in the box that answers it', async () => {
+    const path = '/Users/me/projects/northwind-app/report-away.pdf';
+    engine.answer('session_pending', () => pending(asking(path)));
+    const el = mount(approval(fx.session({ key: '@kestrel:claude:claude:away-ask', status: 'needs' })));
+    await settle();
+    await settle();
+    expect(el.querySelector('.ca-question-text code')?.textContent).toBe(path);
+    expect(looked(path)).toBe(false);
+  });
+
+  it('isn’t, for a session on another device, in the list answered where it runs', async () => {
+    const path = '/Users/me/projects/northwind-app/report-elsewhere.pdf';
+    engine.answer('session_pending', () => pending(asking(path), 'Answer it in its terminal'));
+    const el = mount(approval(fx.session({ key: '@kestrel:claude:claude:elsewhere-ask', status: 'needs' })));
+    await settle();
+    await settle();
+    expect(el.querySelector('.ca-questions .ca-question-text code')?.textContent).toBe(path);
+    expect(looked(path)).toBe(false);
+  });
+
+  it('isn’t, for a session on another device, in Rewind', async () => {
+    const path = '/Users/me/projects/northwind-app/report-rewind.pdf';
+    const s = fx.session({ key: '@kestrel:claude:claude:rewind-ask' });
+    const answered: TranscriptItem = { at: 1, kind: 'result', text: 'Yes', cursor: 10, n: 0, failed: false, answers: { [asking(path).question]: ['Yes'] } };
+    mount(<RewindDialog session={s} answered={answered} questions={[asking(path)]} onRewind={() => {}} onClose={() => {}} />);
+    await settle();
+    expect(document.querySelector('.ca-question-text code')?.textContent).toBe(path);
+    expect(looked(path)).toBe(false);
   });
 });
