@@ -204,7 +204,7 @@ impl BotAsk {
         let (questions, text) = if !e.questions.is_empty() {
             (e.questions.clone(), e.text.clone())
         } else {
-            let options = e.choices.iter().map(|label| api::Choice { label: label.clone(), description: None, recommended: false }).collect();
+            let options = e.choices.iter().map(|label| api::Choice { label: label.clone(), description: None, recommended: false, preview: None }).collect();
             (vec![api::Question { question: e.text.clone(), header: None, options, multi_select: false, form: None }], String::new())
         };
         let question = questions

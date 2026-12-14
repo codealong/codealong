@@ -80,8 +80,8 @@ fn assumed(worktree: &str) -> Dialog {
         title: TITLE.into(),
         says: format!("Claude Code asks whether to keep its worktree, {name}, before it exits: removing it would lose something, which its terminal says."),
         choices: vec![
-            Choice { label: KEEP.into(), description: Some(format!("Stays at {worktree}")), recommended: false },
-            Choice { label: "Remove worktree".into(), description: Some("Its folder and branch are deleted, with what's only there.".into()), recommended: false },
+            Choice { label: KEEP.into(), description: Some(format!("Stays at {worktree}")), recommended: false, preview: None },
+            Choice { label: "Remove worktree".into(), description: Some("Its folder and branch are deleted, with what's only there.".into()), recommended: false, preview: None },
         ],
         on: 0,
     }
@@ -247,8 +247,8 @@ mod tests {
         assert_eq!(
             d.choices,
             [
-                Choice { label: "Keep worktree".into(), description: Some("Stays at /Users/me/projects/northwind-app/.claude/worktrees/kestrel".into()), recommended: false },
-                Choice { label: "Remove worktree".into(), description: Some("All changes and commits will be lost.".into()), recommended: false },
+                Choice { label: "Keep worktree".into(), description: Some("Stays at /Users/me/projects/northwind-app/.claude/worktrees/kestrel".into()), recommended: false, preview: None },
+                Choice { label: "Remove worktree".into(), description: Some("All changes and commits will be lost.".into()), recommended: false, preview: None },
             ]
         );
     }
@@ -298,7 +298,7 @@ mod tests {
         let tmux = "Exiting worktree session\nThis session was named \"atlas\". Keep the worktree to resume it later, or remove it to clean up.\n❯ 1. Keep worktree and tmux session  Stays at /w. Reattach with: tmux attach -t atlas\n  2. Keep worktree, end tmux session  Keeps worktree at /w, ends tmux session.\n  3. Remove worktree and tmux session  Clean up the worktree directory.\nEnter to confirm · Esc to cancel";
         assert_eq!(keeps(&read(tmux).unwrap(), "/w"), None);
         // A dialog that offers no Keep is left alone.
-        let other = Dialog { choices: vec![Choice { label: "Remove worktree".into(), description: None, recommended: false }], ..read(SCREEN).unwrap() };
+        let other = Dialog { choices: vec![Choice { label: "Remove worktree".into(), description: None, recommended: false, preview: None }], ..read(SCREEN).unwrap() };
         assert_eq!(keeps(&other, own), None);
     }
 

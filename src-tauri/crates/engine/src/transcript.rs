@@ -1570,7 +1570,7 @@ mod tests {
             questions: vec![crate::harness::Question {
                 question: "Continue?".into(),
                 header: Some("Check".into()),
-                options: vec![codealong_peer::api::Choice { label: "Yes".into(), description: Some("Proceed".into()), recommended: false }],
+                options: vec![codealong_peer::api::Choice { label: "Yes".into(), description: Some("Proceed".into()), recommended: false, preview: None }],
                 multi_select: true,
                 form: None,
             }],

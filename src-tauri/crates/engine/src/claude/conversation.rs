@@ -577,16 +577,19 @@ fn file_of(name: &str, input: &Value, cwd: &str) -> Option<String> {
     crate::transcript::call_file(input.get(key)?.as_str()?, cwd)
 }
 
-/// The questions in an `AskUserQuestion` call's input.
+/// The questions in an `AskUserQuestion` call's input. A choice's preview keeps the spaces that
+/// start its lines, since a mockup drawn in characters lines up by them; only blank lines around
+/// it go.
 pub(super) fn questions_of(input: &Value) -> Vec<crate::harness::Question> {
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map(String::from);
+    let drawn = |v: &Value| v.get("preview").and_then(Value::as_str).filter(|p| !p.trim().is_empty()).map(|p| p.trim_end().trim_start_matches(['\n', '\r']).to_string());
     input
         .get("questions")
         .and_then(Value::as_array)
         .map(|qs| {
             qs.iter()
                 .filter_map(|q| {
-                    let options = q.get("options").and_then(Value::as_array).map(|o| o.iter().filter_map(|c| Some(codealong_peer::api::Choice { label: text(c, "label")?, description: text(c, "description"), recommended: false })).collect()).unwrap_or_default();
+                    let options = q.get("options").and_then(Value::as_array).map(|o| o.iter().filter_map(|c| Some(codealong_peer::api::Choice { label: text(c, "label")?, description: text(c, "description"), recommended: false, preview: drawn(c) })).collect()).unwrap_or_default();
                     Some(crate::harness::Question { question: text(q, "question")?, header: text(q, "header"), options, multi_select: q.get("multiSelect").and_then(Value::as_bool) == Some(true), form: None })
                 })
                 .collect()

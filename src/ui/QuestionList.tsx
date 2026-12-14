@@ -5,13 +5,19 @@
 // conversation as a message of yours (`answeredOf`). Answering them is `QuestionSteps`, one at a
 // time, with your picks in `useQuestionPicks`: the reply area's box answers a session that waits
 // on them (SessionReply.tsx), and Rewind to this question answers them again (EditFrom.tsx).
+//
+// A question's words are Markdown, as agents write them: in 1,949 questions read on 2026-12-14
+// one in twenty had paragraphs or a list, and the ones with a link asked you to go and look at
+// it. What a choice says about itself has Markdown's marks inside its line, its links only where
+// it isn't a button to pick. A choice's preview (a mockup, a draft) shows under it as written.
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { onDraftChange, readAnswers, readDraft, writeDraft, writtenAnswers } from '../drafts';
 import { useLatest } from '../latest';
 import { REPLY_CHORDS } from '../menus';
 import { bare, chordPressed, cmd } from '../platform';
 import type { Answers, Question, Suggestions } from '../types';
+import { inline, linked, Markdown } from './Markdown';
 import { Button, Chip, cx, Icon, Rich, Seg } from './primitives';
 
 /** Whether a key press is someone editing words in another input (e.g. a composer box), so
@@ -117,7 +123,7 @@ export function QuestionList({ questions, answers, suggested, why }: { questions
           <div key={q.question} className="ca-question">
             <div className="ca-approval-label">
               {q.header && <Chip className="ca-question-header">{q.header}</Chip>}
-              <Rich text={q.question} now={0} />
+              <Markdown text={q.question} className="ca-question-text" />
             </div>
             {q.options.length > 0 && (
               <ol className={cx('ca-question-list', given && 'is-answered')}>
@@ -128,12 +134,10 @@ export function QuestionList({ questions, answers, suggested, why }: { questions
                       {picked.has(o.label) && <Icon name="check" size={12} stroke={2.25} title="Your pick" />}
                       {suggested?.[q.question]?.includes(o.label) && <Icon name="sparkles" size={12} title="Suggested" />}
                     </span>
-                    {o.description && (
-                      <span className="ca-question-desc">
-                        <Rich text={o.description} now={0} />
-                      </span>
-                    )}
+                    {o.description && <span className="ca-question-desc">{inline(o.description)}</span>}
                     {why?.[q.question] && suggested?.[q.question]?.[0] === o.label && <QuestionWhy why={why[q.question]} />}
+                    {/* Answered, only what you picked looks as it previewed. */}
+                    {o.preview && (!answers || picked.has(o.label)) && <ChoicePreview text={o.preview} />}
                   </li>
                 ))}
               </ol>
@@ -149,6 +153,13 @@ export function QuestionList({ questions, answers, suggested, why }: { questions
       })}
     </div>
   );
+}
+
+/** What a choice would look like (`QuestionChoice.preview`), as written, in the monospace Claude
+ *  Code draws it in beside the choice, its web links opening. It goes under its choice, outside
+ *  the button that picks it, so its words can be selected and a link followed without picking. */
+function ChoicePreview({ text }: { text: string }) {
+  return <pre className="ca-question-preview">{linked(text)}</pre>;
 }
 
 /** The picks and words of answers given before, for answering the questions again: a choice
@@ -334,7 +345,7 @@ export function QuestionSteps({ questions, picks: p, busy, choicesOnly = false, 
             for your own answer and the buttons stay under them (QuestionList.css). */}
         <div className="ca-question-body">
           <div className="ca-approval-label">
-            <Rich text={q.question} now={0} />
+            <Markdown text={q.question} className="ca-question-text" />
           </div>
           {/* Its choices as Claude Code's own prompt lists them, each with what it says about it.
               As buttons, a picked one looked like Answer and the strip's question, and the words
@@ -345,31 +356,31 @@ export function QuestionSteps({ questions, picks: p, busy, choicesOnly = false, 
               // Why it was suggested goes with the first choice suggested: one for each question.
               const why = p.offered(q)[0] === o.label ? suggested?.why?.[q.question] : undefined;
               return (
-                <button key={o.label} type="button" className={cx('ca-question-choice', on && 'is-on')} role={q.multiSelect ? 'checkbox' : 'radio'} aria-checked={on} disabled={busy} onClick={() => p.pick(q, o.label)}>
-                  <span className={cx('ca-question-mark', q.multiSelect && 'is-multi')} aria-hidden="true">
-                    {on && q.multiSelect && <Icon name="check" size={10} stroke={2.5} />}
-                  </span>
-                  <span className="ca-question-choice-text">
-                    <span className="ca-question-choice-label">
-                      <span>
-                        <Rich text={o.label} now={0} />
-                      </span>
-                      {o.recommended && <span className="ca-question-rec">Recommended</span>}
-                      {/* The suggested one keeps its sparkle once you pick another. */}
-                      {p.offered(q).includes(o.label) && (
-                        <span className="ca-question-suggested" title={suggested?.byTitle ? `Suggested by ${suggested.byTitle}` : 'Suggested'}>
-                          <Icon name="sparkles" size={12} />
-                        </span>
-                      )}
+                <Fragment key={o.label}>
+                  <button type="button" className={cx('ca-question-choice', on && 'is-on')} role={q.multiSelect ? 'checkbox' : 'radio'} aria-checked={on} disabled={busy} onClick={() => p.pick(q, o.label)}>
+                    <span className={cx('ca-question-mark', q.multiSelect && 'is-multi')} aria-hidden="true">
+                      {on && q.multiSelect && <Icon name="check" size={10} stroke={2.5} />}
                     </span>
-                    {o.description && (
-                      <span className="ca-question-desc">
-                        <Rich text={o.description} now={0} />
+                    <span className="ca-question-choice-text">
+                      <span className="ca-question-choice-label">
+                        <span>
+                          <Rich text={o.label} now={0} />
+                        </span>
+                        {o.recommended && <span className="ca-question-rec">Recommended</span>}
+                        {/* The suggested one keeps its sparkle once you pick another. */}
+                        {p.offered(q).includes(o.label) && (
+                          <span className="ca-question-suggested" title={suggested?.byTitle ? `Suggested by ${suggested.byTitle}` : 'Suggested'}>
+                            <Icon name="sparkles" size={12} />
+                          </span>
+                        )}
                       </span>
-                    )}
-                    {why && <QuestionWhy why={why} />}
-                  </span>
-                </button>
+                      {/* Inside a button a link would pick the choice too: its marks, not its links. */}
+                      {o.description && <span className="ca-question-desc">{inline(o.description, false)}</span>}
+                      {why && <QuestionWhy why={why} />}
+                    </span>
+                  </button>
+                  {o.preview && <ChoicePreview text={o.preview} />}
+                </Fragment>
               );
             })}
           </div>

@@ -511,7 +511,7 @@ fn normalize_ask_questions(title: &str, question: &str, choices: Vec<String>, ra
                         return None;
                     }
                     let description = o.description.map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
-                    Some(api::Choice { label, description, recommended: o.recommended })
+                    Some(api::Choice { label, description, recommended: o.recommended, preview: None })
                 })
                 .collect();
             out.push(api::Question { question: text, header, options, multi_select: q.multi_select, form: q.form });
@@ -526,7 +526,7 @@ fn normalize_ask_questions(title: &str, question: &str, choices: Vec<String>, ra
         .into_iter()
         .map(|c| c.trim().to_string())
         .filter(|c| !c.is_empty())
-        .map(|label| api::Choice { label, description: None, recommended: false })
+        .map(|label| api::Choice { label, description: None, recommended: false, preview: None })
         .collect();
     Ok(vec![api::Question { question: q, header: None, options, multi_select: false, form: None }])
 }

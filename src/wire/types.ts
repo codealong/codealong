@@ -4757,7 +4757,13 @@ export type QuestionChoice = { label: string, description?: string | null,
  * Marked by the asking bot/agent as its recommended option (rendered quietly beside the
  * label, distinct from another session's sparkle suggestion).
  */
-recommended?: boolean, };
+recommended?: boolean, 
+/**
+ * What it would look like, to see before picking it (Claude Code's `options[].preview`: a
+ * mockup, a draft's words, a snippet of code or config), drawn as written, its lines and
+ * spacing kept. Devices that don't know it show the choice without it.
+ */
+preview?: string | null, };
 
 export type QueueCfg = { 
 /**

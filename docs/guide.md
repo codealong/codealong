@@ -1401,7 +1401,13 @@ Aside** takes you to the session's tab there to answer it.
 Questions a Claude Code session asks you
 (its `AskUserQuestion`) show the same way through the plugin, one at a time under a strip of their
 headers, each with its choices listed as Claude Code lists them, what each says about itself under it,
-and a box for your own answer, and Answer sends your picks. In a card too short for all of it (the
+and a box for your own answer, and Answer sends your picks. A question's words show as a reply's do:
+its paragraphs and lists, bold and code, and links that open, PR links among them; its first
+paragraph is bold and the rest plain. What a choice says about itself keeps its bold and code, but
+not its links, since a click there picks the choice. A choice that comes with a preview (a mockup, a
+draft's words, a snippet) has it under the choice, in monospace as written, where you can select
+its words or open a link in it without picking the choice. Once you've answered, the conversation
+shows only the preview of the choice you picked. In a card too short for all of it (the
 peek under a tall header, say), the conversation gives up its room first, then the question and its
 choices scroll together while your own answer's box and the buttons stay in view. The arrow at the
 end of the box's head minimizes it to that head, which says the question on one line, so you can

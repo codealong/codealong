@@ -874,6 +874,18 @@ mod tests {
     }
 
     #[test]
+    fn a_choice_keeps_its_preview_as_drawn() {
+        let input = serde_json::json!({ "questions": [{ "question": "Which layout?", "options": [
+            { "label": "Grid", "preview": "\n  ┌──┬──┐\n  │a │b │\n  └──┴──┘\n\n" },
+            { "label": "List", "preview": "  \n " },
+            { "label": "Stack" }
+        ] }] });
+        let qs = questions_of(&input);
+        let previews: Vec<Option<&str>> = qs[0].options.iter().map(|o| o.preview.as_deref()).collect();
+        assert_eq!(previews, [Some("  ┌──┬──┐\n  │a │b │\n  └──┴──┘"), None, None], "indentation kept, blank edges and blank previews dropped");
+    }
+
+    #[test]
     fn a_held_request_is_the_call_the_panel_answers() {
         let a = Asked { id: "ask-9".into(), session: "abc".into(), agent: None, tool: "Bash".into(), input: serde_json::json!({ "command": "touch alpha.txt" }), suggestions: vec![serde_json::json!({ "type": "setMode", "mode": "acceptEdits", "destination": "session" })], at: 1 };
         let p = asked_pending(&a);

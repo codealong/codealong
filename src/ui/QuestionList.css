@@ -11,6 +11,21 @@
   margin-right: 6px;
   vertical-align: 1px;
 }
+/* A question's words (Markdown, QuestionList.tsx): its first paragraph in the question's weight,
+   what follows it, often what the agent found and a list of what it covers, as body text, so a
+   long question doesn't read as one bold block. */
+.ca-question-text > :not(:first-child) {
+  font: var(--type-body);
+}
+/* In the list, a question's header sits at the start of its first line, as it did before its
+   words were paragraphs of their own. */
+.ca-questions .ca-question-header {
+  float: left;
+  margin-top: 1px;
+}
+.ca-questions .ca-question > .ca-approval-label {
+  display: flow-root;
+}
 /* Questions to read (QuestionList.tsx): in the conversation, and in the reply area while they're
    answered where the session runs. Choices are numbered as Claude Code's prompt numbers them. */
 .ca-questions {
@@ -80,6 +95,27 @@
 .ca-question-desc {
   display: block;
   color: var(--ink-2);
+}
+/* What a choice would look like (a mockup, a draft), under it and in line with its words, as
+   written, in a code block's type: lines wrap rather than widen a narrow card (a draft's
+   paragraph is often one line), and a long one scrolls on its own past sixteen lines. */
+.ca-question-preview {
+  max-height: 16lh;
+  margin: 2px 0 var(--space-1) 30px;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--ink);
+  font: var(--type-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.ca-question-list .ca-question-preview {
+  margin-left: 0;
 }
 .ca-question-list.is-answered li:not(.is-picked) {
   opacity: 0.55;

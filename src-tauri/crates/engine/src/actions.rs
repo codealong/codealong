@@ -2803,7 +2803,7 @@ mod tests {
         let question = api::Question {
             question: "Which rollout?".into(),
             header: Some("Rollout".into()),
-            options: vec![api::Choice { label: "Canary".into(), description: None, recommended: false }],
+            options: vec![api::Choice { label: "Canary".into(), description: None, recommended: false, preview: None }],
             multi_select: false,
             form: None,
         };

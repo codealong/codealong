@@ -46,6 +46,13 @@ before changing how a conversation reads (`claude/conversation.rs`) or what's ke
   2.1.326 here, 2026-11-17; only 2.1.219 wrote a list), and labels can have commas of their own. `toolUseResult` also has `questions` and
   `annotations`. Declined, the result is an error, "The user doesn't want to proceed…", with
   `toolUseResult` the string "User rejected tool use".
+- What an `AskUserQuestion` call asks: `claude/conversation.rs` (`questions_of`). A choice's
+  `preview` is a mockup, a draft's words or a snippet that Claude Code draws in monospace beside
+  the choice the cursor is on, written with its own line breaks and indentation (a box drawn in
+  characters lines up by them), so only blank lines around it are trimmed. Across this Mac's
+  transcripts on 2026-12-14, 100 of 1,152 calls gave previews: 15 lines at the median, 30 at the
+  90th percentile, a draft's paragraph often on one line. The questions' words are Markdown as
+  agents write them: one in twenty had paragraphs or a list, and links were always bare URLs.
 - An `Artifact` call's result line (`toolUseResult`) and the link the conversation shows for it:
   `claude/conversation.rs` (`artifact_of`), which the session's list of them for its header
   (`artifact_made`, artifacts.rs) goes by too, subagents' logs included. Across this Mac's
