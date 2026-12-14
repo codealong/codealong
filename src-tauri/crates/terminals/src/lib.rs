@@ -64,6 +64,8 @@ const FRAME_EVERY: Duration = Duration::from_millis(16);
 const WATCH_FOR: Duration = Duration::from_secs(20);
 /// How often what's in front on a terminal is looked at.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
+/// How often a watched terminal is asked whether it reads a password (`reads_password`).
+const ECHO_EVERY: Duration = Duration::from_millis(200);
 /// How long a terminal's program has printed nothing, and nothing's been typed into it, before
 /// what's before its cursor may be a question it waits on you for (`Asking`).
 const QUIET_BEFORE_ASKING: Duration = Duration::from_secs(2);
@@ -1148,6 +1150,9 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
     let mut dirty = true;
     let mut last_frame = Instant::now() - FRAME_EVERY;
     let mut last_look = Instant::now();
+    let mut last_echo = Instant::now();
+    // The terminal `script` gives the command it runs here (`script_tty`), found at each look.
+    let mut inner: Option<PathBuf> = None;
     let mut last_scroll = Instant::now();
     let mut running = true;
     let mut finalized = false;
@@ -1565,6 +1570,7 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
         let answered = asking.asks.is_some() && stirred.elapsed() < QUIET_BEFORE_ASKING;
         if running && (last_look.elapsed() >= LOOK_EVERY || answered) {
             last_look = Instant::now();
+            inner = if watchers.is_empty() { None } else { script_tty(pid) };
             let front = master.foreground().filter(|g| *g != pid);
             let program = front.and_then(|g| procs::parent_and_name(g).map(|(_, name)| name));
             // Only a command can ask, and only till it ends: a shell at its own prompt waits on
@@ -1595,8 +1601,11 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
         watchers.retain(|_, until| *until > now);
         // A password being read shows in the cursor (`Caret::password`): libghostty-vt leaves
         // telling that to whoever has the pty, as Ghostty's own terminal does from it.
-        if !watchers.is_empty() && screen.set_echo_off(running && master.echo_off()) {
-            dirty = true;
+        if !watchers.is_empty() && last_echo.elapsed() >= ECHO_EVERY {
+            last_echo = now;
+            if screen.set_echo_off(running && reads_password(&master, inner.as_deref())) {
+                dirty = true;
+            }
         }
         if !watchers.is_empty() && (dirty || full) && last_frame.elapsed() >= FRAME_EVERY && !screen.held(now) {
             if let Some(f) = screen.frame(id, full) {
@@ -1610,6 +1619,25 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
         }
     }
     Ok(())
+}
+
+/// Whether a terminal reads a password: the command's own terminal under `script` when it has one
+/// (`script_tty`), else its own.
+fn reads_password(master: &pty::Master, inner: Option<&Path>) -> bool {
+    match inner {
+        Some(tty) => pty::tty_echo_off(tty),
+        None => master.echo_off(),
+    }
+}
+
+/// The terminal `script` gives the command it runs under the terminal of `pid`, as a command
+/// Codealong runs for a session goes (the engine's `under_script`): `script` keeps this terminal
+/// raw while it runs, so only that one says how the command reads.
+fn script_tty(pid: u32) -> Option<PathBuf> {
+    let tree = procs::tree(pid)?;
+    let script = tree.pids.iter().copied().find(|&p| procs::parent_and_name(p).is_some_and(|(_, name)| name == "script"))?;
+    let outer = procs::tty(script);
+    tree.pids.iter().copied().filter(|&p| procs::parent_pid(p) == Some(script)).find_map(|p| procs::tty(p).filter(|t| Some(t) != outer.as_ref()))
 }
 
 /// Whether a terminal's program waits on an answer typed into it, worked out at each look
@@ -1693,6 +1721,43 @@ mod tests {
             std::thread::sleep(Duration::from_millis(30));
         }
         false
+    }
+
+    /// A command run under `script`, as Codealong runs one for a session, reads its password on a
+    /// terminal of its own while `script` keeps the outer one raw: that one says it's a password.
+    #[cfg(unix)]
+    #[test]
+    fn a_password_read_under_script_is_told_by_the_commands_own_terminal() {
+        let inside = "stty -echo; echo reading; read _";
+        // Not exec'd: the wrapper runs `script` under its shell.
+        let line = if cfg!(target_os = "macos") { format!("/usr/bin/script -q /dev/null /bin/sh -c '{inside}'; true") } else { format!("script -q -c \"sh -c '{inside}'\" /dev/null; true") };
+        let args = vec!["-c".to_string(), line];
+        let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string()), ("TERM".to_string(), "xterm-256color".to_string())];
+        let size = pty::Size { cols: 80, rows: 24, cell_width: 8, cell_height: 16 };
+        let mut pty = pty::Pty::open(&pty::Spawn { program: Path::new("/bin/sh"), arg0: "sh", args: &args, cwd: Path::new("/"), env: &env }, size).unwrap();
+        let mut reader = pty.master.try_clone().unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        assert!(wait_for(|| {
+            if reader.readable(30) {
+                if let Ok(n) = reader.read(&mut buf) {
+                    got.extend_from_slice(&buf[..n]);
+                }
+            }
+            String::from_utf8_lossy(&got).contains("reading")
+        }));
+        let pid = pty.pid();
+        let mut inner = None;
+        assert!(wait_for(|| {
+            inner = script_tty(pid);
+            inner.as_deref().is_some_and(pty::tty_echo_off)
+        }), "the command's own terminal reads with echo off: {inner:?}");
+        assert!(!pty.master.echo_off(), "while script keeps this one raw");
+        assert!(reads_password(&pty.master, inner.as_deref()));
+        pty.master.try_clone().unwrap().write_all(b"kestrel\n").unwrap();
+        assert!(wait_for(|| !inner.as_deref().is_some_and(pty::tty_echo_off)), "and not once it's read");
+        pty::hang_up(pid, true);
+        let _ = pty.child.wait();
     }
 
     /// A command runs in a terminal of its own, which keeps what it printed and how it ended.
