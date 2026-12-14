@@ -334,14 +334,21 @@ export function duplicateOf(route: Route | null, board: Board): { lane: Lane; se
 }
 
 /** Sessions found by the typed words, with the ones Jev scored first, in its order; the rest
- *  keep theirs. */
-export function rankedBy<T extends { session: Session }>(found: T[], route: Route | null): T[] {
+ *  keep theirs. Jev's order counts within each group the rows are found in, never across them:
+ *  Bots lead Sessions as they're found (quick.ts `findSessions`), and a session Jev picked put
+ *  above them split Sessions in two around Bots. */
+export function rankedBy<T extends { session: Session; group: string }>(found: T[], route: Route | null): T[] {
   if (!route) return found;
   const rank = new Map(route.sessions.map((s, i) => [s.id, i]));
   const at = (r: T) => rank.get(r.session.key) ?? Infinity;
+  const lead = new Map<string, number>();
+  found.forEach((r, i) => {
+    if (!lead.has(r.group)) lead.set(r.group, i);
+  });
+  const ahead = (r: T) => lead.get(r.group) ?? 0;
   return found
     .map((r, i) => ({ r, i }))
-    .sort((a, b) => at(a.r) - at(b.r) || a.i - b.i)
+    .sort((a, b) => ahead(a.r) - ahead(b.r) || at(a.r) - at(b.r) || a.i - b.i)
     .map((x) => x.r);
 }
 

@@ -79,14 +79,18 @@ export interface RowSection {
   rows: Row[];
 }
 
-/** The rows in the groups they're listed in, each run of one group under its heading, with the
- *  headings that are there with nothing under them. `routed`: what's typed goes to Jev;
- *  `searching`: it's looked for; `inSendTo`: the box finds the session a prompt goes to. */
+/** The rows in the groups they're listed in, each group's rows under its one heading, where its
+ *  first row is, with the headings that are there with nothing under them. A group's rows that
+ *  come apart join the first of them: a group is its heading's key (Quick.tsx), and two headings
+ *  for one group (Sessions, around Bots) left copies of old rows behind on the page, which the
+ *  selection then scrolled to. The panel lists its rows in this order, so the arrows and ⌘1 to ⌘9
+ *  go down them as they're drawn. `routed`: what's typed goes to Jev; `searching`: it's looked
+ *  for; `inSendTo`: the box finds the session a prompt goes to. */
 export function rowSections(rows: Row[], { routed, searching, inSendTo }: { routed: boolean; searching: boolean; inSendTo: boolean }): RowSection[] {
   const sections: RowSection[] = [];
   for (const r of rows) {
-    const last = sections[sections.length - 1];
-    if (last && last.group === r.group) last.rows.push(r);
+    const its = sections.find((s) => s.group === r.group);
+    if (its) its.rows.push(r);
     else sections.push({ group: r.group, rows: [r] });
   }
   // While what's typed goes to Jev, Suggested is there before Jev answers and when it has nothing
