@@ -84,6 +84,11 @@ impl Write for Master {
 /// No terminal of Codealong's runs here, so there's no session on one to hang up on.
 pub fn hang_up(_pid: u32, _kill: bool) {}
 
+/// No terminal of Codealong's runs here, so none reads a password.
+pub fn tty_echo_off(_tty: &std::path::Path) -> bool {
+    false
+}
+
 /// A process that ended leaves nothing on Windows for its parent to reap.
 pub fn reap(_pid: u32) {}
 

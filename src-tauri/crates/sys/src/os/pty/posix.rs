@@ -117,14 +117,7 @@ impl Master {
     /// test Ghostty's own terminal makes (a shell editing its line reads keys one by one). False
     /// when the terminal is gone.
     pub fn echo_off(&self) -> bool {
-        let mut t = std::mem::MaybeUninit::<libc::termios>::uninit();
-        // SAFETY: tcgetattr only fills in the termios we pass, and on success all of it.
-        if unsafe { libc::tcgetattr(self.0.as_raw_fd(), t.as_mut_ptr()) } != 0 {
-            return false;
-        }
-        // SAFETY: filled in by tcgetattr, which succeeded.
-        let flags = unsafe { t.assume_init() }.c_lflag;
-        flags & libc::ICANON != 0 && flags & libc::ECHO == 0
+        echo_off(self.0.as_raw_fd())
     }
 
     /// The process group in front on the terminal: the shell's own at its prompt, a program's while
@@ -185,6 +178,25 @@ impl Write for Master {
 
 /// Hangs up on the session the process leads, as closing a terminal app's tab does, and with
 /// `kill` ends it outright.
+/// Whether the terminal at `tty` (`/dev/ttys004`) reads a password, as `Master::echo_off` says of
+/// one of Codealong's. It's opened only for the look, and never made anyone's terminal, so a
+/// program waiting for it to close (`script`, for its command's end) isn't held up.
+pub fn tty_echo_off(tty: &std::path::Path) -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK).open(tty).is_ok_and(|f| echo_off(f.as_raw_fd()))
+}
+
+fn echo_off(fd: RawFd) -> bool {
+    let mut t = std::mem::MaybeUninit::<libc::termios>::uninit();
+    // SAFETY: tcgetattr only fills in the termios we pass, and on success all of it.
+    if unsafe { libc::tcgetattr(fd, t.as_mut_ptr()) } != 0 {
+        return false;
+    }
+    // SAFETY: filled in by tcgetattr, which succeeded.
+    let flags = unsafe { t.assume_init() }.c_lflag;
+    flags & libc::ICANON != 0 && flags & libc::ECHO == 0
+}
+
 pub fn hang_up(pid: u32, kill: bool) {
     let Ok(group) = libc::pid_t::try_from(pid) else { return };
     // SAFETY: signalling a process group we started; one that's gone only fails.
