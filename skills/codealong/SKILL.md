@@ -445,7 +445,8 @@ and swap (`--kill` ends them).
 
 A bot and its wake schedules run on one home machine. Your user can move them together
 from Bot settings there, or preview the move in their own terminal with
-`codealong bot move <slug> --device "<name>" --dry-run`. Only your user can request a move.
+`codealong bot move <slug> --device "<name>" --dry-run`. Your user can cancel a pending move with
+`codealong bot move <slug> --cancel`. Only your user can request or cancel a move.
 The new session starts from the notes. Earlier sessions and uncommitted work stay where they are.
 
 A bot is Codealong's way to coordinate ongoing or scheduled work under a name of its own (`bot:security`):

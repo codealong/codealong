@@ -11,7 +11,7 @@
 // wake it are made in Schedules (Wakes a bot).
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { botHome, botOp } from '../api';
+import { botHome, botMoveStatus, botOp, cancelBotMove } from '../api';
 import { BOT_PLACES as PLACES, BOT_PREFIX, botOfItem } from '../bots';
 import { closeBotDialog } from '../botDialog';
 import { tildePath } from '../format';
@@ -19,7 +19,7 @@ import { laneBranch, laneGroups } from '../quick';
 import { scheduleLanes } from '../schedules';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
 import { deviceLabel } from '../devices';
-import type { Board, Bot, BotHomePlan, BotItem, DevicesView, StartPlace } from '../types';
+import type { Board, Bot, BotHomePlan, BotItem, DevicesView, PendingMove, StartPlace } from '../types';
 import { AgentPromptBox } from './AgentPromptBox';
 import { BotDeleteDialog } from './BotDelete';
 import { BotWork } from './BotFace';
@@ -111,6 +111,17 @@ export function BotDialog({ bot, board, devices, now, folder = '', onMoved }: Bo
   // Delete bot… asks in their place, these settings kept as they are to go back to.
   const [deleting, setDeleting] = useState(false);
   const [moving, setMoving] = useState('');
+  const [pending, setPending] = useState<PendingMove | null>(null);
+  const id = bot?.id;
+  useEffect(() => {
+    if (!id) return;
+    let live = true;
+    botMoveStatus(id).then(
+      (result) => { if (live) setPending(result); },
+      (e: unknown) => { if (live) setError(String(e)); },
+    );
+    return () => { live = false; };
+  }, [id]);
 
   const save = () => {
     setBusy(true);
@@ -131,6 +142,7 @@ export function BotDialog({ bot, board, devices, now, folder = '', onMoved }: Bo
       );
   };
 
+  if (pending && bot) return <PendingMoveDialog bot={bot} pending={pending} onMoved={onMoved} />;
   if (moving && bot && devices) return <MoveBot bot={bot} devices={devices} device={moving} back={() => setMoving('')} done={(message) => { onMoved?.(message); closeBotDialog(); }} />;
   if (deleting && bot) return <BotDeleteDialog bot={bot} board={board} onBack={() => setDeleting(false)} onDone={closeBotDialog} />;
   return (
@@ -305,6 +317,39 @@ export function helperPlaces(devices?: DevicesView | null, current?: string) {
   }
   if (current && !options.some((o) => o.id === current)) options.push({ id: current, label: `Helpers on ${current.slice(0, 10)} (unavailable)` });
   return options;
+}
+
+function PendingMoveDialog({ bot, pending, onMoved }: {
+  bot: BotItem; pending: PendingMove; onMoved?: (message: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const name = deviceLabel(pending.device);
+  const cancel = () => {
+    if (busy || pending.cancelling) return;
+    setBusy(true);
+    cancelBotMove(bot.id, pending.ticket).then(
+      (message) => { onMoved?.(message); closeBotDialog(); },
+      (e: unknown) => { setBusy(false); setError(String(e)); },
+    );
+  };
+  return (
+    <Dialog
+      title={pending.cancelling ? 'Cancellation requested' : `Moving ${bot.name} to ${name}`}
+      className="ca-scheddlg ca-botmove"
+      lede={pending.cancelling
+        ? `Waiting for ${name} to confirm whether it already took over ${bot.name}.`
+        : `The current turn finishes here. If the transfer has started, ${name} must confirm it hasn’t already taken over before this bot can resume here.`}
+      onClose={closeBotDialog}
+      busy={busy}
+      foot={<>
+        {!pending.cancelling && <Button variant="ghost" size="sm" onClick={cancel} disabled={busy}>Cancel move</Button>}
+        <Button variant="primary" size="sm" onClick={closeBotDialog} disabled={busy}>Close</Button>
+      </>}
+    >
+      {error && <div role="alert" className="ca-form-error">{error}</div>}
+    </Dialog>
+  );
 }
 
 /** A move has its own confirmation. Picking a machine never changes the saved bot. */

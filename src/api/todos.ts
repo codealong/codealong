@@ -3,7 +3,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { TodoOp } from '../todos';
-import type { Attachment, Bot, BotHomeChoice, BotHomePlan, Schedule, BotConversation, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
+import type { Attachment, Bot, BotHomeChoice, BotHomePlan, PendingMove, Schedule, BotConversation, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
 import { appCall, serverCall, inPreview, inTauri } from './core';
 
 /** A change to a todo or the labels. Resolves with the time of the first board that shows it. */
@@ -29,6 +29,14 @@ export async function dismissTodoHint(id: string): Promise<void> {
 export async function scheduleOp(op: ScheduleOp): Promise<unknown> {
   if (!inTauri) return null;
   return serverCall('schedule_op', { op });
+}
+
+export function botMoveStatus(bot: string): Promise<PendingMove | null> {
+  return serverCall('bot_move_status', { bot });
+}
+
+export function cancelBotMove(bot: string, ticket: string): Promise<string> {
+  return serverCall('cancel_bot_move', { bot, ticket });
 }
 
 /** Checks the destination again on commit. A successful request queues the handoff. */

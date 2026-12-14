@@ -6526,7 +6526,7 @@ Writing needs remote control on the home machine. When the home machine goes awa
 card stays visible. The bot resumes there when it comes back.
 
 **Moving a bot.** On the machine where it runs now, open its bot chip, then choose another
-machine under **Home** in Bot settings. Both computers need a build with bot moves and a
+machine under **Home machine** in Bot settings. Both computers need a build with bot moves and a
 connection to one another. Turn on remote control on the destination. Save any edits to the bot
 before moving it. Check the proposed account, checkout and branch, then choose **Move bot**.
 To preview the same move from your own terminal on the current home, use
@@ -6555,6 +6555,12 @@ the new one. A conflict on the receiving machine leaves the bot on its old home.
 protected history inside a boundary group stays there too. A transfer is limited to 24 MiB
 including encoded state files. The previous home keeps the old state folders under
 `moved-bots` in Codealong’s data folder. It never takes over automatically when the new home sleeps.
+
+To stop a pending move, reopen Bot settings on the old home and choose **Cancel move**, or run
+`codealong bot move patrol --cancel` there. Until the transfer starts you can cancel even if the
+destination has gone offline. After that, cancellation waits for the two machines to reconnect.
+If the destination has already started installing the bot, it finishes the move. You can then
+move the bot back.
 
 **Editing schedules from another machine.** Open a linked bot’s chip to search its schedules.
 With remote control on at home, open a schedule to change its timing, message, limits or pause

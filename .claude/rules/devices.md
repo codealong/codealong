@@ -64,7 +64,10 @@ match a wake's id, bot, revision and shell checks.
 `bots/home.rs` journals one transfer at a time in `bot-moves.json`. Hold its lock before
 changing a bot or schedule, including claiming runs. Never hold it across a peer request.
 The sender drains jobs, seals a snapshot, then retries that ticket until it gets a durable
-receipt. A timeout leaves the old owner frozen. The receiving machine reserves the ids and
+receipt. A timeout leaves the old owner frozen. Before sealing, cancellation is local. After
+sealing, persist the request and ask the receiver to refuse the ticket under the same lock as
+installation. A reserved or installed ticket must finish for the same reason an accepted ticket
+cannot be replayed as a new move. The receiving machine reserves the ids and
 payload digest before installing anything. It can replay a partial write. A receipt for a
 completed install or a refusal survives subsequent moves back. `bots/transfer.rs` keeps
 previous sessions relative to their original machines. Preserve a third machine's prefix,

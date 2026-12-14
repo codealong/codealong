@@ -2567,7 +2567,7 @@ Move this bot, its notes, conversation and wake schedules to another linked comp
 Run on its current home, from your own terminal. The current turn finishes first. Use
 --dry-run to preview
 
-Usage: codealong bot move [OPTIONS] --device <DEVICE> <BOT>
+Usage: codealong bot move [OPTIONS] <BOT>
 
 Arguments:
   <BOT>
@@ -2580,12 +2580,16 @@ Options:
       --json
           JSON output. The default when stdout isn't a terminal
 
-      --account <ACCOUNT>
-          Choose an account or group on the destination, or auto. Changing accounts
-          resets the model and effort
+      --cancel
+          Cancel the pending move. If transfer has begun, the destination must confirm
+          it hasn't installed the bot
 
       --table
           Tables, even when piped
+
+      --account <ACCOUNT>
+          Choose an account or group on the destination, or auto. Changing accounts
+          resets the model and effort
 
       --verbose
           Say on stderr whether Codealong's server or the files answered

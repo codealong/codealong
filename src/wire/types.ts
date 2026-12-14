@@ -4261,6 +4261,8 @@ noMessageAnswer?: boolean,
  */
 held?: Array<HeldMessage>, };
 
+export type PendingMove = { ticket: string, device: string, cancelling: boolean, };
+
 export type PendingStart = { 
 /**
  * The worktree it started in.
