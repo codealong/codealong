@@ -152,6 +152,12 @@ export function useBotOrder(): BotListing & { order: string[]; move: (bots: read
   return useMemo(() => ({ order, move, shown, setShown }), [order, move, shown, setShown]);
 }
 
+/** Only a chat lane on the bot's own machine can stand in for a missing worktree. */
+function botLane(b: BotItem, lanes: readonly Lane[]) {
+  if (b.worktree) return lanes.find((l) => l.id === b.worktree);
+  return lanes.find((l) => l.startsChats && (l.device ? b.id.startsWith(`@${l.device.short}:`) : !b.id.startsWith('@')));
+}
+
 /** A bot's rows in Sessions, under Bots: its session's, where the board lists it, else a stand-in
  *  in the worktree it starts in (or where Codealong's chats are, for one in no project). One whose
  *  worktree isn't on the board isn't listed. */
@@ -163,7 +169,7 @@ export function botRows(bots: readonly BotItem[], rows: readonly SessionItem[], 
       out.push(own);
       continue;
     }
-    const lane = lanes.find((l) => l.id === b.worktree) ?? (b.worktree ? undefined : lanes.find((l) => l.startsChats));
+    const lane = botLane(b, lanes);
     if (lane) out.push({ kind: 'agent', key: `${lane.id}::${BOT_PREFIX}${b.id}`, lane, session: standIn(b, lane, now) });
   }
   return out;
@@ -239,7 +245,7 @@ export function botRowTarget(b: BotItem, lanes: readonly Lane[]): { key: string;
     const own = lane.sessions.find((s) => !s.visitor && !s.archived && ((s.bot?.id === b.id && s.bot.current) || (!!b.session && s.key === b.session)));
     if (own) return { key: `${lane.id}::${own.key}`, laneId: lane.id, project: b.project ?? own.orchestrator?.project ?? ALL_PROJECTS };
   }
-  const lane = lanes.find((l) => l.id === b.worktree) ?? (b.worktree ? undefined : lanes.find((l) => l.startsChats));
+  const lane = botLane(b, lanes);
   if (!lane) return null;
   return { key: `${lane.id}::${BOT_PREFIX}${b.id}`, laneId: lane.id, project: b.project ?? ALL_PROJECTS };
 }
@@ -364,8 +370,8 @@ export const BOT_PLACES: { id: StartPlace | ''; label: string }[] = [
 
 /** A bot as it's saved, from what the windows have of it. */
 export function botOfItem(b: BotItem): Bot {
-  const { id, slug, name, emoji, drawn, prompt, folder, account, model, effort, place, freshAfter, quiet, paused, may, createdAt, updatedAt, createdBy } = b;
-  return { id, slug, name, emoji, drawn, prompt, folder, account, model, effort, place, freshAfter, quiet, paused, may, createdAt, updatedAt, createdBy };
+  const { id, slug, name, emoji, drawn, prompt, folder, account, model, effort, place, freshAfter, helperDevice, quiet, paused, may, createdAt, updatedAt, createdBy } = b;
+  return { id, slug, name, emoji, drawn, prompt, folder, account, model, effort, place, freshAfter, helperDevice, quiet, paused, may, createdAt, updatedAt, createdBy };
 }
 
 /** A bot as it's saved from its box (BotFace.tsx `BotBox`): as the board has it, with what was
@@ -491,6 +497,7 @@ export function botActions(b: BotItem, report: Report, onEdit?: () => void, onDe
 /** A bot's own menu, where its row is a stand-in (no session to have a session's menu): start one,
  *  pause it or let it be woken, change it, and delete it. */
 export function botMenu(b: BotItem, report: Report, onEdit: () => void, onDelete?: () => void): MenuSpec {
+  if (b.id.startsWith('@')) return [];
   const acts = botActions(b, report, onEdit, onDelete);
   return [acts.fresh, acts.pause, 'separator', ...(acts.edit ? [acts.edit] : []), ...(acts.remove ? [acts.remove] : [])];
 }

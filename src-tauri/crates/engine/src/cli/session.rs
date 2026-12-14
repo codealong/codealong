@@ -496,7 +496,10 @@ pub(super) fn session_send(c: &mut Client, a: SendArgs, json: bool) -> Result<()
         let bot = a.key.trim().to_string();
         return session_send_to_bot(c, &bot, a, json);
     }
-    let to = resolve_any_session(c, &a.key)?;
+    let to = match crate::peerfeed::split_remote(a.key.trim()) {
+        Some((_, key)) if key.starts_with(crate::bots::PREFIX) => a.key.trim().to_string(),
+        _ => resolve_any_session(c, &a.key)?,
+    };
     // A session of a bot's it's done with (an earlier one, or its last, marked done): what's sent
     // to it goes to its bot. Whether its last is still there is the board's sessions' to say (a
     // board read without the server lists no bots), read only for that one.
@@ -520,7 +523,8 @@ pub(super) fn session_send(c: &mut Client, a: SendArgs, json: bool) -> Result<()
     // Run by a copy answering in a side conversation, which is no session of the board's: its
     // secret, which the engine checks is that of a copy of `to` (side.rs `sent_by_copy`).
     let side = std::env::var(crate::side::SIDE_VAR).unwrap_or_default();
-    let sent = serde_json::from_value(c.act(api::SESSION_SEND, &to, send_params(text, a.fyi, a.now, side), from.clone())?).context("reading what the send said")?;
+    let method = if from.is_some() && crate::peerfeed::split_remote(&to).is_some() { api::AGENT_MESSAGE } else { api::SESSION_SEND };
+    let sent = serde_json::from_value(c.act(method, &to, send_params(text, a.fyi, a.now, side), from.clone())?).context("reading what the send said")?;
     if json {
         return print_json(&SendOut { to, from, sent });
     }
@@ -828,9 +832,10 @@ pub(super) fn session_done(c: &mut Client, key: &str, archive: bool, json: bool)
     if c.app.is_none() {
         bail!("Marking a session done needs Codealong's server, which couldn't be started here (`codealong server start` says why): it ends the session, and waits for this one's turn to end.");
     }
-    let key = resolve_session(c, key)?;
+    let key = resolve_any_session(c, key)?;
     let me = find_me(c)?.0;
-    let got = c.act(api::SESSION_DONE, &key, params::Done { archive, ..Default::default() }, me)?;
+    let method = if crate::peerfeed::split_remote(&key).is_some() { api::HELPER_DONE } else { api::SESSION_DONE };
+    let got = c.act(method, &key, params::Done { archive, ..Default::default() }, me)?;
     let said = got.get("message").and_then(Value::as_str).map(String::from);
     let out = ActOut { session: key, said, copy: None };
     if json {

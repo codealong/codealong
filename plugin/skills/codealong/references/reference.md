@@ -2639,6 +2639,10 @@ Options:
           Its sessions start in no project, each in a folder of its own among
           Codealong's chats
 
+      --helper-device <HELPER_DEVICE>
+          Where portable helpers run: here (default), auto, or a linked machine by name
+          or short id. Only your user changes it
+
       --account <ACCOUNT>
           The account or routing group its sessions start on, picked again at each
           start; `auto` (a new bot's) picks as the quick panel does
@@ -2786,6 +2790,10 @@ Options:
       --chat
           Its sessions start in no project, each in a folder of its own among
           Codealong's chats
+
+      --helper-device <HELPER_DEVICE>
+          Where portable helpers run: here (default), auto, or a linked machine by name
+          or short id. Only your user changes it
 
       --account <ACCOUNT>
           The account or routing group its sessions start on, picked again at each
@@ -5712,11 +5720,13 @@ Options:
           [default: .]
 
       --device <DEVICE>
-          Start it on another of your machines, by name or short id (`codealong devices`
-          lists them), which needs remote control on there. That machine picks the
-          worktree, account, model and place as `codealong start` run there would, from
-          its own folders, accounts and settings; the session it starts is listed here
-          as one of that device's
+          With --helper, auto picks a machine for a chat or fresh worktree. Existing
+          worktrees stay here. A bot uses its helper setting when omitted. Start it on
+          another of your machines, by name or short id (`codealong devices` lists
+          them), which needs remote control on there. That machine picks the worktree,
+          account, model and place as `codealong start` run there would, from its own
+          folders, accounts and settings; the session it starts is listed here as one of
+          that device's
 
       --new-worktree
           Start in a fresh git worktree (via the harness's `--worktree` flag when it has

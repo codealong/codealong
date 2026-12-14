@@ -180,6 +180,11 @@ pub struct Bot {
     /// Once its session started this long ago (`1d`, `12h`), the next message starts another, from
     /// its notes; empty for never.
     pub fresh_after: String,
+    /// Helper placement. Empty keeps starts here, "auto" considers linked machines, and a
+    /// device key restricts portable starts to that one machine.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub helper_device: String,
     /// Its sessions are quiet as they start: a turn they end is idle rather than Your turn. Each
     /// turn's end then decides it (voice.rs): idle for one that said nothing to you, Your turn for
     /// a reply, a post or a failure.
@@ -212,6 +217,7 @@ impl Default for Bot {
             effort: None,
             place: None,
             fresh_after: FRESH_AFTER.to_string(),
+            helper_device: String::new(),
             quiet: true,
             paused: false,
             may: May { send: true, start: true, wake: false },
@@ -1391,8 +1397,8 @@ pub fn refused(request: &str, name: &str, slug: &str, may: May) -> Option<String
         api::PR_REVIEW => Some("A bot never reviews or approves a PR: that's its user's to do.".into()),
         api::WORKTREE_REMOVE => Some("A bot never removes a worktree: a schedule of its user's can (`codealong schedule add`).".into()),
         api::SESSION_ARCHIVE | crate::actions::AGENT_ARCHIVE => Some("A bot never archives sessions: archiving is for its user. Mark a helper done with `codealong session done` instead.".into()),
-        api::SESSION_SEND | api::SESSION_STEER | api::SESSION_RESUME if !may.send => Some(let_it("message sessions", "--may-send")),
-        api::START | api::SESSION_FORK | api::SESSION_EDIT if !may.start => Some(let_it("start sessions", "--may-start")),
+        api::AGENT_MESSAGE | api::SESSION_SEND | api::SESSION_STEER | api::SESSION_RESUME if !may.send => Some(let_it("message sessions", "--may-send")),
+        api::HELPER_START | api::START | api::SESSION_FORK | api::SESSION_EDIT if !may.start => Some(let_it("start sessions", "--may-start")),
         _ => None,
     }
 }

@@ -793,7 +793,7 @@ export function SessionsView(props: SessionsViewProps) {
           {!isFolded('orchestrators') && orchestrators.length > 0 && (
             <div className="ca-bay-lanes" {...botDrag.listProps}>
               {orchestrators.map((r) => (
-                <BotDropSlot key={r.key} botId={r.session.bot?.id} dropBotId={dropBotId}>
+                <BotDropSlot key={r.key} botId={r.lane.device ? undefined : r.session.bot?.id} dropBotId={dropBotId}>
                   {family(r, topHelpers?.get(r.session.key) ?? [], null, botDrag.held(r, listedRow), saysNoPlace(r, orchestrators))}
                 </BotDropSlot>
               ))}

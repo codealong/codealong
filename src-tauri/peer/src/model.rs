@@ -566,6 +566,9 @@ pub struct Session {
     /// 2026-10-10, whose helpers show as sessions of their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helper: Option<Helper>,
+    /// The remote start this helper fulfilled, even when its harness picked the session key later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegation: Option<String>,
     /// The orchestrator whose session it is: it keeps watch over a project's sessions, or every
     /// project's without one of its own, for you (the engine's schedules/orchestrate.rs), and is
     /// listed first in their Sessions rather than among them. None for every other session, and
@@ -1030,6 +1033,7 @@ impl Session {
             context: None,
             own_worktree: None,
             helper: None,
+            delegation: None,
             orchestrator: None,
             bot: None,
             watched: Vec::new(),

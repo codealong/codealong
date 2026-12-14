@@ -50,7 +50,7 @@ export interface MainDialogsProps {
 
 /** The Bot dialog, where something asked for it (botDialog.ts `openBotDialog`), or the question
  *  whether to delete a bot (`openBotDelete`). */
-function BotDialogHost({ board, now, setToast }: { board: Board | null; now: number; setToast: (message: string) => void }) {
+function BotDialogHost({ board, devices, now, setToast }: { board: Board | null; devices: DevicesView | null; now: number; setToast: (message: string) => void }) {
   const on = useBotDialog();
   if (!on || !board) return null;
   if (on !== 'new' && 'deleting' in on) {
@@ -82,7 +82,7 @@ function BotDialogHost({ board, now, setToast }: { board: Board | null; now: num
       />
     );
   }
-  return <BotDialog key={on === 'new' ? 'new' : on.id} bot={on === 'new' ? null : on} board={board} now={now} />;
+  return <BotDialog key={on === 'new' ? 'new' : on.id} bot={on === 'new' ? null : on} board={board} devices={devices} now={now} />;
 }
 
 export function MainDialogs(p: MainDialogsProps) {
@@ -144,7 +144,7 @@ export function MainDialogs(p: MainDialogsProps) {
       {snoozing && <SnoozeDialog ask={snoozing} what={askWords(snoozing, (key) => homeOf([...(board?.lanes ?? []), ...deviceLanes], key)?.session.title)} onClose={() => setSnoozing(null)} onFailed={setToast} />}
       {mergingDialog}
       {helpersDialog}
-      <BotDialogHost board={board} now={now} setToast={setToast} />
+      <BotDialogHost board={board} devices={devices} now={now} setToast={setToast} />
       {scheduleEdit && board && <ScheduleDialog schedule={scheduleEdit} board={board} devices={devices} now={now} onClose={() => setScheduleEdit(null)} onSaved={setScheduleId} />}
       {boardEdit && <BoardDialog board={boardEdit.board} project={current} onSave={saveBoard} onClose={() => setBoardEdit(null)} {...ruleChoices} />}
       {columnEdit && <ColumnDialog column={columnEdit.column} onSave={saveColumn} onClose={() => setColumnEdit(null)} {...ruleChoices} />}

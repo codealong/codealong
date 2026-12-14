@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { boardView, lanesAhead, observe, type Ahead } from './ahead';
 import { getDevices, onDevices } from './api';
+import { linkedSessions } from './devices';
 import { reuse } from './reuse';
 import type { Board, DevicesView, Lane } from './types';
 
@@ -45,4 +46,10 @@ export function useObserve(engine: Pick<Board, 'generatedAt' | 'lanes'> | null, 
   useEffect(() => {
     if (on) observe(boardView(engine?.generatedAt ?? null, [engine?.lanes ?? [], devices?.lanes ?? []]));
   }, [on, engine, devices]);
+}
+
+/** Join only for display. The engine and the settings editors still receive the local board. */
+export function useLinkedSessions(board: Board | null, devices: DevicesView | null, ahead: Ahead[]) {
+  const there = useDeviceLanes(devices, ahead);
+  return useMemo(() => linkedSessions(board, devices, there), [board, devices, there]);
 }

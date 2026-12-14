@@ -157,6 +157,9 @@ pub(super) struct BotOptions {
     /// Its sessions start in no project, each in a folder of its own among Codealong's chats.
     #[arg(long, conflicts_with = "worktree")]
     pub(super) chat: bool,
+    /// Where portable helpers run: here (default), auto, or a linked machine by name or short id. Only your user changes it.
+    #[arg(long)]
+    pub(super) helper_device: Option<String>,
     /// The account or routing group its sessions start on, picked again at each start; `auto` (a new bot's) picks as the quick panel does.
     #[arg(long)]
     pub(super) account: Option<String>,
@@ -764,6 +767,16 @@ fn list_asks(c: &mut Client, bot: Option<&str>, json: bool) -> Result<()> {
 /// and the rest stay as `b` has them (a new bot's, for add, whose sessions start in the worktree
 /// the command runs in unless it's told otherwise).
 fn with_bot_options(c: &mut Client, mut b: Bot, o: BotOptions, adding: bool) -> Result<Bot> {
+    if let Some(device) = o.helper_device {
+        if find_me(c)?.0.is_some() {
+            bail!("Only your user changes where a bot’s helpers run.");
+        }
+        b.helper_device = match device.as_str() {
+            "here" | "" => String::new(),
+            "auto" => device,
+            _ => which_device(&ask_devices_summary()?, &device, &[Listed::Linked])?.0,
+        };
+    }
     if let Some(slug) = o.slug {
         b.slug = slug;
     }

@@ -423,7 +423,7 @@ export function MainPanel(props: MainPanelProps) {
     const queued = row !== undefined;
     if (queued) stripShown.current = true;
     const drillFrom = row ?? (view === 'schedules' ? scheduleFrom?.key : view === 'kanban' ? selected?.key : undefined);
-    const sessionDevice = deviceOf(devices, session.key);
+    const sessionDevice = deviceOf(devices, isStandIn(session) ? lane.id : session.key);
     const accountLimit = accountLimitFor(
       session,
       lane.device ? (devices?.lanes ?? []) : (board?.lanes ?? []),
@@ -686,7 +686,7 @@ function NamedSessionPanel({ onRenameFailed, report, usage, lanes, ...panel }: S
   const [naming, setNaming] = useState(false);
   const { session, actions, bot } = panel;
   // A bot with no session (bots.ts `standIn`) has its own panel, which writes to it.
-  if (isStandIn(session)) return bot ? <BotPanel bot={bot} session={session} lane={panel.lane} now={panel.now} usage={usage} lanes={lanes} report={report} queue={panel.queue} hotkeys={panel.hotkeys} onMenu={panel.onMenu} onEdit={() => openBotDialog(bot)} prs={panel.prs} onShowPr={panel.onShowPr} onOpenPr={panel.onOpenPr} onPrMenu={panel.onPrMenu} /> : null;
+  if (isStandIn(session)) return bot ? <BotPanel device={panel.device} bot={bot} session={session} lane={panel.lane} now={panel.now} usage={usage} lanes={lanes} report={report} queue={panel.queue} hotkeys={panel.hotkeys} onMenu={panel.onMenu} onEdit={() => openBotDialog(bot)} prs={panel.prs} onShowPr={panel.onShowPr} onOpenPr={panel.onOpenPr} onPrMenu={panel.onPrMenu} /> : null;
   return (
     <SessionPanel
       {...panel}

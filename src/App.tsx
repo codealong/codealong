@@ -60,7 +60,7 @@ import { inOrder, queueKinds } from './queue';
 import { SESSION_READS, shownSession as queueShown, useWaitingQueue } from './useWaitingQueue';
 import { useViewQueues } from './useViewQueues';
 import { useBoard } from './useBoard';
-import { useDeviceLanes, useDevices, useObserve } from './useDevices';
+import { useDevices, useObserve, useLinkedSessions } from './useDevices';
 import { useTextSearch } from './useTextSearch';
 import { useLatest } from './latest';
 import { useMainKeys } from './mainKeys';
@@ -114,12 +114,12 @@ const widthVar = (width: number | null) => (width == null ? undefined : `${width
 
 export function App() {
   // The board, with changes you made that the engine hasn't shown yet on top (useBoard.ts).
-  const { engine: engineBoard, board, ahead, loadError, loading } = useBoard();
+  const { engine: engineBoard, board: localBoard, ahead, loadError, loading } = useBoard();
   // Your other devices (useDevices.ts): their worktrees join this device's in every view, with
   // your changes to their sessions too, and the sidebar's Devices narrow the views to one of them.
   const devices = useDevices();
   const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>([]);
-  const deviceLanes = useDeviceLanes(devices, ahead);
+  const { board, deviceLanes } = useLinkedSessions(localBoard, devices, ahead);
   useObserve(engineBoard, devices);
   const prefs = useMainPrefs(board ? (board.experimental ?? {}) : null);
   const { view, views, setView, age, setAge, lastLayout, canvasMode, setCanvasMode, boardsOn } = prefs;
@@ -412,7 +412,7 @@ export function App() {
     reveal,
   });
   // The Dashboards view, and its dashboards in the sidebar (useDashboardsView.ts).
-  const dashView = useDashboardsView({ on: !!board?.experimental?.dashboards, view, setView, current, projects, board, boards: boards.all, subjects: lists.allSubjects, homes: allHomes, reveal, pickProject, open, setToast, now });
+  const dashView = useDashboardsView({ on: !!board?.experimental?.dashboards, view, setView, current, projects, board: localBoard, boards: boards.all, subjects: lists.allSubjects, homes: allHomes, reveal, pickProject, open, setToast, now });
 
   // The Todo view's picks and its box, and what's done to todos from here (useTodoView.ts).
   const todoView = useTodoView({
@@ -1175,7 +1175,7 @@ export function App() {
         }
       />
       <MainDialogs
-        board={board}
+        board={localBoard}
         deviceLanes={deviceLanes}
         devices={devices}
         current={current}

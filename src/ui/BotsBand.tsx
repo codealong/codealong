@@ -94,13 +94,13 @@ function BotFaceButton({ row, helpers, selected, drop, now, onSelect, onContextM
   const card = useHoverCard();
   const s = row.session;
   const badge = botBadge(s, helpers.map((h) => h.session));
-  const name = nameOf(s);
+  const name = row.lane.device ? `${nameOf(s)} · ${row.lane.device.name}` : nameOf(s);
   return (
     <>
       <button
         ref={(el) => void (card.anchor.current = el)}
         type="button"
-        data-bot-drop={s.bot?.id}
+        data-bot-drop={row.lane.device ? undefined : s.bot?.id}
         className={cx('ca-botsband-face', (badge === 'needs' || badge === 'unread') && `is-${badge}`, selected && 'is-selected', drop && 'is-drop')}
         aria-label={`${name}, ${BADGE_WORD[badge]}`}
         aria-pressed={selected}
@@ -121,7 +121,7 @@ function BotFaceButton({ row, helpers, selected, drop, now, onSelect, onContextM
           <StatusGlyph status={badge} size={10} title="" />
         </span>
       </button>
-      {card.open && card.anchor.current && <BotCard card={card} session={s} helpers={helpers} badge={badge} now={now} />}
+      {card.open && card.anchor.current && <BotCard card={card} name={name} session={s} helpers={helpers} badge={badge} now={now} />}
     </>
   );
 }
@@ -136,13 +136,13 @@ export function botStands(s: Pick<Session, 'statusSince' | 'lastActivity' | 'bot
   return [head, since, session].filter(Boolean).join(' · ');
 }
 
-function BotCard({ card, session: s, helpers, badge, now }: { card: HoverCardState; session: Session; helpers: readonly SessionItem[]; badge: Status; now: number }) {
+function BotCard({ card, name, session: s, helpers, badge, now }: { card: HoverCardState; name: string; session: Session; helpers: readonly SessionItem[]; badge: Status; now: number }) {
   const shown = helpers.slice(0, CARD_HELPERS);
   return (
     <HoverCard card={card} label={nameOf(s)} className="ca-botcard">
       <div className="ca-hovercard-head">
         {s.emblem && <SessionEmblem emblem={s.emblem} of={s.key} size={18} />}
-        <span className="ca-botcard-name">{nameOf(s)}</span>
+        <span className="ca-botcard-name">{name}</span>
       </div>
       <p className="ca-hovercard-meta">{botStands(s, badge, now)}</p>
       {s.detail && (

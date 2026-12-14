@@ -34,6 +34,10 @@ pub struct DevicesView {
     pub me: MeView,
     /// Linked devices with boards of their own (Macs), in the order they were linked.
     pub devices: Vec<DeviceView>,
+    /// Cards only. Their home machine keeps settings, notes and conversation history.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub bots: Vec<crate::bots::Item>,
     /// Linked phones and tablets, which only watch: no boards, so they're in none of the views.
     pub phones: Vec<DeviceView>,
     /// Your devices on your tailnet running Codealong that aren't linked yet.
@@ -93,6 +97,9 @@ pub struct DeviceView {
     /// It has this device on its list too. A link made from either side is made on both, so this
     /// is false only when the other device forgot this one.
     pub linked_back: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub delegation: bool,
     pub loading: bool,
     pub usage: Vec<Usage>,
     /// `mac`, `phone` or `tablet` (`peerproto::MAC`…).
@@ -276,6 +283,7 @@ impl Inner {
                 last_seen: cached.map(|c| c.last_seen).filter(|t| *t > 0),
                 remote_control: cached.is_some_and(|c| c.replica.device.remote_control),
                 app: conn.map(|c| c.app.clone()).or_else(|| cached.map(|c| c.replica.device.app.clone())).unwrap_or_default(),
+                delegation: conn.is_some_and(|c| c.knows.iter().any(|k| k == peerproto::DELEGATION)),
                 linked_back: conn.is_none_or(|c| c.linked_there),
                 loading: cached.is_some_and(|c| c.replica.device.loading),
                 usage: cached.map(|c| c.replica.usage.clone()).unwrap_or_default(),
@@ -308,7 +316,7 @@ impl Inner {
             .collect();
         found.sort_by(|a, b| a.name.cmp(&b.name));
         let asks = st.asks.iter().map(|a| AskView { key: a.key.clone(), short: short_of(&a.key).to_string(), name: a.name.clone(), code: a.code.clone() }).collect();
-        let lanes = if st.cfg.enabled {
+        let lanes: Vec<Lane> = if st.cfg.enabled {
             st.linked
                 .iter()
                 .filter(|l| !l.watches())
@@ -327,14 +335,16 @@ impl Inner {
         } else {
             Vec::new()
         };
+        let mut bots = Vec::new();
         let mut pr_sessions: BTreeMap<String, Vec<PrSession>> = BTreeMap::new();
         for l in st.linked.iter().filter(|l| st.cfg.enabled && !l.watches()) {
             let Some(c) = st.replicas.get(&l.key) else { continue };
+            bots.extend(peerfeed::bots_for_windows(short_of(&l.key), &c.replica.bots, &lanes));
             for (pr, s) in peerfeed::pr_sessions_for_windows(short_of(&l.key), &c.replica) {
                 pr_sessions.entry(pr).or_default().push(s);
             }
         }
-        DevicesView { enabled: st.cfg.enabled, me, devices, phones, found, asks, lanes, pr_sessions, machines: self.machines(st) }
+        DevicesView { enabled: st.cfg.enabled, me, devices, bots, phones, found, asks, lanes, pr_sessions, machines: self.machines(st) }
     }
 
     /// This machine and your others that share automations, as their feeds last said, a machine

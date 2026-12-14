@@ -592,6 +592,8 @@ pub struct Start {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct StartPick {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub helper: bool,
     /// A folder on the device, `~/` for its home: the worktree it's in. Empty for `repo`'s
     /// main checkout there.
     #[serde(skip_serializing_if = "String::is_empty")]

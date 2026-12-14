@@ -651,8 +651,8 @@ start several todos in one session: the prompt numbers them, and the session is 
 `--in terminal|background|claude-app|codex-app|codealong` (background: nothing comes forward; Claude Code's `--bg` with no terminal, any other agent in Codealong's tmux with no window), `--model` and `--effort` change that. `--device <name> --prompt "…"` starts it on
 another of your user's machines (`codealong devices` lists them; it needs remote control on there),
 which picks the worktree (`--worktree` a folder there; by default its main checkout of this
-repo), the account and the place as `codealong start` run there would; it takes no `--todo` or
-`--helper`. Only do this when the user asks for a session to be started. A todo's primary session starts others on it to work alongside it; from
+repo), the account and the place as `codealong start` run there would. It takes no `--todo`.
+Only do this when the user asks for a session to be started. A todo's primary session starts others on it to work alongside it; from
 any other session, a start on a todo whose primary session runs is turned down, as `todo start`
 is, and `--take` starts one that takes the todo over.
 
@@ -668,6 +668,14 @@ Start one this way rather than running another harness's CLI yourself (`codex ex
 through a plugin of its own: Codealong can't tell who started those, so they show among your
 user's sessions with nothing tying them to yours.
 
+- With `--helper --report`, use `--device <name>` for a linked machine or `--device auto` to let
+  Codealong choose by load and available accounts for a chat or `--new-worktree` in this repo.
+  Bots use the helper setting their user chose when `--device` is omitted. Work on local edits
+  stays here by default. Only committed work available there can be used in another machine's
+  checkout. Check the choice with `--dry-run`. Keep the full `@<short>:` key for `session wait`,
+  `session send` and `session done`. The helper keeps running if this machine disconnects.
+  On reconnect Codealong checks its latest turn. Check `sessions --devices` before retrying a
+  start whose answer was lost. Reply to a linked bot with `session send @<short>:bot:<slug>`.
 - `codealong session wait <key>` waits for its turn to end and prints its reply (`reply`), or
   comes back early when it waits on your user (`waitsOnUser`, with what it waits on in
   `excerpt`): tell your user, then wait again with `--until-done`, which waits through it to

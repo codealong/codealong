@@ -1364,6 +1364,11 @@ place?: Place | null,
  */
 freshAfter: string, 
 /**
+ * Helper placement. Empty keeps starts here, "auto" considers linked machines, and a
+ * device key restricts portable starts to that one machine.
+ */
+helperDevice?: string, 
+/**
  * Its sessions are quiet as they start: a turn they end is idle rather than Your turn. Each
  * turn's end then decides it (voice.rs): idle for one that said nothing to you, Your turn for
  * a reply, a post or a failure.
@@ -1636,6 +1641,11 @@ place?: Place | null,
  * its notes; empty for never.
  */
 freshAfter: string, 
+/**
+ * Helper placement. Empty keeps starts here, "auto" considers linked machines, and a
+ * device key restricts portable starts to that one machine.
+ */
+helperDevice?: string, 
 /**
  * Its sessions are quiet as they start: a turn they end is idle rather than Your turn. Each
  * turn's end then decides it (voice.rs): idle for one that said nothing to you, Your turn for
@@ -2271,7 +2281,7 @@ since: number | null, lastSeen: number | null, remoteControl: boolean, app: stri
  * It has this device on its list too. A link made from either side is made on both, so this
  * is false only when the other device forgot this one.
  */
-linkedBack: boolean, loading: boolean, usage: Array<Usage>, 
+linkedBack: boolean, delegation?: boolean, loading: boolean, usage: Array<Usage>, 
 /**
  * `mac`, `phone` or `tablet` (`peerproto::MAC`…).
  */
@@ -2349,6 +2359,10 @@ export type DevicesView = { enabled: boolean, me: MeView,
  * Linked devices with boards of their own (Macs), in the order they were linked.
  */
 devices: Array<DeviceView>, 
+/**
+ * Cards only. Their home machine keeps settings, notes and conversation history.
+ */
+bots?: Array<BotItem>, 
 /**
  * Linked phones and tablets, which only watch: no boards, so they're in none of the views.
  */
@@ -6054,6 +6068,10 @@ ownWorktree?: string | null,
  * 2026-10-10, whose helpers show as sessions of their own.
  */
 helper?: Helper | null, 
+/**
+ * The remote start this helper fulfilled, even when its harness picked the session key later.
+ */
+delegation?: string | null, 
 /**
  * The orchestrator whose session it is: it keeps watch over a project's sessions, or every
  * project's without one of its own, for you (the engine's schedules/orchestrate.rs), and is

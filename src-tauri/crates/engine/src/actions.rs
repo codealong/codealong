@@ -26,6 +26,7 @@ mod aside;
 mod bots;
 mod device;
 mod lifecycle;
+pub(crate) mod linked;
 mod prompts;
 mod session;
 mod terminals;
@@ -292,6 +293,10 @@ const IMAGE_WAIT: Duration = Duration::from_secs(60);
 const ANY: Request = Request { name: "", only_here: None, command: |_| Ok(()), here: |_, _| Ok(Value::Null), there: with_key, back: |v, _| Ok(v), wait: None, prompt: None, instead: None, knows: |_| None };
 
 const REQUESTS: &[Request] = &[
+    Request { name: api::HELPER_START, here: linked::start, prompt: Some("/spec/prompt"), back: started_back, knows: linked::requires, wait: Some(codealong_peer::client::START_WAIT), ..ANY },
+    Request { name: api::AGENT_MESSAGE, here: linked::message, prompt: Some("/text"), knows: linked::requires, ..ANY },
+    Request { name: api::HELPER_DONE, here: linked::done, knows: linked::requires, wait: Some(Duration::from_secs(300)), ..ANY },
+    Request { name: api::BOT_DESKTOP, here: linked::desktop, command: bots::bot_is_yours, prompt: Some("/text"), knows: linked::requires, ..ANY },
     Request { name: api::SESSION_PAGE, here: page, ..ANY },
     Request { name: api::SESSION_NEWER, here: newer, ..ANY },
     Request { name: api::SESSION_TOOL_OUTPUT, here: tool_output, ..ANY },
@@ -589,6 +594,11 @@ pub fn run_as(engine: &Handle, peers: &Peers, from: &From, name: &str, on: On, p
     let params = to_value(params)?;
     let req = asked(from, name, &params)?;
     orchestrator_may(engine, from, name)?;
+    if let (Some(device), own) = on.split() {
+        if matches!(name, api::HELPER_START | api::AGENT_MESSAGE | api::HELPER_DONE) {
+            return linked::forward(engine, peers, req, from, device, own, params);
+        }
+    }
     if on.split().0.is_none() {
         boundary_may(engine, from, name, on.split().1)?;
     }
@@ -785,6 +795,9 @@ pub fn command_may_ask(name: &str, params: &Value) -> Result<(), String> {
     }
     // Asked by hand, a start would go as it was written, with this device's todos in it, and
     // its prompt with none of the checks `codealong start` makes first.
+    if matches!(name, api::HELPER_START | api::HELPER_DONE | api::AGENT_MESSAGE | api::BOT_DESKTOP) {
+        return Err("Use the session command or the bot’s conversation. This request needs a verified sender.".into());
+    }
     if name == api::START {
         return Err("Use `codealong start --device`, which has the device pick where it starts and on what, as `codealong start` there would.".into());
     }
