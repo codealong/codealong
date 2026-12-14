@@ -25,6 +25,8 @@
 //! where its bot lets it (`May`).
 
 pub mod cross;
+pub mod home;
+mod transfer;
 pub mod prompt;
 pub mod tools;
 pub mod voice;
@@ -638,7 +640,7 @@ fn answer_in(support: &std::path::Path, by: Option<&str>, id: &str, ask_id: Opti
     }
     let (prompt, body) = format_answer(&asked, &answers);
     let fired = Fired { id: schedules::fired_id(), schedule: bot.id.clone(), at: now, title: "From you".into(), text: prompt, by_hand: true, codealong: false, ..Fired::default() };
-    post_in(support, fired.clone())?;
+    post_locked(support, fired.clone())?;
     voice::answered_in(support, &bot.id, asked.target_key(), &body, answers, now)?;
     Ok(OpResult::Sent(fired))
 }
@@ -678,7 +680,7 @@ fn dismiss_ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Bo
         let why = if entry.text.is_empty() { String::new() } else { format!(" Reason: {}.", entry.text) };
         let text = format!("Your user dismissed your ask “{}”{id_part}.{why} Drop it from your open decisions; no reply needed.", asked.headline());
         let fired = Fired { id: schedules::fired_id(), schedule: bot.id.clone(), at: now, title: "Ask dismissed".into(), text, by_hand: false, codealong: true, ..Fired::default() };
-        post_in(support, fired)?;
+        post_locked(support, fired)?;
     }
     Ok(entry)
 }
@@ -714,6 +716,34 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
 }
 
 pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64) -> Result<OpResult> {
+    let _guard = home::bot_edit(support, &op, by, board)?;
+    apply_locked(support, op, by, board, cfg, now)
+}
+
+/// A deleted bot lets its helpers go. One moved to a different machine still needs them.
+fn retire_in(r: &mut Runs, id: &str, now: i64, keep_helpers: bool) {
+    // What its sessions kept watch over stays theirs, the bot gone (`watched_of`).
+    if let Some(Track { thread, watched, was, runs, .. }) = r.of.remove(id) {
+        // Its session goes with it, as its earlier ones went once another took over,
+        // and so does one starting for it that its harness didn't name yet (its run's
+        // `pending`): the scheduler marks each done once its turn is over (runner.rs
+        // `leaving`).
+        let kept = thread.iter().map(|k| Leaving { key: k.clone(), at: now, keep_helpers, ..Leaving::default() });
+        let starting = runs.into_iter().filter_map(|run| run.pending).map(|p| Leaving { pending: Some(p), at: now, ..Leaving::default() });
+        for l in kept.chain(starting) {
+            if l.key.is_empty() || !r.leaving.iter().any(|x| x.key == l.key) {
+                r.leaving.push(l);
+            }
+        }
+        let own = thread.map(|k| (k, watched));
+        for (key, w) in own.into_iter().chain(was.into_iter().map(|p| (p.key, p.watched))).filter(|(_, w)| !w.is_empty()) {
+            r.kept_watched.insert(key, w);
+        }
+    }
+    r.fired.retain(|f| f.schedule != id);
+}
+
+pub(crate) fn apply_locked(support: &std::path::Path, op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64) -> Result<OpResult> {
     let found = |file: &File, id: &str| -> Result<Bot> {
         match file.find(id) {
             Some(b) => Ok(b.clone()),
@@ -749,27 +779,7 @@ pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, b
                 file.bots.retain(|b| b.id != bot.id);
                 Ok(())
             })?;
-            schedules::change_runs_in(support, |r| {
-                // What its sessions kept watch over stays theirs, the bot gone (`watched_of`).
-                if let Some(Track { thread, watched, was, runs, .. }) = r.of.remove(&bot.id) {
-                    // Its session goes with it, as its earlier ones went once another took over,
-                    // and so does one starting for it that its harness didn't name yet (its run's
-                    // `pending`): the scheduler marks each done once its turn is over (runner.rs
-                    // `leaving`).
-                    let kept = thread.iter().map(|k| Leaving { key: k.clone(), at: now, ..Leaving::default() });
-                    let starting = runs.into_iter().filter_map(|run| run.pending).map(|p| Leaving { pending: Some(p), at: now, ..Leaving::default() });
-                    for l in kept.chain(starting) {
-                        if l.key.is_empty() || !r.leaving.iter().any(|x| x.key == l.key) {
-                            r.leaving.push(l);
-                        }
-                    }
-                    let own = thread.map(|k| (k, watched));
-                    for (key, w) in own.into_iter().chain(was.into_iter().map(|p| (p.key, p.watched))).filter(|(_, w)| !w.is_empty()) {
-                        r.kept_watched.insert(key, w);
-                    }
-                }
-                r.fired.retain(|f| f.schedule != bot.id);
-            })?;
+            schedules::change_runs_in(support, |r| retire_in(r, &bot.id, now, false))?;
             OpResult::Removed { removed: bot.id }
         }
         Op::Pause { id, paused } => OpResult::Bot(change_in(support, |file| {
@@ -785,7 +795,7 @@ pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, b
             schedules::change_runs_in(support, |r| r.fired.push(asked.clone()))?;
             OpResult::Sent(asked)
         }
-        Op::Send { id, text } => OpResult::Sent(send_in(support, &found(&load_in(support)?, &id)?, &text, by, board, now)?),
+        Op::Send { id, text } => OpResult::Sent(send_locked(support, &found(&load_in(support)?, &id)?, &text, by, board, now)?),
         Op::Say { text, about } => OpResult::Said(say_in(support, by, board, &text, about, now)?),
         Op::Status { line } => OpResult::Status(status_in(support, by, board, &line, now)?),
         Op::Ask { title, text, question, choices, questions, about } => OpResult::Said(ask_in(support, by, board, &title, &text, &question, choices, questions, about, now)?),
@@ -800,6 +810,11 @@ pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, b
 /// when an agent sent it, told as that session's, else yours, which goes in its conversation as
 /// you send it.
 pub(crate) fn send_in(support: &std::path::Path, bot: &Bot, text: &str, by: Option<&str>, board: Option<&Board>, now: i64) -> Result<Fired> {
+    let _guard = home::lock(support)?;
+    send_locked(support, bot, text, by, board, now)
+}
+
+fn send_locked(support: &std::path::Path, bot: &Bot, text: &str, by: Option<&str>, board: Option<&Board>, now: i64) -> Result<Fired> {
     if text.trim().is_empty() {
         bail!("Say what to send it.");
     }
@@ -814,7 +829,7 @@ pub(crate) fn send_in(support: &std::path::Path, bot: &Bot, text: &str, by: Opti
         None => text.trim().to_string(),
     };
     let asked = Fired { id: schedules::fired_id(), schedule: bot.id.clone(), at: now, title: from, text, by_hand: true, codealong: by.is_some(), ..Fired::default() };
-    post_in(support, asked.clone())?;
+    post_locked(support, asked.clone())?;
     // Yours goes in its conversation as you send it, whatever session takes it.
     if by.is_none() {
         voice::heard_in(support, &bot.id, "", 0, &asked.text, now)?;
@@ -905,6 +920,12 @@ pub fn post(asked: Fired) -> Result<()> {
 }
 
 pub(crate) fn post_in(support: &std::path::Path, asked: Fired) -> Result<()> {
+    let _guard = home::lock(support)?;
+    post_locked(support, asked)
+}
+
+fn post_locked(support: &std::path::Path, asked: Fired) -> Result<()> {
+    home::can_post(support, &asked.schedule)?;
     schedules::change_runs_in(support, |r| r.fired.push(asked))?;
     schedules::runner::poke();
     Ok(())
@@ -991,6 +1012,11 @@ pub struct Item {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub attached: Vec<String>,
+    /// Reporting helpers carried by a move, displayed under the bot without granting local
+    /// session permissions. Their original machine still owns the sessions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub carried: Vec<String>,
 }
 
 /// The bots as the windows show them.
@@ -1041,6 +1067,7 @@ pub fn items(bots: &File, file: &schedules::File, runs: &Runs, board: &Board, cf
                 // The engine's (publish.rs).
                 asks: Vec::new(),
                 attached: Vec::new(),
+                carried: Vec::new(),
                 bot: bot.clone(),
             }
         })
@@ -1099,6 +1126,7 @@ pub fn veil(cfg: &Config, reader: Option<&crate::boundary::Reader>, items: &mut 
             }
             i.status = None;
             i.asks.clear();
+            i.carried.clear();
             i.attached.clear();
         } else {
             i.attached.retain(|k| crate::boundary::account_of_key(k).is_none_or(|a| crate::boundary::may_read(cfg, Some(r), a)));

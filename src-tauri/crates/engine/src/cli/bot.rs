@@ -20,6 +20,23 @@ pub(super) enum BotCmd {
     List,
     /// One bot in full: its standing prompt, where its sessions start, the session it keeps going and the ones before it, the schedules that wake it, and what came of what was sent to it lately.
     Show { bot: String },
+    /// Move this bot, its notes, conversation and wake schedules to another linked computer. Run on its current home, from your own terminal. The current turn finishes first. Use --dry-run to preview.
+    Move {
+        /// Bot slug, name or id on this machine.
+        bot: String,
+        /// Destination machine by name or short id.
+        #[arg(long)]
+        device: String,
+        /// Choose an account or group on the destination, or auto. Changing accounts resets the model and effort.
+        #[arg(long)]
+        account: Option<String>,
+        /// Checkout on the destination, as listed by --dry-run.
+        #[arg(long)]
+        worktree: Option<String>,
+        /// Check the move without changing anything.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// A new bot: an agent Codealong keeps going for your user under a name of its own (`bot:security`), one session at a time. Give it a name and a standing prompt (--prompt or --prompt-file): who it is, what it looks after and how, what each of its sessions starts from. Its sessions start in the worktree you're in (--worktree for another, --chat for none), are quiet, and go on in one session that's compacted as it fills until its context grows past 300k tokens, when the next message starts another from its notes, as it does sooner where --fresh-after says how long one goes on. Wake it with schedules (`schedule add --to-bot <bot>`), or write to it (`bot send`). Made by an agent, it's that agent's. Prints it.
     Add(BotAddArgs),
     /// Change a bot in place: it keeps its id, its sessions and its notes. Only what's given changes; a yes-or-no option is turned off with `=no` (`--quiet=no`). Prints it.
@@ -233,6 +250,25 @@ fn message_of(message: Option<String>, file: Option<String>) -> Result<String> {
     .unwrap_or_default())
 }
 
+fn move_bot(c: &mut Client, json: bool, bot: String, device: String, account: Option<String>, worktree: Option<String>, dry_run: bool) -> Result<()> {
+    let (key, _) = which_device(&ask_devices_summary()?, &device, &[Listed::Linked])?;
+    let choice = bots::home::Choice { bot, device: key, account, folder: worktree, commit: !dry_run, reviewed: None };
+    let plan: bots::home::Plan = c.call_server_typed("bot_home", serde_json::json!({ "choice": choice }))?;
+    if json {
+        print_json(&plan)?;
+    } else {
+        println!("{} → {device} · {} schedules · {} · {}", plan.name, plan.count, plan.account, if plan.folder.is_empty() { "chat" } else { &plan.folder });
+        for warning in &plan.warnings { println!("{warning}"); }
+        if dry_run {
+            println!("Accounts: {}", plan.accounts.join(", "));
+            for (path, branch) in &plan.folders { println!("{path}  {branch}"); }
+        }
+        if plan.pending { println!("Move queued. It will finish its turn first. A lost connection is retried."); }
+    }
+    if let Some(why) = plan.problem { bail!("{why}"); }
+    Ok(())
+}
+
 pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
     let now = now_ms();
     // What `bot add` or `bot edit` said it keeps watch over, done once it's saved (`keep_watch`),
@@ -242,6 +278,7 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
     // What `bot edit` said, made again of the bot as it is once its face is drawn (`edited_now`).
     let mut edit = None;
     let op = match cmd {
+        BotCmd::Move { bot, device, account, worktree, dry_run } => return move_bot(c, json, bot, device, account, worktree, dry_run),
         BotCmd::List => {
             let items = bot_items(c)?;
             if json {
@@ -837,6 +874,14 @@ fn with_bot_options(c: &mut Client, mut b: Bot, o: BotOptions, adding: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moving_a_bot_needs_a_destination_and_keeps_the_account_and_checkout_for_preview() {
+        assert!(Cli::try_parse_from(["codealong", "bot", "move", "patrol"]).is_err());
+        let args = ["codealong", "bot", "move", "patrol", "--device", "Mac mini", "--account", "work", "--worktree", "/mini/api", "--dry-run"];
+        let Cmd::Bot { cmd: BotCmd::Move { bot, device, account, worktree, dry_run } } = Cli::try_parse_from(args).unwrap().cmd else { panic!() };
+        assert_eq!((bot.as_str(), device.as_str(), account.as_deref(), worktree.as_deref(), dry_run), ("patrol", "Mac mini", Some("work"), Some("/mini/api"), true));
+    }
 
     /// A bot edited with a face drawn for it is saved as it is once the face is there, with what
     /// the edit asked: a pause saved while it was drawn stays, and a bot removed meanwhile isn't

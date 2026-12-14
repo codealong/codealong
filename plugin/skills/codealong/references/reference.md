@@ -2439,6 +2439,9 @@ Commands:
   show    One bot in full: its standing prompt, where its sessions start, the session it
           keeps going and the ones before it, the schedules that wake it, and what came
           of what was sent to it lately
+  move    Move this bot, its notes, conversation and wake schedules to another linked
+          computer. Run on its current home, from your own terminal. The current turn
+          finishes first. Use --dry-run to preview
   add     A new bot: an agent Codealong keeps going for your user under a name of its
           own (`bot:security`), one session at a time. Give it a name and a standing
           prompt (--prompt or --prompt-file): who it is, what it looks after and how,
@@ -2552,6 +2555,46 @@ Options:
 
       --verbose
           Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong bot move
+
+```
+Move this bot, its notes, conversation and wake schedules to another linked computer.
+Run on its current home, from your own terminal. The current turn finishes first. Use
+--dry-run to preview
+
+Usage: codealong bot move [OPTIONS] --device <DEVICE> <BOT>
+
+Arguments:
+  <BOT>
+          Bot slug, name or id on this machine
+
+Options:
+      --device <DEVICE>
+          Destination machine by name or short id
+
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --account <ACCOUNT>
+          Choose an account or group on the destination, or auto. Changing accounts
+          resets the model and effort
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+      --worktree <WORKTREE>
+          Checkout on the destination, as listed by --dry-run
+
+      --dry-run
+          Check the move without changing anything
 
   -h, --help
           Print help

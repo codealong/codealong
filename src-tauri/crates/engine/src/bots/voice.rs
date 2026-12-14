@@ -81,6 +81,7 @@ pub fn append_in(support: &Path, id: &str, entries: &[Entry]) -> Result<()> {
     if entries.is_empty() {
         return Ok(());
     }
+    super::home::can_post(support, id)?;
     let path = path_in(support, id);
     let _held = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(dir) = path.parent() {
@@ -695,6 +696,21 @@ fn took_over_words(board: &Board, bot: &str, before: &str, n: u32) -> String {
 pub fn run(engine: &crate::engine::Handle, voice: &Mutex<Voice>, jobs: Vec<Job>) {
     let support = crate::config::support_dir();
     for job in jobs {
+        // A delayed transcript read must finish before a move snapshots the log, or skip
+        // the old copy after the snapshot. Hushing doesn't write to the bot folder.
+        let _guard = match &job {
+            Job::Read { bot, .. } | Job::TookOver { bot, .. } => {
+                let Ok(guard) = super::home::lock(&support) else { continue };
+                if super::home::can_post(&support, bot).is_err() {
+                    if let Job::Read { key, .. } = &job {
+                        voice.lock().unwrap_or_else(|e| e.into_inner()).looked(key, None);
+                    }
+                    continue;
+                }
+                Some(guard)
+            }
+            Job::Hush { .. } => None,
+        };
         match job {
             Job::Hush { key } => {
                 engine.quiet(vec![key], true);
@@ -732,6 +748,23 @@ fn since(mut read: impl FnMut(Option<u64>) -> Result<crate::transcript::Page>, f
         }
     }
     Ok(items)
+}
+
+/// The board can show the last turn finished before the voice worker has seen it. Catch
+/// up from the same cursor while holding the move lock, before sealing the conversation.
+pub(super) fn before_move(engine: &crate::engine::Handle, support: &Path, board: &Board, item: &super::Item) -> Result<()> {
+    let Some((_, s)) = item.session.as_deref().and_then(|k| board.session(k)) else { return Ok(()) };
+    let bot = &item.bot.id;
+    let from = match known(&read_in(support, bot), &s.key, item.n) {
+        Known::Read(to) => to,
+        Known::New => 0,
+        Known::Nothing => return Ok(()),
+    };
+    if s.last_activity > from {
+        look(engine, support, bot, &s.key, item.n, from, s.last_activity, s.status == Status::Error, &HashSet::new(), board.generated_at)
+            .context("Couldn’t read the bot’s last turn. The bot stayed here.")?;
+    }
+    Ok(())
 }
 
 /// Reads session `key`'s turns since `from` into bot `bot`'s conversation: how far it read, none

@@ -296,6 +296,7 @@ const REQUESTS: &[Request] = &[
     Request { name: api::HELPER_START, here: linked::start, prompt: Some("/spec/prompt"), back: started_back, knows: linked::requires, wait: Some(codealong_peer::client::START_WAIT), ..ANY },
     Request { name: api::AGENT_MESSAGE, here: linked::message, prompt: Some("/text"), knows: linked::requires, ..ANY },
     Request { name: api::HELPER_DONE, here: linked::done, knows: linked::requires, wait: Some(Duration::from_secs(300)), ..ANY },
+    Request { name: api::BOT_HOME, here: bot_home, command: bots::bot_is_yours, knows: |_| Some((codealong_peer::proto::BOT_HOME, "to move bots or edit their schedules.")), wait: Some(Duration::from_secs(60)), ..ANY },
     Request { name: api::BOT_DESKTOP, here: linked::desktop, command: bots::bot_is_yours, prompt: Some("/text"), knows: linked::requires, ..ANY },
     Request { name: api::SESSION_PAGE, here: page, ..ANY },
     Request { name: api::SESSION_NEWER, here: newer, ..ANY },
@@ -795,7 +796,7 @@ pub fn command_may_ask(name: &str, params: &Value) -> Result<(), String> {
     }
     // Asked by hand, a start would go as it was written, with this device's todos in it, and
     // its prompt with none of the checks `codealong start` makes first.
-    if matches!(name, api::HELPER_START | api::HELPER_DONE | api::AGENT_MESSAGE | api::BOT_DESKTOP) {
+    if matches!(name, api::HELPER_START | api::HELPER_DONE | api::AGENT_MESSAGE | api::BOT_DESKTOP | api::BOT_HOME) {
         return Err("Use the session command or the bot’s conversation. This request needs a verified sender.".into());
     }
     if name == api::START {
@@ -1028,6 +1029,13 @@ pub fn answer(engine: &Handle, name: &str, params: Value, watching: bool) -> Res
     let from = if watching { From::Phone } else { From::Device };
     boundary_may(engine, &from, name, &key)?;
     (req.here)(engine, &Call { key: &key, params: &params, from: &from })
+}
+
+fn bot_home(engine: &Handle, c: &Call) -> Result<Value, String> {
+    if !matches!(c.from, From::Device) {
+        return Err("Only a linked computer can make this request.".into());
+    }
+    crate::bots::home::answer(engine, c.read()?).map_err(words)
 }
 
 fn cfg() -> Result<std::sync::Arc<config::Config>, String> {

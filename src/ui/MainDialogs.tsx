@@ -19,6 +19,7 @@ import { MeetingsDialog } from './Meetings';
 import { PreviewDialog } from './PreviewBits';
 import { RenameDialog } from './RenameDialog';
 import { ScheduleDialog } from './ScheduleDialog';
+import { LinkedBotWork } from './LinkedBotWork';
 import { BotDialog } from './BotDialog';
 import { closeBotDialog, useBotDialog } from '../botDialog';
 import { BotAttachDialog } from './BotAttach';
@@ -82,7 +83,8 @@ function BotDialogHost({ board, devices, now, setToast }: { board: Board | null;
       />
     );
   }
-  return <BotDialog key={on === 'new' ? 'new' : on.id} bot={on === 'new' ? null : on} board={board} devices={devices} now={now} />;
+  if (on !== 'new' && on.id.startsWith('@')) return <LinkedBotWork key={on.id} bot={on} board={board} devices={devices} now={now} />;
+  return <BotDialog onMoved={setToast} key={on === 'new' ? 'new' : on.id} bot={on === 'new' ? null : on} board={board} devices={devices} now={now} />;
 }
 
 export function MainDialogs(p: MainDialogsProps) {

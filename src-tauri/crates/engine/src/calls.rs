@@ -44,15 +44,18 @@ pub struct Ctx {
 /// Refuses calls that only your user may make (putting a session under a bot) when the caller
 /// resolves to an agent session or cannot be verified.
 fn ensure_user_caller(c: &Ctx) -> Result<(), String> {
-    const REFUSED: &str = "Only your user can put a session under a bot: in Codealong, or with `codealong bot attach` in their own terminal.";
+    user_only(c, "Only your user can put a session under a bot: in Codealong, or with `codealong bot attach` in their own terminal.")
+}
+
+fn user_only(c: &Ctx, refused: &str) -> Result<(), String> {
     match &c.caller {
         Caller::User => Ok(()),
-        Caller::Agent(_) => Err(REFUSED.into()),
+        Caller::Agent(_) => Err(refused.into()),
         Caller::Unverified => Err("Couldn't verify caller process.".into()),
         Caller::Pid(pid) => {
             let (board, archived) = c.engine.snapshot();
             match crate::cli::caller_session_for_pid(&board, archived.iter().map(|(_, s)| s), *pid)? {
-                Some(_) => Err(REFUSED.into()),
+                Some(_) => Err(refused.into()),
                 None => Ok(()),
             }
         }
@@ -74,6 +77,8 @@ fn attach_bot_session_in(
     let board = c.engine.board();
     let (item, lane, sess) = crate::bots::check_attach(&board, cfg, bot, session, now)?;
     let bot_id = item.bot.id.clone();
+    let _guard = crate::bots::home::lock(support).map_err(words)?;
+    crate::bots::home::stationary(support, &bot_id).map_err(words)?;
     let may_send = item.bot.may.send;
     let lane = lane.clone();
     let sess = sess.clone();
@@ -1312,6 +1317,18 @@ calls! {
         Ok(schedules::harnesses::list(&cfg, &c.engine.board(), util::now_ms()))
     }
 
+    /// Preview or request a change of home from the owning machine.
+    fn bot_home(c, choice: crate::bots::home::Choice) -> Result<crate::bots::home::Plan, String> {
+        user_only(c, "Only you can move a bot, in Bot settings or your own terminal.")?;
+        crate::bots::home::request(&c.engine, &c.peers, choice).map_err(words)
+    }
+
+    /// A linked bot's wake schedules, after applying an optional edit at home.
+    fn bot_schedules(c, bot: String, save: Option<schedules::Schedule>) -> Result<Vec<schedules::Schedule>, String> {
+        user_only(c, "Open linked schedules in the bot’s window.")?;
+        crate::bots::home::remote_schedules(&c.peers, &bot, save).map_err(words)
+    }
+
     /// A change to the schedules (schedules/mod.rs `Op`): what it came to.
     fn schedule_op(c, op: schedules::Op) -> Result<schedules::OpResult, String> {
         let cfg = config::current().map_err(words)?;
@@ -1392,9 +1409,10 @@ calls! {
         if let Some((device, id)) = crate::peerfeed::split_remote(&bot) {
             let ask = actions::params::BotPage { bot: id.into(), before, limit };
             let mut page: crate::bots::voice::Conversation = actions::typed(actions::run_on(&c.engine, &c.peers, api::BOT_CONVERSATION, Some(device), ask)?)?;
+            let me = c.peers.view().me.short;
             for entry in &mut page.entries {
-                if !entry.session.is_empty() { entry.session = crate::peerfeed::remote_key(device, &entry.session); }
-                crate::peerfeed::qualify_about(device, &mut entry.about);
+                entry.session = crate::bots::home::relative(&entry.session, device, &me);
+                crate::peerfeed::qualify_about(device, &me, &mut entry.about);
             }
             return Ok(page);
         }

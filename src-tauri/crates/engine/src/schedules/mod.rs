@@ -209,12 +209,12 @@ impl Checkout {
 
     /// Whether a worktree is a checkout of `repo`, by the name it has now or the one its remote says
     /// (a repo renamed on GitHub).
-    fn of_repo(lane: &crate::model::Lane, repo: &str) -> bool {
+    pub(crate) fn of_repo(lane: &crate::model::Lane, repo: &str) -> bool {
         [lane.repo_slug_now.as_deref(), lane.repo_slug.as_deref()].into_iter().flatten().any(|r| r.eq_ignore_ascii_case(repo))
     }
 
     /// Whether a worktree is this checkout.
-    fn is(&self, lane: &crate::model::Lane) -> bool {
+    pub(crate) fn is(&self, lane: &crate::model::Lane) -> bool {
         Checkout::of_repo(lane, &self.repo) && match &self.branch {
             None => lane.origin == crate::model::Origin::Main,
             Some(b) => lane.origin != crate::model::Origin::Main && lane.branch.as_deref() == Some(b.as_str()),
@@ -426,6 +426,9 @@ pub struct Runs {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Leaving {
+    /// Its bot moved to another machine and still listens for its helpers.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keep_helpers: bool,
     /// Its key; empty for a start that hasn't shown yet, whose harness didn't name it as it
     /// started (`pending`), until it shows.
     pub key: String,
@@ -1426,6 +1429,11 @@ pub enum OpResult {
 /// schedule it adds is its own. `board` says which worktree its folder is (`checkout_for`). What
 /// the change came to, for its window or command to show.
 pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64, zone: &dyn Zone) -> Result<OpResult> {
+    let _guard = crate::bots::home::schedule_edit(&support_dir(), &op)?;
+    apply_locked(op, by, board, cfg, now, zone)
+}
+
+pub(crate) fn apply_locked(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64, zone: &dyn Zone) -> Result<OpResult> {
     let found = |file: &File, id: &str| -> Result<String> {
         match file.find(id) {
             Some(s) => Ok(s.id.clone()),
@@ -1487,7 +1495,7 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
             let id = found(&file, &id)?;
             // One that wakes a bot (an orchestrator's) starts the bot's afresh: the session is the bot's.
             match file.schedules.iter().find(|s| s.id == id && s.run.to == To::Bot) {
-                Some(s) => match crate::bots::apply_op(crate::bots::Op::Fresh { id: s.run.bot.clone() }, None, board, cfg, now)? {
+                Some(s) => match crate::bots::apply_locked(&support_dir(), crate::bots::Op::Fresh { id: s.run.bot.clone() }, None, board, cfg, now)? {
                     crate::bots::OpResult::Sent(asked) => OpResult::Fired(asked),
                     _ => unreachable!("Op::Fresh always yields OpResult::Sent"),
                 },

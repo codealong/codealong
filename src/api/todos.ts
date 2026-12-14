@@ -3,7 +3,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { TodoOp } from '../todos';
-import type { Attachment, Bot, BotConversation, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
+import type { Attachment, Bot, BotHomeChoice, BotHomePlan, Schedule, BotConversation, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
 import { appCall, serverCall, inPreview, inTauri } from './core';
 
 /** A change to a todo or the labels. Resolves with the time of the first board that shows it. */
@@ -29,6 +29,16 @@ export async function dismissTodoHint(id: string): Promise<void> {
 export async function scheduleOp(op: ScheduleOp): Promise<unknown> {
   if (!inTauri) return null;
   return serverCall('schedule_op', { op });
+}
+
+/** Checks the destination again on commit. A successful request queues the handoff. */
+export function botHome(choice: BotHomeChoice): Promise<BotHomePlan> {
+  return serverCall('bot_home', { choice });
+}
+
+/** Wake schedules read from their current home. Saving returns the updated list. */
+export function botSchedules(bot: string, save: Schedule | null = null): Promise<Schedule[]> {
+  return serverCall('bot_schedules', { bot, save });
 }
 
 /** A change to the bots (bots/mod.rs `Op`): what it came to. The board shows it once the engine

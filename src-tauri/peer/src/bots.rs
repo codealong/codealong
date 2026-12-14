@@ -326,6 +326,9 @@ pub struct BotCard {
     /// boundary group keeps from it, as it gets no status line.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub past: Vec<BotPast>,
+    /// Sessions on earlier machines that still report to this bot after a move.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub carried: Vec<String>,
     /// Why it can't start a session as it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,

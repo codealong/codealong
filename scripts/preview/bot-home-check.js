@@ -1,0 +1,39 @@
+// Choosing a new home checks the remote checkout before a separate, explicit move.
+// @fixture-run: PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/bot-home-check.js
+(async function () {
+  window.__BOTS__ = {};
+  localStorage.setItem('codealong.project', 'All projects');
+  localStorage.setItem('codealong.botsShown', 'all');
+  const path = '/Users/me/projects/northwind';
+  mockInvoke({ bot_home: ({ choice }) => ({
+    name: 'Security obligations', count: 2, current: 'claude', picked: 'codex',
+    accounts: ['auto', 'codex'], account: choice.account || 'auto',
+    folders: [[path, 'main']], folder: choice.folder || '',
+    warnings: ['The current session’s account (claude) isn’t available here.', ...(choice.folder ? ['Switching from release to main.'] : [])],
+    problem: choice.folder ? null : 'Choose a checkout on the destination. No matching branch was found.',
+    pending: choice.commit, review: 'latest',
+  }) });
+  const pick = (label, value) => {
+    const select = q('select[aria-label="' + label + '"]');
+    select.value = value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const row = await until(() => q('.ca-orchestrators [id$="::claude:claude:api-openapi"]'), 20000, 'bot session');
+  row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+  (await until(() => all('.ca-sessinsp-head .ca-botchip').find((e) => /bot:security/.test(e.textContent) && /Session/.test(e.title)), 5000, 'bot chip')).click();
+  await until(() => q('select[aria-label="Home machine"]'), 5000, 'home machine');
+  pick('Home machine', '9f8e7d6c5b');
+  const move = () => q('.ca-botmove button[type="submit"]');
+  await until(() => q('.ca-botmove [role="alert"]'), 5000, 'checkout warning');
+  check('no matching checkout prevents the move', move().disabled);
+  pick('Destination account', 'codex');
+  pick('Destination checkout', path);
+  await until(() => move() && !move().disabled, 5000, 'move confirmation');
+  check('preview shows the schedules and branch switch', /2 schedules/.test(q('.ca-botmove').textContent) && /release to main/.test(q('.ca-botmove').textContent));
+  check('nothing moved by picking a machine', sent('bot_home').every((a) => !a.choice.commit));
+  move().click();
+  await until(() => !q('.ca-botmove'), 5000, 'move requested');
+  const commits = sent('bot_home').map((a) => a.choice).filter((c) => c.commit);
+  check('one move, with the confirmed destination', commits.length === 1 && commits[0].reviewed === 'latest' && commits[0].device === '9f8e7d6c5b' && commits[0].account === 'codex' && commits[0].folder === path);
+  done();
+})().catch(stopped);

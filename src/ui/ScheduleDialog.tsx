@@ -131,12 +131,12 @@ export interface ScheduleDialogProps {
   onClose: () => void;
   /** It was saved: the saved schedule's id, to select it. */
   onSaved: (id: string) => void;
+  linked?: { name: string; save: (schedule: Schedule) => Promise<void> };
 }
 
-export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved }: ScheduleDialogProps) {
+export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved, linked }: ScheduleDialogProps) {
   const [draft, setDraft] = useState<Schedule>(schedule);
   const [kept, setKept] = useState<Partial<Record<WhenKind, ScheduleWhen>>>({ [schedule.when.kind]: schedule.when });
-  const [times, setTimes] = useState<ScheduleTimes | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const accounts = useStartAccounts();
@@ -182,31 +182,15 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
     setDraft((d) => ({ ...d, runsOn: kind === 'one' ? { kind, prefer } : { kind } }));
   };
 
-  // A time is read back as it's written: in words and its next few times, or why it can't be.
-  const rule = when.kind === 'time' ? when.rule : null;
-  useEffect(() => {
-    if (rule === null) return;
-    let live = true;
-    const t = setTimeout(() => {
-      scheduleTimes(rule).then(
-        (r) => live && setTimes(r),
-        // The preview is a help, not the check: saving says what's wrong.
-        () => live && setTimes(null),
-      );
-    }, 200);
-    return () => {
-      live = false;
-      clearTimeout(t);
-    };
-  }, [rule]);
-
   const save = () => {
     setBusy(true);
     setError(null);
-    scheduleOp({ op: 'save', schedule: { ...draft, name: draft.name.trim() } }).then(
-      (saved) => {
+    const saved = { ...draft, name: draft.name.trim() };
+    const request = linked ? linked.save(saved).then(() => saved.id) : scheduleOp({ op: 'save', schedule: saved }).then((s) => (s as Schedule).id);
+    request.then(
+      (id) => {
         setBusy(false);
-        onSaved((saved as Schedule | null)?.id ?? draft.id);
+        onSaved(id);
         onClose();
       },
       (e: unknown) => {
@@ -235,7 +219,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
     <Dialog
       className="ca-scheddlg"
       title={schedule.id ? 'Schedule settings' : 'New schedule'}
-      lede="A session Codealong starts, or a message it sends one, when its time comes or something happens. What it watches costs no usage: an agent runs only when it does."
+      lede={linked ? `Wakes ${linked.name}. Change shell commands on the home machine.` : 'A session Codealong starts, or a message it sends one, when its time comes or something happens. What it watches costs no usage: an agent runs only when it does.'}
       busy={busy}
       onClose={onClose}
       onSubmit={save}
@@ -267,30 +251,13 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
         ) : (
           <div className="ca-field">
             <span>When</span>
-            <Seg label="When" options={WHENS} value={when.kind} onPick={(k) => setWhen(whenOf(k, kept))} />
+            <Seg label="When" options={linked && schedule.when.kind !== 'watch' ? WHENS.filter((w) => w.id !== 'watch') : WHENS} value={when.kind} onPick={(k) => setWhen(whenOf(k, kept))} />
           </div>
         )}
-        {when.kind === 'time' && (
-          <div className="ca-field">
-            <input aria-label="Times" value={when.rule} spellCheck={false} onChange={(e) => setWhen({ kind: 'time', rule: e.target.value })} />
-            <div className="ca-scheddlg-presets">
-              {PRESETS.map((p) => (
-                <button key={p} type="button" className="ca-linkbtn" onClick={() => setWhen({ kind: 'time', rule: p })}>
-                  {p}
-                </button>
-              ))}
-            </div>
-            <small className={times?.problem ? 'ca-form-error' : undefined}>
-              {times?.problem ??
-                (times && times.next.length > 0
-                  ? `${times.words}. Next: ${times.next.map((t) => new Date(t).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })).join(', ')}.`
-                  : `Weekdays 9:00, mon,thu 10:30, daily 6pm, every 2h, every 30m weekdays 09:00-18:00, monthly 1 9:00, once 2026-10-21 15:00, or cron 0 9 * * 1-5. On ${runsOn.kind === 'this' ? 'this machine’s clock' : 'each machine’s own clock'}.`)}
-            </small>
-          </div>
-        )}
+        {when.kind === 'time' && <TimeFields when={when} setWhen={setWhen} runsOn={runsOn} linked={!!linked} />}
         {when.kind === 'watch' && (
           <div className="ca-field">
-            <BoxText aria-label="The command it runs" lines={3} hint="gh api 'repos/acme/web/deployments?environment=production' --jq '.[0:5][] | {id, title: .sha}' -c" value={when.command} spellCheck={false} onChange={(e) => setWhen({ ...when, command: e.target.value })} />
+            {linked ? <code className="ca-scheddlg-code">{when.command}</code> : <BoxText aria-label="The command it runs" lines={3} hint="gh api 'repos/acme/web/deployments?environment=production' --jq '.[0:5][] | {id, title: .sha}' -c" value={when.command} spellCheck={false} onChange={(e) => setWhen({ ...when, command: e.target.value })} />}
             <div className="ca-scheddlg-row">
               <label className="ca-scheddlg-inline">
                 <span>Every</span>
@@ -333,13 +300,14 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
           </div>
         )}
 
-        {!draft.orchestrates && (
+        {!draft.orchestrates && !linked && (
           <div className="ca-field">
             <span>Does</span>
             <Seg label="Does" options={TOS} value={run.to} onPick={(to) => setRun({ to })} />
           </div>
         )}
-        {run.to === 'bot' && <BotFields bots={board.bots ?? []} run={run} onRun={setRun} />}
+        {linked && <label className="ca-field"><span>What it asks of the bot</span><BoxText aria-label="What it asks of the bot" lines={6} hint="Message for the bot" value={run.prompt} onChange={(e) => setRun({ prompt: e.target.value })} /></label>}
+        {!linked && run.to === 'bot' && <BotFields bots={board.bots ?? []} run={run} onRun={setRun} />}
         {run.to === 'command' ? (
           <div className="ca-field">
             {worktreeField}
@@ -415,6 +383,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
         <div className="ca-field">
           <span>Options</span>
           <div className="ca-scheddlg-checks">
+            {linked && <label className="ca-check"><CheckBox checked={draft.paused} onChange={(paused) => setDraft({ ...draft, paused })} /><span>Paused</span></label>}
             {startsOwn(run.to) && (
               <>
                 <label className="ca-check" title="Its sessions don’t wait on you when they end their turn: only when they need you">
@@ -454,7 +423,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
           </div>
           <label className="ca-scheddlg-inline">
             <span>Only if</span>
-            <input aria-label="Only if this command succeeds and prints something" placeholder="A command; empty for always" value={draft.onlyIf} spellCheck={false} onChange={(e) => setDraft({ ...draft, onlyIf: e.target.value })} />
+            <input readOnly={!!linked} aria-label="Only if this command succeeds and prints something" placeholder="A command; empty for always" value={draft.onlyIf} spellCheck={false} onChange={(e) => setDraft({ ...draft, onlyIf: e.target.value })} />
           </label>
           <label className="ca-scheddlg-inline">
             <span>At most</span>
@@ -464,5 +433,46 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
         </div>
       </div>
     </Dialog>
+  );
+}
+
+/** Show upcoming times only for a clock the window can actually preview. */
+function TimeFields({ when, setWhen, runsOn, linked }: { when: Extract<ScheduleWhen, { kind: 'time' }>; setWhen: (w: ScheduleWhen) => void; runsOn: ScheduleRunsOn; linked: boolean }) {
+  const [times, setTimes] = useState<ScheduleTimes | null>(null);
+  // A time is read back as it's written: in words and its next few times, or why it can't be.
+  const rule = linked ? null : when.rule;
+  useEffect(() => {
+    if (rule === null) return;
+    let live = true;
+    const t = setTimeout(() => {
+      scheduleTimes(rule).then(
+        (r) => live && setTimes(r),
+        // The preview is a help, not the check: saving says what's wrong.
+        () => live && setTimes(null),
+      );
+    }, 200);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [rule]);
+
+  return (
+    <div className="ca-field">
+      <input aria-label="Times" value={when.rule} spellCheck={false} onChange={(e) => setWhen({ kind: 'time', rule: e.target.value })} />
+      <div className="ca-scheddlg-presets">
+        {PRESETS.map((p) => (
+          <button key={p} type="button" className="ca-linkbtn" onClick={() => setWhen({ kind: 'time', rule: p })}>
+            {p}
+          </button>
+        ))}
+      </div>
+      <small className={times?.problem ? 'ca-form-error' : undefined}>
+        {linked ? 'Times use the home machine’s clock.' : times?.problem ??
+          (times && times.next.length > 0
+            ? `${times.words}. Next: ${times.next.map((t) => new Date(t).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })).join(', ')}.`
+            : `Weekdays 9:00, mon,thu 10:30, daily 6pm, every 2h, every 30m weekdays 09:00-18:00, monthly 1 9:00, once 2026-10-21 15:00, or cron 0 9 * * 1-5. On ${runsOn.kind === 'this' ? 'this machine’s clock' : 'each machine’s own clock'}.`)}
+      </small>
+    </div>
   );
 }

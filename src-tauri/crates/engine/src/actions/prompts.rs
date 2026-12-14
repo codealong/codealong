@@ -914,6 +914,9 @@ pub(super) fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
 pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender: send::Sender) -> Result<Value, String> {
     let key = c.session()?;
     let support = crate::config::support_dir();
+    if let Some(bot) = engine.read(|b| crate::bots::keeping(b, key).map(|bot| bot.id.clone())) {
+        crate::bots::home::stationary(&support, &bot).map_err(words)?;
+    }
     if let Some(went) = to_bot_gone_on(engine, c.from, key, &p.text, &support, cfg) {
         let sent = went?;
         crate::paging::replied(c.from, key, Some(&sent));

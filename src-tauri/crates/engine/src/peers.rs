@@ -1169,7 +1169,7 @@ impl Inner {
         let started = std::time::Instant::now();
         // An agent return address is always relative to the authenticated connection.
         let mut params = params;
-        if matches!(method, codealong_peer::api::HELPER_START | codealong_peer::api::AGENT_MESSAGE | codealong_peer::api::HELPER_DONE) {
+        if matches!(method, codealong_peer::api::BOT_HOME | codealong_peer::api::HELPER_START | codealong_peer::api::AGENT_MESSAGE | codealong_peer::api::HELPER_DONE) {
             let object = params.as_object_mut().ok_or("Missing agent request.")?;
             object.insert("device".into(), Value::String(short_of(from).to_string()));
         }
@@ -2100,6 +2100,7 @@ mod tests {
                     "search" => Ok(json!({ "hits": [{ "key": "claude:claude:s1", "snippet": "the webhook", "you": true, "at": 5 }], "building": false, "off": false })),
                     "session-send" | codealong_peer::api::AGENT_MESSAGE => Ok(json!({ "message": "Sent.", "opened": false })),
                     "session-stream" | "side-get" | "side-close" | "side-forget" => Ok(Value::Null),
+                    codealong_peer::api::BOT_HOME => Ok(params["device"].clone()),
                     "bot-conversation" => Ok(json!({ "entries": [{ "kind": "post", "at": 2, "text": "PR #7 waits on you.", "session": "claude:claude:s2", "n": 1 }], "start": 0 })),
                     "bot-send" | "bot-answer" => Ok(json!({ "message": "Sent to Security.", "entry": { "kind": "you", "at": 3, "text": params["text"] } })),
                     "bot-pause" if params["paused"] == json!(true) => Ok(json!({ "message": "Security's schedules are paused." })),
@@ -2577,7 +2578,7 @@ mod tests {
         assert!(refused.contains("Remote control is off on Mini"), "{refused}");
         assert!(!b.asked.lock().unwrap().iter().any(|(m, _)| m == "session-send"), "the Mini never ran it");
         assert!(a.peers.view().devices[0].delegation);
-        for method in [codealong_peer::api::AGENT_MESSAGE, codealong_peer::api::HELPER_START, codealong_peer::api::HELPER_DONE, codealong_peer::api::BOT_DESKTOP] {
+        for method in [codealong_peer::api::AGENT_MESSAGE, codealong_peer::api::HELPER_START, codealong_peer::api::HELPER_DONE, codealong_peer::api::BOT_DESKTOP, codealong_peer::api::BOT_HOME] {
             let refused = a.peers.ask(&b_short, method, json!({}), Duration::from_secs(5)).unwrap_err();
             assert!(refused.contains("Remote control is off on Mini"), "{method}: {refused}");
         }
@@ -2594,6 +2595,10 @@ mod tests {
         assert_eq!(sent["message"], "Sent.");
         // An agent on the other Mac may have asked it: what it sends isn't taken as yours.
         assert_eq!(b.asked.lock().unwrap().last().unwrap().1["watching"], false);
+
+        // A move ticket belongs to the authenticated source, even if it supplies another id.
+        let stamped = crate::actions::ask_device(&a.peers, codealong_peer::api::BOT_HOME, &b_short, json!({ "device": "third" })).unwrap();
+        assert_eq!(stamped, short_of(&key_of(&a)));
 
         // The receiving machine derives the return address from the connection.
         a.peers.ask(&b_short, codealong_peer::api::AGENT_MESSAGE, json!({ "device": "third", "key": "claude:claude:s2", "text": "hi" }), Duration::from_secs(5)).unwrap();

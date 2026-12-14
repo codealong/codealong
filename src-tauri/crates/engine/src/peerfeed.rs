@@ -304,6 +304,7 @@ fn bots_of(board: &Board, cfg: Option<&crate::config::Config>, has_boundaries: b
                 i.status = None;
                 i.asks.clear();
                 i.past.clear();
+                i.carried.clear();
             }),
         }
         let cards = bot_cards(&items);
@@ -337,6 +338,7 @@ pub fn bot_cards(items: &[crate::bots::Item]) -> Vec<BotCard> {
             kept: i.kept.clone(),
             n: i.n,
             since: i.since,
+            carried: i.carried.clone(),
             past: i.past.iter().take(codealong_peer::bots::PAST).map(bot_past).collect(),
             problem: i.problem.clone(),
             said: i.said,
@@ -785,21 +787,22 @@ pub fn perf_line(to: &str, msg: &FeedMsg) -> String {
 }
 
 /// A session link in a bot post was written relative to its home machine.
-pub fn qualify_about(short: &str, about: &mut [String]) {
+pub fn qualify_about(short: &str, me: &str, about: &mut [String]) {
     for entry in about {
         let key = entry.strip_prefix("codealong://session/").unwrap_or(entry);
-        if split_remote(key).is_none() && crate::boundary::account_of_key(key).is_some() {
-            *entry = remote_key(short, key);
+        if split_remote(key).is_some() || crate::boundary::account_of_key(key).is_some() {
+            *entry = crate::bots::home::relative(key, short, me);
         }
     }
 }
 
 /// Expose only what the feed shared, scoped to the home machine even for same-named bots.
-pub fn bots_for_windows(short: &str, cards: &[BotCard], lanes: &[Lane]) -> Vec<crate::bots::Item> {
+pub fn bots_for_windows(short: &str, me: &str, cards: &[BotCard], lanes: &[Lane]) -> Vec<crate::bots::Item> {
     use crate::bots::{Bot, Item};
     use crate::schedules::{Ended, PastSession};
     use codealong_peer::bots::BotEnded;
     let qualify = |key: &String| remote_key(short, key);
+    let history = |key: &String| crate::bots::home::relative(key, short, me);
     cards.iter().map(|card| {
         let id = qualify(&card.id);
         let here = |l: &&Lane| l.device.as_ref().is_some_and(|d| d.short == short);
@@ -807,20 +810,20 @@ pub fn bots_for_windows(short: &str, cards: &[BotCard], lanes: &[Lane]) -> Vec<c
             .or_else(|| card.worktree.as_ref().and_then(|key| lanes.iter().find(|l| l.id == qualify(key))))
             .or_else(|| lanes.iter().filter(here).find(|l| card.project.as_ref().map_or(l.starts_chats, |p| p == &l.project)));
         let mut status = card.status.clone();
-        if let Some(line) = status.as_mut().filter(|s| !s.session.is_empty()) { line.session = qualify(&line.session); }
+        if let Some(line) = status.as_mut().filter(|s| !s.session.is_empty()) { line.session = history(&line.session); }
         let bot = Bot { id, slug: card.slug.clone(), name: card.name.clone(), emoji: card.emoji.clone().unwrap_or_default(), paused: card.paused, ..Default::default() };
         let past = card.past.iter().map(|p| PastSession {
-            key: qualify(&p.key), n: p.n, from: p.from, to: p.to,
+            key: history(&p.key), n: p.n, from: p.from, to: p.to,
             ended: match p.ended { BotEnded::Fresh => Ended::Fresh, BotEnded::Stale => Ended::Stale, BotEnded::Done => Ended::Done, BotEnded::Gone => Ended::Gone },
             ..Default::default()
         }).collect();
         let mut asks = if card.asks.is_empty() { card.ask.iter().cloned().collect() } else { card.asks.clone() };
         for ask in &mut asks {
-            if !ask.session.is_empty() { ask.session = qualify(&ask.session); }
-            qualify_about(short, &mut ask.about);
+            if !ask.session.is_empty() { ask.session = history(&ask.session); }
+            qualify_about(short, me, &mut ask.about);
         }
         Item {
-            bot, past, asks, n: card.n, since: card.since, waiting: card.waiting as usize, starting: card.starting,
+            bot, past, asks, carried: card.carried.iter().map(history).collect(), n: card.n, since: card.since, waiting: card.waiting as usize, starting: card.starting,
             face: card.face.clone(), status, next_at: card.next_at, problem: card.problem.clone(), said: card.said,
             project: card.project.as_ref().map(|p| lane.map_or_else(|| p.clone(), |l| l.project.clone())), worktree: lane.map(|l| l.id.clone()).or_else(|| card.worktree.as_ref().map(qualify)),
             session: card.session.as_ref().map(qualify), kept: card.kept.as_ref().map(qualify), ..Default::default()
@@ -1293,6 +1296,7 @@ mod tests {
             kept: Some("claude:work:s1".into()),
             n: 3,
             since: Some(8),
+            carried: vec![],
             past: (3..=14).rev().map(|n| BotPast { key: format!("claude:work:p{n}"), n, from: i64::from(n), to: i64::from(n) + 1, ended: BotEnded::Stale }).collect(),
             schedules: 2,
             problem: Some("It can't start.".into()),
@@ -1301,11 +1305,17 @@ mod tests {
             worktree: None,
         };
         assert_eq!((cards[0].past.len(), cards[0].past[0].n, cards[0].past[11].n), (12, 14, 3), "the latest twelve, the latest first");
-        let other = bots_for_windows("mini", &cards, &[]);
+        let other = bots_for_windows("mini", "book", &cards, &[]);
         assert_eq!(other[0].bot.id, "@mini:b-1");
         assert_eq!(other[0].session.as_deref(), Some("@mini:claude:work:s1"));
         assert_eq!(other[0].asks[0].session, "@mini:claude:work:s1");
         assert_eq!(other[0].past[0].key, "@mini:claude:work:p14");
+        let mut moved = cards[0].clone();
+        moved.past[0].key = "@book:claude:work:p14".into();
+        moved.carried = vec!["@third:claude:work:h1".into(), "@book:claude:work:h2".into()];
+        let projected = bots_for_windows("mini", "book", &[moved], &[]);
+        assert_eq!(projected[0].past[0].key, "claude:work:p14");
+        assert_eq!(projected[0].carried, ["@third:claude:work:h1", "claude:work:h2"]);
         assert_eq!(other[0].status.as_ref().unwrap().session, "@mini:claude:work:s1");
         assert_eq!(cards, [expected, BotCard { id: "b-2".into(), slug: "b-2".into(), name: "Bot b-2".into(), status: Some(crate::bots::voice::StatusLine { line: "All quiet".into(), at: 5, session: "claude:atlas:s1".into() }), session: Some("claude:atlas:s1".into()), kept: Some("claude:atlas:s1".into()), ..cards[1].clone() }]);
         let mut replica = Replica::default();

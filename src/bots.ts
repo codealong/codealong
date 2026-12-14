@@ -497,7 +497,7 @@ export function botActions(b: BotItem, report: Report, onEdit?: () => void, onDe
 /** A bot's own menu, where its row is a stand-in (no session to have a session's menu): start one,
  *  pause it or let it be woken, change it, and delete it. */
 export function botMenu(b: BotItem, report: Report, onEdit: () => void, onDelete?: () => void): MenuSpec {
-  if (b.id.startsWith('@')) return [];
+  if (b.id.startsWith('@')) return [{ label: 'Bot schedules…', run: onEdit }];
   const acts = botActions(b, report, onEdit, onDelete);
   return [acts.fresh, acts.pause, 'separator', ...(acts.edit ? [acts.edit] : []), ...(acts.remove ? [acts.remove] : [])];
 }

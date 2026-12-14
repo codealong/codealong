@@ -1,0 +1,688 @@
+//! An explicit change of home. The sending scheduler stops claiming this bot and its wakes,
+//! waits for in-flight work, then records an immutable snapshot before contacting the receiver.
+//! Only a durable acknowledgement releases the old home. Lost replies repeat the same ticket.
+//! The receiver records a partial install before touching live files and a receipt before running.
+//! Neither end holds the journal lock across a network call.
+pub(crate) use super::transfer::relative;
+use super::{transfer::{self, Bundle, Offer}, Item, Op};
+use crate::{actions, config::{self, Config}, engine::Handle, model::Board, peerfeed::split_remote, peers::Peers, schedules::{self, Schedule}, store, util};
+use anyhow::{anyhow, bail, ensure, Result};
+use codealong_peer::api;
+use serde::{Deserialize, Serialize};
+use std::{collections::{BTreeMap, BTreeSet, HashSet}, path::Path, sync::atomic::{AtomicBool, Ordering}};
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BotHomeChoice"))]
+pub struct Choice {
+    pub bot: String,
+    pub device: String,
+    pub account: Option<String>,
+    pub folder: Option<String>,
+    pub commit: bool,
+    #[serde(default)]
+    pub reviewed: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BotHomePlan"))]
+pub struct Plan {
+    pub name: String,
+    pub count: usize,
+    pub current: Option<String>,
+    pub account: String,
+    pub folder: String,
+    pub picked: String,
+    pub accounts: Vec<String>,
+    pub folders: Vec<(String, String)>,
+    pub warnings: Vec<String>,
+    pub problem: Option<String>,
+    pub pending: bool,
+    #[serde(default)]
+    pub review: String,
+    #[cfg_attr(feature = "ts-bindings", ts(skip))]
+    #[serde(default)]
+    pub(super) checkout: Option<schedules::Checkout>,
+    #[cfg_attr(feature = "ts-bindings", ts(skip))]
+    #[serde(default)]
+    pub(super) wake_folders: BTreeMap<String, String>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Request {
+    device: String,
+    action: Action,
+}
+
+#[derive(Serialize, Deserialize)]
+enum Action {
+    Check(Offer, Choice),
+    Accept { ticket: String, bundle: Box<Bundle> },
+    Schedules { bot: String, save: Option<Schedule> },
+}
+
+#[derive(Serialize, Deserialize)]
+enum Receipt { Installed, Refused(String) }
+
+fn ask<T: serde::de::DeserializeOwned>(peers: &Peers, device: &str, action: Action) -> Result<T> {
+    let request = Request { device: String::new(), action };
+    actions::ask_device(peers, api::BOT_HOME, device, request).and_then(actions::typed).map_err(anyhow::Error::msg)
+}
+
+pub(crate) fn answer(engine: &Handle, request: Request) -> Result<serde_json::Value> {
+    let dir = config::support_dir();
+    let cfg = config::current()?;
+    let board = engine.board();
+    ensure!(!request.device.is_empty(), "Missing source machine.");
+    match request.action {
+        Action::Check(offer, choice) => Ok(serde_json::to_value(offer.plan(&dir, &board, &cfg, &choice))?),
+        Action::Accept { ticket, bundle } => {
+            let reply = accept(&dir, &board, &cfg, &request.device, &ticket, &bundle, |id, face| engine.bot_face(id, face))?;
+            Ok(serde_json::to_value(reply)?)
+        }
+        Action::Schedules { bot, save } => {
+            let item = board.bots.iter().find(|b| b.bot.id == bot).ok_or_else(|| anyhow!("The bot is no longer here."))?;
+            let _guard = lock(&dir)?;
+            transfer::visible(&dir, item, &cfg)?;
+            let mut wakes = transfer::wakes(&dir, &bot)?;
+            if let Some(edit) = save {
+                let updated = edit_wake(&mut wakes, edit)?;
+                allowed(&read(&dir)?, &updated.id)?;
+                schedules::apply_locked(schedules::Op::Save { schedule: updated }, None, Some(&board), &cfg, util::now_ms(), &schedules::rule::Local)?;
+                wakes = transfer::wakes(&dir, &bot)?;
+            }
+            Ok(serde_json::to_value(wakes)?)
+        }
+    }
+}
+
+// A linked window can edit the timing, prompt and limits of an existing wake. Never let a
+// client choose a different target, introduce a shell command or rewrite author and history.
+fn edit_wake(wakes: &mut [Schedule], edit: Schedule) -> Result<Schedule> {
+    let s = wakes.iter_mut().find(|s| s.id == edit.id).ok_or_else(|| anyhow!("This schedule no longer wakes the bot."))?;
+    ensure!(edit.updated_at == s.updated_at, "This schedule changed. Reopen it before editing.");
+    ensure!(edit.run.to == schedules::To::Bot && edit.run.bot == s.run.bot && !edit.runs_on.shared(), "Keep this schedule on its bot.");
+    ensure!(edit.only_if == s.only_if && edit.run.folder == s.run.folder, "Change shell checks and their folders on the home machine.");
+    if let schedules::When::Watch { command, .. } = &edit.when {
+        ensure!(matches!(&s.when, schedules::When::Watch { command: old, .. } if command == old), "Edit the watch command on the home machine.");
+    }
+    ensure!(s.orchestrates.is_none() || s.when == edit.when, "Change project watches on the home machine.");
+    s.name = edit.name;
+    s.when = edit.when;
+    s.paused = edit.paused;
+    s.run.prompt = edit.run.prompt;
+    s.per_day = edit.per_day;
+    s.catch_up = edit.catch_up;
+    s.once = edit.once;
+    s.notes = edit.notes;
+    Ok(s.clone())
+}
+
+pub(crate) fn remote_schedules(peers: &Peers, bot: &str, save: Option<Schedule>) -> Result<Vec<Schedule>> {
+    let (device, id) = split_remote(bot).ok_or_else(|| anyhow!("Select a linked bot."))?;
+    ask(peers, device, Action::Schedules { bot: id.into(), save })
+}
+
+const FILE: &str = "bot-moves.json";
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct Journal {
+    out: Option<Outgoing>,
+    installing: Option<(String, BTreeSet<String>, Vec<u8>)>,
+    received: BTreeSet<String>,
+    refused: BTreeMap<String, String>,
+    gone: BTreeSet<String>,
+    helpers: BTreeMap<String, BTreeMap<String, i64>>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Outgoing {
+    ticket: String,
+    device: String,
+    from: String,
+    offer: Offer,
+    updated: i64,
+    frozen: bool,
+}
+
+fn read(dir: &Path) -> Result<Journal> {
+    Ok(store::read(&dir.join(FILE), "bot moves")?.unwrap_or_default())
+}
+
+fn save(dir: &Path, journal: &Journal) -> Result<()> {
+    store::write_private_synced(&dir.join(FILE), serde_json::to_vec(journal)?)
+}
+
+pub(crate) fn lock(dir: &Path) -> Result<store::Lock> {
+    store::lock(&dir.join(FILE))
+}
+
+fn allowed(j: &Journal, id: &str) -> Result<()> {
+    ensure!(!j.gone.contains(id), "This moved to another machine. Reopen the bot there.");
+    ensure!(!j.out.as_ref().is_some_and(|o| o.offer.ids().contains(id)) && !j.installing.as_ref().is_some_and(|(_, ids, _)| ids.contains(id)), "This bot is moving. Try again on its new home.");
+    Ok(())
+}
+
+pub(crate) fn stationary(dir: &Path, id: &str) -> Result<()> {
+    allowed(&read(dir)?, id)
+}
+
+pub(super) fn can_post(dir: &Path, id: &str) -> Result<()> {
+    let j = read(dir)?;
+    if j.out.as_ref().is_some_and(|o| o.offer.bot.id == id && !o.frozen) { return Ok(()) }
+    allowed(&j, id)
+}
+
+pub(crate) fn bot_edit(dir: &Path, op: &Op, by: Option<&str>, board: Option<&Board>) -> Result<store::Lock> {
+    let guard = lock(dir)?;
+    let j = read(dir)?;
+    let id = match op {
+        Op::Save { bot } => &bot.id,
+        Op::Remove { id, .. } | Op::Pause { id, .. } | Op::Fresh { id } | Op::Send { id, .. } | Op::Answer { id, .. } | Op::DismissAsk { id, .. } => id,
+        _ => by.and_then(|key| board?.session(key)?.1.bot.as_ref()).map_or("", |b| b.id.as_str()),
+    };
+    let bots = super::load_in(dir)?;
+    let id = bots.find(id).map_or(id, |b| &b.id);
+    let draining = j.out.as_ref().is_some_and(|o| !o.frozen && o.offer.bot.id == id);
+    if !draining || matches!(op, Op::Save { .. } | Op::Remove { .. } | Op::Pause { .. } | Op::Fresh { .. }) {
+        allowed(&j, id)?;
+    }
+    Ok(guard)
+}
+
+pub(crate) fn schedule_edit(dir: &Path, op: &schedules::Op) -> Result<store::Lock> {
+    use schedules::Op::*;
+    let guard = lock(dir)?;
+    let j = read(dir)?;
+    let id = match op {
+        Save { schedule } => {
+            if schedule.run.to == schedules::To::Bot {
+                let bots = super::load_in(dir)?;
+                allowed(&j, bots.find(&schedule.run.bot).map_or(&schedule.run.bot, |b| &b.id))?;
+            }
+            &schedule.id
+        }
+        Remove { id } | Pause { id, .. } | Run { id } | Fresh { id } | Fire { id, .. } | SendWaiting { id } | DropWaiting { id } => id,
+        Orchestrate { .. } => {
+            ensure!(j.out.is_none() && j.installing.is_none(), "Finish the bot move first.");
+            return Ok(guard);
+        }
+    };
+    let file = schedules::load_in(dir)?;
+    allowed(&j, file.find(id).map_or(id, |s| &s.id))?;
+    Ok(guard)
+}
+
+pub(crate) fn request(engine: &Handle, peers: &Peers, choice: Choice) -> Result<Plan> {
+    let dir = config::support_dir();
+    let board = engine.board();
+    let view = peers.view();
+    let item = super::find_item(&board.bots, &choice.bot).ok_or_else(|| anyhow!("Move the bot from its current home machine."))?;
+    let d = view.devices.iter().find(|d| d.short == choice.device || d.key == choice.device).ok_or_else(|| anyhow!("Choose a linked machine."))?;
+    ensure!(d.online && d.remote_control, "Connect {} and enable remote control there.", d.name);
+    ensure!(peers.knows(&d.short, codealong_peer::proto::BOT_HOME) == Some(true), "Update Codealong on {} to move bots.", d.name);
+    let cfg = config::current()?;
+    let offer = Offer::source(&dir, &board, item, &cfg)?;
+    let mut plan: Plan = ask(peers, &d.short, Action::Check(offer.clone(), choice.clone()))?;
+    // The user confirmed this exact account, checkout and set of schedules. If anything
+    // changed while the dialog was open, show the new plan first. The CLI can act directly.
+    use sha2::{Digest, Sha256};
+    plan.review = data_encoding::HEXLOWER.encode(&Sha256::digest(serde_json::to_vec(&(&offer, &plan))?));
+    if !choice.commit || plan.problem.is_some() || choice.reviewed.as_ref().is_some_and(|old| *old != plan.review) { return Ok(plan) }
+    let _guard = lock(&dir)?;
+    let mut journal = read(&dir)?;
+    ensure!(journal.out.is_none() && journal.installing.is_none(), "Another bot move is underway. Wait for it to finish.");
+    ensure!(transfer::wakes(&dir, &offer.bot.id)? == offer.wakes, "Schedules changed during preview. Try again.");
+    ensure!(super::load_in(&dir)?.find(&offer.bot.id) == Some(&offer.bot), "Bot settings changed. Try again.");
+    let mut mapped = offer.mapped(&plan);
+    if mapped.bot.helper_device == d.key { mapped.bot.helper_device.clear(); }
+    journal.out = Some(Outgoing { ticket: crate::start::new_session_id(), device: d.short.clone(), from: view.me.short, offer: mapped, updated: offer.bot.updated_at, frozen: false });
+    save(&dir, &journal)?;
+    plan.pending = true;
+    schedules::runner::poke();
+    Ok(plan)
+}
+
+fn accept(dir: &Path, board: &Board, cfg: &Config, device: &str, ticket: &str, bundle: &Bundle, face: impl FnOnce(&str, crate::emblems::DrawnFace)) -> Result<Receipt> {
+    let _guard = lock(dir)?;
+    let mut j = read(dir)?;
+    let key = format!("{device}/{ticket}");
+    if j.received.contains(&key) { return Ok(Receipt::Installed) }
+    if let Some(why) = j.refused.get(&key) { return Ok(Receipt::Refused(why.clone())) }
+    let ids = bundle.offer.ids();
+    let id = &bundle.offer.bot.id;
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(serde_json::to_vec(bundle)?).to_vec();
+    if let Some((pending, reserved, hash)) = &j.installing {
+        ensure!(pending == &key && reserved == &ids && hash == &digest, "Another bot is being installed.");
+    } else {
+        let checked = if j.out.is_some() { Err(anyhow!("Another bot is moving.")) } else { bundle.check(dir, board, cfg) };
+        if let Err(e) = checked {
+            j.refused.insert(key, e.to_string());
+            save(dir, &j)?;
+            return Ok(Receipt::Refused(e.to_string()));
+        }
+        j.installing = Some((key.clone(), ids.clone(), digest));
+        save(dir, &j)?;
+    }
+    if let Some(picture) = bundle.install(dir)? { face(id, picture); }
+    j.received.insert(key);
+    j.installing = None;
+    j.gone.retain(|i| !ids.contains(i));
+    j.helpers.insert(id.clone(), bundle.helpers.clone());
+    save(dir, &j)?;
+    schedules::runner::poke();
+    Ok(Receipt::Installed)
+}
+
+/// Called under the scheduler's lock. Hold the journal only through planning, never while
+/// waiting for a session to finish or sending bytes. Unrelated schedules keep running.
+pub(crate) fn planning(busy: &HashSet<String>) -> Result<(store::Lock, HashSet<String>)> {
+    let dir = config::support_dir();
+    let guard = lock(&dir)?;
+    let j = read(&dir)?;
+    let mut held = busy.clone();
+    if let Some(o) = &j.out { held.extend(o.offer.ids()); }
+    if let Some((_, ids, _)) = j.installing { held.extend(ids); }
+    Ok((guard, held))
+}
+
+static SENDING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn tick(engine: &Handle, peers: &Peers, busy: &HashSet<String>) {
+    let dir = config::support_dir();
+    if !dir.join(FILE).exists() || SENDING.load(Ordering::Relaxed) { return }
+    let Ok(j) = read(&dir) else { return };
+    let ready = j.out.filter(|o| !o.offer.ids().iter().any(|id| busy.contains(id)));
+    if ready.is_none() && j.helpers.values().all(BTreeMap::is_empty) { return }
+    if SENDING.swap(true, Ordering::AcqRel) { return }
+    let (engine, peers) = (engine.clone(), peers.clone());
+    crate::throttle::background("codealong-bot-home", move || {
+        let result = match ready {
+            Some(out) => send(&dir, &engine, &peers, out),
+            None => reports(&dir, &engine.board(), &peers.view()),
+        };
+        engine.automation_fault("bot-home", result.err().map(|e| format!("Moving a bot: {e:#}")));
+    }, |_| SENDING.store(false, Ordering::Release));
+}
+
+pub(crate) fn carried(dir: &Path, items: &mut [Item]) {
+    if items.is_empty() || !dir.join(FILE).exists() { return }
+    let Ok(j) = read(dir) else { return };
+    for item in items {
+        if let Some(keys) = j.helpers.get(&item.bot.id) {
+            item.carried.extend(keys.keys().cloned());
+        }
+    }
+}
+
+fn helper_keys(board: &Board, view: &crate::peers::DevicesView, item: &Item, to: &str, previous: Option<&BTreeMap<String, i64>>) -> BTreeMap<String, i64> {
+    let from = &view.me.short;
+    let mut keys: BTreeMap<_, _> = previous.into_iter().flatten().map(|(k,t)| (transfer::relative(k, from, to), *t)).collect();
+    let parent = format!("@{from}:bot:{}", item.bot.id);
+    for s in board.lanes.iter().chain(&view.lanes).flat_map(|l| &l.sessions) {
+        let Some(h) = s.helper.as_ref().filter(|h| !h.yours && h.report) else { continue };
+        let Some(k) = h.parent.as_deref() else { continue };
+        if k != parent && Some(k) != item.kept.as_deref() && !item.past.iter().any(|p| p.key == k) && !item.attached.contains(&s.key) { continue }
+        let last = if crate::board::reporting_helper_state(s).is_some() { 0 } else { s.last_prompt_at };
+        keys.entry(transfer::relative(&s.key, from, to)).or_insert(last);
+    }
+    keys
+}
+
+fn reports(dir: &Path, board: &Board, view: &crate::peers::DevicesView) -> Result<()> {
+    let _guard = lock(dir)?;
+    let mut j = read(dir)?;
+    let mut changed = false;
+    for (id, keys) in &mut j.helpers {
+        if j.out.as_ref().is_some_and(|o| o.offer.bot.id == *id) || !board.bots.iter().any(|b| b.bot.id == *id) { continue }
+        for (key, prompt) in keys {
+            let Some(s) = board.lanes.iter().chain(view.lanes.iter().filter(|l| l.device.as_ref().is_some_and(|d| d.online)))
+                .flat_map(|l| &l.sessions).find(|s| s.key == *key) else { continue };
+            if s.last_prompt_at <= *prompt || s.archived || crate::board::reporting_helper_state(s).is_some() { continue }
+            let own = s.helper.as_ref().is_some_and(|h| h.yours || !h.report);
+            if !own && !board.automation_blocked(key) && s.visitor.is_none() {
+                let note = crate::helpers::Note { helper: key.clone(), title: "Helper".into(), news: crate::helpers::News::Ended };
+                let token = format!("moved:{key}:{}", s.last_prompt_at);
+                schedules::change_runs_in(dir, |r| {
+                    if !r.fired.iter().any(|f| f.schedule == *id && f.key == token) {
+                        r.fired.push(schedules::Fired { id: schedules::fired_id(), schedule: id.clone(), key: token, at: util::now_ms(),
+                            title: "Its helpers".into(), text: crate::helpers::words(&[note]), by_hand: true, codealong: true, ..Default::default() });
+                    }
+                })?;
+            }
+            *prompt = s.last_prompt_at;
+            changed = true;
+        }
+    }
+    if changed { save(dir, &j)?; }
+    Ok(())
+}
+
+fn send(dir: &Path, engine: &Handle, peers: &Peers, mut out: Outgoing) -> Result<()> {
+    let path = dir.join("bot-move-payload.json");
+    let cfg = config::current()?;
+    let id = out.offer.bot.id.clone();
+    let view = peers.view();
+    if !out.frozen {
+        let board = engine.board();
+        let Some(item) = board.bots.iter().find(|b| b.bot.id == id) else { bail!("Waiting for the bot to appear.") };
+        if item.starting || item.session.as_ref().and_then(|k| board.session(k)).is_some_and(|(_,s)| crate::automate::in_turn(s) || !s.queued.is_empty()) {
+            return Ok(());
+        }
+        let _guard = lock(dir)?;
+        let mut j = read(dir)?;
+        // A job can have finished writing its new session before the board caught up.
+        let runs = schedules::load_runs_in(dir)?;
+        if runs.of.get(&id).is_some_and(|t| t.thread != item.kept || t.runs.iter().any(|r| r.pending.is_some())) {
+            return Ok(());
+        }
+        ensure!(j.out.as_ref().is_some_and(|o| o.ticket == out.ticket), "This move was replaced.");
+        out.frozen = true;
+        j.out = Some(out.clone());
+        // No request can leave until both the payload and its frozen marker are durable.
+        // The journal lock also covers posts that don't go through a window (helper reports).
+        let packed = (|| -> Result<()> {
+            ensure!(item.bot.updated_at == out.updated && super::load_in(dir)?.find(&id) == Some(&item.bot), "The bot changed. Preview the move again.");
+            // A final scheduled run can have marked a one-off finished during the drain.
+            let latest = transfer::wakes(dir, &id)?;
+            ensure!(latest.len() == out.offer.wakes.len(), "The schedules changed. Preview the move again.");
+            for wake in &mut out.offer.wakes {
+                let current = latest.iter().find(|s| s.id == wake.id).ok_or_else(|| anyhow!("A schedule changed. Preview the move again."))?;
+                wake.updated_at = current.updated_at;
+                wake.finished_at = current.finished_at;
+            }
+            super::voice::before_move(engine, dir, &board, item)?;
+            let helpers = helper_keys(&board, &view, item, &out.device, j.helpers.get(&id));
+            let bundle = Bundle::pack(dir, out.offer.clone(), item, &cfg, &out.from, &out.device, helpers)?;
+            store::write_private_synced(&path, serde_json::to_vec(&bundle)?)?;
+            Ok(())
+        })();
+        if let Err(e) = packed {
+            j.out = None;
+            save(dir, &j)?;
+            return Err(e);
+        }
+        save(dir, &j)?;
+    }
+    let bundle: Bundle = store::read(&path, "a bot move")?.ok_or_else(|| anyhow!("Missing the saved transfer."))?;
+    ensure!(bundle.offer.bot.id == id && view.me.short == out.from, "This transfer belongs to another bot or machine.");
+    let action = Action::Accept { ticket: out.ticket.clone(), bundle: Box::new(bundle) };
+    let receipt: Receipt = ask(peers, &out.device, action).map_err(|e| anyhow!("Waiting for {} to confirm the move. Will retry. {e}", peers.name(&out.device)))?;
+    let _guard = lock(dir)?;
+    let mut j = read(dir)?;
+    ensure!(j.out.as_ref().is_some_and(|o| o.ticket == out.ticket), "This move was replaced.");
+    if let Receipt::Refused(why) = receipt {
+        j.out = None;
+        save(dir, &j)?;
+        std::fs::remove_file(&path)?;
+        bail!("The bot stayed here. {why}");
+    }
+    finish(dir, &mut j, &out)?;
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
+fn finish(dir: &Path, j: &mut Journal, out: &Outgoing) -> Result<()> {
+    let id = &out.offer.bot.id;
+    let ids = out.offer.ids();
+    // Replaying any prefix of the removal is safe. Leave a retirement record that keeps
+    // existing helpers working for the bot even after the old session has been archived.
+    schedules::change_in(dir, |f| { f.schedules.retain(|s| !ids.contains(&s.id)); Ok(()) })?;
+    schedules::change_runs_in(dir, |r| {
+        super::retire_in(r, id, util::now_ms(), true);
+        schedules::drop_runs(r, &ids);
+    })?;
+    super::change_in(dir, |f| { f.bots.retain(|b| &b.id != id); Ok(()) })?;
+    transfer::archive(dir, &ids, &out.ticket)?;
+    j.gone.extend(ids);
+    j.helpers.remove(id);
+    j.out = None;
+    save(dir, j)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{bots::{self, voice, Bot}, fixtures::scratch, schedules::{Fired, To, When}};
+
+    fn example(dir: &Path, cfg: &Config) -> (Board, Bundle) {
+        let bot = Bot { id: "b-1".into(), name: "Patrol".into(), slug: "patrol".into(), account: "atlas".into(), prompt: "Keep watch.".into(), ..Default::default() };
+        let mut wake = Schedule { id: "s-1".into(), name: "Look".into(), when: When::Fired, ..Default::default() };
+        wake.run.to = To::Bot;
+        wake.run.bot = bot.id.clone();
+        wake.run.prompt = "Look now.".into();
+        bots::change_in(dir, |f| { f.bots.push(bot.clone()); Ok(()) }).unwrap();
+        schedules::change_in(dir, |f| { f.schedules.push(wake); Ok(()) }).unwrap();
+        let key = "claude:atlas:old".to_string();
+        schedules::change_runs_in(dir, |r| {
+            let t = r.of.entry("b-1".into()).or_default();
+            t.thread = Some(key.clone());
+            t.n = 4;
+            t.thread_since = Some(1);
+            let t = r.of.entry("s-1".into()).or_default();
+            t.last_due = Some(77);
+            t.seen.push("advisory".into());
+            r.fired.push(Fired { id: "msg".into(), schedule: "b-1".into(), text: "Also check this.".into(), ..Default::default() });
+        }).unwrap();
+        store::write_private(&dir.join("bots/b-1/notes.md"), b"day one").unwrap();
+        store::write_private(&dir.join("schedules/s-1/sub/state"), b"seen").unwrap();
+        voice::append_in(dir, "b-1", &[voice::Entry { session: key.clone(), n: 4, kind: voice::Kind::Ask, text: "What next?".into(), id: "ask-1".into(), ..Default::default() }]).unwrap();
+        let item = Item { bot, kept: Some(key), ..Default::default() };
+        let board = Board { bots: vec![item.clone()], ..Default::default() };
+        let offer = Offer::source(dir, &board, &item, cfg).unwrap();
+        let bundle = Bundle::pack(dir, offer, &item, cfg, "book", "mini", BTreeMap::new()).unwrap();
+        (board, bundle)
+    }
+
+    #[test]
+    fn move_keeps_watch_cursors_questions_and_queue_and_replays_a_lost_receipt_only_once() {
+        let (a, b) = (scratch("move-from"), scratch("move-to"));
+        let cfg = bots::tests::atlas();
+        let (_, bundle) = example(&a, &cfg);
+        let mut j = read(&a).unwrap();
+        let out = Outgoing { ticket: "move".into(), device: "mini".into(), from: "book".into(), offer: bundle.offer.clone(), updated: 0, frozen: false };
+        j.out = Some(out.clone());
+        save(&a, &j).unwrap();
+        assert!(can_post(&a, "b-1").is_ok());
+        assert!(schedule_edit(&a, &schedules::Op::Run { id: "Look".into() }).is_err());
+        j.out.as_mut().unwrap().frozen = true;
+        save(&a, &j).unwrap();
+        assert!(can_post(&a, "b-1").is_err());
+        let install = || accept(&b, &Board::default(), &cfg, "book", "move", &bundle, |_,_| {}).unwrap();
+        assert!(matches!(install(), Receipt::Installed));
+        let runs = schedules::load_runs_in(&b).unwrap();
+        assert_eq!(runs.of["s-1"].seen, ["advisory"]);
+        assert_eq!(runs.of["s-1"].last_due, Some(77));
+        assert_eq!(runs.of["b-1"].thread, None);
+        let old = &runs.of["b-1"].was[0];
+        assert_eq!((old.key.as_str(), old.n), ("@book:claude:atlas:old", 4));
+        assert_eq!(transfer::relative(&old.key, "mini", "book"), "claude:atlas:old");
+        assert_eq!(runs.fired.iter().filter(|f| f.fresh).count(), 1);
+        assert_eq!(runs.fired[0].text, "Also check this.");
+        let log = voice::read_in(&b, "b-1");
+        assert_eq!(voice::open_asks(&log)[0].id, "ask-1");
+        assert_eq!(log[0].session, old.key);
+        let notes = b.join("bots/b-1/notes.md");
+        assert_eq!(std::fs::read(&notes).unwrap(), b"day one");
+        assert_eq!(std::fs::read(b.join("schedules/s-1/sub/state")).unwrap(), b"seen");
+        store::write_private(&notes, b"day two").unwrap();
+        assert!(matches!(install(), Receipt::Installed));
+        assert_eq!(std::fs::read(&notes).unwrap(), b"day two");
+        finish(&a, &mut j, &out).unwrap();
+        assert!(schedules::load_runs_in(&a).unwrap().leaving[0].keep_helpers);
+        assert!(read(&a).unwrap().out.is_none());
+        assert!(bots::load_in(&a).unwrap().bots.is_empty());
+        assert!(schedules::load_in(&a).unwrap().schedules.is_empty());
+        assert!(schedules::load_runs_in(&a).unwrap().of.is_empty());
+        assert!(a.join("moved-bots/move/bots/b-1/notes.md").exists());
+        assert!(bot_edit(&a, &Op::Save { bot: bundle.offer.bot.clone() }, None, None).is_err());
+
+        // An explicit move back is allowed. It restores links relative to their original
+        // home, takes the latest notes, and an old transfer retry cannot resurrect a copy.
+        let item = Item { bot: bundle.offer.bot.clone(), ..Default::default() };
+        let back = Offer::source(&b, &Board::default(), &item, &cfg).unwrap();
+        let back = Bundle::pack(&b, back, &item, &cfg, "mini", "book", BTreeMap::new()).unwrap();
+        assert!(matches!(accept(&a, &Board::default(), &cfg, "mini", "return", &back, |_,_| {}).unwrap(), Receipt::Installed));
+        assert!(can_post(&a, "b-1").is_ok());
+        assert_eq!(std::fs::read(a.join("bots/b-1/notes.md")).unwrap(), b"day two");
+        assert_eq!(voice::read_in(&a, "b-1")[0].session, "claude:atlas:old");
+        let mut returning = read(&b).unwrap();
+        let out = Outgoing { ticket: "return".into(), offer: back.offer, ..out };
+        finish(&b, &mut returning, &out).unwrap();
+        assert!(matches!(install(), Receipt::Installed));
+        assert!(bots::load_in(&b).unwrap().bots.is_empty());
+    }
+
+    #[test]
+    fn a_refusal_is_final_for_this_ticket_and_no_partial_install_is_visible() {
+        let (a, b) = (scratch("move-original"), scratch("move-conflict"));
+        let cfg = bots::tests::atlas();
+        let (_, bundle) = example(&a, &cfg);
+        schedules::change_in(&b, |f| { f.schedules.push(bundle.offer.wakes[0].clone()); Ok(()) }).unwrap();
+        let install = || accept(&b, &Board::default(), &cfg, "book", "move", &bundle, |_,_| {}).unwrap();
+        assert!(matches!(install(), Receipt::Refused(_)));
+        schedules::change_in(&b, |f| { f.schedules.clear(); Ok(()) }).unwrap();
+        assert!(matches!(install(), Receipt::Refused(_)));
+        assert!(bots::load_in(&b).unwrap().bots.is_empty());
+        assert!(!b.join("bots/b-1").exists());
+        assert!(bots::load_in(&a).unwrap().find("patrol").is_some());
+    }
+
+    #[test]
+    fn a_paused_bot_stays_quiet_and_existing_files_are_never_merged() {
+        let (a, b) = (scratch("move-paused"), scratch("move-existing"));
+        let cfg = bots::tests::atlas();
+        let (board, mut bundle) = example(&a, &cfg);
+        bundle.offer.bot.paused = true;
+        schedules::change_runs_in(&a, |r| {
+            r.fired.clear();
+            r.of.get_mut("b-1").unwrap().next_wake.push(bots::PendingNotice { key: "claude:atlas:child".into(), text: "Attached".into() });
+        }).unwrap();
+        let quiet = Bundle::pack(&a, bundle.offer, &board.bots[0], &cfg, "book", "mini", BTreeMap::new()).unwrap();
+        assert!(quiet.runs.fired.is_empty());
+        assert_eq!(quiet.runs.of["b-1"].next_wake[0].key, "@book:claude:atlas:child");
+        let notes = b.join("bots/b-1/notes.md");
+        store::write_private(&notes, b"earlier notes").unwrap();
+        assert!(quiet.check(&b, &Board::default(), &cfg).is_err());
+        assert_eq!(std::fs::read(notes).unwrap(), b"earlier notes");
+    }
+
+    #[test]
+    fn an_interrupted_install_accepts_only_the_same_payload_and_does_not_run_early() {
+        use sha2::{Digest, Sha256};
+        let (a, b) = (scratch("move-interrupt"), scratch("move-retry"));
+        let cfg = bots::tests::atlas();
+        let (_, mut bundle) = example(&a, &cfg);
+        let hash = Sha256::digest(serde_json::to_vec(&bundle).unwrap()).to_vec();
+        let j = Journal { installing: Some(("book/part".to_string(), bundle.offer.ids(), hash)), ..Default::default() };
+        save(&b, &j).unwrap();
+        store::write_private(&b.join("bots/b-1/notes.md"), b"day one").unwrap();
+        assert!(can_post(&b, "b-1").is_err());
+        bundle.offer.bot.paused = true;
+        let install = |payload: &Bundle| accept(&b, &Board::default(), &cfg, "book", "part", payload, |_,_| {});
+        assert!(install(&bundle).is_err());
+        bundle.offer.bot.paused = false;
+        let wire = serde_json::to_vec(&bundle).unwrap();
+        let again: Bundle = serde_json::from_slice(&wire).unwrap();
+        assert!(matches!(install(&again).unwrap(), Receipt::Installed));
+        assert!(can_post(&b, "b-1").is_ok());
+        assert_eq!(schedules::load_in(&b).unwrap().schedules.len(), 1);
+    }
+
+    #[test]
+    fn a_helper_finishing_during_the_move_reports_once_to_the_new_home() {
+        use crate::{fixtures::{lane, session}, model::{Helper, Status}};
+        let dir = scratch("move-helper");
+        let (mut board, _) = example(&dir, &bots::tests::atlas());
+        let mut child = session("claude:atlas:child");
+        child.helper = Some(Helper { parent: board.bots[0].kept.clone(), report: true, ..Default::default() });
+        child.status = Status::Working;
+        child.last_prompt_at = 10;
+        board.lanes = vec![lane("/a", vec![child])];
+        let mut view = crate::peers::DevicesView::default();
+        view.me.short = "book".into();
+        let keys = helper_keys(&board, &view, &board.bots[0], "mini", None);
+        assert_eq!(keys["@book:claude:atlas:child"], 0);
+        let j = Journal { helpers: BTreeMap::from([("b-1".to_owned(), keys)]), ..Default::default() };
+        save(&dir, &j).unwrap();
+        let mut linked = board.lanes.pop().unwrap();
+        linked.device = Some(crate::model::DeviceTag { short: "book".into(), name: "Book".into(), color: "blue".into(), online: true, last_seen: None });
+        linked.sessions[0].key = "@book:claude:atlas:child".into();
+        view.lanes = vec![linked];
+        reports(&dir, &board, &view).unwrap();
+        assert_eq!(schedules::load_runs_in(&dir).unwrap().fired.len(), 1);
+        view.lanes[0].sessions[0].status = Status::Idle;
+        for _ in 0..2 { reports(&dir, &board, &view).unwrap(); }
+        let r = schedules::load_runs_in(&dir).unwrap();
+        assert_eq!(r.fired.len(), 2);
+        assert_eq!(r.fired[1].schedule, "b-1");
+        assert!(r.fired[1].text.contains("@book:claude:atlas:child"));
+    }
+
+    #[test]
+    fn protected_history_cannot_be_exported_even_after_the_account_changes() {
+        let a = scratch("move-boundary");
+        let mut cfg = bots::tests::atlas();
+        let (board, _) = example(&a, &cfg);
+        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+            name: "Private".into(), boundary: true,
+            members: vec![crate::config::GroupMemberCfg { account: "private".into(), model: String::new(), effort: String::new() }],
+            ..Default::default()
+        });
+        voice::heard_in(&a, "b-1", "claude:private:earlier", 1, "Private message", 1).unwrap();
+        assert!(Offer::source(&a, &board, &board.bots[0], &cfg).unwrap_err().to_string().contains("boundary"));
+    }
+
+    #[test]
+    fn the_preview_requires_an_explicit_choice_for_a_different_branch_and_an_unavailable_account() {
+        use crate::fixtures::lane;
+        let (a, b) = (scratch("move-plan"), scratch("move-dest"));
+        let cfg = bots::tests::atlas();
+        let (mut board, _) = example(&a, &cfg);
+        let mut repo = lane("/book/repo", vec![]);
+        repo.path = "/book/repo".into();
+        repo.branch = Some("topic".into());
+        repo.repo_slug = Some("team/repo".into());
+        board.lanes = vec![repo.clone()];
+        let item = &mut board.bots[0];
+        item.bot.folder = repo.path.clone();
+        item.bot.account = "other".into();
+        item.bot.model = Some("custom".into());
+        bots::change_in(&a, |f| { f.bots[0] = item.bot.clone(); Ok(()) }).unwrap();
+        let offer = Offer::source(&a, &board, &board.bots[0], &cfg).unwrap();
+        repo.id = "/mini/repo".into();
+        repo.path = repo.id.clone();
+        repo.branch = Some("main".into());
+        let dest = Board { lanes: vec![repo], ..Default::default() };
+        let mut choice = Choice::default();
+        let first = offer.plan(&b, &dest, &cfg, &choice);
+        assert!(first.problem.is_some() && first.folder.is_empty());
+        choice.account = Some("atlas".into());
+        assert!(offer.plan(&b, &dest, &cfg, &choice).problem.unwrap().contains("checkout"));
+        choice.folder = Some("/mini/repo".into());
+        let plan = offer.plan(&b, &dest, &cfg, &choice);
+        assert!(plan.problem.is_none(), "{plan:?}");
+        assert!(plan.warnings.iter().any(|m| m.contains("topic to main")));
+        let mapped = offer.mapped(&plan);
+        assert_eq!(mapped.bot.model, None);
+        assert_eq!(mapped.bot.folder, "/mini/repo");
+    }
+
+    #[test]
+    fn linked_edits_cannot_change_the_target_shell_or_stale_settings() {
+        let a = scratch("move-edits");
+        let (_, bundle) = example(&a, &bots::tests::atlas());
+        let old = &bundle.offer.wakes[0];
+        let edit = |s| edit_wake(&mut [old.clone()], s);
+        let mut s = old.clone();
+        s.run.bot = "b-2".into();
+        assert!(edit(s).is_err());
+        assert!(edit(Schedule { updated_at: 90, ..old.clone() }).is_err());
+        assert!(edit(Schedule { only_if: "false".into(), ..old.clone() }).is_err());
+        assert!(edit(Schedule { paused: true, ..old.clone() }).unwrap().paused);
+    }
+}
