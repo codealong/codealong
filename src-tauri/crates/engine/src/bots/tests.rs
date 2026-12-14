@@ -683,8 +683,8 @@ fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
             question: "Apply cap at 8?".into(),
             header: Some("Worker cap".into()),
             options: vec![
-                codealong_peer::api::Choice { label: "Apply now".into(), description: Some("Two-line change".into()), recommended: true },
-                codealong_peer::api::Choice { label: "Leave".into(), description: None, recommended: false },
+                codealong_peer::api::Choice { label: "Apply now".into(), description: Some("Two-line change".into()), recommended: true, preview: None },
+                codealong_peer::api::Choice { label: "Leave".into(), description: None, recommended: false, preview: None },
             ],
             multi_select: false,
             form: None,
@@ -692,7 +692,7 @@ fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
         codealong_peer::api::Question {
             question: "Push both UI fixes?".into(),
             header: Some("UI fixes".into()),
-            options: vec![codealong_peer::api::Choice { label: "Push both".into(), description: None, recommended: true }],
+            options: vec![codealong_peer::api::Choice { label: "Push both".into(), description: None, recommended: true, preview: None }],
             multi_select: false,
             form: None,
         },

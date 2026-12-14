@@ -401,8 +401,8 @@ pub(crate) fn question(i: &Item, track: &Track, c: &Crossing) -> voice::Entry {
         text.push_str(&format!("\n\n{}", open.join("\n")));
     }
     text.push_str(&format!("\n\nUntil you answer, what's sent to {name} waits."));
-    let mut options: Vec<api::Choice> = c.inside.iter().map(|a| api::Choice { label: keep_label(&a.account), description: Some(format!("Session {next} starts on {}, inside {group}.", a.account)), recommended: false }).collect();
-    options.push(api::Choice { label: allow_label(outside), description: Some(format!("Session {next} starts on {outside}, and the conversation it's pointed to and the bot's notes leave {group}, not only what's shown here.")), recommended: false });
+    let mut options: Vec<api::Choice> = c.inside.iter().map(|a| api::Choice { label: keep_label(&a.account), description: Some(format!("Session {next} starts on {}, inside {group}.", a.account)), recommended: false, preview: None }).collect();
+    options.push(api::Choice { label: allow_label(outside), description: Some(format!("Session {next} starts on {outside}, and the conversation it's pointed to and the bot's notes leave {group}, not only what's shown here.")), recommended: false, preview: None });
     voice::Entry {
         kind: voice::Kind::Ask,
         at: c.at,

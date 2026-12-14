@@ -1124,7 +1124,7 @@ mod tests {
                 questions: vec![codealong_peer::api::Question {
                     question: "Upgrade to v5 now?".into(),
                     header: None,
-                    options: vec![codealong_peer::api::Choice { label: "Upgrade".into(), description: None, recommended: false }],
+                    options: vec![codealong_peer::api::Choice { label: "Upgrade".into(), description: None, recommended: false, preview: None }],
                     multi_select: false,
                     form: None,
                 }],

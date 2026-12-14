@@ -211,7 +211,7 @@ pub(super) fn parse_ask_args(args: &Value) -> Result<Op, String> {
                         .filter_map(|o| {
                             if let Some(s) = o.as_str() {
                                 let label = s.trim().to_string();
-                                return (!label.is_empty()).then(|| codealong_peer::api::Choice { label, description: None, recommended: false });
+                                return (!label.is_empty()).then(|| codealong_peer::api::Choice { label, description: None, recommended: false, preview: None });
                             }
                             let label = o.get("label").and_then(Value::as_str)?.trim().to_string();
                             if label.is_empty() {
@@ -219,7 +219,7 @@ pub(super) fn parse_ask_args(args: &Value) -> Result<Op, String> {
                             }
                             let description = o.get("description").and_then(Value::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
                             let recommended = o.get("recommended").and_then(Value::as_bool).unwrap_or(false);
-                            Some(codealong_peer::api::Choice { label, description, recommended })
+                            Some(codealong_peer::api::Choice { label, description, recommended, preview: None })
                         })
                         .collect()
                 })

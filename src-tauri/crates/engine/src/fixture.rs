@@ -1031,7 +1031,7 @@ pub fn pending(board: &Board, key: &str) -> Option<Pending> {
                 header: Some("Guests".into()),
                 options: [("Yes, with an email", "They get a receipt and can make an account after."), ("No, sign in first", "Every order belongs to an account.")]
                     .into_iter()
-                    .map(|(label, description)| crate::api::Choice { label: label.into(), description: Some(description.into()), recommended: false })
+                    .map(|(label, description)| crate::api::Choice { label: label.into(), description: Some(description.into()), recommended: false, preview: None })
                     .collect(),
                 multi_select: false,
                 form: None,
