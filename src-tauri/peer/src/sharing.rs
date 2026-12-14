@@ -163,6 +163,7 @@ pub enum ProjectRequest {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum ProjectReply {
     Waiting,
+    Expired,
     Denied,
     Retry,
     Synced {

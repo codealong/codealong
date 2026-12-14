@@ -13,6 +13,7 @@ use super::{Publication, PublishOptions};
 
 pub(super) const LEASE: i64 = 15_000;
 const INVITE: i64 = 600_000;
+const APPROVAL: i64 = 30 * 60_000;
 const LIMIT: usize = 16;
 
 #[derive(Clone, Debug, Deserialize)]
@@ -64,7 +65,6 @@ pub(super) struct Room {
     pub direct: Vec<TeamMessage>,
     pub outbox: Vec<TeamMessage>,
     pub seen: BTreeSet<String>,
-    pub failed: BTreeSet<String>,
     pub waiting: Option<(String, String)>,
     pub revoked: bool,
 }
@@ -73,6 +73,10 @@ pub(super) struct Room {
 pub(super) struct Live {
     pub invite: Option<(String, i64, bool)>,
     pub pending: Vec<(ProjectMember, i64)>,
+    pub declined: BTreeMap<String, i64>,
+    pub refused_until: i64,
+    pub expired: bool,
+    pub retry: crate::automate::RetryBackoff,
     pub present: BTreeMap<String, (i64, TeamActivity)>,
     pub focus: Option<(i64, TeamPresence)>,
     pub version: String,
@@ -81,6 +85,11 @@ pub(super) struct Live {
 }
 
 impl Live {
+    pub fn retry_after(&mut self, now: i64, error: String) {
+        self.retry.fail(now, 4_000, Some(60_000), u32::MAX);
+        self.error = Some(error);
+    }
+
     pub fn online(&self, id: &str, now: i64) -> bool {
         self.present.get(id).is_some_and(|(at, _)| (0..LEASE).contains(&(now - at)))
     }
@@ -103,7 +112,9 @@ impl Live {
         }
         let (expected, until, comment) = self.invite.as_ref().ok_or_else(|| anyhow::anyhow!("Invite required."))?;
         ensure!(expected == secret && now < *until && self.pending.len() < LIMIT, "Invalid invitation.");
-        self.pending.push((person(id, name, *comment)?, *until));
+        // Redeeming a code near its deadline leaves a full approval window.
+        self.pending.push((person(id, name, *comment)?, now + APPROVAL));
+        self.declined.remove(id);
         self.invite = None;
         Ok(())
     }
@@ -150,7 +161,7 @@ impl Room {
         Ok(Self {
             id: peerproto::nonce(), host: me.into(), publication: Publication::new(project), members: vec![person(me, name, true)?],
             channels: vec!["general".into()], log: vec![], direct: vec![], outbox: vec![], seen: BTreeSet::new(),
-            failed: BTreeSet::new(), waiting: None, revoked: false,
+            waiting: None, revoked: false,
         })
     }
 
@@ -198,6 +209,9 @@ impl Room {
                     let p = &live.pending[index].0;
                     ensure!(self.members.len() < LIMIT && self.members.iter().all(|m| !m.name.eq_ignore_ascii_case(&p.name) && m.id != p.id), "Choose a different name or remove a member first.");
                     self.members.push(p.clone());
+                } else {
+                    live.declined.retain(|_, until| *until > now);
+                    live.declined.insert(id, now + APPROVAL);
                 }
                 live.pending.remove(index);
             }
@@ -216,6 +230,12 @@ impl Room {
             _ => bail!("Unknown project change."),
         }
         Ok(None)
+    }
+
+    pub fn mark_seen(&mut self, ids: Vec<String>) {
+        let ids: BTreeSet<_> = ids.into_iter().collect();
+        self.seen.extend(self.log.iter().chain(&self.direct)
+            .filter(|m| ids.contains(&m.id)).map(|m| m.id.clone()));
     }
 
     pub fn post(&mut self, me: &str, post: TeamPost, now: i64) -> Result<()> {
@@ -279,7 +299,8 @@ impl Room {
             online, waiting: self.waiting.is_some(), messages, unread, queued: self.outbox.iter().map(|m| m.id.clone()).collect(),
             active: if online { live.activity(now) } else { vec![] }, options: self.publication.options.clone(),
             local_keys: BTreeMap::new(), error: if self.revoked { Some("Access ended. Leave this project to join again.".into()) }
-                else if !self.failed.is_empty() { Some("A message was refused after access changed.".into()) } else { live.error.clone() },
+                else if live.expired { Some("Invitation expired. Cancel this request and ask the host for a new code.".into()) }
+                else { live.error.clone().or_else(|| (live.refused_until > now).then(|| "A message was refused after access changed.".into())) },
         }
     }
 }
