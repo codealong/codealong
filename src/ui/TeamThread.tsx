@@ -108,6 +108,7 @@ function Compose({view: v, topic, busy, change, target, setTarget, onType, sent}
   target: Target; setTarget: (t: Target) => void; sent: () => void;
 }) {
   const [body, setBody] = useState('');
+  const box = useRef<HTMLTextAreaElement>(null);
   const [action, setAction] = useState<PostAction>('discuss');
   const [mention, setMention] = useState<string[]>([]);
   const [link, setLink] = useState<TeamTopic | null>(null);
@@ -119,6 +120,7 @@ function Compose({view: v, topic, busy, change, target, setTarget, onType, sent}
   return <form className="ca-team-compose" onSubmit={async (e) => {
     e.preventDefault();
     if (busy || !body.trim()) return;
+    box.current?.focus();
     const post = {topic, action, body: body.trim(), mention, link, reply: reply?.id ?? null, anchor: turn?.id ?? reply?.post.anchor ?? null};
     if (await change({kind: 'post', post}) !== false) {
       setBody(''); setMention([]); setLink(null); setAction('discuss'); setTarget({}); sent();
@@ -129,7 +131,7 @@ function Compose({view: v, topic, busy, change, target, setTarget, onType, sent}
       <Button size="sm" icon="x" aria-label="Cancel reply" onClick={() => setTarget({})} /></div>}
     {mention.length > 0 && <div className="ca-team-line">{mention.map((id) => <Button size="sm" key={id}
       onClick={() => setMention(mention.filter((m) => m !== id))}>@{person(v, id)} ×</Button>)}</div>}
-    <textarea aria-label="Message teammates" rows={2} disabled={busy} value={body} onChange={(e) => { setBody(e.target.value); onType(); }}
+    <textarea ref={box} aria-label="Message teammates" rows={2} readOnly={busy} value={body} onChange={(e) => { setBody(e.target.value); onType(); }}
       placeholder={topic.kind === 'direct' ? 'Private message to ' + person(v, topic.to) : 'Message the team · Never sent to an agent'} />
     <div className="ca-team-line">
       {review && <select aria-label="Message type" value={action} onChange={(e) => setAction(e.target.value as PostAction)}>

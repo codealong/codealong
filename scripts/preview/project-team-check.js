@@ -18,8 +18,17 @@
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'I can help.');
   box.dispatchEvent(new Event('input', { bubbles: true }));
   await waitFor(function () { return !button('Send').disabled; });
+  box.focus();
+  var received = Object.assign({}, window.teamFixture.messages[0], { id: 'inbound' });
+  window.teamFixture.messages.push(received);
+  window.teamFixture.unread.push(received.id);
+  await waitFor(function () { return window.teamRead; });
+  check('reading a new reply keeps typing focus and text', document.activeElement === box && box.value === 'I can help.');
+  await waitFor(function () { return !button('Send').disabled; });
   button('Send').click();
   await waitFor(function () { return q('.ca-team-messages').textContent.includes('I can help.'); });
+  await waitFor(function () { return !box.value; });
+  check('ready to type again after sending', document.activeElement === box);
   var posted = window.teamFixture.messages.at(-1).post;
   check('comment tied to turn, no agent command', posted.anchor === 'turn-one' && posted.topic.owner === 'two' && !calls('send').length);
   button('Sam').click();

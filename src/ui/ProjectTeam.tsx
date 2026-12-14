@@ -8,6 +8,7 @@ import type { Placed } from '../lanes';
 import type { BotItem, Lane, Session, ProjectSummary } from '../types';
 import { ProjectIcons, ProjectShown, projectIconMap } from './ProjectSaid';
 import { useLatest } from '../latest';
+import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { ALL_PROJECTS } from '../quick';
 import type { TeamChange, TeamPresence, TeamTopic, TeamView } from '../types';
 import { locationOf, person, topicKey, topicLabel, unreadFor, workOf, type Destination, type OpenTeam } from '../team';
@@ -118,20 +119,28 @@ function Controller({ project, children, bots, draft }: Props) {
   }, [project]);
 
   const change: Change = async (action) => {
-    setBusy(true);
-    setError('');
+    // Receipt writes happen while the person is typing. They must never disable
+    // the composer or clear a message error that the person is still looking at.
+    const receipt = action.kind === 'seen';
+    const notice = 'team-read-' + project;
+    if (!receipt) {
+      setBusy(true);
+      setError('');
+    }
     try {
       const data = await teamChange(project, v?.room ?? null, action);
+      if (receipt || action.kind === 'leave') clearNotice(notice);
       if (current.current !== project) return false;
       if (action.kind === 'create' || action.kind === 'join') open('members');
       if (action.kind === 'leave') close();
       await refresh.current();
       return data;
     } catch (e) {
-      if (current.current === project) setError(String(e));
+      if (receipt) reportNotice(failedNotice(notice, 'Team messages are still unread', 'Couldn’t mark them as read in ' + project, e));
+      else if (current.current === project) setError(String(e));
       return false;
     } finally {
-      setBusy(false);
+      if (!receipt) setBusy(false);
     }
   };
   const status = v?.waiting ? 'Waiting for approval' : v?.online ? 'Connected' : 'Offline · Messages will wait';
