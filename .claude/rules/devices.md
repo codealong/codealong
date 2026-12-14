@@ -53,3 +53,19 @@ of another session's reply. Reports name that session for the parent to read.
 The worker never imports the parent's board. `peerfeed.rs` qualifies bot cards and session keys
 for windows. An already qualified parent keeps its own prefix. `devices.ts` resolves the address
 against both boards and the bot's current session for display only.
+
+## Moving a bot
+
+`proto::BOT_HOME` gates a control request stamped by the receiving connection. The UI and
+a verified user's terminal ask the local server to initiate a move. The agent request path
+cannot issue this message. Linked schedule edits go through the same gate and must still
+match a wake's id, bot, revision and shell checks.
+
+`bots/home.rs` journals one transfer at a time in `bot-moves.json`. Hold its lock before
+changing a bot or schedule, including claiming runs. Never hold it across a peer request.
+The sender drains jobs, seals a snapshot, then retries that ticket until it gets a durable
+receipt. A timeout leaves the old owner frozen. The receiving machine reserves the ids and
+payload digest before installing anything. It can replay a partial write. A receipt for a
+completed install or a refusal survives subsequent moves back. `bots/transfer.rs` keeps
+previous sessions relative to their original machines. Preserve a third machine's prefix,
+and strip the reader's own when displaying the history or assigning reporting helpers.

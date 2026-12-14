@@ -90,15 +90,21 @@ export function linkedSessions(board: Board | null, devices: DevicesView | null,
     const id = prefix + key.slice(4);
     return bots?.find((b) => b.id === id)?.session ?? `bot:${id}`;
   };
+  const moved = new Map<string, string>();
+  for (const b of bots ?? []) {
+    for (const key of b.carried ?? []) moved.set(key, b.session ?? `bot:${b.id}`);
+  }
+  const needsParent = (s: Session) => !!s.delegation || moved.has(s.key);
   // Each parent’s engine has already counted its reporting helpers, including linked ones.
   const update = (s: Session): Session => {
-    if (!s.delegation || !s.helper?.parent) return s;
-    const parent = resolve(s.helper.parent);
-    const origin = s.origin?.key === s.helper.parent ? { ...s.origin, key: parent } : s.origin;
+    const carried = moved.get(s.key);
+    if (!s.helper || s.helper.yours || (!carried && (!s.delegation || !s.helper.parent))) return s;
+    const parent = carried ?? resolve(s.helper.parent!);
+    const origin = s.origin && s.origin.key === s.helper.parent ? { ...s.origin, key: parent } : s.origin;
     return { ...s, origin, helper: { ...s.helper, parent } };
   };
   const project = (lanes: Lane[]) => lanes.map((l) =>
-    l.sessions.some((s) => s.delegation) ? { ...l, sessions: l.sessions.map(update) } : l);
-  const here = board.lanes.some((l) => l.sessions.some((s) => s.delegation));
+    l.sessions.some(needsParent) ? { ...l, sessions: l.sessions.map(update) } : l);
+  const here = board.lanes.some((l) => l.sessions.some(needsParent));
   return { board: remote.length || here ? { ...board, bots, lanes: here ? project(board.lanes) : board.lanes } : board, deviceLanes: project(there) };
 }

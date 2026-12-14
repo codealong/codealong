@@ -339,7 +339,7 @@ impl Inner {
         let mut pr_sessions: BTreeMap<String, Vec<PrSession>> = BTreeMap::new();
         for l in st.linked.iter().filter(|l| st.cfg.enabled && !l.watches()) {
             let Some(c) = st.replicas.get(&l.key) else { continue };
-            bots.extend(peerfeed::bots_for_windows(short_of(&l.key), &c.replica.bots, &lanes));
+            bots.extend(peerfeed::bots_for_windows(short_of(&l.key), &me.short, &c.replica.bots, &lanes));
             for (pr, s) in peerfeed::pr_sessions_for_windows(short_of(&l.key), &c.replica) {
                 pr_sessions.entry(pr).or_default().push(s);
             }

@@ -68,6 +68,8 @@ pub const HELPER_START: &str = "helper-start";
 /// A session's words and its return address, always attributed to an agent.
 pub const AGENT_MESSAGE: &str = "agent-message";
 pub const HELPER_DONE: &str = "helper-done";
+/// A user-requested move or edit of a wake schedule from another linked computer.
+pub const BOT_HOME: &str = "bot-home";
 /// A linked desktop window's chat or answer, separate from agent requests.
 pub const BOT_DESKTOP: &str = "bot-desktop";
 /// The reply a session Codealong runs (over ACP) is writing, as it stands.
@@ -351,11 +353,12 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 86] = [
+pub const REQUESTS: [(&str, Reach); 87] = [
     (HELPER_DONE, Reach::Control),
     (HELPER_START, Reach::Control),
     (AGENT_MESSAGE, Reach::Control),
     (BOT_DESKTOP, Reach::Control),
+    (BOT_HOME, Reach::Control),
     (SESSION_PAGE, Reach::Read),
     (SESSION_NEWER, Reach::Read),
     (SESSION_TOOL_OUTPUT, Reach::Read),

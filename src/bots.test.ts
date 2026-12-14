@@ -22,6 +22,15 @@ describe('bots on linked machines', () => {
     expect(botRowTarget(remote, here)).toBeNull();
   });
 
+  it('shows a moved bot’s reporting helpers under the new session and leaves other sessions alone', () => {
+    const view = devicesView({ bots: [bot('@mini:watch', { session: '@mini:new', carried: ['child'] })] });
+    const child = session({ key: 'child', helper: { parent: 'old', report: true } });
+    const here = board({ lanes: [lane({ sessions: [child, { ...child, key: 'other' }] })] });
+    const projected = linkedSessions(here, view, []);
+    expect(projected.board?.lanes[0].sessions.map((s) => s.helper?.parent)).toEqual(['@mini:new', 'old']);
+    expect(child.helper?.parent).toBe('old');
+  });
+
   it('preserves the selected worker even when it is no longer in the device list', () => {
     const item = bot('watch', { helperDevice: 'missing-device' });
     expect(botOfItem(item).helperDevice).toBe('missing-device');

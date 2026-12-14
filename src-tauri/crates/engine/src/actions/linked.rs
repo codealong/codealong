@@ -280,6 +280,8 @@ mod tests {
             assert!(command_may_ask(method, &params).is_err());
             assert_eq!((find(method).unwrap().knows)(&params).unwrap().0, codealong_peer::proto::DELEGATION);
         }
+        assert!(command_may_ask(api::BOT_HOME, &params).is_err());
+        assert_eq!((find(api::BOT_HOME).unwrap().knows)(&params).unwrap().0, codealong_peer::proto::BOT_HOME);
     }
 
     #[test]

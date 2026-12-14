@@ -154,7 +154,7 @@ fn carry_attached(board: &Board, bot_id: &str, track: &Track) -> (Vec<String>, V
     let mut keys = Vec::new();
     for n in &track.next_wake {
         keys.push(n.key.clone());
-        if item.is_some_and(|b| b.attached.iter().any(|k| k == &n.key)) {
+        if item.is_some_and(|b| b.attached.contains(&n.key) || b.carried.contains(&n.key)) {
             texts.push(n.text.clone());
         }
     }

@@ -2672,8 +2672,8 @@ gone from the board by the time a run comes, a new one takes its place, in the s
 on the account the session was on, told where that session's conversation is (where its harness
 still keeps it), and the later runs go to the new one; *Wakes a bot* (`schedule add --to-bot`)
 sends each run to a bot's session as what this schedule wants of it now, or starts one for it
-(*Bots*): where it works, on what account and what it may do are the bot's, and it runs on this
-machine alone; *Run command* (`schedule add --command`) runs a shell command directly through your
+(*Bots*): where it works, on what account and what it may do are the bot's, and it runs only on the
+bot’s home machine. Moving the bot moves these schedules too. *Run command* (`schedule add --command`) runs a shell command directly through your
 login shell in its worktree (or your home folder, when it has none; one whose worktree has gone
 fails rather than run there), with no agent session and no usage spent, keeping up to 30 minutes for slow scripts and noting its output (or error) in the
 schedule's runs. It's told `CODEALONG_SCHEDULE`, `CODEALONG_STATE_DIR`, `CODEALONG_SINCE`, and
@@ -6524,6 +6524,42 @@ session that speaks for it stay there. In Sessions, its face names that machine.
 either machine to read the same conversation and status, send a message or answer a question.
 Writing needs remote control on the home machine. When the home machine goes away, its last
 card stays visible. The bot resumes there when it comes back.
+
+**Moving a bot.** On the machine where it runs now, open its bot chip, then choose another
+machine under **Home** in Bot settings. Both computers need a build with bot moves and a
+connection to one another. Turn on remote control on the destination. Save any edits to the bot
+before moving it. Check the proposed account, checkout and branch, then choose **Move bot**.
+To preview the same move from your own terminal on the current home, use
+
+```sh
+codealong bot move patrol --device "Mac mini" --dry-run
+```
+
+Use the bot’s slug and a machine from `codealong devices`. If needed, add `--account <name>`
+(or `auto`) and `--worktree <path>` using a path the preview lists on the destination. Omit
+`--dry-run` to request the move. An agent cannot request one. Changing the account resets the
+model and effort to the defaults there. Codealong can match a checkout across different paths.
+If the branch differs, pick the checkout yourself. Git changes, local tools, sign-ins and dashboards
+stay where they are. Check the paths in prompts and shell checks before moving.
+
+Codealong waits for the current turn and any running schedule checks. The move keeps the bot’s
+id, name, settings, face, notes, conversation, open questions, queued messages and schedules,
+including the history of what each watch has seen and which one-off runs finished. Helpers
+continue where they started and their reports follow the bot when their machines are connected.
+The old session is archived on its machine. A fresh session starts on the new one from the
+standing prompt and notes. A paused bot stays paused.
+
+While the move is in progress, the old home holds new runs. If the connection drops, it retries
+the same transfer, even after a restart. Keep both machines available until the bot appears on
+the new one. A conflict on the receiving machine leaves the bot on its old home. A bot with
+protected history inside a boundary group stays there too. A transfer is limited to 24 MiB
+including encoded state files. The previous home keeps the old state folders under
+`moved-bots` in Codealong’s data folder. It never takes over automatically when the new home sleeps.
+
+**Editing schedules from another machine.** Open a linked bot’s chip to search its schedules.
+With remote control on at home, open a schedule to change its timing, message, limits or pause
+state there. Times use its home machine’s clock. Change shell commands and the target bot on
+that machine. Reopen a schedule if someone saved a change since you opened it.
 
 In Bot settings on the home machine, choose where helpers run. **Helpers on this machine** is
 the default. **Helpers on any available machine** lets Codealong choose for a chat or a new

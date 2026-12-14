@@ -443,6 +443,11 @@ and swap (`--kill` ends them).
 
 ## Bots
 
+A bot and its wake schedules run on one home machine. Your user can move them together
+from Bot settings there, or preview the move in their own terminal with
+`codealong bot move <slug> --device "<name>" --dry-run`. Only your user can request a move.
+The new session starts from the notes. Earlier sessions and uncommitted work stay where they are.
+
 A bot is Codealong's way to coordinate ongoing or scheduled work under a name of its own (`bot:security`):
 a standing prompt, notes kept between its sessions, a conversation of its own apart from its sessions' records, and schedules that wake it (`codealong bot
 list|show|add|edit|pause|resume|fresh|send|notes|remove|say|ask|asks|status`; users can also attach an existing session under a bot with `bot attach`). It keeps one session going at a time,

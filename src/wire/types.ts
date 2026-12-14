@@ -1505,6 +1505,10 @@ answers?: { [key in string]: Array<string> }, };
 
 export type BotEntryKind = "you" | "reply" | "post" | "turn" | "took-over" | "ask" | "dismiss";
 
+export type BotHomeChoice = { bot: string, device: string, account: string | null, folder: string | null, commit: boolean, reviewed: string | null, };
+
+export type BotHomePlan = { name: string, count: number, current: string | null, account: string, folder: string, picked: string, accounts: Array<string>, folders: Array<[string, string]>, warnings: Array<string>, problem: string | null, pending: boolean, review: string, };
+
 export type BotItem = { 
 /**
  * Its session, as the next message would find it (`runner::target`): none before its first,
@@ -1598,7 +1602,12 @@ asks?: Array<BotAsk>,
  * engine's (publish.rs), so `send.rs` treats them as known helpers and the windows know which
  * bot a session is attached to.
  */
-attached?: Array<string>, id: string, 
+attached?: Array<string>, 
+/**
+ * Reporting helpers carried by a move, displayed under the bot without granting local
+ * session permissions. Their original machine still owns the sessions.
+ */
+carried?: Array<string>, id: string, 
 /**
  * What it's named by in a command or a message: `security`, written `bot:security`.
  */

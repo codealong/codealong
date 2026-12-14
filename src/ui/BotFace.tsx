@@ -414,7 +414,7 @@ export function BotPanel({ bot, session, lane, device, now, usage, lanes, onEdit
           </span>
         </div>
         <div className="ca-sessinsp-links">
-          <BotChip bot={session.bot ?? { id: bot.id, slug: bot.slug, name: bot.name, n: bot.n, current: false, paused: bot.paused }} showIcon={!(bot.face?.picture || bot.face?.emoji)} none now={now} onOpen={lane.device ? undefined : onEdit} />
+          <BotChip bot={session.bot ?? { id: bot.id, slug: bot.slug, name: bot.name, n: bot.n, current: false, paused: bot.paused }} showIcon={!(bot.face?.picture || bot.face?.emoji)} none now={now} onOpen={onEdit} does={lane.device ? 'view and edit its schedules' : undefined} />
           {(allPrs ? prs : prs.slice(0, BOT_PR_CHIPS)).map((pr) => (
             <PrChipCard key={pr.url} pr={pr} onShow={onShowPr && (() => onShowPr(pr))} onOpen={onOpenPr && (() => onOpenPr(pr))} onMenu={onPrMenu && (() => onPrMenu(pr))} />
           ))}

@@ -11,7 +11,7 @@
 // wake it are made in Schedules (Wakes a bot).
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { botOp } from '../api';
+import { botHome, botOp } from '../api';
 import { BOT_PLACES as PLACES, BOT_PREFIX, botOfItem } from '../bots';
 import { closeBotDialog } from '../botDialog';
 import { tildePath } from '../format';
@@ -19,7 +19,7 @@ import { laneBranch, laneGroups } from '../quick';
 import { scheduleLanes } from '../schedules';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
 import { deviceLabel } from '../devices';
-import type { Board, Bot, BotItem, DevicesView, StartPlace } from '../types';
+import type { Board, Bot, BotHomePlan, BotItem, DevicesView, StartPlace } from '../types';
 import { AgentPromptBox } from './AgentPromptBox';
 import { BotDeleteDialog } from './BotDelete';
 import { BotWork } from './BotFace';
@@ -85,9 +85,10 @@ export interface BotDialogProps {
   now: number;
   /** Where a new one's sessions start: the worktree the window has selected, if any. */
   folder?: string;
+  onMoved?: (message: string) => void;
 }
 
-export function BotDialog({ bot, board, devices, now, folder = '' }: BotDialogProps) {
+export function BotDialog({ bot, board, devices, now, folder = '', onMoved }: BotDialogProps) {
   const [draft, setDraft] = useState<Bot>(() => (bot ? botOfItem(bot) : newBot(folder)));
   const [slugTouched, setSlugTouched] = useState(!!bot);
   const [error, setError] = useState<string | null>(null);
@@ -109,6 +110,7 @@ export function BotDialog({ bot, board, devices, now, folder = '' }: BotDialogPr
   const watch = useBotWatch(bot, board, draft, setDraft, face.choose);
   // Delete bot… asks in their place, these settings kept as they are to go back to.
   const [deleting, setDeleting] = useState(false);
+  const [moving, setMoving] = useState('');
 
   const save = () => {
     setBusy(true);
@@ -129,6 +131,7 @@ export function BotDialog({ bot, board, devices, now, folder = '' }: BotDialogPr
       );
   };
 
+  if (moving && bot && devices) return <MoveBot bot={bot} devices={devices} device={moving} back={() => setMoving('')} done={(message) => { onMoved?.(message); closeBotDialog(); }} />;
   if (deleting && bot) return <BotDeleteDialog bot={bot} board={board} onBack={() => setDeleting(false)} onDone={closeBotDialog} />;
   return (
     <Dialog
@@ -227,6 +230,15 @@ export function BotDialog({ bot, board, devices, now, folder = '' }: BotDialogPr
             options={FRESH.some((f) => f.id === draft.freshAfter) ? FRESH : [...FRESH, { id: draft.freshAfter, label: `New session after ${draft.freshAfter}` }]}
             onPick={(freshAfter) => setDraft({ ...draft, freshAfter })}
           />
+          {bot && devices?.enabled && devices.devices.length > 0 && (
+            <Select
+              label="Home machine"
+              title="Move the saved bot, its conversation, notes and schedules to a linked machine"
+              value=""
+              options={[{ id: '', label: `Home · ${deviceLabel(devices.me.name)}` }, ...devices.devices.map((d) => ({ id: d.short, label: `Move to ${deviceLabel(d.name)}…` }))]}
+              onPick={setMoving}
+            />
+          )}
           {(devices?.enabled || draft.helperDevice) && (
             <Select
               label="Where helpers run"
@@ -293,4 +305,91 @@ export function helperPlaces(devices?: DevicesView | null, current?: string) {
   }
   if (current && !options.some((o) => o.id === current)) options.push({ id: current, label: `Helpers on ${current.slice(0, 10)} (unavailable)` });
   return options;
+}
+
+/** A move has its own confirmation. Picking a machine never changes the saved bot. */
+export function MoveBot({ bot, devices, device, back, done }: {
+  bot: BotItem; devices: DevicesView; device: string; back: () => void; done: (message: string) => void;
+}) {
+  const [account, setAccount] = useState<string | null>(null);
+  const [folder, setFolder] = useState<string | null>(null);
+  const [plan, setPlan] = useState<BotHomePlan | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const target = devices.devices.find((d) => d.short === device);
+  const name = target ? deviceLabel(target.name) : 'another machine';
+  const choice = useMemo(() => ({ bot: bot.id, device, account, folder, commit: false, reviewed: null }), [bot.id, device, account, folder]);
+  const [checked, setChecked] = useState<typeof choice | null>(null);
+  useEffect(() => {
+    let live = true;
+    setError('');
+    botHome(choice).then(
+      (next) => { if (live) { setPlan(next); setChecked(choice); } },
+      (e: unknown) => { if (live) setError(String(e)); },
+    );
+    return () => { live = false; };
+  }, [choice]);
+  const ready = !!plan && checked === choice && !plan.problem && !!target?.online && !!target.remoteControl;
+  const submit = () => {
+    if (!ready || busy) return;
+    setBusy(true);
+    setError('');
+    botHome({ ...choice, account: plan.account, folder: plan.folder, commit: true, reviewed: plan.review }).then(
+      (result) => {
+        if (result.pending) done(`${bot.name} will move to ${name} after its current turn. Codealong retries if the connection drops.`);
+        else {
+          setPlan(result);
+          if (!result.problem) setError('The move details changed. Check them again before moving.');
+          setBusy(false);
+        }
+      },
+      (e: unknown) => { setBusy(false); setError(String(e)); },
+    );
+  };
+  const problem = error || (checked === choice && plan?.problem);
+  return (
+    <Dialog
+      title={`Move ${bot.name} to ${name}?`}
+      className="ca-scheddlg ca-botmove"
+      lede="Its current turn finishes here. A new session starts there from its saved settings and notes. Earlier sessions stay on their original machines."
+      onClose={back}
+      onSubmit={submit}
+      busy={busy}
+      foot={<>
+        <Button variant="ghost" size="sm" onClick={back} disabled={busy}>Back</Button>
+        <Button variant={ready ? 'primary' : 'ghost'} key={ready ? 'move' : 'checking'} type="submit" size="sm" disabled={!ready || busy}>{busy ? 'Requesting move…' : 'Move bot'}</Button>
+      </>}
+    >
+      <div className="ca-dialog-body ca-scheddlg-body">
+        {plan && <>
+          <div className="ca-field">
+            <span>Home machine</span>
+            <div>{deviceLabel(devices.me.name)} → {name}</div>
+            <small>Conversation, open questions, notes, queued messages and {plan.count} {plan.count === 1 ? 'schedule' : 'schedules'} move together. Only saved settings move.</small>
+          </div>
+          <div className="ca-field">
+            <span>Account on {name}</span>
+            <div className="ca-scheddlg-row">
+              <Select label="Destination account" value={plan.account} options={[
+                ...(!plan.accounts.includes(plan.account) ? [{ id: plan.account, label: `${plan.account} (unavailable)` }] : []),
+                ...plan.accounts.map((a) => ({ id: a, label: a === 'auto' ? 'Auto' : a })),
+              ]} onPick={setAccount} />
+            </div>
+            <small>{plan.picked && `Would start on ${plan.picked}. `}Changing accounts uses the new account’s default model and effort.</small>
+          </div>
+          {bot.folder && <div className="ca-field">
+            <span>Checkout on {name}</span>
+            <div className="ca-scheddlg-row">
+              <Select label="Destination checkout" value={plan.folder} options={[
+                { id: '', label: 'Choose a checkout…' },
+                ...plan.folders.map(([id, branch]) => ({ id, label: `${tildePath(id)} · ${branch}` })),
+              ]} onPick={setFolder} />
+            </div>
+          </div>}
+          {plan.warnings.map((w) => <div className="ca-schedinsp-note" key={w}>{w}</div>)}
+        </>}
+        {problem ? <div role="alert" className="ca-form-error">{problem}</div> : checked !== choice && <div role="status">Checking {name}…</div>}
+      </div>
+    </Dialog>
+  );
 }

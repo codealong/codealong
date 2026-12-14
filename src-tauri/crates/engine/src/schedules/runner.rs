@@ -109,7 +109,7 @@ pub enum Job {
     /// Mark done the session a bot since deleted kept going (`key`, as `Runs::leaving` has it;
     /// `session`, where it moved), as Mark as done does, now that its turn is over (`leaving`).
     /// Let go of once it's done, or once it couldn't be.
-    Leave { key: String, session: String },
+    Leave { key: String, session: String, keep_helpers: bool },
 }
 
 impl Job {
@@ -247,7 +247,10 @@ pub fn spawn(engine: Handle, peers: crate::peers::Peers) {
             }
             fetch_pictures(&engine, &peers, &board, &mut pictures, now_ms());
             let jobs = match scheduler.lock() {
-                Ok(mut s) => s.due(&board, now_ms(), &rule::Local),
+                Ok(mut s) => {
+                    crate::bots::home::tick(&engine, &peers, &s.busy);
+                    s.due(&board, now_ms(), &rule::Local)
+                }
                 Err(_) => continue,
             };
             for job in jobs {
@@ -298,10 +301,11 @@ impl Scheduler {
             self.noticed.clear();
         }
         self.last_tick = now;
+        let Ok((_guard, busy)) = crate::bots::home::planning(&self.busy) else { return Vec::new() };
         sync(&board.machines, now);
         let (Ok(file), Ok(runs), Ok(cfg)) = (load_all(), load_runs(), crate::config::current()) else { return Vec::new() };
         let cx = Cx { cfg: &cfg, noticed: &self.noticed, woke_at: self.woke_at, moving: crate::bots::run::asked_to_move, crossing: crate::bots::cross::holding };
-        let (jobs, notes, noticed) = plan_in(&file, &runs, board, &self.busy, &cx, now, zone);
+        let (jobs, notes, noticed) = plan_in(&file, &runs, board, &busy, &cx, now, zone);
         for (id, due) in noticed {
             let last_due = runs.of.get(&id).and_then(|t| t.last_due);
             let seen = noticing(self.noticed.get(&id).copied(), due, last_due, now);
@@ -600,7 +604,7 @@ fn leaving(board: &Board, runs: &Runs, busy: &HashSet<String>, claimed: &HashSet
             None => {}
             Some(s) if s.archived => notes.push(Note::Left { leaving: l.clone() }),
             Some(s) if s.status == crate::model::Status::Working => {}
-            Some(_) => jobs.push(Job::Leave { key: l.key.clone(), session: key }),
+            Some(_) => jobs.push(Job::Leave { key: l.key.clone(), session: key, keep_helpers: l.keep_helpers }),
         }
     }
     (jobs, notes)
@@ -1030,11 +1034,12 @@ pub fn run(engine: &Handle, job: Job) {
                 eprintln!("codealong: couldn't note schedule {id}'s retired session: {e:#}");
             }
         }
-        Job::Leave { key, session } => {
+        Job::Leave { key, session, keep_helpers } => {
             // One that couldn't be marked done is let go of all the same, so nothing tries again
             // every few seconds: it's left a session of yours, as a deleted bot's was before, and
             // the server's log says why (its bot is gone, so it has no runs to say it in).
-            if let Err(why) = mark_done(engine, &session) {
+            let close = if keep_helpers { crate::actions::retire_session } else { mark_done };
+            if let Err(why) = close(engine, &session) {
                 eprintln!("codealong: a deleted bot's session {session} couldn't be marked done, so it's left a session of yours: {why}");
             }
             if let Err(e) = change_runs(|r| r.leaving.retain(|l| l.key != key)) {
@@ -2206,7 +2211,7 @@ mod tests {
             let runs = Runs { leaving: vec![l.clone()], ..Runs::default() };
             leaving(b, &runs, &busy.iter().map(|k| k.to_string()).collect(), &HashSet::new(), now, |_| moved.map(str::to_string))
         };
-        let leave = |session: &str| Job::Leave { key: "k".into(), session: session.into() };
+        let leave = |session: &str| Job::Leave { key: "k".into(), session: session.into(), keep_helpers: false };
         assert_eq!(left(&on("k", Status::Idle, false), &kept, &[], None, 0), (vec![leave("k")], vec![]));
         assert_eq!(left(&on("k", Status::Needs, false), &kept, &[], None, 0), (vec![leave("k")], vec![]), "waiting on you, it's done with all the same");
         assert_eq!(left(&on("k", Status::Working, false), &kept, &[], None, 0), (vec![], vec![]), "at work, it finishes its turn first");
