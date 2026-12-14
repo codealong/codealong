@@ -2,7 +2,7 @@
 // `PathCode`, `FileLink`, `FileHref`, LocalImage.tsx, SentFiles.tsx, SessionThread.tsx).
 
 import { createContext, useContext, useState, type MouseEvent } from 'react';
-import { editFile, openFile, revealFile, terminalFile, yourEditor, yourTerminal } from '../api';
+import { copyImage, editFile, openFile, revealFile, terminalFile, yourEditor, yourTerminal } from '../api';
 import { showContextMenu } from '../contextMenu';
 import type { PathAt } from '../filePaths';
 import { fileMenu } from '../menus';
@@ -19,9 +19,9 @@ export const FileTerminalSession = createContext<string | null>(null);
 /** What a file a conversation names does: a click opens it, in your editor at its line where the
  *  path gave one, else in the app that opens its kind (launch.rs `open_file`, which shows in the
  *  Finder what opening would run); a right-click offers each way, terminals in Codealong and your
- *  terminal app, an optional in-app `preview` when given, and its path (menus.ts `fileMenu`). What
- *  goes wrong is said in place (`why`): a file in a scratch folder is often gone by the time you
- *  look. */
+ *  terminal app, an optional in-app `preview` when given, and its path (menus.ts `fileMenu`), and
+ *  on a picture shown in place (`pictureMenu`) Copy image too. What goes wrong is said in place
+ *  (`why`): a file in a scratch folder is often gone by the time you look. */
 export function useFileActions({ path, line }: PathAt, kind: PathKind, preview?: () => void) {
   const [why, setWhy] = useState<string | null>(null);
   const sessionKey = useContext(FileTerminalSession);
@@ -30,7 +30,7 @@ export function useFileActions({ path, line }: PathAt, kind: PathKind, preview?:
     work.catch((err: unknown) => setWhy(errorText(err)));
   };
   const open = () => tried(line != null && kind === 'file' ? editFile(path, line) : openFile(path));
-  const menu = (e: MouseEvent) => {
+  const show = (e: MouseEvent, picture: boolean) => {
     e.preventDefault();
     e.stopPropagation();
     // A copied path needs no word; one that couldn't be copied says so with the rest.
@@ -47,12 +47,13 @@ export function useFileActions({ path, line }: PathAt, kind: PathKind, preview?:
             reveal: () => tried(revealFile(path)),
             ownTerminal: platform() !== 'windows' ? () => tried(openTerminal(sessionKey ?? '', path)) : undefined,
             terminal: term.id !== 'codealong' ? { name: term.name, run: () => tried(terminalFile(path)) } : undefined,
+            copyImage: picture ? () => tried(copyImage(path)) : undefined,
           }),
         ),
       ),
     );
   };
-  return { why, open, menu };
+  return { why, open, menu: (e: MouseEvent) => show(e, false), pictureMenu: (e: MouseEvent) => show(e, true) };
 }
 
 /** Why a file didn't open, beside it. */

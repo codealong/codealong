@@ -5,7 +5,7 @@ import { asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead } 
 import { getAccounts, moveSession, moveSessionTo, openInChrome, openUrl, resumeSession, scheduleOp, sendToSession, setPrPrimary, type Done, type MergeDone, NONE_CHOSEN } from './api';
 import type { MoveFollow } from './handoff';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
-import { CARRY_ON_LIMIT, carryOnIn, chordLetter, chordSigns, chorded, CHORDS, DONE_HOLD_MS, SESSION_CAN, SUGGESTION_CHORDS, suggestionChord, doneLabel, doneTitle, fileMenu, keyed, laneActions, laneMenu, lanesActions, lanesMenu, mergesWith, prMenu, prsActions, prsMenu, repoMenu, sessionActions, sessionMenu, sessionsActions, sessionsMenu, todoMenu, todoPanelMenu, todosMenu, toggleWaiting, TRY_AGAIN, linkMenu, unfinishedHelpers, helpersChosen, type CanPlace, type DoneHelpersAsk, type MergeDoneAsk, type SessionCan, type SessionsCan, type TodoEdit } from './menus';
+import { CARRY_ON_LIMIT, carryOnIn, chordLetter, chordSigns, chorded, CHORDS, DONE_HOLD_MS, SESSION_CAN, SUGGESTION_CHORDS, suggestionChord, doneLabel, doneTitle, fileMenu, keptImageMenu, keyed, laneActions, laneMenu, lanesActions, lanesMenu, mergesWith, prMenu, prsActions, prsMenu, repoMenu, sessionActions, sessionMenu, sessionsActions, sessionsMenu, todoMenu, todoPanelMenu, todosMenu, toggleWaiting, TRY_AGAIN, linkMenu, unfinishedHelpers, helpersChosen, type CanPlace, type DoneHelpersAsk, type MergeDoneAsk, type SessionCan, type SessionsCan, type TodoEdit } from './menus';
 import type { MergeForm } from './merge';
 import { openLabel } from './open';
 import { setPlatform } from './platform';
@@ -1412,6 +1412,24 @@ describe('fileMenu', () => {
     const menu = fileMenu('/Users/me/a.md', 'file', { ...can, ...run, terminal: { name: 'Rex', run: run.term } }).filter((i): i is MenuAction => i !== 'separator' && !('items' in i));
     menu.slice(0, 5).forEach((i) => i.run());
     expect([run.open, run.edit, run.reveal, run.ownTerminal, run.term].map((f) => f.mock.calls.length)).toEqual([1, 1, 1, 1, 1]);
+  });
+
+  it('copies a picture shown in place as a picture, above its path', () => {
+    const copyImage = vi.fn();
+    const menu = fileMenu('/Users/me/projects/atlas/shot.png', 'file', { ...can, copyImage });
+    expect(labels(menu)).toEqual(['Open', 'Open in Cursor', 'Reveal in Finder', '-', 'Copy image', 'Copy path']);
+    menu.filter((i): i is MenuAction => i !== 'separator' && !('items' in i)).find((i) => i.label === 'Copy image')?.run();
+    expect(copyImage).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('keptImageMenu', () => {
+  it('opens a kept picture as a click does and copies it as a picture', () => {
+    const can = { open: vi.fn(), copy: vi.fn() };
+    const menu = keptImageMenu(can);
+    expect(labels(menu)).toEqual(['Open', '-', 'Copy image']);
+    menu.filter((i): i is MenuAction => i !== 'separator' && !('items' in i)).forEach((i) => i.run());
+    expect([can.open, can.copy].map((f) => f.mock.calls.length)).toEqual([1, 1]);
   });
 });
 

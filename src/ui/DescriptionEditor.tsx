@@ -5,11 +5,14 @@
 // you type.
 
 import { createContext, Fragment, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { imageUrl, openAttachment, openUrl } from '../api';
+import { copyImage, imageUrl, openAttachment, openUrl } from '../api';
+import { showContextMenu } from '../contextMenu';
+import { keptImageMenu } from '../menus';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
 import { attachmentsIn, inlines, insertAttachments, pieces, withoutAttachment } from '../todos';
 import { prLabel, prRefOf } from '../prLinks';
 import type { Attachment } from '../types';
+import { FileWhy } from './fileActions';
 import { cx, Icon } from './primitives';
 import { PrLink } from './PrLink';
 import { errorText } from '../report';
@@ -116,13 +119,15 @@ export function AttachmentStrip({ items, onRemove }: { items: Attachment[]; onRe
  *  device refers to the images that device keeps. None for this one. */
 export const ImagesFrom = createContext<string | null>(null);
 
-/** A kept image in text: a click opens it. One that isn't on this Mac (it was sent from another
- *  device, or cleared since), or that its device didn't send, says so in place of a broken
- *  picture; its device may have been away, so it can be asked again. */
+/** A kept image in text: a click opens it, and a right-click offers it to copy as a picture
+ *  (menus.ts `keptImageMenu`), saying beside it when that failed. One that isn't on this Mac (it
+ *  was sent from another device, or cleared since), or that its device didn't send, says so in
+ *  place of a broken picture; its device may have been away, so it can be asked again. */
 export function KeptImage({ name, alt }: { name: string; alt: string }) {
   const from = useContext(ImagesFrom);
   const [missing, setMissing] = useState(false);
   const [again, setAgain] = useState(0);
+  const [why, setWhy] = useState<string | null>(null);
   if (missing) {
     return (
       <span className="ca-desc-noimg">
@@ -144,18 +149,29 @@ export function KeptImage({ name, alt }: { name: string; alt: string }) {
       </span>
     );
   }
+  const path = `images/${name}`;
   return (
-    <button
-      type="button"
-      className="ca-desc-img"
-      title="Open in Preview"
-      onClick={(e) => {
-        e.stopPropagation();
-        open(`images/${name}`);
-      }}
-    >
-      <img src={imageUrl(name, from, again)} alt={alt} draggable={false} onError={() => setMissing(true)} />
-    </button>
+    <>
+      <button
+        type="button"
+        className="ca-desc-img"
+        title="Open in Preview"
+        onClick={(e) => {
+          e.stopPropagation();
+          open(path);
+        }}
+        onContextMenu={(e) => {
+          // The picture's own menu, not the message's or the todo's it's in.
+          e.preventDefault();
+          e.stopPropagation();
+          setWhy(null);
+          void showContextMenu(keptImageMenu({ open: () => open(path), copy: () => void copyImage(path).catch((err: unknown) => setWhy(errorText(err))) }));
+        }}
+      >
+        <img src={imageUrl(name, from, again)} alt={alt} draggable={false} onError={() => setMissing(true)} />
+      </button>
+      <FileWhy why={why} />
+    </>
   );
 }
 

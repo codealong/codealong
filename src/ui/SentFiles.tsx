@@ -121,7 +121,7 @@ function SentMedia({ path, kind, asksFirst, at }: { path: string; kind: MediaKin
         <span>Can’t show it here</span>
       </div>
     ) : kind === 'image' ? (
-      <button type="button" className="ca-thread-sentbox is-image" title={`Open ${path}`} onClick={f.open} onContextMenu={f.menu}>
+      <button type="button" className="ca-thread-sentbox is-image" title={`Open ${path}`} onClick={f.open} onContextMenu={f.pictureMenu}>
         <img src={src} alt="" draggable={false} onError={cant} />
       </button>
     ) : kind === 'video' ? (

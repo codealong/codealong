@@ -50,6 +50,11 @@ pub fn user_initiated_thread() {}
 /// Linux has no App Nap.
 pub fn no_app_nap() {}
 
+/// Linux has no AppKit: a picture goes on its clipboard through a program (mod.rs `copy_image`).
+pub fn pasteboard_image(_: &std::path::Path) -> anyhow::Result<()> {
+    Err(crate::os::only_on_macos("AppKit's pasteboard"))
+}
+
 /// Never locked, as far as Codealong goes: each desktop's locker says so in its own way, and a
 /// terminal there is a tmux session already (launch/linux.rs), which a locked screen doesn't stop.
 pub fn screen_locked() -> bool {

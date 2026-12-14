@@ -93,7 +93,7 @@ export function LocalImage({ path, alt }: { path: string; alt: string }) {
             e.stopPropagation();
             f.open();
           }}
-          onContextMenu={f.menu}
+          onContextMenu={f.pictureMenu}
         >
           <img src={sentFileUrl(path, 0, asked)} alt={alt} draggable={false} onError={() => setFailed(true)} />
         </button>

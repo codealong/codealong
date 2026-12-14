@@ -118,6 +118,13 @@ export async function openAttachment(path: string): Promise<void> {
   await appCall('open_attachment', { path });
 }
 
+/** Puts a picture a window shows on the clipboard as a picture (Copy image): a kept one
+ *  (`images/<name>`) or one a conversation names on this Mac. */
+export async function copyImage(path: string): Promise<void> {
+  if (!inTauri) return;
+  await appCall('copy_image', { path });
+}
+
 /** Opens a file a conversation names, on this Mac, in the app that opens its kind; one opening
  *  would run is shown in the Finder instead (launch.rs `open_file`). */
 export async function openFile(path: string): Promise<void> {
