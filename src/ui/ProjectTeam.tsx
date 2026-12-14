@@ -74,23 +74,15 @@ export function ProjectTeam({ project, projects, bots, homeOf, onShow, onNew, re
   </ProjectShown.Provider>;
 }
 
-function Controller({ project, children, bots, draft }: Props) {
-  const enabled = !!project && project !== ALL_PROJECTS && project !== 'Elsewhere';
-  const [place, setPlace] = useState<Place | null>(null);
+// Published work and presence have one subscription per project. Reading a team
+// with no room configured is a local lookup and never starts the network service.
+function useTeamFeed(project: string, enabled: boolean, place: Place | null) {
   const [result, setResult] = useState<{project: string; view: TeamView | null}>();
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
   const v = result?.project === project ? result.view : undefined;
   const shown = place?.project === project;
   const typing = useRef(0);
   const generation = useRef(0);
-  const current = useLatest(project);
-  const open: OpenTeam = (to, message) => {
-    typing.current = 0;
-    setError('');
-    setPlace({ project, to, message });
-  };
-  const close = () => setPlace(null);
   const refresh = useLatest(async () => {
     const gen = ++generation.current;
     const topic = shown && typeof place.to !== 'string' && place.to.kind !== 'direct' ? place.to : null;
@@ -113,10 +105,26 @@ function Controller({ project, children, bots, draft }: Props) {
     const timer = setInterval(() => void refresh.current(), shown ? 2000 : hasTeam ? 6000 : 60000);
     return () => clearInterval(timer);
   }, [enabled, project, shown, hasTeam, refresh]);
+  return { view: v, refresh, typing, error, setError };
+}
+
+function Controller({ project, children, bots, draft }: Props) {
+  const enabled = !!project && project !== ALL_PROJECTS && project !== 'Elsewhere';
+  const [place, setPlace] = useState<Place | null>(null);
+  const [busy, setBusy] = useState(false);
+  const shown = place?.project === project;
+  const { view: v, refresh, typing, error, setError } = useTeamFeed(project, enabled, place);
+  const current = useLatest(project);
+  const open: OpenTeam = (to, message) => {
+    typing.current = 0;
+    setError('');
+    setPlace({ project, to, message });
+  };
+  const close = () => setPlace(null);
   useEffect(() => {
     setPlace(null);
     setError('');
-  }, [project]);
+  }, [project, setError]);
 
   const change: Change = async (action) => {
     // Receipt writes happen while the person is typing. They must never disable
