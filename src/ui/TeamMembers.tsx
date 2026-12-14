@@ -101,7 +101,7 @@ function Invitations({ view: v, change, busy }: Props) {
       {code && <><input readOnly aria-label="Invitation code" value={code} onFocus={(e) => e.target.select()} />
         <Button size="sm" onClick={async () => setCopied(await copyText(code))}>{copied ? 'Copied' : 'Copy code'}</Button></>}
     </div>
-    {code && <p>Send privately. One use, valid for 10 minutes. Approve the request here after checking their identity.</p>}
+    {code && <p>Send privately. One use, valid for 10 minutes. After they request access, you have 30 minutes to check their identity and approve.</p>}
     {v.pending.map((m) => <Row key={m.id} className="ca-team-row">
       <strong>{m.name} · {m.comment ? 'Can comment' : 'Viewer'}</strong>
       <span title={m.id}>{m.id.slice(0, 12)}</span>

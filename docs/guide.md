@@ -6511,7 +6511,9 @@ set up a project first. All projects and Elsewhere have no team.
    session and PR comments** for someone who will review work with you.
 3. The other person chooses their local project, opens **Project team**, picks **Join with a
    code**, gives their name and pastes the code. Compare the start of their identity with the
-   one on your request before approving it. A name alone doesn't identify a person.
+   one on your request before approving it. A name alone doesn't identify a person. The host
+   has 30 minutes from the request to approve. If the request expires or the hosting server
+   restarts before approval, cancel the request and join again with a fresh code.
 4. Each person chooses what to publish. In **Members & sharing**, turn on activity, pick any
    additional details, then **Preview sharing**. Check the worktrees, sessions and todos
    listed. **Share with this team** starts live updates.
