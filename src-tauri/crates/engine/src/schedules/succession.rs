@@ -61,6 +61,16 @@ pub fn successor(runs: &Runs, key: &str) -> Option<String> {
     runs.of.values().find(|t| t.was.iter().any(|p| p.key == key)).and_then(|t| t.thread.clone()).filter(|now| now != key)
 }
 
+/// `successor`, where the schedule's own start made that session (`Track::confirmed_start`), or
+/// made the one it's a copy of, as `confirmed_copy` vouches: a session matched to a start later,
+/// by account, folder and time (runner.rs `shown`), may be another, so it's trusted no further on
+/// that (send/wake.rs `Starts`, as paging.rs `grant_for`).
+pub fn confirmed_successor(runs: &Runs, key: &str, confirmed_copy: impl FnOnce(&str, &str) -> bool) -> Option<String> {
+    let t = runs.of.values().find(|t| t.was.iter().any(|p| p.key == key))?;
+    let (now, start) = (t.thread.as_deref()?, t.confirmed_start.as_deref()?);
+    (now != key && (now == start || confirmed_copy(start, now))).then(|| now.to_string())
+}
+
 /// Whether `key` is a session a schedule keeps going, or kept going before another took over.
 pub fn kept(runs: &Runs, key: &str) -> bool {
     runs.of.values().any(|t| t.thread.as_deref() == Some(key) || t.was.iter().any(|p| p.key == key))
@@ -150,5 +160,30 @@ mod tests {
         // A reason a later build gives that this one doesn't know still reads.
         let later: PastSession = serde_json::from_str(r#"{"key":"k","n":1,"ended":"outgrown"}"#).unwrap();
         assert_eq!(later.ended, Ended::Gone);
+    }
+
+    /// The session a schedule keeps now stands for an earlier one only where its own start made
+    /// it, or it's a copy of one that did, as the record of moves vouches; one matched to a start
+    /// by account, folder and time may be another.
+    #[test]
+    fn only_a_session_the_schedule_started_stands_for_the_ones_before_it() {
+        let past = vec![PastSession { key: "claude:atlas:before".into(), n: 1, ..Default::default() }];
+        let runs = |thread: &str, start: Option<&str>| Runs { of: [("b-1".to_string(), Track { thread: Some(thread.into()), confirmed_start: start.map(String::from), was: past.clone(), ..Track::default() })].into(), ..Runs::default() };
+        let no_copy = |_: &str, _: &str| false;
+        let started = runs("claude:atlas:now", Some("claude:atlas:now"));
+        assert_eq!(confirmed_successor(&started, "claude:atlas:before", no_copy).as_deref(), Some("claude:atlas:now"));
+        assert_eq!(confirmed_successor(&started, "claude:atlas:now", no_copy), None, "the one it keeps now is its own");
+        assert_eq!(confirmed_successor(&started, "claude:atlas:other", no_copy), None);
+        // Matched, not started: no start of its own, or another's.
+        for start in [None, Some("claude:atlas:launched")] {
+            let guessed = runs("claude:atlas:now", start);
+            assert_eq!(successor(&guessed, "claude:atlas:before").as_deref(), Some("claude:atlas:now"));
+            assert_eq!(confirmed_successor(&guessed, "claude:atlas:before", no_copy), None, "{start:?}");
+        }
+        // A copy the session it started went on as, where the moves vouch for it.
+        let moved = runs("claude:kestrel:copy", Some("claude:atlas:now"));
+        let vouches = |start: &str, now: &str| (start, now) == ("claude:atlas:now", "claude:kestrel:copy");
+        assert_eq!(confirmed_successor(&moved, "claude:atlas:before", vouches).as_deref(), Some("claude:kestrel:copy"));
+        assert_eq!(confirmed_successor(&moved, "claude:atlas:before", no_copy), None);
     }
 }

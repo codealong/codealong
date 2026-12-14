@@ -70,7 +70,7 @@ use crate::start::Place;
 mod wake;
 
 pub(crate) use wake::{ensure_may_resume, note_waking, NOT_STARTED_AGAIN};
-use wake::{resume_once, wake, wakes, Link};
+use wake::{resume_once, wake, wakes, Link, Starts};
 
 /// How a send went, and how one would go; they go back to other devices too, so they're in
 /// codealong-peer.
@@ -548,13 +548,14 @@ pub(crate) fn format_for_question(board: &Board, text: &str, sender: &Sender) ->
 }
 
 /// Whether `helper` is still a helper of `parent` on the board and was started as one by a start
-/// that said which session it made (`origins::Store::known_helper_of`), following any move of the
-/// session that started it. A remote start's receipt suffix isn't part of the parent address.
-fn is_known_helper(board: &Board, origins: &crate::origins::Store, helper: &str, parent: &str) -> bool {
+/// that said which session it made (`origins::Store::known_helper_of`), by `parent` or a session it
+/// stands for (`Starts::stands_for`). A remote start's receipt suffix isn't part of the parent
+/// address.
+fn is_known_helper(board: &Board, starts: &Starts, helper: &str, parent: &str) -> bool {
     let helps = board.session(helper).is_some_and(|(_, s)| s.helper.as_ref().and_then(|h| h.parent.as_deref()) == Some(parent));
     let exists = |k: &str| board.session(k).is_some();
-    helps && (crate::bots::is_attached_to(board, helper, parent) || origins.known_helper_of(helper).is_some_and(|p| {
-        if crate::peerfeed::split_remote(p).is_some() { p.split('#').next() == Some(parent) } else { origins.follow_move(p, exists) == parent }
+    helps && (crate::bots::is_attached_to(board, helper, parent) || starts.origins.known_helper_of(helper).is_some_and(|p| {
+        if crate::peerfeed::split_remote(p).is_some() { p.split('#').next() == Some(parent) } else { starts.stands_for(p, parent, exists) }
     }))
 }
 
@@ -565,10 +566,10 @@ fn is_known_helper(board: &Board, origins: &crate::origins::Store, helper: &str,
 /// its parent asked for, so may use the parent's class. A start matched only by time and
 /// worktree might be another session. Linked starts require a receipt on the home machine and
 /// a known origin on the worker (actions/linked.rs).
-fn from_its_helper(board: &Board, cfg: &Config, origins: &crate::origins::Store, sender: &Sender, to: &str) -> bool {
+fn from_its_helper(board: &Board, cfg: &Config, starts: &Starts, sender: &Sender, to: &str) -> bool {
     let Some(from) = sender.agent_key() else { return false };
     if let Sender::LinkedHelper { parent, .. } = sender { return parent == to }
-    is_known_helper(board, origins, from, to) || crate::autoreview::reviews_for(board, &cfg.reviews, from, to)
+    is_known_helper(board, starts, from, to) || crate::autoreview::reviews_for(board, &cfg.reviews, from, to)
 }
 
 /// Whether an agent's message goes to a helper its session started (`codealong start --helper`),
@@ -578,9 +579,9 @@ fn from_its_helper(board: &Board, cfg: &Config, origins: &crate::origins::Store,
 /// work it started the helper for and claim the helper's own class, rather than being held for
 /// you. Once you've taken the helper over by talking to it yourself (`Helper::yours`), its
 /// parent's messages are held again.
-fn to_its_helper(board: &Board, origins: &crate::origins::Store, sender: &Sender, to: &str) -> bool {
+fn to_its_helper(board: &Board, starts: &Starts, sender: &Sender, to: &str) -> bool {
     let Some(from) = sender.agent_key() else { return false };
-    board.session(to).is_some_and(|(_, s)| s.helps_an_agent()) && is_known_helper(board, origins, to, from)
+    board.session(to).is_some_and(|(_, s)| s.helps_an_agent()) && is_known_helper(board, starts, to, from)
 }
 
 /// Whether an agent's message would take what a boundary group's session says (boundary.rs) to
@@ -1215,7 +1216,8 @@ fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Con
     let account = crate::harness::account_of(cfg, session).ok_or_else(|| anyhow!("There's no account named {} in config.toml.", session.account))?;
     let origins = crate::origins::current();
     let mut msg = Message::new_with_origins(board, Some(&origins), cfg, text, sender, now);
-    if from_its_helper(board, cfg, &origins, sender, session_key) || to_its_helper(board, &origins, sender, session_key) {
+    let starts = Starts::new(&origins);
+    if from_its_helper(board, cfg, &starts, sender, session_key) || to_its_helper(board, &starts, sender, session_key) {
         msg.bypasses = true;
     }
     if let Some(group) = leaves_boundary(board, cfg, sender, session) {
@@ -1283,7 +1285,7 @@ fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Con
         let ctx = crate::harness::Ctx { account: &account };
         let holds = || adapter.would_hold_messages(&ctx, session);
         let out_of_sight = || crate::start::resume_out_of_sight(&account, &crate::util::home());
-        if let Some(woken) = wakes(cfg, &origins, |k| board.session(k).is_some(), &msg, session, &routes, holds, out_of_sight)? {
+        if let Some(woken) = wakes(cfg, &starts, |k| board.session(k).is_some(), &msg, session, &routes, holds, out_of_sight)? {
             check_exact()?;
             return wake(engine, board, cfg, session, woken, &msg);
         }
@@ -2103,6 +2105,59 @@ mod tests {
         assert!(ensure_not_waiting(&stuck, &Sender::Agent(None)).is_ok());
     }
 
+    /// What the store says about starts, with no schedule keeping a session going.
+    pub(super) fn starts_in(origins: &crate::origins::Store) -> Starts<'_> {
+        Starts { origins, runs: crate::schedules::Runs::default().into() }
+    }
+
+    /// A bot's session that its own start made to take over from the one that started a helper is
+    /// listed as the helper's session, and goes as that one would: its message to the helper,
+    /// stopped, resumes it as along their start, with only resuming for those on, and claims the
+    /// helper's class, as the helper's report claims its. One matched to the bot's start by
+    /// account, folder and time may be another session, and goes as any would.
+    #[test]
+    fn a_bots_session_now_goes_as_the_earlier_one_that_started_its_helper() {
+        use crate::model::OriginHow;
+        use crate::origins::{Entry, Store};
+        let (before, now, helper_key) = ("claude:atlas:watch-before", "claude:kestrel:watch-now", "claude:kestrel:release-notes");
+        let mut origins = Store::default();
+        origins.sessions.insert(helper_key.into(), Entry { from: before.into(), how: OriginHow::Started, at: 1, helper: true, report: true, known: true });
+        let starts = |confirmed: Option<&str>| {
+            let past = vec![crate::schedules::PastSession { key: before.into(), n: 1, ..Default::default() }];
+            let track = crate::schedules::Track { thread: Some(now.into()), confirmed_start: confirmed.map(String::from), was: past, ..Default::default() };
+            Starts { origins: &origins, runs: crate::schedules::Runs { of: [("b-1".to_string(), track)].into(), ..Default::default() }.into() }
+        };
+        let helper = Session {
+            title: "Release notes".into(),
+            live: false,
+            status: Status::Stopped,
+            helper: Some(crate::model::Helper { parent: Some(now.into()), report: true, ..Default::default() }),
+            ..Session::new(Harness::Claude, "kestrel", "release-notes")
+        };
+        let sessions = vec![Session { archived: true, ..Session::new(Harness::Claude, "atlas", "watch-before") }, Session::new(Harness::Claude, "kestrel", "watch-now"), helper.clone()];
+        let board = Board { lanes: vec![crate::fixtures::lane("/w", sessions)], ..Board::default() };
+        let mut cfg = Config::default();
+        cfg.sessions.resume_for_any_session = false;
+        let from = |k: &str| Sender::Agent(Some(k.into()));
+        let sender = from(now);
+        let msg = Message::new(&board, &cfg, "Push it and open the PR.", &sender, false);
+        let woken = |starts: &Starts| wakes(&cfg, starts, |k| board.session(k).is_some(), &msg, &helper, &[Route::Resume], || false, || Some(Place::Background)).map_err(|e| e.to_string());
+        let started = starts(Some(now));
+        assert_eq!(woken(&started), Ok(Some((Place::Background, Link::YoursStarted))));
+        assert!(to_its_helper(&board, &started, &sender, helper_key));
+        assert!(from_its_helper(&board, &cfg, &started, &from(helper_key), now));
+        // Another session doesn't stand for the one that started it.
+        assert!(!to_its_helper(&board, &started, &from("claude:kestrel:other"), helper_key));
+        // Matched to the bot's start rather than made by it, or with no bot's runs at all: held for
+        // you, as any session's message would be.
+        for unlinked in [starts(None), starts(Some("claude:kestrel:launched")), starts_in(&origins)] {
+            let held = woken(&unlinked).unwrap_err();
+            assert!(held.contains("turned off resuming a session for another session's message"), "{held}");
+            assert!(!to_its_helper(&board, &unlinked, &sender, helper_key));
+            assert!(!from_its_helper(&board, &cfg, &unlinked, &from(helper_key), now));
+        }
+    }
+
     /// A helper's message to the session that started it claims that session's class, as yours
     /// does, so a session that skips prompts doesn't hold it; any other agent's claims only its own.
     #[test]
@@ -2122,23 +2177,23 @@ mod tests {
         let board = Board { lanes: vec![crate::fixtures::lane("/r", [vec![of("claude:claude:boss", None)], helpers.to_vec()].concat())], ..Board::default() };
         let (cfg, from) = (Config::default(), |k: &str| Sender::Agent(Some(k.into())));
         let linked = Sender::LinkedHelper { from: "@mini:codex:c:h".into(), parent: "claude:claude:boss".into(), fyi: false };
-        assert!(from_its_helper(&board, &cfg, &origins, &linked, "claude:claude:boss"));
-        assert!(!from_its_helper(&board, &cfg, &origins, &linked, "codex:codex:other"));
-        assert!(!from_its_helper(&board, &cfg, &origins, &from("@mini:codex:c:h"), "claude:claude:boss"));
+        assert!(from_its_helper(&board, &cfg, &starts_in(&origins), &linked, "claude:claude:boss"));
+        assert!(!from_its_helper(&board, &cfg, &starts_in(&origins), &linked, "codex:codex:other"));
+        assert!(!from_its_helper(&board, &cfg, &starts_in(&origins), &from("@mini:codex:c:h"), "claude:claude:boss"));
         assert!(linked.agent());
         assert!(format_for_question(&board, "Done", &linked).contains("session send @mini:codex:c:h"));
-        assert!(from_its_helper(&board, &cfg, &origins, &from("codex:codex:rev"), "claude:claude:boss"));
+        assert!(from_its_helper(&board, &cfg, &starts_in(&origins), &from("codex:codex:rev"), "claude:claude:boss"));
         // To any other session, or from any other agent, among them a review no round of a PR
         // asked (autoreview.rs `reviews_for` has the ones that are): as before.
-        assert!(!from_its_helper(&board, &cfg, &origins, &from("codex:codex:rev"), "codex:codex:other"));
-        assert!(!from_its_helper(&board, &cfg, &origins, &from("codex:codex:matched"), "claude:claude:boss"));
-        assert!(!from_its_helper(&board, &cfg, &origins, &from("codex:codex:started"), "claude:claude:boss"));
-        assert!(!from_its_helper(&board, &cfg, &origins, &from("codex:codex:review"), "claude:claude:boss"));
-        assert!(!from_its_helper(&board, &cfg, &origins, &Sender::Agent(None), "claude:claude:boss"));
-        assert!(!from_its_helper(&board, &cfg, &origins, &Sender::Elsewhere, "claude:claude:boss"));
+        assert!(!from_its_helper(&board, &cfg, &starts_in(&origins), &from("codex:codex:rev"), "codex:codex:other"));
+        assert!(!from_its_helper(&board, &cfg, &starts_in(&origins), &from("codex:codex:matched"), "claude:claude:boss"));
+        assert!(!from_its_helper(&board, &cfg, &starts_in(&origins), &from("codex:codex:started"), "claude:claude:boss"));
+        assert!(!from_its_helper(&board, &cfg, &starts_in(&origins), &from("codex:codex:review"), "claude:claude:boss"));
+        assert!(!from_its_helper(&board, &cfg, &starts_in(&origins), &Sender::Agent(None), "claude:claude:boss"));
+        assert!(!from_its_helper(&board, &cfg, &starts_in(&origins), &Sender::Elsewhere, "claude:claude:boss"));
         // Made your own, it's a helper no more, whatever its start said.
         let owned = Board { lanes: vec![crate::fixtures::lane("/r", vec![of("claude:claude:boss", None), of("codex:codex:rev", None)])], ..Board::default() };
-        assert!(!from_its_helper(&owned, &cfg, &origins, &from("codex:codex:rev"), "claude:claude:boss"));
+        assert!(!from_its_helper(&owned, &cfg, &starts_in(&origins), &from("codex:codex:rev"), "claude:claude:boss"));
     }
 
     /// A session's message to a helper it started claims the helper's class too, as yours does,
@@ -2158,21 +2213,21 @@ mod tests {
         let helpers = ["claude:claude2:rev", "claude:claude2:matched", "claude:claude2:started"].map(|k| of(k, Some("antigravity:antigravity:boss")));
         let board = Board { lanes: vec![crate::fixtures::lane("/r", [vec![of("antigravity:antigravity:boss", None)], helpers.to_vec()].concat())], ..Board::default() };
         let from = |k: &str| Sender::Agent(Some(k.into()));
-        assert!(to_its_helper(&board, &origins, &from("antigravity:antigravity:boss"), "claude:claude2:rev"));
+        assert!(to_its_helper(&board, &starts_in(&origins), &from("antigravity:antigravity:boss"), "claude:claude2:rev"));
         // From another session, or to a matched / non-helper session: still held.
-        assert!(!to_its_helper(&board, &origins, &from("antigravity:antigravity:other"), "claude:claude2:rev"));
-        assert!(!to_its_helper(&board, &origins, &from("antigravity:antigravity:boss"), "claude:claude2:matched"));
-        assert!(!to_its_helper(&board, &origins, &from("antigravity:antigravity:boss"), "claude:claude2:started"));
-        assert!(!to_its_helper(&board, &origins, &Sender::Agent(None), "claude:claude2:rev"));
-        assert!(!to_its_helper(&board, &origins, &Sender::Elsewhere, "claude:claude2:rev"));
+        assert!(!to_its_helper(&board, &starts_in(&origins), &from("antigravity:antigravity:other"), "claude:claude2:rev"));
+        assert!(!to_its_helper(&board, &starts_in(&origins), &from("antigravity:antigravity:boss"), "claude:claude2:matched"));
+        assert!(!to_its_helper(&board, &starts_in(&origins), &from("antigravity:antigravity:boss"), "claude:claude2:started"));
+        assert!(!to_its_helper(&board, &starts_in(&origins), &Sender::Agent(None), "claude:claude2:rev"));
+        assert!(!to_its_helper(&board, &starts_in(&origins), &Sender::Elsewhere, "claude:claude2:rev"));
         // Made your own, it's a helper no more, whatever its start said.
         let owned = Board { lanes: vec![crate::fixtures::lane("/r", vec![of("antigravity:antigravity:boss", None), of("claude:claude2:rev", None)])], ..Board::default() };
-        assert!(!to_its_helper(&owned, &origins, &from("antigravity:antigravity:boss"), "claude:claude2:rev"));
+        assert!(!to_its_helper(&owned, &starts_in(&origins), &from("antigravity:antigravity:boss"), "claude:claude2:rev"));
         // Once you're talking to the helper yourself (`Helper::yours`), its parent's messages are held again.
         let mut talking = of("claude:claude2:rev", Some("antigravity:antigravity:boss"));
         talking.helper.as_mut().unwrap().yours = true;
         let taken = Board { lanes: vec![crate::fixtures::lane("/r", vec![of("antigravity:antigravity:boss", None), talking])], ..Board::default() };
-        assert!(!to_its_helper(&taken, &origins, &from("antigravity:antigravity:boss"), "claude:claude2:rev"));
+        assert!(!to_its_helper(&taken, &starts_in(&origins), &from("antigravity:antigravity:boss"), "claude:claude2:rev"));
 
         // When the parent moves to another account/harness, auto-trust follows it in both directions,
         // while the moved-away original and any kept fork copy do not hold it.
@@ -2192,11 +2247,11 @@ mod tests {
             ..Board::default()
         };
         let cfg = Config::default();
-        assert!(to_its_helper(&moved_board, &origins, &from("claude:claude:boss2"), "claude:claude2:rev"));
-        assert!(from_its_helper(&moved_board, &cfg, &origins, &from("claude:claude2:rev"), "claude:claude:boss2"));
-        assert!(!to_its_helper(&moved_board, &origins, &from("antigravity:antigravity:boss"), "claude:claude2:rev"));
-        assert!(!to_its_helper(&moved_board, &origins, &from("codex:codex:kept"), "claude:claude2:rev"));
-        assert!(!from_its_helper(&moved_board, &cfg, &origins, &from("claude:claude2:rev"), "codex:codex:kept"));
+        assert!(to_its_helper(&moved_board, &starts_in(&origins), &from("claude:claude:boss2"), "claude:claude2:rev"));
+        assert!(from_its_helper(&moved_board, &cfg, &starts_in(&origins), &from("claude:claude2:rev"), "claude:claude:boss2"));
+        assert!(!to_its_helper(&moved_board, &starts_in(&origins), &from("antigravity:antigravity:boss"), "claude:claude2:rev"));
+        assert!(!to_its_helper(&moved_board, &starts_in(&origins), &from("codex:codex:kept"), "claude:claude2:rev"));
+        assert!(!from_its_helper(&moved_board, &cfg, &starts_in(&origins), &from("claude:claude2:rev"), "codex:codex:kept"));
 
         // A session your user explicitly put under a bot (`bots::Item::attached`) is trusted in
         // both directions with that bot's current session, even with no `origins` entry.
@@ -2214,9 +2269,9 @@ mod tests {
             ..Board::default()
         };
         let empty = Store::default();
-        assert!(from_its_helper(&attached_board, &cfg, &empty, &from("codex:codex:existing"), "claude:claude:bot1"));
-        assert!(to_its_helper(&attached_board, &empty, &from("claude:claude:bot1"), "codex:codex:existing"));
-        assert!(!from_its_helper(&attached_board, &cfg, &empty, &from("codex:codex:existing"), "claude:claude:other"));
+        assert!(from_its_helper(&attached_board, &cfg, &starts_in(&empty), &from("codex:codex:existing"), "claude:claude:bot1"));
+        assert!(to_its_helper(&attached_board, &starts_in(&empty), &from("claude:claude:bot1"), "codex:codex:existing"));
+        assert!(!from_its_helper(&attached_board, &cfg, &starts_in(&empty), &from("codex:codex:existing"), "claude:claude:other"));
     }
 
     /// One of a harness's own ways in is sent by the harness, with whose the message is and

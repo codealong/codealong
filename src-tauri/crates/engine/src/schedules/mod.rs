@@ -44,7 +44,7 @@ use crate::model::{Board, PrState, Status};
 use crate::start::Place;
 
 use rule::Zone;
-pub use succession::{kept, next_n, successor, took_over, watched, Ended, PastSession};
+pub use succession::{confirmed_successor, kept, next_n, successor, took_over, watched, Ended, PastSession};
 
 /// The schedules, as written.
 pub fn path() -> PathBuf {
