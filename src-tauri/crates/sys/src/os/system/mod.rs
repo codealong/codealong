@@ -161,9 +161,11 @@ pub fn copy_image(path: &std::path::Path) -> anyhow::Result<()> {
             crate::procs::run("sh", &["-c", script, "sh", mime, &file], None, timeout).map(|_| ())
         }
         super::Os::Windows => {
-            // In single quotes PowerShell takes everything as written but a quote, which is doubled.
-            let script = format!("Add-Type -AssemblyName System.Windows.Forms, System.Drawing; [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile('{}'))", file.replace('\'', "''"));
-            crate::procs::run("powershell.exe", &["-NoProfile", "-STA", "-Command", &script], None, timeout).map(|_| ())
+            // The path goes in as data, never into the script: PowerShell ends a quoted string at
+            // curly quotes too, so a file named to break out of one would run what follows.
+            let script = "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile($env:CODEALONG_IMAGE))";
+            let env = [("CODEALONG_IMAGE".to_string(), file.into_owned())];
+            crate::procs::run_with("powershell.exe", &["-NoProfile", "-STA", "-Command", script], None, &env, &[], timeout).map(|_| ())
         }
     }
 }
@@ -255,7 +257,7 @@ mod common_tests {
             log.borrow_mut().push((program.to_string(), args.iter().map(|s| s.to_string()).collect::<Vec<_>>()));
             Ok(String::new())
         })));
-        let shot = std::path::Path::new("/home/me/atlas/it's a shot.JPG");
+        let shot = std::path::Path::new("/home/me/atlas/it’s a shot'; Remove-Item ~ ‘.JPG");
         as_if(Os::Linux, || copy_image(shot)).unwrap();
         as_if(Os::Windows, || copy_image(shot)).unwrap();
         // Only a picture is offered to the clipboard as one; nothing is run for anything else.
@@ -266,9 +268,11 @@ mod common_tests {
         assert_eq!(seen.len(), 2);
         // Wayland's or X's, whichever this desktop has: the picture's type and file go as arguments.
         assert_eq!(seen[0].0, "sh");
-        assert_eq!(seen[0].1[2..], ["sh", "image/jpeg", "/home/me/atlas/it's a shot.JPG"]);
+        assert_eq!(seen[0].1[2..], ["sh", "image/jpeg", "/home/me/atlas/it’s a shot'; Remove-Item ~ ‘.JPG"]);
+        // PowerShell's script is the same whatever the file's name, which it reads as data.
         assert_eq!(seen[1].0, "powershell.exe");
-        assert!(seen[1].1[3].ends_with("FromFile('/home/me/atlas/it''s a shot.JPG'))"), "{}", seen[1].1[3]);
+        assert!(seen[1].1[3].ends_with("FromFile($env:CODEALONG_IMAGE))"), "{}", seen[1].1[3]);
+        assert!(!seen[1].1.iter().any(|a| a.contains("shot")), "{:?}", seen[1].1);
     }
 
     #[test]
