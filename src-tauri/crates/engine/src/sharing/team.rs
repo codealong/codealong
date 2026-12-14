@@ -1,0 +1,277 @@
+//! One shared project can sit over differently named local projects. The creator holds the
+//! roster and orders channel and discussion posts. Private mail is delivered peer to peer.
+//! Only members can publish work. Joining alone never publishes the joiner's local work.
+//! Persist human messages and delivery receipts here, never someone else's board or transcript.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use anyhow::{bail, ensure, Result};
+use serde::{Deserialize, Serialize};
+use codealong_peer::sharing::*;
+use crate::{peerproto, store};
+use super::{Publication, PublishOptions};
+
+pub(super) const LEASE: i64 = 15_000;
+const INVITE: i64 = 600_000;
+const LIMIT: usize = 16;
+
+#[derive(Clone, Debug, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TeamChange {
+    Create { name: String },
+    Join { name: String, code: String },
+    Invite { comment: bool },
+    Admit { id: String, allow: bool },
+    Remove { id: String },
+    Role { id: String, comment: bool },
+    Publish { options: PublishOptions, scope: String },
+    Channel { name: String },
+    Post { post: TeamPost },
+    Seen { ids: Vec<String> },
+    Leave,
+}
+
+#[derive(Clone, Default, Debug, Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct TeamView {
+    pub me: String,
+    pub host: String,
+    pub room: String,
+    pub waiting: bool,
+    pub online: bool,
+    pub pending: Vec<ProjectMember>,
+    pub members: Vec<ProjectMember>,
+    pub channels: Vec<String>,
+    pub active: Vec<TeamActivity>,
+    pub messages: Vec<TeamMessage>,
+    pub queued: Vec<String>,
+    pub unread: Vec<String>,
+    pub options: PublishOptions,
+    pub local_keys: BTreeMap<String, String>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Room {
+    pub id: String,
+    pub host: String,
+    pub publication: Publication,
+    pub members: Vec<ProjectMember>,
+    pub channels: Vec<String>,
+    pub log: Vec<TeamMessage>,
+    pub direct: Vec<TeamMessage>,
+    pub outbox: Vec<TeamMessage>,
+    pub seen: BTreeSet<String>,
+    pub failed: BTreeSet<String>,
+    pub waiting: Option<(String, String)>,
+    pub revoked: bool,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Live {
+    pub invite: Option<(String, i64, bool)>,
+    pub pending: Vec<(ProjectMember, i64)>,
+    pub present: BTreeMap<String, (i64, TeamActivity)>,
+    pub focus: Option<(i64, TeamPresence)>,
+    pub version: String,
+    pub sent: String,
+    pub error: Option<String>,
+}
+
+impl Live {
+    pub fn online(&self, id: &str, now: i64) -> bool {
+        self.present.get(id).is_some_and(|(at, _)| (0..LEASE).contains(&(now - at)))
+    }
+
+    pub fn presence(&self, now: i64) -> TeamPresence {
+        let Some((at, focus)) = &self.focus else { return TeamPresence::default() };
+        if !(0..6_000).contains(&(now - at)) || matches!(focus.looking, Some(TeamTopic::Direct { .. })) {
+            return TeamPresence::default();
+        }
+        focus.clone()
+    }
+
+    pub fn activity(&self, now: i64) -> Vec<TeamActivity> {
+        self.present.iter().filter(|(key, _)| self.online(key, now)).map(|(_, (_, a))| a.clone()).collect()
+    }
+
+    pub fn knock(&mut self, id: &str, secret: &str, name: &str, now: i64) -> Result<()> {
+        if self.pending.iter().any(|(p, until)| p.id == id && now < *until) {
+            return Ok(());
+        }
+        let (expected, until, comment) = self.invite.as_ref().ok_or_else(|| anyhow::anyhow!("Invite required."))?;
+        ensure!(expected == secret && now < *until && self.pending.len() < LIMIT, "Invalid invitation.");
+        self.pending.push((person(id, name, *comment)?, *until));
+        self.invite = None;
+        Ok(())
+    }
+}
+
+#[derive(Default, Clone, Serialize, Deserialize)]
+pub(super) struct Local {
+    pub me: String,
+    pub rooms: BTreeMap<String, Room>,
+}
+
+impl Local {
+    pub fn save(&self, path: &Path) -> Result<()> {
+        store::write_private_synced(path, serde_json::to_vec(self)?)
+    }
+
+    pub fn add(&mut self, project: &str, room: Room) -> Result<()> {
+        ensure!(!self.rooms.contains_key(project) && self.rooms.values().all(|r| r.id != room.id), "Already sharing this project.");
+        self.rooms.insert(project.into(), room);
+        Ok(())
+    }
+}
+
+fn person(id: &str, name: &str, comment: bool) -> Result<ProjectMember> {
+    let name = name.trim();
+    ensure!(!name.is_empty() && name.len() <= 60 && name.chars().all(|c| c.is_alphanumeric() || " -_.".contains(c)), "Use letters, numbers, spaces, dots, underscores or dashes in your name.");
+    Ok(ProjectMember { id: id.into(), name: name.into(), comment })
+}
+
+pub(super) fn token(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+impl Room {
+    pub fn create(project: &str, me: &str, name: &str) -> Result<Self> {
+        Ok(Self {
+            id: peerproto::nonce(), host: me.into(), publication: Publication::new(project), members: vec![person(me, name, true)?],
+            channels: vec!["general".into()], log: vec![], direct: vec![], outbox: vec![], seen: BTreeSet::new(),
+            failed: BTreeSet::new(), waiting: None, revoked: false,
+        })
+    }
+
+    pub fn join(project: &str, me: &str, name: &str, code: &str) -> Result<Self> {
+        let mut r = Self::create(project, me, name)?;
+        let parts = code.trim().split('.').collect::<Vec<_>>();
+        ensure!(parts.len() == 4 && parts[0] == "cap1" && parts[1..].iter().all(|p| token(p)), "Paste a project invitation.");
+        r.host = peerproto::key_hex(&peerproto::parse_key(parts[1])?);
+        ensure!(r.host != me, "That's your own project.");
+        r.id = parts[2].into();
+        r.members.clear();
+        r.waiting = Some((name.trim().into(), parts[3].into()));
+        Ok(r)
+    }
+
+    pub fn member(&self, id: &str) -> Result<&ProjectMember> {
+        self.members.iter().find(|m| m.id == id && !self.revoked).ok_or_else(|| anyhow::anyhow!("Project membership required."))
+    }
+
+    pub fn authorized(&self, me: &str, id: &str, live: &Live, now: i64) -> bool {
+        self.member(me).is_ok() && self.member(id).is_ok() && (self.host == me || live.online(&self.host, now))
+    }
+
+    pub fn remove(&mut self, live: &mut Live, id: &str) -> Result<()> {
+        ensure!(id != self.host, "The creator can't be removed.");
+        self.member(id)?;
+        self.members.retain(|m| m.id != id);
+        live.present.remove(id);
+        self.outbox.retain(|m| !matches!(&m.post.topic, TeamTopic::Direct { to } if to == id));
+        Ok(())
+    }
+
+    pub fn manage(&mut self, live: &mut Live, change: TeamChange, now: i64) -> Result<Option<String>> {
+        live.pending.retain(|(_, until)| now < *until);
+        match change {
+            TeamChange::Invite { comment } => {
+                let secret = peerproto::nonce();
+                let code = format!("cap1.{}.{}.{secret}", self.host, self.id);
+                live.invite = Some((secret, now + INVITE, comment));
+                return Ok(Some(code));
+            }
+            TeamChange::Admit { id, allow } => {
+                let index = live.pending.iter().position(|(p, _)| p.id == id).ok_or_else(|| anyhow::anyhow!("Invitation expired."))?;
+                if allow {
+                    let p = &live.pending[index].0;
+                    ensure!(self.members.len() < LIMIT && self.members.iter().all(|m| !m.name.eq_ignore_ascii_case(&p.name) && m.id != p.id), "Choose a different name or remove a member first.");
+                    self.members.push(p.clone());
+                }
+                live.pending.remove(index);
+            }
+            TeamChange::Role { id, comment } => {
+                ensure!(id != self.host, "The creator can always comment.");
+                let p = self.members.iter_mut().find(|m| m.id == id).ok_or_else(|| anyhow::anyhow!("Unknown member."))?;
+                p.comment = comment;
+            }
+            TeamChange::Remove { id } => self.remove(live, &id)?,
+            TeamChange::Channel { name } => {
+                let name = name.trim().trim_start_matches('#').to_lowercase();
+                ensure!(!name.is_empty() && name.len() <= 40 && name.chars().all(|c| c.is_alphanumeric() || "-_".contains(c)), "Choose a short channel name without spaces.");
+                ensure!(!self.channels.contains(&name), "That channel already exists.");
+                self.channels.push(name);
+            }
+            _ => bail!("Unknown project change."),
+        }
+        Ok(None)
+    }
+
+    pub fn post(&mut self, me: &str, post: TeamPost, now: i64) -> Result<()> {
+        let m = TeamMessage { id: peerproto::nonce(), at: now, author: me.into(), post };
+        let dm = matches!(m.post.topic, TeamTopic::Direct { .. });
+        self.validate(me, &m, dm)?;
+        if dm || self.host != me {
+            self.outbox.push(m);
+        } else {
+            self.log.push(m);
+        }
+        Ok(())
+    }
+
+    fn validate(&self, from: &str, m: &TeamMessage, dm: bool) -> Result<()> {
+        let person = self.member(from)?;
+        let p = &m.post;
+        ensure!(token(&m.id) && m.author == from && !p.body.trim().is_empty() && p.body.len() <= 16384, "Write a message of up to 16 KB.");
+        ensure!(p.mention.len() <= LIMIT && p.mention.iter().all(|k| self.member(k).is_ok()), "Mention a project member.");
+        ensure!(m.post.reply.as_ref().is_none_or(|x| token(x)) && p.anchor.as_ref().is_none_or(|x| x.len() <= 128), "Invalid comment.");
+        ensure!(p.action != PostAction::Resolve || p.reply.is_some(), "Choose a comment to resolve.");
+        ensure!(matches!(p.topic, TeamTopic::Direct { .. }) == dm, "Wrong destination.");
+        match &p.topic {
+            TeamTopic::Channel { name } => ensure!(self.channels.contains(name), "Unknown channel."),
+            TeamTopic::Direct { to } => ensure!(to != from && self.member(to).is_ok(), "Choose another member."),
+            TeamTopic::Session { owner, id } => ensure!(person.comment && self.member(owner).is_ok() && id.len() == 32, "Comment access required."),
+            TeamTopic::Pull { repo, .. } => ensure!(person.comment && !repo.is_empty() && repo.len() <= 256, "Comment access required."),
+        }
+        Ok(())
+    }
+
+    /// Retry after a lost acknowledgement stores each message once. Sender and receipt time
+    /// come from this machine. Human-readable claims in the post never identify its author.
+    pub fn receive(&mut self, from: &str, mut m: TeamMessage, recipient: Option<&str>, now: i64) -> Result<bool> {
+        self.validate(from, &m, recipient.is_some())?;
+        let target = if let Some(me) = recipient {
+            ensure!(matches!(&m.post.topic, TeamTopic::Direct { to } if to == me), "Wrong recipient.");
+            &mut self.direct
+        } else {
+            &mut self.log
+        };
+        if let Some(old) = target.iter().find(|e| e.id == m.id) {
+            ensure!(old.author == from && old.post == m.post, "Message already exists.");
+            return Ok(false);
+        }
+        m.at = now;
+        target.push(m);
+        Ok(true)
+    }
+
+    pub fn view(&self, me: &str, live: &Live, now: i64) -> TeamView {
+        let online = self.authorized(me, me, live, now);
+        let mut messages = self.log.clone();
+        messages.extend_from_slice(&self.direct);
+        messages.extend_from_slice(&self.outbox);
+        messages.sort_by_key(|m| m.at);
+        let unread = messages.iter().filter(|m| m.author != me && !self.seen.contains(&m.id)).map(|m| m.id.clone()).collect();
+        TeamView {
+            me: me.into(), room: self.id.clone(), host: self.host.clone(), members: self.members.clone(), channels: self.channels.clone(),
+            pending: live.pending.iter().filter(|(_, until)| now < *until).map(|(p, _)| p.clone()).collect(),
+            online, waiting: self.waiting.is_some(), messages, unread, queued: self.outbox.iter().map(|m| m.id.clone()).collect(),
+            active: if online { live.activity(now) } else { vec![] }, options: self.publication.options.clone(),
+            local_keys: BTreeMap::new(), error: if self.revoked { Some("Access ended. Leave this project to join again.".into()) }
+                else if !self.failed.is_empty() { Some("A message was refused after access changed.".into()) } else { live.error.clone() },
+        }
+    }
+}

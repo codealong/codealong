@@ -16,24 +16,35 @@ pub fn load_or_create() -> Result<SecretKey> {
     if let Ok(hex) = std::env::var("CODEALONG_DEVICE_KEY") {
         return decode(&hex);
     }
-    if let Some(k) = read() {
+    service_key(SERVICE, true)
+}
+
+/// Project invitations use a distinct identity, never the key for a personal device link.
+/// A temporarily unavailable keychain must not change an established identity.
+pub fn project_key(create: bool) -> Result<SecretKey> {
+    service_key("Codealong project key", create)
+}
+
+fn service_key(service: &str, create: bool) -> Result<SecretKey> {
+    if let Some(k) = read(service) {
         return Ok(k);
     }
+    if !create { bail!("Could not read the project key. Check the keychain and try again."); }
     let key = SecretKey::generate();
-    save(&key)?;
+    save(service, &key)?;
     // The keychain is where the key lives; one it didn't keep would change on every launch.
-    match read() {
+    match read(service) {
         Some(k) if k.public() == key.public() => Ok(k),
         _ => bail!("The keychain didn't keep this device's key."),
     }
 }
 
-fn read() -> Option<SecretKey> {
-    decode(&crate::os::secrets::read(SERVICE)?).ok()
+fn read(service: &str) -> Option<SecretKey> {
+    decode(&crate::os::secrets::read(service)?).ok()
 }
 
-fn save(key: &SecretKey) -> Result<()> {
-    crate::os::secrets::save(SERVICE, &HEXLOWER.encode(&key.to_bytes())).map_err(|_| anyhow!("The keychain didn't take this device's key."))
+fn save(service: &str, key: &SecretKey) -> Result<()> {
+    crate::os::secrets::save(service, &HEXLOWER.encode(&key.to_bytes())).map_err(|_| anyhow!("The keychain didn't take this device's key."))
 }
 
 fn decode(hex: &str) -> Result<SecretKey> {

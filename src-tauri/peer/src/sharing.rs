@@ -71,3 +71,108 @@ impl ProjectFeed {
         self.worktrees.iter().flat_map(|w| &w.sessions).find(|s| s.id == id)
     }
 }
+
+/// Membership belongs to the person who created the shared project. The person's public key,
+/// verified by iroh, is their id. The name is only a label.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct ProjectMember {
+    pub id: String,
+    pub name: String,
+    pub comment: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct TeamPresence {
+    pub looking: Option<TeamTopic>,
+    pub typing: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TeamTopic {
+    Channel { name: String },
+    Session { owner: String, id: String },
+    Pull { repo: String, number: u64 },
+    Direct { to: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct TeamPost {
+    pub topic: TeamTopic,
+    pub body: String,
+    pub anchor: Option<String>,
+    pub reply: Option<String>,
+    pub mention: Vec<String>,
+    pub link: Option<TeamTopic>,
+    pub action: PostAction,
+}
+
+/// Suggestions and review decisions are addressed to people. No variant executes a command.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum PostAction {
+    Discuss,
+    Resolve,
+    Suggest,
+    Handoff,
+    Approve,
+    Changes,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct TeamMessage {
+    pub id: String,
+    pub author: String,
+    pub at: i64,
+    pub post: TeamPost,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct TeamActivity {
+    pub member: String,
+    pub presence: TeamPresence,
+    pub feed: ProjectFeed,
+}
+
+/// Independent from personal devices' Msg and api::REQUESTS. The host sequences public
+/// conversations. A private exchange goes directly to its recipient, including when both are
+/// guests. Each publisher answers reads of its own session text directly.
+#[derive(Debug, Serialize, Deserialize)]
+pub enum ProjectRequest {
+    Join { room: String, secret: String, name: String },
+    Sync {
+        room: String,
+        presence: TeamPresence,
+        feed: Option<ProjectFeed>,
+        known: String,
+        posts: Vec<TeamMessage>,
+        after: usize,
+    },
+    Read { room: String, session: String, before: Option<u64> },
+    Deliver { room: String, messages: Vec<TeamMessage> },
+    Leave { room: String },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub enum ProjectReply {
+    Waiting,
+    Denied,
+    Synced {
+        members: Vec<ProjectMember>,
+        channels: Vec<String>,
+        active: Option<Vec<TeamActivity>>,
+        version: String,
+        messages: Vec<TeamMessage>,
+        rejected: Vec<String>,
+        need_feed: bool,
+    },
+    Page(SharedPage),
+    Delivered,
+}

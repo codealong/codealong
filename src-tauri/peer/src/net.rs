@@ -38,6 +38,7 @@ impl Iroh {
     }
 
     /// The project endpoint speaks only its own protocol. Old clients can't fall back to linking.
+    /// Pass a separate key from the project keychain entry, never a personal device key.
     pub fn for_projects(key: SecretKey) -> Result<Iroh> {
         Self::for_protocol(key, b"codealong/project/1")
     }
@@ -59,7 +60,7 @@ impl Iroh {
         self.rt.block_on(async move {
             let conn = incoming.await.map_err(|e| anyhow!("{e}"))?;
             let (send, recv) = tokio::time::timeout(CONNECT_TIMEOUT, conn.accept_bi()).await.map_err(|_| anyhow!("The other device opened nothing."))?.map_err(|e| anyhow!("{e}"))?;
-            Ok((conn.remote_id(), wire(rt, conn, send, recv)))
+            Ok((conn.remote_id(), wire(rt, conn, send, recv, self.protocol != ALPN)))
         })
     }
 
@@ -70,7 +71,7 @@ impl Iroh {
             tokio::time::timeout(CONNECT_TIMEOUT, async {
                 let conn = self.ep.connect(EndpointAddr::from(key), self.protocol).await.map_err(|e| anyhow!("{e}"))?;
                 let (send, recv) = conn.open_bi().await.map_err(|e| anyhow!("{e}"))?;
-                Ok::<Wire, anyhow::Error>(wire(rt, conn, send, recv))
+                Ok::<Wire, anyhow::Error>(wire(rt, conn, send, recv, self.protocol != ALPN))
             })
             .await
             .map_err(|_| anyhow!("The other device didn't answer through iroh."))?
@@ -104,13 +105,13 @@ fn user_initiated() {
     }
 }
 
-fn wire(rt: Arc<Runtime>, conn: Connection, send: SendStream, recv: RecvStream) -> Wire {
+fn wire(rt: Arc<Runtime>, conn: Connection, send: SendStream, recv: RecvStream, project: bool) -> Wire {
     let timeout = Arc::new(Mutex::new(None::<Duration>));
     let closer = conn.clone();
     let limit = timeout.clone();
     Wire {
         reader: Box::new(Reader { rt: rt.clone(), recv, timeout, _conn: conn }),
-        writer: Box::new(Writer { rt, send }),
+        writer: Box::new(Writer { rt, send, deadline: project.then_some(Duration::from_secs(15)) }),
         set_timeout: Box::new(move |t| {
             if let Ok(mut l) = limit.lock() {
                 *l = t;
@@ -148,12 +149,19 @@ impl Read for Reader {
 struct Writer {
     rt: Arc<Runtime>,
     send: SendStream,
+    deadline: Option<Duration>,
 }
 
 impl Write for Writer {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let send = &mut self.send;
-        self.rt.block_on(send.write_all(buf)).map_err(io::Error::other)?;
+        let timeout = self.deadline;
+        self.rt.block_on(async {
+            match timeout {
+                Some(t) => tokio::time::timeout(t, send.write_all(buf)).await.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "The other device stopped reading."))?,
+                None => send.write_all(buf).await,
+            }.map_err(io::Error::other)
+        })?;
         Ok(buf.len())
     }
 
@@ -228,6 +236,23 @@ mod tests {
         assert_eq!(Ticket::decode(code_in(&link_url(&code))).unwrap(), t);
         assert_eq!(code_in(&code), code);
         assert!(Ticket::decode("hello").is_err());
+    }
+
+    /// Exercise protocol negotiation over real iroh connections like the round trip below.
+    #[test]
+    #[ignore]
+    fn project_and_personal_connections_are_distinct() {
+        let (ka, kb) = (SecretKey::generate(), SecretKey::generate());
+        let (a, b) = (Iroh::for_projects(ka.clone()).unwrap(), Iroh::start(kb.clone()).unwrap());
+        assert_ne!(a.protocol, b.protocol);
+        assert!(a.online(Duration::from_secs(20)) && b.online(Duration::from_secs(20)));
+        std::thread::scope(|scope| {
+            for (caller, target, key) in [(&a, &b, kb.public()), (&b, &a, ka.public())] {
+                let accept = scope.spawn(move || target.finish(target.accept().unwrap()));
+                assert!(caller.connect(key).is_err());
+                assert!(accept.join().unwrap().is_err());
+            }
+        });
     }
 
     /// Two endpoints on this device reach each other through number 0's relays and prove their

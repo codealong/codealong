@@ -62,6 +62,10 @@ fn user_only(c: &Ctx, refused: &str) -> Result<(), String> {
     }
 }
 
+fn team_caller(c: &Ctx) -> Result<(), String> {
+    ensure_user_caller(c).map_err(|_| "Only a person in Codealong can use project sharing.".into())
+}
+
 /// Core implementation of `attach_bot_session` parameterized by `support` and `cfg` for testing.
 fn attach_bot_session_in(
     c: &Ctx,
@@ -944,6 +948,28 @@ calls! {
         adapter.copy_settings(from, to).map_err(words)
     }
 
+    /// Project membership and discussions are for the person in the app. They never use the
+    /// ordinary device request table, even on a machine with remote control turned on.
+    fn team_view(c, project: String, presence: Option<codealong_peer::sharing::TeamPresence>) -> Result<Option<crate::sharing::team::TeamView>, String> {
+        team_caller(c)?;
+        crate::sharing::network::view(&c.engine, &project, presence).map_err(words)
+    }
+
+    fn team_change(c, project: String, change: crate::sharing::team::TeamChange) -> Result<Option<String>, String> {
+        team_caller(c)?;
+        crate::sharing::network::change(&c.engine, &project, change).map_err(words)
+    }
+
+    fn team_preview(c, project: String, options: crate::sharing::PublishOptions) -> Result<crate::sharing::network::SharePreview, String> {
+        team_caller(c)?;
+        crate::sharing::network::preview(&c.engine, &project, options).map_err(words)
+    }
+
+    fn team_page(c, project: String, member: String, session: String, before: Option<u64>) -> Result<codealong_peer::sharing::SharedPage, String> {
+        team_caller(c)?;
+        crate::sharing::network::page(&c.engine, &project, &member, &session, before).map_err(words)
+    }
+
     /// Your other devices as Settings › Devices and the views show them (peers.rs).
     fn devices(c) -> Result<peers::DevicesView, String> {
         Ok(c.peers.view())
@@ -1482,6 +1508,17 @@ mod tests {
         // Arguments it doesn't take, such as the window it came from, are left alone.
         assert_eq!(call(&c, "decision_keys", serde_json::json!({ "windowLabel": "main" })).map(|r| r.is_ok()), Some(true));
         assert!(call(&c, "no_such_call", serde_json::json!({})).is_none());
+    }
+
+    #[test]
+    fn team_changes_and_private_mail_are_for_people() {
+        let (mut c, _dir) = ctx();
+        for actor in [Caller::Unverified, Caller::Agent("some session".into())] {
+            c.caller = actor;
+            assert!(team_view(&c, "P".into(), None).is_err());
+            assert!(team_change(&c, "P".into(), crate::sharing::team::TeamChange::Leave).is_err());
+            assert!(team_page(&c, "P".into(), "other".into(), "anything".into(), None).is_err());
+        }
     }
 
     #[test]

@@ -4351,6 +4351,8 @@ under: string,
  */
 scrollers: Array<PageScroller>, };
 
+export type PostAction = "discuss" | "resolve" | "suggest" | "handoff" | "approve" | "changes";
+
 export type Pr = { number: number, title: string, url: string, state: PrState, checks: Checks, merge: Merge, updatedAt: number, mergedAt: number | null, closedAt: number | null, 
 /**
  * It's approved, but by approvals of an earlier commit than the one it's at, which GitHub
@@ -4697,6 +4699,10 @@ decisions?: string | null,
  */
 routing_prompt?: string | null, };
 
+export type ProjectFeed = { worktrees: Array<SharedWorktree>, todos: Array<SharedTask>, };
+
+export type ProjectMember = { id: string, name: string, comment: boolean, };
+
 export type ProjectSummary = { name: string, lanes: number, repos: Array<RepoSummary>, 
 /**
  * Cached GitHub organization avatar as a `data:image/…` URL, when the project belongs to one org.
@@ -4704,6 +4710,8 @@ export type ProjectSummary = { name: string, lanes: number, repos: Array<RepoSum
 icon?: string | null, };
 
 export type ProjectThere = { name: string, repos: Array<string>, };
+
+export type PublishOptions = { activity: boolean, titles: boolean, conversations: boolean, todos: boolean, };
 
 export type PullRequestsCfg = { 
 /**
@@ -6479,6 +6487,20 @@ folders: Array<SetupFolder>, };
 
 export type Severity = "normal" | "warning" | "critical";
 
+export type SharePreview = { scope: string, feed: ProjectFeed, };
+
+export type SharedPage = { turns: Array<SharedTurn>, before: number | null, };
+
+export type SharedPull = { number: number, state: PrState, passed: number, failed: number, pending: number, };
+
+export type SharedSession = { id: string, title: string | null, status: Status, at: number, conversation: boolean, };
+
+export type SharedTask = { id: string, title: string, done: boolean, };
+
+export type SharedTurn = { id: string, agent: boolean, text: string, at: number, };
+
+export type SharedWorktree = { id: string, repo: string, branch: string | null, pr: SharedPull | null, sessions: Array<SharedSession>, };
+
 export type ShortcutKeys = "quick" | "chat" | "waiting" | "improve" | "main" | "talk" | "talkorchestrator" | "listen";
 
 export type ShortcutStatus = { which: ShortcutKeys, 
@@ -7199,6 +7221,8 @@ export type Target = { id: string, icon: string, label: string, detail: string |
  */
 group: string, };
 
+export type TeamActivity = { member: string, presence: TeamPresence, feed: ProjectFeed, };
+
 export type TeamCfg = { 
 /**
  * Added to what the reviewer of a PR here that waits on your review is told (`[reviews]`).
@@ -7225,6 +7249,8 @@ reviewsFirst?: boolean | null,
  * What the team suggests each person turns on, for them to take or not.
  */
 suggests: RepoCfg, };
+
+export type TeamChange = { "kind": "create", name: string, } | { "kind": "join", name: string, code: string, } | { "kind": "invite", comment: boolean, } | { "kind": "admit", id: string, allow: boolean, } | { "kind": "remove", id: string, } | { "kind": "role", id: string, comment: boolean, } | { "kind": "publish", options: PublishOptions, scope: string, } | { "kind": "channel", name: string, } | { "kind": "post", post: TeamPost, } | { "kind": "seen", ids: Array<string>, } | { "kind": "leave" };
 
 export type TeamFile = { 
 /**
@@ -7256,6 +7282,16 @@ skipped: Array<string>,
  * change (`config::suggestions_left`). Set by the engine.
  */
 offers: RepoCfg, };
+
+export type TeamMessage = { id: string, author: string, at: number, post: TeamPost, };
+
+export type TeamPost = { topic: TeamTopic, body: string, anchor: string | null, reply: string | null, mention: Array<string>, link: TeamTopic | null, action: PostAction, };
+
+export type TeamPresence = { looking: TeamTopic | null, typing: boolean, };
+
+export type TeamTopic = { "kind": "channel", name: string, } | { "kind": "session", owner: string, id: string, } | { "kind": "pull", repo: string, number: number, } | { "kind": "direct", to: string, };
+
+export type TeamView = { me: string, host: string, room: string, waiting: boolean, online: boolean, pending: Array<ProjectMember>, members: Array<ProjectMember>, channels: Array<string>, active: Array<TeamActivity>, messages: Array<TeamMessage>, queued: Array<string>, unread: Array<string>, options: PublishOptions, localKeys: { [key in string]: string }, error: string | null, };
 
 export type TerminalCaret = { x: number, y: number, 
 /**

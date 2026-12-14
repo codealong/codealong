@@ -279,6 +279,7 @@ pub fn start() -> Result<Ctx, String> {
         }
     });
     let _ = engine_slot.set(engine.clone());
+    crate::sharing::network::resume(engine.clone());
     // Agents' messages to sessions waiting on their user are held from now on, before the socket
     // answers; what a server before this one held goes as the first boards allow, and a clock
     // retries and drops them while the board sits still.
