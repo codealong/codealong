@@ -1032,11 +1032,22 @@ pub fn plan_now(cfg: &Config, account: &AccountCfg, place: Place, folder: &Path,
     Ok(out)
 }
 
+/// A start as it went (`launch`): what it said, whether it opened a terminal tab
+/// (`opens_terminal`), the place it went to (after a locked screen's fallback, `place_now`), and
+/// whether its session goes by the name it was asked to from its first line
+/// (`Adapter::names_at_start` there).
+pub(crate) struct Launched {
+    pub started: Started,
+    pub in_terminal: bool,
+    pub place: Place,
+    pub named: bool,
+}
+
 /// Starts a session: checks the choice against the board and the config, then hands it to the
-/// terminal or the app, the way the account's harness starts one. Also returns whether the start
-/// actually opened a terminal tab (`opens_terminal`) and the actual `Place` it went to (after
-/// locked-screen fallback), so callers (`origins::started`, `handoff::execute`) know both.
-pub(crate) fn launch(board: &Board, cfg: &Config, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, name: Option<&str>) -> Result<(Started, bool, Place)> {
+/// terminal or the app, the way the account's harness starts one, with `name` where its harness
+/// takes one at the place it goes. Callers (`origins::started`, `handoff::execute`, a schedule's
+/// run) learn how it went (`Launched`).
+pub(crate) fn launch(board: &Board, cfg: &Config, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, name: Option<&str>) -> Result<Launched> {
     let lane = board.lanes.iter().find(|l| l.id == spec.lane_id).ok_or_else(|| anyhow!("That worktree just changed. Try again."))?;
     let account = cfg.accounts.iter().find(|a| a.name == spec.account).ok_or_else(|| anyhow!("There's no account named {}.", spec.account))?;
     account.ensure_on()?;
@@ -1046,14 +1057,10 @@ pub(crate) fn launch(board: &Board, cfg: &Config, spec: &StartSpec, author: Opti
         bail!(offered.err().unwrap_or_else(|| format!("{} can't start a session there.", account.name)));
     }
     let (place, instead) = place_now(account, spec.place, offered.as_deref().unwrap_or_default(), cfg)?;
+    let name = name.filter(|_| adapter_of(account).names_at_start(place));
     let started = start_at(board, cfg, spec, lane, account, place, author, tools, name)?;
     let in_terminal = opens_terminal(place, adapter_of(account).runs_in_background());
-    Ok((Started { message: with_instead(started.message, instead), ..started }, in_terminal, place))
-}
-
-fn start(board: &Board, cfg: &Config, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, name: Option<&str>) -> Result<(Started, bool)> {
-    let (started, in_terminal, _) = launch(board, cfg, spec, author, tools, name)?;
-    Ok((started, in_terminal))
+    Ok(Launched { started: Started { message: with_instead(started.message, instead), ..started }, in_terminal, place, named: name.is_some() })
 }
 
 /// Refuses an agent's start (`spec.from.is_some()`) when the resolved account is currently at an
@@ -1077,10 +1084,10 @@ fn with_instead(message: Option<String>, instead: Option<String>) -> Option<Stri
     }
 }
 
-/// `start` at `place`, the place it goes now.
+/// `launch` at `place`, the place it goes now.
 /// `tools`: a bot's session's own (`harness::BotTools`), for a harness that takes a server for a
-/// session; `name`, what it goes by from its start, for a harness that takes one
-/// (`harness::StartAsk::name`).
+/// session; `name`, what it goes by from its first line, where its harness takes one at `place`
+/// (`Adapter::names_at_start`).
 #[allow(clippy::too_many_arguments)]
 fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account: &AccountCfg, place: Place, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, name: Option<&str>) -> Result<Started> {
     // A session in no project gets a folder of its own among Codealong's chats, made once the
@@ -1500,27 +1507,31 @@ fn linked(spec: &StartSpec, started: &Started, harness: &str, now: i64) -> Optio
 /// engine does for the app (`start_here`), and the `codealong` command writes todos.json itself
 /// when the app is closed.
 pub fn start_and_link(board: &Board, cfg: &Config, spec: &StartSpec, record: impl FnOnce(Linked) -> Result<()>) -> Result<Started> {
-    start_and_link_as(board, cfg, spec, None, None, None, record)
+    start_and_link_as(board, cfg, spec, None, None, None, record).map(|l| l.started)
 }
-fn start_and_link_as(board: &Board, cfg: &Config, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, name: Option<&str>, record: impl FnOnce(Linked) -> Result<()>) -> Result<Started> {
-    let (started, in_terminal) = start(board, cfg, spec, author, tools, name)?;
-    crate::origins::started(spec, started.key.as_deref(), in_terminal);
-    // `start` found the account, or it would have failed.
+fn start_and_link_as(board: &Board, cfg: &Config, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, name: Option<&str>, record: impl FnOnce(Linked) -> Result<()>) -> Result<Launched> {
+    let launched = launch(board, cfg, spec, author, tools, name)?;
+    crate::origins::started(spec, launched.started.key.as_deref(), launched.in_terminal);
+    // `launch` found the account, or it would have failed.
     let harness = cfg.accounts.iter().find(|a| a.name == spec.account).map(|a| a.harness.as_str());
-    if let Some(link) = harness.and_then(|h| linked(spec, &started, h, now_ms())) {
+    if let Some(link) = harness.and_then(|h| linked(spec, &launched.started, h, now_ms())) {
         record(link)?;
     }
-    Ok(started)
+    Ok(launched)
 }
 
 /// Starts a session on this device and links it to its todos through the engine: a window's
 /// start, another device's, and `codealong start` with the app up (server.rs).
 pub fn start_here(engine: &Handle, spec: &StartSpec) -> Result<Started> {
-    start_here_as(engine, spec, crate::acp::QueueAuthor::for_start(spec), None, None)
+    start_here_as(engine, spec, crate::acp::QueueAuthor::for_start(spec), None)
 }
-/// `tools`: a bot's session's own (`harness::BotTools`), for a bot's start; `name`, what a schedule's or
-/// a bot's session goes by (`harness::StartAsk::name`) (schedules/runner.rs).
-pub(crate) fn start_here_as(engine: &Handle, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, name: Option<&str>) -> Result<Started> {
+/// `tools`: a bot's session's own (`harness::BotTools`), for a bot's start (schedules/runner.rs).
+pub(crate) fn start_here_as(engine: &Handle, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>) -> Result<Started> {
+    start_here_named(engine, spec, author, tools, None).map(|l| l.started)
+}
+/// `start_here_as` for a schedule's or a bot's session, which goes by `name` (schedules/runner.rs
+/// `run_name`): from its first line where its harness takes a name as it starts (`Launched::named`).
+pub(crate) fn start_here_named(engine: &Handle, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, name: Option<&str>) -> Result<Launched> {
     let cfg = config::current()?;
     start_and_link_as(&engine.board(), &cfg, spec, author, tools, name, |link| {
         engine.todo_started(link.ids, link.lane, link.session, link.pending);

@@ -1265,6 +1265,12 @@ impl crate::harness::Adapter for ClaudeCode {
         true
     }
 
+    /// `--name` on its command line, in a terminal or the background (`start_in_terminal`,
+    /// `background_command`). The Claude app's link and Codealong's own agent take none.
+    fn names_at_start(&self, place: crate::start::Place) -> bool {
+        matches!(place, crate::start::Place::Terminal | crate::start::Place::Background)
+    }
+
     /// A background job is told to call EnterWorktree before its first edit, and its edits in
     /// the shared checkout are refused until it has, unless the settings say otherwise
     /// (`start::isolates_in_background`).

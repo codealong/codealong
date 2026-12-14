@@ -1146,6 +1146,13 @@ pub trait Adapter: Sync {
         false
     }
 
+    /// Whether a session it starts at `place` goes by the name it's asked to (`StartAsk::name`)
+    /// from its first line. One that doesn't is named half a minute after its first prompt
+    /// (schedules/runner.rs `run_name`).
+    fn names_at_start(&self, _place: crate::start::Place) -> bool {
+        false
+    }
+
     /// Whether a session of `account` started at `place` in the checkout `folder` moves into a
     /// worktree of its own before it changes anything there (Claude Code's background jobs), so
     /// it can start in a checkout that holds other work without joining that work
