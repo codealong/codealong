@@ -5664,7 +5664,13 @@ uncertain?: boolean,
  * The id its harness holds it under until the turn the session is taking ends (the Codex
  * app's queue), as `Session::queued` lists it: it waits there while that has the id.
  */
-queued?: string | null, };
+queued?: string | null, 
+/**
+ * It went to the session's bot instead, as `message` says, which takes it in the session it
+ * keeps going now: nothing comes of it in this one, so a window stops showing it here and
+ * says where it went. Missing from devices that don't know it yet.
+ */
+toBot?: boolean, };
 
 export type SentFiles = { 
 /**

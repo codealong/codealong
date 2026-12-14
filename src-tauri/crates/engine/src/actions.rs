@@ -1170,7 +1170,7 @@ mod tests {
         let heard = || crate::bots::voice::read_in(&dir, "b-1").into_iter().map(|e| (e.kind, e.text, e.session)).collect::<Vec<_>>();
 
         let went = to_outgrown_bot(&on(session(Status::Idle, over)), &From::Here, key, " Did we sort the folder? ", &dir, unread).expect("to the bot").unwrap();
-        assert!(!went.opened && went.message.contains("past 300k tokens") && went.message.contains("Atlas"), "{went:?}");
+        assert!(!went.opened && went.to_bot && went.message.contains("past 300k tokens") && went.message.contains("Atlas"), "{went:?}");
         assert_eq!(fired(), [("b-1".to_string(), "Did we sort the folder?".to_string(), false)]);
         assert_eq!(heard(), [(crate::bots::voice::Kind::You, "Did we sort the folder?".to_string(), String::new())]);
         // An agent's goes to the bot too, told as from another session, not noted as yours.
@@ -1248,7 +1248,7 @@ mod tests {
         let params = json!({ "resume": { "place": "terminal" }, "prompt": "Can you check the service health?" });
         let resumed = resume_with(&engine, &Call { key: earlier, params: &params, from: &From::Here }, &dir, |_, _, _, _| panic!("resumed a session its bot went on from"));
         let sent = resumed.expect("to the bot");
-        assert!(sent["message"].as_str().is_some_and(|m| m.contains("Atlas")), "{sent}");
+        assert!(sent["toBot"] == true && sent["message"].as_str().is_some_and(|m| m.contains("Atlas")), "{sent}");
         assert_eq!(fired(), [("b-1".to_string(), "Can you check the service health?".to_string())]);
         assert_eq!(crate::bots::voice::read_in(&dir, "b-1").last().map(|e| (e.kind, e.text.clone())), Some((crate::bots::voice::Kind::You, "Can you check the service health?".to_string())));
         assert!(engine.board().session(earlier).is_none() && engine.archived().contains(earlier), "left in the archive");

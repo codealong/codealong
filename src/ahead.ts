@@ -536,9 +536,10 @@ const tails = new Map<string, Promise<unknown>>();
 
 /** Whether how a send went is worth saying where a sent message usually goes without a word: it
  *  was put on the clipboard or in its app rather than sent, it went as a message from Codealong
- *  because its terminal couldn't be typed into, or it may not have gone in. */
+ *  because its terminal couldn't be typed into, it may not have gone in, or it went to the
+ *  session's bot instead. */
 export function sentWorthSaying(sent: Sent): boolean {
-  return sent.opened || !!sent.fellBack || !!sent.uncertain;
+  return sent.opened || !!sent.fellBack || !!sent.uncertain || !!sent.toBot;
 }
 
 /**
@@ -579,8 +580,9 @@ export function sendAhead(s: Session, text: string, { toDraft = true, now = fals
     (sent) => {
       leave();
       clear();
-      // Opened with it to paste rather than sent: nothing to wait for.
-      if (sent.opened) drop(a.id, true);
+      // Opened with it to paste rather than sent, or gone to the session's bot, which takes it in
+      // the session it keeps going: nothing to wait for in this one.
+      if (sent.opened || sent.toBot) drop(a.id, true);
       else answered(a.id, null, sent.queued ?? undefined);
       return sent;
     },
