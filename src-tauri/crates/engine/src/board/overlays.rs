@@ -1017,7 +1017,7 @@ pub fn apply_read_wait(s: &mut Session, asked: i64) {
 /// How an active reporting helper contributes to its parent's `waiting_helpers`:
 /// `Some((waiting_on_user, since))` when it is working, waiting on its user (including an idle
 /// helper whose sign-in was rejected), or itself waiting on its own reporting children.
-fn reporting_helper_state(s: &Session) -> Option<(bool, i64)> {
+pub(crate) fn reporting_helper_state(s: &Session) -> Option<(bool, i64)> {
     if s.status == Status::Working {
         return Some((false, s.status_since.unwrap_or(s.last_activity)));
     }

@@ -94,7 +94,7 @@ impl QueueAuthor {
             crate::send::Sender::You => Some(Self::User),
             crate::send::Sender::Elsewhere => None,
             crate::send::Sender::Codealong => Some(Self::Codealong),
-            crate::send::Sender::Agent(_) | crate::send::Sender::AgentFyi(_) | crate::send::Sender::Side(_) => Some(Self::Agent),
+            crate::send::Sender::Agent(_) | crate::send::Sender::AgentFyi(_) | crate::send::Sender::LinkedHelper { .. } | crate::send::Sender::Side(_) => Some(Self::Agent),
         }
     }
 

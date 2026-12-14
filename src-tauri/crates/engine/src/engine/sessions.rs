@@ -639,7 +639,7 @@ impl Engine {
     /// status has been overlaid.
     fn with_waiting_helpers(&self, mut sessions: Vec<Session>, now: i64) -> Vec<Session> {
         let store = origins::current();
-        let pending: Vec<(String, bool, i64)> = if store.pending.is_empty() {
+        let mut pending: Vec<(String, bool, i64)> = if store.pending.is_empty() {
             Vec::new()
         } else {
             let moves = store.move_index();
@@ -655,6 +655,15 @@ impl Engine {
                 })
                 .collect()
         };
+        // Remote starts carry a stable bot id. Resolve it here on each board so a new
+        // session inherits active work even if the worker's feed hasn't changed.
+        for (owner, waiting, since) in &self.linked_helpers {
+            let key = match owner.strip_prefix("bot:") {
+                Some(id) => self.schedule_runs.of.get(id).and_then(|t| t.thread.clone()),
+                None => Some(store.follow_move(owner, |key| sessions.iter().any(|s| s.key == key))),
+            };
+            if let Some(parent) = key { pending.push((parent, *waiting, *since)); }
+        }
         board::apply_waiting_helpers(&mut sessions, &pending);
         sessions
     }
@@ -968,6 +977,23 @@ mod tests {
         );
         let h1 = only_kept.iter().find(|s| s.key == "claude:claude:h1").unwrap();
         assert_eq!(h1.helper.as_ref().and_then(|h| h.parent.as_deref()), Some("claude:claude2:boss"));
+    }
+
+    #[test]
+    fn linked_reporting_helpers_follow_bot_succession_on_the_local_board() {
+        use super::*;
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        e.linked_helpers = vec![("bot:b".into(), true, 12), ("plain".into(), false, 7)];
+        let lanes = || vec![crate::fixtures::session("next"), crate::fixtures::session("plain")];
+        let out = e.with_waiting_helpers(lanes(), 20);
+        assert!(out[0].waiting_helpers.is_none());
+        assert_eq!(out[1].waiting_helpers.as_ref().unwrap().working, 1);
+        e.schedule_runs.of.insert("b".into(), crate::schedules::Track { thread: Some("next".into()), ..Default::default() });
+        let out = e.with_waiting_helpers(lanes(), 21);
+        assert_eq!(out[0].waiting_helpers.as_ref().unwrap().waiting, 1);
+        e.linked_helpers.clear();
+        assert!(e.with_waiting_helpers(out, 22).iter().all(|s| s.waiting_helpers.is_none()));
     }
 
     #[test]

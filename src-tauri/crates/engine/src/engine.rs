@@ -227,6 +227,7 @@ pub enum Msg {
     /// The PRs another of your devices runs a session on (nudges.rs `running_elsewhere`), and the
     /// ones a session is actively working on there (board/prs.rs `working_elsewhere`).
     RunningElsewhere(std::collections::BTreeSet<String>, std::collections::BTreeSet<String>),
+    LinkedHelpers(Vec<(String, bool, i64)>),
     /// Your other machines that share automations, as their feeds said (shared.rs).
     Machines(crate::shared::Machines),
     /// Sessions started in tmux while the screen was locked shown in your terminal once it
@@ -608,6 +609,8 @@ struct Engine {
     reusable: HashMap<String, bool>,
     /// The PRs another of your devices runs a session on (`Handle::peer_lanes`).
     running_elsewhere: std::collections::BTreeSet<String>,
+    /// Reporting helpers on linked workers, as parent, waiting on user and since.
+    linked_helpers: Vec<(String, bool, i64)>,
     /// The PRs a session on another online device is actively working on (`Handle::peer_lanes`).
     working_elsewhere: std::collections::BTreeSet<String>,
     /// PRs (`prlinks::pr_key`) merged through Codealong's own merge box (`Msg::Merged`), with when,
@@ -785,6 +788,7 @@ impl Engine {
             previews: board::Previews::default(),
             reusable: HashMap::new(),
             running_elsewhere: Default::default(),
+            linked_helpers: Vec::new(),
             working_elsewhere: Default::default(),
             merged_here: HashMap::new(),
             machines: Default::default(),
@@ -1127,6 +1131,12 @@ impl Engine {
                     self.mark_dirty("running elsewhere");
                 }
                 Ok(Msg::RunningElsewhere(_, _)) => {}
+                Ok(Msg::LinkedHelpers(active)) => {
+                    if self.linked_helpers != active {
+                        self.linked_helpers = active;
+                        self.mark_dirty("linked helpers");
+                    }
+                }
                 Ok(Msg::Machines(m)) if m != *self.machines => {
                     // Kept either way; a board is composed only for more than the times, which the
                     // next one has (the heartbeat's at most 30 s on).

@@ -730,6 +730,9 @@ impl Peers {
         let (short, session) = peerfeed::split_remote(key)?;
         let st = self.0.lock();
         let link = st.linked.iter().find(|l| short_of(&l.key) == short)?;
+        // Retire when DELEGATION is required. Older Macs accept only a window's ordinary
+        // session send, even if their feed already includes bot cards.
+        if !st.conns.get(&link.key)?.knows.iter().any(|k| k == peerproto::DELEGATION) { return None }
         let bot = st.replicas.get(&link.key)?.replica.bots.iter().find(|b| b.session.as_deref() == Some(session))?;
         Some(peerfeed::remote_key(short, &bot.id))
     }
@@ -2604,6 +2607,20 @@ mod tests {
         until("a to see its helper on b", || a.peers.view().lanes.iter().flat_map(|l| &l.sessions).any(|h| {
             h.delegation.as_deref() == Some("ticket") && h.helper.as_ref().and_then(|h| h.parent.as_ref()) == Some(&parent)
         }));
+
+        // A desktop can still address the session itself on a Mac from before DELEGATION.
+        let mut item = crate::bots::Item::default();
+        item.bot.id = "b".into();
+        item.session = Some("claude:claude:s2".into());
+        b.board.lock().unwrap().bots = vec![item];
+        b.peers.publish(&b.board.lock().unwrap());
+        let bot_key = peerfeed::remote_key(&b_short, "claude:claude:s2");
+        until("a to see b's bot", || a.peers.bot_for_session(&bot_key).is_some());
+        a.peers.0.lock().conns.get_mut(&key_of(&b)).unwrap().knows.retain(|w| w != peerproto::DELEGATION);
+        assert!(a.peers.bot_for_session(&bot_key).is_none());
+        let engine = crate::engine::Handle::for_tests();
+        let legacy = crate::actions::run(&engine, &a.peers, codealong_peer::api::SESSION_SEND, &bot_key, json!({ "text": "hi" })).unwrap();
+        assert_eq!(legacy["message"], "Sent.");
 
         // The link is kept on disk on both sides.
         assert!(load_linked(&a.dir).iter().any(|l| l.key == key_of(&b) && l.name == "Mini"));

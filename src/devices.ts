@@ -2,8 +2,8 @@
 // `@<short>:` in front of every lane id and session key, so which device something is on can be
 // read off its key, and a click on it goes back to that device.
 
-import { unattended, waitingOnHelpers } from './lanes';
-import type { Board, WaitingHelpers, DevicesCfg, DeviceView, DevicesView, Lane, Session } from './types';
+import { unattended } from './lanes';
+import type { Board, DevicesCfg, DeviceView, DevicesView, Lane, Session } from './types';
 
 /** The short id of the device a lane id or session key is on; null when it's this device's. */
 export function shortOf(key: string): string | null {
@@ -90,35 +90,15 @@ export function linkedSessions(board: Board | null, devices: DevicesView | null,
     const id = prefix + key.slice(4);
     return bots?.find((b) => b.id === id)?.session ?? `bot:${id}`;
   };
-  const counts = new Map<string, WaitingHelpers>();
-  const parents = new Map<Session, string>();
-  for (const lane of [...board.lanes, ...there]) {
-    for (const s of lane.sessions) {
-      const h = s.helper;
-      if (!s.delegation || !h?.parent || h.yours || s.archived) continue;
-      const parent = resolve(h.parent);
-      parents.set(s, parent);
-      if (!h.report || s.visitor || lane.device?.online === false) continue;
-      const child = waitingOnHelpers(s) ? s.waitingHelpers : null;
-      const waits = s.status === 'needs' || s.status === 'error' || (child && !child.working);
-      if (!waits && !child && s.status !== 'working') continue;
-      const since = child?.since ?? s.statusSince ?? s.lastActivity;
-      const n = counts.get(parent) ?? { working: 0, waiting: 0, since };
-      n[waits ? 'waiting' : 'working']++;
-      n.since = Math.min(n.since, since);
-      counts.set(parent, n);
-    }
-  }
+  // Each parent’s engine has already counted its reporting helpers, including linked ones.
   const update = (s: Session): Session => {
-    const parent = parents.get(s);
-    const n = counts.get(s.key);
-    if (!parent && !n) return s;
-    const old = s.waitingHelpers;
-    const waitingHelpers = n && old ? { working: old.working + n.working, waiting: old.waiting + n.waiting, since: Math.min(old.since, n.since) } : n ?? old;
-    const origin = parent && s.origin && s.origin.key === s.helper?.parent ? { ...s.origin, key: parent } : s.origin;
-    return { ...s, waitingHelpers, origin, helper: parent && s.helper ? { ...s.helper, parent } : s.helper };
+    if (!s.delegation || !s.helper?.parent) return s;
+    const parent = resolve(s.helper.parent);
+    const origin = s.origin?.key === s.helper.parent ? { ...s.origin, key: parent } : s.origin;
+    return { ...s, origin, helper: { ...s.helper, parent } };
   };
-  const project = (lanes: Lane[]) => !parents.size ? lanes : lanes.map((l) =>
-    l.sessions.some((s) => parents.has(s) || counts.has(s.key)) ? { ...l, sessions: l.sessions.map(update) } : l);
-  return { board: remote.length || parents.size ? { ...board, bots, lanes: project(board.lanes) } : board, deviceLanes: project(there) };
+  const project = (lanes: Lane[]) => lanes.map((l) =>
+    l.sessions.some((s) => s.delegation) ? { ...l, sessions: l.sessions.map(update) } : l);
+  const here = board.lanes.some((l) => l.sessions.some((s) => s.delegation));
+  return { board: remote.length || here ? { ...board, bots, lanes: here ? project(board.lanes) : board.lanes } : board, deviceLanes: project(there) };
 }

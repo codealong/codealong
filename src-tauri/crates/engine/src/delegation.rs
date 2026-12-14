@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use crate::engine::Handle;
 use crate::helpers::{self, Job, News, Note};
-use crate::model::{Board, Session, Status};
+use crate::model::{Board, Session};
 use crate::peerfeed::{remote_key, split_remote};
 use crate::{config, store, util};
 
@@ -35,6 +35,7 @@ struct Receipt {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 enum Event {
+    Active(String, bool, i64),
     Ended(String, i64),
     Waiting(String, i64),
 }
@@ -46,6 +47,15 @@ fn change(f: impl FnOnce(&mut Receipts) -> bool) -> Result<Receipts, String> {
     store::change(&config::support_dir().join("remote-helpers.json"), WHAT, f).map_err(util::words)
 }
 
+fn load() -> Result<Receipts, String> {
+    Ok(store::read(&config::support_dir().join("remote-helpers.json"), WHAT).map_err(util::words)?.unwrap_or_default())
+}
+
+pub(crate) fn confirms(ticket: &str, device: &str, parent: &str) -> Result<bool, String> {
+    if ticket.is_empty() { return Ok(false) }
+    Ok(load()?.get(ticket).is_some_and(|r| r.device == device && r.owner == parent && r.session == parent))
+}
+
 pub fn register(ticket: &str, device: &str, owner: &str, session: &str) -> Result<(), String> {
     let at = util::now_ms();
     change(|all| {
@@ -55,7 +65,7 @@ pub fn register(ticket: &str, device: &str, owner: &str, session: &str) -> Resul
     }).map(|_| ())
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Observation {
     ticket: String,
     device: String,
@@ -70,9 +80,10 @@ fn observe(me: &str, device: &str, s: &Session) -> Option<Observation> {
     let ticket = s.delegation.clone()?;
     let h = s.helper.as_ref().filter(|h| h.report && !h.yours)?;
     let (home, owner) = split_remote(h.parent.as_deref()?)?;
-    if home != me || s.archived || s.visitor.is_some() || s.status == Status::Working || s.waiting_on_helpers() { return None }
-    let event = if s.waits_on_its_user() {
-        Event::Waiting(s.key.clone(), s.status_since.unwrap_or(s.last_activity))
+    if home != me || s.archived || s.visitor.is_some() { return None }
+    let event = if let Some((waiting, since)) = crate::board::reporting_helper_state(s) {
+        if s.waits_on_its_user() { Event::Waiting(s.key.clone(), since) }
+        else { Event::Active(s.key.clone(), waiting, since) }
     } else if s.last_prompt_at > 0 {
         Event::Ended(s.key.clone(), s.last_prompt_at)
     } else { return None };
@@ -81,13 +92,17 @@ fn observe(me: &str, device: &str, s: &Session) -> Option<Observation> {
 
 impl Event {
     fn key(&self) -> &str {
-        match self { Self::Ended(k, _) | Self::Waiting(k, _) => k }
+        match self { Self::Active(k, _, _) | Self::Ended(k, _) | Self::Waiting(k, _) => k }
     }
 }
 
 impl Receipt {
+    fn matches(&self, o: &Observation) -> bool {
+        self.device == o.device && self.owner == o.owner
+    }
+
     fn job(&self, board: &Board, o: &Observation) -> Option<Job> {
-        if self.device != o.device || self.owner != o.owner || self.last.get(o.event.key()) == Some(&o.event) { return None }
+        if !self.matches(o) || matches!(o.event, Event::Active(..)) || self.last.get(o.event.key()) == Some(&o.event) { return None }
         let bot = self.owner.strip_prefix("bot:");
         let session = match bot {
             Some(id) => {
@@ -98,6 +113,7 @@ impl Receipt {
         };
         if board.session(&session).is_some_and(|(_, s)| s.waits_on_its_user()) { return None }
         let (helper, news) = match &o.event {
+            Event::Active(..) => return None,
             Event::Waiting(key, _) => (key, News::OnUser(None)),
             Event::Ended(key, _) => (key, News::Ended),
         };
@@ -132,6 +148,7 @@ impl Reports {
 fn run(rx: Receiver<(Handle, Vec<Observation>)>) {
     let mut current = None;
     let mut fault = None;
+    let mut cached = None;
     loop {
         match rx.recv_timeout(Duration::from_secs(15)) {
             Ok(update) => current = Some(rx.try_iter().last().unwrap_or(update)),
@@ -139,7 +156,7 @@ fn run(rx: Receiver<(Handle, Vec<Observation>)>) {
             Err(RecvTimeoutError::Timeout) => {}
         }
         let Some((engine, seen)) = &current else { continue };
-        let next = reconcile(engine, seen).err();
+        let next = reconcile(engine, seen, &mut cached).err();
         if next != fault {
             engine.automation_fault("linked-helpers", next.clone());
             fault = next;
@@ -147,18 +164,38 @@ fn run(rx: Receiver<(Handle, Vec<Observation>)>) {
     }
 }
 
-fn reconcile(engine: &Handle, seen: &[Observation]) -> Result<(), String> {
+fn active(seen: &[Observation], receipts: &Receipts) -> Vec<(String, bool, i64)> {
+    seen.iter().filter_map(|o| {
+        let receipt = receipts.get(&o.ticket)?;
+        if !receipt.matches(o) { return None }
+        let owner = &receipt.owner;
+        match o.event {
+            Event::Active(_, waiting, at) => Some((owner.clone(), waiting, at)),
+            Event::Waiting(_, at) => Some((owner.clone(), true, at)),
+            Event::Ended(..) => None,
+        }
+    }).collect()
+}
+
+/// Registration happens before dispatch. A new ticket always changes the observations. Keep
+/// receipts in memory between changes, including across retries while the parent waits.
+fn reconcile(engine: &Handle, seen: &[Observation], cached: &mut Option<(Vec<Observation>, Receipts)>) -> Result<(), String> {
+    if cached.as_ref().is_none_or(|(prior, _)| prior != seen) {
+        let receipts = if seen.is_empty() { Receipts::new() } else { load()? };
+        engine.linked_helpers(active(seen, &receipts));
+        *cached = Some((seen.to_vec(), receipts));
+    }
+    let Some((_, receipts)) = cached else { return Ok(()) };
     if seen.is_empty() { return Ok(()) }
     let board = engine.board();
     if board.loading { return Ok(()) }
-    let mut receipts: Receipts = store::read(&config::support_dir().join("remote-helpers.json"), WHAT).map_err(util::words)?.unwrap_or_default();
     let mut failure = None;
     for o in seen {
         let Some(r) = receipts.get_mut(&o.ticket) else { continue };
         let Some(job) = r.job(&board, o) else { continue };
         let already_sent = match &o.event {
             Event::Ended(key, prompt) => crate::chatter::last_sent(key, &r.owner).is_some_and(|at| helpers::reported_at(at, *prompt, o.activity)),
-            Event::Waiting(_, _) => false,
+            Event::Active(..) | Event::Waiting(_, _) => false,
         };
         let delivered = match r.owner.strip_prefix("bot:") {
             _ if already_sent => Ok(true),
@@ -186,7 +223,7 @@ fn reconcile(engine: &Handle, seen: &[Observation]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{fixtures::session, model::Helper};
+    use crate::{fixtures::session, model::{Helper, Status}};
 
     fn helper() -> Session {
         Session {
@@ -201,7 +238,12 @@ mod tests {
         let read = |s: &Session| observe("home", "worker", s);
         assert!(observe("elsewhere", "worker", &h).is_none());
         assert!(read(&Session { archived: true, ..h.clone() }).is_none());
-        assert!(read(&Session { status: Status::Working, ..h.clone() }).is_none());
+        let work = read(&Session { status: Status::Working, status_since: Some(8), ..h.clone() }).unwrap();
+        assert!(active(&[work.clone()], &Receipts::default()).is_empty());
+        let r = Receipt { owner: "bot:b".into(), device: "worker".into(), ..Default::default() };
+        assert!(r.job(&Board::default(), &work).is_none());
+        let receipts = Receipts::from([("ticket".into(), r)]);
+        assert_eq!(active(&[work], &receipts), [("bot:b".into(), false, 8)]);
         assert!(read(&Session { last_prompt_at: 0, ..h.clone() }).is_none());
         assert!(read(&Session { delegation: None, ..h.clone() }).is_none());
         assert!(matches!(read(&Session { status: Status::Needs, status_since: Some(12), ..h.clone() }).unwrap().event, Event::Waiting(_, 12)));
