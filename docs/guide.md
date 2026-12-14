@@ -1161,6 +1161,10 @@ in the session's worktree instead (a command the agent ran in another folder get
 In an external terminal
 app they run as a command in your terminal does (*Commands in your terminal*): in a fresh login
 shell, the tab closing by itself a while after they end unless you press Return there for a shell.
+For Run and `!`, including from the phone, the shell starts with `PAGER`, `PSQL_PAGER`, `GIT_PAGER`
+and `GH_PAGER` set to `cat`. That lets a long query or diff print through to the session without
+waiting for a key after every screen. You can still ask for a pager (`git diff | less`) or set
+one yourself. Ordinary shells and commands an agent asks to run keep your usual settings.
 A block with no language counts as shell when each of its lines
 starts with a command on your PATH (`git`, `npm`, `cd`…) or a script by its path from where it runs
 with arguments after it (`../scripts/deploy.mjs plan`, or `scripts/deploy.mjs plan` when the name
