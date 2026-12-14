@@ -535,6 +535,12 @@ fn base36(mut n: u64) -> String {
 
 // Starting a run.
 
+/// Run and `!` send the session what the command prints. A pager can stop after the first
+/// screen and wait for a key instead. Set these once, after login, in just the shell running
+/// those commands. A block can still pick a pager, including for later blocks in that shell.
+/// This also goes inside the single quotes of the external terminal's `script` command.
+const PRINT_THROUGH: &str = "export PAGER=cat PSQL_PAGER=cat GIT_PAGER=cat GH_PAGER=cat; ";
+
 /// Opens a tab (or reuses the session's persistent runner terminal in Codealong) for an allowed
 /// request or a command you ran for a session (`reports`). A command you ran is told to its
 /// session once its caller hands the run to `report`.
@@ -623,7 +629,7 @@ pub fn start_with(asked: &Asked, apps: &AppNames, lanes: &[Lane], session_title:
         let opened = crate::terminals::open(crate::terminals::Open {
             session: run.session.clone(),
             folder: cwd.clone(),
-            command: Some(crate::terminal_runner::START_CMD.to_string()),
+            command: Some(format!("{PRINT_THROUGH}{}", crate::terminal_runner::START_CMD)),
             shown: Some(run.command.clone()),
             env,
             close_on_exit: false,
@@ -754,7 +760,7 @@ pub fn wrapper(d: &Path, run: &Run, closes_after: Duration) -> String {
             "  pkill -P \"$closer\" 2>/dev/null; kill \"$closer\" 2>/dev/null\n".to_string(),
         )
     };
-    let under_script = under_script();
+    let under_script = under_script(run.reports);
     format!(
         r#"# A command run in your terminal, as you allowed or asked (Codealong's terminal.rs).
 d={d}
@@ -784,10 +790,11 @@ fi
 /// (`$run` here, which can read it), and exits with its status only with `-e`; `-f` writes each
 /// output as it comes, as macOS's `-F` does. Windows has no `script` of its own; a POSIX shell
 /// there (Cygwin's, MSYS2's) has util-linux's.
-fn under_script() -> String {
+fn under_script(reports: bool) -> String {
+    let paging = if reports { PRINT_THROUGH } else { "" };
     match os::current() {
-        Os::MacOs => format!(r#"CODEALONG_RUN_DIR="$d" /usr/bin/script -q -F "$d/{OUTPUT}" "$run" -l -i -c 'printf %s "$$" > "$CODEALONG_RUN_DIR/{SHELL}"; . "$CODEALONG_RUN_DIR/{COMMAND}"'"#),
-        Os::Linux | Os::Windows => format!(r#"CODEALONG_RUN_DIR="$d" SHELL="$run" script -q -f -e -O "$d/{OUTPUT}" -c "exec \"\$SHELL\" -l -i -c 'printf %s \"\$\$\" > \"\$CODEALONG_RUN_DIR/{SHELL}\"; . \"\$CODEALONG_RUN_DIR/{COMMAND}\"'""#),
+        Os::MacOs => format!(r#"CODEALONG_RUN_DIR="$d" /usr/bin/script -q -F "$d/{OUTPUT}" "$run" -l -i -c 'printf %s "$$" > "$CODEALONG_RUN_DIR/{SHELL}"; {paging}. "$CODEALONG_RUN_DIR/{COMMAND}"'"#),
+        Os::Linux | Os::Windows => format!(r#"CODEALONG_RUN_DIR="$d" SHELL="$run" script -q -f -e -O "$d/{OUTPUT}" -c "exec \"\$SHELL\" -l -i -c 'printf %s \"\$\$\" > \"\$CODEALONG_RUN_DIR/{SHELL}\"; {paging}. \"\$CODEALONG_RUN_DIR/{COMMAND}\"'""#),
     }
 }
 
@@ -2625,7 +2632,7 @@ mod tests {
             ask: Ask {
                 session: session.into(),
                 command: format!(
-                    "set -eu\ncd {}\nD=kept-value\nenv | grep '^CODEALONG_RUNNER_' || echo no-leaked-env\necho first-done",
+                    "set -eu\ncd {}\nD=kept-value\nenv | grep '^CODEALONG_RUNNER_' || echo no-leaked-env\nsh -c 'echo pagers=$PAGER,$PSQL_PAGER,$GIT_PAGER,$GH_PAGER'\nexport PAGER=chosen\necho first-done",
                     sh_quote(&sub.to_string_lossy())
                 ),
                 cwd: scratch.to_path_buf(),
@@ -2641,6 +2648,7 @@ mod tests {
         assert!(out1.lines.iter().any(|(_, l)| l.contains("first-done")), "{out1:?}");
         assert!(out1.lines.iter().any(|(_, l)| l.contains("no-leaked-env")), "runner env vars must be unset: {out1:?}");
         assert!(!out1.lines.iter().any(|(_, l)| l.contains("CODEALONG_RUNNER_")), "{out1:?}");
+        assert!(out1.lines.iter().any(|(_, l)| l == "pagers=cat,cat,cat,cat"), "{out1:?}");
 
         // Wait briefly for Glance to reflect idle + updated folder after `ca-end`.
         let waited = Instant::now();
@@ -2660,7 +2668,7 @@ mod tests {
         // Run 2: runs a non-zero command first (`false`) proving `set -eu` from Run 1 was reset,
         // then reads `$D` and `pwd` — must reuse the same terminal and see both!
         let (id2, at2) = new_id();
-        let ask2 = Asked { id: id2, ask: Ask { session: session.into(), command: "false\nprintf 'D=%s PWD=%s\\n' \"$D\" \"$(pwd -P)\"".into(), cwd: scratch.to_path_buf(), token: None }, at: at2 };
+        let ask2 = Asked { id: id2, ask: Ask { session: session.into(), command: "false\necho pager=$PAGER\nprintf 'D=%s PWD=%s\\n' \"$D\" \"$(pwd -P)\"".into(), cwd: scratch.to_path_buf(), token: None }, at: at2 };
         let run2 = start(&ask2, &AppNames::default(), &[], "Walkthrough", true).expect("run 2");
         assert_eq!(run2.own_terminal.as_deref(), Some(term1.as_str()), "second run reuses the idle runner");
         let s2 = wait_exited(&run2.id);
@@ -2668,6 +2676,7 @@ mod tests {
         assert_eq!(s2.run.cwd, sub_real, "status and report_text see the runner's actual cwd");
         let out2 = output(&run2.id, 20, 0, None).unwrap();
         assert!(out2.lines.iter().any(|(_, l)| l.contains(&format!("D=kept-value PWD={}", sub_real.display()))), "{out2:?}");
+        assert!(out2.lines.iter().any(|(_, l)| l == "pager=chosen"), "a block can change the default: {out2:?}");
 
         // Wait until runner is idle again, then `fresh: true` must open a separate runner tab in `scratch`.
         let waited = Instant::now();
@@ -2800,6 +2809,24 @@ mod tests {
         assert_eq!(base36(36), "10");
         assert!(base36(1_790_000_000_000) < base36(1_790_000_000_001));
         assert!(is_id(&new_id().0));
+    }
+
+    /// In an external terminal only Run and `!` should override the pager. A command an agent
+    /// asked to run still gets the shell's own settings.
+    #[test]
+    fn only_a_command_that_reports_back_prints_through_in_an_external_tab() {
+        for reports in [true, false] {
+            let d = crate::fixtures::scratch("terminal-pager");
+            std::fs::write(d.join(COMMAND), "sh -c 'echo pagers=$PAGER,$PSQL_PAGER,$GIT_PAGER,$GH_PAGER'\n").unwrap();
+            let run = Run { reports, ..Default::default() };
+            let text = no_script(wrapper(&d, &run, Duration::ZERO));
+            let sh = crate::procs::posix_tool("sh");
+            let out = std::process::Command::new(&sh).arg("-c").arg(text).env("SHELL", &sh).env("HOME", &*d)
+                .env_remove("ENV").env_remove("BASH_ENV").env("PAGER", "less").env("PSQL_PAGER", "less").env("GIT_PAGER", "less").env("GH_PAGER", "less").output().unwrap();
+            let shown = String::from_utf8_lossy(&out.stdout);
+            let expected = if reports { "pagers=cat,cat,cat,cat" } else { "pagers=less,less,less,less" };
+            assert!(shown.lines().any(|line| line == expected), "{shown}");
+        }
     }
 
     /// The wrapper as a tab's shell runs it, in a scratch folder with a stub for `script`'s
