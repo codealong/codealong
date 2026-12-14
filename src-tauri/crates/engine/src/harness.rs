@@ -580,7 +580,7 @@ pub trait Adapter: Sync {
     /// Whether the session, which isn't running, would hold another agent's message for its
     /// user if it ran, by the mode its files say it last ran in: a message from a sender that
     /// doesn't skip permission prompts, to one that does. It's resumed on such a message only
-    /// when it wouldn't (send.rs `wakes`), so true wherever Codealong can't tell. A harness
+    /// when it wouldn't (send/wake.rs `wakes`), so true wherever Codealong can't tell. A harness
     /// without a way in for other sessions' messages (`takes_messages`) gets them typed, and
     /// holds none.
     fn would_hold_messages(&self, _ctx: &Ctx, _session: &Session) -> bool {

@@ -6355,7 +6355,7 @@ continue_after_restart: boolean,
 resume_for_sessions_it_started: boolean, 
 /**
  * A session that isn't running is resumed out of sight when any other session sends it a
- * message, with that message, which tells it it had stopped (send.rs `wakes`), and the sender
+ * message, with that message, which tells it it had stopped (send/wake.rs `wakes`), and the sender
  * is told it was resumed. While it's on, `resume_for_sessions_it_started` is part of it.
  * Files from before it have none: on.
  */

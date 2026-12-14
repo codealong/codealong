@@ -150,7 +150,7 @@ over all seven. Before changing one of them, read the file that names it below; 
   and runs `agent_namer` on its next turn unless `--name <title>` sets `nameSource: "user"`
   (`claude/start.rs` `resume_job_command`).
   Seen across a day's jobs on 2.1.296 (2026-10-12); whether a setting changes the hour wasn't
-  looked into. Why another session's message may resume it: send.rs (`wakes`). It doesn't
+  looked into. Why another session's message may resume it: send/wake.rs (`wakes`). It doesn't
   retire one a tab is attached to (`claude attach` running): jobs attached for a day and more,
   idle for hours, ran on (2.1.317, 2026-11-05), so hibernation stops them (hibernate.rs). A job's
   worker is a process on a terminal of its own under the service's pty host (`Session::pid`),
