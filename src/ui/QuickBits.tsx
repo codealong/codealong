@@ -11,10 +11,20 @@ import { meetingTime, meetingWith } from '../meetings';
 import { chordKeys } from '../platform';
 import { COMPOSE } from '../quickRows';
 import { sureness } from '../route';
+import { startHappens, type StartPlan } from '../start';
+import type { AppStartChoice } from './startInApp';
 import type { Lane, ListenAsk, Load, MeetingAhead, Session, Todo } from '../types';
 import { ListenChoices } from './Listening';
 import { Button, CheckBox, cx, Icon, Kbd } from './primitives';
 import { TodoGlyph } from './TodoBits';
+
+/** The line and readiness describe the same destination as the start action. */
+export function startRowWords(plan: StartPlan & { lane: Lane | null }, codexProjects: string[] | undefined, app: AppStartChoice | null) {
+  const { lane, account, place, prompted, onModel } = plan;
+  if (app?.selected) return { ready: !app.why, happens: app.why ?? `Starts ${account}${onModel} in ${app.name}.`, newToCodex: false };
+  const newToCodex = place === 'codex-app' && !prompted && !!lane && !!codexProjects && !codexProjects.includes(lane.path);
+  return { ready: !!lane && !!account && !!place, happens: startHappens(plan), newToCodex };
+}
 
 /** What the panel asks in the list's place, set to listen: whether it's the meeting in your
  *  calendar (`its`, until you say it isn't), and what a session's Listen… asks (Listening.tsx). */

@@ -136,6 +136,16 @@ function did(): string[] {
   return since.filter((c) => !READS.includes(c.cmd) && !NOTES.includes(c.cmd) && !c.cmd.startsWith('plugin:')).map((c) => `${c.cmd} ${JSON.stringify(c.args)}`);
 }
 
+const atlasBoard = (accounts = ['northwind']) => board({ apps: { ...board().apps, sessionTarget: { name: 'Atlas Desktop', accounts } } });
+const atlasOption = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.ca-picker-foot [role=radio]')).find((b) => b.textContent === 'Atlas Desktop');
+const menuOption = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('.ca-picker-opt')).find((b) => b.querySelector('.ca-picker-title')?.textContent === label)!;
+const destination = () => document.querySelector('.ca-quick-chip-place')?.textContent;
+async function pickAtlas() {
+  await key('Cmd+O');
+  act(() => atlasOption()!.click());
+  await key('Cmd+O');
+}
+
 const HIDE = 'hide_quick {}';
 const showSession = (laneId: string, key: string) => `show_main ${JSON.stringify({ reveal: { kind: 'session', laneId, key } })}`;
 const answer = (key: string) => `show_waiting ${JSON.stringify({ context: { key, rename: false } })}`;
@@ -388,44 +398,117 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     expect([await key('Esc'), inSendTo(), box().value]).toEqual([[true, []], false, PROMPT]);
   });
 
-  it('offers a local app for its named accounts, preserving the usual keyboard start and restoring a declined prompt', async () => {
+  it('offers a configured app in Runs in for one start, leaving the default and the next opening alone', async () => {
     setPlatform(platform);
-    const button = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.ca-quick-chip')).find((b) => b.textContent === 'Start in Atlas Desktop');
-    const on = (accounts: string[]) => board({ apps: { ...board().apps, sessionTarget: { name: 'Atlas Desktop', accounts } } });
     await panel();
-    expect(button()).toBeUndefined();
-    await panel({ board: on(['other']) });
-    expect(button()).toBeUndefined();
-    await panel({ board: on(['northwind']) });
-    expect(button()?.disabled).toBe(true);
+    await key('Cmd+O');
+    expect(atlasOption()).toBeUndefined();
+    const on = atlasBoard();
+    await panel({ board: on });
     await write(PROMPT);
     expect(await key('Cmd+Enter')).toEqual([true, [HIDE, start(PROMPT)]]);
-    await panel({ board: on(['northwind']) });
-    engine.answer('start_in_app', () => Promise.reject('Start cancelled.'));
+    await open({}, on);
     await write(PROMPT);
-    expect(button()?.disabled).toBe(false);
-    act(() => button()!.click());
-    await settle();
-    const calls = did();
+    await key('Cmd+O');
+    await key('Right');
+    expect(destination()).toBe('Background');
+    await key('Right');
+    expect([destination(), atlasOption()?.getAttribute('aria-checked')]).toEqual(['Atlas Desktop', 'true']);
+    expect(document.querySelector('.ca-picker-foot-note, .ca-picker-foot-check')).toBeNull();
+    await key('Left');
+    expect(destination()).toBe('Background');
+    await key('Right');
+    await key('Cmd+O');
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(document.activeElement === box()).toBe(true);
+    engine.answer('start_in_app', () => Promise.reject('Start cancelled.'));
+    const [, calls] = await key('Enter');
     expect(calls.slice(0, 2)).toEqual([HIDE, `start_in_app ${JSON.stringify({ request: { target: 'Atlas Desktop', laneId: APP, account: 'northwind', model: null, effort: null, prompt: PROMPT } })}`]);
     expect(calls.some((c) => c.startsWith('start_from_quick'))).toBe(false);
+    expect([box().value, destination()]).toEqual([PROMPT, 'Atlas Desktop']);
+    await open({ keep: true }, board());
+    expect(document.querySelector('.ca-quick-compose')?.textContent).toContain('Atlas Desktop is no longer configured');
+    expect(await key('Cmd+Enter')).toEqual([true, []]);
+    await open({}, on);
+    expect(destination()).toBe('Terminal');
+  });
+
+  it('lets you pick the app before a compatible account and never falls back to a native start', async () => {
+    setPlatform(platform);
+    const options = { ...OPTIONS, accounts: ['northwind', 'atlas'].map((name) => fx.startAccount({ name, places: [{ place: 'terminal', label: 'Terminal' }], chosen: 'terminal' })) };
+    await panel({ board: atlasBoard(['atlas']), options });
+    await write(PROMPT);
+    await key('Cmd+O');
+    act(() => atlasOption()!.click());
+    expect(document.querySelector('.ca-picker-foot')?.textContent).toContain('Choose atlas for Atlas Desktop.');
+    await key('Cmd+O');
+    expect(document.querySelector('.ca-quick-compose')?.textContent).toContain('Choose atlas for Atlas Desktop.');
+    expect(await key('Cmd+Enter')).toEqual([true, []]);
     expect(box().value).toBe(PROMPT);
+    await key('Cmd+L');
+    act(() => menuOption('atlas').click());
+    expect(destination()).toBe('Atlas Desktop');
+    engine.answer('start_in_app', null);
+    const [, calls] = await key('Cmd+Enter');
+    expect(calls).toEqual([HIDE, `start_in_app ${JSON.stringify({ request: { target: 'Atlas Desktop', laneId: APP, account: 'atlas', model: null, effort: null, prompt: PROMPT } })}`]);
+  });
+
+  it('carries the chosen model and effort to the app when starting from the row', async () => {
+    setPlatform(platform);
+    const account = { ...OPTIONS.accounts[0], models: [{ id: 'sonnet', label: 'Sonnet' }], efforts: [{ id: 'high', label: 'High' }] };
+    await panel({ board: atlasBoard(), options: { ...OPTIONS, accounts: [account] } });
+    await write(PROMPT);
+    await key('Cmd+L');
+    act(() => atlasOption()!.click());
+    const high = Array.from(document.querySelectorAll<HTMLButtonElement>('.ca-picker-foot [role=radio]')).find((b) => b.textContent === 'High');
+    act(() => high!.click());
+    act(() => menuOption('Sonnet').click());
+    engine.answer('start_in_app', null);
+    const row = document.querySelector<HTMLElement>('.ca-quick-compose')!;
+    act(() => {
+      row.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, screenX: 10, screenY: 15 }));
+      row.click();
+    });
+    await settle();
+    expect(did()).toEqual([HIDE, `start_in_app ${JSON.stringify({ request: { target: 'Atlas Desktop', laneId: APP, account: 'northwind', model: 'sonnet', effort: 'high', prompt: PROMPT } })}`]);
+  });
+
+  it('keeps an app start text-only and in an existing local worktree', async () => {
+    setPlatform(platform);
+    const on = atlasBoard();
+    const prompt = withAttachments(PROMPT, [{ kind: 'image', path: 'images/0123456789abcdef.png', name: 'window' }]);
+    await panel({ board: on, open: { prompt } });
+    await pickAtlas();
+    expect(document.querySelector('.ca-quick-compose')?.textContent).toContain('Remove attachments');
+    expect(document.querySelector('.ca-quick-compose')?.textContent).not.toContain('a file path');
+    expect(await key('Cmd+Enter')).toEqual([true, []]);
+    const options = { ...OPTIONS, accounts: [{ ...OPTIONS.accounts[0], worktree: true }] };
+    await panel({ board: on, options });
+    await write(PROMPT);
+    await pickAtlas();
+    await key('Cmd+B');
+    act(() => menuOption('New worktree').click());
+    expect(document.querySelector('.ca-quick-compose')?.textContent).toContain('Choose an existing local worktree');
+    expect(await key('Cmd+Enter')).toEqual([true, []]);
+    expect([box().value, destination()]).toEqual([PROMPT, 'Atlas Desktop']);
+    await panel({ board: withMini({ apps: on.apps }), devices: mini(), open: { laneId: MINI_APP } });
+    await key('Cmd+O');
+    expect(atlasOption()).toBeUndefined();
   });
 
   it('keeps a delayed rejection out of another project and lets that opening start on its own', async () => {
     setPlatform(platform);
-    const on = board({ apps: { ...board().apps, sessionTarget: { name: 'Atlas Desktop', accounts: ['northwind'] } } });
-    const click = () => act(() => Array.from(document.querySelectorAll<HTMLButtonElement>('.ca-quick-chip')).find((b) => b.textContent === 'Start in Atlas Desktop')!.click());
+    const on = atlasBoard();
     await panel({ board: on });
     const requests: ((reason: string) => void)[] = [];
     engine.answer('start_in_app', () => new Promise<never>((_, reject) => requests.push(reject)));
     await write(PROMPT);
-    click();
-    await settle();
+    await pickAtlas();
+    await key('Cmd+Enter');
     await open({ project: 'Atlas', laneId: SITE }, on);
     await write('Fix the footer');
-    click();
-    await settle();
+    await pickAtlas();
+    await key('Cmd+Enter');
     expect(requests).toHaveLength(2);
     expect(box().value).toBe('');
     did();

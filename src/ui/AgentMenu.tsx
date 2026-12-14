@@ -35,6 +35,8 @@ import { agentMenuSections, EffortFoot } from './StartControls';
  *  Mac's to keep (a start on another Mac). */
 export interface PlaceRow {
   places: StartAccount['places'];
+  /** The quick panel alone can hand this start to another local app. */
+  app?: { name: string; selected: boolean; title: string; why: string | null; pick: () => void } | null;
   value: StartPlace | null;
   onPick: (place: StartPlace) => void;
   /** Whether it goes on in a place rather than starts there (a resume), as `placeNote` says it. */
@@ -61,10 +63,11 @@ export interface ShowRow {
 /** The rows under an agent menu's lines: its effort and where it runs, either left out where
  *  there's none to pick. */
 export function AgentFoot({ effort, place }: { effort?: ComponentProps<typeof EffortFoot> | null; place?: PlaceRow | null }) {
-  const placed = place && place.places.length > 1 ? place : null;
-  const shows = place?.shows && opensNothing(place.value) ? place.shows : null;
+  const app = place?.app;
+  const placed = place && (place.places.length > 1 || app) ? place : null;
+  const shows = !app?.selected && place?.shows && opensNothing(place.value) ? place.shows : null;
   if ((!effort || effort.efforts.length === 0) && !placed && !shows) return null;
-  const kept = placed?.usual;
+  const kept = app?.selected ? null : placed?.usual;
   return (
     <div className="ca-picker-foot-rows">
       {effort && effort.efforts.length > 0 && (
@@ -77,12 +80,16 @@ export function AgentFoot({ effort, place }: { effort?: ComponentProps<typeof Ef
           <span className="ca-picker-foot-label">Runs in</span>
           <Seg
             label="Runs in"
-            options={placed.places.map((p) => ({ id: p.place, label: p.label, title: placeNote(p.place, p.behind, placed.resuming) }))}
-            value={placed.value}
+            options={[
+              ...placed.places.map((p) => ({ id: p.place, label: p.label, title: placeNote(p.place, p.behind, placed.resuming) })),
+              ...(app ? [{ id: 'app' as const, label: app.name, title: app.title }] : []),
+            ]}
+            value={app?.selected ? 'app' : placed.value}
             keepsFocus
-            onPick={(p) => placed.onPick(p)}
+            onPick={(p) => (p === 'app' ? app?.pick() : placed.onPick(p))}
           />
           {placed.stepped && <Kbd keys={['←', '→']} />}
+          {app?.selected && app.why && <span className="ca-picker-foot-note" title={app.why}>{app.why}</span>}
           {kept && placed.value && !kept.kept ? (
             <button type="button" className="ca-linkbtn ca-picker-foot-note" title={`Start ${kept.whose === 'their' ? 'their' : `${kept.whose}’s`} sessions here unless you pick another`} onMouseDown={(e) => e.preventDefault()} onClick={kept.onKeep}>
               Make default

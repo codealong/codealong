@@ -239,7 +239,7 @@ export function keptAt(names: string[], accounts: StartAccount[], place: StartPl
 
 /** The place `delta` along from `place` among `places`, kept within them: ← and → in the agent
  *  menu opened for where it runs (⌘O). */
-export function placeStep(places: { place: StartPlace }[], place: StartPlace | null, delta: -1 | 1): StartPlace | null {
+export function placeStep<T extends string>(places: { place: T }[], place: T | null, delta: -1 | 1): T | null {
   const at = places.findIndex((p) => p.place === place);
   return places[Math.min(places.length - 1, Math.max(0, (at < 0 ? 0 : at) + delta))]?.place ?? null;
 }
@@ -289,6 +289,8 @@ export interface StartPicks {
   effort: string | null;
   place: StartPlace | null;
   newWorktree: boolean;
+  /** A configured local app accepts model and effort directly, regardless of the account's default place. */
+  inApp?: boolean;
   /** A resume's picks (`resumeChoice`), which an app takes no model for (`placeTakesModel`). */
   resuming?: boolean;
   /** For `resuming`: the session's current model, which Codealong keeps when resuming in
@@ -416,7 +418,7 @@ export function startChoice(
   const codealongMakesWorktree = maker === 'codealong';
   const makesWorktree = !!maker;
   // A harness whose command line takes a model; Codealong hands it to an adapter the same way.
-  const placeTakes = !!placeNow && placeTakesModel(placeNow, resuming);
+  const placeTakes = picks.inApp || (!!placeNow && placeTakesModel(placeNow, resuming));
   const takesAModel = placeTakes && ((accountInfo?.models?.length ?? 0) > 0 || (!!chosenModel && !!accountInfo && offersModel(accountInfo, chosenModel)));
   const modelNow = takesAModel ? (autoFor ? (autoModelPick?.model ?? null) : chosenModel) : null;
   const startsOn = takesAModel ? (modelNow ?? defaultModel) : null;

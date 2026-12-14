@@ -3851,6 +3851,12 @@ control on over there).
 
 #### Each place
 
+An app configured under `[apps.session_target]` in config.toml also appears in **Runs in** for
+a local worktree. Pick it for one start, choose one of its accounts and type a prompt. ⌘⏎ sends
+the text, folder, account, harness, model and effort to the app, which runs the session. If it
+declines, the panel brings back your prompt. This takes an existing worktree and text only.
+The next fresh panel opens with your usual destination.
+
 Your terminal (Ghostty, iTerm2, Terminal or Rex) starts Claude Code on your prompt, on the account's
 default model or the one you picked (Fable, Opus, Sonnet, Haiku, 1M context, Opus Plan Mode) at the
 effort you picked (`--effort`; Haiku takes none, and Default resolves from the account's `effort` override, else `[harnesses.<harness>] effort`, else the harness's own `effortLevel` or `model_reasoning_effort` — configured under Settings › Accounts, where each account card also has **Open settings** to open its native config file in your editor), and with New worktree Claude Code and Cursor make a fresh worktree themselves (`--worktree`), while

@@ -2,7 +2,7 @@
 // Picker menus, folder-path lookup, and AgentFoot (effort/place/default controls).
 
 import { useEffect, useMemo, type Dispatch, type RefObject, type SetStateAction } from 'react';
-import { AppStartButton, type AppStartChoice } from './startInApp';
+import type { AppStartChoice } from './startInApp';
 import { addFolder } from '../api';
 import { deviceLabel } from '../devices';
 import { tildePath } from '../format';
@@ -27,7 +27,8 @@ const AUTO_STARTS =
   `An account at its usage cap (90% by default) has no room. Decided when you start.`;
 
 export interface QuickBarProps {
-  appStart?: AppStartChoice | null;
+  appStart: AppStartChoice | null;
+  destinations: { place: StartPlace | 'app'; label: string }[];
   board: Board | null;
   devices: DevicesView | null;
   macs: DeviceView[];
@@ -76,7 +77,6 @@ export interface QuickBarProps {
   harness: Harness | null;
   places: StartAccount['places'];
   placeNow: StartPlace | null;
-  placeShown: StartAccount['places'][number] | undefined;
   effortModel: string | null;
   effortShown: string | null;
   choice: Choice | null;
@@ -145,7 +145,8 @@ export function QuickBar(props: QuickBarProps) {
     harness,
     places,
     placeNow,
-    placeShown,
+    appStart,
+    destinations,
     effortModel,
     effortShown,
     choice,
@@ -282,6 +283,13 @@ export function QuickBar(props: QuickBarProps) {
 
   // Where it runs is for this start alone; Make default keeps it as its accounts' own (on this Mac).
   const keepers = choice && placeNow && !deviceNow ? keepPlaceFor(choice, accounts, placeNow, routingGroups, autoGroupIn(optionsForStart, lane?.project)) : [];
+  const destination = appStart?.selected ? 'app' : placeNow;
+  const placeShown = destinations.find((p) => p.place === destination);
+  const stepPlace = (delta: -1 | 1) => {
+    const p = placeStep(destinations, destination, delta);
+    if (p === 'app') appStart?.pick();
+    else if (p) pickPlace(p);
+  };
   const agentFoot = (
     <AgentFoot
       effort={{
@@ -298,6 +306,7 @@ export function QuickBar(props: QuickBarProps) {
       }}
       place={{
         places,
+        app: appStart,
         value: placeNow,
         onPick: pickPlace,
         stepped: stepsPlace,
@@ -393,9 +402,9 @@ export function QuickBar(props: QuickBarProps) {
           <Icon name={autoFor ? 'sparkles' : 'user'} size={14} />
           <span>{agentChip.label}</span>
           {agentChip.detail && <span className="ca-quick-chip-detail">{agentChip.detail}</span>}
-          {placeShown && places.length > 1 && (
+          {placeShown && destinations.length > 1 && (
             <span className="ca-quick-chip-place">
-              <Icon name={placeIcon(placeShown.place)} size={13} />
+              <Icon name={placeShown.place === 'app' ? 'app' : placeIcon(placeShown.place)} size={13} />
               {placeShown.label}
             </span>
           )}
@@ -413,11 +422,10 @@ export function QuickBar(props: QuickBarProps) {
               refocus();
             }}
             foot={agentFoot}
-            onStep={stepsPlace && places.length > 1 ? (delta) => { const p = placeStep(places, placeNow, delta); if (p) pickPlace(p); } : efforts.length > 0 ? stepEffort : undefined}
+            onStep={stepsPlace && destinations.length > 1 ? stepPlace : efforts.length > 0 ? stepEffort : undefined}
           />
         )}
       </div>
-      <AppStartButton choice={props.appStart} listen={listen} newWorktree={inNewWorktree} />
     </div>
   );
 }
