@@ -6866,7 +6866,9 @@ of them (weekdays at 9, a watch for new advisories, the first of each month). Su
 the machine the bot is on. A session of a bot's that adds a follow-up for itself (`schedule add --to
 me`) has it wake the bot, so it reaches whichever session the bot keeps going then;
 `session send bot:<slug>` (or `bot send`) writes to it from anywhere, and what's sent to one of its
-earlier sessions, or to its last once that's marked done, goes to the bot instead. A helper a session of the bot's started (`codealong start
+earlier sessions, or to its last once that's marked done, goes to the bot instead, what you write in
+that session's box too (sending it, or resuming it stopped): the session stays done, out of your
+sessions, and only what you write into a turn it's still taking goes into that turn. A helper a session of the bot's started (`codealong start
 --helper --report`) works for the bot: once another session takes over, it's listed under that one
 and reports to it, and while the bot has none, its report goes to the bot, which starts one. You can
 also put an existing local session under a bot as its helper — from the session's menu (*Put under

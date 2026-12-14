@@ -1220,6 +1220,54 @@ mod tests {
         assert_eq!(fired()[3].1, format!("From the session “Title {}” ({}):\n\nThe build is green.", open.key, open.key));
     }
 
+    /// What's written to a session its bot has gone on from (an earlier one, archived as another
+    /// took its place) goes to the bot, and the session is left done: neither taken out of the
+    /// archive nor resumed, where it would be a session of yours that no longer speaks for its bot.
+    /// One that came back and is at work takes it into its turn; the bot's own session, another
+    /// device's message and a command for its shell go where they were sent.
+    #[test]
+    fn what_is_written_to_a_session_its_bot_has_gone_on_from_goes_to_the_bot() {
+        use crate::model::{Session, SessionBot, Status};
+        let dir = crate::fixtures::scratch("bot-gone-on");
+        let (earlier, now) = ("claude:northwind:bot-1", "claude:northwind:bot-2");
+        let bot = crate::bots::Bot { id: "b-1".into(), slug: "atlas".into(), name: "Atlas".into(), ..Default::default() };
+        let past = vec![crate::schedules::PastSession { key: earlier.into(), n: 1, ..Default::default() }];
+        let item = crate::bots::Item { bot, session: Some(now.into()), kept: Some(now.into()), n: 2, past, ..Default::default() };
+        let mark = |n, current| SessionBot { id: "b-1".into(), slug: "atlas".into(), name: "Atlas".into(), n, current, ..Default::default() };
+        let done = Session { live: false, archived: true, status: Status::Idle, bot: Some(mark(1, false)), ..crate::fixtures::session(earlier) };
+        let its_own = Session { status: Status::Idle, bot: Some(mark(2, true)), ..crate::fixtures::session(now) };
+        let on = |s: Session| Handle::for_tests_extracted(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", vec![s, its_own.clone()])], bots: vec![item.clone()], ..Default::default() });
+        fn unread() -> Result<std::sync::Arc<config::Config>, String> {
+            panic!("read the settings for a message that isn't an agent's")
+        }
+        let fired = || crate::schedules::load_runs_in(&dir).unwrap().fired.into_iter().map(|f| (f.schedule, f.text)).collect::<Vec<_>>();
+
+        // Resumed from its box with what you wrote, archived and off the board as the bot went on.
+        let engine = on(done.clone());
+        assert!(engine.board().session(earlier).is_none(), "archived, off the board");
+        let params = json!({ "resume": { "place": "terminal" }, "prompt": "Can you check the service health?" });
+        let resumed = resume_with(&engine, &Call { key: earlier, params: &params, from: &From::Here }, &dir, |_, _, _, _| panic!("resumed a session its bot went on from"));
+        let sent = resumed.expect("to the bot");
+        assert!(sent["message"].as_str().is_some_and(|m| m.contains("Atlas")), "{sent}");
+        assert_eq!(fired(), [("b-1".to_string(), "Can you check the service health?".to_string())]);
+        assert_eq!(crate::bots::voice::read_in(&dir, "b-1").last().map(|e| (e.kind, e.text.clone())), Some((crate::bots::voice::Kind::You, "Can you check the service health?".to_string())));
+        assert!(engine.board().session(earlier).is_none() && engine.archived().contains(earlier), "left in the archive");
+
+        // One that came back as a session of yours: to the bot once its turn is over, into its turn while it works.
+        let back = Session { live: true, archived: false, status: Status::Unread, ..done.clone() };
+        assert!(to_bot_gone_on(&on(back.clone()), &From::Here, earlier, "And the disk?", &dir, unread).is_some_and(|w| w.is_ok()));
+        assert_eq!(fired().last().map(|f| f.1.as_str()), Some("And the disk?"));
+        assert!(to_bot_gone_on(&on(Session { status: Status::Working, ..back }), &From::Here, earlier, "Stop", &dir, unread).is_none(), "into its turn");
+
+        // Where it goes as before.
+        assert!(to_bot_gone_on(&on(done.clone()), &From::Here, now, "Hello", &dir, unread).is_none(), "the bot's own session");
+        assert!(to_bot_gone_on(&on(done.clone()), &From::Device, earlier, "Hello", &dir, unread).is_none(), "another device's");
+        assert!(to_bot_gone_on(&on(done.clone()), &From::Here, earlier, "!ls", &dir, unread).is_none(), "a command for its shell");
+        let no_bot = Handle::for_tests_extracted(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", vec![done])], ..Default::default() });
+        assert!(to_bot_gone_on(&no_bot, &From::Here, earlier, "Hello", &dir, unread).is_none(), "no bot had it");
+        assert_eq!(fired().len(), 2);
+    }
+
     /// What you send a helper from a window or your phone makes it yours; an agent's message
     /// gives it back; another Mac's, which an agent there may have sent, changes nothing.
     #[test]

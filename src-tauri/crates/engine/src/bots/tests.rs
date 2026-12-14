@@ -307,6 +307,18 @@ fn the_session_a_bot_kept_going_is_still_its_own_once_marked_done() {
     assert_eq!(had(&board, "now").map(|b| b.bot.id.as_str()), Some("b-1"));
     assert_eq!(had(&board, "one").map(|b| b.bot.id.as_str()), Some("b-1"));
     assert!(had(&board, "other").is_none());
+    // It has gone on from both, so what's written to them goes to it.
+    assert_eq!(gone_on_from(&board, "now").map(|b| b.bot.id.as_str()), Some("b-1"));
+    assert_eq!(gone_on_from(&board, "one").map(|b| b.bot.id.as_str()), Some("b-1"));
+    assert!(gone_on_from(&board, "other").is_none());
+}
+
+#[test]
+fn a_bot_has_not_gone_on_from_the_session_it_keeps_going() {
+    let item = Item { bot: bot("b-1", "security"), session: Some("now".into()), kept: Some("now".into()), past: vec![PastSession { key: "one".into(), n: 1, ..Default::default() }], ..Item::default() };
+    let board = Board { lanes: vec![lane("/r", vec![session("now")])], bots: vec![item], ..Board::default() };
+    assert!(gone_on_from(&board, "now").is_none());
+    assert_eq!(gone_on_from(&board, "one").map(|b| b.bot.id.as_str()), Some("b-1"));
 }
 
 #[test]
