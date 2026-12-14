@@ -109,7 +109,6 @@ fn fire_with(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, track: 
         super::cross::went_in(support, &s.id, rec.outcome == Outcome::Started, runner::went(&rec));
     }
     runner::retire(engine, s, before.as_deref(), &mut rec);
-    rec.name = name.filter(|_| rec.outcome == Outcome::Started);
     // Waiting, it waits with what waited (act's queue begins from it); gone, what waited went too.
     let consumed = queued.is_some() || runner::went(&rec);
     let queued = match queued {
@@ -256,7 +255,6 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
     }
     let handed_back = (approved && !runner::went(&rec)).then(|| Some(q.clone()));
     runner::retire(engine, s, before.as_deref(), &mut rec);
-    rec.name = name.filter(|_| rec.outcome == Outcome::Started);
     rec.dropped = dropped;
     Some(Done {
         queued: handed_back,

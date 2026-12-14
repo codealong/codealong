@@ -499,6 +499,11 @@ mod tests {
         let unnamed = StartAsk { name: None, ..ask };
         assert!(!claude.background_command(&a, &unnamed).contains("--name"));
         assert!(!claude.start_in_terminal(&a, &unnamed).input.contains("--name"));
+        // So it goes by its name from its start there, and is named after its first prompt
+        // anywhere else: the Claude app's link and Codealong's own agent take no name.
+        use crate::start::Place;
+        assert!(claude.names_at_start(Place::Terminal) && claude.names_at_start(Place::Background));
+        assert!(!claude.names_at_start(Place::ClaudeApp) && !claude.names_at_start(Place::Codealong));
     }
 
     /// A bot's session starts and resumes with Codealong's own server for it alone, its tools let
