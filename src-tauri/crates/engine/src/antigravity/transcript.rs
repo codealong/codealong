@@ -39,6 +39,7 @@ pub(super) fn token_files_for(account: &AccountCfg) -> Vec<crate::ledger::TokenF
                 session: Session::key_for(Harness::Antigravity, &account.name, &c.id),
                 folder: c.cwd.unwrap_or_default(),
                 parent: c.parent.unwrap_or_default(),
+                reading: 0,
             });
         }
     }
