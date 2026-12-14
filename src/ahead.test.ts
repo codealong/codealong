@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({
   sendToSession: vi.fn(),
+  resumeSession: vi.fn(),
   markSeen: vi.fn(),
   archiveSession: vi.fn(),
   renameSession: vi.fn(),
@@ -779,6 +780,26 @@ describe('sendAhead', () => {
     expect(readDraft('s')).toBe('First reply\n\nSecond reply\n\nTyped since');
   });
 
+  it('stops showing a message its bot took instead, sent or resumed with, and says where it went', async () => {
+    api.resumeSession.mockReset();
+    api.emitAhead.mockClear();
+    const toBot = { message: 'Atlas has gone on in a new session since this one, so it takes this there.', opened: false, toBot: true };
+    api.sendToSession.mockResolvedValueOnce(toBot);
+    await expect(sendAhead(session('s', 'idle'), 'Can you check the service health?')).resolves.toEqual(toBot);
+    api.resumeSession.mockResolvedValueOnce(toBot);
+    await expect(sendAhead(session('r', 'idle', { live: false }), 'And the disk?', { resume: { place: 'terminal', model: null, effort: null } })).resolves.toEqual(toBot);
+    expect(api.resumeSession).toHaveBeenCalledWith('r', { place: 'terminal', model: null, effort: null }, 'And the disk?');
+    // One that went to the session itself waits for its record to show it.
+    api.sendToSession.mockResolvedValueOnce({ message: 'Sent.', opened: false });
+    await sendAhead(session('t', 'idle'), 'Hello');
+    const events = api.emitAhead.mock.calls.map(([e]) => e as { put?: Ahead; drop?: string });
+    const idOf = (text: string) => events.find((e) => e.put?.change.kind === 'send' && e.put.change.text === text)?.put?.id;
+    const dropped = (text: string) => events.some((e) => e.drop !== undefined && e.drop === idOf(text));
+    expect([dropped('Can you check the service health?'), dropped('And the disk?'), dropped('Hello')]).toEqual([true, true, false]);
+    // Every window says where it went, the peek and the notch too.
+    expect(sentWorthSaying(toBot)).toBe(true);
+  });
+
   it('sends messages to one session one after another', async () => {
     const order: string[] = [];
     api.sendToSession.mockImplementation(async (_key: string, text: string) => {
@@ -944,6 +965,7 @@ describe('sentWorthSaying', () => {
     expect(sentWorthSaying({ ...typed, opened: true })).toBe(true);
     expect(sentWorthSaying({ ...typed, fellBack: true })).toBe(true);
     expect(sentWorthSaying({ ...typed, uncertain: true })).toBe(true);
+    expect(sentWorthSaying({ ...typed, toBot: true })).toBe(true);
   });
 });
 

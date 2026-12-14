@@ -805,7 +805,7 @@ pub(super) fn to_outgrown_bot(engine: &Handle, from: &From, key: &str, text: &st
     let in_turn = session.live && crate::automate::in_turn(session);
     let bot = crate::bots::outgrown(&board, key).filter(|_| !in_turn)?;
     let went = pass_to_bot(&board, from, session, &bot.bot, text, support, cfg)?;
-    Some(went.map(|_| send::sent(format!("Its session had grown past {}k tokens of context, so {} takes this in a new one.", crate::bots::CONTEXT_CAP / 1000, bot.bot.name))))
+    Some(went.map(|_| send::to_bot(format!("Its session had grown past {}k tokens of context, so {} takes this in a new one.", crate::bots::CONTEXT_CAP / 1000, bot.bot.name))))
 }
 
 /// A message for a session its bot has gone on from (`bots::gone_on_from`): one of its earlier
@@ -821,7 +821,7 @@ pub(super) fn to_bot_gone_on(engine: &Handle, from: &From, key: &str, text: &str
         return None;
     }
     let went = pass_to_bot(&board, from, session, &bot.bot, text, support, cfg)?;
-    Some(went.map(|_| send::sent(format!("{} has gone on in a new session since this one, so it takes this there.", bot.bot.name))))
+    Some(went.map(|_| send::to_bot(format!("{} has gone on in a new session since this one, so it takes this there.", bot.bot.name))))
 }
 
 /// Sends `text`, written to `session`, to `bot` instead, as `codealong bot send` sends it: yours

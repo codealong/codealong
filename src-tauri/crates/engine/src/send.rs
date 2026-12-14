@@ -740,12 +740,17 @@ fn mid_turn(session: &Session) -> bool {
 
 /// The prompt went, where it lives.
 pub fn sent(message: String) -> Sent {
-    Sent { message, opened: false, fell_back: false, uncertain: false, queued: None }
+    Sent { message, opened: false, fell_back: false, uncertain: false, queued: None, to_bot: false }
+}
+
+/// The prompt went to the session's bot instead, which takes it in the session it keeps going.
+pub fn to_bot(message: String) -> Sent {
+    Sent { to_bot: true, ..sent(message) }
 }
 
 /// The prompt is in a window that came forward, for someone to send from there.
 pub fn opened(message: String) -> Sent {
-    Sent { message, opened: true, fell_back: false, uncertain: false, queued: None }
+    Sent { message, opened: true, fell_back: false, uncertain: false, queued: None, to_bot: false }
 }
 
 /// Sends `text` to the session with this key; `now` sends it into the turn the session is
@@ -2162,7 +2167,7 @@ mod tests {
             tried += 1;
             Err(MayHaveArrived("Look there before sending it again.".into()).into())
         });
-        assert_eq!(went.unwrap(), Sent { message: "Look there before sending it again.".into(), opened: false, fell_back: false, uncertain: true, queued: None });
+        assert_eq!(went.unwrap(), Sent { message: "Look there before sending it again.".into(), opened: false, fell_back: false, uncertain: true, queued: None, to_bot: false });
         assert_eq!(tried, 1);
         let mut tried = 0;
         let went = through(&routes, "Fix the build", |_, _, _| {

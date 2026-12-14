@@ -913,6 +913,12 @@ pub struct Sent {
     /// app's queue), as `Session::queued` lists it: it waits there while that has the id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued: Option<String>,
+    /// It went to the session's bot instead, as `message` says, which takes it in the session it
+    /// keeps going now: nothing comes of it in this one, so a window stops showing it here and
+    /// says where it went. Missing from devices that don't know it yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub to_bot: bool,
 }
 
 /// What taking a message out of what a session's harness holds did (`session-unqueue`).
