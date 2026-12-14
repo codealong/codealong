@@ -7,12 +7,13 @@
 // goes back.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { shortOf } from '../devices';
 import { useLatest } from '../latest';
 import { REPLY_CHORDS } from '../menus';
 import { chordPressed, cmd, keysIn } from '../platform';
 import { splitAttachments, withAttachments } from '../todos';
 import type { Answers, Question, Session, TranscriptItem } from '../types';
-import { AttachmentStrip } from './DescriptionEditor';
+import { AttachmentStrip, ImagesFrom } from './DescriptionEditor';
 import { Button, Dialog } from './primitives';
 import { answeredBefore, QuestionSteps, useQuestionPicks } from './QuestionList';
 
@@ -181,7 +182,10 @@ export function RewindDialog({ session: s, answered, questions, onRewind, onClos
     >
       {/* The dialog's body scrolls, under its head and over its foot, where a card is short. */}
       <div className="ca-dialog-body ca-rewinddlg-questions">
-        <QuestionSteps questions={questions} picks={p} busy={false} onAnswer={answer} />
+        {/* The files its words name are on the session's device, which may be another of yours. */}
+        <ImagesFrom.Provider value={shortOf(s.key)}>
+          <QuestionSteps questions={questions} picks={p} busy={false} onAnswer={answer} />
+        </ImagesFrom.Provider>
       </div>
     </Dialog>
   );
