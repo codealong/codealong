@@ -955,9 +955,9 @@ calls! {
         crate::sharing::network::view(&c.engine, &project, presence).map_err(words)
     }
 
-    fn team_change(c, project: String, change: crate::sharing::team::TeamChange) -> Result<Option<String>, String> {
+    fn team_change(c, project: String, room: Option<String>, change: crate::sharing::team::TeamChange) -> Result<Option<String>, String> {
         team_caller(c)?;
-        crate::sharing::network::change(&c.engine, &project, change).map_err(words)
+        crate::sharing::network::change(&c.engine, &project, room, change).map_err(words)
     }
 
     fn team_preview(c, project: String, options: crate::sharing::PublishOptions) -> Result<crate::sharing::network::SharePreview, String> {
@@ -1516,7 +1516,7 @@ mod tests {
         for actor in [Caller::Unverified, Caller::Agent("some session".into())] {
             c.caller = actor;
             assert!(team_view(&c, "P".into(), None).is_err());
-            assert!(team_change(&c, "P".into(), crate::sharing::team::TeamChange::Leave).is_err());
+            assert!(team_change(&c, "P".into(), None, crate::sharing::team::TeamChange::Leave).is_err());
             assert!(team_page(&c, "P".into(), "other".into(), "anything".into(), None).is_err());
         }
     }

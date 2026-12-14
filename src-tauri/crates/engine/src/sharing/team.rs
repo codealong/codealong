@@ -116,6 +116,14 @@ pub(super) struct Local {
 }
 
 impl Local {
+    /// A second window could have left and joined a different team under this name
+    /// while a message was being drafted. Never redirect that draft.
+    pub fn check_room(&self, project: &str, expected: Option<&str>) -> Result<()> {
+        ensure!(self.rooms.get(project).is_some_and(|r| Some(r.id.as_str()) == expected),
+            "The team changed. Open the project again.");
+        Ok(())
+    }
+
     pub fn save(&self, path: &Path) -> Result<()> {
         store::write_private_synced(path, serde_json::to_vec(self)?)
     }

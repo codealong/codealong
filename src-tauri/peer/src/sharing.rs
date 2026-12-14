@@ -164,6 +164,7 @@ pub enum ProjectRequest {
 pub enum ProjectReply {
     Waiting,
     Denied,
+    Retry,
     Synced {
         members: Vec<ProjectMember>,
         channels: Vec<String>,
