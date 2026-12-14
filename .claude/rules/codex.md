@@ -237,9 +237,17 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   count from nothing (0.156, 2026-10-12), so a subagent's tokens aren't its parent's again; a
   spawned agent's calls count for the thread that spawned it (`session_meta`'s
   `source.subagent.thread_spawn.parent_thread_id`, and `depth` 2 and more for an agent's agent,
-  whose chain the ledger follows to the root thread), a guardian's for itself; an event that
-  repeats the running total is the same call. The model is `turn_context`'s, and
-  `codex-auto-review` is a server alias priced as GPT-5.6 Luna (`scripts/prices.mjs`). The
+  whose chain the ledger follows to the root thread), and a guardian's for the thread whose call
+  it reviews, which its `session_meta` names as `parent_thread_id` beside `source` (with
+  `session_id` the same and `thread_source: "guardian_review"`). Every guardian rollout here had
+  it, from 0.169.0 (the oldest kept, 2026-11-19) through 0.177.3 (2026-12-14, 354 of them), and
+  spawned agents' rollouts carry the same field beside their `thread_spawn` one; 0.156's
+  guardians named none, and one that names none counts for itself (`subagent_parent`). Guardians
+  are most of a Codex account's threads (60-70 a day here in December), so before this they were
+  most of Analytics' sessions begun by Not known. The ledger read Codex's rollouts again once for
+  it (`rollout::TOKEN_READING`, `ledger::TokenFile::reading`), moving the calls it had given a
+  guardian's own session. An event that repeats the running total is the same call. The model
+  is `turn_context`'s, and `codex-auto-review` is a server alias priced as GPT-5.6 Luna (`scripts/prices.mjs`). The
   app-server's `account/usage/read` answers the account's daily token totals for as long as it
   has had them (`dailyUsageBuckets`, with lifetime and streak figures in `summary`), and with a
   `threadId` an estimate of one thread's cost in credits and dollars (`threadUsage`), which was

@@ -46,6 +46,7 @@ pub fn token_files(account: &AccountCfg) -> Vec<TokenFile> {
             session: Session::key_for(Harness::Aside, &account.name, &id),
             folder,
             parent,
+            reading: 0,
         });
     }
     out

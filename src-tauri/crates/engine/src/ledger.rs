@@ -102,11 +102,15 @@ pub struct TokenFile {
     pub session: String,
     pub folder: String,
     pub parent: String,
+    /// Which reading of its lines its harness's `token_use` is, a number raised when a change to
+    /// it counts calls already read for another session: a file read by another reading is read
+    /// again from its start, once (`read_file_with`).
+    pub reading: u32,
 }
 
 impl TokenFile {
     pub fn new(path: PathBuf, session: String) -> Self {
-        Self { path, session, folder: String::new(), parent: String::new() }
+        Self { path, session, ..Default::default() }
     }
 }
 
@@ -129,6 +133,9 @@ pub struct TokenState {
     /// own: a subagent's, by its parent's ID.
     #[serde(default)]
     pub parent: String,
+    /// The reading the file was read by (`TokenFile::reading`).
+    #[serde(default)]
+    pub reading: u32,
 }
 
 impl TokenState {
@@ -623,7 +630,9 @@ fn read_file_with(
     let size = meta.len();
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
     let key = path.to_string_lossy().to_string();
-    let had = file_row(db, &key)?;
+    // Read by another reading of its lines, it's read again from its start as a file not read
+    // before: its calls keep their rows, and go where this reading counts them (`move_to_root`).
+    let had = file_row(db, &key)?.filter(|f| f.state.reading == token_file.reading);
     if had.as_ref().is_some_and(|f| f.size == size && f.mtime == mtime) {
         return Ok(0);
     }
@@ -633,6 +642,7 @@ fn read_file_with(
     };
     let seed_state = |st: &mut TokenState| {
         st.session = token_file.session.clone();
+        st.reading = token_file.reading;
         if !token_file.folder.is_empty() {
             st.folder = token_file.folder.clone();
         }
@@ -681,6 +691,9 @@ fn read_file_with(
         tx.execute("DELETE FROM parents WHERE key = ?1", [&token_file.session])?;
     }
     put_uses(&tx, account, tag, &uses)?;
+    if !state.parent.is_empty() {
+        move_to_root(&tx, &account.name, &token_file.session)?;
+    }
     cursor_put(&tx, CURSOR_TOKENS, &key, tailed.offset as i64, tailed.file_len as i64, mtime, &serde_json::to_string(&state)?)?;
     tx.commit()?;
     Ok(tailed.read)
@@ -701,21 +714,48 @@ fn read_rows(db: &Connection, account: &AccountCfg, tag: &str, since: &dyn Fn(i6
     Ok(())
 }
 
+/// The session a session's calls count for: its own, or followed up its parents to the one at
+/// the root.
+fn root_of(db: &Connection, key: &str) -> Result<String> {
+    let mut parent_of = db.prepare_cached("SELECT parent FROM parents WHERE key = ?1")?;
+    let mut at = key.to_string();
+    for _ in 0..16 {
+        match parent_of.query_row([&at], |r| r.get::<_, String>(0)).optional()? {
+            Some(up) if up != at => at = up,
+            _ => break,
+        }
+    }
+    Ok(at)
+}
+
+/// Moves the calls a record's own session has to the one they count for now that the record
+/// names a parent: the ones read before it did, as a Codex guardian review's were before the
+/// reading that finds its parent. A call read again keeps the session it went in with
+/// (`put_uses`), so this is what moves them. They go as a subagent's, and take the turn they were
+/// made in there.
+fn move_to_root(db: &Connection, account: &str, key: &str) -> Result<()> {
+    let Some(own) = db.prepare_cached("SELECT id FROM sessions WHERE key = ?1")?.query_row([key], |r| r.get::<_, i64>(0)).optional()? else {
+        return Ok(());
+    };
+    let root = root_of(db, key)?;
+    if root == key {
+        return Ok(());
+    }
+    let to = session_row(db, &root, account, "")?;
+    if db.prepare_cached("UPDATE calls SET session = ?2, sub = 1, turn = NULL WHERE session = ?1")?.execute(params![own, to])? > 0 {
+        crate::turns::take_turns(db, to)?;
+    }
+    Ok(())
+}
+
 fn put_uses(db: &Connection, account: &AccountCfg, tag: &str, uses: &[TokenUse]) -> Result<()> {
     // Each call's session, followed up its parents to the one at the root.
     let mut roots: HashMap<String, String> = HashMap::new();
-    let mut parent_of = db.prepare_cached("SELECT parent FROM parents WHERE key = ?1")?;
     let mut root = |key: &str| -> Result<String> {
         if let Some(r) = roots.get(key) {
             return Ok(r.clone());
         }
-        let mut at = key.to_string();
-        for _ in 0..16 {
-            match parent_of.query_row([&at], |r| r.get::<_, String>(0)).optional()? {
-                Some(up) if up != at => at = up,
-                _ => break,
-            }
-        }
+        let at = root_of(db, key)?;
         roots.insert(key.to_string(), at.clone());
         Ok(at)
     };
@@ -1839,6 +1879,46 @@ mod tests {
     }
 
     #[test]
+    fn calls_read_before_a_record_named_its_parent_go_to_its_root_when_its_read_again() {
+        let dir = std::env::temp_dir().join(format!("codealong-ledger-late-parent-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = db();
+        let a = account("codex");
+        let parse = |line: &[u8], st: &mut TokenState| {
+            let text = std::str::from_utf8(line).ok()?.trim().to_string();
+            if let Some(parent) = text.strip_prefix("parent ") {
+                st.parent = parent.to_string();
+                return None;
+            }
+            Some(TokenUse { id: text, at: 2000, session: st.owner(), model: "m".into(), input: 1, sub: !st.parent.is_empty(), ..Default::default() })
+        };
+        let no_model = |_: &Path| None;
+        // The thread's turn you began, which its review's calls were made in.
+        let thread = session_row(&db, "codex:codex:thread", "codex", "/work/atlas").unwrap();
+        db.execute("INSERT INTO turns (session, at, source, kind) VALUES (?1, 1000, 'you', 'prompt')", [thread]).unwrap();
+        let file = dir.join("review");
+        std::fs::write(&file, "r1\nr2\n").unwrap();
+        let tf = TokenFile::new(file.clone(), "codex:codex:review".into());
+        read_file(&db, &a, "codex", &tf, &parse, &no_model).unwrap();
+        let calls = || -> Vec<(String, i64, Option<String>)> {
+            db.prepare("SELECT s.key, c.sub, t.source FROM calls c JOIN sessions s ON s.id = c.session LEFT JOIN turns t ON t.id = c.turn ORDER BY c.id")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .flatten()
+                .collect()
+        };
+        assert_eq!(calls(), vec![("codex:codex:review".into(), 0, None); 2], "read as its own while its record names no parent");
+        // A reading that finds its parent reads it again from its start: the file's parent line
+        // stands for what that reading finds.
+        std::fs::write(&file, "parent thread\nr1\nr2\n").unwrap();
+        let tf = TokenFile { reading: 1, ..tf };
+        read_file(&db, &a, "codex", &tf, &parse, &no_model).unwrap();
+        assert_eq!(calls(), vec![("codex:codex:thread".into(), 1, Some("you".into())); 2], "its thread's, as a subagent's, in the turn they were made in");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn seeded_folder_and_parent_and_lazy_fallback_model_fill_a_files_calls() {
         let dir = std::env::temp_dir().join(format!("codealong-ledger-seed-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1846,7 +1926,7 @@ mod tests {
         std::fs::write(&file, "1\n2\n").unwrap();
         let db = db();
         let a = AccountCfg { harness: "antigravity".into(), ..account("antigravity") };
-        let tf = TokenFile { path: file.clone(), session: "antigravity:antigravity:sub".into(), folder: "/work/repo".into(), parent: "root".into() };
+        let tf = TokenFile { path: file.clone(), session: "antigravity:antigravity:sub".into(), folder: "/work/repo".into(), parent: "root".into(), reading: 0 };
         let parse = |line: &[u8], st: &mut TokenState| {
             let n: u64 = std::str::from_utf8(line).ok()?.trim().parse().ok()?;
             Some(TokenUse { id: format!("s:{n}"), at: now_ms(), session: st.owner(), folder: st.folder.clone(), model: st.model.clone(), input: n, sub: !st.parent.is_empty(), ..Default::default() })

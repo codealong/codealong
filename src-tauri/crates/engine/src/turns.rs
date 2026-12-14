@@ -454,6 +454,13 @@ pub fn recount(db: &Connection, session: i64) -> Result<()> {
 /// of the ones whose time is known, the later read of two that came in the same instant.
 const TURN_OF: &str = "(SELECT t.id FROM turns t WHERE t.session = calls.session AND t.at > 0 AND t.at <= calls.at ORDER BY t.at DESC, t.seq DESC LIMIT 1)";
 
+/// The turn of each call of a session's that has none: calls the ledger moved to it, a subagent's
+/// read before its record named the session (ledger.rs `move_to_root`), made in its turns.
+pub fn take_turns(db: &Connection, session: i64) -> Result<()> {
+    db.prepare_cached(&format!("UPDATE calls SET turn = {TURN_OF} WHERE session = ?1 AND turn IS NULL"))?.execute([session])?;
+    Ok(())
+}
+
 /// After a pass: what each new turn's session's turns count as, the turn of each call made from
 /// the earliest new turn on, and the turn of each call read since the last pass.
 fn settle(db: &Connection, dirty: &Dirty, now: i64) -> Result<()> {

@@ -6270,7 +6270,9 @@ and says under the bars what Delegated and Automation mean. Two rules decide wha
 as. One the session began itself counts with the turn it follows, since it's the same work going
 on: a background task that reports back after a PR's news is still Automation's. And the first
 prompt of a session an agent or Codealong started is theirs, though it's typed in as yours would
-be. Subagents' calls are their session's, and are said apart.
+be. Subagents' calls are their session's, and are said apart: a Codex agent's spawned agents and
+its approval reviews (Approve for me's reviewer, whose record names the thread it reviews for from
+Codex 0.169 on) are part of that thread, not sessions of their own.
 
 Under the tiles, each day's prompts of yours are stacked by what they did with what the agent had
 last said:

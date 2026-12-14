@@ -731,7 +731,7 @@ impl crate::harness::Adapter for Codex {
     fn token_files(&self, account: &AccountCfg) -> Vec<crate::ledger::TokenFile> {
         rollout::all_rollouts(&account.home_path())
             .into_iter()
-            .filter_map(|p| thread_id_of(&p).map(|id| crate::ledger::TokenFile::new(p, Session::key_for(Harness::Codex, &account.name, &id))))
+            .filter_map(|p| thread_id_of(&p).map(|id| crate::ledger::TokenFile { reading: rollout::TOKEN_READING, ..crate::ledger::TokenFile::new(p, Session::key_for(Harness::Codex, &account.name, &id)) }))
             .collect()
     }
 
@@ -2352,6 +2352,49 @@ mod tests {
         std::fs::write(&guardian, "{\"type\":\"session_meta\",\"payload\":{\"id\":\"guardian\",\"cwd\":\"/codealong-test-missing-repo\",\"source\":{\"subagent\":{\"other\":\"guardian\"}}}}\n").unwrap();
         reader.poll_rollouts(accounts, &look);
         assert!(matches!(reader.rollouts.get(&guardian), Some((_, None))), "a guardian review is noted as never shown");
+    }
+
+    /// A guardian review whose rollout names the thread it reviews for counts for that thread in
+    /// the token ledger, read fresh or read again once from a ledger that had it as its own; one
+    /// from an older CLI, which names none, stays its own.
+    #[test]
+    fn a_guardian_reviews_calls_count_for_the_thread_it_reviews_for() {
+        let home = crate::fixtures::scratch("codex-guardian-ledger");
+        let dir = home.join("sessions/2026/12/12");
+        std::fs::create_dir_all(&dir).unwrap();
+        let account = AccountCfg { name: "kestrel".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let accounts = std::slice::from_ref(&account);
+        let (thread, older, review, later) = ("01a27000-0000-7000-8000-0000000000a1", "01a27000-0000-7000-8000-0000000000b2", "01a27000-0000-7000-8000-0000000000c3", "01a27000-0000-7000-8000-0000000000d4");
+        let meta = |id: &str, then: &str| format!(r#"{{"type":"session_meta","payload":{{"id":"{id}","cwd":"/Users/me/projects/northwind-app",{then}}}}}"#);
+        let guardian = r#""source":{"subagent":{"other":"guardian"}},"thread_source":"guardian_review""#;
+        let names = format!(r#""parent_thread_id":"{thread}","cli_version":"0.177.3",{guardian}"#);
+        let call = |at: &str, n: u64| format!(r#"{{"timestamp":"2026-12-12T21:{at}.000Z","type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"total_tokens":{n}}},"last_token_usage":{{"input_tokens":{n},"output_tokens":0}}}}}}}}"#);
+        let write = |id: &str, first: String, call: String| std::fs::write(dir.join(format!("rollout-2026-12-12T13-26-00-{id}.jsonl")), format!("{first}\n{call}\n")).unwrap();
+        let db = crate::ledger::in_memory();
+        let read = || {
+            assert!(crate::ledger::catch_up(&db, accounts).failed.is_empty());
+            db.prepare("SELECT s.key, sum(c.input), max(c.sub) FROM calls c JOIN sessions s ON s.id = c.session GROUP BY s.key ORDER BY sum(c.input)")
+                .unwrap()
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))
+                .unwrap()
+                .flatten()
+                .collect::<Vec<_>>()
+        };
+        let key = |id: &str| format!("codex:kestrel:{id}");
+        write(thread, meta(thread, r#""source":"vscode""#), call("26:10", 5000));
+        write(older, meta(older, guardian), call("26:20", 700));
+        // A review as a reading from before named no thread had it, its own: its rollout without
+        // the thread stands for that reading.
+        write(review, meta(review, guardian), call("26:40", 900));
+        assert_eq!(read(), [(key(older), 700, 0), (key(review), 900, 0), (key(thread), 5000, 0)]);
+        // Read by this reading, once, from its start, as each rollout a ledger from before it
+        // read is: the review's calls are its thread's.
+        write(review, meta(review, &names), call("26:40", 900));
+        db.execute("UPDATE file_cursors SET state = json_remove(state, '$.reading')", []).unwrap();
+        assert_eq!(read(), [(key(older), 700, 0), (key(thread), 5900, 1)]);
+        // And a review read for the first time goes straight there.
+        write(later, meta(later, &names), call("27:00", 300));
+        assert_eq!(read(), [(key(older), 700, 0), (key(thread), 6200, 1)]);
     }
 
     /// What the app holds for a thread until its turn ends is on its session as the queue

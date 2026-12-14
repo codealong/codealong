@@ -327,6 +327,11 @@ pub fn archived_rollout_files(codex_home: &Path, ids: &HashSet<String>) -> Vec<(
         .collect()
 }
 
+/// Which reading of a rollout `token_use` is (`ledger::TokenFile::reading`). 1: a guardian review
+/// that names the thread it reviews for counts for that thread (2026-12-14), where before it was
+/// its own.
+pub const TOKEN_READING: u32 = 1;
+
 /// What a rollout's calls used, for the token ledger. Each call ends in a `token_count` event
 /// whose `info` has `last_token_usage`, the call's own (`input_tokens` with the cached part
 /// among them as `cached_input_tokens`, `output_tokens` with `reasoning_output_tokens` among
@@ -347,8 +352,7 @@ pub fn token_use(line: &[u8], st: &mut crate::ledger::TokenState) -> Option<crat
     match (v.get("type").and_then(Value::as_str)?, payload.get("type").and_then(Value::as_str)) {
         ("session_meta", _) => {
             st.folder = str_of(payload, "cwd").unwrap_or(std::mem::take(&mut st.folder));
-            // A spawned agent's work is the thread's that spawned it.
-            if let Some(parent) = payload.pointer("/source/subagent/thread_spawn/parent_thread_id").and_then(Value::as_str).filter(|p| !p.is_empty()) {
+            if let Some(parent) = subagent_parent(payload) {
                 st.parent = parent.to_string();
             }
             None
@@ -392,12 +396,22 @@ pub fn token_use(line: &[u8], st: &mut crate::ledger::TokenState) -> Option<crat
                 fast: st.fast,
                 searches: 0,
                 cost: None,
-                // A spawned agent's rollout, which names the thread that spawned it.
+                // A subagent's rollout that names the thread whose work it is.
                 sub: !st.parent.is_empty(),
             })
         }
         _ => None,
     }
+}
+
+/// The thread a subagent's work is, as its session meta names it: a spawned agent's, the thread
+/// that spawned it (`source.subagent.thread_spawn.parent_thread_id`); a guardian review's, the
+/// thread whose call it reviews (`parent_thread_id` beside `source`, which a subagent's rollout
+/// has from 0.169 at the latest). A guardian review from an older CLI (0.156's) names none, and
+/// its calls stay its own.
+fn subagent_parent(meta: &Value) -> Option<&str> {
+    let sub = meta.pointer("/source/subagent").filter(|s| !s.is_null())?;
+    sub.pointer("/thread_spawn/parent_thread_id").or_else(|| meta.get("parent_thread_id")).and_then(Value::as_str).filter(|p| !p.is_empty())
 }
 
 /// Every rollout, archived ones too: the ledger keeps what their calls used whether or not the
@@ -2412,10 +2426,25 @@ mod tests {
         // Read on later from where it stopped, the file's session is set afresh; the parent stays.
         st.session = "codex:codex:child".into();
         assert_eq!(token_use(count.as_bytes(), &mut st).unwrap().session, "codex:codex:parent");
-        // A guardian review names no parent and is its own.
-        let mut guard = crate::ledger::TokenState { session: "codex:codex:g".into(), ..Default::default() };
-        token_use(r#"{"type":"session_meta","payload":{"source":{"subagent":{"other":"guardian"}}}}"#.as_bytes(), &mut guard);
-        assert_eq!(token_use(count.as_bytes(), &mut guard).unwrap().session, "codex:codex:g");
+    }
+
+    #[test]
+    fn a_guardian_reviews_calls_are_the_threads_it_reviews_for_when_it_names_it() {
+        let count = r#"{"timestamp":"2026-12-12T21:26:50.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":9100},"last_token_usage":{"input_tokens":9000,"cached_input_tokens":0,"output_tokens":100,"total_tokens":9100}}}}"#;
+        let read = |meta: &str| {
+            let mut st = crate::ledger::TokenState { session: "codex:codex:g".into(), ..Default::default() };
+            token_use(meta.as_bytes(), &mut st);
+            token_use(count.as_bytes(), &mut st).unwrap()
+        };
+        // 0.169 on: the thread it reviews for is `parent_thread_id`, beside its source.
+        let named = read(r#"{"type":"session_meta","payload":{"id":"g","session_id":"northwind","parent_thread_id":"northwind","cwd":"/w","cli_version":"0.177.3","source":{"subagent":{"other":"guardian"}},"thread_source":"guardian_review"}}"#);
+        assert_eq!((named.session.as_str(), named.sub), ("codex:codex:northwind", true));
+        // An older CLI's names none, and it's its own.
+        let unnamed = read(r#"{"type":"session_meta","payload":{"id":"g","cwd":"/w","source":{"subagent":{"other":"guardian"}}}}"#);
+        assert_eq!((unnamed.session.as_str(), unnamed.sub), ("codex:codex:g", false));
+        // A thread of yours never takes a parent, whatever its meta says.
+        let own = read(r#"{"type":"session_meta","payload":{"id":"g","parent_thread_id":"northwind","cwd":"/w","source":"vscode"}}"#);
+        assert_eq!(own.session, "codex:codex:g");
     }
 
     #[test]
