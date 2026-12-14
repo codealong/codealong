@@ -1725,12 +1725,15 @@ mod tests {
 
     /// A command run under `script`, as Codealong runs one for a session, reads its password on a
     /// terminal of its own while `script` keeps the outer one raw: that one says it's a password.
-    #[cfg(unix)]
     #[test]
     fn a_password_read_under_script_is_told_by_the_commands_own_terminal() {
         let inside = "stty -echo; echo reading; read _";
-        // Not exec'd: the wrapper runs `script` under its shell.
-        let line = if cfg!(target_os = "macos") { format!("/usr/bin/script -q /dev/null /bin/sh -c '{inside}'; true") } else { format!("script -q -c \"sh -c '{inside}'\" /dev/null; true") };
+        // Not exec'd: the wrapper runs `script` under its shell. Windows has no `script`.
+        let line = match os::current() {
+            os::Os::MacOs => format!("/usr/bin/script -q /dev/null /bin/sh -c '{inside}'; true"),
+            os::Os::Linux => format!("script -q -c \"sh -c '{inside}'\" /dev/null; true"),
+            os::Os::Windows => return,
+        };
         let args = vec!["-c".to_string(), line];
         let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string()), ("TERM".to_string(), "xterm-256color".to_string())];
         let size = pty::Size { cols: 80, rows: 24, cell_width: 8, cell_height: 16 };
