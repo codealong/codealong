@@ -334,7 +334,7 @@ fn helper_pick(c: &mut Client, a: &StartArgs) -> Result<Option<(String, String, 
 }
 
 fn portable_helper(a: &StartArgs) -> bool {
-    a.todo.is_empty() && !a.take && (a.chat || (a.new_worktree && a.worktree == "."))
+    a.chat || (a.new_worktree && a.worktree == ".")
 }
 
 fn candidates(view: &server::DevicesSummary) -> Vec<String> {
@@ -382,7 +382,9 @@ mod tests {
         };
         assert!(portable(&["--chat", "--prompt", "Review"]));
         assert!(portable(&["--new-worktree", "--prompt", "Review"]));
-        assert!(!portable(&["--new-worktree", "--todo", "t-a"]));
+        // Parsing rules out a todo before placement even when the bot prefers a remote worker.
+        let conflict = Cli::try_parse_from(["codealong", "start", "--helper", "--new-worktree", "--todo", "t-a"]).unwrap_err();
+        assert_eq!(conflict.kind(), clap::error::ErrorKind::ArgumentConflict);
         assert!(!portable(&["--new-worktree", "--worktree", "/other", "--prompt", "Review"]));
         assert!(!portable(&["--prompt", "Review"]));
     }
