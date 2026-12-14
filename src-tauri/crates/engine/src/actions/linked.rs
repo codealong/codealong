@@ -57,6 +57,12 @@ pub(super) fn forward(engine: &Handle, peers: &Peers, req: &Request, from: &From
     let author = Author { session: key.clone(), bot: bot.map(|b| b.id.clone()) };
     let object = params.as_object_mut().ok_or("Missing request.")?;
     object.insert("author".into(), to_value(&author)?);
+    object.remove("ticket");
+    if req.name == api::AGENT_MESSAGE {
+        if let Some(ticket) = reply_ticket(s, device, own, &crate::origins::current()) {
+            object.insert("ticket".into(), json!(ticket));
+        }
+    }
     if req.name == api::HELPER_START {
         if peers.knows(device, codealong_peer::proto::DELEGATION) != Some(true) {
             return Err(format!("Connect and update Codealong on {} before starting a helper there.", peers.name(device)));
@@ -93,6 +99,17 @@ pub(super) fn start(engine: &Handle, c: &Call) -> Result<Value, String> {
     to_value(crate::start::start_here_as(engine, &spec, author, None).map_err(words)?)
 }
 
+/// Only a start with a known child key may vouch for a direct reply to the original
+/// parent. A guessed match, a detached helper and an unrelated caller stay ordinary agents.
+fn reply_ticket<'a>(s: &'a crate::model::Session, device: &str, target: &str, origins: &crate::origins::Store) -> Option<&'a str> {
+    let ticket = s.delegation.as_deref()?;
+    let parent = remote_key(device, target);
+    let h = s.helper.as_ref()?;
+    if h.yours || !h.report || h.parent.as_ref() != Some(&parent) { return None }
+    let recorded = origins.known_helper_of(&s.key)?;
+    (recorded == format!("{parent}#{ticket}")).then_some(ticket)
+}
+
 fn readable(engine: &Handle, key: &str) -> Result<(), String> {
     let (board, archived) = engine.snapshot();
     boundary_may_read_in(&*cfg()?, &board, &archived, &From::Device, key)
@@ -118,8 +135,13 @@ pub(super) fn message(engine: &Handle, c: &Call) -> Result<Value, String> {
         return to_value(crate::send::sent(format!("Sent to {}.", bot.bot.name)));
     }
     readable(engine, key)?;
-    let from = From::Command(Some(sender));
-    send_prompt(engine, &Call { from: &from, ..*c })
+    let from = From::Command(Some(sender.clone()));
+    let call = Call { from: &from, ..*c };
+    if crate::delegation::confirms(&e.ticket, &e.device, key)? {
+        let by = send::Sender::LinkedHelper { from: sender, parent: key.into(), fyi: p.fyi };
+        return prompts::send_prompt_as(engine, &call, p, by);
+    }
+    send_prompt(engine, &call)
 }
 
 pub(super) fn done(engine: &Handle, c: &Call) -> Result<Value, String> {
@@ -148,7 +170,7 @@ pub(super) fn desktop(engine: &Handle, c: &Call) -> Result<Value, String> {
     if !matches!(c.from, From::Device) {
         return Err("Write to the bot in its window.".into());
     }
-    let mut op: Op = c.read()?;
+    let Desktop { mut op, live, now } = c.read()?;
     let id = desktop_id(&mut op).ok_or("Open the bot’s settings on its home machine.")?;
     let board = engine.board();
     let cfg = cfg()?;
@@ -158,6 +180,14 @@ pub(super) fn desktop(engine: &Handle, c: &Call) -> Result<Value, String> {
     if reader.as_ref().is_some_and(|r| local::kept_out(&cfg, r, item)) {
         return Err("Open this bot on its home machine. It works inside a boundary group.".into());
     }
+    if let (true, Op::Send { text, .. }, Some(key)) = (live, &op, &item.session) {
+        // Record the verified window's message in the bot conversation. Delivery still uses
+        // the other-device sender, including its restrictions on shell commands.
+        let send = params::Send { text: text.clone(), now, ..Default::default() };
+        let call = Call { from: &From::Here, key, ..*c };
+        let sent = prompts::send_prompt_as(engine, &call, send, send::Sender::Elsewhere)?;
+        return to_value(Reply::Live(typed(sent)?));
+    }
     match local::apply_op(op, None, Some(&board), &cfg, crate::util::now_ms()).map_err(words)? {
         local::OpResult::Sent(fired) => to_value(Reply::Sent(fired)),
         local::OpResult::Said(entry) => to_value(Reply::Said(entry)),
@@ -165,14 +195,23 @@ pub(super) fn desktop(engine: &Handle, c: &Call) -> Result<Value, String> {
     }
 }
 
-// OpResult is untagged and the variants have defaults. Name the two that can cross the link.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Desktop {
+    #[serde(flatten)]
+    op: Op,
+    live: bool,
+    now: bool,
+}
+
+// OpResult is untagged and the variants have defaults. Name the replies that cross the link.
 #[derive(serde::Serialize, serde::Deserialize)]
 enum Reply {
+    Live(api::Sent),
     Sent(crate::schedules::Fired),
     Said(local::voice::Entry),
 }
 
-pub(crate) fn remote_op(c: &crate::calls::Ctx, op: &mut Op) -> Option<Result<local::OpResult, String>> {
+fn request(c: &crate::calls::Ctx, op: &mut Op, live: bool, now: bool) -> Option<Result<Reply, String>> {
     let id = desktop_id(op)?;
     let (device, own) = split_remote(id)?;
     let device = device.to_owned();
@@ -183,15 +222,49 @@ pub(crate) fn remote_op(c: &crate::calls::Ctx, op: &mut Op) -> Option<Result<loc
         _ => false,
     };
     if !window { return Some(Err("Write to the bot in its window.".into())) }
-    Some(run_on(&c.engine, &c.peers, api::BOT_DESKTOP, Some(&device), op).and_then(typed).map(|reply| match reply {
-        Reply::Sent(f) => local::OpResult::Sent(f),
-        Reply::Said(e) => local::OpResult::Said(e),
+    let ask = Desktop { op: op.clone(), live, now };
+    Some(run_on(&c.engine, &c.peers, api::BOT_DESKTOP, Some(&device), ask).and_then(typed))
+}
+
+pub(crate) fn remote_send(c: &crate::calls::Ctx, id: String, text: String, now: bool) -> Result<api::Sent, String> {
+    let mut op = Op::Send { id, text };
+    match request(c, &mut op, true, now).ok_or("Missing bot device.")?? {
+        Reply::Live(sent) => Ok(sent),
+        Reply::Sent(_) => Ok(send::sent("Sent to the bot on its home machine.".into())),
+        Reply::Said(_) => Err("Unexpected bot reply.".into()),
+    }
+}
+
+pub(crate) fn remote_op(c: &crate::calls::Ctx, op: &mut Op) -> Option<Result<local::OpResult, String>> {
+    Some(request(c, op, false, false)?.and_then(|reply| match reply {
+        Reply::Sent(f) => Ok(local::OpResult::Sent(f)),
+        Reply::Said(e) => Ok(local::OpResult::Said(e)),
+        Reply::Live(_) => Err("Unexpected bot reply.".into()),
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_replies_require_a_known_start_and_the_same_parent() {
+        let mut origins = crate::origins::Store::default();
+        let mut s = crate::model::Session {
+            helper: Some(crate::model::Helper { parent: Some("@book:codex:a:p".into()), report: true, ..Default::default() }),
+            delegation: Some("abc".into()), ..crate::fixtures::session("codex:a:h")
+        };
+        let entry = crate::origins::Entry { from: "@book:codex:a:p#abc".into(), how: crate::model::OriginHow::Started, at: 1, helper: true, report: true, known: true };
+        origins.sessions.insert(s.key.clone(), entry);
+        assert_eq!(reply_ticket(&s, "book", "codex:a:p", &origins), Some("abc"));
+        assert_eq!(reply_ticket(&s, "book", "codex:a:other", &origins), None);
+        assert_eq!(reply_ticket(&s, "third", "codex:a:p", &origins), None);
+        s.helper.as_mut().unwrap().yours = true;
+        assert_eq!(reply_ticket(&s, "book", "codex:a:p", &origins), None);
+        s.helper.as_mut().unwrap().yours = false;
+        origins.sessions.get_mut(&s.key).unwrap().known = false;
+        assert_eq!(reply_ticket(&s, "book", "codex:a:p", &origins), None);
+    }
 
     #[test]
     fn only_a_linked_desktop_provides_an_agent_return_address() {
@@ -217,5 +290,11 @@ mod tests {
         assert!(desktop_id(&mut Op::Save { bot: Default::default() }).is_none());
         let mut op = Op::Send { id: "@mini:b".into(), text: "Hello".into() };
         assert_eq!(desktop_id(&mut op).unwrap(), "@mini:b");
+        let ask = Desktop { op, live: true, now: true };
+        let wire = to_value(&ask).unwrap();
+        assert_eq!(wire["text"], "Hello");
+        let read: Desktop = typed(wire).unwrap();
+        assert!(read.live && read.now);
+        assert_eq!(ask.op, read.op);
     }
 }

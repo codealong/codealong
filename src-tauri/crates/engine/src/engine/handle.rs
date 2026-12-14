@@ -614,6 +614,10 @@ impl Handle {
         let _ = self.tx.send(Msg::RunningElsewhere(crate::nudges::running_elsewhere(lanes), crate::board::working_elsewhere(lanes, pr_sessions)));
     }
 
+    pub(crate) fn linked_helpers(&self, active: Vec<(String, bool, i64)>) {
+        let _ = self.tx.send(Msg::LinkedHelpers(active));
+    }
+
     /// Your machines that share automations, as their feeds say (peers.rs `machines`): which of
     /// them reviews each PR that asks for yours (autoreview.rs `reviewer_of`).
     pub fn peer_machines(&self, machines: crate::shared::Machines) {

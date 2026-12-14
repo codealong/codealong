@@ -85,6 +85,8 @@ pub enum Sender {
     /// An agent sending a one-way notice (`codealong session send --fyi`): tells the receiver not
     /// to reply unless blocked.
     AgentFyi(Option<String>),
+    /// A verified remote helper replying to the session whose launch receipt matches.
+    LinkedHelper { from: String, parent: String, fyi: bool },
     /// Codealong itself, by a setting of yours: a PR's news, a review handed back, a helper's
     /// news, carrying on after a lost connection (`tell`).
     Codealong,
@@ -101,20 +103,20 @@ impl Sender {
     /// An agent wrote it: another session's, or the copy in a side conversation. It never runs as
     /// a command in the session's shell, never resumes a session, and never answers a prompt.
     fn agent(&self) -> bool {
-        matches!(self, Sender::Agent(_) | Sender::AgentFyi(_) | Sender::Side(_))
+        matches!(self, Sender::Agent(_) | Sender::AgentFyi(_) | Sender::LinkedHelper { .. } | Sender::Side(_))
     }
 
     /// The sending agent session's key, when an agent sent it from a known session.
     pub(crate) fn agent_key(&self) -> Option<&str> {
         match self {
-            Sender::Agent(Some(k)) | Sender::AgentFyi(Some(k)) => Some(k.as_str()),
+            Sender::Agent(Some(k)) | Sender::AgentFyi(Some(k)) | Sender::LinkedHelper { from: k, .. } => Some(k.as_str()),
             _ => None,
         }
     }
 
     /// Whether this is a one-way FYI message (`--fyi`).
     pub(crate) fn is_fyi(&self) -> bool {
-        matches!(self, Sender::AgentFyi(_))
+        matches!(self, Sender::AgentFyi(_) | Sender::LinkedHelper { fyi: true, .. })
     }
 }
 
@@ -475,8 +477,8 @@ struct Message<'a> {
 /// and `format_for_question` so attribution stays in one place.
 fn attributed_text<'a>(board: &Board, origins: Option<&crate::origins::Store>, text: &'a str, sender: &Sender) -> (Cow<'a, str>, Option<Byline>) {
     match sender {
-        Sender::Agent(from) | Sender::AgentFyi(from) => {
-            let b = byline_with_origins(board, origins, from.as_deref(), sender.is_fyi());
+        Sender::Agent(_) | Sender::AgentFyi(_) | Sender::LinkedHelper { .. } => {
+            let b = byline_with_origins(board, origins, sender.agent_key(), sender.is_fyi());
             (Cow::Owned(format!("{}\n\n{}", b.intro, text.trim())), Some(b))
         }
         Sender::Side(side) => {
@@ -503,10 +505,7 @@ impl<'a> Message<'a> {
 
     fn new_with_origins(board: &Board, origins: Option<&crate::origins::Store>, cfg: &Config, text: &'a str, sender: &'a Sender, now: bool) -> Message<'a> {
         let (text, byline) = attributed_text(board, origins, text, sender);
-        let from_bot = match sender {
-            Sender::Agent(Some(from)) | Sender::AgentFyi(Some(from)) => crate::bots::keeping(board, from).map(|b| (b.slug.clone(), b.wakes())),
-            _ => None,
-        };
+        let from_bot = sender.agent_key().and_then(|from| crate::bots::keeping(board, from)).map(|b| (b.slug.clone(), b.wakes()));
         let bypasses = from_bot.as_ref().is_some_and(|b| b.1)
             || match sender {
                 Sender::Agent(from) | Sender::AgentFyi(from) => from
@@ -514,7 +513,7 @@ impl<'a> Message<'a> {
                     .and_then(|k| crate::harness::find(board, cfg, k).ok())
                     .is_some_and(|(s, account)| s.live && crate::harness::adapter(s.harness).skips_permission_prompts(&crate::harness::Ctx { account: &account }, s)),
                 Sender::Side(_) | Sender::Codealong | Sender::You => true,
-                Sender::Elsewhere => false,
+                Sender::LinkedHelper { .. } | Sender::Elsewhere => false,
             };
         Message { text, sender, now, byline, bypasses, from_bot }
     }
@@ -558,15 +557,12 @@ fn is_known_helper(board: &Board, origins: &crate::origins::Store, helper: &str,
 /// (`codealong start --helper`), by a start that said which session it made
 /// (`origins::Store::known_helper_of`), or from the automatic review of a PR that session opened,
 /// which is handed back to it (autoreview.rs `reviews_for`). What such a helper says is the work
-/// its session asked of it, which the session reads with `codealong session wait` or is sent
-/// anyway, so its message claims the session's own class, as yours does, rather than being held
-/// for you. Any other agent's message still claims only what its own session has: a helper found
-/// only by matching its start to the next session in its worktree (`origins::resolve`), which
-/// may be another one started about then. And it must still be that session's helper on the
-/// board: one you made your own (`Session::helper` gone, state.rs `own`) is a session like any
-/// other.
+/// its parent asked for, so may use the parent's class. A start matched only by time and
+/// worktree might be another session. Linked starts require a receipt on the home machine and
+/// a known origin on the worker (actions/linked.rs).
 fn from_its_helper(board: &Board, cfg: &Config, origins: &crate::origins::Store, sender: &Sender, to: &str) -> bool {
     let Some(from) = sender.agent_key() else { return false };
+    if let Sender::LinkedHelper { parent, .. } = sender { return parent == to }
     is_known_helper(board, origins, from, to) || crate::autoreview::reviews_for(board, &cfg.reviews, from, to)
 }
 
@@ -1317,7 +1313,7 @@ fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Con
 /// lets live non-hosted sessions deliver so the prompt stays in history for `continue_when_lifted`,
 /// returning `Some(Out)` so the reply notes when the account resets.
 fn check_send_exhausted(board: &Board, cfg: &Config, session: &Session, sender: &Sender, now: i64) -> Result<Option<crate::exhausted::Out>> {
-    if !matches!(sender, Sender::Agent(_) | Sender::AgentFyi(_)) {
+    if !matches!(sender, Sender::Agent(_) | Sender::AgentFyi(_) | Sender::LinkedHelper { .. }) {
         return Ok(None);
     }
     let Some(out) = crate::exhausted::check(board, cfg, &session.account, session.model.as_deref(), now) else {
@@ -2330,6 +2326,12 @@ mod tests {
         let helpers = ["codex:codex:rev", "codex:codex:matched", "codex:codex:started", "codex:codex:review"].map(|k| of(k, Some("claude:claude:boss")));
         let board = Board { lanes: vec![crate::fixtures::lane("/r", [vec![of("claude:claude:boss", None)], helpers.to_vec()].concat())], ..Board::default() };
         let (cfg, from) = (Config::default(), |k: &str| Sender::Agent(Some(k.into())));
+        let linked = Sender::LinkedHelper { from: "@mini:codex:c:h".into(), parent: "claude:claude:boss".into(), fyi: false };
+        assert!(from_its_helper(&board, &cfg, &origins, &linked, "claude:claude:boss"));
+        assert!(!from_its_helper(&board, &cfg, &origins, &linked, "codex:codex:other"));
+        assert!(!from_its_helper(&board, &cfg, &origins, &from("@mini:codex:c:h"), "claude:claude:boss"));
+        assert!(linked.agent());
+        assert!(format_for_question(&board, "Done", &linked).contains("session send @mini:codex:c:h"));
         assert!(from_its_helper(&board, &cfg, &origins, &from("codex:codex:rev"), "claude:claude:boss"));
         // To any other session, or from any other agent, among them a review no round of a PR
         // asked (autoreview.rs `reviews_for` has the ones that are): as before.

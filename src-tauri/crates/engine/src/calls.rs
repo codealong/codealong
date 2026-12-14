@@ -599,9 +599,7 @@ calls! {
     /// it sends is what you typed.
     fn send_to_session(c, key: String, text: String, now: Option<bool>) -> Result<api::Sent, String> {
         if let Some(id) = c.peers.bot_for_session(&key) {
-            let mut op = crate::bots::Op::Send { id, text };
-            actions::linked::remote_op(c, &mut op).ok_or("Missing bot device.")??;
-            return Ok(crate::send::sent("Sent to the bot on its home machine.".into()));
+            return actions::linked::remote_send(c, id, text, now.unwrap_or(false));
         }
         actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_SEND, &key, actions::params::Send { text, now: now.unwrap_or(false), ..Default::default() })?)
     }

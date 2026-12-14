@@ -28,21 +28,19 @@ describe('bots on linked machines', () => {
     expect(helperPlaces(devicesView(), item.helperDevice).map((o) => o.id)).toEqual(['', 'auto', 'missing-device']);
   });
 
-  it('keeps names separate, follows the current bot on either machine and counts only live work', () => {
+  it('keeps names separate, follows the current bot on either machine without counting its helpers twice', () => {
     const view = devicesView({ bots: [bot('@mini:watch', { slug: 'watch', session: '@mini:parent' })] });
     const h = (key: string, machine: string) => session({ key, status: 'working', delegation: 'launch', helper: { parent: `@${machine}:bot:watch`, report: true } });
-    const here = board({ bots: [bot('watch', { session: 'new' })], lanes: [lane({ sessions: [session({ key: 'new' }), h('local', 'mini')] })] });
+    const here = board({ bots: [bot('watch', { session: 'new' })], lanes: [lane({ sessions: [session({ key: 'new', waitingHelpers: { working: 1, waiting: 0, since: 9 } }), h('local', 'mini')] })] });
     const mini = lane({ id: '@mini:/app', device: { short: 'mini', name: 'Mini', color: 'teal', online: true, lastSeen: null },
-      sessions: [session({ key: '@mini:parent' }), h('@mini:remote', view.me.short)] });
+      sessions: [session({ key: '@mini:parent', waitingHelpers: { working: 1, waiting: 0, since: 7 } }), h('@mini:remote', view.me.short)] });
     const both = linkedSessions(here, view, [mini]);
     expect(both.board?.bots?.map((b) => b.id)).toEqual(['watch', '@mini:watch']);
     expect(both.board?.lanes[0].sessions[1].helper?.parent).toBe('@mini:parent');
     expect(both.deviceLanes[0].sessions[1].helper?.parent).toBe('new');
     expect(both.board?.lanes[0].sessions[0].waitingHelpers?.working).toBe(1);
     expect(both.deviceLanes[0].sessions[0].waitingHelpers?.working).toBe(1);
-    expect(here.lanes[0].sessions[0].waitingHelpers).toBeFalsy();
-    const away = linkedSessions(here, view, [{ ...mini, device: { ...mini.device!, online: false } }]);
-    expect(away.board?.lanes[0].sessions[0].waitingHelpers).toBeFalsy();
+    expect(here.lanes[0].sessions[1].helper?.parent).toBe('@mini:bot:watch');
   });
 });
 

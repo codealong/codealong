@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deviceLabel, deviceOf, floatingLanes, needsOn, shortOf, withDevices, workingOn } from './devices';
+import { deviceLabel, deviceOf, floatingLanes, needsOn, replyUnavailable, shortOf, withDevices, workingOn } from './devices';
 import * as fx from './testing/fixtures';
 import { DEVICES_OFF, type DeviceTag, type Lane, type Session } from './types';
 
@@ -20,6 +20,13 @@ describe('your other devices', () => {
     expect(deviceOf(view, '@ffffffffff:claude:claude:9f')).toBeNull();
     expect(deviceOf(view, 'claude:claude:9f')).toBeNull();
     expect(deviceOf(null, '@a1b2c3d4e5:x')).toBeNull();
+  });
+
+  it('lets an older machine take a window reply to a live session, but needs the bot protocol for a stand-in', () => {
+    const old = fx.deviceView({ online: true, remoteControl: true, delegation: false });
+    expect(replyUnavailable(old, false)).toBeNull();
+    expect(replyUnavailable(old, true)).toContain('Update Codealong');
+    expect(replyUnavailable({ ...old, delegation: true }, true)).toBeNull();
   });
 
   it('shows every device, or the ones picked', () => {

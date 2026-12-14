@@ -1183,7 +1183,7 @@ pub fn send_or_hold(engine: &Handle, key: &str, text: &str, sender: Sender, now:
 pub fn send_or_hold_outcome(engine: &Handle, key: &str, text: &str, sender: Sender, now: bool) -> Result<SendOutcome> {
     let fyi = sender.is_fyi();
     let (by, from) = match &sender {
-        Sender::Agent(from) | Sender::AgentFyi(from) => (Some(By::Agent), from.clone()),
+        Sender::Agent(_) | Sender::AgentFyi(_) | Sender::LinkedHelper { .. } => (Some(By::Agent), sender.agent_key().map(str::to_string)),
         Sender::Side(from) => (Some(By::Side), from.clone()),
         _ => (None, None),
     };

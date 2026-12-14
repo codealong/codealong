@@ -536,7 +536,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const reusing = !!idleRunner;
   const runFolderNow = folder === null ? null : (idleRunner?.folder || folder);
   // The box goes under the conversation unless the session's device can't be reached from here.
-  const unavailable = replyUnavailable(device, !!header.bot && !!s.bot?.current);
+  const unavailable = replyUnavailable(device, false);
   const replies = !unavailable;
   const key = s.key;
   const run = useMemo(
@@ -650,7 +650,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               moves={ownActions?.moveAccounts}
               onMove={copy ? undefined : ask}
               onFollowMove={ownActions?.followMove}
-              docked={!copy ? <BotAskOver bot={botAsk} fallbackBot={header.bot} session={s} now={now} compact={variant === 'card'} keys={keys} /> : undefined}
+              docked={!copy && (!device || device.delegation) ? <BotAskOver bot={botAsk} fallbackBot={header.bot} session={s} now={now} compact={variant === 'card'} keys={keys} /> : undefined}
               above={copy ? <MovedNote to={copy} onShow={header.onShowSession} /> : <SnoozeSuggestion session={s} snooze={header.actions?.snooze} now={now} />}
             />
           )}

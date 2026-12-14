@@ -880,11 +880,16 @@ pub(crate) fn dispatch_side_or_send<T>(
 pub(super) fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Send = c.read()?;
     let key = c.session()?;
-    unarchive_to_send(engine, c, key);
     let sender = match sender_for(c.from, || crate::side::sent_by_copy(key, &p.side)) {
         send::Sender::Agent(from) if p.fyi => send::Sender::AgentFyi(from),
         other => other,
     };
+    send_prompt_as(engine, c, p, sender)
+}
+
+pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender: send::Sender) -> Result<Value, String> {
+    let key = c.session()?;
+    unarchive_to_send(engine, c, key);
     let from_agent = sender.agent_key().map(str::to_string);
     // One of the replies suggested for it, sent as it was written.
     let suggested = matches!(c.from, From::Here | From::Phone) && engine.read(|b| b.session(key).and_then(|(_, s)| s.suggestions.as_ref()).is_some_and(|sg| sg.replies.iter().any(|r| r.trim() == p.text.trim())));
