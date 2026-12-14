@@ -319,13 +319,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   if (pending?.cannot) {
     return (
       <div className="ca-composer is-approval is-elsewhere">
-        <div className="ca-approval-head">
-          <Icon name={pending.message ? 'message-circle' : 'alert'} size={14} />
-          <span className="ca-approval-label">
-            <PendingLabel pending={pending} session={s} />
-          </span>
-        </div>
-        {pending.input && pending.input !== pending.label && (pending.message ? <Plan session={s} text={pending.input} /> : <CodeBlock text={pending.input} className="ca-approval-input" />)}
+        <ApprovalRequest key={pending.id} pending={pending} session={s} icon={pending.message ? 'message-circle' : 'alert'} prose={pending.message} />
         <HeldMessages session={s} held={heldList} busy={busy} onDiscard={discardHeld} />
         {/* Why it can't be answered here is on the button that goes there (or the note on another device). */}
         <div className="ca-composer-foot">
@@ -383,17 +377,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   const copy = approvalCopy(pending, s);
   return (
     <div className="ca-composer is-approval">
-      <div className="ca-approval-head">
-        <Icon name={copy.icon} size={14} />
-        {copy.head ? (
-          <span>{copy.head}</span>
-        ) : (
-          <span className="ca-approval-label">
-            <PendingLabel pending={pending} session={s} />
-          </span>
-        )}
-      </div>
-      {pending.input && pending.input !== pending.label && (copy.prose ? <Plan session={s} text={pending.input} /> : <CodeBlock text={pending.input} className="ca-approval-input" />)}
+      <ApprovalRequest key={pending.id} pending={pending} session={s} icon={copy.icon} head={copy.head} prose={copy.prose} />
       <HeldMessages session={s} held={heldList} busy={busy} onDiscard={discardHeld} />
       <div className="ca-composer-foot">
         <span className={cx('ca-composer-note', (note?.error || (!note?.text && copy.warn)) && 'is-error')}>{busy ? copy.busy : (note?.text ?? copy.says)}</span>
@@ -562,6 +546,68 @@ function approvalCopy(pending: Pending, s: Session): {
     allowIcon: 'check',
     busy: 'Answering…',
   };
+}
+
+/** A hosted MCP call can carry its own description alongside the code. Only unwrap it
+ *  when the tool agrees with the card and we can show every argument. */
+function codeRequest(label: string, input: string) {
+  if (!label.includes(': ') || !input.startsWith('{')) return null;
+  let call: { server?: unknown; tool?: unknown; arguments?: Record<string, unknown> };
+  try {
+    call = JSON.parse(input);
+  } catch {
+    return null;
+  }
+  const { server, tool, arguments: args } = call;
+  if (typeof server !== 'string' || typeof tool !== 'string' || label !== `${server}: ${tool}` || Object.keys(call).length !== 3) return null;
+  if (!args || typeof args.code !== 'string' || !args.code.trim() || typeof args.title !== 'string' || !args.title.trim()) return null;
+  if (Object.keys(args).some((key) => !['code', 'title', 'timeout_ms'].includes(key))) return null;
+  const timeout = args.timeout_ms;
+  if (timeout !== undefined && (typeof timeout !== 'number' || !Number.isSafeInteger(timeout))) return null;
+  return { title: args.title.trim(), code: args.code, timeout };
+}
+
+/** The same request to read whether you answer it here or in another window. Showing the
+ *  original JSON changes only what you see and copy, never the call being answered. */
+function ApprovalRequest({ pending, session, icon, head, prose }: {
+  pending: Pending;
+  session: Session;
+  icon: string;
+  head?: string | null;
+  prose?: boolean;
+}) {
+  const [raw, setRaw] = useState(false);
+  const input = pending.input !== pending.label ? pending.input : null;
+  const call = session.hosted && !head && !prose && input ? codeRequest(pending.label, input) : null;
+  return (
+    <>
+      <div className="ca-approval-head">
+        <Icon name={icon} size={14} />
+        {head ? (
+          <span>{head}</span>
+        ) : call ? (
+          <span className="ca-approval-label is-code">
+            <bdi>{call.title}</bdi>{' '}
+            <span className="ca-approval-tool">{pending.label}{call.timeout !== undefined && ` · ${call.timeout} ms timeout`}</span>
+          </span>
+        ) : (
+          <span className="ca-approval-label">
+            <PendingLabel pending={pending} session={session} />
+          </span>
+        )}
+        {call && (
+          <Button variant="ghost" size="sm" onClick={() => setRaw(!raw)}>
+            {raw ? 'Show code' : 'Show JSON'}
+          </Button>
+        )}
+      </div>
+      {input && (prose ? (
+        <Plan session={session} text={input} />
+      ) : (
+        <CodeBlock key={raw ? 'raw' : 'input'} text={call && !raw ? call.code : input} className="ca-approval-input" />
+      ))}
+    </>
+  );
 }
 
 /** What a request says it is. A held message's names the session it's from, in quotes, as a link
