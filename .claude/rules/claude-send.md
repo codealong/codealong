@@ -195,7 +195,7 @@ Paths are under `src-tauri/crates/engine/src/`.
 ## Elsewhere
 
 - The background service retiring a job left idle, which another session's message may resume
-  (send.rs `wakes`), is in `claude-code.md`.
+  (send/wake.rs `wakes`), is in `claude-code.md`.
 - The permission mode a session runs in, Shift+Tab, and answering a permission prompt or a
   question with keys are in `claude-asks.md`.
 - How a prompt you typed, or one taken in mid-turn (a `queued_command` attachment), is written

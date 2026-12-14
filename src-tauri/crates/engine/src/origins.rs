@@ -282,7 +282,7 @@ impl Store {
     /// not), or the one it moved from (a move carries its start, `MoveIndex::carried_start`),
     /// when the start said which session it made (`Entry::known`). A session that isn't running
     /// is resumed for a message from one it started this way, or from the one that started it
-    /// (send.rs `wakes`).
+    /// (send/wake.rs `wakes`).
     pub fn known_starter_of(&self, key: &str) -> Option<&str> {
         let started = |k: &str| self.sessions.get(k).filter(|e| e.how == OriginHow::Started);
         let entry = started(key).or_else(|| self.move_index().aliases(key).into_iter().find_map(started))?;
@@ -985,7 +985,7 @@ pub fn pending_handoff(from: &str, lane: &str, account: &str, opens: Option<Stri
 }
 
 /// Notes that `copy`, the copy its harness made of the session `key` as it went on for a message
-/// from the session that started `key` (send.rs `wake`), carries on that start: the copy does the
+/// from the session that started `key` (send/wake.rs `wake`), carries on that start: the copy does the
 /// work `key` was started for, so a later message from that session resumes it in turn, and a
 /// helper's session goes on being told of it. Noted as a fork of `key` alone (start.rs `resume`),
 /// it would be neither. Nothing where `key` wasn't such a start.

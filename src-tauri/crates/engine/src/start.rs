@@ -166,7 +166,7 @@ pub fn out_of_sight(a: &AccountCfg, home: &Path) -> Option<Place> {
 
 /// Where one of `a`'s sessions that isn't running goes on out of sight, of the places it can go
 /// on in (`resume_places`), in `out_of_sight`'s order: for a resume Codealong makes by itself on a
-/// message from a session it started (send.rs `wakes`).
+/// message from a session it started (send/wake.rs `wakes`).
 pub fn resume_out_of_sight(a: &AccountCfg, home: &Path) -> Option<Place> {
     out_of_sight_of(a, &resume_places(a, home))
 }

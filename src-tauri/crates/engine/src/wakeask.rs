@@ -33,7 +33,7 @@ use crate::origins::Store as Origins;
 use crate::send::{self, quoted, Route, Sender, Sent, WaitsOnItsUser};
 use crate::start::Place;
 
-/// Typed error returned by `send::wakes` when an agent sends a message to a stopped, unarchived
+/// Typed error returned by `send::wake::wakes` when an agent sends a message to a stopped, unarchived
 /// session that automatic waking won't resume on its own (`resume_for_any_session` off, or target
 /// skips permission prompts where the sender doesn't). The server catches this to hold the message
 /// for one-click "Resume & send" approval; callers without a server see `reason`.

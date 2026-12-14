@@ -490,7 +490,7 @@ fn deny_only(params: &Value) -> Result<(), String> {
 }
 
 /// The command never resumes a session, on a prompt or on none: an agent may have typed it, and a
-/// message from an agent doesn't start a session again (send.rs `NOT_STARTED_AGAIN`), here or on
+/// message from an agent doesn't start a session again (send/wake.rs `NOT_STARTED_AGAIN`), here or on
 /// another device.
 fn resume_is_its_users(_: &Value) -> Result<(), String> {
     Err(format!("That session {}", send::NOT_STARTED_AGAIN))
