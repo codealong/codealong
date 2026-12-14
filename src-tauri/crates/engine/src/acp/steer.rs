@@ -4407,6 +4407,11 @@ done
         send(&a, &key, "turn 1", None).unwrap();
         wait_until("turn 1 prompt_id recorded", 10, || state().sessions[&key].prompt_id.is_some());
         let first_prompt_id = state().sessions[&key].prompt_id.unwrap();
+        // The stand-in looks for a prompt to refuse once, as the gate appears: it must have taken
+        // turn 1 in by then. Codealong records the id as it writes the prompt, and a stand-in that
+        // starts `sed` for each line it reads was still behind on a busy runner, so the gate found
+        // nothing to refuse and the wait below timed out (CI, 2026-12-11 and 2026-12-13).
+        wait_until("the stand-in took turn 1 in", 30, || std::fs::read_to_string(&active).is_ok_and(|id| id == first_prompt_id.to_string()));
         let _qa = send(&a, &key, "Selected draft A", None).unwrap().queued.unwrap();
         let _qb = send(&a, &key, "Waiting draft B", None).unwrap().queued.unwrap();
 
