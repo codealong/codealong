@@ -233,7 +233,7 @@ pub(super) fn move_name(s: &Session) -> Option<&str> {
 }
 
 /// ` --name <quoted>` when `name` is non-empty, else empty.
-fn name_arg(name: Option<&str>) -> String {
+pub(super) fn name_arg(name: Option<&str>) -> String {
     name.map(str::trim).filter(|n| !n.is_empty()).map(|n| format!(" --name {}", crate::util::sh_quote(n))).unwrap_or_default()
 }
 
@@ -483,6 +483,23 @@ pub(super) fn resume_job_command(account: &AccountCfg, from: &str, name: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A schedule's or a bot's session is named on the command line that starts it, in a terminal
+    /// or in the background, so Claude Code never shows a title of its own for it; any other start
+    /// is as before.
+    #[test]
+    fn a_named_start_goes_by_its_name_from_the_start() {
+        use crate::harness::{Adapter, StartAsk};
+        let a = AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: Some("claude2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let id = "0b7c2a4e-1d2f-4e3a-9b8c-7d6e5f4a3b2c";
+        let ask = StartAsk { prompt: "Watch the deploys", session_id: id, model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: Some("Kestrel's watch") };
+        let claude = crate::claude::ClaudeCode;
+        assert_eq!(claude.background_command(&a, &ask), "claude2 --name 'Kestrel'\\''s watch' --bg -- 'Watch the deploys'");
+        assert_eq!(claude.start_in_terminal(&a, &ask).input, format!("claude2 --name 'Kestrel'\\''s watch' --session-id {id} \"${}\"\n", crate::start::PROMPT_VAR));
+        let unnamed = StartAsk { name: None, ..ask };
+        assert!(!claude.background_command(&a, &unnamed).contains("--name"));
+        assert!(!claude.start_in_terminal(&a, &unnamed).input.contains("--name"));
+    }
 
     /// A bot's session starts and resumes with Codealong's own server for it alone, its tools let
     /// through without asking, ahead of `--bg` and its prompt; any other session as before.
@@ -742,7 +759,7 @@ mod tests {
         let a = AccountCfg { name: "claude-work2".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let ctx = crate::harness::Ctx { account: &a };
         let id = "4f1c2a9e-0b7d-4e21-9c55-1a2b3c4d5e6f";
-        let ask = StartAsk { prompt: "carry on", session_id: id, model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None };
+        let ask = StartAsk { prompt: "carry on", session_id: id, model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None };
 
         // A normal session on claude-work2 gets no account-dialog override.
         let plain = Session::new(Harness::Claude, "claude-work2", id);
@@ -792,6 +809,8 @@ mod tests {
         let out = "backgrounded · 34b864ad\n  claude agents             list sessions\n  claude attach 34b864ad    open in this terminal\n";
         assert_eq!(background_job(out).as_deref(), Some("34b864ad"));
         assert_eq!(background_job("backgrounded · 3a6096ed (idle — send a prompt to start)\n").as_deref(), Some("3a6096ed"));
+        // Started with `--name`, the job's name follows its ID (2.1.346).
+        assert_eq!(background_job("backgrounded · ab44d774 · Deploys: #12 Dark mode\n").as_deref(), Some("ab44d774"));
         assert_eq!(background_job("Workspace not trusted. Run `claude` in /r/x once and accept the trust prompt, then retry.\n"), None);
         let roster = serde_json::json!({"workers": {"34b864ad": {"sessionId": "34b864ad-b397-4f98-96fe-b06f41bb2653"}, "11111111": {"sessionId": "22222222-0000-4000-8000-000000000000"}}});
         assert_eq!(background_session(&roster, "34b864ad").as_deref(), Some("34b864ad-b397-4f98-96fe-b06f41bb2653"));

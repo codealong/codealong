@@ -72,7 +72,7 @@ use names::name_transcript;
 use registry::{read_registry, registry_of, session_entry, Forks, INPUT_NEEDED, PERMISSION_PROMPT};
 use routes::claude_routes;
 use side::{pr_lookups_allowed, pr_lookups_said, side_mode, SideCopy};
-use start::{background_args, claude_resume_input, default_effort, default_model, disable_account_dialog_env, fork_args, fork_as, fork_command, move_name, resume_job_command, start_background, start_background_env, stop_command, tools_args, with_bg_account_dialog_disabled, DISABLE_ACCOUNT_DIALOG_VAR, EFFORTS, MODELS};
+use start::{background_args, claude_resume_input, default_effort, default_model, disable_account_dialog_env, fork_args, fork_as, fork_command, move_name, name_arg, resume_job_command, start_background, start_background_env, stop_command, tools_args, with_bg_account_dialog_disabled, DISABLE_ACCOUNT_DIALOG_VAR, EFFORTS, MODELS};
 use transcript::{parse_transcript, reply_text, tool_request, transcript_cwd, transcript_files, typed_text, PLAN, Parsed};
 use trust::{state_file, trust_folder};
 
@@ -1362,6 +1362,9 @@ impl crate::harness::Adapter for ClaudeCode {
     /// followed by the prompt it would take the prompt as a name. Attachments go as file
     /// mentions, with their folders added so it can read them without asking; `--add-dir` takes
     /// several folders, so each comes before `--session-id`, which ends it.
+    /// A schedule's or a bot's session goes by its name (`--name`) from its first line: Claude Code
+    /// writes it as the user's own (`nameSource: "user"`) and never titles it itself (with `--bg`,
+    /// 2.1.346).
     fn start_in_terminal(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> crate::harness::Typed {
         use crate::start::{FILES_VAR, IMAGES_VAR, PROMPT_VAR, SESSION_VAR};
         let (has_images, _) = crate::attachments::kinds(ask.prompt);
@@ -1380,6 +1383,7 @@ impl crate::harness::Adapter for ClaudeCode {
                 env.push((var.to_string(), dir.to_string_lossy().to_string()));
             }
         }
+        input.push_str(&name_arg(ask.name));
         input.push_str(&tools_args(ask.tools));
         input.push_str(&format!(" --session-id {}", ask.session_id));
         env.push((SESSION_VAR.to_string(), key.clone()));
@@ -1406,7 +1410,7 @@ impl crate::harness::Adapter for ClaudeCode {
     }
 
     fn background_command(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> String {
-        format!("{}{}{}", account.command(), tools_args(ask.tools), background_args(ask.prompt, ask.model, ask.effort, ask.worktree, (ask.images_dir, ask.files_dir)))
+        format!("{}{}{}{}", account.command(), name_arg(ask.name), tools_args(ask.tools), background_args(ask.prompt, ask.model, ask.effort, ask.worktree, (ask.images_dir, ask.files_dir)))
     }
 
     fn start_in_background(&self, account: &AccountCfg, cwd: &Path, command: &str) -> anyhow::Result<crate::start::Started> {
