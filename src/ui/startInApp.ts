@@ -2,7 +2,6 @@
 // owns the session. It can't be saved as an account's default or sent to another Mac.
 import { useRef, type RefObject } from 'react';
 import { hideQuick, startInApp } from '../api';
-import { COMPOSE } from '../quickRows';
 import { errorText } from '../report';
 import { writtenFor } from '../skills';
 import type { useStartPicks } from '../useStartChoice';
@@ -30,7 +29,7 @@ export function useAppStart(args: QuickActionsArgs, picks: ReturnType<typeof use
   const problem = () => {
     if (!target || name !== target.name) return `${name} is no longer configured. Choose another destination.`;
     if (args.improve || args.todoIds.length) return 'Choose another destination for this task.';
-    if (!local || (args.newWorktree && args.harnessMakesWorktree)) return `Choose an existing local worktree for ${name}.`;
+    if (!local || args.newWorktree) return `Choose an existing local worktree for ${name}.`;
     if (!account || !target.accounts.includes(account)) return `Choose ${new Intl.ListFormat('en', { type: 'disjunction' }).format(target.accounts)} for ${name}.`;
     if (args.attached.length) return 'Remove attachments to send text only.';
     if (!prompt.trim()) return 'Write a first prompt.';
@@ -46,7 +45,8 @@ export function useAppStart(args: QuickActionsArgs, picks: ReturnType<typeof use
     why,
     pick: () => {
       picks.setPlace({ app: name });
-      args.setActiveKey(COMPOSE);
+      // Let the prompt decide which row leads, including slash completion and history.
+      args.setActiveKey(null);
       args.setError(null);
     },
     launch: async () => {

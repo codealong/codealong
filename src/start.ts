@@ -374,7 +374,7 @@ export function startChoice(
   now = 0,
   lanes: Lane[] = [],
 ): ChosenStart {
-  const { agent, effort, place, newWorktree, resuming = false, sessionModel = null } = picks;
+  const { agent, effort, place, resuming = false, sessionModel = null } = picks;
   const agentNow = agent && isAcceptedAgent(agent, agents, accounts) ? agent : first ? agentId(first, null, groups) : null;
   const { choice, model: chosenModel } = agentNow ? parseAgent(agentNow) : { choice: null, model: null };
   const group = isGroup(choice, groups);
@@ -414,9 +414,6 @@ export function startChoice(
   const tuned = (hasModel || (wantedOffered && takesEffort)) && tunedPlaces.length > 0;
   const places = tuned ? tunedPlaces : allPlaces;
   const placeNow = tuned === candidateTuned ? candidatePlace : pickPlace(places, place, fallbackPlace);
-  const maker = worktreeMaker(accountInfo, placeNow);
-  const codealongMakesWorktree = maker === 'codealong';
-  const makesWorktree = !!maker;
   // A harness whose command line takes a model; Codealong hands it to an adapter the same way.
   const placeTakes = picks.inApp || (!!placeNow && placeTakesModel(placeNow, resuming));
   const takesAModel = placeTakes && ((accountInfo?.models?.length ?? 0) > 0 || (!!chosenModel && !!accountInfo && offersModel(accountInfo, chosenModel)));
@@ -436,10 +433,7 @@ export function startChoice(
     harness,
     places,
     placeNow,
-    makesWorktree,
-    codealongMakesWorktree,
-    inNewWorktree: makesWorktree && newWorktree,
-    isolatesIn: places.find((p) => p.place === placeNow)?.isolatesIn ?? [],
+    ...worktreeForStart(picks, accountInfo, places.find((p) => p.place === placeNow)),
     takesAModel,
     modelNow,
     defaultModel,
@@ -723,6 +717,14 @@ export function worktreeMaker(account: Pick<StartAccount, 'worktree' | 'codealon
   if (!account || !place) return null;
   if (onCommandLine(place) && account.worktree) return 'harness';
   return placeMakesWorktree(place) && account.codealongWorktree ? 'codealong' : null;
+}
+
+/** A local app works in the folder it receives. It cannot promise to leave a busy checkout
+ *  or create a worktree. Keep New worktree pending until an existing folder is picked. */
+function worktreeForStart(picks: StartPicks, account: StartAccount | undefined, place: StartAccount['places'][number] | undefined) {
+  if (picks.inApp) return { makesWorktree: false, codealongMakesWorktree: false, inNewWorktree: picks.newWorktree, isolatesIn: [] };
+  const maker = worktreeMaker(account, place?.place ?? null);
+  return { makesWorktree: !!maker, codealongMakesWorktree: maker === 'codealong', inNewWorktree: !!maker && picks.newWorktree, isolatesIn: place?.isolatesIn ?? [] };
 }
 
 /** What the worktree menu's New worktree says of itself, on hover. */

@@ -58,10 +58,8 @@ export interface QuickBarProps {
   setAdding: Dispatch<SetStateAction<{ name: string; from: string | null; laneId: string | null } | null>>;
   addTurn: RefObject<number>;
   dropAdding: () => void;
-  newWorktree: boolean;
   setNewWorktree: (v: boolean) => void;
   inNewWorktree: boolean;
-  makesWorktree: boolean;
   harnessMakesWorktree: boolean;
   codealongMakesWorktree: boolean;
   isolatesIn: string[];
@@ -126,10 +124,8 @@ export function QuickBar(props: QuickBarProps) {
     setAdding,
     addTurn,
     dropAdding,
-    newWorktree,
     setNewWorktree,
     inNewWorktree,
-    makesWorktree,
     harnessMakesWorktree,
     codealongMakesWorktree,
     isolatesIn,
@@ -176,7 +172,7 @@ export function QuickBar(props: QuickBarProps) {
 
   // Where a pick in the repo menu would start, under the repo's name.
   const startsInRepo = (repoLanes: Lane[]) => {
-    if (newWorktree && makesWorktree) return 'New worktree';
+    if (inNewWorktree) return 'New worktree';
     const l = startLaneIn(repoLanes, false, isolatesIn);
     return l ? `${worktreeName(l)}${l.origin !== 'main' && l.reuse ? `, ${REUSE_STATE[l.reuse].toLowerCase()}` : ''}` : '';
   };
@@ -201,7 +197,7 @@ export function QuickBar(props: QuickBarProps) {
   // that hold other work folded away (quick.ts `repoWorktrees`). Listening makes no worktree.
   const inRepo = repoNow ? repoWorktrees(repoNow.lanes, pinnedWorktrees ?? []) : null;
   const worktreeSections: PickerSection[] = inRepo
-    ? worktreeMenu(inRepo, inRepo.from && !listen ? newWorktreeOption(newWorktreeDetail(harnessMakesWorktree, placeNow, harness, worktreeName(inRepo.from), codealongMakesWorktree), newWorktreeTitle(harnessMakesWorktree, placeNow, harness, codealongMakesWorktree), !harnessMakesWorktree) : null)
+    ? worktreeMenu(inRepo, inRepo.from && !listen && !appStart?.selected ? newWorktreeOption(newWorktreeDetail(harnessMakesWorktree, placeNow, harness, worktreeName(inRepo.from), codealongMakesWorktree), newWorktreeTitle(harnessMakesWorktree, placeNow, harness, codealongMakesWorktree), !harnessMakesWorktree) : null)
     : [];
 
   /** A worktree picked, or a folder typed in the repo menu: added to the project its row says,
@@ -365,7 +361,7 @@ export function QuickBar(props: QuickBarProps) {
       </div>
       {lane && repoNow && !addingNow && (
         <div className="ca-quick-pick">
-          <button type="button" data-picker-trigger className="ca-quick-chip" title={keysIn(`${inNewWorktree ? newWorktreeTitle(true, placeNow, harness, codealongMakesWorktree) : tildePath(lane.path)}\nWorktree (⌘B)`)} aria-haspopup="dialog" aria-expanded={picker === 'worktree'} onClick={() => togglePicker('worktree')}>
+          <button type="button" data-picker-trigger className="ca-quick-chip" title={keysIn(`${inNewWorktree ? (appStart?.selected ? appStart.title : newWorktreeTitle(true, placeNow, harness, codealongMakesWorktree)) : tildePath(lane.path)}\nWorktree (⌘B)`)} aria-haspopup="dialog" aria-expanded={picker === 'worktree'} onClick={() => togglePicker('worktree')}>
             <Icon name={inNewWorktree ? 'plus' : 'branch'} size={14} />
             <span>{inNewWorktree ? 'New worktree' : worktreeName(lane)}</span>
             <Icon name="chevron-down" size={12} />

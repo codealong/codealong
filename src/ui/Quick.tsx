@@ -434,8 +434,7 @@ export function Quick() {
     }
     return suggestedChoice(suggestedAgent, accounts, models, efforts, usage, pick, agents, first, picks, () => undefined, routingGroups, now, allLanes, only, projectGroup);
   };
-  const makesWorktree = harnessMakesWorktree && !lane?.startsChats;
-  const inNewWorktree = newWorktreePicked && makesWorktree;
+  const inNewWorktree = newWorktreePicked && !lane?.startsChats;
   const startLane = inNewWorktree && repoNow ? (startLaneIn(repoNow.lanes, true) ?? lane) : lane;
 
   /* ---- What for ---- */
@@ -677,7 +676,7 @@ export function Quick() {
     writeStored(DRAFT_KEY, draftCodec, listen ? draft : nextDraft(fullPrompt, todoIds, draft, improve?.shots));
   }, [fullPrompt, todoIds, draft, improve, listen]);
   const firstFound = asSearch && !inSendTo ? (keys.find((k) => k !== 'sendto' && k !== COMPOSE) ?? keys[0]) : keys[0];
-  const active = activeKey && keys.includes(activeKey) ? activeKey : (startLeads || startPicks.appName) && !inSendTo ? COMPOSE : firstFound;
+  const active = activeKey && keys.includes(activeKey) ? activeKey : (startLeads || (query && startPicks.appName)) && !inSendTo ? COMPOSE : firstFound;
 
   useEffect(() => {
     scrolledByYou.current = false;
@@ -1149,10 +1148,8 @@ export function Quick() {
             setAdding={setAdding}
             addTurn={addTurn}
             dropAdding={dropAdding}
-            newWorktree={newWorktree}
             setNewWorktree={setNewWorktree}
             inNewWorktree={inNewWorktree}
-            makesWorktree={makesWorktree}
             harnessMakesWorktree={harnessMakesWorktree}
             codealongMakesWorktree={codealongMakesWorktree}
             isolatesIn={isolatesIn}

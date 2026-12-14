@@ -137,15 +137,20 @@ function did(): string[] {
 }
 
 const atlasBoard = (accounts = ['northwind']) => board({ apps: { ...board().apps, sessionTarget: { name: 'Atlas Desktop', accounts } } });
-const atlasOption = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.ca-picker-foot [role=radio]')).find((b) => b.textContent === 'Atlas Desktop');
+const footOption = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('.ca-picker-foot [role=radio]')).find((b) => b.textContent === label);
+const atlasOption = () => footOption('Atlas Desktop');
 const menuOption = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('.ca-picker-opt')).find((b) => b.querySelector('.ca-picker-title')?.textContent === label)!;
 const destination = () => document.querySelector('.ca-quick-chip-place')?.textContent;
+const refocused = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 async function pickAtlas() {
   await key('Cmd+O');
   act(() => atlasOption()!.click());
   await key('Cmd+O');
+  await refocused();
 }
 
+const atlasStart = (laneId = APP, account = 'northwind', model: string | null = null, effort: string | null = null) =>
+  `start_in_app ${JSON.stringify({ request: { target: 'Atlas Desktop', laneId, account, model, effort, prompt: PROMPT } })}`;
 const HIDE = 'hide_quick {}';
 const showSession = (laneId: string, key: string) => `show_main ${JSON.stringify({ reveal: { kind: 'session', laneId, key } })}`;
 const answer = (key: string) => `show_waiting ${JSON.stringify({ context: { key, rename: false } })}`;
@@ -419,11 +424,11 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     expect(destination()).toBe('Background');
     await key('Right');
     await key('Cmd+O');
-    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    await refocused();
     expect(document.activeElement === box()).toBe(true);
     engine.answer('start_in_app', () => Promise.reject('Start cancelled.'));
     const [, calls] = await key('Enter');
-    expect(calls.slice(0, 2)).toEqual([HIDE, `start_in_app ${JSON.stringify({ request: { target: 'Atlas Desktop', laneId: APP, account: 'northwind', model: null, effort: null, prompt: PROMPT } })}`]);
+    expect(calls.slice(0, 2)).toEqual([HIDE, atlasStart()]);
     expect(calls.some((c) => c.startsWith('start_from_quick'))).toBe(false);
     expect([box().value, destination()]).toEqual([PROMPT, 'Atlas Desktop']);
     await open({ keep: true }, board());
@@ -450,7 +455,7 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     expect(destination()).toBe('Atlas Desktop');
     engine.answer('start_in_app', null);
     const [, calls] = await key('Cmd+Enter');
-    expect(calls).toEqual([HIDE, `start_in_app ${JSON.stringify({ request: { target: 'Atlas Desktop', laneId: APP, account: 'atlas', model: null, effort: null, prompt: PROMPT } })}`]);
+    expect(calls).toEqual([HIDE, atlasStart(APP, 'atlas')]);
   });
 
   it('carries the chosen model and effort to the app when starting from the row', async () => {
@@ -460,8 +465,7 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     await write(PROMPT);
     await key('Cmd+L');
     act(() => atlasOption()!.click());
-    const high = Array.from(document.querySelectorAll<HTMLButtonElement>('.ca-picker-foot [role=radio]')).find((b) => b.textContent === 'High');
-    act(() => high!.click());
+    act(() => footOption('High')!.click());
     act(() => menuOption('Sonnet').click());
     engine.answer('start_in_app', null);
     const row = document.querySelector<HTMLElement>('.ca-quick-compose')!;
@@ -470,7 +474,7 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
       row.click();
     });
     await settle();
-    expect(did()).toEqual([HIDE, `start_in_app ${JSON.stringify({ request: { target: 'Atlas Desktop', laneId: APP, account: 'northwind', model: 'sonnet', effort: 'high', prompt: PROMPT } })}`]);
+    expect(did()).toEqual([HIDE, atlasStart(APP, 'northwind', 'sonnet', 'high')]);
   });
 
   it('keeps an app start text-only and in an existing local worktree', async () => {
@@ -482,18 +486,51 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     expect(document.querySelector('.ca-quick-compose')?.textContent).toContain('Remove attachments');
     expect(document.querySelector('.ca-quick-compose')?.textContent).not.toContain('a file path');
     expect(await key('Cmd+Enter')).toEqual([true, []]);
-    const options = { ...OPTIONS, accounts: [{ ...OPTIONS.accounts[0], worktree: true }] };
-    await panel({ board: on, options });
-    await write(PROMPT);
-    await pickAtlas();
-    await key('Cmd+B');
-    act(() => menuOption('New worktree').click());
-    expect(document.querySelector('.ca-quick-compose')?.textContent).toContain('Choose an existing local worktree');
-    expect(await key('Cmd+Enter')).toEqual([true, []]);
-    expect([box().value, destination()]).toEqual([PROMPT, 'Atlas Desktop']);
     await panel({ board: withMini({ apps: on.apps }), devices: mini(), open: { laneId: MINI_APP } });
     await key('Cmd+O');
     expect(atlasOption()).toBeUndefined();
+  });
+
+  it('keeps New worktree pending until an existing checkout is picked for the app, regardless of the native default', async () => {
+    setPlatform(platform);
+    for (const chosen of ['terminal', 'claude-app'] as const) {
+      const account = fx.startAccount({ name: 'northwind', chosen, worktree: true, places: [{ place: chosen, label: chosen }, { place: 'background', label: 'Background' }] });
+      await panel({ board: atlasBoard(), options: { ...OPTIONS, accounts: [account] } });
+      await write(PROMPT);
+      await key('Cmd+O');
+      act(() => footOption('Background')!.click());
+      await key('Cmd+B');
+      act(() => menuOption('New worktree').click());
+      await pickAtlas();
+      expect(document.querySelector('.ca-quick-compose')?.textContent, chosen).toContain('Choose an existing local worktree');
+      expect(document.querySelector('.ca-quick-bar')?.textContent, chosen).toContain('New worktree');
+      expect(await key('Cmd+Enter'), chosen).toEqual([true, []]);
+      expect([box().value, destination()]).toEqual([PROMPT, 'Atlas Desktop']);
+      await key('Cmd+B');
+      act(() => menuOption('main').click());
+      engine.answer('start_in_app', null);
+      expect(await key('Cmd+Enter'), chosen).toEqual([true, [HIDE, atlasStart()]]);
+    }
+  });
+
+  it('picks a free worktree for an app even when the usual destination isolates work on main', async () => {
+    setPlatform(platform);
+    const on = atlasBoard();
+    const main = { ...on.lanes[0], reuse: 'open' as const };
+    const spare = fx.lane({ id: '/r/northwind/app-spare', project: main.project, repo: main.repo, repoSlug: main.repoSlug, reuse: 'free' });
+    const account = fx.startAccount({ name: 'northwind', places: [{ place: 'background', label: 'Background', isolatesIn: [main.path] }], chosen: 'background' });
+    await panel({ board: { ...on, lanes: [main, spare] }, options: { ...OPTIONS, accounts: [account] } });
+    await write(PROMPT);
+    await pickAtlas();
+    engine.answer('start_in_app', null);
+    expect(await key('Cmd+Enter')).toEqual([true, [HIDE, atlasStart(spare.id)]]);
+  });
+
+  it('keeps ↑ for history in an empty prompt after picking an app', async () => {
+    setPlatform(platform);
+    await panel({ board: atlasBoard(), history: [PROMPT] });
+    await pickAtlas();
+    expect([await key('Up'), box().value]).toEqual([[true, []], PROMPT]);
   });
 
   it('keeps a delayed rejection out of another project and lets that opening start on its own', async () => {
@@ -675,10 +712,14 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     // In a repo of its own: a list of skills is kept a while by the folders it's of (useSkills.ts).
     const tools = fx.lane({ id: '/r/northwind/tools', project: 'Northwind', repo: 'tools', repoSlug: 'northwind/tools', origin: 'main' });
     for (const chord of ['Tab', 'Enter']) {
-      await panel({ board: board({ lanes: [tools] }), skills: { folder: tools.path, skills: [deploy] } });
-      await write('/dep');
-      expect([rows().length, selected() === rows()[0], selected() === COMPOSE], chord).toEqual([2, true, false]);
-      expect([await key(chord), box().value, selected()], chord).toEqual([[true, []], '/deploy ', COMPOSE]);
+      for (const app of [false, true]) {
+        await panel({ board: { ...(app ? atlasBoard() : board()), lanes: [tools] }, skills: { folder: tools.path, skills: [deploy] } });
+        if (app && chord === 'Tab') await pickAtlas();
+        await write('/dep');
+        if (app && chord === 'Enter') await pickAtlas();
+        expect([rows().length, selected() === rows()[0], selected() === COMPOSE], chord).toEqual([2, true, false]);
+        expect([await key(chord), box().value, selected()], chord).toEqual([[true, []], '/deploy ', COMPOSE]);
+      }
     }
   });
 
