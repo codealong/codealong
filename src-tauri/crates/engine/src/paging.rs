@@ -268,7 +268,10 @@ fn grant_for(paging: &PagingCfg, s: &Session, board: &Board, dir: &Path) -> Resu
         let runs = schedules::load_runs_in(dir)?;
         for grant in grants {
             let Some(id) = grant.strip_prefix("schedule:").or_else(|| s.bot.as_ref().map(|b| b.id.as_str())) else { continue };
-            if runs.of.get(id).and_then(|t| t.confirmed_start.as_ref()) == Some(&s.key) {
+            let Some(track) = runs.of.get(id) else { continue };
+            let Some(start) = &track.confirmed_start else { continue };
+            if start == &s.key || (grant.starts_with("bot:") && track.thread.as_ref() == Some(&s.key)
+                && crate::origins::current_checked_at(&dir.join("origins.json"))?.confirmed_copy(start, &s.key)) {
                 return Ok(grant.clone());
             }
         }
@@ -440,6 +443,55 @@ mod tests {
         assert_eq!(runs.of["daily"].thread.as_deref(), Some(KEY));
         store::save(&dir.join("schedule-runs.json"), &runs).unwrap();
         assert!(plan(&cfg, &b, &dir, KEY, None).is_err());
+    }
+
+    #[test]
+    fn bot_grant_follows_only_confirmed_resumes_that_took_over() {
+        use crate::origins::{Entry, MovePhase, Store};
+        use schedules::{Runs, Track};
+        let dir = scratch("page-resume");
+        let middle = "claude:atlas:birch";
+        let current = "claude:atlas:ash";
+        let caller = board(Session {
+            bot: Some(SessionBot { id: "night".into(), slug: "nightly".into(), current: true, ..SessionBot::default() }),
+            ..session(current)
+        });
+        let track = |start: Option<&str>, thread: &str| {
+            let t = Track { confirmed_start: start.map(String::from), thread: Some(thread.into()), ..Track::default() };
+            let runs = Runs { of: [("night".into(), t)].into(), ..Runs::default() };
+            store::save(&dir.join("schedule-runs.json"), &runs).unwrap();
+        };
+        let allowed = |origins: &Store| {
+            store::save(&dir.join("origins.json"), origins).unwrap();
+            plan(&settings("bot:nightly"), &caller, &dir, current, None).is_ok()
+        };
+        let copies = |middle: &str| {
+            let mut origins = Store::default();
+            for (from, to, at) in [(KEY, middle, 1), (middle, current, 2)] {
+                origins.sessions.insert(to.into(), Entry { from: from.into(), how: crate::model::OriginHow::Fork, at, helper: false, report: false, known: true });
+                origins.record_move_with(from, to, at, None, Some(false));
+            }
+            origins
+        };
+        let mut origins = copies(middle);
+        track(None, current);
+        assert!(!allowed(&origins));
+        track(Some(KEY), middle);
+        assert!(!allowed(&origins));
+        track(Some(KEY), current);
+        assert!(allowed(&origins));
+        assert!(plan(&settings(KEY), &caller, &dir, current, None).is_err());
+        assert!(!allowed(&copies("claude:other:birch")));
+        origins.sessions.get_mut(middle).unwrap().known = false;
+        assert!(!allowed(&origins));
+        origins.sessions.get_mut(middle).unwrap().known = true;
+        origins.chains[0].legs[1].escalates = Some(true);
+        assert!(!allowed(&origins));
+        origins.chains[0].legs[1].escalates = Some(false);
+        origins.chains[0].legs[1].phase = MovePhase::Launching;
+        assert!(!allowed(&origins));
+        origins.chains.clear();
+        assert!(!allowed(&origins));
     }
 
     #[test]

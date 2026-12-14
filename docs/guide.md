@@ -4782,8 +4782,10 @@ allow = ["bot:nightly", "schedule:s-daily", "claude:atlas:oak"]
 
 Use a full session key from `codealong sessions`, a bot's slug from `codealong bot list`, or
 a schedule's full id from `codealong schedule list`. Bot and schedule grants cover the latest
-session they started with a confirmed key. For an existing session started before this version,
-or a terminal whose key was inferred later, use its full session key. Pausing a bot or schedule
+session they started with a confirmed key. If a bot resumes as a copy, its grant follows a
+confirmed handover on the same account without an increase in permissions. A separate fork
+gets no grant. For a session started before paging was available, or a terminal whose key
+was inferred later, use its full session key. Pausing a bot or schedule
 suspends its grant. Helpers need their own permission. A page needs a live local session
 Codealong can identify by process. For hosted sessions the agent must run the command directly
 and its harness must record the call. Archived or snoozed sessions can't page. Ask the agent

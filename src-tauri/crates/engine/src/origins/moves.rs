@@ -1060,6 +1060,22 @@ impl Store {
             .max_by_key(|c| c.legs.last().map_or(0, |l| l.at))
     }
 
+    /// A background resume can replace a session with a copy. A grant can follow it only
+    /// when every copy's launcher named its key and ownership actually changed hands.
+    /// Neither a fork alone nor a pending start matched by time proves both.
+    pub(crate) fn confirmed_copy(&self, start: &str, current: &str) -> bool {
+        let Some(chain) = self.latest_chain_for(start) else { return false };
+        let legs = &chain.legs;
+        legs.first().is_some_and(|l| l.key == start)
+            && legs.last().is_some_and(|l| l.key == current)
+            && legs.iter().all(|l| l.phase.is_committed() && !l.unpersisted && !self.deferred_sources.contains(&l.key))
+            && legs.windows(2).all(|pair| {
+                let (from, copy) = (&pair[0].key, &pair[1]);
+                copy.escalates == Some(false) && !is_move(from, &copy.key)
+                    && self.sessions.get(&copy.key).is_some_and(|e| e.known && e.how == OriginHow::Fork && e.from == *from)
+            })
+    }
+
     /// Most recent prior leg on `account` in `key`'s move chain that still satisfies `exists`
     /// (with its `seen_through` watermark), for returning to an earlier provider/account leg.
     #[cfg(test)]
