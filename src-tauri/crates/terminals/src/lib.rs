@@ -1593,6 +1593,11 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
         }
         let now = Instant::now();
         watchers.retain(|_, until| *until > now);
+        // A password being read shows in the cursor (`Caret::password`): libghostty-vt leaves
+        // telling that to whoever has the pty, as Ghostty's own terminal does from it.
+        if !watchers.is_empty() && screen.set_echo_off(running && master.echo_off()) {
+            dirty = true;
+        }
         if !watchers.is_empty() && (dirty || full) && last_frame.elapsed() >= FRAME_EVERY && !screen.held(now) {
             if let Some(f) = screen.frame(id, full) {
                 if let Some(hook) = FRAMES.get() {

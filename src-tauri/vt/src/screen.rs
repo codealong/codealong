@@ -415,6 +415,8 @@ pub struct Screen {
     hold: Rc<Cell<Option<Instant>>>,
     /// On macOS, Option-typed characters consume Alt (Ghostty's `macos-option-as-alt` off).
     option_consumes_alt: bool,
+    /// Its terminal reads a password (`echo_off`), which only whoever has its pty can tell.
+    echo_off: bool,
 }
 
 impl Screen {
@@ -489,7 +491,14 @@ impl Screen {
             around: None,
             hold,
             option_consumes_alt,
+            echo_off: false,
         })
+    }
+
+    /// Its terminal reads with echo off, or doesn't any more: the next frame's cursor says it's a
+    /// password (`Caret::password`). Whether that's news, for the frame to be sent.
+    pub fn set_echo_off(&mut self, off: bool) -> bool {
+        std::mem::replace(&mut self.echo_off, off) != off
     }
 
     /// What the program printed.
@@ -969,6 +978,7 @@ impl Screen {
     /// as ← at a prompt moves it, leaves the rows clean and still makes a frame). `id` is the
     /// terminal's.
     pub fn frame(&mut self, id: &str, full: bool) -> Option<Frame> {
+        let echo_off = self.echo_off;
         let Screen { term, render, rows, cells, .. } = self;
         let snap = render.update(term).ok()?;
         if full {
@@ -989,7 +999,7 @@ impl Screen {
                 },
                 blink: c.blinking,
                 color: colors.cursor.map(hex_of),
-                password: c.password_input,
+                password: c.password_input || echo_off,
             })
         });
         let scroll = term.scrollbar().map(|s| Scroll { total: s.total, offset: s.offset, len: s.len }).unwrap_or_default();
@@ -1229,6 +1239,21 @@ mod tests {
         assert!(s.frame("t", false).is_none(), "and then nothing until something does");
         s.feed(b"\x1b[?25l");
         assert_eq!(s.frame("t", false).expect("hidden").cursor, None);
+    }
+
+    /// A password read with the echo off makes a frame of its own, its cursor saying so.
+    #[test]
+    fn a_password_read_is_said_by_the_cursor() {
+        let (mut s, _) = screen();
+        s.feed(b"Passphrase: ");
+        assert_eq!(s.frame("t", true).unwrap().cursor.map(|c| c.password), Some(false));
+        assert!(s.set_echo_off(true), "news");
+        assert!(!s.set_echo_off(true), "and then not");
+        let reading = s.frame("t", false).expect("a frame for it");
+        assert!(reading.lines.is_empty());
+        assert_eq!(reading.cursor.map(|c| c.password), Some(true));
+        s.set_echo_off(false);
+        assert_eq!(s.frame("t", false).expect("read").cursor.map(|c| c.password), Some(false));
     }
 
     #[test]
