@@ -47,6 +47,10 @@ impl Master {
         match self.0 {}
     }
 
+    pub fn echo_off(&self) -> bool {
+        match self.0 {}
+    }
+
     pub fn to_hand_over(&self) -> Option<Fd> {
         match self.0 {}
     }

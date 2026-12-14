@@ -113,6 +113,20 @@ impl Master {
         }
     }
 
+    /// The terminal reads whole lines without echoing them: a password is being typed, by the
+    /// test Ghostty's own terminal makes (a shell editing its line reads keys one by one). False
+    /// when the terminal is gone.
+    pub fn echo_off(&self) -> bool {
+        let mut t = std::mem::MaybeUninit::<libc::termios>::uninit();
+        // SAFETY: tcgetattr only fills in the termios we pass, and on success all of it.
+        if unsafe { libc::tcgetattr(self.0.as_raw_fd(), t.as_mut_ptr()) } != 0 {
+            return false;
+        }
+        // SAFETY: filled in by tcgetattr, which succeeded.
+        let flags = unsafe { t.assume_init() }.c_lflag;
+        flags & libc::ICANON != 0 && flags & libc::ECHO == 0
+    }
+
     /// The process group in front on the terminal: the shell's own at its prompt, a program's while
     /// it runs one. None when the terminal is gone.
     pub fn foreground(&self) -> Option<u32> {
@@ -456,6 +470,21 @@ mod tests {
             }
         }
         assert_eq!(got, 240);
+    }
+
+    /// A program reading a password turns the terminal's echo off while it reads, and on after.
+    #[test]
+    fn a_password_read_turns_the_echo_off_till_its_read() {
+        let size = Size { cols: 80, rows: 24, cell_width: 8, cell_height: 16 };
+        let args = vec!["-c".to_string(), "stty -echo; echo reading; read _; stty echo; echo read; sleep 1".to_string()];
+        let env = env();
+        let mut pty = Pty::open(&Spawn { program: Path::new("/bin/sh"), arg0: "sh", args: &args, cwd: Path::new("/"), env: &env }, size).unwrap();
+        assert!(read_until(&pty.master, "reading", Duration::from_secs(5)).contains("reading"));
+        assert!(pty.master.echo_off(), "it reads with echo off");
+        pty.master.try_clone().unwrap().write_all(b"kestrel\n").unwrap();
+        assert!(read_until(&pty.master, "read\r", Duration::from_secs(5)).contains("read"));
+        assert!(!pty.master.echo_off(), "and on again after");
+        let _ = pty.child.wait();
     }
 
     #[test]
