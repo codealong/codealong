@@ -249,6 +249,8 @@ export interface FileCan {
   /** Opens your terminal app (`[apps] terminal`, when it isn't Codealong) at the folder, or at a
    *  file's parent folder. */
   terminal?: { name: string; run: () => void };
+  /** For a picture: puts it on the clipboard as one, to paste into a message or another app. */
+  copyImage?: () => void;
 }
 
 /** A file's menu, wherever a conversation names one (Markdown.tsx `PathCode`, `FileLink`). A
@@ -261,7 +263,15 @@ export function fileMenu(path: string, kind: PathKind, can: FileCan): MenuSpec {
     ...(can.terminal ? [{ label: kind === 'file' ? `Open folder in ${can.terminal.name}` : `Open in ${can.terminal.name}`, run: can.terminal.run }] : []),
   ];
   const copy = copyItem('Copy path', path, 'path', can.report);
-  return sections([...preview, ...open, { label: `Open in ${can.editor.name}`, run: can.edit }, { label: 'Reveal in Finder', run: can.reveal }], terminals, copy ? [copy] : []);
+  const copies: MenuAction[] = [...(can.copyImage ? [{ label: 'Copy image', run: can.copyImage }] : []), ...(copy ? [copy] : [])];
+  return sections([...preview, ...open, { label: `Open in ${can.editor.name}`, run: can.edit }, { label: 'Reveal in Finder', run: can.reveal }], terminals, copies);
+}
+
+/** A kept picture's menu (DescriptionEditor.tsx `KeptImage`: one pasted into a prompt or a
+ *  todo): Open does what a click does, and Copy image puts the picture on the clipboard. It's
+ *  Codealong's own copy, so it has no path worth copying or folder worth showing. */
+export function keptImageMenu(can: { open: () => void; copy: () => void }): MenuSpec {
+  return sections([{ label: 'Open', run: can.open }], [{ label: 'Copy image', run: can.copy }]);
 }
 
 /** A web link's menu, wherever a window shows one (Markdown.tsx `Link`, a session's pages in its

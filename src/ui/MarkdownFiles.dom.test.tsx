@@ -151,6 +151,65 @@ describe('local file links, images and Markdown previews', () => {
     view.unmount();
   });
 
+  it('copies a picture as a picture from its right-click: one an agent wrote, sent or you pasted', async () => {
+    const LOCAL = '/Users/me/projects/atlas/shot.png';
+    const SENT = '/Users/me/projects/atlas/sent.jpg';
+    const KEPT = '0123456789abcdef.png';
+    engine.answer('sent_files', (args: Record<string, unknown>) => (args.paths as string[]).map(() => 'here'));
+    engine.answer('your_editor', () => ({ id: 'zed', name: 'Zed' }));
+    engine.answer('your_terminal', () => ({ id: 'codealong', name: 'Codealong' }));
+    let shown: contextMenu.MenuSpec = [];
+    const spy = vi.spyOn(contextMenu, 'showContextMenu').mockImplementation(async (spec) => {
+      shown = spec;
+    });
+    const labels = () => shown.map((i) => (i === 'separator' ? '-' : i.label));
+    const pick = (label: string) => shown.find((i): i is contextMenu.MenuAction => i !== 'separator' && !('items' in i) && i.label === label)!.run();
+    const message = vi.fn();
+    const rightClick = (el: Element) => act(() => el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+
+    try {
+      // The pictures' own menus, not the message's they're in.
+      const view = mount(
+        <div onContextMenu={message}>
+          <Markdown text={`![shot](${LOCAL})\n\n![pasted](images/${KEPT})`} />
+          <SentFiles sent={{ files: [SENT], caption: '' }} at={3} />
+        </div>,
+      );
+      await settle();
+      await settle();
+      const [local, kept, sent] = ['.ca-md-img .ca-desc-img', '.ca-desc-img:not(.ca-md-img .ca-desc-img)', '.ca-thread-sentbox.is-image'].map((q) => view.el.querySelector(q)!);
+
+      rightClick(local);
+      await settle();
+      expect(labels()).toEqual(['Open', 'Open in Zed', 'Reveal in Finder', '-', 'New terminal in Codealong', '-', 'Copy image', 'Copy path']);
+      pick('Copy image');
+      rightClick(sent);
+      await settle();
+      expect(labels()).toContain('Copy image');
+      pick('Copy image');
+      rightClick(kept);
+      await settle();
+      expect(labels()).toEqual(['Open', '-', 'Copy image']);
+      pick('Copy image');
+      await settle();
+      expect(engine.sent('copy_image')).toEqual([{ path: LOCAL }, { path: SENT }, { path: `images/${KEPT}` }]);
+      expect(message).not.toHaveBeenCalled();
+
+      // A copy that fails says why beside the picture.
+      engine.answer('copy_image', () => {
+        throw new Error('The clipboard didn’t take the picture.');
+      });
+      rightClick(kept);
+      await settle();
+      pick('Copy image');
+      await settle();
+      expect(view.el.querySelector('.ca-md-file-why')?.textContent).toBe('The clipboard didn’t take the picture.');
+      view.unmount();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('offers Codealong and external terminal options when right-clicking a file or folder path', async () => {
     const FOLDER = '~/projects/atlas';
     const FILE = '/Users/me/projects/atlas/README.md';

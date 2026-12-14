@@ -141,6 +141,33 @@ pub fn copy_clipboard(text: &str) -> anyhow::Result<()> {
     }
 }
 
+/// Puts a picture file on the OS clipboard as a picture, for an image's Copy image: AppKit's
+/// pasteboard on macOS (macos.rs `pasteboard_image`), `wl-copy` or `xclip` on Linux, and .NET's
+/// clipboard through PowerShell on Windows.
+pub fn copy_image(path: &std::path::Path) -> anyhow::Result<()> {
+    let timeout = std::time::Duration::from_secs(10);
+    let file = path.to_string_lossy();
+    match super::current() {
+        super::Os::MacOs => pasteboard_image(path),
+        super::Os::Linux => {
+            let mime = crate::util::media_mime(path).filter(|m| m.starts_with("image/")).ok_or_else(|| anyhow::anyhow!("{} isn't a picture.", path.display()))?;
+            // Each stays behind to hand the picture to whatever pastes it, holding on to the
+            // output it was given: sent nowhere, the run ends once it has the picture.
+            let script = if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                r#"exec wl-copy --type "$1" < "$2" > /dev/null 2>&1"#
+            } else {
+                r#"exec xclip -selection clipboard -t "$1" -i "$2" > /dev/null 2>&1"#
+            };
+            crate::procs::run("sh", &["-c", script, "sh", mime, &file], None, timeout).map(|_| ())
+        }
+        super::Os::Windows => {
+            // In single quotes PowerShell takes everything as written but a quote, which is doubled.
+            let script = format!("Add-Type -AssemblyName System.Windows.Forms, System.Drawing; [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile('{}'))", file.replace('\'', "''"));
+            crate::procs::run("powershell.exe", &["-NoProfile", "-STA", "-Command", &script], None, timeout).map(|_| ())
+        }
+    }
+}
+
 /// An environment variable launchd gives GUI apps on macOS (`launchctl getenv`); None elsewhere.
 pub fn launchd_env(name: &str) -> Option<String> {
     if !super::is_macos() {
@@ -218,6 +245,30 @@ mod common_tests {
         let seen = seen.borrow();
         assert_eq!(seen[0], ("/usr/bin/pbcopy".into(), vec![], "hello mac".into()));
         assert_eq!(seen[1], ("clip.exe".into(), vec![], "hello win".into()));
+    }
+
+    #[test]
+    fn copy_image_routes_by_os() {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = seen.clone();
+        crate::procs::stand_in::set(Some(Box::new(move |program, args, _, _| {
+            log.borrow_mut().push((program.to_string(), args.iter().map(|s| s.to_string()).collect::<Vec<_>>()));
+            Ok(String::new())
+        })));
+        let shot = std::path::Path::new("/home/me/atlas/it's a shot.JPG");
+        as_if(Os::Linux, || copy_image(shot)).unwrap();
+        as_if(Os::Windows, || copy_image(shot)).unwrap();
+        // Only a picture is offered to the clipboard as one; nothing is run for anything else.
+        let notes = as_if(Os::Linux, || copy_image(std::path::Path::new("/home/me/atlas/notes.txt"))).unwrap_err();
+        crate::procs::stand_in::set(None);
+        assert_eq!(notes.to_string(), "/home/me/atlas/notes.txt isn't a picture.");
+        let seen = seen.borrow();
+        assert_eq!(seen.len(), 2);
+        // Wayland's or X's, whichever this desktop has: the picture's type and file go as arguments.
+        assert_eq!(seen[0].0, "sh");
+        assert_eq!(seen[0].1[2..], ["sh", "image/jpeg", "/home/me/atlas/it's a shot.JPG"]);
+        assert_eq!(seen[1].0, "powershell.exe");
+        assert!(seen[1].1[3].ends_with("FromFile('/home/me/atlas/it''s a shot.JPG'))"), "{}", seen[1].1[3]);
     }
 
     #[test]

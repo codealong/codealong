@@ -191,6 +191,7 @@ export interface AppCommands {
   board_answer: { args: { id: number; result: JsonValue; error?: string | null }; result: void };
   check_for_updates: { args: Record<string, never>; result: void };
   chrome_profiles: { args: Record<string, never>; result: Array<ChromeProfile> };
+  copy_image: { args: { path: string }; result: void };
   desktop_feed: { args: Record<string, never>; result: DesktopFeed | null };
   desktop_hover: { args: { on: boolean }; result: void };
   desktop_pins: { args: Record<string, never>; result: Array<DesktopPinned> };

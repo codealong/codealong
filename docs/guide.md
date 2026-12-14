@@ -1017,7 +1017,9 @@ Codealong, drawn as a reply is, with Open in your editor, Open, Reveal in Finder
 its top (its right-click menu has Preview first); one in Desktop, Documents or Downloads waits for
 Show file. An image a reply draws from your Mac (`![chart](/tmp/chart.png)`, or a `file://` one)
 shows in place as an image sent you does: one in those folders waits for Show image, a click opens
-it, and a session on another machine says it's there. A Markdown file named any other way opens in the app macOS has for `.md`
+it, and a session on another machine says it's there. Right-click an image shown in place, one a
+reply draws, one sent you or one in a prompt or a todo, for Copy image, which puts the picture itself
+on the clipboard (as PNG and TIFF on a Mac) to paste into a message, a document or another session. A Markdown file named any other way opens in the app macOS has for `.md`
 files: to have a click open it in your editor, choose it in the Finder's Get Info › Open with and
 Change All, or right-click and use Open in. A prompt shows the images you sent with it in place, whether you sent them from
 Codealong, pasted them into the session's terminal or attached them in the Claude or Codex app;

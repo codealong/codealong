@@ -105,8 +105,72 @@ pub fn screen_locked() -> bool {
     locked.is_some_and(|v| unsafe { msg_send![&*v, boolValue] })
 }
 
+/// Puts a picture file on the pasteboard as PNG and TIFF, which whatever takes a pasted picture
+/// reads one of (Claude Code's paste in a terminal asks for PNG). Whatever AppKit reads goes:
+/// JPEG, GIF, HEIC, WebP, as its first frame.
+pub fn pasteboard_image(path: &std::path::Path) -> anyhow::Result<()> {
+    picture_onto(&objc2_app_kit::NSPasteboard::generalPasteboard(), path)
+}
+
+/// `pasteboard_image` onto any pasteboard: a test's own, so it leaves yours alone.
+fn picture_onto(board: &objc2_app_kit::NSPasteboard, path: &std::path::Path) -> anyhow::Result<()> {
+    use objc2::AllocAnyThread;
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSPasteboardTypePNG, NSPasteboardTypeTIFF};
+    use objc2_foundation::{NSArray, NSDictionary, NSString};
+    let image = NSImage::initWithContentsOfFile(NSImage::alloc(), &NSString::from_str(&path.to_string_lossy()));
+    let tiff = image.and_then(|i| i.TIFFRepresentation()).ok_or_else(|| anyhow::anyhow!("{} isn't a picture macOS can read.", path.display()))?;
+    // SAFETY: an empty dictionary is a valid set of properties (none).
+    let png = NSBitmapImageRep::imageRepWithData(&tiff).and_then(|rep| unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) });
+    // SAFETY: AppKit's constants, there for as long as the process.
+    let (png_type, tiff_type) = unsafe { (NSPasteboardTypePNG, NSPasteboardTypeTIFF) };
+    let mut items = vec![(tiff_type, tiff)];
+    if let Some(png) = png {
+        items.insert(0, (png_type, png));
+    }
+    let types: Vec<&NSString> = items.iter().map(|(t, _)| *t).collect();
+    // SAFETY: the types are AppKit's own and there's no owner to be asked for them later: each
+    // one's data is set here.
+    unsafe { board.declareTypes_owner(&NSArray::from_slice(&types), None) };
+    if !items.iter().all(|(t, data)| board.setData_forType(Some(data), t)) {
+        anyhow::bail!("The clipboard didn't take the picture.");
+    }
+    Ok(())
+}
+
 /// Fills `buf` with random bytes from the kernel.
 pub fn random_bytes(buf: &mut [u8]) {
     // SAFETY: it writes the length it's given into the buffer.
     unsafe { libc::arc4random_buf(buf.as_mut_ptr().cast(), buf.len()) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeTIFF};
+
+    /// A picture one pixel square, as a PNG file holds it.
+    const PIXEL: [u8; 70] = [
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68,
+        65, 84, 120, 218, 99, 100, 248, 207, 80, 15, 0, 3, 134, 1, 128, 90, 52, 125, 107, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+
+    #[test]
+    fn a_picture_goes_on_the_pasteboard_as_png_and_tiff() {
+        let dir = crate::fixtures::scratch("pasteboard");
+        let (shot, notes) = (dir.join("shot.png"), dir.join("notes.png"));
+        std::fs::write(&shot, PIXEL).unwrap();
+        std::fs::write(&notes, "not a picture").unwrap();
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        let wrote = picture_onto(&board, &shot);
+        // SAFETY: AppKit's constants.
+        let (png, tiff) = unsafe { (NSPasteboardTypePNG, NSPasteboardTypeTIFF) };
+        let read = (board.dataForType(png).map(|d| d.to_vec()), board.dataForType(tiff).is_some());
+        let refused = picture_onto(&board, &notes);
+        // SAFETY: a pasteboard of the test's own, which nothing uses after this.
+        let _: () = unsafe { objc2::msg_send![&*board, releaseGlobally] };
+        wrote.unwrap();
+        assert!(read.0.is_some_and(|png| png.starts_with(&PIXEL[..8])), "PNG on the pasteboard");
+        assert!(read.1, "TIFF on the pasteboard");
+        assert!(refused.unwrap_err().to_string().ends_with("notes.png isn't a picture macOS can read."));
+    }
 }

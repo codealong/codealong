@@ -62,6 +62,11 @@ pub fn user_initiated_thread() {
 /// Windows has no App Nap.
 pub fn no_app_nap() {}
 
+/// Windows has no AppKit: a picture goes on its clipboard through PowerShell (mod.rs `copy_image`).
+pub fn pasteboard_image(_: &std::path::Path) -> anyhow::Result<()> {
+    Err(crate::os::only_on_macos("AppKit's pasteboard"))
+}
+
 /// Whether the workstation is locked: then the desktop that takes input is the sign-in screen's,
 /// which a program of yours can't open.
 pub fn screen_locked() -> bool {
