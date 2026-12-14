@@ -4,7 +4,8 @@
 // row that leads, and that row is selected but not scrolled to. A row you choose with the keys,
 // and a list that starts afresh as what's typed changes, are still brought into view; and until
 // you scroll, the selected row is kept in view whatever changes it, as when the row you'd chosen
-// goes and the one that leads, out of view, takes its place.
+// goes and the one that leads, out of view, takes its place. A row the pointer picks after you
+// scroll doesn't end your scroll: when it goes, the list stays where you scrolled it.
 // @fixture-run: scripts/preview.sh quick '' scripts/preview/quick-scroll-check.js
 // The board needs a few sessions in worktrees that aren't hidden, and PRs.
 (function () {
@@ -18,8 +19,9 @@
   var HOUR = 3600 * 1000;
   var named = [];
   var bump = null;
-  // A PR that no longer matches, once it's named.
+  // A PR that no longer matches, once it's named, and a session.
   var gone = null;
+  var left = null;
   var real = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {
     var p = real(cmd, args, options);
@@ -32,7 +34,7 @@
           if (s.visitor || s.archived) return;
           var i = named.indexOf(s.key);
           if (i < 0 && named.length < 12) i = named.push(s.key) - 1;
-          if (i < 0) return;
+          if (i < 0 || s.key === left) return;
           s.title = 'Teach the ' + WORD + ' and the ' + OTHER + ' song ' + (i + 1);
           // Older down the list, so the first found is the first named, until one works.
           s.lastActivity = bump === s.key ? base + HOUR : base - i * HOUR;
@@ -132,7 +134,28 @@
     .then(function () {
       var row = activeRow();
       check('with no scroll of yours, the row that leads in its place is brought into view', !!row && seen(row), JSON.stringify({ active: active(), scrollTop: scroller().scrollTop }));
-      done();
+      // You scroll down and the pointer picks a session there; then it no longer matches.
+      scrollDown();
+      var shown = named.map(function (k) { return q('.ca-quick-row[data-row="' + k + '"]'); }).filter(function (el) { return el && seen(el); });
+      check('a session found is in view at the bottom', shown.length > 0, JSON.stringify({ scrollTop: scroller().scrollTop }));
+      var hovered = shown[shown.length - 1];
+      if (!hovered) return;
+      pointAt(hovered);
+      left = hovered.getAttribute('data-row');
+      return until(function () { return active() === left; }, 5000, 'the pointer to pick the session')
+        .then(function () { return wait(200); })
+        .then(function () {
+          var el = scroller();
+          check('picking a row with the pointer leaves the list scrolled down', bottom(el) - el.scrollTop <= 2, JSON.stringify({ scrollTop: el.scrollTop, bottom: bottom(el) }));
+          return push();
+        })
+        .then(function () { return until(function () { return !q('[data-row="' + left + '"]'); }, 5000, 'the session to go'); })
+        .then(function () { return wait(300); })
+        .then(function () {
+          var el = scroller();
+          check('when the row the pointer picked goes, the list stays where you scrolled it', bottom(el) - el.scrollTop <= 2 && el.scrollTop > 0, JSON.stringify({ scrollTop: el.scrollTop, bottom: bottom(el), active: active() }));
+        });
     })
+    .then(function () { done(); })
     .catch(stopped);
 })();

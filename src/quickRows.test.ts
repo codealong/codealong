@@ -144,6 +144,16 @@ describe('rowSections', () => {
     expect(groups([])).toEqual([]);
   });
 
+  // Sessions showed twice, around Bots, and the page kept copies of old rows under the second.
+  it('lists a group under one heading, where its first row is, when its rows come apart', () => {
+    const bot = sessionRow({ key: 'claude:northwind:triage', group: 'bots' });
+    expect(groups([found, bot, foundToo, moreRow, todoRow()], { searching: true })).toEqual([
+      ['found', [KESTREL, WREN, 'more:found']],
+      ['bots', ['claude:northwind:triage']],
+      ['todos', ['todo:t1']],
+    ]);
+  });
+
   it('keeps Suggested there, first, while what’s typed goes to Jev, with nothing suggested yet', () => {
     expect(groups([found], { routed: true, searching: true })).toEqual([
       ['suggested', []],

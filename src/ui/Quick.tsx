@@ -646,13 +646,15 @@ export function Quick() {
     const base = sendTargets(searchBoard, current, sendTo, jevPicks ?? [], now, said, archivedMode);
     return withArchivedSendCount(base, withArchived && quickArchived.extraCount > 0 ? sendTargets(searchBoard, current, sendTo, jevPicks ?? [], now, said, 'without', 0).count : 0, quickArchived.extraCount, withArchived);
   }, [searchBoard, current, inSendTo, sendTo, jevPicks, said, archivedMode, now, withArchived, quickArchived.extraCount]);
-  const rows: Row[] = inSendTo
+  const listed: Row[] = inSendTo
     ? (sendList?.rows ?? [])
     : slash
       ? skillsListed
       : query
         ? [...suggested, ...(sendToIn === 'suggested' ? sendToRow : []), ...(showAll ? ranked : ranked.slice(0, FOUND_SESSIONS)), ...moreRow, ...(sendToIn === 'found' ? sendToRow : []), ...foundTodos, ...foundPrs]
         : [...(attention?.rows ?? []), ...(readyList?.rows ?? []), ...(recent?.rows ?? [])];
+  const sections = rowSections(listed, { routed: !!routeFor, searching, inSendTo });
+  const rows: Row[] = sections.flatMap((s) => s.rows);
   const toggleArchived = () => {
     if (!withArchived) setAllFor(query);
     setWithArchived(!withArchived);
@@ -678,9 +680,11 @@ export function Quick() {
   const firstFound = asSearch && !inSendTo ? (keys.find((k) => k !== 'sendto' && k !== COMPOSE) ?? keys[0]) : keys[0];
   const active = activeKey && keys.includes(activeKey) ? activeKey : (startLeads || (query && startPicks.appName)) && !inSendTo ? COMPOSE : firstFound;
 
+  // A scroll of yours stands until the list starts afresh or the keys pick a row (`move`): a row the
+  // pointer picked leaving the list as it changed took the list back up to the row that leads.
   useEffect(() => {
     scrolledByYou.current = false;
-  }, [activeKey, text, sendTo, current, opens]);
+  }, [text, sendTo, current, opens]);
   useEffect(() => {
     if (scrolledByYou.current) return;
     const rowEls = list.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [];
@@ -690,6 +694,7 @@ export function Quick() {
   }, [active, activeKey, text, sendTo, current, opens]);
 
   const move = (delta: number) => {
+    scrolledByYou.current = false;
     const i = keys.indexOf(active);
     setActiveKey(keys[Math.max(0, Math.min(keys.length - 1, i + delta))]);
   };
@@ -972,7 +977,6 @@ export function Quick() {
   /* ---- Render ---- */
 
   const projectSections: PickerSection[] = projectMenu(projects, counts, board?.chatShortcut);
-  const sections = rowSections(rows, { routed: !!routeFor, searching, inSendTo });
   const foundNothing = searching && rows.every((r) => r.kind === 'suggest' || r.kind === 'sendto');
   const sendLikely = !!sendList?.rows.some((r) => r.p != null);
   const rowsShown: RowsShown = { active, numbered, now, route, lastRoute, suggested, sendLikely, describe, inWaiting, held: (key) => drag.rowProps(key, null, 0), click: clickRow, menu: rowMenu };
