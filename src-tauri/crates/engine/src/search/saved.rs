@@ -6,8 +6,9 @@
 //!
 //! It holds what was said in sessions, so it's in Codealong's cache folder, only yours to read,
 //! written whole in one step (store.rs `write_private`). A file's part is taken back only while
-//! it's the same file, which `catch_up` checks before it reads on: its device and inode
-//! (`os::files::id`), at least as long as it was read to, not written since unless it grew, and
+//! it's the same file, which `catch_up` checks before it reads on: its inode (`os::files::id`; not
+//! its device, numbered anew each time the Mac starts), at least as long as it was read to, not
+//! written since unless it grew, and
 //! the bytes just before where the read stopped as they were, kept as a digest since they're as
 //! often a tool's output, which isn't kept (`FileState::mark`); otherwise it's read again from the
 //! start. What the
