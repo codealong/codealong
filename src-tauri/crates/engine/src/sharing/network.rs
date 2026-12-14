@@ -110,7 +110,7 @@ pub fn preview(engine: &Handle, project: &str, options: PublishOptions) -> Resul
     Ok(SharePreview { scope: p.scope(), feed: p.project_view(&cfg, &b).feed })
 }
 
-pub fn change(engine: &Handle, project: &str, change: TeamChange) -> Result<Option<String>> {
+pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: TeamChange) -> Result<Option<String>> {
     let cfg = config::current()?;
     let creating = matches!(change, TeamChange::Create { .. } | TeamChange::Join { .. });
     if creating {
@@ -118,6 +118,7 @@ pub fn change(engine: &Handle, project: &str, change: TeamChange) -> Result<Opti
     }
     let s = service(engine, creating)?.ok_or_else(|| anyhow!("No shared projects."))?;
     let mut state = s.lock();
+    if !creating { state.local.check_room(project, expected.as_deref())?; }
     let mut local = state.local.clone();
     let me = local.me.clone();
     let now = now_ms();
@@ -139,9 +140,13 @@ pub fn change(engine: &Handle, project: &str, change: TeamChange) -> Result<Opti
             match action {
                 TeamChange::Seen { ids } => r.seen.extend(ids),
                 TeamChange::Publish { options, scope } => {
-                    let p = r.publication.preview(&cfg, &engine.board(), options)?;
-                    ensure!(!p.options.activity || p.scope() == scope, "The list of repos changed. Check the preview again.");
-                    r.publication = p;
+                    if options.activity {
+                        let p = r.publication.preview(&cfg, &engine.board(), options)?;
+                        ensure!(p.scope() == scope, "The list of repos changed. Check the preview again.");
+                        r.publication = p;
+                    } else {
+                        r.publication.options = PublishOptions::default();
+                    }
                 }
                 TeamChange::Post { post } => r.post(&me, post, now)?,
                 admin => {
@@ -258,7 +263,18 @@ impl Service {
             return Ok(ProjectReply::Page(self.read(actor, &room, &session, before)?));
         }
         let mut state = self.lock();
-        state.handle(actor, request, now_ms(), &self.path)
+        // Only an actual refusal can end membership. A retryable error (for instance,
+        // failing to save a batch) must never revoke access or discard queued messages.
+        let admitted = match &request {
+            ProjectRequest::Sync { room, .. } => state.local.rooms.values().any(|r| {
+                r.id == *room && r.host == state.local.me && r.member(actor).is_ok()
+            }),
+            _ => false,
+        };
+        match state.handle(actor, request, now_ms(), &self.path) {
+            Err(_) if admitted => Ok(ProjectReply::Retry),
+            answer => answer,
+        }
     }
 }
 
@@ -327,10 +343,12 @@ impl State {
                         Err(_) => rejected.push(id),
                     }
                 }
+                if let Some(feed) = &feed {
+                    ensure!(serde_json::to_vec(feed)?.len() <= 384 * 1024, "Project too large.");
+                }
                 let old = l.present.remove(actor);
                 let need_feed = old.is_none() && feed.is_none();
                 let feed = feed.or_else(|| old.map(|(_, a)| a.feed)).unwrap_or_default();
-                ensure!(serde_json::to_vec(&feed)?.len() <= 384 * 1024, "Project too large.");
                 l.present.insert(actor.into(), (now, TeamActivity { member: actor.into(), presence, feed }));
                 let all = l.activity(now);
                 let version = digest(&all);
@@ -360,6 +378,7 @@ impl State {
                 r.waiting = None;
                 changed = true;
             }
+            ProjectReply::Retry => bail!("The host couldn't sync this project. Retrying."),
             ProjectReply::Denied => {
                 r.revoked = true;
                 r.waiting = None;
@@ -432,7 +451,10 @@ impl Service {
             return self.lock().update(project, room, answer, &[], String::new(), &self.path);
         }
         let cfg = config::current()?;
-        let feed = r.publication.project_view(&cfg, &self.engine.board()).feed;
+        let mut feed = r.publication.project_view(&cfg, &self.engine.board()).feed;
+        // Clear any previous feed when it grows too big. Keep the mailbox working.
+        let oversized = serde_json::to_vec(&feed)?.len() > 384 * 1024;
+        if oversized { feed = ProjectFeed::default(); }
         if r.host == me {
             let mut state = self.lock();
             let live = state.live.entry(room.into()).or_default();
@@ -445,7 +467,9 @@ impl Service {
             let answer = self.ask(&r.host, req)?;
             self.lock().update(project, room, answer, &posts, hash, &self.path)?;
         }
-        self.deliver(project, room)
+        self.deliver(project, room)?;
+        ensure!(!oversized, "Activity is too large to share. Try hiding titles or todos.");
+        Ok(())
     }
 
     fn deliver(&self, project: &str, room: &str) -> Result<()> {
@@ -516,6 +540,9 @@ mod tests {
         let join = || ProjectRequest::Join { room: id.clone(), secret: secret.clone(), name: "Two".into() };
         state.local.me = a.clone();
         state.local.add("Local name", r).unwrap();
+        assert!(state.local.check_room("Local name", Some(&id)).is_ok());
+        assert!(state.local.check_room("Local name", Some("previous team")).is_err());
+        assert!(state.local.check_room("Local name", None).is_err());
         let dir = scratch("team");
         let path = dir.join("sharing.json");
         assert!(matches!(state.handle(&b, join(), 1, &path).unwrap(), ProjectReply::Waiting));
@@ -581,4 +608,89 @@ mod tests {
         handle.join().unwrap();
         assert!(receive::<ProjectRequest>(&mut std::io::Cursor::new(b"{\"Request\":{\"method\":\"session-send\"}}\n")).is_err());
     }
+    #[test]
+    fn temporary_host_errors_do_not_erase_a_membership_or_outbox() {
+        let (a, b) = (key(), key());
+        let mut r = Room::create("Alpha", &a, "One").unwrap();
+        let id = r.id.clone();
+        r.members.push(ProjectMember { id: b.clone(), name: "Two".into(), comment: true });
+        let mut client = State::default();
+        client.local.me = b.clone();
+        r.post(&b, post(&b, TeamTopic::Channel { name: "general".into() }).post, 0).unwrap();
+        client.local.add("Beta", r).unwrap();
+        let path = scratch("retry").join("sharing.json");
+        assert!(client.update("Beta", &id, ProjectReply::Retry, &[], String::new(), &path).is_err());
+        assert!(!client.local.rooms["Beta"].revoked);
+        assert_eq!(client.local.rooms["Beta"].outbox.len(), 1);
+        client.update("Beta", &id, ProjectReply::Denied, &[], String::new(), &path).unwrap();
+        assert!(client.local.rooms["Beta"].revoked);
+        assert!(client.local.rooms["Beta"].outbox.is_empty());
+    }
+
+    // Three fresh project identities, no user keychain or real shared work. Requires the
+    // public iroh discovery service. Run by hand with project_three_members -- --ignored.
+    #[test]
+    #[ignore]
+    fn project_three_members() {
+        fn service(label: &str) -> Arc<Service> {
+            let key = SecretKey::generate();
+            let mut state = State::default();
+            state.local.me = peerproto::key_hex(&key.public());
+            let s = Arc::new(Service {
+                engine: Handle::over(crate::model::Board::default()),
+                path: scratch(label).join("sharing.json"), net: Iroh::for_projects(key).unwrap(),
+                state: Mutex::new(state),
+            });
+            assert!(s.net.online(Duration::from_secs(30)));
+            let listener = s.clone();
+            std::thread::spawn(move || listener.listen());
+            s
+        }
+
+        let (a, b, c) = (service("a"), service("b"), service("c"));
+        let (host, sender, recipient) = (a.lock().local.me.clone(), b.lock().local.me.clone(), c.lock().local.me.clone());
+        let project = Room::create("Host", &host, "Alex").unwrap();
+        let room = project.id.clone();
+        a.lock().local.add("Host", project).unwrap();
+        a.sync("Host", &room).unwrap();
+        for (guest, person, id) in [(&b, "Sam", &sender), (&c, "Lee", &recipient)] {
+            let invite = {
+                let mut state = a.lock();
+                let State { local, live } = &mut *state;
+                local.rooms.get_mut("Host").unwrap().manage(live.get_mut(&room).unwrap(), TeamChange::Invite { comment: true }, now_ms()).unwrap().unwrap()
+            };
+            let r = Room::join(person, id, person, &invite).unwrap();
+            guest.lock().local.add(person, r).unwrap();
+            guest.sync(person, &room).unwrap();
+            {
+                let mut state = a.lock();
+                let State { local, live } = &mut *state;
+                local.rooms.get_mut("Host").unwrap().manage(live.get_mut(&room).unwrap(), TeamChange::Admit { id: id.clone(), allow: true }, now_ms()).unwrap();
+            }
+            guest.sync(person, &room).unwrap();
+            guest.sync(person, &room).unwrap();
+            assert!(guest.lock().local.rooms[person].member(id).is_ok());
+        }
+        {
+            let mut state = b.lock();
+            let r = state.local.rooms.get_mut("Sam").unwrap();
+            r.post(&sender, post(&sender, TeamTopic::Channel { name: "general".into() }).post, now_ms()).unwrap();
+        }
+        b.sync("Sam", &room).unwrap();
+        c.sync("Lee", &room).unwrap();
+        {
+            let mut state = b.lock();
+            let r = state.local.rooms.get_mut("Sam").unwrap();
+            r.post(&sender, post(&sender, TeamTopic::Direct { to: recipient }).post, now_ms()).unwrap();
+        }
+        b.sync("Sam", &room).unwrap();
+        assert_eq!(a.lock().local.rooms["Host"].log.len(), 1);
+        assert!(a.lock().local.rooms["Host"].direct.is_empty());
+        assert!(b.lock().local.rooms["Sam"].outbox.is_empty());
+        assert_eq!(b.lock().local.rooms["Sam"].direct.len(), 1);
+        assert_eq!(c.lock().local.rooms["Lee"].direct.len(), 1);
+        assert_eq!(c.lock().local.rooms["Lee"].log.len(), 1);
+        for s in [a, b, c] { s.net.close(); }
+    }
+
 }

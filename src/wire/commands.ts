@@ -170,7 +170,7 @@ export interface ServerCommands {
   switch_session_model: { args: { key: string; model: string }; result: string };
   switch_session_place: { args: { key: string; place: Place }; result: Sent };
   take_team_settings: { args: { repo: string; branch: string }; result: void };
-  team_change: { args: { project: string; change: TeamChange }; result: string | null };
+  team_change: { args: { project: string; room?: string | null; change: TeamChange }; result: string | null };
   team_page: { args: { project: string; member: string; session: string; before?: number | null }; result: SharedPage };
   team_preview: { args: { project: string; options: PublishOptions }; result: SharePreview };
   team_view: { args: { project: string; presence?: TeamPresence | null }; result: TeamView | null };
