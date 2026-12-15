@@ -120,7 +120,9 @@ lists, a subject each). Adding one:
    change), what the watcher never says (`tick` every ten seconds, `glance` every second or two,
    `processes` once the processes are listed after a tick, `poll` for what's asked off the
    engine's thread; none of them runs a program, as the engine's thread would wait for it:
-   processes come in `Look::ps`, open files from `procs::open_files`), `archives_changed`, and
+   processes come in `Look::ps`, open files from `procs::open_files`; one that looks up every
+   session's files reads on a thread of its own, taken in by `landed` and, for a rename, waited
+   for by `finish`: `antigravity/off_thread.rs`), `archives_changed`, and
    `sessions`, put together in `<harness>/session.rs` using `board::StatusFacts`,
    `board::resolve_status`, and `board::finalize_session` for its status rules (setting status,
    normalized title, and `open_target`), with

@@ -15,6 +15,7 @@ mod artifacts;
 mod cache;
 mod draw;
 mod kept_mode;
+mod off_thread;
 mod processes;
 mod records;
 mod rename;
@@ -771,9 +772,10 @@ fn proto_ints(b: &[u8], path: &[u64]) -> Vec<u64> {
 
 /* ---- Reading conversations for the board ---- */
 
-/// Antigravity's conversations for the board (`harness::Reader`): each account's summary tables
-/// as last read, newest first, the command line's processes, and whether the app's agent runs.
-#[derive(Default)]
+/// Antigravity's conversations for the board: each account's summary tables as last read, newest
+/// first, the command line's processes, and whether the app's agent runs. The engine has it
+/// through `off_thread::OffThread`, which reads into a copy of it.
+#[derive(Default, Clone)]
 pub struct Reader {
     conversations: HashMap<String, Vec<Conversation>>,
     marks: crate::harness::DatabaseMarks,
@@ -789,6 +791,20 @@ pub struct Reader {
     log_tracker: records::LogTracker,
 }
 
+/// What a read of an account goes by. Its own, so it can go to another thread: a `Look` borrows
+/// what you've seen.
+struct Asked {
+    account: AccountCfg,
+    since: i64,
+    pinned: HashSet<String>,
+}
+
+impl Asked {
+    fn of(a: &AccountCfg, look: &Look) -> Asked {
+        Asked { account: a.clone(), since: look.since, pinned: look.seen.pinned_ids("antigravity", &a.name) }
+    }
+}
+
 impl Reader {
     /// Reads an account's summary tables again, and for the conversations that changed or that
     /// a process has open, the end of their records. Reports whether a new conversation appeared
@@ -798,21 +814,25 @@ impl Reader {
     }
 
     fn reread_at(&mut self, a: &AccountCfg, look: &Look, now_sys: SystemTime) -> Applied {
+        self.read(&Asked::of(a, look), &look.ps, now_sys)
+    }
+
+    fn read(&mut self, Asked { account: a, since, pinned }: &Asked, ps: &procs::Listing, now_sys: SystemTime) -> Applied {
         let dirs = folders(&a.home_path());
         // A change in the command line's folder is often a process that came or went, which the
         // processes the engine last listed may show (`Look::ps`: as of its last tick).
         let mut procs_changed = false;
         if dirs.iter().any(|f| f.cli) && self.looked_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(2)) {
-            procs_changed = self.look_at_processes(look);
+            procs_changed = self.look_at_processes(ps);
         }
         // A conversation a process has open is read whatever its row's time: one opened and
         // never prompted has none (gorm's zero), and one resumed can be older than `since`.
         // Left out, it would read as one just started (`started`).
-        let mut keep = look.seen.pinned_ids("antigravity", &a.name);
+        let mut keep = pinned.clone();
         keep.extend(self.processes.iter().filter_map(|p| p.conversation.clone()));
         let prev = self.conversations.remove(&a.name).unwrap_or_default();
         let before: HashMap<&str, &Conversation> = prev.iter().map(|c| (c.id.as_str(), c)).collect();
-        let (all_top, nested) = records::read_split(&dirs, look.since, &keep);
+        let (all_top, nested) = records::read_split(&dirs, *since, &keep);
         let mut rows = once_each(all_top, |c| keeps_record(&c.dir, &c.id));
         rows.retain(|c| !side::is_hidden(&c.id));
         let listed: HashSet<String> = rows.iter().map(|c| c.id.clone()).collect();
@@ -888,14 +908,27 @@ impl Reader {
 
     /// Looks at the processes again, and finds the log of each that has a conversation open.
     /// True when they changed.
-    fn look_at_processes(&mut self, look: &Look) -> bool {
+    fn look_at_processes(&mut self, ps: &procs::Listing) -> bool {
         self.looked_at = Some(Instant::now());
-        let (processes, app_running) = processes(look.ps.all());
+        let (processes, app_running) = processes(ps.all());
         let changed = processes != self.processes || app_running != self.app_running;
         self.processes = processes;
         self.app_running = app_running;
         self.track_logs();
         changed
+    }
+
+    /// Whether the processes changed since the last look. When they did they stay as they were, for
+    /// the read that follows to look at (`look_at_processes`): a process that went shows with what
+    /// its conversation says once it's gone.
+    fn processes_moved(&mut self, ps: &procs::Listing) -> bool {
+        let (processes, app_running) = processes(ps.all());
+        if processes != self.processes || app_running != self.app_running {
+            return true;
+        }
+        self.looked_at = Some(Instant::now());
+        self.track_logs();
+        false
     }
 
     /// Keeps the logs of the processes that have a conversation open, finding a new one's own
@@ -911,89 +944,44 @@ impl Reader {
             }
         }
     }
-}
 
-impl crate::harness::Reader for Reader {
-    fn harness(&self) -> Harness {
-        Harness::Antigravity
-    }
-
+    /// Reads every account's conversations afresh.
     fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
         self.conversations.clear();
         self.cache.clear();
         self.log_tracker.clear();
         if !accounts.is_empty() {
-            self.look_at_processes(look);
+            self.look_at_processes(&look.ps);
         }
         for a in accounts {
             self.reread(a, look);
         }
     }
 
-    /// Each folder's summary table, its WAL and its journal, all in the folder itself.
-    fn watch(&self, account: &AccountCfg) -> Vec<(PathBuf, bool)> {
-        folders(&account.home_path()).into_iter().map(|f| (f.path, false)).collect()
-    }
-
-    fn owns(&self, account: &AccountCfg, path: &Path) -> bool {
-        folders(&account.home_path()).iter().any(|f| path.starts_with(&f.path))
-    }
-
-    fn apply(&mut self, account: &AccountCfg, paths: &[PathBuf], look: &Look) -> Applied {
-        let dirs = folders(&account.home_path());
-        if !paths.iter().any(|p| file_name(p).contains(".db") && dirs.iter().any(|f| p.parent() == Some(f.path.as_path()))) {
-            return Applied::default();
+    /// Whether an account's conversations changed since the last look: its summary tables, the
+    /// databases of the conversations under way or open in a process, where steps are written, and
+    /// one starts to wait on you, without the summary changing; and the logs of the terminal UIs
+    /// (`told`, those that say something new), where a message you type while a turn runs is the
+    /// only sign of it.
+    fn changed(&mut self, a: &AccountCfg, told: &[PathBuf]) -> bool {
+        let mut changed = false;
+        for f in folders(&a.home_path()) {
+            changed |= self.marks.changed(&format!("{}|{}", a.name, f.path.display()), &f.path.join(SUMMARIES));
+            changed |= told.iter().any(|log| log.starts_with(&f.path));
         }
-        self.reread(account, look)
+        let held = |c: &&Conversation| self.processes.iter().any(|p| p.conversation.as_deref() == Some(c.id.as_str()));
+        let active: Vec<&Conversation> = self.conversations.get(&a.name).into_iter().flatten().filter(|c| c.running() || held(c)).collect();
+        changed |= self.log_tracker.changed_for(&a.name, &active);
+        for c in &active {
+            let db = c.dir.join("conversations").join(format!("{}.db", c.id));
+            changed |= self.marks.changed(&db.to_string_lossy(), &db);
+        }
+        changed
     }
 
-    /// Keeps the list of models a start can ask for at hand (`models`).
-    fn poll(&mut self, accounts: &[AccountCfg]) {
-        for a in accounts.iter().filter(|a| has_cli(a, &crate::util::home())) {
-            models(cli_command(a), &a.home_path());
-        }
-    }
-
-    /// Which conversations a command line process has open, and whether the app's agent runs.
-    /// A process that came may have a conversation its table doesn't list yet, and one that
-    /// went leaves its conversation as it was: either way they're read again.
-    fn processes(&mut self, accounts: &[AccountCfg], look: &Look) -> Applied {
-        let mut out = Applied::default();
-        if !accounts.is_empty() && self.look_at_processes(look) {
-            out.dirty = true;
-            for a in accounts {
-                out.and(self.reread(a, look));
-            }
-        }
-        self.watch_background(look);
-        out
-    }
-
-    /// The summary tables, and the databases of the conversations under way or open in a
-    /// process, where steps are written, and one starts to wait on you, without the summary
-    /// changing; and the logs of the terminal UIs, where a message you type while a turn runs
-    /// is the only sign of it.
-    fn glance(&mut self, accounts: &[AccountCfg], look: &Look) -> Applied {
-        let mut out = Applied::default();
-        let told: Vec<PathBuf> = self.logs.values_mut().filter_map(|l| l.read_on().then(|| l.path.clone())).collect();
-        for a in accounts {
-            let mut changed = false;
-            for f in folders(&a.home_path()) {
-                changed |= self.marks.changed(&format!("{}|{}", a.name, f.path.display()), &f.path.join(SUMMARIES));
-                changed |= told.iter().any(|log| log.starts_with(&f.path));
-            }
-            let held = |c: &&Conversation| self.processes.iter().any(|p| p.conversation.as_deref() == Some(c.id.as_str()));
-            let active: Vec<&Conversation> = self.conversations.get(&a.name).into_iter().flatten().filter(|c| c.running() || held(c)).collect();
-            changed |= self.log_tracker.changed_for(&a.name, &active);
-            for c in &active {
-                let db = c.dir.join("conversations").join(format!("{}.db", c.id));
-                changed |= self.marks.changed(&db.to_string_lossy(), &db);
-            }
-            if changed {
-                out.and(self.reread(a, look));
-            }
-        }
-        out
+    /// Reads on in the terminal UIs' logs: the ones that say something new.
+    fn told(&mut self) -> Vec<PathBuf> {
+        self.logs.values_mut().filter_map(|l| l.read_on().then(|| l.path.clone())).collect()
     }
 
     fn sessions(&self, account: &AccountCfg, look: &Look) -> Vec<Session> {
@@ -1024,14 +1012,6 @@ impl crate::harness::Reader for Reader {
                 Some((cwd.to_string(), Some(process.pid)))
             })
             .collect()
-    }
-
-    fn cwds(&self) -> Vec<String> {
-        self.conversations.values().flatten().filter_map(|c| c.cwd.clone()).collect()
-    }
-
-    fn logs(&self) -> Vec<(PathBuf, String)> {
-        self.log_tracker.logs(&self.conversations)
     }
 }
 
@@ -1724,8 +1704,8 @@ impl crate::harness::Adapter for Antigravity {
         records::pushes_on(line, source)
     }
 
-    fn reader(&self, _wake: crate::harness::Wake) -> Box<dyn crate::harness::Reader> {
-        Box::new(Reader::default())
+    fn reader(&self, wake: crate::harness::Wake) -> Box<dyn crate::harness::Reader> {
+        Box::new(off_thread::OffThread::new(wake))
     }
 }
 
@@ -2895,10 +2875,12 @@ mod tests {
         assert_eq!(session(&reader).status, crate::model::Status::Working);
         // You type while it works: only the log says so, and a glance hears it.
         append(glog("17:45:37.928030", "HandleUserInput called with text: \"We also want limits\""));
-        assert!(crate::harness::Reader::glance(&mut reader, std::slice::from_ref(&account), &look).dirty);
+        let told = reader.told();
+        assert!(reader.changed(&account, &told) && reader.reread(&account, &look).dirty);
         let s = session(&reader);
         assert_eq!((s.status, s.queued_at), (crate::model::Status::Working, Some(on_14th("17:45:37.928"))));
-        assert!(!crate::harness::Reader::glance(&mut reader, std::slice::from_ref(&account), &look).dirty);
+        let told = reader.told();
+        assert!(!reader.changed(&account, &told));
         // The turn ends on an error, and the UI sends what it held: a request the agent tries
         // again leaves a note it goes on after.
         steps.execute("INSERT INTO steps VALUES (3, 17, 3, ?1)", [error_note("agent executor error", Some("Agent execution terminated due to error."))]).unwrap();
@@ -3257,7 +3239,6 @@ mod tests {
     #[test]
     #[ignore]
     fn reads_a_live_run() {
-        use crate::harness::Reader as _;
         use crate::model::Status;
         let name = format!("codealong-agy-live-{}", std::process::id());
         let folder = std::env::temp_dir().join(&name);
@@ -3269,7 +3250,8 @@ mod tests {
             let now = crate::util::now_ms();
             Look { seen: &seen, since: now - crate::util::DAY_MS, now, ps: Default::default() }
         };
-        let mut reader = Reader::default();
+        use crate::harness::Adapter as _;
+        let mut reader = Antigravity.reader(std::sync::Arc::new(|| {}));
         reader.scan(accounts, &look());
         let mut child = std::process::Command::new(crate::util::home().join(".local/bin").join(CLI))
             .args(["-p", "Run the shell command 'sleep 6' with your command tool, then reply with the single word DONE.", "--model", "gemini-3.8-flash-low", "--output-format", "json", "--dangerously-skip-permissions"])
@@ -3278,7 +3260,7 @@ mod tests {
             .stderr(std::process::Stdio::null())
             .spawn()
             .expect("agy starts");
-        let mine = |r: &Reader, look: &Look| r.sessions(&account, look).into_iter().find(|s| s.cwd.contains(&name));
+        let mine = |r: &Box<dyn crate::harness::Reader>, look: &Look| r.sessions(&account, look).into_iter().find(|s| s.cwd.contains(&name));
         let (mut worked, mut ticks, started) = (None, 0, Instant::now());
         let done = loop {
             assert!(started.elapsed() < Duration::from_secs(120), "the run never showed as done");
@@ -3300,6 +3282,7 @@ mod tests {
                 Some(s) if exited && worked.is_some() => {
                     // Its process is gone: the next look at processes says so.
                     reader.processes(accounts, &look());
+                    reader.finish(accounts, &look());
                     break mine(&reader, &look()).unwrap_or(s);
                 }
                 _ => {}
@@ -3312,7 +3295,6 @@ mod tests {
         assert_eq!((done.status, done.live), (Status::Unread, false));
         assert!(done.excerpt.as_deref().is_some_and(|e| e.contains("DONE")), "{:?}", done.excerpt);
         // Its panel reads the whole of it.
-        use crate::harness::Adapter as _;
         let page = Antigravity.conversation(&Ctx { account: &account }, &done, None, 50).unwrap();
         let kinds: Vec<&str> = page.items.iter().map(|i| i.kind).collect();
         println!("{kinds:?}");

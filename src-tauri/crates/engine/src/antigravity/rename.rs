@@ -528,9 +528,9 @@ fn set_summaries_state_title(state: &[u8], id: &str, title: &[u8]) -> Option<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::antigravity::{proto_at, Antigravity, Reader};
+    use crate::antigravity::{proto_at, Antigravity};
     use crate::config::AccountCfg;
-    use crate::harness::{Adapter, Ctx, Look, Reader as HarnessReader};
+    use crate::harness::{Adapter, Ctx, Look};
     use crate::model::{Harness, Session, Surface};
 
     fn make_summary(summary: &str, step_count: u64, ann: Option<&[u8]>) -> Vec<u8> {
@@ -687,19 +687,21 @@ mod tests {
 
         let seen = crate::state::SeenState::default();
         let look = Look { seen: &seen, since: 0, now: 1_795_400_000_000, ps: Default::default() };
-        let mut reader = Reader::default();
-        reader.reread(&account, &look);
+        let accounts = std::slice::from_ref(&account);
+        let mut reader = Antigravity.reader(std::sync::Arc::new(|| {}));
+        reader.scan(accounts, &look);
         assert_eq!(reader.sessions(&account, &look)[0].title, "Original");
 
         let changed = Antigravity.rename(&Ctx { account: &account }, &session, "Custom Title").unwrap();
-        let applied = reader.apply(&account, &changed, &look);
-        assert!(applied.dirty);
+        reader.apply(&account, &changed, &look);
+        assert!(reader.finish(accounts, &look).dirty);
         assert_eq!(reader.sessions(&account, &look)[0].title, "Custom Title");
 
         // Simulate a running `agy` writing its stale in-memory title back to the summary table.
         let db = Connection::open(cli_dir.join(SUMMARIES)).unwrap();
         db.execute("UPDATE conversation_summaries SET title = 'Original', preview = 'Original' WHERE conversation_id = 'c1'", []).unwrap();
         reader.apply(&account, &changed, &look);
+        reader.finish(accounts, &look);
         assert_eq!(reader.sessions(&account, &look)[0].title, "Custom Title");
     }
 

@@ -118,7 +118,16 @@ paths:
   took 3 to 7 s and an `lsof` half a second (2026-10-16). The tick's process table is listed on
   a thread of its own (`engine/readers.rs` `Engine::list_processes`), the readers look at it as it lands
   (`Reader::processes`) and every look after has it, and open files come from the kernel
-  (`procs::open_files`). The log's `engine lag` lines say the thread was held; the lines just
+  (`procs::open_files`). Antigravity's reader goes over every conversation of an account at each
+  change, some 900 on one Mac: 70 to 100 ms while macOS has their files at hand, 450 to 720 ms at
+  a quiet load once something has looked up more files than it keeps (`kern.maxvnodes`, 263,168,
+  which a `find` over the worktrees passes in seconds), and 4.4 s at the worst, 23 minutes after
+  any conversation's last step (2026-12-14: 25 glances of a second or more). Waiting for `agy`'s
+  databases wasn't it: over 2.4 hours the next morning, turns running, their locks were held 46
+  times, 9 ms in the middle and 71 at the longest, none near that time's slowest glances, 634 to
+  872 ms. Its reads go on a thread of their own (`antigravity/off_thread.rs`,
+  `Reader::landed`), which the log has as `read antigravity, off the engine's thread`, and hold
+  the engine's for 2 ms. The log's `engine lag` lines say the thread was held; the lines just
   before them say by what (`glance <harness>`, `tick <harness>`, `processes <harness>`, `engine
   tick`, `rescan repos`, each when it took 50 ms or more), and an engine stall with none of them
   is a sample's job. A slow `fs batch` names its paths when it had three or fewer, or when it

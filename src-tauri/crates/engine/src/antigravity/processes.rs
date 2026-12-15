@@ -158,7 +158,6 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::Reader as _;
     use crate::model::Status;
     use crate::procs::{Listed, Listing, PsLine};
 

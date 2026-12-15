@@ -623,7 +623,7 @@ pub(super) fn pushes_on(line: &str, source: &Source<'_>) -> Vec<(String, i64)> {
 /// `Reader::logs` lists every active transcript for `scan_pr_marks` and `search_visitors`, while
 /// incremental rereads emit `Applied::found` on first appearance and `Applied::lines` as new steps
 /// are appended.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct LogTracker {
     /// Account name → subagent `(transcript path, root parent session key)`.
     subagents: HashMap<String, Vec<(PathBuf, String)>>,

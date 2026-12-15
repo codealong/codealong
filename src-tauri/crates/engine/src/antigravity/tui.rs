@@ -149,7 +149,7 @@ pub(super) fn own_log(logs: &[PathBuf], pid: u32) -> Option<PathBuf> {
 }
 
 /// A terminal UI's log, read as it grows.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct LogRead {
     pub(super) path: PathBuf,
     pub(super) begun: (i64, i64),

@@ -31,13 +31,13 @@ const MAX_HIDDEN: usize = 2000;
 const HIDDEN_WHAT: &str = "a list of hidden Antigravity side conversations";
 
 #[derive(Default)]
-struct HiddenStore {
+pub(super) struct HiddenStore {
     loaded: bool,
     ids: Vec<String>,
     set: HashSet<String>,
 }
 
-fn hidden_state() -> std::sync::MutexGuard<'static, HiddenStore> {
+pub(super) fn hidden_state() -> std::sync::MutexGuard<'static, HiddenStore> {
     static HIDDEN: OnceLock<Mutex<HiddenStore>> = OnceLock::new();
     HIDDEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }

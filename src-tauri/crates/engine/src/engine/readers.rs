@@ -66,6 +66,32 @@ impl Engine {
         }
     }
 
+    /// A reader woke the engine (`harness::Wake`): a read it had off this thread is over and is
+    /// taken in (`Reader::landed`), or else what its poll found is there to show.
+    pub(super) fn on_read(&mut self) {
+        let mut landed: Option<harness::Applied> = None;
+        for r in &mut self.readers {
+            let Some(applied) = r.landed() else { continue };
+            if applied.dirty && perf::enabled() {
+                self.asked_by.insert(format!("read {}", r.harness().config()));
+            }
+            landed.get_or_insert_default().and(applied);
+        }
+        match landed {
+            Some(all) => {
+                if self.take(all) {
+                    self.place_sessions();
+                }
+            }
+            None => self.mark_dirty("a reader's poll"),
+        }
+    }
+
+    /// Has the readers done with what they were just handed (`Reader::finish`).
+    pub(super) fn finish_reads(&mut self) {
+        self.read_with_readers("finish", |r, accounts, look| r.finish(accounts, look));
+    }
+
     pub(super) fn scan_sessions(&mut self) {
         let mut look = Self::look(&self.seen, &self.processes);
         // At launch nothing has listed the processes yet: the first reader that looks lists them,
@@ -254,5 +280,63 @@ mod tests {
         assert_eq!(crate::ledger::nudged_while(|| engine.glance_readers()), [rollout]);
         crate::pulse::unask();
         assert_eq!(crate::ledger::nudged_while(|| engine.glance_readers()), Vec::<PathBuf>::new());
+    }
+
+    /// A read a reader had off the engine's thread is taken in as it wakes the engine: what it
+    /// found has the board composed again, the lines it found are gone through, and one that found
+    /// nothing costs no board. A wake with no read to take in is a poll's, which has something to
+    /// show. And what a caller waits for is finished with before its board goes out.
+    #[test]
+    fn a_read_off_the_engines_thread_is_taken_in_as_it_wakes_it() {
+        use super::*;
+        /// A reader with reads to take in, one a wake.
+        struct Landing(Vec<harness::Applied>, Arc<std::sync::atomic::AtomicUsize>);
+        impl harness::Reader for Landing {
+            fn harness(&self) -> Harness {
+                Harness::Antigravity
+            }
+            fn scan(&mut self, _: &[AccountCfg], _: &harness::Look) {}
+            fn watch(&self, _: &AccountCfg) -> Vec<(PathBuf, bool)> {
+                vec![]
+            }
+            fn owns(&self, _: &AccountCfg, _: &Path) -> bool {
+                false
+            }
+            fn apply(&mut self, _: &AccountCfg, _: &[PathBuf], _: &harness::Look) -> harness::Applied {
+                harness::Applied::default()
+            }
+            fn landed(&mut self) -> Option<harness::Applied> {
+                self.0.pop()
+            }
+            fn finish(&mut self, _: &[AccountCfg], _: &harness::Look) -> harness::Applied {
+                self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                harness::Applied { dirty: true, ..Default::default() }
+            }
+            fn sessions(&self, _: &AccountCfg, _: &harness::Look) -> Vec<Session> {
+                vec![]
+            }
+            fn cwds(&self) -> Vec<String> {
+                vec![]
+            }
+        }
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let log = PathBuf::from("/Users/me/.gemini/antigravity-cli/brain/c1/.system_generated/logs/transcript_full.jsonl");
+        let lines = vec![harness::NewLines { path: log.clone(), from: 0, to: 0, key: "antigravity:antigravity:c1".into() }];
+        let finished = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        engine.readers = vec![Box::new(Landing(vec![harness::Applied::default(), harness::Applied { dirty: true, lines, ..Default::default() }], finished.clone()))];
+        let mut woken = || {
+            engine.dirty = false;
+            crate::pulse::ask(now_ms());
+            let read = crate::ledger::nudged_while(|| engine.on_read());
+            crate::pulse::unask();
+            (engine.dirty, read)
+        };
+        assert_eq!(woken(), (true, vec![log]));
+        assert_eq!(woken(), (false, vec![]), "a read that found nothing");
+        assert_eq!(woken(), (true, vec![]), "a poll's wake");
+        engine.dirty = false;
+        engine.finish_reads();
+        assert!(engine.dirty && finished.load(std::sync::atomic::Ordering::SeqCst) == 1);
     }
 }
