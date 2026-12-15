@@ -14,7 +14,7 @@ use super::{Publication, PublishOptions};
 pub(super) const LEASE: i64 = 15_000;
 const INVITE: i64 = 600_000;
 const APPROVAL: i64 = 30 * 60_000;
-const LIMIT: usize = 16;
+pub(super) const LIMIT: usize = 16;
 
 #[derive(Clone, Debug, Deserialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -24,6 +24,10 @@ pub enum TeamChange {
     CreateReplicated { name: String },
     Join { name: String, code: String },
     Invite { comment: bool },
+    RequestIdentity { owner: String },
+    ConfirmIdentity { device: String, code: String },
+    UnlinkIdentity { device: String },
+    Direct { person: String, post: TeamPost },
     Admit { id: String, allow: bool },
     Remove { id: String },
     Role { id: String, comment: bool },
@@ -47,6 +51,8 @@ pub struct TeamView {
     pub replicated: bool,
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub cached: Vec<TeamActivity>,
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub identity: Option<super::identity::IdentityView>,
     pub pending: Vec<ProjectMember>,
     pub members: Vec<ProjectMember>,
     pub channels: Vec<String>,
@@ -65,6 +71,8 @@ pub(super) struct Room {
     pub host: String,
     pub publication: Publication,
     pub members: Vec<ProjectMember>,
+    #[serde(default)]
+    pub identities: replica::Directory,
     pub channels: Vec<String>,
     pub log: Vec<TeamMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -183,7 +191,7 @@ impl Room {
     pub fn create(project: &str, me: &str, name: &str) -> Result<Self> {
         Ok(Self {
             id: peerproto::nonce(), host: me.into(), publication: Publication::new(project), members: vec![person(me, name, true)?],
-            channels: vec!["general".into()], log: vec![], direct: vec![], outbox: vec![], seen: BTreeSet::new(),
+            identities: Default::default(), channels: vec!["general".into()], log: vec![], direct: vec![], outbox: vec![], seen: BTreeSet::new(),
             waiting: None, revoked: false, history: None,
         })
     }
@@ -213,6 +221,8 @@ impl Room {
         ensure!(id != self.host, "The creator can't be removed.");
         self.member(id)?;
         self.members.retain(|m| m.id != id);
+        self.identities.profiles.remove(id);
+        self.identities.admissions.remove(id);
         live.present.remove(id);
         live.heads.remove(id);
         live.synced.remove(id);
@@ -266,6 +276,12 @@ impl Room {
         }
         self.seen.extend(self.log.iter().chain(&self.direct)
             .filter(|m| ids.contains(&m.id)).map(|m| m.id.clone()));
+    }
+
+    pub fn direct_to(&mut self, me: &str, person: &str, post: TeamPost, now: i64) -> Result<()> {
+        ensure!(matches!(&post.topic, TeamTopic::Direct { to } if self.person_id(to) == person && self.person_id(me) != person),
+            "That computer changed. Choose the recipient again.");
+        self.post(me, post, now)
     }
 
     pub fn post(&mut self, me: &str, post: TeamPost, now: i64) -> Result<()> {
@@ -366,11 +382,13 @@ impl Room {
         messages.extend_from_slice(&self.direct);
         messages.extend_from_slice(&self.outbox);
         messages.sort_by(|a,b| (a.at, &a.id).cmp(&(b.at, &b.id)));
-        let unread = messages.iter().filter(|m| m.author != me && !self.seen.contains(&m.id)).map(|m| m.id.clone()).collect();
+        let identity = self.identity_view(me);
+        let mine = self.person_id(me);
+        let unread = messages.iter().filter(|m| self.person_id(&m.author) != mine && !self.seen.contains(&m.id)).map(|m| m.id.clone()).collect();
         TeamView {
             me: me.into(), room: self.id.clone(), host: self.host.clone(), members: self.members.clone(), channels: self.channels.clone(),
             pending: live.pending.iter().filter(|(_, until)| now < *until).map(|(p, _)| p.clone()).collect(),
-            online, waiting: self.waiting.is_some(), messages, unread, queued: self.outbox.iter().map(|m| m.id.clone()).collect(),
+            identity, online, waiting: self.waiting.is_some(), messages, unread, queued: self.outbox.iter().map(|m| m.id.clone()).collect(),
             active, replicated: self.history.is_some(), cached, options: self.publication.options.clone(),
             local_keys: BTreeMap::new(), error: if self.revoked { Some("Access ended. Leave this project to join again.".into()) }
                 else if live.expired { Some("Invitation expired. Cancel this request and ask the host for a new code.".into()) }

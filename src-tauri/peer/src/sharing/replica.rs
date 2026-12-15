@@ -5,6 +5,37 @@ use serde::{Deserialize, Serialize};
 use crate::replication::Stamp;
 use super::{ProjectFeed, ProjectMember, TeamMessage, TeamPresence};
 
+/// Both keys consent independently. Each declaration is signed for this project and
+/// this admission. Nothing here grants access to a project, transcript or machine.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Identity {
+    pub admission: String,
+    pub request: Option<IdentityRequest>,
+    pub decisions: BTreeMap<String, LinkDecision>,
+    pub proof: Stamp,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum LinkDecision {
+    Link(String),
+    Dismiss(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct IdentityRequest {
+    pub owner: String,
+    pub admission: String,
+    pub challenge: String,
+}
+
+/// The host assigns admission ids for hosted teams. Offline teams already have one
+/// in each grant, so only declarations need to travel in their exchange.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Directory {
+    pub admissions: BTreeMap<String, String>,
+    pub profiles: BTreeMap<String, Identity>,
+}
+
 /// An admission has a fresh stream. Removal or a role change closes the old stream
 /// at the prefix the administrator accepts. A re-invite cannot revive a revoked key's queue.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,6 +73,8 @@ pub struct Heads {
     pub policy: i64,
     pub logs: BTreeMap<String, (usize, String)>,
     pub activity: BTreeMap<String, i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identities: Option<BTreeMap<String, i64>>,
 }
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
@@ -49,6 +82,8 @@ pub struct Batch {
     pub policy: Option<Policy>,
     pub posts: Vec<Record>,
     pub activity: Vec<Activity>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<Identity>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

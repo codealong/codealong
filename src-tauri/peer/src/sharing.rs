@@ -73,8 +73,8 @@ impl ProjectFeed {
     }
 }
 
-/// Membership belongs to the person who created the shared project. The person's public key,
-/// verified by iroh, is their id. The name is only a label.
+/// Each project computer is admitted independently. Its verified iroh key identifies
+/// the endpoint. An identity link affects presentation only. Names are labels.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct ProjectMember {
@@ -158,6 +158,10 @@ pub enum ProjectRequest {
         known: String,
         posts: Vec<TeamMessage>,
         after: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        identity: Option<replica::Identity>,
+        #[serde(default)]
+        accepts_identities: bool,
     },
     Read { room: String, session: String, before: Option<u64> },
     Deliver { room: String, messages: Vec<TeamMessage> },
@@ -180,6 +184,8 @@ pub enum ProjectReply {
         messages: Vec<TeamMessage>,
         rejected: Vec<String>,
         need_feed: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        identities: Option<replica::Directory>,
     },
     Page(SharedPage),
     Delivered,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TeamActivity, TeamMessage, TeamTopic, TeamView } from './types';
-import { canPost, draftFrom, messagesFor, sessionOf, topicKey, unreadFor, workOf } from './team';
+import { canPost, computers, contact, draftFrom, messagesFor, mine, online, people, person, sessionOf, topicKey, unreadFor, workOf } from './team';
 
 function checkout(member: string, repo = 'example/web'): TeamActivity {
   return {
@@ -62,6 +62,39 @@ describe('one team in a project', () => {
     expect(canPost(v, {kind: 'direct', to: 'unknown'})).toBe(false);
     v.members[0].comment = true;
     expect(canPost(v, topic)).toBe(true);
+  });
+
+  it('groups people without changing which computer owns a session or has comment access', () => {
+    const v = view();
+    v.identity = {owners: {a: 'b'}, requests: [], requesting: null};
+    v.cached = v.active.splice(0, 1);
+    expect(people(v).map((m) => m.id)).toEqual(['b', 'c']);
+    expect(computers(v, 'b').map((m) => m.id)).toEqual(['a', 'b']);
+    expect(person(v, 'a')).toBe('B');
+    expect(online(v, 'b')).toBe(true);
+    expect(mine(v, 'b')).toBe(true);
+    expect(mine(v, 'c')).toBe(false);
+    expect(canPost(v, topic)).toBe(false);
+    expect(canPost(v, {kind: 'direct', to: 'b'})).toBe(false);
+    const work = workOf(v, 'b');
+    expect(work.trees.map((t) => t.owner)).toEqual(['a', 'b']);
+    expect([...work.pulls.values()][0].owners).toEqual(['b']);
+    expect(sessionOf(v, topic)?.title).toBe('Plan by a');
+    expect(sessionOf(v, {...topic, owner: 'b'})?.title).toBe('Plan by b');
+  });
+
+  it('groups direct messages in both directions but preserves the device for replies', () => {
+    const v = view();
+    v.identity = {owners: {c: 'b'}, requests: [], requesting: null};
+    const dm: TeamTopic = {kind: 'direct', to: 'b'};
+    v.messages = [message('b', '1', {kind: 'direct', to: v.me}), message('a', '2', {kind: 'direct', to: 'c'}),
+      message('c', '3', {kind: 'direct', to: v.me}), message('b', '4', topic)];
+    v.unread = ['1', '3'];
+    expect(messagesFor(v, dm).map((m) => contact(v, m))).toEqual(['b', 'c', 'c']);
+    expect(unreadFor(v)(dm)).toBe(2);
+    expect(canPost(v, {kind: 'direct', to: 'c'})).toBe(false);
+    v.identity.owners = {};
+    expect(messagesFor(v, dm).map((m) => m.id)).toEqual(['1']);
   });
 
   it('keys each private conversation to the other participant, in both directions', () => {

@@ -99,3 +99,12 @@ protocol split with real iroh endpoints. The opt-in engine test
 `project_guests_without_creator` exercises public posts and direct messages over two
 temporary iroh endpoints with the host offline. A departure signs an empty feed, retries
 across restarts and names the grant so it cannot close a later admission.
+
+Project identity links in `sharing/identity.rs` group display names only. Never substitute a
+person id for the authenticated device on session reads, permissions or DM delivery. Each
+device signs its own latest declaration for the room and admission. A link needs both the
+request and the primary's signature over its exact digest. The code stays local on the two
+machines. A dismissal covers only that request. Hosted rooms assign admission ids and accept
+only the caller's own declaration in Sync. Offline rooms use the grant stream and advertise
+per-device revisions in Heads. Exchange profiles only under the same signed policy with a
+peer advertising identity support. New grants and role changes retire old streams.

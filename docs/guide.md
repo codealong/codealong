@@ -6563,6 +6563,29 @@ set up a project first. All projects and Elsewhere have no team.
    additional details, then **Preview sharing**. Check the worktrees, sessions and todos
    listed. **Share with this team** starts live updates.
 
+### Use one name on several computers
+
+1. Invite and approve each computer separately. On your second computer, join with a
+   distinct name such as **Laptop**. Leave your original computer under the name you use
+   with teammates. If you started the team, the host is your original computer.
+2. On the second computer, open **Members & sharing › My computers**, choose your original
+   name and pick **Get link code**. On the original computer, open **Members & sharing**
+   and enter the code under the matching request. Choose **Confirm link**. Only enter
+   codes you generated on your own computers. **Replace code** invalidates the earlier one.
+3. Repeat for each additional computer and for each project. Members using a current
+   version see one person in the activity filter, mentions and direct messages. Expand a
+   name in **Members & sharing** to see each computer and its permissions.
+
+A link never grants team access or copies settings. Choose what to share separately on each
+computer. **Unlink** on either computer separates their names and keeps both in the team.
+Removing a computer ends its links. In an offline team, changing a computer's comment
+permission also ends its links. Link it again after the change reaches both computers.
+
+Each computer keeps its own private history and read state. When a teammate has several
+computers, choose which one gets a new direct message. Replies go back to the computer
+in the original exchange. If the chosen computer changes hands in the member list before
+delivery, Codealong cancels the queued message when it learns of the change.
+
 ### What others can see
 
 Starting or joining leaves all your work private. Activity shares repositories, branches,
@@ -6602,7 +6625,7 @@ access. Other people can keep what they've already seen.
 
 Project connections use iroh and a separate key from your personal devices. No Devices
 setup is needed. A session's owner serves conversation pages on demand while online. Pages
-stay in memory. Direct messages wait on the sender's computer until both people are online.
+stay in memory. Direct messages wait on the sender's computer until the two computers are online.
 The host manages invitations, comment permissions, channels and removal in both modes.
 
 **By default**, including for existing teams, keep the host online for message delivery.
@@ -6614,8 +6637,8 @@ version that supports it. Members keep the latest activity each person shares an
 channel posts and discussions. **Offline** marks saved work. You can read it and write
 messages while disconnected. Members exchange missing posts directly when they meet, even
 if the host is asleep. If two laptops never overlap, an always-on computer can carry updates
-between them. Start the team there or invite it separately with a distinct name. Each computer
-is a separate member. It can read shared work. Private messages and conversation pages never
+between them. Start the team there or invite it separately with a distinct name. Each approved
+computer can read shared work, even when linked under one name. Private messages and conversation pages never
 travel through another member.
 
 Removing someone or changing permissions takes effect on each computer when it learns the

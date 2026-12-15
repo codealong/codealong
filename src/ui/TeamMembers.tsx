@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import { teamPreview } from '../api';
 import { copyText } from '../clipboard';
-import type { PublishOptions, SharePreview } from '../types';
+import { computers, mine, online, people, person } from '../team';
+import type { ProjectMember, PublishOptions, SharePreview } from '../types';
 import { Button, CheckBox, Row, Seg } from './primitives';
 import type { RoomProps } from './ProjectTeam';
 
@@ -24,7 +25,7 @@ export function JoinTeam({ change, busy }: Pick<Props, 'change' | 'busy'>) {
     <label>Your name<input autoComplete="off" required value={name} onChange={(e) => setName(e.target.value)} /></label>
     {mode === 'join' ? <>
       <label>Invitation code<input autoComplete="off" spellCheck={false} required value={code} onChange={(e) => setCode(e.target.value)} /></label>
-      <p>This connects your current project to the team. Ask the host to approve your request.</p>
+      <p>This connects your current project to the team. Ask the host to approve your request. For a second computer, use a distinct name and link it in Members &amp; sharing.</p>
     </> : <label><CheckBox checked={replicate} onChange={setReplicate} />Keep shared work available offline</label>}
     {(mode === 'create' ? replicate : code.trim().startsWith('cap2.')) ?
       <p>Members keep copies of shared activity and discussions. Access changes take effect as computers reconnect. Conversations still open directly from their owner.</p>
@@ -115,6 +116,102 @@ function Invitations({ view: v, change, busy }: Props) {
   </div>;
 }
 
+function ConfirmLink({view: v, device, busy, change}: Props & {device: string}) {
+  const [code, setCode] = useState('');
+  const name = v.members.find((m) => m.id === device)?.name;
+  return <form className="ca-team-line" onSubmit={(e) => {
+    e.preventDefault();
+    if (!busy && code.trim()) void change({kind: 'confirmIdentity', device, code});
+  }}>
+    <strong title={device}>{name} · {device.slice(0, 8)}</strong>
+    <input aria-label={'Code from ' + name} size={23} placeholder="Link code" autoComplete="off" spellCheck={false}
+      value={code} onChange={(e) => setCode(e.target.value)} />
+    <Button size="sm" disabled={busy} onClick={() => void change({kind: 'unlinkIdentity', device})}>Decline</Button>
+    <Button size="sm" variant="primary" type="submit" disabled={busy || !code.trim()}>Confirm link</Button>
+  </form>;
+}
+
+function MyComputers(props: Props) {
+  const {view: v, change, busy} = props;
+  const [owner, setOwner] = useState('');
+  const [code, setCode] = useState('');
+  const [copied, setCopied] = useState(false);
+  const identity = v.identity;
+  if (!identity) return null;
+  const pending = identity.requesting;
+  const linked = identity.owners[v.me] || computers(v, v.me).length > 1;
+  const canRequest = !linked && v.me !== v.host;
+  async function request(id: string) {
+    const data = await change({kind: 'requestIdentity', owner: id});
+    if (data) { setOwner(id); setCode(data); setCopied(false); }
+  }
+  return <div className="ca-team-group">
+    <h2>My computers</h2>
+    <p>Use one name for work, mentions and chat. Permissions and private messages stay on each computer.</p>
+    {identity.requests.length > 0 && <p>Only enter a code you generated on your own computer.</p>}
+    {identity.requests.map((device) => <ConfirmLink key={device} device={device} {...props} />)}
+    {pending ? <>
+      <p>On {person(v, pending)}, open Members &amp; sharing and enter the code to link this computer.</p>
+      <div className="ca-team-line">
+        {code && owner === pending && <>
+          <input readOnly size={23} aria-label="Link code" value={code} onFocus={(e) => e.target.select()} />
+          <Button size="sm" onClick={async () => setCopied(await copyText(code))}>{copied ? 'Copied' : 'Copy code'}</Button>
+        </>}
+        <Button size="sm" disabled={busy} onClick={() => void request(pending)}>Replace code</Button>
+        <Button size="sm" disabled={busy} onClick={() => void change({kind: 'unlinkIdentity', device: v.me})}>Cancel request</Button>
+      </div>
+    </> : <>
+      {!identity.owners[v.me] && !identity.requests.length && <p>Join on another computer with a new invitation and a distinct name, then get a link code there.</p>}
+      {canRequest && <div className="ca-team-line">
+        <label>Already a member?
+          <select aria-label="Your name on the other computer" value={owner} onChange={(e) => setOwner(e.target.value)}>
+            <option value="">Choose your name</option>
+            {people(v).filter((m) => m.id !== v.me).map((m) => <option value={m.id} key={m.id}>{m.name}</option>)}
+          </select>
+        </label>
+        <Button size="sm" disabled={busy || !owner} onClick={() => void request(owner)}>Get link code</Button>
+      </div>}
+    </>}
+  </div>;
+}
+
+function MemberList({view: v, change, busy}: Props) {
+  const [confirm, setConfirm] = useState('');
+  const host = v.me === v.host;
+  function computer(m: ProjectMember, grouped: boolean) {
+    const unlink = v.identity?.owners[m.id] && (v.me === m.id || v.me === v.identity.owners[m.id]);
+    return <Row className="ca-team-row" key={m.id}>
+      <strong title={m.id}>{m.name}{m.id === v.me && (grouped ? ' (this computer)' : ' (you)')}</strong>
+      <span>{v.active.some((a) => a.member === m.id) ? 'Online' : 'Offline'}</span>
+      {unlink && <Button size="sm" disabled={busy} onClick={() => {
+        if (confirm === 'unlink' + m.id) { setConfirm(''); void change({kind: 'unlinkIdentity', device: m.id}); }
+        else setConfirm('unlink' + m.id);
+      }}>{confirm === 'unlink' + m.id ? 'Confirm unlink' : 'Unlink'}</Button>}
+      {m.id === v.host ? 'Host' : host ? <>
+        <label><CheckBox checked={m.comment} disabled={busy} onChange={(comment) => void change({kind: 'role', id: m.id, comment})} />Can comment</label>
+        <Button size="sm" disabled={busy} onClick={() => {
+          if (confirm === m.id) { setConfirm(''); void change({kind: 'remove', id: m.id}); }
+          else setConfirm(m.id);
+        }}>{confirm === m.id ? 'Confirm removal' : 'Remove'}</Button>
+      </> : m.comment ? 'Can comment' : 'Viewer'}
+    </Row>;
+  }
+  return <>
+    {people(v).map((m) => {
+      const devices = computers(v, m.id);
+      return devices.length === 1 ? computer(m, false) : <details key={m.id} className="ca-team-group">
+        <summary><strong>{m.name}{mine(v, m.id) && ' (you)'}</strong> · {devices.length} computers · {online(v, m.id) ? 'Online' : 'Offline'}</summary>
+        {devices.map((d) => computer(d, true))}
+        {host && v.replicated && <p>Changing comment access unlinks the affected computer.</p>}
+      </details>;
+    })}
+    {confirm && <div className="ca-team-line">
+      <span>{confirm.startsWith('unlink') ? 'Unlinking keeps team access under a separate name.' : 'Remove this computer from the team?'}</span>
+      <Button size="sm" variant="ghost" onClick={() => setConfirm('')}>Cancel</Button>
+    </div>}
+  </>;
+}
+
 export function TeamMembers(props: Props) {
   const {view: v, change, busy} = props;
   const [confirm, setConfirm] = useState('');
@@ -123,19 +220,10 @@ export function TeamMembers(props: Props) {
   return <section className="ca-team-page">
     <h2>{v.waiting ? 'Waiting for the host' : 'Members'}</h2>
     {v.replicated && <p>Members keep shared work offline. Changes to access take effect as computers reconnect.</p>}
-    {!host && <p title={v.me}>Your identity starts with {v.me.slice(0, 12)}. Compare it with the host before approval.</p>}
+    {!host && v.waiting && <p title={v.me}>Your identity starts with {v.me.slice(0, 12)}. Compare it with the host before approval.</p>}
     {!v.waiting && <>
-      {v.members.map((m) => <Row className="ca-team-row" key={m.id}>
-        <strong title={m.id}>{m.name}{m.id === v.me && ' (you)'}</strong>
-        <span>{v.active.some((a) => a.member === m.id) ? 'Online' : 'Offline'}</span>
-        {m.id === v.host ? 'Host' : host ? <>
-          <label><CheckBox checked={m.comment} disabled={busy} onChange={(comment) => void change({kind: 'role', id: m.id, comment})} />Can comment</label>
-          <Button size="sm" disabled={busy} onClick={() => {
-            if (confirm === m.id) void change({kind: 'remove', id: m.id});
-            else setConfirm(m.id);
-          }}>{confirm === m.id ? 'Confirm removal' : 'Remove'}</Button>
-        </> : m.comment ? 'Can comment' : 'Viewer'}
-      </Row>)}
+      <MemberList {...props} />
+      <MyComputers {...props} />
       {host && <Invitations {...props} />}
       <Publish {...props} />
     </>}

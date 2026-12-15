@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { teamPage } from '../api';
 import { useLatest } from '../latest';
-import { canPost, draftFrom, messagesFor, person, sessionOf, topicKey, topicLabel, workOf } from '../team';
+import { canPost, computers, contact, draftFrom, messagesFor, mine, people, person, sessionOf, topicKey, topicLabel, workOf } from '../team';
 import type { PostAction, SharedPage, SharedTurn, TeamMessage, TeamTopic } from '../types';
 import type { RoomProps } from './ProjectTeam';
 import { Button, CheckBox, cx } from './primitives';
@@ -113,20 +113,35 @@ function Compose({view: v, topic, busy, change, target, setTarget, onType, sent}
   const [mention, setMention] = useState<string[]>([]);
   const [link, setLink] = useState<TeamTopic | null>(null);
   const {reply, turn} = target;
+  const destinations = topic.kind === 'direct' ? computers(v, topic.to) : [];
+  const [choice, setRecipient] = useState(destinations.length === 1 ? destinations[0].id : '');
+  const recipient = reply ? contact(v, reply) : choice;
+  const missing = topic.kind === 'direct' && !destinations.some((d) => d.id === recipient);
   const review = topic.kind === 'session' || topic.kind === 'pull';
-  const typing = v.active.filter((a) => a.member !== v.me && a.presence.typing &&
-    a.presence.looking && topicKey(a.presence.looking) === topicKey(topic)).map((a) => person(v, a.member));
+  const typing = new Set(v.active.filter((a) => !mine(v, a.member) && a.presence.typing &&
+    a.presence.looking && topicKey(a.presence.looking) === topicKey(topic)).map((a) => person(v, a.member)));
   if (!canPost(v, topic)) return <p className="ca-team-callout">Read only. {review && 'Ask the host for comment access.'}</p>;
   return <form className="ca-team-compose" onSubmit={async (e) => {
     e.preventDefault();
-    if (busy || !body.trim()) return;
+    if (busy || missing || !body.trim()) return;
     box.current?.focus();
     const post = {topic, action, body: body.trim(), mention, link, reply: reply?.id ?? null, anchor: turn?.id ?? reply?.post.anchor ?? null};
-    if (await change({kind: 'post', post}) !== false) {
+    const result = topic.kind === 'direct'
+      ? await change({kind: 'direct', person: topic.to, post: {...post, topic: {kind: 'direct', to: recipient ?? ''}}})
+      : await change({kind: 'post', post});
+    if (result !== false) {
       setBody(''); setMention([]); setLink(null); setAction('discuss'); setTarget({}); sent();
     }
   }}>
-    {typing.length > 0 && <span>{typing.join(', ')} typing…</span>}
+    {typing.size > 0 && <span>{[...typing].join(', ')} typing…</span>}
+    {(destinations.length > 1 || missing) && <label>Send only to
+      <select aria-label="Recipient computer" disabled={!!reply} value={missing ? '' : recipient} onChange={(e) => setRecipient(e.target.value)}>
+        {missing && <option disabled value="">Choose a computer</option>}
+        {destinations.map((m) => <option key={m.id} value={m.id}>
+          {m.name} · {v.active.some((a) => a.member === m.id) ? 'Online' : 'Offline'}
+        </option>)}
+      </select>
+    </label>}
     {(reply || turn) && <div className="ca-team-line"><span>{reply ? 'Reply to ' + person(v, reply.author) + ' · ' + reply.post.body : 'On turn · ' + turn?.text}</span>
       <Button size="sm" icon="x" aria-label="Cancel reply" onClick={() => setTarget({})} /></div>}
     {mention.length > 0 && <div className="ca-team-line">{mention.map((id) => <Button size="sm" key={id}
@@ -140,10 +155,10 @@ function Compose({view: v, topic, busy, change, target, setTarget, onType, sent}
       </select>}
       {topic.kind !== 'direct' && <select aria-label="Mention" value="" onChange={(e) => setMention([...mention, e.target.value])}>
         <option value="" disabled>@ Mention</option>
-        {v.members.filter((m) => m.id !== v.me && !mention.includes(m.id)).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        {people(v).filter((m) => !mine(v, m.id) && !mention.includes(m.id)).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
       </select>}
       <Links view={v} link={link} setLink={setLink} />
-      <Button size="sm" variant="primary" type="submit" disabled={busy || !body.trim()}>Send</Button>
+      <Button size="sm" variant="primary" type="submit" disabled={busy || missing || !body.trim()}>Send</Button>
     </div>
   </form>;
 }
@@ -184,6 +199,13 @@ export function TeamThread(props: Props) {
     return () => document.removeEventListener('visibilitychange', mark);
   }, [unread.length, unseen, update]);
 
+  function resolve(m: TeamMessage) {
+    const post = {topic, body: 'Resolved', action: 'resolve' as const, reply: m.id, anchor: m.post.anchor, mention: [], link: null};
+    if (topic.kind === 'direct') {
+      const to = contact(v, m);
+      if (to) void change({kind: 'direct', person: topic.to, post: {...post, topic: {kind: 'direct', to}}});
+    } else void change({kind: 'post', post});
+  }
   const quote = () => draftFrom(v, messages.filter((m) => picked.includes(m.id)));
   return <section className="ca-team-thread">
     <div className="ca-team-line"><h2>{topicLabel(v, topic)}</h2>
@@ -194,7 +216,7 @@ export function TeamThread(props: Props) {
         anchor={target.turn?.id} messages={messages} jump={jump} setAnchor={(turn) => setTarget({turn})}
         fork={(text) => draft(null, 'Selected turns from ' + topicLabel(v, topic) + '\n\n' + text)} />}
     {topic.kind === 'session' && (!session || !session.conversation) && <p>{session && v.cached?.some((a) => a.member === topic.owner)
-      ? person(v, topic.owner) + ' is offline. Only saved activity and discussion are available.'
+      ? person(v, topic.owner) + ' shared this from a computer that is offline. Only saved activity and discussion are available.'
       : session ? 'Conversation text is private.' : 'Session offline or no longer shared.'}</p>}
     {topic.kind === 'pull' && <p>Feedback stays here. It does not submit a review on GitHub.</p>}
     <div className="ca-team-messages" ref={feed} onScroll={(e) => {
@@ -205,11 +227,14 @@ export function TeamThread(props: Props) {
       {messages.map((m) => {
         const {post: p, id} = m;
         const reply = p.reply && byId.get(p.reply);
-        const mine = m.author === v.me;
+        const own = mine(v, m.author);
+        const via = topic.kind === 'direct' && computers(v, topic.to).length > 1 &&
+          v.members.find((d) => d.id === contact(v, m));
         return <article className={cx(p.reply && 'is-reply', (id === focus || picked.includes(id)) && 'is-selected')} key={id} id={'ca-team-msg-' + id}>
           <div className="ca-team-line">
             <label><CheckBox checked={picked.includes(id)} onChange={(on) => setPicked(on ? [...picked, id] : picked.filter((x) => x !== id))} />
-              {person(v, m.author)}{mine && ' (you)'}</label>
+              {person(v, m.author)}{own && ' (you)'}</label>
+            {via && <span>{own ? 'To ' : 'From '}{via.name}</span>}
             {p.action !== 'discuss' && <strong>{ACTION[p.action]}</strong>}
             {resolved.has(id) && 'Resolved'}
             <span>{v.queued.includes(id) ? 'Queued' : new Date(m.at).toLocaleString()}</span>
@@ -223,8 +248,7 @@ export function TeamThread(props: Props) {
           {p.link && p.link.kind !== 'direct' && <Button size="sm" onClick={() => open(p.link!)}>{topicLabel(v, p.link)}</Button>}
           {canPost(v, topic) && p.action !== 'resolve' && <div className="ca-team-line">
             <Button variant="ghost" size="sm" onClick={() => setTarget({reply: m})}>Reply</Button>
-            {!p.reply && !resolved.has(id) && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void change({kind: 'post',
-              post: {topic, body: 'Resolved', action: 'resolve', reply: id, anchor: p.anchor, mention: [], link: null}})}>Resolve</Button>}
+            {!p.reply && !resolved.has(id) && <Button variant="ghost" size="sm" disabled={busy} onClick={() => resolve(m)}>Resolve</Button>}
           </div>}
         </article>;
       })}
