@@ -1226,10 +1226,9 @@ impl Reader {
             return false;
         }
         self.notes_mark = mark;
-        let notes = asks::read(&dir, now);
-        let changed = notes != self.notes;
-        self.notes = notes;
-        changed
+        let before: Vec<PathBuf> = self.notes.iter().map(|n| n.file.clone()).collect();
+        self.notes = asks::read(&dir, now, std::mem::take(&mut self.notes));
+        !self.notes.iter().map(|n| &n.file).eq(&before)
     }
 
     /// The rollouts of turns left open, or of threads whose rollouts say they left commands running
@@ -1733,7 +1732,7 @@ impl Codex {
     /// terminal UI read.
     fn waiting_note(&self, ctx: &crate::harness::Ctx, s: &Session) -> Option<(asks::Note, bool, PathBuf)> {
         let (th, _) = parse_rollout(&record(self, ctx, s).ok()?, 0, None)?;
-        let notes = asks::read(&asks::dir(), crate::util::now_ms());
+        let notes = asks::read(&asks::dir(), crate::util::now_ms(), Vec::new());
         let note = asks::waiting(&th, &notes)?;
         let cwd = PathBuf::from(th.said_cwd.as_ref().map_or(th.cwd.as_str(), |(c, _)| c.as_str()));
         Some((note.clone(), asks::answerable(&th, &notes) == Some(note), cwd))
