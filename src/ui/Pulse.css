@@ -21,9 +21,22 @@
 .ca-pulse.is-stale {
   opacity: 0.5;
 }
+/* The line stands still and the beats' strip slides along over it (pulse.ts), on a layer of its
+   own so the window system can move it without the page painting it again. */
 .ca-pulse-trace {
+  position: relative;
   display: block;
   overflow: hidden;
+}
+.ca-pulse-line,
+.ca-pulse-strip svg {
+  display: block;
+}
+.ca-pulse-strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform;
 }
 .ca-pulse-base,
 .ca-pulse-beat {

@@ -6192,8 +6192,11 @@ and cost](#what-sessions-used-and-cost)). While the main window shows the heartb
 reads the harnesses' records as they're written, so a call beats a few seconds after it's made; it
 asks nothing while the window is hidden, and once no window has asked for a while the ledger goes
 back to reading every minute. Calls a harness keeps in a database (OpenCode's) and the first calls
-of a session the ledger hasn't seen yet come in on that minute. With reduced motion on in macOS,
-the line moves only as each reading comes in, every couple of seconds.
+of a session the ledger hasn't seen yet come in on that minute. A call heard after its place on
+the line has already scrolled in comes in at the right end as it's heard, so no beat appears
+partway along. The window system slides the line along, not the window drawing it again, and only
+while a beat is on it. With reduced motion on in macOS, the line moves only as each reading comes
+in, every couple of seconds.
 
 #### Training on what you send
 

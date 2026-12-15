@@ -3,7 +3,7 @@ import { engine } from '../testing/dom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BEHIND_MS } from '../pulse';
+import { BEHIND_MS, RUN_FRAMES, RUN_MS, TRACE_W } from '../pulse';
 import type { Pulse as PulseNow, PulseCard } from '../types';
 import { Pulse } from './Pulse';
 
@@ -25,6 +25,7 @@ afterEach(() => {
   cleanup?.();
   cleanup = null;
   hide(false);
+  delete (Element.prototype as { animate?: unknown }).animate;
   globalThis.ResizeObserver = realResizeObserver;
   vi.useRealTimers();
 });
@@ -68,6 +69,29 @@ async function mount() {
   button.getClientRects = () => [new DOMRect(1300, 870, 96, 22)] as unknown as DOMRectList;
   return { host, button, opened };
 }
+
+interface FakeRun {
+  frames: Keyframe[];
+  options: KeyframeAnimationOptions;
+  currentTime: number | null;
+  onfinish: (() => void) | null;
+  cancelled: boolean;
+  cancel(): void;
+}
+
+/** Runs as the window system would play them, as a WebKit page has them (jsdom has none). */
+function playable(): FakeRun[] {
+  const runs: FakeRun[] = [];
+  (Element.prototype as { animate?: unknown }).animate = (frames: Keyframe[], options: KeyframeAnimationOptions) => {
+    const run: FakeRun = { frames, options, currentTime: null, onfinish: null, cancelled: false, cancel: () => void (run.cancelled = true) };
+    runs.push(run);
+    return run;
+  };
+  return runs;
+}
+
+/** Where a beat's path starts, on the strip it's drawn on. */
+const leftOf = (p: Element | null | undefined) => Number(p?.getAttribute('d')?.slice(1).split(' ')[0]);
 
 async function rest(on: HTMLElement) {
   await act(async () => {
@@ -121,17 +145,74 @@ describe('the heartbeat', () => {
     expect(engine.sent('pulse')).toHaveLength(3);
   });
 
-  it('moves while a beat is on it, and stops once the last has gone past its left end', async () => {
+  it('moves by a run the window system plays, drawing again only for a reading, and stops once the last beat has gone', async () => {
+    const runs = playable();
+    const one = { at: NOW - BEHIND_MS - 1_000, account: 'claude', output: 500 };
+    engine.answer('pulse', beating({ beats: [one] }));
+    const { host } = await mount();
+    const path = () => host.querySelector('.ca-pulse-beat');
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ frames: RUN_FRAMES, options: { duration: RUN_MS, easing: 'linear' }, currentTime: 0, cancelled: false });
+    // Between readings, and at one with nothing new, the page leaves the strip as it was drawn.
+    const drawn = path();
+    const d = drawn?.getAttribute('d');
+    const left = leftOf(drawn);
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    expect(engine.sent('pulse')).toHaveLength(3);
+    expect(path()).toBe(drawn);
+    expect(path()?.getAttribute('d')).toBe(d);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].cancelled).toBe(false);
+    // Hidden, it stops; shown again, it carries on from where the run would be.
+    act(() => hide(true));
+    expect(runs[0].cancelled).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    act(() => hide(false));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(runs).toHaveLength(2);
+    expect(runs[1].currentTime).toBe(7_000);
+    // A run over, the strip's laid out again from now, the beat where it's got to.
+    await act(async () => runs[1].onfinish?.());
+    expect(runs).toHaveLength(3);
+    expect(runs[2].currentTime).toBe(0);
+    expect(leftOf(path())).toBeCloseTo(left - (7_000 * TRACE_W) / 20_000, 0);
+    // Twenty seconds on, it's gone off the left end, and nothing moves the flat line.
+    await act(() => vi.advanceTimersByTimeAsync(21_000));
+    expect(path()).toBeNull();
+    expect(runs.at(-1)?.cancelled).toBe(true);
+    const ran = runs.length;
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(runs).toHaveLength(ran);
+  });
+
+  it('with no run to play, as with reduced motion, moves at each reading and not between', async () => {
     engine.answer('pulse', beating({ beats: [{ at: NOW - BEHIND_MS - 1_000, account: 'claude', output: 500 }] }));
     const { host } = await mount();
     const d = () => host.querySelector('.ca-pulse-beat')?.getAttribute('d') ?? null;
     const before = d();
-    await act(() => vi.advanceTimersByTimeAsync(500));
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(d()).toBe(before);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(d()).not.toBe(before);
-    // Twenty seconds on, it's gone off the left end, and nothing redraws the flat line.
-    engine.answer('pulse', beating({ beats: [{ at: NOW - BEHIND_MS - 1_000, account: 'claude', output: 500 }], perMinute: 0 }));
-    await act(() => vi.advanceTimersByTimeAsync(21_000));
-    expect(d()).toBeNull();
+  });
+
+  it('brings a call heard late in at the right end, but starts each time it’s shown with every beat where it was made', async () => {
+    const early = { at: NOW - BEHIND_MS - 6_000, account: 'claude', output: 500 };
+    engine.answer('pulse', beating({ beats: [early] }));
+    const { host } = await mount();
+    const paths = () => Array.from(host.querySelectorAll('.ca-pulse-beat'));
+    expect(leftOf(paths()[0])).toBeLessThan(TRACE_W);
+    // Heard at the next reading, nine seconds after it was made: it's put past the right end.
+    const late = { at: NOW + 2_000 - 9_000, account: 'work', output: 900 };
+    engine.answer('pulse', beating({ beats: [early, late] }));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(paths()).toHaveLength(2);
+    expect(leftOf(paths()[1])).toBeGreaterThanOrEqual(TRACE_W);
+    // Hidden and shown again, the first reading draws each where it was made.
+    act(() => hide(true));
+    act(() => hide(false));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(leftOf(paths()[1])).toBeLessThan(TRACE_W);
   });
 
   it('opens the Analytics window on a click, and its card shows the hour, the busiest session to show and what it comes to', async () => {

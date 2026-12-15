@@ -3,12 +3,20 @@
 // account (pulse.rs), drawn where it happened as the trace runs from right to left, as tall as
 // what it wrote, in its account's color in the Analytics window.
 //
-// The trace's right end is a few seconds behind now (`BEHIND_MS`): the ledger reads a call's
-// record a second or two after it's written and the window asks every couple of seconds, and a
-// beat that came in after its place had scrolled past the end would appear partway along the line,
-// not come in at its end as the rest do.
+// The trace's right end is a few seconds behind now (`BEHIND_MS`), so that most beats come in at
+// that end as they happened. Not all: on a busy Mac the ledger reads a call's record anything from
+// under a second to a minute after it's written (medians of three and six seconds in two samples
+// of 2026-12-15; a new session's first calls wait for the ledger's minute), and the window asks
+// every couple of seconds. A beat heard after its
+// place has come in is put just past the right end as it's heard (`place`), so none appears
+// partway along the line.
+//
+// It moves without the page doing anything: its beats are drawn once, on a strip wider than the
+// trace, and the strip is slid along by an animation the window system runs (`RUN_FRAMES`), off
+// the page's busy main thread. The page draws again only when a reading brings a beat in, and
+// lays the strip out afresh once a run is over.
 
-import type { Beat } from './types';
+import type { Beat, Pulse } from './types';
 
 /** How much time the trace shows, and how far behind now its right end is. */
 export const SHOWN_MS = 20_000;
@@ -21,6 +29,18 @@ const BEAT_W = 7;
 const BASE_Y = 11;
 /** How far up the tallest beat's spike goes from where the line rests. */
 const RISE = 10;
+/** How fast the trace moves, in pixels a millisecond. */
+const PX_PER_MS = TRACE_W / SHOWN_MS;
+/** How far past the right end a beat heard late is put, so that all of it comes in from there:
+ *  half a beat's width. */
+const EDGE_MS = BEAT_W / 2 / PX_PER_MS;
+
+/** How long the strip runs before it's laid out again, and how wide it is: the trace, what it
+ *  runs on to, and room past that for a beat heard as the run ends. */
+export const RUN_MS = 60_000;
+export const STRIP_W = Math.ceil(TRACE_W + (RUN_MS + BEHIND_MS + EDGE_MS) * PX_PER_MS + BEAT_W / 2);
+/** The strip's run, from where it's laid out to as far left as it goes in `RUN_MS`. */
+export const RUN_FRAMES: Keyframe[] = [{ transform: 'translateX(0px)' }, { transform: `translateX(${-RUN_MS * PX_PER_MS}px)` }];
 
 /** One beat's shape, an electrocardiogram's: a small rise, a dip, the spike, a deeper dip, a
  *  bump, each point as a share of its width and of its height (upwards). */
@@ -49,16 +69,49 @@ export function beatX(at: number, end: number): number {
   return TRACE_W * (1 - (end - at) / SHOWN_MS);
 }
 
-/** The beats any part of which is on a trace whose right end is `end`, each with its path, in the
- *  order they came. */
-export function drawn(beats: readonly Beat[], end: number): { beat: Beat; d: string }[] {
-  const out: { beat: Beat; d: string }[] = [];
-  for (const b of beats) {
-    const x = beatX(b.at, end);
-    if (x + BEAT_W / 2 < 0 || x - BEAT_W / 2 > TRACE_W) continue;
-    const h = beatHeight(b.output) * RISE;
+/** A beat with the time it's drawn at (`at`), and a name that stays from one reading to the next. */
+export interface Placed {
+  beat: Beat;
+  key: string;
+  at: number;
+}
+
+/** A reading with where its beats are drawn. */
+export interface Placing extends Pulse {
+  placed: Placed[];
+}
+
+/** Where a reading's beats are drawn, given the reading before (none for the first since the
+ *  window was shown): each where it was made, unless it was heard too late for that place still
+ *  to come in at the trace's right end, when it's put just past that end as it's heard. A beat the
+ *  reading before placed stays where it was. The first reading's beats all go where they were
+ *  made, to start the trace as it was. */
+export function place(reading: Pulse, before: Placing | null, now: number): Placing {
+  const had = new Map(before?.placed.map((p) => [p.key, p.at]));
+  const soonest = now - BEHIND_MS + EDGE_MS;
+  const seen = new Map<string, number>();
+  const placed = reading.beats.map((beat) => {
+    // Keyed by when each call was made and on which account, which stay from one reading to the next.
+    const id = `${beat.at}:${beat.account}`;
+    const n = seen.get(id) ?? 0;
+    seen.set(id, n + 1);
+    const key = `${id}:${n}`;
+    return { beat, key, at: had.get(key) ?? (before ? Math.max(beat.at, soonest) : beat.at) };
+  });
+  return { ...reading, placed };
+}
+
+/** The beats any part of which is on a trace `width` wide whose right end is `end`, each with its
+ *  path, in the order they came. The trace is the strip the beats are drawn on once for a run
+ *  (`STRIP_W` wide, its right end the time the run starts from), or the trace itself. */
+export function drawn(beats: readonly Placed[], end: number, width = TRACE_W): { key: string; beat: Beat; d: string }[] {
+  const out: { key: string; beat: Beat; d: string }[] = [];
+  for (const { beat, key, at } of beats) {
+    const x = beatX(at, end);
+    if (x + BEAT_W / 2 < 0 || x - BEAT_W / 2 > width) continue;
+    const h = beatHeight(beat.output) * RISE;
     const points = SHAPE.map(([px, py]) => `${round(x - BEAT_W / 2 + px * BEAT_W)} ${round(BASE_Y - py * h)}`);
-    out.push({ beat: b, d: `M${points.join('L')}` });
+    out.push({ key, beat, d: `M${points.join('L')}` });
   }
   return out;
 }
@@ -70,7 +123,7 @@ const round = (n: number) => Math.round(n * 10) / 10;
 
 /** Whether the trace has anything to move: a beat on it, or one that's come and is still to
  *  scroll in from its right end. A flat line stays as it is, and takes no drawing. */
-export function moving(beats: readonly Beat[], end: number): boolean {
+export function moving(beats: readonly Placed[], end: number): boolean {
   return beats.some((b) => beatX(b.at, end) + BEAT_W / 2 >= 0);
 }
 
