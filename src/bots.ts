@@ -43,9 +43,9 @@ export function botOfStandIn(bots: readonly BotItem[] | undefined, key: string):
 }
 
 /** What a bot is on the desktop (desktop.rs `Kind::Bot`): its face, by its id, whichever of its
- *  sessions it's on. */
+ *  sessions it's on. Only this Mac's: another Mac's bots aren't on the board its card reads. */
 export function botPin(bot: Pick<SessionBot, 'id'> | null | undefined): DesktopPinned | null {
-  return bot ? { ref: 'bot', key: bot.id } : null;
+  return bot && !bot.id.startsWith('@') ? { ref: 'bot', key: bot.id } : null;
 }
 
 /** The bot whose session `s` is, now or before. */
@@ -502,7 +502,8 @@ export function botActions(b: BotItem, report: Report, onEdit?: () => void, onDe
 }
 
 /** What else a bot's menu has where it's offered: Pin to desktop, or Remove from desktop once it's
- *  there (`desktop`, what's pinned), and on its card on the desktop, Show in Codealong (`show`). */
+ *  there (`desktop`, what's pinned; this Mac's bots alone, `botPin`), and on its card on the
+ *  desktop, Show in Codealong (`show`). */
 export interface BotMenuCan {
   desktop?: ReadonlySet<string>;
   show?: () => void;
@@ -513,8 +514,8 @@ export interface BotMenuCan {
  *  it, and pin it to the desktop. */
 export function botMenu(b: BotItem, report: Report, onEdit?: () => void, onDelete?: () => void, can: BotMenuCan = {}): MenuSpec {
   const show: MenuAction[] = can.show ? [{ label: 'Show in Codealong', run: can.show }] : [];
+  if (b.id.startsWith('@')) return [...show, ...(onEdit ? [{ label: 'Bot schedules…', run: onEdit }] : [])];
   const desktop: MenuAction[] = can.desktop ? [desktopItem('bot', b.id, can.desktop, report)] : [];
-  if (b.id.startsWith('@')) return sections([...show, ...(onEdit ? [{ label: 'Bot schedules…', run: onEdit }] : [])], desktop);
   const acts = botActions(b, report, onEdit, onDelete);
   return sections([acts.fresh, acts.pause], [...show, ...(acts.edit ? [acts.edit] : []), ...desktop, ...(acts.remove ? [acts.remove] : [])]);
 }

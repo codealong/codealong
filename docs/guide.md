@@ -5043,7 +5043,7 @@ A bot pinned to the desktop is its face alone, the picture or emoji it wears wit
 it, and where it stands at its lower right corner, the most urgent of it and its helpers, as on the
 bots' band. Pin to desktop on a bot's session, or dragging it out of a list or the quick panel,
 pins the bot, so its card follows it from session to session (its pill dragged off the bar pins the
-session). While it asks you something (*Bots*), its open asks pop up in a bubble over its face, or
+session, as does a session of a bot on another of your Macs, which is pinned as itself). While it asks you something (*Bots*), its open asks pop up in a bubble over its face, or
 under it where there's no room above, with its choices to answer with a click, Dismiss, and Write…,
 which opens its session's peek for an answer in your own words; its chevron folds the bubble to a line.
 Click the face for its session's peek, double-click to open it where it lives (the bot in Codealong

@@ -829,6 +829,18 @@ pub fn fitted(current: Rect, (w, h): (f64, f64), keep: Option<((f64, f64), (f64,
     }
 }
 
+/// The point a card's window kept last and the one its page asks to keep now, for `fitted`, with
+/// the new one kept from here (`last`). A fit that keeps none leaves the last as it is: a bot's card
+/// measures itself before it knows it's a bot's (DesktopPin.tsx's waiting card), and after a
+/// relaunch the face goes back to the point saved with it.
+fn kept(last: &mut Option<(f64, f64)>, keep: Option<(f64, f64)>) -> Option<((f64, f64), (f64, f64))> {
+    let was = *last;
+    if keep.is_some() {
+        *last = keep;
+    }
+    was.zip(keep)
+}
+
 /// Sizes a card's window to its page, which measures itself whenever what it shows changes, and
 /// says which of its points to keep in place, if one (`fitted`).
 pub fn fit(app: &AppHandle, label: &str, width: f64, height: f64, keep: Option<(f64, f64)>) {
@@ -838,18 +850,16 @@ pub fn fit(app: &AppHandle, label: &str, width: f64, height: f64, keep: Option<(
         let Some(current) = panel::frame(&window) else { return };
         let Some(screen) = screen_for(current, &panel::screens()) else { return };
         // The point it kept last, which is where the one it keeps now goes.
-        let was = handle.try_state::<Desktop>().and_then(|s| {
+        let keeping = handle.try_state::<Desktop>().and_then(|s| {
             let mut inner = s.inner.lock().ok()?;
             let Inner { cards, dirty, .. } = &mut *inner;
             let (_, pin) = cards.iter_mut().find(|(l, _)| *l == label)?;
-            let was = pin.keep;
-            if pin.keep != keep {
-                pin.keep = keep;
-                *dirty = true;
-            }
-            was
+            let before = pin.keep;
+            let keeping = kept(&mut pin.keep, keep);
+            *dirty |= pin.keep != before;
+            keeping
         });
-        let next = fitted(current, (width.ceil(), height.ceil()), was.zip(keep), screen);
+        let next = fitted(current, (width.ceil(), height.ceil()), keeping, screen);
         if next != current {
             panel::set_frame(&window, next);
             // Keeping its top edge doesn't move the window as Tauri sees it, so no Moved comes;
@@ -1144,6 +1154,21 @@ mod tests {
         assert!(f.right() <= SCREEN.right() && f.top() <= SCREEN.top(), "{f:?}");
         // With nothing to keep, as the bar: its top edge and the side it's nearest.
         assert_eq!(fitted(current, (300.0, 200.0), None, SCREEN), place(current, 300.0, 200.0, SCREEN));
+    }
+
+    #[test]
+    fn a_fit_that_keeps_no_point_leaves_the_last_one_for_the_next() {
+        // Put back after a relaunch, with the point saved: the page's waiting card measures itself
+        // first, keeping none, then the bot's face asks to keep its middle.
+        let mut last = Some((260.0, 170.0));
+        assert_eq!(kept(&mut last, None), None);
+        assert_eq!(last, Some((260.0, 170.0)));
+        assert_eq!(kept(&mut last, Some((40.0, 30.0))), Some(((260.0, 170.0), (40.0, 30.0))));
+        assert_eq!(last, Some((40.0, 30.0)));
+        // A new card keeps nothing until its page says.
+        let mut fresh = None;
+        assert_eq!(kept(&mut fresh, Some((40.0, 30.0))), None);
+        assert_eq!(fresh, Some((40.0, 30.0)));
     }
 
     #[test]
