@@ -291,6 +291,8 @@ impl Inner {
                 automations: cached.and_then(|c| c.replica.device.shares.map(|s| crate::config::AutomationsRank::from_wire(s, c.replica.device.offload_only))),
                 load: cached.filter(|c| caught_up(conn.map(|c| c.since), c.fed_at)).and_then(|c| c.replica.device.load.clone()),
                 projects: cached.map(|c| projects_there(&c.display().lanes)).unwrap_or_default(),
+                // Bot cards and archive indexes belong to the last direct feed. They are
+                // outside the signed projection, as are executable schedule definitions.
                 archived_counts: cached.map(|c| peerfeed::archived_counts_for_windows(&c.replica, |lane| project_here(lane, &st.projects, &st.repos_here))).unwrap_or_default(),
                 archived_on_demand: cached.is_some_and(|c| c.replica.archived_on_demand),
                 archived_rev: cached.map(|c| c.replica.archived_rev).unwrap_or(0),

@@ -165,6 +165,8 @@ struct Cached {
     proof: Option<codealong_peer::replication::Checkpoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     indirect: Option<Replica>,
+    #[serde(skip)]
+    offered: HashMap<String, i64>,
     /// Bumped whenever `replica` mutates (`heard_from`, `apply`), invalidating `archived_cache`.
     #[serde(skip)]
     replica_gen: u64,
@@ -1489,7 +1491,7 @@ fn run(inner: Arc<Inner>, wire: Wire, via: Via, dialed: bool, expect: Option<Pub
     let linked = Inner::is_linked(&st, &hex);
     if st.conns.get(&hex).is_some_and(|c| c.serial == serial) {
         st.conns.remove(&hex);
-        replication::disconnected(&st, &hex);
+        replication::disconnected(&mut st, &hex);
         st.asks.retain(|a| a.key != hex);
         st.asking.remove(&hex);
         // A phone sends no feed, so all that's kept for it is when it was last here.
@@ -2555,6 +2557,40 @@ mod tests {
         assert_eq!(phone.side_closing(&d.short, "8-1"), None);
         phone.unlink(&d.key).unwrap();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_late_disconnect_requests_the_missed_offer_and_rejects_an_altered_board() {
+        use codealong_peer::replication::{Checkpoint, Exchange, board_hash};
+        let a = device("Source", vec![]);
+        let b = device("Carrier", vec![]);
+        let c = device("Reader", vec![]);
+        let (source, carrier, reader) = (key_of(&a), key_of(&b), key_of(&c));
+        // The carrier and reader are connected before the source disconnects.
+        for peer in [&a, &b] { join(peer, &c); link(peer, &c); }
+        until("reader has a direct feed", || c.peers.0.lock().replicas.contains_key(&source));
+        until("carrier linked back", || c.peers.view().devices.iter().any(|d| d.key == carrier && d.linked_back));
+        let serial = c.peers.0.lock().conns[&carrier].serial;
+        let at = now_ms();
+        replication::receive(&c.peers.0, &carrier, serial, Exchange::Offer { author: source.clone(), at });
+        {
+            let st = c.peers.0.lock();
+            assert_eq!(st.replicas[&source].offered.get(&carrier), Some(&at));
+            assert!(st.replicas[&source].indirect.is_none());
+            st.conns[&source].close.close("sleep");
+        }
+        until("fetch after disconnect", || {
+            let st = c.peers.0.lock();
+            !st.conns.contains_key(&source) && st.replicas[&source].offered.is_empty()
+        });
+        let proof = Checkpoint::sign(&a.peers.0.me.get().unwrap().secret, vec![carrier.clone(), reader], at, board_hash(&[], &[], &[]));
+        let send = |lanes| replication::receive(&c.peers.0, &carrier, serial, Exchange::Board {
+            proof: proof.clone(), lanes, usage: vec![], prs: vec![],
+        });
+        send(vec![lane("/forged", vec![])]);
+        assert!(c.peers.0.lock().replicas[&source].indirect.is_none());
+        send(vec![]);
+        assert_eq!(c.peers.0.lock().replicas[&source].indirect.as_ref().unwrap().generated_at, at);
     }
 
     #[test]

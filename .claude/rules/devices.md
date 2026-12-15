@@ -47,7 +47,7 @@ desktop view after boundary filtering and a list of reader key hashes. Computers
 REPLICA capability exchange offers on reconnect or when a source disconnects. Check local
 pairings, signature, audience and content before displaying a forwarded copy. Only the direct
 feed is a basis for delta resume, automation, authorization or a further offer. The indirect
-copy is for windows only. A phone never advertises REPLICA.
+copy is for windows only. Different READS versions or incompatible serialized fields invalidate a copy. A phone never advertises REPLICA.
 
 ## Linked helpers and desktop bot conversations
 

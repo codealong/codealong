@@ -6603,7 +6603,7 @@ When three computers are linked to one another, any of them can help the others 
 For example, a laptop shares a board with a desktop and sleeps. A second laptop that connects
 to the desktop later can pick up that first laptop’s worktrees, session cards, PR summaries
 and usage. The source signs the copy for its linked computers. An intermediary cannot add a
-recipient. All three need a build that supports this. Phones and tablets use direct feeds.
+recipient. All three need the same compatible feed format. Phones and tablets use direct feeds.
 
 The source still shows as away. Last seen records direct contact. Opening a conversation,
 reading a tool result, searching history or taking an action still needs the source. A copy
