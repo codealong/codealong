@@ -240,18 +240,15 @@ describe('findSessions', () => {
     expect(findSessions(o, ALL_PROJECTS, 'orchestrator', NOW).map((r) => r.key)).toEqual(['o1', 'o2']);
   });
 
-  it('finds a bot by its name or what it’s named by, its session first, under Bots', () => {
-    const bot = { id: 'b-1', slug: 'security', name: 'Security obligations', n: 3, current: true };
-    const withBot = board([lane('app2', [session('s1', 'idle', NOW - 5, { title: 'Security headers' }), session('b1', 'working', NOW - 500, { title: 'Security obligations', bot })])]);
-    const found = findSessions(withBot, ALL_PROJECTS, 'security', NOW);
-    expect(found.map((r) => [r.key, r.group])).toEqual([
-      ['b1', 'bots'],
+  // Bots led the search under a heading of their own; which a prompt is for is Jev's to say.
+  it('finds a bot by its name or what it’s named by, among the sessions, as closely as it matches', () => {
+    const bot = { id: 'b-1', slug: 'atlas', name: 'Atlas', n: 3, current: true };
+    const withBot = board([lane('app2', [session('s1', 'idle', NOW - 5, { title: 'Atlas' }), session('b1', 'working', NOW - 500, { title: 'Nightly checks', name: 'Atlas', bot })])]);
+    expect(findSessions(withBot, ALL_PROJECTS, 'atlas', NOW).map((r) => [r.key, r.group])).toEqual([
       ['s1', 'found'],
+      ['b1', 'found'],
     ]);
-    expect(findSessions(withBot, ALL_PROJECTS, 'bot:security', NOW).map((r) => r.key)).toEqual(['b1']);
-    // An earlier session of the bot's is one of its sessions, no longer the bot.
-    const earlier = board([lane('app2', [session('b0', 'idle', NOW - 5, { title: 'Security obligations', bot: { ...bot, current: false } })])]);
-    expect(findSessions(earlier, ALL_PROJECTS, 'security', NOW).map((r) => r.group)).toEqual(['found']);
+    expect(findSessions(withBot, ALL_PROJECTS, 'bot:atlas', NOW).map((r) => r.key)).toEqual(['b1']);
   });
 
   it('finds a session by the labels it wears, after one whose title has the word', () => {

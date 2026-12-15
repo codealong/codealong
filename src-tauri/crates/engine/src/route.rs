@@ -19,6 +19,11 @@
 //! (search.rs `related`) come with the lines that share them, and come though they stopped too
 //! long ago to be offered otherwise.
 //!
+//! A bot (bots/mod.rs) is offered as the session it keeps going now, saying it's the bot's, by
+//! name and for what its standing prompt says it does, however long ago it was last prompted: a
+//! message for the bot is Jev's to send there, as one for any session is. Its earlier sessions stay
+//! out, since what's sent to one goes to the bot anyway (actions/prompts.rs `to_bot_gone_on`).
+//!
 //! When the accounts that can start a session don't all reach the same services through MCP
 //! servers and connectors (mcp.rs: Gmail on one, not on another), Jev is also asked which one the
 //! message needs, so "what does my email say" starts on an account that has Gmail. `codealong
@@ -149,10 +154,17 @@ fn lane_name(l: &Lane) -> String {
 
 /// `said`: whether the model asked may have what it said, its latest words and lines of its
 /// conversation, which its project or boundary group can keep from it (decisions.rs
-/// `Decider::carries`); its title and where it works go either way.
-fn session_card(lane: &Lane, s: &Session, related: Option<&crate::search::Related>, said: bool, now: i64) -> Value {
+/// `Decider::carries`); its title and where it works go either way. `standing`: the standing
+/// prompt of the bot whose session it is now, which goes as what it said does.
+fn session_card(lane: &Lane, s: &Session, related: Option<&crate::search::Related>, standing: Option<&str>, said: bool, now: i64) -> Value {
     let mut card = Map::new();
     card.insert("title".into(), json!(clip(&s.title)));
+    if let Some(b) = s.bot.as_ref().filter(|b| b.current) {
+        card.insert("bot".into(), json!(format!("This is the session of the bot {} (bot:{}), an agent kept going under that name. A message for {} goes here.", b.name, b.slug, b.name)));
+        if let Some(p) = standing.map(str::trim).filter(|p| said && !p.is_empty()) {
+            card.insert("what the bot is for".into(), json!(clip(&p.replace('`', ""))));
+        }
+    }
     card.insert("agent".into(), json!(s.account));
     // An orchestrator's session is in Codealong's chats; it's for the project it keeps watch over.
     match &s.orchestrator {
@@ -233,10 +245,11 @@ fn named_repos(text: &str, lanes: &[&Lane]) -> Vec<String> {
 
 /// The sessions and worktrees to offer, in the panel's project. Each session once, from the
 /// lane it runs in; archived ones, long-stopped ones, helpers (whose agent talks to them, not
-/// you, unless you've taken one up: `Helper::yours`) and headless runs (whose script does) stay
-/// out. After them come up to `RELATED` sessions whose conversations share the message's words
-/// (`related`, the likeliest first), however long ago they stopped: Jev can't pick a session it
-/// isn't shown. Returned with those sessions' lines.
+/// you, unless you've taken one up: `Helper::yours`), headless runs (whose script does) and a
+/// bot's earlier sessions stay out. After them come the sessions bots keep going now, and up to
+/// `RELATED` sessions whose conversations share the message's words (`related`, the likeliest
+/// first), however long ago they stopped: Jev can't pick a session it isn't shown. Returned with
+/// those sessions' lines.
 fn candidates<'a, 'r>(board: &'a Board, project: &str, related: &'r [crate::search::Related], now: i64) -> (Vec<(&'a Lane, &'a Session)>, Vec<&'a Lane>, Vec<&'r crate::search::Related>) {
     let lanes: Vec<&Lane> = board.lanes.iter().filter(|l| in_project(l, project)).collect();
     let offered = offered(&lanes);
@@ -244,9 +257,10 @@ fn candidates<'a, 'r>(board: &'a Board, project: &str, related: &'r [crate::sear
     sessions.sort_by(|a, b| b.1.live.cmp(&a.1.live).then(b.1.last_prompt_at.cmp(&a.1.last_prompt_at)).then(a.1.key.cmp(&b.1.key)));
     sessions.truncate(MAX_SESSIONS);
     let related: Vec<&crate::search::Related> = related.iter().filter(|r| offered.iter().any(|(_, s)| s.key == r.key)).take(RELATED).collect();
-    for r in &related {
-        if !sessions.iter().any(|(_, s)| s.key == r.key) {
-            sessions.extend(offered.iter().find(|(_, s)| s.key == r.key));
+    let bots = offered.iter().filter(|(_, s)| s.bot.as_ref().is_some_and(|b| b.current)).map(|(_, s)| s.key.as_str());
+    for key in bots.chain(related.iter().map(|r| r.key.as_str())) {
+        if !sessions.iter().any(|(_, s)| s.key == key) {
+            sessions.extend(offered.iter().find(|(_, s)| s.key == key));
         }
     }
     let mut lanes = lanes;
@@ -257,7 +271,8 @@ fn candidates<'a, 'r>(board: &'a Board, project: &str, related: &'r [crate::sear
 
 /// The sessions of `lanes` that could be offered, however long ago they stopped.
 fn offered<'a>(lanes: &[&'a Lane]) -> Vec<(&'a Lane, &'a Session)> {
-    lanes.iter().flat_map(|l| l.sessions.iter().map(move |s| (*l, s))).filter(|(_, s)| s.visitor.is_none() && !s.archived && !s.helps_an_agent() && !s.headless).collect()
+    let earlier = |s: &Session| s.bot.as_ref().is_some_and(|b| !b.current);
+    lanes.iter().flat_map(|l| l.sessions.iter().map(move |s| (*l, s))).filter(|(_, s)| s.visitor.is_none() && !s.archived && !s.helps_an_agent() && !s.headless && !earlier(s)).collect()
 }
 
 /// The accounts a new session can start on: on, and with somewhere to start.
@@ -419,7 +434,8 @@ pub fn request_with_routing(board: &Board, cfg: Option<&crate::config::Config>, 
     let mut session_cards = Map::new();
     for (i, (lane, s)) in sessions.iter().enumerate() {
         let said = cfg.is_none_or(|c| decider.is_some_and(|d| d.carries(crate::decisions::of_session(c, &board.lanes, lane, s).as_ref())));
-        session_cards.insert(format!("s{}", i + 1), session_card(lane, s, related.iter().copied().find(|r| r.key == s.key), said, now));
+        let standing = s.bot.as_ref().and_then(|b| board.bots.iter().find(|i| i.bot.id == b.id)).map(|i| i.bot.prompt.as_str());
+        session_cards.insert(format!("s{}", i + 1), session_card(lane, s, related.iter().copied().find(|r| r.key == s.key), standing, said, now));
     }
     let mut lane_cards = Map::new();
     for (i, l) in lanes.iter().enumerate() {
@@ -510,7 +526,7 @@ pub fn request_with_routing(board: &Board, cfg: Option<&crate::config::Config>, 
             },
             "session": {
                 "type": "choice",
-                "instructions": "Which coding agent session is `message` about or meant for?",
+                "instructions": "Which coding agent session is `message` about or meant for? A session with a `bot` is where that bot works: a message that names the bot, or asks for what it's for, is meant for it.",
                 "criteria": Value::Object(session_options),
             },
             "worktree": {
@@ -867,6 +883,39 @@ mod tests {
         let lines = &req.body["state"]["sessions"]["s3"]["lines of its conversation that share words with the message"];
         assert_eq!(lines, &json!(["the user: Retry the webhook with backoff", "the agent: Added backoff to the retries"]));
         assert!(req.body["state"]["sessions"]["s1"].get("lines of its conversation that share words with the message").is_none());
+    }
+
+    /// A bot is Jev's to send to: the session it keeps going now is offered as the bot's, with what
+    /// its standing prompt says it's for, however long ago it was prompted; its earlier sessions,
+    /// whose messages go to the bot anyway, aren't.
+    #[test]
+    fn a_bots_session_is_offered_as_the_bot_and_its_earlier_ones_are_not() {
+        use crate::model::SessionBot;
+        let old = NOW - 9 * 24 * 3600 * 1000;
+        let mark = |n: u32, current: bool| SessionBot { id: "b-1".into(), slug: "atlas".into(), name: "Atlas".into(), n, current, ..Default::default() };
+        let mut b = board();
+        let mut now_on = session("c:bot2", "Atlas", Status::Stopped, false, old);
+        now_on.bot = Some(mark(2, true));
+        let mut before = session("c:bot1", "Atlas", Status::Stopped, false, NOW - 60_000);
+        before.bot = Some(mark(1, false));
+        b.lanes[0].sessions.extend([now_on, before]);
+        let bot = crate::bots::Bot { id: "b-1".into(), slug: "atlas".into(), name: "Atlas".into(), prompt: "You keep the `deploys` of the api green.".into(), ..Default::default() };
+        b.bots = vec![crate::bots::Item { bot, session: Some("c:bot2".into()), kept: Some("c:bot2".into()), n: 2, ..Default::default() }];
+
+        let req = request(&b, "Acme", "ask atlas why the deploy failed", "m", NOW).unwrap();
+        assert_eq!(req.sessions, vec!["c:1", "c:2", "c:bot2"]);
+        let card = &req.body["state"]["sessions"]["s3"];
+        assert!(card["bot"].as_str().unwrap().contains("bot Atlas (bot:atlas)"), "{card}");
+        assert_eq!(card["what the bot is for"], "You keep the deploys of the api green.");
+        assert!(req.body["questions"]["session"]["instructions"].as_str().unwrap().contains("`bot`"));
+        // What the bot is for is what it says: a model that may not read that has the bot by name.
+        let mut cfg = crate::config::Config::default();
+        cfg.decisions.models = vec![crate::config::DecisionModelCfg { name: "luna".into(), provider: "openai".into(), model: "gpt-6-luna".into(), fallback: None }];
+        cfg.projects = vec![crate::config::ProjectCfg { name: "Acme".into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: Some("luna".into()), routing_prompt: None }];
+        let jev = crate::decisions::for_project(&cfg, None).unwrap();
+        let req = request_with_routing(&b, Some(&cfg), Some(&jev), "Acme", "ask atlas", &[], "m", NOW).unwrap();
+        let card = &req.body["state"]["sessions"]["s3"];
+        assert!(card["bot"].is_string() && card.get("what the bot is for").is_none(), "{card}");
     }
 
     /// All projects puts every project's sessions in one request: a session whose project chose

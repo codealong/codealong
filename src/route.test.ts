@@ -447,28 +447,12 @@ describe('duplicates', () => {
 
 describe('rankedBy', () => {
   it('puts the sessions Jev scored first, in its order, and keeps the rest as found', () => {
-    const found = ['a', 'b', 'c', 'd'].map((k) => ({ session: session(k, 'idle'), group: 'found' }));
+    const found = ['a', 'b', 'c', 'd'].map((k) => ({ session: session(k, 'idle') }));
     const r = route({ sessions: [{ id: 'c', p: 0.6 }, { id: 'a', p: 0.3 }, { id: 'zz', p: 0.1 }] });
     expect(rankedBy(found, r).map((x) => x.session.key)).toEqual(['c', 'a', 'b', 'd']);
     expect(rankedBy(found, null).map((x) => x.session.key)).toEqual(['a', 'b', 'c', 'd']);
   });
 
-  // A session Jev picked went above the bots found before it, and Sessions showed twice, around Bots.
-  it('ranks within each group, keeping the groups in the order they were found', () => {
-    const found = [
-      { session: session('bot1', 'idle'), group: 'bots' },
-      { session: session('bot2', 'idle'), group: 'bots' },
-      { session: session('a', 'idle'), group: 'found' },
-      { session: session('b', 'idle'), group: 'found' },
-    ];
-    const r = route({ sessions: [{ id: 'b', p: 0.6 }, { id: 'bot2', p: 0.3 }] });
-    expect(rankedBy(found, r).map((x) => [x.group, x.session.key])).toEqual([
-      ['bots', 'bot2'],
-      ['bots', 'bot1'],
-      ['found', 'b'],
-      ['found', 'a'],
-    ]);
-  });
 });
 
 // A suggestion's row, pinned as it reads for each kind and each state its session can be in.
