@@ -1,0 +1,110 @@
+/* A bot pinned to the desktop (DesktopBot.tsx): its face alone, the picture or emoji on nothing but
+   its own shadow, with where it stands at its lower right; and while it asks you something, a
+   bubble with its asks over it (under it where there's no room above), out toward the middle of
+   the screen, its tail at the face. The window is 12px bigger on every side, for the shadows
+   (desktop.rs). */
+
+.ca-deskbot {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.ca-deskbot.is-down {
+  flex-direction: column-reverse;
+}
+.ca-deskbot.is-left {
+  align-items: flex-end;
+}
+.ca-deskbot.is-right {
+  align-items: flex-start;
+}
+
+/* The face: the handle that drags the card, and what a click opens. */
+.ca-deskbot-face {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  cursor: default;
+}
+.ca-deskbot-face > .ca-emblem {
+  filter: drop-shadow(var(--shadow-face));
+}
+/* A bot with no face of its own: the robot, on a round tile so it reads on any wallpaper. */
+.ca-deskbot-face.is-plain {
+  background: var(--surface);
+  box-shadow: var(--shadow-hud);
+}
+.ca-deskbot-robot {
+  color: var(--ink-2);
+}
+/* The session the peek shows, as the bar marks its pill. */
+.ca-deskbot-face.is-peeked {
+  box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--unread-solid);
+}
+/* A bot deleted since: its card stays until you take it off. */
+.ca-deskbot-face.is-gone {
+  opacity: 0.5;
+}
+.ca-deskbot-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ground);
+  box-shadow: var(--shadow-hud);
+}
+
+/* What it asks you: the tray its box has, in a bubble of the card's ground whose tail points at
+   the face. The tray's own tint changes down it (its foot, the asks queued under it), so the tail
+   is the bubble's, not the tray's. */
+.ca-deskbot-bubble {
+  position: relative;
+  width: 320px;
+  padding: var(--space-1);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-hud);
+}
+/* Answered or dismissed, the tray goes at once, before the engine says the ask is closed. */
+.ca-deskbot-bubble:empty {
+  display: none;
+}
+.ca-deskbot-bubble > .ca-botask-tray {
+  max-height: 420px;
+  margin: 0;
+  border-radius: var(--radius-md);
+}
+/* Its tail, at the face's middle, its edge on the outside. */
+.ca-deskbot-bubble::after {
+  content: '';
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: var(--surface);
+  transform: rotate(45deg);
+}
+.ca-deskbot.is-up .ca-deskbot-bubble::after {
+  bottom: -6px;
+  box-shadow: 1px 1px 0 var(--line);
+}
+.ca-deskbot.is-down .ca-deskbot-bubble::after {
+  top: -6px;
+  box-shadow: -1px -1px 0 var(--line);
+}
+.ca-deskbot.is-left .ca-deskbot-bubble::after {
+  right: 18px;
+}
+.ca-deskbot.is-right .ca-deskbot-bubble::after {
+  left: 18px;
+}

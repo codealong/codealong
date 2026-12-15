@@ -7,6 +7,7 @@
 // show the PR in Codealong on a click and open it on GitHub on two.
 // Dragging moves the card, and its right-click menu has the rest, with Remove from desktop. The
 // engine sends it what it shows, and only when that changed; the page sizes the window to itself.
+// A bot's card is its face alone, with what it asks you over it (DesktopBot.tsx).
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -20,6 +21,7 @@ import * as menus from '../menus';
 import { liveOrLatest, sessionHomes } from '../lanes';
 import type { DesktopFeed, Label, Lane, PeekShown, Pr, PrItem, Session } from '../types';
 import { CardFace, CardWaiting } from './card/CardFace';
+import { DesktopBot } from './DesktopBot';
 import { SessionLine } from './card/CardPopover';
 import { cardData, cardSessions, sessionLine, type CardData } from './card/data';
 import { cx, STATUS_WORD } from './primitives';
@@ -106,13 +108,17 @@ export function DesktopPin() {
     return () => window.clearTimeout(id);
   }, [failed]);
 
-  const item = useMemo(() => ({ ref: feed?.pin.ref ?? 'session', key: feed?.pin.key ?? '', title: feed?.title ?? undefined }), [feed]);
+  // A bot's card is DesktopBot's, which reads the feed itself.
+  const pinRef = feed?.pin.ref;
+  const ref = pinRef === 'bot' ? null : (pinRef ?? 'session');
+  const [key, title] = [feed?.pin.key ?? '', feed?.title ?? undefined];
+  const item = useMemo(() => ({ ref: ref ?? 'session', key, title }), [ref, key, title]);
   const data = useMemo(() => {
-    if (!feed) return null;
+    if (!feed || !ref) return null;
     const entities = { lanes: new Map(lanes.map((l) => [l.id, l])), sessions: sessionHomes(lanes), todos: new Map(feed.todos.map((t) => [t.id, t])), prs: new Map((feed.prs ?? []).map((p): [string, PrItem] => [p.key, p])) };
     const labels = new Map<string, Label>(feed.labels.map((l) => [l.id, l]));
     return cardData(entities, { kind: 'ref', x: 0, y: 0, ...item }, labels);
-  }, [feed, lanes, item]);
+  }, [feed, lanes, item, ref]);
   const sessions = cardSessions(data, lanes);
   const terminal = feed?.terminal ?? 'Terminal';
   const icons = useEditorIcons(feed ?? undefined);
@@ -315,6 +321,7 @@ export function DesktopPin() {
     }, CLICK_WAIT_MS);
   };
 
+  if (feed?.pin.ref === 'bot') return <DesktopBot feed={feed} lanes={lanes} now={now} peeked={peeked} onDesktop={onDesktop} />;
   const waiting = !feed || (feed.loading && !data);
   return (
     <div ref={root} className="ca-desk" onContextMenu={onContextMenu}>

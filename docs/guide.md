@@ -5021,9 +5021,9 @@ minutes of the app opening or at the next launch.
 
 ### Pin to desktop
 
-*A session's, worktree's, todo's or PR's right-click menu, in any view or on the canvas; or drag it
-out of its window: a row (or a worktree's heading) out of the Sessions, PRs or Todo list, a result out of the quick
-panel, a session's pill off the bar*
+*A session's, worktree's, todo's, PR's or bot's right-click menu, in any view or on the canvas; or
+drag it out of its window: a row (or a worktree's heading) out of the Sessions, PRs or Todo list, a
+bot's face off the bots' band, a result out of the quick panel, a session's pill off the bar*
 
 Puts its card, the one a board's canvas shows, on the desktop, floating over every window, on every
 Space and over full-screen apps as the floating bar does. A dragged card follows the pointer from
@@ -5038,6 +5038,18 @@ to open what it shows where it lives (a todo without a session starts one in the
 Right-click it, or a session line in it, for that session's (Rename… renames it in its peek),
 worktree's or todo's menu, where Remove from desktop takes the card off; the menu in Codealong also
 offers that once it's pinned.
+
+A bot pinned to the desktop is its face alone, the picture or emoji it wears with no tile behind
+it, and where it stands at its lower right corner, the most urgent of it and its helpers, as on the
+bots' band. Pin to desktop on a bot's session, or dragging it out of a list or the quick panel,
+pins the bot, so its card follows it from session to session (its pill dragged off the bar pins the
+session). While it asks you something (*Bots*), its open asks pop up in a bubble over its face, or
+under it where there's no room above, with its choices to answer with a click, Dismiss, and Write…,
+which opens its session's peek for an answer in your own words; its chevron folds the bubble to a line.
+Click the face for its session's peek, double-click to open it where it lives (the bot in Codealong
+while it has no session); its right-click menu has Wake now or Start afresh, Pause its schedules,
+Show in Codealong and Remove from desktop. The face stays where you left it as the bubble opens and
+closes.
 
 ### Sounds
 
@@ -7171,7 +7183,8 @@ corner where its bot stands, the most urgent of it and its helpers: needs you (i
 amber) when it or a helper asks you something, your turn, working, idle, or no session. A click on
 a face opens its bot, whether its row is listed or not, and rings the face while it's open; a
 right-click has its row's menu; resting on it shows a card of where it stands, what it last said
-and its helpers. The dashed + after the faces makes a bot. Under the band, only the active bots are
+and its helpers; dragged out of the window, as a bot's row can be, it pins the bot to the desktop
+(*Pin to desktop*). The dashed + after the faces makes a bot. Under the band, only the active bots are
 listed in rows, the ones that need you, wait on your turn or are working, until you ask for more;
 the filter at the band's right end lists every bot, and again only the active ones, and your choice
 is kept as your bots' order is. While a search is on, every bot is listed, so a helper it finds
@@ -7272,8 +7285,9 @@ asking. It goes on with its other work meanwhile, and several asks can stay open
 without replacing one another; `codealong bot asks` (MCP `asks`) lists open asks and
 `codealong bot ask --dismiss <id>` (MCP `dismiss_ask`) withdraws one. Its session is in Needs you
 until every open ask is answered or dismissed: open asks dock in a tray above the composer in the
-main window, the notch, the waiting window and the peek (the oldest expanded with `QuestionSteps`,
-any others waiting as one-line rows underneath, keeping your draft picks as you switch or minimize),
+main window, the notch, the waiting window and the peek, and pop up over its face where it's pinned
+to the desktop (the oldest expanded with `QuestionSteps`, any others waiting as one-line rows
+underneath, keeping your draft picks as you switch or minimize),
 while the conversation shows compact pointers to them, right-aligned bubbles for your answers, and
 settled asks folded on the left like tool-line rows (the same unified card style as agent sessions). Sending a
 regular chat message to the bot (such as a clarifying question) never closes open asks; your answer

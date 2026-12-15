@@ -2271,9 +2271,14 @@ todos: Array<Todo>,
 /**
  * The todo's labels.
  */
-labels: Array<Label>, };
+labels: Array<Label>, 
+/**
+ * The bot, for a bot's card: its face, its session and its open questions to you. Its
+ * session's lane, and those of its helpers, cut down to them, are in `lanes`.
+ */
+bots: Array<BotItem>, };
 
-export type DesktopKind = "session" | "worktree" | "todo" | "pr";
+export type DesktopKind = "session" | "worktree" | "todo" | "pr" | "bot";
 
 export type DesktopPinned = { ref: DesktopKind, key: string, };
 

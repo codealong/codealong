@@ -5,9 +5,10 @@
 // it, only the active ones (until you ask for more) or every one (bots.ts `BotsShown`). A face's
 // click opens its bot as its row's would, listed or not; its right-click has its row's menu;
 // resting on it shows a card of where it stands, what it last said and its helpers
-// (HoverCard.tsx). With no bot there's no band, and New bot is in the View bar.
+// (HoverCard.tsx); dragged out of the window, it pins the bot to the desktop (DesktopBot.tsx).
+// With no bot there's no band, and New bot is in the View bar.
 
-import { botBadge, type BotsShown } from '../bots';
+import { botBadge, botPin, type BotsShown } from '../bots';
 import { openBotDialog } from '../botDialog';
 import { agoPhrase, duration } from '../format';
 import { helperStands } from '../lanes';
@@ -15,6 +16,7 @@ import type { Session, Status } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
 import { cx, Icon, Rich, SessionEmblem, SessionGlyph, StatusGlyph } from './primitives';
 import type { SessionItem } from './SessionsView';
+import { useRowDrag, type DragProps } from './useRowDrag';
 
 /** How many of a bot's helpers its card names. */
 const CARD_HELPERS = 6;
@@ -43,6 +45,8 @@ interface BotsBandProps {
 
 export function BotsBand({ bots, under, shown, onShown, folded, onToggle, empty, selectedKey, now, dropBotId, onSelect, onContextMenu }: BotsBandProps) {
   const active = shown === 'active';
+  const row = (key: string) => bots.find((r) => r.key === key);
+  const drag = useRowDrag({ desktop: (key) => botPin(row(key)?.session.bot), label: (key) => nameOf(row(key)?.session) });
   return (
     <div className={cx('ca-bay', 'ca-bay--section', 'ca-botsband', (folded || empty) && 'is-folded')} role="heading" aria-level={3}>
       {onToggle ? (
@@ -54,7 +58,7 @@ export function BotsBand({ bots, under, shown, onShown, folded, onToggle, empty,
       )}
       <div className="ca-botsband-faces" role="toolbar" aria-label="Bots">
         {bots.map((r) => (
-          <BotFaceButton key={r.key} row={r} helpers={under(r.session.key) ?? []} selected={r.key === selectedKey} drop={!!dropBotId && r.session.bot?.id === dropBotId} now={now} onSelect={onSelect} onContextMenu={onContextMenu} />
+          <BotFaceButton key={r.key} row={r} helpers={under(r.session.key) ?? []} selected={r.key === selectedKey} drop={!!dropBotId && r.session.bot?.id === dropBotId} now={now} drag={drag.rowProps(r.key, null, 0)} onSelect={onSelect} onContextMenu={onContextMenu} />
         ))}
         <button type="button" className="ca-botsband-new" aria-label="New bot" title="New bot: an agent Codealong keeps going for you under a name of its own, one session at a time" onClick={() => openBotDialog('new')}>
           <Icon name="plus" size={16} />
@@ -70,6 +74,7 @@ export function BotsBand({ bots, under, shown, onShown, folded, onToggle, empty,
       >
         <Icon name="filter" size={14} />
       </button>
+      {drag.ghost}
     </div>
   );
 }
@@ -78,7 +83,7 @@ export function BotsBand({ bots, under, shown, onShown, folded, onToggle, empty,
 const BADGE_WORD: Record<Status, string> = { needs: 'needs you', error: 'stopped with an error', unread: 'your turn', working: 'working', idle: 'idle', stopped: 'no session' };
 
 /** A bot's name: its own, which its session's title may not be. */
-const nameOf = (s: Session): string => s.bot?.name ?? s.title;
+const nameOf = (s: Session | undefined): string => s?.bot?.name ?? s?.title ?? '';
 
 interface FaceProps {
   row: SessionItem;
@@ -86,11 +91,13 @@ interface FaceProps {
   selected: boolean;
   drop: boolean;
   now: number;
+  /** Dragging it out of the window pins the bot to the desktop. */
+  drag: DragProps;
   onSelect: (row: SessionItem) => void;
   onContextMenu: (row: SessionItem) => void;
 }
 
-function BotFaceButton({ row, helpers, selected, drop, now, onSelect, onContextMenu }: FaceProps) {
+function BotFaceButton({ row, helpers, selected, drop, now, drag, onSelect, onContextMenu }: FaceProps) {
   const card = useHoverCard();
   const s = row.session;
   const badge = botBadge(s, helpers.map((h) => h.session));
@@ -101,7 +108,7 @@ function BotFaceButton({ row, helpers, selected, drop, now, onSelect, onContextM
         ref={(el) => void (card.anchor.current = el)}
         type="button"
         data-bot-drop={row.lane.device ? undefined : s.bot?.id}
-        className={cx('ca-botsband-face', (badge === 'needs' || badge === 'unread') && `is-${badge}`, selected && 'is-selected', drop && 'is-drop')}
+        className={cx('ca-botsband-face', (badge === 'needs' || badge === 'unread') && `is-${badge}`, selected && 'is-selected', drop && 'is-drop', drag.extraClass)}
         aria-label={`${name}, ${BADGE_WORD[badge]}`}
         aria-pressed={selected}
         onClick={() => {
@@ -112,6 +119,10 @@ function BotFaceButton({ row, helpers, selected, drop, now, onSelect, onContextM
           e.preventDefault();
           card.close();
           onContextMenu(row);
+        }}
+        onPointerDown={(e) => {
+          card.close();
+          drag.onPointerDown(e);
         }}
         onMouseEnter={card.show}
         onMouseLeave={card.hide}

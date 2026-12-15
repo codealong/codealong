@@ -7,6 +7,7 @@
 import type { PrRow, ReviewRow, RowGroup, SessionRow, TodoRow } from './quick';
 import { suggestions, type Suggestion } from './route';
 import type { SkillRow } from './skills';
+import { sessionPin } from './menus/shared';
 import type { Board, DesktopPinned, Lane, Route } from './types';
 
 /** The new session's row, under the list: its key among the rows the arrows move through. */
@@ -58,7 +59,7 @@ export function suggestRows(route: Route | null, board: Board | null, elsewhere:
  *  PR. Null for what has no card: a session on another device or archived, a start, more results. */
 export function deskPin(r: Row | undefined): DesktopPinned | null {
   const session = r?.kind === 'session' ? r : r?.kind === 'suggest' && (r.s.kind === 'send' || r.s.kind === 'open') ? r.s : null;
-  if (session) return session.lane.device || session.session.archived ? null : { ref: 'session', key: session.session.key };
+  if (session) return session.lane.device || session.session.archived ? null : sessionPin(session.session);
   if (r?.kind === 'todo') return { ref: 'todo', key: r.item.todo.id };
   if (r?.kind === 'pr' || r?.kind === 'review') return { ref: 'pr', key: r.pr.key };
   return null;

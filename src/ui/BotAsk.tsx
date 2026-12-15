@@ -1,7 +1,9 @@
 // A bot's asks to you (`codealong bot ask`, bots/voice.rs `OpenAsk`):
 // - Docked over the composer (`BotAskOver`, in Main Window, Waiting Window, Notch, and Peek):
 //   expands one open ask using `QuestionSteps` (with per-ask draft persistence in `drafts.ts`),
-//   and stacks any other open asks as one-line queued rows beneath it, oldest first.
+//   and stacks any other open asks as one-line queued rows beneath it, oldest first. The same
+//   tray is the bubble over a bot's face pinned to the desktop (DesktopBot.tsx), answered with a
+//   click there, which never takes the keyboard: Write… takes your own words to the peek.
 // - Inline in the bot's conversation (`BotAskInline`, BotConversation.tsx): open asks render as
 //   compact pointers to the tray below (never a duplicate interactive form); answered, dismissed,
 //   and legacy superseded asks render as quiet expandable rows matching `ToolLine` (while your
@@ -74,6 +76,8 @@ interface ActiveAskBodyProps {
   folded: boolean;
   onFold: (on: boolean) => void;
   onClosed: (key: string) => void;
+  choicesOnly: boolean;
+  onWrite?: () => void;
 }
 
 /** Minimized single-line header for the open-asks tray while you read or chat. */
@@ -109,7 +113,7 @@ function trayNoteText(botName: string, compact: boolean, busy: 'answer' | 'dismi
 }
 
 /** The active expanded ask (or its single-line folded bar), with per-ask draft sync and `⌘⏎`. */
-function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded, onFold, onClosed }: ActiveAskBodyProps) {
+function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded, onFold, onClosed, choicesOnly, onWrite }: ActiveAskBodyProps) {
   const draft = botAskDraftKey(bot.id, askKey);
   const [kept] = useState(() => readAnswers(readDraft(draft), askKey));
   const questions = ask.questions;
@@ -182,12 +186,17 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
       </div>
       {ask.text?.trim() && <Markdown text={ask.text} className="ca-botask-context" />}
       <AskAbout about={ask.about} compact={compact} />
-      <QuestionSteps questions={questions} picks={p} busy={busy !== null} hideSingleHeader={questions.length === 1 && !!ask.title?.trim()} onAnswer={() => actRef.current()} />
+      <QuestionSteps questions={questions} picks={p} busy={busy !== null} choicesOnly={choicesOnly} hideSingleHeader={questions.length === 1 && !!ask.title?.trim()} onAnswer={() => actRef.current()} />
       <div className="ca-composer-foot">
         <span className={cx('ca-composer-note', failed && 'is-error')}>{trayNoteText(bot.name, compact, busy, failed)}</span>
         <Button size="sm" disabled={busy !== null} onClick={dismiss} title="Dismiss this ask and tell the bot you're dropping it">
           Dismiss
         </Button>
+        {onWrite && (
+          <Button size="sm" disabled={busy !== null} onClick={onWrite} title="Write your own answer in its conversation, where the keyboard goes">
+            Write…
+          </Button>
+        )}
         {next !== null ? (
           <Button variant="primary" size="sm" kbd={keys ? ['⌘', '⏎'] : undefined} disabled={busy !== null} onClick={() => go(next)}>
             Next
@@ -211,11 +220,16 @@ export interface BotAskOverProps {
   now?: number;
   compact?: boolean;
   keys?: boolean;
+  /** Answered with a click alone, in a window that never takes the keyboard (a bot's card on the
+   *  desktop): no box for your own words, and `onWrite` takes you where you can write them. */
+  choicesOnly?: boolean;
+  onWrite?: () => void;
 }
 
 /** Docked open-asks tray over a bot's composer while the bot has one or more open asks:
- *  renders in the Main Window (with or without a current session), Waiting Window, Notch, and Peek. */
-export function BotAskOver({ bot: directBot, fallbackBot, session, now = 0, compact = false, keys = false }: BotAskOverProps) {
+ *  renders in the Main Window (with or without a current session), Waiting Window, Notch, and Peek,
+ *  and over a bot's face on the desktop. */
+export function BotAskOver({ bot: directBot, fallbackBot, session, now = 0, compact = false, keys = false, choicesOnly = false, onWrite }: BotAskOverProps) {
   const bot = directBot ?? fallbackBot;
   const botId = bot?.id ?? '';
   const ui = useBotAskUi(botId);
@@ -274,6 +288,8 @@ export function BotAskOver({ bot: directBot, fallbackBot, session, now = 0, comp
         folded={ui.folded}
         onFold={(on) => foldBotAsk(bot.id, on)}
         onClosed={onClosed}
+        choicesOnly={choicesOnly}
+        onWrite={onWrite}
       />
       {!ui.folded && queued.length > 0 && (
         <div className="ca-botask-queue" role="list" aria-label="More open asks">

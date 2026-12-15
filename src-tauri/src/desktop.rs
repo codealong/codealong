@@ -1,12 +1,14 @@
-//! Desktop pins: a session, worktree, todo or PR pinned from its right-click menu to a card of its
-//! own that floats over every other window, on every Space and over full-screen apps, as the
+//! Desktop pins: a session, worktree, todo, PR or bot pinned from its right-click menu to a card of
+//! its own that floats over every other window, on every Space and over full-screen apps, as the
 //! floating bar does (DesktopPin.tsx draws it). You drag a card where you want it, a click opens
-//! what it shows, and its own right-click menu takes it off the desktop.
+//! what it shows, and its own right-click menu takes it off the desktop. A bot's card is its face
+//! alone, with a bubble over it while it asks you something (DesktopBot.tsx), and it follows the
+//! bot across its sessions.
 //!
 //! A thing can also be dragged onto the desktop: a session off the bar's pills (floating or in the
-//! notch), a row out of a list in the main window, a result out of the quick panel. Its card is
-//! pinned as the drag leaves its window and follows the pointer until the button comes up
-//! (`drag_out`); let go back over that window, the drag pinned nothing.
+//! notch), a row out of a list in the main window, a bot's face out of the bots' band, a result out
+//! of the quick panel. Its card is pinned as the drag leaves its window and follows the pointer
+//! until the button comes up (`drag_out`); let go back over that window, the drag pinned nothing.
 //!
 //! Each card is its own window, made the way the bar is (panel.rs): a non-activating panel, so a
 //! click in one leaves the app you're in active and never takes the keyboard. It gets what it
@@ -50,10 +52,11 @@ pub enum Kind {
     Worktree,
     Todo,
     Pr,
+    Bot,
 }
 
-/// A thing pinned to the desktop: a session's key, a worktree's lane id, a todo's id, or a PR's
-/// key (`owner/name#number`).
+/// A thing pinned to the desktop: a session's key, a worktree's lane id, a todo's id, a PR's key
+/// (`owner/name#number`), or a bot's id.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(rename = "DesktopPinned"))]
@@ -74,6 +77,10 @@ struct Pin {
     /// Where it was left.
     #[serde(default)]
     frame: Option<Rect>,
+    /// The point of its window that stays where it is as the page changes size (`fit`), from the
+    /// window's top left, y down: a bot's face, with its bubble over it or not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    keep: Option<(f64, f64)>,
 }
 
 #[derive(Default, Serialize, Deserialize, Debug, PartialEq)]
@@ -197,6 +204,9 @@ pub struct Feed {
     pub todos: Vec<Todo>,
     /// The todo's labels.
     pub labels: Vec<Label>,
+    /// The bot, for a bot's card: its face, its session and its open questions to you. Its
+    /// session's lane, and those of its helpers, cut down to them, are in `lanes`.
+    pub bots: Vec<codealong_engine::bots::Item>,
 }
 
 /// The lane a session is listed under as its own, on whichever Mac it's on, cut down to that
@@ -206,6 +216,45 @@ fn session_lane(shown: Shown, key: &str) -> Option<Lane> {
     let mut lane = lane.clone();
     lane.sessions.retain(|s| s.key == key && s.visitor.is_none());
     Some(lane)
+}
+
+/// The keys a bot's session and its helpers report to: its session, the one it keeps going, and
+/// its stand-in's (`bot:<id>`), which a helper reports to while the bot has no session.
+fn bot_heads(bot: &codealong_engine::bots::Item) -> Vec<String> {
+    let mut heads = vec![format!("bot:{}", bot.bot.id)];
+    heads.extend(bot.session.iter().chain(bot.kept.iter()).cloned());
+    heads
+}
+
+/// A bot's session and the sessions that work for it, where they're listed as their own, each
+/// lane cut down to them: its helpers, theirs, and the sessions you put under it. Its face says
+/// the most urgent of where they stand, as its face on the bots' band does (bots.ts `botBadge`).
+fn bot_lanes(shown: Shown, bot: &codealong_engine::bots::Item) -> Vec<Lane> {
+    let heads = bot_heads(bot);
+    let own = |s: &crate::model::Session| s.visitor.is_none() && !s.archived;
+    let parents: HashMap<&str, Option<&str>> = shown.lanes().flat_map(|l| l.sessions.iter()).filter(|s| own(s)).map(|s| (s.key.as_str(), s.helper.as_ref().and_then(|h| h.parent.as_deref()))).collect();
+    // Whether a session is the bot's, or works for it, however far up its helpers go.
+    let works_for = |key: &str| {
+        let mut at = Some(key);
+        for _ in 0..parents.len() + 1 {
+            let Some(k) = at else { return false };
+            if heads.iter().any(|h| h == k) || bot.attached.iter().any(|a| a == k) {
+                return true;
+            }
+            at = parents.get(k).copied().flatten();
+        }
+        false
+    };
+    let mut lanes = Vec::new();
+    for lane in shown.lanes() {
+        if !lane.sessions.iter().any(|s| own(s) && works_for(&s.key)) {
+            continue;
+        }
+        let mut lane = lane.clone();
+        lane.sessions.retain(|s| own(s) && works_for(&s.key));
+        lanes.push(lane);
+    }
+    lanes
 }
 
 /// The board's PR a worktree has, when the board lists it. A click on its chip on a card shows
@@ -224,6 +273,7 @@ pub fn feed(shown: Shown, pin: &Pinned, last_title: Option<&str>) -> Feed {
     let mut todos = Vec::new();
     let mut labels = Vec::new();
     let mut prs = Vec::new();
+    let mut bots = Vec::new();
     let title = match pin.kind {
         Kind::Session => session_lane(shown, &pin.key).map(|l| {
             let title = l.sessions[0].title.clone();
@@ -263,6 +313,11 @@ pub fn feed(shown: Shown, pin: &Pinned, last_title: Option<&str>) -> Feed {
             prs.push(p.clone());
             format!("#{} {}", p.number, p.title)
         }),
+        Kind::Bot => board.bots.iter().find(|b| b.bot.id == pin.key).map(|b| {
+            lanes = bot_lanes(shown, b);
+            bots.push(b.clone());
+            b.bot.name.clone()
+        }),
     };
     Feed {
         pin: pin.clone(),
@@ -279,6 +334,7 @@ pub fn feed(shown: Shown, pin: &Pinned, last_title: Option<&str>) -> Feed {
         prs,
         todos,
         labels,
+        bots,
     }
 }
 
@@ -405,7 +461,7 @@ pub fn pin(app: &AppHandle, what: Pinned, at: Option<Rect>) -> Result<String> {
         })?;
         return Ok(label);
     }
-    let label = add(app, Pin { what, title: None, frame: at });
+    let label = add(app, Pin { what, title: None, frame: at, keep: None });
     if let Err(e) = make_window(app, &label) {
         if let Ok(mut inner) = state.inner.lock() {
             inner.cards.retain(|(l, _)| l != &label);
@@ -759,15 +815,41 @@ pub fn publish(app: &AppHandle, shown: Shown) {
     }
 }
 
-/// Sizes a card's window to its page, which measures itself whenever what it shows changes. It
-/// keeps its top edge and the side of the screen it's nearest, as the bar does.
-pub fn fit(app: &AppHandle, label: &str, width: f64, height: f64) {
+/// Where a card's window goes at a new size: with a point to keep (`keep`, from the window's top
+/// left, y down), that point stays where it was on the screen, so a bot's face stays put as the
+/// bubble over it opens and closes; else it keeps its top edge and the side of the screen it's
+/// nearest, as the bar does. It stays on the screen either way.
+pub fn fitted(current: Rect, (w, h): (f64, f64), keep: Option<((f64, f64), (f64, f64))>, screen: Rect) -> Rect {
+    match keep {
+        Some((was, now)) => {
+            let at = (current.x + was.0, current.top() - was.1);
+            clamp(Rect::from_top_left(at.0 - now.0, at.1 + now.1, w, h), screen)
+        }
+        None => place(current, w, h, screen),
+    }
+}
+
+/// Sizes a card's window to its page, which measures itself whenever what it shows changes, and
+/// says which of its points to keep in place, if one (`fitted`).
+pub fn fit(app: &AppHandle, label: &str, width: f64, height: f64, keep: Option<(f64, f64)>) {
     let (handle, label) = (app.clone(), label.to_string());
     let _ = app.run_on_main_thread(move || {
         let Some(window) = handle.get_webview_window(&label) else { return };
         let Some(current) = panel::frame(&window) else { return };
         let Some(screen) = screen_for(current, &panel::screens()) else { return };
-        let next = place(current, width.ceil(), height.ceil(), screen);
+        // The point it kept last, which is where the one it keeps now goes.
+        let was = handle.try_state::<Desktop>().and_then(|s| {
+            let mut inner = s.inner.lock().ok()?;
+            let Inner { cards, dirty, .. } = &mut *inner;
+            let (_, pin) = cards.iter_mut().find(|(l, _)| *l == label)?;
+            let was = pin.keep;
+            if pin.keep != keep {
+                pin.keep = keep;
+                *dirty = true;
+            }
+            was
+        });
+        let next = fitted(current, (width.ceil(), height.ceil()), was.zip(keep), screen);
         if next != current {
             panel::set_frame(&window, next);
             // Keeping its top edge doesn't move the window as Tauri sees it, so no Moved comes;
@@ -868,6 +950,11 @@ mod tests {
         assert_eq!(s.pins[1].frame, Some(r(1.0, 2.0, 3.0, 4.0)));
         let text = serde_json::to_string(&s).unwrap();
         assert!(text.contains(r#""ref":"todo""#), "{text}");
+        // A bot's card, and the point of it that stays in place.
+        let s: Saved = serde_json::from_str(r#"{"pins":[{"ref":"bot","key":"b1","keep":[40,30]}]}"#).unwrap();
+        assert_eq!(s.pins[0].what, Pinned { kind: Kind::Bot, key: "b1".into() });
+        assert_eq!(s.pins[0].keep, Some((40.0, 30.0)));
+        assert!(!serde_json::to_string(&Saved { pins: vec![Pin { keep: None, ..s.pins[0].clone() }] }).unwrap().contains("keep"));
     }
 
     fn session(key: &str, visitor: bool) -> crate::model::Session {
@@ -1001,6 +1088,62 @@ mod tests {
         assert_eq!(keys(&f.lanes[0]), ["@abc:s9", "@abc:s8"]);
         // Without them, nothing: the card keeps its last title.
         assert!(feed(Shown::here(&b), &Pinned { kind: Kind::Session, key: "@abc:s9".into() }, Some("Old")).lanes.is_empty());
+    }
+
+    /// A bot, `b1`, whose session is `session`.
+    fn bot(session: Option<&str>, attached: &[&str]) -> codealong_engine::bots::Item {
+        serde_json::from_value(serde_json::json!({"id": "b1", "slug": "sec", "name": "Security", "session": session, "attached": attached})).expect("a bot")
+    }
+
+    fn helping(key: &str, parent: &str) -> crate::model::Session {
+        let mut s = session(key, false);
+        s.helper = Some(serde_json::from_value(serde_json::json!({"parent": parent})).expect("a helper"));
+        s
+    }
+
+    #[test]
+    fn a_bot_comes_with_its_session_and_what_works_for_it_cut_down_to_them() {
+        let mut b = board();
+        // s1 is the bot's session; h1 its helper, h2 h1's, in another worktree; s9 you put under
+        // it; h3 helps a session that isn't the bot's.
+        b.lanes = vec![
+            lane("/a", vec![session("s1", false), helping("h1", "s1"), session("s2", false), helping("h3", "s2")]),
+            lane("/b", vec![helping("h2", "h1"), session("s9", false), session("h1", true)]),
+            lane("/c", vec![session("s4", false)]),
+        ];
+        b.bots = vec![bot(Some("s1"), &["s9"])];
+        let f = feed(Shown::here(&b), &Pinned { kind: Kind::Bot, key: "b1".into() }, None);
+        assert_eq!(f.title.as_deref(), Some("Security"));
+        assert_eq!(f.bots.iter().map(|b| b.bot.id.as_str()).collect::<Vec<_>>(), ["b1"]);
+        let lanes: Vec<(&str, Vec<&str>)> = f.lanes.iter().map(|l| (l.id.as_str(), keys(l))).collect();
+        assert_eq!(lanes, [("/a", vec!["s1", "h1"]), ("/b", vec!["h2", "s9"])]);
+        // With no session, a helper reporting to its stand-in is still its.
+        b.lanes = vec![lane("/a", vec![helping("h1", "bot:b1"), session("s2", false)])];
+        b.bots = vec![bot(None, &[])];
+        let f = feed(Shown::here(&b), &Pinned { kind: Kind::Bot, key: "b1".into() }, None);
+        assert_eq!(f.lanes.iter().map(|l| keys(l)).collect::<Vec<_>>(), [vec!["h1"]]);
+        // A bot deleted since keeps its last name, and shows nothing.
+        let f = feed(Shown::here(&board()), &Pinned { kind: Kind::Bot, key: "b1".into() }, Some("Security"));
+        assert_eq!(f.title.as_deref(), Some("Security"));
+        assert!(f.bots.is_empty() && f.lanes.is_empty());
+    }
+
+    #[test]
+    fn a_card_that_keeps_a_point_keeps_it_in_place_as_it_changes_size() {
+        // The face is 40 in and 30 down in an 80 by 80 window; a bubble over it makes the window
+        // 300 by 200 with the face 260 in and 170 down: the face stays where it was.
+        let current = r(1000.0, 500.0, 80.0, 80.0);
+        let next = fitted(current, (300.0, 200.0), Some(((40.0, 30.0), (260.0, 170.0))), SCREEN);
+        assert_eq!(next, r(780.0, 520.0, 300.0, 200.0));
+        assert_eq!((next.x + 260.0, next.top() - 170.0), (current.x + 40.0, current.top() - 30.0));
+        // And back when it closes.
+        assert_eq!(fitted(next, (80.0, 80.0), Some(((260.0, 170.0), (40.0, 30.0))), SCREEN), current);
+        // Kept on the screen all the same.
+        let corner = r(1400.0, 800.0, 80.0, 80.0);
+        let f = fitted(corner, (300.0, 200.0), Some(((40.0, 50.0), (40.0, 170.0))), SCREEN);
+        assert!(f.right() <= SCREEN.right() && f.top() <= SCREEN.top(), "{f:?}");
+        // With nothing to keep, as the bar: its top edge and the side it's nearest.
+        assert_eq!(fitted(current, (300.0, 200.0), None, SCREEN), place(current, 300.0, 200.0, SCREEN));
     }
 
     #[test]

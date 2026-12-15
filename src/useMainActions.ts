@@ -392,7 +392,7 @@ export function useMainActions(deps: MainActionsDeps) {
   // A bot's stand-in (bots.ts) is no session: its menu is its bot's.
   const sessionMenuSpec = (lane: Lane, s: Session, pin: 'session' | 'worktree'): MenuSpec => {
     const bot = isStandIn(s) ? botOfStandIn(board?.bots, s.key) : undefined;
-    return bot ? botMenu(bot, report, () => openBotDialog(bot), () => openBotDelete(bot)) : menus.sessionMenu(lane, s, sessionCan(lane, s, pin));
+    return bot ? botMenu(bot, report, () => openBotDialog(bot), () => openBotDelete(bot), { desktop: onDesktop }) : menus.sessionMenu(lane, s, sessionCan(lane, s, pin));
   };
   const sessionMenu = (lane: Lane, s: Session, pin: 'session' | 'worktree') => void showContextMenu(sessionMenuSpec(lane, s, pin)).catch((e: unknown) => setToast(String(e)));
 

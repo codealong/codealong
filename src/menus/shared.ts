@@ -8,7 +8,7 @@ import { shortOf } from '../devices';
 import type { AppIcons, Apps } from '../editors';
 import { count } from '../format';
 import { errorText, type Report } from '../report';
-import type { DesktopPinned, Lane } from '../types';
+import type { DesktopPinned, Lane, Session } from '../types';
 import { CHORDS, KEYS } from './chords';
 
 /** The editors installed here and their icons, for Open folder in and Open in. */
@@ -41,6 +41,20 @@ export function desktopItem(ref: DesktopPinned['ref'], key: string, pinned: Read
   const on = pinned.has(`${ref}:${key}`);
   const act = () => (on ? unpinFromDesktop({ ref, key }) : pinToDesktop({ ref, key }));
   return { label: on ? 'Remove from desktop' : 'Pin to desktop', run: () => void act().catch((e: unknown) => report.error(errorText(e))) };
+}
+
+/** What a session is on the desktop, pinned from its menu or dragged out of its window: its own
+ *  card, or for a bot's session now, its bot's face, which follows it across its sessions
+ *  (DesktopBot.tsx). */
+export function sessionPin(s: Pick<Session, 'key' | 'bot' | 'visitor'>): DesktopPinned {
+  return s.bot?.current && !s.visitor ? { ref: 'bot', key: s.bot.id } : { ref: 'session', key: s.key };
+}
+
+/** Pin to desktop for a session (`sessionPin`): one pinned as a session before is still taken
+ *  off as one. */
+export function sessionDesktopItem(s: Pick<Session, 'key' | 'bot' | 'visitor'>, pinned: ReadonlySet<string>, report: Report): MenuAction {
+  const pin = pinned.has(`session:${s.key}`) ? { ref: 'session' as const, key: s.key } : sessionPin(s);
+  return desktopItem(pin.ref, pin.key, pinned, report);
 }
 
 /** What's pinned to the desktop, as `ref:key`, kept up to date, for Pin to desktop in a

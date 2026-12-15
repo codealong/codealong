@@ -182,10 +182,12 @@ export function onDesktopFeed(cb: (feed: DesktopFeed) => void): () => void {
   return onWindowEvent('desktop-feed', cb);
 }
 
-/** A card on the desktop measured itself; its window takes that size. */
-export async function fitDesktop(width: number, height: number): Promise<void> {
+/** A card on the desktop measured itself; its window takes that size, keeping the point `keep`
+ *  (from its top left) where it is on the screen, if given: a bot's face, as the bubble over it
+ *  opens and closes (desktop.rs `fitted`). */
+export async function fitDesktop(width: number, height: number, keep?: [number, number]): Promise<void> {
   if (!inTauri) return;
-  await appCall('fit_desktop', { width, height });
+  await appCall('fit_desktop', { width, height, keep: keep ?? null });
 }
 
 /** The pointer came onto this desktop card, or left it: a session's card shows lines to the cards

@@ -24,6 +24,7 @@ import { inProject } from '../quick';
 import { scheduleOf } from '../schedules';
 import { SNOOZED_PINS, SNOOZED_PR_PINS, type useSectionFolds } from '../sectionFolds';
 import type { TodoItem, useTodoStore } from '../todos';
+import { sessionPin } from '../menus/shared';
 import type { Board, DevicesView, Lane, Session, Theme } from '../types';
 import { matchesDeviceFilter, type useArchivedSessions } from '../useArchivedSessions';
 import type { useBoardLists } from '../useBoardLists';
@@ -724,7 +725,7 @@ export function MainBoardList(p: MainBoardListProps) {
                 onPlacePinned={(key, index) => sessionPins.place(pinnedRows.map((r) => r.session.key), key, index)}
                 pinnedKeys={sessionPins.set}
                 onUnpin={sessionPins.remove}
-                desktop={(r) => (r.lane.device || r.session.archived ? null : { ref: 'session', key: r.session.key })}
+                desktop={(r) => (r.lane.device || r.session.archived ? null : sessionPin(r.session))}
                 archived={archivedItems}
                 archivedRecentOnly={!!query && !sectionFolds.showArchived}
                 archivedRecentLoaded={recentAllLoaded(archivedState.items, archivedState.hasMore, now)}
