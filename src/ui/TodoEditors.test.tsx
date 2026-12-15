@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { act } from '../testing/dom';
+import { act, engine, settle } from '../testing/dom';
 import { createRoot } from 'react-dom/client';
 import { TitleField } from './TodoPanel';
 import { DescriptionEditor } from './DescriptionEditor';
@@ -64,6 +64,52 @@ it('draws a todo description as Markdown, kept as typed, and a selection in it i
     act(() => window.getSelection()!.removeAllRanges());
     act(() => view.click());
     expect(document.querySelector('textarea')).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('leaves the controls a description draws to themselves: its file preview, carousel and Copy', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const NOTES = '/Users/me/projects/northwind-app/notes.md';
+  engine.answer('path_kinds', (args: Record<string, unknown>) => (args.paths as string[]).map((p) => (p === NOTES ? 'file' : null)));
+  engine.answer('your_editor', () => ({ id: 'zed', name: 'Zed' }));
+  engine.answer('read_markdown', () => ({ kind: 'text', text: '# Notes\n\nWhat we found.' }));
+  const root = createRoot(document.body.appendChild(document.createElement('div')));
+  const text = [`See [notes.md](file://${NOTES}).`, '', '```carousel', 'One', '<!-- slide -->', 'Two', '```', '', '```sh', 'yarn nx run web:codegen', '```'].join('\n');
+  const editing = () => document.querySelector('textarea') !== null;
+  try {
+    act(() => root.render(<DescriptionEditor value={text} onSave={vi.fn()} onError={vi.fn()} />));
+    await settle();
+    await settle();
+    const view = document.querySelector<HTMLElement>('.ca-desc-view')!;
+
+    // The file's preview is a dialog on a portal, whose clicks React brings back up to the view.
+    act(() => view.querySelector<HTMLElement>('a.ca-md-a')!.click());
+    await settle();
+    await settle();
+    const dialog = document.querySelector<HTMLElement>('.ca-dialog.ca-mdpreview')!;
+    expect(dialog.querySelector('.ca-mdpreview-body h1, .ca-mdpreview-body .ca-md-h')?.textContent).toBe('Notes');
+    act(() => dialog.querySelector<HTMLElement>('.ca-mdpreview-body p')!.click());
+    expect(editing()).toBe(false);
+    act(() => [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Close')!.click());
+    expect(document.querySelector('.ca-mdpreview')).toBeNull();
+    expect(editing()).toBe(false);
+
+    // A carousel's arrows turn its slides.
+    act(() => view.querySelector<HTMLElement>('button[aria-label="Next slide"]')!.click());
+    expect(view.querySelector('.ca-md-carousel-head')?.textContent).toContain('Slide 2 of 2');
+    expect(editing()).toBe(false);
+
+    // Enter on a code block's Copy is the button's, and on the view itself edits.
+    const copy = view.querySelector<HTMLElement>('.ca-codeblock button')!;
+    const enter = () => new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    const onCopy = enter();
+    act(() => void copy.dispatchEvent(onCopy));
+    expect(onCopy.defaultPrevented).toBe(false);
+    expect(editing()).toBe(false);
+    act(() => void view.dispatchEvent(enter()));
+    expect(editing()).toBe(true);
   } finally {
     act(() => root.unmount());
   }

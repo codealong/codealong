@@ -334,17 +334,24 @@ export function DescriptionEditor({ value, onSave, onError }: DescriptionEditorP
           tabIndex={0}
           title="Click to edit"
           onClick={(e) => {
-            // Its words can be selected to copy: letting go of a selection isn't a click to edit.
+            // What it draws has controls of its own (a link, a code block's Copy, a carousel's
+            // arrows, a Markdown file's preview, whose dialog React bubbles here from its portal),
+            // and its words can be selected to copy: using one of those, or letting go of a
+            // selection, isn't a click to edit.
+            const at = e.target as Element;
+            const control = at.closest('a, button, input, textarea, select');
             const selected = window.getSelection();
+            if (!e.currentTarget.contains(at) || (control && e.currentTarget.contains(control))) return;
             if (selected && !selected.isCollapsed && e.currentTarget.contains(selected.anchorNode)) return;
             startEditing();
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              e.stopPropagation();
-              startEditing();
-            }
+            if (e.key !== 'Enter') return;
+            e.stopPropagation();
+            // Enter on a control in it (a code block's Copy, a link) is that control's.
+            if (e.target !== e.currentTarget) return;
+            e.preventDefault();
+            startEditing();
           }}
         >
           {value.trim() ? <Markdown text={value} written /> : <span>Add a description. Paste or drop screenshots and files here.</span>}
