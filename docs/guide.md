@@ -1017,8 +1017,11 @@ file, except a Markdown file linked without a line, or one sent you, which opens
 Codealong, drawn as a reply is, with Open in your editor, Open, Reveal in Finder and Copy path along
 its top (its right-click menu has Preview first); one in Desktop, Documents or Downloads waits for
 Show file. An image a reply draws from your Mac (`![chart](/tmp/chart.png)`, or a `file://` one)
-shows in place as an image sent you does: one in those folders waits for Show image, a click opens
-it, and a session on another machine says it's there. Right-click an image shown in place, one a
+shows in place as an image sent you does: one in those folders waits for Show image, and a click opens
+it. One a session on another of your machines draws comes from there and is kept on this Mac, so a
+click opens the copy; it's named as on the session's machine until it has come, and says why where
+it didn't (that machine is away, its Codealong is from before 2026-12-15, or the image is in a folder macOS
+asks about there), with Try again. Right-click an image shown in place, one a
 reply draws, one sent you or one in a prompt or a todo, for Copy image, which puts the picture itself
 on the clipboard (as PNG and TIFF on a Mac) to paste into a message, a document or another session. A Markdown file named any other way opens in the app macOS has for `.md`
 files: to have a click open it in your editor, choose it in the Finder's Get Info › Open with and

@@ -92,6 +92,28 @@ const POSIX_ROOTS: &[&str] = &[
 /// agent reply's `Item::sent` for remote devices and when `transcript::sent_at` verifies a
 /// `session-sent-file` request against the session's own record.
 pub fn linked_files(text: &str) -> Vec<String> {
+    local_targets(text, false)
+}
+
+/// Local file paths Markdown shows as pictures (`![alt](</abs/path.png>)`, `![alt](file:///…)`),
+/// as `linked_files` finds links: what another device may ask of a reply by path (`named`), since
+/// it shows them in place where the session's Mac would.
+pub fn shown_pictures(text: &str) -> Vec<String> {
+    local_targets(text, true)
+}
+
+/// Which of the files a record lists (`files`) another device asks for by the path it read in the
+/// reply (`asked`), and where it is to read: the same path, or one written as a URL (`%20` for a
+/// space), which a window reads as the file the escapes spell (src/filePaths.ts `unescaped`).
+pub fn named(files: &[String], asked: &str) -> Option<String> {
+    files.iter().find_map(|f| {
+        let spelled = || urlencoding::decode(f).is_ok_and(|d| d == asked);
+        (f == asked || spelled()).then(|| asked.to_string())
+    })
+}
+
+/// `linked_files`, or with `pictures` `shown_pictures`.
+fn local_targets(text: &str, pictures: bool) -> Vec<String> {
     let mut out = Vec::new();
     let mut fence: Option<(u8, usize)> = None;
     for line in text.lines() {
@@ -111,7 +133,7 @@ pub fn linked_files(text: &str) -> Vec<String> {
         if fence.is_some() {
             continue;
         }
-        scan_line_links(line, &mut out);
+        scan_line_links(line, pictures, &mut out);
     }
     out
 }
@@ -127,8 +149,15 @@ fn fence_marker(line: &str) -> Option<(u8, usize)> {
     (count >= 3).then_some((ch, count))
 }
 
-fn scan_line_links(line: &str, out: &mut Vec<String>) {
+fn scan_line_links(line: &str, pictures: bool, out: &mut Vec<String>) {
     let b = line.as_bytes();
+    let mut keep = |target: &str| {
+        if let Some(path) = local_file_path(target) {
+            if !out.contains(&path) {
+                out.push(path);
+            }
+        }
+    };
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'\\' && i + 1 < b.len() {
@@ -141,17 +170,18 @@ fn scan_line_links(line: &str, out: &mut Vec<String>) {
             continue;
         }
         if b[i] == b'!' && i + 1 < b.len() && b[i + 1] == b'[' {
-            if let Some((_, len)) = parse_link(&line[i + 1..], true) {
+            if let Some((target, len)) = parse_link(&line[i + 1..], true) {
+                if pictures {
+                    keep(target);
+                }
                 i += 1 + len;
                 continue;
             }
         }
         if b[i] == b'[' {
             if let Some((target, len)) = parse_link(&line[i..], false) {
-                if let Some(path) = local_file_path(target) {
-                    if !out.contains(&path) {
-                        out.push(path);
-                    }
+                if !pictures {
+                    keep(target);
                 }
                 i += len;
                 continue;
@@ -456,5 +486,37 @@ mod tests {
                 "/var/log/report.txt",
             ]
         );
+    }
+
+    #[test]
+    fn shown_pictures_are_a_replys_local_images_and_are_asked_for_by_path() {
+        let md = [
+            "[**Open the interactive mockup**](</Users/me/Library/Application Support/Codealong/files/Team.html>)",
+            "![Team channel](</Users/me/Library/Application Support/Codealong/files/Team-Channel.png>)",
+            "![](/Users/me/Library/Application%20Support/Codealong/files/Team-DM.png \"In the dark\")",
+            "![again](</Users/me/Library/Application Support/Codealong/files/Team-Channel.png>) ![web](https://example.com/a.png) ![rel](shots/a.png)",
+            "![url](file:///tmp/kestrel%20after.png) `![code](/tmp/in-code.png)`",
+            "```",
+            "![fenced](/tmp/in-fence.png)",
+            "```",
+        ]
+        .join("\n");
+        let channel = "/Users/me/Library/Application Support/Codealong/files/Team-Channel.png";
+        let written = "/Users/me/Library/Application%20Support/Codealong/files/Team-DM.png";
+        assert_eq!(shown_pictures(&md), vec![channel, written, "/tmp/kestrel after.png"]);
+        assert_eq!(linked_files(&md), vec!["/Users/me/Library/Application Support/Codealong/files/Team.html"]);
+
+        // A window asks by the path it read in the reply, which for one written as a URL is the
+        // file its escapes spell.
+        let files = shown_pictures(&md);
+        let dm = "/Users/me/Library/Application Support/Codealong/files/Team-DM.png";
+        assert_eq!(named(&files, channel).as_deref(), Some(channel));
+        assert_eq!(named(&files, dm).as_deref(), Some(dm));
+        assert_eq!(named(&files, written).as_deref(), Some(written));
+        assert_eq!(named(&files, "/tmp/kestrel after.png").as_deref(), Some("/tmp/kestrel after.png"));
+        // Nothing the reply doesn't show.
+        assert_eq!(named(&files, "/Users/me/.ssh/id_ed25519"), None);
+        assert_eq!(named(&files, "/tmp/in-fence.png"), None);
+        assert_eq!(named(&files, ""), None);
     }
 }

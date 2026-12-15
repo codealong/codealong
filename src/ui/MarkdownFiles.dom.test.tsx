@@ -4,6 +4,7 @@ import { act, engine, settle } from '../testing/dom';
 import { createRoot } from 'react-dom/client';
 import * as contextMenu from '../contextMenu';
 import { drawerOf } from '../terminals';
+import { ItemAt, PicturesFrom } from './awayPictures';
 import { ImagesFrom } from './DescriptionEditor';
 import { WindowReport, type Report } from '../report';
 import { FileTerminalSession } from './fileActions';
@@ -121,6 +122,62 @@ describe('local file links, images and Markdown previews', () => {
     expect(remote.el.querySelector('img')).toBeNull();
     expect(remote.el.textContent).toContain('on the session’s machine');
     remote.unmount();
+  });
+
+  it('shows a picture a session on another machine shows, from there, and says why one did not come', async () => {
+    const KEY = '@mac2:codex:codex:northwind-1';
+    const SHOT = '/Users/me/Library/Application Support/Codealong/files/Team-Channel.png';
+    const GONE = '/tmp/kestrel/gone.png';
+    const KEPT = '0123456789abcdef.png';
+    let tries = 0;
+    engine.answer('session_picture', (args: Record<string, unknown>) => {
+      if (args.path === SHOT) return KEPT;
+      if (++tries === 1) throw new Error('gone.png is gone from the machine it was on.');
+      return 'fedcba9876543210.png';
+    });
+
+    const view = mount(
+      <ImagesFrom.Provider value="mac2">
+        <PicturesFrom.Provider value={KEY}>
+          <ItemAt.Provider value={{ cursor: 4096, n: 2 }}>
+            <Markdown text={`![Team channel](<${SHOT}>)\n\n![Gone](${GONE})`} />
+          </ItemAt.Provider>
+        </PicturesFrom.Provider>
+      </ImagesFrom.Provider>,
+    );
+    await settle();
+    await settle();
+    // Asked of the session by where the reply is and the path it writes.
+    expect(engine.sent('session_picture')).toEqual([
+      { key: KEY, cursor: 4096, n: 2, path: SHOT },
+      { key: KEY, cursor: 4096, n: 2, path: GONE },
+    ]);
+    const shot = view.el.querySelector('.ca-md-img img') as HTMLImageElement;
+    expect(shot.getAttribute('alt')).toBe('Team channel');
+    expect(shot.getAttribute('src')).toContain(KEPT);
+    expect(view.el.querySelector('.ca-md-img-cap')?.textContent).toBe('Team channel');
+    expect(view.el.textContent).toContain('Gone · gone.png is gone from the machine it was on.');
+
+    act(() => (view.el.querySelector('.ca-desc-noimg .ca-linkbtn') as HTMLButtonElement).click());
+    await settle();
+    await settle();
+    expect(view.el.querySelectorAll('.ca-md-img img')).toHaveLength(2);
+    expect(view.el.querySelector('.ca-desc-noimg')).toBeNull();
+    view.unmount();
+
+    // Outside a conversation that says where it is, it's named as on the session's machine.
+    const named = mount(
+      <ImagesFrom.Provider value="mac2">
+        <PicturesFrom.Provider value={KEY}>
+          <Markdown text={`![Team channel](<${SHOT}>)`} />
+        </PicturesFrom.Provider>
+      </ImagesFrom.Provider>,
+    );
+    await settle();
+    expect(named.el.querySelector('img')).toBeNull();
+    expect(named.el.textContent).toContain('Team channel · on the session’s machine');
+    expect(engine.sent('session_picture')).toHaveLength(3);
+    named.unmount();
   });
 
   it('previews a Markdown artifact listed in SentFiles and handles asksFirst before reading', async () => {

@@ -264,6 +264,14 @@ export async function sessionToolOutput(key: string, cursor: number, n: number):
   return serverCall('session_tool_output', { key, cursor, n });
 }
 
+/** A picture a session on another device shows in its item at `(cursor, n)`, by the path the
+ *  item writes, fetched from there and kept here (actions.rs `picture_from`): its name among the
+ *  kept images, which `imageUrl` loads. */
+export async function sessionPicture(key: string, cursor: number, n: number, path: string): Promise<string> {
+  if (!inTauri) throw new Error('Pictures come from another machine only in the app.');
+  return serverCall('session_picture', { key, cursor, n, path });
+}
+
 /** How a message sent to a session would reach it, for its box to say (send.rs `way_in`); null
  *  for one Codealong runs, and from a device that can't say yet. */
 export async function sessionWay(key: string): Promise<Way | null> {

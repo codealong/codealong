@@ -69,6 +69,12 @@
 .ca-desc-noimg:last-child {
   margin-bottom: 0;
 }
+/* Its icon and Try again keep their shape beside a why that runs to two lines. */
+.ca-desc-noimg > .ca-icon,
+.ca-desc-noimg > .ca-linkbtn {
+  flex: none;
+  white-space: nowrap;
+}
 .ca-desc-area {
   display: block;
   width: 100%;

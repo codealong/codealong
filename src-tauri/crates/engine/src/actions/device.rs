@@ -126,14 +126,80 @@ pub(super) fn image_read(_engine: &Handle, c: &Call) -> Result<Value, String> {
 
 /// A part of a file a session's agent handed you, for another device to show in the conversation:
 /// which file, its record says (`transcript::sent_at`), so nothing else on this Mac can be read.
+/// Asked by its place among them (`file`), or a picture a reply shows by its path (`path`).
 pub(super) fn sent_file(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::SentFile = c.read()?;
     let (board, archived) = engine.snapshot();
     let cfg = config::current().map_err(words)?;
     let may_read = |key: &str| boundary_may_read_in(&cfg, &board, &archived, c.from, key);
     let sent = transcript::sent_at(&board, &archived, &cfg, c.session()?, (p.cursor, p.n), may_read).map_err(words)?;
-    let file = sent.get(p.file as usize).ok_or("That session sent no such file.")?;
-    to_value(crate::sentfile::part(std::path::Path::new(file), p.from)?)
+    let file = if p.path.is_empty() { sent.get(p.file as usize).cloned() } else { crate::sentfile::named(&sent, &p.path) };
+    to_value(crate::sentfile::part(std::path::Path::new(&file.ok_or("That session sent no such file.")?), p.from)?)
+}
+
+/// Asking for a picture by its path (`params::SentFile::path`) needs a Mac that says
+/// `SENT_PICTURES`: one from before reads only `file`.
+pub(super) fn sent_picture(params: &Value) -> Option<(&'static str, &'static str)> {
+    params.get("path").and_then(Value::as_str).is_some_and(|p| !p.is_empty()).then_some((codealong_peer::proto::SENT_PICTURES, "to show the pictures in its sessions' replies here."))
+}
+
+/// A picture a session on another device shows in a reply or sent you (`path`, as the item at
+/// `(cursor, n)` writes it), for a window here to show: asked of that device a part at a time
+/// (`api::SENT_FILE`) and kept here by its bytes (`attachments::keep_image_in`), as a picture in
+/// a prompt from there is (`image_from`). Answers its name in the images folder, `<hash>.<ext>`.
+/// Asked once while the server runs, unless the copy has gone since (`collect_garbage`).
+pub fn picture_from(engine: &Handle, peers: &Peers, key: &str, (cursor, n): (u64, u32), path: &str) -> Result<String, String> {
+    use crate::attachments;
+    type Asked = (String, u64, u32, String);
+    static KEPT: std::sync::Mutex<BTreeMap<Asked, String>> = std::sync::Mutex::new(BTreeMap::new());
+    let asked: Asked = (key.to_string(), cursor, n, path.to_string());
+    let kept = || {
+        let name = KEPT.lock().unwrap_or_else(|e| e.into_inner()).get(&asked).cloned()?;
+        attachments::locate(&format!("{}{name}", attachments::IMAGES)).is_some_and(|f| f.is_file()).then_some(name)
+    };
+    if let Some(name) = kept() {
+        return Ok(name);
+    }
+    let device = crate::peerfeed::split_remote(key).map_or("", |(device, _)| device);
+    let turn = one_at_a_time(device);
+    let _one = turn.lock().unwrap_or_else(|e| e.into_inner());
+    // A window may have had it come while this one waited.
+    if let Some(name) = kept() {
+        return Ok(name);
+    }
+    let bytes = whole_picture(path, |from| {
+        // A Mac from before that took it would go by `file`: there's none so far along.
+        let part = params::SentFile { cursor, n, file: u32::MAX, from, path: path.into(), ..Default::default() };
+        typed(run(engine, peers, api::SENT_FILE, key, part)?)
+    })?;
+    let name = attachments::keep_image_in(&attachments::images_dir(), &bytes).ok_or_else(|| format!("{} isn't a picture a window can show.", crate::util::file_name(std::path::Path::new(path))))?;
+    let name = name.trim_start_matches(attachments::IMAGES).to_string();
+    KEPT.lock().unwrap_or_else(|e| e.into_inner()).insert(asked, name.clone());
+    Ok(name)
+}
+
+/// A picture's bytes, a part at a time from where `part` reads it (the byte it starts at): none
+/// bigger than a window shows.
+pub(super) fn whole_picture(path: &str, mut part: impl FnMut(u64) -> Result<api::FilePart, String>) -> Result<Vec<u8>, String> {
+    let name = crate::util::file_name(std::path::Path::new(path));
+    let most = api::IMAGE_MAX_BYTES.min(crate::attachments::MAX_IMAGE_BYTES);
+    let mut bytes = Vec::new();
+    loop {
+        let got = part(bytes.len() as u64)?;
+        if got.size > most as u64 {
+            return Err(format!("{name} is over {} MB, too big to show here.", most / (1024 * 1024)));
+        }
+        let data = data_encoding::BASE64.decode(got.data.as_bytes()).map_err(|_| format!("{name} didn't arrive whole."))?;
+        // Past its end there's nothing: it was made smaller while it came.
+        if data.is_empty() || bytes.len() + data.len() > most {
+            break;
+        }
+        bytes.extend(data);
+        if bytes.len() as u64 >= got.size {
+            break;
+        }
+    }
+    Ok(bytes)
 }
 
 /// An image a session on another device refers to (`images/<hash>.<ext>`), for a window here to

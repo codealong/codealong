@@ -1674,6 +1674,13 @@ window.__TAURI_INTERNALS__ = {
         return fx && fx.jev && fx.jev.suggest ? fx.jev.suggest : Promise.reject(new Error('Todo suggestions are off.'));
       });
     }
+    // A picture a session on another machine shows, fetched from there and kept here
+    // (actions.rs `picture_from`): the kept image's name `window.__PICTURES__` gives its path,
+    // which a check or an init sets, served from ./images as a kept one is; else why it can't.
+    if (cmd === 'session_picture') {
+      var kept = (window.__PICTURES__ || {})[(args || {}).path];
+      return kept ? Promise.resolve(kept) : Promise.reject(new Error('That session sent no such file.'));
+    }
     // A session's conversation: the real newest page for PREVIEW_TRANSCRIPT's session, and the
     // older ones PREVIEW_PAGES snapshotted (the rest end there), else its title as your prompt, a
     // tool call and its excerpt as the reply.

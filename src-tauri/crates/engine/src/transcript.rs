@@ -275,20 +275,33 @@ pub fn page_with(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: 
 
 /// The files the item at `(cursor, n)` in the conversation of the session `key` handed you
 /// (`Item::sent`, or local file links in an agent reply's Markdown), each a full path, as the
-/// session's own record says; none where nothing there handed you any. They're what another device
+/// session's own record says, then the pictures an agent reply shows (`sentfile::shown_pictures`)
+/// that aren't among them; none where nothing there handed you any. They're what another device
 /// may read of this one's files (actions.rs `sent_file`), so nothing the device says of them
-/// counts.
+/// counts. The pictures come last, so a file's place among the others is what it always was.
 pub fn sent_at(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, key: &str, (cursor, n): (u64, u32), may_read: impl Fn(&str) -> Result<(), String>) -> Result<Vec<String>> {
     let copied = |s: &Session| copy_of(s, |k| crate::origins::current().origin_of(k));
     let (s, account) = copies_back(&|k: &str| found(board, archived, cfg, key, &may_read, k), &copied, key, cursor / EARLIER)?;
     let items = adapter(s.harness).conversation_at(&Ctx { account: &account }, &s, cursor % EARLIER)?;
-    let Some(it) = items.into_iter().find(|i| i.n == n) else {
-        return Ok(Vec::new());
+    Ok(items.into_iter().find(|i| i.n == n).map(|it| handed(&it)).unwrap_or_default())
+}
+
+/// `sent_at` of one item.
+fn handed(it: &Item) -> Vec<String> {
+    let agent = it.kind == "agent";
+    let mut files = match &it.sent {
+        Some(sent) => sent.files.clone(),
+        None if agent => crate::sentfile::linked_files(&it.text),
+        None => Vec::new(),
     };
-    if let Some(sent) = it.sent {
-        return Ok(sent.files);
+    if agent {
+        for picture in crate::sentfile::shown_pictures(&it.text) {
+            if !files.contains(&picture) {
+                files.push(picture);
+            }
+        }
     }
-    Ok(if it.kind == "agent" { crate::sentfile::linked_files(&it.text) } else { Vec::new() })
+    files
 }
 
 /// Full tool output for the clipped item at `(cursor, n)` in session `key`, walking back into
@@ -1626,7 +1639,8 @@ mod tests {
         let rollout = dir.join("rollout.jsonl");
         let brief = "/Users/me/Library/Application Support/Codealong/files/northwind/brief.pdf";
         let zip = "/Users/me/Library/Application Support/Codealong/files/northwind/datasets.zip";
-        let reply = format!("**[View the comparison](<{brief}>)**\n[Download datasets](<{zip}>)");
+        let before = "/Users/me/Library/Application Support/Codealong/files/northwind/before.png";
+        let reply = format!("![Before](<{before}>)\n\n**[View the comparison](<{brief}>)**\n[Download datasets](<{zip}>)");
         let line = serde_json::json!({
             "timestamp": "2026-12-12T10:55:00Z",
             "type": "event_msg",
@@ -1686,7 +1700,10 @@ mod tests {
         assert_eq!(aside_page.items.len(), 1);
         let aside_it = &aside_page.items[0];
         assert_eq!(aside_it.sent.as_ref().map(|s| s.files.clone()), Some(expected.clone()));
-        assert_eq!(sent_at(&board, &archived, &cfg, &key, (aside_it.cursor, aside_it.n), |_| Ok(())).unwrap(), expected);
+        // The picture the reply shows comes after the files it links, which keep their places.
+        let mut readable = expected.clone();
+        readable.push(before.to_string());
+        assert_eq!(sent_at(&board, &archived, &cfg, &key, (aside_it.cursor, aside_it.n), |_| Ok(())).unwrap(), readable);
     }
 
     #[test]

@@ -187,7 +187,11 @@ pub const REPLICA: &str = "desktop-replica-1";
 pub const DASHBOARDS: &str = "dashboard-replication-1";
 pub const TEAM_LINK: &str = "project-computer-1";
 pub const LEDGER_REPORT: &str = "ledger-report-1";
-pub const KNOWS: [&str; 28] = [TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS];
+/// A Mac's word that it answers `api::SENT_FILE` for a picture an agent's reply shows, named by
+/// the path the reply writes (`params::SentFile::path`): a device asks one by path only when it
+/// says so, since one from before reads only `file` and finds none.
+pub const SENT_PICTURES: &str = "sent-pictures";
+pub const KNOWS: [&str; 29] = [SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {
