@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { closeToLimit, earlyNote, expiryPhrase, heldNote, holds, offered, resetsTitle, usable } from './resets';
+import { closeToLimit, earlyNote, expiryPhrase, held, heldNote, holds, offered, resetsTitle, usable } from './resets';
 import * as fx from './testing/fixtures';
 import type { Meter, Resets, Severity } from './types';
 
@@ -71,5 +71,19 @@ describe('limit resets', () => {
     expect(offered(held, codex([meter(94, 'critical')], true))).toBeUndefined();
     expect(offered([resets(0, [])], codex([meter(94, 'critical')]))).toBeUndefined();
     expect(offered(undefined, codex([meter(94, 'critical')]))).toBeUndefined();
+  });
+
+  it('lists resets in the card whenever it holds some and is signed in, close to a limit or not', () => {
+    const list = [resets(1, [NOW + DAY])];
+    const codex = (meters: Meter[], needsSignIn = false) => fx.usage({ account: 'codex', meters, needsSignIn });
+    expect(held(list, codex([meter(8)]))).toEqual(list[0]);
+    expect(held(list, codex([]))).toEqual(list[0]);
+    expect(held(list, codex([meter(94, 'critical')]))).toEqual(list[0]);
+    // Only counted, it's listed too, with why it can't be used from here.
+    expect(held([resets(2, [])], codex([meter(8)]))).toEqual(resets(2, []));
+    expect(held(list, codex([meter(8)], true))).toBeUndefined();
+    expect(held([resets(0, [])], codex([meter(8)]))).toBeUndefined();
+    expect(held(list, fx.usage({ account: 'codex-work', meters: [meter(8)] }))).toBeUndefined();
+    expect(held(undefined, codex([meter(8)]))).toBeUndefined();
   });
 });

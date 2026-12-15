@@ -26,16 +26,16 @@
 // Codealong can, and opens the provider's settings page; that card stays up while the pointer is
 // on it.
 //
-// An account that holds limit resets (resets.ts) and is close to a limit (warning/critical, or at
-// least 75% used) has a counterclockwise clock on its chip, and its card says how many and when
-// the first runs out, with Use a reset, which asks again in the card before it spends one, the
-// first to expire.
+// An account that holds limit resets (resets.ts) has a card that says how many and when the first
+// runs out. Once it's close to a limit (warning/critical, or at least 75% used) its chip has a
+// counterclockwise clock too, and the card has Use a reset, which asks again in the card before
+// it spends one, the first to expire; until then the card says it will.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { agoPhrase, resetsPhrase, untilShort } from '../format';
 import { usageNote } from '../harness';
-import { earlyNote, heldNote, offered, resetsTitle, usable } from '../resets';
+import { earlyNote, held, heldNote, LATER_NOTE, offered, resetsTitle, usable } from '../resets';
 import { cardTitle, flagged, readNote, trainingOf } from '../training';
 import type { DeviceView, Load, Meter, Resets, Severity, Training, Usage } from '../types';
 import { LoadTag } from './LoadTag';
@@ -173,12 +173,14 @@ interface ChipProps {
   onUnpeek?: () => void;
   /** Its provider may train on it (`flagged`): the chip says so, and its card says why. */
   training?: Training;
-  /** It holds limit resets Codealong can use (`holds`): the chip marks it, and its card lists them. */
+  /** It holds limit resets (`held`): its card lists them. */
   resets?: Resets;
+  /** And it's close to a limit (`offered`): the chip marks it with a clock. */
+  marksResets?: boolean;
   sort?: SortProps;
 }
 
-function AccountChip({ usage: u, now, fit = 'all', measure = false, onOpen, onSignIn, onPeek, onUnpeek, training, resets, sort }: ChipProps) {
+function AccountChip({ usage: u, now, fit = 'all', measure = false, onOpen, onSignIn, onPeek, onUnpeek, training, resets, marksResets, sort }: ChipProps) {
   const plain = u.error?.replace(/`/g, '') ?? '';
   const email = u.signedInAs?.email;
   // Signed out, the last reading of whether it's trained on still stands, and its card with it.
@@ -242,7 +244,7 @@ function AccountChip({ usage: u, now, fit = 'all', measure = false, onOpen, onSi
         </span>
       )}
       {stale && <Icon name="alert" size={12} />}
-      {resets && (
+      {resets && marksResets && (
         <span className="ca-uchip-resets">
           <Icon name="history" size={12} stroke={2} />
         </span>
@@ -261,8 +263,10 @@ interface CardProps {
   /** Its provider may train on it: why, and what to do about it. */
   training?: Training;
   onStopTraining?: (account: string) => void;
-  /** The limit resets it holds, with Use a reset. */
+  /** The limit resets it holds. */
   resets?: Resets;
+  /** It's close to a limit (`offered`): the card offers Use a reset, and until then says it will. */
+  offersReset?: boolean;
   /** Uses one of an account's resets, `credit` when it names one; how it went is the caller's to
    *  say. */
   onUseReset?: (account: string, credit?: string) => void;
@@ -274,9 +278,9 @@ interface CardProps {
 
 /** A chip's card over it: a collapsed chip's limits, all of them; for an account its provider
  *  may train on, why, with Turn off training and Open settings; and for one holding limit resets,
- *  how many and when they run out, with Use a reset, which asks first since it spends one. Its
- *  limits are only a picture: the chip's label already reads them out. */
-function UsageCard({ usage: u, now, anchor, meters, training: t, onStopTraining, resets: r, onUseReset, onOpenUrl, onEnter, onLeave }: CardProps) {
+ *  how many and when they run out, with Use a reset once a limit is close, which asks first since
+ *  it spends one. Its limits are only a picture: the chip's label already reads them out. */
+function UsageCard({ usage: u, now, anchor, meters, training: t, onStopTraining, resets: r, offersReset = false, onUseReset, onOpenUrl, onEnter, onLeave }: CardProps) {
   // Use a reset asks again in the card before it spends one: the reset it showed (none when only
   // a count is known), and when it asked, so the click that asked can't also answer. The card is
   // keyed by its account, so another chip's card never opens asking.
@@ -304,7 +308,7 @@ function UsageCard({ usage: u, now, anchor, meters, training: t, onStopTraining,
   const asOf = asOfPhrase(u, now);
   const read = t && readNote(t, now);
   const early = r && earlyNote(u.meters);
-  const acts = !!t || usable(r);
+  const acts = !!t || (offersReset && usable(r));
   return createPortal(
     <div
       ref={ref}
@@ -374,6 +378,8 @@ function UsageCard({ usage: u, now, anchor, meters, training: t, onStopTraining,
           </div>
           {!usable(r) ? (
             r.note && <div className="ca-resets-early">{r.note.replace(/`/g, '')}</div>
+          ) : !offersReset ? (
+            <div className="ca-resets-early">{LATER_NOTE}</div>
           ) : stillAsking ? (
             // Cancel is where Use a reset… was, so a second click there spends nothing.
             <div className="ca-resets-foot">
@@ -580,12 +586,13 @@ export function StatusBar({ usage: board, now, onRefresh, onUsage, onSignIn, tra
   const peeked = peek ? usage.find((u) => u.account === peek.account) : undefined;
   const peekedTraining = peeked && trainingOf(training, peeked.account);
   const flaggedPeek = flagged(peekedTraining) ? peekedTraining : undefined;
-  const heldPeek = peeked ? offered(resets, peeked) : undefined;
-  // A card in place of the chip's tooltip (flagged for training, or offering resets) lists its
+  const heldPeek = peeked ? held(resets, peeked) : undefined;
+  const offersPeek = !!peeked && !!offered(resets, peeked);
+  // A card in place of the chip's tooltip (flagged for training, or holding resets) lists its
   // limits even when the chip shows them all, since the chip may leave a model's name out.
   const peekMeters = (fit !== 'all' || !!flaggedPeek || !!heldPeek) && !!peeked && peeked.meters.length > 0;
   // A card with buttons stays up while the pointer is on it.
-  const peekActs = !!flaggedPeek || usable(heldPeek);
+  const peekActs = !!flaggedPeek || (offersPeek && usable(heldPeek));
   // A press anywhere but on a card's buttons. Any key, which goes on to do what it does, puts away
   // a card that only shows; one with buttons goes on Escape, so Return and Space work them.
   useDismiss(null, () => hide(true), { when: !!peek, keys: peekActs ? 'escape' : 'any', inside: '.ca-usage-popover.has-buttons' });
@@ -617,7 +624,8 @@ export function StatusBar({ usage: board, now, onRefresh, onUsage, onSignIn, tra
                 now={now}
                 fit={fit}
                 training={flagged(t) ? t : undefined}
-                resets={offered(resets, u)}
+                resets={held(resets, u)}
+                marksResets={!!offered(resets, u)}
                 onOpen={() => onUsage(u.account)}
                 onSignIn={() => onSignIn(u.account)}
                 onPeek={(el) => {
@@ -636,7 +644,7 @@ export function StatusBar({ usage: board, now, onRefresh, onUsage, onSignIn, tra
         <div key={f} ref={f === 'all' ? measureAll : measureOne} className="ca-statusbar-measure" aria-hidden="true">
           {usage.map((u) => {
             const t = trainingOf(training, u.account);
-            return <AccountChip key={u.account} usage={u} now={now} fit={f} measure training={flagged(t) ? t : undefined} resets={offered(resets, u)} />;
+            return <AccountChip key={u.account} usage={u} now={now} fit={f} measure training={flagged(t) ? t : undefined} resets={held(resets, u)} marksResets={!!offered(resets, u)} />;
           })}
         </div>
       ))}
@@ -649,6 +657,7 @@ export function StatusBar({ usage: board, now, onRefresh, onUsage, onSignIn, tra
           meters={peekMeters}
           training={flaggedPeek}
           resets={heldPeek}
+          offersReset={offersPeek}
           onOpenUrl={onOpenUrl}
           onStopTraining={(account) => {
             hide(true);
