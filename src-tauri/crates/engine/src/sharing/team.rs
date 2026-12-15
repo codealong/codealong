@@ -20,6 +20,7 @@ pub(super) const LIMIT: usize = 16;
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TeamChange {
+    Todo { id: Option<String>, edit: super::tasks::TeamTodoEdit },
     Create { name: String, #[cfg_attr(feature = "ts-bindings", ts(optional))] computers: Option<bool> },
     CreateReplicated { name: String, #[cfg_attr(feature = "ts-bindings", ts(optional))] computers: Option<bool> },
     Join { name: String, code: String, #[cfg_attr(feature = "ts-bindings", ts(optional))] computers: Option<bool> },
@@ -67,6 +68,10 @@ pub struct TeamView {
     pub members: Vec<ProjectMember>,
     pub channels: Vec<String>,
     pub active: Vec<TeamActivity>,
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub todos: Vec<super::tasks::TeamTodo>,
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub todo_people: BTreeMap<String, String>,
     pub messages: Vec<TeamMessage>,
     pub queued: Vec<String>,
     pub unread: Vec<String>,
@@ -399,7 +404,7 @@ impl Room {
     }
 
     fn unread(&self, mine: &str, message: &TeamMessage) -> bool {
-        self.person_id(&message.author) != mine && !self.seen.contains(&message.id)
+        !super::tasks::record(message) && self.person_id(&message.author) != mine && !self.seen.contains(&message.id)
     }
 
     // All projects needs the same count as the room, without building its
@@ -436,6 +441,8 @@ impl Room {
         } else if !online { active.clear(); }
         messages.extend_from_slice(&self.direct);
         messages.extend_from_slice(&self.outbox);
+        let todos = super::tasks::collect(messages.iter());
+        messages.retain(|m| !super::tasks::record(m));
         messages.sort_by(|a,b| (a.at, &a.id).cmp(&(b.at, &b.id)));
         let identity = self.identity_view(me);
         let mine = self.person_id(me);
@@ -451,6 +458,7 @@ impl Room {
             joined_from: self.computers.parent.as_ref().map(|p| p.owner.clone()),
             automatic: self.computers.automatic(me),
             pending: live.pending.iter().filter(|(_, until)| now < *until).map(|(p, _)| p.clone()).collect(),
+            todos, todo_people: self.todo_people(me),
             identity, online, waiting: self.waiting.is_some(), messages, unread, queued: self.outbox.iter().map(|m| m.id.clone()).collect(),
             active, replicated: self.history.is_some(), cached, options: self.publication.options.clone(),
             local_keys: BTreeMap::new(), error: if self.revoked { Some("Access ended. Leave this project to join again.".into()) }

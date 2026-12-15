@@ -326,6 +326,44 @@ mod tests {
     }
 
     #[test]
+    fn team_todos_merge_across_guests_even_with_the_creator_asleep() {
+        use crate::sharing::tasks::{TeamTodoEdit::*, TeamTodoStatus::*};
+        let (mut a, mut b, mut c) = team();
+        let (bk, ck, b_id, c_id) = (b.key.clone(), c.key.clone(), b.id(), c.id());
+        let id = c.edit().change_todo(&c_id, &ck, None, Create { title: "Ship".into() }, 42).unwrap();
+        c.talk(&mut b);
+        let owner = b.view().todo_people[&c_id].clone();
+        let assign = || Assign { after: id.clone(), assignee: Some(owner.clone()) };
+        b.edit().change_todo(&b_id, &bk, Some(id.clone()), assign(), 1).unwrap();
+        c.edit().change_todo(&c_id, &ck, Some(id.clone()), Status { after: id.clone(), status: Done }, 4).unwrap();
+        for (mac, key, author, title) in [(&mut b, &bk, &b_id, "One"), (&mut c, &ck, &c_id, "Two")] {
+            mac.edit().change_todo(author, key, Some(id.clone()), Rename { after: id.clone(), title: title.into() }, 44).unwrap();
+        }
+        b.talk(&mut c);
+        assert_eq!(b.view().todos, c.view().todos);
+        let todo = &b.view().todos[0];
+        assert_eq!(todo.status, Done);
+        assert_eq!(todo.assignee.as_ref(), Some(&owner));
+        assert!(b.edit().change_todo(&b_id, &bk, Some(id.clone()), assign(), 45).is_err());
+        b.edit().change_todo(&b_id, &bk, Some(id.clone()), Rename {
+            after: todo.versions["title"].clone(), title: "Final".into(),
+        }, 0).unwrap();
+        b.talk(&mut a);
+        assert_eq!(a.view().todos[0].title, "Final");
+        assert!(a.view().messages.is_empty() && a.view().unread.is_empty());
+        assert_eq!(a.room().badge(&a.id(), None, 99), 0);
+        assert_eq!(a.view().todos, b.view().todos);
+        a.edit().manage(&mut Live::default(), TeamChange::Role { id: c_id.clone(), comment: true }, 100).unwrap();
+        a.grant();
+        a.talk(&mut b);
+        assert_ne!(b.view().todo_people[&c_id], owner);
+        assert!(b.edit().change_todo(&b_id, &bk, Some(id.clone()), Assign {
+            after: todo.versions["assignee"].clone(), assignee: Some(owner.clone())
+        }, 101).is_err());
+        assert_eq!(b.view().todos[0].title, "Final");
+    }
+
+    #[test]
     fn all_projects_counts_match_the_room_without_marking_anything_read() {
         let (mut host, mut guest, _) = team();
         guest.say("Incoming");
@@ -449,6 +487,8 @@ mod tests {
         a.talk(&mut c);
         for computer in [&a, &b, &c] {
             assert_eq!(computer.view().identity.unwrap().owners[&device], owner);
+            assert!(!computer.view().todo_people.contains_key(&device));
+            assert_eq!(computer.view().todo_people[&owner], b.view().todo_people[&owner]);
             assert!(!computer.room().member(&device).unwrap().comment);
         }
         assert!(c.post(TeamTopic::Session { owner: host.clone(), id: "a".repeat(32) }, "no").is_err());

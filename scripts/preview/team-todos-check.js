@@ -1,0 +1,85 @@
+// @fixture-run: PREVIEW_INIT=scripts/preview/team-todos-init.js PREVIEW_WAIT=30000 scripts/preview.sh todo '' scripts/preview/team-todos-check.js
+(async function () {
+  function rows(n) {return waitFor(function () {return all('.ca-joint-item').length === n;});}
+  function row(title) {return all('.ca-joint-item button').find(function (b) {return b.textContent.includes(title);});}
+  function enter(el, value) {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, value);
+    el.dispatchEvent(new Event('input', {bubbles:true}));
+  }
+  function choose(label, value) {
+    var el = q('select[aria-label="'+label+'"]');
+    el.value = value;
+    el.dispatchEvent(new Event('change', {bubbles:true}));
+  }
+  function write(n) {return waitFor(function () {return window.todoWrites.length >= n && !q('.ca-joint-details input:disabled') && !q('[aria-label="Assign team todo"]:disabled');});}
+  await rows(8);
+  check('switch from personal to Team shows all joined lists', !!row('offline') && !!row('onboarding') && !q('.ca-todonew'));
+  check('same person on two computers appears once', q('[aria-label="Assign team todo"]').options.length === 3);
+  check('expired identity asks for reassignment', !!row('sign-in').querySelector('[title="Needs reassignment"]'));
+  q('[aria-label="Edit team todo title"]').click();
+  enter(await waitFor('[aria-label="Todo title"]'), 'My unfinished title');
+  window.todoRooms.Northwind.todos[0].title = 'Another title';
+  window.todoRooms.Northwind.todos[0].versions.title = 'changed';
+  window.todoRooms.Northwind.todos[1].at = Date.now();
+  choose('Assign team todo', 'north-alex');
+  await waitFor(function () {return q('[aria-label="Assign team todo"]').value === 'north-alex';});
+  await write(1);
+  await waitFor('.ca-joint-field [role="alert"]');
+  check('an incoming edit stays on the correct task and keeps the local draft',
+    q('[aria-label="Todo title"]').value === 'My unfinished title' && q('.ca-joint-field button[type="submit"]').disabled);
+  all('.ca-joint-field button').find(function (b) {return b.textContent === 'Cancel';}).click();
+  check('assignment uses membership in the selected room', window.todoWrites[0].room === 'north' && window.todoWrites[0].change.edit.assignee === 'north-alex');
+  check('matching task in another room unchanged', window.todoRooms.Kestrel.todos[0].assignee === 'bird-sam');
+  row('onboarding').click();
+  await waitFor(function () {return q('.ca-joint-details .is-title')?.textContent.includes('onboarding');});
+  (await waitFor('[aria-label="Team todo status"] button:last-child')).click();
+  await waitFor(function () {return row('onboarding')?.closest('.ca-joint-item')?.querySelector('input:checked:enabled');});
+  await write(2);
+  check('done targets the right project', window.todoWrites[1].room === 'bird' && window.todoWrites[1].change.edit.status === 'done');
+  row('onboarding').closest('.ca-joint-item').querySelector('input').click();
+  await waitFor(function () {return row('onboarding')?.closest('.ca-joint-item')?.querySelector('input:enabled:not(:checked)');});
+  await write(3);
+  check('reopen includes prior version', window.todoWrites[2].change.edit.after === 'v2' && window.todoWrites[2].change.edit.status === 'todo');
+  enter(q('[aria-label="New team todo"]'), 'Review the demo');
+  check('no implicit cross-project destination', !q('[aria-label="Add to project"]').value && q('.ca-joint-add button').disabled);
+  choose('Add to project','bird');
+  (await waitFor('.ca-joint-add button:enabled')).click();
+  await rows(9);
+  check('rapid entry retains the destination and focus', q('[aria-label="Add to project"]').value === 'bird' &&
+    document.activeElement === q('[aria-label="New team todo"]'));
+  check('new todo belongs to one team', window.todoWrites[3].project === 'Kestrel' && !window.todoWrites[3].change.id);
+  await waitFor(function () {return q('.ca-joint-details .is-title')?.textContent.includes('Review the demo');});
+  all('.ca-joint-details button').find(function (b) {return b.textContent === 'Assign to me';}).click();
+  await waitFor(function () {return q('[aria-label="Assign team todo"]').value === 'bird-alex';});
+  await write(5);
+  check('linked computer claims for its person', window.todoWrites[4].change.edit.assignee === 'bird-alex');
+  q('[aria-label="Edit team todo title"]').click();
+  enter(await waitFor('[aria-label="Todo title"]'), 'Review the preview');
+  (await waitFor('.ca-joint-field button[type="submit"]:enabled')).click();
+  await waitFor(function () {return row('Review the preview') && !q('[aria-label="Todo title"]');});
+  q('[aria-label="Edit team todo description"]').click();
+  enter(await waitFor('[aria-label="Todo description"]'), 'Print and mobile');
+  (await waitFor('.ca-joint-field button[type="submit"]')).click();
+  await write(7);
+  check('title and description update independently', window.todoWrites[6].change.edit.after === 'new-4' &&
+    window.todoRooms.Kestrel.todos[3].description === 'Print and mobile');
+  choose('Filter team todos by project', 'Northwind'); await rows(5);
+  check('filter stays inside the view', q('.ca-projswitch-btn').textContent.includes('All projects') && !row('onboarding'));
+  q('.ca-joint-bar button.ca-btn').click();
+  await waitFor('.ca-plan-project');
+  check('the dashboard counts only this project', all('.ca-plan-project').length === 1 &&
+    all('.ca-plan-stats strong').map(function (el) {return el.textContent;}).join() === '4,2,2,1');
+  check('one column per person plus unassigned', all('.ca-plan-owner').length === 3);
+  enter(q('[aria-label="New team todo"]'), 'Plan the next release');
+  (await waitFor('.ca-joint-add button:enabled')).click();
+  var added = await waitFor(function () {return all('.ca-plan-owner button').find(function (b) {return b.textContent.includes('Plan the next release');});});
+  check('adding in Planning updates the unassigned count', all('.ca-plan-stats strong')[2].textContent === '3');
+  added.click();
+  await rows(6);
+  check('a dashboard item opens the same editable todo', q('.ca-joint-details .is-title').textContent.includes('Plan the next release') &&
+    q('[aria-label="Filter team todos by project"]').value === 'Northwind');
+  q('[aria-label="Todo list"] button:first-child').click();
+  await waitFor('.ca-todonew');
+  check('personal todos untouched', !q('.ca-joint') && !document.body.textContent.includes('Review the preview'));
+  done();
+})().catch(stopped);

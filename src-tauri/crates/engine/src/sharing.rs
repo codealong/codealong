@@ -16,6 +16,7 @@ mod history;
 mod identity;
 mod computers;
 pub mod team;
+pub mod tasks;
 pub mod network;
 use codealong_peer::sharing::{ProjectFeed, SharedWorktree, SharedSession, SharedPull, SharedPage, SharedTurn, SharedTask};
 

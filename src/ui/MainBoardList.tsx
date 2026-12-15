@@ -40,6 +40,7 @@ import { BoardEmpty } from './BoardEmpty';
 import { CanvasHost } from './CanvasHost';
 import type { GroupActs } from './Groups';
 import { KanbanView } from './KanbanView';
+import { TodoScope } from './ProjectTeam';
 import { byWords, ListBar, ListFind, ListTools, rowsSetting, ViewMenu, viewSetting } from './ListBar';
 import type { Drill } from './MainPanel';
 import { snoozedPinsOf } from './PinnedSection';
@@ -390,6 +391,7 @@ export function MainBoardList(p: MainBoardListProps) {
           )}
           {view === 'todo' && (
             <ListTools label="How Todo is listed">
+              <TodoScope />
               <ViewMenu
                 label="How Todo is listed"
                 settings={[viewSetting('Sort', TODO_SORTS, todoSort, 'status', setTodoSort, byWords), viewSetting('Group', TODO_GROUPS, todoGroup, 'none', setTodoGroup, byWords), rowsSetting(TODO_ROWS, todoLines, setTodoLines)]}

@@ -1192,7 +1192,7 @@ export function App() {
     </div>
   );
   return (
-    <ProjectTeam shown={view === 'team'} show={() => setView('team')} project={current} projects={projects} bots={board?.bots} homeOf={(key) => homes.get(key) ?? allHomes.get(key)}
+    <ProjectTeam shown={view === 'team'} show={() => setView('team')} personal={() => setView('todo')} project={current} projects={projects} bots={board?.bots} homeOf={(key) => homes.get(key) ?? allHomes.get(key)}
       onShow={mainActs.showSessionFromPanel} onNew={(prompt, project) => newSession({ laneId: null, project, prompt })} report={setToast}>
       <WindowReport.Provider value={report}>{page}</WindowReport.Provider>
     </ProjectTeam>
