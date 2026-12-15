@@ -286,11 +286,11 @@ impl Inner {
                 delegation: conn.is_some_and(|c| c.knows.iter().any(|k| k == peerproto::DELEGATION)),
                 linked_back: conn.is_none_or(|c| c.linked_there),
                 loading: cached.is_some_and(|c| c.replica.device.loading),
-                usage: cached.map(|c| c.replica.usage.clone()).unwrap_or_default(),
+                usage: cached.map(|c| c.display().usage.clone()).unwrap_or_default(),
                 kind: l.kind.clone().unwrap_or_else(|| peerproto::MAC.into()),
                 automations: cached.and_then(|c| c.replica.device.shares.map(|s| crate::config::AutomationsRank::from_wire(s, c.replica.device.offload_only))),
                 load: cached.filter(|c| caught_up(conn.map(|c| c.since), c.fed_at)).and_then(|c| c.replica.device.load.clone()),
-                projects: cached.map(|c| projects_there(&c.replica.lanes)).unwrap_or_default(),
+                projects: cached.map(|c| projects_there(&c.display().lanes)).unwrap_or_default(),
                 archived_counts: cached.map(|c| peerfeed::archived_counts_for_windows(&c.replica, |lane| project_here(lane, &st.projects, &st.repos_here))).unwrap_or_default(),
                 archived_on_demand: cached.is_some_and(|c| c.replica.archived_on_demand),
                 archived_rev: cached.map(|c| c.replica.archived_rev).unwrap_or(0),
@@ -324,7 +324,7 @@ impl Inner {
                     let c = st.replicas.get(&l.key)?;
                     let online = caught_up(st.conns.get(&l.key).map(|conn| conn.since), c.fed_at);
                     let tag = DeviceTag { name: self.name_of(st, &l.key), short: short_of(&l.key).to_string(), color: color_of(l), online, last_seen: Some(c.last_seen).filter(|t| *t > 0) };
-                    Some(peerfeed::for_windows(short_of(&l.key), &tag, &c.replica))
+                    Some(peerfeed::for_windows(short_of(&l.key), &tag, c.display()))
                 })
                 .flatten()
                 .map(|mut lane| {
@@ -340,7 +340,7 @@ impl Inner {
         for l in st.linked.iter().filter(|l| st.cfg.enabled && !l.watches()) {
             let Some(c) = st.replicas.get(&l.key) else { continue };
             bots.extend(peerfeed::bots_for_windows(short_of(&l.key), &me.short, &c.replica.bots, &lanes));
-            for (pr, s) in peerfeed::pr_sessions_for_windows(short_of(&l.key), &c.replica) {
+            for (pr, s) in peerfeed::pr_sessions_for_windows(short_of(&l.key), c.display()) {
                 pr_sessions.entry(pr).or_default().push(s);
             }
         }

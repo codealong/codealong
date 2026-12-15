@@ -51,7 +51,7 @@ pub struct Snapshot {
     /// Monotonic revision of the sender's archived index (`Board::archived_rev`).
     archived_rev: u64,
     /// Boundary-veiled live-only snapshot for untrusted linked Macs advertising `proto::ARCHIVED`.
-    veiled: Option<Box<Snapshot>>,
+    pub(super) veiled: Option<Box<Snapshot>>,
     /// Snapshot with archived sessions reinserted inline in `lanes`, for trusted watching devices
     /// (phones/tablets) that do NOT advertise `proto::ARCHIVED`.
     /// Retire once `codealong_peer::client::Client` (iPhone) advertises `proto::ARCHIVED`.

@@ -42,6 +42,7 @@ pub mod model;
 pub mod net;
 pub mod pr;
 pub mod proto;
+pub mod replication;
 pub mod schedules;
 pub mod sharing;
 pub mod side;

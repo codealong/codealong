@@ -40,6 +40,15 @@ net.rs use them, and how devices are tested, moved from CLAUDE.md. Paths are und
   `CODEALONG_DEVICE_KEY=<hex>` gives a second copy of the app a device key of its own
   (`crates/engine/src/devicekey.rs`).
 
+## Offline desktop boards
+
+A direct feed can carry a separate signed checkpoint (peer/src/replication.rs). It covers the
+desktop view after boundary filtering and a list of reader key hashes. Computers with the
+REPLICA capability exchange offers on reconnect or when a source disconnects. Check local
+pairings, signature, audience and content before displaying a forwarded copy. Only the direct
+feed is a basis for delta resume, automation, authorization or a further offer. The indirect
+copy is for windows only. A phone never advertises REPLICA.
+
 ## Linked helpers and desktop bot conversations
 
 `proto::DELEGATION` gates linked helper starts, completion, agent messages and desktop writes

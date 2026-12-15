@@ -6576,6 +6576,17 @@ people's live work and conversation pages are kept in memory only.
 
 *Settings › Devices; off until you turn it on*
 
+When three computers are linked to one another, any of them can help the others catch up.
+For example, a laptop shares a board with a desktop and sleeps. A second laptop that connects
+to the desktop later can pick up that first laptop’s worktrees, session cards, PR summaries
+and usage. The source signs the copy for its linked computers. An intermediary cannot add a
+recipient. All three need a build that supports this. Phones and tablets use direct feeds.
+
+The source still shows as away. Last seen records direct contact. Opening a conversation,
+reading a tool result, searching history or taking an action still needs the source. A copy
+cannot claim a review or run a schedule. Forgetting a device stops new sharing. Copies already
+sent to other computers can remain available while they are disconnected.
+
 Codealong on each of your devices shows the others' worktrees and sessions beside its own.
 Everything from another device wears that device's badge, a colored square and its name (pick each
 device's color in Settings › Devices); other devices' worktrees go into this device's projects by

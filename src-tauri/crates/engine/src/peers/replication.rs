@@ -1,0 +1,131 @@
+//! An already linked desktop can carry a newer board between two other linked desktops.
+//! The carrier keeps a signature alongside its ordinary direct feed. Only after the source
+//! goes away or the recipient reconnects do we offer the checkpoint. The recipient asks
+//! only when behind. The result belongs exclusively to the offline window projection.
+use super::*;
+use codealong_peer::replication::{board_hash, Checkpoint, Exchange};
+
+fn capable(st: &State, key: &str) -> bool {
+    desktop(st, key) && st.conns.get(key).is_some_and(|c| c.linked_there
+        && c.knows.iter().any(|k| k == peerproto::REPLICA))
+}
+
+fn desktop(st: &State, key: &str) -> bool {
+    st.cfg.enabled && st.linked.iter().any(|l| l.key == key && !l.watches())
+}
+
+fn packet(update: Exchange) -> Msg {
+    Msg::Replica { update: Box::new(update) }
+}
+
+pub(super) fn readers(st: &State, due: &[(String, u64)]) -> Vec<String> {
+    if st.linked.len() < 2 || !due.iter().any(|(k, _)| capable(st, k)) { return vec![]; }
+    st.linked.iter().filter(|l| !l.watches()).map(|l| l.key.clone()).collect()
+}
+
+pub(super) fn seal(inner: &Inner, readers: Vec<String>, snap: &Snapshot) -> Option<Checkpoint> {
+    if !(2..=64).contains(&readers.len()) || snap.device.loading { return None; }
+    let s = snap.veiled.as_deref().unwrap_or(snap);
+    let hash = board_hash(&s.lanes, &s.prs, &s.usage);
+    Some(Checkpoint::sign(&inner.me.get()?.secret, readers, s.generated_at, hash))
+}
+
+pub(super) fn same_readers(st: &State, p: &Checkpoint) -> bool {
+    p.same_readers(st.linked.iter().filter(|l| !l.watches()).map(|l| l.key.as_str()))
+}
+
+pub(super) fn after_feed(conn: &Conn, proof: Option<&Checkpoint>, key: &str) {
+    if let Some(p) = proof.filter(|p| p.includes(key)
+        && conn.linked_there && conn.knows.iter().any(|k| k == peerproto::REPLICA)) {
+        let _ = conn.tx.send(packet(Exchange::Seal(p.clone())));
+    }
+}
+
+impl Cached {
+    pub(super) fn display(&self) -> &Replica {
+        self.indirect.as_ref().unwrap_or(&self.replica)
+    }
+
+    pub(super) fn direct(&mut self, f: peerfeed::FeedMsg) {
+        self.proof = None;
+        self.indirect = None;
+        self.replica.apply(f);
+        self.replica_gen = self.replica_gen.wrapping_add(1);
+        self.archived_cache = None;
+        self.last_seen = now_ms();
+        self.fed_at = self.last_seen;
+    }
+}
+
+fn available<'a>(st: &'a State, source: &str, to: &str) -> Option<(&'a Checkpoint, &'a Replica)> {
+    if source == to || !desktop(st, source) || !capable(st, to) { return None; }
+    let c = st.replicas.get(source)?;
+    let p = c.proof.as_ref()?;
+    if p.stamp.author != source || p.stamp.revision != c.replica.generated_at
+        || !p.includes(to) { return None; }
+    Some((p, &c.replica))
+}
+
+pub(super) fn connected(st: &State, key: &str) {
+    if !capable(st, key) { return; }
+    for origin in st.replicas.keys() {
+        offer(st, origin, key);
+    }
+}
+
+pub(super) fn disconnected(st: &State, origin: &str) {
+    for to in st.conns.keys() {
+        offer(st, origin, to);
+    }
+}
+
+fn offer(st: &State, origin: &str, to: &str) {
+    if let Some((p, _)) = available(st, origin, to) {
+        let _ = st.conns[to].tx.send(packet(Exchange::Offer { author: origin.into(), at: p.stamp.revision }));
+    }
+}
+
+fn missing(st: &State, author: &str, at: i64) -> bool {
+    !st.conns.contains_key(author) && desktop(st, author)
+        && st.replicas.get(author).is_none_or(|c| at > c.display().generated_at)
+}
+
+pub(super) fn receive(inner: &Inner, from: &str, serial: u64, update: Exchange) {
+    let Some(me) = inner.me.get() else { return };
+    let mut st = inner.lock();
+    if !capable(&st, from) || st.conns[from].serial != serial { return; }
+    match update {
+        Exchange::Seal(p) => {
+            if p.stamp.author != from || !p.permits(&me.hex, &me.hex) { return; }
+            let Some(c) = st.replicas.get_mut(from) else { return };
+            if c.replica.generated_at != p.stamp.revision || !c.replica.archived_on_demand { return; }
+            c.proof = Some(p);
+            st.cache_dirty = true;
+        }
+        Exchange::Offer { author, at } => {
+            if missing(&st, &author, at) {
+                let _ = st.conns[from].tx.send(packet(Exchange::Fetch { author, at }));
+            }
+        }
+        Exchange::Fetch { author, at } => {
+            let Some((p, r)) = available(&st, &author, from) else { return; };
+            if p.stamp.revision < at || !p.permits(&me.hex, from) { return; }
+            let tx = st.conns[from].tx.clone();
+            let msg = packet(Exchange::board(p.clone(), r));
+            drop(st);
+            let _ = tx.answer(msg);
+        }
+        Exchange::Board { proof, lanes, prs, usage } => {
+            let s = &proof.stamp;
+            if !missing(&st, &s.author, s.revision) || !proof.permits(from, &me.hex) { return; }
+            drop(st);
+            if board_hash(&lanes, &prs, &usage) != s.hash { return; }
+            st = inner.lock();
+            if !capable(&st, from) || st.conns[from].serial != serial || !missing(&st, &s.author, s.revision) { return; }
+            let c = st.replicas.entry(s.author.clone()).or_default();
+            c.indirect = Some(Replica { lanes, prs, usage, generated_at: s.revision, ..Default::default() });
+            st.view_dirty = true;
+            st.cache_dirty = true;
+        }
+    }
+}

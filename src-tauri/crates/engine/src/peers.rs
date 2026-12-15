@@ -42,6 +42,7 @@ use crate::peerproto::{self, Msg, VERSION};
 use crate::tailnet;
 use crate::util::now_ms;
 
+mod replication;
 mod terms;
 mod view;
 pub use view::{AskView, DeviceFound, DeviceView, DevicesView, FoundView, MeView, ProjectThere, COLORS};
@@ -160,6 +161,10 @@ struct Cached {
     #[serde(default)]
     fed_at: i64,
     replica: Replica,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proof: Option<codealong_peer::replication::Checkpoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    indirect: Option<Replica>,
     /// Bumped whenever `replica` mutates (`heard_from`, `apply`), invalidating `archived_cache`.
     #[serde(skip)]
     replica_gen: u64,
@@ -1052,6 +1057,13 @@ impl Inner {
         let mut linked = st.linked.clone();
         change(&mut linked);
         save_linked(&self.dir, &linked).map_err(|e| format!("{e:#}"))?;
+        // A change in audience must replace the previous grants even when no lane changed.
+        if st.linked.iter().filter(|l| !l.watches()).map(|l| &l.key).ne(linked.iter().filter(|l| !l.watches()).map(|l| &l.key)) {
+            for c in st.conns.values_mut().filter(|c| c.knows.iter().any(|k| k == peerproto::REPLICA)) {
+                c.outbox.restart();
+            }
+            st.boards += 1;
+        }
         st.linked = linked;
         Ok(())
     }
@@ -1211,6 +1223,7 @@ fn feed_loop(inner: Arc<Inner>) {
                     if !watches { needs_veiled_live = true; }
                 } else if watches { needs_inline_trusted = true; } else { needs_inline_veiled = true; }
             }
+            let readers = replication::readers(&st, &due);
             let (my_name, remote_control, automations) = (inner.my_name(&st), st.cfg.remote_control, st.cfg.automations);
             drop(st);
             let (board, archived) = (inner.hooks.snapshot)();
@@ -1218,8 +1231,10 @@ fn feed_loop(inner: Arc<Inner>) {
             let info = DeviceInfo { name: my_name, app: APP.into(), remote_control, loading: board.loading, shares: Some(shares), offload_only, load: board.load.clone() };
             let cfg = (needs_veiled_live || needs_inline_veiled).then(|| inner.config().ok()).flatten();
             let snap = peerfeed::snapshot_with_archived_for(&board, &archived, info, needs_veiled_live, needs_inline_trusted, needs_inline_veiled, cfg.as_deref());
+            let proof = replication::seal(&inner, readers, &snap);
             st = inner.lock();
-            send_feeds(&mut st, &snap, &due, boards, now);
+            let proof = proof.as_ref().filter(|p| replication::same_readers(&st, p));
+            send_feeds(&mut st, &snap, &due, boards, now, proof);
         }
 
         if (!st.streams.is_empty() || !st.sides.is_empty()) && st.streamed_at.is_none_or(|t| now.duration_since(t) >= STREAM_EVERY) {
@@ -1305,7 +1320,7 @@ fn feed_every(kind: Option<&str>) -> Duration {
 /// Sends `snap`, cut from board `boards`, to the exact `(key, serial)` connections in `to`: each
 /// what changed since its last feed. A connection replaced during snapshot construction is skipped
 /// so the next pass builds a snapshot matching its capabilities.
-fn send_feeds(st: &mut State, snap: &Snapshot, to: &[(String, u64)], boards: u64, now: Instant) {
+fn send_feeds(st: &mut State, snap: &Snapshot, to: &[(String, u64)], boards: u64, now: Instant, proof: Option<&codealong_peer::replication::Checkpoint>) {
     let linked: HashSet<String> = st.linked.iter().map(|l| l.key.clone()).collect();
     for (key, serial) in to {
         let Some(conn) = st.conns.get_mut(key).filter(|c| c.serial == *serial && c.heard && linked.contains(key)) else { continue };
@@ -1316,6 +1331,7 @@ fn send_feeds(st: &mut State, snap: &Snapshot, to: &[(String, u64)], boards: u64
                 crate::perf::log(&peerfeed::perf_line(&format!("{} ({})", conn.name, short_of(key)), &msg));
             }
             let _ = conn.tx.send(Msg::Feed(msg));
+            replication::after_feed(conn, proof, key);
             conn.fed_at = Some(now);
         }
     }
@@ -1473,6 +1489,7 @@ fn run(inner: Arc<Inner>, wire: Wire, via: Via, dialed: bool, expect: Option<Pub
     let linked = Inner::is_linked(&st, &hex);
     if st.conns.get(&hex).is_some_and(|c| c.serial == serial) {
         st.conns.remove(&hex);
+        replication::disconnected(&st, &hex);
         st.asks.retain(|a| a.key != hex);
         st.asking.remove(&hex);
         // A phone sends no feed, so all that's kept for it is when it was last here.
@@ -1529,15 +1546,12 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Out, running: &Arc<At
         return;
     }
     match msg {
+        Msg::Replica { update } => replication::receive(inner, key, serial, *update),
         Msg::Feed(f) => {
             let mut st = inner.lock();
             if Inner::is_linked(&st, key) {
                 let c = st.replicas.entry(key.to_string()).or_default();
-                c.replica.apply(f);
-                c.replica_gen = c.replica_gen.wrapping_add(1);
-                c.archived_cache = None;
-                c.last_seen = now_ms();
-                c.fed_at = c.last_seen;
+                c.direct(f);
                 st.view_dirty = true;
                 st.cache_dirty = true;
             }
@@ -1610,6 +1624,7 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Out, running: &Arc<At
                 c.linked_there = linked;
                 c.heard = true;
             }
+            replication::connected(&st, key);
             // Its first feed was waiting for this.
             if Inner::is_linked(&st, key) {
                 st.boards += 1;
@@ -2540,6 +2555,53 @@ mod tests {
         assert_eq!(phone.side_closing(&d.short, "8-1"), None);
         phone.unlink(&d.key).unwrap();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn desktop_replication_catches_up_from_a_third_mac_without_live_access() {
+        let book = device("Book", vec![lane("/app", vec![session("claude:claude:s", Status::Working)])]);
+        let mini = device("Mini", vec![]);
+        let desk = device("Desk", vec![]);
+        let source = key_of(&book);
+        let to = key_of(&desk);
+        let bridge = key_of(&mini);
+        for (a, b) in [(&book, &desk), (&mini, &desk), (&book, &mini)] {
+            join(a, b);
+            link(a, b);
+        }
+        until("direct board", || !desk.peers.view().lanes.is_empty());
+        let sleep = |a: &Device, b: &Device| {
+            a.peers.0.lock().conns[&key_of(b)].close.close("sleep");
+            until("both ends closed", || !a.peers.0.lock().conns.contains_key(&key_of(b)) && !b.peers.0.lock().conns.contains_key(&key_of(a)));
+        };
+        sleep(&desk, &book);
+        sleep(&desk, &mini);
+        let before = desk.peers.0.lock().replicas[&source].last_seen;
+        {
+            let mut b = book.board.lock().unwrap();
+            b.generated_at = now_ms();
+            b.lanes[0].sessions[0].status = Status::Unread;
+            book.peers.publish(&b);
+        }
+        until("a checkpoint for the sleeping desktop", || {
+            mini.peers.0.lock().replicas.get(&source).and_then(|c| c.proof.as_ref())
+                .is_some_and(|p| p.stamp.revision > 0 && p.permits(&bridge, &to))
+        });
+        sleep(&book, &mini);
+        join(&desk, &mini);
+        until("newer offline card", || desk.peers.view().lanes.iter().any(|l| l.sessions[0].status == Status::Unread));
+        let view = desk.peers.view();
+        assert!(!view.lanes[0].device.as_ref().unwrap().online);
+        assert!(!view.devices.iter().find(|d| d.key == source).unwrap().online);
+        let cache = desk.peers.0.lock().replicas[&source].clone();
+        assert_eq!(cache.last_seen, before);
+        assert_eq!(cache.replica.lanes[0].sessions[0].status, Status::Working);
+        assert!(cache.proof.is_none());
+        assert!(mini.asked.lock().unwrap().is_empty());
+        assert!(desk.peers.ask(short_of(&source), "session-page", json!({}), Duration::from_secs(1)).is_err());
+        join(&desk, &book);
+        until("direct feed replaces offline card", || desk.peers.0.lock().replicas[&source].indirect.is_none());
+        assert_eq!(desk.peers.view().lanes[0].sessions[0].status, Status::Unread);
     }
 
     #[test]
@@ -3701,7 +3763,7 @@ mod tests {
                 true,
                 Some(&cfg),
             );
-            send_feeds(&mut st, &snap_legacy_only, &[(dev_key.clone(), 1)], 1, Instant::now());
+            send_feeds(&mut st, &snap_legacy_only, &[(dev_key.clone(), 1)], 1, Instant::now(), None);
             assert!(rx.try_recv().is_err(), "replaced connection serial must not receive snapshot built for old serial");
             assert_eq!(st.conns.get(&dev_key).unwrap().fed_board, 0, "skipped connection must remain behind so next pass builds veiled live feed");
         }
