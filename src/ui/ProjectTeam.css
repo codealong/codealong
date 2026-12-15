@@ -131,6 +131,7 @@
 .ca-team-group > .ca-btn { align-self: flex-start; }
 .ca-team-group summary { cursor: pointer; }
 .ca-team-members .ca-team-row > strong { margin-right: auto; }
+.ca-team-desktops .ca-team-row > .ca-icon { margin-right: 0; }
 .ca-team-members .ca-team-row > .ca-team-face { width: 28px; height: 28px; margin-right: 0; }
 .ca-team-members summary .ca-team-face { margin-right: var(--space-2); width: 28px; height: 28px; }
 .ca-team-members .ca-team-row label { font: var(--type-meta); }

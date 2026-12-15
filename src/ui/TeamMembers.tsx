@@ -5,7 +5,7 @@ import { teamPreview } from '../api';
 import { copyText } from '../clipboard';
 import { computers, mine, online, people, person } from '../team';
 import type { ProjectMember, PublishOptions, SharePreview } from '../types';
-import { Button, CheckBox, Row, Seg } from './primitives';
+import { Button, CheckBox, Icon, Row, Seg } from './primitives';
 import { Face, type RoomProps } from './ProjectTeam';
 
 type Props = Pick<RoomProps, 'project' | 'view' | 'change' | 'busy'>;
@@ -142,6 +142,23 @@ function ConfirmLink({view: v, device, busy, change}: Props & {device: string}) 
   </form>;
 }
 
+function MyDesktops({view: v}: Pick<Props, 'view'>) {
+  const devices = v.members.filter((m) => mine(v, m.id) || v.automatic?.[m.id] === v.me);
+  if (devices.length < 2) return null;
+  return <div className="ca-team-desktops">
+    {devices.map((d) => {
+      const active = v.active.find((a) => a.member === d.id);
+      const visible = !!active && (active.feed.worktrees.length || active.feed.todos.length);
+      return <Row key={d.id} className="ca-team-row">
+        <Icon name="device-desktop" size={14} />
+        <strong>{d.id === v.me ? 'This computer' : d.name}</strong>
+        {d.id === v.me ? v.options.activity ? 'Sharing activity' : 'Private' :
+          !active ? 'Offline' : visible ? 'Online · Sharing activity' : 'Online · Nothing shared'}
+      </Row>;
+    })}
+  </div>;
+}
+
 function MyComputers(props: Props) {
   const {view: v, change, busy} = props;
   const [owner, setOwner] = useState('');
@@ -150,6 +167,7 @@ function MyComputers(props: Props) {
   const identity = v.identity ?? (v.me === v.host ? {owners: {} as Record<string, string>, requests: [], requesting: null} : null);
   if (!identity) return null;
   if (v.joinedFrom) return <div className="ca-team-group"><h2>My computers</h2>
+    <MyDesktops view={v} />
     <p>Joined through {person(v, v.joinedFrom)}. Manage linked computers on your original computer. Only work you approve here is shared.</p>
   </div>;
   const requests = identity.requests.filter((id) => !v.automatic?.[id]);
@@ -164,6 +182,7 @@ function MyComputers(props: Props) {
     <h2>My computers</h2>
     {!identity.owners[v.me] && !pending && <>
       <IncludeComputers checked={!!v.includeComputers} disabled={busy} onChange={(enabled) => void change({kind: 'includeComputers', enabled})} />
+      <MyDesktops view={v} />
       {v.includeComputers && <p>Turning this off removes automatically added computers when the host reconnects. Private messages stay on the computers that exchanged them.</p>}
     </>}
     {requests.length > 0 && <p>Only enter a code you generated on your own computer.</p>}

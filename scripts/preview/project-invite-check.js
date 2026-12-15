@@ -60,5 +60,14 @@
   stop.click();
   await waitFor(function () { return !v.options.activity; });
   check('can withdraw', !v.options.activity);
+  v.members.push({id: 'desk', name: 'Studio', comment: true});
+  v.identity = {owners: {desk: 'me'}, requesting: null, requests: []};
+  v.automatic = {desk: 'me'};
+  v.includeComputers = true;
+  v.active.push({member: 'desk', feed: {todos: [], worktrees: []}, presence: {typing: false, looking: null}});
+  var desktops = await waitFor('.ca-team-desktops');
+  check('both computers under one person retain their own sharing state', all('.ca-team-desktops .ca-team-row').length === 2 &&
+    desktops.textContent.includes('Studio') && desktops.textContent.includes('Nothing shared') && !q('.ca-team-chat .ca-team-face'));
+  check('automatic links follow their owner', !button('Unlink') && !!q('.ca-team-members details input[disabled]'));
   done();
 })().catch(stopped);
