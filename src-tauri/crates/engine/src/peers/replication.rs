@@ -73,7 +73,15 @@ pub(super) fn connected(st: &State, key: &str) {
     }
 }
 
-pub(super) fn disconnected(st: &State, origin: &str) {
+pub(super) fn disconnected(st: &mut State, origin: &str) {
+    // A carrier can notice the source disappearing before we time out locally. Ask only
+    // the carriers that offered it, so we never reveal another pairing to a stranger.
+    let offers = st.replicas.get_mut(origin).map(|c| std::mem::take(&mut c.offered)).unwrap_or_default();
+    for (from, at) in offers {
+        if capable(st, &from) && missing(st, origin, at) {
+            let _ = st.conns[&from].tx.send(packet(Exchange::Fetch { author: origin.into(), at }));
+        }
+    }
     for to in st.conns.keys() {
         offer(st, origin, to);
     }
@@ -105,6 +113,9 @@ pub(super) fn receive(inner: &Inner, from: &str, serial: u64, update: Exchange) 
         Exchange::Offer { author, at } => {
             if missing(&st, &author, at) {
                 let _ = st.conns[from].tx.send(packet(Exchange::Fetch { author, at }));
+            } else if desktop(&st, &author) && st.conns.contains_key(&author) {
+                let c = st.replicas.entry(author).or_default();
+                if at > c.display().generated_at { c.offered.insert(from.into(), at); }
             }
         }
         Exchange::Fetch { author, at } => {
@@ -119,7 +130,10 @@ pub(super) fn receive(inner: &Inner, from: &str, serial: u64, update: Exchange) 
             let s = &proof.stamp;
             if !missing(&st, &s.author, s.revision) || !proof.permits(from, &me.hex) { return; }
             drop(st);
-            if board_hash(&lanes, &prs, &usage) != s.hash { return; }
+            if board_hash(&lanes, &prs, &usage) != s.hash {
+                if crate::perf::enabled() { crate::perf::log("Rejected offline board: different contents or incompatible schema."); }
+                return;
+            }
             st = inner.lock();
             if !capable(&st, from) || st.conns[from].serial != serial || !missing(&st, &s.author, s.revision) { return; }
             let c = st.replicas.entry(s.author.clone()).or_default();
