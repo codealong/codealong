@@ -538,7 +538,31 @@ pub fn nudge() {
 /// window shows the heartbeat (pulse.rs `wanted`). Those it doesn't know yet wait for its next
 /// read of every record.
 pub fn nudge_files(paths: Vec<PathBuf>) {
+    #[cfg(test)]
+    let Some(paths) = KEPT.with(|k| match k.borrow_mut().as_mut() {
+        Some(kept) => {
+            kept.extend(paths);
+            None
+        }
+        None => Some(paths),
+    }) else {
+        return;
+    };
     send(Nudge::Files(paths));
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What `nudge_files` was handed on this thread while a test keeps it (`nudged_while`).
+    static KEPT: std::cell::RefCell<Option<Vec<PathBuf>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What `f` handed `nudge_files` on this thread, kept from the ledger's.
+#[cfg(test)]
+pub fn nudged_while(f: impl FnOnce()) -> Vec<PathBuf> {
+    KEPT.with(|k| *k.borrow_mut() = Some(Vec::new()));
+    f();
+    KEPT.with(|k| k.borrow_mut().take()).unwrap_or_default()
 }
 
 fn send(n: Nudge) {

@@ -26,9 +26,11 @@
       check('each beat is in its account’s color', strokes.every(function (s) { return /^var\(--(chart-\d|line-strong)\)$/.test(s); }), strokes.join(' '));
       check('and drawn in a color, not the line’s', getComputedStyle(beats()[0]).stroke !== getComputedStyle(q('.ca-pulse-base')).stroke, getComputedStyle(beats()[0]).stroke);
       check('it says its rate to a screen reader', /^Heartbeat: [\d,]+ model calls? a minute, [\d.,]+ tokens a second\. Show Analytics$/.test(pulse().getAttribute('aria-label')), pulse().getAttribute('aria-label'));
-      var first = beats().map(function (p) { return p.getAttribute('d'); }).join('|');
-      return wait(800).then(function () {
-        check('and its beats move', beats().map(function (p) { return p.getAttribute('d'); }).join('|') !== first, '');
+      var drawn = function () { return beats().map(function (p) { return p.getAttribute('d'); }).join('|'); };
+      var first = drawn();
+      // Ten times a second, or with reduced motion at each reading, every couple of seconds.
+      return until(function () { return drawn() !== first; }, 5000).catch(function () {}).then(function () {
+        check('and its beats move', drawn() !== first, '');
       });
     })
     .then(function () {
@@ -52,7 +54,7 @@
       check('it names the busiest session', !!session && session.textContent.trim().length > 0, session ? session.textContent : 'none');
       if (!session) return;
       session.click();
-      return wait(300).then(function () {
+      return until(function () { return !!last('show_main') && !card(); }, 3000).catch(function () {}).then(function () {
         var asked = last('show_main');
         var reveal = asked ? asked.reveal : null;
         check('a click on it asks the main window to show it', !!reveal && reveal.kind === 'session' && !!reveal.key, JSON.stringify(reveal));

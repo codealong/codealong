@@ -26,6 +26,8 @@ impl Engine {
     pub(super) fn take(&mut self, applied: harness::Applied) -> bool {
         // Its callers name the reads that asked (`asked`), by harness or account.
         self.dirty |= applied.dirty;
+        // For the heartbeat's beats while a window shows them (pulse.rs `written`).
+        crate::pulse::written(applied.lines.iter().map(|l| l.path.clone()), now_ms());
         for l in applied.lines {
             self.check_new_lines(&l.path, l.from, l.to, &l.key);
         }
@@ -208,5 +210,49 @@ mod tests {
         assert_eq!(*noted.lock().unwrap(), [vec![7]], "the readers hear of the one that worked, as it lands");
         let look = Engine::look(&engine.seen, &engine.processes);
         assert_eq!((look.ps.at(), look.ps.all()), (Some(listed.at), &listed.lines[..]));
+    }
+
+    /// While a window shows the heartbeat, a record a reader finds written by looking, with no
+    /// word from the watcher (a Codex rollout FSEvents held back, an Antigravity log under a
+    /// folder watched only at its top), goes to the ledger to be read now; with no window asking,
+    /// it waits for the ledger's minute.
+    #[test]
+    fn what_a_reader_finds_written_by_looking_goes_to_the_ledger_while_the_heartbeat_shows() {
+        use super::*;
+        /// A reader that finds a record grown each time it looks, as Codex's and Antigravity's do.
+        struct Looking(PathBuf);
+        impl harness::Reader for Looking {
+            fn harness(&self) -> Harness {
+                Harness::Codex
+            }
+            fn scan(&mut self, _: &[AccountCfg], _: &harness::Look) {}
+            fn watch(&self, _: &AccountCfg) -> Vec<(PathBuf, bool)> {
+                vec![]
+            }
+            fn owns(&self, _: &AccountCfg, _: &Path) -> bool {
+                false
+            }
+            fn apply(&mut self, _: &AccountCfg, _: &[PathBuf], _: &harness::Look) -> harness::Applied {
+                harness::Applied::default()
+            }
+            fn glance(&mut self, _: &[AccountCfg], _: &harness::Look) -> harness::Applied {
+                let lines = vec![harness::NewLines { path: self.0.clone(), from: 0, to: 0, key: "codex:kestrel:t".into() }];
+                harness::Applied { lines, ..Default::default() }
+            }
+            fn sessions(&self, _: &AccountCfg, _: &harness::Look) -> Vec<Session> {
+                vec![]
+            }
+            fn cwds(&self) -> Vec<String> {
+                vec![]
+            }
+        }
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let rollout = PathBuf::from("/Users/me/.codex/sessions/2026/12/14/rollout-2026-12-14T13-26-00-a1.jsonl");
+        engine.readers = vec![Box::new(Looking(rollout.clone()))];
+        crate::pulse::ask(now_ms());
+        assert_eq!(crate::ledger::nudged_while(|| engine.glance_readers()), [rollout]);
+        crate::pulse::unask();
+        assert_eq!(crate::ledger::nudged_while(|| engine.glance_readers()), Vec::<PathBuf>::new());
     }
 }
