@@ -13,7 +13,8 @@ impl State {
         let l = self.live.get(room);
         let batch = match l.and_then(|l| l.heads.get(peer)) {
             Some(heads) => h.batch(heads)?,
-            None => Batch::default(),
+            // A new guest may be the only online member with the updated roster.
+            None => Batch { policy: h.policy.clone(), ..Default::default() },
         };
         Ok(Exchange { have: h.heads(), batch, presence: l.map(|l| l.presence(now)).unwrap_or_default() })
     }
@@ -23,9 +24,12 @@ impl State {
         ensure!(!matches!(presence.looking, Some(TeamTopic::Direct { .. })), "Private conversation.");
         let r = self.local.rooms.values().find(|r| r.id == room).ok_or_else(|| anyhow!("Project closed."))?;
         r.member(&self.local.me)?;
-        r.member(peer)?;
+        let new_peer = r.member(peer).is_err();
         let h = r.history.as_ref().ok_or_else(|| anyhow!("Not an offline team."))?;
         let version = h.policy.as_ref().ok_or_else(|| anyhow!("Waiting for approval."))?.proof.revision;
+        if new_peer {
+            ensure!(batch.policy.as_ref().is_some_and(|p| p.proof.revision > version), "Missing admission.");
+        }
         // Do not let an old-policy batch race a revocation. First reconcile membership,
         // then ask for any applicable public history against the new policy.
         let payload = if have.policy == version { batch } else {
@@ -35,6 +39,7 @@ impl State {
             let mut next = self.local.clone();
             let r = next.rooms.values_mut().find(|r| r.id == room).unwrap();
             if r.merge(&next.me, payload)? {
+                if new_peer { r.member(peer)?; }
                 next.save(path)?;
                 self.local = next;
             }
@@ -67,8 +72,8 @@ impl Service {
         // Only a denial from the authenticated creator ends membership. After closing
         // a room there is no remaining entry, so answer that case explicitly too.
         let Some(r) = st.local.rooms.values().find(|r| r.id == room) else { return Ok(ProjectReply::Denied) };
-        if r.history.is_none() || r.member(peer).is_err() {
-            return Ok(if r.host == st.local.me { ProjectReply::Denied } else { ProjectReply::Retry });
+        if r.host == st.local.me && (r.history.is_none() || r.member(peer).is_err()) {
+            return Ok(ProjectReply::Denied);
         }
         st.apply_exchange(room, peer, incoming, now, &self.path)?;
         Ok(ProjectReply::Exchange(Box::new(st.packet(room, peer, now)?)))
@@ -271,6 +276,29 @@ mod tests {
         a.talk(&mut c);
         assert_eq!(c.view().messages.len(), 2);
         assert_eq!(c.view().messages, a.view().messages);
+    }
+
+    #[test]
+    fn a_just_admitted_guest_can_introduce_itself_with_the_creators_signature() {
+        let (mut host, mut old, mut new) = team();
+        let member = host.edit().members.pop().unwrap();
+        host.grant();
+        host.talk(&mut old);
+        assert!(old.room().member(&new.id()).is_err());
+        let room = old.room().id.clone();
+        let stale = new.state.packet(&room, &old.id(), 1).unwrap();
+        assert!(old.state.apply_exchange(&room, &new.id(), stale, 1, &old.file).is_err());
+        host.edit().members.push(member);
+        host.grant();
+        host.talk(&mut new);
+        new.say("hello");
+        let mut fake = new.state.packet(&room, &old.id(), 1).unwrap();
+        fake.batch.policy.as_mut().unwrap().grants[2].member.comment = true;
+        assert!(old.state.apply_exchange(&room, &new.id(), fake, 1, &old.file).is_err());
+        assert!(old.room().member(&new.id()).is_err());
+        new.talk(&mut old);
+        assert_eq!(old.view().messages[0].post.body, "hello");
+        assert!(!old.room().member(&new.id()).unwrap().comment);
     }
 
     #[test]
