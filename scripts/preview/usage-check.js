@@ -36,9 +36,9 @@
       var account = select.options[1].value;
       select.value = account;
       select.dispatchEvent(new Event('change', { bubbles: true }));
-      // A filter change clears the previous scope. Wait for the new report as well as its request.
+      // The previous report stays dimmed while the new one loads. Wait for the answer too.
       return until(function () {
-        return last('token_report').account === account && q('.ca-usage-by');
+        return last('token_report').account === account && q('.ca-usage-report:not(.is-loading) .ca-usage-by');
       }, 5000, 'one account').then(function () { return account; });
     })
     .then(function (account) {

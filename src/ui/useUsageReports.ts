@@ -1,7 +1,7 @@
 // Read only while Analytics is open. One slow or older computer must not hold up the others,
 // nor may a response to a previous filter land under a new one.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { analyticsReport, deviceReport, tokenReport } from '../api';
 import { combinedAnalytics, combinedCost, computers, requests, type Source } from '../deviceReports';
 import { useLatest } from '../latest';
@@ -26,6 +26,25 @@ async function read(id: string, days: number, account: string | null, analytics:
   }
 }
 
+// Each computer keeps its own pending read and refresh clock across changes on the others.
+function watch(id: string, days: number, name: string | null, analytics: boolean, receive: (r: Result) => void) {
+  let live = true;
+  let busy = false;
+  const refresh = async () => {
+    if (busy) return;
+    busy = true;
+    const result = await read(id, days, name, analytics);
+    busy = false;
+    if (live) receive(result);
+  };
+  void refresh();
+  const timer = setInterval(refresh, 30_000);
+  return () => {
+    live = false;
+    clearInterval(timer);
+  };
+}
+
 export function useUsageReports(usage: Usage[], devices: DevicesView | null, picked: string, account: string | null, days: number, analyticsOn: boolean) {
   const [known, setKnown] = useState(new Map<string, string[]>());
   const linked = devices?.enabled ? devices.devices : null;
@@ -34,38 +53,42 @@ export function useUsageReports(usage: Usage[], devices: DevicesView | null, pic
     const selected = machines.filter((m) => !picked || picked === m.id);
     return [...new Set(selected.flatMap((m) => [...m.names.values()]))];
   }, [machines, picked]);
-  const queries = useMemo(() => requests(machines, picked, account), [machines, picked, account]);
-  // A device feed can change many times a second. Only changes to the actual queries or
-  // connectivity should start another read.
-  const signature = JSON.stringify([days, analyticsOn, queries]);
+  const queries = useMemo(() => requests(machines, picked, account).map((q) => ({
+    ...q, key: JSON.stringify([q.id, q.account, days, analyticsOn]),
+  })), [machines, picked, account, days, analyticsOn]);
+  const signature = JSON.stringify(queries.filter((q) => q.online).map((q) => q.key));
   const latest = useLatest(queries);
-  const [state, setState] = useState({ signature, results: new Map<string, Result>() });
+  const watches = useRef(new Map<string, () => void>());
+  const [results, setResults] = useState(new Map<string, Result>());
 
   useEffect(() => {
-    let live = true;
-    const busy = new Set<string>();
-    const refresh = () => {
-      for (const { id, online, account: name } of latest.current) {
-        if (!online || busy.has(id)) continue;
-        busy.add(id);
-        void read(id, days, name, analyticsOn).then((result) => {
-          busy.delete(id);
-          if (!live) return;
-          const data = result.data;
-          if (data && name === null) {
-            const names = new Set([...data.cost.accounts.map((a) => a.key), ...data.cost.paying.map((p) => p.account), ...(data.analytics?.part.accounts.map((a) => a.key) ?? [])]);
-            setKnown((prev) => new Map(prev).set(id, [...names].sort()));
-          }
-          setState((prev) => ({ signature, results: new Map(prev.signature === signature ? prev.results : []).set(id, result) }));
-        });
-      }
-    };
-    refresh();
-    const timer = setInterval(refresh, 30_000);
+    const active = watches.current;
     return () => {
-      live = false;
-      clearInterval(timer);
+      for (const stop of active.values()) stop();
+      active.clear();
     };
+  }, []);
+
+  useEffect(() => {
+    const active = watches.current;
+    const wanted = latest.current.filter((q) => q.online);
+    for (const [key, stop] of active) {
+      if (wanted.some((q) => q.key === key)) continue;
+      stop();
+      active.delete(key);
+    }
+    setResults((prev) => prev.size === 0 ? prev : new Map([...prev].filter(([key]) => wanted.some((q) => q.key === key))));
+    for (const { id, key, account: name } of wanted) {
+      if (active.has(key)) continue;
+      active.set(key, watch(id, days, name, analyticsOn, (result) => {
+        const data = result.data;
+        if (data && name === null) {
+          const names = new Set([...data.cost.accounts.map((a) => a.key), ...data.cost.paying.map((p) => p.account), ...(data.analytics?.part.accounts.map((a) => a.key) ?? [])]);
+          setKnown((prev) => new Map(prev).set(id, [...names].sort()));
+        }
+        setResults((prev) => new Map(prev).set(key, result));
+      }));
+    }
   }, [signature, days, analyticsOn, latest]);
 
   const combined = useMemo(() => {
@@ -74,9 +97,11 @@ export function useUsageReports(usage: Usage[], devices: DevicesView | null, pic
     const waiting: string[] = [];
     const off: string[] = [];
     for (const m of machines) {
-      if (!queries.some((q) => q.id === m.id)) continue;
-      const result = state.signature === signature ? state.results.get(m.id) : undefined;
-      if (!m.online) missing.push(m.name + ' is offline.');
+      const query = queries.find((q) => q.id === m.id);
+      if (!query) continue;
+      const result = results.get(query.key);
+      if (m.unlinked) missing.push(m.name + ' no longer has this computer linked.');
+      else if (!m.online) missing.push(m.name + ' is offline.');
       else if (!result) waiting.push(m.name);
       else if (result.error) missing.push(m.name + ' — ' + result.error);
       if (m.online && result?.data) {
@@ -87,7 +112,16 @@ export function useUsageReports(usage: Usage[], devices: DevicesView | null, pic
     const report = combinedCost(sources);
     const analytics = combinedAnalytics(sources);
     return { report, analytics, waiting, missing, off };
-  }, [analyticsOn, machines, queries, signature, state]);
+  }, [analyticsOn, machines, queries, results]);
 
-  return { machines, order, ...combined };
+  // Hold the previous numbers dimmed while changing days or accounts. Never carry them over
+  // to another computer selection or keep a disconnected computer in the totals.
+  const scope = JSON.stringify([picked, analyticsOn, machines.map((m) => [m.id, m.online])]);
+  const last = useRef({ scope, combined });
+  const loading = !combined.report && combined.waiting.length > 0 && !combined.missing.length;
+  useEffect(() => {
+    if (!loading || last.current.scope !== scope) last.current = { scope, combined };
+  }, [loading, scope, combined]);
+  const shown = loading && last.current.scope === scope ? last.current.combined : combined;
+  return { machines, order, ...combined, report: shown.report, analytics: shown.analytics };
 }

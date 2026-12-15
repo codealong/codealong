@@ -129,6 +129,40 @@ describe('one Analytics window across personal computers', () => {
     expect(h.current.analytics?.outcomes.left).toBe(1);
   });
 
+  it('only refreshes the computer that reconnects, keeping local results without another read', async () => {
+    engine.answer('token_report', () => cost('work'));
+    engine.answer('device_report', () => ({ cost: cost('atlas'), analytics: null }));
+    const h = mountHook((devices) => useUsageReports(here, devices, '', null, 7, false), view);
+    await settle();
+    expect(h.current.report?.total.api).toBe(30);
+    h.rerender({ ...view, devices: [{ ...there, online: false }] });
+    expect(h.current.report?.total.api).toBe(15);
+    expect(h.current.missing).toEqual(['Studio is offline.']);
+    expect(engine.sent('token_report')).toHaveLength(1);
+    h.rerender({ ...view, devices: [{ ...there, linkedBack: false }] });
+    expect(h.current.missing).toEqual(['Studio no longer has this computer linked.']);
+    expect(engine.sent('device_report')).toHaveLength(1);
+    h.rerender(view);
+    expect(h.current.report?.total.api).toBe(15);
+    await settle();
+    expect(h.current.report?.total.api).toBe(30);
+    expect(engine.sent('token_report')).toHaveLength(1);
+    expect(engine.sent('device_report')).toHaveLength(2);
+  });
+
+  it('holds the previous numbers while switching days, then replaces them', async () => {
+    engine.answer('token_report', () => cost('work'));
+    const h = mountHook((days) => useUsageReports(here, null, '', null, days, false), 7);
+    await settle();
+    engine.answer('token_report', () => ({ ...cost('work'), total: { ...spent(''), api: 100 } }));
+    h.rerender(30);
+    expect(h.current.waiting).toEqual(['This computer']);
+    expect(h.current.report?.total.api).toBe(15);
+    await settle();
+    expect(h.current.report?.total.api).toBe(100);
+    expect(h.current.waiting).toEqual([]);
+  });
+
   it('shows completed results immediately, ignores late responses and only asks again for changed filters', async () => {
     let finish!: (r: DeviceReport) => void;
     engine.answer('device_report', () => new Promise<DeviceReport>((resolve) => { finish = resolve; }));
