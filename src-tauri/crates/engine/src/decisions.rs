@@ -401,6 +401,16 @@ pub fn for_start(cfg: &Config, account_or_group: &str, projects: &[Option<&str>]
     each.all(|d| d == first).then_some(first).flatten()
 }
 
+/// The model a bot's own words (its standing prompt, what it's for) may be read by: what its
+/// account (or group, or Auto) and the project of its folder agree on (`for_start`), not its
+/// session's. Its settings change apart from the session it keeps going, which goes on in the
+/// folder and on the account it started in until another takes over.
+pub fn for_bot(cfg: &Config, lanes: &[Lane], bot: &crate::bots::Bot) -> Option<Decider> {
+    let folder = bot.folder.trim();
+    let project = lanes.iter().find(|l| !folder.is_empty() && l.path == folder).map(|l| l.project.as_str());
+    for_start(cfg, &bot.account, &[project])
+}
+
 /// The settings as they stand, to tell a request asked before a change from one asked after:
 /// which model may read what follows from much of config.toml (the decision models, projects and
 /// what they hold, routing groups, accounts), so any change counts, and the worker sends nothing

@@ -686,13 +686,12 @@ fn bot_draw_prompt(s: &Subject, taken: &[String], style: &str, ask: Option<&str>
 /// The emoji for a bot's face, likeliest first, as Jev ranks them for its name and standing
 /// prompt (`emoji_request`), those the other bots wear (`taken`) after the rest: what Bot settings
 /// offers as you name one, and again for another. Read only by a decision model its account and
-/// its folder's project let read it (decisions.rs `for_start`).
+/// its folder's project let read it (decisions.rs `for_bot`).
 pub fn suggest_for_bot(cfg: &crate::config::Config, board: &Board, bot: &crate::bots::Bot, taken: &[String]) -> Result<Vec<String>> {
     if bot.name.trim().is_empty() {
         bail!("Name it first.");
     }
-    let project = board.lanes.iter().find(|l| !bot.folder.trim().is_empty() && l.path == bot.folder.trim()).map(|l| l.project.as_str());
-    let decider = crate::decisions::for_start(cfg, &bot.account, &[project]).ok_or_else(|| anyhow!("No decision model may read what it's for here, so none picks its emoji: type one."))?;
+    let decider = crate::decisions::for_bot(cfg, &board.lanes, bot).ok_or_else(|| anyhow!("No decision model may read what it's for here, so none picks its emoji: type one."))?;
     let answer = crate::decisions::ask(jev::Feature::Emblems, &decider, &emoji_request(bot, decider.model()))?;
     Ok(ranked_for_bot(&jev::choice(&answer, "emoji"), taken))
 }
