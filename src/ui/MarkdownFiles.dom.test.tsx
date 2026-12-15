@@ -4,12 +4,12 @@ import { act, engine, settle } from '../testing/dom';
 import { createRoot } from 'react-dom/client';
 import * as contextMenu from '../contextMenu';
 import { drawerOf } from '../terminals';
-import { ItemAt, PicturesFrom } from './awayPictures';
+import { ItemAt, PICTURES_AT_ONCE, PicturesFrom } from './awayPictures';
 import { ImagesFrom } from './DescriptionEditor';
 import { WindowReport, type Report } from '../report';
 import { FileTerminalSession } from './fileActions';
 import { Markdown } from './Markdown';
-import { SentFiles } from './SentFiles';
+import { GROWS_ITSELF, SentFiles } from './SentFiles';
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = class {
@@ -178,6 +178,76 @@ describe('local file links, images and Markdown previews', () => {
     expect(named.el.textContent).toContain('Team channel · on the session’s machine');
     expect(engine.sent('session_picture')).toHaveLength(3);
     named.unmount();
+  });
+
+  it('has a picture tell the conversation what it grew by, from whenever it shows, and the conversation not count its load again', async () => {
+    const watched: Element[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe(el: Element) {
+          watched.push(el);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    try {
+      const SHOT = '/tmp/kestrel/after.png';
+      engine.answer('sent_files', (args: Record<string, unknown>) => (args.paths as string[]).map(() => 'here'));
+      engine.answer('session_picture', () => 'abcdef0123456789.png');
+      // A picture here shows only once the app has said it's there, after the first render.
+      const view = mount(
+        <>
+          <Markdown text={`![After](${SHOT})`} />
+          <ImagesFrom.Provider value="mac2">
+            <PicturesFrom.Provider value="@mac2:codex:codex:kestrel-2">
+              <ItemAt.Provider value={{ cursor: 12, n: 0 }}>
+                <Markdown text="![Before](/tmp/kestrel/before.png)" />
+              </ItemAt.Provider>
+            </PicturesFrom.Provider>
+          </ImagesFrom.Provider>
+        </>,
+      );
+      await settle();
+      await settle();
+      const blocks = [...view.el.querySelectorAll('.ca-md-img')];
+      expect(blocks).toHaveLength(2);
+      expect(blocks.every((b) => watched.includes(b))).toBe(true);
+      // So the conversation's own count of a load passes over both.
+      expect([...view.el.querySelectorAll('img')].every((img) => img.closest(GROWS_ITSELF))).toBe(true);
+      view.unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('asks a machine for two pictures at a time, the rest as those come', async () => {
+    const KEY = '@mac3:codex:codex:atlas-7';
+    const waiting: (() => void)[] = [];
+    engine.answer('session_picture', (args: Record<string, unknown>) => new Promise((resolve) => waiting.push(() => resolve(`${String(args.path).slice(-5, -4)}000000000000000.png`))));
+    const md = [1, 2, 3, 4, 5].map((i) => `![Shot ${i}](/tmp/atlas/shot${i}.png)`).join('\n\n');
+
+    const view = mount(
+      <ImagesFrom.Provider value="mac3">
+        <PicturesFrom.Provider value={KEY}>
+          <ItemAt.Provider value={{ cursor: 900, n: 0 }}>
+            <Markdown text={md} />
+          </ItemAt.Provider>
+        </PicturesFrom.Provider>
+      </ImagesFrom.Provider>,
+    );
+    await settle();
+    expect(engine.sent('session_picture')).toHaveLength(PICTURES_AT_ONCE);
+    for (let shown = 1; shown <= 5; shown++) {
+      act(() => waiting.shift()!());
+      await settle();
+      await settle();
+      expect(view.el.querySelectorAll('.ca-md-img img')).toHaveLength(shown);
+      expect(engine.sent('session_picture')).toHaveLength(Math.min(5, shown + PICTURES_AT_ONCE));
+      expect(waiting.length).toBeLessThanOrEqual(PICTURES_AT_ONCE);
+    }
+    view.unmount();
   });
 
   it('previews a Markdown artifact listed in SentFiles and handles asksFirst before reading', async () => {

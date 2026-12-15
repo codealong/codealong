@@ -133,8 +133,8 @@ pub(super) fn sent_file(engine: &Handle, c: &Call) -> Result<Value, String> {
     let cfg = config::current().map_err(words)?;
     let may_read = |key: &str| boundary_may_read_in(&cfg, &board, &archived, c.from, key);
     let sent = transcript::sent_at(&board, &archived, &cfg, c.session()?, (p.cursor, p.n), may_read).map_err(words)?;
-    let file = if p.path.is_empty() { sent.get(p.file as usize).cloned() } else { crate::sentfile::named(&sent, &p.path) };
-    to_value(crate::sentfile::part(std::path::Path::new(&file.ok_or("That session sent no such file.")?), p.from)?)
+    let file = if p.path.is_empty() { sent.get(p.file as usize) } else { sent.iter().find(|f| **f == p.path) };
+    to_value(crate::sentfile::part(std::path::Path::new(file.ok_or("That session sent no such file.")?), p.from)?)
 }
 
 /// Asking for a picture by its path (`params::SentFile::path`) needs a Mac that says
@@ -178,28 +178,34 @@ pub fn picture_from(engine: &Handle, peers: &Peers, key: &str, (cursor, n): (u64
     Ok(name)
 }
 
-/// A picture's bytes, a part at a time from where `part` reads it (the byte it starts at): none
-/// bigger than a window shows.
+/// A picture's bytes, a part at a time from where `part` reads it (the byte it starts at), all of
+/// one version of the file: a part of another (`FilePart::changed` or `size` not the first's)
+/// means it changed while it came, so it's read again from the start, a few times at most. None
+/// bigger than a window shows, and none cut short.
 pub(super) fn whole_picture(path: &str, mut part: impl FnMut(u64) -> Result<api::FilePart, String>) -> Result<Vec<u8>, String> {
+    const TRIES: usize = 3;
     let name = crate::util::file_name(std::path::Path::new(path));
     let most = api::IMAGE_MAX_BYTES.min(crate::attachments::MAX_IMAGE_BYTES);
-    let mut bytes = Vec::new();
-    loop {
-        let got = part(bytes.len() as u64)?;
-        if got.size > most as u64 {
-            return Err(format!("{name} is over {} MB, too big to show here.", most / (1024 * 1024)));
+    'tries: for _ in 0..TRIES {
+        let mut bytes = Vec::new();
+        let mut version = None;
+        loop {
+            let got = part(bytes.len() as u64)?;
+            if got.size > most as u64 {
+                return Err(format!("{name} is over {} MB, too big to show here.", most / (1024 * 1024)));
+            }
+            if *version.get_or_insert((got.size, got.changed)) != (got.size, got.changed) {
+                continue 'tries;
+            }
+            let data = data_encoding::BASE64.decode(got.data.as_bytes()).map_err(|_| format!("{name} didn't arrive whole."))?;
+            bytes.extend(data);
+            if bytes.len() as u64 >= got.size || got.data.is_empty() {
+                break;
+            }
         }
-        let data = data_encoding::BASE64.decode(got.data.as_bytes()).map_err(|_| format!("{name} didn't arrive whole."))?;
-        // Past its end there's nothing: it was made smaller while it came.
-        if data.is_empty() || bytes.len() + data.len() > most {
-            break;
-        }
-        bytes.extend(data);
-        if bytes.len() as u64 >= got.size {
-            break;
-        }
+        return if version.is_some_and(|(size, _)| bytes.len() as u64 == size) { Ok(bytes) } else { Err(format!("{name} didn't arrive whole.")) };
     }
-    Ok(bytes)
+    Err(format!("{name} kept changing while it came: try again once it's done."))
 }
 
 /// An image a session on another device refers to (`images/<hash>.<ext>`), for a window here to

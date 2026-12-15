@@ -92,28 +92,6 @@ const POSIX_ROOTS: &[&str] = &[
 /// agent reply's `Item::sent` for remote devices and when `transcript::sent_at` verifies a
 /// `session-sent-file` request against the session's own record.
 pub fn linked_files(text: &str) -> Vec<String> {
-    local_targets(text, false)
-}
-
-/// Local file paths Markdown shows as pictures (`![alt](</abs/path.png>)`, `![alt](file:///…)`),
-/// as `linked_files` finds links: what another device may ask of a reply by path (`named`), since
-/// it shows them in place where the session's Mac would.
-pub fn shown_pictures(text: &str) -> Vec<String> {
-    local_targets(text, true)
-}
-
-/// Which of the files a record lists (`files`) another device asks for by the path it read in the
-/// reply (`asked`), and where it is to read: the same path, or one written as a URL (`%20` for a
-/// space), which a window reads as the file the escapes spell (src/filePaths.ts `unescaped`).
-pub fn named(files: &[String], asked: &str) -> Option<String> {
-    files.iter().find_map(|f| {
-        let spelled = || urlencoding::decode(f).is_ok_and(|d| d == asked);
-        (f == asked || spelled()).then(|| asked.to_string())
-    })
-}
-
-/// `linked_files`, or with `pictures` `shown_pictures`.
-fn local_targets(text: &str, pictures: bool) -> Vec<String> {
     let mut out = Vec::new();
     let mut fence: Option<(u8, usize)> = None;
     for line in text.lines() {
@@ -133,9 +111,106 @@ fn local_targets(text: &str, pictures: bool) -> Vec<String> {
         if fence.is_some() {
             continue;
         }
-        scan_line_links(line, pictures, &mut out);
+        scan_line_links(line, &mut out);
     }
     out
+}
+
+/// The local pictures Markdown shows (`![alt](/full/path.png)`, `![alt](</a path.png>)`,
+/// `![alt](file:///…)`), each a full path, in first-appearance order without duplicates: those the
+/// windows draw in place and so ask the session's machine for by path (src/ui/Markdown.tsx `INLINE`,
+/// src/filePaths.ts `localImagePath`), which another device may read of a reply. As they draw
+/// them: a target is everything up to the first `)`, so a bare path may hold spaces, and one
+/// written as a URL is the file its escapes spell; none in a code span or a code fence, but a
+/// finished `carousel` fence's slides are drawn, and so read.
+pub fn shown_pictures(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    // The fence a line is in: how many backticks open it, and whether it's a carousel.
+    let mut fence: Option<(usize, bool)> = None;
+    let mut slides: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        if let Some((ticks, carousel)) = fence {
+            let trimmed = line.trim();
+            if trimmed.len() >= ticks && trimmed.bytes().all(|b| b == b'`') {
+                for slide in slides.drain(..) {
+                    pictures_in_line(slide, &mut out);
+                }
+                fence = None;
+            } else if carousel {
+                slides.push(line);
+            }
+            continue;
+        }
+        let rest = line.trim_start();
+        let ticks = rest.bytes().take_while(|&b| b == b'`').count();
+        if ticks >= 3 {
+            let lang = rest[ticks..].split_whitespace().next().unwrap_or("");
+            fence = Some((ticks, lang.eq_ignore_ascii_case("carousel")));
+            continue;
+        }
+        pictures_in_line(line, &mut out);
+    }
+    out
+}
+
+/// The pictures `shown_pictures` finds in a line outside fences.
+fn pictures_in_line(line: &str, out: &mut Vec<String>) {
+    let b = line.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'`' {
+            let ticks = b[i..].iter().take_while(|&&c| c == b'`').count();
+            i = skip_code_span(line, i + ticks, ticks);
+            continue;
+        }
+        if line[i..].starts_with("![") {
+            let label = &line[i + 2..];
+            if let Some(close) = label.find(']') {
+                let after = &label[close + 1..];
+                if let Some(target) = after.strip_prefix('(').and_then(|t| t.find(')').filter(|&end| end > 0).map(|end| &t[..end])) {
+                    if let Some(path) = picture_path(target) {
+                        if !out.contains(&path) {
+                            out.push(path);
+                        }
+                    }
+                    i += 2 + close + 1 + 1 + target.len() + 1;
+                    continue;
+                }
+            }
+        }
+        i += line[i..].chars().next().map_or(1, char::len_utf8);
+    }
+}
+
+/// A picture's target as the windows read it (src/filePaths.ts `localImagePath`): unwrapped from
+/// `<…>`, without a quoted title, a `file://` URL's path, or a full path with its escapes spelled
+/// out, when it names a picture.
+fn picture_path(raw: &str) -> Option<String> {
+    let unwrap = |s: &str| s.strip_prefix('<').and_then(|t| t.strip_suffix('>')).filter(|t| !t.is_empty()).map(str::to_string).unwrap_or_else(|| s.to_string());
+    let target = unwrap(raw.trim());
+    let target = unwrap(without_title(&target));
+    let path = if target.get(..7).is_some_and(|h| h.eq_ignore_ascii_case("file://")) {
+        local_file_path(&target)?
+    } else if (target.starts_with('/') && !target.starts_with("//")) || is_windows_abs(&target) {
+        // Spelled with escapes (`%20`) where the target is a URL; a `%` that starts none is a `%`.
+        urlencoding::decode(&target).map_or(target.clone(), |d| d.into_owned())
+    } else {
+        return None;
+    };
+    crate::util::media_mime(Path::new(&path)).is_some_and(|m| m.starts_with("image/")).then_some(path)
+}
+
+/// A target without the quoted title after it (`/a.png "Before"`).
+fn without_title(s: &str) -> &str {
+    for quote in ['"', '\''] {
+        if let Some(open) = s.strip_suffix(quote).and_then(|t| t.rfind(quote)) {
+            let head = &s[..open];
+            if head.ends_with(char::is_whitespace) {
+                return head.trim_end();
+            }
+        }
+    }
+    s
 }
 
 fn fence_marker(line: &str) -> Option<(u8, usize)> {
@@ -149,15 +224,8 @@ fn fence_marker(line: &str) -> Option<(u8, usize)> {
     (count >= 3).then_some((ch, count))
 }
 
-fn scan_line_links(line: &str, pictures: bool, out: &mut Vec<String>) {
+fn scan_line_links(line: &str, out: &mut Vec<String>) {
     let b = line.as_bytes();
-    let mut keep = |target: &str| {
-        if let Some(path) = local_file_path(target) {
-            if !out.contains(&path) {
-                out.push(path);
-            }
-        }
-    };
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'\\' && i + 1 < b.len() {
@@ -170,18 +238,17 @@ fn scan_line_links(line: &str, pictures: bool, out: &mut Vec<String>) {
             continue;
         }
         if b[i] == b'!' && i + 1 < b.len() && b[i + 1] == b'[' {
-            if let Some((target, len)) = parse_link(&line[i + 1..], true) {
-                if pictures {
-                    keep(target);
-                }
+            if let Some((_, len)) = parse_link(&line[i + 1..], true) {
                 i += 1 + len;
                 continue;
             }
         }
         if b[i] == b'[' {
             if let Some((target, len)) = parse_link(&line[i..], false) {
-                if !pictures {
-                    keep(target);
+                if let Some(path) = local_file_path(target) {
+                    if !out.contains(&path) {
+                        out.push(path);
+                    }
                 }
                 i += len;
                 continue;
@@ -489,34 +556,42 @@ mod tests {
     }
 
     #[test]
-    fn shown_pictures_are_a_replys_local_images_and_are_asked_for_by_path() {
+    fn shown_pictures_are_those_a_window_draws_and_asks_for() {
+        let files = "/Users/me/Library/Application Support/Codealong/files";
         let md = [
-            "[**Open the interactive mockup**](</Users/me/Library/Application Support/Codealong/files/Team.html>)",
-            "![Team channel](</Users/me/Library/Application Support/Codealong/files/Team-Channel.png>)",
-            "![](/Users/me/Library/Application%20Support/Codealong/files/Team-DM.png \"In the dark\")",
-            "![again](</Users/me/Library/Application Support/Codealong/files/Team-Channel.png>) ![web](https://example.com/a.png) ![rel](shots/a.png)",
-            "![url](file:///tmp/kestrel%20after.png) `![code](/tmp/in-code.png)`",
-            "```",
-            "![fenced](/tmp/in-fence.png)",
-            "```",
+            format!("[**Open the interactive mockup**](<{files}/Team.html>)"),
+            format!("![Team channel](<{files}/Team-Channel.png>)"),
+            // A bare target may hold spaces, as the window reads one: up to the first `)`.
+            format!("![Bare]({files}/Team Setup.png) and ![titled]({files}/Team Titled.png \"In light\")"),
+            "![](/Users/me/Library/Application%20Support/Codealong/files/Team-DM.png 'In the dark')".to_string(),
+            format!("![again](<{files}/Team-Channel.png>) ![web](https://example.com/a.png) ![rel](shots/a.png) ![page]({files}/Team.html)"),
+            "![url](file:///tmp/kestrel%20after.png) `![code](/tmp/in-code.png)` ![root](/before.png)".to_string(),
+            "```".to_string(),
+            "![fenced](/tmp/in-fence.png)".to_string(),
+            "```".to_string(),
+            // A finished carousel's slides are drawn; an unfinished one is code as it's written.
+            "````carousel".to_string(),
+            "![Light](/tmp/kestrel/light.png)".to_string(),
+            "<!-- slide -->".to_string(),
+            "![Dark](/tmp/kestrel/dark.png)".to_string(),
+            "````".to_string(),
+            "```carousel".to_string(),
+            "![Streaming](/tmp/kestrel/streaming.png)".to_string(),
         ]
         .join("\n");
-        let channel = "/Users/me/Library/Application Support/Codealong/files/Team-Channel.png";
-        let written = "/Users/me/Library/Application%20Support/Codealong/files/Team-DM.png";
-        assert_eq!(shown_pictures(&md), vec![channel, written, "/tmp/kestrel after.png"]);
-        assert_eq!(linked_files(&md), vec!["/Users/me/Library/Application Support/Codealong/files/Team.html"]);
-
-        // A window asks by the path it read in the reply, which for one written as a URL is the
-        // file its escapes spell.
-        let files = shown_pictures(&md);
-        let dm = "/Users/me/Library/Application Support/Codealong/files/Team-DM.png";
-        assert_eq!(named(&files, channel).as_deref(), Some(channel));
-        assert_eq!(named(&files, dm).as_deref(), Some(dm));
-        assert_eq!(named(&files, written).as_deref(), Some(written));
-        assert_eq!(named(&files, "/tmp/kestrel after.png").as_deref(), Some("/tmp/kestrel after.png"));
-        // Nothing the reply doesn't show.
-        assert_eq!(named(&files, "/Users/me/.ssh/id_ed25519"), None);
-        assert_eq!(named(&files, "/tmp/in-fence.png"), None);
-        assert_eq!(named(&files, ""), None);
+        assert_eq!(
+            shown_pictures(&md),
+            vec![
+                format!("{files}/Team-Channel.png"),
+                format!("{files}/Team Setup.png"),
+                format!("{files}/Team Titled.png"),
+                format!("{files}/Team-DM.png"),
+                "/tmp/kestrel after.png".to_string(),
+                "/before.png".to_string(),
+                "/tmp/kestrel/light.png".to_string(),
+                "/tmp/kestrel/dark.png".to_string(),
+            ]
+        );
+        assert_eq!(linked_files(&md), vec![format!("{files}/Team.html")]);
     }
 }

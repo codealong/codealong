@@ -79,7 +79,7 @@ import type { MenuSpec } from '../contextMenu';
 import { ImagesFrom } from './DescriptionEditor';
 import { PicturesFrom } from './awayPictures';
 import { FollowUpContext } from './Markdown';
-import { ThreadGrows } from './SentFiles';
+import { GROWS_ITSELF, ThreadGrows } from './SentFiles';
 import { Button, cx, Icon, Rich } from './primitives';
 import { needOf } from '../lanes';
 import { showsCall, useShownCall } from '../questionsBox';
@@ -594,8 +594,9 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     if (!el) return;
     const onImage = (e: Event) => {
       const img = e.target;
-      // The files a call sent you say what they grew by themselves (SentFiles.tsx `ThreadGrows`).
-      if (!(img instanceof HTMLImageElement) || img.closest('.ca-thread-sent')) return;
+      // The files a call sent you and the pictures a reply draws say what they grew by themselves
+      // (SentFiles.tsx `useGrowsThread`).
+      if (!(img instanceof HTMLImageElement) || img.closest(GROWS_ITSELF)) return;
       grew(img, img.offsetHeight);
     };
     // A load doesn't bubble; it's heard on its way down.
