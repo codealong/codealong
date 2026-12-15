@@ -5,6 +5,18 @@
 use super::*;
 use codealong_peer::replication::{board_hash, Checkpoint, Exchange};
 
+pub(super) fn on_links(st: &mut State, linked: Vec<Linked>) {
+    // A change in audience must replace the previous grants even when no lane changed.
+    if st.linked.iter().filter(|l| !l.watches()).map(|l| &l.key).ne(linked.iter().filter(|l| !l.watches()).map(|l| &l.key)) {
+        for c in st.conns.values_mut().filter(|c| c.knows.iter().any(|k| k == peerproto::REPLICA)) {
+            c.outbox.restart();
+        }
+        st.boards += 1;
+    }
+    st.linked = linked;
+    dashboards::invalidate(st);
+}
+
 fn capable(st: &State, key: &str) -> bool {
     desktop(st, key) && st.conns.get(key).is_some_and(|c| c.linked_there
         && c.knows.iter().any(|k| k == peerproto::REPLICA))

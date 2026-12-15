@@ -231,6 +231,7 @@ describe('the menus', () => {
     const can = { listed: [], showing: null, projects: ['Northwind'], show: () => {}, create: () => {}, rename: () => {}, move: () => {}, refresh: () => {}, remove: () => {} };
     const listed = { id: 'd-1', name: 'Security', project: 'Northwind', updatedAt: 0, sections: 1, flagged: 0, stale: 0 };
     const labels = (spec: ReturnType<typeof dashboardMenu>) => spec.map((x) => (typeof x === 'string' ? x : x.label));
+    expect(labels(dashboardMenu({ ...listed, id: '@remote:d' }, can))).toEqual(['New dashboard…']);
     expect(labels(dashboardMenu(listed, can))).toEqual(['New dashboard…', 'Rename Security…', 'Move to project', 'separator', 'Delete Security…']);
     expect(labels(dashboardMenu({ ...listed, keeper: { kind: 'bot', id: 'b-1' } }, can))).toContain('Refresh');
   });

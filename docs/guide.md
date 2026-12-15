@@ -3121,7 +3121,19 @@ for you. Anyone on this Mac may write any section: a session with `codealong das
 `stat` and `log`, a script a schedule runs (as the schedule), or you. A write over a section
 another writer wrote says whose it replaced, and Undo puts it back. Only New dashboard… and `codealong
 dashboard new` make a dashboard, so a misspelled name can't make a second one. Dashboards are kept
-per Mac, one file each in `dashboards/`.
+on their original computer, one file each in `dashboards/`.
+
+**Sync dashboards with my computers** in Settings › Devices shares read-only copies between
+linked desktops that both opt in (`sync_dashboards = true` under `[devices]`). Enable Dashboards
+in Experimental first. A copy shows its source in the name. Look in the same project name
+or in All projects. The source sends an inventory and only the pages that changed. A third
+authorized computer can pass along a signed copy when the original is away. Its last copy
+can still be read offline. No dashboards go to a project team or a phone this way.
+
+This shares all dashboard text, including any sensitive information you or an agent put in
+it. Live views and custom HTML show a placeholder. Keepers, previous versions, author details
+and local session and todo links stay on the original computer. Edit, refresh or delete there.
+Turn sync off to stop new exchanges. Disconnected computers may retain earlier copies.
 
 `codealong dashboard` does the rest for agents and people: `list` a project's dashboards (with
 their flagged items and stale sections), `show` one's sections (`--section` one as JSON to change

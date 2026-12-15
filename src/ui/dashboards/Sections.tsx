@@ -19,11 +19,11 @@ export const ITEMS_SHOWN = 8;
  *  whole dashboard need no head: each tile says what it is, and their menu floats over the row's
  *  corner. The menu shows when the card is hovered or has focus (every card has the same one), and
  *  a right-click anywhere on it opens it too. */
-export function SectionCard({ s, now, kind, count, more, onMenu, children }: { s: DashSection; now: number; kind?: ReactNode; count?: string; more?: ReactNode; onMenu: () => void; children: ReactNode }) {
+export function SectionCard({ s, now, kind, count, more, onMenu, children }: { s: DashSection; now: number; kind?: ReactNode; count?: string; more?: ReactNode; onMenu?: () => void; children: ReactNode }) {
   const stale = isStale(s, now);
   const span = spanOf(s.width, s.content.kind);
   const headless = s.content.kind === 'stats' && span === COLUMNS;
-  const menu = (floating: boolean) => <Button variant="ghost" size="sm" icon="dots" className={cx('ca-dash-sec-menu', floating && 'is-floating')} aria-label={`${s.title}'s menu`} title="Undo, earlier versions, remove" onClick={onMenu} />;
+  const menu = (floating: boolean) => onMenu && <Button variant="ghost" size="sm" icon="dots" className={cx('ca-dash-sec-menu', floating && 'is-floating')} aria-label={`${s.title}'s menu`} title="Undo, earlier versions, remove" onClick={onMenu} />;
   return (
     <section
       className={cx('ca-dash-sec', stale && 'is-stale')}
@@ -32,7 +32,7 @@ export function SectionCard({ s, now, kind, count, more, onMenu, children }: { s
       data-section={s.id}
       onContextMenu={(e) => {
         e.preventDefault();
-        onMenu();
+        onMenu?.();
       }}
     >
       {!headless && (

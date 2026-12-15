@@ -103,6 +103,13 @@ export function DevicesPane({ cfg, disabled, onSave, now }: DevicesPaneProps) {
                 {irohWord(view)} Through iroh: devices dial each other by key and connect directly when they can; when they can't, number 0's relays pass the encrypted packets along without reading them.
               </small>
             </label>
+            {(cfg.experimental?.dashboards || d.sync_dashboards) && (
+              <label className="ca-field ca-settings-check">
+                <CheckBox checked={!!d.sync_dashboards} onChange={(on) => set({ sync_dashboards: on })} />
+                <span>Sync dashboards with my computers</span>
+                <small>Turn this on at both ends to share read-only copies of all dashboards. Live boards, custom pages and keepers stay here.</small>
+              </label>
+            )}
             <label className="ca-field ca-settings-check">
               <CheckBox checked={d.remote_control} onChange={(on) => set({ remote_control: on })} />
               <span>Let my linked devices act on sessions here</span>

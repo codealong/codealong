@@ -2351,6 +2351,10 @@ remote_control: boolean,
  */
 in_bar: boolean, 
 /**
+ * Exchange read-only copies of dashboards with other opted-in computers.
+ */
+sync_dashboards?: boolean, 
+/**
  * The TCP port Codealong listens on, on this device's tailnet address only.
  */
 port: number, 

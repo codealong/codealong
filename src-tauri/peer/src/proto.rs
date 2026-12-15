@@ -52,6 +52,7 @@ pub enum Msg {
     /// check out, and again whenever that changes.
     Standing { linked: bool },
     Feed(FeedMsg),
+    Dashboards { update: Box<crate::dashboards::Update> },
     Replica { update: Box<crate::replication::Exchange> },
     Req {
         id: u64,
@@ -183,7 +184,8 @@ pub const TERMINALS: &str = "terminals";
 pub const DELEGATION: &str = "delegation";
 pub const BOT_HOME: &str = "bot-home";
 pub const REPLICA: &str = "desktop-replica-1";
-pub const KNOWS: [&str; 25] = [REPLICA, BOT_HOME, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS];
+pub const DASHBOARDS: &str = "dashboard-replication-1";
+pub const KNOWS: [&str; 26] = [DASHBOARDS, REPLICA, BOT_HOME, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

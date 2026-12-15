@@ -34,6 +34,7 @@ const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 pub mod api;
 pub mod bots;
 pub mod client;
+pub mod dashboards;
 pub mod feed;
 pub mod glance;
 #[cfg(test)]

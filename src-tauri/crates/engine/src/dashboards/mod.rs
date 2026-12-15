@@ -590,7 +590,7 @@ pub struct Scan {
     pub unread: Vec<(String, String)>,
 }
 
-fn scan_in(dir: &Path) -> Scan {
+pub(crate) fn scan_in(dir: &Path) -> Scan {
     let mut out = Scan::default();
     // No folder is no dashboards yet; one that can't be listed is a trouble, not an empty one.
     let entries = match std::fs::read_dir(dir) {
@@ -948,7 +948,10 @@ fn with_seen<R>(now: i64, f: impl FnOnce(&Seen) -> R) -> Option<R> {
 }
 
 /// Has the next look read the folder again, not a minute on: a keeper set, or a bot asked.
+pub(crate) static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 pub(crate) fn read_again() {
+    REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if let Ok(mut held) = SEEN.lock() {
         *held = None;
     }

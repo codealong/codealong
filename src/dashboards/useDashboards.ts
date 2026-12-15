@@ -94,8 +94,9 @@ export function useDashboards(project: string, on: boolean): DashboardsHandle {
     if (!on) return undefined;
     return onDashboardsChanged(
       (c) => {
-        if (c.project === project || project === ALL_PROJECTS) readList(project);
-        if (c.id === shownNow.current) readWhole(c.id);
+        if (!c.project || c.project === project || project === ALL_PROJECTS) readList(project);
+        if (!c.id && shownNow.current?.startsWith('@')) readWhole(shownNow.current);
+        else if (c.id === shownNow.current) readWhole(c.id);
       },
       () => readList(project),
     );
