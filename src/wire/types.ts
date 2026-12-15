@@ -4799,7 +4799,7 @@ export type PulseCard = { hour: PulseSpan,
  */
 day: PulseSpan, 
 /**
- * The busiest minute of the last hour, in tokens written a second.
+ * The busiest sixty seconds of the last hour, in tokens written a second.
  */
 peakPerSecond: number, 
 /**
