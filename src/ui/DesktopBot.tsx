@@ -93,18 +93,22 @@ export interface DesktopBotProps {
 /** The window around a bot's face (desktop.rs `fitted`): it takes the card's size after every
  *  render, and on resizes renders don't cause (a picture loading), keeping the face where it is on
  *  the screen; and which way the bubble goes as it pops up (`bubbleWay`), from where the face is on
- *  the screen then, before the window has moved for it: its middle as last kept. A card asking as
- *  it first shows has kept none, and its window keeps its top edge as it first takes its size: the
- *  face is taken to be at its top. The window isn't sized to the bubble until it's turned the way
+ *  the screen then, before the window has moved for it: its middle as last kept (`saved`, as the
+ *  engine kept it, before this page has measured itself). A new card asking as it first shows has
+ *  kept none, and its window keeps its top edge as it first takes its size: the face is taken to
+ *  be at its top. The window isn't sized to the bubble until it's turned the way
  *  it goes: sized for the other way first, near the screen's edge it would be pushed back onto the
  *  screen, and the face with it, and kept there. */
-function useFaceWindow(asking: boolean) {
+function useFaceWindow(asking: boolean, saved: [number, number] | null) {
   const root = useRef<HTMLDivElement>(null);
   const face = useRef<HTMLDivElement>(null);
   const bubble = useRef<HTMLDivElement>(null);
   const [way, setWay] = useState<Way>({ up: true, left: true });
   const wayNow = useLatest(way);
   const kept = useRef<[number, number] | null>(null);
+  // Until it has measured itself, the point the window kept last, as the engine has it: a card
+  // put back after a relaunch, with its bubble still up, has its face under the bubble.
+  const savedNow = useLatest(saved);
   const wasAsking = useRef(false);
   // The way the bubble is turning, until a render has turned it.
   const turning = useRef<Way | null>(null);
@@ -113,12 +117,12 @@ function useFaceWindow(asking: boolean) {
     wasAsking.current = asking;
     if (!opened) return;
     const f = face.current?.getBoundingClientRect();
-    const at = kept.current ?? [f ? f.left + f.width / 2 : 0, MARGIN + FACE / 2];
+    const at = kept.current ?? savedNow.current ?? [f ? f.left + f.width / 2 : 0, MARGIN + FACE / 2];
     const next = bubbleWay({ x: window.screenX + at[0], y: window.screenY + at[1] }, bubble.current?.offsetHeight ?? 0, screenRoom());
     if (sameWay(next, wayNow.current)) return;
     turning.current = next;
     setWay(next);
-  }, [asking, wayNow]);
+  }, [asking, wayNow, savedNow]);
   // Declared before the report, so it runs first in the render that turned the bubble.
   useLayoutEffect(() => {
     if (turning.current && sameWay(turning.current, way)) turning.current = null;
@@ -170,7 +174,7 @@ export function DesktopBot({ feed, lanes, now, peeked, onDesktop }: DesktopBotPr
   const badge = botBadge(own?.session ?? { status: 'stopped' }, helpers);
   const asking = !!bot?.asks?.length;
 
-  const { root, face, bubble, way } = useFaceWindow(asking);
+  const { root, face, bubble, way } = useFaceWindow(asking, feed.keep);
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const clickTimer = useRef<number | null>(null);
   const [failed, setFailed] = useState<string | null>(null);

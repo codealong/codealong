@@ -2282,7 +2282,13 @@ labels: Array<Label>,
  * The bot, for a bot's card: its face, its session and its open questions to you. Its
  * session's lane, and those of its helpers, cut down to them, are in `lanes`.
  */
-bots: Array<BotItem>, };
+bots: Array<BotItem>, 
+/**
+ * The point of the card's window its page keeps in place (`Pin::keep`), from the window's
+ * top left: a bot's face, which its page goes by until it has measured itself, so a card put
+ * back with its bubble up turns the bubble the way it was.
+ */
+keep: [number, number] | null, };
 
 export type DesktopKind = "session" | "worktree" | "todo" | "pr" | "bot";
 

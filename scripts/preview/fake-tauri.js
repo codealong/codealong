@@ -1259,7 +1259,7 @@ window.__TAURI_INTERNALS__ = {
         if (!key && ref === 'todo') key = ((board.todos || [])[0] || {}).id;
         if (!key && ref === 'pr') key = ((board.prs || []).find(function (p) { return p.sessions.length > 0; }) || (board.prs || [])[0] || {}).key;
         if (!key && ref === 'bot') key = ((board.bots || []).find(function (b) { return b.session; }) || (board.bots || [])[0] || {}).id;
-        var feed = { pin: { ref: ref, key: key }, title: null, loading: false, generatedAt: board.generatedAt, theme: board.theme, showKeys: board.showKeys, terminal: board.apps.terminal, editor: board.apps.editor, editorId: board.apps.editorId, editors: board.apps.editors || [], lanes: [], prs: [], todos: [], labels: [], bots: [] };
+        var feed = { pin: { ref: ref, key: key }, title: null, loading: false, generatedAt: board.generatedAt, theme: board.theme, showKeys: board.showKeys, terminal: board.apps.terminal, editor: board.apps.editor, editorId: board.apps.editorId, editors: board.apps.editors || [], lanes: [], prs: [], todos: [], labels: [], bots: [], keep: window.__DESKTOP_KEEP__ || null };
         var cut = function (l, keep) { return Object.assign({}, l, { sessions: l.sessions.filter(keep) }); };
         if (ref === 'session') {
           var home = everywhere.find(function (l) { return l.sessions.some(function (s) { return s.key === key && !s.visitor; }); });
