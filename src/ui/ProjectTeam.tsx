@@ -11,7 +11,7 @@ import { useLatest } from '../latest';
 import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { ALL_PROJECTS } from '../quick';
 import type { TeamChange, TeamPresence, TeamTopic, TeamView } from '../types';
-import { locationOf, person, topicKey, topicLabel, unreadFor, workOf, type Destination, type OpenTeam } from '../team';
+import { locationOf, mine, online, people, person, personId, topicKey, topicLabel, unreadFor, workOf, type Destination, type OpenTeam } from '../team';
 import { Button, Dialog, Row, STATUS_WORD } from './primitives';
 import { JoinTeam, TeamMembers } from './TeamMembers';
 import { TeamThread } from './TeamThread';
@@ -41,9 +41,10 @@ export function TeamButton({ session }: { session?: string }) {
     const count = unreadFor(v)(topic);
     return <Button size="sm" icon="message-circle" onClick={() => open(topic)}>Discussion{count ? ' · ' + count : ''}</Button>;
   }
-  const count = v ? v.unread.length + v.pending.length : 0;
+  const pending = (v?.pending.length ?? 0) + (v?.identity?.requests.length ?? 0);
+  const count = (v?.unread.length ?? 0) + pending;
   return <Button size="sm" variant="ghost" icon="users" className="ca-team-toggle" title="Project team" aria-label="Project team"
-    onClick={() => open(v?.pending.length ? 'members' : v?.unread.length ? 'inbox' : 'work')}>{count || undefined}</Button>;
+    onClick={() => open(pending ? 'members' : v?.unread.length ? 'inbox' : 'work')}>{count || undefined}</Button>;
 }
 
 interface Place {
@@ -139,7 +140,7 @@ function Controller({ project, children, bots, draft }: Props) {
       const data = await teamChange(project, v?.room ?? null, action);
       if (receipt || action.kind === 'leave') clearNotice(notice);
       if (current.current !== project) return false;
-      if (action.kind === 'create' || action.kind === 'join') open('members');
+      if (action.kind === 'create' || action.kind === 'createReplicated' || action.kind === 'join') open('members');
       if (action.kind === 'leave') close();
       await refresh.current();
       return data;
@@ -192,7 +193,7 @@ function Room(props: RoomProps) {
     <nav className="ca-team-rail" aria-label="Team">
       {nav('work', 'Project activity', 0, 'users')}
       {nav('inbox', 'Inbox', v.unread.length, 'inbox')}
-      {nav('members', 'Members & sharing', v.pending.length)}
+      {nav('members', 'Members & sharing', v.pending.length + (v.identity?.requests.length ?? 0))}
       <h3>Channels</h3>
       {v.channels.map((name) => nav({ kind: 'channel', name }, '# ' + name, count({ kind: 'channel', name })))}
       {v.me === v.host && <form onSubmit={async (e) => {
@@ -204,9 +205,9 @@ function Room(props: RoomProps) {
       }}><input aria-label="New channel" placeholder="New channel" value={channel} onChange={(e) => setChannel(e.target.value)} />
         <Button type="submit" disabled={!channel.trim() || props.busy} size="sm" icon="plus" aria-label="Create channel" /></form>}
       <h3>Direct messages</h3>
-      {v.members.filter((m) => m.id !== v.me).map((m) => nav({ kind: 'direct', to: m.id }, m.name,
-        count({ kind: 'direct', to: m.id }), v.active.some((a) => a.member === m.id) ? 'message-circle' : undefined))}
-      {v.members.length < 2 && <Button size="sm" onClick={() => open('members')}>Invite someone</Button>}
+      {people(v).filter((m) => !mine(v, m.id)).map((m) => nav({ kind: 'direct', to: m.id }, m.name,
+        count({ kind: 'direct', to: m.id }), online(v, m.id) ? 'message-circle' : undefined))}
+      {people(v).length < 2 && v.host === v.me && <Button size="sm" onClick={() => open('members')}>Invite someone</Button>}
     </nav>
     {to === 'work' ? <Work view={v} open={open} /> :
       to === 'members' ? <TeamMembers {...props} /> :
@@ -216,7 +217,8 @@ function Room(props: RoomProps) {
 }
 
 function Work({view: v, open}: Pick<RoomProps, 'view' | 'open'>) {
-  const [owner, setOwner] = useState('');
+  const [selection, setOwner] = useState('');
+  const owner = v.members.some((m) => m.id === selection) ? personId(v, selection) : '';
   const [query, setQuery] = useState('');
   const { trees, pulls, tasks } = workOf(v, owner, query);
   const by = (id: string) => person(v, id) + (v.cached?.some((a) => a.member === id) ? ' · Offline' : '');
@@ -225,11 +227,11 @@ function Work({view: v, open}: Pick<RoomProps, 'view' | 'open'>) {
     <div className="ca-team-line"><h2>Project activity</h2>
       <select aria-label="Filter by member" value={owner} onChange={(e) => setOwner(e.target.value)}>
         <option value="">Everyone</option>
-        {v.members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        {people(v).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
       </select>
       <input type="search" placeholder="Find work" value={query} onChange={(e) => setQuery(e.target.value)} />
     </div>
-    {v.active.filter((a) => a.member !== v.me && a.presence.looking && a.presence.looking.kind !== 'direct').map((a) =>
+    {v.active.filter((a) => !mine(v, a.member) && a.presence.looking && a.presence.looking.kind !== 'direct').map((a) =>
       <div key={a.member} className="ca-team-line">{person(v, a.member)} is viewing {topicLabel(v, a.presence.looking!)}
         <Button size="sm" onClick={() => open(a.presence.looking!)}>Follow</Button></div>)}
     {!v.options.activity && <div className="ca-team-callout">Your activity is private. <Button size="sm" onClick={() => open('members')}>Choose what to share</Button></div>}
@@ -248,7 +250,7 @@ function Work({view: v, open}: Pick<RoomProps, 'view' | 'open'>) {
     {Array.from(pulls, ([key, { repo, pr, owners }]) =>
       <Row key={key} className="ca-team-row"><Button size="sm" variant="ghost" onClick={() => open({ kind: 'pull', repo, number: pr.number })}>
         {repo} #{pr.number} · {pr.state}</Button><span>{pr.passed} passed · {pr.failed} failed · {pr.pending} pending</span>
-        {owners.map(by).join(', ')}</Row>)}
+        {owners.map((o) => person(v, o) + (online(v, o) ? '' : ' · Offline')).join(', ')}</Row>)}
     {tasks.length > 0 && <h3>Todos</h3>}
     {tasks.map(({ owner, task }) => <Row className="ca-team-row" key={owner + task.id}>
       {task.done ? 'Done' : 'Open'} · {task.title}<span>{by(owner)}</span></Row>)}
@@ -259,7 +261,7 @@ function Inbox({view: v, open, change, busy}: RoomProps) {
   const [query, setQuery] = useState('');
   const [mentions, setMentions] = useState(false);
   const unread = new Set(v.unread);
-  const rows = v.messages.filter((m) => (!mentions || m.post.mention.includes(v.me)) &&
+  const rows = v.messages.filter((m) => (!mentions || m.post.mention.some((id) => mine(v, id))) &&
     (m.post.body + ' ' + person(v, m.author) + ' ' + topicLabel(v, locationOf(v, m))).toLowerCase().includes(query.toLowerCase()));
   return <section className="ca-team-page">
     <div className="ca-team-line"><h2>Inbox</h2>

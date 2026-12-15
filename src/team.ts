@@ -5,9 +5,36 @@ import type { ProjectFeed, SharedPull, TeamMessage, TeamTopic, TeamView } from '
 export type Destination = 'work' | 'members' | 'inbox' | TeamTopic;
 export type OpenTeam = (to: Destination, message?: string) => void;
 
-export function locationOf(view: TeamView, m: TeamMessage): TeamTopic {
+// Only presentation follows identity links. Session topics and every local action
+// keep the original computer id, even on two computers with the same session id.
+export function personId(v: TeamView, device: string) {
+  return v.identity?.owners[device] ?? device;
+}
+
+export function people(v: TeamView) {
+  return v.members.filter((m) => personId(v, m.id) === m.id);
+}
+
+export function computers(v: TeamView, owner: string) {
+  return v.members.filter((m) => personId(v, m.id) === owner);
+}
+
+export function mine(v: TeamView, id: string) {
+  return personId(v, id) === personId(v, v.me);
+}
+
+export function online(v: TeamView, owner: string) {
+  return v.active.some((a) => personId(v, a.member) === owner);
+}
+
+export function contact(view: TeamView, m: TeamMessage) {
   const t = m.post.topic;
-  return t.kind === 'direct' && m.author !== view.me ? { kind: 'direct', to: m.author } : t;
+  if (t.kind === 'direct') return m.author === view.me ? t.to : m.author;
+}
+
+export function locationOf(view: TeamView, m: TeamMessage): TeamTopic {
+  const device = contact(view, m);
+  return device ? { kind: 'direct', to: personId(view, device) } : m.post.topic;
 }
 
 export function topicKey(t: Destination) {
@@ -21,7 +48,7 @@ export function topicKey(t: Destination) {
 }
 
 export function person(v: TeamView, id: string) {
-  return v.members.find((m) => m.id === id)?.name ?? 'Former member';
+  return v.members.find((m) => m.id === personId(v, id))?.name ?? 'Former member';
 }
 
 export function sessionOf(v: TeamView, t: Extract<TeamTopic, {kind: 'session'}>) {
@@ -43,7 +70,7 @@ export function topicLabel(v: TeamView, t: TeamTopic) {
 }
 
 export function canPost(view: TeamView, topic: TeamTopic) {
-  if (topic.kind === 'direct') return view.members.some((m) => m.id === topic.to && m.id !== view.me);
+  if (topic.kind === 'direct') return people(view).some((m) => m.id === topic.to && !mine(view, m.id));
   if (topic.kind === 'channel') return view.channels.includes(topic.name);
   return !!view.members.find((m) => m.id === view.me)?.comment &&
     (topic.kind !== 'session' || view.members.some((m) => m.id === topic.owner));
@@ -55,7 +82,8 @@ export function workOf(v: TeamView, member = '', query = '') {
   const tasks: { owner: string; task: ProjectFeed['todos'][number] }[] = [];
   const matches = (s: string) => s.toLowerCase().includes(query.trim().toLowerCase());
   for (const { member: owner, feed } of [...v.active, ...(v.cached ?? [])]) {
-    if (member && owner !== member) continue;
+    const who = personId(v, owner);
+    if (member && who !== member) continue;
     for (const w of feed.worktrees) {
       const all = matches([person(v, owner), w.repo, w.branch, w.pr ? '#' + w.pr.number : ''].join(' '));
       const sessions = all ? w.sessions : w.sessions.filter((s) => matches(s.title ?? ''));
@@ -64,7 +92,7 @@ export function workOf(v: TeamView, member = '', query = '') {
       if (w.pr) {
         const key = topicKey({ kind: 'pull', repo: w.repo, number: w.pr.number });
         const p = pulls.get(key) ?? { repo: w.repo, pr: w.pr, owners: [] as string[] };
-        if (!p.owners.includes(owner)) p.owners.push(owner);
+        if (!p.owners.includes(who)) p.owners.push(who);
         pulls.set(key, p);
       }
     }

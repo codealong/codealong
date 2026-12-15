@@ -12,7 +12,8 @@
   var topic = { kind: 'session', owner: 'two', id: 'session-two' };
   var view = {
     me: 'one', host: 'one', room: 'room', waiting: false, online: true, pending: [],
-    members: [member('one', 'Alex'), member('two', 'Sam')], channels: ['general', 'release'],
+    members: [member('one', 'Alex'), member('two', 'Sam'), member('three', 'Laptop')],
+    identity: {owners: {three: 'two'}, requests: [], requesting: null}, channels: ['general', 'release'],
     active: [work('one', 'Check invoice totals', 'billing'), work('two', 'Handle duplicate payments', 'checkout')],
     messages: [], queued: [], unread: [], options: { activity: true, titles: true, conversations: true, todos: false },
     localKeys: { 'session-one': 'local' }, error: null
@@ -38,7 +39,17 @@
         view.unread = view.unread.filter(function (id) { return !c.ids.includes(id); });
         return wait(150).then(function () { window.teamRead = true; return null; });
       }
-      if (c.kind === 'post') view.messages.push({id: 'new', author: 'one', at: Date.now(), post: c.post});
+      if (c.kind === 'direct') window.teamDirect = c;
+      if (c.kind === 'requestIdentity') {
+        view.identity.requesting = c.owner;
+        return 'abcd-ef01-2345-6789';
+      }
+      if (c.kind === 'confirmIdentity') {
+        view.identity.owners[c.device] = view.me;
+        view.identity.requests = [];
+      }
+      if (c.kind === 'unlinkIdentity') delete view.identity.owners[c.device];
+      if (c.kind === 'post' || c.kind === 'direct') view.messages.push({id: 'new-' + view.messages.length, author: view.me, at: Date.now(), post: c.post});
       return null;
     }
   });

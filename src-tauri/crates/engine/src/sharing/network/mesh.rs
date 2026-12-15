@@ -11,12 +11,22 @@ impl State {
         r.member(peer)?;
         let h = r.history.as_ref().ok_or_else(|| anyhow!("Not an offline team."))?;
         let l = self.live.get(room);
-        let batch = match l.and_then(|l| l.heads.get(peer)) {
+        let known = l.and_then(|l| l.heads.get(peer));
+        let mut batch = match known {
             Some(heads) => h.batch(heads)?,
             // A new guest may be the only online member with the updated roster.
             None => Batch { policy: h.policy.clone(), ..Default::default() },
         };
-        Ok(Exchange { have: h.heads(), batch, presence: l.map(|l| l.presence(now)).unwrap_or_default() })
+        // A missing identities map identifies an older peer. Only send changed
+        // declarations after both the capability and the membership version agree.
+        let mut have = h.heads();
+        have.identities = Some(r.identities.profiles.iter().map(|(k, p)| (k.clone(), p.proof.revision)).collect());
+        if let Some(seen) = known.filter(|s| s.policy == have.policy).and_then(|s| s.identities.as_ref()) {
+            batch.profiles = r.identities.profiles.iter().filter(|(id, p)| {
+                seen.get(*id).copied().unwrap_or_default() < p.proof.revision
+            }).map(|(_, p)| p.clone()).collect();
+        }
+        Ok(Exchange { have, batch, presence: l.map(|l| l.presence(now)).unwrap_or_default() })
     }
 
     fn apply_exchange(&mut self, room: &str, peer: &str, update: Exchange, now: i64, path: &std::path::Path) -> Result<()> {
@@ -35,11 +45,12 @@ impl State {
         let payload = if have.policy == version { batch } else {
             Batch { policy: batch.policy, ..Default::default() }
         };
-        if payload.policy.is_some() || !payload.posts.is_empty() || !payload.activity.is_empty() {
+        if payload.policy.is_some() || !payload.posts.is_empty() || !payload.activity.is_empty() || !payload.profiles.is_empty() {
             let mut next = self.local.clone();
-            let r = next.rooms.values_mut().find(|r| r.id == room).unwrap();
+            let (project, r) = next.rooms.iter_mut().find(|(_, r)| r.id == room).unwrap();
             if r.merge(&next.me, payload)? {
                 if new_peer { r.member(peer)?; }
+                r.guard_recipients(&self.local.rooms[project], self.live.entry(room.into()).or_default(), now);
                 next.save(path)?;
                 self.local = next;
             }
@@ -55,7 +66,8 @@ impl State {
             let ours = r.history.as_ref().unwrap().heads();
             let logs = have.logs.into_iter().filter(|(s, _)| ours.logs.contains_key(s)).collect();
             let activity = have.activity.into_iter().filter(|(s, _)| ours.activity.contains_key(s)).collect();
-            l.heads.insert(peer.into(), Heads { policy: have.policy, logs, activity });
+            let identities = have.identities.map(|heads| heads.into_iter().filter(|(id, _)| r.member(id).is_ok()).collect());
+            l.heads.insert(peer.into(), Heads { policy: have.policy, logs, activity, identities });
         }
         Ok(())
     }
@@ -261,6 +273,10 @@ mod tests {
         fn id(&self) -> String { self.state.local.me.clone() }
         fn room(&self) -> &Room { &self.state.local.rooms["work"] }
         fn edit(&mut self) -> &mut Room { self.state.local.rooms.get_mut("work").unwrap() }
+        fn link(&mut self, change: TeamChange) -> Result<Option<String>> {
+            let key = self.key.clone();
+            self.edit().link_identity(&key, change)
+        }
         fn grant(&mut self) { let key = self.key.clone(); self.edit().issue(&key).unwrap(); }
         fn post(&mut self, topic: TeamTopic, text: &str) -> Result<()> {
             let (me, key) = (self.id(), self.key.clone());
@@ -301,6 +317,116 @@ mod tests {
         (a,b,c)
     }
 
+    #[test]
+    fn project_identity_needs_both_keys_and_can_travel_through_another_member() {
+        let (mut a, mut b, mut c) = team();
+        let (host, owner, device) = (a.id(), b.id(), c.id());
+        assert!(a.link(TeamChange::RequestIdentity { owner: owner.clone() }).is_err());
+        let code = c.link(TeamChange::RequestIdentity { owner: owner.clone() }).unwrap().unwrap();
+        let request = c.room().identities.profiles[&device].clone();
+        assert!(!serde_json::to_string(&request).unwrap().contains(&code.replace('-', "")));
+        let mut altered = request.clone();
+        altered.request.as_mut().unwrap().owner = host.clone();
+        assert!(a.edit().install_identity(altered).is_err());
+        let mut other = a.room().clone();
+        other.id = peerproto::nonce();
+        assert!(other.install_identity(request.clone()).is_err());
+        let room = c.room().id.clone();
+        assert!(c.state.packet(&room, &owner, 1).unwrap().batch.profiles.is_empty());
+        c.talk(&mut a);
+        a.talk(&mut b);
+        assert!(a.view().identity.unwrap().requests.is_empty());
+        assert_eq!(b.view().identity.unwrap().requests, vec![device.clone()]);
+        assert_eq!(b.room().person_id(&device), device);
+        let confirm = |code| TeamChange::ConfirmIdentity { device: device.clone(), code };
+        assert!(a.link(confirm(code.clone())).is_err());
+        assert!(b.link(confirm("wrong".into())).is_err());
+        b.link(confirm(code)).unwrap();
+        b.talk(&mut a);
+        a.talk(&mut c);
+        for computer in [&a, &b, &c] {
+            assert_eq!(computer.view().identity.unwrap().owners[&device], owner);
+            assert!(!computer.room().member(&device).unwrap().comment);
+        }
+        assert!(c.post(TeamTopic::Session { owner: host.clone(), id: "a".repeat(32) }, "no").is_err());
+        c.say("mine");
+        c.talk(&mut b);
+        assert!(b.view().unread.is_empty());
+        let disk = store::read::<Local>(&c.file, "team").unwrap().unwrap();
+        assert_eq!(disk.rooms["work"].person_id(&device), owner);
+        let dm = super::super::tests::post(&host, TeamTopic::Direct { to: device.clone() }).post;
+        assert!(a.edit().direct_to(&host, &device, dm.clone(), 2).is_err());
+        a.edit().direct_to(&host, &owner, dm, 2).unwrap();
+        c.link(TeamChange::UnlinkIdentity { device: device.clone() }).unwrap();
+        c.talk(&mut a);
+        assert!(a.room().outbox.is_empty());
+        assert!(a.view().error.is_some());
+        assert!(!a.edit().install_identity(request).unwrap());
+        assert!(a.view().identity.unwrap().owners.is_empty());
+    }
+
+    #[test]
+    fn project_identity_dismissal_and_new_grants_retire_old_codes() {
+        let (mut a, mut b, mut c) = team();
+        let (owner, device) = (b.id(), c.id());
+        let request = || TeamChange::RequestIdentity { owner: owner.clone() };
+        let confirm = |code| TeamChange::ConfirmIdentity { device: device.clone(), code };
+        let old = c.link(request()).unwrap().unwrap();
+        c.talk(&mut b);
+        b.link(TeamChange::UnlinkIdentity { device: device.clone() }).unwrap();
+        assert!(b.view().identity.unwrap().requests.is_empty());
+        b.talk(&mut c);
+        assert!(c.view().identity.unwrap().requesting.is_none());
+        let code = c.link(request()).unwrap().unwrap();
+        c.talk(&mut b);
+        assert!(b.link(confirm(old)).is_err());
+        b.link(confirm(code)).unwrap();
+        b.talk(&mut a);
+        let approved = b.room().identities.profiles[&owner].clone();
+        b.link(TeamChange::UnlinkIdentity { device: device.clone() }).unwrap();
+        b.talk(&mut c);
+        assert!(!c.edit().install_identity(approved).unwrap());
+        assert!(c.view().identity.unwrap().owners.is_empty());
+        assert!(c.view().identity.unwrap().requesting.is_none());
+        assert_eq!(a.room().person_id(&device), owner);
+        let before = a.room().identities.profiles[&device].clone();
+        a.edit().members.iter_mut().find(|m| m.id == device).unwrap().comment = true;
+        a.grant();
+        assert!(!a.edit().install_identity(before).unwrap());
+        assert_eq!(a.room().person_id(&device), device);
+    }
+
+    #[test]
+    fn hosted_project_identity_sync_handles_older_members_and_crossing_replies() {
+        let (mut a, mut b, _) = team();
+        let (host, device, room) = (a.id(), b.id(), a.room().id.clone());
+        for computer in [&mut a, &mut b] {
+            computer.edit().history = None;
+            computer.edit().identities = Default::default();
+        }
+        let sync = |a: &mut Computer, b: &Computer, accepts_identities| {
+            let identity = b.room().identities.profiles.get(&device).cloned();
+            a.state.handle(&device, ProjectRequest::Sync { room: room.clone(), presence: Default::default(),
+                feed: None, known: String::new(), posts: vec![], after: 0, identity, accepts_identities }, 1, &a.file).unwrap()
+        };
+        let apply = |b: &mut Computer, reply| b.state.update("work", &room, reply, &[], String::new(), &b.file).unwrap();
+        assert!(matches!(sync(&mut a, &b, false), ProjectReply::Synced { identities: None, .. }));
+        let reply = sync(&mut a, &b, true);
+        apply(&mut b, reply);
+        let code = b.link(TeamChange::RequestIdentity { owner: host.clone() }).unwrap().unwrap();
+        sync(&mut a, &b, true);
+        a.link(TeamChange::ConfirmIdentity { device: device.clone(), code }).unwrap();
+        let reply = sync(&mut a, &b, true);
+        apply(&mut b, reply);
+        assert_eq!(b.room().person_id(&device), host);
+        let stale = sync(&mut a, &b, true);
+        b.link(TeamChange::UnlinkIdentity { device: device.clone() }).unwrap();
+        apply(&mut b, stale);
+        assert_eq!(b.room().person_id(&device), device);
+        sync(&mut a, &b, true);
+        assert_eq!(a.room().person_id(&device), device);
+    }
+
     /// Opt in to the real iroh transport. Two temporary keys and synthetic posts only.
     /// The creator never starts a listener, and no personal endpoint is involved.
     #[test]
@@ -325,10 +451,18 @@ mod tests {
         let (sender, recipient) = (online(b), online(c));
         sender.exchange(&id, &peer).unwrap();
         sender.deliver("work", &id).unwrap();
+        let primary = sender.lock().local.me.clone();
+        let code = recipient.lock().local.rooms.get_mut("work").unwrap()
+            .link_identity(&recipient.secret, TeamChange::RequestIdentity { owner: primary.clone() }).unwrap().unwrap();
+        recipient.exchange(&id, &primary).unwrap();
+        sender.lock().local.rooms.get_mut("work").unwrap()
+            .link_identity(&sender.secret, TeamChange::ConfirmIdentity { device: peer.clone(), code }).unwrap();
+        sender.exchange(&id, &peer).unwrap();
         for computer in [sender, recipient] {
             let st = computer.lock();
             let room = &st.local.rooms["work"];
             assert_eq!(room.history.as_ref().unwrap().logs.values().map(Vec::len).sum::<usize>(), 2);
+            assert_eq!(room.person_id(&peer), primary);
             assert_eq!(room.direct.len(), 1);
             assert!(room.outbox.is_empty());
             drop(st);

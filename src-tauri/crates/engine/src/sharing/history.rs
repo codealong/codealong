@@ -50,6 +50,7 @@ impl History {
 
     pub fn heads(&self) -> Heads {
         Heads {
+            identities: None,
             policy: self.policy.as_ref().map_or(0, |p| p.proof.revision),
             logs: self.logs.iter().filter_map(|(s, l)| Some((s.clone(), (l.len(), l.last()?.proof.hash.clone())))).collect(),
             activity: self.feeds.iter().map(|(k, v)| (k.clone(), v.proof.revision)).collect(),
@@ -141,7 +142,8 @@ impl History {
 
 impl Room {
     pub fn issue(&mut self, key: &SecretKey) -> Result<()> {
-        let Some(h) = self.history.as_mut() else { return Ok(()) };
+        if self.history.is_none() { self.host_admissions(); return Ok(()); }
+        let h = self.history.as_mut().unwrap();
         ensure!(peerproto::key_hex(&key.public()) == self.host, "Only the creator can grant access.");
         let old = h.policy.as_ref();
         let grants: Vec<_> = self.members.iter().map(|m| {
@@ -165,6 +167,7 @@ impl Room {
         let policy = Policy { grants, channels, closed, proof };
         ensure!(serde_json::to_vec(&policy)?.len() <= 2 * 1024 * 1024, "The project membership history is too large.");
         h.install(policy, &self.host);
+        self.grant_admissions();
         Ok(())
     }
 
@@ -183,6 +186,7 @@ impl Room {
         self.waiting = None;
         self.outbox.retain(|m| !self.revoked && matches!(&m.post.topic, TeamTopic::Direct{to} if self.members.iter().any(|a| a.id == *to)));
         h.install(policy, me);
+        self.grant_admissions();
         Ok(true)
     }
 
@@ -216,6 +220,8 @@ impl Room {
         let mut changed = false;
         if let Some(policy) = batch.policy { changed |= self.accept_policy(me, policy)?; }
         if self.revoked { return Ok(changed); }
+        ensure!(batch.profiles.len() <= self.members.len(), "Too many linked computers.");
+        for profile in batch.profiles { changed |= self.install_identity(profile)?; }
         let mut streams = BTreeSet::new();
         for r in batch.posts {
             streams.insert(r.stream.clone());

@@ -89,6 +89,9 @@ fn start_service(engine: &Handle, create: bool) -> Result<Option<Arc<Service>>> 
     let me = peerproto::key_hex(&key.public());
     ensure!(local.me.is_empty() || local.me == me, "The project key changed.");
     local.me = me;
+    // Recover the admission ids of pre-identity teams without changing their
+    // signed policy. The original host assigns ids to hosted teams at first sync.
+    for r in local.rooms.values_mut() { r.grant_admissions(); }
     let s = Arc::new(Service {
         engine: engine.clone(), path, secret: key.clone(), worker: OnceLock::new(), net: Iroh::for_projects(key)?,
         state: Mutex::new(State { local, ..State::default() }),
@@ -178,12 +181,17 @@ pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: 
                     if let Some(h) = &mut r.history { h.publish(&r.id, &s.secret, ProjectFeed::default())?; }
                 }
                 TeamChange::Post { post } => r.write(&me, &s.secret, post, now)?,
+                TeamChange::Direct { person, post } => r.direct_to(&me, &person, post, now)?,
+                link @ (TeamChange::RequestIdentity { .. } | TeamChange::ConfirmIdentity { .. } | TeamChange::UnlinkIdentity { .. }) => {
+                    result = r.link_identity(&s.secret, link)?;
+                }
                 admin => {
                     ensure!(r.host == me, "Only the project creator can make that change.");
                     result = r.manage(&mut live, admin, now)?;
                     r.issue(&s.secret)?;
                 }
             }
+            r.guard_recipients(&state.local.rooms[project], &mut live, now);
             if r.history.is_some() { live.synced.clear(); }
             let id = r.id.clone();
             local.save(&s.path)?;
@@ -348,7 +356,7 @@ impl State {
         };
         let mut next = self.local.clone();
         let me = &next.me;
-        let r = next.rooms.values_mut().find(|r| r.id == id).ok_or_else(|| anyhow!("Unknown project."))?;
+        let (project, r) = next.rooms.iter_mut().find(|(_, r)| r.id == id).ok_or_else(|| anyhow!("Unknown project."))?;
         ensure!(me != actor, "Wrong identity.");
         let l = self.live.entry(id).or_default();
         l.pending.retain(|(_, until)| now < *until);
@@ -381,7 +389,12 @@ impl State {
                 changed = true;
                 ProjectReply::Delivered
             }
-            ProjectRequest::Sync { presence, feed, known, posts, after, .. } if r.host == *me && r.history.is_none() => {
+            ProjectRequest::Sync { presence, feed, known, posts, after, identity, accepts_identities, .. } if r.host == *me && r.history.is_none() => {
+                changed |= r.host_admissions();
+                if let Some(profile) = identity {
+                    ensure!(profile.proof.author == actor, "Wrong computer.");
+                    changed |= r.install_identity(profile)?;
+                }
                 ensure!(posts.len() <= BATCH && after <= r.log.len(), "Invalid update.");
                 ensure!(!matches!(presence.looking, Some(TeamTopic::Direct { .. })), "Private conversation.");
                 let mut rejected = vec![];
@@ -402,6 +415,7 @@ impl State {
                 let all = l.activity(now);
                 let version = digest(&all);
                 ProjectReply::Synced {
+                    identities: accepts_identities.then(|| r.identities.clone()),
                     members: r.members.clone(), channels: r.channels.clone(), active: (version != known).then_some(all), version,
                     messages: r.log.iter().skip(after).take(BATCH).cloned().collect(), rejected, need_feed,
                 }
@@ -409,6 +423,7 @@ impl State {
             _ => bail!("Not a project request."),
         };
         if changed {
+            r.guard_recipients(&self.local.rooms[project], l, now);
             next.save(path)?;
             self.local = next;
         }
@@ -440,10 +455,11 @@ impl State {
                 l.present.clear();
                 changed = true;
             }
-            ProjectReply::Synced { members, channels, active, version, messages, rejected, need_feed } if r.history.is_none() => {
+            ProjectReply::Synced { members, channels, active, version, messages, rejected, need_feed, identities } if r.history.is_none() => {
                 ensure!(members.iter().any(|m| m.id == next.me) && members.iter().any(|m| m.id == r.host), "Invalid membership.");
                 changed = r.members != members || r.channels != channels || !messages.is_empty();
                 r.members = members;
+                changed |= r.hosted_identities(identities)?;
                 r.channels = channels;
                 r.log.extend(messages);
                 if !rejected.is_empty() { l.refused_until = now + 60_000; }
@@ -465,6 +481,7 @@ impl State {
             _ => bail!("Unexpected project response."),
         }
         if changed {
+            r.guard_recipients(&self.local.rooms[project], l, now);
             next.save(path)?;
             self.local = next;
         }
@@ -541,7 +558,8 @@ impl Service {
         } else {
             let hash = digest(&feed);
             let posts: Vec<_> = r.outbox.iter().filter(|m| !matches!(m.post.topic, TeamTopic::Direct { .. })).take(BATCH).cloned().collect();
-            let req = ProjectRequest::Sync { room: room.into(), presence, feed: (sent != hash).then_some(feed), known, posts: posts.clone(), after: r.log.len() };
+            let req = ProjectRequest::Sync { room: room.into(), presence, feed: (sent != hash).then_some(feed), known, posts: posts.clone(),
+                after: r.log.len(), identity: r.identities.profiles.get(&me).cloned(), accepts_identities: true };
             let answer = self.ask(&r.host, req)?;
             self.lock().update(project, room, answer, &posts, hash, &self.path)?;
         }
@@ -595,14 +613,14 @@ mod tests {
         peerproto::key_hex(&SecretKey::generate().public())
     }
 
-    fn post(actor: &str, topic: TeamTopic) -> TeamMessage {
+    pub(super) fn post(actor: &str, topic: TeamTopic) -> TeamMessage {
         TeamMessage { id: peerproto::nonce(), author: actor.into(), at: 1, post: TeamPost {
             topic, body: "Please check the plan".into(), anchor: None, reply: None, mention: vec![], link: None, action: PostAction::Discuss,
         } }
     }
 
     fn sync(room: &str, posts: Vec<TeamMessage>) -> ProjectRequest {
-        ProjectRequest::Sync { room: room.into(), presence: Default::default(), feed: Some(Default::default()), known: String::new(), posts, after: 0 }
+        ProjectRequest::Sync { room: room.into(), presence: Default::default(), feed: Some(Default::default()), known: String::new(), posts, after: 0, identity: None, accepts_identities: true }
     }
 
     #[test]
@@ -803,6 +821,11 @@ mod tests {
             guest.sync(person, &room).unwrap();
             assert!(guest.lock().local.rooms[person].member(id).is_ok());
         }
+        let code = c.lock().local.rooms.get_mut("Lee").unwrap()
+            .link_identity(&c.secret, TeamChange::RequestIdentity { owner: host.clone() }).unwrap().unwrap();
+        c.sync("Lee", &room).unwrap();
+        a.lock().local.rooms.get_mut("Host").unwrap()
+            .link_identity(&a.secret, TeamChange::ConfirmIdentity { device: recipient.clone(), code }).unwrap();
         {
             let mut state = b.lock();
             let r = state.local.rooms.get_mut("Sam").unwrap();
@@ -813,7 +836,8 @@ mod tests {
         {
             let mut state = b.lock();
             let r = state.local.rooms.get_mut("Sam").unwrap();
-            r.post(&sender, post(&sender, TeamTopic::Direct { to: recipient }).post, now_ms()).unwrap();
+            assert_eq!(r.person_id(&recipient), host);
+            r.direct_to(&sender, &host, post(&sender, TeamTopic::Direct { to: recipient }).post, now_ms()).unwrap();
         }
         b.sync("Sam", &room).unwrap();
         assert_eq!(a.lock().local.rooms["Host"].log.len(), 1);
