@@ -1939,8 +1939,7 @@ pub(crate) fn overlay_at_defer_wake(s: &mut Session, seen_at: i64, scan_started:
         if (is_alive || held_by_adapter) && !h.in_prompt_turn() && h.permissions.is_empty() {
             if !adapter_handed_out { h.background_waiting = h.teardown != release::TearDown::Closing && bg_waiting; }
             if harness_busy {
-                h.autonomous_busy = true;
-                h.autonomous_at = h.autonomous_at.max(scan_started);
+                (h.autonomous_busy, h.autonomous_at) = (true, h.autonomous_at.max(scan_started));
             } else if !h.running && h.autonomous_busy && h.teardown != release::TearDown::Closing && !adapter_handed_out && scan_started >= h.autonomous_at {
                 h.autonomous_busy = false;
                 became_idle = true;
@@ -1949,6 +1948,7 @@ pub(crate) fn overlay_at_defer_wake(s: &mut Session, seen_at: i64, scan_started:
             h.background_waiting = false;
             if h.autonomous_busy && h.teardown != release::TearDown::Closing { h.autonomous_busy = false; became_idle = true; }
         }
+        if crate::board::went_on_by_itself(s, is_alive, h.since) { h.error = None; }
         h.sync_prompt_blocked(); apply_hosted_overlay(s, h, is_alive, adapter_owned_worker && !harness_busy && !bg_waiting, seen_at);
         if h.cut_off.is_some() { if let Some(shown) = s.cut_off { h.cut_off_shown = Some(shown); } }
         let close_pending = became_idle && h.close_after_turn && release::deferred_close_ready(h, 0);
@@ -2363,6 +2363,37 @@ done"#,
         assert_eq!(shown(&Session { status: Status::Needs, stalled_since: Some(6_000), ..working.clone() }).0, Status::Needs);
         assert_eq!(shown(&Session { status_since: Some(4_000), ..working.clone() }), (Status::Working, Some(4_000)), "a notification taken in as Codealong's ended");
         assert_eq!(shown(&Session { status_since: Some(4_000), last_activity: 4_500, ..working.clone() }), (Status::Unread, Some(5_000)), "Codealong's own, which ended at 5,000");
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A turn of Codealong's that failed (its connection lost) and that the agent then went on
+    /// from by itself, its background tasks' notifications carrying the work on, is behind it:
+    /// once the agent's own turn ends, the session is where that turn left it, not that error
+    /// (2026-12-14, a session that landed its work an hour after the failure showed Error).
+    #[test]
+    fn a_failed_turn_the_agent_went_on_from_by_itself_is_behind_it() {
+        init(|_| {});
+        let dir = store::test_dir("acp-went-on");
+        let account = "test-adapter-went-on";
+        let key = key_of(Harness::Claude, account, "s1");
+        let failed = "Internal error: API Error: Can't reach the API server";
+        state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, since: 5_000, error: Some(failed.into()), ..Default::default() });
+        stand_in(account, r#"while IFS= read -r line; do :; done"#, &dir);
+        let shown = |s: Session| {
+            let mut s = s;
+            overlay(&mut s, 0);
+            (s.status, s.excerpt)
+        };
+        let records = |status, at| Session { status, status_since: Some(at), last_activity: at, excerpt: Some("Landed".into()), ..crate::fixtures::session(&key) };
+        // What the records said of the failed turn, read after it ended, leaves its error.
+        assert_eq!(shown(records(Status::Working, 4_500)), (Status::Error, Some(failed.into())));
+        assert_eq!(shown(records(Status::Unread, 4_900)), (Status::Error, Some(failed.into())));
+        // The agent's own turn after it, and then its end.
+        assert_eq!(shown(records(Status::Working, 6_000)).0, Status::Working);
+        assert_eq!(shown(records(Status::Unread, 9_000)), (Status::Unread, Some("Landed".into())));
+        assert_eq!(state().sessions[&key].error, None);
         state().sessions.remove(&key);
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);

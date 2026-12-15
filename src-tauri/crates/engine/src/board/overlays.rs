@@ -326,6 +326,15 @@ pub struct HostedStatus<'a> {
     pub seen_at: i64,
 }
 
+/// Whether a hosted session's records say its agent is taking a turn by itself (a background
+/// command's notification woke it) after Codealong's last turn for it ended at `since`: working
+/// or stalled, begun or written to since then, while its process lives. A lagging read of
+/// Codealong's own turn has nothing after `since`. That turn's error is then behind the session,
+/// and `acp.rs` drops it, so the session doesn't show it again once its own turn ends.
+pub fn went_on_by_itself(s: &Session, alive: bool, since: i64) -> bool {
+    alive && (s.status == Status::Working || s.stalled_since.is_some()) && s.status_since.unwrap_or(0).max(s.last_activity) > since
+}
+
 /// Lays a hosted ACP worker's live state (`acp.rs::overlay`) onto its session's status.
 pub fn apply_hosted_status(s: &mut Session, h: HostedStatus<'_>) {
     // Clear a harness-inferred `s.cut_off` (e.g. open Codex rollout) only for a turn started at or
@@ -357,7 +366,7 @@ pub fn apply_hosted_status(s: &mut Session, h: HostedStatus<'_>) {
         s.status_since = Some(s.last_activity);
         s.stalled_since = None;
         s.asks = false;
-    } else if h.alive && (s.status == Status::Working || s.stalled_since.is_some()) && s.status_since.unwrap_or(0).max(s.last_activity) > h.since {
+    } else if went_on_by_itself(s, h.alive, h.since) {
         // Turn taken by the agent itself after Codealong's last turn ended; keep its status.
     } else if let Some(e) = h.error {
         s.status = Status::Error;
