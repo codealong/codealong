@@ -55,6 +55,7 @@ impl Room {
     /// A reply may have crossed our own new declaration on its way back. Never
     /// replace a newer local decision with a stale copy, even from the host.
     pub(super) fn hosted_identities(&mut self, directory: Option<Directory>) -> Result<bool> {
+        // Retire once all hosted peers return a directory on identity-capable syncs.
         let Some(d) = directory else {
             let had = !self.identities.admissions.is_empty();
             self.identities = Directory::default();
@@ -123,7 +124,9 @@ impl Room {
         let pending = std::mem::take(&mut self.outbox);
         for m in pending {
             if let TeamTopic::Direct { to } = &m.post.topic {
-                if self.person_id(to) != old.person_id(to) || old.identities.admissions.get(to).is_some_and(|prior| self.identities.admissions.get(to) != Some(prior)) {
+                // Changing comment permissions rotates an offline grant, even for
+                // an unlinked computer. Membership removal already clears its queue.
+                if self.person_id(to) != old.person_id(to) {
                     live.refused_until = now + 60_000;
                     continue;
                 }

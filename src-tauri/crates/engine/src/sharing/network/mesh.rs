@@ -4,6 +4,13 @@
 use super::*;
 use codealong_peer::sharing::replica::{Batch, Exchange, Heads};
 
+// Retire the missing-map fallback once all offline peers advertise identity heads.
+// An older peer can be caught up on every stream it understands in one exchange.
+fn caught_up(mut sent: Heads, received: &Heads) -> bool {
+    if received.identities.is_none() { sent.identities = None; }
+    sent == *received
+}
+
 impl State {
     fn packet(&self, room: &str, peer: &str, now: i64) -> Result<Exchange> {
         let r = self.local.rooms.values().find(|r| r.id == room).ok_or_else(|| anyhow!("Project closed."))?;
@@ -17,7 +24,7 @@ impl State {
             // A new guest may be the only online member with the updated roster.
             None => Batch { policy: h.policy.clone(), ..Default::default() },
         };
-        // A missing identities map identifies an older peer. Only send changed
+        // Retire the capability check with the fallback in caught_up. Only send changed
         // declarations after both the capability and the membership version agree.
         let mut have = h.heads();
         have.identities = Some(r.identities.profiles.iter().map(|(k, p)| (k.clone(), p.proof.revision)).collect());
@@ -235,7 +242,7 @@ impl Service {
             let mut st = self.lock();
             match reply {
                 ProjectReply::Exchange(packet) => {
-                    let caught_up = have == packet.have;
+                    let caught_up = caught_up(have, &packet.have);
                     st.apply_exchange(id, peer, *packet, now_ms(), &self.path)?;
                     if caught_up { break; }
                 }
@@ -363,6 +370,41 @@ mod tests {
         assert!(a.view().error.is_some());
         assert!(!a.edit().install_identity(request).unwrap());
         assert!(a.view().identity.unwrap().owners.is_empty());
+    }
+
+    #[test]
+    fn older_peers_can_finish_a_sync_without_identity_heads() {
+        let (host, mut guest, viewer) = team();
+        guest.link(TeamChange::RequestIdentity { owner: host.id() }).unwrap();
+        let id = guest.room().id.clone();
+        let mut old = viewer.state.packet(&id, &guest.id(), 1).unwrap();
+        let have = guest.state.packet(&id, &viewer.id(), 1).unwrap().have;
+        assert!(!caught_up(have.clone(), &old.have));
+        old.have.identities = None;
+        assert!(caught_up(have.clone(), &old.have));
+        guest.state.apply_exchange(&id, &viewer.id(), old.clone(), 1, &guest.file).unwrap();
+        assert!(guest.state.packet(&id, &viewer.id(), 1).unwrap().batch.profiles.is_empty());
+        old.have.policy += 1;
+        assert!(!caught_up(have, &old.have));
+    }
+
+    #[test]
+    fn a_role_change_preserves_private_mail_waiting_on_the_host_and_another_guest() {
+        let (mut host, mut guest, recipient) = team();
+        let to = recipient.id();
+        for sender in [&mut host, &mut guest] {
+            sender.post(TeamTopic::Direct { to: to.clone() }, "waiting").unwrap();
+        }
+        let before = host.room().clone();
+        let queued = guest.room().outbox.clone();
+        let mut live = Live::default();
+        host.edit().manage(&mut live, TeamChange::Role { id: to.clone(), comment: true }, 1).unwrap();
+        host.grant();
+        host.edit().guard_recipients(&before, &mut live, 1);
+        host.talk(&mut guest);
+        assert!(guest.room().member(&to).unwrap().comment);
+        assert_eq!(guest.room().outbox, queued);
+        assert_eq!(host.room().outbox, before.outbox);
     }
 
     #[test]
