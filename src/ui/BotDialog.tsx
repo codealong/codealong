@@ -410,7 +410,7 @@ export function MoveBot({ bot, devices, device, back, done }: {
           <div className="ca-field">
             <span>Home machine</span>
             <div>{deviceLabel(devices.me.name)} → {name}</div>
-            <small>Conversation, open questions, notes, queued messages and {plan.count} {plan.count === 1 ? 'schedule' : 'schedules'} move together. Only saved settings move.</small>
+            <small>Conversation, open questions, queued messages and {plan.count} {plan.count === 1 ? 'schedule' : 'schedules'} move together, with everything in its folder and theirs ({plan.carried}), notes and scripts among them. Only saved settings move.</small>
           </div>
           <div className="ca-field">
             <span>Account on {name}</span>

@@ -1188,6 +1188,10 @@ fn run_command_with_shell(support: &std::path::Path, shell: &str, args: &[&str],
     if let Some(path) = findings {
         env.push(("CODEALONG_FINDINGS".to_string(), path.to_string()));
     }
+    if let Some(bot) = crate::bots::dir_of_wake(support, s) {
+        let _ = std::fs::create_dir_all(&bot);
+        env.push(("CODEALONG_BOT_DIR".to_string(), bot.to_string_lossy().into_owned()));
+    }
     match crate::procs::run_in_bounded(shell, args, cwd, &env, "", timeout, MOST_OUTPUT) {
         Ok(o) if o.ok => Ok(o.out),
         Ok(o) => {
@@ -3291,6 +3295,23 @@ mod tests {
         let sess = Schedule { run: Run { to: To::New, prompt: "Work it".into(), ..Run::default() }, ..s };
         assert!(findings_in(&support, &sess, &cause).unwrap().is_none());
         let _ = std::fs::remove_dir_all(&support);
+    }
+
+    /// A schedule that wakes a bot has its shell checks told the bot's own folder, wherever the
+    /// bot lives now, so a watch finds what the bot keeps there without a path of this machine's.
+    #[test]
+    fn a_wakes_shell_checks_are_told_its_bots_folder_and_no_other_schedules_are() {
+        let support = crate::fixtures::scratch("runner-bot-dir");
+        let sh = crate::procs::posix_tool("sh");
+        let look = |s: &Schedule| run_command_with_shell(&support, &sh, &["-c", "printf %s \"${CODEALONG_BOT_DIR-unset}\""], s, None, &support, None, Duration::from_secs(10)).unwrap();
+        let wake = Schedule { id: "s-wake".into(), run: Run { to: To::Bot, bot: "b-1".into(), prompt: "Look".into(), ..Run::default() }, ..Schedule::default() };
+        let bot = support.join("bots").join("b-1");
+        assert_eq!(look(&wake), bot.to_string_lossy());
+        assert!(bot.is_dir(), "made for it, as its own folder is");
+        let thread = Schedule { run: Run { to: To::Thread, prompt: "Look".into(), ..Run::default() }, ..wake.clone() };
+        assert_eq!(look(&thread), "unset");
+        let named = Schedule { run: Run { bot: "../b-1".into(), ..wake.run.clone() }, ..wake };
+        assert_eq!(look(&named), "unset", "only a bot's id names a folder");
     }
 
     #[test]

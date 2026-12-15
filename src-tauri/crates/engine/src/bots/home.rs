@@ -42,6 +42,15 @@ pub struct Plan {
     pub pending: bool,
     #[serde(default)]
     pub review: String,
+    /// The files that move with it from its own folder and its wake schedules' folders, its notes
+    /// among them (`transfer::Survey`): how many, how much, and both in a few words. The home
+    /// machine says them (`survey`), not the destination.
+    #[serde(default)]
+    pub files: usize,
+    #[serde(default)]
+    pub bytes: u64,
+    #[serde(default)]
+    pub carried: String,
     #[cfg_attr(feature = "ts-bindings", ts(skip))]
     #[serde(default)]
     pub(super) checkout: Option<schedules::Checkout>,
@@ -315,6 +324,7 @@ pub(crate) fn request(engine: &Handle, peers: &Peers, choice: Choice) -> Result<
     // changed while the dialog was open, show the new plan first. The CLI can act directly.
     use sha2::{Digest, Sha256};
     plan.review = data_encoding::HEXLOWER.encode(&Sha256::digest(serde_json::to_vec(&(&offer, &plan))?));
+    survey(&dir, &offer, &mut plan);
     if !choice.commit || plan.problem.is_some() || choice.reviewed.as_ref().is_some_and(|old| *old != plan.review) { return Ok(plan) }
     let _guard = lock(&dir)?;
     let mut journal = read(&dir)?;
@@ -328,6 +338,20 @@ pub(crate) fn request(engine: &Handle, peers: &Peers, choice: Choice) -> Result<
     plan.pending = true;
     schedules::runner::poke();
     Ok(plan)
+}
+
+/// What the bot's folders hold, said on the plan the destination made. It's left out of what was
+/// reviewed, since the bot writes its files while the dialog is open. Files a move can't carry
+/// (too many bytes, a link) stop it here, named, rather than once it's packed after the turn.
+fn survey(dir: &Path, offer: &Offer, plan: &mut Plan) {
+    match transfer::Survey::of(dir, &offer.ids()) {
+        Ok(s) => {
+            (plan.files, plan.bytes, plan.carried) = (s.files, s.bytes, s.words());
+            if let Some(why) = s.too_big(dir) { plan.problem.get_or_insert(why); }
+            plan.warnings.extend(s.near(dir));
+        }
+        Err(e) => { plan.problem.get_or_insert(e.to_string()); }
+    }
 }
 
 fn accept(dir: &Path, board: &Board, cfg: &Config, device: &str, ticket: &str, bundle: &Bundle, face: impl FnOnce(&str, crate::emblems::DrawnFace)) -> Result<Receipt> {
@@ -764,6 +788,93 @@ mod tests {
         finish(&b, &mut returning, &out).unwrap();
         assert!(matches!(install(), Receipt::Installed));
         assert!(bots::load_in(&b).unwrap().bots.is_empty());
+    }
+
+    #[test]
+    fn a_move_carries_the_bots_whole_folder_with_its_scripts_still_runnable_but_never_the_finders_files() {
+        let (a, b, c) = (scratch("move-folder"), scratch("move-folder-to"), scratch("move-folder-old"));
+        let cfg = bots::tests::atlas();
+        let home = a.join("bots/b-1");
+        store::write_private(&home.join("runbooks/deploy.md"), b"1. Look.").unwrap();
+        store::write_private(&home.join("duties/ci/state.json"), b"{\"seen\":3}").unwrap();
+        store::write_private(&home.join("bin/check.sh"), b"#!/bin/sh\necho ok\n").unwrap();
+        crate::os::files::set_mode(&home.join("bin/check.sh"), 0o755).unwrap();
+        store::write_private(&home.join(".DS_Store"), b"finder").unwrap();
+        store::write_private(&home.join("scratch/.DS_Store"), b"finder").unwrap();
+        let (_, bundle) = example(&a, &cfg);
+        assert!(!serde_json::to_string(&bundle).unwrap().contains(".DS_Store"));
+        assert!(matches!(accept(&b, &Board::default(), &cfg, "book", "move", &bundle, |_,_| {}).unwrap(), Receipt::Installed));
+        let there = b.join("bots/b-1");
+        assert_eq!(std::fs::read(there.join("runbooks/deploy.md")).unwrap(), b"1. Look.");
+        assert_eq!(std::fs::read(there.join("duties/ci/state.json")).unwrap(), b"{\"seen\":3}");
+        assert_eq!(std::fs::read(there.join("notes.md")).unwrap(), b"day one");
+        assert!(!there.join(".DS_Store").exists() && !there.join("scratch").exists(), "a folder with only the Finder's file in it doesn't come");
+        let runs = |p: &Path| crate::os::files::mode_of(&std::fs::metadata(p).unwrap()) & 0o777;
+        // Windows keeps no bit to run a file by.
+        if crate::os::NATIVE != crate::os::Os::Windows {
+            assert_eq!(runs(&there.join("bin/check.sh")), 0o700);
+            assert_eq!(runs(&there.join("runbooks/deploy.md")), 0o600);
+        }
+        // One from a machine before scripts kept their bit installs as it did, each file 0600.
+        let mut wire = serde_json::to_value(&bundle).unwrap();
+        assert!(wire["executable"].as_array().is_some_and(|e| e.len() == 1), "{}", wire["executable"]);
+        wire.as_object_mut().unwrap().remove("executable");
+        let old: Bundle = serde_json::from_value(wire).unwrap();
+        assert!(matches!(accept(&c, &Board::default(), &cfg, "book", "old", &old, |_,_| {}).unwrap(), Receipt::Installed));
+        assert_eq!(std::fs::read(c.join("bots/b-1/bin/check.sh")).unwrap(), b"#!/bin/sh\necho ok\n");
+        if crate::os::NATIVE != crate::os::Os::Windows { assert_eq!(runs(&c.join("bots/b-1/bin/check.sh")), 0o600); }
+        // A bundle without one is the bytes it was, so its digest is too.
+        assert!(!serde_json::to_string(&old).unwrap().contains("executable"));
+        // A bundle can't mark a file it doesn't carry to run.
+        let mut wire = serde_json::to_value(&bundle).unwrap();
+        wire["executable"] = serde_json::json!(["bots/b-1/elsewhere.sh"]);
+        let forged: Bundle = serde_json::from_value(wire).unwrap();
+        assert!(forged.check(&scratch("move-folder-forged"), &Board::default(), &cfg).unwrap_err().to_string().contains("Invalid state path"));
+    }
+
+    #[test]
+    fn the_preview_says_what_files_move_and_stops_at_a_link_or_too_much() {
+        let a = scratch("move-survey");
+        let cfg = bots::tests::atlas();
+        let (_, bundle) = example(&a, &cfg);
+        let mut plan = Plan::default();
+        survey(&a, &bundle.offer, &mut plan);
+        // Its notes and the watch's state file.
+        assert_eq!((plan.files, plan.bytes, plan.carried.as_str(), plan.problem.as_deref()), (2, 11, "2 files, 11 bytes", None));
+        let big = a.join("bots/b-1/scratch/dump.json");
+        std::fs::create_dir_all(big.parent().unwrap()).unwrap();
+        std::fs::File::create(&big).unwrap().set_len(20 * 1024 * 1024).unwrap();
+        let mut plan = Plan { problem: None, ..Plan::default() };
+        survey(&a, &bundle.offer, &mut plan);
+        assert!(plan.problem.as_deref().is_some_and(|p| p.contains("more than the 18 MB a move carries") && p.contains(&util::tilde(&big))), "{plan:?}");
+        // Packing after the turn says the same, before it reads a byte of them.
+        let item = Item { bot: bundle.offer.bot.clone(), ..Default::default() };
+        let packed = Bundle::pack(&a, bundle.offer.clone(), &item, &cfg, "book", "mini", BTreeMap::new()).unwrap_err().to_string();
+        assert!(packed.contains("more than the 18 MB") && packed.contains("dump.json"), "{packed}");
+        std::fs::remove_file(&big).unwrap();
+        crate::os::files::symlink(&a, a.join("bots/b-1/everything")).unwrap();
+        let mut plan = Plan { problem: Some("Choose a checkout.".into()), ..Plan::default() };
+        survey(&a, &bundle.offer, &mut plan);
+        assert_eq!(plan.problem.as_deref(), Some("Choose a checkout."), "what the destination said first stays first");
+        let mut plan = Plan::default();
+        survey(&a, &bundle.offer, &mut plan);
+        assert!(plan.problem.as_deref().is_some_and(|p| p.contains(&util::tilde(&a.join("bots/b-1/everything"))) && p.contains("link")), "{plan:?}");
+    }
+
+    #[test]
+    fn the_preview_warns_of_this_machines_data_folder_named_in_a_wake_or_the_standing_prompt() {
+        let a = scratch("move-paths");
+        let cfg = bots::tests::atlas();
+        let (mut board, _) = example(&a, &cfg);
+        let named = format!("{}/bots/b-1/bin/check.sh", a.display());
+        schedules::change_in(&a, |f| { f.schedules[0].only_if = named.clone(); Ok(()) }).unwrap();
+        let offer = Offer::source(&a, &board, &board.bots[0], &cfg).unwrap();
+        assert!(offer.warnings.iter().any(|w| w.starts_with("“Look” names ") && w.contains("$CODEALONG_BOT_DIR")), "{:?}", offer.warnings);
+        assert!(!offer.warnings.iter().any(|w| w.contains("standing prompt")), "{:?}", offer.warnings);
+        board.bots[0].bot.prompt = format!("Run {named} each morning.");
+        bots::change_in(&a, |f| { f.bots[0] = board.bots[0].bot.clone(); Ok(()) }).unwrap();
+        let offer = Offer::source(&a, &board, &board.bots[0], &cfg).unwrap();
+        assert!(offer.warnings.iter().any(|w| w.starts_with("The standing prompt names ") && w.contains("“your folder”")), "{:?}", offer.warnings);
     }
 
     #[test]

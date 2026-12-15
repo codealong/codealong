@@ -2647,8 +2647,9 @@ usage until one goes out.
   object with an `id` (and a `title`, `url` and `text`), and a line it hasn't printed before is a
   run; with *Any change* its whole output is one value, a run whenever it changes. Its first look
   only notes what's there. It's told `CODEALONG_SINCE`, when it last looked and the command
-  worked, and `CODEALONG_STATE_DIR`, a folder of its own. One that fails looks less often, up to
-  once an hour, and its panel says why.
+  worked, and `CODEALONG_STATE_DIR`, a folder of its own, and when it wakes a bot
+  `CODEALONG_BOT_DIR`, the bot's own folder (its *Only if* check is told the same). One that fails
+  looks less often, up to once an hour, and its panel says why.
 - *On the board*: a PR merges, a PR's checks fail at a commit (in one repo, or yours only), or a
   todo is ready to start (with a label, by its name). Only what happens after the schedule is made
   is run for. A session started for a ready todo is linked to it and told it, as Start session
@@ -6723,7 +6724,15 @@ stay where they are. Check the paths in prompts and shell checks before moving.
 
 Codealong waits for the current turn and any running schedule checks. The move keeps the bot’s
 id, name, settings, face, notes, conversation, open questions, queued messages and schedules,
-including the history of what each watch has seen and which one-off runs finished. Helpers
+including the history of what each watch has seen and which one-off runs finished, and every file
+in the bot's folder and its schedules' folders, in their folders, a script its owner may run
+staying so. Finder's `.DS_Store` files, locks and half-written files stay behind, and an empty
+folder doesn't come. The preview says how many files go and how much (`2 schedules · 14 files,
+3.4 MB` in `--dry-run`), names the largest once they come to most of what a move carries, and
+names a link there, which a move doesn't follow, or a name another machine can't take; either stops
+the move until it's put right. It warns too of a wake's shell check or message, or the standing
+prompt, that names this machine's data folder: a check finds the bot's folder by
+`$CODEALONG_BOT_DIR`, and a session is told where its folder is. Helpers
 continue where they started and their reports follow the bot when their machines are connected.
 The old session is archived on its machine. A fresh session starts on the new one from the
 standing prompt and notes. A paused bot stays paused.
@@ -6732,7 +6741,7 @@ While the move is in progress, the old home holds new runs. If the connection dr
 the same transfer, even after a restart. Keep both machines available until the bot appears on
 the new one. A conflict on the receiving machine leaves the bot on its old home. A bot with
 protected history inside a boundary group stays there too. A transfer is limited to 24 MiB
-including encoded state files. The previous home keeps the old state folders under
+including encoded state files, which leaves 18 MB for the files themselves. The previous home keeps the old state folders under
 `moved-bots` in Codealong’s data folder. It never takes over automatically when the new home sleeps.
 
 To stop a pending move, reopen Bot settings on the old home and choose **Cancel move**, or run
@@ -7050,6 +7059,15 @@ sent to it: by the schedules that wake it, by you, by other sessions and by the 
 `codealong bot add <name> --prompt …` makes one in the worktree you're in (`--worktree`, `--chat`),
 `bot edit` changes it, and `bot list|show|notes|pause|resume|fresh|send|attach|remove` do the rest.
 
+A bot's folder (`bots/<id>/` in Codealong's data folder, which `bot notes` and `bot show` name) is
+its home for whatever it keeps between sessions: its notes (`notes.md`), and runbooks, a state file
+for each of its duties, the scripts it runs, reports and scratch, in folders of their own if it
+likes. Each of its sessions is told where it is, and the schedules that wake it have their shell
+checks told it as `CODEALONG_BOT_DIR`, so neither needs a path of this machine's. What's there moves
+with it to another machine (*Moving a bot*), so keep the bot's files there rather than in a folder
+beside it. `conversation.jsonl`, `status.json`, `queued.json` and `crossing.json` there are
+Codealong's: the bot leaves them be.
+
 The bot is what lasts; its session doesn't. The first message to it starts one, the rest go to it
 (while it's at work, or waits on you for something its harness holds, once its turn ends or that's
 answered, as a schedule's runs do; several in one message, or going on with it out of sight when
@@ -7069,7 +7087,8 @@ write into a turn still going on goes into that turn. The bot's conversation say
 4 had grown past 300k tokens of context), and its list of earlier sessions says it grew past the
 context cap. A new session starts from the standing prompt, then is told what it is
 (a bot's session that a later one takes over from), where its notes are (`bots/<id>/notes.md`, to
-read first and keep up to date), that what it hands off goes to helpers (`codealong start --helper
+read first and keep up to date) and that the folder they're in is the place for the rest of what it
+keeps, which moves with it, but for Codealong's own files there, that what it hands off goes to helpers (`codealong start --helper
 --report`) unless you'll take it up or steer it yourself, when it starts a session of yours and says so,
 the session before it and where that one's conversation is, and the helpers still at work for it,
 then what was sent to it (with nothing sent, to go on from its notes).

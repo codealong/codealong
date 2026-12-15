@@ -20,7 +20,7 @@ pub(super) enum BotCmd {
     List,
     /// One bot in full: its standing prompt, where its sessions start, the session it keeps going and the ones before it, the schedules that wake it, and what came of what was sent to it lately.
     Show { bot: String },
-    /// Move this bot, its notes, conversation and wake schedules to another linked computer. Run on its current home, from your own terminal. The current turn finishes first. Use --dry-run to preview.
+    /// Move this bot, its conversation and wake schedules to another linked computer, with everything in its folder (`bot notes` names it: its notes, runbooks, state files, scripts, scratch) and in its schedules' folders, scripts staying executable. Run on its current home, from your own terminal. The current turn finishes first. Use --dry-run to preview, which says how many files go and how much; a link in those folders, or more than a move carries (18 MB of files), stops it, named.
     Move {
         /// Bot slug, name or id on this machine.
         bot: String,
@@ -40,7 +40,7 @@ pub(super) enum BotCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// A new bot: an agent Codealong keeps going for your user under a name of its own (`bot:security`), one session at a time. Give it a name and a standing prompt (--prompt or --prompt-file): who it is, what it looks after and how, what each of its sessions starts from. Its sessions start in the worktree you're in (--worktree for another, --chat for none), are quiet, and go on in one session that's compacted as it fills until its context grows past 300k tokens, when the next message starts another from its notes, as it does sooner where --fresh-after says how long one goes on. Wake it with schedules (`schedule add --to-bot <bot>`), or write to it (`bot send`). Made by an agent, it's that agent's. Prints it.
+    /// A new bot: an agent Codealong keeps going for your user under a name of its own (`bot:security`), one session at a time. Give it a name and a standing prompt (--prompt or --prompt-file): who it is, what it looks after and how, what each of its sessions starts from. Its sessions start in the worktree you're in (--worktree for another, --chat for none), are quiet, and go on in one session that's compacted as it fills until its context grows past 300k tokens, when the next message starts another from its notes, as it does sooner where --fresh-after says how long one goes on. It has a folder of its own for its notes and whatever else it keeps (runbooks, state files, scripts, reports, scratch), which moves with it (`bot move`). Wake it with schedules (`schedule add --to-bot <bot>`), or write to it (`bot send`). Made by an agent, it's that agent's. Prints it.
     Add(BotAddArgs),
     /// Change a bot in place: it keeps its id, its sessions and its notes. Only what's given changes; a yes-or-no option is turned off with `=no` (`--quiet=no`). Prints it.
     Edit(BotEditArgs),
@@ -61,7 +61,7 @@ pub(super) enum BotCmd {
     Send(BotSendArgs),
     /// Put an existing session under a bot as its helper: its turns report to the bot as they finish, and it nests under the bot in Sessions. User-only (an agent can't adopt one of your sessions).
     Attach(BotAttachArgs),
-    /// Where a bot's notes are, and what they say.
+    /// Where a bot's folder and notes are, and what the notes say. The folder is its home for what it keeps between sessions, and moves with it (`bot move`); its conversation.jsonl, status.json, queued.json and crossing.json are Codealong's.
     Notes { bot: String },
     /// From a bot's session: say something to your user in the bot's conversation, which is what they read of it rather than the session. A turn your user started is answered by your last words in it; any other turn (a schedule's run, a helper's report, another session's message) says nothing to them unless you say it here. Say what finished, failed or changed the plan, or ask what no helper of yours is already asking them; never relay a helper's question, which they see, or say that you're still working. Shows to them as news.
     Say(BotSayArgs),
@@ -260,7 +260,7 @@ fn move_bot(c: &mut Client, json: bool, bot: String, device: String, account: Op
     if json {
         print_json(&plan)?;
     } else {
-        println!("{} → {device} · {} schedules · {} · {}", plan.name, plan.count, plan.account, if plan.folder.is_empty() { "chat" } else { &plan.folder });
+        println!("{} → {device} · {} schedules · {} · {} · {}", plan.name, plan.count, plan.carried, plan.account, if plan.folder.is_empty() { "chat" } else { &plan.folder });
         for warning in &plan.warnings { println!("{warning}"); }
         if dry_run {
             println!("Accounts: {}", plan.accounts.join(", "));
@@ -326,9 +326,10 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
             let path = bots::notes(&found.id);
             let text = std::fs::read_to_string(&path).unwrap_or_default();
             if json {
-                return print_json(&serde_json::json!({ "bot": found.id, "path": path, "notes": text }));
+                return print_json(&serde_json::json!({ "bot": found.id, "path": path, "folder": bots::folder(&found.id), "notes": text }));
             }
             println!("{}", tilde(&path));
+            println!("Its folder, {}, keeps what else it needs between sessions and moves with it.", tilde(&bots::folder(&found.id)));
             if text.trim().is_empty() {
                 println!("Nothing written yet.");
             } else {
@@ -728,6 +729,9 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
         println!("Attached helpers: {}", item.attached.join(", "));
     }
     println!("Face: {}", face_words(item));
+    if let Some(folder) = std::path::Path::new(&item.notes).parent() {
+        println!("Folder: {} (its notes and what else it keeps; moves with it)", tilde(folder));
+    }
     println!("Notes: {}{}", tilde(std::path::Path::new(&item.notes)), item.notes_at.map(|at| format!(" (written {} ago)", ago(now - at))).unwrap_or_else(|| " (none yet)".into()));
     println!("Prompt: {}", b.prompt.trim());
     if !item.asks.is_empty() {
