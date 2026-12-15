@@ -10,7 +10,7 @@ import { fileInLine } from '../filePaths';
 import { absolute, agoPhrase } from '../format';
 import { harnessOfKey, heldUntil } from '../harness';
 import { LiveReply } from '../liveReply';
-import { shownText } from '../threadFind';
+import { plainOf, shownText } from '../threadFind';
 import { itemKey as keyOf, summarizeTools, summaryIcon, turnFoldLabel, turnMatchesFind, type ThreadRow, type ToolCall } from '../turnFolds';
 import type { Harness, Question, QueuedMessage, ToolOutput, TranscriptItem } from '../types';
 import { errorText } from '../report';
@@ -19,7 +19,7 @@ import { ItemAt } from './awayPictures';
 import { CodeBlock } from './CopyButton';
 import { DescriptionView, ImagesFrom } from './DescriptionEditor';
 import { rewindTitle } from './EditFrom';
-import { FileWhy, Link, linked, Markdown, useFileActions } from './Markdown';
+import { FileWhy, Link, linked, Markdown, MarkdownLine, useFileActions } from './Markdown';
 import { memoRow } from './memoRow';
 import { CodealongCard, PeerCard, peerLabel } from './MessageCard';
 import { Button, Chip, cx, Icon, Rich, StatusGlyph } from './primitives';
@@ -295,7 +295,7 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
       ) : (
         <button type="button" className="ca-thread-toolhead" aria-expanded={open} disabled={!detail} onClick={() => setOpen(!open)}>
           {glyph}
-          <span className="ca-thread-toollabel">{named ? parts(<code className="ca-ic">{named.name}</code>) : <Rich text={questions ? questionsLine(questions) : item.text} now={0} />}</span>
+          <span className="ca-thread-toollabel">{named ? parts(<code className="ca-ic">{named.name}</code>) : questions ? <MarkdownLine text={questionsLine(questions)} /> : <Rich text={item.text} now={0} />}</span>
           {status}
           {chevron}
         </button>
@@ -579,20 +579,19 @@ export function YourPrompt({ text, className }: { text: string; className?: stri
 }
 
 /** Your answers to questions the agent asked you, as you'd have said them: a line each, its
- *  question's header (the whole question on hover), else its words, then what you picked or wrote. */
+ *  question's header (the whole question on hover), else its words as the questions box draws
+ *  them (Markdown), then what you picked or wrote. */
 function YourAnswers({ answers }: { answers: ReturnType<typeof answeredOf> }) {
   return (
     <div className="ca-thread-you ca-thread-answers">
       {answers.map((a) => (
         <div key={a.question} className="ca-thread-answered">
           {a.header ? (
-            <Chip className="ca-thread-asked" title={a.question}>
+            <Chip className="ca-thread-asked" title={plainOf(a.question)}>
               {a.header}
             </Chip>
           ) : (
-            <span className="ca-thread-asked is-question">
-              <Rich text={a.question} now={0} />
-            </span>
+            <Markdown text={a.question} className="ca-thread-asked is-question" />
           )}
           <span className="ca-thread-answer">
             <Rich text={a.answer} now={0} />

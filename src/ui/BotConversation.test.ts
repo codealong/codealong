@@ -247,6 +247,40 @@ describe('a bot’s session’s panel', () => {
     act(() => root.unmount());
   });
 
+  it('draws an untitled ask’s question as one line in its rows and as Markdown in your answers', async () => {
+    // Named by its question, which is Markdown as the bot wrote it: its rows showed the marks as
+    // written, and so did your answers' bubble (2026-12-15).
+    selectBotAsk('b-sec', null);
+    const question = 'Include [#42](https://github.com/northwind/app/pull/42) in the deploy? It’s the **only pending change**.\n\nIt adds the `campaigns` table.';
+    const line = 'Include #42 in the deploy? It’s the only pending change. It adds the campaigns table.';
+    const plain = 'Include #42 in the deploy? It’s the only pending change.\n\nIt adds the campaigns table.';
+    engine.answer('bot_conversation', {
+      start: 0,
+      entries: [
+        { kind: 'ask', id: 'ask-deploy', at: 1_000, session: s.key, n: 3, questions: [{ question, options: [{ label: 'Include it' }], multiSelect: false }] },
+        { kind: 'you', at: 1_100, text: 'Include it', replyTo: 'ask-deploy', answers: { [question]: ['Include it'] } },
+        { kind: 'ask', id: 'ask-again', at: 1_500, session: s.key, n: 3, questions: [{ question, options: [{ label: 'Include it' }], multiSelect: false }] },
+      ],
+    });
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => root.render(createElement(BotConversation, { bot: { ...bot, said: 1_500 } as BotItem, session: { ...s, status: 'idle' as const }, now: 3_000, onShowSession: () => {} })));
+    await settle();
+    const past = host.querySelector('.ca-botask-past .ca-thread-toollabel')!;
+    expect(past.textContent).toBe(`Asked you · ${line}`);
+    expect(past.getAttribute('title')).toBe(`Asked you · ${plain}`);
+    expect(past.querySelector('strong')?.textContent).toBe('only pending change');
+    expect(past.querySelector('a')).toBeNull();
+    const open = host.querySelector('.ca-botask-conv.is-line .ca-botask-conv-name')!;
+    expect(open.textContent).toBe(line);
+    expect(open.getAttribute('title')).toBe(plain);
+    const asked = host.querySelector('.ca-thread-answers .ca-thread-asked.is-question')!;
+    expect(asked.querySelectorAll(':scope > p')).toHaveLength(2);
+    expect(asked.querySelector('a.ca-md-a')?.getAttribute('href')).toBe('https://github.com/northwind/app/pull/42');
+    expect(asked.textContent).not.toContain('**');
+    act(() => root.unmount());
+  });
+
   it('shows queued user messages with Send now, Edit and Remove, hides non-user queued items, and omits Watch it in the session', async () => {
     engine.answer('bot_conversation', {
       start: 0,

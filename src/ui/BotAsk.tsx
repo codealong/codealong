@@ -18,9 +18,10 @@ import { absolute, ago, agoPhrase, count } from '../format';
 import { REPLY_CHORDS } from '../menus';
 import { chordPressed } from '../platform';
 import { errorText } from '../report';
+import { plainOf } from '../threadFind';
 import type { Answers, BotAsk as Asked, BotItem, Question, Session } from '../types';
 import { dialogUp } from './focusTrap';
-import { Markdown } from './Markdown';
+import { Markdown, MarkdownLine } from './Markdown';
 import { Button, Chip, cx, Icon } from './primitives';
 import { editingText, FoldQuestions, QuestionList, QuestionSteps, stillOffered, useQuestionDraftSync, useQuestionPicks } from './QuestionList';
 import { takesReply } from './replyWays';
@@ -90,8 +91,10 @@ function FoldedBotAsk({ ask, at, moreCount, onOpen }: { ask: Asked; at: number; 
   return (
     <div className="ca-approval-head">
       <Icon name="help" size={14} className="ca-botask-folded-mark" />
-      <button type="button" className="ca-approval-folded" title={title} onClick={onOpen}>
-        <span className="ca-botask-folded-ask">{title}</span>
+      <button type="button" className="ca-approval-folded" title={plainOf(title)} onClick={onOpen}>
+        <span className="ca-botask-folded-ask">
+          <MarkdownLine text={title} />
+        </span>
         {stepLabel && (
           <>
             <span className="ca-botask-folded-sep">·</span>
@@ -305,7 +308,9 @@ export function BotAskOver({ bot: directBot, fallbackBot, session, now = 0, comp
             return (
               <button key={key} type="button" className="ca-botask-qrow" role="listitem" onClick={() => selectBotAsk(bot.id, key)}>
                 <Icon name="help" size={13} />
-                <span className="ca-botask-qrow-title">{askHeadlineOf(a)}</span>
+                <span className="ca-botask-qrow-title">
+                  <MarkdownLine text={askHeadlineOf(a)} />
+                </span>
                 <span className="ca-botask-dot">·</span>
                 <span className={cx('ca-botask-qrow-what', what.begun && 'is-begun')}>{what.label}</span>
                 {now > 0 && (
@@ -339,13 +344,13 @@ function PastBotAsk({ row, now }: { row: Extract<BotRow, { kind: 'ask' }>; now: 
   const age = now > 0 ? agoPhrase(ask.at, now) : '';
   const dismissed = status === 'dismissed';
   const superseded = status === 'superseded';
-  const label = dismissed ? `Dismissed · ${title}` : `Asked you · ${title}`;
+  const said = dismissed ? 'Dismissed' : 'Asked you';
   return (
     <div className={cx('ca-thread-tool ca-botask-past', dismissed && 'is-dismissed')}>
       <button type="button" className="ca-thread-toolhead" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Icon name={dismissed ? 'x' : 'help'} size={13} />
-        <span className="ca-thread-toollabel" title={label}>
-          {label}
+        <span className="ca-thread-toollabel" title={`${said} · ${plainOf(title)}`}>
+          {said} · <MarkdownLine text={title} />
         </span>
         {superseded && <span className="ca-botask-past-status">Superseded</span>}
         {age && (
@@ -388,8 +393,8 @@ export function BotAskInline({ bot, row, now }: { bot: Pick<BotItem, 'id' | 'nam
       <div className="ca-botask-conv is-line">
         <Icon name="help" size={13} />
         <span className="ca-botask-conv-said">Asked you</span>
-        <span className="ca-botask-conv-name" title={title}>
-          {title}
+        <span className="ca-botask-conv-name" title={plainOf(title)}>
+          <MarkdownLine text={title} />
         </span>
         <span className="ca-botask-dot">·</span>
         <span className="ca-botask-conv-count">{qs[0]?.multiSelect ? 'Pick any' : '1 question'}</span>
