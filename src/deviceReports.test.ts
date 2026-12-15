@@ -150,9 +150,10 @@ describe('one Analytics window across personal computers', () => {
     expect(engine.sent('device_report')).toHaveLength(2);
   });
 
-  it('holds the previous numbers while switching days, then replaces them', async () => {
+  it.each([false, true])('holds the previous numbers while switching days, with a sleeping computer: %s', async (sleeping) => {
+    const devices = sleeping ? { ...view, devices: [{ ...there, online: false }] } : null;
     engine.answer('token_report', () => cost('work'));
-    const h = mountHook((days) => useUsageReports(here, null, '', null, days, false), 7);
+    const h = mountHook((days) => useUsageReports(here, devices, '', null, days, false), 7);
     await settle();
     engine.answer('token_report', () => ({ ...cost('work'), total: { ...spent(''), api: 100 } }));
     h.rerender(30);
