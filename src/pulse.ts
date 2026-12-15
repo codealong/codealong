@@ -8,8 +8,8 @@
 // under a second to a minute after it's written (medians of three and six seconds in two samples
 // of 2026-12-15; a new session's first calls wait for the ledger's minute), and the window asks
 // every couple of seconds. A beat heard after its
-// place has come in is put just past the right end as it's heard (`place`), so none appears
-// partway along the line.
+// place has come in is put just past the right end as it's heard, those heard together one after
+// another (`place`), so none appears partway along the line.
 //
 // It moves without the page doing anything: its beats are drawn once, on a strip wider than the
 // trace, and the strip is slid along by an animation the window system runs (`RUN_FRAMES`), off
@@ -34,11 +34,17 @@ const PX_PER_MS = TRACE_W / SHOWN_MS;
 /** How far past the right end a beat heard late is put, so that all of it comes in from there:
  *  half a beat's width. */
 const EDGE_MS = BEAT_W / 2 / PX_PER_MS;
+/** Calls heard late in one reading come in one after another, in the order they were made: a
+ *  beat's width apart, or closer for many, all of them within `LATE_SPREAD_MS` past the first.
+ *  Put at one place, a batch (the ledger's minute bringing in OpenCode's calls, say) would beat
+ *  once for many calls; spread wider, it would run into the calls after it. */
+const BEAT_MS = BEAT_W / PX_PER_MS;
+export const LATE_SPREAD_MS = BEHIND_MS;
 
 /** How long the strip runs before it's laid out again, and how wide it is: the trace, what it
- *  runs on to, and room past that for a beat heard as the run ends. */
+ *  runs on to, and room past that for the beats heard late as the run ends. */
 export const RUN_MS = 60_000;
-export const STRIP_W = Math.ceil(TRACE_W + (RUN_MS + BEHIND_MS + EDGE_MS) * PX_PER_MS + BEAT_W / 2);
+export const STRIP_W = Math.ceil(TRACE_W + (RUN_MS + BEHIND_MS + EDGE_MS + LATE_SPREAD_MS) * PX_PER_MS + BEAT_W / 2);
 /** The strip's run, from where it's laid out to as far left as it goes in `RUN_MS`. */
 export const RUN_FRAMES: Keyframe[] = [{ transform: 'translateX(0px)' }, { transform: `translateX(${-RUN_MS * PX_PER_MS}px)` }];
 
@@ -83,21 +89,25 @@ export interface Placing extends Pulse {
 
 /** Where a reading's beats are drawn, given the reading before (none for the first since the
  *  window was shown): each where it was made, unless it was heard too late for that place still
- *  to come in at the trace's right end, when it's put just past that end as it's heard. A beat the
- *  reading before placed stays where it was. The first reading's beats all go where they were
- *  made, to start the trace as it was. */
+ *  to come in at the trace's right end, when it's put just past that end as it's heard, after the
+ *  others heard late with it (`LATE_SPREAD_MS`). A beat the reading before placed stays where it
+ *  was. The first reading's beats all go where they were made, to start the trace as it was. */
 export function place(reading: Pulse, before: Placing | null, now: number): Placing {
   const had = new Map(before?.placed.map((p) => [p.key, p.at]));
   const soonest = now - BEHIND_MS + EDGE_MS;
   const seen = new Map<string, number>();
-  const placed = reading.beats.map((beat) => {
+  const keyed = reading.beats.map((beat) => {
     // Keyed by when each call was made and on which account, which stay from one reading to the next.
     const id = `${beat.at}:${beat.account}`;
     const n = seen.get(id) ?? 0;
     seen.set(id, n + 1);
-    const key = `${id}:${n}`;
-    return { beat, key, at: had.get(key) ?? (before ? Math.max(beat.at, soonest) : beat.at) };
+    return { beat, key: `${id}:${n}` };
   });
+  const isLate = ({ beat, key }: { beat: Beat; key: string }) => !!before && !had.has(key) && beat.at < soonest;
+  const late = keyed.filter(isLate).length;
+  const gap = late > 0 ? Math.min(BEAT_MS, LATE_SPREAD_MS / late) : 0;
+  let next = 0;
+  const placed = keyed.map((k) => ({ ...k, at: had.get(k.key) ?? (isLate(k) ? soonest + gap * next++ : k.beat.at) }));
   return { ...reading, placed };
 }
 
