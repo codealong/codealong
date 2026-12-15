@@ -2,6 +2,21 @@
 
 use super::*;
 
+/// Only this machine's own records. Never relay a request to the rest of its linked devices.
+pub(super) fn ledger_report(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::LedgerReport = c.read()?;
+    if !matches!(c.from, From::Device) || !(1..=365).contains(&p.days) {
+        return Err("A linked computer can read up to a year of Analytics.".into());
+    }
+    let cost = crate::ledger::report(p.days, p.account.as_deref()).map_err(|_| "Couldn't read the token ledger.")?;
+    let analytics = if p.analytics {
+        Some(crate::analytics::report(Some(&engine.board()), p.days, p.account.as_deref()).map_err(|_| "Couldn't read session analytics.")?)
+    } else {
+        None
+    };
+    to_value(crate::analytics::DeviceReport::for_device(cost, analytics))
+}
+
 /// A PR's description, reviews, comments and changed files, as this device's `gh` reads them.
 /// With it, your draft review of it, which a review would submit: the device shows it first.
 pub(super) fn pr_detail(_engine: &Handle, c: &Call) -> Result<Value, String> {

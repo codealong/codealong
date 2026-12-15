@@ -56,6 +56,8 @@ pub const SEARCH: &str = "search";
 /// that advertise `proto::ARCHIVED`. Macs before `proto::ARCHIVED` still include archived rows
 /// inline in `FeedMsg::lanes` and refuse this request as unknown.
 pub const ARCHIVED_SESSIONS: &str = "archived-sessions";
+/// One computer's local ledger summaries, on demand while the Analytics window is open.
+pub const LEDGER_REPORT: &str = "ledger-report";
 pub const START_OPTIONS: &str = "start-options";
 pub const START: &str = "start";
 /// Where `codealong start` run on the device would start a session, and on what
@@ -353,7 +355,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 87] = [
+pub const REQUESTS: [(&str, Reach); 88] = [
     (HELPER_DONE, Reach::Control),
     (HELPER_START, Reach::Control),
     (AGENT_MESSAGE, Reach::Control),
@@ -372,6 +374,7 @@ pub const REQUESTS: [(&str, Reach); 87] = [
     (SIDE_PAST, Reach::Read),
     (SEARCH, Reach::Read),
     (ARCHIVED_SESSIONS, Reach::Read),
+    (LEDGER_REPORT, Reach::Read),
     (START_OPTIONS, Reach::Read),
     (START_PICK, Reach::Read),
     (SHELL_COMMANDS, Reach::Read),

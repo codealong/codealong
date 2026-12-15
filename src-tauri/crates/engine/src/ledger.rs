@@ -1037,6 +1037,14 @@ pub struct Day {
     pub day: String,
     /// At API prices, by account.
     pub api: BTreeMap<String, f64>,
+    /// The parts of paid shared by every computer on one subscription. The chart counts
+    /// these once and keeps every computer's per-call charges.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub plans: BTreeMap<String, f64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub extra: BTreeMap<String, f64>,
     /// Really paid: each plan's share of its month, extra usage, and by the token.
     pub paid: f64,
     pub tokens: u64,
@@ -1357,6 +1365,7 @@ pub fn report_in(db: &Connection, cfg: &crate::config::Config, days: u32, accoun
         if let Some(monthly) = a.monthly.filter(|m| *m > 0.0) {
             for d in by_day.values_mut() {
                 let share = plan_share(&d.day, monthly);
+                d.plans.insert(a.name.clone(), share);
                 d.paid += share;
                 p.plan += share;
             }
@@ -1373,6 +1382,7 @@ pub fn report_in(db: &Connection, cfg: &crate::config::Config, days: u32, accoun
             before = Some(*used);
             if added > 0.0 && *day >= first {
                 if let Some(d) = by_day.get_mut(day) {
+                    *d.extra.entry(a.name.clone()).or_default() += added;
                     d.paid += added;
                 }
                 p.extra += added;
@@ -1721,6 +1731,9 @@ mod tests {
         assert!((claude.plan - share).abs() < 1e-9);
         assert!((claude.extra - 7.0).abs() < 1e-9);
         assert_eq!(claude.extra_now, Some((7.0, Some(100.0))));
+        assert_eq!(r.days[0].plans["claude"], share);
+        assert_eq!(r.days[0].extra["claude"], 7.0);
+        assert!(!r.days[0].plans.contains_key("work"));
         let work = r.paying.iter().find(|p| p.account == "work").unwrap();
         assert!((work.tokens - 4.0).abs() < 1e-9);
         assert!((r.paid - (share + 7.0 + 4.0)).abs() < 1e-9, "{}", r.paid);

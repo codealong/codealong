@@ -124,11 +124,13 @@ export function MainDialogs(p: MainDialogsProps) {
       {usageOf && board && (
         <UsageDialog
           board={board}
+          devices={devices}
+          deviceLanes={deviceLanes}
           account={usageOf.account}
           now={now}
           onClose={() => setUsageOf(null)}
           onShowSession={(key) => {
-            const lane = board.lanes.find((l) => !l.device && l.sessions.some((s) => s.key === key));
+            const lane = homeOf([...board.lanes, ...deviceLanes], key)?.lane;
             if (!lane) return;
             setUsageOf(null);
             reveal.current({ kind: 'session', laneId: lane.id, key });

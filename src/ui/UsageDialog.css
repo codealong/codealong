@@ -6,6 +6,9 @@
 .ca-usage-body { gap: var(--space-4); }
 .ca-usage-filters { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .ca-usage-account { width: 180px; }
+.ca-usage-computer { flex: 1 0 134px; min-width: 0; max-width: 180px; }
+.ca-usage-computer + .ca-usage-account { flex: 1 0 118px; min-width: 0; max-width: 180px; }
+.ca-usage-coverage { margin: 0; font: var(--type-meta); color: var(--ink-2); }
 .ca-usage-asof { font: var(--type-meta); color: var(--ink-3); }
 
 /* Held at the last numbers while new ones load: no flash, no jump. */
