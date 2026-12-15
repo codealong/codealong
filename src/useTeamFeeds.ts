@@ -51,7 +51,10 @@ export function useTeamFeeds(scope: string, names: string[], shown: boolean, cho
   const [session, watchSession] = useState<string>();
   const serial = useRef(new Map<string, number>());
   const typing = useRef<{room: string; key: string; at: number} | null>(null);
+  // The board omits projects without local worktrees. Keep its order for
+  // projects it knows, then include the rest of our memberships.
   const joined = names.filter((p) => index.counts?.has(p));
+  for (const p of index.counts?.keys() ?? []) if (!names.includes(p)) joined.push(p);
   const wanted = new Set(all ? shown ? joined : joined.filter((p) => p === session) : names.filter((p) => p === scope));
   if (settings) wanted.add(settings);
   const key = JSON.stringify([...wanted].sort());

@@ -6588,12 +6588,13 @@ nothing.
 
 Open **Team** in the sidebar below Dashboards. With **All projects** selected, **Inbox**
 shows the latest message in each conversation across your teams, newest first. Each row
-names the project. **Unread** shows the latest unread message in each conversation, even
+names the project. Teams stay in this list even if there are no local checkouts yet.
+**Unread** shows the latest unread message in each conversation, even
 when a newer message is already read. **Mentions** and **Saved** show individual messages.
 **Direct** groups private messages by person within each team.
 
 Use the project selector beside **Inbox**, **Threads** or **Shared work** to narrow the list
-without changing the project's selection elsewhere in the app. Expand a project in the
+without changing the project selected elsewhere in the app. Expand a project in the
 sidebar to open its channels and direct messages. **New message** groups destinations by
 project. A conversation, its replies and saved messages always belong to one team, even
 if the same people share another project. Go back with the arrow beside the project name
