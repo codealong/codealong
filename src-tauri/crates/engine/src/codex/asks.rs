@@ -23,6 +23,7 @@
 //! terminal or not. An answer from Codealong also looks for the command running first
 //! (codex/mod.rs `answer`), as it is once it was allowed in the terminal.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -141,15 +142,19 @@ pub fn write(dir: &Path, note: &Note) -> anyhow::Result<PathBuf> {
     Ok(file)
 }
 
-/// The notes in `dir`, and the ones older than a day taken away.
-pub fn read(dir: &Path, now: i64) -> Vec<Note> {
+/// The notes in `dir`, and the ones older than a day taken away. `kept` are the ones read before,
+/// which aren't read from their files again: a note is written whole and never changed, and the
+/// reader looks on the engine's thread at each one that comes, with a day's worth there (1,900
+/// here, where a reviewer agent answered most), which took it up to 8 seconds on a busy Mac.
+pub fn read(dir: &Path, now: i64, kept: Vec<Note>) -> Vec<Note> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut kept: HashMap<PathBuf, Note> = kept.into_iter().map(|n| (n.file.clone(), n)).collect();
     let mut out = Vec::new();
     for path in entries.flatten().map(|e| e.path()) {
         if path.extension().and_then(|x| x.to_str()) != Some("json") || path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) {
             continue;
         }
-        let note = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Note>(&b).ok());
+        let note = kept.remove(&path).or_else(|| serde_json::from_slice::<Note>(&std::fs::read(&path).ok()?).ok());
         match note {
             Some(n) if now - n.at < KEEP_MS => out.push(Note { file: path, ..n }),
             // Old, or not one of these: of no use to anyone.
@@ -263,11 +268,31 @@ mod tests {
         let n = from_hook(&hooked(), 5_000).unwrap();
         let file = write(&dir, &n).unwrap();
         std::fs::write(dir.join("stray.json"), "{").unwrap();
-        let read_back = read(&dir, 6_000);
+        let read_back = read(&dir, 6_000, Vec::new());
         assert_eq!(read_back, vec![Note { file: file.clone(), ..n.clone() }]);
         assert!(!dir.join("stray.json").exists(), "what isn't a note goes");
-        assert!(read(&dir, 5_000 + KEEP_MS).is_empty());
+        assert!(read(&dir, 5_000 + KEEP_MS, read_back).is_empty());
         assert!(!file.exists());
+    }
+
+    /// A note that comes is the only one read: the rest are as they were read before.
+    #[test]
+    fn a_note_read_before_isnt_read_again() {
+        let dir = crate::fixtures::scratch("codex-asks-kept");
+        let note = |at: i64| Note { at, ..from_hook(&hooked(), at).unwrap() };
+        let [first, second] = [5_000, 6_000].map(|at| write(&dir, &note(at)).unwrap());
+        let kept = read(&dir, 7_000, Vec::new());
+        // Read again, the first would be no note any more, and go.
+        std::fs::write(&first, "{").unwrap();
+        let third = write(&dir, &note(7_000)).unwrap();
+        let files = |notes: &[Note]| notes.iter().map(|n| n.file.clone()).collect::<Vec<_>>();
+        let kept = read(&dir, 7_000, kept);
+        assert_eq!(files(&kept), vec![first.clone(), second.clone(), third.clone()]);
+        // One answered from here, or a day old, goes though it was read before.
+        done(&kept[1]);
+        let kept = read(&dir, 5_000 + KEEP_MS, kept);
+        assert_eq!(files(&kept), vec![third]);
+        assert!(!first.exists());
     }
 
     #[test]
