@@ -3,6 +3,8 @@ import { act, engine, settle } from '../testing/dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLICK_WAIT_MS } from '../bar';
+import { botAskDraftKey } from '../botConversation';
+import { writeDraft, writtenAnswers } from '../drafts';
 import * as fx from '../testing/fixtures';
 import type { BotAsk, BotItem, DesktopFeed, Session } from '../types';
 import { bubbleWay, DesktopBot, FACE, type Room } from './DesktopBot';
@@ -100,12 +102,69 @@ describe('a bot on the desktop', () => {
     expect(el.querySelector('.ca-deskbot-bubble')?.childElementCount).toBe(0);
   });
 
-  it('keeps its face in place as the window takes its size', () => {
-    const { render } = mount(feedOf(botItem()));
-    render(feedOf(botItem({ asks: [ASK] })));
-    const fits = engine.sent('fit_desktop');
-    expect(fits.length).toBeGreaterThan(0);
-    expect(fits.every((f) => Array.isArray(f.keep) && (f.keep as number[]).length === 2)).toBe(true);
+  it('sizes its window to the bubble only once the bubble is turned the way it goes', () => {
+    // The page as laid out: the face at the card's top, or under the bubble (200 tall) while the
+    // bubble is over it. The window is at the top of the screen, where new cards go: no room over
+    // the face, so the bubble goes under it.
+    const box = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) });
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const card = this.closest('.ca-deskbot');
+      const bubble = !!card?.querySelector('.ca-deskbot-bubble');
+      if (this.classList.contains('ca-deskbot-face')) return box(12, bubble && card!.classList.contains('is-up') ? 224 : 12, FACE, FACE) as DOMRect;
+      if (this.classList.contains('ca-deskbot')) return box(12, 12, bubble ? 320 : FACE, bubble ? 260 : FACE) as DOMRect;
+      return box(0, 0, 0, 0) as DOMRect;
+    });
+    Object.defineProperty(window, 'screenY', { configurable: true, value: 25 });
+    Object.defineProperty(window.screen, 'availTop', { configurable: true, value: 25 });
+    Object.defineProperty(window.screen, 'availHeight', { configurable: true, value: 900 });
+    try {
+      // Every fit keeps the face's middle, 36 down: none is sent for the bubble over it, which
+      // would have the window pushed back down onto the screen, and the face kept there.
+      const keeps = () => engine.sent('fit_desktop').map((f) => f.keep as number[]);
+      const { render, el } = mount(feedOf(botItem()));
+      render(feedOf(botItem({ asks: [ASK] })));
+      expect(el.querySelector('.ca-deskbot')!.classList.contains('is-down')).toBe(true);
+      expect(keeps().length).toBe(2);
+      expect(keeps().map((k) => k[1])).toEqual([36, 36]);
+      // Asking as it first shows, too.
+      act(() => root!.unmount());
+      engine.calls.length = 0;
+      mount(feedOf(botItem({ asks: [ASK] })));
+      expect(keeps().length).toBe(1);
+      expect(keeps().map((k) => k[1])).toEqual([36]);
+    } finally {
+      spy.mockRestore();
+      for (const [on, name] of [[window, 'screenY'], [window.screen, 'availTop'], [window.screen, 'availHeight']] as const) delete (on as unknown as Record<string, unknown>)[name];
+    }
+  });
+
+  it('leaves your own words, written in its conversation, for there: the bubble doesn’t show them, so it doesn’t send them', async () => {
+    const q = 'Rotate the staging key now?';
+    const draft = botAskDraftKey('b1', 'ask-1');
+    writeDraft(draft, writtenAnswers({ call: 'ask-1', picks: {}, own: { [q]: 'After the release' }, at: 0 }));
+    try {
+      const { render, el } = mount(feedOf(botItem({ asks: [ASK] })));
+      expect(el.querySelector('.ca-deskbot-bubble')!.textContent).toContain('Your own words are in its conversation');
+      expect(button(el, 'Answer').disabled).toBe(true);
+      // A choice of a question that takes one replaces them, as anywhere: what it sends is what shows.
+      act(() => button(el, 'Yes').click());
+      act(() => button(el, 'Answer').click());
+      await settle();
+      expect(engine.sent('bot_op').map((a) => (a.op as { answers: unknown }).answers)).toEqual([{ [q]: ['Yes'] }]);
+      // One that takes several keeps them beside the picks: still not sent from here.
+      const several: BotAsk = { ...ASK, id: 'ask-2', questions: [{ ...ASK.questions[0], multiSelect: true }] };
+      const more = botAskDraftKey('b1', 'ask-2');
+      writeDraft(more, writtenAnswers({ call: 'ask-2', picks: {}, own: { [q]: 'After the release' }, at: 0 }));
+      try {
+        render(feedOf(botItem({ asks: [several] })));
+        act(() => button(el, 'Yes').click());
+        expect(button(el, 'Answer').disabled).toBe(true);
+      } finally {
+        writeDraft(more, '');
+      }
+    } finally {
+      writeDraft(draft, '');
+    }
   });
 
   it('shows its session in the peek on a click, and with none the bot in Codealong', async () => {
