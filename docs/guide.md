@@ -1023,8 +1023,8 @@ reply draws, one sent you or one in a prompt or a todo, for Copy image, which pu
 on the clipboard (as PNG and TIFF on a Mac) to paste into a message, a document or another session. A Markdown file named any other way opens in the app macOS has for `.md`
 files: to have a click open it in your editor, choose it in the Finder's Get Info › Open with and
 Change All, or right-click and use Open in. A file that won't open (one gone since the agent named
-it, say) says why as the window says what went wrong, in a toast in the main window, not in the
-middle of the reply; and when the app that opens it is slow to start and macOS stops waiting for it
+it, say) says why in a toast in the main window, not in the middle of the reply, and beside the
+link in a window that shows a session as a card; and when the app that opens it is slow to start and macOS stops waiting for it
 (a busy Mac, a big app), it says that the app didn't answer in time and the file may still open,
 which it usually does. A prompt shows the images you sent with it in place, whether you sent them from
 Codealong, pasted them into the session's terminal or attached them in the Claude or Codex app;

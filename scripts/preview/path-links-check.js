@@ -86,10 +86,11 @@
       linkTo(FOLDER).click();
       check('a folder opens as the Finder shows it', (last('open_file') || {}).path === FOLDER, JSON.stringify(last('open_file')));
       linkTo(CLEARED).click();
-      return until(function () { return q('.ca-md-file-why', reply()); }, 3000);
+      return until(function () { var t = q('.ca-toast:not(.is-busy)'); return t && /cleared\.md/.test(t.textContent) ? t : null; }, 3000, 'the toast');
     })
-    .then(function (why) {
-      check('one that’s gone since says so in place', why.textContent === 'cleared.md isn’t on this machine any more.', why.textContent);
+    .then(function (toast) {
+      check('one that’s gone since says so in a toast', toast.textContent === 'cleared.md isn’t on this machine any more.', toast.textContent);
+      check('and not in the reply, around the name', !q('.ca-md-file-why', reply()), (q('.ca-md-file-why', reply()) || {}).textContent);
       return menuOf(linkTo(STEPS));
     })
     .then(function (labels) {

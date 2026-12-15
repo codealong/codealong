@@ -52,8 +52,10 @@ function PanelHost({ lanes, panel }: { lanes: Lane[]; panel: SessionPanelProps }
   return <SessionPanel {...panel} />;
 }
 
-function renderPanel(lanes: Lane[], panel: SessionPanelProps): HTMLDivElement {
+/** `answers` says what the engine answers besides, before the panel first asks. */
+function renderPanel(lanes: Lane[], panel: SessionPanelProps, answers?: () => void): HTMLDivElement {
   setupEngine();
+  answers?.();
   const el = document.body.appendChild(document.createElement('div'));
   const root = createRoot(el);
   act(() => root.render(<PanelHost lanes={lanes} panel={panel} />));
@@ -146,5 +148,31 @@ describe('SessionPanel for a bot', () => {
     act(() => run!.click());
     await settle();
     expect(engine.sent('run_command')).toEqual([expect.objectContaining({ key: session.key, folder: '/r/kestrel', text: 'echo hi', block: true })]);
+  });
+});
+
+describe('SessionPanel in a card', () => {
+  // A card's report goes to the bar's pill for its session (cardHost.ts), which a kept session's
+  // window or a hidden bar leaves unseen: a file that won't open says so beside it there.
+  it('says why a file in its conversation won’t open beside the file, not to the card’s report', async () => {
+    const PLAN = '/Users/me/projects/northwind/plan.pdf';
+    const session = fx.session({ key: 'claude:claude:card-files', account: 'claude', status: 'idle', live: true });
+    const lane = fx.lane({ id: '/r/app', path: '/r/app', sessions: [session] });
+    const reported: string[] = [];
+    const el = renderPanel([lane], { lane, session, apps: fx.board().apps, now: fx.NOW, onOpen: () => {}, variant: 'card', report: { error: (m) => reported.push(m), info: () => {} } }, () => {
+      engine.answer('path_kinds', (args: Record<string, unknown>) => (args.paths as string[]).map((p) => (p === PLAN ? 'file' : null)));
+      engine.answer('session_page', () => ({ items: [{ kind: 'agent', text: `The plan is in [plan.pdf](<${PLAN}>).`, at: fx.NOW - 60_000 }], before: null, after: 0, key: session.key }));
+      engine.answer('open_file', () => {
+        throw new Error('plan.pdf isn’t on this machine any more.');
+      });
+    });
+    await settle();
+    await settle();
+    const link = [...el.querySelectorAll<HTMLAnchorElement>('a.ca-md-a')].find((a) => a.textContent === 'plan.pdf');
+    expect(link).toBeDefined();
+    act(() => link?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    await settle();
+    expect(el.querySelector('.ca-md-file-why')?.textContent).toBe('plan.pdf isn’t on this machine any more.');
+    expect(reported).toEqual([]);
   });
 });

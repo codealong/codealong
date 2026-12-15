@@ -22,8 +22,8 @@ export const FileTerminalSession = createContext<string | null>(null);
  *  terminal app, an optional in-app `preview` when given, and its path (menus.ts `fileMenu`), and
  *  on a picture shown in place (`pictureMenu`) Copy image too. What goes wrong (a file in a
  *  scratch folder is often gone by the time you look) is said as the window says it, a toast in
- *  the main window (report.ts `WindowReport`), and beside the file (`why`) only where no window
- *  gave a way: said in place, it ran into the agent's own sentence around the name. */
+ *  the main window (report.ts `WindowReport`), and beside the file (`why`) where no window gave
+ *  a way: said in place in the main window, it ran into the agent's own sentence around the name. */
 export function useFileActions({ path, line }: PathAt, kind: PathKind, preview?: () => void) {
   const [why, setWhy] = useState<string | null>(null);
   const sessionKey = useContext(FileTerminalSession);
