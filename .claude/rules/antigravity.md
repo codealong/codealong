@@ -201,7 +201,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`.
   read as working, at the time of each read, until its rows were read whatever their time
   while a process holds them (1.5.12, 2026-11-19): `antigravity/mod.rs` (`Reader::reread`),
   `antigravity/transcript.rs` (`started`), `board/sessions.rs` (`antigravity_session`).
-- Every `agy` that starts, print runs too (Codealong's usage read every couple of minutes among
+- Every `agy` that starts, print runs too (Codealong's usage read every 5 minutes among
   them), writes every conversation it doesn't run itself back to the command line's table as
   idle (`IDLE`, `not_fully_idle` 0; "summary store: starting background reconciliation
   (trigger=startup)" in its log), the rest of the row from its own copy,

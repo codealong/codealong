@@ -642,7 +642,7 @@ when it lifts (an Antigravity quota, say), the button is **Snooze until it has r
 menu's first line Until it has room): it's back as soon as Codealong sees the account has room
 again, which can be before the limit lifts. For a Claude Code account, that's its usage reading
 room (a limit reset used) or its extra usage on again (credits bought, or the spend limit
-raised), read every couple of minutes; for any account, another of its sessions on this Mac
+raised), read every 5 minutes; for any account, another of its sessions on this Mac
 getting a turn through. It's back when the limit lifts at the latest, or a month after the
 refusal where it says no time. While it's snoozed so, it says until it has room in place of a
 time (Room on its row).
@@ -6146,14 +6146,15 @@ did came to, with its Undo, or what's still under way) is a line in the bar over
 chips' row, beside its buttons: the chips stay as they are under it, its words are all there over
 it on hover, and it stays while the pointer is on it. A read
 that fails keeps the last numbers, dimmed, with why on hover, and they outlast a relaunch (those of
-the last hour). With no numbers to keep the chip says why it has none: *Rate limited* when Claude
+the last hour). When Claude only turned the read away for asking too often, numbers read in the
+last 20 minutes stay as they are, undimmed. With no numbers to keep the chip says why it has none: *Rate limited* when Claude
 turned the read away, which clears when it's read again a few minutes later. An account whose
 sign-in is missing or turned down says **Sign in**, which opens a terminal that signs it in
 ([Signed out](#signed-out)); Auto and routing groups pass over it meanwhile, and once it signs in
 its limits are read again straight away. Antigravity's are its weekly
 limits for each group of models (Gemini; Claude and GPT), read through its command line, `agy`,
-every couple of minutes; with only the app installed it has none to show. Cursor's are its monthly
-limits, asked of Cursor every couple of minutes with the account's sign-in, the command line's or
+every 5 minutes; with only the app installed it has none to show. Cursor's are its monthly
+limits, asked of Cursor every 5 minutes with the account's sign-in, the command line's or
 the app's (Cursor 3.30 and later can keep the app's encrypted, which Codealong can't use: with only
 that, the chip says to run `cursor-agent login`, which **Sign in** runs, and with no `cursor-agent`
 installed it has no limits to show): on a plan that spills over
@@ -6287,7 +6288,7 @@ to a second computer can still count on both.
 
 What was paid is what Codealong knows of: each account's plan, `monthly` in config.toml (Settings ›
 Accounts, *It pays*), counted a day's share of its month at a time; Claude's extra usage, as its
-usage endpoint reports this month's (read with the limits, every 2 minutes); what OpenCode or
+usage endpoint reports this month's (read with the limits, every 5 minutes); what OpenCode or
 Aside recorded a call cost, which is what your provider charged; and an account that pays by the token
 (`per_token = true`, an API key) at API prices. An account with none of those adds nothing to
 Paid.
