@@ -1,8 +1,9 @@
-// A todo's description: text with attachments in it. It reads as text, with images shown in
-// place and other files as chips; click it to edit the text, where an image is an
-// `![image](images/…)` line and a file a `[name](files/…)` line. Paste files or a screenshot, drop
-// them from the Finder, or pick them with Attach, and they go in at the cursor. Changes save as
-// you type.
+// A todo's description: text with attachments in it. It reads as Markdown, drawn as the prompt it
+// starts a session with is in that session's conversation (Markdown.tsx `written`): headings,
+// lists and code as such, its lines as typed, images in place and other files as chips. Click it
+// to edit the text, where an image is an `![image](images/…)` line and a file a `[name](files/…)`
+// line. Paste files or a screenshot, drop them from the Finder, or pick them with Attach, and they
+// go in at the cursor. Changes save as you type.
 
 import { createContext, Fragment, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { copyImage, imageUrl, openAttachment, openUrl } from '../api';
@@ -13,6 +14,7 @@ import { attachmentsIn, inlines, insertAttachments, pieces, withoutAttachment } 
 import { prLabel, prRefOf } from '../prLinks';
 import type { Attachment } from '../types';
 import { FileWhy } from './fileActions';
+import { Markdown } from './Markdown';
 import { cx, Icon } from './primitives';
 import { PrLink } from './PrLink';
 import { errorText } from '../report';
@@ -175,7 +177,8 @@ export function KeptImage({ name, alt }: { name: string; alt: string }) {
   );
 }
 
-/** A description as it reads: paragraphs with their links and files, and images. */
+/** Text as plain paragraphs with their links and files, and images: what Codealong sends a session
+ *  by itself, in its conversation (ThreadRows.tsx). A todo's description is Markdown. */
 export function DescriptionView({ text }: { text: string }) {
   return (
     <>
@@ -330,7 +333,12 @@ export function DescriptionEditor({ value, onSave, onError }: DescriptionEditorP
           role="button"
           tabIndex={0}
           title="Click to edit"
-          onClick={startEditing}
+          onClick={(e) => {
+            // Its words can be selected to copy: letting go of a selection isn't a click to edit.
+            const selected = window.getSelection();
+            if (selected && !selected.isCollapsed && e.currentTarget.contains(selected.anchorNode)) return;
+            startEditing();
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();
@@ -339,7 +347,7 @@ export function DescriptionEditor({ value, onSave, onError }: DescriptionEditorP
             }
           }}
         >
-          {value.trim() ? <DescriptionView text={value} /> : <span>Add a description. Paste or drop screenshots and files here.</span>}
+          {value.trim() ? <Markdown text={value} written /> : <span>Add a description. Paste or drop screenshots and files here.</span>}
         </div>
       )}
       <div className="ca-desc-foot">

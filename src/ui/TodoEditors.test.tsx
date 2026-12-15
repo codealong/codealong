@@ -41,3 +41,30 @@ it.each(['title', 'description'])('a focused todo %s leaves phone changes alone 
     act(() => root.unmount());
   }
 });
+
+it('draws a todo description as Markdown, kept as typed, and a selection in it isn’t a click to edit', () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const root = createRoot(document.body.appendChild(document.createElement('div')));
+  const text = ['## Problem', 'The `graphql-env.d.ts` files conflict.', 'Every time.', '', '## Done when', '- It merges cleanly', '- **Typecheck** passes'].join('\n');
+  try {
+    act(() => root.render(<DescriptionEditor value={text} onSave={vi.fn()} onError={vi.fn()} />));
+    const view = document.querySelector<HTMLElement>('.ca-desc-view')!;
+    expect([...view.querySelectorAll('.ca-md-h')].map((h) => h.textContent)).toEqual(['Problem', 'Done when']);
+    expect([...view.querySelectorAll('li')].map((li) => li.textContent)).toEqual(['It merges cleanly', 'Typecheck passes']);
+    expect(view.querySelector('code')?.textContent).toBe('graphql-env.d.ts');
+    expect(view.querySelector('strong')?.textContent).toBe('Typecheck');
+    expect(view.textContent).not.toMatch(/##|\*\*|`/);
+    // Its lines stay as typed, as a prompt's do.
+    expect(view.querySelector('.ca-md.is-written')).not.toBeNull();
+
+    const words = view.querySelector('code')!.firstChild!;
+    act(() => window.getSelection()!.setBaseAndExtent(words, 0, words, 8));
+    act(() => view.click());
+    expect(document.querySelector('textarea')).toBeNull();
+    act(() => window.getSelection()!.removeAllRanges());
+    act(() => view.click());
+    expect(document.querySelector('textarea')).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+  }
+});

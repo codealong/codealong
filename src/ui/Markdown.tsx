@@ -702,7 +702,7 @@ function drawItem(item: Block[], j: number): ReactNode {
 }
 
 /** A paragraph. One with images in it (kept or local) shows its words and images one under
- *  another, as a description does (DescriptionEditor.tsx `DescriptionView`), rather than an image
+ *  another, as Codealong's own messages do (DescriptionEditor.tsx `DescriptionView`), rather than an image
  *  pressed against the line above it. */
 function paragraph(text: string, key: number): ReactNode {
   const nodes = inline(text);

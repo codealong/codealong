@@ -2500,7 +2500,9 @@ inside their app: yours (`[apps] editor`) when it's one of them, else the first 
 ### Todo
 
 Work you mean to hand an agent. Each todo has a title, a description that can hold screenshots and
-any other files (paste, drop or attach them; files copied in the Finder paste too), colored labels,
+any other files (paste, drop or attach them; files copied in the Finder paste too) and reads as
+Markdown, as it will as the prompt that starts its session (its headings, lists, code and bold drawn
+as such, its lines kept as typed; click it to edit the text, or select its words to copy), colored labels,
 and a status: Todo, In progress (an agent is on it) or Done. The list has In progress, In review,
 Ready, Waiting and Done, or, sorted by when they were added (Sort, in View over the list), the ones not
 done under the day each was added, the newest first, with Done still last; your order is kept
