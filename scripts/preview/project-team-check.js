@@ -9,6 +9,10 @@
   check('Team in the sidebar with the global toolbar intact', !!button('Team') && !!q('.ca-search') && !!q('.ca-win-bar-end .ca-barplace') && !q('.ca-team-toggle') && !!q('.ca-win-body.is-boardless .ca-team'));
   check('one room per person', all('.ca-team-chat').length === 3 && !button('Laptop'));
   check('only the root in the channel', !q('.ca-team-messages').textContent.includes('add a test'));
+  check('threads with unseen replies are marked', q('.ca-team-replies').textContent.includes('Unread'));
+  var draft = q('.ca-team-main textarea');
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(draft, 'Keep this');
+  draft.dispatchEvent(new Event('input', {bubbles: true}));
   q('.ca-team-replies').click();
   await waitFor('.ca-team-detail textarea');
   check('replies in the thread panel', q('.ca-team-detail').textContent.includes('add a test'));
@@ -22,6 +26,14 @@
   q('.ca-team-detail .ca-team-attachment').click();
   await waitFor('.ca-team-detail .ca-team-transcript');
   check('linked session beside channel', q('.ca-team-main h2').textContent.includes('general') && q('.ca-team-detail').textContent.includes('Read only'));
+  var comment = q('.ca-team-detail textarea');
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(comment, 'Local comment');
+  comment.dispatchEvent(new Event('input', {bubbles: true}));
+  q('.ca-team-detail [aria-label="Reply"]').click();
+  await waitFor('.ca-team-context[hidden]');
+  q('.ca-team-detail [aria-label="Close panel"]').click();
+  await waitFor('.ca-team-context:not([hidden])');
+  check('replying beside a channel preserves both drafts', q('.ca-team-main textarea').value === 'Keep this' && q('.ca-team-detail textarea').value === 'Local comment');
   button('Threads').click();
   await waitFor('.ca-team-result');
   q('.ca-team-result').click();
@@ -43,6 +55,7 @@
   await waitFor(function () { return !button('Send').disabled; });
   box.focus();
   var received = Object.assign({}, window.teamFixture.messages[0], { id: 'inbound' });
+  window.teamRead = false;
   window.teamFixture.messages.push(received);
   window.teamFixture.unread.push(received.id);
   await waitFor(function () { return window.teamRead; });

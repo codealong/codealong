@@ -22,13 +22,18 @@ export function TeamRoom(props: RoomProps) {
   const groups = threadsOf(v);
   const [saved, setSaved] = useStored('codealong.team-saved.' + v.room, strings, [] as string[]);
   const save = (id: string) => setSaved((ids) => ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
-  const reply = (m: TeamMessage) => open(locationOf(v, m), m.id, true);
+  const child = props.place.sideReply && groups.byId.get(props.place.sideReply);
+  const reply = (m: TeamMessage) => {
+    const topic = locationOf(v, m);
+    if (detail && detail !== 'members' && topicKey(topic) === topicKey(detail)) props.detail(detail, m.id);
+    else open(topic, m.id, true);
+  };
   const room: Room = { ...props, saved, save, groups, reply };
   const group = message ? groups.byId.get(message) : undefined;
   const thread = group && typeof to !== 'string' && topicKey(locationOf(v, group.root)) === topicKey(to) &&
     (props.place.thread || message !== group.root.id) ? group : undefined;
   const side = detail || thread;
-  const close = () => detail ? props.detail() : open(to);
+  const close = () => child ? props.detail(detail) : detail ? props.detail() : open(to);
   return <div className="ca-team-layout">
     <div className="ca-team-main">
       <Heading {...room} />
@@ -38,12 +43,15 @@ export function TeamRoom(props: RoomProps) {
     </div>
     {side && <aside className="ca-team-detail">
       <header className="ca-team-head">
-        <h2>{detail === 'members' ? 'Members & sharing' : detail ? topicLabel(v, detail) : 'Thread'}</h2>
+        <h2>{detail === 'members' ? 'Members & sharing' : detail && !child ? topicLabel(v, detail) : 'Thread'}</h2>
         {!detail && typeof to !== 'string' && <span>{topicLabel(v, to)}</span>}
         <Button className="ca-team-end" size="sm" variant="ghost" icon="x" title="Close panel" aria-label="Close panel" onClick={close} />
       </header>
       {detail === 'members' ? <TeamMembers {...room} /> :
-        detail ? <TeamThread key={'work' + topicKey(detail)} {...room} topic={detail} /> :
+        detail ? <>
+          <div className="ca-team-context" hidden={!!child}><TeamThread key={'work' + topicKey(detail)} {...room} topic={detail} /></div>
+          {child && <TeamThread key={'thread' + child.root.id} {...room} topic={detail} thread={child} />}
+        </> :
         thread && typeof to !== 'string' && <TeamThread key={'thread' + thread.root.id} {...room} topic={to} thread={thread} focus={message} />}
     </aside>}
   </div>;

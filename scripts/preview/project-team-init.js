@@ -40,7 +40,7 @@
   message('followup', 'two', general, 'I’ll check the receipt number too.', null);
   view.messages.at(-1).post.reply = 'question';
   message('update', 'one', general, 'The invoice change is ready to review.', null);
-  view.unread = ['private'];
+  view.unread = ['private', 'answer'];
   window.teamFixture = view;
   mockInvoke({
     team_view: function () { return JSON.parse(JSON.stringify(view)); },
