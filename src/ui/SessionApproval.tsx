@@ -11,12 +11,13 @@ import { REPLY_CHORDS } from '../menus';
 import { chordPressed, held } from '../platform';
 import { askedOf, calledOf, foldQuestions, showCall, useQuestionsFolded } from '../questionsBox';
 import { errorText } from '../report';
+import { plainOf } from '../threadFind';
 import type { AnswerResult, Answers, HeldMessage, Pending, Question, Session, Suggestions } from '../types';
 import { CodeBlock } from './CopyButton';
 import { ImagesFrom } from './DescriptionEditor';
 import { dialogUp } from './focusTrap';
 import { HeldMessages, useHeldMessages } from './HeldMessages';
-import { Markdown } from './Markdown';
+import { Markdown, MarkdownLine } from './Markdown';
 import { Button, cx, Icon, Rich } from './primitives';
 import { editingText, FoldQuestions, givenBack, QuestionList, QuestionSteps, stillOffered, useQuestionDraftSync, useQuestionPicks } from './QuestionList';
 import { boundedSet } from './replyWays';
@@ -650,9 +651,9 @@ function Plan({ session, text }: { session: Session; text: string }) {
 function FoldedQuestions({ question, more, held = 0, onFold }: { question: string; more: number; held?: number; onFold: (on: boolean) => void }) {
   return (
     <div className="ca-approval-head">
-      <button type="button" className="ca-approval-folded" title={question} onClick={() => onFold(false)}>
+      <button type="button" className="ca-approval-folded" title={plainOf(question)} onClick={() => onFold(false)}>
         <span className="ca-approval-folded-text">
-          <Rich text={question} now={0} />
+          <MarkdownLine text={question} />
         </span>
         {more > 0 && <span className="ca-approval-folded-more">+{more} more</span>}
         {held > 0 && <span className="ca-approval-folded-more">{held} held</span>}

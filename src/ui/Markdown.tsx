@@ -444,6 +444,14 @@ export function inline(text: string, links = true): ReactNode[] {
   return out;
 }
 
+/** Markdown cut to one line of a label (a question in the row that opens it, a folded box): its
+ *  marks drawn, its links only their words, since the line is a button or reads as one, and its
+ *  lines run together without their heading and quote marks. A tooltip for it is `plainOf`
+ *  (threadFind.ts). */
+export function MarkdownLine({ text }: { text: string }) {
+  return <>{inline(text.replace(/^ {0,3}(?:#{1,6}|>+)\s+/gm, '').replace(/\s*\n\s*/g, ' '), false)}</>;
+}
+
 /** Where a follow-up Codex offers goes when it's clicked: into the box of the session whose
  *  conversation shows it (SessionThread.tsx). Elsewhere a follow-up is its words. */
 export const FollowUpContext = createContext<((prompt: string) => void) | null>(null);

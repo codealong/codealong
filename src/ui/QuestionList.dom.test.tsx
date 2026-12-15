@@ -7,6 +7,7 @@ import type { Pending, Question, Session, TranscriptItem } from '../types';
 import { RewindDialog } from './EditFrom';
 import { QuestionList, QuestionSteps, useQuestionPicks } from './QuestionList';
 import { Approval } from './SessionApproval';
+import { Said, ToolLine } from './ThreadRows';
 
 let root: Root | null = null;
 let host: HTMLDivElement | null = null;
@@ -44,6 +45,34 @@ describe('a question’s words', () => {
     expect([...text.querySelectorAll('li')].map((li) => li.textContent)).toEqual(['the account pane', 'the keys pane']);
     expect(text.querySelector('strong')?.textContent).toBe('settings');
     expect(text.querySelector('a.ca-md-a')?.getAttribute('href')).toBe('https://example.com/mocks/northwind');
+  });
+
+  // A question without a header is named by its words: in the call's line, one line of them with
+  // their marks drawn and links only words (the line is a button), and in your answers, all of
+  // them as the box drew them. Both showed the marks as written (2026-12-15).
+  const deploy: Question = {
+    question: 'Include [#42](https://github.com/northwind/app/pull/42) in the deploy? It’s the **only pending change**.\n\nIt adds the `campaigns` table.',
+    options: [{ label: 'Include it' }, { label: 'Leave it' }],
+  };
+
+  it('are one line in the call that asked them, and Markdown in your answers', () => {
+    const el = mount(
+      <>
+        <ToolLine item={{ at: 1, kind: 'tool', text: 'AskUserQuestion', cursor: 1, n: 0, failed: false, id: 'q-deploy', questions: [deploy] }} state="done" />
+        <Said item={{ at: 2, kind: 'result', text: '', cursor: 2, n: 0, failed: false, id: 'q-deploy', answers: { [deploy.question]: ['Include it'] } }} asked={[deploy]} now={0} who="You" />
+      </>,
+    );
+    const line = el.querySelector('.ca-thread-toollabel')!;
+    expect(line.textContent).toBe('Asks you · Include #42 in the deploy? It’s the only pending change. It adds the campaigns table.');
+    expect(line.querySelector('strong')?.textContent).toBe('only pending change');
+    expect(line.querySelector('code')?.textContent).toBe('campaigns');
+    expect(line.querySelector('a')).toBeNull();
+    const asked = el.querySelector('.ca-thread-answers .ca-thread-asked.is-question')!;
+    expect(asked.querySelectorAll(':scope > p')).toHaveLength(2);
+    expect(asked.querySelector('strong')?.textContent).toBe('only pending change');
+    expect(asked.textContent).not.toContain('**');
+    expect(asked.textContent).not.toContain('](');
+    expect(el.querySelector('.ca-thread-answers .ca-thread-answer')?.textContent).toBe('Include it');
   });
 });
 
