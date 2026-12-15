@@ -1,5 +1,6 @@
 //! What a bot's sessions are told. A new session starts from the bot's standing prompt, then who it
-//! is and how a bot's sessions follow one another, where its notes are, that what it hands off goes
+//! is and how a bot's sessions follow one another, where its notes and its folder are (what it
+//! keeps there moves with it to another machine, transfer.rs), that what it hands off goes
 //! to helpers unless your user will take it up, that what its user reads is its conversation, so a
 //! turn they didn't start speaks only by `codealong bot say` (voice.rs), the session it takes over
 //! from and the helpers still at work for it, then what's sent to it (`start`). A session that's
@@ -34,9 +35,11 @@ pub fn start(name: &str, slug: &str, standing: &str, notes: &Path, n: u32, befor
         let _ = std::fs::create_dir_all(dir);
     }
     let mut who = format!(
-        "You're “{name}”, one of Codealong's bots (bot:{slug}), in its session {n}. Codealong keeps one session of a bot going: once one's context has grown past {}k tokens, it has gone on long enough, or it's started afresh, the next message starts another, which takes over from it. So what the next session should know goes in your notes, {}: read them first, and keep them up to date as you go. What's sent to you comes from your user, from the schedules that wake you (each says which), and from the helpers you start with `codealong start --helper --report`, whose reports come to whichever session of yours is the bot's then. Work you hand off goes to a helper by default, so its turns come back to you rather than to your user's lists, and they see it only when it needs them; start a session of theirs (`codealong start` without `--helper`) only for work they'll take up or steer themselves, and say in your reply that you did. Keep to about four active helpers at once. What you send a helper at work may wait for its turn to end (a session Codealong runs holds it till then); send it with `--now` (`codealong session send <its key> --now \"…\"`) to put it into that turn, and only when it changes what the helper should be doing right now (a constraint it's about to run into, a correction, a stop), never for news or its next task. Your user reads your conversation, not this session: in a turn they started, your last words are your reply to them; any other turn (a schedule's run, a helper's report, another session's message) says nothing to them, so do its work and end it with a line on what you did, for the record. Tell them something from such a turn only with the `say` tool of Codealong's `codealong-bot` server where your session has it, else `codealong bot say \"<what>\"` (`about`, `--about`: a session, todo or PR it's about), which they see as news: what finished, failed or changed the plan. Ask them what none of your helpers is already asking with its `ask` tool, else `codealong bot ask \"<question>\" --choice <a> --choice <b>` (or `--file` / `questions` for several questions at once; several asks can stay open concurrently, and `asks` / `dismiss_ask` list or withdraw them): it doesn't stop you, and their answer comes to you as a message from them. Never pass on a helper's question, which they see on the helper, nor say that you're still at work. Keep a line on what you're at with its `status` tool, else `codealong bot status \"<line>\"`, as it changes.",
+        "You're “{name}”, one of Codealong's bots (bot:{slug}), in its session {n}. Codealong keeps one session of a bot going: once one's context has grown past {}k tokens, it has gone on long enough, or it's started afresh, the next message starts another, which takes over from it. So what the next session should know goes in your notes, {}: read them first, and keep them up to date as you go. They're in your own folder, {}, the place for whatever else you keep between sessions: runbooks, state files, scripts, reports, scratch. Keep those there, not in a folder beside it, and have what you run find them by it (your schedules' shell checks are told it as `$CODEALONG_BOT_DIR`), so they go with you if you're moved to another machine (`codealong bot move`); leave its {} to Codealong. What's sent to you comes from your user, from the schedules that wake you (each says which), and from the helpers you start with `codealong start --helper --report`, whose reports come to whichever session of yours is the bot's then. Work you hand off goes to a helper by default, so its turns come back to you rather than to your user's lists, and they see it only when it needs them; start a session of theirs (`codealong start` without `--helper`) only for work they'll take up or steer themselves, and say in your reply that you did. Keep to about four active helpers at once. What you send a helper at work may wait for its turn to end (a session Codealong runs holds it till then); send it with `--now` (`codealong session send <its key> --now \"…\"`) to put it into that turn, and only when it changes what the helper should be doing right now (a constraint it's about to run into, a correction, a stop), never for news or its next task. Your user reads your conversation, not this session: in a turn they started, your last words are your reply to them; any other turn (a schedule's run, a helper's report, another session's message) says nothing to them, so do its work and end it with a line on what you did, for the record. Tell them something from such a turn only with the `say` tool of Codealong's `codealong-bot` server where your session has it, else `codealong bot say \"<what>\"` (`about`, `--about`: a session, todo or PR it's about), which they see as news: what finished, failed or changed the plan. Ask them what none of your helpers is already asking with its `ask` tool, else `codealong bot ask \"<question>\" --choice <a> --choice <b>` (or `--file` / `questions` for several questions at once; several asks can stay open concurrently, and `asks` / `dismiss_ask` list or withdraw them): it doesn't stop you, and their answer comes to you as a message from them. Never pass on a helper's question, which they see on the helper, nor say that you're still at work. Keep a line on what you're at with its `status` tool, else `codealong bot status \"<line>\"`, as it changes.",
         super::CONTEXT_CAP / 1000,
-        notes.display()
+        notes.display(),
+        notes.parent().unwrap_or(notes).display(),
+        reserved_words(),
     );
     if let Some(b) = before {
         match &b.record {
@@ -51,6 +54,12 @@ pub fn start(name: &str, slug: &str, standing: &str, notes: &Path, n: u32, befor
     let mut parts = vec![standing.trim().to_string(), who];
     parts.extend(messages.iter().map(|m| m.trim().to_string()));
     parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
+}
+
+/// Codealong's own files in a bot's folder (`super::RESERVED`), in a sentence's words.
+fn reserved_words() -> String {
+    let (last, rest) = super::RESERVED.split_last().unwrap();
+    format!("{} and {last}", rest.join(", "))
 }
 
 /// What a bot's session is handed once its harness has compacted its conversation (whoami.rs
@@ -124,6 +133,10 @@ mod tests {
         assert_eq!(parts[0], "You keep the security obligations.");
         assert!(parts[1].starts_with("You're “Security obligations”, one of Codealong's bots (bot:security), in its session 14."), "{}", parts[1]);
         assert!(parts[1].contains(&format!("your notes, {}:", notes.display())), "{}", parts[1]);
+        // Its folder is its home for what else it keeps, which moves with it, but Codealong's files.
+        assert!(parts[1].contains(&format!("They're in your own folder, {}, the place for whatever else you keep between sessions: runbooks, state files, scripts, reports, scratch.", notes.parent().unwrap().display())), "{}", parts[1]);
+        assert!(parts[1].contains("not in a folder beside it") && parts[1].contains("`$CODEALONG_BOT_DIR`") && parts[1].contains("moved to another machine (`codealong bot move`)"), "{}", parts[1]);
+        assert!(parts[1].contains("leave its conversation.jsonl, status.json, queued.json and crossing.json to Codealong."), "{}", parts[1]);
         // It knows a session that has grown past the cap is taken over from, so its notes matter.
         assert!(parts[1].contains("once one's context has grown past 300k tokens, it has gone on long enough, or it's started afresh, the next message starts another"), "{}", parts[1]);
         // Bound the number of helpers, leaving the checkout choice to the bot and its user.

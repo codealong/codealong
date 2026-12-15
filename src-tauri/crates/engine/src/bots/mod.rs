@@ -92,13 +92,25 @@ pub fn path() -> PathBuf {
     support_dir().join("bots.json")
 }
 
-/// A bot's own folder: its notes, and what it keeps between sessions.
+/// A bot's own folder: its notes, and what it keeps between sessions (runbooks, state files,
+/// scripts, reports, scratch), which `bot move` carries to its new home with it (transfer.rs),
+/// all but Codealong's own files there (`RESERVED`).
 pub fn folder(id: &str) -> PathBuf {
     folder_in(&support_dir(), id)
 }
 
 pub(crate) fn folder_in(support: &std::path::Path, id: &str) -> PathBuf {
     folders_in(support).join(id)
+}
+
+/// The files of a bot's folder that are Codealong's, which the bot leaves be.
+pub(crate) use transfer::RESERVED;
+
+/// The folder of the bot a schedule wakes (`To::Bot`), which its shell checks are told as
+/// `CODEALONG_BOT_DIR` (runner.rs), so they name it on whichever machine is the bot's home.
+/// None for any other schedule, or one whose bot isn't named by an id (`b-…`, as saving it makes).
+pub(crate) fn dir_of_wake(support: &std::path::Path, s: &Schedule) -> Option<PathBuf> {
+    (s.run.to == To::Bot && transfer::safe_id(&s.run.bot, "b-")).then(|| folder_in(support, &s.run.bot))
 }
 
 /// The folder the bots' own folders are in.

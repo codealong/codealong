@@ -36,7 +36,7 @@ pub(super) fn wakes(dir: &Path, id: &str) -> Result<Vec<Schedule>> {
     Ok(schedules::load_in(dir)?.schedules.into_iter().filter(|s| s.run.to == To::Bot && s.run.bot == id).collect())
 }
 
-fn safe_id(s: &str, prefix: &str) -> bool {
+pub(super) fn safe_id(s: &str, prefix: &str) -> bool {
     s.starts_with(prefix) && s.len() > prefix.len() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
@@ -62,6 +62,15 @@ impl Offer {
         let scripts = wakes.iter().filter(|s| !s.only_if.is_empty() || matches!(s.when, When::Watch { .. })).count();
         if scripts > 0 {
             warnings.push(format!("{scripts} schedules run shell checks. Verify their tools and local paths on the new machine."));
+        }
+        // This machine's data folder is under its user's home, which another machine's may not be.
+        let here = dir.display().to_string();
+        let names_here = |text: &str| !here.is_empty() && text.contains(&here);
+        for s in wakes.iter().filter(|s| names_here(&s.only_if) || names_here(&s.run.prompt) || matches!(&s.when, When::Watch { command, .. } if names_here(command))) {
+            warnings.push(format!("“{}” names {here}, which is elsewhere on another machine. Its shell checks find the bot’s folder as $CODEALONG_BOT_DIR and their own as $CODEALONG_STATE_DIR; its message can say “your folder”.", s.name));
+        }
+        if names_here(&bot.prompt) {
+            warnings.push(format!("The standing prompt names {here}, which is elsewhere on another machine. Say “your folder” instead: each session is told where its folder is."));
         }
         if !item.dashboards.is_empty() {
             warnings.push("Dashboards stay on this machine. Reassign their keepers here.".into());
@@ -204,6 +213,11 @@ pub(super) struct Bundle {
     entries: Vec<voice::Entry>,
     status: Option<voice::StatusLine>,
     files: BTreeMap<String, String>,
+    /// The files of `files` their owner may run (a script in `bots/<id>/bin/`), which are written
+    /// so again. None from a machine before it was carried: every file then comes as 0600. Left
+    /// out when empty, so a bundle without one is the bytes (and the digest, home.rs `accept`) it was.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    executable: BTreeSet<String>,
     face: Option<(String, String)>,
     pub helpers: BTreeMap<String, i64>,
 }
@@ -247,38 +261,132 @@ fn history(runs: &mut Runs, bot: &str, paused: bool, from: &str, to: &str, now: 
 // Only ordinary files below this bot and its schedules travel. Never follow a link to another
 // folder on either machine. The peer frame also has to leave room for JSON and the envelope.
 const MAX: usize = 24 * 1024 * 1024;
+/// What the files in those folders may come to: base64 makes four bytes of every three.
+const FILES_MAX: u64 = (MAX / 4 * 3) as u64;
 
 fn segment(s: &str) -> bool {
     !s.is_empty() && s != "." && s != ".." && !s.contains(['/', '\\', ':', '\0']) && !s.ends_with([' ', '.'])
 }
 
+/// The files of a bot's folder that are Codealong's, which the bundle carries in its own fields
+/// (`entries`, `status`) or which stay behind. Its notes, `notes.md`, are the bot's to write and
+/// travel as its other files do.
+pub(crate) const RESERVED: [&str; 4] = ["conversation.jsonl", "status.json", "queued.json", "crossing.json"];
+
 fn reserved(key: &str) -> bool {
-    key.starts_with("bots/") && key.matches('/').count() == 2 && matches!(key.rsplit('/').next().unwrap().to_ascii_lowercase().as_str(), "conversation.jsonl" | "status.json" | "queued.json" | "crossing.json")
+    key.starts_with("bots/") && key.matches('/').count() == 2 && RESERVED.contains(&key.rsplit('/').next().unwrap().to_ascii_lowercase().as_str())
 }
 
-fn collect(root: &Path, name: &str, files: &mut BTreeMap<String, String>, left: &mut usize) -> Result<()> {
+/// Left where they are: a lock, a file half-written (store.rs writes `<file>.<pid>.<n>.tmp` and
+/// renames it), and the Finder's `.DS_Store`, which says only how a window on the folder looked.
+fn left_out(name: &str) -> bool {
+    name.ends_with(".lock") || name.ends_with(".tmp") || name == ".DS_Store"
+}
+
+/// Each ordinary file below `name` in `root` that a move carries, by its key (`bots/<id>/…`),
+/// handed to `visit` with its metadata. A link, a special file or a name the other machine
+/// couldn't write stops the move, named, so it can be put right.
+fn walk(root: &Path, name: &str, visit: &mut impl FnMut(String, &fs::Metadata) -> Result<()>) -> Result<()> {
     let path = root.join(name);
-    ensure!(!path.is_symlink() && !path.parent().unwrap().is_symlink(), "Cannot transfer a linked state folder.");
+    ensure!(!path.is_symlink() && !path.parent().unwrap().is_symlink(), "{} is a link, which a move doesn’t follow.", util::tilde(&path));
     if !path.try_exists()? { return Ok(()) }
-    ensure!(fs::symlink_metadata(&path)?.is_dir(), "{} isn’t a regular folder.", path.display());
-    for entry in fs::read_dir(path)? {
+    ensure!(fs::symlink_metadata(&path)?.is_dir(), "{} isn’t a regular folder.", util::tilde(&path));
+    for entry in fs::read_dir(&path)? {
         let entry = entry?;
-        let part = entry.file_name().into_string().map_err(|_| anyhow!("A state file has an unreadable name."))?;
-        ensure!(segment(&part), "Invalid state file name.");
-        if part.ends_with(".lock") || part.ends_with(".tmp") { continue }
+        let part = entry.file_name().into_string().map_err(|_| anyhow!("A file in {} has a name that isn’t text. Rename it to move the bot.", util::tilde(&path)))?;
         let key = format!("{name}/{part}");
-        if entry.file_type()?.is_dir() {
-            collect(root, &key, files, left)?;
+        ensure!(segment(&part), "{} has a name another machine can’t take. Rename it to move the bot.", util::tilde(&root.join(&key)));
+        if left_out(&part) { continue }
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            walk(root, &key, visit)?;
             continue;
         }
-        ensure!(entry.file_type()?.is_file(), "Cannot move a link or special file: {key}");
+        ensure!(kind.is_file(), "{} is a link or a special file, which a move doesn’t carry. Replace it with the file itself, or remove it, to move the bot.", util::tilde(&root.join(&key)));
         if reserved(&key) { continue }
-        ensure!(entry.metadata()?.len() <= *left as u64, "Bot files exceed the transfer limit.");
-        let data = BASE64.encode(&fs::read(entry.path())?);
-        *left = left.checked_sub(data.len()).ok_or_else(|| anyhow!("Bot files exceed the transfer limit."))?;
-        files.insert(key, data);
+        visit(key, &entry.metadata()?)?;
     }
     Ok(())
+}
+
+/// Whether its owner may run a file. Windows keeps no such bit, so none is there.
+fn runs(meta: &fs::Metadata) -> bool {
+    crate::os::files::mode_of(meta) & 0o100 != 0
+}
+
+fn collect(root: &Path, name: &str, files: &mut BTreeMap<String, String>, executable: &mut BTreeSet<String>, left: &mut usize) -> Result<()> {
+    walk(root, name, &mut |key, meta| {
+        let over = || anyhow!("The bot’s files grew past the {} a move carries while it was packed. Preview the move again.", size_words(FILES_MAX));
+        if meta.len() > *left as u64 { return Err(over()) }
+        let data = BASE64.encode(&fs::read(root.join(&key))?);
+        *left = left.checked_sub(data.len()).ok_or_else(over)?;
+        if runs(meta) { executable.insert(key.clone()); }
+        files.insert(key, data);
+        Ok(())
+    })
+}
+
+/// What a move would carry of the files in a bot's folder and its wake schedules' folders: how
+/// many, how much, and the largest, which a preview names when they're near the limit or past it.
+#[derive(Debug, Default)]
+pub(super) struct Survey {
+    pub files: usize,
+    pub bytes: u64,
+    encoded: u64,
+    largest: Vec<(String, u64)>,
+}
+
+impl Survey {
+    pub fn of(dir: &Path, ids: &BTreeSet<String>) -> Result<Self> {
+        let mut survey = Self::default();
+        for id in ids {
+            ensure!(safe_id(id, "b-") || safe_id(id, "s-"), "Invalid id.");
+            walk(dir, &root(id), &mut |key, meta| {
+                survey.files += 1;
+                survey.bytes += meta.len();
+                survey.encoded += meta.len().div_ceil(3) * 4;
+                survey.largest.push((key, meta.len()));
+                Ok(())
+            })?;
+        }
+        survey.largest.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        survey.largest.truncate(3);
+        Ok(survey)
+    }
+
+    /// `14 files, 3.4 MB`.
+    pub fn words(&self) -> String {
+        match self.files {
+            0 => "no files".into(),
+            1 => format!("1 file, {}", size_words(self.bytes)),
+            n => format!("{n} files, {}", size_words(self.bytes)),
+        }
+    }
+
+    fn largest(&self, dir: &Path) -> String {
+        self.largest.iter().map(|(key, n)| format!("{} ({})", util::tilde(&dir.join(key)), size_words(*n))).collect::<Vec<_>>().join(", ")
+    }
+
+    /// Why the files can't move: they come to more than a move carries.
+    pub fn too_big(&self, dir: &Path) -> Option<String> {
+        (self.encoded > MAX as u64).then(|| format!("The bot’s files come to {}, more than the {} a move carries. Make room in its folder first; the largest: {}.",
+            size_words(self.bytes), size_words(FILES_MAX), self.largest(dir)))
+    }
+
+    /// What to know of files that come to most of what a move carries, with the conversation too.
+    pub fn near(&self, dir: &Path) -> Option<String> {
+        (self.encoded > MAX as u64 / 4 * 3 && self.encoded <= MAX as u64).then(|| format!("The bot’s files come to {} of the {} a move carries, with its conversation besides. The largest: {}.",
+            size_words(self.bytes), size_words(FILES_MAX), self.largest(dir)))
+    }
+}
+
+/// A size in a few words: `120 bytes`, `56 KB`, `3.4 MB`, counted in 1024s.
+pub(super) fn size_words(bytes: u64) -> String {
+    match bytes {
+        n if n < 1024 => format!("{n} bytes"),
+        n if n < 1024 * 1024 => format!("{} KB", n.div_ceil(1024)),
+        n => format!("{} MB", format!("{:.1}", n as f64 / (1024.0 * 1024.0)).trim_end_matches(".0")),
+    }
 }
 
 fn root(id: &str) -> String {
@@ -317,11 +425,12 @@ impl Bundle {
         ensure!(!super::folder_in(dir, id).join("status.json").is_symlink(), "Cannot transfer a linked status file.");
         let mut status: Option<voice::StatusLine> = store::read(&super::folder_in(dir, id).join("status.json"), "a bot’s status")?;
         if let Some(s) = status.as_mut() { s.session = relative(&s.session, from, to); }
-        let mut files = BTreeMap::new();
+        if let Some(why) = Survey::of(dir, &ids)?.too_big(dir) { bail!("{why}"); }
+        let (mut files, mut executable) = (BTreeMap::new(), BTreeSet::new());
         let mut left = MAX;
         for key in &ids {
             ensure!(safe_id(key, "b-") || safe_id(key, "s-"), "Invalid id.");
-            collect(dir, &root(key), &mut files, &mut left)?;
+            collect(dir, &root(key), &mut files, &mut executable, &mut left)?;
         }
         let face = match item.face.as_ref().and_then(|f| f.picture.as_ref().map(|p| (p, &f.name))) {
             Some((picture, name)) => {
@@ -344,7 +453,7 @@ impl Bundle {
                 text: format!("These helpers were still working on the previous machine and will report here: {}", working.join(", ")),
                 by_hand: true, codealong: true, ..Default::default() });
         }
-        let bundle = Self { offer, entries, status, files, runs, face, helpers };
+        let bundle = Self { offer, entries, status, files, executable, runs, face, helpers };
         ensure!(serde_json::to_vec(&bundle)?.len() <= MAX, "The bot and its state exceed the 24 MiB transfer limit.");
         Ok(bundle)
     }
@@ -365,6 +474,7 @@ impl Bundle {
             ensure!(path.split('/').count() >= 3 && !reserved(path), "Reserved state file.");
             BASE64.decode(data.as_bytes())?;
         }
+        ensure!(self.executable.iter().all(|path| self.files.contains_key(path)), "Invalid state path.");
         if let Some((data, _)) = &self.face { ensure!(attachments::image_kind(&BASE64.decode(data.as_bytes())?).is_some(), "Invalid bot picture."); }
         Ok(())
     }
@@ -385,6 +495,7 @@ impl Bundle {
                 ensure!(!path.is_symlink(), "State path is a link: {name}");
             }
             store::write_private(&path, BASE64.decode(data.as_bytes())?)?;
+            if self.executable.contains(name) { crate::os::files::set_mode(&path, 0o700)?; }
         }
         let mut log = Vec::new();
         for e in &self.entries { serde_json::to_writer(&mut log, e)?; log.push(b'\n'); }
@@ -413,5 +524,84 @@ impl Bundle {
             Ok(())
         })?;
         Ok(face)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::scratch;
+
+    fn keys(dir: &Path, id: &str) -> Result<Vec<String>> {
+        let mut keys = Vec::new();
+        walk(dir, &root(id), &mut |key, _| { keys.push(key); Ok(()) })?;
+        keys.sort();
+        Ok(keys)
+    }
+
+    #[test]
+    fn a_walk_takes_every_folder_down_but_codealongs_own_files_and_the_finders() {
+        let dir = scratch("transfer-walk");
+        for name in ["notes.md", "runbook.md", "duties/ci/state.json", "bin/check.sh", "scratch/dump.txt", "conversation.jsonl", "status.json", "queued.json", "crossing.json",
+            ".DS_Store", "duties/.DS_Store", "notes.md.lock", "duties/ci/.state.json.12.0.tmp", "duties/conversation.jsonl"] {
+            store::write_private(&dir.join("bots/b-1").join(name), b"x").unwrap();
+        }
+        assert_eq!(keys(&dir, "b-1").unwrap(), ["bots/b-1/bin/check.sh", "bots/b-1/duties/ci/state.json", "bots/b-1/duties/conversation.jsonl", "bots/b-1/notes.md", "bots/b-1/runbook.md", "bots/b-1/scratch/dump.txt"],
+            "only the top folder's conversation.jsonl is Codealong's");
+        assert!(keys(&dir, "s-none").unwrap().is_empty(), "a folder that isn't there moves nothing");
+    }
+
+    #[test]
+    fn a_link_or_a_name_another_machine_cant_take_stops_a_move_and_is_named() {
+        let dir = scratch("transfer-link");
+        let home = dir.join("bots/b-1");
+        store::write_private(&home.join("notes.md"), b"x").unwrap();
+        crate::os::files::symlink(dir.join("elsewhere"), home.join("checkout")).unwrap();
+        let why = keys(&dir, "b-1").unwrap_err().to_string();
+        assert!(why.contains(&util::tilde(&home.join("checkout"))) && why.contains("a link or a special file"), "{why}");
+        assert!(Survey::of(&dir, &BTreeSet::from(["b-1".to_string()])).unwrap_err().to_string().contains("checkout"));
+        std::fs::remove_file(home.join("checkout")).unwrap();
+        store::write_private(&home.join("odd."), b"x").unwrap();
+        let why = keys(&dir, "b-1").unwrap_err().to_string();
+        assert!(why.contains(&util::tilde(&home.join("odd."))) && why.contains("Rename it"), "{why}");
+    }
+
+    #[test]
+    fn a_survey_counts_the_files_and_names_the_largest_near_and_past_the_limit() {
+        let dir = scratch("transfer-survey");
+        let sized = |name: &str, len: u64| {
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            // Only its length is read, so a sparse file stands in for a big one.
+            std::fs::File::create(&path).unwrap().set_len(len).unwrap();
+        };
+        sized("bots/b-1/notes.md", 1000);
+        sized("schedules/s-1/state", 48);
+        let ids = BTreeSet::from(["b-1".to_string(), "s-1".to_string()]);
+        let small = Survey::of(&dir, &ids).unwrap();
+        assert_eq!((small.files, small.bytes, small.words().as_str()), (2, 1048, "2 files, 2 KB"));
+        assert_eq!((small.too_big(&dir), small.near(&dir)), (None, None));
+        sized("bots/b-1/scratch/dump.json", 14 * 1024 * 1024);
+        let near = Survey::of(&dir, &ids).unwrap();
+        assert_eq!(near.too_big(&dir), None);
+        let said = near.near(&dir).unwrap();
+        assert!(said.starts_with("The bot’s files come to 14 MB of the 18 MB a move carries") && said.contains(&format!("{} (14 MB)", util::tilde(&dir.join("bots/b-1/scratch/dump.json")))), "{said}");
+        sized("bots/b-1/scratch/dump.json", 19 * 1024 * 1024);
+        let past = Survey::of(&dir, &ids).unwrap();
+        let said = past.too_big(&dir).unwrap();
+        assert!(said.starts_with("The bot’s files come to 19 MB, more than the 18 MB a move carries. Make room in its folder first; the largest: "), "{said}");
+        assert!(said.contains("dump.json (19 MB), ") && said.contains("notes.md (1000 bytes), ") && said.ends_with("state (48 bytes)."), "{said}");
+        assert_eq!(past.near(&dir), None);
+    }
+
+    #[test]
+    fn sizes_are_said_in_bytes_kilobytes_or_megabytes() {
+        assert_eq!(size_words(0), "0 bytes");
+        assert_eq!(size_words(1023), "1023 bytes");
+        assert_eq!(size_words(1025), "2 KB");
+        assert_eq!(size_words(3_565_158), "3.4 MB");
+        assert_eq!(size_words(FILES_MAX), "18 MB");
+        assert_eq!(Survey::default().words(), "no files");
+        assert_eq!(Survey { files: 1, bytes: 12, ..Survey::default() }.words(), "1 file, 12 bytes");
     }
 }

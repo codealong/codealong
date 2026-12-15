@@ -448,6 +448,11 @@ from Bot settings there, or preview the move in their own terminal with
 `codealong bot move <slug> --device "<name>" --dry-run`. Your user can cancel a pending move with
 `codealong bot move <slug> --cancel`. Only your user can request or cancel a move.
 The new session starts from the notes. Earlier sessions and uncommitted work stay where they are.
+A bot's own folder, `<dataDir>/bots/<bot-id>/` (`codealong bot notes <slug>` names it), moves with
+it whole, scripts still executable: keep everything a bot needs between sessions there (runbooks,
+a state file per duty, scripts, reports, scratch), never in a folder beside it, and have its wake
+schedules' `--watch` and `--only-if` commands find it as `$CODEALONG_BOT_DIR`, not by this machine's
+path. Its `conversation.jsonl`, `status.json`, `queued.json` and `crossing.json` are Codealong's.
 
 A bot is Codealong's way to coordinate ongoing or scheduled work under a name of its own (`bot:security`):
 a standing prompt, notes kept between its sessions, a conversation of its own apart from its sessions' records, and schedules that wake it (`codealong bot

@@ -110,7 +110,7 @@ pub(super) struct ScheduleOptions {
     /// At these times (see `schedule times`): `weekdays 9:00`, `every 2h`, `cron 0 9 * * 1-5`.
     #[arg(long, conflicts_with_all = ["watch", "on", "when_fired"])]
     pub(super) at: Option<String>,
-    /// When this command, run every --every through your login shell in the schedule's worktree, prints a line it hasn't printed before (each line is one thing, by its words, or a JSON object with an `id`, and `title`, `url`, `text`). Its first run only notes what's there. It's told `CODEALONG_SINCE` (its last good look, ISO 8601) and `CODEALONG_STATE_DIR` (a folder of its own). A command that fails looks less often until it works.
+    /// When this command, run every --every through your login shell in the schedule's worktree, prints a line it hasn't printed before (each line is one thing, by its words, or a JSON object with an `id`, and `title`, `url`, `text`). Its first run only notes what's there. It's told `CODEALONG_SINCE` (its last good look, ISO 8601) and `CODEALONG_STATE_DIR` (a folder of its own), and with --to-bot `CODEALONG_BOT_DIR` (the bot's folder). A command that fails looks less often until it works.
     #[arg(long, allow_hyphen_values = true, conflicts_with_all = ["on", "when_fired"])]
     pub(super) watch: Option<String>,
     /// How often its watch looks: `5m` (a new watch's), `1h`; at most once a minute.
@@ -152,7 +152,7 @@ pub(super) struct ScheduleOptions {
     /// Send each run to this session instead of starting one: its key, or `me` for the session running this command. From a bot's session, `me` is its bot, so a follow-up reaches whichever session the bot keeps going then.
     #[arg(long)]
     pub(super) to: Option<String>,
-    /// Wake this bot with each run (`codealong bot list`): its prompt goes to the bot's session, as what this schedule wants of it now, or starts one. The bot's own standing prompt, notes, account and folder are the bot's.
+    /// Wake this bot with each run (`codealong bot list`): its prompt goes to the bot's session, as what this schedule wants of it now, or starts one. The bot's own standing prompt, notes, account and folder are the bot's. Its --watch and --only-if commands are told `CODEALONG_BOT_DIR`, the bot's own folder (`bot notes` names it), to find what the bot keeps there wherever it's moved.
     #[arg(long, conflicts_with_all = ["to", "thread", "command", "fresh_after", "new_worktree", "account", "model", "effort", "place", "quiet", "notes", "allow_overlap"])]
     pub(super) to_bot: Option<String>,
     /// The worktree its sessions start in: a path, or `.` (a new schedule's).

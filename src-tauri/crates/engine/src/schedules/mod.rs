@@ -57,7 +57,8 @@ pub fn runs_path() -> PathBuf {
 }
 
 /// A schedule's own folder: where its watch keeps what it likes between checks
-/// (`CODEALONG_STATE_DIR`), and its notes between runs.
+/// (`CODEALONG_STATE_DIR`), and its notes between runs. One that wakes a bot is told the bot's
+/// folder as well (`CODEALONG_BOT_DIR`, `bots::dir_of_wake`).
 pub fn folder(id: &str) -> PathBuf {
     support_dir().join("schedules").join(id)
 }

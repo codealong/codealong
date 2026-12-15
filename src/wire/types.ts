@@ -1517,7 +1517,13 @@ export type BotEntryKind = "you" | "reply" | "post" | "turn" | "took-over" | "as
 
 export type BotHomeChoice = { bot: string, device: string, account: string | null, folder: string | null, commit: boolean, reviewed: string | null, };
 
-export type BotHomePlan = { name: string, count: number, current: string | null, account: string, folder: string, picked: string, accounts: Array<string>, folders: Array<[string, string]>, warnings: Array<string>, problem: string | null, pending: boolean, review: string, };
+export type BotHomePlan = { name: string, count: number, current: string | null, account: string, folder: string, picked: string, accounts: Array<string>, folders: Array<[string, string]>, warnings: Array<string>, problem: string | null, pending: boolean, review: string, 
+/**
+ * The files that move with it from its own folder and its wake schedules' folders, its notes
+ * among them (`transfer::Survey`): how many, how much, and both in a few words. The home
+ * machine says them (`survey`), not the destination.
+ */
+files: number, bytes: number, carried: string, };
 
 export type BotItem = { 
 /**

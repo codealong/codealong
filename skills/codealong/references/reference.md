@@ -1891,7 +1891,8 @@ Options:
           thing, by its words, or a JSON object with an `id`, and `title`, `url`,
           `text`). Its first run only notes what's there. It's told `CODEALONG_SINCE`
           (its last good look, ISO 8601) and `CODEALONG_STATE_DIR` (a folder of its
-          own). A command that fails looks less often until it works
+          own), and with --to-bot `CODEALONG_BOT_DIR` (the bot's folder). A command that
+          fails looks less often until it works
 
       --every <EVERY>
           How often its watch looks: `5m` (a new watch's), `1h`; at most once a minute
@@ -1954,7 +1955,9 @@ Options:
       --to-bot <TO_BOT>
           Wake this bot with each run (`codealong bot list`): its prompt goes to the
           bot's session, as what this schedule wants of it now, or starts one. The bot's
-          own standing prompt, notes, account and folder are the bot's
+          own standing prompt, notes, account and folder are the bot's. Its --watch and
+          --only-if commands are told `CODEALONG_BOT_DIR`, the bot's own folder (`bot
+          notes` names it), to find what the bot keeps there wherever it's moved
 
       --worktree <WORKTREE>
           The worktree its sessions start in: a path, or `.` (a new schedule's)
@@ -2091,7 +2094,8 @@ Options:
           thing, by its words, or a JSON object with an `id`, and `title`, `url`,
           `text`). Its first run only notes what's there. It's told `CODEALONG_SINCE`
           (its last good look, ISO 8601) and `CODEALONG_STATE_DIR` (a folder of its
-          own). A command that fails looks less often until it works
+          own), and with --to-bot `CODEALONG_BOT_DIR` (the bot's folder). A command that
+          fails looks less often until it works
 
       --every <EVERY>
           How often its watch looks: `5m` (a new watch's), `1h`; at most once a minute
@@ -2151,7 +2155,9 @@ Options:
       --to-bot <TO_BOT>
           Wake this bot with each run (`codealong bot list`): its prompt goes to the
           bot's session, as what this schedule wants of it now, or starts one. The bot's
-          own standing prompt, notes, account and folder are the bot's
+          own standing prompt, notes, account and folder are the bot's. Its --watch and
+          --only-if commands are told `CODEALONG_BOT_DIR`, the bot's own folder (`bot
+          notes` names it), to find what the bot keeps there wherever it's moved
 
       --worktree <WORKTREE>
           The worktree its sessions start in: a path, or `.` (a new schedule's)
@@ -2439,9 +2445,13 @@ Commands:
   show    One bot in full: its standing prompt, where its sessions start, the session it
           keeps going and the ones before it, the schedules that wake it, and what came
           of what was sent to it lately
-  move    Move this bot, its notes, conversation and wake schedules to another linked
-          computer. Run on its current home, from your own terminal. The current turn
-          finishes first. Use --dry-run to preview
+  move    Move this bot, its conversation and wake schedules to another linked computer,
+          with everything in its folder (`bot notes` names it: its notes, runbooks,
+          state files, scripts, scratch) and in its schedules' folders, scripts staying
+          executable. Run on its current home, from your own terminal. The current turn
+          finishes first. Use --dry-run to preview, which says how many files go and how
+          much; a link in those folders, or more than a move carries (18 MB of files),
+          stops it, named
   add     A new bot: an agent Codealong keeps going for your user under a name of its
           own (`bot:security`), one session at a time. Give it a name and a standing
           prompt (--prompt or --prompt-file): who it is, what it looks after and how,
@@ -2449,9 +2459,11 @@ Commands:
           you're in (--worktree for another, --chat for none), are quiet, and go on in
           one session that's compacted as it fills until its context grows past 300k
           tokens, when the next message starts another from its notes, as it does sooner
-          where --fresh-after says how long one goes on. Wake it with schedules
-          (`schedule add --to-bot <bot>`), or write to it (`bot send`). Made by an
-          agent, it's that agent's. Prints it
+          where --fresh-after says how long one goes on. It has a folder of its own for
+          its notes and whatever else it keeps (runbooks, state files, scripts, reports,
+          scratch), which moves with it (`bot move`). Wake it with schedules (`schedule
+          add --to-bot <bot>`), or write to it (`bot send`). Made by an agent, it's that
+          agent's. Prints it
   edit    Change a bot in place: it keeps its id, its sessions and its notes. Only
           what's given changes; a yes-or-no option is turned off with `=no`
           (`--quiet=no`). Prints it
@@ -2472,7 +2484,9 @@ Commands:
   attach  Put an existing session under a bot as its helper: its turns report to the bot
           as they finish, and it nests under the bot in Sessions. User-only (an agent
           can't adopt one of your sessions)
-  notes   Where a bot's notes are, and what they say
+  notes   Where a bot's folder and notes are, and what the notes say. The folder is its
+          home for what it keeps between sessions, and moves with it (`bot move`); its
+          conversation.jsonl, status.json, queued.json and crossing.json are Codealong's
   say     From a bot's session: say something to your user in the bot's conversation,
           which is what they read of it rather than the session. A turn your user
           started is answered by your last words in it; any other turn (a schedule's
@@ -2563,9 +2577,12 @@ Options:
 ## codealong bot move
 
 ```
-Move this bot, its notes, conversation and wake schedules to another linked computer.
-Run on its current home, from your own terminal. The current turn finishes first. Use
---dry-run to preview
+Move this bot, its conversation and wake schedules to another linked computer, with
+everything in its folder (`bot notes` names it: its notes, runbooks, state files,
+scripts, scratch) and in its schedules' folders, scripts staying executable. Run on its
+current home, from your own terminal. The current turn finishes first. Use --dry-run to
+preview, which says how many files go and how much; a link in those folders, or more
+than a move carries (18 MB of files), stops it, named
 
 Usage: codealong bot move [OPTIONS] <BOT>
 
@@ -2613,9 +2630,11 @@ or --prompt-file): who it is, what it looks after and how, what each of its sess
 starts from. Its sessions start in the worktree you're in (--worktree for another,
 --chat for none), are quiet, and go on in one session that's compacted as it fills until
 its context grows past 300k tokens, when the next message starts another from its notes,
-as it does sooner where --fresh-after says how long one goes on. Wake it with schedules
-(`schedule add --to-bot <bot>`), or write to it (`bot send`). Made by an agent, it's
-that agent's. Prints it
+as it does sooner where --fresh-after says how long one goes on. It has a folder of its
+own for its notes and whatever else it keeps (runbooks, state files, scripts, reports,
+scratch), which moves with it (`bot move`). Wake it with schedules (`schedule add
+--to-bot <bot>`), or write to it (`bot send`). Made by an agent, it's that agent's.
+Prints it
 
 Usage: codealong bot add [OPTIONS] <NAME>
 
@@ -3100,7 +3119,9 @@ Options:
 ## codealong bot notes
 
 ```
-Where a bot's notes are, and what they say
+Where a bot's folder and notes are, and what the notes say. The folder is its home for
+what it keeps between sessions, and moves with it (`bot move`); its conversation.jsonl,
+status.json, queued.json and crossing.json are Codealong's
 
 Usage: codealong bot notes [OPTIONS] <BOT>
 

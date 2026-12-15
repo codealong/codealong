@@ -11,7 +11,7 @@
     folders: [[path, 'main']], folder: choice.folder || '',
     warnings: ['The current session’s account (claude) isn’t available here.', ...(choice.folder ? ['Switching from release to main.'] : [])],
     problem: choice.folder ? null : 'Choose a checkout on the destination. No matching branch was found.',
-    pending: choice.commit, review: 'latest',
+    pending: choice.commit, review: 'latest', files: 14, bytes: 3565158, carried: '14 files, 3.4 MB',
   }) });
   const pick = (label, value) => {
     const select = q('select[aria-label="' + label + '"]');
@@ -30,6 +30,7 @@
   pick('Destination checkout', path);
   await until(() => move() && !move().disabled, 5000, 'move confirmation');
   check('preview shows the schedules and branch switch', /2 schedules/.test(q('.ca-botmove').textContent) && /release to main/.test(q('.ca-botmove').textContent));
+  check('preview says what of its folders moves', /everything in its folder and theirs \(14 files, 3\.4 MB\)/.test(q('.ca-botmove').textContent));
   check('nothing moved by picking a machine', sent('bot_home').every((a) => !a.choice.commit));
   move().click();
   await until(() => !q('.ca-botmove'), 5000, 'move requested');
