@@ -416,8 +416,11 @@ function sampleJevUsage(days) {
 }
 /** The heartbeat's beats (pulse.rs `read`): the last two minutes cut into slots of 1.3 seconds,
  *  each with a call or none by its own hash, so the same moment has the same beats whenever it's
- *  asked, about thirty a minute, on the board's accounts, as tall as a few tokens or a page. */
+ *  asked, about thirty a minute, on the board's accounts, as tall as a few tokens or a page. Off
+ *  (`[experimental] heartbeat`, as a new config.toml has it) but with PREVIEW_HEARTBEAT, when it
+ *  answers that it's off and no more, as the engine does (pulse.rs `answer`). */
 function samplePulse(board) {
+  if (!window.__PREVIEW_HEARTBEAT__) return { on: false, beats: [], perMinute: 0, perSecond: 0, lastAt: null, asOf: 0 };
   var accounts = (board.usage || []).map(function (u) { return u.account; });
   if (!accounts.length) accounts = ['claude'];
   var now = Date.now();
@@ -431,7 +434,7 @@ function samplePulse(board) {
   }
   var minute = beats.filter(function (b) { return b.at > now - 60e3; });
   var written = minute.reduce(function (n, b) { return n + b.output; }, 0);
-  return { beats: beats, perMinute: minute.length, perSecond: written / 60, lastAt: beats.length ? beats[beats.length - 1].at : null, asOf: now - 1500 };
+  return { on: true, beats: beats, perMinute: minute.length, perSecond: written / 60, lastAt: beats.length ? beats[beats.length - 1].at : null, asOf: now - 1500 };
 }
 
 /** What the heartbeat's card says of the last hour and day (pulse.rs `card`), with the board's
@@ -607,7 +610,8 @@ function sampleAnalytics(board, days, account) {
 // or an init script named one. Analytics (`[experimental] analytics`) are off the same way, and
 // on with PREVIEW_ANALYTICS, which gives the Analytics window its Your part and Sessions
 // (`sampleAnalytics`). Dashboards (`[experimental] dashboards`) are on with PREVIEW_DASHBOARDS,
-// whose dashboards the view lists (`dashboardsFor`). Glass (`[appearance] glass`) is off but with PREVIEW_GLASS, though macOS has
+// whose dashboards the view lists (`dashboardsFor`). The heartbeat (`[experimental] heartbeat`)
+// is on with PREVIEW_HEARTBEAT (`samplePulse`). Glass (`[appearance] glass`) is off but with PREVIEW_GLASS, though macOS has
 // it on by default, so the checks see the windows as they're drawn without it. Keyboard shortcuts
 // show all the time (`[appearance] show_keys`), as a new config.toml has them, and only while ⌘ or
 // ⌃ is held with PREVIEW_KEYS=held.
@@ -616,7 +620,7 @@ function withExperiments(board) {
   var out = Object.assign(board, {
     glass: !!window.__PREVIEW_GLASS__,
     showKeys: !window.__PREVIEW_KEYS_HELD__,
-    experimental: Object.assign({}, board.experimental, { boards: !window.__PREVIEW_BOARDS_OFF__, voice: voice, analytics: !!window.__PREVIEW_ANALYTICS__, experiments: !!window.__PREVIEW_EXPERIMENTS__, dashboards: !!window.__PREVIEW_DASHBOARDS__ }),
+    experimental: Object.assign({}, board.experimental, { boards: !window.__PREVIEW_BOARDS_OFF__, voice: voice, analytics: !!window.__PREVIEW_ANALYTICS__, experiments: !!window.__PREVIEW_EXPERIMENTS__, dashboards: !!window.__PREVIEW_DASHBOARDS__, heartbeat: !!window.__PREVIEW_HEARTBEAT__ }),
   });
   if (voice && window.__LISTENS__) {
     out.listenings = Object.assign({}, out.listenings, listeningSample(window.__LISTENS__));

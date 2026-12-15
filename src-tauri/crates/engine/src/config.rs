@@ -1415,7 +1415,7 @@ mod tests {
             repos: BTreeMap::from([("github.com/sprucehq/web".to_string(), RepoCfg { reviews: ReviewsPatch { auto: Some(true), account: Some("codex".into()), post: Some(ReviewPost::Draft), own: OwnReviewsPatch { send: Some(false), ..OwnReviewsPatch::default() }, ..ReviewsPatch::default() }, pull_requests: PullRequestsPatch { nudge_about: Some(NudgeAbout::Feedback), reviews_first: Some(false), ..PullRequestsPatch::default() } })]),
             queue: QueueCfg { order: vec!["reviews".into(), "needs".into(), "unread".into(), "due".into()], due_within: 2 },
             sounds: SoundsCfg { needs_you: "Tink".into(), your_turn: String::new(), review_requested: "Purr".into(), meeting: "Glass".into(), volume: 35 },
-            experimental: ExperimentalCfg { boards: true, voice: true, analytics: true, experiments: true, dashboards: true, glass: false },
+            experimental: ExperimentalCfg { boards: true, voice: true, analytics: true, experiments: true, dashboards: true, heartbeat: true, glass: false },
             voice: VoiceCfg { locale: "en-GB".into(), send_on_release: true, tell_every: 45, meetings: true, meetings_folder: "~/Meetings".into(), meeting_account: String::new(), meeting_model: "haiku".into(), meeting_lead: 2, meeting_countdown: 10, meeting_calendars_off: vec!["C1".into(), "C2".into()] },
             aside: AsideCfg { enabled: true, exclude: vec![1], command: None },
             browser: BrowserCfg { devtools_mcp: true, allow_own_connections: true },
@@ -2056,6 +2056,14 @@ mod tests {
         let off = with_config(&out, &full()).unwrap();
         assert!(off.contains("[experimental]\nboards = false"), "{off}");
         assert_eq!(parse(&off).unwrap(), full());
+        // The heartbeat, turned on in Settings, is written and read back, and stays said once off.
+        assert!(!toml::from_str::<Config>("").unwrap().experimental.heartbeat);
+        let beats = Config { experimental: ExperimentalCfg { heartbeat: true, ..Default::default() }, ..full() };
+        let out = with_config(&old, &beats).unwrap();
+        assert!(out.contains("\nheartbeat = true\n"), "{out}");
+        assert_eq!(parse(&out).unwrap(), beats);
+        assert_eq!(parse(&render(&beats)).unwrap(), beats);
+        assert!(with_config(&out, &full()).unwrap().contains("\nheartbeat = false\n"));
     }
 
     #[test]

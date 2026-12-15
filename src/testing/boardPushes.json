@@ -88,6 +88,7 @@
         "boards": false,
         "dashboards": false,
         "experiments": false,
+        "heartbeat": false,
         "voice": false
       },
       "generatedAt": 1000,
@@ -606,6 +607,7 @@
           "boards": false,
           "dashboards": false,
           "experiments": false,
+          "heartbeat": false,
           "voice": false
         },
         "generatedAt": 1000,
@@ -1127,6 +1129,7 @@
         "boards": false,
         "dashboards": false,
         "experiments": false,
+        "heartbeat": false,
         "voice": false
       },
       "generatedAt": 2000,
@@ -1686,6 +1689,7 @@
         "boards": false,
         "dashboards": false,
         "experiments": false,
+        "heartbeat": false,
         "voice": false
       },
       "generatedAt": 3000,
@@ -2244,6 +2248,7 @@
         "boards": false,
         "dashboards": false,
         "experiments": false,
+        "heartbeat": false,
         "voice": false
       },
       "generatedAt": 4000,
@@ -2871,6 +2876,7 @@
         "boards": false,
         "dashboards": false,
         "experiments": false,
+        "heartbeat": false,
         "voice": false
       },
       "generatedAt": 5000,
@@ -3470,6 +3476,7 @@
         "boards": false,
         "dashboards": false,
         "experiments": false,
+        "heartbeat": false,
         "voice": false
       },
       "generatedAt": 6000,
@@ -4102,6 +4109,7 @@
         "boards": false,
         "dashboards": false,
         "experiments": false,
+        "heartbeat": false,
         "voice": false
       },
       "generatedAt": 7000,

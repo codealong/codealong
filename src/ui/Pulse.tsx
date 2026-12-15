@@ -6,6 +6,10 @@
 // session and models (a click on the session shows it), and for fun what that writing comes to in
 // typists, novels and War and Peace.
 //
+// It's an experiment (`[experimental] heartbeat`, Settings › Experimental), off as a new
+// config.toml has it: the engine then answers that it's off (pulse.rs `answer`), nothing shows, and
+// it's asked again only now and then, to show soon after it's turned on.
+//
 // It asks for the beats every couple of seconds while the window is shown, which keeps the ledger
 // reading calls as they're written (pulse.rs `ask`), and not while it's hidden. It moves only
 // while a beat is on it or still to come in, and then by an animation the window system runs, not
@@ -26,6 +30,8 @@ import { cx, Icon } from './primitives';
  *  the card's up. */
 const ASK_MS = 2_000;
 const CARD_MS = 5_000;
+/** How often it asks while the heartbeat's turned off. */
+const OFF_ASK_MS = 15_000;
 
 interface Props {
   /** The accounts in the order the Analytics window colors them. */
@@ -82,8 +88,12 @@ const NONE: Placed[] = [];
 
 export function Pulse({ order, onOpen }: Props) {
   const shown = useShown();
-  const { value: read, error } = useAsked(readPlacing, ASK_MS, shown);
+  const [every, setEvery] = useState(ASK_MS);
+  const { value: read, error } = useAsked(readPlacing, every, shown);
+  const wants = read && !read.on ? OFF_ASK_MS : ASK_MS;
+  if (wants !== every) setEvery(wants);
   const card = useHoverCard();
+  if (!read?.on) return null;
   const flat = !read || read.perMinute === 0;
   const said = read ? `${count(read.perMinute, 'model call')} a minute, ${rate(read.perSecond)} tokens a second` : 'not read yet';
   return (

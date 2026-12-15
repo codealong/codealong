@@ -1061,6 +1061,12 @@ pub struct ExperimentalCfg {
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub dashboards: bool,
+    /// Heartbeat (pulse.rs): a line in the main window's status bar that beats for every model
+    /// call on your accounts, with a card of the last hour's and day's numbers. While it's off the
+    /// engine answers the window that it's off, and the ledger reads on its minute only.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub heartbeat: bool,
     /// `glass` from 0.22.0, when glass was an experiment: accepted, folded into `[appearance] glass`
     /// as the file has it (`from_text`), and never written back.
     #[serde(default, skip_serializing)] #[cfg_attr(feature = "ts-bindings", ts(skip))]

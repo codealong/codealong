@@ -134,6 +134,7 @@ export function buildPreviewPage(indexHtml, run) {
   if (vars.PREVIEW_ANALYTICS) parts.push('window.__PREVIEW_ANALYTICS__=true;');
   if (vars.PREVIEW_DASHBOARDS) parts.push('window.__PREVIEW_DASHBOARDS__=true;');
   if (vars.PREVIEW_EXPERIMENTS) parts.push('window.__PREVIEW_EXPERIMENTS__=true;');
+  if (vars.PREVIEW_HEARTBEAT) parts.push('window.__PREVIEW_HEARTBEAT__=true;');
   if (vars.PREVIEW_GLASS) parts.push('window.__PREVIEW_GLASS__=true;');
   if (vars.PREVIEW_KEYS === 'held') parts.push('window.__PREVIEW_KEYS_HELD__=true;');
   if (vars.PREVIEW_BOARDS_OFF) {

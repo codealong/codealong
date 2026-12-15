@@ -261,7 +261,7 @@ pub(super) const OWN_REVIEWS_COMMENT: &str = "# [reviews.own] auto: an agent rev
 # Nothing goes on GitHub.
 ";
 pub(super) const QUEUE_COMMENT: &str = "# What waits on you, in the order the notch, the waiting window and the main window's panels go through it:\n# \"needs\", sessions that need you; \"reviews\", PRs waiting on your review; \"merges\", PRs of yours ready to\n# merge that nothing else brings to you; \"due\", unassigned todos due; \"unread\", sessions whose turn ended;\n# \"ready\", unassigned todos ready to start, which come last. One left out doesn't wait on you, but sessions\n# always do.\n# due_within: how many days before its due date an unassigned todo comes due: 0 on the day.\n";
-pub(super) const EXPERIMENTAL_COMMENT: &str = "# Features still being tried out, each off until it's turned on. boards: the main window's Board view, as\n# Kanban and as Canvas, Add to board in the menus, and `codealong board`. voice: a key held to talk to the\n# session you're looking at or to your orchestrator, and sessions that listen to a meeting ([voice]).\n# analytics: who began each session and turn, what your prompts did with what the agent had said, and how\n# the sessions you marked done stood, in the Analytics window and `codealong analytics`.\n";
+pub(super) const EXPERIMENTAL_COMMENT: &str = "# Features still being tried out, each off until it's turned on. boards: the main window's Board view, as\n# Kanban and as Canvas, Add to board in the menus, and `codealong board`. voice: a key held to talk to the\n# session you're looking at or to your orchestrator, and sessions that listen to a meeting ([voice]).\n# analytics: who began each session and turn, what your prompts did with what the agent had said, and how\n# the sessions you marked done stood, in the Analytics window and `codealong analytics`. heartbeat: a line in\n# the status bar's corner that beats for every model call.\n";
 pub(super) const VOICE_COMMENT: &str = "# Voice, once [experimental] voice is on. locale: the language spoken, such as \"en-US\"; \"\" for this Mac's own.\n# send_on_release: what you say to your orchestrator is sent as you let go of the key, not put in its box\n# first. tell_every: how often, in seconds, a session that listens is told what's new, at most.\n# meetings: as a meeting in your calendar is about to start, offer to take its notes, in a folder of its own\n# under meetings_folder (\"\" for meetings beside this file), by a session on meeting_account (an account, a\n# routing group, or \"\" for Auto) and meeting_model, meeting_lead minutes before it starts, but for the\n# calendars in meeting_calendars_off (by id; Settings lists them). meeting_countdown: from how many minutes\n# before, the notch, the floating bar and the Meetings button count down to it (0 for none).\n";
 pub(super) const REPOS_COMMENT: &str = "# Your settings for one repo's pull requests, over [reviews] and [pull_requests] and over what the repo's\n# .codealong/config.toml sets for its team. Settings › Automation sets them with the repo picked.\n";
 pub(super) const ASIDE_COMMENT: &str = "# Aside Browser integration: tracks Aside agent sessions from ~/.aside/accounts.json outside [[accounts]],\n# links `aside` CLI/MCP tool calls as helpers, and records Aside token usage. `exclude` lists account IDs\n# (`u/0`, `u/1`, ...) to skip; `command` overrides the `aside` CLI path.\n";
@@ -815,7 +815,7 @@ pub fn with_config(text: &str, cfg: &Config) -> Result<String> {
             place_after(&mut doc, "experimental", after);
         }
         set_value(&mut doc["experimental"]["boards"], Value::from(cfg.experimental.boards));
-        for (k, v) in [("voice", cfg.experimental.voice), ("analytics", cfg.experimental.analytics), ("experiments", cfg.experimental.experiments), ("dashboards", cfg.experimental.dashboards)] {
+        for (k, v) in [("voice", cfg.experimental.voice), ("analytics", cfg.experimental.analytics), ("experiments", cfg.experimental.experiments), ("dashboards", cfg.experimental.dashboards), ("heartbeat", cfg.experimental.heartbeat)] {
             if v || doc["experimental"].get(k).is_some() {
                 set_value(&mut doc["experimental"][k], Value::from(v));
             }
@@ -1550,7 +1550,7 @@ pub fn render(cfg: &Config) -> String {
         s.push_str(EXPERIMENTAL_COMMENT);
         s.push_str("[experimental]\n");
         s.push_str(&format!("boards = {}\n", cfg.experimental.boards));
-        for (k, v) in [("voice", cfg.experimental.voice), ("analytics", cfg.experimental.analytics), ("experiments", cfg.experimental.experiments), ("dashboards", cfg.experimental.dashboards)] {
+        for (k, v) in [("voice", cfg.experimental.voice), ("analytics", cfg.experimental.analytics), ("experiments", cfg.experimental.experiments), ("dashboards", cfg.experimental.dashboards), ("heartbeat", cfg.experimental.heartbeat)] {
             if v {
                 s.push_str(&format!("{k} = true\n"));
             }
