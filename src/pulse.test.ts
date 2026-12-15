@@ -4,7 +4,7 @@ import type { Beat } from './types';
 
 const NOW = 1_790_000_000_000;
 const beat = (ago: number, output = 500, account = 'claude'): Beat => ({ at: NOW - ago, account, output });
-const reading = (beats: Beat[]) => ({ beats, perMinute: beats.length, perSecond: 0, lastAt: null, asOf: 0 });
+const reading = (beats: Beat[]) => ({ on: true, beats, perMinute: beats.length, perSecond: 0, lastAt: null, asOf: 0 });
 /** Beats placed as a first reading places them: each where it was made. */
 const placed = (...beats: Beat[]) => place(reading(beats), null, NOW).placed;
 

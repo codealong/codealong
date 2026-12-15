@@ -48,7 +48,7 @@ export function AdvancedPane({ cfg, view, disabled, onSave }: PaneProps & { view
 /* ---- Experimental ---- */
 
 /** `[experimental]` as a file without the table has it: every experiment off. */
-const EXPERIMENTS_OFF: Required<ExperimentalCfg> = { boards: false, voice: false, analytics: false, experiments: false, dashboards: false };
+const EXPERIMENTS_OFF: Required<ExperimentalCfg> = { boards: false, voice: false, analytics: false, experiments: false, dashboards: false, heartbeat: false };
 
 /** `[voice]` as a file without the table has it (config.rs `VoiceCfg`). */
 export const VOICE_DEFAULT: Required<VoiceCfg> = { locale: '', send_on_release: false, tell_every: 20, meetings: false, meetings_folder: '', meeting_account: '', meeting_model: '', meeting_lead: 1, meeting_countdown: 5, meeting_calendars_off: [] };
@@ -231,6 +231,15 @@ export function ExperimentalPane({ cfg, view, disabled, onSave }: PaneProps & { 
             <span>Experiments</span>
             <small>
               Run pinned agent combinations side-by-side on the same task and base commit, optionally with a local reviewer, a mechanical gate and one blind judge or a panel of them, ranking the results or comparing them in pairs (<code className="ca-ic">codealong exp</code>), and view the leaderboard in the Analytics window.
+            </small>
+          </label>
+        </section>
+        <section className="ca-settings-group">
+          <label className="ca-field ca-settings-check ca-settings-experiment">
+            <CheckBox checked={experimental.heartbeat} onChange={(on) => void onSave({ ...cfg, experimental: { ...experimental, heartbeat: on } })} />
+            <span>Heartbeat</span>
+            <small>
+              A line in the status bar’s far corner that beats for every model call on your accounts on this machine, as tall as what the call wrote, in its account’s color. Resting on it shows the last hour and day: tokens a second, calls, cost at API prices, the busiest session and models. While it shows, Codealong reads the harnesses’ records as they’re written rather than once a minute.
             </small>
           </label>
         </section>

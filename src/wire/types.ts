@@ -2594,7 +2594,13 @@ experiments?: boolean,
  * Dashboards (dashboards/): named pages in a project that sessions, schedules and people write
  * to with `codealong dashboard`, shown in the main window's Dashboards view.
  */
-dashboards?: boolean, };
+dashboards?: boolean, 
+/**
+ * Heartbeat (pulse.rs): a line in the main window's status bar that beats for every model
+ * call on your accounts, with a card of the last hour's and day's numbers. While it's off the
+ * engine answers the window that it's off, and the ledger reads on its minute only.
+ */
+heartbeat?: boolean, };
 
 export type Finished = { 
 /**
@@ -4766,6 +4772,11 @@ reviews_first?: boolean, };
 export type PullRequestsPatch = { nudge_by_default?: boolean | null, nudge_about?: NudgeAbout | null, triage_nudges?: boolean | null, nudge_bots?: Array<string> | null, rerequest_after_fixes?: boolean | null, reviews_first?: boolean | null, };
 
 export type Pulse = { 
+/**
+ * Whether `[experimental] heartbeat` is on: off, there's nothing else and the window shows
+ * no heartbeat.
+ */
+on: boolean, 
 /**
  * Oldest first.
  */

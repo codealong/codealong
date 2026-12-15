@@ -1,4 +1,5 @@
-// Checks the heartbeat in the main window's status bar (Pulse.tsx): it's the bar's last thing,
+// Checks the heartbeat in the main window's status bar (Pulse.tsx), an experiment turned on here
+// (PREVIEW_HEARTBEAT): it's the bar's last thing,
 // after Refresh, in its far right corner and inside its height. With the stub's beats
 // (fake-tauri.js `samplePulse`) it draws beats on its line, each in its account's color in the
 // Analytics window (`--chart-N`), and they move, by a run on their strip that the browser plays,
@@ -6,8 +7,8 @@
 // window and covered by nothing, that says its beats a minute, the last hour and day at API
 // prices, the busiest session and what the writing comes to for fun; a click on the session asks
 // the main window to show it. A click on the heartbeat opens the Analytics window.
-// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/pulse-check.js
-// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/pulse-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_HEARTBEAT=1 scripts/preview.sh sessions '' scripts/preview/pulse-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_HEARTBEAT=1 PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/pulse-check.js
 (function () {
   var pulse = function () { return q('.ca-statusbar-end .ca-pulse'); };
   var card = function () { return q('.ca-pulsecard'); };

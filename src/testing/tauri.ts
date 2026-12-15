@@ -58,7 +58,7 @@ const STANDING: Partial<Record<TestedCommand, Answer>> = {
   // A board window asks whether it's in full screen as it loads (glass.ts `useFullScreen`).
   'plugin:window|is_fullscreen': () => false,
   // The main window's heartbeat asks for its beats as it shows (Pulse.tsx): a flat line.
-  pulse: () => ({ beats: [], perMinute: 0, perSecond: 0, lastAt: null, asOf: 0 }),
+  pulse: () => ({ on: false, beats: [], perMinute: 0, perSecond: 0, lastAt: null, asOf: 0 }),
 };
 // Tauri's callbacks, by the id `transformCallback` gave each, and who listens to which event.
 const callbacks = new Map<number, (data: unknown) => void>();
