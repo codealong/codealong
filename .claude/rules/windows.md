@@ -17,6 +17,7 @@ paths:
   - "src/ui/Quick.tsx"
   - "src/ui/Waiting.tsx"
   - "src/ui/DesktopPin.tsx"
+  - "src/ui/DesktopBot.tsx"
   - "src/ui/DesktopLines.tsx"
   - "src/bar.ts"
 ---
@@ -228,6 +229,15 @@ links macOS opens with it) is in `tauri.md`.
   (`panel-peek-check.js`).
 - Not yet checked by hand (2026-10-01): keeping, sizing, dragging and closing a kept session in
   the real app; the preview only shows the page and the commands it sends.
+- Not yet checked by hand (2026-12-15): a bot pinned to the desktop in the real app
+  (`src/ui/DesktopBot.tsx`, desktop.rs `fitted`). That its face stays where it is on the screen
+  as the bubble with its asks opens over it and closes, and across a relaunch with the bubble up;
+  that the page reads its window's place (`window.screenX`/`screenY`, `screen.availTop`/`availLeft`)
+  as AppKit has it, so the bubble goes under a face near the top of the screen and out toward the
+  screen's middle, on a second screen too; that a choice in the bubble answers with a click while
+  the card never takes the keyboard; and that a face dragged off the bots' band or a bot's row
+  dragged out of Sessions pins it where it's let go. The preview shows the page in each way and
+  the commands it sends (`desktop-bot-check.js`); the engine's placement is tested.
 - Not yet checked by hand (2026-10-30): the quick panel folding in the real app (quick.rs
   `put_aside`). That a click in another app folds it to the chip where its top was without the
   chip moving as the window shrinks round it; that a click on the chip (it's a non-activating

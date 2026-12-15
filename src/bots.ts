@@ -16,8 +16,9 @@ import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
 import { resetsPhrase } from './format';
 import { reorderGroup } from './groups';
 import { listedStatus, listedUnder, sessionPrs } from './lanes';
+import { desktopItem, sections } from './menus/shared';
 import { errorText, type Report } from './report';
-import type { Bot, BotItem, BotOp, Lane, Pr, PrItem, RoutingGroup, ScheduleItem, SchedulePastSession, Session, StartPlace, Status } from './types';
+import type { Bot, BotItem, BotOp, DesktopPinned, Lane, Pr, PrItem, RoutingGroup, ScheduleItem, SchedulePastSession, Session, SessionBot, StartPlace, Status } from './types';
 import type { SessionItem } from './ui/SessionsView';
 import { ALL_PROJECTS } from './quick';
 import { oneOf, strings, useStored } from './stored';
@@ -39,6 +40,12 @@ export function isStandIn(s: { key: string } | null | undefined): boolean {
 /** The bot a stand-in stands for, by its key. */
 export function botOfStandIn(bots: readonly BotItem[] | undefined, key: string): BotItem | undefined {
   return key.startsWith(BOT_PREFIX) ? bots?.find((b) => b.id === key.slice(BOT_PREFIX.length)) : undefined;
+}
+
+/** What a bot is on the desktop (desktop.rs `Kind::Bot`): its face, by its id, whichever of its
+ *  sessions it's on. */
+export function botPin(bot: Pick<SessionBot, 'id'> | null | undefined): DesktopPinned | null {
+  return bot ? { ref: 'bot', key: bot.id } : null;
 }
 
 /** The bot whose session `s` is, now or before. */
@@ -494,12 +501,22 @@ export function botActions(b: BotItem, report: Report, onEdit?: () => void, onDe
   };
 }
 
-/** A bot's own menu, where its row is a stand-in (no session to have a session's menu): start one,
- *  pause it or let it be woken, change it, and delete it. */
-export function botMenu(b: BotItem, report: Report, onEdit: () => void, onDelete?: () => void): MenuSpec {
-  if (b.id.startsWith('@')) return [{ label: 'Bot schedules…', run: onEdit }];
+/** What else a bot's menu has where it's offered: Pin to desktop, or Remove from desktop once it's
+ *  there (`desktop`, what's pinned), and on its card on the desktop, Show in Codealong (`show`). */
+export interface BotMenuCan {
+  desktop?: ReadonlySet<string>;
+  show?: () => void;
+}
+
+/** A bot's own menu, where its row is a stand-in (no session to have a session's menu), and its
+ *  card on the desktop (DesktopBot.tsx): start one, pause it or let it be woken, change it, delete
+ *  it, and pin it to the desktop. */
+export function botMenu(b: BotItem, report: Report, onEdit?: () => void, onDelete?: () => void, can: BotMenuCan = {}): MenuSpec {
+  const show: MenuAction[] = can.show ? [{ label: 'Show in Codealong', run: can.show }] : [];
+  const desktop: MenuAction[] = can.desktop ? [desktopItem('bot', b.id, can.desktop, report)] : [];
+  if (b.id.startsWith('@')) return sections([...show, ...(onEdit ? [{ label: 'Bot schedules…', run: onEdit }] : [])], desktop);
   const acts = botActions(b, report, onEdit, onDelete);
-  return [acts.fresh, acts.pause, 'separator', ...(acts.edit ? [acts.edit] : []), ...(acts.remove ? [acts.remove] : [])];
+  return sections([acts.fresh, acts.pause], [...show, ...(acts.edit ? [acts.edit] : []), ...desktop, ...(acts.remove ? [acts.remove] : [])]);
 }
 
 /** Writes to a bot: its session gets it, or a session starts for it. */

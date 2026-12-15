@@ -33,7 +33,7 @@ import { prReady } from './prStatus';
 import { errorText, type Report } from './report';
 import { askToListen, voiceNow } from './listening';
 import { keptByOrchestrator, orchestratorActions } from './orchestrators';
-import { copyItem, desktopItem, type Editors, item, laidOut, type Left, newSessionItem, prItem, sections } from './menus/shared';
+import { copyItem, type Editors, item, laidOut, type Left, newSessionItem, prItem, sections, sessionDesktopItem } from './menus/shared';
 import { CHORDS } from './menus/chords';
 import { labelsMenu } from './menus/entities';
 
@@ -699,7 +699,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     // An orchestrator's session leads Sessions on its own, and is quiet unless it asks you
     // something: pinning or snoozing it would change nothing.
     pin: s.archived || s.orchestrator ? undefined : can.pin,
-    desktop: !s.archived && can.desktop ? desktopItem('session', s.key, can.desktop, report) : undefined,
+    desktop: !s.archived && can.desktop ? sessionDesktopItem(s, can.desktop, report) : undefined,
     // Kept on the Mac it runs on, so it's first on every device. It joins the top of what waits
     // on you rather than leaving it, so a window working through that stays.
     raise: s.archived ? undefined : { label: s.raised ? 'Back in line' : 'Move to top', run: () => void raiseAhead([s.key], !s.raised).catch((e: unknown) => report.error(errorText(e))) },

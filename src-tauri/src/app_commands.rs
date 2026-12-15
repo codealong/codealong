@@ -590,10 +590,11 @@ fn desktop_feed(app: tauri::AppHandle, window: tauri::Window, mirror: State<'_, 
     mirror.read(|b| floating.read(b, |shown| desktop::feed_for(&app, window.label(), shown)))
 }
 
-/// A desktop card's page measured itself.
+/// A desktop card's page measured itself, and says which of its points stays in place (a bot's
+/// face, as the bubble over it opens and closes: desktop.rs `fitted`).
 #[tauri::command]
-fn fit_desktop(app: tauri::AppHandle, window: tauri::Window, width: f64, height: f64) {
-    desktop::fit(&app, window.label(), width, height);
+fn fit_desktop(app: tauri::AppHandle, window: tauri::Window, width: f64, height: f64, keep: Option<(f64, f64)>) {
+    desktop::fit(&app, window.label(), width, height, keep);
 }
 
 /// The pointer came onto a desktop card or left it: a session's card shows lines to the cards of
@@ -1491,7 +1492,7 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(drag_to_desktop(pin: desktop::Pinned) -> ()),
         app_cmd!(unpin_from_desktop(pin: desktop::Pinned) -> ()),
         app_cmd!(desktop_feed() -> Option<desktop::Feed>),
-        app_cmd!(fit_desktop(width: f64, height: f64) -> ()),
+        app_cmd!(fit_desktop(width: f64, height: f64, keep: Option<(f64, f64)>) -> ()),
         app_cmd!(desktop_hover(on: bool) -> ()),
         app_cmd!(lineage_feed() -> lineage::Feed),
         app_cmd!(show_quick(context: Option<serde_json::Value>) -> ()),

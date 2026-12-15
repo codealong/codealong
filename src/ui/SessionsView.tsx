@@ -41,7 +41,7 @@ import { PinnedSection, type SnoozedPins } from './PinnedSection';
 import { byWords, ListTools, rowsOptions, rowsSetting, ViewMenu, viewSetting, type RowLines } from './ListBar';
 import { BAY_WORD, BayHeader, Button, SectionHeader } from './primitives';
 import { openBotAttach, openBotDialog } from '../botDialog';
-import { BOT_PREFIX, canAttachToBot, type BotsShown } from '../bots';
+import { BOT_PREFIX, botPin, canAttachToBot, type BotsShown } from '../bots';
 import { BotsBand } from './BotsBand';
 import { useRowDrag, type DragProps, type DropTarget } from './useRowDrag';
 
@@ -392,7 +392,9 @@ export function NewBotButton() {
  *  nowhere else (bots.ts `useBotOrder`). What's under a bot is dragged as it is in the list
  *  (`listed`), and lands there: the bots' list, marked theirs, is passed over. */
 function useBotDrag(rows: readonly SessionItem[], keys: readonly string[] = [], onPlace?: (key: string, index: number) => void) {
-  const drag = useRowDrag({ onPlace, label: (key) => rows.find((r) => r.session.key === key)?.session.bot?.name ?? '' });
+  const bot = (key: string) => rows.find((r) => r.session.key === key)?.session.bot;
+  // Dragged out of the window, a bot's row pins the bot, whose card follows it across its sessions.
+  const drag = useRowDrag({ onPlace, desktop: (key) => botPin(bot(key)), label: (key) => bot(key)?.name ?? '' });
   /** How the rows of `head`'s family under Bots are dragged. */
   const held = (head: SessionItem, listed: (x: SessionItem) => DragProps) => (x: SessionItem) => {
     if (x !== head) return listed(x);

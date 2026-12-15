@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { botOfItem, botActive, botBadge, botFaces, botMenu, botOfStandIn, botsListedRows, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
+import { sessionDesktopItem } from './menus/shared';
 import { ALL_PROJECTS } from './quick';
 import { board, devicesView, lane, prItem, session } from './testing/fixtures';
 import type { BotItem, ScheduleItem, Session } from './types';
@@ -246,6 +247,27 @@ describe('deleting a bot', () => {
     const labels = (m: ReturnType<typeof botMenu>) => m.map((i) => (typeof i === 'string' ? i : 'label' in i ? i.label : '?'));
     expect(labels(botMenu(bot('x'), report, () => {}, () => {}))).toEqual(['Wake now', 'Pause its schedules', 'separator', 'Edit bot…', 'Delete bot…']);
     expect(labels(botMenu(bot('x'), report, () => {}))).not.toContain('Delete bot…');
+  });
+
+  it('pins it to the desktop, or takes it off once it’s there, and on its card shows it in Codealong', () => {
+    const report = { info: () => {}, error: () => {} };
+    const labels = (m: ReturnType<typeof botMenu>) => m.map((i) => (typeof i === 'string' ? i : 'label' in i ? i.label : '?'));
+    expect(labels(botMenu(bot('x'), report, () => {}, () => {}, { desktop: new Set() }))).toEqual(['Wake now', 'Pause its schedules', 'separator', 'Edit bot…', 'Pin to desktop', 'Delete bot…']);
+    // Its card's own menu: nothing to edit it in there.
+    expect(labels(botMenu(bot('x'), report, undefined, undefined, { desktop: new Set(['bot:x']), show: () => {} }))).toEqual(['Wake now', 'Pause its schedules', 'separator', 'Show in Codealong', 'Remove from desktop']);
+    // Another Mac's bot: its schedules, and the desktop.
+    expect(labels(botMenu(bot('@abc:x'), report, () => {}, undefined, { desktop: new Set() }))).toEqual(['Bot schedules…', 'separator', 'Pin to desktop']);
+  });
+
+  it('pins a bot’s session now as its bot, and one pinned as a session before still comes off as one', () => {
+    const report = { info: () => {}, error: () => {} };
+    const s = { key: 'claude:atlas:s1', visitor: null, bot: { id: 'x', slug: 'x', name: 'X', n: 1, current: true } } as unknown as Session;
+    expect(sessionDesktopItem(s, new Set(), report).label).toBe('Pin to desktop');
+    expect(sessionDesktopItem(s, new Set(['bot:x']), report).label).toBe('Remove from desktop');
+    expect(sessionDesktopItem(s, new Set(['session:claude:atlas:s1']), report).label).toBe('Remove from desktop');
+    // An earlier session of the bot's is pinned as itself.
+    const earlier = { ...s, bot: { ...s.bot!, current: false } } as Session;
+    expect(sessionDesktopItem(earlier, new Set(['bot:x']), report).label).toBe('Pin to desktop');
   });
 });
 

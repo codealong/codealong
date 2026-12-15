@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import '../testing/dom';
+import { engine, settle } from '../testing/dom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -90,6 +90,22 @@ describe('the bots’ band', () => {
     expect(seen.menus).toEqual([one.key]);
     act(() => host.querySelector<HTMLButtonElement>('.ca-botsband-new')!.click());
     expect(dialog()).toBe('new');
+  });
+
+  it('pins a bot to the desktop as its face is dragged out of the window, and the drag doesn’t open it', async () => {
+    const one = bot('one');
+    const { host, seen } = mount([one]);
+    const face = faces(host)[0];
+    act(() => void face.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 10, clientY: 10 })));
+    act(() => void window.dispatchEvent(new MouseEvent('pointermove', { clientX: 60, clientY: 10 })));
+    await settle();
+    // The engine follows the pointer from here, and pins the bot once it leaves the window.
+    expect(engine.sent('drag_to_desktop')).toEqual([{ pin: { ref: 'bot', key: 'one' } }]);
+    act(() => void window.dispatchEvent(new MouseEvent('pointerup', { clientX: 60, clientY: 10 })));
+    act(() => face.click());
+    expect(seen.selected).toEqual([]);
+    // The click a drag ends in is let through again after it.
+    await settle();
   });
 
   it('turns the filter on and off, and folds the rows away from its caret', () => {

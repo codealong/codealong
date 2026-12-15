@@ -108,6 +108,13 @@ describe('what a row dragged out of the panel pins to the desktop', () => {
     expect(pinned(prRow)).toEqual([{ ref: 'pr', key: pr.key }, '#12 Kestrel login']);
   });
 
+  it('is a bot’s face for its session now, which follows it across its sessions', () => {
+    const bots = { ...kestrel, bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 3, current: true } };
+    expect(deskPin(suggestRow({ ...open, session: bots }))).toEqual({ ref: 'bot', key: 'b-sec' });
+    // An earlier session of the bot's is its own card.
+    expect(deskPin(suggestRow({ ...open, session: { ...bots, bot: { ...bots.bot, current: false } } }))).toEqual({ ref: 'session', key: KESTREL });
+  });
+
   it('is nothing for what has no card: a start, a todo to save, more results, Send to, a skill, no row at all', () => {
     for (const r of [suggestRow(start), suggestRow(save), moreRow, sendToRow('found'), skillRow, undefined]) expect([deskPin(r), deskTitle(r)], r?.key).toEqual([null, '']);
   });

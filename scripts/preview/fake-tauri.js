@@ -1212,9 +1212,10 @@ window.__TAURI_INTERNALS__ = {
     }
     // The window of lines between desktop cards (preview.sh lineage): lineage-desk.js's sample.
     if (cmd === 'lineage_feed') return Promise.resolve(window.__LINEAGE_FEED__ || { theme: 'system', lines: [] });
-    // A card pinned to the desktop (preview.sh desktop): PREVIEW_PIN's session, worktree, todo or
-    // PR (`<ref>:<key>`), cut from the board as desktop.rs cuts it. A ref alone takes the latest
-    // worktree with sessions, the latest session, the first todo, or the first PR with a session.
+    // A card pinned to the desktop (preview.sh desktop): PREVIEW_PIN's session, worktree, todo, PR
+    // or bot (`<ref>:<key>`), cut from the board as desktop.rs cuts it. A ref alone takes the latest
+    // worktree with sessions, the latest session, the first todo, the first PR with a session, or
+    // the first bot with a session (`window.__BOTS__` has some).
     // A session or worktree on another device (PREVIEW_DEVICES) is cut from its worktrees: `@` for
     // the first of a connected device's, `@<short>` for the first of that device's.
     if (cmd === 'desktop_feed') {
@@ -1237,7 +1238,8 @@ window.__TAURI_INTERNALS__ = {
         if (!key && ref === 'session') key = (lanes.flatMap(own).sort(function (a, b) { return b.lastActivity - a.lastActivity; })[0] || {}).key;
         if (!key && ref === 'todo') key = ((board.todos || [])[0] || {}).id;
         if (!key && ref === 'pr') key = ((board.prs || []).find(function (p) { return p.sessions.length > 0; }) || (board.prs || [])[0] || {}).key;
-        var feed = { pin: { ref: ref, key: key }, title: null, loading: false, generatedAt: board.generatedAt, theme: board.theme, showKeys: board.showKeys, terminal: board.apps.terminal, editor: board.apps.editor, editorId: board.apps.editorId, editors: board.apps.editors || [], lanes: [], prs: [], todos: [], labels: [] };
+        if (!key && ref === 'bot') key = ((board.bots || []).find(function (b) { return b.session; }) || (board.bots || [])[0] || {}).id;
+        var feed = { pin: { ref: ref, key: key }, title: null, loading: false, generatedAt: board.generatedAt, theme: board.theme, showKeys: board.showKeys, terminal: board.apps.terminal, editor: board.apps.editor, editorId: board.apps.editorId, editors: board.apps.editors || [], lanes: [], prs: [], todos: [], labels: [], bots: [] };
         var cut = function (l, keep) { return Object.assign({}, l, { sessions: l.sessions.filter(keep) }); };
         if (ref === 'session') {
           var home = everywhere.find(function (l) { return l.sessions.some(function (s) { return s.key === key && !s.visitor; }); });
@@ -1267,6 +1269,21 @@ window.__TAURI_INTERNALS__ = {
             feed.lanes = board.lanes.filter(function (l) { return p.lanes.indexOf(l.id) >= 0 || l.sessions.some(worked(l)); }).map(function (l) { return cut(l, worked(l)); });
             feed.prs = [p];
             feed.title = '#' + p.number + ' ' + p.title;
+          }
+        } else if (ref === 'bot') {
+          // Its session and what works for it, however far up its helpers go (desktop.rs `bot_lanes`).
+          var bot = (board.bots || []).find(function (b) { return b.id === key; });
+          if (bot) {
+            var heads = ['bot:' + bot.id, bot.session, bot.kept].concat(bot.attached || []).filter(Boolean);
+            var parent = {};
+            everywhere.forEach(function (l) { own(l).forEach(function (s) { parent[s.key] = s.helper && s.helper.parent; }); });
+            var works = function (s) {
+              for (var k = s.key, n = 0; k && n < 50; k = parent[k], n++) if (heads.indexOf(k) >= 0) return true;
+              return false;
+            };
+            feed.lanes = everywhere.filter(function (l) { return own(l).some(works); }).map(function (l) { return cut(l, function (s) { return !s.visitor && !s.archived && works(s); }); });
+            feed.bots = [bot];
+            feed.title = bot.name;
           }
         }
         return feed;

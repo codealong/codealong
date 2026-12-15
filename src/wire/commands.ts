@@ -210,7 +210,7 @@ export interface AppCommands {
   editor_icons: { args: Record<string, never>; result: Array<EditorIcon> };
   expand_attachments: { args: { text: string }; result: string };
   fit_bar: { args: { width: number; height: number }; result: void };
-  fit_desktop: { args: { width: number; height: number }; result: void };
+  fit_desktop: { args: { width: number; height: number; keep?: [number, number] | null }; result: void };
   fork_session: { args: { key: string; background?: boolean | null; prompt?: string | null; from?: number | null; side?: string | null }; result: Started };
   get_board: { args: Record<string, never>; result: Board };
   hide_quick: { args: Record<string, never>; result: void };
