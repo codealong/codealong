@@ -646,9 +646,9 @@ Each orchestrator is a bot: an agent Codealong keeps going under a name of its o
 keeps between its sessions and a conversation view of its own apart from its sessions' records.
 Make your own with `+` at the end of the Bots band at the top of Sessions (New bot at the end of
 Sessions' bar before you have any), or `codealong bot add`, and wake it with schedules or write to
-it by name (`bot:triage`). Any bot or session can delegate work across helper sessions
-(`codealong start --helper --report`, each in a worktree of its own when it changes code) that
-report back to it ([Helpers](skills/codealong/SKILL.md#helpers)).
+it by name (`bot:triage`). Any bot or session can delegate work to [helpers](skills/codealong/SKILL.md#helpers)
+that report back to it (`codealong start --helper --report`). Helpers can use an existing worktree
+or start in a new one.
 
 ### Boards and the canvas
 

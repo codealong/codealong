@@ -726,11 +726,11 @@ user's sessions with nothing tying them to yours.
   (`session send` takes `--message-file`): a guard on your commands, such as Claude Code's in
   an isolated worktree, turns down one whose words name git or that reads a value in with
   `$(…)`.
-- **Splitting work across helpers.** Give any helper that changes code a worktree of its own
-  (`--new-worktree`, or a dedicated `--worktree <path>` once `codealong worktrees` lists it): two
-  agents in one worktree overwrite each other's files, branch and builds. Read-only helpers
-  (research, a review) can share a checkout. Leave `--account` out by default (`auto` picks an
-  account with room from the project's default routing group), or pass a routing group name
+- **Splitting work across helpers.** Choose the checkout to suit the task and the repo's rules.
+  Use `--worktree <path>` for an existing checkout or `--new-worktree` for a separate one.
+  Helpers sharing a checkout see the same files, branch and builds. Coordinate their edits.
+  Leave `--account` out by default (`auto` picks an account with room from the project's
+  default routing group), or pass a routing group name
   (`--account reviewers`) for a second opinion rather than hardcoding an account. Keep to about
   four active helpers at once (and bound parallel subagents too) so they don't trip short-window
   usage limits; pass prior findings or earlier session keys instead of having a helper re-audit
