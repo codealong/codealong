@@ -54,7 +54,7 @@ import { noticeId } from './notices';
 import { analyticsTitle, Sidebar } from './ui/Sidebar';
 import { newSavedId } from './savedViews';
 import { useNow } from './ui/useNow';
-import { errorText } from './report';
+import { errorText, WindowReport } from './report';
 import { useBoardHistory } from './useBoardHistory';
 import { inOrder, queueKinds } from './queue';
 import { SESSION_READS, shownSession as queueShown, useWaitingQueue } from './useWaitingQueue';
@@ -1194,7 +1194,7 @@ export function App() {
   return (
     <ProjectTeam project={current} projects={projects} bots={board?.bots} homeOf={(key) => homes.get(key) ?? allHomes.get(key)}
       onShow={mainActs.showSessionFromPanel} onNew={(prompt) => newSession({ laneId: startLaneId, prompt })} report={setToast}>
-      {page}
+      <WindowReport.Provider value={report}>{page}</WindowReport.Provider>
     </ProjectTeam>
   );
 }
