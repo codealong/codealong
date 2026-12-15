@@ -16,7 +16,7 @@ import {
   helperCounts,
   inPinOrder,
   pinsListed,
-  NO_PR_SESSIONS,
+  prSessionsOf,
   placeHelpers,
   prFacetOptions,
   prInFacets,
@@ -278,7 +278,7 @@ export function useBoardLists(input: ListsInput) {
     return { sessionIndex: m, archivedByKey: byKey };
   }, [rawLanes, archived?.hydrated, archived?.items, deviceFilter]);
   const laneById = useMemo(() => new Map(lanes.map((l) => [l.id, l])), [lanes]);
-  const elsewhere = devices?.enabled ? devices.prSessions : NO_PR_SESSIONS;
+  const elsewhere = prSessionsOf(devices);
   const prRow = useCallback((pr: PrItem): PrRowItem => prRowOf(pr, laneById, sessionIndex, elsewhere, archivedByKey), [laneById, sessionIndex, elsewhere, archivedByKey]);
   const projectPrs = useMemo(() => (board?.prs ?? []).filter((p) => current === ALL_PROJECTS || p.project === current), [board?.prs, current]);
   const listedPrs = useMemo(() => prRowsOf(projectPrs, cutoff, prPins.set, query, filter, laneById, sessionIndex, said, elsewhere, archivedByKey), [projectPrs, cutoff, query, filter, laneById, sessionIndex, prPins.set, said, elsewhere, archivedByKey]);

@@ -512,6 +512,7 @@ export function NotchSession({ sessionKey, rename, now, queue, notice, onBack, k
         zoom={zoom}
         board={live.board}
         there={live.there}
+        prsElsewhere={live.prsElsewhere}
         device={live.device}
         can={can}
         // A session it came from, or that came of it: its menu shows it in Codealong.
