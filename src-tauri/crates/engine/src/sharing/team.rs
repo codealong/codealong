@@ -284,7 +284,10 @@ impl Room {
         if self.history.is_none() || matches!(post.topic, TeamTopic::Direct { .. }) {
             return self.post(me, post, now);
         }
-        let latest = self.history.as_ref().unwrap().logs.values().filter_map(|l| l.last()).map(|m| m.message.at).max();
+        // Order our own rapid posts, including across a clock correction. Another
+        // writer's signed wall clock is never a clock for our subsequent posts.
+        let latest = self.history.as_ref().unwrap().logs.values().filter_map(|l| l.last())
+            .filter(|r| r.message.author == me || r.message.at <= now).map(|r| r.message.at).max();
         let at = latest.map_or(now, |t| now.max(t.saturating_add(1)));
         let m = TeamMessage { id: peerproto::nonce(), at, author: me.into(), post };
         self.validate(me, &m, false)?;
@@ -370,9 +373,10 @@ impl Room {
             online, waiting: self.waiting.is_some(), messages, unread, queued: self.outbox.iter().map(|m| m.id.clone()).collect(),
             active, replicated: self.history.is_some(), cached, options: self.publication.options.clone(),
             local_keys: BTreeMap::new(), error: if self.revoked { Some("Access ended. Leave this project to join again.".into()) }
-                else if self.history.as_ref().is_some_and(|h| !h.withheld.is_empty()) { Some("Access changed. Some unsynced posts were kept privately.".into()) }
                 else if live.expired { Some("Invitation expired. Cancel this request and ask the host for a new code.".into()) }
-                else { live.error.clone().or_else(|| (live.refused_until > now).then(|| "A message was refused after access changed.".into())) },
+                else if let Some(error) = &live.error { Some(error.clone()) }
+                else if live.refused_until > now { Some("A message was refused after access changed.".into()) }
+                else { self.history.as_ref().filter(|h| !h.withheld.is_empty()).map(|_| "Access changed. Some unsynced posts were kept privately.".into()) },
         }
     }
 }
