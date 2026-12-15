@@ -29,7 +29,8 @@ pub(super) struct OffThread {
     at: Reader,
     /// The read that's out.
     out: Option<Receiver<Landed>>,
-    /// Something changed while it was: everything is read again once it has landed.
+    /// Something changed while it was, or it fell over: everything is read again at the next
+    /// glance after it.
     again: bool,
     /// Has the engine take a read in as it lands (`Reader::landed`).
     wake: Wake,
@@ -155,7 +156,12 @@ impl crate::harness::Reader for OffThread {
             landed => landed.ok().flatten(),
         };
         self.out = None;
-        let (at, applied) = landed?;
+        let Some((at, applied)) = landed else {
+            // It fell over. The change it went out for is noted already (`Reader::changed`), so
+            // nothing else would have it read: a step waiting on you could go unseen.
+            self.again = true;
+            return None;
+        };
         self.at = at;
         Some(applied)
     }
@@ -342,23 +348,28 @@ mod tests {
         assert!(!reader.finish(accounts, &made.look()).dirty && reader.out.is_none());
     }
 
-    /// A read that fell over is over: the board stays as it was, and the next change is read.
+    /// A read that fell over is over: the board stays as it was, and the next glance reads what
+    /// that one was for, though nothing has changed since.
     #[test]
-    fn a_read_that_falls_over_is_over() {
+    fn a_read_that_falls_over_is_made_again() {
         let made = Made::new("agy-off-thread-fell");
         let accounts = std::slice::from_ref(&made.account);
         let (mut reader, woke) = reader();
         reader.scan(accounts, &made.look());
         reader.glance(accounts, &made.look());
+        made.ask();
+        assert!(reader.at.changed(&made.account, &[]), "noted, as by the glance that sends the read");
         let (tx, rx) = channel();
         reader.out = Some(rx);
         tx.send(None).unwrap();
         assert!(reader.landed().is_none() && reader.out.is_none());
         assert_eq!(made.shown(&reader).0, Status::Working);
-        made.ask();
         reader.glance(accounts, &made.look());
+        assert!(reader.out.is_some(), "read again");
         woke.recv().unwrap();
         assert!(reader.landed().is_some_and(|read| read.dirty));
         assert_eq!(made.shown(&reader).0, Status::Needs);
+        reader.glance(accounts, &made.look());
+        assert!(reader.out.is_none(), "once");
     }
 }
