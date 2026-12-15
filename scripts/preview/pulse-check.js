@@ -1,7 +1,8 @@
 // Checks the heartbeat in the main window's status bar (Pulse.tsx): it's the bar's last thing,
 // after Refresh, in its far right corner and inside its height. With the stub's beats
 // (fake-tauri.js `samplePulse`) it draws beats on its line, each in its account's color in the
-// Analytics window (`--chart-N`), and they move. Resting on it opens a card over it, inside the
+// Analytics window (`--chart-N`), and they move, by a run on their strip that the browser plays,
+// the page drawing them again only for a reading, not for each step. Resting on it opens a card over it, inside the
 // window and covered by nothing, that says its beats a minute, the last hour and day at API
 // prices, the busiest session and what the writing comes to for fun; a click on the session asks
 // the main window to show it. A click on the heartbeat opens the Analytics window.
@@ -14,7 +15,10 @@
   var beats = function () { return all('.ca-pulse-beat'); };
 
   say('pulse check: waiting for the heartbeat');
-  until(function () { return !!pulse() && calls('pulse').length > 0 && beats().length > 0; }, 20000, 'no heartbeat with beats in the status bar')
+  // The beats take their colors from the accounts' order, which comes with the usage chips: until
+  // those are in, every beat wears Other's.
+  var accounts = function () { var el = q('.ca-statusbar-accts'); return el ? el.children.length : 0; };
+  until(function () { return !!pulse() && calls('pulse').length > 0 && beats().length > 0 && accounts() > 0; }, 20000, 'no heartbeat with beats in the status bar')
     .then(function () {
       var end = q('.ca-statusbar-end');
       var before = pulse().previousElementSibling;
@@ -26,11 +30,22 @@
       check('each beat is in its account’s color', strokes.every(function (s) { return /^var\(--(chart-\d|line-strong)\)$/.test(s); }), strokes.join(' '));
       check('and drawn in a color, not the line’s', getComputedStyle(beats()[0]).stroke !== getComputedStyle(q('.ca-pulse-base')).stroke, getComputedStyle(beats()[0]).stroke);
       check('it says its rate to a screen reader', /^Heartbeat: [\d,]+ model calls? a minute, [\d.,]+ tokens a second\. Show Analytics$/.test(pulse().getAttribute('aria-label')), pulse().getAttribute('aria-label'));
-      var drawn = function () { return beats().map(function (p) { return p.getAttribute('d'); }).join('|'); };
-      var first = drawn();
-      // Ten times a second, or with reduced motion at each reading, every couple of seconds.
-      return until(function () { return drawn() !== first; }, 5000).catch(function () {}).then(function () {
-        check('and its beats move', drawn() !== first, '');
+      var strip = q('.ca-pulse-strip');
+      var runs = strip.getAnimations();
+      check('the browser moves its beats, by a run on their strip', runs.length === 1 && runs[0].playState === 'running', runs.map(function (r) { return r.playState; }).join(' ') || 'no run');
+      var from = strip.getBoundingClientRect().left;
+      var asked = calls('pulse').length;
+      var redraws = 0;
+      var seen = new MutationObserver(function () { redraws++; });
+      seen.observe(q('.ca-pulse-trace'), { subtree: true, childList: true, attributes: true, characterData: true });
+      // 4.4 pixels a second: three take a moment, and a page drawing every step would draw tens of times.
+      return until(function () { return from - strip.getBoundingClientRect().left >= 3; }, 5000).catch(function () {}).then(function () {
+        seen.disconnect();
+        var moved = from - strip.getBoundingClientRect().left;
+        var readings = calls('pulse').length - asked;
+        check('and its beats move', moved >= 3, moved + ' px');
+        // Each reading can draw once, and a run that ends lays the strip out again.
+        check('drawn again only for a reading, not for each step', redraws <= readings + 1, JSON.stringify({ redraws: redraws, readings: readings }));
       });
     })
     .then(function () {

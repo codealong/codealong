@@ -7,14 +7,16 @@
 // typists, novels and War and Peace.
 //
 // It asks for the beats every couple of seconds while the window is shown, which keeps the ledger
-// reading calls as they're written (pulse.rs `ask`), and not while it's hidden. It moves on a timer
-// only while a beat is on it or still to come in: a flat line isn't drawn again. With reduced
-// motion asked for, it moves only as each answer comes.
+// reading calls as they're written (pulse.rs `ask`), and not while it's hidden. It moves only
+// while a beat is on it or still to come in, and then by an animation the window system runs, not
+// the page (pulse.ts says how): the page draws again only when a reading changes what's on it, so
+// a busy main thread doesn't make it stutter, and a flat line isn't drawn again at all. With
+// reduced motion asked for, it moves only as each reading comes.
 
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { pulse as readPulse, pulseCard, showMain } from '../api';
 import { agoPhrase, count } from '../format';
-import { BASELINE, BEHIND_MS, drawn, moving, novelEvery, percent, rate, TRACE_H, TRACE_W, typists, warAndPeace } from '../pulse';
+import { BASELINE, BEHIND_MS, drawn, moving, novelEvery, percent, place, rate, RUN_FRAMES, RUN_MS, STRIP_W, TRACE_H, TRACE_W, typists, warAndPeace, type Placed, type Placing } from '../pulse';
 import { money, seriesColor, tokenCount } from '../spend';
 import type { Pulse as PulseNow } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
@@ -24,8 +26,6 @@ import { cx, Icon } from './primitives';
  *  the card's up. */
 const ASK_MS = 2_000;
 const CARD_MS = 5_000;
-/** How often the trace moves while there's a beat to move: under a pixel each time. */
-const FRAME_MS = 100;
 
 interface Props {
   /** The accounts in the order the Analytics window colors them. */
@@ -34,15 +34,20 @@ interface Props {
   onOpen: () => void;
 }
 
-/** What `read` answers, asked now and every `every` ms while `on`, or why it failed. */
-function useAsked<T>(read: () => Promise<T>, every: number, on: boolean): { value: T | null; error: string | null } {
+/** What `read` answers, asked now and every `every` ms while `on`, or why it failed. `read` is
+ *  given its answer before, none the first time since `on` came on. */
+function useAsked<T>(read: (before: T | null) => Promise<T>, every: number, on: boolean): { value: T | null; error: string | null } {
   const [got, setGot] = useState<{ value: T | null; error: string | null }>({ value: null, error: null });
   useEffect(() => {
     if (!on) return;
     let live = true;
+    let before: T | null = null;
     const ask = () =>
-      read().then(
-        (value) => live && setGot({ value, error: null }),
+      read(before).then(
+        (value) => {
+          before = value;
+          if (live) setGot({ value, error: null });
+        },
         // The last answer stays, dimmed, and the card says why there's no newer one.
         (e: unknown) => live && setGot((g) => ({ value: g.value, error: String(e) })),
       );
@@ -68,10 +73,16 @@ function useShown(): boolean {
 }
 
 const stillAsked = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+/** Whether the page can have the window system move the trace: a test's page can't. */
+const canRun = () => typeof Element.prototype.animate === 'function';
+
+/** A reading of the heartbeat, with where its beats go after the reading before. */
+const readPlacing = (before: Placing | null) => readPulse().then((p) => place(p, before, Date.now()));
+const NONE: Placed[] = [];
 
 export function Pulse({ order, onOpen }: Props) {
   const shown = useShown();
-  const { value: read, error } = useAsked(readPulse, ASK_MS, shown);
+  const { value: read, error } = useAsked(readPlacing, ASK_MS, shown);
   const card = useHoverCard();
   const flat = !read || read.perMinute === 0;
   const said = read ? `${count(read.perMinute, 'model call')} a minute, ${rate(read.perSecond)} tokens a second` : 'not read yet';
@@ -91,41 +102,61 @@ export function Pulse({ order, onOpen }: Props) {
         onFocus={(e) => e.currentTarget.matches(':focus-visible') && card.show()}
         onBlur={card.hide}
       >
-        <Trace read={read} order={order} runs={shown} />
+        <Trace beats={read?.placed ?? NONE} order={order} runs={shown} />
       </button>
       {card.open && <PulseCardView card={card} now={read} error={error} />}
     </>
   );
 }
 
-/** The line and its beats: the only part that's drawn again as it moves, ten times a second while
- *  there's a beat to move, and not while `runs` is off (the window's hidden). */
-function Trace({ read, order, runs }: { read: PulseNow | null; order: string[]; runs: boolean }) {
-  const beats = read?.beats ?? [];
-  // The time at its right end: moved on by the timer while there's a beat to move, and to the
-  // present by each answer, so a beat that's come in sets it going.
-  const [end, setEnd] = useState(() => Date.now() - BEHIND_MS);
-  useEffect(() => setEnd(Date.now() - BEHIND_MS), [read]);
-  const moves = runs && !stillAsked() && moving(beats, end);
-  useEffect(() => {
-    if (!moves) return;
-    const id = window.setInterval(() => setEnd(Date.now() - BEHIND_MS), FRAME_MS);
-    return () => window.clearInterval(id);
-  }, [moves]);
-  // Keyed by when each call was made and on which account, which stay as it scrolls.
-  const seen = new Map<string, number>();
-  return (
-    <svg className="ca-pulse-trace" width={TRACE_W} height={TRACE_H} viewBox={`0 0 ${TRACE_W} ${TRACE_H}`} aria-hidden="true">
-      <path className="ca-pulse-base" d={BASELINE} />
-      {drawn(beats, end).map(({ beat, d }) => {
-        const id = `${beat.at}:${beat.account}`;
-        const n = seen.get(id) ?? 0;
-        seen.set(id, n + 1);
-        return <path key={`${id}:${n}`} className="ca-pulse-beat" d={d} style={{ stroke: seriesColor(beat.account, order) }} />;
-      })}
-    </svg>
-  );
+interface TraceProps {
+  beats: readonly Placed[];
+  order: string[];
+  /** Off while the window's hidden: it doesn't move then. */
+  runs: boolean;
 }
+
+/** The line and its beats. The beats are drawn on a strip that an animation slides along behind
+ *  the trace, from the time the run starts at its right end (`from`) for `RUN_MS`, when it's laid
+ *  out again; the page draws again only with a reading, and the board's own updates leave it be. */
+const Trace = memo(function Trace({ beats, order, runs }: TraceProps) {
+  const strip = useRef<HTMLSpanElement>(null);
+  const [from, setFrom] = useState(() => Date.now() - BEHIND_MS);
+  const end = Date.now() - BEHIND_MS;
+  const moves = runs && canRun() && !stillAsked() && moving(beats, end);
+  useLayoutEffect(() => {
+    const el = strip.current;
+    if (!moves || !el) return;
+    const into = Date.now() - BEHIND_MS - from;
+    // A run that would have ended, or one laid out before a clock went back, starts again from now,
+    // before the page is painted.
+    if (into < 0 || into >= RUN_MS) {
+      setFrom(Date.now() - BEHIND_MS);
+      return;
+    }
+    const run = el.animate(RUN_FRAMES, { duration: RUN_MS, easing: 'linear', fill: 'forwards' });
+    run.currentTime = into;
+    run.onfinish = () => setFrom(Date.now() - BEHIND_MS);
+    return () => run.cancel();
+  }, [moves, from]);
+  // Without a run (nothing on it, reduced motion, the window hidden), the strip stands still with
+  // its right end now, and is drawn afresh at each reading.
+  const origin = moves ? from : end;
+  return (
+    <span className="ca-pulse-trace" aria-hidden="true">
+      <svg className="ca-pulse-line" width={TRACE_W} height={TRACE_H} viewBox={`0 0 ${TRACE_W} ${TRACE_H}`}>
+        <path className="ca-pulse-base" d={BASELINE} />
+      </svg>
+      <span ref={strip} className="ca-pulse-strip">
+        <svg width={STRIP_W} height={TRACE_H} viewBox={`0 0 ${STRIP_W} ${TRACE_H}`}>
+          {drawn(beats, origin, STRIP_W).map(({ key, beat, d }) => (
+            <path key={key} className="ca-pulse-beat" d={d} style={{ stroke: seriesColor(beat.account, order) }} />
+          ))}
+        </svg>
+      </span>
+    </span>
+  );
+}, (a, b) => a.beats === b.beats && a.runs === b.runs && a.order.join('\n') === b.order.join('\n'));
 
 interface CardProps {
   card: HoverCardState;
