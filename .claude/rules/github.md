@@ -32,7 +32,7 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
   running, which has it read every minute, only while an open PR with pending checks changed
   within the hour (`BUSY_FOR_MS`): checks pending longer are waiting on someone, or stuck.
 - When GitHub is asked, how long it's left alone after a refusal for want of points, and what
-  `gh` failing is called: `ghpoll.rs` (`EVERY`, `ASKED_LATELY`, `HOLD`, `Schedule`,
+  `gh` failing is called: `ghpoll.rs` (`EVERY`, `ASKED_LATELY`, `HOLD_MS`, `Schedule`,
   `Event::PollEnded`), `github/lib.rs` (`Failure`), and `github/poll.rs` (`RESERVE`).
 - `gh api graphql` exits 1 when any part of a query failed (a repo you can't see is `null` under
   its alias, with a `NOT_FOUND` error) and still prints the rest: `github/poll.rs` (`glance_some`).

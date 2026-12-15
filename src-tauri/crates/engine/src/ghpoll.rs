@@ -22,7 +22,7 @@ const ASKED_LATELY: Duration = Duration::from_secs(20);
 /// How long GitHub is left alone once it says the account's rate limit is used up, when no
 /// glance before said when the hour ends (`Schedule::refused`). A refusal doesn't say, and
 /// asking again costs nothing.
-const HOLD: Duration = Duration::from_secs(10 * 60);
+const HOLD_MS: i64 = 10 * 60 * 1000;
 /// How long before a repo GitHub didn't give the name of is asked about again.
 const NAME_RETRY: Duration = Duration::from_secs(60 * 60);
 /// What a glance's failure is kept under, beside each repo's slug and the search's
@@ -100,8 +100,10 @@ struct Schedule {
     /// The GraphQL points GitHub said were left, at its glances, for each hour of the account's
     /// that hasn't ended (`github::Points`): the fewest are what's left.
     points: Vec<Points>,
-    /// GitHub said the account's rate limit is used up: it's left alone until then.
-    hold: Option<Instant>,
+    /// GitHub said the account's rate limit is used up: it's left alone until then, by the
+    /// clock, as GitHub's hour goes. An `Instant` stands still while a Mac sleeps, and ten
+    /// minutes of it on a laptop dozing with its lid closed were thirty-five (2026-12-14).
+    hold: Option<i64>,
     /// When the hour of that rate limit ends, where GitHub or a glance before said, for the
     /// notice.
     resets: Option<i64>,
@@ -115,14 +117,19 @@ impl Schedule {
 
     /// Whether a poll may be sent now: none is on its way, GitHub isn't being left alone, and
     /// unless it's the engine's own (`force`), the last wasn't sent a moment ago.
-    fn may_start(&self, force: bool, now: Instant) -> bool {
+    fn may_start(&self, force: bool, now: Now) -> bool {
         if self.inflight {
             return false;
         }
-        if !force && self.last.is_some_and(|t| now.duration_since(t) < ASKED_LATELY) {
+        if !force && self.last.is_some_and(|t| now.at.duration_since(t) < ASKED_LATELY) {
             return false;
         }
-        !self.hold.is_some_and(|until| now < until)
+        !self.held(now.ms)
+    }
+
+    /// GitHub is being left alone for want of points.
+    fn held(&self, now_ms: i64) -> bool {
+        self.hold.is_some_and(|until| now_ms < until)
     }
 
     /// A poll is sent: what it goes by, for these repos and made PRs, `busy` being those whose
@@ -168,12 +175,11 @@ impl Schedule {
 
     /// GitHub refused for want of points: it's left alone until the hour ends, as the refusal
     /// said (`resets`), else as the glances said of the counter that was nearly spent, or for
-    /// `HOLD` when nothing said.
+    /// `HOLD_MS` when nothing said.
     fn refused(&mut self, resets: Option<i64>, now: Now) {
         let spent = || self.points.iter().filter(|p| p.left < github::RESERVE).map(|p| p.resets).min();
         self.resets = resets.or_else(spent).filter(|at| *at > now.ms).or(self.resets.filter(|at| *at > now.ms));
-        let wait = self.resets.map_or(HOLD, |at| Duration::from_millis((at - now.ms) as u64) + Duration::from_secs(5));
-        self.hold = Some(now.at + wait);
+        self.hold = Some(self.resets.map_or(now.ms + HOLD_MS, |at| at + 5_000));
     }
 }
 
@@ -467,7 +473,7 @@ impl GhPoll {
     /// it's left alone for want of points or they're few (`Heads::to_ask`). The answer comes back
     /// as `Event::Heads`.
     pub fn ask_heads(&mut self, wanted: &[(String, String)], now: Now) {
-        if self.schedule.hold.is_some_and(|until| now.at < until) || self.schedule.thrifty(now.ms) {
+        if self.schedule.held(now.ms) || self.schedule.thrifty(now.ms) {
             return;
         }
         let Some(ask) = self.heads.to_ask(wanted, now) else { return };
@@ -671,7 +677,7 @@ impl GhPoll {
             self.made.clear();
             self.schedule.stamps.remove(github::MADE);
         }
-        if !self.schedule.may_start(force, now.at) || (!seeds.iter().any(|s| s.repo_slug.is_some()) && made.is_empty()) {
+        if !self.schedule.may_start(force, now) || (!seeds.iter().any(|s| s.repo_slug.is_some()) && made.is_empty()) {
             return None;
         }
         let mut busy: BTreeSet<String> = self.prs.iter().filter(|(_, prs)| github::busy(prs, now.ms)).map(|(slug, _)| slug.clone()).collect();
@@ -1144,22 +1150,24 @@ mod tests {
     fn a_poll_goes_once_a_minute_and_a_refresh_not_right_after_one() {
         let mut s = Schedule::default();
         let t = clock();
-        assert!(s.due(t.at) && s.may_start(false, t.at), "nothing sent yet");
+        assert!(s.due(t.at) && s.may_start(false, t), "nothing sent yet");
         s.start(vec![], vec![], BTreeSet::new(), t);
-        assert!(!s.may_start(true, t.at), "one is on its way");
+        assert!(!s.may_start(true, t), "one is on its way");
         assert!(!s.ended(), "nothing was asked for meanwhile");
 
         // The engine's own poll goes when the minute is up; a window's refresh needs only
         // twenty seconds to have passed.
         assert!(!s.due(t.at + Duration::from_secs(59)) && s.due(t.at + EVERY));
-        assert!(!s.may_start(false, t.at + Duration::from_secs(19)));
-        assert!(s.may_start(true, t.at + Duration::from_secs(19)));
-        assert!(s.may_start(false, t.at + ASKED_LATELY));
+        assert!(!s.may_start(false, after(t, 19)));
+        assert!(s.may_start(true, after(t, 19)));
+        assert!(s.may_start(false, after(t, ASKED_LATELY.as_secs())));
 
         // While GitHub is left alone nothing goes, forced or not.
         s.refused(None, t);
-        assert!(!s.may_start(true, t.at + HOLD - Duration::from_secs(1)));
-        assert!(s.may_start(true, t.at + HOLD));
+        assert!(!s.may_start(true, after(t, 599)));
+        assert!(s.may_start(true, after(t, 600)));
+        // A laptop that slept through most of it: only the clock went on, and the hold is over.
+        assert!(s.may_start(true, Now { at: after(t, 60).at, ms: t.ms + HOLD_MS }));
     }
 
     #[test]
@@ -1244,11 +1252,11 @@ mod tests {
         // Out of points, said by a glance or by a read: GitHub is left alone for a while.
         let refused = Failure::RateLimited { resets: None };
         gh.on_read("a/b", Some(&refused), None, now);
-        assert_eq!(gh.schedule.hold, Some(now.at + HOLD));
+        assert_eq!(gh.schedule.hold, Some(now.ms + HOLD_MS));
         gh.schedule.hold = None;
         let refusal = |resets: Option<i64>| Err(Failure::RateLimited { resets });
         glance(&mut gh, refusal(None), now);
-        assert_eq!(gh.schedule.hold, Some(now.at + HOLD), "nothing said when the hour ends");
+        assert_eq!(gh.schedule.hold, Some(now.ms + HOLD_MS), "nothing said when the hour ends");
         assert_eq!(gh.failures.get(GLANCE), Some(&refused));
         let said = gh.notice().unwrap();
         assert_eq!((said.key.as_str(), said.title.as_str(), said.until), ("github", "GitHub rate limit reached", None));
@@ -1258,12 +1266,12 @@ mod tests {
         let ends = now.ms + 120_000;
         gh.schedule.points = vec![Points { left: 4000, resets: now.ms + 60_000 }, Points { left: 12, resets: ends }];
         glance(&mut gh, refusal(None), now);
-        assert_eq!(gh.schedule.hold, Some(now.at + Duration::from_secs(125)), "until the hour ends, and a moment more");
+        assert_eq!(gh.schedule.hold, Some(ends + 5_000), "until the hour ends, and a moment more");
         assert_eq!(gh.notice().unwrap().until, Some(ends));
         // The refusal itself says when: that's GitHub's word.
         glance(&mut gh, refusal(Some(ends + 60_000)), now);
         assert_eq!(gh.notice().unwrap().until, Some(ends + 60_000));
-        assert_eq!(gh.schedule.hold, Some(now.at + Duration::from_secs(185)));
+        assert_eq!(gh.schedule.hold, Some(ends + 65_000));
         // No poll goes meanwhile, and one does once the hour has ended.
         let seeds = [seed("/x/spark-app4", "sprucehq/spark", "app4")];
         assert!(gh.ask(&seeds, true, after(now, 184)).is_none());
@@ -1676,7 +1684,7 @@ mod tests {
         let Ok(ended) = rx.recv_timeout(wait) else { panic!("the poll never said it was over") };
         assert!(matches!(ended, Event::PollEnded));
         gh.on_event(ended, &[], t);
-        assert!(!gh.schedule.inflight && gh.schedule.may_start(true, t.at));
+        assert!(!gh.schedule.inflight && gh.schedule.may_start(true, t));
     }
 
     #[test]
@@ -1856,7 +1864,7 @@ mod tests {
         let mut gh = quiet();
         let refused = Failure::RateLimited { resets: Some(now.ms + 600_000) };
         assert!(gh.on_event(Event::Heads(vec![asked("northwind/app", &["a1"], &[], Some(refused))]), &[], now));
-        assert!(gh.schedule.hold.is_some_and(|until| until > after(now, 590).at));
+        assert!(gh.schedule.hold.is_some_and(|until| until > after(now, 590).ms));
         assert!(gh.notice().is_some_and(|n| n.title == "GitHub rate limit reached"), "{:?}", gh.notice());
         // Nor is it asked about merged PRs meanwhile.
         gh.heads.asked = None;
@@ -1871,7 +1879,7 @@ mod tests {
     fn heads_wait_while_github_is_left_alone() {
         let now = clock();
         let mut gh = quiet();
-        gh.schedule.hold = Some(after(now, 600).at);
+        gh.schedule.hold = Some(after(now, 600).ms);
         gh.ask_heads(&[want("northwind/app", "a1")], now);
         assert!(!gh.heads.inflight && gh.heads.asked.is_none());
     }
