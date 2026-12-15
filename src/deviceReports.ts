@@ -12,6 +12,7 @@ export interface Computer {
   id: string;
   name: string;
   online: boolean;
+  unlinked: boolean;
   // Its name for the account -> the window's name for the same subscription.
   names: Map<string, string>;
 }
@@ -23,8 +24,8 @@ export interface Source extends DeviceReport {
 /** Prefer actual sign-ins, then unambiguous name matches, as Settings does. Never let one
  *  computer's two accounts collapse into a single filter. */
 export function computers(here: AccountKey[], linked: DeviceView[] | null, known: Map<string, string[]>): Computer[] {
-  const machines = [{ id: 'here', name: 'This computer', online: true, usage: here },
-    ...(linked ?? []).map((d) => ({ id: d.short, name: deviceLabel(d.name), online: d.online && d.linkedBack, usage: d.usage }))];
+  const machines = [{ id: 'here', name: 'This computer', online: true, unlinked: false, usage: here },
+    ...(linked ?? []).map((d) => ({ id: d.short, name: deviceLabel(d.name), online: d.online && d.linkedBack, unlinked: d.online && !d.linkedBack, usage: d.usage }))];
   const rows = machines.flatMap((m) => m.usage.map((u) => ({ m, u })));
   const groups: { identity: AccountKey; members: typeof rows; label?: string }[] = [];
   // Resolve specific organizations before any sign-in missing its organization, then names.
@@ -58,7 +59,7 @@ export function computers(here: AccountKey[], linked: DeviceView[] | null, known
   return machines.map((m) => {
     const names = result.get(m)!;
     for (const account of known.get(m.id) ?? []) if (!names.has(account)) names.set(account, unique(account, m));
-    return { id: m.id, name: m.name, online: m.online, names };
+    return { id: m.id, name: m.name, online: m.online, unlinked: m.unlinked, names };
   });
 }
 
