@@ -65,6 +65,11 @@ import { useToolDisplaySync } from '../toolDisplay';
 const MARGIN = 20;
 const FAR = 32;
 const NEAR = 8;
+/** Opened from a bot's face on the desktop, the room toward the face for the card's tail, which
+ *  points at it, in place of `NEAR` (peek.rs `from_face`). */
+const TAIL = 12;
+/** The room on the side toward the bar, or toward the bot's face it opened from. */
+const nearOf = (o: PeekOpen | null) => (o?.tail != null ? TAIL : NEAR);
 /** How far the header moves with the button down before it drags the window. */
 const DRAG_AFTER = 4;
 /** How long an open waits for the conversation before showing what it has. */
@@ -103,6 +108,8 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
   // You dragged an edge, or the header: the card fills the window, which keeps the size you gave
   // it, or the one it had.
   const [sized, setSized] = useState(false);
+  // You dragged it by its header away from the face its tail pointed at.
+  const [moved, setMoved] = useState(false);
   const [shown, setShown] = useState(false);
   const [engaged, setEngaged] = useState(false);
   // The session whose name the peek's own menu asked to change.
@@ -122,12 +129,14 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
       setRenameAsked(null);
       setShown(true);
       setSized(false);
+      setMoved(false);
       setEngaged(o.focus);
     });
     const offHidden = onPeekHidden(() => {
       setShown(false);
       setEngaged(false);
       setSized(false);
+      setMoved(false);
       loadedView.current = null;
     });
     const offShown = onPeekShown((s) => setEngaged(s.engaged));
@@ -285,7 +294,8 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
   // window opens as much bigger (peek.rs `place`).
   const zoom = live.zoom ?? open?.zoom;
 
-  const measure = () => Math.ceil((card.current?.getBoundingClientRect().height ?? 0) + FAR + NEAR);
+  const near = nearOf(open);
+  const measure = (o: PeekOpen) => Math.ceil((card.current?.getBoundingClientRect().height ?? 0) + FAR + nearOf(o));
 
   /** Answers the open with the page's height, once: when the conversation is laid out, or after a
    *  moment without it. A kept session's window has its size already, and shows. */
@@ -296,7 +306,7 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
       void keptReady();
       return;
     }
-    reported.current = measure();
+    reported.current = measure(open);
     void peekReady(open.id, reported.current);
   }, [open, kept]);
   useEffect(() => {
@@ -323,7 +333,7 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
     if (!el || kept || sized) return;
     const observer = new ResizeObserver(() => {
       if (!open || answered.current !== open.id) return;
-      const h = measure();
+      const h = measure(open);
       if (h === reported.current) return;
       reported.current = h;
       void peekFit(h);
@@ -415,6 +425,7 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
     }
     // It keeps the size it has from here, whatever its card comes to hold.
     setSized(true);
+    setMoved(true);
     void peekDrag(dx, dy);
   };
 
@@ -512,8 +523,8 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
   }
   const page = (
     <div
-      className={cx('ca-peek-root', !open.below && 'is-over', kept && 'is-kept', filled && 'is-filled')}
-      style={{ padding: open.below ? `${NEAR}px ${MARGIN}px ${FAR}px` : `${FAR}px ${MARGIN}px ${NEAR}px` }}
+      className={cx('ca-peek-root', !open.below && 'is-over', kept && 'is-kept', filled && 'is-filled', open.tail != null && 'is-from-face')}
+      style={{ padding: open.below ? `${near}px ${MARGIN}px ${FAR}px` : `${FAR}px ${MARGIN}px ${near}px` }}
       onMouseDown={(e) => {
         // The shadow around the card is part of the window; a click there is a click outside.
         if (e.target === e.currentTarget) away();
@@ -524,7 +535,7 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
         className="ca-peek"
         // As tall as what's in it, up to the room it has, which what's in it caps itself by
         // (`--card-room`: the drawer of terminals under its box, Peek.css).
-        style={filled ? undefined : ({ maxHeight: open.room - FAR - NEAR, '--card-room': `${open.room - FAR - NEAR}px` } as CSSProperties)}
+        style={filled ? undefined : ({ maxHeight: open.room - FAR - near, '--card-room': `${open.room - FAR - near}px` } as CSSProperties)}
         onPointerDown={(e) => {
           // Hovering never gives it the keyboard; a click does.
           if (!engaged) void (kept ? keptFocus() : peekFocus());
@@ -574,6 +585,8 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
           }}
         />
       </div>
+      {/* Opened from a bot's face, its tail points at the face, until it's dragged away. */}
+      {open.tail != null && !moved && <span className="ca-peek-tail" style={{ left: open.tail }} aria-hidden="true" />}
       {/* Its edges size it, in the room the window keeps around the card. */}
       {grip('side')}
       {grip('far')}

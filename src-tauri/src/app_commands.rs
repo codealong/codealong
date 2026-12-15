@@ -338,10 +338,12 @@ async fn open_from_bar(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, l
 
 /// Shows a session in the floating bar's peek: for a hover over its pill or a click on a card on
 /// the desktop (where the window's page measured it), or with `beside` a click on its row in the
-/// main window's PR or todo panel; with `focus` ready to type into, with `rename` its name ready
-/// to change, and with `find` its conversation's find bar open on those words (peek.rs).
+/// main window's PR or todo panel, or with `face` a click on a bot's face on the desktop, which it
+/// opens under or over with its tail at the face (`peek::from_face`); with `focus` ready to type
+/// into, with `rename` its name ready to change, and with `find` its conversation's find bar open
+/// on those words (peek.rs).
 #[tauri::command]
-async fn peek_open(app: tauri::AppHandle, window: tauri::WebviewWindow, mirror: State<'_, view::Mirror>, floating: State<'_, Floating>, key: String, pill: Option<geometry::PageRect>, beside: Option<bool>, focus: Option<bool>, rename: Option<bool>, find: Option<String>) -> Result<(), String> {
+async fn peek_open(app: tauri::AppHandle, window: tauri::WebviewWindow, mirror: State<'_, view::Mirror>, floating: State<'_, Floating>, key: String, pill: Option<geometry::PageRect>, beside: Option<bool>, face: Option<bool>, focus: Option<bool>, rename: Option<bool>, find: Option<String>) -> Result<(), String> {
     let mut target = mirror.read(|b| floating.read(b, |shown| peek::target(shown, &key)));
     if target.is_none() {
         let lookup_key = key.clone();
@@ -367,7 +369,7 @@ async fn peek_open(app: tauri::AppHandle, window: tauri::WebviewWindow, mirror: 
             let beside = beside.unwrap_or(false).then(|| window.label().to_string());
             let host = if beside.is_some() { panel::content(&window) } else { panel::frame(&window) };
             let pill = pill.and_then(|p| host.map(|host| (host, p)));
-            peek::open(&app, target, pill, beside, focus || rename, rename).map_err(words)
+            peek::open(&app, target, pill, beside, face.unwrap_or(false), focus || rename, rename).map_err(words)
         },
     )
     .await?
@@ -1463,7 +1465,7 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(show_main(reveal: Option<serde_json::Value>) -> ()),
         app_cmd!(take_opened_link() -> Option<String>),
         app_cmd!(open_from_bar(lane_id: String, target_id: String) -> ()),
-        app_cmd!(peek_open(key: String, pill: Option<geometry::PageRect>, beside: Option<bool>, focus: Option<bool>, rename: Option<bool>, find: Option<String>) -> ()),
+        app_cmd!(peek_open(key: String, pill: Option<geometry::PageRect>, beside: Option<bool>, face: Option<bool>, focus: Option<bool>, rename: Option<bool>, find: Option<String>) -> ()),
         app_cmd!(pr_at(key: String) -> Option<PrAt>),
         app_cmd!(session_at(key: String) -> Option<SessionAt>),
         app_cmd!(peek_ready(id: u64, height: f64) -> ()),

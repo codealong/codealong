@@ -5054,7 +5054,10 @@ session, as does a session of a bot on another of your Macs, which is pinned as 
 under it where there's no room above, with its choices to answer with a click, Dismiss, and Write…,
 which opens its session's peek for an answer in your own words (words written there are answered
 from there: the bubble doesn't send what it doesn't show); its chevron folds the bubble to a line.
-Click the face for its session's peek, double-click to open it where it lives (the bot in Codealong
+Click the face for its session's peek, which opens under the face (over it, low on the screen),
+going toward the middle of the screen, the face staying where it is with the card's tail pointing
+at it; dragging the peek by its header keeps it on the desktop as any peek does, and its tail goes.
+Double-click to open it where it lives (the bot in Codealong
 while it has no session); its right-click menu has Wake now or Start afresh, Pause its schedules,
 Show in Codealong and Remove from desktop. The face stays where you left it as the bubble opens and
 closes.
@@ -7269,7 +7272,10 @@ its name and standing prompt as a robot of some shape, in the style emblems are 
 kind of emblem your sessions get. Draw (Draw another, once it has one) draws it there and then, in a
 minute or so, from what you write beside it too if you do ("a red shield with eyes"), as often as
 you like: the pictures drawn line up with the one it had, to pick one, and it wears the one picked
-once you save. Not drawn there, it's drawn once you save, its emoji showing until it is. A picture
+once you save. Not drawn there, it's drawn once you save, its emoji showing until it is. A bot's
+picture is kept at 256 pixels square, four times a session emblem's, so its face is sharp on the
+desktop; one drawn before that was kept at 64 and stays so until it's drawn again (Draw another) or
+given a picture. A picture
 drawn from words keeps them: drawn again without new words (Draw another, or `--drawn` again), it's
 drawn of the same words rather than its name and standing prompt, until other words replace them or
 its face is put back; `bot show` says them. An agent gives a bot its face with the words `session

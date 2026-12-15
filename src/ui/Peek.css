@@ -23,6 +23,27 @@ html.is-peek body {
 .ca-peek-root.is-over .ca-peek {
   box-shadow: var(--shadow-peek-over);
 }
+/* Opened from a bot's face on the desktop (peek.rs `from_face`): its tail points at the face, in
+   the room the window keeps toward it, a square turned on its corner, half under the card's edge,
+   with the card's hairline on its outer sides. The face over it stands for the session, so the
+   header leaves its own picture out. */
+.ca-peek-tail {
+  position: absolute;
+  top: 5px;
+  width: 14px;
+  height: 14px;
+  background: var(--surface-raised);
+  box-shadow: -1px -1px 0 var(--line);
+  transform: translateX(-50%) rotate(45deg);
+}
+.ca-peek-root.is-over .ca-peek-tail {
+  top: auto;
+  bottom: 5px;
+  box-shadow: 1px 1px 0 var(--line);
+}
+.ca-peek-root.is-from-face .ca-sessinsp-top > .ca-emblem {
+  display: none;
+}
 /* A size of its own: dragged by an edge, or kept on the desktop (kept.rs). The card fills the
    window, whose size is yours, where the peek's window follows its card. */
 .ca-peek-root {

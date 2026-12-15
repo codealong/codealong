@@ -44,10 +44,6 @@
 .ca-deskbot-robot {
   color: var(--ink-2);
 }
-/* The session the peek shows, as the bar marks its pill. */
-.ca-deskbot-face.is-peeked {
-  box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--unread-solid);
-}
 /* A bot deleted since: its card stays until you take it off. */
 .ca-deskbot-face.is-gone {
   opacity: 0.5;

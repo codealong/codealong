@@ -484,7 +484,7 @@ fn save_with_face(c: &mut Client, mut b: Bot, ask: FaceAsk, edit: Option<&Edit>,
             return Ok((b, said));
         }
         FaceAsk::Picture(path) => {
-            let png = crate::emblems::picture_file(&path)?;
+            let png = crate::emblems::picture_file(&path, crate::emblems::FACE_PX)?;
             crate::emblems::DrawnFace { picture: crate::emblems::keep_given(&png)?, name: picture_name(&path), asked: None }
         }
         FaceAsk::Draw(words) => {

@@ -1347,7 +1347,7 @@ pub(super) fn session_emblem(c: &mut Client, a: EmblemArgs, json: bool) -> Resul
     let (picture, name) = match a.picture.picture.as_deref() {
         Some(file) => {
             let path = expand(file);
-            let png = crate::emblems::picture_file(&path)?;
+            let png = crate::emblems::picture_file(&path, crate::emblems::PICTURE_PX)?;
             (Some(data_encoding::BASE64.encode(&png)), Some(picture_name(&path)))
         }
         None => (None, None),
