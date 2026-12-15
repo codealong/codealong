@@ -6590,6 +6590,27 @@ set up a project first. All projects and Elsewhere have no team.
 
 ### Use one name on several computers
 
+Leave **Include my linked computers** checked when creating or joining the team. The host
+can uncheck **Allow their linked computers** when approving someone. Existing memberships
+stay as they are. For an existing member, the host can choose **Allow linked computers** in
+**Members & sharing**. The member can turn on **Include my linked computers** there too.
+
+- Link your own desktops in **Settings › Devices**. Set up a project with the same name on
+  each of yours. A teammate may use a different name consistently on theirs.
+- Keep the original computer, the new one and the host online during enrollment. Only
+  directly linked computers running a compatible version join. Phones and tablets don’t.
+  A project already connected to another team stays there. No additional invitation or
+  name is needed. Your approved computers count toward the team's 16-computer limit.
+- Each computer starts with sharing off. It can participate independently in an offline
+  team after enrollment. The original host still manages membership. A teammate’s extra
+  computers follow their comment permission. Removing someone removes their automatically
+  added computers too. Access changes take effect as computers reconnect.
+- Turning the option off on the original computer withdraws its automatic memberships
+  when it reaches the host. Forgetting a computer in Devices withdraws that computer
+  on the same schedule. Closing a laptop leaves it linked.
+
+**Manual linking** still works for existing memberships or computers with different project names.
+
 1. Invite and approve each computer separately. On your second computer, join with a
    distinct name such as **Laptop**. Leave your original computer under the name you use
    with teammates. If you started the team, the host is your original computer.
@@ -6601,13 +6622,14 @@ set up a project first. All projects and Elsewhere have no team.
    version see one person in the activity filter, mentions and direct messages. Expand a
    name in **Members & sharing** to see each computer and its permissions.
 
-A link never grants team access or copies settings. Choose what to share separately on each
+A manual name link keeps existing access and settings. Choose what to share separately on each
 computer. **Unlink** on either computer separates their names and keeps both in the team.
 Removing a computer ends its links. In an offline team, changing a computer's comment
 permission also ends its links. Link it again after the change reaches both computers.
 
 Each computer keeps its own private history and read state. When a teammate has several
-computers, choose which one gets a new direct message. Replies go back to the computer
+computers, a new direct message selects an online computer if available. You can change
+the recipient computer before sending. Replies go back to the computer
 in the original exchange. If the chosen computer changes hands in the member list before
 delivery, Codealong cancels the queued message when it learns of the change.
 

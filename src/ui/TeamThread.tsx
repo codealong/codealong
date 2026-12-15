@@ -116,7 +116,10 @@ function Compose({view: v, topic, thread, busy, change, target, setTarget, onTyp
   const {turn} = target;
   const reply = thread?.root ?? target.reply;
   const destinations = topic.kind === 'direct' ? computers(v, topic.to) : [];
-  const [choice, setRecipient] = useState(destinations.length === 1 ? destinations[0].id : '');
+  // Pick an online computer when opening the DM. A presence change while
+  // composing must never silently redirect a private message.
+  const [choice, setRecipient] = useState(() => destinations.find((d) => v.active.some((a) => a.member === d.id))?.id ??
+    (topic.kind === 'direct' ? topic.to : ''));
   const recipient = reply ? contact(v, reply) : choice;
   const missing = topic.kind === 'direct' && !destinations.some((d) => d.id === recipient);
   const review = topic.kind === 'session' || topic.kind === 'pull';

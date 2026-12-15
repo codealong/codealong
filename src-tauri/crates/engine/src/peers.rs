@@ -2598,6 +2598,28 @@ mod tests {
     }
 
     #[test]
+    fn team_offers_require_a_current_mutual_desktop_link_and_capability() {
+        let a = device("Laptop", vec![]);
+        let b = device("Desk", vec![]);
+        let key = key_of(&b);
+        join(&a, &b);
+        assert!(!replication::team_desktop(&a.peers.0.lock(), &key, None));
+        link(&a, &b);
+        let mut st = a.peers.0.lock();
+        let serial = st.conns[&key].serial;
+        assert!(replication::team_desktop(&st, &key, Some(serial)));
+        assert!(!replication::team_desktop(&st, &key, Some(serial + 1)));
+        st.linked[0].kind = Some(peerproto::PHONE.into());
+        assert!(!replication::team_desktop(&st, &key, None));
+        st.linked[0].kind = Some(peerproto::MAC.into());
+        st.conns.get_mut(&key).unwrap().linked_there = false;
+        assert!(!replication::team_desktop(&st, &key, None));
+        st.conns.get_mut(&key).unwrap().linked_there = true;
+        st.conns.get_mut(&key).unwrap().knows.retain(|k| k != peerproto::TEAM_LINK);
+        assert!(!replication::team_desktop(&st, &key, None));
+    }
+
+    #[test]
     fn dashboard_replication_needs_both_desktops_and_follows_edits_and_removals() {
         use crate::dashboards::{Op, apply_in};
         let a = device("Book", vec![]);

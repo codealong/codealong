@@ -4,6 +4,8 @@
 //! Transcripts and DMs always travel directly between participants.
 
 mod mesh;
+mod computers;
+pub(crate) use computers::computer_link;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufReader, Write};
 use std::path::PathBuf;
@@ -48,7 +50,8 @@ fn path() -> PathBuf {
     config::support_dir().join("project-sharing.json")
 }
 
-pub fn resume(engine: Handle) {
+pub fn resume(engine: Handle, peers: crate::peers::Peers) {
+    if !crate::os::in_tests() { computers::start(engine.clone(), peers); }
     if path().exists() && !crate::os::in_tests() {
         std::thread::spawn(move || {
             if let Err(e) = service(&engine, false) {
@@ -150,14 +153,24 @@ pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: 
     let mut result = None;
     let mut departure = None;
     match change {
-        TeamChange::Create { name } => local.add(project, Room::create(project, &me, &name)?)?,
-        TeamChange::CreateReplicated { name } => {
+        TeamChange::Create { name, computers } => {
             let mut r = Room::create(project, &me, &name)?;
+            r.computers.include = computers.unwrap_or(false);
+            r.issue(&s.secret)?;
+            local.add(project, r)?;
+        }
+        TeamChange::CreateReplicated { name, computers } => {
+            let mut r = Room::create(project, &me, &name)?;
+            r.computers.include = computers.unwrap_or(false);
             r.history = Some(Default::default());
             r.issue(&s.secret)?;
             local.add(project, r)?;
         }
-        TeamChange::Join { name, code } => local.add(project, Room::join(project, &me, &name, &code)?)?,
+        TeamChange::Join { name, code, computers } => {
+            let mut r = Room::join(project, &me, &name, &code)?;
+            r.computers.include = computers.unwrap_or(false);
+            local.add(project, r)?;
+        }
         TeamChange::Leave => {
             if let Some(r) = local.rooms.get(project) { state.live.remove(&r.id); }
             departure = local.leave(project, &s.secret)?;
@@ -167,6 +180,13 @@ pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: 
             r.member(&me)?;
             let mut live = state.live.get(&r.id).cloned().unwrap_or_default();
             match action {
+                TeamChange::IncludeComputers { enabled } => {
+                    ensure!(r.computers.parent.is_none() && r.person_id(&me) == me, "Use your original computer.");
+                    if r.host == me && r.history.is_none() { r.host_admissions(); }
+                    r.computers.set_enabled(enabled);
+                    if !enabled { live.desktop_names.clear(); }
+                    live.computer_error = None;
+                }
                 TeamChange::Seen { ids } => r.mark_seen(ids),
                 TeamChange::Publish { options, scope } => {
                     if options.activity {
@@ -300,6 +320,10 @@ impl Service {
     }
 
     fn answer(&self, actor: &str, request: ProjectRequest) -> Result<ProjectReply> {
+        if let ProjectRequest::Join { room, computers: Some(list), .. } = request {
+            self.set_computers(&room, actor, list)?;
+            return Ok(ProjectReply::Computers);
+        }
         if let ProjectRequest::Exchange { room, update } = request {
             return Ok(self.lock().answer_exchange(actor, &room, *update, &self.path).unwrap_or(ProjectReply::Retry));
         }
@@ -545,7 +569,7 @@ impl Service {
         };
         if let Some((name, secret)) = r.waiting {
             let req = if r.history.is_some() { ProjectRequest::Enroll { room: room.into(), name, secret } }
-                else { ProjectRequest::Join { room: room.into(), name, secret } };
+                else { ProjectRequest::Join { room: room.into(), name, secret, computers: None } };
             let answer = self.ask(&r.host, req)?;
             return self.lock().update(project, room, answer, &[], String::new(), &self.path);
         }
@@ -637,7 +661,7 @@ mod tests {
         assert!(crate::irohnet::Ticket::decode(&code).is_err());
         assert!(Room::join("Another", &a, "One", &code).is_err());
         let secret = guest.waiting.unwrap().1;
-        let join = || ProjectRequest::Join { room: id.clone(), secret: secret.clone(), name: "Two".into() };
+        let join = || ProjectRequest::Join { computers: None, room: id.clone(), secret: secret.clone(), name: "Two".into() };
         state.local.me = a.clone();
         state.local.add("Local name", r).unwrap();
         assert!(state.local.check_room("Local name", Some(&id)).is_ok());
@@ -650,7 +674,7 @@ mod tests {
         assert!(state.handle(&b, sync(&id, vec![]), 2, &path).is_err());
         let live = state.live.get_mut(&id).unwrap();
         let r = state.local.rooms.get_mut("Local name").unwrap();
-        r.manage(live, TeamChange::Admit { id: b.clone(), allow: true }, 3).unwrap();
+        r.manage(live, TeamChange::Admit { id: b.clone(), allow: true, computers: None }, 3).unwrap();
         let scope = r.publication.scope();
         let topic = TeamTopic::Channel { name: "general".into() };
         let msg = post(&b, topic.clone());
@@ -740,7 +764,7 @@ mod tests {
         guest.local.me = b.clone();
         guest.local.add("Work", Room::join("Work", &b, "Sam", &code).unwrap()).unwrap();
         let secret = guest.local.rooms["Work"].waiting.as_ref().unwrap().1.clone();
-        let join = || ProjectRequest::Join { room: id.clone(), name: "Sam".into(), secret: secret.clone() };
+        let join = || ProjectRequest::Join { computers: None, room: id.clone(), name: "Sam".into(), secret: secret.clone() };
         host.local.add("Home", room).unwrap();
         let path = scratch("join-again").join("test.json");
         assert!(matches!(host.handle(&b, join(), 599_999, &path).unwrap(), ProjectReply::Waiting));
@@ -815,7 +839,7 @@ mod tests {
             {
                 let mut state = a.lock();
                 let State { local, live } = &mut *state;
-                local.rooms.get_mut("Host").unwrap().manage(live.get_mut(&room).unwrap(), TeamChange::Admit { id: id.clone(), allow: true }, now_ms()).unwrap();
+                local.rooms.get_mut("Host").unwrap().manage(live.get_mut(&room).unwrap(), TeamChange::Admit { id: id.clone(), allow: true, computers: Some(true) }, now_ms()).unwrap();
             }
             guest.sync(person, &room).unwrap();
             guest.sync(person, &room).unwrap();
@@ -846,7 +870,32 @@ mod tests {
         assert_eq!(b.lock().local.rooms["Sam"].direct.len(), 1);
         assert_eq!(c.lock().local.rooms["Lee"].direct.len(), 1);
         assert_eq!(c.lock().local.rooms["Lee"].log.len(), 1);
-        for s in [a, b, c] { s.net.close(); }
+        // A member-approved computer joins this same hosted room without a
+        // second invite or inheriting any of its sponsor's private messages.
+        let d = service("extra");
+        let extra = d.lock().local.me.clone();
+        let proof = crate::sharing::computers::claim(&d.secret, &host, &room, &sender);
+        {
+            let mut st = b.lock();
+            let r = st.local.rooms.get_mut("Sam").unwrap();
+            r.computers.include = true;
+            r.add_desktop(&b.secret, "desktop", proof.clone(), None).unwrap();
+        }
+        b.offer_project(&crate::peers::Peers::for_tests(), &[("desktop".into(), "Desk".into(), false)], "Sam").unwrap();
+        b.sync("Sam", &room).unwrap();
+        let admission = b.lock().local.rooms["Sam"].identities.admissions[&extra].clone();
+        d.lock().local.accept_offer(&d.secret, "original", "Sam", &host, &room, &sender, false, Some((extra.clone(), admission))).unwrap();
+        d.sync("Sam", &room).unwrap();
+        d.sync("Sam", &room).unwrap();
+        let (request, _) = d.lock().local.rooms.get_mut("Sam").unwrap().request_link(&d.secret).unwrap();
+        b.lock().local.rooms.get_mut("Sam").unwrap().add_desktop(&b.secret, "desktop", proof, request).unwrap();
+        d.sync("Sam", &room).unwrap();
+        b.sync("Sam", &room).unwrap();
+        d.sync("Sam", &room).unwrap();
+        assert_eq!(a.lock().local.rooms["Host"].person_id(&extra), sender);
+        assert_eq!(d.lock().local.rooms["Sam"].log.len(), 1);
+        assert!(d.lock().local.rooms["Sam"].direct.is_empty());
+        for s in [a, b, c, d] { s.net.close(); }
     }
 
 }

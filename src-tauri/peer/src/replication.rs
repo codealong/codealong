@@ -85,6 +85,8 @@ pub fn board_hash(lanes: &[Lane], prs: &[crate::pr::PrCard], usage: &[crate::mod
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Exchange {
+    /// Desktop to desktop only. Requires TEAM_LINK as well as REPLICA.
+    TeamLink(Box<crate::sharing::ComputerLink>),
     /// Follows a direct incremental feed. No duplicate board on the live path.
     Seal(Checkpoint),
     Offer { author: String, at: i64 },
