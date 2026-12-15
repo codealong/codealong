@@ -5,7 +5,7 @@
 // sparkles and their model's name where a chip shows them beside its others; a chip that shows
 // just one doesn't name it (`cursor Cursor`, `antigravity Gemini` said little), and its tooltip
 // and card do.
-// Claude numbers are read every 2 minutes; Codex numbers arrive with each Codex turn, and with
+// Claude numbers are read every 5 minutes; Codex numbers arrive with each Codex turn, and with
 // each read of its resets.
 //
 // A chip dragged sideways puts its account in another place: the others make way as it goes, and
@@ -681,7 +681,7 @@ export function StatusBar({ usage: board, now, onRefresh, onUsage, onSignIn, tra
           size="sm"
           icon="refresh"
           aria-label="Refresh usage"
-          title={lastRead ? `Claude usage read ${agoPhrase(lastRead, now)}; it refreshes every 2 minutes. Refresh now` : 'Refresh usage'}
+          title={lastRead ? `Claude usage read ${agoPhrase(lastRead, now)}; it refreshes every 5 minutes. Refresh now` : 'Refresh usage'}
           onClick={onRefresh}
         />
         <Pulse order={board.map((u) => u.account)} onOpen={() => onUsage()} />
