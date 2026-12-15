@@ -16,7 +16,7 @@
 // the block tells the conversation what it grew by (`ThreadGrows`), which keeps you at the end or
 // keeps what you're reading where it was, as it does for an image in a prompt.
 
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { sentFiles, sentFileUrl } from '../api';
 import { isMarkdownFile } from '../filePaths';
 import { useLatest } from '../latest';
@@ -29,6 +29,24 @@ import { Button, Icon } from './primitives';
 /** What the conversation does when a block of sent files under one of its calls grows by `by`
  *  pixels after it was placed (shrinks, when it's negative). */
 export const ThreadGrows = createContext<((el: Element, by: number) => void) | null>(null);
+
+/** Tells the conversation each time the block at `root` grows or shrinks (`ThreadGrows`), from
+ *  when it's placed. */
+export function useGrowsThread(root: RefObject<HTMLElement | null>) {
+  const grows = useLatest(useContext(ThreadGrows));
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    let height = el.offsetHeight;
+    const watch = new ResizeObserver(() => {
+      const now = el.offsetHeight;
+      if (now !== height) grows.current?.(el, now - height);
+      height = now;
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [grows, root]);
+}
 
 const ASK: Record<MediaKind, { icon: string; label: string }> = {
   image: { icon: 'photo', label: 'Show image' },
@@ -65,19 +83,7 @@ export function SentFiles({ sent, at }: { sent: NonNullable<TranscriptItem['sent
   const listed = sent.files.filter((f) => !shown.includes(f));
 
   const root = useRef<HTMLDivElement>(null);
-  const grows = useLatest(useContext(ThreadGrows));
-  useLayoutEffect(() => {
-    const el = root.current;
-    if (!el) return;
-    let height = el.offsetHeight;
-    const watch = new ResizeObserver(() => {
-      const now = el.offsetHeight;
-      if (now !== height) grows.current?.(el, now - height);
-      height = now;
-    });
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, [grows]);
+  useGrowsThread(root);
 
   return (
     <div className="ca-thread-sent" ref={root}>

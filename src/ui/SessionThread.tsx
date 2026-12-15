@@ -77,6 +77,7 @@ import type { DeviceTag, Question, Session, TranscriptItem, TranscriptPage } fro
 import { saidToYou, type ToYou } from '../botConversation';
 import type { MenuSpec } from '../contextMenu';
 import { ImagesFrom } from './DescriptionEditor';
+import { PicturesFrom } from './awayPictures';
 import { FollowUpContext } from './Markdown';
 import { ThreadGrows } from './SentFiles';
 import { Button, cx, Icon, Rich } from './primitives';
@@ -912,6 +913,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     <RunContext.Provider value={run ?? null}>
       <FollowUpContext.Provider value={answeredBelow ? followUp : null}>
         <ImagesFrom.Provider value={shortOf(s.key)}>
+          <PicturesFrom.Provider value={shortOf(s.key) ? s.key : null}>
           <ThreadToolOutput.Provider value={toolOutputLoader}>
             <ThreadGrows.Provider value={grew}>
             <div className="ca-thread" ref={scroller} onScroll={onScroll}>
@@ -984,6 +986,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
             </div>
           </ThreadGrows.Provider>
           </ThreadToolOutput.Provider>
+          </PicturesFrom.Provider>
         </ImagesFrom.Provider>
       </FollowUpContext.Provider>
     </RunContext.Provider>

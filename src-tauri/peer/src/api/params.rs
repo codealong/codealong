@@ -437,7 +437,9 @@ pub struct ImageKeep {
 
 /// `session-sent-file`: the call that handed it over, by its place in the conversation
 /// (`Item::cursor` and `Item::n`), which of the files it lists (`file`, from 0), and the byte
-/// the part starts at.
+/// the part starts at. Or, for a picture an agent's reply shows (`![alt](/full/path.png)`), that
+/// reply's place and the `path` the reply writes, which only a Mac that says
+/// `proto::SENT_PICTURES` reads: one from before goes by `file`, so `file` is past the end then.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct SentFile {
@@ -447,6 +449,8 @@ pub struct SentFile {
     pub n: u32,
     pub file: u32,
     pub from: u64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub path: String,
 }
 
 /// `image-read`: how a prompt refers to it, `images/<hash>.<ext>`.

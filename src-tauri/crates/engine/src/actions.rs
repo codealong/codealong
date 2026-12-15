@@ -37,7 +37,7 @@ use lifecycle::*;
 use prompts::*;
 use session::*;
 
-pub use device::image_from;
+pub use device::{image_from, picture_from};
 pub use lifecycle::end_after_turn;
 pub(crate) use lifecycle::{archive_moved, ensure_fork_not_blocked, hand_over, hand_over_leg, labels_follow};
 pub(crate) use prompts::{sender_of, sent_after};
@@ -366,7 +366,7 @@ const REQUESTS: &[Request] = &[
     Request { name: api::IMAGE_KEEP, here: image_keep, wait: Some(IMAGE_WAIT), ..ANY },
     Request { name: api::IMAGE_READ, here: image_read, wait: Some(IMAGE_WAIT), ..ANY },
     // So is a part of a file a session handed you.
-    Request { name: api::SENT_FILE, here: sent_file, wait: Some(IMAGE_WAIT), ..ANY },
+    Request { name: api::SENT_FILE, here: sent_file, wait: Some(IMAGE_WAIT), knows: sent_picture, ..ANY },
     // A search runs as you type, so a device slow to answer is left out rather than waited for.
     Request { name: api::SEARCH, here: search, back: found_back, wait: Some(Duration::from_secs(4)), ..ANY },
     Request {
@@ -1310,6 +1310,36 @@ mod tests {
         assert!(draft_shown(found("cd", 3), Some("ab"), 7).unwrap_err().contains("changed since it was shown"));
         // More comments than were read: one past them could have changed unseen.
         assert!(draft_shown(Some(("ab".into(), 101, 100)), Some("ab"), 7).unwrap_err().contains("101 comments, more than"));
+    }
+
+    /// A picture a reply on another device shows is asked for by its path only of a Mac that
+    /// reads one, comes a part at a time, and none bigger than a window shows.
+    #[test]
+    fn a_picture_from_another_device_comes_a_part_at_a_time() {
+        let sent = find(api::SENT_FILE).unwrap();
+        assert_eq!((sent.knows)(&json!({ "cursor": 4, "n": 1, "file": 0, "from": 0 })), None);
+        assert_eq!((sent.knows)(&json!({ "cursor": 4, "n": 1, "file": u32::MAX, "from": 0, "path": "/tmp/a.png" })).map(|(word, _)| word), Some(codealong_peer::proto::SENT_PICTURES));
+
+        let picture: Vec<u8> = (0..2500u32).map(|i| i as u8).collect();
+        let answer = |whole: &[u8], from: u64, most: usize| {
+            let at = (from as usize).min(whole.len());
+            let part = &whole[at..(at + most).min(whole.len())];
+            api::FilePart { data: data_encoding::BASE64.encode(part), size: whole.len() as u64, changed: 1 }
+        };
+        let mut asked = Vec::new();
+        let got = whole_picture("/tmp/kestrel/after.png", |from| {
+            asked.push(from);
+            Ok(answer(&picture, from, 1000))
+        });
+        assert_eq!(got.unwrap(), picture);
+        assert_eq!(asked, vec![0, 1000, 2000]);
+        // Made smaller while it came: what came is all there is.
+        let shrunk = whole_picture("/tmp/kestrel/after.png", |from| Ok(if from == 0 { answer(&picture, 0, 1000) } else { answer(&picture[..1000], from, 1000) }));
+        assert_eq!(shrunk.unwrap().len(), 1000);
+        let big = whole_picture("/tmp/kestrel/poster.png", |_| Ok(api::FilePart { data: String::new(), size: 21 * 1024 * 1024, changed: 1 }));
+        assert_eq!(big.unwrap_err(), "poster.png is over 20 MB, too big to show here.");
+        let away = whole_picture("/tmp/kestrel/after.png", |_| Err("Atlas mini isn't connected.".to_string()));
+        assert_eq!(away.unwrap_err(), "Atlas mini isn't connected.");
     }
 
     #[test]

@@ -15,6 +15,7 @@ import { itemKey as keyOf, summarizeTools, summaryIcon, turnFoldLabel, turnMatch
 import type { Harness, Question, QueuedMessage, ToolOutput, TranscriptItem } from '../types';
 import { errorText } from '../report';
 import { says } from '../windowFind';
+import { ItemAt } from './awayPictures';
 import { CodeBlock } from './CopyButton';
 import { DescriptionView, ImagesFrom } from './DescriptionEditor';
 import { rewindTitle } from './EditFrom';
@@ -475,7 +476,10 @@ function SaidView({ item, result, asked, now, label, who, head, foot, toYou, onP
           <Markdown text={item.text} className="ca-thread-agent" />
         </div>
       ) : (
-        <Markdown text={item.text} className="ca-thread-agent" />
+        // Its pictures, of a session on another machine, are asked for by where it is.
+        <ItemAt.Provider value={{ cursor: item.cursor, n: item.n }}>
+          <Markdown text={item.text} className="ca-thread-agent" />
+        </ItemAt.Provider>
       )}
       {/* When, under it, and what's said of it: who sent it where that's said, Writing while it's
           being written, Taken back. */}

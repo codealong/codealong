@@ -121,6 +121,7 @@ export interface ServerCommands {
   session_newer: { args: { key: string; after: number }; result: TranscriptPage<TranscriptItem> };
   session_page: { args: { key: string; before?: number | null }; result: TranscriptPage<TranscriptItem> };
   session_pending: { args: { key: string }; result: Pending | null };
+  session_picture: { args: { key: string; cursor: number; n: number; path: string }; result: string };
   session_shell_way: { args: { key: string }; result: Way | null };
   session_skills: { args: { key: string }; result: SkillsListed };
   session_steer: { args: { key: string; id: string }; result: string };

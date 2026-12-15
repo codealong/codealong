@@ -1518,6 +1518,13 @@ calls! {
     fn image_from(c, device: String, path: String) -> Result<(), String> {
         actions::image_from(&c.engine, &c.peers, &device, &path).map(|_| ())
     }
+
+    /// Fetches a picture a session on another device shows in the item at `(cursor, n)`, by the
+    /// path the item writes, and keeps it here: its name in the images folder, which a window
+    /// shows as a kept image (actions.rs `picture_from`).
+    fn session_picture(c, key: String, cursor: u64, n: u32, path: String) -> Result<String, String> {
+        actions::picture_from(&c.engine, &c.peers, &key, (cursor, n), &path)
+    }
 }
 
 #[cfg(test)]
