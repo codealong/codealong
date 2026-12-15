@@ -66,7 +66,7 @@ its source at that tag, its compiled bundle and its files on this Mac. Paths are
   (`opencode.json`: `"permission": {"bash": "ask"}`); `--auto` approves everything not denied.
   The free models (`opencode/…`) need no sign-in.
 - While a session runs only `opencode.db-wal` changes, which FSEvents doesn't report:
-  `harness.rs` (`DatabaseMarks`), `opencode/mod.rs` (`Reader::glance`), `engine.rs`
+  `harness/database.rs` (`DatabaseMarks`), `opencode/mod.rs` (`Reader::glance`), `engine.rs`
   (`DATABASES_EVERY`).
 - Sign-in and plan limits: `opencode/mod.rs` (`signed_in`, `sign_in_note_in`, `providers`,
   `OpenCode::sign_in_command`, `OpenCode::no_limits`). Not said there: a credential's row is
