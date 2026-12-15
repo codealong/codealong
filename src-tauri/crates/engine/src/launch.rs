@@ -1568,7 +1568,13 @@ pub fn open_file(path: &Path) -> Result<()> {
     if runs_when_opened(path, folder, mode) || runs_when_opened(&real, folder, mode) || os::files::finder_alias(&real) {
         return reveal(path);
     }
-    os::open::url(&path.to_string_lossy(), Duration::from_secs(10)).map_err(|e| anyhow!("Couldn't open {name}: {e}"))
+    os::open::url(&path.to_string_lossy(), Duration::from_secs(10)).map_err(|e| {
+        if os::open::app_was_slow(&e) {
+            anyhow!("The app for {name} didn't answer in time; the file may still open.")
+        } else {
+            anyhow!("Couldn't open {name}: {e}")
+        }
+    })
 }
 
 /// Shows a file a conversation names in the Finder, selected, as its menu's Reveal in Finder does.
@@ -1714,6 +1720,26 @@ mod tests {
         assert_eq!(folder_of_file(&dir.join("plans/steps.md")).unwrap(), dir.join("plans"));
         assert_eq!(folder_of_file(&dir.join("plans/gone.md")).unwrap_err().to_string(), "gone.md isn't on this machine any more.");
         assert_eq!(folder_of_file(Path::new("plans/steps.md")).unwrap_err().to_string(), "plans/steps.md isn't a full path.");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// macOS's `open` gives up on an app that's slow to start (-1712), which then often opens the
+    /// file anyway: that's said as the app being slow, not as the file not opening.
+    #[test]
+    fn a_slow_app_is_said_as_slow_not_as_a_file_that_wont_open() {
+        let dir = std::env::temp_dir().join(format!("codealong-open-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("plan.pdf"), "%PDF").unwrap();
+        let said = |on: Os, err: &'static str| {
+            procs::stand_in::set(Some(Box::new(move |_, _, _, _| Err(anyhow!("{err}")))));
+            let said = os::as_if(on, || open_file(&dir.join("plan.pdf"))).unwrap_err().to_string();
+            procs::stand_in::set(None);
+            said
+        };
+        let slow = "/usr/bin/open _LSOpenURLsWithCompletionHandler() failed with error -1712 for the file /d/plan.pdf.";
+        assert_eq!(said(Os::MacOs, slow), "The app for plan.pdf didn't answer in time; the file may still open.");
+        assert_eq!(said(Os::MacOs, "/usr/bin/open no such app"), "Couldn't open plan.pdf: /usr/bin/open no such app");
+        assert!(said(Os::Linux, "xdg-open error -1712").starts_with("Couldn't open plan.pdf: "));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

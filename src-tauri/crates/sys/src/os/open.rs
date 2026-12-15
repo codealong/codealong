@@ -40,6 +40,14 @@ pub fn url(target: &str, timeout: Duration) -> Result<()> {
     }
 }
 
+/// Whether opening failed only because the app that opens it didn't answer in time: macOS's
+/// `open` gives up on an app still starting (`errAETimeout`, "failed with error -1712"), which
+/// often opens the file once it's up, as a PDF app launched on a busy Mac did. Other OSes' ways
+/// wait for no app, so it's only ever macOS's.
+pub fn app_was_slow(e: &anyhow::Error) -> bool {
+    super::current() == Os::MacOs && e.to_string().contains("error -1712")
+}
+
 /// A file shown where it is: in the Finder, selected; on Linux and Windows its folder, in the
 /// file manager (Explorer's `/select` would pick it out, but says it failed whenever it works).
 pub fn reveal(path: &Path, timeout: Duration) -> Result<()> {

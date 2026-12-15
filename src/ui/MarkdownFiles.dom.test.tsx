@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import * as contextMenu from '../contextMenu';
 import { drawerOf } from '../terminals';
 import { ImagesFrom } from './DescriptionEditor';
+import { WindowReport, type Report } from '../report';
 import { FileTerminalSession } from './fileActions';
 import { Markdown } from './Markdown';
 import { SentFiles } from './SentFiles';
@@ -345,5 +346,46 @@ describe('local file links, images and Markdown previews', () => {
     expect(document.body.querySelector('.ca-dialog.ca-mdpreview h2')?.textContent).toBe('guide.md');
 
     view.unmount();
+  });
+
+  it("says why a file won't open as the window says it, and beside the link only where the window gives no way", async () => {
+    const PLAN = '/Users/me/Library/Application Support/Codealong/files/northwind-demo/plan and mocks.pdf';
+    const SLOW = "The app for plan and mocks.pdf didn't answer in time; the file may still open.";
+    engine.answer('path_kinds', (args: Record<string, unknown>) => (args.paths as string[]).map((p) => (p === PLAN ? 'file' : null)));
+    engine.answer('open_file', () => {
+      throw new Error(SLOW);
+    });
+    const click = async (el: HTMLElement) => {
+      const link = el.querySelector('a.ca-md-a');
+      expect(link?.textContent).toBe('Plan and mocks');
+      act(() => link?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+      await settle();
+    };
+    const md = `See [Plan and mocks](<${PLAN}>) for the release criteria.`;
+
+    // In a window that gives its way (the main window's toasts), it goes there, and the agent's
+    // sentence around the link stays as it wrote it.
+    const errors: string[] = [];
+    const report: Report = { error: (m) => errors.push(m), info: () => {} };
+    const inWindow = mount(
+      <WindowReport.Provider value={report}>
+        <Markdown text={md} />
+      </WindowReport.Provider>,
+    );
+    await settle();
+    await settle();
+    await click(inWindow.el);
+    expect(errors).toEqual([SLOW]);
+    expect(inWindow.el.querySelector('.ca-md-file-why')).toBeNull();
+    expect(inWindow.el.textContent).toBe('See Plan and mocks for the release criteria.');
+    inWindow.unmount();
+
+    // With none, it's said beside the link.
+    const alone = mount(<Markdown text={md} />);
+    await settle();
+    await settle();
+    await click(alone.el);
+    expect(alone.el.querySelector('.ca-md-file-why')?.textContent).toBe(SLOW);
+    alone.unmount();
   });
 });
