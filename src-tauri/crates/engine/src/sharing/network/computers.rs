@@ -123,7 +123,7 @@ impl Service {
         let desktops = peers.desktops();
         let projects: Vec<_> = self.lock().local.rooms.keys().cloned().collect();
         for project in projects {
-            if let Err(e) = self.offer_project(peers, &desktops, &project) {
+            if let Err(e) = self.offer_project(peers, desktops.as_deref(), &project) {
                 let mut st = self.lock();
                 if let Some(r) = st.local.rooms.get(&project) {
                     let id = r.id.clone();
@@ -133,7 +133,7 @@ impl Service {
         }
     }
 
-    pub(super) fn offer_project(&self, peers: &Peers, desktops: &[(String, String, bool)], project: &str) -> Result<()> {
+    pub(super) fn offer_project(&self, peers: &Peers, desktops: Option<&[(String, String, bool)]>, project: &str) -> Result<()> {
         let mut st = self.lock();
         let Some(r) = st.local.rooms.get(project) else { return Ok(()) };
         let me = st.local.me.clone();
@@ -151,7 +151,7 @@ impl Service {
         let list = r.pending_computers(&me);
         let mut offers = vec![];
         let mut names = BTreeMap::new();
-        for (personal, name, online) in desktops {
+        for (personal, name, online) in desktops.unwrap_or_default() {
             if let Some(p) = r.computers.desktops.get(personal) { names.insert(p.author.clone(), name.clone()); }
             if !online || !r.computers.include { continue; }
             let known = r.computers.desktops.get(personal);
@@ -168,37 +168,42 @@ impl Service {
         for (personal, offer) in offers { peers.team_link(personal, offer); }
         let Some(list) = list else { return Ok(()) };
         let revision = list.revision;
-        if me == host {
-            self.set_computers(&room, &me, list)?;
+        let answer = if me == host {
+            self.set_computers(&room, &me, list)?
         } else {
             let reply = self.ask(&host, ProjectRequest::Join {
                 room: room.clone(), name: String::new(), secret: String::new(), computers: Some(list),
             })?;
-            ensure!(matches!(reply, ProjectReply::Computers), "The host needs to approve linked computers with a current version.");
-        }
+            let ProjectReply::Computers(answer) = reply else {
+                bail!("The host needs to approve linked computers with a current version.");
+            };
+            answer
+        };
         let mut st = self.lock();
         let mut next = st.local.clone();
         let Some(r) = next.rooms.get_mut(project).filter(|r| r.id == room) else { return Ok(()) };
-        r.computers.applied = revision;
+        r.computers.acknowledge(revision, answer)?;
         next.save(&self.path)?;
         st.local = next;
-        st.live.entry(room).or_default().computer_error = None;
+        st.live.entry(room).or_default().computer_error = (answer == ComputerResult::Removed)
+            .then(|| "A removed computer needs its own invitation to rejoin.".into());
         Ok(())
     }
 
-    pub(super) fn set_computers(&self, room: &str, actor: &str, list: Computers) -> Result<()> {
+    pub(super) fn set_computers(&self, room: &str, actor: &str, list: Computers) -> Result<ComputerResult> {
         let mut st = self.lock();
         let mut next = st.local.clone();
         let (project, r) = next.rooms.iter_mut().find(|(_, r)| r.id == room).ok_or_else(|| anyhow!("No such team."))?;
         let mut live = st.live.get(room).cloned().unwrap_or_default();
-        if r.grant_computers(&self.secret, &mut live, actor, list)? {
+        let (changed, answer) = r.grant_computers(&self.secret, &mut live, actor, list)?;
+        if changed {
             r.guard_recipients(&st.local.rooms[project], &mut live, now_ms());
             next.save(&self.path)?;
             st.local = next;
             st.live.insert(room.into(), live);
             self.prompt();
         }
-        Ok(())
+        Ok(answer)
     }
 }
 
@@ -227,6 +232,12 @@ mod tests {
         assert_eq!(room.id, id);
         assert_eq!(room.publication.options, PublishOptions::default());
         assert!(room.computers.parent.is_some());
+        let mut revoked = local.clone();
+        revoked.rooms.get_mut("App").unwrap().revoked = true;
+        revoked.leave("App", &key).unwrap();
+        let fresh = Some((me.clone(), peerproto::nonce()));
+        assert!(revoked.accept_offer(&key, "home", "App", &owner, &id, &owner, false, fresh).unwrap().1,
+            "leaving after revocation allows a fresh admission");
         local.leave("App", &key).unwrap();
         let mut restored: Local = serde_json::from_slice(&serde_json::to_vec(&local).unwrap()).unwrap();
         assert!(!ask(&mut restored, "home", &id).1);

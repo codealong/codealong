@@ -6609,6 +6609,8 @@ stay as they are. For an existing member, the host can choose **Allow linked com
 - Turning the option off on the original computer withdraws its automatic memberships
   when it reaches the host. Forgetting a computer in Devices withdraws that computer
   on the same schedule. Closing a laptop leaves it linked.
+- If the host removes an individual computer, it stays excluded from automatic enrollment
+  for this team, even if its owner rejoins. Invite that computer separately to restore access.
 
 **Manual linking** still works for existing memberships or computers with different project names.
 

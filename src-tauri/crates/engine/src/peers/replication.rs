@@ -34,9 +34,11 @@ pub(super) fn team_desktop(st: &State, key: &str, serial: Option<u64>) -> bool {
 }
 
 impl Peers {
-    pub(crate) fn desktops(&self) -> Vec<(String, String, bool)> {
+    pub(crate) fn desktops(&self) -> Option<Vec<(String, String, bool)>> {
         let st = self.0.lock();
-        st.linked.iter().filter(|l| !l.watches()).map(|l| (l.key.clone(), l.name.clone(), team_desktop(&st, &l.key, None))).collect()
+        // A failed read trusts nobody, but isn't a request to withdraw team memberships.
+        if crate::store::unread(&linked_path(&self.0.dir)) { return None; }
+        Some(st.linked.iter().filter(|l| !l.watches()).map(|l| (l.key.clone(), l.name.clone(), team_desktop(&st, &l.key, None))).collect())
     }
 
     pub(crate) fn team_connection(&self, key: &str, serial: u64) -> bool {

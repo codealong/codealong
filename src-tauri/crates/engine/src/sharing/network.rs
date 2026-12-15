@@ -321,8 +321,7 @@ impl Service {
 
     fn answer(&self, actor: &str, request: ProjectRequest) -> Result<ProjectReply> {
         if let ProjectRequest::Join { room, computers: Some(list), .. } = request {
-            self.set_computers(&room, actor, list)?;
-            return Ok(ProjectReply::Computers);
+            return self.set_computers(&room, actor, list).map(ProjectReply::Computers);
         }
         if let ProjectRequest::Exchange { room, update } = request {
             return Ok(self.lock().answer_exchange(actor, &room, *update, &self.path).unwrap_or(ProjectReply::Retry));
@@ -881,7 +880,7 @@ mod tests {
             r.computers.include = true;
             r.add_desktop(&b.secret, "desktop", proof.clone(), None).unwrap();
         }
-        b.offer_project(&crate::peers::Peers::for_tests(), &[("desktop".into(), "Desk".into(), false)], "Sam").unwrap();
+        b.offer_project(&crate::peers::Peers::for_tests(), Some(&[("desktop".into(), "Desk".into(), false)]), "Sam").unwrap();
         b.sync("Sam", &room).unwrap();
         let admission = b.lock().local.rooms["Sam"].identities.admissions[&extra].clone();
         d.lock().local.accept_offer(&d.secret, "original", "Sam", &host, &room, &sender, false, Some((extra.clone(), admission))).unwrap();

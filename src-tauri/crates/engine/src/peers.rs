@@ -2598,6 +2598,13 @@ mod tests {
     }
 
     #[test]
+    fn team_offers_cannot_infer_unlinks_from_an_unreadable_list() {
+        let broken = device_where("Desk", vec![], |dir| std::fs::write(linked_path(dir), "{").unwrap());
+        assert!(broken.peers.desktops().is_none());
+        assert_eq!(device("Fresh", vec![]).peers.desktops(), Some(vec![]));
+    }
+
+    #[test]
     fn team_offers_require_a_current_mutual_desktop_link_and_capability() {
         let a = device("Laptop", vec![]);
         let b = device("Desk", vec![]);
