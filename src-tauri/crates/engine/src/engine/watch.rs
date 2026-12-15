@@ -177,6 +177,9 @@ impl Engine {
                     // changes with no ref moving.
                     Some("refs") | Some("packed-refs") | Some("reftable") | Some("shallow") => RepoEvent::Checkout(c.root.clone()),
                     Some("HEAD") | Some("index") | Some("ORIG_HEAD") | Some("MERGE_HEAD") => RepoEvent::Lane(c.root.clone()),
+                    // A remote added, or a branch pushed to a fork by its address, changes the
+                    // forks whose PRs its worktrees can hold (repos.rs `load_checkout`).
+                    Some("config") if comps.next().is_none() => RepoEvent::Worktrees,
                     _ => RepoEvent::Ignore,
                 };
             }
@@ -604,6 +607,10 @@ mod tests {
         assert!(matches!(classify(admin.join("HEAD")), RepoEvent::WorktreeLane(l, _) if l == wt));
         // Only a FETCH_HEAD is passed over, not a ref of that name.
         assert!(matches!(classify(git_dir.join("refs/heads/FETCH_HEAD")), RepoEvent::Checkout(_)));
+        // The checkout's config, which names the forks its branches are pushed to, reads the
+        // repos again; the lock git writes it through doesn't.
+        assert!(matches!(classify(git_dir.join("config")), RepoEvent::Worktrees));
+        assert!(matches!(classify(git_dir.join("config.lock")), RepoEvent::Ignore));
     }
 
     /// Events the watcher dropped run git where the folder's worktrees are, the checkout's own

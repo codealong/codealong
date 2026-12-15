@@ -914,7 +914,8 @@ The selected session's panel keeps its top to three lines so the conversation ha
 title with the ways to open it, mark it seen, expand the panel, its details (ⓘ: account, ID, folder,
 times) and its menu (⋯, New session here among the rest); where it stands, its worktree and branch
 (its account is under the reply box, below, or ends this line where there's no box: a session on a
-device that can't be reached from here); and the PRs it worked on (as the PRs view links them, else its worktree's, plus open PRs opened by
+device that can't be reached from here); and the PRs it worked on (as the PRs view links them, and for a session on another of your machines as
+that machine does, else its worktree's, plus open PRs opened by
 helpers that report to it — and to a bot, even between sessions — which also link back to that
 session or bot on the PR's page), each a chip that says where the PR stands as its header leads with it (Ready to
 merge, Review requested, Approved, Changes requested, Draft, Merged), shows the PR's panel in place
@@ -1636,7 +1637,9 @@ output it only read, such as another session's, doesn't count), the ones on its
 branch while it was open, any in the repo whose records show they pushed to its branch from a
 branch of their own (`git push origin mine:theirs`), and any linked by hand (`codealong pr
 link|unlink`). A PR from a fork your checkout has no remote for is from another branch than yours
-of the same name, so sessions on yours aren't listed on it by their branch or their pushes. One of them is the PR's primary session, listed first and tagged Primary on its card
+of the same name, so sessions on yours aren't listed on it by their branch or their pushes, unless
+a branch of the checkout is pushed to the fork by its address (`git push -u <url> <branch>`) or the
+PR's latest commit is the one checked out in your worktree. One of them is the PR's primary session, listed first and tagged Primary on its card
 and in its panel, whose tooltip says why it's the one:
 
 - the one picked, under Primary session in the PR's menu or with `codealong pr nudge --session`;
