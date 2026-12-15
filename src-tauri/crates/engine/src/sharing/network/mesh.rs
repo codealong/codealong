@@ -85,7 +85,7 @@ impl Local {
     /// project, deletion and the durable signed withdrawal are one atomic file write.
     pub(super) fn leave(&mut self, project: &str, key: &iroh::SecretKey) -> Result<Option<Room>> {
         let Some(mut r) = self.rooms.remove(project) else { return Ok(None) };
-        if r.computers.parent.is_some() { self.declined_links.insert(r.id.clone()); }
+        if r.computers.parent.is_some() && !r.revoked { self.declined_links.insert(r.id.clone()); }
         if r.host == self.me || r.revoked { return Ok(None); }
         let Some(h) = &mut r.history else { return Ok(Some(r)) };
         if r.waiting.is_some() { return Ok(None); }
@@ -341,9 +341,9 @@ mod tests {
         assert!(owner.edit().add_desktop(&primary, "personal", proof.clone(), None).unwrap());
         let list = owner.room().pending_computers(&a).unwrap();
         assert!(grant(&mut host, list.clone()).is_err(), "old invitations cover one computer");
-        host.edit().computers.sponsors.insert(a.clone(), 0);
-        assert!(grant(&mut host, list.clone()).unwrap());
-        assert!(!grant(&mut host, list.clone()).unwrap(), "lost ack is safe");
+        host.edit().computers.sponsors.entry(a.clone()).or_default();
+        assert!(grant(&mut host, list.clone()).unwrap().0);
+        assert!(!grant(&mut host, list.clone()).unwrap().0, "lost ack is safe");
         assert!(host.room().member(&b).unwrap().comment);
         owner.talk(&mut host);
         let grant_id = owner.room().identities.admissions[&b].clone();
@@ -364,10 +364,14 @@ mod tests {
         mini.talk(&mut viewer);
         assert_eq!(viewer.view().messages.len(), 2);
         assert_eq!(viewer.room().person_id(&b), a);
-        assert!(!owner.edit().computers.retain(&[("personal".into(), "Desk".into(), false)]), "sleep keeps membership");
-        assert!(owner.edit().computers.retain(&[]), "unlink withdraws membership");
-        assert!(grant(&mut host, owner.room().pending_computers(&a).unwrap()).unwrap());
-        assert!(!grant(&mut host, list).unwrap());
+        let revision = owner.room().computers.revision;
+        assert!(!owner.edit().computers.retain(None), "a damaged device list isn't an unlink");
+        assert_eq!(owner.room().computers.revision, revision);
+        assert_eq!(owner.room().computers.desktops.len(), 1);
+        assert!(!owner.edit().computers.retain(Some(&[("personal".into(), "Desk".into(), false)])), "sleep keeps membership");
+        assert!(owner.edit().computers.retain(Some(&[])), "unlink withdraws membership");
+        assert!(grant(&mut host, owner.room().pending_computers(&a).unwrap()).unwrap().0);
+        assert_eq!(grant(&mut host, list).unwrap(), (false, ComputerResult::Stale(revision + 1)));
         assert!(host.room().member(&b).is_err());
         assert!(host.room().member(&a).is_ok());
     }
@@ -383,7 +387,7 @@ mod tests {
         viewer.edit().computers.set_enabled(true);
         viewer.edit().add_desktop(&key, "other", claim(&extra.key, &h, &id, &owner), None).unwrap();
         let list = viewer.room().pending_computers(&owner).unwrap();
-        host.edit().computers.sponsors.insert(owner.clone(), 0);
+        host.edit().computers.sponsors.entry(owner.clone()).or_default();
         host.edit().grant_computers(&admin, &mut live, &owner, list.clone()).unwrap();
         assert!(!host.room().member(&b).unwrap().comment);
         assert!(host.edit().manage(&mut live, TeamChange::Role { id: b.clone(), comment: true }, 0).is_err());

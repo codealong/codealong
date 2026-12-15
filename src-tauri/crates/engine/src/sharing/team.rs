@@ -274,7 +274,7 @@ impl Room {
                     let p = &live.pending[index].0;
                     ensure!(self.members.len() < LIMIT && self.members.iter().all(|m| !m.name.eq_ignore_ascii_case(&p.name) && m.id != p.id), "Choose a different name or remove a member first.");
                     self.members.push(p.clone());
-                    if computers == Some(true) { self.computers.sponsors.insert(id.clone(), 0); }
+                    if computers == Some(true) { self.computers.sponsors.insert(id.clone(), Default::default()); }
                 } else {
                     live.declined.retain(|_, until| *until > now);
                     live.declined.insert(id, now + APPROVAL);
@@ -284,7 +284,7 @@ impl Room {
             TeamChange::AllowComputers { id } => {
                 self.member(&id)?;
                 ensure!(!self.computers.children.contains_key(&id) && self.person_id(&id) == id, "Choose the person's main computer.");
-                self.computers.sponsors.entry(id).or_insert(0);
+                self.computers.sponsors.entry(id).or_default();
             }
             TeamChange::Role { id, comment } => {
                 ensure!(id != self.host, "The creator can always comment.");

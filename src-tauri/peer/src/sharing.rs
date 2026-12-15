@@ -163,6 +163,14 @@ pub struct Computers {
     pub devices: Vec<crate::replication::Stamp>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ComputerResult {
+    Applied,
+    Stale(u64),
+    Full,
+    Removed,
+}
+
 /// Independent from personal devices' Msg and api::REQUESTS. The host sequences public
 /// conversations. A private exchange goes directly to its recipient, including when both are
 /// guests. Each publisher answers reads of its own session text directly.
@@ -196,7 +204,7 @@ pub enum ProjectRequest {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum ProjectReply {
-    Computers,
+    Computers(ComputerResult),
     Approved(Box<replica::Policy>),
     Exchange(Box<replica::Exchange>),
     Waiting,
