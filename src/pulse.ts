@@ -37,14 +37,18 @@ const EDGE_MS = BEAT_W / 2 / PX_PER_MS;
 /** Calls heard late in one reading come in one after another, in the order they were made: a
  *  beat's width apart, or closer for many, all of them within `LATE_SPREAD_MS` past the first.
  *  Put at one place, a batch (the ledger's minute bringing in OpenCode's calls, say) would beat
- *  once for many calls; spread wider, it would run into the calls after it. */
+ *  once for many calls; spread wider, it would run into the calls after it. A batch starts after
+ *  the beats still to come in from the readings before, as the window asks every couple of
+ *  seconds and a batch can take four, but never more than `LATE_SPREAD_MS` past the right end, so
+ *  that calls heard late reading after reading can't queue up behind it. */
 const BEAT_MS = BEAT_W / PX_PER_MS;
 export const LATE_SPREAD_MS = BEHIND_MS;
 
 /** How long the strip runs before it's laid out again, and how wide it is: the trace, what it
- *  runs on to, and room past that for the beats heard late as the run ends. */
+ *  runs on to, and room past that for the beats heard late as the run ends, a batch starting as
+ *  far as `LATE_SPREAD_MS` past the right end and spreading as far again. */
 export const RUN_MS = 60_000;
-export const STRIP_W = Math.ceil(TRACE_W + (RUN_MS + BEHIND_MS + EDGE_MS + LATE_SPREAD_MS) * PX_PER_MS + BEAT_W / 2);
+export const STRIP_W = Math.ceil(TRACE_W + (RUN_MS + BEHIND_MS + EDGE_MS + 2 * LATE_SPREAD_MS) * PX_PER_MS + BEAT_W / 2);
 /** The strip's run, from where it's laid out to as far left as it goes in `RUN_MS`. */
 export const RUN_FRAMES: Keyframe[] = [{ transform: 'translateX(0px)' }, { transform: `translateX(${-RUN_MS * PX_PER_MS}px)` }];
 
@@ -90,7 +94,7 @@ export interface Placing extends Pulse {
 /** Where a reading's beats are drawn, given the reading before (none for the first since the
  *  window was shown): each where it was made, unless it was heard too late for that place still
  *  to come in at the trace's right end, when it's put just past that end as it's heard, after the
- *  others heard late with it (`LATE_SPREAD_MS`). A beat the reading before placed stays where it
+ *  others heard late with it and before it (`LATE_SPREAD_MS`). A beat the reading before placed stays where it
  *  was. The first reading's beats all go where they were made, to start the trace as it was. */
 export function place(reading: Pulse, before: Placing | null, now: number): Placing {
   const had = new Map(before?.placed.map((p) => [p.key, p.at]));
@@ -106,8 +110,10 @@ export function place(reading: Pulse, before: Placing | null, now: number): Plac
   const isLate = ({ beat, key }: { beat: Beat; key: string }) => !!before && !had.has(key) && beat.at < soonest;
   const late = keyed.filter(isLate).length;
   const gap = late > 0 ? Math.min(BEAT_MS, LATE_SPREAD_MS / late) : 0;
+  const last = (before?.placed ?? []).reduce((most, p) => Math.max(most, p.at), -Infinity);
+  const start = Math.min(Math.max(soonest, last + gap), soonest + LATE_SPREAD_MS);
   let next = 0;
-  const placed = keyed.map((k) => ({ ...k, at: had.get(k.key) ?? (isLate(k) ? soonest + gap * next++ : k.beat.at) }));
+  const placed = keyed.map((k) => ({ ...k, at: had.get(k.key) ?? (isLate(k) ? start + gap * next++ : k.beat.at) }));
   return { ...reading, placed };
 }
 
