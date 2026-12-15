@@ -191,3 +191,57 @@ function sameConversation(v: TeamView, a: TeamMessage, b: TeamMessage) {
   if (a.post.topic.kind === 'direct') return contact(v, a) === contact(v, b);
   return topicKey(a.post.topic) === topicKey(b.post.topic);
 }
+
+// A conversation belongs to one room, even when two projects have the same
+// channel, people or message ids. Fold before merging so unread replies still
+// open their own thread when a newer read message exists in that channel.
+export const inboxFilters = ['All', 'Unread', 'Mentions', 'Direct', 'Saved'] as const;
+export type InboxFilter = typeof inboxFilters[number];
+export type TeamList = 'inbox' | 'threads' | 'work';
+
+function includeMessage(v: TeamView, m: TeamMessage, filter: InboxFilter, saved: Set<string>, fresh: boolean) {
+  switch (filter) {
+    case 'Saved': return saved.has(m.id);
+    case 'Mentions': return m.post.mention.some((id) => mine(v, id));
+    case 'Direct': return m.post.topic.kind === 'direct';
+    case 'Unread': return fresh;
+    case 'All': return true;
+  }
+}
+
+export function inboxRows(v: TeamView, filter: InboxFilter, saved: string[], threads: boolean, search?: string) {
+  const { byId } = threadsOf(v);
+  const unread = new Set(v.unread);
+  const booked = new Set(saved);
+  const seen = new Set<string>();
+  const count = unreadFor(v);
+  const rows = [];
+  const messages = [...v.messages].reverse();
+  for (const m of messages) {
+    const topic = locationOf(v, m);
+    const group = byId.get(m.id)!;
+    const fresh = unread.has(m.id);
+    if (search !== undefined) {
+      const text = [person(v, m.author), topicLabel(v, topic), m.post.body].join(' ');
+      if (!text.toLowerCase().includes(search.toLowerCase().trim())) continue;
+    } else if (threads) {
+      if (!group.replies.length || seen.has(group.root.id)) continue;
+      seen.add(group.root.id);
+    } else {
+      if (!includeMessage(v, m, filter, booked, fresh)) continue;
+      if (filter !== 'Saved' && filter !== 'Mentions') {
+        const k = topicKey(topic);
+        if (seen.has(k)) continue;
+        seen.add(k);
+      }
+    }
+    const combined = search === undefined && !threads && (filter === 'All' || filter === 'Direct');
+    rows.push({m, topic, thread: threads || m !== group.root, replies: group.replies.length,
+      fresh: combined ? count(topic) > 0 : fresh});
+  }
+  return rows;
+}
+
+export function pending(v: TeamView) {
+  return v.pending.length + (v.identity?.requests.length ?? 0);
+}

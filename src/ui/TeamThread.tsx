@@ -1,6 +1,6 @@
 // The discussion and the agent's record have separate lifetimes. Keep a turn's opaque
 // anchor with a comment, never copy its text into the durable log automatically.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { teamPage } from '../api';
 import { useLatest } from '../latest';
 import { canPost, computers, contact, draftFrom, messagesFor, mine, people, person, reactions, sessionOf, topicKey, topicLabel, workOf, type Discussion } from '../team';
@@ -105,21 +105,63 @@ interface Target {
   turn?: SharedTurn;
 }
 
-function Compose({view: v, topic, thread, busy, change, target, setTarget, onType, sent}: Props & {
-  target: Target; setTarget: (t: Target) => void; sent: () => void;
+interface MessageDraft {
+  body: string;
+  action: PostAction;
+  mention: string[];
+  link: TeamTopic | null;
+  choice: string;
+  target: Target;
+}
+
+// Private drafts live only in this window. The room and thread are both part
+// of the key. A send can finish after leaving and reopening a conversation.
+export class TeamDrafts {
+  private values = new Map<string, MessageDraft>();
+  private listeners = new Set<() => void>();
+  subscribe = (f: () => void) => {
+    this.listeners.add(f);
+    return () => { this.listeners.delete(f); };
+  };
+  forget(room: string) {
+    for (const key of this.values.keys()) if (JSON.parse(key)[0] === room) this.put(key);
+  }
+  get(key: string) { return this.values.get(key); }
+  put(key: string, value?: MessageDraft) {
+    if (value) this.values.set(key, value);
+    else this.values.delete(key);
+    this.listeners.forEach((f) => f());
+  }
+}
+
+function useMessageDraft({drafts, view: v, topic, thread}: Props) {
+  const key = JSON.stringify([v.room, topicKey(topic), thread?.root.id]);
+  const current = useSyncExternalStore(drafts.subscribe, () => drafts.get(key));
+  // Default to an online computer on opening. Never redirect an unsent DM
+  // just because the chosen computer went to sleep while we were away.
+  const [empty, setEmpty] = useState<MessageDraft>(() => {
+    const choices = topic.kind === 'direct' ? computers(v, topic.to) : [];
+    const choice = choices.find((d) => v.active.some((a) => a.member === d.id))?.id ??
+      (topic.kind === 'direct' ? topic.to : '');
+    return {body: '', action: 'discuss', mention: [], link: null, choice, target: {}};
+  });
+  const update = (next: Partial<MessageDraft>) => drafts.put(key, {...drafts.get(key) ?? empty, ...next});
+  const clear = () => {
+    if (drafts.get(key) !== current) return;
+    if (current) setEmpty({...empty, choice: current.choice});
+    drafts.put(key);
+  };
+  return {value: current ?? empty, update, clear};
+}
+
+function Compose({view: v, topic, project, thread, busy, change, editor, onType, sent}: Props & {
+  editor: ReturnType<typeof useMessageDraft>; sent: () => void;
 }) {
-  const [body, setBody] = useState('');
+  const {value: {body, action, mention, link, target, choice}, update} = editor;
   const box = useRef<HTMLTextAreaElement>(null);
-  const [action, setAction] = useState<PostAction>('discuss');
-  const [mention, setMention] = useState<string[]>([]);
-  const [link, setLink] = useState<TeamTopic | null>(null);
   const {turn} = target;
   const reply = thread?.root ?? target.reply;
   const destinations = topic.kind === 'direct' ? computers(v, topic.to) : [];
-  // Pick an online computer when opening the DM. A presence change while
-  // composing must never silently redirect a private message.
-  const [choice, setRecipient] = useState(() => destinations.find((d) => v.active.some((a) => a.member === d.id))?.id ??
-    (topic.kind === 'direct' ? topic.to : ''));
   const recipient = reply ? contact(v, reply) : choice;
   const missing = topic.kind === 'direct' && !destinations.some((d) => d.id === recipient);
   const review = topic.kind === 'session' || topic.kind === 'pull';
@@ -135,12 +177,12 @@ function Compose({view: v, topic, thread, busy, change, target, setTarget, onTyp
       ? await change({kind: 'direct', person: topic.to, post: {...post, topic: {kind: 'direct', to: recipient ?? ''}}})
       : await change({kind: 'post', post});
     if (result !== false) {
-      setBody(''); setMention([]); setLink(null); setAction('discuss'); setTarget({}); sent();
+      editor.clear(); sent();
     }
   }}>
     {typing.size > 0 && <span>{[...typing].join(', ')} typing…</span>}
     {((destinations.length > 1 && !thread) || missing) && <label>Send only to
-      <select aria-label="Recipient computer" disabled={!!reply} value={missing ? '' : recipient} onChange={(e) => setRecipient(e.target.value)}>
+      <select aria-label="Recipient computer" disabled={!!reply} value={missing ? '' : recipient} onChange={(e) => update({choice: e.target.value})}>
         {missing && <option disabled value="">Choose a computer</option>}
         {destinations.map((m) => <option key={m.id} value={m.id}>
           {m.name} · {v.active.some((a) => a.member === m.id) ? 'Online' : 'Offline'}
@@ -148,28 +190,28 @@ function Compose({view: v, topic, thread, busy, change, target, setTarget, onTyp
       </select>
     </label>}
     {!thread && (reply || turn) && <div className="ca-team-line"><span>{reply ? 'Reply to ' + person(v, reply.author) + ' · ' + reply.post.body : 'On turn · ' + turn?.text}</span>
-      <Button size="sm" icon="x" aria-label="Cancel reply" onClick={() => setTarget({})} /></div>}
+      <Button size="sm" icon="x" aria-label="Cancel reply" onClick={() => update({target: {}})} /></div>}
     {mention.length > 0 && <div className="ca-team-line">{mention.map((id) => <Button size="sm" key={id}
-      onClick={() => setMention(mention.filter((m) => m !== id))}>@{person(v, id)} ×</Button>)}</div>}
-    <textarea ref={box} aria-label="Message teammates" rows={2} readOnly={busy} value={body} onChange={(e) => { setBody(e.target.value); onType(topic); }}
+      onClick={() => update({mention: mention.filter((m) => m !== id)})}>@{person(v, id)} ×</Button>)}</div>}
+    <textarea ref={box} aria-label="Message teammates" rows={2} readOnly={busy} value={body} onChange={(e) => { update({body: e.target.value}); onType(topic); }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
           e.preventDefault();
           e.currentTarget.form?.requestSubmit();
         }
       }}
-      placeholder={thread ? 'Reply in thread' : review ? 'Add a comment' : 'Message ' + topicLabel(v, topic)} />
+      placeholder={thread ? 'Reply in thread' : review ? 'Add a comment' : 'Message ' + topicLabel(v, topic) + ' in ' + project} />
     <div className="ca-team-line">
-      {review && <select aria-label="Message type" value={action} onChange={(e) => setAction(e.target.value as PostAction)}>
+      {review && <select aria-label="Message type" value={action} onChange={(e) => update({action: e.target.value as PostAction})}>
         <option value="discuss">Comment</option><option value="suggest">Suggestion</option><option value="handoff">Handoff</option>
         <option value="approve">Looks good</option><option value="changes">Request changes</option>
       </select>}
-      {topic.kind !== 'direct' && <select aria-label="Mention" value="" onChange={(e) => setMention([...mention, e.target.value])}>
+      {topic.kind !== 'direct' && <select aria-label="Mention" value="" onChange={(e) => update({mention: [...mention, e.target.value]})}>
         <option value="" disabled>@</option>
         {people(v).filter((m) => !mine(v, m.id) && !mention.includes(m.id)).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
       </select>}
-      <Links view={v} link={link} setLink={setLink} />
-      <select aria-label="Add emoji" value="" onChange={(e) => { setBody(body + e.target.value); box.current?.focus(); }}>
+      <Links view={v} link={link} setLink={(link) => update({link})} />
+      <select aria-label="Add emoji" value="" onChange={(e) => { update({body: body + e.target.value}); box.current?.focus(); }}>
         <option value="" disabled>☺</option>
         {reactions.map((r) => <option key={r}>{r}</option>)}
       </select>
@@ -265,7 +307,8 @@ function day(m: TeamMessage) {
 
 export function TeamThread(props: Props) {
   const { view: v, topic, project, thread, focus, groups, change, draft, botSessions } = props;
-  const [target, setTarget] = useState<Target>({});
+  const editor = useMessageDraft(props);
+  const target = editor.value.target;
   const [picked, setPicked] = useState<string[]>([]);
   const all = messagesFor(v, topic);
   const messages = thread ? [thread.root, ...thread.replies] : all.filter((m) => groups.byId.get(m.id)?.root === m);
@@ -294,7 +337,7 @@ export function TeamThread(props: Props) {
     if (el && follow.current) el.scrollTop = el.scrollHeight;
   }, [messages.length]);
   useEffect(() => {
-    if (!unseen.current.length || !feed.current) return;
+    if (props.covered || !unseen.current.length || !feed.current) return;
     // In compact windows the detail pane replaces the channel until it's closed.
     const mark = () => {
       if (!document.hidden && feed.current?.clientHeight && unseen.current.length) void update.current({kind: 'seen', ids: unseen.current});
@@ -303,13 +346,13 @@ export function TeamThread(props: Props) {
     resize.observe(feed.current);
     document.addEventListener('visibilitychange', mark);
     return () => { resize.disconnect(); document.removeEventListener('visibilitychange', mark); };
-  }, [unread.length, unseen, update]);
+  }, [unread.length, unseen, update, props.covered]);
 
   const quote = () => draftFrom(v, messages.filter((m) => picked.includes(m.id)));
   return <section className="ca-team-thread">
     {!thread && topic.kind === 'session' && session && session.conversation &&
       <Conversation project={project} topic={topic} name={person(v, topic.owner)} comment={canPost(v, topic)}
-        anchor={target.turn?.id} messages={messages} jump={jump} setAnchor={(turn) => setTarget({turn})}
+        anchor={target.turn?.id} messages={messages} jump={jump} setAnchor={(turn) => editor.update({target: {turn}})}
         fork={(text) => draft(null, 'Selected turns from ' + topicLabel(v, topic) + '\n\n' + text)} />}
     {!thread && topic.kind === 'session' && (!session || !session.conversation) && <p>{session && v.cached?.some((a) => a.member === topic.owner)
       ? person(v, topic.owner) + ' shared this from a computer that is offline. Only saved activity and discussion are available.'
@@ -336,7 +379,7 @@ export function TeamThread(props: Props) {
       </select>}
       <Button size="sm" variant="ghost" onClick={() => setPicked([])}>Clear</Button>
     </div>}
-    <Compose {...props} target={target} setTarget={setTarget} sent={() => {
+    <Compose {...props} editor={editor} sent={() => {
       follow.current = true;
       if (feed.current) feed.current.scrollTop = feed.current.scrollHeight;
     }} />

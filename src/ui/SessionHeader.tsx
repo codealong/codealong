@@ -771,7 +771,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
         <BackgroundChip session={s} now={now} open={tasksShown} onToggle={() => setAllTasks(!tasksShown)} />
         <PreviewChip preview={lane.preview} now={now} onOpen={() => onOpen('l|preview')} />
         <InsightChips session={s} />
-        <TeamButton session={s.key} />
+        <TeamButton session={s.key} project={lane.project} />
         <PeerTalkChips session={s} now={now} onShowSession={onShowSession} onSessionMenu={onSessionMenu} />
         <OtherOwnerChips session={s} prs={prs} todo={current} onShowSession={onShowSession} />
         <SessionLabels session={s} relabel={actions?.relabel} adds={!compact} />

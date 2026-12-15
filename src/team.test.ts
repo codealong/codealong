@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TeamActivity, TeamMessage, TeamTopic, TeamView } from './types';
-import { canPost, computers, contact, draftFrom, messagesFor, mine, online, people, person, sessionOf, topicKey, teamPresence, threadsOf, unreadFor, workOf } from './team';
+import { canPost, computers, contact, draftFrom, inboxRows, messagesFor, mine, online, people, person, sessionOf, topicKey, teamPresence, threadsOf, unreadFor, workOf } from './team';
 
 function checkout(member: string, repo = 'example/web'): TeamActivity {
   return {
@@ -29,6 +29,34 @@ function view(): TeamView {
 }
 
 describe('one team in a project', () => {
+  it('folds each conversation after filtering and keeps unread threads reachable', () => {
+    const v = view();
+    const root = message('b', 'root', topic);
+    const reply = message('b', 'answer', topic);
+    reply.post.reply = root.id;
+    root.post.mention = ['a'];
+    reply.post.mention = ['a'];
+    v.messages = [root, reply, message('a', 'latest', topic)];
+    v.unread = ['answer'];
+    expect(inboxRows(v, 'All', [], false)).toMatchObject([{m: {id: 'latest'}, fresh: true, thread: false}]);
+    expect(inboxRows(v, 'Unread', [], false)).toMatchObject([{m: {id: 'answer'}, fresh: true, thread: true}]);
+    expect(inboxRows(v, 'Direct', [], true)).toMatchObject([{m: {id: 'answer'}, replies: 1, thread: true}]);
+    expect(inboxRows(v, 'Mentions', [], false).map((r) => r.m.id)).toEqual(['answer', 'root']);
+    expect(inboxRows(v, 'Saved', ['root', 'latest'], false).map((r) => r.m.id)).toEqual(['latest', 'root']);
+    expect(inboxRows(v, 'All', [], false, 'TRY this').map((r) => r.m.id)).toEqual(['latest', 'answer', 'root']);
+  });
+
+  it('shows the latest DM per person with their incoming and outgoing messages together', () => {
+    const v = view();
+    const incoming = {kind: 'direct', to: 'a'} as const;
+    v.messages = [message('b', '1', incoming), message('c', '2', incoming), message('a', '3', {kind: 'direct', to: 'b'})];
+    expect(inboxRows(v, 'Direct', [], false)).toMatchObject([
+      {m: {id: '3'}, topic: {to: 'b'}}, {m: {id: '2'}, topic: {to: 'c'}},
+    ]);
+    v.identity = {owners: {c: 'b'}, requests: [], requesting: null};
+    expect(inboxRows(v, 'Direct', [], false)).toMatchObject([{m: {id: '3'}, topic: {to: 'b'}}]);
+  });
+
   it('keeps both owners even on identical branches and collapses PRs by repository and number', () => {
     const v = view();
     const {trees, pulls} = workOf(v);

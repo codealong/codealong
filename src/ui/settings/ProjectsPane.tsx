@@ -9,6 +9,7 @@ import { errorText } from '../../report';
 import type { ChromeProfile, Lane, Profile, ProjectCfg, RoutingGroupCfg } from '../../types';
 import { browserProfileLabel, ChromeProfileSelect } from '../PreviewBits';
 import { Button } from '../primitives';
+import { TeamSettingsButton } from '../ProjectTeam';
 import { ProfileSelect } from '../ProfileSelect';
 import { ListField, type PaneProps } from './shared';
 
@@ -153,6 +154,7 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
             <div key={p.name} className="ca-ucard ca-acct">
               <div className="ca-ucard-head">
                 <span className="ca-ucard-name">{p.name}</span>
+                <TeamSettingsButton project={p.name} />
               </div>
               <dl className="ca-kv">
                 <dt>Repos</dt>

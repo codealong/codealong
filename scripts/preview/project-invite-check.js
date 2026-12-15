@@ -40,13 +40,19 @@
   start.click();
   var person = await waitFor(function () { return button('Invite person'); });
   check('start passes linking choice without publishing', changes[0].change.computers && !v.options.activity);
+  button('Computers').click();
+  await waitFor('#ca-team-options-computers:not([hidden])');
   check('existing host can manage computer inclusion before the first invitation', all('.ca-team label').some(function (l) { return l.textContent.includes('Include my linked computers'); }));
+  button('Members').click();
+  await waitFor('#ca-team-options-members:not([hidden])');
   person.click();
   var invite = await waitFor(function () { return button('Create invitation'); });
   invite.click();
   await waitFor('.ca-team input[readonly]');
   check('host and invitation publish nothing', changes.length === 2 && !v.options.activity);
   check('read only by default', changes[1].change.comment === false);
+  button('Sharing').click();
+  await waitFor('#ca-team-options-sharing:not([hidden])');
   var activity = all('.ca-team label').find(function (el) { return el.textContent.includes('Repositories'); });
   activity.querySelector('input').click();
   var preview = await waitFor(function () { return button('Preview sharing'); });
@@ -65,6 +71,8 @@
   v.automatic = {desk: 'me'};
   v.includeComputers = true;
   v.active.push({member: 'desk', feed: {todos: [], worktrees: []}, presence: {typing: false, looking: null}});
+  button('Computers').click();
+  await waitFor('#ca-team-options-computers:not([hidden])');
   var desktops = await waitFor('.ca-team-desktops');
   check('both computers under one person retain their own sharing state', all('.ca-team-desktops .ca-team-row').length === 2 &&
     desktops.textContent.includes('Studio') && desktops.textContent.includes('Nothing shared') && !q('.ca-team-chat .ca-team-face'));

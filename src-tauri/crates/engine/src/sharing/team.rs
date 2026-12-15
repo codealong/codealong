@@ -398,6 +398,22 @@ impl Room {
         Ok(true)
     }
 
+    fn unread(&self, mine: &str, message: &TeamMessage) -> bool {
+        self.person_id(&message.author) != mine && !self.seen.contains(&message.id)
+    }
+
+    // All projects needs the same count as the room, without building its
+    // activity feed, sorting messages or sending any message text to the window.
+    pub fn badge(&self, me: &str, live: Option<&Live>, now: i64) -> usize {
+        if self.waiting.is_some() { return 0; }
+        let mine = self.person_id(me);
+        let history = self.history.iter().flat_map(|h| h.logs.values().flatten().map(|r| &r.message));
+        let unread = self.log.iter().chain(history).chain(&self.direct).chain(&self.outbox)
+            .filter(|m| self.unread(mine, m)).count();
+        unread + live.iter().flat_map(|l| &l.pending).filter(|(_, until)| now < *until).count()
+            + self.identity_view(me).map_or(0, |v| v.requests.len())
+    }
+
     pub fn view(&self, me: &str, live: &Live, now: i64) -> TeamView {
         let mut messages = self.log.clone();
         let mut cached = vec![];
@@ -423,7 +439,7 @@ impl Room {
         messages.sort_by(|a,b| (a.at, &a.id).cmp(&(b.at, &b.id)));
         let identity = self.identity_view(me);
         let mine = self.person_id(me);
-        let unread = messages.iter().filter(|m| self.person_id(&m.author) != mine && !self.seen.contains(&m.id)).map(|m| m.id.clone()).collect();
+        let unread = messages.iter().filter(|m| self.unread(mine, m)).map(|m| m.id.clone()).collect();
         TeamView {
             me: me.into(), room: self.id.clone(), host: self.host.clone(), channels: self.channels.clone(),
             members: self.members.iter().cloned().map(|mut m| {

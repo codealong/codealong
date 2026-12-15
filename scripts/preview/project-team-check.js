@@ -97,7 +97,7 @@
   check('reply stays on the computer in the original exchange', window.teamDirect.post.topic.to === 'three');
   button('general').click();
   await waitFor(function () { return !q('.ca-team-messages').textContent.includes('lunch'); });
-  check('no leaked text or reply', !q('.ca-team textarea').value && !q('.ca-team-compose [aria-label="Cancel reply"]'));
+  check('restores only the channel draft without a DM reply', q('.ca-team textarea').value === 'Keep this' && !q('.ca-team-compose [aria-label="Cancel reply"]'));
   q('#ca-team-msg-question [aria-label="Save in Inbox"]').click();
   button('Inbox').click();
   await waitFor(function () { return button('Saved'); });
@@ -112,13 +112,17 @@
   q('.ca-team-picker .ca-team-result').click();
   await waitFor('.ca-team-detail textarea');
   check('search opens a private reply in its DM thread', q('.ca-team-main h2').textContent === 'Sam' && q('.ca-team-detail').textContent.includes('Following up'));
-  button('Members & sharing').click();
+  button('Team settings').click();
   var group = await waitFor('.ca-team summary');
   check('one member with two computers', group.textContent.includes('Sam') && group.textContent.includes('2 computers'));
+  button('Computers').click();
+  await waitFor('.ca-team-settings #ca-team-options-computers:not([hidden])');
   var include = all('.ca-team label').find(function (l) { return l.textContent.includes('Include my linked computers'); }).querySelector('input');
   include.click();
   await waitFor(function () { return !window.teamFixture.includeComputers; });
   check('computers can be excluded independently of publishing', window.teamFixture.options.activity);
+  button('Members').click();
+  await waitFor('.ca-team-settings #ca-team-options-members:not([hidden])');
   group.click();
   check('each computer retains permissions', all('.ca-team details .ca-team-row').length === 2 && !button('Unlink'));
   window.teamFixture.me = 'three';
@@ -126,6 +130,7 @@
   button('Unlink').click();
   await waitFor(function () { return button('Confirm unlink'); });
   button('Confirm unlink').click();
+  button('Computers').click();
   var name = await waitFor('[aria-label="Your name on the other computer"]');
   name.value = 'two';
   name.dispatchEvent(new Event('change', {bubbles: true}));
@@ -140,6 +145,7 @@
   entry.dispatchEvent(new Event('input', {bubbles: true}));
   await waitFor(function () { return !button('Confirm link').disabled; });
   button('Confirm link').click();
+  button('Members').click();
   await waitFor('.ca-team summary');
   check('linked on original computer', window.teamFixture.identity.owners.three === 'two');
   done();

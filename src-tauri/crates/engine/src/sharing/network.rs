@@ -110,14 +110,25 @@ fn started(engine: &Handle) -> Result<Arc<Service>> {
     service(engine, false)?.ok_or_else(|| anyhow!("Choose a shared project."))
 }
 
-pub fn view(engine: &Handle, project: &str, presence: Option<TeamPresence>) -> Result<Option<TeamView>> {
+pub fn counts(engine: &Handle) -> Result<BTreeMap<String, usize>> {
+    let Some(s) = service(engine, false)? else { return Ok(BTreeMap::new()) };
+    let st = s.lock();
+    let now = now_ms();
+    Ok(st.local.rooms.iter().map(|(name, room)| {
+        (name.clone(), room.badge(&st.local.me, st.live.get(&room.id), now))
+    }).collect())
+}
+
+pub fn view(engine: &Handle, project: &str, expected: Option<&str>, presence: Option<TeamPresence>) -> Result<Option<TeamView>> {
     let Some(s) = service(engine, false)? else { return Ok(None) };
     let now = now_ms();
     let mut state = s.lock();
     let State { local, live } = &mut *state;
     let Some(r) = local.rooms.get(project) else { return Ok(None) };
     let l = live.entry(r.id.clone()).or_default();
-    if let Some(p) = presence { l.focus = Some((now, p)); }
+    // A project can be rejoined to another team while a window is still on
+    // the old conversation. Refresh that window without announcing the old topic.
+    if let Some(p) = presence.filter(|_| local.check_room(project, expected).is_ok()) { l.focus = Some((now, p)); }
     let mut view = r.view(&local.me, l, now);
     if r.member(&local.me).is_ok() {
         let cfg = config::current()?;

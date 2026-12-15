@@ -5,7 +5,7 @@ import { teamPreview } from '../api';
 import { copyText } from '../clipboard';
 import { computers, mine, online, people, person } from '../team';
 import type { ProjectMember, PublishOptions, SharePreview } from '../types';
-import { Button, CheckBox, Icon, Row, Seg } from './primitives';
+import { Button, CheckBox, Icon, Row, Seg, Tabs } from './primitives';
 import { Face, type RoomProps } from './ProjectTeam';
 
 type Props = Pick<RoomProps, 'project' | 'view' | 'change' | 'busy'>;
@@ -165,7 +165,7 @@ function MyComputers(props: Props) {
   const [code, setCode] = useState('');
   const [copied, setCopied] = useState(false);
   const identity = v.identity ?? (v.me === v.host ? {owners: {} as Record<string, string>, requests: [], requesting: null} : null);
-  if (!identity) return null;
+  if (!identity) return <p>Update the host’s Codealong app to link computers.</p>;
   if (v.joinedFrom) return <div className="ca-team-group"><h2>My computers</h2>
     <MyDesktops view={v} />
     <p>Joined through {person(v, v.joinedFrom)}. Manage linked computers on your original computer. Only work you approve here is shared.</p>
@@ -188,7 +188,7 @@ function MyComputers(props: Props) {
     {requests.length > 0 && <p>Only enter a code you generated on your own computer.</p>}
     {requests.map((device) => <ConfirmLink key={device} device={device} {...props} />)}
     {pending ? <>
-      <p>On {person(v, pending)}, open Members &amp; sharing and enter the code to link this computer.</p>
+      <p>On {person(v, pending)}, open Team settings › Computers and enter the code to link this computer.</p>
       <div className="ca-team-line">
         {code && owner === pending && <>
           <input readOnly size={23} aria-label="Link code" value={code} onFocus={(e) => e.target.select()} />
@@ -254,30 +254,39 @@ function MemberList({view: v, change, busy}: Props) {
   </>;
 }
 
-export function TeamMembers(props: Props) {
+export function TeamMembers(props: Props & {tab?: 'members' | 'sharing' | 'computers'}) {
   const {view: v, change, busy} = props;
-  const [confirm, setConfirm] = useState('');
+  const [confirm, setConfirm] = useState(false);
   const host = v.me === v.host;
   const [invite, setInvite] = useState(false);
+  const [tab, setTab] = useState(props.tab ?? 'members');
   const leave = v.waiting ? 'Cancel request' : host ? 'Close team' : 'Leave team';
-  return <section className="ca-team-page ca-team-members">
-    <div className="ca-team-line">
-      <h2>{v.waiting ? 'Waiting for the host' : props.project}</h2>
-      {host && <Button size="sm" icon="plus" className="ca-team-end" aria-pressed={invite} onClick={() => setInvite(!invite)}>Invite person</Button>}
-    </div>
-    {host && (invite || v.pending.length > 0) && <Invitations {...props} />}
-    {v.replicated && <p>Members keep shared work offline. Changes to access take effect as computers reconnect.</p>}
-    {!host && v.waiting && <p title={v.me}>Your identity starts with {v.me.slice(0, 12)}. Compare it with the host before approval.</p>}
+  const requests = v.identity?.requests.filter((id) => !v.automatic?.[id]).length;
+  return <div className="ca-team-members">
+    {!v.waiting && <Tabs label="Team settings" idBase="ca-team-options" value={tab} onPick={setTab} tabs={[
+      {id: 'members', label: 'Members', count: v.pending.length || null},
+      {id: 'sharing', label: 'Sharing'},
+      {id: 'computers', label: 'Computers', count: requests || null},
+    ]} />}
+    <section className="ca-team-page" role="tabpanel" id="ca-team-options-members" hidden={tab !== 'members' && !v.waiting}>
+      <div className="ca-team-line">
+        <h2>{v.waiting ? 'Waiting for the host' : people(v).length === 1 ? '1 person' : people(v).length + ' people'}</h2>
+        {host && <Button size="sm" icon="plus" className="ca-team-end" aria-pressed={invite} onClick={() => setInvite(!invite)}>Invite person</Button>}
+      </div>
+      {host && (invite || v.pending.length > 0) && <Invitations {...props} />}
+      {!host && v.waiting && <p title={v.me}>Your identity starts with {v.me.slice(0, 12)}. Compare it with the host before approval.</p>}
+      {!v.waiting && <MemberList {...props} />}
+      {v.replicated && <p>Members keep shared work offline. Changes to access take effect as computers reconnect.</p>}
+      {confirm && <p>{host ? (v.replicated ? 'Sharing ends as members reconnect to this computer. ' : 'This ends sharing for everyone. ') : ''}Your local team history will be removed. Other members may retain previous messages.</p>}
+      <div className="ca-team-line"><Button size="sm" disabled={busy} onClick={() => {
+        if (v.waiting || confirm) void change({kind: 'leave'});
+        else setConfirm(true);
+      }}>{confirm ? 'Confirm' : leave}</Button>
+        {confirm && <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>Cancel</Button>}</div>
+    </section>
     {!v.waiting && <>
-      <MemberList {...props} />
-      <MyComputers {...props} />
-      <Publish {...props} />
+      <section role="tabpanel" id="ca-team-options-sharing" hidden={tab !== 'sharing'}><Publish {...props} /></section>
+      <section role="tabpanel" id="ca-team-options-computers" hidden={tab !== 'computers'}><MyComputers {...props} /></section>
     </>}
-    {confirm === 'leave' && <p>{host ? (v.replicated ? 'Sharing ends as members reconnect to this computer. ' : 'This ends sharing for everyone. ') : ''}Your local team history will be removed. Other members may retain previous messages.</p>}
-    <div className="ca-team-line"><Button size="sm" disabled={busy} onClick={() => {
-      if (v.waiting || confirm === 'leave') void change({kind: 'leave'});
-      else setConfirm('leave');
-    }}>{confirm === 'leave' ? 'Confirm' : leave}</Button>
-      {confirm && <Button size="sm" variant="ghost" onClick={() => setConfirm('')}>Cancel</Button>}</div>
-  </section>;
+  </div>;
 }

@@ -1,68 +1,83 @@
 // A project has one team. Keep the controller in the main window, above its project
 // switcher and session header, so pinned cards and other windows never start polling.
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { teamChange, teamView } from '../api';
+import { teamChange } from '../api';
 import { botsIn } from '../bots';
 import { addToDraft } from '../drafts';
 import type { Placed } from '../lanes';
 import type { BotItem, Lane, Session, ProjectSummary } from '../types';
-import { ProjectIcons, ProjectShown, projectIconMap } from './ProjectSaid';
+import { ProjectIcon, ProjectIcons, ProjectShown, projectIconMap } from './ProjectSaid';
 import { useLatest } from '../latest';
 import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { ALL_PROJECTS } from '../quick';
-import type { TeamChange, TeamPresence, TeamTopic, TeamView } from '../types';
-import { mine, online, people, person, personId, teamPresence, topicKey, topicLabel, unreadFor, workOf, type Destination, type OpenTeam } from '../team';
-import { Button, NavItem, Row, STATUS_WORD } from './primitives';
+import type { TeamChange, TeamTopic, TeamView } from '../types';
+import { mine, online, people, person, personId, pending, topicKey, topicLabel, unreadFor, workOf, type TeamList, type InboxFilter, type OpenTeam } from '../team';
+import { Button, Dialog, Icon, NavItem, Row, STATUS_WORD } from './primitives';
 import { JoinTeam, TeamMembers } from './TeamMembers';
-import { TeamRoom, TeamPicker, type Picker } from './TeamRoom';
+import { TeamContent, TeamPicker, type Picker } from './TeamInbox';
+import { useTeamFeeds, type Place } from '../useTeamFeeds';
+import { readStored, strings, writeStored } from '../stored';
+import { TeamDrafts } from './TeamThread';
 
 interface Props {
   project: string;
+  projects: ProjectSummary[];
   bots?: readonly BotItem[];
   children: ReactNode;
   shown: boolean;
   show: () => void;
-  draft: (key: string | null, text: string) => void;
+  draft: (project: string, key: string | null, text: string) => void;
 }
 
 export type Change = (action: TeamChange) => Promise<string | null | false>;
+type Tab = 'members' | 'sharing' | 'computers';
 interface Context {
-  room?: RoomProps;
-  start?: ReactNode;
-  error: string;
+  all: boolean;
+  rooms: RoomProps[];
+  current?: RoomProps;
+  list: TeamList;
+  badge: number;
+  page: ReactNode;
+  watch: (p?: string) => void;
+  browse: (list: TeamList) => void;
+  manage: (p: string, tab?: Tab) => void;
+  setup: () => void;
+  available: boolean;
 }
 const Team = createContext<Context | null>(null);
 
-export function TeamButton({ session }: { session: string }) {
-  const ctx = useContext(Team)?.room;
+export function TeamSettingsButton({project}: {project: string}) {
+  const ctx = useContext(Team);
   if (!ctx) return null;
-  const v = ctx.view;
+  return <Button size="sm" variant="ghost" icon="users" onClick={() => ctx.manage(project)}>Team settings</Button>;
+}
+
+export function TeamButton({ session, project }: { session: string; project: string }) {
+  const ctx = useContext(Team);
+  const watch = ctx?.all ? ctx.watch : undefined;
+  useEffect(() => {
+    watch?.(project);
+    return () => watch?.();
+  }, [watch, project]);
+  const room = ctx?.rooms.find((r) => r.project === project);
+  if (!room) return null;
+  const v = room.view;
   const id = Object.keys(v.localKeys).find((id) => v.localKeys[id] === session);
   if (!id) return null;
   const topic: TeamTopic = { kind: 'session', id, owner: v.me };
   const count = unreadFor(v)(topic);
-  return <Button size="sm" icon="message-circle" onClick={() => ctx.open(topic)}>Discussion{count ? ' · ' + count : ''}</Button>;
-}
-
-interface Place {
-  project: string;
-  to: Destination;
-  message?: string;
-  thread?: boolean;
-  detail?: 'members' | TeamTopic;
-  sideReply?: string;
+  return <Button size="sm" icon="message-circle" onClick={() => room.open(topic)}>Discussion{count ? ' · ' + count : ''}</Button>;
 }
 
 export function ProjectTeam({ project, projects, bots, shown, show, homeOf, onShow, onNew, report, children }: Omit<Props, 'draft'> & {
-  projects: ProjectSummary[];
   homeOf: (key: string) => Placed | undefined;
   onShow: (lane: Lane, session: Session) => void;
-  onNew: (text: string) => void;
+  onNew: (text: string, project: string) => void;
   report: (message: string) => void;
 }) {
   const icons = useMemo(() => projectIconMap(projects), [projects]);
-  const draft = (key: string | null, text: string) => {
-    if (!key) return onNew(text);
+  const draft = (source: string, key: string | null, text: string) => {
+    if (!key) return onNew(text, source);
     const home = homeOf(key);
     if (!home) return report('This session is no longer available.');
     addToDraft(key, text);
@@ -70,103 +85,156 @@ export function ProjectTeam({ project, projects, bots, shown, show, homeOf, onSh
   };
   return <ProjectShown.Provider value={project}>
     <ProjectIcons.Provider value={icons}>
-      <Controller shown={shown} show={show} project={project} draft={draft} bots={bots}>{children}</Controller>
+      <Controller shown={shown} show={show} projects={projects} project={project} draft={draft} bots={bots}>{children}</Controller>
     </ProjectIcons.Provider>
   </ProjectShown.Provider>;
 }
 
-// Published work and presence have one subscription per project. Reading a team
-// with no room configured is a local lookup and never starts the network service.
-function useTeamFeed(project: string, enabled: boolean, place: Place | null) {
-  const [result, setResult] = useState<{project: string; view: TeamView | null}>();
-  const [error, setError] = useState('');
-  const v = result?.project === project ? result.view : undefined;
-  const shown = place?.project === project;
-  const typing = useRef<{key: string; at: number} | null>(null);
-  const generation = useRef(0);
-  const refresh = useLatest(async () => {
-    const gen = ++generation.current;
-    const recent = typing.current && Date.now() - typing.current.at < 4000 ? typing.current.key : null;
-    const presence: TeamPresence | null = shown && !document.hidden
-      ? teamPresence(place.to, place.detail, recent) : null;
-    try {
-      const view = await teamView(project, presence);
-      if (gen === generation.current) setResult({ project, view });
-    } catch (e) {
-      if (gen === generation.current) {
-        setResult({ project, view: null });
-        setError(String(e));
-      }
-    }
-  });
-  const hasTeam = !!v;
-  useEffect(() => {
-    if (!enabled) return;
-    void refresh.current();
-    const timer = setInterval(() => void refresh.current(), shown ? 2000 : hasTeam ? 6000 : 60000);
-    return () => clearInterval(timer);
-  }, [enabled, project, shown, hasTeam, refresh]);
-  return { view: v, refresh, typing, error, setError };
-}
+interface Settings { project: string; tab: Tab }
+interface Overlay { picker: Picker; rooms: string[] }
 
-function Controller({ project, children, bots, draft, shown, show }: Props) {
-  const enabled = !!project && project !== ALL_PROJECTS && project !== 'Elsewhere';
-  const [picker, pick] = useState<Picker>();
-  const [saved, setPlace] = useState<Place | null>(null);
-  const [busy, setBusy] = useState(false);
-  const place: Place = saved?.project === project ? saved : { project, to: {kind: 'channel', name: 'general'} };
-  const { view: v, refresh, typing, error, setError } = useTeamFeed(project, enabled, shown ? place : null);
-  const current = useLatest(project);
-  const open: OpenTeam = (to, message, thread) => {
-    typing.current = null;
-    setError('');
-    pick(undefined);
-    if (!shown) show();
-    setPlace(to === 'members' ? {...place, detail: 'members'} : { project, to, message, thread });
-  };
-  const close = () => { setPlace(null); pick(undefined); };
-  useEffect(() => {
-    close();
-    setError('');
-  }, [project, setError]);
-
-  const change: Change = async (action) => {
-    // Receipt writes happen while the person is typing. They must never disable
-    // the composer or clear a message error that the person is still looking at.
+function useActions(feeds: ReturnType<typeof useTeamFeeds>, manage: (project: string) => void, leave: (room: string) => void) {
+  const [busy, setBusy] = useState(new Set<string>());
+  const [errors, setErrors] = useState(new Map<string, string>());
+  const latest = useLatest(feeds);
+  const change = (project: string, room: string | null): Change => async (action) => {
     const receipt = action.kind === 'seen';
+    const start = action.kind === 'create' || action.kind === 'createReplicated' || action.kind === 'join';
     const notice = 'team-read-' + project;
     if (!receipt) {
-      setBusy(true);
-      setError('');
+      setBusy((s) => new Set(s).add(project));
+      setErrors((m) => new Map(m).set(project, ''));
     }
     try {
-      const data = await teamChange(project, v?.room ?? null, action);
+      const data = await teamChange(project, room, action);
       if (receipt || action.kind === 'leave') clearNotice(notice);
-      if (current.current !== project) return false;
-      if (action.kind === 'create' || action.kind === 'createReplicated' || action.kind === 'join') setPlace({project, to: {kind: 'channel', name: 'general'}, detail: 'members'});
-      if (action.kind === 'leave') close();
-      await refresh.current();
+      if (start) manage(project);
+      if (action.kind === 'leave' && room) leave(room);
+      await latest.current.reload(project, start || action.kind === 'leave');
       return data;
     } catch (e) {
       if (receipt) reportNotice(failedNotice(notice, 'Team messages are still unread', 'Couldn’t mark them as read in ' + project, e));
-      else if (current.current === project) setError(String(e));
+      else setErrors((m) => new Map(m).set(project, String(e)));
       return false;
     } finally {
-      if (!receipt) setBusy(false);
+      if (!receipt) setBusy((s) => { const next = new Set(s); next.delete(project); return next; });
     }
   };
-  const problem = error || v?.error || '';
-  const room: RoomProps | undefined = v && !v.waiting ? {
-    view: v, project, change, busy, open, place, draft, pick,
-    detail: (detail, sideReply) => { typing.current = null; setPlace({...place, detail, sideReply}); },
-    botSessions: botsIn(bots, project).flatMap((b) => b.session && !b.id.startsWith('@') && !b.session.startsWith('@') ? [{key: b.session, name: b.name}] : []),
-    onType: (topic) => { typing.current = topic.kind === 'direct' ? null : { key: topicKey(topic), at: Date.now() }; },
-  } : undefined;
-  const start = v === undefined ? <p>Loading…</p> : !v ? <JoinTeam project={project} change={change} busy={busy} /> :
-    v.waiting ? <TeamMembers view={v} project={project} change={change} busy={busy} /> : null;
-  return <Team.Provider value={enabled ? { room, start, error: problem } : null}>
+  return { change, busy, errors };
+}
+
+function Controller({ project: scope, projects, children, bots, draft, shown, show }: Props) {
+  const all = scope === ALL_PROJECTS;
+  const names = projects.map((p) => p.name).filter((n) => n && n !== ALL_PROJECTS && n !== 'Elsewhere');
+  const [overlay, setOverlay] = useState<Overlay>();
+  const [settings, setSettings] = useState<Settings>();
+  const [adding, setAdding] = useState(false);
+  const [list, setList] = useState<TeamList>('inbox');
+  // undefined opens the default channel in a single project. null is an explicit return to the list.
+  const [chosen, setPlace] = useState<Place | null>();
+  const [filter, setFilter] = useState<InboxFilter>('All');
+  const [mask, setMask] = useState('');
+  const [saved, setSaved] = useState(new Map<string, string[]>());
+  const [drafts] = useState(() => new TeamDrafts());
+  const scroll = useRef(0);
+  const covered = !!settings || !!overlay || adding;
+  const feeds = useTeamFeeds(scope, names, shown, chosen, settings?.project, covered);
+  const selected = all ? feeds.joined : names.filter((p) => p === scope);
+  const clear = () => { setOverlay(undefined); setSettings(undefined); setAdding(false); };
+  useEffect(() => {
+    clear();
+    setPlace(undefined);
+    setList('inbox');
+    setMask('');
+    setFilter('All');
+    scroll.current = 0;
+  }, [scope]);
+  function manage(project: string, tab: Tab = 'members') {
+    clear();
+    setSettings({project, tab});
+  }
+  const actions = useActions(feeds, manage, (room) => {
+    drafts.forget(room);
+    clear();
+  });
+  function browse(next: TeamList) {
+    clear();
+    feeds.stopTyping();
+    setPlace(null);
+    setList(next);
+  }
+  const error = (p: string) => actions.errors.get(p) || feeds.feeds.get(p)?.error || feeds.feeds.get(p)?.view?.error || '';
+  const pick = (picker: Picker, rooms: string[]) => setOverlay({picker, rooms});
+
+  function roomFor(project: string, view: TeamView): RoomProps {
+    const base = {project, room: view.room, to: {kind: 'channel', name: 'general'} as TeamTopic};
+    const place = chosen?.room === view.room && chosen.project === project ? chosen : base;
+    const open: OpenTeam = (to, message, thread) => {
+      if (to === 'members') return manage(project);
+      if (typeof to === 'string') return browse(to);
+      clear();
+      feeds.stopTyping();
+      if (!shown) show();
+      setPlace({...base, to, message, thread});
+    };
+    const key = 'codealong.team-saved.' + view.room;
+    const bookmarks = saved.get(key) ?? readStored(key, strings, [] as string[]);
+    return {
+      view, project, change: actions.change(project, view.room), busy: actions.busy.has(project),
+      open, place, pick: (picker) => pick(picker, [view.room]), drafts, covered,
+      draft: (target, text) => draft(project, target, text),
+      back: () => browse(list), settings: (tab) => manage(project, tab),
+      saved: bookmarks, save: (id) => {
+        const next = bookmarks.includes(id) ? bookmarks.filter((i) => i !== id) : [...bookmarks, id];
+        writeStored(key, strings, next);
+        setSaved((m) => new Map(m).set(key, next));
+      },
+      detail: (detail, sideReply) => { feeds.stopTyping(); setPlace({...place, detail, sideReply}); },
+      botSessions: botsIn(bots, project).flatMap((b) => b.session && !b.id.startsWith('@') && !b.session.startsWith('@') ? [{key: b.session, name: b.name}] : []),
+      onType: (topic) => feeds.onType(view.room, topic),
+    };
+  }
+
+  const rooms = selected.flatMap((p) => {
+    if (all && !shown && p !== feeds.session) return [];
+    const v = feeds.feeds.get(p)?.view;
+    return v && !v.waiting ? [roomFor(p, v)] : [];
+  });
+  const current = chosen ? rooms.find((r) => r.view.room === chosen.room && r.project === chosen.project)
+    : chosen === undefined && !all ? rooms[0] : undefined;
+  const available = feeds.index.counts ? names.filter((p) => !selected.includes(p)) : [];
+  const badge = selected.reduce((n, p) => {
+    const v = feeds.feeds.get(p)?.view;
+    if (v && (!all || shown)) return n + v.unread.length + pending(v);
+    return n + (feeds.index.counts?.get(p) ?? 0);
+  }, 0);
+  function setup(project: string, tab: Tab = 'members') {
+    const entry = feeds.feeds.get(project);
+    const view = entry?.view;
+    const busy = actions.busy.has(project);
+    const change = actions.change(project, view?.room ?? null);
+    if (view) return <TeamMembers key={view.room} {...{view, project, busy, change, tab}} />;
+    if (view === null) return <JoinTeam key={project} {...{project, busy, change}} />;
+    return entry?.error ? null : <p>Loading…</p>;
+  }
+  const page = <TeamContent {...{all, rooms, current, list, filter, setFilter, mask, setMask, scroll}}
+    loading={all && !feeds.index.error && (!feeds.index.counts || selected.some((p) => !feeds.feeds.has(p)))}
+    errors={[feeds.index.error, ...selected.map((p) => error(p) && p + ' · ' + error(p))].filter(Boolean)}
+    waiting={selected.filter((p) => feeds.feeds.get(p)?.view?.waiting)} manage={manage}
+    setup={all ? null : setup(scope)} pick={pick} add={() => setAdding(true)} available={available.length > 0} />;
+  const picked = rooms.filter((r) => overlay?.rooms.includes(r.view.room));
+  return <Team.Provider value={{all, rooms, current, list, badge, page, watch: feeds.watchSession, browse, manage,
+    available: available.length > 0, setup: () => setAdding(true)}}>
     {children}
-    {shown && room && picker && <TeamPicker key={picker} {...room} picker={picker} error={problem} close={() => pick(undefined)} />}
+    {shown && overlay && picked.length > 0 && <TeamPicker {...overlay} rooms={picked} error={error(picked[0].project)} close={clear} />}
+    {adding && <Dialog lifted foot={null} title="Start or join a team" onClose={clear} className="ca-team ca-team-picker">
+      <p>Choose a project.</p>
+      {available.map((p) => <Button key={p} variant="ghost" onClick={() => manage(p)}>{p}</Button>)}
+    </Dialog>}
+    {settings && <Dialog lifted foot={null} title={settings.project + ' team'} onClose={clear} className="ca-team ca-team-settings" busy={actions.busy.has(settings.project)}>
+      {error(settings.project) && <p role="alert">{error(settings.project)}</p>}
+      {setup(settings.project, settings.tab)}
+    </Dialog>}
   </Team.Provider>;
 }
 
@@ -176,31 +244,26 @@ export interface RoomProps {
   busy: boolean;
   project: string;
   open: OpenTeam;
-  draft: Props['draft'];
+  draft: (key: string | null, text: string) => void;
+  drafts: TeamDrafts;
+  covered: boolean;
   botSessions: {key: string; name: string}[];
   onType: (topic: TeamTopic) => void;
   place: Place;
   detail: (to?: Place['detail'], sideReply?: string) => void;
   pick: (picker: Picker) => void;
+  settings: (tab?: Tab) => void;
+  back: () => void;
+  saved: string[];
+  save: (id: string) => void;
 }
 
 export function TeamPage() {
-  const state = useContext(Team);
-  if (!state) return null;
-  const { room, error, start } = state;
-  return <main className="ca-board ca-team" aria-label="Team">
-    {error && <div role="alert" className="ca-team-callout">{error}</div>}
-    {room ? <TeamRoom {...room} key={room.view.room} /> : <div className="ca-team-setup">{start}</div>}
-  </main>;
-}
-
-function pending(v: TeamView) {
-  return v.pending.length + (v.identity?.requests.length ?? 0);
+  return <main className="ca-board ca-team" aria-label="Team">{useContext(Team)?.page}</main>;
 }
 
 export function useTeamBadge() {
-  const v = useContext(Team)?.room?.view;
-  return v ? v.unread.length + pending(v) : 0;
+  return useContext(Team)?.badge ?? 0;
 }
 
 export function Face({view, id, presence}: {view: TeamView; id: string; presence?: boolean}) {
@@ -213,53 +276,82 @@ export function Face({view, id, presence}: {view: TeamView; id: string; presence
   </span>;
 }
 
+export function ProjectTag({project}: {project: string}) {
+  const icons = useContext(ProjectIcons);
+  return <span className="ca-team-project" title={project}>
+    <ProjectIcon src={icons.get(project)} size={16} fallback={<span aria-hidden="true">{Array.from(project)[0]?.toUpperCase()}</span>} />
+    <strong>{project}</strong>
+  </span>;
+}
+
 export function TeamNav() {
-  const room = useContext(Team)?.room;
-  if (!room) return null;
-  const { view: v, place, open, pick } = room;
-  const count = unreadFor(v);
-  function nav(t: Destination, label: string, badge = 0, icon?: string, lead?: ReactNode) {
-    const key = topicKey(t);
-    const active = t === 'members' ? place.detail === t : key === topicKey(place.to);
-    return <NavItem key={key} className={typeof t === 'string' ? 'ca-team-sub' : 'ca-team-chat'} label={label}
-      active={active} icon={icon} lead={lead} badge={badge} onClick={() => open(t)} />;
-  }
+  const ctx = useContext(Team);
+  if (!ctx || !ctx.all && !ctx.rooms.length) return null;
+  const { rooms, all, list, browse, current } = ctx;
+  const item = (to: TeamList, label: string, icon: string) =>
+    <NavItem className="ca-team-sub" label={label} active={!current && list === to} icon={icon} onClick={() => browse(to)} />;
   return <>
-    {nav('inbox', 'Inbox', v.unread.length, 'inbox')}
-    {nav('threads', 'Threads', 0, 'message')}
-    {nav('work', 'Shared work', 0, 'stack')}
-    {nav('members', 'Members & sharing', pending(v), 'user-check')}
-    <div className="ca-label ca-side-label ca-team-label">Channels
-      {v.me === v.host && <Button size="sm" variant="ghost" icon="plus" title="New channel" aria-label="New channel" onClick={() => pick('channel')} />}
-    </div>
-    {v.channels.map((name) => nav({kind: 'channel', name}, name, count({kind: 'channel', name}), undefined, <span aria-hidden="true">#</span>))}
-    <div className="ca-label ca-side-label ca-team-label">Direct messages
-      <Button size="sm" variant="ghost" icon="plus" title="New direct message" aria-label="New direct message" onClick={() => pick('direct')} />
-    </div>
-    {people(v).filter((m) => !mine(v, m.id)).map((m) => nav({kind: 'direct', to: m.id}, m.name, count({kind: 'direct', to: m.id}), undefined,
-      <Face view={v} id={m.id} presence />))}
+    {item('inbox', 'Inbox', 'inbox')}
+    {item('threads', 'Threads', 'message')}
+    {item('work', 'Shared work', 'stack')}
+    {all && <div className="ca-label ca-side-label ca-team-label">Project teams
+      {ctx.available && <Button variant="ghost" size="sm" icon="plus" title="Start or join a team" aria-label="Start or join a team" onClick={ctx.setup} />}
+    </div>}
+    {rooms.map((r, i) => <TeamGroup key={r.view.room} room={r} all={all} active={current === r} first={i === 0} />)}
   </>;
 }
 
-export function Work({view: v, open}: Pick<RoomProps, 'view' | 'open'>) {
+function TeamGroup({room, active, all, first}: {room: RoomProps; active: boolean; all: boolean; first: boolean}) {
+  const {view: v, project, open, pick, settings} = room;
+  const [expanded, expand] = useState(first || active);
+  const key = active ? topicKey(room.place.to) : '';
+  useEffect(() => { if (key) expand(true); }, [key]);
+  const count = unreadFor(v);
+  const addChannel = v.me === v.host && <Button size="sm" variant="ghost" icon="plus" title="New channel" aria-label={'New channel in ' + project} onClick={() => pick('channel')} />;
+  const nav = (t: TeamTopic, label: string, lead: ReactNode) => <NavItem key={topicKey(t)} className="ca-team-chat" label={label}
+    active={key === topicKey(t)} lead={lead} badge={count(t)} onClick={() => open(t)} />;
+  return <>
+    {all && <div className="ca-team-fold">
+      <button type="button" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+        <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={13} /><ProjectTag project={project} />
+        {!expanded && !!v.unread.length && <span className="ca-nav-badge">{v.unread.length}</span>}
+      </button>
+      {expanded && addChannel}
+      {pending(v) > 0 && <Button size="sm" title="Pending requests" onClick={() => settings()}>{pending(v)}</Button>}
+      <Button variant="ghost" size="sm" icon="dots" aria-label={project + ' team settings'} title="Team settings" onClick={() => settings()} />
+    </div>}
+    {(!all || expanded) && <>
+      {!all && <div className="ca-label ca-side-label ca-team-label">Channels{addChannel}</div>}
+      {v.channels.map((name) => nav({kind: 'channel', name}, name, <span aria-hidden="true">#</span>))}
+      {!all && <div className="ca-label ca-side-label ca-team-label">Direct messages
+        <Button size="sm" variant="ghost" icon="plus" title="New direct message" aria-label={'New direct message in ' + project} onClick={() => pick('direct')} />
+      </div>}
+      {people(v).filter((m) => !mine(v, m.id)).map((m) => nav({kind: 'direct', to: m.id}, m.name,
+        <Face view={v} id={m.id} presence />))}
+    </>}
+  </>;
+}
+
+export function Work({view: v, open, settings, search}: Pick<RoomProps, 'view' | 'open' | 'settings'> & { search?: string }) {
   const [selection, setOwner] = useState('');
-  const owner = v.members.some((m) => m.id === selection) ? personId(v, selection) : '';
-  const [query, setQuery] = useState('');
+  const owner = search === undefined && v.members.some((m) => m.id === selection) ? personId(v, selection) : '';
+  const [local, setQuery] = useState('');
+  const query = search ?? local;
   const { trees, pulls, tasks } = workOf(v, owner, query);
   const by = (id: string) => person(v, id) + (v.cached?.some((a) => a.member === id) ? ' · Offline' : '');
   const count = unreadFor(v);
   return <section className="ca-team-page">
-    <div className="ca-team-line">
+    {search === undefined && <div className="ca-team-line">
       <select aria-label="Filter by member" value={owner} onChange={(e) => setOwner(e.target.value)}>
         <option value="">Everyone</option>
         {people(v).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
       </select>
       <input type="search" placeholder="Find work" value={query} onChange={(e) => setQuery(e.target.value)} />
-    </div>
+    </div>}
     {v.active.filter((a) => !mine(v, a.member) && a.presence.looking && a.presence.looking.kind !== 'direct').map((a) =>
       <div key={a.member} className="ca-team-line">{person(v, a.member)} is viewing {topicLabel(v, a.presence.looking!)}
         <Button size="sm" onClick={() => open(a.presence.looking!)}>Follow</Button></div>)}
-    {!v.options.activity && <div className="ca-team-callout">Your activity is private. <Button size="sm" onClick={() => open('members')}>Choose what to share</Button></div>}
+    {!v.options.activity && <div className="ca-team-callout">Your activity is private. <Button size="sm" onClick={() => settings('sharing')}>Choose what to share</Button></div>}
     {!trees.length && !tasks.length && <p>{query ? 'No matches.' : v.replicated ? 'No shared work yet.' : 'No work shared by online members yet.'}</p>}
     {trees.map(({ owner, tree: w }) => <div key={owner + w.id} className="ca-team-group">
       <div className="ca-team-line"><strong>{w.repo}</strong><span>{w.branch || 'Detached'}</span><strong className="ca-team-owner">{by(owner)}</strong></div>
