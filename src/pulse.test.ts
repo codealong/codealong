@@ -95,6 +95,28 @@ describe('the heartbeat’s trace', () => {
     expect(beatX(ats[39], later - BEHIND_MS - RUN_MS) + 3.5).toBeLessThanOrEqual(STRIP_W);
   });
 
+  it('brings a reading’s late calls in after those still to come from the reading before, and lets none queue up', () => {
+    // Four calls heard late at one reading take four seconds to come in; the window asks again in two.
+    let before = place(reading([beat(BEHIND_MS + 15_000)]), null, NOW);
+    const heard: Beat[] = [...before.beats];
+    const lateAt = (n: number, at: number, i: number) => Array.from({ length: n }, (_, j) => ({ at: at - 30_000 + j * 10 + i, account: 'opencode', output: 300 }));
+    heard.push(...lateAt(4, NOW + 2_000, 0));
+    before = place(reading(heard), before, NOW + 2_000);
+    heard.push(...lateAt(4, NOW + 4_000, 1));
+    before = place(reading(heard), before, NOW + 4_000);
+    const eight = before.placed.slice(1).map((p) => p.at);
+    expect(new Set(eight).size).toBe(8);
+    expect([...eight].sort((x, y) => x - y)).toEqual(eight);
+    // Ten late calls at every reading for a minute: they never end up more than two spreads past the end.
+    for (let i = 3; i < 33; i++) {
+      const now = NOW + i * 2_000;
+      heard.push(...lateAt(10, now, i));
+      before = place(reading(heard), before, now);
+      const furthest = Math.max(...before.placed.map((p) => p.at));
+      expect(furthest).toBeLessThanOrEqual(now - BEHIND_MS + 2 * LATE_SPREAD_MS + 1_000);
+    }
+  });
+
   it('tells two calls made at the same moment on one account apart', () => {
     const twins = placed(beat(5_000), beat(5_000));
     expect(new Set(twins.map((p) => p.key)).size).toBe(2);
