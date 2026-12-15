@@ -151,7 +151,7 @@ function Controller({ project, children, bots, draft }: Props) {
       if (!receipt) setBusy(false);
     }
   };
-  const status = v?.waiting ? 'Waiting for approval' : v?.online ? 'Connected' : 'Offline · Messages will wait';
+  const status = v?.waiting ? 'Waiting for approval' : v?.online ? 'Connected' : v?.replicated ? 'Offline · Saved here' : 'Offline · Messages will wait';
   return <Team.Provider value={enabled ? { view: v ?? null, open } : null}>
     {children}
     {enabled && shown && <Dialog lifted foot={null} title={project + ' · Team'} className="ca-team" onClose={close}
@@ -219,6 +219,7 @@ function Work({view: v, open}: Pick<RoomProps, 'view' | 'open'>) {
   const [owner, setOwner] = useState('');
   const [query, setQuery] = useState('');
   const { trees, pulls, tasks } = workOf(v, owner, query);
+  const by = (id: string) => person(v, id) + (v.cached?.some((a) => a.member === id) ? ' · Offline' : '');
   const count = unreadFor(v);
   return <section className="ca-team-page">
     <div className="ca-team-line"><h2>Project activity</h2>
@@ -232,9 +233,9 @@ function Work({view: v, open}: Pick<RoomProps, 'view' | 'open'>) {
       <div key={a.member} className="ca-team-line">{person(v, a.member)} is viewing {topicLabel(v, a.presence.looking!)}
         <Button size="sm" onClick={() => open(a.presence.looking!)}>Follow</Button></div>)}
     {!v.options.activity && <div className="ca-team-callout">Your activity is private. <Button size="sm" onClick={() => open('members')}>Choose what to share</Button></div>}
-    {!trees.length && !tasks.length && <p>{query ? 'No matches.' : 'No work shared by online members yet.'}</p>}
+    {!trees.length && !tasks.length && <p>{query ? 'No matches.' : v.replicated ? 'No shared work yet.' : 'No work shared by online members yet.'}</p>}
     {trees.map(({ owner, tree: w }) => <div key={owner + w.id} className="ca-team-group">
-      <div className="ca-team-line"><strong>{w.repo}</strong><span>{w.branch || 'Detached'}</span><strong className="ca-team-owner">{person(v, owner)}</strong></div>
+      <div className="ca-team-line"><strong>{w.repo}</strong><span>{w.branch || 'Detached'}</span><strong className="ca-team-owner">{by(owner)}</strong></div>
       {w.sessions.map((s) => {
         const t: TeamTopic = { kind: 'session', owner, id: s.id };
         return <Row className="ca-team-row" key={s.id}>
@@ -247,10 +248,10 @@ function Work({view: v, open}: Pick<RoomProps, 'view' | 'open'>) {
     {Array.from(pulls, ([key, { repo, pr, owners }]) =>
       <Row key={key} className="ca-team-row"><Button size="sm" variant="ghost" onClick={() => open({ kind: 'pull', repo, number: pr.number })}>
         {repo} #{pr.number} · {pr.state}</Button><span>{pr.passed} passed · {pr.failed} failed · {pr.pending} pending</span>
-        {owners.map((o) => person(v, o)).join(', ')}</Row>)}
+        {owners.map(by).join(', ')}</Row>)}
     {tasks.length > 0 && <h3>Todos</h3>}
     {tasks.map(({ owner, task }) => <Row className="ca-team-row" key={owner + task.id}>
-      {task.done ? 'Done' : 'Open'} · {task.title}<span>{person(v, owner)}</span></Row>)}
+      {task.done ? 'Done' : 'Open'} · {task.title}<span>{by(owner)}</span></Row>)}
   </section>;
 }
 

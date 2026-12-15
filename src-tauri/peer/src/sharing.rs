@@ -2,6 +2,7 @@
 //! ids include paths and accounts, and their text can include prompts even in a one-line summary.
 //! A resource id belongs to one publisher and one project. It conveys no permission by itself.
 
+pub mod replica;
 use serde::{Deserialize, Serialize};
 use crate::model::{PrState, Status};
 
@@ -146,6 +147,8 @@ pub struct TeamActivity {
 /// guests. Each publisher answers reads of its own session text directly.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum ProjectRequest {
+    Enroll { room: String, secret: String, name: String },
+    Exchange { room: String, update: Box<replica::Exchange> },
     Join { room: String, secret: String, name: String },
     Sync {
         room: String,
@@ -162,6 +165,8 @@ pub enum ProjectRequest {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum ProjectReply {
+    Approved(Box<replica::Policy>),
+    Exchange(Box<replica::Exchange>),
     Waiting,
     Expired,
     Denied,

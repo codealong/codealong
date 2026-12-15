@@ -6509,9 +6509,9 @@ set up a project first. All projects and Elsewhere have no team.
 
 ### Invite someone
 
-1. Pick **Start a team**, enter the name others will see and pick **Start team**. Keep that
-   Mac online. Its Codealong server hosts membership, channels and project discussions even
-   with the window closed.
+1. Pick **Start a team** and enter the name others will see. For a team that can work while
+   this computer sleeps, check **Keep shared work available offline**. Pick **Start team**.
+   Keep this computer online while inviting people. Its server works with the window closed.
 2. In **Members & sharing**, create an invitation and send the code privately. A code works
    once, for ten minutes. A replacement invalidates the previous unused code. By default a
    viewer can see shared work and chat in channels and direct messages. Tick **Also allow
@@ -6563,17 +6563,34 @@ access. Other people can keep what they've already seen.
 ### Offline and leaving
 
 Project connections use iroh and a separate key from your personal devices. No Devices
-setup is needed. The host orders project messages. A session's owner serves its turns on
-demand. Direct messages go between the two participants, including between two guests.
-Queued messages wait on the sender's machine. Keep the host and both participants online for
-delivery. Live activity expires when a person disconnects.
+setup is needed. A session's owner serves conversation pages on demand while online. Pages
+stay in memory. Direct messages wait on the sender's computer until both people are online.
+The host manages invitations, comment permissions, channels and removal in both modes.
 
-The host can change comment permission, remove a member or close the team. A guest can
-leave. A membership change takes effect on the host immediately. Guests need fresh membership
-from the host and lose access after a short timeout if disconnected. Leaving or closing
-removes your local team history. Others keep previous messages. Membership, choices,
-messages and queued posts are kept in `project-sharing.json` beside the config. Other
-people's live work and conversation pages are kept in memory only.
+**By default**, including for existing teams, keep the host online for message delivery.
+It orders project messages. Guests need fresh membership from the host and lose access
+after a short timeout if disconnected. Live activity stays in memory and expires on disconnect.
+
+**Keep shared work available offline** is a choice when creating a team. Everyone needs a
+version that supports it. Members keep the latest activity each person shares and a copy of
+channel posts and discussions. **Offline** marks saved work. You can read it and write
+messages while disconnected. Members exchange missing posts directly when they meet, even
+if the host is asleep. If two laptops never overlap, an always-on computer can carry updates
+between them. Start the team there or invite it separately with a distinct name. Each computer
+is a separate member. It can read shared work. Private messages and conversation pages never
+travel through another member.
+
+Removing someone or changing permissions takes effect on each computer when it learns the
+change. The host's copy of that person's public posts at the change sets the cutoff. Later
+posts under the old permission disappear from shared history. Their author keeps a private
+copy in the team file while still a member. Stopping publication replaces saved activity
+as members reconnect. Copies already seen by others cannot be recalled.
+
+Leaving or closing deletes your local team history. Other people keep previous messages.
+Leave with the host online so it can update membership. If you close an offline team, leave
+this computer running until the other members reconnect and learn that access has ended.
+Membership, sharing choices, saved work and messages live in `project-sharing.json` beside
+the config.
 
 
 ## Your other devices

@@ -1,8 +1,9 @@
 //! Project connections. One endpoint separate from personal links, one authenticated peer per
-//! wire. The server starts it only for someone who joins or creates a project. The creator's Mac
-//! keeps membership and public posts. Other members poll that Mac while the app is closed too.
+//! wire. The server starts it only for someone who joins or creates a project. The creator
+//! manages membership. In opt-in offline teams (mesh.rs) everyone can carry public posts.
 //! Transcripts and DMs always travel directly between participants.
 
+mod mesh;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufReader, Write};
 use std::path::PathBuf;
@@ -30,6 +31,8 @@ struct State {
 struct Service {
     engine: Handle,
     net: Iroh,
+    secret: iroh::SecretKey,
+    worker: OnceLock<std::thread::Thread>,
     path: PathBuf,
     state: Mutex<State>,
 }
@@ -87,7 +90,7 @@ fn start_service(engine: &Handle, create: bool) -> Result<Option<Arc<Service>>> 
     ensure!(local.me.is_empty() || local.me == me, "The project key changed.");
     local.me = me;
     let s = Arc::new(Service {
-        engine: engine.clone(), path, net: Iroh::for_projects(key)?,
+        engine: engine.clone(), path, secret: key.clone(), worker: OnceLock::new(), net: Iroh::for_projects(key)?,
         state: Mutex::new(State { local, ..State::default() }),
     });
     let accept = s.clone();
@@ -131,7 +134,7 @@ pub fn preview(engine: &Handle, project: &str, options: PublishOptions) -> Resul
 
 pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: TeamChange) -> Result<Option<String>> {
     let cfg = config::current()?;
-    let creating = matches!(change, TeamChange::Create { .. } | TeamChange::Join { .. });
+    let creating = matches!(change, TeamChange::Create { .. } | TeamChange::CreateReplicated { .. } | TeamChange::Join { .. });
     if creating {
         ensure!(super::configured(&cfg, &engine.board(), project), "Pick a configured project first.");
     }
@@ -145,6 +148,12 @@ pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: 
     let mut departure = None;
     match change {
         TeamChange::Create { name } => local.add(project, Room::create(project, &me, &name)?)?,
+        TeamChange::CreateReplicated { name } => {
+            let mut r = Room::create(project, &me, &name)?;
+            r.history = Some(Default::default());
+            r.issue(&s.secret)?;
+            local.add(project, r)?;
+        }
         TeamChange::Join { name, code } => local.add(project, Room::join(project, &me, &name, &code)?)?,
         TeamChange::Leave => {
             if let Some(r) = local.rooms.remove(project) {
@@ -166,17 +175,23 @@ pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: 
                     } else {
                         r.publication.options = PublishOptions::default();
                     }
+                    // Invalidate the previous selection in the same durable write. A racing
+                    // sync must not republish it after the user has withdrawn consent.
+                    if let Some(h) = &mut r.history { h.publish(&r.id, &s.secret, ProjectFeed::default())?; }
                 }
-                TeamChange::Post { post } => r.post(&me, post, now)?,
+                TeamChange::Post { post } => r.write(&me, &s.secret, post, now)?,
                 admin => {
                     ensure!(r.host == me, "Only the project creator can make that change.");
                     result = r.manage(&mut live, admin, now)?;
+                    r.issue(&s.secret)?;
                 }
             }
+            if r.history.is_some() { live.synced.clear(); }
             let id = r.id.clone();
             local.save(&s.path)?;
             state.local = local;
             state.live.insert(id, live);
+            s.prompt();
             return Ok(result);
         }
     }
@@ -278,6 +293,12 @@ impl Service {
     }
 
     fn answer(&self, actor: &str, request: ProjectRequest) -> Result<ProjectReply> {
+        if let ProjectRequest::Exchange { room, update } = request {
+            return Ok(self.answer_exchange(actor, &room, *update).unwrap_or(ProjectReply::Retry));
+        }
+        if let ProjectRequest::Leave { room } = &request {
+            return self.leave_replicated(actor, room);
+        }
         if let ProjectRequest::Read { room, session, before } = request {
             return Ok(ProjectReply::Page(self.read(actor, &room, &session, before)?));
         }
@@ -320,9 +341,9 @@ impl State {
     /// Authentication is by the wire's public key, never the id that a client gives itself.
     fn handle(&mut self, actor: &str, request: ProjectRequest, now: i64, path: &std::path::Path) -> Result<ProjectReply> {
         let id = match &request {
-            ProjectRequest::Join { room, .. } | ProjectRequest::Sync { room, .. } | ProjectRequest::Leave { room }
+            ProjectRequest::Enroll { room, .. } | ProjectRequest::Join { room, .. } | ProjectRequest::Sync { room, .. } | ProjectRequest::Leave { room }
                 | ProjectRequest::Deliver { room, .. } => room.clone(),
-            ProjectRequest::Read { .. } => bail!("No transcript here."),
+            ProjectRequest::Exchange { .. } | ProjectRequest::Read { .. } => bail!("No transcript here."),
         };
         let mut next = self.local.clone();
         let me = &next.me;
@@ -330,7 +351,9 @@ impl State {
         ensure!(me != actor, "Wrong identity.");
         let l = self.live.entry(id).or_default();
         l.pending.retain(|(_, until)| now < *until);
-        if let ProjectRequest::Join { secret, name, .. } = request {
+        let replicated = matches!(request, ProjectRequest::Enroll { .. });
+        if let ProjectRequest::Join { secret, name, .. } | ProjectRequest::Enroll { secret, name, .. } = request {
+            ensure!(r.history.is_some() == replicated, "Incompatible team protocol.");
             ensure!(r.host == *me, "Only the creator handles invitations.");
             if r.member(actor).is_err() {
                 return Ok(match l.knock(actor, &secret, &name, now) {
@@ -338,6 +361,9 @@ impl State {
                     Err(_) if l.declined.get(actor).is_some_and(|until| now < *until) => ProjectReply::Denied,
                     Err(_) => ProjectReply::Expired,
                 });
+            }
+            if let Some(h) = &r.history {
+                return Ok(ProjectReply::Approved(Box::new(h.policy.clone().ok_or_else(|| anyhow!("No policy."))?)));
             }
             return Ok(ProjectReply::Delivered);
         }
@@ -354,7 +380,7 @@ impl State {
                 changed = true;
                 ProjectReply::Delivered
             }
-            ProjectRequest::Sync { presence, feed, known, posts, after, .. } if r.host == *me => {
+            ProjectRequest::Sync { presence, feed, known, posts, after, .. } if r.host == *me && r.history.is_none() => {
                 ensure!(posts.len() <= BATCH && after <= r.log.len(), "Invalid update.");
                 ensure!(!matches!(presence.looking, Some(TeamTopic::Direct { .. })), "Private conversation.");
                 let mut rejected = vec![];
@@ -396,8 +422,12 @@ impl State {
         let mut changed = false;
         match reply {
             ProjectReply::Waiting => {}
+            ProjectReply::Approved(p) if r.waiting.is_some() => {
+                changed = r.accept_policy(&next.me, *p)?;
+                ensure!(!r.revoked, "Missing project membership.");
+            }
             ProjectReply::Expired if r.waiting.is_some() => l.expired = true,
-            ProjectReply::Delivered if r.waiting.is_some() => {
+            ProjectReply::Delivered if r.waiting.is_some() && r.history.is_none() => {
                 r.waiting = None;
                 changed = true;
             }
@@ -409,7 +439,7 @@ impl State {
                 l.present.clear();
                 changed = true;
             }
-            ProjectReply::Synced { members, channels, active, version, messages, rejected, need_feed } => {
+            ProjectReply::Synced { members, channels, active, version, messages, rejected, need_feed } if r.history.is_none() => {
                 ensure!(members.iter().any(|m| m.id == next.me) && members.iter().any(|m| m.id == r.host), "Invalid membership.");
                 changed = r.members != members || r.channels != channels || !messages.is_empty();
                 r.members = members;
@@ -444,6 +474,7 @@ impl State {
 
 impl Service {
     fn tick(self: Arc<Self>) {
+        let _ = self.worker.set(std::thread::current());
         let busy = Arc::new(Mutex::new(BTreeSet::new()));
         loop {
             let projects = {
@@ -467,27 +498,38 @@ impl Service {
                     busy.lock().unwrap().remove(&room);
                 });
             }
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::park_timeout(Duration::from_secs(2));
         }
     }
 
-    fn sync(&self, project: &str, room: &str) -> Result<()> {
+    fn activity(&self, publication: &super::Publication) -> Result<(ProjectFeed, bool)> {
+        let feed = publication.project_view(config::current()?.as_ref(), &self.engine.board()).feed;
+        // Clear any previous feed when it grows too big. Keep discussion working.
+        let oversized = serde_json::to_vec(&feed)?.len() > 384 * 1024;
+        Ok((if oversized { ProjectFeed::default() } else { feed }, oversized))
+    }
+
+    fn sync(self: &Arc<Self>, project: &str, room: &str) -> Result<()> {
         let (me, r, presence, known, sent) = {
             let mut state = self.lock();
             let State { local, live } = &mut *state;
             let r = local.rooms.get(project).filter(|r| r.id == room).ok_or_else(|| anyhow!("Project closed."))?;
             let l = live.entry(r.id.clone()).or_default();
+            if r.history.is_some() && r.waiting.is_none() {
+                let publication = r.publication.clone();
+                drop(state);
+                let (feed, oversized) = self.activity(&publication)?;
+                return self.sync_replicated(project, room, &publication, feed, oversized);
+            }
             (local.me.clone(), r.clone(), l.presence(now_ms()), l.version.clone(), l.sent.clone())
         };
         if let Some((name, secret)) = r.waiting {
-            let answer = self.ask(&r.host, ProjectRequest::Join { room: room.into(), name, secret })?;
+            let req = if r.history.is_some() { ProjectRequest::Enroll { room: room.into(), name, secret } }
+                else { ProjectRequest::Join { room: room.into(), name, secret } };
+            let answer = self.ask(&r.host, req)?;
             return self.lock().update(project, room, answer, &[], String::new(), &self.path);
         }
-        let cfg = config::current()?;
-        let mut feed = r.publication.project_view(&cfg, &self.engine.board()).feed;
-        // Clear any previous feed when it grows too big. Keep the mailbox working.
-        let oversized = serde_json::to_vec(&feed)?.len() > 384 * 1024;
-        if oversized { feed = ProjectFeed::default(); }
+        let (feed, oversized) = self.activity(&r.publication)?;
         if r.host == me {
             let mut state = self.lock();
             let live = state.live.entry(room.into()).or_default();
@@ -725,7 +767,7 @@ mod tests {
             state.local.me = peerproto::key_hex(&key.public());
             let s = Arc::new(Service {
                 engine: Handle::over(crate::model::Board::default()),
-                path: scratch(label).join("sharing.json"), net: Iroh::for_projects(key).unwrap(),
+                path: scratch(label).join("sharing.json"), secret: key.clone(), worker: OnceLock::new(), net: Iroh::for_projects(key).unwrap(),
                 state: Mutex::new(state),
             });
             assert!(s.net.online(Duration::from_secs(30)));

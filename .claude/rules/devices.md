@@ -88,7 +88,11 @@ These are other people. Keep their connections on the separate project keychain 
 `codealong/project/1` endpoint. Only `peer/src/sharing.rs` messages go over it. No personal
 device links, phone privileges or actions. `sharing.rs` cuts a fresh publication from approved
 repos on the local board. Its salt, project id and membership live in `project-sharing.json`
-through store.rs. Only the creator orders project posts. Direct messages and conversation
-pages go between the two members themselves. The host needs to be online for membership
-refresh. The opt-in peer test `project_and_personal_connections_are_distinct` exercises the
+through store.rs. Only the creator orders posts in original `cap1` teams. They require a
+live host for membership refresh. Opt-in `cap2` teams exchange signed public data between
+members (`sharing/history.rs` and `sharing/network/mesh.rs`). Enroll needs the creator.
+Apply its signed membership first. Each grant has a fresh hash chain, and a closed grant
+only keeps the prefix the creator saw. Each publisher owns its latest activity revision.
+Only direct presence is live. No team grants a personal device access. Direct messages
+and conversation pages always go between the two members themselves. The opt-in peer test `project_and_personal_connections_are_distinct` exercises the
 protocol split with real iroh endpoints.

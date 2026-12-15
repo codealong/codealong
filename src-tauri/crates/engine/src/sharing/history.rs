@@ -1,0 +1,207 @@
+//! A project's signed policy, one append-only stream per grant, and each publisher's
+//! latest filtered board. A receipt never authorizes a write. A replica may carry any
+//! verified public change, but never a DM, transcript page, command or personal feed.
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{ensure, Result};
+use codealong_peer::replication::{digest, Stamp};
+use codealong_peer::sharing::{*, replica::*};
+use iroh::SecretKey;
+use serde::{Deserialize, Serialize};
+
+use super::team::Room;
+use crate::peerproto;
+
+fn hash(v: &impl Serialize) -> String {
+    digest(&serde_json::to_vec(v).expect("project record"))
+}
+
+// A writer can never choose another writer's post id, even when sending via a third member.
+fn post_id(stream: &str, n: usize, m: &TeamMessage) -> String {
+    hash(&(stream, n, &m.author, m.at, &m.post))
+}
+
+fn policy_hash(grants: &[Grant], channels: &[String], closed: &BTreeMap<String, Vec<String>>) -> String {
+    hash(&(grants, channels, closed))
+}
+
+fn policy_scope(id: &str) -> String { format!("project/{id}/membership") }
+fn stream_scope(id: &str, stream: &str) -> String { format!("project/{id}/post/{stream}") }
+fn activity_scope(id: &str, stream: &str) -> String { format!("project/{id}/activity/{stream}") }
+
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
+pub(super) struct History {
+    pub policy: Option<Policy>,
+    pub logs: BTreeMap<String, Vec<Record>>,
+    pub feeds: BTreeMap<String, Activity>,
+    /// A changed role can invalidate local work written during a partition. Retain it
+    /// privately for recovery. Never automatically sign it under a different grant.
+    pub withheld: Vec<TeamMessage>,
+}
+
+impl History {
+    fn grant(&self, member: &str) -> Result<&Grant> {
+        self.policy.as_ref().and_then(|p| p.grants.iter().find(|g| g.member.id == member))
+            .ok_or_else(|| anyhow::anyhow!("This member has no active grant."))
+    }
+
+    pub fn heads(&self) -> Heads {
+        Heads {
+            policy: self.policy.as_ref().map_or(0, |p| p.proof.revision),
+            logs: self.logs.iter().filter_map(|(s, l)| Some((s.clone(), (l.len(), l.last()?.proof.hash.clone())))).collect(),
+            activity: self.feeds.iter().map(|(k, v)| (k.clone(), v.proof.revision)).collect(),
+        }
+    }
+
+    /// A policy transition is always processed before data. A later exchange pulls
+    /// any missing prefixes. Cap traffic so one very busy project cannot fill a wire.
+    pub fn batch(&self, have: &Heads) -> Result<Batch> {
+        let mut out = Batch::default();
+        let Some(policy) = &self.policy else { return Ok(out) };
+        if policy.proof.revision != have.policy {
+            if policy.proof.revision > have.policy { out.policy = Some(policy.clone()); }
+            return Ok(out);
+        }
+        for (stream, list) in &self.logs {
+            let count = have.logs.get(stream).map_or(0, |(n, _)| *n);
+            if count > 0 && count <= list.len() {
+                ensure!(list[count - 1].proof.hash == have.logs[stream].1, "Conflicting project history.");
+            }
+            out.posts.extend(list.iter().skip(count).take(32 - out.posts.len()).cloned());
+            if out.posts.len() == 32 { break; }
+        }
+        for (key, feed) in &self.feeds {
+            if have.activity.get(key).copied().unwrap_or(0) < feed.proof.revision {
+                out.activity.push(feed.clone());
+                if out.activity.len() == 4 { break; }
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn publish(&mut self, id: &str, key: &SecretKey, feed: ProjectFeed) -> Result<bool> {
+        let who = peerproto::key_hex(&key.public());
+        let scope = activity_scope(id, &self.grant(&who)?.stream);
+        let old = self.feeds.get(&who);
+        if old.is_some_and(|a| a.feed == feed) { return Ok(false); }
+        let revision = old.map_or(1, |a| a.proof.revision.saturating_add(1));
+        let proof = Stamp::sign(key, &scope, revision, hash(&feed));
+        self.feeds.insert(who, Activity { feed, proof });
+        Ok(true)
+    }
+
+    pub fn post(&mut self, id: &str, key: &SecretKey, mut message: TeamMessage) -> Result<()> {
+        let stream = self.grant(&message.author)?.stream.clone();
+        let log = self.logs.entry(stream.clone()).or_default();
+        message.id = post_id(&stream, log.len(), &message);
+        let previous = log.last().map(|p| p.proof.hash.clone()).unwrap_or_default();
+        let proof = Stamp::sign(key, &stream_scope(id, &stream), log.len() as i64 + 1, hash(&(&previous, &message)));
+        ensure!(message.author == proof.author, "Wrong project author.");
+        log.push(Record { message, stream, previous, proof });
+        Ok(())
+    }
+
+    fn accept_activity(&mut self, id: &str, a: Activity) -> Result<bool> {
+        let author = &a.proof.author;
+        let stream = &self.grant(author)?.stream;
+        a.proof.verify(&activity_scope(id, stream))?;
+        ensure!(a.proof.revision > 0 && hash(&a.feed) == a.proof.hash && serde_json::to_vec(&a.feed)?.len() <= 384 * 1024, "Invalid activity.");
+        if let Some(old) = self.feeds.get(author) {
+            ensure!(old.proof.revision != a.proof.revision || old.proof.hash == a.proof.hash, "Conflicting activity.");
+            if old.proof.revision >= a.proof.revision { return Ok(false); }
+        }
+        self.feeds.insert(author.clone(), a);
+        Ok(true)
+    }
+
+    fn install(&mut self, policy: Policy, me: &str) {
+        let valid: BTreeSet<_> = policy.grants.iter().map(|g| &g.stream).collect();
+        self.feeds.retain(|k, _| policy.grants.iter().any(|g| &g.member.id == k && self.policy.as_ref().is_some_and(|old| old.grants.contains(g))));
+        for (stream, rows) in &mut self.logs {
+            if valid.contains(stream) { continue; }
+            let accepted = policy.closed.get(stream);
+            let keep = rows.iter().enumerate().take_while(|(i, r)| accepted.and_then(|v| v.get(*i)) == Some(&r.proof.hash)).count();
+            self.withheld.extend(rows.drain(keep..).filter(|r| r.message.author == me).map(|r| r.message));
+        }
+        self.policy = Some(policy);
+    }
+}
+
+impl Room {
+    pub fn issue(&mut self, key: &SecretKey) -> Result<()> {
+        let Some(h) = self.history.as_mut() else { return Ok(()) };
+        ensure!(peerproto::key_hex(&key.public()) == self.host, "Only the creator can grant access.");
+        let old = h.policy.as_ref();
+        let grants: Vec<_> = self.members.iter().map(|m| {
+            old.and_then(|p| p.grants.iter().find(|g| g.member == *m)).cloned()
+                .unwrap_or_else(|| Grant { member: m.clone(), stream: peerproto::nonce() })
+        }).collect();
+        let channels = self.channels.clone();
+        let mut closed = old.map(|p| p.closed.clone()).unwrap_or_default();
+        if let Some(p) = old {
+            if p.grants == grants && p.channels == channels { return Ok(()); }
+            for grant in p.grants.iter().filter(|g| !grants.contains(g)) {
+                let log = h.logs.get(&grant.stream);
+                closed.insert(grant.stream.clone(), log.into_iter().flatten().map(|r| r.proof.hash.clone()).collect());
+            }
+        }
+        let revision = old.map_or(1, |p| p.proof.revision + 1);
+        let proof = Stamp::sign(key, &policy_scope(&self.id), revision, policy_hash(&grants, &channels, &closed));
+        let policy = Policy { grants, channels, closed, proof };
+        ensure!(serde_json::to_vec(&policy)?.len() <= 2 * 1024 * 1024, "The project membership history is too large.");
+        h.install(policy, &self.host);
+        Ok(())
+    }
+
+    pub fn accept_policy(&mut self, me: &str, policy: Policy) -> Result<bool> {
+        let h = self.history.as_mut().ok_or_else(|| anyhow::anyhow!("Not a replicated project."))?;
+        ensure!(policy.proof.author == self.host && policy.proof.revision > 0, "Unknown administrator.");
+        policy.proof.verify(&policy_scope(&self.id))?;
+        ensure!(policy.proof.hash == policy_hash(&policy.grants, &policy.channels, &policy.closed), "Invalid project membership.");
+        if let Some(old) = &h.policy {
+            ensure!(old.proof.revision != policy.proof.revision || old.proof.hash == policy.proof.hash, "Conflicting membership.");
+            if old.proof.revision >= policy.proof.revision { return Ok(false); }
+        }
+        self.members = policy.grants.iter().map(|g| g.member.clone()).collect();
+        self.channels = policy.channels.clone();
+        self.revoked = !self.members.iter().any(|m| m.id == me);
+        self.waiting = None;
+        self.outbox.retain(|m| !self.revoked && matches!(&m.post.topic, TeamTopic::Direct{to} if self.members.iter().any(|a| a.id == *to)));
+        h.install(policy, me);
+        Ok(true)
+    }
+
+    fn accept_post(&mut self, r: Record) -> Result<bool> {
+        let h = self.history.as_ref().unwrap();
+        let p = h.policy.as_ref().ok_or_else(|| anyhow::anyhow!("Membership required."))?;
+        let author = &r.message.author;
+        let n = usize::try_from(r.proof.revision)?.checked_sub(1).ok_or_else(|| anyhow::anyhow!("Missing sequence."))?;
+        let log = h.logs.get(&r.stream).map(Vec::as_slice).unwrap_or_default();
+        ensure!(n <= log.len() && *author == r.proof.author && r.message.id == post_id(&r.stream, n, &r.message), "Missing or invalid project post.");
+        ensure!(r.previous == n.checked_sub(1).map(|i| log[i].proof.hash.as_str()).unwrap_or(""), "Wrong previous post.");
+        r.proof.verify(&stream_scope(&self.id, &r.stream))?;
+        ensure!(r.proof.hash == hash(&(&r.previous, &r.message)) && !matches!(r.message.post.topic, TeamTopic::Direct {..}), "Invalid public post.");
+        if let Some(closed) = p.closed.get(&r.stream) {
+            ensure!(closed.get(n) == Some(&r.proof.hash), "Expired grant.");
+        } else {
+            ensure!(h.grant(author)?.stream == r.stream, "Unknown grant.");
+            self.validate_public(author, &r.message)?;
+        }
+        if n < log.len() {
+            ensure!(log[n] == r, "Conflicting project post.");
+            return Ok(false);
+        }
+        self.history.as_mut().unwrap().logs.entry(r.stream.clone()).or_default().push(r);
+        Ok(true)
+    }
+
+    pub fn merge(&mut self, me: &str, batch: Batch) -> Result<bool> {
+        ensure!(self.history.is_some() && batch.posts.len() <= 32 && batch.activity.len() <= 4, "Invalid project exchange.");
+        let mut changed = false;
+        if let Some(policy) = batch.policy { changed |= self.accept_policy(me, policy)?; }
+        if self.revoked { return Ok(changed); }
+        for r in batch.posts { changed |= self.accept_post(r)?; }
+        for a in batch.activity { changed |= self.history.as_mut().unwrap().accept_activity(&self.id, a)?; }
+        Ok(changed)
+    }
+}

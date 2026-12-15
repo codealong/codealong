@@ -41,6 +41,18 @@ describe('one team in a project', () => {
     expect(topicKey(topic)).not.toBe(topicKey({...topic, owner: 'b'}));
   });
 
+  it('finds saved work without marking its owner online or replacing newer live PR checks', () => {
+    const v = view();
+    v.replicated = true;
+    v.cached = v.active.splice(0, 1);
+    v.cached[0].feed.worktrees[0].pr!.passed = 0;
+    expect(workOf(v, 'b').tasks).toHaveLength(1);
+    expect(workOf(v, '', 'plan by b').trees).toHaveLength(1);
+    expect(sessionOf(v, {...topic, owner: 'b'})?.conversation).toBe(false);
+    expect([...workOf(v).pulls.values()][0].pr.passed).toBe(2);
+    expect(v.active.some((a) => a.member === 'b')).toBe(false);
+  });
+
   it('allows a viewer to chat while keeping PRs and sessions read only', () => {
     const v = view();
     expect(canPost(v, topic)).toBe(false);

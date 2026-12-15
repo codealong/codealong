@@ -193,7 +193,9 @@ export function TeamThread(props: Props) {
       <Conversation project={project} topic={topic} name={person(v, topic.owner)} comment={canPost(v, topic)}
         anchor={target.turn?.id} messages={messages} jump={jump} setAnchor={(turn) => setTarget({turn})}
         fork={(text) => draft(null, 'Selected turns from ' + topicLabel(v, topic) + '\n\n' + text)} />}
-    {topic.kind === 'session' && (!session || !session.conversation) && <p>{session ? 'Conversation text is private.' : 'Session offline or no longer shared.'}</p>}
+    {topic.kind === 'session' && (!session || !session.conversation) && <p>{session && v.cached?.some((a) => a.member === topic.owner)
+      ? person(v, topic.owner) + ' is offline. Only saved activity and discussion are available.'
+      : session ? 'Conversation text is private.' : 'Session offline or no longer shared.'}</p>}
     {topic.kind === 'pull' && <p>Feedback stays here. It does not submit a review on GitHub.</p>}
     <div className="ca-team-messages" ref={feed} onScroll={(e) => {
       const el = e.currentTarget;

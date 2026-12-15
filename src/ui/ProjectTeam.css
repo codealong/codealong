@@ -62,7 +62,7 @@
 .ca-team-page, .ca-team-thread { padding: var(--space-4) var(--space-5); }
 .ca-team-page > *, .ca-team-thread > .ca-team-line, .ca-team-compose { flex-shrink: 0; }
 .ca-team-start { max-width: 500px; align-self: center; padding-block: var(--space-8); }
-.ca-team-start label { justify-content: space-between; }
+.ca-team-start label:has(input:not([type=checkbox])) { justify-content: space-between; }
 .ca-team-start input { width: 65%; }
 .ca-team-group { padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); gap: var(--space-2); }
 .ca-team-group > .ca-btn { align-self: flex-start; }

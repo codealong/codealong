@@ -7250,7 +7250,7 @@ reviewsFirst?: boolean | null,
  */
 suggests: RepoCfg, };
 
-export type TeamChange = { "kind": "create", name: string, } | { "kind": "join", name: string, code: string, } | { "kind": "invite", comment: boolean, } | { "kind": "admit", id: string, allow: boolean, } | { "kind": "remove", id: string, } | { "kind": "role", id: string, comment: boolean, } | { "kind": "publish", options: PublishOptions, scope: string, } | { "kind": "channel", name: string, } | { "kind": "post", post: TeamPost, } | { "kind": "seen", ids: Array<string>, } | { "kind": "leave" };
+export type TeamChange = { "kind": "create", name: string, } | { "kind": "createReplicated", name: string, } | { "kind": "join", name: string, code: string, } | { "kind": "invite", comment: boolean, } | { "kind": "admit", id: string, allow: boolean, } | { "kind": "remove", id: string, } | { "kind": "role", id: string, comment: boolean, } | { "kind": "publish", options: PublishOptions, scope: string, } | { "kind": "channel", name: string, } | { "kind": "post", post: TeamPost, } | { "kind": "seen", ids: Array<string>, } | { "kind": "leave" };
 
 export type TeamFile = { 
 /**
@@ -7291,7 +7291,7 @@ export type TeamPresence = { looking: TeamTopic | null, typing: boolean, };
 
 export type TeamTopic = { "kind": "channel", name: string, } | { "kind": "session", owner: string, id: string, } | { "kind": "pull", repo: string, number: number, } | { "kind": "direct", to: string, };
 
-export type TeamView = { me: string, host: string, room: string, waiting: boolean, online: boolean, pending: Array<ProjectMember>, members: Array<ProjectMember>, channels: Array<string>, active: Array<TeamActivity>, messages: Array<TeamMessage>, queued: Array<string>, unread: Array<string>, options: PublishOptions, localKeys: { [key in string]: string }, error: string | null, };
+export type TeamView = { me: string, host: string, room: string, waiting: boolean, online: boolean, replicated?: boolean, cached?: Array<TeamActivity>, pending: Array<ProjectMember>, members: Array<ProjectMember>, channels: Array<string>, active: Array<TeamActivity>, messages: Array<TeamMessage>, queued: Array<string>, unread: Array<string>, options: PublishOptions, localKeys: { [key in string]: string }, error: string | null, };
 
 export type TerminalCaret = { x: number, y: number, 
 /**

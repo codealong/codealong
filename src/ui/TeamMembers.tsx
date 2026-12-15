@@ -11,11 +11,12 @@ type Props = Pick<RoomProps, 'project' | 'view' | 'change' | 'busy'>;
 
 export function JoinTeam({ change, busy }: Pick<Props, 'change' | 'busy'>) {
   const [mode, setMode] = useState<'create' | 'join'>('create');
+  const [replicate, setReplicate] = useState(false);
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   return <form className="ca-team-page ca-team-start" onSubmit={(e) => {
     e.preventDefault();
-    void change(mode === 'create' ? { kind: 'create', name } : { kind: 'join', name, code });
+    void change(mode === 'join' ? { kind: 'join', name, code } : { kind: replicate ? 'createReplicated' : 'create', name });
   }}>
     <h2>Work together in this project</h2>
     <p>See shared sessions, discuss a turn and message each other. Only the person running an agent can direct it.</p>
@@ -24,7 +25,10 @@ export function JoinTeam({ change, busy }: Pick<Props, 'change' | 'busy'>) {
     {mode === 'join' ? <>
       <label>Invitation code<input autoComplete="off" spellCheck={false} required value={code} onChange={(e) => setCode(e.target.value)} /></label>
       <p>This connects your current project to the team. Ask the host to approve your request.</p>
-    </> : <p>This Mac hosts the team. Keep it online for live updates and channel delivery.</p>}
+    </> : <label><CheckBox checked={replicate} onChange={setReplicate} />Keep shared work available offline</label>}
+    {(mode === 'create' ? replicate : code.trim().startsWith('cap2.')) ?
+      <p>Members keep copies of shared activity and discussions. Access changes take effect as computers reconnect. Conversations still open directly from their owner.</p>
+      : mode === 'create' && <p>This Mac hosts the team. Keep it online for live updates and channel delivery.</p>}
     <Button type="submit" variant="primary" disabled={busy || !name.trim() || (mode === 'join' && !code.trim())}>
       {mode === 'create' ? 'Start team' : 'Request access'}
     </Button>
@@ -118,6 +122,7 @@ export function TeamMembers(props: Props) {
   const leave = v.waiting ? 'Cancel request' : host ? 'Close team' : 'Leave team';
   return <section className="ca-team-page">
     <h2>{v.waiting ? 'Waiting for the host' : 'Members'}</h2>
+    {v.replicated && <p>Members keep shared work offline. Changes to access take effect as computers reconnect.</p>}
     {!host && <p title={v.me}>Your identity starts with {v.me.slice(0, 12)}. Compare it with the host before approval.</p>}
     {!v.waiting && <>
       {v.members.map((m) => <Row className="ca-team-row" key={m.id}>
@@ -134,7 +139,7 @@ export function TeamMembers(props: Props) {
       {host && <Invitations {...props} />}
       <Publish {...props} />
     </>}
-    {confirm === 'leave' && <p>{host ? 'This ends sharing for everyone. ' : ''}Your local team history will be removed. Other members may retain previous messages.</p>}
+    {confirm === 'leave' && <p>{host ? (v.replicated ? 'Sharing ends as members reconnect to this computer. ' : 'This ends sharing for everyone. ') : ''}Your local team history will be removed. Other members may retain previous messages.</p>}
     <div className="ca-team-line"><Button size="sm" disabled={busy} onClick={() => {
       if (v.waiting || confirm === 'leave') void change({kind: 'leave'});
       else setConfirm('leave');

@@ -25,7 +25,7 @@ export function person(v: TeamView, id: string) {
 }
 
 export function sessionOf(v: TeamView, t: Extract<TeamTopic, {kind: 'session'}>) {
-  const member = v.active.find((a) => a.member === t.owner);
+  const member = v.active.find((a) => a.member === t.owner) ?? v.cached?.find((a) => a.member === t.owner);
   for (const w of member?.feed.worktrees ?? []) {
     const session = w.sessions.find((s) => s.id === t.id);
     if (session) return session;
@@ -54,7 +54,7 @@ export function workOf(v: TeamView, member = '', query = '') {
   const pulls = new Map<string, { repo: string; pr: SharedPull; owners: string[] }>();
   const tasks: { owner: string; task: ProjectFeed['todos'][number] }[] = [];
   const matches = (s: string) => s.toLowerCase().includes(query.trim().toLowerCase());
-  for (const { member: owner, feed } of v.active) {
+  for (const { member: owner, feed } of [...v.active, ...(v.cached ?? [])]) {
     if (member && owner !== member) continue;
     for (const w of feed.worktrees) {
       const all = matches([person(v, owner), w.repo, w.branch, w.pr ? '#' + w.pr.number : ''].join(' '));
