@@ -3,8 +3,7 @@
 // on the card. Shared code (menus.ts, open.ts) takes a window's `Report` rather than knowing
 // which window it's in; what's deep inside a window finds it as `WindowReport`.
 
-import { createContext, useMemo } from 'react';
-import { useLatest } from './latest';
+import { createContext } from 'react';
 
 export interface Report {
   /** What went wrong. */
@@ -16,19 +15,11 @@ export interface Report {
 }
 
 /** The window's `Report`, for what's deep inside it and has no other way to say how a click went:
- *  a file a conversation names (fileActions.tsx). The main window gives its toasts (App.tsx), a
- *  session's panel the report of the window it's in (SessionPanel.tsx); where nothing gives one,
- *  what went wrong is said beside what was clicked. */
+ *  a file a conversation names (fileActions.tsx). The main window gives its toasts (App.tsx).
+ *  Where nothing gives one, what went wrong is said beside what was clicked: the windows that
+ *  show a session as a card report on the bar's pill for it (cardHost.ts), which a kept
+ *  session's window, or a hidden bar, would leave unseen. */
 export const WindowReport = createContext<Report | null>(null);
-
-/** `report` as one that's the same object from render to render and says what the latest
- *  render's says: a card's is made afresh each time (cardHost.ts), and a context given a new
- *  value renders everything that reads it again, memoized Markdown included. */
-export function useSteadyReport(report: Report | undefined): Report | null {
-  const latest = useLatest(report);
-  const has = report !== undefined;
-  return useMemo(() => (has ? { error: (m: string) => latest.current?.error(m), info: (m: string) => latest.current?.info(m) } : null), [has, latest]);
-}
 
 /** An error as the sentence to show: commands reject with the engine's words, and an `Error`
  *  prints with "Error: " in front. */

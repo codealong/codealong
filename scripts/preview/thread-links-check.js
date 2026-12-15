@@ -2,7 +2,7 @@
 // the web (an artifact Claude Code published) says so under its line, as a link that opens it,
 // and stays in view while the calls around it fold; web links in a tool's output open too, with
 // the output's text as it was; and a call that sent you files lists them under its line with its
-// caption, each opening on a click, and one that's gone says so in place; a call that read a file
+// caption, each opening on a click, and one that's gone says so in a toast; a call that read a file
 // names it in its line, the name opening it and the line offering its menu. The conversation is a
 // stand-in, on the first session:
 // @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/thread-links-check.js
@@ -115,9 +115,10 @@
         check('a click opens the file', opens()[0][1].path === SENT[0], JSON.stringify(opens()[0][1]));
         check('and leaves its call closed', !sent[0].closest('.ca-thread-tool').querySelector('.ca-thread-tooldetail'));
         files[1].click();
-        return until(function () { return sent[0].querySelector('.ca-md-file-why'); }, 3000);
-      }).then(function () {
-        check('one that’s gone says so in place', sent[0].querySelector('.ca-md-file-why').textContent === 'before.png isn’t on this machine any more.', sent[0].querySelector('.ca-md-file-why').textContent);
+        return until(function () { var t = document.querySelector('.ca-toast:not(.is-busy)'); return t && /before\.png/.test(t.textContent) ? t : null; }, 3000, 'the toast');
+      }).then(function (toast) {
+        check('one that’s gone says so in a toast', toast.textContent === 'before.png isn’t on this machine any more.', toast.textContent);
+        check('and not under the call', !sent[0].querySelector('.ca-md-file-why'), (sent[0].querySelector('.ca-md-file-why') || {}).textContent);
       });
     })
     .then(function () {

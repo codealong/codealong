@@ -30,7 +30,7 @@
 // stays as it was, showing the conversation, box and drawer in both places; its header button and
 // menu offer Show its window while one is open.
 
-import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { AccountLimit } from '../accountLimit';
 import { runCommand } from '../api';
 import { below, showContextMenu, type MenuAction, type MenuGroup, type MenuSpec } from '../contextMenu';
@@ -41,7 +41,7 @@ import { CHORDS, chordSigns, doneLabel, doneTitle, type SessionActions } from '.
 import { AWAY_CHORD, QUEUE_CHORDS, type QueueAction } from '../queue';
 import { AUTO_SNOOZE_CHORD, autoSnoozeIn, SNOOZE_CHORDS } from '../snooze';
 import type { BotItem, Question, Sent, Session, TerminalGlance, TranscriptItem } from '../types';
-import { useSteadyReport, WindowReport, type Report } from '../report';
+import type { Report } from '../report';
 import type { WaitingRun } from '../schedules';
 import { WaitingRuns } from './WaitingRuns';
 import { openBotDialog } from '../botDialog';
@@ -582,11 +582,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   // that its window is open and brings it forward on a click.
   const poppedOut = useKeptSessions(variant === 'panel').has(key);
   const popOut = variant === 'panel' ? header.actions?.window?.run : undefined;
-  // A file its conversation names that won't open says so as the window it's in says things.
-  const outerReport = useContext(WindowReport);
-  const ownReport = useSteadyReport(report);
   const body = (
-    <WindowReport.Provider value={ownReport ?? outerReport}>
     <FileTerminalSession.Provider value={folder !== null && terminals ? key : null}>
           {/* The way back goes on the strip where there's one, else over the header. */}
           <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} session={s} actions={header.actions} onSeen={header.onSeen} back={hotkeys ? header.back : undefined} />
@@ -672,7 +668,6 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
             />
           )}
     </FileTerminalSession.Provider>
-    </WindowReport.Provider>
   );
   // Card dialogs render directly under `.ca-reply` outside `.ca-reply-scroll` so `.ca-scrim`
   // (`position: absolute; inset: 0`) covers the visible card even when `.ca-reply-scroll` scrolls.
