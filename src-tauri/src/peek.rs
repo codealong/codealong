@@ -292,8 +292,9 @@ struct Inner {
     /// The pill is a row in this window, which it opens beside (`beside`), not the bar or a card
     /// it hangs from: the window's label.
     beside: Option<String>,
-    /// The pill is a bot's face on the desktop, which it opens under or over (`from_face`).
-    face: bool,
+    /// The session a bot's face on the desktop opened it on, under the face or over it
+    /// (`from_face`): while it shows that session, its tail points at the face (`tail`).
+    face: Option<String>,
     place: Option<Place>,
     opens: u64,
     /// The open the page hasn't answered yet.
@@ -315,6 +316,25 @@ struct Inner {
     drag: Option<(Rect, (f64, f64))>,
     /// Counts drags of its header, so an old one stops following the pointer.
     drags: u64,
+}
+
+impl Inner {
+    /// Where the card's tail points at the bot's face it opened from (`Place::tail`), while it
+    /// shows that face's session: one followed from it there (a helper, an earlier session) opens
+    /// in the same place, as a peek without a tail.
+    fn tail(&self) -> Option<f64> {
+        self.place.and_then(|p| p.tail).filter(|_| self.face.is_some() && self.face == self.key)
+    }
+
+    /// The room the window keeps around the card on the side toward the bar, or toward the face
+    /// for the tail (Peek.tsx `nearOf`).
+    fn near(&self) -> f64 {
+        if self.tail().is_some() {
+            TAIL
+        } else {
+            NEAR
+        }
+    }
 }
 
 /// Makes the peek's window, hidden, at launch, so a hover never waits for a page to load.
@@ -375,7 +395,7 @@ pub fn open(app: &AppHandle, target: Target, pill: Option<(Rect, PageRect)>, bes
             s.host = Some(host);
             s.pill = Some(p);
             s.beside = beside;
-            s.face = face;
+            s.face = face.then(|| key.clone());
         }
         if s.visible && same && !focus {
             s.away_since = None;
@@ -391,7 +411,7 @@ pub fn open(app: &AppHandle, target: Target, pill: Option<(Rect, PageRect)>, bes
         if let (Some(h), Some(a), Some(sc)) = (by, anchor, screen) {
             s.place = Some(if s.beside.is_some() {
                 self::beside(a, sc, target.zoom)
-            } else if s.face {
+            } else if s.face.is_some() {
                 from_face(a, sc, target.zoom)
             } else {
                 place(h, a, sc, target.zoom)
@@ -404,7 +424,7 @@ pub fn open(app: &AppHandle, target: Target, pill: Option<(Rect, PageRect)>, bes
         s.away_since = None;
         s.sized = false;
         s.drag = None;
-        (s.opens, s.place.map_or(MAX_HEIGHT, |p| p.room), s.place.is_none_or(|p| p.below), s.place.and_then(|p| p.tail), s.beside.clone())
+        (s.opens, s.place.map_or(MAX_HEIGHT, |p| p.room), s.place.is_none_or(|p| p.below), s.tail(), s.beside.clone())
     };
     let Target { lane, session, terminal, apps, theme, zoom, find } = target;
     let _ = app.emit_to(LABEL, "peek-open", Opening { id, lane, session, terminal, apps, theme, zoom, room, below, tail, focus, rename, find, beside, perf_log: crate::perf::enabled() });
@@ -553,10 +573,15 @@ pub fn showing(app: &AppHandle) -> Option<(String, Rect)> {
     let (state, window) = (app.try_state::<Peek>()?, app.get_webview_window(LABEL)?);
     let s = state.inner.lock().ok()?;
     let (key, below) = (s.key.clone().filter(|_| s.visible)?, s.place.is_none_or(|p| p.below));
-    let f = panel::frame(&window)?;
+    Some((key, card_in(panel::frame(&window)?, below, s.near())))
+}
+
+/// The card in the peek's window `f`: the window but for the room around the card, `near` on the
+/// side toward the bar (or the face its tail points at).
+fn card_in(f: Rect, below: bool, near: f64) -> Rect {
     // AppKit's y grows up: under the bar the near side is the window's top.
-    let (under, over) = if below { (FAR, NEAR) } else { (NEAR, FAR) };
-    Some((key, Rect { x: f.x + MARGIN, y: f.y + under, w: f.w - 2.0 * MARGIN, h: f.h - under - over }))
+    let (under, over) = if below { (FAR, near) } else { (near, FAR) };
+    Rect { x: f.x + MARGIN, y: f.y + under, w: f.w - 2.0 * MARGIN, h: f.h - under - over }
 }
 
 /// A kept session's window for a card at `card`: the room around it the peek keeps under the bar,
@@ -777,6 +802,41 @@ mod tests {
         assert_eq!(p.edge, 148.0 + FACE_GAP - TAIL);
         // It stands on its bottom edge, over the face.
         assert_eq!(p.frame(300.0).y, p.edge);
+    }
+
+    /// Its tail points at the face while it shows the face's session; one followed from there
+    /// opens in the same place without it, and going back brings it back.
+    #[test]
+    fn its_tail_is_for_the_faces_own_session() {
+        let place = Some(from_face(r(300.0, 760.0, 48.0, 48.0), SCREEN, 100));
+        let shown = |key: &str| Inner { key: Some(key.into()), face: Some("bot-session".into()), place, ..Default::default() };
+        assert_eq!(shown("bot-session").tail(), Some(FACE_IN + MARGIN));
+        assert_eq!(shown("bot-session").near(), TAIL);
+        assert_eq!(shown("its-helper").tail(), None);
+        assert_eq!(shown("its-helper").near(), NEAR);
+        // Opened any other way, none.
+        let bar = Inner { key: Some("bot-session".into()), place, face: None, ..Default::default() };
+        assert_eq!(bar.tail(), None);
+    }
+
+    /// Kept on the desktop (pinned, or let go after a drag), its card is the one the page laid
+    /// out, whichever room it kept toward the bar or the face, under it or over it.
+    #[test]
+    fn the_card_kept_is_the_one_laid_out() {
+        // Under: the near room at the window's top (AppKit's y grows up).
+        let p = from_face(r(300.0, 760.0, 48.0, 48.0), SCREEN, 100);
+        let f = p.frame(400.0);
+        let card = card_in(f, true, TAIL);
+        assert_eq!((card.top(), card.y, card.h), (f.top() - TAIL, f.y + FAR, 400.0 - TAIL - FAR));
+        assert_eq!(card.top(), 760.0 - FACE_GAP);
+        // Over: at its bottom.
+        let p = from_face(r(300.0, 100.0, 48.0, 48.0), SCREEN, 100);
+        let card = card_in(p.frame(400.0), false, TAIL);
+        assert_eq!(card.y, 148.0 + FACE_GAP);
+        assert_eq!(card.h, 400.0 - TAIL - FAR);
+        // Under the bar, `NEAR`.
+        let f = place(r(500.0, 800.0, 600.0, 56.0), r(600.0, 817.0, 120.0, 22.0), SCREEN, 100).frame(400.0);
+        assert_eq!(card_in(f, true, NEAR).top(), f.top() - NEAR);
     }
 
     #[test]
