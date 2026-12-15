@@ -434,7 +434,10 @@ pub fn request_with_routing(board: &Board, cfg: Option<&crate::config::Config>, 
     let mut session_cards = Map::new();
     for (i, (lane, s)) in sessions.iter().enumerate() {
         let said = cfg.is_none_or(|c| decider.is_some_and(|d| d.carries(crate::decisions::of_session(c, &board.lanes, lane, s).as_ref())));
-        let standing = s.bot.as_ref().and_then(|b| board.bots.iter().find(|i| i.bot.id == b.id)).map(|i| i.bot.prompt.as_str());
+        // A bot's standing prompt is its own, not its session's: it goes only to a model the bot's
+        // account and folder let read it too, which can differ from where its session still runs.
+        let standing = s.bot.as_ref().and_then(|b| board.bots.iter().find(|i| i.bot.id == b.id)).map(|i| &i.bot);
+        let standing = standing.filter(|bot| cfg.is_none_or(|c| decider.is_some_and(|d| d.carries(crate::decisions::for_bot(c, &board.lanes, bot).as_ref())))).map(|bot| bot.prompt.as_str());
         session_cards.insert(format!("s{}", i + 1), session_card(lane, s, related.iter().copied().find(|r| r.key == s.key), standing, said, now));
     }
     let mut lane_cards = Map::new();
@@ -908,14 +911,32 @@ mod tests {
         assert!(card["bot"].as_str().unwrap().contains("bot Atlas (bot:atlas)"), "{card}");
         assert_eq!(card["what the bot is for"], "You keep the deploys of the api green.");
         assert!(req.body["questions"]["session"]["instructions"].as_str().unwrap().contains("`bot`"));
-        // What the bot is for is what it says: a model that may not read that has the bot by name.
+        // What the bot is for goes only to a model that may read both its session and the bot's
+        // own settings (decisions.rs `for_bot`); a model that may not has the bot by name.
+        let project = |name: &str, decisions: Option<&str>| crate::config::ProjectCfg { name: name.into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: decisions.map(String::from), routing_prompt: None };
         let mut cfg = crate::config::Config::default();
         cfg.decisions.models = vec![crate::config::DecisionModelCfg { name: "luna".into(), provider: "openai".into(), model: "gpt-6-luna".into(), fallback: None }];
-        cfg.projects = vec![crate::config::ProjectCfg { name: "Acme".into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: Some("luna".into()), routing_prompt: None }];
+        cfg.projects = vec![project("Blog", Some("luna"))];
         let jev = crate::decisions::for_project(&cfg, None).unwrap();
-        let req = request_with_routing(&b, Some(&cfg), Some(&jev), "Acme", "ask atlas", &[], "m", NOW).unwrap();
-        let card = &req.body["state"]["sessions"]["s3"];
-        assert!(card["bot"].is_string() && card.get("what the bot is for").is_none(), "{card}");
+        let account = b.lanes[0].sessions.iter().find(|s| s.key == "c:bot2").unwrap().account.clone();
+        b.bots[0].bot.account = account;
+        b.bots[0].bot.folder = "/p/api".into();
+        let for_it = |b: &Board, cfg: &crate::config::Config| request_with_routing(b, Some(cfg), Some(&jev), ALL_PROJECTS, "ask atlas", &[], "m", NOW).unwrap().body["state"]["sessions"].as_object().unwrap().values().find(|c| c["bot"].is_string()).cloned().unwrap();
+        assert_eq!(for_it(&b, &cfg)["what the bot is for"], "You keep the deploys of the api green.");
+        // Moved to a project whose model is another, the bot's prompt stays out, though its
+        // session, still where it started, may be read.
+        b.bots[0].bot.folder = "/p/blog".into();
+        let card = for_it(&b, &cfg);
+        assert!(card["bot"].is_string() && card.get("what the bot is for").is_none() && card["latest"].is_string(), "{card}");
+        // On Auto, its prompt goes where every account it may land on agrees, which none does here.
+        b.bots[0].bot.folder = "/p/api".into();
+        b.bots[0].bot.account = "auto".into();
+        assert!(for_it(&b, &cfg).get("what the bot is for").is_none());
+        // And a session whose own project keeps it from the model says nothing of the bot's either.
+        b.bots[0].bot.account = b.lanes[0].sessions.iter().find(|s| s.key == "c:bot2").unwrap().account.clone();
+        cfg.projects = vec![project("Acme", Some("luna"))];
+        let card = for_it(&b, &cfg);
+        assert!(card.get("what the bot is for").is_none() && card.get("latest").is_none(), "{card}");
     }
 
     /// All projects puts every project's sessions in one request: a session whose project chose
