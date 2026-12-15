@@ -112,8 +112,10 @@ use crate::usage;
 use crate::util::{expand, file_name, home, mtime_ms, now_ms, parallel_map, tilde, DAY_MS};
 
 const PUBLISH_EVERY: Duration = Duration::from_millis(300);
-/// Claude usage is read this often; Codex usage updates with every Codex turn.
-const USAGE_EVERY: Duration = Duration::from_secs(2 * 60);
+/// Claude usage is read this often; Codex usage updates with every Codex turn. Every 2 minutes,
+/// three of four Claude accounts here failed at once and stayed failed through `USAGE_BACKOFF`
+/// (2026-12-15), and limits counted over hours and weeks don't move enough to need it sooner.
+const USAGE_EVERY: Duration = Duration::from_secs(5 * 60);
 /// After the usage endpoint says to slow down.
 const USAGE_BACKOFF: Duration = Duration::from_secs(10 * 60);
 /// How long the repo scan waits for folders' files before going on without the ones still out,

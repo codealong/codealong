@@ -7,13 +7,22 @@
 
 use super::*;
 
+/// How old the last numbers can be for a read the usage endpoint turned away (`rate_limited`)
+/// to leave them as they were, unflagged: it does so now and then at any pace, and they're read
+/// again after `USAGE_BACKOFF`. Older, they're dimmed with why, as any failed read's are.
+const TURNED_AWAY_QUIET_MS: i64 = 20 * 60 * 1000;
+
 /// A read that failed for a reason other than sign-in keeps the last good numbers; its error
-/// says why they aren't fresh and `as_of` says how old they are. An accepted response that
-/// reports no limits (`as_of.is_some()`) is fresh, not a failed refresh, so it replaces the
-/// previous reading instead of mixing old meters or email with a new account's plan.
-fn keep_last_good(prev: Option<&Usage>, mut fresh: Usage) -> Usage {
+/// says why they aren't fresh and `as_of` says how old they are, unless the endpoint only turned
+/// it away while they're recent (`TURNED_AWAY_QUIET_MS`). An accepted response that reports no
+/// limits (`as_of.is_some()`) is fresh, not a failed refresh, so it replaces the previous
+/// reading instead of mixing old meters or email with a new account's plan.
+fn keep_last_good(prev: Option<&Usage>, mut fresh: Usage, now: i64) -> Usage {
     if fresh.error.is_some() && !fresh.needs_sign_in && fresh.as_of.is_none() {
         if let Some(prev) = prev.filter(|p| !p.meters.is_empty()) {
+            if fresh.rate_limited && prev.as_of.is_some_and(|at| now - at < TURNED_AWAY_QUIET_MS) {
+                return Usage { error: None, rate_limited: true, ..prev.clone() };
+            }
             fresh.meters = prev.meters.clone();
             fresh.plan = fresh.plan.or_else(|| prev.plan.clone());
             fresh.as_of = prev.as_of;
@@ -170,9 +179,15 @@ impl Engine {
     pub(super) fn on_usage(&mut self, list: Option<Vec<Usage>>) {
         self.usage_inflight = false;
         let Some(list) = list else { return };
-        self.usage_backoff = list.iter().any(|u| u.rate_limited);
+        let turned_away: Vec<&str> = list.iter().filter(|u| u.rate_limited).map(|u| u.account.as_str()).collect();
+        self.usage_backoff = !turned_away.is_empty();
+        // Said in the server's log, so how often it happens, and to which accounts, can be told.
+        if self.usage_backoff {
+            eprintln!("Usage reads turned away (rate limited): {}; reading again in {} minutes.", turned_away.join(", "), USAGE_BACKOFF.as_secs() / 60);
+        }
+        let now = now_ms();
         for u in list {
-            let u = keep_last_good(self.usage.get(&u.account), u);
+            let u = keep_last_good(self.usage.get(&u.account), u, now);
             self.usage.insert(u.account.clone(), u);
         }
         // This engine's tests make their numbers up.
@@ -311,13 +326,13 @@ mod tests {
             signed_in_as: Some(crate::model::SignedInAs { email: Some("cursor@example.com".into()), ..Default::default() }),
             ..usage(None, false, 47.0)
         };
-        let kept = keep_last_good(Some(&good), usage(Some("Couldn't read usage: HTTP 500"), false, 0.0));
+        let kept = keep_last_good(Some(&good), usage(Some("Couldn't read usage: HTTP 500"), false, 0.0), 2);
         assert_eq!(kept.meters, good.meters);
         assert_eq!(kept.as_of, Some(1));
         assert_eq!(kept.signed_in_as, good.signed_in_as);
         assert!(kept.error.is_some());
         // Signing out isn't papered over.
-        let signed_out = keep_last_good(Some(&good), usage(Some("Sign-in expired"), true, 0.0));
+        let signed_out = keep_last_good(Some(&good), usage(Some("Sign-in expired"), true, 0.0), 2);
         assert!(signed_out.meters.is_empty());
         assert_eq!(signed_out.signed_in_as, None);
         // An accepted reading that reports no limits (e.g., a CLI account with no meters after a
@@ -327,11 +342,35 @@ mod tests {
             as_of: Some(2),
             ..usage(Some("Cursor reports no usage limits for this plan."), false, 0.0)
         };
-        let accepted = keep_last_good(Some(&good), no_limits);
+        let accepted = keep_last_good(Some(&good), no_limits, 2);
         assert!(accepted.meters.is_empty());
         assert_eq!(accepted.signed_in_as, None);
         assert_eq!(accepted.plan.as_deref(), Some("Enterprise"));
         assert_eq!(accepted.as_of, Some(2));
+    }
+
+    /// The endpoint turns reads away now and then at any pace: numbers read minutes ago aren't
+    /// flagged for it, and are once they've gone a while without a read that went through.
+    #[test]
+    fn a_read_turned_away_flags_the_numbers_only_once_theyre_old() {
+        const MIN: i64 = 60 * 1000;
+        let good = Usage { as_of: Some(100 * MIN), ..usage(None, false, 47.0) };
+        let turned_away = || Usage { rate_limited: true, ..usage(Some("Couldn't read usage: rate limited, trying again in a few minutes"), false, 0.0) };
+
+        let recent = keep_last_good(Some(&good), turned_away(), 105 * MIN);
+        assert_eq!(recent.error, None, "minutes-old numbers aren't dimmed");
+        assert_eq!((recent.meters.clone(), recent.as_of), (good.meters.clone(), Some(100 * MIN)));
+        assert!(recent.rate_limited);
+        // Turned away again after the backoff, and they're still recent enough.
+        let again = keep_last_good(Some(&recent), turned_away(), 115 * MIN);
+        assert_eq!(again.error, None);
+
+        let old = keep_last_good(Some(&again), turned_away(), 121 * MIN);
+        assert!(old.error.as_deref().is_some_and(|e| e.contains("rate limited")), "{:?}", old.error);
+        assert_eq!((old.meters, old.as_of), (good.meters.clone(), Some(100 * MIN)));
+        // Any other failure says so at once.
+        let failed = keep_last_good(Some(&good), usage(Some("Couldn't read usage: HTTP 500"), false, 0.0), 101 * MIN);
+        assert!(failed.error.is_some());
     }
 
     #[test]
