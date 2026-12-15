@@ -85,6 +85,15 @@ describe('localFileAt', () => {
     expect(localFileAt('C:\\Users\\me\\brief.pdf')).toEqual({ path: 'C:\\Users\\me\\brief.pdf', line: null });
   });
 
+  it('reads a bare path with its spaces written as %20 as the file they spell, and a stray % as written', () => {
+    expect(localFileAt('/Users/me/Library/Application%20Support/Codealong/files/brief.pdf:3')).toEqual({
+      path: '/Users/me/Library/Application Support/Codealong/files/brief.pdf',
+      line: 3,
+    });
+    expect(localFileAt('~/My%20Docs/notes.md')).toEqual({ path: '~/My Docs/notes.md', line: null });
+    expect(localFileAt('</Users/me/files/50% off.pdf>')).toEqual({ path: '/Users/me/files/50% off.pdf', line: null });
+  });
+
   it('rejects web URLs, relative paths, protocol-relative URLs, and single-segment root routes', () => {
     for (const target of ['https://example.com/a.pdf', '//cdn.example.com/a.js', 'relative/file.pdf', '/settings', '/', '~/', 'files/abc/report.pdf']) {
       expect(localFileAt(target), target).toBeNull();
@@ -99,6 +108,11 @@ describe('localImagePath', () => {
     expect(localImagePath('</Users/me/My Shots/a.jpg>')).toBe('/Users/me/My Shots/a.jpg');
     expect(localImagePath('/Users/me/a.png "Light"')).toBe('/Users/me/a.png');
     expect(localImagePath('C:\\shots\\after.png')).toBe('C:\\shots\\after.png');
+    // A bare target can't hold a space, so an agent writes it %20: the image is the one it spells.
+    expect(localImagePath('/Users/me/Library/Application%20Support/Codealong/images/mock.png')).toBe(
+      '/Users/me/Library/Application Support/Codealong/images/mock.png',
+    );
+    expect(localImagePath('</Users/me/shots/100% zoom.png>')).toBe('/Users/me/shots/100% zoom.png');
     for (const target of ['https://example.com/a.png', '//cdn.example.com/a.png', 'images/0123456789abcdef.png', '/Users/me/notes.md', '/Users/me/clip.mp4', 'relative/shot.png']) {
       expect(localImagePath(target), target).toBeNull();
     }
