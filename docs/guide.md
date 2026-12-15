@@ -6583,7 +6583,9 @@ copy in the team file while still a member. Stopping publication replaces saved 
 as members reconnect. Copies already seen by others cannot be recalled.
 
 Leaving or closing deletes your local team history. Other people keep previous messages.
-Leave with the host online so it can update membership. If you close an offline team, leave
+When you leave an offline team, Codealong sends an empty activity update to reachable members.
+It keeps only the signed withdrawal and delivery details until the host confirms removal,
+retrying even after a restart. Wait for confirmation before rejoining. If you close a team, leave
 this computer running until the other members reconnect and learn that access has ended.
 Membership, sharing choices, saved work and messages live in `project-sharing.json` beside
 the config.

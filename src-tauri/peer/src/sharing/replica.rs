@@ -17,7 +17,9 @@ pub struct Grant {
 pub struct Policy {
     pub grants: Vec<Grant>,
     pub channels: Vec<String>,
-    pub closed: BTreeMap<String, Vec<String>>,
+    /// Cumulative count and chain hash at each fetchable page boundary, including
+    /// the final partial page. A client never installs an unproven partial page.
+    pub closed: BTreeMap<String, Vec<(usize, String)>>,
     pub proof: Stamp,
 }
 
