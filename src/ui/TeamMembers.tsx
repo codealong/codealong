@@ -106,7 +106,7 @@ function Invitations({ view: v, change, busy }: Props) {
   const [copied, setCopied] = useState(false);
   return <div className="ca-team-group">
     <h2>Invite a teammate</h2>
-    <p>Viewers can read shared work, chat in channels and send private messages. New members can read earlier project discussions.</p>
+    <p>Viewers can read shared work, edit team todos, chat in channels and send private messages. New members can read earlier discussions and team todos.</p>
     <label><CheckBox checked={comment} onChange={(on) => { setComment(on); setCode(''); }} />Also allow session and PR comments</label>
     <div className="ca-team-line">
       <Button variant="primary" size="sm" disabled={busy} onClick={async () => {

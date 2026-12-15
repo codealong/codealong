@@ -109,6 +109,14 @@ only the caller's own declaration in Sync. Offline rooms use the grant stream an
 per-device revisions in Heads. Exchange profiles only under the same signed policy with a
 peer advertising identity support. New grants and role changes retire old streams.
 
+Shared team todos (sharing/tasks.rs) are a projection of channel posts, independent of
+published read-only personal todo summaries. An anchor on #general carries the operation,
+so older members can read its text and forward the unchanged signed record. A reply
+references the previous edit of the same field or its creation. Never use message arrival
+order or clocks to resolve concurrent edits. Assignment tokens include the room, the
+person's primary project key and its current admission. Never match by name or silently
+carry an assignment to a new admission.
+
 With Include my linked computers, only mutual direct desktop links advertising REPLICA
 and TEAM_LINK exchange ComputerLink offers and claims. Never relay one as a checkpoint.
 The local project must be configured under the same name and free of another team.

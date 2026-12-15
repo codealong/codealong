@@ -2499,6 +2499,9 @@ inside their app: yours (`[apps] editor`) when it's one of them, else the first 
 
 ### Todo
 
+When a project has a team, use **Personal** for your own todos or **Team** for the
+[team's shared list](#team-todos). The shortcuts and agent actions below apply to personal todos.
+
 Work you mean to hand an agent. Each todo has a title, a description that can hold screenshots and
 any other files (paste, drop or attach them; files copied in the Finder paste too), colored labels,
 and a status: Todo, In progress (an agent is on it) or Done. The list has In progress, In review,
@@ -6624,7 +6627,7 @@ dialog keeps the conversation and any open thread in place.
    Keep this computer online while inviting people. Its server works with the window closed.
 2. In **Team settings › Members**, pick **Invite person**, create an invitation and send the code privately. A code works
    once, for ten minutes. A replacement invalidates the previous unused code. By default a
-   viewer can see shared work and chat in channels and direct messages. Tick **Also allow
+   viewer can see shared work, edit team todos and chat in channels and direct messages. Tick **Also allow
    session and PR comments** for someone who will review work with you.
 3. The other person chooses their local project, opens **Team**, picks **Join with a
    code**, gives their name and pastes the code. Compare the start of their identity with the
@@ -6698,6 +6701,38 @@ shows plain prompt and response text. It omits structured tool output, terminal 
 attachments and approval prompts. The text itself can still contain code, paths and secrets.
 Review it before enabling this. **Stop sharing my work** withdraws live activity and conversation
 access. Other people can keep what they've already seen.
+
+### Team todos
+
+Choose **Todo › Team** or **Team › Todos**. Everyone on that team, including viewers,
+can add, edit, assign, finish and reopen items in one project list. From **All projects**,
+filter the list by project or pick the destination beside **New team todo**. Select a row
+to edit its title or description, change its status or choose an assignee. **Assign to me**
+works from any of your linked computers.
+
+Choose **Team › Planning** to review each project's open work by person, unassigned tasks
+and completion counts. Pick a todo to edit it, or add one directly from the dashboard.
+Everyone with the same project history sees the same plan. This dashboard is built from
+team todos. It needs no dashboard sync setting and shares none of your personal dashboards.
+
+An assignment belongs to the person's current project membership. Sleep, restarts and
+working from another linked computer keep that membership. Removing and re-inviting
+someone, even under the same name, creates a new membership. In an offline team, changing
+comment permission also replaces it. The todo stays in the list and shows **Needs
+reassignment**. If a computer joins another person's group, choose the group owner
+to move its earlier assignments to that person.
+
+Your personal todos stay separate. Publishing **Project todo titles and completion** still
+shows read-only summaries in **Shared work**. Creating a team todo shares only what you
+enter in the team list. Assignment gives no additional access to sessions, worktrees or
+computers and starts no agent.
+
+Team todos use the project's discussion history. In an offline team, members can change
+them while disconnected. In a hosted team, queued edits wait for the host. Edits to
+different fields merge independently. If two people edit the same field offline, all
+copies settle on the same version when they sync. New members can see earlier edits.
+Older builds show updates as messages in **#general**. Update both computers to use
+the list and assignment controls.
 
 ### Discuss work
 

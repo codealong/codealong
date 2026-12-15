@@ -2,7 +2,7 @@
 // across machines. Session and checkout IDs are meaningful only alongside their publisher.
 import type { ProjectFeed, SharedPull, TeamMessage, TeamTopic, TeamView } from './types';
 
-export type Destination = 'work' | 'threads' | 'members' | 'inbox' | TeamTopic;
+export type Destination = TeamList | 'members' | TeamTopic;
 export type OpenTeam = (to: Destination, message?: string, thread?: boolean) => void;
 
 // Only presentation follows identity links. Session topics and every local action
@@ -197,7 +197,7 @@ function sameConversation(v: TeamView, a: TeamMessage, b: TeamMessage) {
 // open their own thread when a newer read message exists in that channel.
 export const inboxFilters = ['All', 'Unread', 'Mentions', 'Direct', 'Saved'] as const;
 export type InboxFilter = typeof inboxFilters[number];
-export type TeamList = 'inbox' | 'threads' | 'work';
+export type TeamList = 'inbox' | 'threads' | 'work' | 'todos' | 'planning';
 
 function includeMessage(v: TeamView, m: TeamMessage, filter: InboxFilter, saved: Set<string>, fresh: boolean) {
   switch (filter) {

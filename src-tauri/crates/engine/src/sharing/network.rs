@@ -198,6 +198,7 @@ pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: 
                     if !enabled { live.desktop_names.clear(); }
                     live.computer_error = None;
                 }
+                TeamChange::Todo { id, edit } => result = Some(r.change_todo(&me, &s.secret, id, edit, now)?),
                 TeamChange::Seen { ids } => r.mark_seen(ids),
                 TeamChange::Publish { options, scope } => {
                     if options.activity {

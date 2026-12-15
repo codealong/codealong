@@ -5,6 +5,7 @@ import { inboxFilters, inboxRows, mine, pending, people, person, topicLabel, typ
 import type { TeamTopic } from '../types';
 import { Button, cx, Dialog, Icon, Row, Seg } from './primitives';
 import { Face, ProjectTag, Work, type RoomProps } from './ProjectTeam';
+import { TeamTodos } from './TeamTodos';
 import { TeamRoom } from './TeamRoom';
 
 export type Picker = 'channel' | 'direct' | 'compose' | 'search';
@@ -39,6 +40,7 @@ export function TeamContent(props: Content) {
       {p} · Waiting for the host <Button size="sm" onClick={() => manage(p)}>View request</Button>
     </div>)}
     {current ? <TeamRoom {...current} key={current.view.room} /> :
+      rooms.length && (props.list === 'todos' || props.list === 'planning') ? <TeamTodos planning={props.list === 'planning'} rooms={rooms} all={all} mask={props.mask} setMask={props.setMask} /> :
       rooms.length ? <OverviewPage {...props} /> :
       <div className="ca-team-setup">{setup ?? <div className="ca-team-page">
         {loading ? <p>Loading…</p> : <>
@@ -51,7 +53,7 @@ export function TeamContent(props: Content) {
   </>;
 }
 
-const titles = {inbox: 'Inbox', threads: 'Threads', work: 'Shared work'};
+const titles = {planning: 'Planning', todos: 'Team todos', inbox: 'Inbox', threads: 'Threads', work: 'Shared work'};
 
 function OverviewPage({rooms, all, list, filter, setFilter, mask, setMask, scroll, pick}: Overview) {
   const [workSearch, setWorkSearch] = useState('');
