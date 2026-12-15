@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botOfItem, botActive, botBadge, botFaces, botMenu, botPin, botOfStandIn, botsListedRows, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
+import { botOfItem, botActive, botBadge, botFaces, botMenu, botPin, botOfStandIn, botsListedRows, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, openPrsBySession, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
 import { sessionDesktopItem, sessionPin } from './menus/shared';
 import { ALL_PROJECTS } from './quick';
 import { board, devicesView, lane, prItem, session } from './testing/fixtures';
@@ -51,6 +51,24 @@ describe('bots on linked machines', () => {
     expect(both.board?.lanes[0].sessions[0].waitingHelpers?.working).toBe(1);
     expect(both.deviceLanes[0].sessions[0].waitingHelpers?.working).toBe(1);
     expect(here.lanes[0].sessions[1].helper?.parent).toBe('@mini:bot:watch');
+  });
+});
+
+describe('the open PRs a session’s row shows', () => {
+  it('has the ones the Mac a session runs on says it worked on, once each, and none that ended', () => {
+    // A session on the Mac mini opened #12 there, and #11 before it, which has merged: only that
+    // Mac's records link it to them (the devices view's `prSessions`, keyed in lowercase), under
+    // its own worktree and the one it worked in.
+    const open = prItem({ repoSlug: 'Northwind/App', number: 12, sessions: [{ key: 'here', lane: '/app' }] });
+    const merged = prItem({ repoSlug: 'Northwind/App', number: 11, state: 'merged', sessions: [] });
+    const elsewhere = {
+      'northwind/app#12': [{ key: '@mini:k', lane: '@mini:/app/fix', primary: 'opened' as const }, { key: '@mini:k', lane: '@mini:/app' }],
+      'northwind/app#11': [{ key: '@mini:k', lane: '@mini:/app' }],
+    };
+    const byKey = openPrsBySession([open, merged], [], [], [], elsewhere);
+    expect(byKey.get('@mini:k')?.map((p) => p.number)).toEqual([12]);
+    expect(byKey.get('here')?.map((p) => p.number)).toEqual([12]);
+    expect(openPrsBySession([open, merged], [], []).get('@mini:k')).toBeUndefined();
   });
 });
 

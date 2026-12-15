@@ -25,6 +25,7 @@ import { errorText, type Report } from '../report';
 import { reloadPressed, reloadWindow } from '../reload';
 import { reuse } from '../reuse';
 import type { Board, DeviceView, Lane, PrItem, ProjectSummary, Session, Theme, Todo, ToolDisplay, Usage } from '../types';
+import { prSessionsOf, type PrSessionsElsewhere } from '../boardLists';
 import { useTypingTrace } from '../typingTrace';
 import { useDevices, useObserve } from '../useDevices';
 import { zoomStep } from '../zoom';
@@ -64,6 +65,10 @@ export interface LiveSession {
    *  for a session of this Mac's, whose card doesn't follow your devices: what it read for an
    *  earlier one would go stale. */
   there?: readonly Lane[];
+  /** The sessions your other Macs say worked on each PR (the devices view's `prSessions`), while
+   *  the session shown is on one of them: its header lists the PRs its own Mac says it worked on
+   *  (lanes.ts `sessionPrs`). */
+  prsElsewhere?: PrSessionsElsewhere;
   /** `[debug] perf_log`, as the board says while the card is up: a kept or side window, which no
    *  open tells it to, times its keys by it (Peek.tsx). */
   perfLog: boolean;
@@ -145,7 +150,7 @@ export function useLiveSession(told: Told | null, shown: boolean): LiveSession {
     if (following.current) following.current.read(failed);
     else void getBoard().then(takeBoard, failed);
   }, [takeBoard]);
-  return { lane, session, theme: now?.theme ?? (elsewhere ? look?.theme : null) ?? null, zoom: now?.zoom ?? (elsewhere ? look?.zoom : null) ?? null, showKeys: engine?.showKeys ?? true, tools: engine?.tools ?? 'folded', board, device: elsewhere && key ? deviceOf(devices, key) : null, needBoard, there: elsewhere ? devices?.lanes : undefined, perfLog, projects: engine?.projects };
+  return { lane, session, theme: now?.theme ?? (elsewhere ? look?.theme : null) ?? null, zoom: now?.zoom ?? (elsewhere ? look?.zoom : null) ?? null, showKeys: engine?.showKeys ?? true, tools: engine?.tools ?? 'folded', board, device: elsewhere && key ? deviceOf(devices, key) : null, needBoard, there: elsewhere ? devices?.lanes : undefined, prsElsewhere: elsewhere ? prSessionsOf(devices) : undefined, perfLog, projects: engine?.projects };
 }
 
 /** ⌘= ⌘- ⌘0 on a card in a window that floats: they zoom every window, as in the board's, and

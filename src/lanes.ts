@@ -10,7 +10,8 @@ import { shortOf } from './devices';
 import { agoPhrase, duration, withTimes } from './format';
 import type { InsightLabel } from './insights';
 import { resetsPhrase } from './format';
-import type { Bay, Lane, Need, Pr, PrItem, Raised, Session, SessionLimit, SideGlance, Status, WaitingHelpers } from './types';
+import type { Bay, Lane, Need, Pr, PrItem, PrSession, Raised, Session, SessionLimit, SideGlance, Status, WaitingHelpers } from './types';
+import type { PrSessionsElsewhere } from './boardLists';
 
 /** The status filter an agent falls under, for the statuses that have one. */
 export const AGENT_BAY: Partial<Record<Status, Bay>> = { needs: 'needs', error: 'needs', working: 'working', unread: 'unread' };
@@ -411,14 +412,22 @@ export function stoppable(s: Session): boolean {
 
 const isOpenPr = (p: Pick<Pr, 'state'>): boolean => p.state !== 'merged' && p.state !== 'closed';
 
+/** How `s` worked on `p`, as the PRs view links them (boardLists.ts `prRowOf`): by this Mac's
+ *  records (`p.sessions`), or for a session on another of your Macs by that Mac's, which this one
+ *  can't read (`elsewhere`, the devices view's `prSessions`). */
+function workedOn(p: PrItem, key: string, elsewhere?: PrSessionsElsewhere): PrSession | undefined {
+  return p.sessions.find((x) => x.key === key) ?? elsewhere?.[p.key.toLowerCase()]?.find((x) => x.key === key);
+}
+
 /** The PRs a session worked on, newest activity first, as the PRs view links them (board.rs
- *  `pr_items`); else its worktree's PR, when the session is on the worktree's branch. A PR
- *  associated only through a helper (`PrSession.viaHelper`) shows while open so long-lived bots
- *  don't pile up merged/closed PRs; open PRs come before ended ones. A PR the board doesn't list
- *  (one on another device's repo) still comes from its worktree. */
-export function sessionPrs(prs: PrItem[], lane: Lane, s: Session): Pr[] {
+ *  `pr_items`, and `elsewhere` for a session on another of your Macs); else its worktree's PR,
+ *  when the session is on the worktree's branch. A PR associated only through a helper
+ *  (`PrSession.viaHelper`) shows while open so long-lived bots don't pile up merged/closed PRs;
+ *  open PRs come before ended ones. A PR the board doesn't list (one on another device's repo)
+ *  still comes from its worktree. */
+export function sessionPrs(prs: PrItem[], lane: Lane, s: Session, elsewhere?: PrSessionsElsewhere): Pr[] {
   const worked = prs.filter((p) => {
-    const entry = p.sessions.find((x) => x.key === s.key);
+    const entry = workedOn(p, s.key, elsewhere);
     return !!entry && (!entry.viaHelper || isOpenPr(p));
   });
   if (worked.length > 0) {

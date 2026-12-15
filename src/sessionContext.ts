@@ -8,6 +8,7 @@ import { sessionHomes, sessionPrs } from './lanes';
 import { lineageOf, type Lineage } from './lineage';
 import { scheduleBySession } from './schedules';
 import type { Board, Lane, Pr, Session, Todo } from './types';
+import type { PrSessionsElsewhere } from './boardLists';
 
 export interface SessionContext {
   prs: Pr[];
@@ -16,12 +17,13 @@ export interface SessionContext {
   schedule: { id: string; name: string } | null;
 }
 
-/** Without a board yet, what the session's own worktree says: its PR, when the session is on its branch. */
-export function sessionContext(board: Pick<Board, 'prs' | 'lanes' | 'todos' | 'sides' | 'starting' | 'schedules'> | null | undefined, lane: Lane, session: Session): SessionContext {
+/** Without a board yet, what the session's own worktree says: its PR, when the session is on its
+ *  branch. `elsewhere` as lanes.ts `sessionPrs` has it, for a session on another of your Macs. */
+export function sessionContext(board: Pick<Board, 'prs' | 'lanes' | 'todos' | 'sides' | 'starting' | 'schedules'> | null | undefined, lane: Lane, session: Session, elsewhere?: PrSessionsElsewhere): SessionContext {
   // Archived sessions are off the lists, so they aren't named as kin either.
   const homes = new Map([...sessionHomes(board?.lanes ?? [])].filter(([, p]) => !p.session.archived));
   return {
-    prs: sessionPrs(board?.prs ?? [], lane, session),
+    prs: sessionPrs(board?.prs ?? [], lane, session, elsewhere),
     todos: (board?.todos ?? []).filter((t) => t.sessions.includes(session.key)),
     lineage: lineageOf(session, homes, board),
     schedule: scheduleBySession(board?.schedules).get(session.key) ?? null,

@@ -560,6 +560,18 @@ describe('sessionPrs', () => {
     const helperClosed = fx.prItem({ number: 13, url: 'u/13', state: 'closed', sessions: [{ key: 'h', lane: '/w' }, { key: 'k', lane: '/r', viaHelper: true }] });
     expect(sessionPrs([directMerged, helperMerged, helperClosed, helperOpen], onBranch('main', null), s).map((p) => p.number)).toEqual([11, 10]);
   });
+
+  it('lists a PR that the Mac a session runs on says it worked on, which this Mac’s records can’t see', () => {
+    // It opened Northwind/App#12 on its own Mac from a fork that checkout has no remote for, so
+    // its worktree has no PR there, and only that Mac's records link it (the devices view's
+    // `prSessions`, keyed in lowercase). This Mac lists the PR with none of its own sessions.
+    const there = { ...session('@mini:k', 'needs', NOW), branch: 'fix' };
+    const listedHere = fx.prItem({ repoSlug: 'Northwind/App', number: 12, sessions: [] });
+    const elsewhere = { 'northwind/app#12': [{ key: '@mini:k', lane: '@mini:/r', primary: 'opened' as const }] };
+    expect(sessionPrs([listedHere], onBranch('fix', null), there, elsewhere).map((p) => p.number)).toEqual([12]);
+    expect(sessionPrs([listedHere], onBranch('fix', null), there)).toEqual([]);
+    expect(sessionPrs([listedHere], onBranch('fix', null), s, elsewhere)).toEqual([]);
+  });
 });
 
 describe('rowPrsOf', () => {

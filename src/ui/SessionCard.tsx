@@ -31,6 +31,7 @@ import { useStartAccounts } from '../startAccounts';
 import { besideOf, ownTerminalFor } from '../terminals';
 import { useSideAnswering } from '../side';
 import type { Board, Lane, Pr, PrItem, Session, TerminalGlance, Todo } from '../types';
+import type { PrSessionsElsewhere } from '../boardLists';
 import { reloadKey, zoomKey } from './cardHost';
 import { dialogUp } from './focusTrap';
 import { useMergeDone } from './MergeDone';
@@ -71,6 +72,8 @@ interface SessionCardProps extends Pick<SessionPanelProps, 'zoom' | 'queue' | 'n
   board: CardBoard | null | undefined;
   /** Other devices' worktrees when the card shows a remote session without them in `board.lanes`. */
   there?: readonly Lane[];
+  /** The sessions your other Macs say worked on each PR, for a remote session's (`LiveSession.prsElsewhere`). */
+  prsElsewhere?: PrSessionsElsewhere;
   /** What this window does for the session shown. */
   can: WindowCan;
   /** And for another session the header names: one it came from, or that came of it. */
@@ -106,7 +109,7 @@ function pinItem(board: CardBoard | null | undefined, s: Session, report: Report
   return { label: on ? 'Unpin session' : 'Pin session', run: () => void save() };
 }
 
-export function SessionCard({ lane, session, apps, now, board, there, can, canFor, outgoing = false, onShowSession, onShowLane, onShowTodo, onShowPr, onFollowPr, prCan, renaming, ...panel }: SessionCardProps) {
+export function SessionCard({ lane, session, apps, now, board, there, prsElsewhere, can, canFor, outgoing = false, onShowSession, onShowLane, onShowTodo, onShowPr, onFollowPr, prCan, renaming, ...panel }: SessionCardProps) {
   const { report } = can;
   const icons = useEditorIcons(apps);
   const onDesktop = menus.useDesktopPins();
@@ -142,7 +145,7 @@ export function SessionCard({ lane, session, apps, now, board, there, can, canFo
   // window reads once: the card shows them as they come in.
   useStartAccounts(!session.live);
   const actions = menus.sessionActions(lane, session, mine);
-  const context = useMemo(() => sessionContext(board, lane, session), [board, lane, session]);
+  const context = useMemo(() => sessionContext(board, lane, session, prsElsewhere), [board, lane, session, prsElsewhere]);
   const accountLimit = useMemo(
     () =>
       accountLimitFor(

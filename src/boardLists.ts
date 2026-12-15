@@ -14,7 +14,7 @@ import { ALL_PROJECTS, hasWords, inProject, queryWords, saidLine, type SaidLine 
 import { isOpen, type TodoItem } from './todos';
 import { primaryHere } from './prStatus';
 import { scheduleProject } from './schedules';
-import type { Board, HarnessSchedule, Label, Lane, PrItem, PrSession, ProjectSummary, ScheduleItem, Session, TextHit, Todo } from './types';
+import type { Board, DevicesView, HarnessSchedule, Label, Lane, PrItem, PrSession, ProjectSummary, ScheduleItem, Session, TextHit, Todo } from './types';
 import type { ActionCounts } from './ui/ProjectSwitcher';
 import { prIsOpen, prPlaces, type PrRowItem, prSessionsNow, reviewSnoozed } from './ui/PrsView';
 import { helpersUnder, recentlyDone, type SessionItem, type StartedPlace } from './ui/SessionsView';
@@ -888,6 +888,12 @@ export function prRowOf(
 /** The sessions your other Macs say worked on each PR, by its key in lowercase (DevicesView `prSessions`). */
 export type PrSessionsElsewhere = Readonly<Record<string, readonly PrSession[]>>;
 export const NO_PR_SESSIONS: PrSessionsElsewhere = {};
+
+/** The sessions your other Macs say worked on each PR, as a window has your devices; none while
+ *  devices are off. */
+export function prSessionsOf(devices: Pick<DevicesView, 'enabled' | 'prSessions'> | null | undefined): PrSessionsElsewhere {
+  return devices?.enabled ? devices.prSessions : NO_PR_SESSIONS;
+}
 
 /** A PR as a card in another window shows it (PrCard.tsx: the notch, the waiting window), from
  *  the worktrees that window has, as the PRs view lists it. */

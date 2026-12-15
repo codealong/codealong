@@ -19,6 +19,7 @@ import { listedStatus, listedUnder, sessionPrs } from './lanes';
 import { desktopItem, sections } from './menus/shared';
 import { errorText, type Report } from './report';
 import type { Bot, BotItem, BotOp, DesktopPinned, Lane, Pr, PrItem, RoutingGroup, ScheduleItem, SchedulePastSession, Session, SessionBot, StartPlace, Status } from './types';
+import type { PrSessionsElsewhere } from './boardLists';
 import type { SessionItem } from './ui/SessionsView';
 import { ALL_PROJECTS } from './quick';
 import { oneOf, strings, useStored } from './stored';
@@ -84,15 +85,18 @@ export function standInBotPrs(prs: readonly PrItem[], lanes: readonly Lane[], bo
 }
 
 /** Open PRs indexed by session key (including PRs associated via helpers, and stand-in bots whose
- *  helpers have open PRs), for session list rows (`MainBoardList`). */
-export function openPrsBySession(prs: readonly PrItem[], lanes: readonly Lane[], bots: readonly SessionItem[], botItems: readonly BotItem[] = []): Map<string, Pr[]> {
+ *  helpers have open PRs), for session list rows (`MainBoardList`). A session on another of your
+ *  Macs has the PRs that Mac says it worked on (`elsewhere`, the devices view's `prSessions`), as
+ *  the PRs view lists them. */
+export function openPrsBySession(prs: readonly PrItem[], lanes: readonly Lane[], bots: readonly SessionItem[], botItems: readonly BotItem[] = [], elsewhere?: PrSessionsElsewhere): Map<string, Pr[]> {
   const byKey = new Map<string, Pr[]>();
   for (const pr of prs) {
     if (pr.state === 'merged' || pr.state === 'closed') continue;
-    for (const x of pr.sessions) {
+    const there = elsewhere?.[pr.key.toLowerCase()] ?? [];
+    for (const x of [...pr.sessions, ...there]) {
       let list = byKey.get(x.key);
       if (!list) byKey.set(x.key, (list = []));
-      list.push(pr);
+      if (!list.includes(pr)) list.push(pr);
     }
   }
   for (const r of bots) {
@@ -104,9 +108,10 @@ export function openPrsBySession(prs: readonly PrItem[], lanes: readonly Lane[],
   return byKey;
 }
 
-/** The PRs a session's (or stand-in bot's) header shows in its panel. */
-export function sessionPanelPrs(prs: PrItem[], lanes: readonly Lane[], lane: Lane, session: Session, bot?: BotItem): Pr[] {
-  return isStandIn(session) && bot ? standInBotPrs(prs, lanes, bot) : sessionPrs(prs, lane, session);
+/** The PRs a session's (or stand-in bot's) header shows in its panel; `elsewhere` as
+ *  `sessionPrs` has it. */
+export function sessionPanelPrs(prs: PrItem[], lanes: readonly Lane[], lane: Lane, session: Session, bot?: BotItem, elsewhere?: PrSessionsElsewhere): Pr[] {
+  return isStandIn(session) && bot ? standInBotPrs(prs, lanes, bot) : sessionPrs(prs, lane, session, elsewhere);
 }
 
 function sameProject(a: string | null | undefined, b: string | null | undefined): boolean {

@@ -30,7 +30,7 @@ import { repoReviews } from '../repoSettings';
 import { errorText, type Report } from '../report';
 import { scheduleBySession, waitingRunsFor } from '../schedules';
 import type * as menus from '../menus';
-import { sessionItemOf, unarchived, type ListRow } from '../boardLists';
+import { prSessionsOf, sessionItemOf, unarchived, type ListRow } from '../boardLists';
 import type { TodoItem, useTodoStore } from '../todos';
 import type { Board, DevicesView, Lane, Pr, PrItem, ScheduleItem, Session, Starting, TerminalGlance, Todo, Usage } from '../types';
 
@@ -447,7 +447,7 @@ export function MainPanel(props: MainPanelProps) {
         now={now}
         onOpen={(id) => open(lane, id)}
         onShowLane={showLaneFromPanel}
-        prs={sessionPanelPrs(board?.prs ?? [], board?.lanes ?? NO_LANES, lane, session, sessionBot)}
+        prs={sessionPanelPrs(board?.prs ?? [], board?.lanes ?? NO_LANES, lane, session, sessionBot, prSessionsOf(devices))}
         onShowPr={showPr}
         onOpenPr={(p) => openUrl(p.url).catch((e: unknown) => setToast(String(e)))}
         onPrMenu={(p) => prChipMenu(lane, p)}

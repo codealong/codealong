@@ -5,7 +5,7 @@
 import { useMemo, type Dispatch, type MutableRefObject, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { answerLink, archivedSessions, openUrl, type Reveal } from '../api';
 import type { KanbanColumn } from '../boardKanban';
-import { facetsOn, labelPick, onlyPick, recentAllLoaded, scheduleSessions, type Facets } from '../boardLists';
+import { facetsOn, labelPick, onlyPick, prSessionsOf, recentAllLoaded, scheduleSessions, type Facets } from '../boardLists';
 import { openPrsBySession } from '../bots';
 import { columnsOf, takesAll } from '../boards/model';
 import { columnOf } from '../boards/rules';
@@ -286,7 +286,9 @@ export function MainBoardList(p: MainBoardListProps) {
   const { scheduleListed, shownHarnessSchedules, selectedHarness, selectedSchedule, scheduleSessionShown, sessionTitle, schedulesAll, setSchedulesAll, showFinished, setShowFinished, setScheduleId, setScheduleSession, openHarness, setScheduleEdit, scheduleMenu, newSchedule } = schedView;
   const { prMenu, prMenuSpec, prChipMenu } = prMenus;
   const botKeys = useMemo(() => botsListed.map((r) => r.session.key), [botsListed]);
-  const sessionOpenPrs = useMemo(() => openPrsBySession(board?.prs ?? [], board?.lanes ?? [], botFaceRows, board?.bots ?? []), [board?.prs, board?.lanes, botFaceRows, board?.bots]);
+  // A session on another of your Macs has the PRs that Mac says it worked on, as the PRs view does.
+  const prsElsewhere = prSessionsOf(devices);
+  const sessionOpenPrs = useMemo(() => openPrsBySession(board?.prs ?? [], board?.lanes ?? [], botFaceRows, board?.bots ?? [], prsElsewhere), [board?.prs, board?.lanes, botFaceRows, board?.bots, prsElsewhere]);
 
 
   // The box that adds a todo: at the top of the Todo view, and of the column of a board's Kanban
