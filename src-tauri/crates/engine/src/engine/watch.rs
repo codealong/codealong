@@ -321,11 +321,10 @@ impl Engine {
         if reload_config && self.reload() == Reload::Sessions {
             return;
         }
-        // While a window shows the heartbeat, the ledger reads the calls in what was written now,
-        // rather than on its minute (pulse.rs).
-        if !owned.is_empty() && crate::pulse::wanted(now_ms()) {
-            crate::ledger::nudge_files(owned.values().flatten().cloned().collect());
-        }
+        // While a window shows the heartbeat, the ledger reads the calls in what was written now
+        // (pulse.rs `written`): here what the readers skip, as subagents' records, and in `take`
+        // what they found.
+        crate::pulse::written(owned.values().flatten().cloned(), now_ms());
         let look = Self::look(&self.seen, &self.processes);
         let mut all = harness::Applied::default();
         let mut asked = Vec::new();

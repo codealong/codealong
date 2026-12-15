@@ -4,20 +4,21 @@
 //!
 //! The ledger reads every record once a minute, which would have the beats come in a minute late
 //! and all at once. So while a window asks for the beats (`ask`, every couple of seconds while
-//! it's shown), the file watcher hands the ledger the harnesses' files it hears written
-//! (engine/watch.rs, `ledger::nudge_files`), which it reads on their own as they're written; once
-//! no window has asked for a while (`wanted`), it goes back to its minute. A harness that keeps
-//! its calls in a database (`Adapter::token_uses_since`) is still read on the minute.
+//! it's shown), the engine hands the ledger the records it finds written (`written`), which it
+//! reads on their own as they're written; once no window has asked for a while (`wanted`), it
+//! goes back to its minute. A harness that keeps its calls in a database
+//! (`Adapter::token_uses_since`) is still read on the minute.
 //!
 //! A call's time is its record's, so a beat read late is still drawn where it happened, and its
 //! output is what it wrote: a reply's record is written as it streams, so a beat can grow as the
 //! rest of it is read.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use anyhow::Result;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use serde::Serialize;
 
 use crate::prices::Price;
@@ -51,6 +52,28 @@ pub fn wanted(now: i64) -> bool {
 
 fn wanted_since(asked: i64, now: i64) -> bool {
     asked > 0 && (0..WANTED_MS).contains(&(now - asked))
+}
+
+/// No window has asked: for a test that has asked (`ask`) to be done with it.
+#[cfg(test)]
+pub fn unask() {
+    ASKED.store(0, Ordering::Relaxed);
+}
+
+/// Hands the ledger records just written, for their calls to beat now rather than on its minute,
+/// while a window wants the beats: what the readers found grown (`Engine::take`), heard of by the
+/// watcher or found by looking, as Codex's rollouts are (FSEvents can hold back what's appended to
+/// one still open) and Antigravity's logs (under folders watched only at their top); and what the
+/// watcher heard that the readers skip, as subagents' records (engine/watch.rs). A file handed in
+/// twice in a moment is read once.
+pub fn written(paths: impl IntoIterator<Item = PathBuf>, now: i64) {
+    if !wanted(now) {
+        return;
+    }
+    let paths: Vec<PathBuf> = paths.into_iter().collect();
+    if !paths.is_empty() {
+        crate::ledger::nudge_files(paths);
+    }
 }
 
 /// One model call.
@@ -137,7 +160,7 @@ pub struct Card {
     pub hour: Span,
     /// The last 24 hours.
     pub day: Span,
-    /// The busiest minute of the last hour, in tokens written a second.
+    /// The busiest sixty seconds of the last hour, in tokens written a second.
     pub peak_per_second: f64,
     /// The session that wrote the most in the last ten minutes, a subagent's calls its session's.
     pub busiest: Option<Busiest>,
@@ -170,22 +193,36 @@ pub fn card(now: i64) -> Result<Card> {
 }
 
 pub fn card_in(db: &Connection, prices: &BTreeMap<String, Price>, now: i64) -> Result<Card> {
-    let peak: Option<i64> = db
-        .prepare_cached("SELECT sum(output) FROM calls WHERE at >= ?1 GROUP BY at / ?2 ORDER BY 1 DESC LIMIT 1")?
-        .query_row(params![now - HOUR_MS, MINUTE_MS], |r| r.get(0))
-        .optional()?;
-    // The minutes above are the clock's; the last sixty seconds, which the heartbeat's rate is
-    // over, can be busier than any of them, and are one of the hour's minutes too.
-    let last: i64 = db.prepare_cached("SELECT coalesce(sum(output), 0) FROM calls WHERE at > ?1")?.query_row([now - MINUTE_MS], |r| r.get(0))?;
+    let hour = db
+        .prepare_cached("SELECT at, output FROM calls WHERE at >= ?1 ORDER BY at")?
+        .query_map([now - HOUR_MS], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?.max(0))))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let busiest = shares(db, "SELECT s.key, sum(c.output) FROM calls c JOIN sessions s ON s.id = c.session WHERE c.at >= ?1 GROUP BY s.key ORDER BY 2 DESC LIMIT ?2", now - NOW_MS, 1)?.into_iter().next();
     let models = shares(db, "SELECT model, sum(output) FROM calls WHERE at >= ?1 GROUP BY model ORDER BY 2 DESC LIMIT ?2", now - HOUR_MS, MODELS)?;
     Ok(Card {
         hour: span(db, prices, now - HOUR_MS)?,
         day: span(db, prices, now - crate::util::DAY_MS)?,
-        peak_per_second: peak.unwrap_or(0).max(last).max(0) as f64 / 60.0,
+        peak_per_second: busiest_minute(&hour) as f64 / 60.0,
         busiest: busiest.filter(|b| b.output > 0).map(|b| Busiest { key: b.key, output: b.output, title: None }),
         models: models.into_iter().filter(|m| m.output > 0).collect(),
     })
+}
+
+/// The most written in any sixty seconds among `calls` (when each was made and what it wrote,
+/// oldest first): over the minute up to each call, so a burst counts whole whatever the clock's
+/// minutes, and for as long as it's among them. The last sixty seconds, the heartbeat's rate, are
+/// within the minute up to the newest call, so this is never less.
+fn busiest_minute(calls: &[(i64, i64)]) -> i64 {
+    let (mut from, mut sum, mut most) = (0, 0, 0);
+    for &(at, output) in calls {
+        sum += output;
+        while calls[from].0 <= at - MINUTE_MS {
+            sum -= calls[from].1;
+            from += 1;
+        }
+        most = most.max(sum);
+    }
+    most
 }
 
 fn span(db: &Connection, prices: &BTreeMap<String, Price>, from: i64) -> Result<Span> {
@@ -242,6 +279,19 @@ mod tests {
         assert_eq!(p.last_at, Some(NOW - 5_000));
     }
 
+    /// A burst across two of the clock's minutes counts whole, and for as long as it's in the
+    /// hour, not only while it's in the last minute.
+    #[test]
+    fn the_busiest_minute_is_any_sixty_seconds_of_the_hour() {
+        // 6,000 tokens at 12:00:40 and at 12:01:10, then a quiet call at 12:30.
+        let at = |m: i64, s: i64| m * MINUTE_MS + s * 1_000;
+        let calls = [(at(0, 40), 6_000), (at(1, 10), 6_000), (at(30, 0), 500)];
+        assert_eq!(busiest_minute(&calls), 12_000);
+        // Sixty seconds apart are two minutes, not one.
+        assert_eq!(busiest_minute(&[(at(0, 0), 6_000), (at(1, 0), 6_000)]), 6_000);
+        assert_eq!(busiest_minute(&[]), 0);
+    }
+
     #[test]
     fn an_empty_ledger_is_a_flat_line() {
         let p = read_in(&crate::ledger::in_memory(), NOW).unwrap();
@@ -263,13 +313,6 @@ mod tests {
         assert_eq!((c.day.calls, c.day.sessions, c.day.output), (4, 2, 65_000));
         // The two calls a second apart are one minute's: 12,000 tokens in it.
         assert!((c.peak_per_second - 12_000.0 / 60.0).abs() < 1e-9, "{}", c.peak_per_second);
-        // The last sixty seconds straddle two of the clock's minutes, and are busier than either.
-        call(&db, 5, "work", "claude:work:b", 50_000, 9_000);
-        call(&db, 6, "work", "claude:work:b", 10_000, 9_000);
-        let c = card_in(&db, &BTreeMap::new(), NOW).unwrap();
-        assert!((c.peak_per_second - 18_000.0 / 60.0).abs() < 1e-9, "{}", c.peak_per_second);
-        db.execute("DELETE FROM calls WHERE id IN (5, 6)", []).unwrap();
-        let c = card_in(&db, &BTreeMap::new(), NOW).unwrap();
         // Ten minutes back, only b was busy.
         assert_eq!(c.busiest, Some(Busiest { key: "claude:work:b".into(), output: 3_000, title: None }));
         assert_eq!(c.models, [Share { key: "claude-opus-5-5".into(), output: 12_000 }, Share { key: "gpt-6.3".into(), output: 3_000 }]);
