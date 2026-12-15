@@ -7,7 +7,7 @@
 .ca-team-start label:has(input:not([type=checkbox])) { justify-content: space-between; }
 .ca-team-start input { width: 65%; }
 .ca-team-picker.ca-dialog { width: min(440px, 100%); }
-.ca-team-picker input { width: 100%; margin-bottom: var(--space-2); }
+.ca-team-picker input { margin-bottom: var(--space-2); }
 .ca-team-layout, .ca-team-main, .ca-team-detail { display: flex; min-width: 0; min-height: 0; flex: 1; }
 .ca-team-main, .ca-team-detail { flex-direction: column; }
 .ca-team-context:not([hidden]) { display: flex; flex: 1; min-height: 0; }
@@ -203,12 +203,14 @@
 .ca-team .ca-team-compose textarea { box-sizing: border-box; width: 100%; resize: vertical; min-height: 42px; max-height: 140px; border: none; outline: none; box-shadow: none; }
 .ca-team :is(.ca-team-compose, .ca-team-tools) select { border: 0; padding-inline: var(--space-1); color: var(--ink-2); }
 .ca-team-compose .ca-team-line > :last-child { flex-shrink: 0; margin-left: auto; }
+.ca-team-detail .ca-team-head > .ca-team-project { display: none; }
 .ca-team-detail .ca-team-post { padding-inline: var(--space-4); }
 .ca-team-detail .ca-team-attachment > span + span { display: none; }
 .ca-team-detail .ca-team-compose select { max-width: 105px; }
 @container board (max-width: 735px) {
   .ca-team-main:has(+ .ca-team-detail) { display: none; }
   .ca-team-detail { flex: 1; border: 0; }
+  .ca-team-detail .ca-team-head > .ca-team-project { display: flex; }
   .ca-team-head { padding-inline: var(--space-3); gap: var(--space-1); }
   .ca-team-compose { margin: 0 var(--space-2) var(--space-2); }
 }
@@ -218,4 +220,110 @@
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
   font: var(--type-meta-strong);
+}
+
+/* The inbox and its navigation keep the project next to every destination. */
+.ca-team-project, .ca-team-fold, .ca-team-fold > button:first-child, .ca-team-source, .ca-team-filters, .ca-team-entry {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.ca-team-project > span:first-child {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-xs);
+  color: var(--unread);
+  background: var(--unread-tint);
+  font: var(--type-caption-heading);
+}
+.ca-team-project > :first-child { flex: none; }
+.ca-team-project > strong, .ca-team-summary, .ca-team-source > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-team-project > strong { font: var(--type-body-strong); color: var(--ink); }
+.ca-team-head > .ca-team-project { max-width: 34%; }
+.ca-team-head > .ca-team-project + span { flex-shrink: 0; }
+.ca-team-fold { margin-top: var(--space-2); flex-shrink: 0; }
+.ca-team-fold > button:first-child {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  height: var(--row-h);
+  border-radius: var(--radius-sm);
+  padding-inline: var(--space-1);
+}
+.ca-team-fold > button:first-child:hover { background: var(--nav-hover); }
+.ca-team-fold .ca-nav-badge { margin-left: auto; }
+.ca-team-fold > .ca-btn { flex: none; }
+.ca-team-fold ~ .ca-team-chat { padding-left: var(--space-5); }
+.ca-team-filters {
+  justify-content: space-between;
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  flex: none;
+  white-space: nowrap;
+  font: var(--type-meta);
+  color: var(--ink-3);
+}
+.ca-team-filters > * { flex-shrink: 0; }
+.ca-team-inbox { flex: 1; overflow: auto; min-height: 0; padding: 0 var(--space-5) var(--space-5); }
+:is(.ca-team-inbox, .ca-team-picker) .ca-label { margin-block: var(--space-4) var(--space-1); }
+.ca-team-entry { position: relative; border-bottom: 1px solid var(--line); }
+.ca-team-entry:hover { background: var(--surface-hover); }
+.ca-team-entry.is-unread::before {
+  content: '';
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  background: var(--unread-solid);
+  border-radius: var(--radius-pill);
+}
+.ca-team-entry .ca-team-result {
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  padding: var(--space-3) var(--space-1) var(--space-3) var(--space-4);
+  font: var(--type-body);
+}
+.ca-team-entry .ca-team-result > span:nth-child(2) { flex: 1; }
+.ca-team-summary { display: block; margin-top: var(--space-1); color: var(--ink-2); }
+.ca-team-summary strong { margin-right: var(--space-1); }
+.ca-team-source, .ca-team-source strong, .ca-team-result time { font: var(--type-meta); color: var(--ink-3); }
+.ca-team-source .ca-team-project { max-width: 48%; }
+.ca-team-source .ca-team-project strong { font: var(--type-meta-strong); color: var(--ink-2); }
+.ca-team-result time { flex: none; white-space: nowrap; }
+.ca-team-entry.is-unread time { color: var(--unread); }
+.ca-team-entry.is-unread .ca-team-summary { color: var(--ink); }
+.ca-team-entry:not(:hover, :focus-within) > .ca-btn[aria-pressed="false"] { opacity: 0; }
+.ca-team-filters > input { flex: 1; }
+.ca-team-work > .ca-team-project { padding-block: var(--space-4) var(--space-2); border-bottom: 1px solid var(--line); }
+.ca-team-work .ca-team-page { padding-inline: 0; }
+.ca-team-empty { padding-block: var(--space-6); text-align: center; }
+.ca-team-settings .ca-team-members, .ca-team-settings .ca-team-start, .ca-team-picker.ca-dialog { overflow: auto; }
+.ca-team-settings .ca-team-members { padding: var(--space-3) var(--space-5) 0; }
+.ca-team-settings .ca-team-members .ca-team-page { padding-inline: 0; }
+.ca-team-members [hidden] { display: none; }
+.ca-team-settings [role="tabpanel"] > .ca-team-group { border: 0; padding-top: var(--space-4); }
+.ca-team-settings .ca-team-start { flex: initial; }
+.ca-team-settings > [role="alert"] { padding-inline: var(--space-5); }
+.ca-team-destinations { padding-block: var(--space-2); display: flex; flex-direction: column; gap: var(--space-1); }
+.ca-team-destinations .ca-btn { justify-content: flex-start; }
+.ca-team-destinations .ca-team-face { width: 20px; height: 20px; font: var(--type-caption); }
+.ca-team-picker > :not(.ca-dialog-head, .ca-dialog-foot) { margin-inline: var(--space-4); flex: none; }
+.ca-team-picker .ca-dialog-head { margin-bottom: var(--space-2); }
+.ca-team-picker input { box-sizing: border-box; align-self: stretch; }
+.ca-team-picker .ca-team-entry time { display: none; }
+@container board (max-width: 520px) {
+  .ca-team-entry .ca-team-face, .ca-team-head .ca-team-faces > span, .ca-team-head > .ca-team-face { display: none; }
+  .ca-team-inbox { padding-inline: var(--space-2); }
+  .ca-team-head > .ca-team-project { max-width: 24%; }
+  .ca-team-head select { max-width: 100px; }
+  .ca-team-filters { padding-inline: var(--space-2); }
 }

@@ -312,10 +312,10 @@ export function App() {
   // project this window shows. The panel tells this window how the start goes.
   const projectNow = useLatest(current);
   const newSession = useCallback(
-    (at: { laneId: string | null; todo?: string | null; todos?: string[]; prompt?: string }) => {
+    (at: { laneId: string | null; todo?: string | null; todos?: string[]; prompt?: string; project?: string }) => {
       // The quick panel starts sessions on this device; one on another device's worktree starts without one.
       const laneId = at.laneId && shortOf(at.laneId) ? null : at.laneId;
-      void showQuick({ ...at, laneId, project: projectNow.current, opener: windowLabel() });
+      void showQuick({ project: projectNow.current, ...at, laneId, opener: windowLabel() });
     },
     [projectNow],
   );
@@ -1193,7 +1193,7 @@ export function App() {
   );
   return (
     <ProjectTeam shown={view === 'team'} show={() => setView('team')} project={current} projects={projects} bots={board?.bots} homeOf={(key) => homes.get(key) ?? allHomes.get(key)}
-      onShow={mainActs.showSessionFromPanel} onNew={(prompt) => newSession({ laneId: startLaneId, prompt })} report={setToast}>
+      onShow={mainActs.showSessionFromPanel} onNew={(prompt, project) => newSession({ laneId: null, project, prompt })} report={setToast}>
       <WindowReport.Provider value={report}>{page}</WindowReport.Provider>
     </ProjectTeam>
   );

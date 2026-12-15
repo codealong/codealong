@@ -326,6 +326,25 @@ mod tests {
     }
 
     #[test]
+    fn all_projects_counts_match_the_room_without_marking_anything_read() {
+        let (mut host, mut guest, _) = team();
+        guest.say("Incoming");
+        host.say("Mine");
+        guest.talk(&mut host);
+        let me = host.id();
+        let mut live = Live::default();
+        let pending = ProjectMember { id: guest.id(), name: "Pending".into(), comment: false };
+        live.pending.push((pending, 30));
+        let before = host.room().view(&me, &live, 10);
+        assert_eq!(before.unread.len(), 1);
+        assert_eq!(host.room().badge(&me, Some(&live), 10), before.unread.len() + before.pending.len());
+        assert_eq!(host.room().badge(&me, Some(&live), 31), 1);
+        assert_eq!(host.room().badge(&me, None, 31), 1);
+        host.edit().mark_seen(before.unread);
+        assert_eq!(host.room().badge(&me, None, 31), 0);
+    }
+
+    #[test]
     fn another_desktop_can_join_once_and_carry_work_while_the_original_is_asleep() {
         use crate::sharing::computers::claim;
         let (mut host, mut owner, mut viewer) = team();

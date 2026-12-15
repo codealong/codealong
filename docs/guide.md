@@ -6586,19 +6586,39 @@ nothing.
 
 ## Project teams
 
-Choose a project, then **Team** in the sidebar, below Dashboards when enabled.
+Open **Team** in the sidebar below Dashboards. With **All projects** selected, **Inbox**
+shows the latest message in each conversation across your teams, newest first. Each row
+names the project. **Unread** shows the latest unread message in each conversation, even
+when a newer message is already read. **Mentions** and **Saved** show individual messages.
+**Direct** groups private messages by person within each team.
+
+Use the project selector beside **Inbox**, **Threads** or **Shared work** to narrow the list
+without changing the project's selection elsewhere in the app. Expand a project in the
+sidebar to open its channels and direct messages. **New message** groups destinations by
+project. A conversation, its replies and saved messages always belong to one team, even
+if the same people share another project. Go back with the arrow beside the project name
+to return to the filtered list. Unsent drafts stay in this window while you switch conversations.
+
+Opening the combined list leaves messages unread and shares no viewing activity. The
+Team badge includes unread messages and pending requests. To mark a whole team read,
+select the project in the inbox and choose **Mark all read**.
 
 A team puts everyone's shared work in one project. Each person keeps a normal local project,
 which can have a different name, folders and checkouts on their machine. A team belongs to
 one project. For two shared projects, invite each other twice. Use **Settings › Projects** to
-set up a project first. All projects and Elsewhere have no team.
+set up a project first. **Elsewhere** has no team.
+
+In **All projects**, use the plus beside **Project teams** to start or join a team. The
+**…** beside a project's name opens its **Team settings** dialog. You can also open it
+from the gear in a conversation or from **Settings › Projects › Team settings**. The
+dialog keeps the conversation and any open thread in place.
 
 ### Invite someone
 
 1. Pick **Start a team** and enter the name others will see. For a team that can work while
    this computer sleeps, leave **Keep shared work available offline** checked. Pick **Start team**.
    Keep this computer online while inviting people. Its server works with the window closed.
-2. In **Members & sharing**, pick **Invite person**, create an invitation and send the code privately. A code works
+2. In **Team settings › Members**, pick **Invite person**, create an invitation and send the code privately. A code works
    once, for ten minutes. A replacement invalidates the previous unused code. By default a
    viewer can see shared work and chat in channels and direct messages. Tick **Also allow
    session and PR comments** for someone who will review work with you.
@@ -6607,7 +6627,7 @@ set up a project first. All projects and Elsewhere have no team.
    one on your request before approving it. A name alone doesn't identify a person. The host
    has 30 minutes from the request to approve. If the request expires or the hosting server
    restarts before approval, cancel the request and join again with a fresh code.
-4. Each person chooses what to publish. In **Members & sharing**, turn on activity, pick any
+4. Each person chooses what to publish. In **Team settings › Sharing**, turn on activity, pick any
    additional details, then **Preview sharing**. Check the worktrees, sessions and todos
    listed. **Share with this team** starts live updates.
 
@@ -6616,7 +6636,8 @@ set up a project first. All projects and Elsewhere have no team.
 Leave **Include my linked computers** checked when creating or joining the team. The host
 can uncheck **Allow their linked computers** when approving someone. Existing memberships
 stay as they are. For an existing member, the host can choose **Allow linked computers** in
-**Members & sharing**. The member can turn on **Include my linked computers** there too.
+**Team settings › Members**. The member can turn on **Include my linked computers** under
+**Team settings › Computers**.
 
 - Link your own desktops in **Settings › Devices**. Set up a project with the same name on
   each of yours. A teammate may use a different name consistently on theirs.
@@ -6639,13 +6660,13 @@ stay as they are. For an existing member, the host can choose **Allow linked com
 1. Invite and approve each computer separately. On your second computer, join with a
    distinct name such as **Laptop**. Leave your original computer under the name you use
    with teammates. If you started the team, the host is your original computer.
-2. On the second computer, open **Members & sharing › My computers**, choose your original
-   name and pick **Get link code**. On the original computer, open **Members & sharing**
+2. On the second computer, open **Team settings › Computers**, choose your original
+   name and pick **Get link code**. On the original computer, open **Team settings › Computers**
    and enter the code under the matching request. Choose **Confirm link**. Only enter
    codes you generated on your own computers. **Replace code** invalidates the earlier one.
 3. Repeat for each additional computer and for each project. Members using a current
    version see one person in the activity filter, mentions and direct messages. Expand a
-   name in **Members & sharing** to see each computer and its permissions.
+   name in **Team settings › Members** to see each computer and its permissions.
 
 A manual name link keeps existing access and settings. Choose what to share separately on each
 computer. **Unlink** on either computer separates their names and keeps both in the team.
@@ -6676,15 +6697,14 @@ access. Other people can keep what they've already seen.
 
 ### Discuss work
 
-- Pick a channel or a person under **Direct messages**. **Enter** sends, **Shift+Enter**
+- Pick a channel or a person in the sidebar. **Enter** sends, **Shift+Enter**
   adds a line. Hover over a message to reply in a side panel, react or save it on this
-  computer. **Threads** lists discussions with replies. **Inbox** includes filters for
-  mentions, saved messages and direct messages. The magnifying glass searches the team's
-  messages on this computer. The global search and window controls stay in the title bar.
+  computer. **Threads** lists discussions with replies. The magnifying glass searches
+  messages on this computer across the selected teams. The global search and window controls stay in the title bar.
 - **Link work** attaches a shared session, pull request or channel. Opening a session or
   pull request alongside the chat keeps your message in place. On narrow windows, close
   the panel to return to the conversation.
-- In **Shared work**, filter by person or search. Each checkout shows its owner. Two
+- In **Shared work**, search across teams or select one project to filter by person. Each checkout shows its owner. Two
   people working on the same PR see a single PR in the list. **Follow** opens what someone
   else is looking at in the team. Private conversations never announce their topic or typing.
 - Open a session or PR to discuss it. The owner can also open **Discussion** in a shared

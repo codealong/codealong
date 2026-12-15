@@ -2,8 +2,12 @@
 import type { PublishOptions, TeamChange, TeamPresence } from '../types';
 import { serverCall } from './core';
 
-export function teamView(project: string, presence: TeamPresence | null) {
-  return serverCall('team_view', { project, presence });
+export function teamCounts() {
+  return serverCall('team_counts');
+}
+
+export function teamView(project: string, room: string | null, presence: TeamPresence | null) {
+  return serverCall('team_view', { project, room, presence });
 }
 
 export function teamChange(project: string, room: string | null, change: TeamChange) {

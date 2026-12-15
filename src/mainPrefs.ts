@@ -8,7 +8,6 @@ import { AGES, VIEWS, viewsFor, type Age, type View } from './mainViews';
 import type { ScheduleSort } from './schedules';
 import { asText, flag, oneOf, readStored, strings, textByName, useStored, writeStored } from './stored';
 import type { TodoSort } from './todos';
-import { ALL_PROJECTS } from './quick';
 import { toggleShown } from './boardLists';
 import type { BoardLayout } from './ui/BoardBar';
 import type { CanvasMode } from './ui/CanvasHost';
@@ -133,7 +132,7 @@ export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean } | 
   }, [dashboardsSaid, setDashboardsSeen]);
   const dashboardsOn = dashboardsSaid ?? dashboardsSeen;
   const scope = resolveProject(project);
-  const views = viewsFor({ boards: boardsOn, dashboards: dashboardsOn, team: !!scope && scope !== ALL_PROJECTS && scope !== 'Elsewhere' });
+  const views = viewsFor({ boards: boardsOn, dashboards: dashboardsOn, team: !!scope && scope !== 'Elsewhere' });
   const view: View = views.some((v) => v.id === storedView) ? storedView : 'sessions';
   // The Board view's layout the sidebar's Board goes back to: the last one shown, defaulting to Map.
   const [lastLayout, setLastLayout] = useStored<BoardLayout>(BOARD_LAYOUT_KEY, LAYOUT_STORED, 'canvas');

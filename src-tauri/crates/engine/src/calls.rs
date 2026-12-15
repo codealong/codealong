@@ -974,9 +974,14 @@ calls! {
 
     /// Project membership and discussions are for the person in the app. They never use the
     /// ordinary device request table, even on a machine with remote control turned on.
-    fn team_view(c, project: String, presence: Option<codealong_peer::sharing::TeamPresence>) -> Result<Option<crate::sharing::team::TeamView>, String> {
+    fn team_counts(c) -> Result<BTreeMap<String, usize>, String> {
         team_caller(c)?;
-        crate::sharing::network::view(&c.engine, &project, presence).map_err(words)
+        crate::sharing::network::counts(&c.engine).map_err(words)
+    }
+
+    fn team_view(c, project: String, room: Option<String>, presence: Option<codealong_peer::sharing::TeamPresence>) -> Result<Option<crate::sharing::team::TeamView>, String> {
+        team_caller(c)?;
+        crate::sharing::network::view(&c.engine, &project, room.as_deref(), presence).map_err(words)
     }
 
     fn team_change(c, project: String, room: Option<String>, change: crate::sharing::team::TeamChange) -> Result<Option<String>, String> {
@@ -1553,7 +1558,8 @@ mod tests {
         let (mut c, _dir) = ctx();
         for actor in [Caller::Unverified, Caller::Agent("some session".into())] {
             c.caller = actor;
-            assert!(team_view(&c, "P".into(), None).is_err());
+            assert!(team_counts(&c).is_err());
+            assert!(team_view(&c, "P".into(), None, None).is_err());
             assert!(team_preview(&c, "P".into(), Default::default()).is_err());
             assert!(team_change(&c, "P".into(), None, crate::sharing::team::TeamChange::Leave).is_err());
             assert!(team_page(&c, "P".into(), "other".into(), "anything".into(), None).is_err());

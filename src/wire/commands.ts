@@ -175,9 +175,10 @@ export interface ServerCommands {
   switch_session_place: { args: { key: string; place: Place }; result: Sent };
   take_team_settings: { args: { repo: string; branch: string }; result: void };
   team_change: { args: { project: string; room?: string | null; change: TeamChange }; result: string | null };
+  team_counts: { args: Record<string, never>; result: { [key in string]: number } };
   team_page: { args: { project: string; member: string; session: string; before?: number | null }; result: SharedPage };
   team_preview: { args: { project: string; options: PublishOptions }; result: SharePreview };
-  team_view: { args: { project: string; presence?: TeamPresence | null }; result: TeamView | null };
+  team_view: { args: { project: string; room?: string | null; presence?: TeamPresence | null }; result: TeamView | null };
   terminal_close: { args: { id: string }; result: void };
   terminal_copy: { args: { id: string }; result: string | null };
   terminal_input: { args: { id: string; inputs: Array<TerminalInput> }; result: void };
