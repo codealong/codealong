@@ -143,6 +143,7 @@ function DashBar({ v, listed, d, kept }: { v: DashboardsView; listed: DashListed
           <Icon name="layout-dashboard" size={16} />
           {listed.name}
         </span>
+        {listed.id.startsWith('@') && <span className="ca-chip"><span>Read only</span></span>}
         {listed.project !== v.project && (
           <span className="ca-chip">
             <span>{listed.project}</span>
@@ -172,7 +173,7 @@ function DashBar({ v, listed, d, kept }: { v: DashboardsView; listed: DashListed
             Refresh
           </Button>
         )}
-        <Button variant="ghost" size="sm" icon="dots" aria-label={`${listed.name}'s menu`} title="Rename, move, delete" onClick={() => v.menu(listed)} />
+        <Button variant="ghost" size="sm" icon="dots" aria-label={`${listed.name}'s menu`} title={listed.id.startsWith('@') ? 'Choose dashboard' : 'Rename, move, delete'} onClick={() => v.menu(listed)} />
       </div>
     </div>
   );
@@ -302,7 +303,7 @@ function SectionView({ s, ctx }: { s: DashSection; ctx: SectionCtx }) {
       </button>
     ) : null;
   const card = (body: ReactNode, extra: { count?: string; kind?: ReactNode; more?: ReactNode } = {}) => (
-    <SectionCard s={s} now={now} onMenu={() => ctx.menu(s)} count={extra.count} kind={extra.kind} more={extra.more}>
+    <SectionCard s={s} now={now} onMenu={ctx.d?.id.startsWith('@') ? undefined : () => ctx.menu(s)} count={extra.count} kind={extra.kind} more={extra.more}>
       {body}
     </SectionCard>
   );

@@ -1388,7 +1388,7 @@ mod tests {
             router: None,
             emblems: EmblemsCfg { kind: EmblemKind::Emoji, account: String::new(), prompt: "Pixel art, 16 by 16.".into() },
             search: SearchCfg { days: 7 },
-            devices: DevicesCfg { enabled: true, name: "Studio".into(), tailscale: true, iroh: false, remote_control: true, in_bar: false, port: 47000, automations: AutomationsRank::Backup },
+            devices: DevicesCfg { enabled: true, name: "Studio".into(), tailscale: true, iroh: false, remote_control: true, in_bar: false, sync_dashboards: true, port: 47000, automations: AutomationsRank::Backup },
             updates: UpdatesCfg { check: false, hold: false },
             limits: LimitsCfg { when_hit: WhenLimited::Move, continue_when_lifted: false },
             routing: RoutingCfg {

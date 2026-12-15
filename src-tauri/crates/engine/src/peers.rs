@@ -42,6 +42,7 @@ use crate::peerproto::{self, Msg, VERSION};
 use crate::tailnet;
 use crate::util::now_ms;
 
+mod dashboards;
 mod replication;
 mod terms;
 mod view;
@@ -167,6 +168,8 @@ struct Cached {
     indirect: Option<Replica>,
     #[serde(skip)]
     offered: HashMap<String, i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dashboards: Option<dashboards::Copy>,
     /// Bumped whenever `replica` mutates (`heard_from`, `apply`), invalidating `archived_cache`.
     #[serde(skip)]
     replica_gen: u64,
@@ -346,6 +349,7 @@ impl Drop for ArchivedBatchGuard<'_> {
 #[derive(Default)]
 struct State {
     cfg: DevicesCfg,
+    pages: dashboards::Sync,
     /// This device's `[[projects]]`, which other devices' worktrees are put into (`project_here`).
     projects: Vec<ProjectCfg>,
     /// The project this device's own worktrees of each repo are in (`repos_here`).
@@ -482,9 +486,11 @@ impl Peers {
     /// Called with every board the engine publishes: cheap, since the feed is cut later on
     /// the feeder's thread. `[devices]` rides on the board, so a change to it lands here too.
     pub fn publish(&self, board: &Board) {
-        let cfg_changed = self.0.lock().cfg != board.devices;
+        let mut settings = board.devices.clone();
+        settings.sync_dashboards &= board.experimental.dashboards;
+        let cfg_changed = self.0.lock().cfg != settings;
         if cfg_changed {
-            self.configure(&board.devices);
+            self.configure(&settings);
         }
         let here = repos_here(&board.lanes);
         let mut st = self.0.lock();
@@ -509,6 +515,7 @@ impl Peers {
         let inner = &self.0;
         let mut st = inner.lock();
         let before = std::mem::replace(&mut st.cfg, cfg.clone());
+        if before.sync_dashboards != cfg.sync_dashboards || before.enabled != cfg.enabled { dashboards::settings(&mut st); }
         st.view_dirty = true;
         st.boards += 1;
         let transports = |c: &DevicesCfg| (c.enabled, c.tailscale, c.iroh, c.port);
@@ -1059,14 +1066,7 @@ impl Inner {
         let mut linked = st.linked.clone();
         change(&mut linked);
         save_linked(&self.dir, &linked).map_err(|e| format!("{e:#}"))?;
-        // A change in audience must replace the previous grants even when no lane changed.
-        if st.linked.iter().filter(|l| !l.watches()).map(|l| &l.key).ne(linked.iter().filter(|l| !l.watches()).map(|l| &l.key)) {
-            for c in st.conns.values_mut().filter(|c| c.knows.iter().any(|k| k == peerproto::REPLICA)) {
-                c.outbox.restart();
-            }
-            st.boards += 1;
-        }
-        st.linked = linked;
+        replication::on_links(st, linked);
         Ok(())
     }
 
@@ -1215,6 +1215,7 @@ fn feed_loop(inner: Arc<Inner>) {
         st = inner.wake.wait_timeout(st, wait).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
         let now = Instant::now();
 
+        dashboards::tick(&inner, &mut st, now);
         let due: Vec<(String, u64)> = if st.cfg.enabled { feeds_behind(&st).into_iter().filter(|(_, _, at)| at.is_none_or(|t| t <= now)).map(|(k, s, _)| (k, s)).collect() } else { Vec::new() };
         if !due.is_empty() {
             let boards = st.boards;
@@ -1548,6 +1549,7 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Out, running: &Arc<At
         return;
     }
     match msg {
+        Msg::Dashboards { update } => dashboards::receive(inner, key, serial, *update),
         Msg::Replica { update } => replication::receive(inner, key, serial, *update),
         Msg::Feed(f) => {
             let mut st = inner.lock();
@@ -1627,6 +1629,7 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Out, running: &Arc<At
                 c.heard = true;
             }
             replication::connected(&st, key);
+            dashboards::subscribe(&st, key);
             // Its first feed was waiting for this.
             if Inner::is_linked(&st, key) {
                 st.boards += 1;
@@ -2591,6 +2594,39 @@ mod tests {
         assert!(c.peers.0.lock().replicas[&source].indirect.is_none());
         send(vec![]);
         assert_eq!(c.peers.0.lock().replicas[&source].indirect.as_ref().unwrap().generated_at, at);
+    }
+
+    #[test]
+    fn dashboard_replication_needs_both_desktops_and_follows_edits_and_removals() {
+        use crate::dashboards::{Op, apply_in};
+        let a = device("Book", vec![]);
+        let b = device("Desk", vec![]);
+        let folder = a.dir.join("dashboards");
+        let made = apply_in(&folder, Op::Create { name: "Incidents".into(), project: "Example".into(), keeper: None }, 1).unwrap();
+        let enable = |dev: &Device, on: bool| {
+            let mut cfg = dev.peers.0.lock().cfg.clone();
+            cfg.sync_dashboards = on;
+            dev.peers.configure(&cfg);
+        };
+        enable(&a, true);
+        join(&a, &b);
+        link(&a, &b);
+        assert!(b.peers.remote_dashboards(None, None).is_empty());
+        enable(&b, true);
+        let here = || b.peers.remote_dashboards(Some("Example"), None);
+        until("published dashboard", || here().len() == 1);
+        let copy = here().remove(0);
+        assert_eq!(copy.name, "Incidents · Book");
+        assert!(copy.id.starts_with('@') && crate::dashboards::check::id(&copy.id).is_err());
+        assert!(b.peers.remote_dashboards(Some("Elsewhere"), None).is_empty());
+        apply_in(&folder, Op::Rename { id: made.id.clone(), name: "Availability".into() }, 2).unwrap();
+        until("name follows", || here().first().is_some_and(|d| d.name.starts_with("Availability")));
+        enable(&b, false);
+        assert!(here().is_empty());
+        enable(&b, true);
+        until("resubscribed", || here().len() == 1);
+        apply_in(&folder, Op::Delete { id: made.id }, 3).unwrap();
+        until("empty inventory removes old dashboard", || here().is_empty());
     }
 
     #[test]

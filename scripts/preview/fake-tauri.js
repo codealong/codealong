@@ -1146,6 +1146,7 @@ window.__TAURI_INTERNALS__ = {
     if (cmd === 'get_config') {
       return Promise.all([fetch('./config.json').then(function (r) { return r.json(); }), optionalJson('./devices-fixture.json')]).then(function (all) {
         if (all[1] && all[1].cfg) all[0].config.devices = all[1].cfg;
+        if (window.__PREVIEW_DASHBOARDS__) all[0].config.experimental.dashboards = true;
         if (window.__keepConfig && window.__keptConfig) all[0].config = window.__keptConfig;
         // Keys show as the board's windows have them (PREVIEW_KEYS).
         else all[0].config.appearance = Object.assign({}, all[0].config.appearance, { show_keys: !window.__PREVIEW_KEYS_HELD__ });

@@ -30,7 +30,7 @@ export function dashboardMenu(d: DashListed | null, can: DashCan): MenuSpec {
     ...can.listed.map((x) => ({ label: x.name, checked: x.id === can.showing, run: () => can.show(x.id) })),
     ...(can.listed.length > 0 ? ['separator' as const] : []),
     { label: 'New dashboard…', run: can.create },
-    ...(d
+    ...(d && !d.id.startsWith('@')
       ? [
           ...(d.keeper && can.refresh ? [{ label: 'Refresh', run: () => can.refresh?.(d) }] : []),
           { label: `Rename ${d.name}…`, run: () => can.rename(d) },

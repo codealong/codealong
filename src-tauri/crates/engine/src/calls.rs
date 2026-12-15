@@ -1239,11 +1239,17 @@ calls! {
 
     /// A project's dashboards as the sidebar lists them, its own first (dashboards/).
     fn dashboards_list(c, project: String) -> Result<Vec<dashboards::Listed>, String> {
-        Ok(dashboards::list(&project, util::now_ms()))
+        let now = util::now_ms();
+        let mut list = dashboards::list(&project, now);
+        list.extend(c.peers.remote_dashboards(Some(&project), None).iter().map(|d| d.listed(now)));
+        Ok(list)
     }
 
     /// One dashboard, whole.
     fn dashboard_get(c, id: String) -> Result<dashboards::Dashboard, String> {
+        if id.starts_with('@') {
+            return c.peers.remote_dashboards(None, Some(&id)).pop().ok_or_else(|| "This dashboard is no longer shared.".into());
+        }
         dashboards::get(&id).map_err(words)
     }
 

@@ -791,6 +791,10 @@ pub struct DevicesCfg {
     /// as this device's do (barfeed.rs), while those devices are connected.
     #[serde(default = "yes")]
     pub in_bar: bool,
+    /// Exchange read-only copies of dashboards with other opted-in computers.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub sync_dashboards: bool,
     /// The TCP port Codealong listens on, on this device's tailnet address only.
     #[serde(default = "default_devices_port")]
     pub port: u16,
@@ -805,7 +809,7 @@ pub struct DevicesCfg {
 
 impl Default for DevicesCfg {
     fn default() -> Self {
-        DevicesCfg { enabled: false, name: String::new(), tailscale: true, iroh: true, remote_control: false, in_bar: true, port: default_devices_port(), automations: AutomationsRank::First }
+        DevicesCfg { enabled: false, name: String::new(), tailscale: true, iroh: true, remote_control: false, in_bar: true, sync_dashboards: false, port: default_devices_port(), automations: AutomationsRank::First }
     }
 }
 
