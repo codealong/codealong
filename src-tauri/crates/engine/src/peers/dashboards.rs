@@ -13,6 +13,8 @@ type Pages = BTreeMap<String, String>;
 pub(super) struct Copy {
     inventory: Inventory,
     data: Pages,
+    #[serde(skip)]
+    entries: Vec<(dash::Listed, Vec<i64>)>,
 }
 
 fn share_link(link: &str) -> bool {
@@ -30,6 +32,7 @@ fn portable(mut d: Dashboard) -> Result<Dashboard> {
     for s in &mut d.sections {
         check::section_id(&s.id)?;
         s.history.clear();
+        s.trends.clear();
         s.body.source = None;
         s.written.by = Writer::You;
         match &mut s.body.content {
@@ -65,11 +68,23 @@ impl Copy {
             data.insert(page.id, text);
         }
         let hashes = data.iter().map(|(id, s)| (id.clone(), digest(s.as_bytes()))).collect();
-        Ok(Self { inventory: Inventory::sign(&me.secret, at, hashes, readers), data })
+        Ok(Self { inventory: Inventory::sign(&me.secret, at, hashes, readers), data, entries: vec![] })
     }
 
-    fn read(&self, id: &str) -> Option<Dashboard> {
-        let page = portable(serde_json::from_str(self.data.get(id)?).ok()?).ok()?;
+    /// List reads only need the summary and the instants at which sections become stale.
+    /// Build these once on arrival, or when loading the disk cache on startup.
+    pub(super) fn index(&mut self) -> Option<()> {
+        self.entries.clear();
+        for id in self.data.keys() {
+            let d = Self::read(id, &self.data[id])?;
+            let deadlines = d.sections.iter().filter_map(dash::Section::fresh_until).collect();
+            self.entries.push((d.listed(0), deadlines));
+        }
+        Some(())
+    }
+
+    fn read(id: &str, text: &str) -> Option<Dashboard> {
+        let page = portable(serde_json::from_str(text).ok()?).ok()?;
         (page.id == id).then_some(page)
     }
 }
@@ -153,23 +168,24 @@ fn refresh(inner: &Inner, readers: &[String]) -> Result<Copy> {
 
 /// Writes in this engine invalidate immediately. A slow fallback scan also catches an
 /// external CLI writing directly. Never touch the disk with the peer state locked.
-pub(super) fn tick(inner: &Arc<Inner>, st: &mut State, now: Instant) {
-    if !enabled(st) || st.pages.busy { return; }
+pub(super) fn tick<'a>(inner: &'a Arc<Inner>, mut st: MutexGuard<'a, State>, now: Instant) -> MutexGuard<'a, State> {
+    if !enabled(&st) || st.pages.busy { return st; }
     let rev = dash::REVISION.load(Ordering::Relaxed);
-    if st.pages.revision == rev && st.pages.next.is_some_and(|t| t > now) { return; }
-    if !st.pages.subscribers.keys().any(|k| subscribed(st, k)) { return; }
+    if st.pages.revision == rev && st.pages.next.is_some_and(|t| t > now) { return st; }
+    if !st.pages.subscribers.keys().any(|k| subscribed(&st, k)) { return st; }
     let readers: Vec<_> = st.linked.iter().filter(|l| !l.watches()).map(|l| l.key.clone()).collect();
     let generation = st.pages.generation;
     st.pages.busy = true;
     st.pages.revision = rev;
     st.pages.next = Some(now + Duration::from_secs(60));
-    let inner = inner.clone();
-    std::thread::spawn(move || {
-        let result = refresh(&inner, &readers);
-        let mut st = inner.lock();
+    // A failure to spawn calls the completion on this very thread.
+    drop(st);
+    let (work, done) = (inner.clone(), inner.clone());
+    crate::throttle::background("codealong-dashboard-sync", move || refresh(&work, &readers), move |result| {
+        let mut st = done.lock();
         st.pages.busy = false;
         if st.pages.generation != generation || !enabled(&st) { return; }
-        let copy = match result {
+        let copy = match result.unwrap_or_else(|| Err(anyhow::anyhow!("Could not finish reading dashboards."))) {
             Ok(copy) => copy,
             Err(e) => {
                 st.error = Some(format!("Dashboard sync: {e}"));
@@ -185,6 +201,7 @@ pub(super) fn tick(inner: &Arc<Inner>, st: &mut State, now: Instant) {
         for to in st.pages.subscribers.keys() { offer(&st, to, &copy); }
         st.pages.own = Some(copy);
     });
+    inner.lock()
 }
 
 fn complete(inv: &Inventory, prior: Option<&Copy>, mut data: Pages) -> Option<Copy> {
@@ -196,8 +213,8 @@ fn complete(inv: &Inventory, prior: Option<&Copy>, mut data: Pages) -> Option<Co
         if size > MAX_BYTES || digest(text.as_bytes()) != *hash { return None; }
         pages.insert(id.clone(), text);
     }
-    let copy = Copy { inventory: inv.clone(), data: pages };
-    for id in copy.data.keys() { copy.read(id)?; }
+    let mut copy = Copy { inventory: inv.clone(), data: pages, entries: vec![] };
+    copy.index()?;
     Some(copy)
 }
 
@@ -283,31 +300,42 @@ pub(super) fn receive(inner: &Inner, from: &str, serial: u64, update: Update) {
 }
 
 impl Peers {
-    /// Namespaced ids cannot name a local file or a keeper. Resolve only a linked desktop
-    /// and never insert remote content in the local dashboard store.
-    pub fn remote_dashboards(&self, project: Option<&str>, id: Option<&str>) -> Vec<Dashboard> {
+    pub fn dashboard_changed(&self) {
+        self.0.wake.notify_all();
+    }
+
+    pub fn remote_dashboard_list(&self, project: &str, now: i64) -> Vec<dash::Listed> {
         let st = self.0.lock();
-        if !enabled(&st) { return vec![]; }
-        let mut copies = vec![];
+        let mut list = vec![];
+        if !enabled(&st) { return list; }
         for l in st.linked.iter().filter(|l| !l.watches()) {
             let Some(c) = st.replicas.get(&l.key).and_then(|c| c.dashboards.as_ref()) else { continue };
             let name = self.0.name_of(&st, &l.key);
-            copies.push((l.key.clone(), name, c.clone()));
-        }
-        drop(st);
-        let mut out = vec![];
-        for (key, name, copy) in copies {
-            for local in copy.data.keys() {
-                let remote = format!("@{key}:{local}");
-                if id.is_some_and(|want| want != remote) { continue; }
-                let Some(mut d) = copy.read(local) else { continue; };
-                if project.is_some_and(|p| p != crate::route::ALL_PROJECTS && p != d.project) { continue; }
-                d.id = remote;
-                d.name = format!("{} · {name}", d.name);
-                out.push(d);
+            for (item, deadlines) in &c.entries {
+                if project != crate::route::ALL_PROJECTS && project != item.project { continue; }
+                let mut d = item.clone();
+                d.id = format!("@{}:{}", l.key, item.id);
+                d.name = format!("{} · {name}", item.name);
+                d.stale = deadlines.iter().filter(|end| now > **end).count() as u32;
+                list.push(d);
             }
         }
-        out
+        list
+    }
+
+    /// Namespaced ids cannot name a local file or a keeper. Resolve only a linked desktop
+    /// and never insert remote content in the local dashboard store.
+    pub fn remote_dashboard(&self, id: &str) -> Option<Dashboard> {
+        let (key, local) = id.strip_prefix('@')?.split_once(':')?;
+        let st = self.0.lock();
+        if !enabled(&st) || !desktop(&st, key) { return None; }
+        let text = st.replicas.get(key)?.dashboards.as_ref()?.data.get(local)?.clone();
+        let name = self.0.name_of(&st, key);
+        drop(st);
+        let mut d = Copy::read(local, &text)?;
+        d.id = id.into();
+        d.name = format!("{} · {name}", d.name);
+        Some(d)
     }
 }
 

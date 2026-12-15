@@ -386,7 +386,12 @@ pub struct Section {
 impl Section {
     /// Whether it went unwritten longer than it says it may.
     pub fn stale(&self, now: i64) -> bool {
-        self.body.stale_after.as_deref().and_then(crate::schedules::duration_ms).is_some_and(|ms| now - self.written.at > ms)
+        self.fresh_until().is_some_and(|end| now > end)
+    }
+
+    pub(crate) fn fresh_until(&self) -> Option<i64> {
+        let ms = crate::schedules::duration_ms(self.body.stale_after.as_deref()?)?;
+        Some(self.written.at.saturating_add(ms))
     }
 
     fn flagged(&self) -> usize {
@@ -718,6 +723,9 @@ pub(crate) fn apply_in(dir: &Path, op: Op, now: i64) -> Result<Applied> {
     store::save(&path, &d)?;
     if kept {
         read_again();
+    } else {
+        // Section writes should reach other computers without evicting the keeper scan.
+        REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     Ok(Applied { project: d.project.clone(), dashboard: Some(d), id, left, replaced })
 }
@@ -947,9 +955,10 @@ fn with_seen<R>(now: i64, f: impl FnOnce(&Seen) -> R) -> Option<R> {
     held.as_ref().map(f)
 }
 
-/// Has the next look read the folder again, not a minute on: a keeper set, or a bot asked.
+/// The device feeder observes successful writes independently of the keeper scan.
 pub(crate) static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// Has the next look read the folder again, not a minute on: a keeper set, or a bot asked.
 pub(crate) fn read_again() {
     REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if let Ok(mut held) = SEEN.lock() {
