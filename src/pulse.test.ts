@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BEHIND_MS, beatHeight, beatX, drawn, moving, novelEvery, percent, place, rate, SHOWN_MS, STRIP_W, TRACE_W, typists, warAndPeace, type Placing } from './pulse';
+import { BEHIND_MS, beatHeight, beatX, drawn, LATE_SPREAD_MS, moving, novelEvery, percent, place, rate, RUN_MS, SHOWN_MS, STRIP_W, TRACE_W, typists, warAndPeace, type Placing } from './pulse';
 import type { Beat } from './types';
 
 const NOW = 1_790_000_000_000;
@@ -71,6 +71,28 @@ describe('the heartbeat’s trace', () => {
     // And at the next reading, the late one stays where it was put.
     const third: Placing = place(reading(second.beats), second, later + 2_000);
     expect(third.placed[2].at).toBe(c.at);
+  });
+
+  it('brings calls heard late together in one after another, in the order they were made, and never far past the end', () => {
+    const first = place(reading([beat(BEHIND_MS + 15_000)]), null, NOW);
+    const later = NOW + 2_000;
+    const two = [beat(30_000, 40, 'opencode'), beat(20_000, 4_000, 'opencode')];
+    const [, a, b] = place(reading([...first.beats, ...two]), first, later).placed;
+    expect([a.beat, b.beat]).toEqual(two);
+    // A beat's width apart: two spikes, not one on top of the other.
+    const left = (p: typeof a) => Number(drawn([p], later - BEHIND_MS, STRIP_W)[0].d.slice(1).split(' ')[0]);
+    expect(left(a)).toBeGreaterThanOrEqual(TRACE_W);
+    expect(left(b) - left(a)).toBeCloseTo(7, 0);
+    // A minute's batch of forty: each at a place of its own, in order, all within the spread.
+    const batch = Array.from({ length: 40 }, (_, i) => beat(60_000 - i * 1_000, 300, 'opencode'));
+    const spread = place(reading([...first.beats, ...batch]), first, later).placed.slice(1);
+    const ats = spread.map((p) => p.at);
+    expect(new Set(ats).size).toBe(40);
+    expect([...ats].sort((x, y) => x - y)).toEqual(ats);
+    expect(ats[39] - ats[0]).toBeLessThanOrEqual(LATE_SPREAD_MS);
+    // And the strip has room for the last of them, heard as its run ends: where it's drawn on a
+    // strip whose run began a run ago, its right half too.
+    expect(beatX(ats[39], later - BEHIND_MS - RUN_MS) + 3.5).toBeLessThanOrEqual(STRIP_W);
   });
 
   it('tells two calls made at the same moment on one account apart', () => {
