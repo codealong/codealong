@@ -331,6 +331,13 @@ export async function peekOpen(key: string, pill: PillRect | null, focus = false
   await appCall('peek_open', { key, pill, focus, rename });
 }
 
+/** Shows a bot's session in the peek from its face on the desktop (DesktopBot.tsx), ready to
+ *  type into: under the face or over it, its tail pointing at the face (peek.rs `from_face`). */
+export async function peekFromFace(key: string, face: PillRect): Promise<void> {
+  if (!inTauri) return;
+  await appCall('peek_open', { key, pill: face, face: true, focus: true });
+}
+
 /** Shows a session in the peek beside its row in the main window's PR or todo panel, for a hover
  *  over it (`row`: the panel's sides and the row's top and bottom, as the page measures them),
  *  with its find bar on `find` (peek.rs `beside`). As over a pill, a click in the peek gives it

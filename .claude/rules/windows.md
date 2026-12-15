@@ -235,9 +235,11 @@ links macOS opens with it) is in `tauri.md`.
   that the page reads its window's place (`window.screenX`/`screenY`, `screen.availTop`/`availLeft`)
   as AppKit has it, so the bubble goes under a face near the top of the screen and out toward the
   screen's middle, on a second screen too; that a choice in the bubble answers with a click while
-  the card never takes the keyboard; and that a face dragged off the bots' band or a bot's row
-  dragged out of Sessions pins it where it's let go. The preview shows the page in each way and
-  the commands it sends (`desktop-bot-check.js`); the engine's placement is tested.
+  the card never takes the keyboard; that a face dragged off the bots' band or a bot's row
+  dragged out of Sessions pins it where it's let go; and that a click on the face opens the peek
+  under it with its tail at the face (peek.rs `from_face`), the face measured in the card's page
+  as AppKit has it. The preview shows the page in each way and the commands it sends
+  (`desktop-bot-check.js`, and the tail in `Peek.dom.test.tsx`); the engine's placement is tested.
 - Not yet checked by hand (2026-10-30): the quick panel folding in the real app (quick.rs
   `put_aside`). That a click in another app folds it to the chip where its top was without the
   chip moving as the window shrinks round it; that a click on the chip (it's a non-activating

@@ -12,7 +12,9 @@
 //! the bar does meanwhile. Should another app take the keyboard while the pointer is still on the
 //! peek, it goes back to how a hover has it rather than closing under you.
 //!
-//! A card pinned to the desktop opens it the same way, under or over the card. The main window's
+//! A card pinned to the desktop opens it the same way, under or over the card. A bot's face there
+//! (DesktopBot.tsx) opens it under the face or over it, toward the middle of the screen, the face
+//! staying where it is and the card's tail pointing at it (`from_face`). The main window's
 //! PR and todo panels open it as a hover over a pill does, when the pointer rests on one of their
 //! sessions, beside the panel and level with the session's row there (`beside`), which counts as
 //! the pill across the panel's width: the session is something the PR or todo is about, so it's
@@ -68,6 +70,16 @@ const BAR_MARGIN: f64 = CARD_MARGIN;
 /// Space between the bar's card and the peek's: no less than `NEAR`, so the peek's window starts
 /// where the bar's card ends.
 const GAP: f64 = 8.0;
+/// Opened from a bot's face (`from_face`): the face is this far in from the card's end, over the
+/// start of its header, as the face's bubble of asks has it (DesktopBot.css).
+const FACE_IN: f64 = 44.0;
+/// And the card is this far from the face, which its tail points across.
+const FACE_GAP: f64 = 14.0;
+/// The window's room for the tail on the side toward the face, in place of `NEAR` (Peek.tsx
+/// `TAIL`): the tail is a square of 14 points turned on its corner, half under the card's edge.
+const TAIL: f64 = 12.0;
+/// The tail stays this far in from the card's corners, which are rounded.
+const TAIL_END: f64 = 24.0;
 /// The pill counts this far past its edges, so the pointer can wobble on its way to the peek.
 const PILL_SLACK: f64 = 6.0;
 /// How long the pointer may be off the pill and the peek before the peek closes.
@@ -96,6 +108,9 @@ pub struct Place {
     pub full: f64,
     /// The widest it can be dragged, to the screen's right edge.
     pub wide: f64,
+    /// Opened from a bot's face: where its tail points at the face, across the window from its
+    /// left edge (`from_face`).
+    pub tail: Option<f64>,
 }
 
 impl Place {
@@ -133,7 +148,31 @@ pub fn place(bar: Rect, pill: Rect, screen: Rect, zoom: u32) -> Place {
     let (cx, _) = pill.center();
     let x = (cx - w / 2.0).min(screen.right() - w).max(screen.x).round();
     let room = if below { room_below } else { room_above };
-    Place { x, w, edge: if below { below_edge } else { above_edge }, below, room: room.min((CARD.1 * z).round() + FAR + NEAR), full: room, wide: screen.right() - x }
+    Place { x, w, edge: if below { below_edge } else { above_edge }, below, room: room.min((CARD.1 * z).round() + FAR + NEAR), full: room, wide: screen.right() - x, tail: None }
+}
+
+/// Where the peek goes for a bot's face on the desktop (DesktopBot.tsx): under the face, or over it
+/// where there's too little room under it and more over it, `FACE_GAP` from it, with the face
+/// `FACE_IN` in from the card's end, the card going toward the middle of the screen as the face's
+/// bubble of asks does; kept on the screen. Its tail points at the face's middle, as near as the
+/// card's straight edge lets it where the screen's edge has moved the card. At a `zoom` (a percent)
+/// it's as much wider and may be as much taller, as under the bar.
+pub fn from_face(face: Rect, screen: Rect, zoom: u32) -> Place {
+    let z = crate::zoom::factor(zoom);
+    let w = (CARD.0 * z + 2.0 * MARGIN).min(screen.w).round();
+    let (cx, _) = face.center();
+    let toward_left = cx > screen.x + screen.w / 2.0;
+    let x = if toward_left { cx + FACE_IN + MARGIN - w } else { cx - FACE_IN - MARGIN };
+    let x = x.min(screen.right() - w).max(screen.x).round();
+    // The window's edge is `TAIL` past the card's, which is `FACE_GAP` from the face.
+    let below_edge = face.y - FACE_GAP + TAIL;
+    let above_edge = face.top() + FACE_GAP - TAIL;
+    let room_below = below_edge - screen.y;
+    let room_above = screen.top() - above_edge;
+    let below = room_below >= MIN_ROOM || room_below >= room_above;
+    let room = if below { room_below } else { room_above };
+    let tail = (cx - x).min(w - MARGIN - TAIL_END).max(MARGIN + TAIL_END).round();
+    Place { x, w, edge: if below { below_edge } else { above_edge }, below, room: room.min((CARD.1 * z).round() + FAR + TAIL), full: room, wide: screen.right() - x, tail: Some(tail) }
 }
 
 /// Where the peek goes for a row in a window it would cover if it hung from it: a session in the
@@ -159,7 +198,7 @@ pub fn beside(row: Rect, screen: Rect, zoom: u32) -> Place {
     // Hanging from its top edge, the card's top is `NEAR` under the window's.
     let edge = (row.top() + NEAR).max(screen.y + tallest.min(screen.h)).min(screen.top());
     let full = edge - screen.y;
-    Place { x: x.round(), w, edge, below: true, room: full.min(tallest), full, wide: screen.right() - x.round() }
+    Place { x: x.round(), w, edge, below: true, room: full.min(tallest), full, wide: screen.right() - x.round(), tail: None }
 }
 
 /// Where the peek goes for a row with no room beside it: under the row, its window's top at the
@@ -172,7 +211,7 @@ fn across(row: Rect, screen: Rect, w: f64, tallest: f64) -> Place {
     let (cx, _) = row.center();
     let x = (cx - w / 2.0).min(screen.right() - w).max(screen.x).round();
     let (edge, full) = if below { (row.y, under) } else { (row.top(), over) };
-    Place { x, w, edge, below, room: full.min(tallest), full, wide: screen.right() - x }
+    Place { x, w, edge, below, room: full.min(tallest), full, wide: screen.right() - x, tail: None }
 }
 
 /// The peek's frame dragged by its header: moved as far as the pointer has gone since the drag
@@ -217,6 +256,10 @@ pub(crate) struct Opening {
     room: f64,
     /// Under the bar, so the card sits at the window's top; over it, at its bottom.
     below: bool,
+    /// Opened from a bot's face: where the card's tail points at it, across the window from its
+    /// left edge, on the side toward the bar's place (`from_face`).
+    #[cfg_attr(test, ts(optional = nullable))]
+    tail: Option<f64>,
     /// It takes the keyboard as it shows (Reply here in the pill's menu), not on a click.
     focus: bool,
     /// Its name is ready to change (Rename in the pill's menu).
@@ -249,6 +292,8 @@ struct Inner {
     /// The pill is a row in this window, which it opens beside (`beside`), not the bar or a card
     /// it hangs from: the window's label.
     beside: Option<String>,
+    /// The pill is a bot's face on the desktop, which it opens under or over (`from_face`).
+    face: bool,
     place: Option<Place>,
     opens: u64,
     /// The open the page hasn't answered yet.
@@ -314,12 +359,12 @@ pub fn target_entry(board: &crate::model::Board, lane: Lane, session: Session) -
 /// a window the peek opens beside (the main window's PR and todo panels), measured from its inside.
 /// Without a pill it opens where it last was. A hover doesn't take the peek from a session you're
 /// typing to. On the main thread.
-pub fn open(app: &AppHandle, target: Target, pill: Option<(Rect, PageRect)>, beside: Option<String>, focus: bool, rename: bool) -> Result<()> {
+pub fn open(app: &AppHandle, target: Target, pill: Option<(Rect, PageRect)>, beside: Option<String>, face: bool, focus: bool, rename: bool) -> Result<()> {
     let Some(state) = app.try_state::<Peek>() else { return Ok(()) };
     let bar = crate::bar::frame(app);
     let pill = pill.map(|(host, p)| (host, p.to_screen(host)));
     let key = target.session.key.clone();
-    let (id, room, below, beside) = {
+    let (id, room, below, tail, beside) = {
         let mut s = state.inner.lock().map_err(|_| anyhow!("The peek is unavailable."))?;
         let same = s.key.as_deref() == Some(key.as_str());
         // Nor from one you're dragging, whose pointer may cross other pills on its way.
@@ -330,6 +375,7 @@ pub fn open(app: &AppHandle, target: Target, pill: Option<(Rect, PageRect)>, bes
             s.host = Some(host);
             s.pill = Some(p);
             s.beside = beside;
+            s.face = face;
         }
         if s.visible && same && !focus {
             s.away_since = None;
@@ -343,7 +389,13 @@ pub fn open(app: &AppHandle, target: Target, pill: Option<(Rect, PageRect)>, bes
         // goes by the shape (`bar::peek_frame`).
         let by = if host.is_some() && host == bar { crate::bar::peek_frame(app) } else { host };
         if let (Some(h), Some(a), Some(sc)) = (by, anchor, screen) {
-            s.place = Some(if s.beside.is_some() { self::beside(a, sc, target.zoom) } else { place(h, a, sc, target.zoom) });
+            s.place = Some(if s.beside.is_some() {
+                self::beside(a, sc, target.zoom)
+            } else if s.face {
+                from_face(a, sc, target.zoom)
+            } else {
+                place(h, a, sc, target.zoom)
+            });
         }
         s.opens += 1;
         s.waiting = Some(s.opens);
@@ -352,10 +404,10 @@ pub fn open(app: &AppHandle, target: Target, pill: Option<(Rect, PageRect)>, bes
         s.away_since = None;
         s.sized = false;
         s.drag = None;
-        (s.opens, s.place.map_or(MAX_HEIGHT, |p| p.room), s.place.is_none_or(|p| p.below), s.beside.clone())
+        (s.opens, s.place.map_or(MAX_HEIGHT, |p| p.room), s.place.is_none_or(|p| p.below), s.place.and_then(|p| p.tail), s.beside.clone())
     };
     let Target { lane, session, terminal, apps, theme, zoom, find } = target;
-    let _ = app.emit_to(LABEL, "peek-open", Opening { id, lane, session, terminal, apps, theme, zoom, room, below, focus, rename, find, beside, perf_log: crate::perf::enabled() });
+    let _ = app.emit_to(LABEL, "peek-open", Opening { id, lane, session, terminal, apps, theme, zoom, room, below, tail, focus, rename, find, beside, perf_log: crate::perf::enabled() });
     // A page that doesn't answer doesn't keep the peek from showing.
     let handle = app.clone();
     std::thread::spawn(move || {
@@ -696,6 +748,45 @@ mod tests {
         assert_eq!(p.frame(300.0).w, p.w);
         // Never wider than the screen.
         assert_eq!(place(bar, pill, Rect { w: 500.0, ..SCREEN }, 200).w, 500.0);
+    }
+
+    #[test]
+    fn opens_under_a_bots_face_toward_the_screens_middle_pointing_at_it() {
+        // A face on the left half, high up: the card hangs under it going right, the face over the
+        // start of its header.
+        let p = from_face(r(300.0, 760.0, 48.0, 48.0), SCREEN, 100);
+        assert!(p.below);
+        assert_eq!(p.x, 324.0 - FACE_IN - MARGIN);
+        assert_eq!(p.tail, Some(FACE_IN + MARGIN));
+        // The card's top is `FACE_GAP` under the face, and the window's `TAIL` over that.
+        assert_eq!(p.edge, 760.0 - FACE_GAP + TAIL);
+        assert_eq!(p.frame(300.0).top(), p.edge);
+        assert_eq!(p.room, MAX_HEIGHT - NEAR + TAIL);
+        // On the right half it goes left, the face as far in from its right end.
+        let p = from_face(r(1100.0, 760.0, 48.0, 48.0), SCREEN, 100);
+        assert_eq!(p.x + p.w, 1124.0 + FACE_IN + MARGIN);
+        assert_eq!(p.tail, Some(p.w - FACE_IN - MARGIN));
+        // The peek opened any other way has no tail.
+        assert_eq!(place(r(500.0, 800.0, 600.0, 56.0), r(600.0, 817.0, 120.0, 22.0), SCREEN, 100).tail, None);
+    }
+
+    #[test]
+    fn opens_over_a_bots_face_low_on_the_screen() {
+        let p = from_face(r(300.0, 100.0, 48.0, 48.0), SCREEN, 100);
+        assert!(!p.below);
+        assert_eq!(p.edge, 148.0 + FACE_GAP - TAIL);
+        // It stands on its bottom edge, over the face.
+        assert_eq!(p.frame(300.0).y, p.edge);
+    }
+
+    #[test]
+    fn a_face_by_the_screens_edge_moves_the_card_and_its_tail_stays_on_the_straight_edge() {
+        let p = from_face(r(0.0, 760.0, 48.0, 48.0), SCREEN, 100);
+        assert_eq!(p.x, 0.0);
+        assert_eq!(p.tail, Some(MARGIN + TAIL_END));
+        let p = from_face(r(1452.0, 760.0, 48.0, 48.0), SCREEN, 100);
+        assert_eq!(p.x, 1500.0 - WIDTH);
+        assert_eq!(p.tail, Some(WIDTH - MARGIN - TAIL_END));
     }
 
     #[test]

@@ -6,7 +6,7 @@ import { CLICK_WAIT_MS } from '../bar';
 import { botAskDraftKey } from '../botConversation';
 import { writeDraft, writtenAnswers } from '../drafts';
 import * as fx from '../testing/fixtures';
-import type { BotAsk, BotItem, DesktopFeed, Session } from '../types';
+import type { BotAsk, BotItem, DesktopFeed, PeekShown, Session } from '../types';
 import { bubbleWay, DesktopBot, FACE, type Room } from './DesktopBot';
 
 const NOW = fx.NOW;
@@ -63,7 +63,7 @@ function mount(feed: DesktopFeed) {
   }
   host = document.body.appendChild(document.createElement('div'));
   root = createRoot(host);
-  const render = (f: DesktopFeed) => act(() => root!.render(<DesktopBot feed={f} lanes={f.lanes} now={NOW} peeked={{ key: null, engaged: false }} onDesktop={new Set()} />));
+  const render = (f: DesktopFeed, peeked: PeekShown = { key: null, engaged: false }) => act(() => root!.render(<DesktopBot feed={f} lanes={f.lanes} now={NOW} peeked={peeked} onDesktop={new Set()} />));
   render(feed);
   return { render, el: host };
 }
@@ -203,7 +203,11 @@ describe('a bot on the desktop', () => {
     act(() => vi.advanceTimersByTime(CLICK_WAIT_MS));
     vi.useRealTimers();
     await settle();
-    expect(engine.sent('peek_open').map((a) => a.key)).toEqual([S1]);
+    // From the face, which its tail points at, ready to type into (peek.rs `from_face`).
+    expect(engine.sent('peek_open').map((a) => [a.key, a.face, a.focus])).toEqual([[S1, true, true]]);
+    // Its peek up, the face isn't marked: the tail says which it is.
+    render(feedOf(botItem()), { key: S1, engaged: true });
+    expect(face(el).className).toBe('ca-deskbot-face');
     vi.useFakeTimers();
     render(feedOf(botItem({ session: undefined })));
     act(() => face(el).click());

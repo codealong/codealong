@@ -53,7 +53,7 @@
       })
       .then(function () {
         var p = last('peek_open');
-        check('Write… opens its session’s peek beside the face, for your own words', p && p.key === session && p.pill && p.pill.w === 48, JSON.stringify(p));
+        check('Write… opens its session’s peek from the face, for your own words', p && p.key === session && p.face === true && p.pill && p.pill.w === 48, JSON.stringify(p));
         click(all('.ca-question-choice', q('.ca-deskbot-bubble'))[1]);
         // Once the page has drawn the pick, Answer is on.
         return wait(100);
@@ -88,7 +88,7 @@
       })
       .then(function (opened) {
         var p = last('peek_open');
-        check('a click on the face shows its session in the peek', calls('peek_open').length === opened + 1 && p.key === session && p.focus === true, JSON.stringify(p));
+        check('a click on the face shows its session in the peek, its tail at the face', calls('peek_open').length === opened + 1 && p.key === session && p.focus === true && p.face === true, JSON.stringify(p));
         return menuOf(q('.ca-deskbot-face'));
       })
       .then(function (labels) {

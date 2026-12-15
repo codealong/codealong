@@ -5,14 +5,15 @@
 // bubble over it (under it, where there's no room above), the same tray the bot's box has
 // (BotAsk.tsx `BotAskOver`), answered with a click: the card never takes the keyboard, so Write…
 // takes your own words to the peek. The card follows the bot across its sessions. A click on the
-// face shows its session in the peek beside it, a double-click opens it where it lives (the bot in
-// the main window while it has none), dragging moves it, and its right-click menu is the bot's
-// (bots.ts `botMenu`). Its window keeps the face where it is as the bubble opens and closes
-// (desktop.rs `fitted`).
+// face shows its session in the peek under it (over it, low on the screen), the face staying where
+// it is and the card's tail pointing at it (peek.rs `from_face`); a double-click opens it where it
+// lives (the bot in the main window while it has none), dragging moves it, and its right-click
+// menu is the bot's (bots.ts `botMenu`). Its window keeps the face where it is as the bubble opens
+// and closes (desktop.rs `fitted`).
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { fitDesktop, peekHide, peekOpen, showMain, unpinFromDesktop, type PillRect } from '../api';
+import { fitDesktop, peekFromFace, peekHide, showMain, unpinFromDesktop, type PillRect } from '../api';
 import { CLICK_WAIT_MS } from '../bar';
 import { botBadge, botMenu, noSessionWords } from '../bots';
 import { showContextMenu, type MenuSpec } from '../contextMenu';
@@ -193,13 +194,13 @@ export function DesktopBot({ feed, lanes, now, peeked, onDesktop }: DesktopBotPr
   const show = () => {
     if (bot) showMain({ kind: 'bot', id: bot.id }).catch(fail);
   };
-  /** Shows its session in the peek beside the face, ready to answer; clicked again (`toggle`),
-   *  puts it away. With none, the bot in Codealong. */
+  /** Shows its session in the peek, its tail at the face, ready to answer; clicked again
+   *  (`toggle`), puts it away. With none, the bot in Codealong. */
   const peek = (toggle: boolean) => {
     const el = face.current;
     if (!own || !el) return show();
     if (toggle && peeked.key === own.session.key) void peekHide();
-    else peekOpen(own.session.key, rectOf(el), true).catch(fail);
+    else peekFromFace(own.session.key, rectOf(el)).catch(fail);
   };
   /** Where it lives: its session's terminal or app, or Codealong. */
   const open = () => {
@@ -243,7 +244,6 @@ export function DesktopBot({ feed, lanes, now, peeked, onDesktop }: DesktopBotPr
     }, CLICK_WAIT_MS);
   };
 
-  const ringed = !!own && peeked.key === own.session.key;
   return (
     <div ref={root} className={cx('ca-deskbot', way.up ? 'is-up' : 'is-down', way.left ? 'is-left' : 'is-right')} onContextMenu={onContextMenu}>
       {bot && asking && (
@@ -253,7 +253,7 @@ export function DesktopBot({ feed, lanes, now, peeked, onDesktop }: DesktopBotPr
       )}
       <div
         ref={face}
-        className={cx('ca-deskbot-face', !(bot?.face?.picture || bot?.face?.emoji) && 'is-plain', ringed && 'is-peeked', !bot && 'is-gone')}
+        className={cx('ca-deskbot-face', !(bot?.face?.picture || bot?.face?.emoji) && 'is-plain', !bot && 'is-gone')}
         role="button"
         aria-label={bot ? `${bot.name}, ${STATUS_WORD[badge].toLowerCase()}` : (feed.title ?? 'A bot')}
         title={tooltip(bot, feed.title, own?.session, badge, now)}

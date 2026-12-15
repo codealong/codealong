@@ -4115,6 +4115,11 @@ room: number,
  */
 below: boolean, 
 /**
+ * Opened from a bot's face: where the card's tail points at it, across the window from its
+ * left edge, on the side toward the bar's place (`from_face`).
+ */
+tail?: number | null, 
+/**
  * It takes the keyboard as it shows (Reply here in the pill's menu), not on a click.
  */
 focus: boolean, 

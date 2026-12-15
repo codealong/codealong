@@ -354,4 +354,47 @@ describe('Peek kept window archived session lookup', () => {
     expect(engine.sent('peek_open')[0]).toMatchObject({ key: copy.key });
     expect(engine.sent('peek_hide')).toHaveLength(0);
   });
+
+  it('points its tail at the bot’s face it opened from, in the room kept for it, until it’s dragged away', async () => {
+    const s = makeSession({ key: 'claude:claude:bot-face', title: 'Security obligations', live: true, emblem: { emoji: '🛡️', name: 'Security obligations' } });
+    const lane = makeLane({ id: '/p/northwind', project: 'Northwind', sessions: [s] });
+    const board = makeBoard({ lanes: [lane], rev: 1 });
+    engine.answer('get_board', () => board);
+    engine.answer('session_page', () => ({ items: [], before: null, after: 0, key: s.key }));
+    for (const cmd of ['session_pending', 'side_get', 'peek_ready', 'peek_fit', 'peek_drag', 'peek_focus']) engine.answer(cmd, () => null);
+    engine.answer('side_past', () => []);
+    engine.answer('desktop_pins', () => []);
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Peek />));
+    await settle();
+    const opening = { lane, session: s, terminal: 'Ghostty', apps: board.apps, theme: 'system', zoom: 100, room: 600, focus: true, rename: false };
+    const peekRoot = () => document.querySelector<HTMLElement>('.ca-peek-root')!;
+    const tail = () => document.querySelector<HTMLElement>('.ca-peek-tail');
+
+    act(() => engine.emit('peek-open', { ...opening, id: 1, below: true, tail: 64 }));
+    await settle();
+    expect(tail()?.style.left).toBe('64px');
+    // The room toward the face is the tail's, and the header leaves out the picture the face shows.
+    expect(peekRoot().style.padding).toBe('12px 20px 32px');
+    expect(peekRoot().classList.contains('is-from-face')).toBe(true);
+    // Over the face, its tail is at its foot, in the room there.
+    act(() => engine.emit('peek-open', { ...opening, id: 2, below: false, tail: 400 }));
+    await settle();
+    expect(tail()?.style.left).toBe('400px');
+    expect(peekRoot().style.padding).toBe('32px 20px 12px');
+    // Dragged by its header, it's going somewhere else: the tail goes.
+    const head = document.querySelector<HTMLElement>('.ca-sessinsp-head')!;
+    const pointer = (type: string, x: number) => new MouseEvent(type, { bubbles: true, button: 0, buttons: 1, screenX: x, screenY: 100 });
+    act(() => void head.dispatchEvent(pointer('pointerdown', 100)));
+    act(() => void head.dispatchEvent(pointer('pointermove', 140)));
+    await settle();
+    expect(engine.sent('peek_drag')).toHaveLength(1);
+    expect(tail()).toBeNull();
+    // Opened any other way, it has none, and the room toward the bar is as ever.
+    act(() => engine.emit('peek-open', { ...opening, id: 3, below: true }));
+    await settle();
+    expect(tail()).toBeNull();
+    expect(peekRoot().style.padding).toBe('8px 20px 32px');
+    expect(peekRoot().classList.contains('is-from-face')).toBe(false);
+  });
 });

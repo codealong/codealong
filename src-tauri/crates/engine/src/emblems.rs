@@ -10,8 +10,9 @@
 //!   thing it picks for what the session works on, told what the sessions beside it show so it
 //!   picks something else, and drawn as `[emblems] prompt` says (`draw_prompt`). The picture is
 //!   cut to the thing, a plain white background made clear, and kept small (`shrink`) as a kept
-//!   image, which the windows load and other devices ask for. One at a time: each takes a minute
-//!   or so and an image turn of the account's usage.
+//!   image, which the windows load and other devices ask for: `PICTURE_PX` a side, or for a bot's
+//!   face, which shows bigger, `FACE_PX` (`side_of`). One at a time: each takes a minute or so and
+//!   an image turn of the account's usage.
 //!
 //! What a session is given is kept for its life (emblems.json), whatever its title becomes, and
 //! the newest sessions are given theirs first. A helper shows the emblem of the session it works
@@ -318,7 +319,11 @@ pub const DRAWN_STYLE: &str = "Flat colors and a bold, simple shape with a dark 
 
 /// How many pixels a side a kept picture is: twice the 20 points of a session header's emblem,
 /// for a Retina screen, with room to spare.
-const PICTURE_PX: usize = 64;
+pub const PICTURE_PX: usize = 64;
+/// And a bot's face, which shows at 48 points on the desktop (DesktopBot.tsx): sharp on a Retina
+/// screen there and bigger, in a few tens of kilobytes. One kept at 64 before stays so until it's
+/// drawn or given again: the drawing it was made from isn't kept.
+pub const FACE_PX: usize = 256;
 
 /// The largest picture file read for an emblem (`picture_file`), and the most pixels a side of
 /// any picture decoded: what's held while it's made small is four bytes a pixel.
@@ -433,6 +438,16 @@ pub fn schedule_key(id: &str) -> String {
 /// A bot's key among the sessions' in emblems.json, which keeps its picture.
 pub fn bot_key(id: &str) -> String {
     format!("{BOT}{id}")
+}
+
+/// How many pixels a side the picture kept under `key` is: a bot's face `FACE_PX`, any other
+/// emblem `PICTURE_PX`.
+pub fn side_of(key: &str) -> usize {
+    if key.starts_with(BOT) {
+        FACE_PX
+    } else {
+        PICTURE_PX
+    }
 }
 
 /// A bot, as the emblems go by it (`Store::bots`).
@@ -703,13 +718,13 @@ fn ranked_for_bot(ranking: &[(String, f64)], taken: &[String]) -> Vec<String> {
     free.into_iter().chain(worn).map(str::to_string).collect()
 }
 
-/// Has `account` draw what `prompt` asks, in `cwd`: the kept picture's name (`<hash>.png`) and
-/// what it shows, as the account said.
-pub fn draw(account: &AccountCfg, cwd: &Path, prompt: &str) -> Result<(String, String)> {
+/// Has `account` draw what `prompt` asks, in `cwd`, kept `side` pixels a side (`side_of`): the
+/// kept picture's name (`<hash>.png`) and what it shows, as the account said.
+pub fn draw(account: &AccountCfg, cwd: &Path, prompt: &str, side: usize) -> Result<(String, String)> {
     let adapter = crate::harness::of(account).ok_or_else(|| anyhow!("{} isn't an account Codealong knows how to run.", account.name))?;
     std::fs::create_dir_all(cwd).with_context(|| format!("making {}", cwd.display()))?;
     let drawn = adapter.draw(&crate::harness::Ctx { account }, cwd, prompt)?;
-    let picture = keep(&shrink(&drawn.image)?).with_context(|| format!("Codealong couldn't keep the picture {} drew", account.name))?;
+    let picture = keep(&shrink(&drawn.image, side)?).with_context(|| format!("Codealong couldn't keep the picture {} drew", account.name))?;
     Ok((picture, name_of(&drawn.said)))
 }
 
@@ -722,7 +737,7 @@ fn keep(small: &[u8]) -> Result<String> {
 /// `draw`, for a picture someone asked for and waits on (`codealong session emblem --draw`, Bot
 /// settings' Draw): one at a time, since each holds what asked for it for a minute or so and
 /// spends an image turn; another asked for meanwhile is turned down, saying so.
-pub fn draw_by_hand(account: &AccountCfg, prompt: &str) -> Result<(String, String)> {
+pub fn draw_by_hand(account: &AccountCfg, prompt: &str, side: usize) -> Result<(String, String)> {
     static BY_HAND: Mutex<()> = Mutex::new(());
     let _one = match BY_HAND.try_lock() {
         Ok(one) => one,
@@ -730,7 +745,7 @@ pub fn draw_by_hand(account: &AccountCfg, prompt: &str) -> Result<(String, Strin
         Err(TryLockError::Poisoned(p)) => p.into_inner(),
         Err(TryLockError::WouldBlock) => bail!("Another picture asked for is being drawn: try again once it's done, in a minute or so."),
     };
-    draw(account, &drawing_dir(), prompt)
+    draw(account, &drawing_dir(), prompt, side)
 }
 
 /// Where the account that draws runs: a folder of Codealong's own, with nothing in it to read.
@@ -753,20 +768,20 @@ fn name_of(said: &str) -> String {
 /* ---- Pictures ---- */
 
 /// A drawn picture made an emblem: a plain white background around the thing made clear, cut
-/// to a square around what's left with a little room, scaled down to `PICTURE_PX` by averaging,
-/// and written as a PNG.
-pub fn shrink(png_bytes: &[u8]) -> Result<Vec<u8>> {
+/// to a square around what's left with a little room, scaled down to `n` pixels a side
+/// (`side_of`) by averaging, and written as a PNG.
+pub fn shrink(png_bytes: &[u8], n: usize) -> Result<Vec<u8>> {
     let (w, h, mut px) = decode(png_bytes)?;
     clear_white(&mut px, w, h);
     let (x0, y0, side) = square_around(&px, w, h);
-    encode(&scale_down(&px, w, h, (x0, y0, side), PICTURE_PX), PICTURE_PX)
+    encode(&scale_down(&px, w, h, (x0, y0, side), n), n)
 }
 
 /// A picture given for an emblem by hand (`picture_file`), made one as a drawn one is (`shrink`):
 /// a plain white background around the thing made clear and the picture cut to it. One with
 /// nothing clear or white round it, a photo say, is cut to the square in its middle, rather than
-/// shrunk whole into a square with clear bands.
-pub fn given_picture(bytes: &[u8]) -> Result<Vec<u8>> {
+/// shrunk whole into a square with clear bands. Made `n` pixels a side (`side_of`).
+pub fn given_picture(bytes: &[u8], n: usize) -> Result<Vec<u8>> {
     let (w, h, mut px) = decode(bytes)?;
     clear_white(&mut px, w, h);
     let at = if px.chunks_exact(4).all(|p| p[3] == 255) {
@@ -775,7 +790,7 @@ pub fn given_picture(bytes: &[u8]) -> Result<Vec<u8>> {
     } else {
         square_around(&px, w, h)
     };
-    encode(&scale_down(&px, w, h, at, PICTURE_PX), PICTURE_PX)
+    encode(&scale_down(&px, w, h, at, n), n)
 }
 
 /// What a picture for an emblem may be, in words.
@@ -789,8 +804,8 @@ fn picture_kinds() -> &'static str {
 
 /// The picture in the file at `path`, made an emblem (`given_picture`), as the command reads it:
 /// a copy, never the path, held to `GIVEN_MAX_BYTES` and to what `decode` reads, and anything
-/// else refused in plain words.
-pub fn picture_file(path: &Path) -> Result<Vec<u8>> {
+/// else refused in plain words. Made `n` pixels a side (`side_of`).
+pub fn picture_file(path: &Path, n: usize) -> Result<Vec<u8>> {
     let shown = crate::util::tilde(path);
     let meta = std::fs::metadata(path).map_err(|_| anyhow!("There's no file at {shown}."))?;
     if meta.is_dir() {
@@ -808,13 +823,19 @@ pub fn picture_file(path: &Path) -> Result<Vec<u8>> {
     if !reads {
         bail!("{shown} isn't a picture Codealong reads: give {}.", picture_kinds());
     }
-    given_picture(&bytes).map_err(|e| anyhow!("{shown} didn't read as a picture ({e}). Give {}.", picture_kinds()))
+    given_picture(&bytes, n).map_err(|e| anyhow!("{shown} didn't read as a picture ({e}). Give {}.", picture_kinds()))
 }
 
 /// An emblem's picture as the command or another device sends it, made small already
 /// (`given_picture`): held to `GIVEN_PNG_MAX` and to a PNG of at most 256 pixels a side, read and
 /// written anew here, and kept as kept images are. Its kept name, `<hash>.png`.
 pub fn keep_given(png: &[u8]) -> Result<String> {
+    keep(&given_small(png)?)
+}
+
+/// What `keep_given` keeps of a picture: read and written anew, at the size it came at where
+/// that's an emblem's or a bot's face's (`side_of`), else made an emblem.
+fn given_small(png: &[u8]) -> Result<Vec<u8>> {
     if png.len() > GIVEN_PNG_MAX {
         bail!("That picture is too big for an emblem. `codealong session emblem --picture <file>` makes one small.");
     }
@@ -822,9 +843,12 @@ pub fn keep_given(png: &[u8]) -> Result<String> {
     if crate::attachments::image_kind(png) != Some("png") {
         bail!("An emblem's picture comes as a PNG.");
     }
-    let (w, h, px) = decode_within(png, 256)?;
-    let small = if (w, h) == (PICTURE_PX, PICTURE_PX) { encode(&px, PICTURE_PX)? } else { given_picture(png)? };
-    keep(&small)
+    let (w, h, px) = decode_within(png, FACE_PX as u32)?;
+    if w == h && (w == PICTURE_PX || w == FACE_PX) {
+        encode(&px, w)
+    } else {
+        given_picture(png, PICTURE_PX)
+    }
 }
 
 /// A picture of another format (an Antigravity drawing is a JPEG, antigravity/draw.rs) as a PNG,
@@ -1857,7 +1881,7 @@ mod tests {
     /// The white around the thing goes clear, the picture is cut to the thing and made small.
     #[test]
     fn shrinks_a_drawing_to_the_thing_on_clear() {
-        let small = shrink(&picture(400, 300, (100, 50, 300, 250))).unwrap();
+        let small = shrink(&picture(400, 300, (100, 50, 300, 250)), PICTURE_PX).unwrap();
         let (w, h, px) = decode(&small).unwrap();
         assert_eq!((w, h), (PICTURE_PX, PICTURE_PX));
         let at = |x: usize, y: usize| &px[(y * w + x) * 4..(y * w + x) * 4 + 4];
@@ -1867,10 +1891,18 @@ mod tests {
         let opaque = (0..PICTURE_PX).filter(|x| at(*x, PICTURE_PX / 2)[3] == 255).count();
         assert!((52..=60).contains(&opaque), "{opaque} of {PICTURE_PX} across");
         // A picture whose edge is mostly drawn on keeps its background, and its whole square.
-        let full = shrink(&picture(100, 100, (0, 0, 100, 70))).unwrap();
+        let full = shrink(&picture(100, 100, (0, 0, 100, 70)), PICTURE_PX).unwrap();
         let (_, _, px) = decode(&full).unwrap();
         assert_eq!(&px[px.len() - 4..], &[255, 255, 255, 255]);
-        assert!(shrink(b"not a png").is_err());
+        assert!(shrink(b"not a png", PICTURE_PX).is_err());
+        // A bot's face is kept bigger, for the desktop: the same thing, at `FACE_PX`.
+        let face = shrink(&picture(400, 300, (100, 50, 300, 250)), side_of(&bot_key("b-1"))).unwrap();
+        let (w, h, px) = decode(&face).unwrap();
+        assert_eq!((w, h), (FACE_PX, FACE_PX));
+        assert_eq!(&px[(FACE_PX / 2 * w + FACE_PX / 2) * 4..][..4], &[200, 20, 20, 255], "the middle is the thing");
+        assert_eq!(px[3], 0, "the corner is clear");
+        assert_eq!(side_of(&schedule_key("s-1")), PICTURE_PX);
+        assert_eq!(side_of("claude:claude:abc"), PICTURE_PX);
     }
 
     /// One given by hand shows whatever kind is on, emblems off too; nothing picked, drawn or taken
@@ -2006,14 +2038,14 @@ mod tests {
     /// photo that isn't square cut to its middle square rather than shrunk into clear bands.
     #[test]
     fn makes_a_given_picture_an_emblem() {
-        let (w, h, px) = decode(&given_picture(&photo(300, 100)).unwrap()).unwrap();
+        let (w, h, px) = decode(&given_picture(&photo(300, 100), PICTURE_PX).unwrap()).unwrap();
         assert_eq!((w, h), (PICTURE_PX, PICTURE_PX));
         assert!(px.chunks_exact(4).all(|p| p[3] == 255), "no clear bands");
         let at = |x: usize| &px[(PICTURE_PX / 2 * w + x) * 4..(PICTURE_PX / 2 * w + x) * 4 + 3];
         assert_eq!((at(2), at(PICTURE_PX - 3)), (&[20u8, 90, 200][..], &[30u8, 160, 60][..]), "its middle, both halves");
-        let (_, _, px) = decode(&given_picture(&picture(400, 300, (100, 50, 300, 250))).unwrap()).unwrap();
+        let (_, _, px) = decode(&given_picture(&picture(400, 300, (100, 50, 300, 250)), PICTURE_PX).unwrap()).unwrap();
         assert_eq!(px[3], 0, "the white round it made clear");
-        assert!(given_picture(b"not a picture").is_err());
+        assert!(given_picture(b"not a picture", PICTURE_PX).is_err());
     }
 
     /// A picture file is read whole only when it's one Codealong reads and not too big, and a
@@ -2022,7 +2054,7 @@ mod tests {
     fn refuses_what_isnt_a_picture_it_reads() {
         let dir = std::env::temp_dir().join(format!("codealong-emblem-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let said = |p: &Path| picture_file(p).err().map(|e| e.to_string()).unwrap_or_default();
+        let said = |p: &Path| picture_file(p, PICTURE_PX).err().map(|e| e.to_string()).unwrap_or_default();
         assert!(said(&dir.join("none.png")).contains("There's no file"));
         assert!(said(&dir).contains("is a folder"));
         std::fs::write(dir.join("notes.txt"), "hello").unwrap();
@@ -2031,12 +2063,18 @@ mod tests {
         big.set_len(GIVEN_MAX_BYTES + 1).unwrap();
         assert!(said(&dir.join("big.png")).contains("over 20 MB"));
         std::fs::write(dir.join("ok.png"), picture(120, 80, (10, 10, 60, 60))).unwrap();
-        assert_eq!(decode(&picture_file(&dir.join("ok.png")).unwrap()).unwrap().0, PICTURE_PX);
+        assert_eq!(decode(&picture_file(&dir.join("ok.png"), PICTURE_PX).unwrap()).unwrap().0, PICTURE_PX);
         let _ = std::fs::remove_dir_all(&dir);
         // What another device sends: a PNG, small, never another format, nor a big one.
         assert!(keep_given(&vec![0x89; GIVEN_PNG_MAX + 1]).unwrap_err().to_string().contains("too big"));
         assert!(keep_given(b"\xff\xd8\xff\xe0 a jpeg").unwrap_err().to_string().contains("comes as a PNG"));
         assert!(keep_given(&photo(300, 300)).unwrap_err().to_string().contains("at most 256 a side"));
+        // A bot's face given from a file is kept at its size, as it came, not made an emblem's.
+        let made = |n: usize| decode(&given_small(&given_picture(&picture(400, 300, (100, 50, 300, 250)), n).unwrap()).unwrap()).unwrap().0;
+        assert_eq!(made(FACE_PX), FACE_PX);
+        assert_eq!(made(PICTURE_PX), PICTURE_PX);
+        // Any other size is made an emblem.
+        assert_eq!(decode(&given_small(&picture(120, 80, (10, 10, 60, 60))).unwrap()).unwrap().0, PICTURE_PX);
     }
 
     /// emblems.json from before, icons on colors, reads: as nothing to show, given again.
@@ -2061,7 +2099,7 @@ mod tests {
         let started = std::time::Instant::now();
         let drawn = crate::harness::of(&account).unwrap().draw(&crate::harness::Ctx { account: &account }, &cwd, &draw_prompt(&s, &["dinosaur".into()], "")).unwrap();
         let out = cwd.join("emblem.png");
-        std::fs::write(&out, shrink(&drawn.image).unwrap()).unwrap();
+        std::fs::write(&out, shrink(&drawn.image, PICTURE_PX).unwrap()).unwrap();
         println!("Drew “{}” in {:?}: {}", name_of(&drawn.said), started.elapsed(), out.display());
     }
 

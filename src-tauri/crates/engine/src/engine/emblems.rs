@@ -130,11 +130,12 @@ impl Engine {
         };
         let prompt = crate::emblems::draw_prompt(subject, &self.emblems.taken(&key, config::EmblemKind::Drawn), &self.cfg.emblems.prompt);
         self.emblems.start_drawing(key.clone(), now_ms());
+        let side = crate::emblems::side_of(&key);
         let tx = self.tx.clone();
         // `on_emblem_drawn` hears that it's over however it ends, so the next one can start.
         throttle::background(
             "codealong-emblem",
-            move || crate::emblems::draw(&account, &crate::emblems::drawing_dir(), &prompt).map_err(crate::util::words),
+            move || crate::emblems::draw(&account, &crate::emblems::drawing_dir(), &prompt, side).map_err(crate::util::words),
             move |drawn| {
                 let _ = tx.send(Msg::EmblemDrawn(key, drawn.unwrap_or_else(|| Err("The drawing stopped partway.".into()))));
             },
@@ -192,7 +193,7 @@ impl Engine {
         let tx = self.tx.clone();
         throttle::background(
             "codealong-emblem-by-hand",
-            move || crate::emblems::draw_by_hand(&account, &prompt).map_err(crate::util::words),
+            move || crate::emblems::draw_by_hand(&account, &prompt, crate::emblems::PICTURE_PX).map_err(crate::util::words),
             move |drawn| {
                 let _ = tx.send(Msg::GivenDrawn(key, words, drawn.unwrap_or_else(|| Err("The drawing stopped partway.".into())), reply));
             },

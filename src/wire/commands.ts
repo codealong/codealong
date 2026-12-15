@@ -251,7 +251,7 @@ export interface AppCommands {
   peek_fit: { args: { height: number }; result: void };
   peek_focus: { args: Record<string, never>; result: void };
   peek_hide: { args: Record<string, never>; result: void };
-  peek_open: { args: { key: string; pill?: PageRect | null; beside?: boolean | null; focus?: boolean | null; rename?: boolean | null; find?: string | null }; result: void };
+  peek_open: { args: { key: string; pill?: PageRect | null; beside?: boolean | null; face?: boolean | null; focus?: boolean | null; rename?: boolean | null; find?: string | null }; result: void };
   peek_ready: { args: { id: number; height: number }; result: void };
   peek_resize: { args: { width: number; height: number }; result: void };
   perf_mark: { args: { line: string }; result: void };

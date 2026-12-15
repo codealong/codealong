@@ -1440,7 +1440,7 @@ calls! {
         // Apart from the other bots' pictures.
         let taken: Vec<String> = board.bots.iter().filter(|i| i.bot.id != bot.id).filter_map(|i| i.face.as_ref().filter(|f| f.picture.is_some()).map(|f| f.name.clone())).collect();
         let prompt = crate::emblems::bot_face_prompt(&bot, &taken, &cfg.emblems.prompt, ask.as_deref());
-        let (picture, name) = crate::emblems::draw_by_hand(&account, &prompt).map_err(words)?;
+        let (picture, name) = crate::emblems::draw_by_hand(&account, &prompt, crate::emblems::FACE_PX).map_err(words)?;
         Ok(crate::emblems::DrawnFace { picture, name, asked: crate::emblems::bot_face_words(&bot, ask.as_deref()) })
     }
 
