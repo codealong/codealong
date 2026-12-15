@@ -67,7 +67,7 @@ pub(super) fn seed(path: &str, branch: &str) -> LaneSeed {
     }
 }
 
-pub(super) fn pr(state: PrState, failed: u32) -> PrRaw {
+pub(crate) fn pr(state: PrState, failed: u32) -> PrRaw {
     PrRaw {
         number: 1037,
         title: "Let the agent add and caption project photos".into(),
