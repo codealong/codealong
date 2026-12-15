@@ -45,6 +45,11 @@
   views.Northwind.messages[0].author = 'maya';
   views.Kestrel.messages[1].author = 'maya';
   views.Kestrel.messages[3].author = 'maya';
+  // A team can arrive from a linked computer before its first local checkout.
+  window.addTeamWithoutCheckout = function () {
+    views.Orchard = team('unlisted', 'orchard/web', 'Review report',
+      [post('first', channel, 'Ready before checkout', 3)], ['first']);
+  };
   window.inboxWrites = [];
   window.inboxReads = [];
   mockInvoke({
@@ -64,6 +69,7 @@
         return null;
       }
       if (args.room !== view.room) throw Error('Wrong room');
+      if (c.kind === 'channel' && view.channels.includes(c.name)) return Promise.reject('Channel already exists');
       if (c.kind === 'seen') view.unread = view.unread.filter(function (id) {return !c.ids.includes(id);});
       if (c.kind === 'direct' || c.kind === 'post') view.messages.push({id:'sent', author:'me', at:Date.now(), post:c.post});
       return null;

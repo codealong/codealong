@@ -89,6 +89,17 @@
   await waitFor('.ca-team-destinations');
   check('explicit destinations by project', all('.ca-team-destinations').length === 2);
   button('Close', '.ca-team-picker').click();
+  button('New channel in Northwind').click();
+  enter(await waitFor('.ca-team-picker input[aria-label="New channel"]'), 'general');
+  (await waitFor('.ca-team-picker button[type="submit"]:enabled')).click();
+  var error = await waitFor('.ca-team-picker [role="alert"]');
+  check('shows a failed action in the dialog', error.textContent.includes('Channel already exists'));
+  button('Close', '.ca-team-picker').click();
+  button('Inbox').click(); await results(2);
+  check('leaving the dialog clears the error', !q('.ca-team [role="alert"]'));
+  button('All').click(); await results(8);
+  var previousBadge = Number(button('Team').querySelector('.ca-nav-badge').textContent);
+  window.addTeamWithoutCheckout();
   button('Start or join a team').click();
   await waitFor('.ca-team-picker');
   check('only unshared projects available', !!button('Atlas', '.ca-team-picker') && !button('Northwind', '.ca-team-picker'));
@@ -101,6 +112,9 @@
     return w.project === 'Atlas' && w.room === null && w.change.kind === 'createReplicated';
   }) && !!button('Invite person', '.ca-team-settings'));
   button('Close', '.ca-team-settings').click();
+  await results(9);
+  check('an unchecked-out project still has a team', !!button('Orchard team settings') && row('Ready before checkout').textContent.includes('Orchard'));
+  check('its unread messages count in the Team badge', Number(button('Team').querySelector('.ca-nav-badge').textContent) === previousBadge + 1);
   q('.ca-side-config').click();
   (await waitFor(function () {return button('Projects');})).click();
   var card = await waitFor(function () {return all('.ca-ucard').find(function (c) {return c.querySelector('.ca-ucard-name')?.textContent === 'Northwind';});});

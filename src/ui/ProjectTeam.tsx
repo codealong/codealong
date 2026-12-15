@@ -93,9 +93,8 @@ export function ProjectTeam({ project, projects, bots, shown, show, homeOf, onSh
 interface Settings { project: string; tab: Tab }
 interface Overlay { picker: Picker; rooms: string[] }
 
-function useActions(feeds: ReturnType<typeof useTeamFeeds>, manage: (project: string) => void, leave: (room: string) => void) {
+function useActions(feeds: ReturnType<typeof useTeamFeeds>, manage: (project: string) => void, leave: (room: string) => void, error: (p: string, message: string) => void) {
   const [busy, setBusy] = useState(new Set<string>());
-  const [errors, setErrors] = useState(new Map<string, string>());
   const latest = useLatest(feeds);
   const change = (project: string, room: string | null): Change => async (action) => {
     const receipt = action.kind === 'seen';
@@ -103,7 +102,7 @@ function useActions(feeds: ReturnType<typeof useTeamFeeds>, manage: (project: st
     const notice = 'team-read-' + project;
     if (!receipt) {
       setBusy((s) => new Set(s).add(project));
-      setErrors((m) => new Map(m).set(project, ''));
+      error(project, '');
     }
     try {
       const data = await teamChange(project, room, action);
@@ -114,13 +113,13 @@ function useActions(feeds: ReturnType<typeof useTeamFeeds>, manage: (project: st
       return data;
     } catch (e) {
       if (receipt) reportNotice(failedNotice(notice, 'Team messages are still unread', 'Couldn’t mark them as read in ' + project, e));
-      else setErrors((m) => new Map(m).set(project, String(e)));
+      else error(project, String(e));
       return false;
     } finally {
       if (!receipt) setBusy((s) => { const next = new Set(s); next.delete(project); return next; });
     }
   };
-  return { change, busy, errors };
+  return { change, busy };
 }
 
 function Controller({ project: scope, projects, children, bots, draft, shown, show }: Props) {
@@ -140,7 +139,13 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   const covered = !!settings || !!overlay || adding;
   const feeds = useTeamFeeds(scope, names, shown, chosen, settings?.project, covered);
   const selected = all ? feeds.joined : names.filter((p) => p === scope);
-  const clear = () => { setOverlay(undefined); setSettings(undefined); setAdding(false); };
+  const [errors, setErrors] = useState(new Map<string, string>());
+  const clear = () => {
+    setErrors((m) => m.size ? new Map() : m);
+    setOverlay(undefined);
+    setSettings(undefined);
+    setAdding(false);
+  };
   useEffect(() => {
     clear();
     setPlace(undefined);
@@ -156,14 +161,14 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   const actions = useActions(feeds, manage, (room) => {
     drafts.forget(room);
     clear();
-  });
+  }, (p, text) => setErrors((m) => new Map(m).set(p, text)));
   function browse(next: TeamList) {
     clear();
     feeds.stopTyping();
     setPlace(null);
     setList(next);
   }
-  const error = (p: string) => actions.errors.get(p) || feeds.feeds.get(p)?.error || feeds.feeds.get(p)?.view?.error || '';
+  const error = (p: string) => [errors.get(p), feeds.feeds.get(p)?.error || feeds.feeds.get(p)?.view?.error].filter(Boolean).join(' · ');
   const pick = (picker: Picker, rooms: string[]) => setOverlay({picker, rooms});
 
   function roomFor(project: string, view: TeamView): RoomProps {
