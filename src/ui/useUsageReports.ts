@@ -118,7 +118,7 @@ export function useUsageReports(usage: Usage[], devices: DevicesView | null, pic
   // to another computer selection or keep a disconnected computer in the totals.
   const scope = JSON.stringify([picked, analyticsOn, machines.map((m) => [m.id, m.online])]);
   const last = useRef({ scope, combined });
-  const loading = !combined.report && combined.waiting.length > 0 && !combined.missing.length;
+  const loading = !combined.report && combined.waiting.length > 0;
   useEffect(() => {
     if (!loading || last.current.scope !== scope) last.current = { scope, combined };
   }, [loading, scope, combined]);
