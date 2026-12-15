@@ -1,7 +1,7 @@
 // Accounts, setup, config, updates, zoom, decision models, analytics, theme, and browser helpers.
 
 import type { ServerCommands } from '../wire/commands';
-import type { AccountCfg, AccountInfo, AgentsStatus, Analytics, AtLogin, ChromeProfile, ChromeSetupKind, Config, ConfigView, ExperimentReport, FolderLook, FoundAccount, JevReport, ResetUsed, SessionSpent, SetupView, StartPlace, Theme, TokenReport, Training, UpdateView } from '../types';
+import type { AccountCfg, AccountInfo, AgentsStatus, Analytics, AtLogin, ChromeProfile, ChromeSetupKind, Config, ConfigView, ExperimentReport, FolderLook, FoundAccount, JevReport, Pulse, PulseCard, ResetUsed, SessionSpent, SetupView, StartPlace, Theme, TokenReport, Training, UpdateView } from '../types';
 import type { ZoomStep } from '../zoom';
 import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
@@ -352,6 +352,19 @@ export async function experimentReport(experiment: string | null = null): Promis
 export async function tokenReport(days: number, account: string | null): Promise<TokenReport> {
   if (!inTauri) throw new Error('The token ledger needs the app.');
   return serverCall('token_report', { days, account });
+}
+
+/** The last couple of minutes' model calls on every account, for the heartbeat (pulse.rs).
+ *  Asking keeps the ledger reading calls as they're written, for a while. */
+export async function pulse(): Promise<Pulse> {
+  if (!inTauri) throw new Error('The heartbeat needs the app.');
+  return serverCall('pulse');
+}
+
+/** What the heartbeat's card says of the last hour and day (pulse.rs). */
+export async function pulseCard(): Promise<PulseCard> {
+  if (!inTauri) throw new Error('The heartbeat needs the app.');
+  return serverCall('pulse_card');
 }
 
 /** What one session used and cost, by model. */

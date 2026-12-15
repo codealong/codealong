@@ -5,8 +5,8 @@
 // dark (no line of the card's own), the panel's line between it and the board, and none when the
 // panel takes the window. Settings, Analytics and the GitHub link are
 // icons at the sidebar's foot, named for the keyboard and screen readers, with the theme switch
-// after them, and the rail the sidebar folds to has the three; the status bar ends with Refresh,
-// with no Accounts; a chip names a model's own limit only beside its others, and says how long
+// after them, and the rail the sidebar folds to has the three; the status bar ends with Refresh
+// and the heartbeat after it (pulse-check.js), with no Accounts; a chip names a model's own limit only beside its others, and says how long
 // until each limit resets, with a clock once it's over 70%, a flagged chip's card naming them all.
 // A click on the GitHub link opens Codealong's repo, and one on Analytics opens its window. While
 // the board is read there's no panel, and the board alone rounds all four corners. At the window's
@@ -123,7 +123,9 @@
 
     if (window.innerWidth <= 1000) narrow();
     var end = q('.ca-statusbar-end');
-    check('the status bar ends with Refresh', !!end.lastElementChild && end.lastElementChild.getAttribute('aria-label') === 'Refresh usage', end.lastElementChild && end.lastElementChild.outerHTML.slice(0, 120));
+    var corner = end.lastElementChild;
+    var before = corner && corner.previousElementSibling;
+    check('the status bar ends with Refresh and the heartbeat', !!corner && corner.classList.contains('ca-pulse') && !!before && before.getAttribute('aria-label') === 'Refresh usage', corner && corner.outerHTML.slice(0, 120));
     check('with no Accounts, Analytics, Settings or theme there', !end.querySelector('[aria-label="Accounts"], [aria-label="Analytics"], [aria-label="Settings"], .ca-theme'), end.innerHTML.slice(0, 200));
 
     // A model's own limit is named (its sparkle and name) only beside the chip's other limits.

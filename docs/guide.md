@@ -6173,6 +6173,28 @@ place: the others make way as it goes, Escape puts it back, and letting go moves
 Accounts lists them in that order too, and of two accounts equally good for Auto (without a
 routing group), it starts the one listed first.
 
+#### Heartbeat
+
+In the status bar's far corner, a line beats once for every model call on any of your accounts:
+each beat as tall as what the call wrote (a call that only asked for a tool is a blip, one that
+wrote a page reaches the top), in its account's color in the Analytics window. It shows the last
+twenty seconds, scrolling right to left a few seconds behind now, and lies flat while nothing asks
+a model anything. A click opens the Analytics window. Resting on it shows a card: its beats a
+minute (*Flatline* with none, and when the last was), the tokens written a second, the busiest
+minute of the last hour, the hour's calls, sessions, tokens and share of prompts read from cache,
+what the last hour and day would cost at API prices, the session writing the most in the last ten
+minutes (a click shows it), the hour's models, and for fun what that comes to: how many people
+typing flat out would keep up, how long a novel takes, and the last day's writing in copies of
+War and Peace (at about three words to four tokens).
+
+The beats are the calls the Analytics window counts, from the token ledger ([What sessions used
+and cost](#what-sessions-used-and-cost)). While the main window shows the heartbeat, the ledger
+reads the harnesses' records as they're written, so a call beats a few seconds after it's made; it
+asks nothing while the window is hidden, and once no window has asked for a while the ledger goes
+back to reading every minute. Calls a harness keeps in a database (OpenCode's) and the first calls
+of a session the ledger hasn't seen yet come in on that minute. With reduced motion on in macOS,
+the line moves only as each reading comes in, every couple of seconds.
+
 #### Training on what you send
 
 Each account's provider may be allowed to train its models on what the account sends. Codealong

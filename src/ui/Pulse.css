@@ -1,0 +1,83 @@
+/* The heartbeat in the far corner of the main window's status bar (Pulse.tsx): a line in the
+   bar's own quiet color that each model call beats on in its account's color, and the card over
+   it. A heartbeat that couldn't be read again is dimmed, as a usage chip's stale numbers are. */
+.ca-pulse {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+}
+.ca-pulse:hover {
+  background: var(--surface-hover);
+}
+.ca-pulse:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+.ca-pulse.is-stale {
+  opacity: 0.5;
+}
+.ca-pulse-trace {
+  display: block;
+  overflow: hidden;
+}
+.ca-pulse-base,
+.ca-pulse-beat {
+  fill: none;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ca-pulse-base {
+  stroke: var(--line-strong);
+}
+
+.ca-pulsecard-rate {
+  font: var(--type-heading);
+}
+.ca-pulsecard-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px var(--space-3);
+  margin: var(--space-1) 0 0;
+}
+.ca-pulsecard-rows dt {
+  color: var(--ink-3);
+}
+.ca-pulsecard-rows dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.ca-pulsecard-session {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  cursor: pointer;
+}
+.ca-pulsecard-session:hover {
+  text-decoration-color: currentColor;
+}
+.ca-pulsecard-aside {
+  color: var(--ink-3);
+}
+.ca-pulsecard-models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-2);
+}
+.ca-pulsecard-models code {
+  font: var(--type-code-sm);
+}
+.ca-pulsecard-foot {
+  margin-top: var(--space-2);
+}

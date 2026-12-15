@@ -321,6 +321,11 @@ impl Engine {
         if reload_config && self.reload() == Reload::Sessions {
             return;
         }
+        // While a window shows the heartbeat, the ledger reads the calls in what was written now,
+        // rather than on its minute (pulse.rs).
+        if !owned.is_empty() && crate::pulse::wanted(now_ms()) {
+            crate::ledger::nudge_files(owned.values().flatten().cloned().collect());
+        }
         let look = Self::look(&self.seen, &self.processes);
         let mut all = harness::Applied::default();
         let mut asked = Vec::new();

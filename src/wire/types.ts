@@ -953,6 +953,16 @@ order: number, };
 
 export type Bay = "needs" | "working" | "unread" | "review" | "idle" | "merged";
 
+export type Beat = { at: number, 
+/**
+ * The account it was made on, whose color it's drawn in.
+ */
+account: string, 
+/**
+ * The tokens it wrote, thinking included: how tall its beat is.
+ */
+output: number, };
+
 export type Board = { generatedAt: number, 
 /**
  * Which of the engine's published boards it is, counted from 1 at launch; 0 for one never
@@ -4752,6 +4762,75 @@ rerequest_after_fixes?: boolean,
 reviews_first?: boolean, };
 
 export type PullRequestsPatch = { nudge_by_default?: boolean | null, nudge_about?: NudgeAbout | null, triage_nudges?: boolean | null, nudge_bots?: Array<string> | null, rerequest_after_fixes?: boolean | null, reviews_first?: boolean | null, };
+
+export type Pulse = { 
+/**
+ * Oldest first.
+ */
+beats: Array<Beat>, 
+/**
+ * Calls in the last minute: its beats a minute.
+ */
+perMinute: number, 
+/**
+ * Tokens written a second, over the last minute.
+ */
+perSecond: number, 
+/**
+ * When the newest call there's any record of was made (none for an empty ledger): how long
+ * it's been flat.
+ */
+lastAt: number | null, 
+/**
+ * When the ledger last read records (0 before its first read).
+ */
+asOf: number, };
+
+export type PulseBusiest = { key: string, output: number, 
+/**
+ * Its title as the board has it (calls.rs `pulse_card`): none for one the board doesn't list,
+ * which the card leaves out.
+ */
+title?: string, };
+
+export type PulseCard = { hour: PulseSpan, 
+/**
+ * The last 24 hours.
+ */
+day: PulseSpan, 
+/**
+ * The busiest minute of the last hour, in tokens written a second.
+ */
+peakPerSecond: number, 
+/**
+ * The session that wrote the most in the last ten minutes, a subagent's calls its session's.
+ */
+busiest: PulseBusiest | null, 
+/**
+ * The models that wrote the most in the last hour, the most first.
+ */
+models: Array<PulseShare>, };
+
+export type PulseShare = { 
+/**
+ * A session's key, or a model's name.
+ */
+key: string, output: number, };
+
+export type PulseSpan = { calls: number, sessions: number, 
+/**
+ * Tokens written.
+ */
+output: number, 
+/**
+ * Every prompt's tokens, and how many of them were read from a cache.
+ */
+prompt: number, cacheRead: number, 
+/**
+ * What they'd cost at API prices (what a harness recorded, where it did), and the tokens no
+ * price was found for, which it leaves out.
+ */
+api: number, unpriced: number, };
 
 export type Question = { 
 /**
