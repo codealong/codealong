@@ -88,7 +88,8 @@ export function localFileAt(target: string): PathAt | null {
       line = Number(colon[2]);
     }
   }
-  if (!rest || rest.length > 1024) return null;
+  rest = unescaped(rest);
+  if (!rest || rest.length > 1024 || rest.includes('\n')) return null;
   if (win) return { path: rest, line };
   if (rest.startsWith('~/')) {
     const parts = rest.slice(2).split('/');
@@ -113,11 +114,23 @@ export function localImagePath(target: string): string | null {
     if (!parsed) return null;
     path = parsed.path;
   } else if ((trimmed.startsWith('/') && !trimmed.startsWith('//')) || /^[A-Za-z]:[\\/]/.test(trimmed)) {
-    path = trimmed;
+    path = unescaped(trimmed);
   } else {
     return null;
   }
   return mediaKind(path) === 'image' ? path : null;
+}
+
+/** A path written as a Markdown link's target, which is a URL: there a space, which a bare target
+ *  can't hold, is `%20` (`/Users/me/Library/Application%20Support/…`), and the file is the one
+ *  the escapes spell. A `%` that starts no escape (`50% off.png`) leaves the path as written. */
+function unescaped(path: string): string {
+  if (!path.includes('%')) return path;
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
 }
 
 /** The path a piece of code may be: full or under home, of two parts at least (`/release` is a
