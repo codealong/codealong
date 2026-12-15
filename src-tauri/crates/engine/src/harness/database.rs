@@ -36,7 +36,7 @@ pub fn open_database(path: &Path) -> Option<rusqlite::Connection> {
 /// writes only to the WAL, through a file SQLite holds open, and FSEvents doesn't report those
 /// writes (checked on this Mac), so watching the folder doesn't hear them: a stat of two files
 /// every couple of seconds does (`Reader::glance`).
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct DatabaseMarks(HashMap<String, [Option<(u64, Option<SystemTime>)>; 2]>);
 
 impl DatabaseMarks {

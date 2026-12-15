@@ -1158,7 +1158,7 @@ impl Engine {
                     self.mark_dirty("reviews");
                 }
                 Ok(Msg::Hosted) => self.mark_dirty("hosted sessions"),
-                Ok(Msg::Read) => self.mark_dirty("a reader's poll"),
+                Ok(Msg::Read) => self.on_read(),
                 Ok(Msg::Sides) => self.mark_dirty("side conversations"),
                 Ok(Msg::Terminals) => self.mark_dirty("Codealong's terminals"),
                 Ok(Msg::Listenings) => self.mark_dirty("listenings"),
@@ -1238,6 +1238,7 @@ impl Engine {
                 }
                 Ok(Msg::Reread(paths, reply)) => {
                     self.apply_fs(paths);
+                    self.finish_reads();
                     // Now rather than on the next tick: the window shows it already, and waits for it.
                     self.publish_for("reread");
                     let _ = reply.send(self.published_at());

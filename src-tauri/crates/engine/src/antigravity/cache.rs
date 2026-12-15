@@ -133,14 +133,14 @@ pub(super) fn settled_file_stamp(path: &Path, now: SystemTime) -> Option<FileSta
     settled_stamp(path, now)
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct ConvMarks {
     transcript: Option<(PathBuf, FileStamp, Option<String>)>,
     db: Option<(DbStamp, bool)>,
 }
 
 /// Per-conversation settled file marks for `Reader::reread`, keyed by `(folder, conversation_id)`.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct ConvCache {
     by_conv: HashMap<(PathBuf, String), ConvMarks>,
     #[cfg(test)]

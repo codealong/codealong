@@ -1487,6 +1487,18 @@ pub trait Reader: Send {
         Applied::default()
     }
 
+    /// What a read off the engine's thread came to, as it wakes the engine (`Wake`): None when
+    /// there's none to take in. A reader that reads on the engine's thread has none.
+    fn landed(&mut self) -> Option<Applied> {
+        None
+    }
+
+    /// Has what `apply` was just handed read by now, for a caller that waits for the board that
+    /// shows it (a rename), where the reader reads off the engine's thread.
+    fn finish(&mut self, _accounts: &[AccountCfg], _look: &Look) -> Applied {
+        Applied::default()
+    }
+
     /// Asks what only a running service knows, off the engine's thread, and wakes the engine
     /// when it has answered. Asked at launch and on each tick.
     fn poll(&mut self, _accounts: &[AccountCfg]) {}

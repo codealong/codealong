@@ -401,13 +401,14 @@ pub const LEFT_RUNNING_EVERY: Duration = Duration::from_secs(60);
 /// says which sessions have one and since when, and its command trees (`command_trees`, with
 /// the harness's word on which of a session's children run its commands); the board takes a
 /// command quiet for `board::BACKGROUND_QUIET_MS` for one left sitting there.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct LeftRunning {
     watched: HashMap<u32, Watched>,
     looked: Option<Instant>,
 }
 
 /// A command a session left running in the background, as last seen.
+#[derive(Clone)]
 struct Watched {
     /// When its harness says the turn that left it running ended: a new one starts afresh.
     since: i64,
@@ -512,7 +513,7 @@ pub struct Listed {
 /// their own processes in it, so a tick that asks them all (`harness::Look`) runs `ps` once.
 /// The engine lists them off its thread (`list`), as `ps` takes seconds at a high load, and
 /// hands every look the latest it has; one made empty runs `ps` the first time it's asked.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Listing(OnceLock<Arc<Listed>>);
 
 impl Listing {
