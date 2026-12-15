@@ -5049,7 +5049,8 @@ bots' band. Pin to desktop on a bot's session, or dragging it out of a list or t
 pins the bot, so its card follows it from session to session (its pill dragged off the bar pins the
 session, as does a session of a bot on another of your Macs, which is pinned as itself). While it asks you something (*Bots*), its open asks pop up in a bubble over its face, or
 under it where there's no room above, with its choices to answer with a click, Dismiss, and Write…,
-which opens its session's peek for an answer in your own words; its chevron folds the bubble to a line.
+which opens its session's peek for an answer in your own words (words written there are answered
+from there: the bubble doesn't send what it doesn't show); its chevron folds the bubble to a line.
 Click the face for its session's peek, double-click to open it where it lives (the bot in Codealong
 while it has no session); its right-click menu has Wake now or Start afresh, Pause its schedules,
 Show in Codealong and Remove from desktop. The face stays where you left it as the bubble opens and

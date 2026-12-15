@@ -364,8 +364,9 @@ pub fn setup(app: &AppHandle) -> Result<()> {
     app.manage(Desktop::default());
     let saved = Saved::load();
     for pin in saved.pins {
+        let size = start_size(&pin);
         let label = add(app, pin);
-        if let Err(e) = make_window(app, &label) {
+        if let Err(e) = make_window(app, &label, size) {
             eprintln!("Couldn't put a card back on the desktop: {e:#}");
         }
     }
@@ -382,10 +383,23 @@ fn add(app: &AppHandle, pin: Pin) -> String {
     label
 }
 
-/// Makes a card's window, hidden, then on the main thread turns it into a panel and shows it
-/// where it was left, or in a free spot on the screen the pointer is on.
-fn make_window(app: &AppHandle, label: &str) -> Result<()> {
-    let page = panel::Page { title: "Codealong", script: "window.__CODEALONG_DESKTOP__ = true;", size: START, focusable: false, first_mouse: true };
+/// The size a card's window starts at: the size it was left at, so it's put back where it was
+/// (`put_back`) before its page measures itself, else a new card's.
+fn start_size(pin: &Pin) -> (f64, f64) {
+    pin.frame.filter(|r| r.w >= 1.0 && r.h >= 1.0).map_or(START, |r| (r.w, r.h))
+}
+
+/// Where a card left at `saved` goes back to, at `size`: by its top left corner, kept on its
+/// screen. At the size it was left, that's where it was; at a new card's size, a card narrower
+/// than that near the right edge was pushed in by the difference, and a bot's face with it.
+fn put_back(saved: Rect, (w, h): (f64, f64), screen: Rect) -> Rect {
+    clamp(Rect::from_top_left(saved.x, saved.top(), w, h), screen)
+}
+
+/// Makes a card's window at `size`, hidden, then on the main thread turns it into a panel and
+/// shows it where it was left, or in a free spot on the screen the pointer is on.
+fn make_window(app: &AppHandle, label: &str, size: (f64, f64)) -> Result<()> {
+    let page = panel::Page { title: "Codealong", script: "window.__CODEALONG_DESKTOP__ = true;", size, focusable: false, first_mouse: true };
     panel::builder(app, label, page).build()?;
     let (handle, label) = (app.clone(), label.to_string());
     app.run_on_main_thread(move || place_and_show(&handle, &label))?;
@@ -414,7 +428,7 @@ fn place_and_show(app: &AppHandle, label: &str) {
         };
         let pin = &mut inner.cards[at].1;
         // Where it was left, by its top left corner, if that screen is still there.
-        let left = pin.frame.and_then(|r| screen_holding(r.center(), &screens).map(|s| clamp(Rect::from_top_left(r.x, r.top(), w, h), s.visible)));
+        let left = pin.frame.and_then(|r| screen_holding(r.center(), &screens).map(|s| put_back(r, (w, h), s.visible)));
         let frame = match left {
             Some(r) => r,
             None => {
@@ -461,8 +475,10 @@ pub fn pin(app: &AppHandle, what: Pinned, at: Option<Rect>) -> Result<String> {
         })?;
         return Ok(label);
     }
-    let label = add(app, Pin { what, title: None, frame: at, keep: None });
-    if let Err(e) = make_window(app, &label) {
+    let new = Pin { what, title: None, frame: at, keep: None };
+    let size = start_size(&new);
+    let label = add(app, new);
+    if let Err(e) = make_window(app, &label, size) {
         if let Ok(mut inner) = state.inner.lock() {
             inner.cards.retain(|(l, _)| l != &label);
         }
@@ -1154,6 +1170,31 @@ mod tests {
         assert!(f.right() <= SCREEN.right() && f.top() <= SCREEN.top(), "{f:?}");
         // With nothing to keep, as the bar: its top edge and the side it's nearest.
         assert_eq!(fitted(current, (300.0, 200.0), None, SCREEN), place(current, 300.0, 200.0, SCREEN));
+    }
+
+    #[test]
+    fn a_bots_face_comes_back_where_it_was_left_after_a_relaunch() {
+        // Its face alone, 72 square near the right edge of the screen, its middle kept.
+        let saved = r(1420.0, 500.0, 72.0, 72.0);
+        let pin = Pin { what: Pinned { kind: Kind::Bot, key: "b1".into() }, title: None, frame: Some(saved), keep: Some((36.0, 36.0)) };
+        // Its window starts at the size it was left, so putting it back doesn't push it in from
+        // the edge, as a new card's 304 points did, by 232.
+        let back = put_back(saved, start_size(&pin), SCREEN);
+        assert_eq!(back, saved);
+        assert_eq!(put_back(saved, START, SCREEN).x, 1500.0 - EDGE - 304.0);
+        // Then the page measures itself as the face, keeping its middle: where it was.
+        let mut keep = pin.keep;
+        assert_eq!(fitted(back, (72.0, 72.0), kept(&mut keep, Some((36.0, 36.0))), SCREEN), saved);
+        // Left with its bubble over it and out to its left, then put back with the bubble gone:
+        // the face is where it was.
+        let bubbled = r(1100.0, 300.0, 344.0, 380.0);
+        let mut keep = Some((308.0, 344.0));
+        let face = (bubbled.x + 308.0, bubbled.top() - 344.0);
+        let back = put_back(bubbled, start_size(&Pin { frame: Some(bubbled), keep, ..pin.clone() }), SCREEN);
+        let f = fitted(back, (72.0, 72.0), kept(&mut keep, Some((36.0, 36.0))), SCREEN);
+        assert_eq!((f.x + 36.0, f.top() - 36.0), face);
+        // A new card, with nothing left, starts at a new card's size.
+        assert_eq!(start_size(&Pin { frame: None, keep: None, ..pin }), START);
     }
 
     #[test]

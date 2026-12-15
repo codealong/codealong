@@ -31,6 +31,7 @@ import { errorText, type Report } from '../report';
 import { reviewSnoozeMenu } from '../snooze';
 import { openWhere, where } from '../open';
 import { useKeysShown } from '../keysShown';
+import { useLatest } from '../latest';
 
 /** Room around the card for its shadow: the window is this much bigger on every side. */
 const MARGIN = 12;
@@ -128,15 +129,18 @@ export function DesktopPin() {
 
   // The window follows the card's size: after every render, and on resizes renders don't cause
   // (fonts loading).
+  // Not before the feed says what the card is: a bot's keeps its face in place as it takes its
+  // size (DesktopBot.tsx), and a waiting card measured first, at another size, would move it.
+  const known = useLatest(!!feed);
   const reported = useRef('');
   const report = useCallback(() => {
     const r = root.current?.getBoundingClientRect();
-    if (!r) return;
+    if (!r || !known.current) return;
     const size = [Math.ceil(r.width) + 2 * MARGIN, Math.ceil(r.height) + 2 * MARGIN];
     if (size.join('x') === reported.current) return;
     reported.current = size.join('x');
     void fitDesktop(size[0], size[1]);
-  }, []);
+  }, [known]);
   useLayoutEffect(report);
   useEffect(() => {
     if (!root.current) return;

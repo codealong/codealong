@@ -18,6 +18,7 @@ import { botBadge, botMenu, noSessionWords } from '../bots';
 import { showContextMenu, type MenuSpec } from '../contextMenu';
 import { sessionHomes } from '../lanes';
 import { openWhere, where } from '../open';
+import { useLatest } from '../latest';
 import { errorText, type Report } from '../report';
 import type { BotItem, DesktopFeed, Lane, PeekShown, Session, Status } from '../types';
 import { BotAskOver } from './BotAsk';
@@ -56,6 +57,8 @@ export function bubbleWay(at: { x: number; y: number }, height: number, room: Ro
   return { up: above >= height + GAP || above >= below, left: at.x > room.left + room.width / 2 };
 }
 
+const sameWay = (a: Way, b: Way) => a.up === b.up && a.left === b.left;
+
 /** The screen this window is on, as the page has it. */
 function screenRoom(): Room {
   const s = window.screen as Screen & { availLeft?: number; availTop?: number };
@@ -92,14 +95,19 @@ export interface DesktopBotProps {
  *  the screen; and which way the bubble goes as it pops up (`bubbleWay`), from where the face is on
  *  the screen then, before the window has moved for it: its middle as last kept. A card asking as
  *  it first shows has kept none, and its window keeps its top edge as it first takes its size: the
- *  face is taken to be at its top. */
+ *  face is taken to be at its top. The window isn't sized to the bubble until it's turned the way
+ *  it goes: sized for the other way first, near the screen's edge it would be pushed back onto the
+ *  screen, and the face with it, and kept there. */
 function useFaceWindow(asking: boolean) {
   const root = useRef<HTMLDivElement>(null);
   const face = useRef<HTMLDivElement>(null);
   const bubble = useRef<HTMLDivElement>(null);
   const [way, setWay] = useState<Way>({ up: true, left: true });
+  const wayNow = useLatest(way);
   const kept = useRef<[number, number] | null>(null);
   const wasAsking = useRef(false);
+  // The way the bubble is turning, until a render has turned it.
+  const turning = useRef<Way | null>(null);
   useLayoutEffect(() => {
     const opened = asking && !wasAsking.current;
     wasAsking.current = asking;
@@ -107,11 +115,18 @@ function useFaceWindow(asking: boolean) {
     const f = face.current?.getBoundingClientRect();
     const at = kept.current ?? [f ? f.left + f.width / 2 : 0, MARGIN + FACE / 2];
     const next = bubbleWay({ x: window.screenX + at[0], y: window.screenY + at[1] }, bubble.current?.offsetHeight ?? 0, screenRoom());
-    setWay((w) => (w.up === next.up && w.left === next.left ? w : next));
-  }, [asking]);
+    if (sameWay(next, wayNow.current)) return;
+    turning.current = next;
+    setWay(next);
+  }, [asking, wayNow]);
+  // Declared before the report, so it runs first in the render that turned the bubble.
+  useLayoutEffect(() => {
+    if (turning.current && sameWay(turning.current, way)) turning.current = null;
+  }, [way]);
 
   const reported = useRef('');
   const report = useCallback(() => {
+    if (turning.current) return;
     const r = root.current?.getBoundingClientRect();
     const f = face.current?.getBoundingClientRect();
     if (!r || !f) return;

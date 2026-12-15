@@ -105,10 +105,11 @@ function FoldedBotAsk({ ask, at, moreCount, onOpen }: { ask: Asked; at: number; 
   );
 }
 
-function trayNoteText(botName: string, compact: boolean, busy: 'answer' | 'dismiss' | null, failed: string | null): string {
+function trayNoteText(botName: string, compact: boolean, busy: 'answer' | 'dismiss' | null, failed: string | null, unseen: boolean): string {
   if (busy === 'answer') return 'Answering…';
   if (busy === 'dismiss') return 'Dismissing…';
   if (failed) return failed;
+  if (unseen) return 'Your own words are in its conversation: answer there';
   return compact ? 'Keeps working until you answer' : `${botName} keeps working until you answer`;
 }
 
@@ -121,6 +122,10 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
   useQuestionDraftSync(draft, askKey, questions, p);
   const { at, answers, answered, next, go } = p;
   const allAnswered = answered.every(Boolean);
+  // Words of your own typed where the keyboard goes (the peek, Write…) are in the draft every
+  // window shares, and a tray that takes only clicks doesn't show them: it neither sends them nor
+  // answers around them, and leaves them there.
+  const unseen = choicesOnly && questions.some((q) => !!p.own[q.question]?.trim());
   const [busy, setBusy] = useState<'answer' | 'dismiss' | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
 
@@ -141,7 +146,7 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
   };
 
   const submit = () => {
-    if (!allAnswered || busy) return;
+    if (!allAnswered || busy || unseen) return;
     const payload = wireAnswers(answers);
     if (Object.keys(payload).length) runOp('answer', { op: 'answer', id: bot.id, ask_id: ask.id || null, at: ask.at, answers: payload });
   };
@@ -188,7 +193,7 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
       <AskAbout about={ask.about} compact={compact} />
       <QuestionSteps questions={questions} picks={p} busy={busy !== null} choicesOnly={choicesOnly} hideSingleHeader={questions.length === 1 && !!ask.title?.trim()} onAnswer={() => actRef.current()} />
       <div className="ca-composer-foot">
-        <span className={cx('ca-composer-note', failed && 'is-error')}>{trayNoteText(bot.name, compact, busy, failed)}</span>
+        <span className={cx('ca-composer-note', failed && 'is-error')}>{trayNoteText(bot.name, compact, busy, failed, unseen)}</span>
         <Button size="sm" disabled={busy !== null} onClick={dismiss} title="Dismiss this ask and tell the bot you're dropping it">
           Dismiss
         </Button>
@@ -202,7 +207,7 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
             Next
           </Button>
         ) : (
-          <Button variant="primary" size="sm" icon="check" kbd={keys ? ['⌘', '⏎'] : undefined} disabled={busy !== null || !allAnswered} title={!allAnswered ? 'Answer every question first' : undefined} onClick={submit}>
+          <Button variant="primary" size="sm" icon="check" kbd={keys ? ['⌘', '⏎'] : undefined} disabled={busy !== null || !allAnswered || unseen} title={unseen ? 'You wrote words of your own in its conversation: answer there, where they show (Write…)' : !allAnswered ? 'Answer every question first' : undefined} onClick={submit}>
             Answer
           </Button>
         )}
