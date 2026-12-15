@@ -5,7 +5,7 @@
 // session on another machine shows comes from there (awayPictures.ts) and shows as a kept image;
 // until it has, or where it can't be asked for, it's named as on the session's machine.
 
-import { useContext, useRef, useState } from 'react';
+import { useContext, useState } from 'react';
 import { sentFileUrl } from '../api';
 import { useSentState } from '../filePaths';
 import { useAwayPicture } from './awayPictures';
@@ -25,8 +25,7 @@ export function LocalImage({ path, alt }: { path: string; alt: string }) {
   const [asked, setAsked] = useState(false);
   const [failed, setFailed] = useState(false);
   const f = useFileActions({ path, line: null }, 'file');
-  const root = useRef<HTMLDivElement>(null);
-  useGrowsThread(root);
+  const root = useGrowsThread();
 
   const label = alt.trim() || fileName(path);
 
@@ -88,41 +87,37 @@ export function LocalImage({ path, alt }: { path: string; alt: string }) {
 
 /** A picture a session on another machine shows: named as on that machine until it has come
  *  from there, then shown as a kept image is, its caption under it as here; one that didn't come
- *  says why, and can be asked for again. */
+ *  says why, and can be asked for again. One block throughout, so the conversation hears what
+ *  each change took or gave back. */
 function AwayImage({ path, alt, label }: { path: string; alt: string; label: string }) {
   const { picture, again } = useAwayPicture(path);
-  if (picture.kind === 'here') return <AwayFigure name={picture.name} alt={alt} />;
+  const root = useGrowsThread();
   const why = picture.kind === 'failed' ? picture.why : null;
   return (
-    <span className="ca-desc-noimg" title={`${path}, on the session’s machine`}>
-      <Icon name="photo" size={13} />
-      <span>{why ? `${label} · ${why}` : `${label} · on the session’s machine`}</span>
-      {why && (
-        <button
-          type="button"
-          className="ca-linkbtn"
-          onClick={(e) => {
-            e.stopPropagation();
-            again();
-          }}
-        >
-          Try again
-        </button>
-      )}
-    </span>
-  );
-}
-
-/** The copy kept here of a picture from another machine (`name`, in the images folder). */
-function AwayFigure({ name, alt }: { name: string; alt: string }) {
-  const root = useRef<HTMLDivElement>(null);
-  useGrowsThread(root);
-  return (
     <div className="ca-md-img" ref={root}>
-      <figure className="ca-md-img-fig">
-        <KeptImage name={name} alt={alt} />
-        {alt.trim() && <figcaption className="ca-md-img-cap">{alt.trim()}</figcaption>}
-      </figure>
+      {picture.kind === 'here' ? (
+        <figure className="ca-md-img-fig">
+          <KeptImage name={picture.name} alt={alt} />
+          {alt.trim() && <figcaption className="ca-md-img-cap">{alt.trim()}</figcaption>}
+        </figure>
+      ) : (
+        <span className="ca-desc-noimg" title={`${path}, on the session’s machine`}>
+          <Icon name="photo" size={13} />
+          <span>{why ? `${label} · ${why}` : `${label} · on the session’s machine`}</span>
+          {why && (
+            <button
+              type="button"
+              className="ca-linkbtn"
+              onClick={(e) => {
+                e.stopPropagation();
+                again();
+              }}
+            >
+              Try again
+            </button>
+          )}
+        </span>
+      )}
     </div>
   );
 }

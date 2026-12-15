@@ -1321,21 +1321,43 @@ mod tests {
         assert_eq!((sent.knows)(&json!({ "cursor": 4, "n": 1, "file": u32::MAX, "from": 0, "path": "/tmp/a.png" })).map(|(word, _)| word), Some(codealong_peer::proto::SENT_PICTURES));
 
         let picture: Vec<u8> = (0..2500u32).map(|i| i as u8).collect();
-        let answer = |whole: &[u8], from: u64, most: usize| {
+        let answer = |whole: &[u8], changed: i64, from: u64| {
             let at = (from as usize).min(whole.len());
-            let part = &whole[at..(at + most).min(whole.len())];
-            api::FilePart { data: data_encoding::BASE64.encode(part), size: whole.len() as u64, changed: 1 }
+            let part = &whole[at..(at + 1000).min(whole.len())];
+            api::FilePart { data: data_encoding::BASE64.encode(part), size: whole.len() as u64, changed }
         };
         let mut asked = Vec::new();
         let got = whole_picture("/tmp/kestrel/after.png", |from| {
             asked.push(from);
-            Ok(answer(&picture, from, 1000))
+            Ok(answer(&picture, 1, from))
         });
         assert_eq!(got.unwrap(), picture);
         assert_eq!(asked, vec![0, 1000, 2000]);
-        // Made smaller while it came: what came is all there is.
-        let shrunk = whole_picture("/tmp/kestrel/after.png", |from| Ok(if from == 0 { answer(&picture, 0, 1000) } else { answer(&picture[..1000], from, 1000) }));
-        assert_eq!(shrunk.unwrap().len(), 1000);
+
+        // Changed while it came, smaller or the same size: read again from the start, all of the
+        // version it is now.
+        let redrawn: Vec<u8> = picture.iter().map(|b| b.wrapping_add(1)).collect();
+        let smaller = picture[..1500].to_vec();
+        for now in [redrawn, smaller] {
+            let mut asked = Vec::new();
+            let got = whole_picture("/tmp/kestrel/after.png", |from| {
+                asked.push(from);
+                Ok(if asked.len() == 1 { answer(&picture, 1, from) } else { answer(&now, 2, from) })
+            });
+            assert_eq!(got.unwrap(), now);
+            assert_eq!(asked[..3], [0, 1000, 0]);
+        }
+        // One that changes on every read isn't kept half of one and half of another.
+        let mut version = 0;
+        let changing = whole_picture("/tmp/kestrel/after.png", |from| {
+            version += 1;
+            Ok(answer(&picture, version, from))
+        });
+        assert_eq!(changing.unwrap_err(), "after.png kept changing while it came: try again once it's done.");
+        // Nor one that ends short of the size it said.
+        let short = whole_picture("/tmp/kestrel/after.png", |from| Ok(if from < 2000 { answer(&picture, 1, from) } else { api::FilePart { data: String::new(), size: 2500, changed: 1 } }));
+        assert_eq!(short.unwrap_err(), "after.png didn't arrive whole.");
+
         let big = whole_picture("/tmp/kestrel/poster.png", |_| Ok(api::FilePart { data: String::new(), size: 21 * 1024 * 1024, changed: 1 }));
         assert_eq!(big.unwrap_err(), "poster.png is over 20 MB, too big to show here.");
         let away = whole_picture("/tmp/kestrel/after.png", |_| Err("Atlas mini isn't connected.".to_string()));
