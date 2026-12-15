@@ -185,8 +185,9 @@ impl Service {
         r.computers.acknowledge(revision, answer)?;
         next.save(&self.path)?;
         st.local = next;
-        st.live.entry(room).or_default().computer_error = (answer == ComputerResult::Removed)
-            .then(|| "A removed computer needs its own invitation to rejoin.".into());
+        let live = st.live.entry(room).or_default();
+        live.computer_error = None;
+        live.removed_computer = answer == ComputerResult::Removed;
         Ok(())
     }
 

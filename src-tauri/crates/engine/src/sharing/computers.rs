@@ -265,10 +265,18 @@ mod tests {
         let mut live = Live::default();
         room.grant_computers(&key, &mut live, &me, list.clone()).unwrap();
         let id = list.devices[0].author.clone();
+        room.computers.desktops.insert("personal".into(), list.devices[0].clone());
         room.remove(&mut live, &id).unwrap();
         list.revision += 1;
         let (_, answer) = room.grant_computers(&key, &mut live, &me, list).unwrap();
         assert_eq!(answer, ComputerResult::Removed);
         assert!(room.member(&id).is_err());
+        live.removed_computer = true;
+        assert!(room.view(&me, &live, 0).error.unwrap().contains("invitation"));
+        live.error = Some("Activity is too large to share.".into());
+        assert_eq!(room.view(&me, &live, 0).error, live.error);
+        live.error = None;
+        room.members.push(ProjectMember { id, name: "Back".into(), comment: false });
+        assert_eq!(room.view(&me, &live, 0).error, None, "a fresh invitation retires the reminder");
     }
 }
