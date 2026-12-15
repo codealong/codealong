@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { botOfItem, botActive, botBadge, botFaces, botMenu, botOfStandIn, botsListedRows, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
-import { sessionDesktopItem } from './menus/shared';
+import { botOfItem, botActive, botBadge, botFaces, botMenu, botPin, botOfStandIn, botsListedRows, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
+import { sessionDesktopItem, sessionPin } from './menus/shared';
 import { ALL_PROJECTS } from './quick';
 import { board, devicesView, lane, prItem, session } from './testing/fixtures';
 import type { BotItem, ScheduleItem, Session } from './types';
@@ -255,8 +255,10 @@ describe('deleting a bot', () => {
     expect(labels(botMenu(bot('x'), report, () => {}, () => {}, { desktop: new Set() }))).toEqual(['Wake now', 'Pause its schedules', 'separator', 'Edit bot…', 'Pin to desktop', 'Delete bot…']);
     // Its card's own menu: nothing to edit it in there.
     expect(labels(botMenu(bot('x'), report, undefined, undefined, { desktop: new Set(['bot:x']), show: () => {} }))).toEqual(['Wake now', 'Pause its schedules', 'separator', 'Show in Codealong', 'Remove from desktop']);
-    // Another Mac's bot: its schedules, and the desktop.
-    expect(labels(botMenu(bot('@abc:x'), report, () => {}, undefined, { desktop: new Set() }))).toEqual(['Bot schedules…', 'separator', 'Pin to desktop']);
+    // Another Mac's bot isn't on this one's board, which its card would read: its schedules alone.
+    expect(labels(botMenu(bot('@abc:x'), report, () => {}, undefined, { desktop: new Set() }))).toEqual(['Bot schedules…']);
+    expect(botPin({ id: '@abc:x' })).toBeNull();
+    expect(botPin({ id: 'x' })).toEqual({ ref: 'bot', key: 'x' });
   });
 
   it('pins a bot’s session now as its bot, and one pinned as a session before still comes off as one', () => {
@@ -268,6 +270,8 @@ describe('deleting a bot', () => {
     // An earlier session of the bot's is pinned as itself.
     const earlier = { ...s, bot: { ...s.bot!, current: false } } as Session;
     expect(sessionDesktopItem(earlier, new Set(['bot:x']), report).label).toBe('Pin to desktop');
+    // So is one on another Mac, whose bot this Mac's board doesn't have.
+    expect(sessionPin({ ...s, key: '@abc:claude:atlas:s1' })).toEqual({ ref: 'session', key: '@abc:claude:atlas:s1' });
   });
 });
 

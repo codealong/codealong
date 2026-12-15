@@ -44,10 +44,12 @@ export function desktopItem(ref: DesktopPinned['ref'], key: string, pinned: Read
 }
 
 /** What a session is on the desktop, pinned from its menu or dragged out of its window: its own
- *  card, or for a bot's session now, its bot's face, which follows it across its sessions
- *  (DesktopBot.tsx). */
+ *  card, or for a bot's session now on this Mac, its bot's face, which follows it across its
+ *  sessions (DesktopBot.tsx). */
 export function sessionPin(s: Pick<Session, 'key' | 'bot' | 'visitor'>): DesktopPinned {
-  return s.bot?.current && !s.visitor ? { ref: 'bot', key: s.bot.id } : { ref: 'session', key: s.key };
+  // Another Mac's bots aren't on this one's board, which the card reads: their sessions pin as
+  // themselves, as they always did.
+  return s.bot?.current && !s.visitor && !shortOf(s.key) ? { ref: 'bot', key: s.bot.id } : { ref: 'session', key: s.key };
 }
 
 /** Pin to desktop for a session (`sessionPin`): one pinned as a session before is still taken
