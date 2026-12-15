@@ -160,6 +160,7 @@ pub enum ProjectRequest {
         after: usize,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         identity: Option<replica::Identity>,
+        // Retire once every project client can read the identity directory.
         #[serde(default)]
         accepts_identities: bool,
     },
