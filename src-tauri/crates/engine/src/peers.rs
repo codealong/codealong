@@ -2675,13 +2675,22 @@ mod tests {
 
     #[test]
     fn desktop_replication_catches_up_from_a_third_mac_without_live_access() {
+        catch_up_from_third_mac(false);
+    }
+
+    #[test]
+    fn desktop_replication_preserves_an_earlier_direct_checkpoint() {
+        catch_up_from_third_mac(true);
+    }
+
+    fn catch_up_from_third_mac(sealed: bool) {
         let book = device("Book", vec![lane("/app", vec![session("claude:claude:s", Status::Working)])]);
         let mini = device("Mini", vec![]);
         let desk = device("Desk", vec![]);
         let source = key_of(&book);
         let to = key_of(&desk);
         let bridge = key_of(&mini);
-        for (a, b) in [(&book, &desk), (&mini, &desk), (&book, &mini)] {
+        for (a, b) in [(&book, &desk), (&mini, &desk)] {
             join(a, b);
             link(a, b);
         }
@@ -2690,18 +2699,31 @@ mod tests {
             a.peers.0.lock().conns[&key_of(b)].close.close("sleep");
             until("both ends closed", || !a.peers.0.lock().conns.contains_key(&key_of(b)) && !b.peers.0.lock().conns.contains_key(&key_of(a)));
         };
+        // Adding the second reader makes Book sign its feed for both readers.
+        // Control which side of Desk's disconnect gets the first checkpoint.
+        if sealed {
+            join(&book, &mini);
+            link(&book, &mini);
+            until("direct checkpoint", || desk.peers.0.lock().replicas[&source].proof.is_some());
+        }
         sleep(&desk, &book);
         sleep(&desk, &mini);
-        let before = desk.peers.0.lock().replicas[&source].last_seen;
+        let before = desk.peers.0.lock().replicas[&source].clone();
+        assert_eq!(before.proof.is_some(), sealed);
+        if !sealed {
+            join(&book, &mini);
+            link(&book, &mini);
+        }
+        let revision = before.replica.generated_at + 1;
         {
             let mut b = book.board.lock().unwrap();
-            b.generated_at = now_ms();
+            b.generated_at = revision;
             b.lanes[0].sessions[0].status = Status::Unread;
             book.peers.publish(&b);
         }
         until("a checkpoint for the sleeping desktop", || {
             mini.peers.0.lock().replicas.get(&source).and_then(|c| c.proof.as_ref())
-                .is_some_and(|p| p.stamp.revision > 0 && p.permits(&bridge, &to))
+                .is_some_and(|p| p.stamp.revision == revision && p.permits(&bridge, &to))
         });
         sleep(&book, &mini);
         join(&desk, &mini);
@@ -2710,9 +2732,14 @@ mod tests {
         assert!(!view.lanes[0].device.as_ref().unwrap().online);
         assert!(!view.devices.iter().find(|d| d.key == source).unwrap().online);
         let cache = desk.peers.0.lock().replicas[&source].clone();
-        assert_eq!(cache.last_seen, before);
+        assert_eq!(cache.last_seen, before.last_seen);
         assert_eq!(cache.replica.lanes[0].sessions[0].status, Status::Working);
-        assert!(cache.proof.is_none());
+        assert_eq!(cache.indirect.as_ref().unwrap().generated_at, revision);
+        if sealed {
+            assert_eq!(cache.proof.unwrap().stamp, before.proof.unwrap().stamp);
+        } else {
+            assert!(cache.proof.is_none());
+        }
         assert!(mini.asked.lock().unwrap().is_empty());
         assert!(desk.peers.ask(short_of(&source), "session-page", json!({}), Duration::from_secs(1)).is_err());
         join(&desk, &book);
