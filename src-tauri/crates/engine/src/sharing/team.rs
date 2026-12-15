@@ -21,6 +21,7 @@ const LIMIT: usize = 16;
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TeamChange {
     Create { name: String },
+    CreateReplicated { name: String },
     Join { name: String, code: String },
     Invite { comment: bool },
     Admit { id: String, allow: bool },
@@ -42,6 +43,10 @@ pub struct TeamView {
     pub room: String,
     pub waiting: bool,
     pub online: bool,
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub replicated: bool,
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub cached: Vec<TeamActivity>,
     pub pending: Vec<ProjectMember>,
     pub members: Vec<ProjectMember>,
     pub channels: Vec<String>,
@@ -62,6 +67,8 @@ pub(super) struct Room {
     pub members: Vec<ProjectMember>,
     pub channels: Vec<String>,
     pub log: Vec<TeamMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<super::history::History>,
     pub direct: Vec<TeamMessage>,
     pub outbox: Vec<TeamMessage>,
     pub seen: BTreeSet<String>,
@@ -81,6 +88,9 @@ pub(super) struct Live {
     pub focus: Option<(i64, TeamPresence)>,
     pub version: String,
     pub sent: String,
+    pub heads: BTreeMap<String, replica::Heads>,
+    pub synced: BTreeMap<String, i64>,
+    pub syncing: BTreeSet<String>,
     pub error: Option<String>,
 }
 
@@ -161,18 +171,19 @@ impl Room {
         Ok(Self {
             id: peerproto::nonce(), host: me.into(), publication: Publication::new(project), members: vec![person(me, name, true)?],
             channels: vec!["general".into()], log: vec![], direct: vec![], outbox: vec![], seen: BTreeSet::new(),
-            waiting: None, revoked: false,
+            waiting: None, revoked: false, history: None,
         })
     }
 
     pub fn join(project: &str, me: &str, name: &str, code: &str) -> Result<Self> {
         let mut r = Self::create(project, me, name)?;
         let parts = code.trim().split('.').collect::<Vec<_>>();
-        ensure!(parts.len() == 4 && parts[0] == "cap1" && parts[1..].iter().all(|p| token(p)), "Paste a project invitation.");
+        ensure!(parts.len() == 4 && matches!(parts[0], "cap1" | "cap2") && parts[1..].iter().all(|p| token(p)), "Paste a project invitation.");
         r.host = peerproto::key_hex(&peerproto::parse_key(parts[1])?);
         ensure!(r.host != me, "That's your own project.");
         r.id = parts[2].into();
         r.members.clear();
+        if parts[0] == "cap2" { r.history = Some(Default::default()); }
         r.waiting = Some((name.trim().into(), parts[3].into()));
         Ok(r)
     }
@@ -182,7 +193,7 @@ impl Room {
     }
 
     pub fn authorized(&self, me: &str, id: &str, live: &Live, now: i64) -> bool {
-        self.member(me).is_ok() && self.member(id).is_ok() && (self.host == me || live.online(&self.host, now))
+        self.member(me).is_ok() && self.member(id).is_ok() && (self.history.is_some() || self.host == me || live.online(&self.host, now))
     }
 
     pub fn remove(&mut self, live: &mut Live, id: &str) -> Result<()> {
@@ -190,6 +201,8 @@ impl Room {
         self.member(id)?;
         self.members.retain(|m| m.id != id);
         live.present.remove(id);
+        live.heads.remove(id);
+        live.synced.remove(id);
         self.outbox.retain(|m| !matches!(&m.post.topic, TeamTopic::Direct { to } if to == id));
         Ok(())
     }
@@ -199,7 +212,8 @@ impl Room {
         match change {
             TeamChange::Invite { comment } => {
                 let secret = peerproto::nonce();
-                let code = format!("cap1.{}.{}.{secret}", self.host, self.id);
+                let version = if self.history.is_some() { "cap2" } else { "cap1" };
+                let code = format!("{version}.{}.{}.{secret}", self.host, self.id);
                 live.invite = Some((secret, now + INVITE, comment));
                 return Ok(Some(code));
             }
@@ -234,6 +248,9 @@ impl Room {
 
     pub fn mark_seen(&mut self, ids: Vec<String>) {
         let ids: BTreeSet<_> = ids.into_iter().collect();
+        if let Some(h) = &self.history {
+            self.seen.extend(h.logs.values().flatten().map(|r| &r.message.id).filter(|k| ids.contains(*k)).cloned());
+        }
         self.seen.extend(self.log.iter().chain(&self.direct)
             .filter(|m| ids.contains(&m.id)).map(|m| m.id.clone()));
     }
@@ -248,6 +265,30 @@ impl Room {
             self.log.push(m);
         }
         Ok(())
+    }
+
+    pub fn write(&mut self, me: &str, key: &iroh::SecretKey, post: TeamPost, now: i64) -> Result<()> {
+        if self.history.is_none() || matches!(post.topic, TeamTopic::Direct { .. }) {
+            return self.post(me, post, now);
+        }
+        let latest = self.history.as_ref().unwrap().logs.values().filter_map(|l| l.last()).map(|m| m.message.at).max();
+        let at = latest.map_or(now, |t| now.max(t.saturating_add(1)));
+        let m = TeamMessage { id: peerproto::nonce(), at, author: me.into(), post };
+        self.validate(me, &m, false)?;
+        self.history.as_mut().unwrap().post(&self.id, key, m)
+    }
+
+    pub fn validate_public(&self, from: &str, m: &TeamMessage) -> Result<()> {
+        // A mention or session owner can have left since authorship. References
+        // confer no read access. Validate against current membership at compose time.
+        ensure!(m.post.mention.len() <= LIMIT && m.post.mention.iter().all(|k| token(k)), "Invalid mention.");
+        let mut copy = m.clone();
+        copy.post.mention.clear();
+        if let TeamTopic::Session { owner, .. } = &mut copy.post.topic {
+            ensure!(token(owner), "Invalid session owner.");
+            *owner = from.to_string();
+        }
+        self.validate(from, &copy, false)
     }
 
     fn validate(&self, from: &str, m: &TeamMessage, dm: bool) -> Result<()> {
@@ -287,18 +328,35 @@ impl Room {
     }
 
     pub fn view(&self, me: &str, live: &Live, now: i64) -> TeamView {
-        let online = self.authorized(me, me, live, now);
         let mut messages = self.log.clone();
+        let mut cached = vec![];
+        let mut active = live.activity(now);
+        let mut online = self.authorized(me, me, live, now);
+        if let Some(h) = &self.history {
+            messages.extend(h.logs.values().flatten().map(|r| r.message.clone()));
+            active.retain(|a| self.member(&a.member).is_ok());
+            online = active.iter().any(|a| a.member != me);
+            for (k, a) in h.feeds.iter().filter(|(k, _)| k.as_str() != me && self.member(k).is_ok()) {
+                if let Some(current) = active.iter_mut().find(|p| p.member == *k) {
+                    current.feed = a.feed.clone();
+                } else {
+                    let mut feed = a.feed.clone();
+                    for s in feed.worktrees.iter_mut().flat_map(|w| &mut w.sessions) { s.conversation = false; }
+                    cached.push(TeamActivity { member: k.clone(), feed, presence: TeamPresence::default() });
+                }
+            }
+        } else if !online { active.clear(); }
         messages.extend_from_slice(&self.direct);
         messages.extend_from_slice(&self.outbox);
-        messages.sort_by_key(|m| m.at);
+        messages.sort_by(|a,b| (a.at, &a.id).cmp(&(b.at, &b.id)));
         let unread = messages.iter().filter(|m| m.author != me && !self.seen.contains(&m.id)).map(|m| m.id.clone()).collect();
         TeamView {
             me: me.into(), room: self.id.clone(), host: self.host.clone(), members: self.members.clone(), channels: self.channels.clone(),
             pending: live.pending.iter().filter(|(_, until)| now < *until).map(|(p, _)| p.clone()).collect(),
             online, waiting: self.waiting.is_some(), messages, unread, queued: self.outbox.iter().map(|m| m.id.clone()).collect(),
-            active: if online { live.activity(now) } else { vec![] }, options: self.publication.options.clone(),
+            active, replicated: self.history.is_some(), cached, options: self.publication.options.clone(),
             local_keys: BTreeMap::new(), error: if self.revoked { Some("Access ended. Leave this project to join again.".into()) }
+                else if self.history.as_ref().is_some_and(|h| !h.withheld.is_empty()) { Some("Access changed. Some unsynced posts were kept privately.".into()) }
                 else if live.expired { Some("Invitation expired. Cancel this request and ask the host for a new code.".into()) }
                 else { live.error.clone().or_else(|| (live.refused_until > now).then(|| "A message was refused after access changed.".into())) },
         }
