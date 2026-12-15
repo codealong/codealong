@@ -89,8 +89,12 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   adapter's notes on 2.1.270, and Codealong hears the prompt's answer only after the turn it
   answers has ended); before, such a session showed as
   your turn while it worked (2026-10-29, a Haiku session woken by its `sleep 20` in the
-  background). That `claude` never says `shell`: between turns, while what it left running in
-  the background goes on, it says `idle`, so the transcript says which shells it started and
+  background). Such a turn puts the error Codealong's last turn ended on behind the session
+  (board/overlays.rs `went_on_by_itself`): when Claude Code gave up on a turn after 45 minutes
+  without a connection, the task notifications that had queued meanwhile carried the work on at
+  once, with no `idle` between, and the session showed that turn's error again once it had landed
+  the work an hour later (2026-12-14). That `claude` never says `shell`: between turns, while
+  what it left running in the background goes on, it says `idle`, so the transcript says which shells it started and
   the process table whether one runs (board/sessions.rs `untold_shell`, `claude-code.md`), and `overlay`
   leaves a session waiting on one waiting. The adapter publishes background tasks
   (`dist/async-tasks.js`) only to a client that says it takes AIR's async tasks, which Codealong
