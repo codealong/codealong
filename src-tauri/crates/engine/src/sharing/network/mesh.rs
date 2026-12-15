@@ -145,16 +145,18 @@ impl Service {
         if let Some(worker) = self.worker.get() { worker.unpark(); }
     }
 
-    pub(super) fn retry_departures(self: &Arc<Self>, next: &mut BTreeMap<String, i64>) {
+    pub(super) fn retry_departures(self: &Arc<Self>, next: &mut BTreeMap<String, crate::automate::RetryBackoff>) {
         let now = now_ms();
         let departures = {
             let st = self.lock();
             next.retain(|id, _| st.local.departures.contains_key(id));
-            st.local.departures.iter().filter(|(id, _)| !next.get(*id).is_some_and(|due| now < *due))
+            st.local.departures.iter().filter(|(id, _)| !next.get(*id).is_some_and(|retry| retry.is_waiting(now)))
                 .map(|(id, d)| (id.clone(), d.clone())).collect::<Vec<_>>()
         };
         for (room, left) in departures {
-            next.insert(room.clone(), now + 60_000);
+            // An absent creator may be asleep for days. Back off without silently
+            // losing a withdrawal. A restart tries again immediately.
+            next.entry(room.clone()).or_default().fail(now, 60_000, Some(3_600_000), u32::MAX);
             for peer in left.targets {
                 let service = self.clone();
                 let (id, stream) = (room.clone(), left.stream.clone());
@@ -441,6 +443,20 @@ mod tests {
     }
 
     #[test]
+    fn a_future_dated_message_cannot_advance_another_writers_clock() {
+        let (mut a, mut b, _) = team();
+        let (id, key) = (a.id(), a.key.clone());
+        let post = TeamPost { topic: TeamTopic::Channel { name: "general".into() }, body: "fast clock".into(),
+            anchor: None, reply: None, mention: vec![], link: None, action: PostAction::Discuss };
+        a.edit().write(&id, &key, post, 1_000_000_000).unwrap();
+        a.talk(&mut b);
+        b.say("now");
+        b.say("next");
+        let at: Vec<_> = b.view().messages.iter().filter(|m| m.author == b.id()).map(|m| m.at).collect();
+        assert_eq!(at, [1234, 1235]);
+    }
+
+    #[test]
     fn a_forked_stream_cannot_block_an_unrelated_members_updates() {
         let (mut a, mut b, mut c) = team();
         let before = b.state.local.clone();
@@ -501,6 +517,8 @@ mod tests {
         b.talk(&mut a);
         assert_eq!(b.view().messages.len(), 1);
         assert_eq!(b.room().history.as_ref().unwrap().withheld.len(), 1);
+        let live = Live { error: Some("Could not sync".into()), ..Default::default() };
+        assert_eq!(b.room().view(&b.id(), &live, 9).error.as_deref(), Some("Could not sync"));
         b.say("after");
         b.talk(&mut a);
         a.talk(&mut c);
