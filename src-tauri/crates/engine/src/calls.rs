@@ -245,6 +245,13 @@ calls! {
         analytics::report(Some(&c.engine.board()), days, account.as_deref()).map_err(words)
     }
 
+    /// The same reports for one linked computer. The window matches subscriptions across the
+    /// usage feeds and asks each computer under its own account name.
+    fn device_report(c, device: String, days: u32, account: Option<String>, analytics: bool) -> Result<analytics::DeviceReport, String> {
+        user_only(c, "Read linked computers in the Analytics window.")?;
+        actions::typed(actions::ask_device(&c.peers, api::LEDGER_REPORT, &device, actions::params::LedgerReport { days, account, analytics })?)
+    }
+
     /// Experiments report and leaderboard (experiments/report.rs), for the Analytics window's
     /// Experiments tab; empty while `[experimental] experiments` is off.
     fn experiment_report(c, experiment: Option<String>) -> Result<experiments::report::Report, String> {

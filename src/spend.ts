@@ -3,6 +3,7 @@
 // would have cost at API prices, the running totals the chart draws, its axis, the colors of the
 // accounts, and the report's folders gathered into the board's projects.
 
+import { shortOf } from './devices';
 import type { ContextUse, Lane, Session, Spent, SpendDay, TokenCounts, TokenReport } from './types';
 
 /** Dollars as the window says them: cents under $1,000, whole dollars above, and a cost too
@@ -111,9 +112,11 @@ export function dayLabel(day: string): string {
 
 /** The board's worktree a folder is in: the lane whose path holds it, the longest such. */
 export function laneOf(folder: string, lanes: Lane[]): Lane | null {
+  const device = shortOf(folder);
+  if (device) folder = folder.slice(device.length + 2);
   let best: Lane | null = null;
   for (const l of lanes) {
-    if (l.device) continue;
+    if ((l.device?.short ?? null) !== device) continue;
     if ((folder === l.path || folder.startsWith(`${l.path}/`)) && (!best || l.path.length > best.path.length)) best = l;
   }
   return best;
@@ -121,8 +124,19 @@ export function laneOf(folder: string, lanes: Lane[]): Lane | null {
 
 /** A folder's last two parts, for one in no project of yours: projects/app. */
 export function shortFolder(folder: string): string {
-  const parts = folder.split('/').filter(Boolean);
+  const device = shortOf(folder);
+  const parts = (device ? folder.slice(device.length + 2) : folder).split('/').filter(Boolean);
   return parts.length === 0 ? 'Unknown folder' : parts.slice(-2).join('/');
+}
+
+/** Adds a ledger row to an independent running total. */
+export function addSpent(had: Spent, f: Spent): void {
+  had.api += f.api;
+  had.paid += f.paid;
+  had.calls += f.calls;
+  had.unpriced += f.unpriced;
+  had.lastAt = Math.max(had.lastAt, f.lastAt);
+  for (const k of ['input', 'cacheRead', 'cacheWrite', 'output', 'reasoning'] as const) had.tokens[k] += f.tokens[k];
 }
 
 /** The report's folders gathered into the board's projects, costliest first. A folder in none
@@ -137,12 +151,7 @@ export function byProject(folders: Spent[], lanes: Lane[]): Spent[] {
       out.set(key, { ...f, key, tokens: { ...f.tokens } });
       continue;
     }
-    had.api += f.api;
-    had.paid += f.paid;
-    had.calls += f.calls;
-    had.unpriced += f.unpriced;
-    had.lastAt = Math.max(had.lastAt, f.lastAt);
-    for (const k of ['input', 'cacheRead', 'cacheWrite', 'output', 'reasoning'] as const) had.tokens[k] += f.tokens[k];
+    addSpent(had, f);
   }
   return [...out.values()].sort((a, b) => b.api - a.api || totalTokens(b.tokens) - totalTokens(a.tokens));
 }

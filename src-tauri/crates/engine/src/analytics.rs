@@ -28,6 +28,37 @@ pub struct Analytics {
     pub filling: bool,
 }
 
+/// Only summaries cross a personal link. In particular the ledger can outlive the sessions
+/// and their boundary groups. Leave prompt excerpts, old titles and file errors here. A window
+/// can still show the title its normal, permission-checked board has for a session.
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct DeviceReport {
+    pub cost: crate::ledger::Report,
+    pub analytics: Option<Analytics>,
+}
+
+impl DeviceReport {
+    pub fn for_device(mut cost: crate::ledger::Report, mut analytics: Option<Analytics>) -> Self {
+        if cost.problem.is_some() {
+            cost.problem = Some("Some records could not be read.".into());
+        }
+        if let Some(a) = &mut analytics {
+            a.part.prompts.clear();
+            for row in &mut a.part.sessions {
+                row.title = None;
+            }
+            for row in &mut a.outcomes.list {
+                row.title.clear();
+            }
+            for row in &mut a.outcomes.hanging {
+                row.title.clear();
+            }
+        }
+        Self { cost, analytics }
+    }
+}
+
 /// The report for the last `days` days, for one account or all, from the app's ledger. `board`
 /// is where the sessions left hanging are looked for.
 pub fn report(board: Option<&Board>, days: u32, account: Option<&str>) -> Result<Analytics> {
@@ -73,5 +104,17 @@ mod tests {
         assert!(r.on);
         assert_eq!(r.part.stances, vec![crate::turns::Count { key: "redirects".into(), n: 1 }]);
         assert_eq!(r.part.prompts.len(), 1);
+        let cost = crate::ledger::Report { problem: Some("private filename".into()), ..Default::default() };
+        let mut full = r;
+        full.part.sessions[0].title = Some("private title".into());
+        full.outcomes.list.push(crate::dismissed::Left { title: "private title".into(), ..Default::default() });
+        full.outcomes.hanging.push(crate::dismissed::Hanging { title: "private title".into(), ..Default::default() });
+        let shared = DeviceReport::for_device(cost, Some(full));
+        let wire = serde_json::to_string(&shared).unwrap();
+        assert!(!wire.contains("private"));
+        assert!(shared.cost.problem.is_some());
+        let part = shared.analytics.unwrap().part;
+        assert!(part.prompts.is_empty());
+        assert_eq!(part.stances[0].n, 1);
     }
 }

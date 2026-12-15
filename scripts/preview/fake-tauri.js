@@ -465,7 +465,8 @@ function sampleReport(board, days, account) {
       if (v > 0) api[a] = v;
     });
     var dim = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-    out.push({ day: day, api: api, paid: accounts[0] && !account ? 200 / dim : account === accounts[0] ? 200 / dim : 0, tokens: 0 });
+    var share = accounts[0] ? 200 / dim : 0;
+    out.push({ day: day, api: api, paid: share, plans: share ? { [accounts[0]]: share } : {}, tokens: 0 });
   }
   var total = 0;
   var byAccount = {};
@@ -491,7 +492,7 @@ function sampleReport(board, days, account) {
     days: out,
     total: spentOf('', total),
     paid: paid,
-    accounts: Object.keys(byAccount).map(function (a) { return spentOf(a, byAccount[a]); }).sort(function (a, b) { return b.api - a.api; }),
+    accounts: Object.keys(byAccount).map(function (a) { return spentOf(a, byAccount[a], { paid: a === accounts[0] ? paid : 0 }); }).sort(function (a, b) { return b.api - a.api; }),
     models: models,
     folders: folders,
     sessions: sessions,
@@ -1077,6 +1078,21 @@ window.__TAURI_INTERNALS__ = {
         if (all[3]) board.decisions = Object.assign({ default: 'jev', quick_panel: false, sessions: false, todos: false, pull_requests: false, prompts: false }, board.decisions, { quick_panel: true });
         board = all[2] ? withUsage(board, all[2]) : board;
         return window.__PREVIEW_DASHBOARDS__ && board.bots ? withKept(board) : board;
+      });
+    }
+    if (cmd === 'device_report') {
+      return window.__TAURI_INTERNALS__.invoke('devices').then(function (view) {
+        var device = view.devices.find(function (d) { return d.short === args.device; });
+        if (!device || !device.online) throw new Error('Computer offline');
+        var lanes = view.lanes.filter(function (l) { return l.device && l.device.short === args.device; });
+        lanes.forEach(function (l) {
+          delete l.device;
+          l.sessions.forEach(function (s) { s.key = s.key.slice(args.device.length + 2); });
+        });
+        var board = { lanes: lanes, usage: device.usage.length ? device.usage : [{ account: 'kestrel' }] };
+        var part = args.analytics ? sampleAnalytics(board, args.days, args.account) : null;
+        if (part) part.part.prompts = [];
+        return { cost: sampleReport(board, args.days, args.account), analytics: part };
       });
     }
     if (cmd === 'token_report') {

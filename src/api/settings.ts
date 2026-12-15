@@ -1,7 +1,7 @@
 // Accounts, setup, config, updates, zoom, decision models, analytics, theme, and browser helpers.
 
 import type { ServerCommands } from '../wire/commands';
-import type { AccountCfg, AccountInfo, AgentsStatus, Analytics, AtLogin, ChromeProfile, ChromeSetupKind, Config, ConfigView, ExperimentReport, FolderLook, FoundAccount, JevReport, Pulse, PulseCard, ResetUsed, SessionSpent, SetupView, StartPlace, Theme, TokenReport, Training, UpdateView } from '../types';
+import type { AccountCfg, AccountInfo, AgentsStatus, Analytics, AtLogin, ChromeProfile, ChromeSetupKind, Config, ConfigView, DeviceReport, ExperimentReport, FolderLook, FoundAccount, JevReport, Pulse, PulseCard, ResetUsed, SessionSpent, SetupView, StartPlace, Theme, TokenReport, Training, UpdateView } from '../types';
 import type { ZoomStep } from '../zoom';
 import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
@@ -340,6 +340,12 @@ export function onUsageMenu(cb: () => void): () => void {
 export async function analyticsReport(days: number, account: string | null): Promise<Analytics> {
   if (!inTauri) throw new Error('The ledger needs the app.');
   return serverCall('analytics_report', { days, account });
+}
+
+/** Summaries from one linked computer, with no prompt text. */
+export async function deviceReport(device: string, days: number, account: string | null, analytics: boolean): Promise<DeviceReport> {
+  if (!inTauri) throw new Error('Linked computers need the app.');
+  return serverCall('device_report', { device, days, account, analytics });
 }
 
 /** Experiment runs and leaderboard (experiments/report.rs). */

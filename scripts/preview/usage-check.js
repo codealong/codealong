@@ -36,10 +36,15 @@
       var account = select.options[1].value;
       select.value = account;
       select.dispatchEvent(new Event('change', { bubbles: true }));
-      return until(function () { return last('token_report').account === account; }, 5000, 'one account').then(function () { return account; });
+      // A filter change clears the previous scope. Wait for the new report as well as its request.
+      return until(function () {
+        return last('token_report').account === account && q('.ca-usage-by');
+      }, 5000, 'one account').then(function () { return account; });
     })
     .then(function (account) {
       check('picking an account asks for it alone', last('token_report').account === account, JSON.stringify(last('token_report')));
+      var names = all('.ca-usage-table tbody .ca-usage-name').map(function (el) { return el.textContent; });
+      check('the table contains only the selected account', names.length === 1 && names[0] === account, JSON.stringify(names));
       seg('.ca-usage-by .ca-segctl', 'Session').click();
       return until(function () { return all('.ca-usage-table tbody tr').length > 0; }, 5000, 'session rows');
     })

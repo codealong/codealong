@@ -2281,6 +2281,8 @@ export type DetectState = "active" | "signedIn" | "idle";
 
 export type DeviceFound = { device: string, name: string, found: Found | null, error: string | null, };
 
+export type DeviceReport = { cost: TokenReport, analytics: Analytics | null, };
+
 export type DeviceTag = { name: string, short: string, 
 /**
  * One of the label colors: gray, red, pink, purple, indigo, blue, teal, green.
@@ -7670,6 +7672,11 @@ day: string,
  * At API prices, by account.
  */
 api: { [key in string]: number }, 
+/**
+ * The parts of paid shared by every computer on one subscription. The chart counts
+ * these once and keeps every computer's per-call charges.
+ */
+plans?: { [key in string]: number }, extra?: { [key in string]: number }, 
 /**
  * Really paid: each plan's share of its month, extra usage, and by the token.
  */

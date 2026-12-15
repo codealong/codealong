@@ -6265,6 +6265,23 @@ day's cost by account; then a table by account, model, project, session or day. 
 shows it on the board, an account's shows that account alone. A session's details (the ⓘ in its
 panel) say what it cost and used too, its subagents' calls included.
 
+If you link personal computers in **Settings › Devices**, **All computers** includes this
+computer and each linked computer that can answer. Pick one to see its figures alone.
+Analytics names any computer it had to leave out, including one that's offline or needs an
+update. A phone has no ledger. Project teammates never take part. The window asks for summaries
+when you open it or change a filter, then every 30 seconds while open. Each computer uses
+its own prices and calendar days. Its ledger stays there. A session opens on the computer's
+own row on your board.
+
+The account filter follows the [same subscription](#the-same-accounts-on-your-other-macs)
+across computers, even under different names. Where a sign-in is unknown, a matching account
+name on the same harness can stand in. If that leaves more than one possible subscription,
+the accounts stay separate. Each computer contributes its own calls and per-token charges.
+A shared plan counts once, using the first price set, starting here, then in link order.
+Extra usage counts once too, from the first computer with readings showing charges in those
+days. Each ledger removes duplicate calls within that computer. A transcript copied by hand
+to a second computer can still count on both.
+
 What was paid is what Codealong knows of: each account's plan, `monthly` in config.toml (Settings ›
 Accounts, *It pays*), counted a day's share of its month at a time; Claude's extra usage, as its
 usage endpoint reports this month's (read with the limits, every 2 minutes); what OpenCode or
@@ -6298,7 +6315,7 @@ context = 1000000            # its context window in tokens, which a session's c
 ```
 
 `codealong tokens [--days N] [--account <name>] [--by account|model|folder|session|day]` prints
-the same from the command line.
+this computer's figures from the command line.
 
 #### Your part in the work
 
@@ -6380,16 +6397,21 @@ up again after, and so are the sessions still open with work left undone that no
 for three days. Marking a session done that stood unfinished also says so at once, in the window
 you did it in.
 
-It's all read from the records your harnesses keep on this machine, into the same ledger as the
+**Your part** and **Sessions** use the same computer and account filters as **Cost**.
+Turn on Analytics on each computer whose turns and session outcomes you want included.
+Prompt excerpts and the list waiting for a read stay on their own computer. Experiments
+and their controls also stay local.
+
+Each computer reads its own records into the same ledger as the
 tokens (`ledger.sqlite`): turning analytics on reads the records still there, so Claude Code's go
 back about 30 days, and how sessions stood is known only from then on. A prompt of yours is kept
 with how it opens, for the lists; the whole of it and the end of the reply before it are kept
 only until it's been read, and never past 30 days. While analytics are off none of this is read
 or kept: no turns, prompts, beginnings or how a session stood. The ledger only notes, as it reads
 each call for the Analytics window, whether a subagent made it.
-`codealong analytics [--days N] [--account <name>]` prints the same, and `codealong tokens --by
+`codealong analytics [--days N] [--account <name>]` prints this computer's figures, and `codealong tokens --by
 began` and `--by turn` what it cost. Cursor records no tokens, so its sessions
-have turns and no cost. Other machines' sessions aren't in it: each machine keeps its own.
+have turns and no cost.
 
 Codealong's own questions to decision models aren't a session's work, so they're in Settings ›
 Decisions, under Usage: what they cost today or over the last 7 or 30 days, how many there were

@@ -8,14 +8,15 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { BEGAN, HANDS } from '../analytics';
-import { analyticsReport, experimentReport, tokenReport } from '../api';
+import { experimentReport } from '../api';
 import { agoPhrase } from '../format';
-import { byProject, cacheShare, cumulative, dayLabel, leverage, money, readNote, seriesColor, sessionLabel, stackOf, ticks, tokenCount, totalTokens } from '../spend';
-import type { Analytics, Board, ExperimentReport, Session, Spent, SpendDay, TokenReport } from '../types';
+import { byProject, cacheShare, cumulative, dayLabel, leverage, money, readNote, SERIES, seriesColor, sessionLabel, stackOf, ticks, tokenCount, totalTokens } from '../spend';
+import type { Board, DevicesView, ExperimentReport, Lane, Session, Spent, SpendDay, TokenReport } from '../types';
 import { Button, cx, Dialog, Icon, Seg } from './primitives';
 import { SessionsPart, type UsageView, VIEWS, YourPart } from './UsageAnalytics';
 import { AXIS, bar, HitArea, PLOT, Tip, W, XAxis, xOf, YAxis } from './UsageChart';
 import { ExperimentsPart } from './UsageExperiments';
+import { useUsageReports } from './useUsageReports';
 
 type By = 'account' | 'model' | 'project' | 'session' | 'day' | 'began' | 'turn';
 
@@ -40,23 +41,23 @@ const BYS_ANALYTICS: { id: By; label: string }[] = [...BYS, { id: 'began', label
 
 interface Props {
   board: Board;
+  devices: DevicesView | null;
+  deviceLanes: Lane[];
   /** The account to show at first, from a click on its chip; null shows them all. */
   account: string | null;
   now: number;
   onClose: () => void;
-  /** Shows a session of this Mac's on the board. */
+  /** Shows a session on its own computer’s lane. */
   onShowSession: (key: string) => void;
   /** Settings › Accounts, where each account's plan price is set. */
   onAccounts: (account?: string) => void;
 }
 
-export function UsageDialog({ board, account: first, now, onClose, onShowSession, onAccounts }: Props) {
+export function UsageDialog({ board, devices, deviceLanes, account: first, now, onClose, onShowSession, onAccounts }: Props) {
   const [days, setDays] = useState(30);
   const [account, setAccount] = useState<string | null>(first);
   const [by, setBy] = useState<By>('account');
-  const [report, setReport] = useState<TokenReport | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [picked, setPicked] = useState('');
   // Your part / Sessions (`analytics`) and Experiments (`experiments`): each adds its tab(s).
   const analyticsOn = !!board.experimental?.analytics;
   const experimentsOn = !!board.experimental?.experiments;
@@ -66,60 +67,42 @@ export function UsageDialog({ board, account: first, now, onClose, onShowSession
     return out;
   }, [analyticsOn, experimentsOn]);
   const [view, setView] = useState<UsageView>('cost');
-  const [analytics, setAnalytics] = useState<Analytics | null>(null);
+  const reports = useUsageReports(board.usage, devices, picked, account, days, analyticsOn);
+  const { machines, report, analytics, order, waiting } = reports;
+  const [error, setError] = useState<string | null>(null);
   const [experiments, setExperiments] = useState<ExperimentReport | null>(null);
   const shown: UsageView = views.some((v) => v.id === view) ? view : 'cost';
 
   useEffect(() => {
+    if (!experimentsOn) return;
     let live = true;
-    setLoading(true);
-    const ask = () =>
-      tokenReport(days, account)
-        .then((r) => {
-          if (!live) return;
-          setReport(r);
-          setError(null);
-        })
-        .catch((e: unknown) => live && setError(String(e)))
-        .finally(() => live && setLoading(false));
-    // The numbers the other views show come with the same days; without them, they say why.
-    const askAnalytics = () =>
-      analyticsOn &&
-      analyticsReport(days, account)
-        .then((a) => live && setAnalytics(a))
-        .catch((e: unknown) => live && setError(String(e)));
-    const askExperiments = () =>
-      experimentsOn &&
-      experimentReport()
-        .then((e) => live && setExperiments(e))
-        .catch((e: unknown) => live && setError(String(e)));
+    const ask = () => experimentReport()
+      .then((e) => { if (live) { setExperiments(e); setError(null); } })
+      .catch((e: unknown) => live && setError(String(e)));
     void ask();
-    void askAnalytics();
-    void askExperiments();
-    // While the ledger reads records for the first time, and as sessions work, the numbers move.
-    const t = setInterval(() => {
-      void ask();
-      void askAnalytics();
-      void askExperiments();
-    }, 30_000);
+    const t = setInterval(ask, 30_000);
     return () => {
       live = false;
       clearInterval(t);
     };
-  }, [days, account, analyticsOn, experimentsOn]);
+  }, [experimentsOn]);
 
-  const order = useMemo(() => board.usage.map((u) => u.account), [board.usage]);
-  const sessions = useMemo(() => new Map<string, Session>(board.lanes.filter((l) => !l.device).flatMap((l) => l.sessions.map((s) => [s.key, s] as const))), [board.lanes]);
+  const lanes = useMemo(() => [...board.lanes, ...deviceLanes], [board.lanes, deviceLanes]);
+  const sessions = useMemo(() => new Map<string, Session>(lanes.flatMap((l) => l.sessions.map((s) => [s.key, s] as const))), [lanes]);
+  const planAccount = account && machines[0].names.has(account) ? account : undefined;
+  const loading = waiting.length > 0;
+  const { problems, asOf } = coverage(reports, shown, error, picked, account, now);
+  const empty = shown === 'experiments' ? !experiments : shown === 'cost' ? !report : !analytics;
 
   return (
     <Dialog
       className="ca-usage"
       title="Analytics"
       onClose={onClose}
-      aside={<span className="ca-usage-asof">{report ? (readNote(report) ?? (report.asOf ? `Read ${agoPhrase(report.asOf, now)}` : 'Reading…')) : ''}</span>}
+      aside={<span className="ca-usage-asof">{asOf}</span>}
       foot={
         <>
-          <Button variant="ghost" size="sm" onClick={() => onAccounts(account ?? undefined)}>
+          <Button variant="ghost" size="sm" onClick={() => onAccounts(planAccount)}>
             Plan prices…
           </Button>
           <Button variant="primary" size="sm" onClick={onClose}>
@@ -132,25 +115,10 @@ export function UsageDialog({ board, account: first, now, onClose, onShowSession
         <div className="ca-usage-filters">
           {views.length > 1 && <Seg options={views} value={shown} onPick={setView} label="View" />}
           {shown !== 'experiments' && <Seg options={SPANS} value={days} onPick={setDays} label="Days" look="text" />}
-          {shown !== 'experiments' && (
-            <div className="ca-start-select ca-usage-account">
-              <select aria-label="Account" value={account ?? ''} onChange={(e) => setAccount(e.target.value || null)}>
-                <option value="">All accounts</option>
-                {order.map((a) => (
-                  <option key={a} value={a}>
-                    {a}
-                  </option>
-                ))}
-              </select>
-              <Icon name="chevron-down" size={12} />
-            </div>
-          )}
+          {shown !== 'experiments' && <ReportFilters reports={reports} picked={picked} account={account} setPicked={setPicked} setAccount={setAccount} />}
         </div>
-        {error && !report ? (
-          <p className="ca-form-error" role="alert">
-            {error}
-          </p>
-        ) : shown === 'experiments' ? (
+        {problems.length > 0 && <p className="ca-usage-coverage" role="status">{problems.join(' ')}</p>}
+        {empty && problems.length > 0 && !loading ? null : shown === 'experiments' ? (
           !experiments ? (
             <p className="ca-empty">Reading experiment runs…</p>
           ) : (
@@ -164,9 +132,9 @@ export function UsageDialog({ board, account: first, now, onClose, onShowSession
           ) : (
             <div className={cx('ca-usage-report', loading && 'is-loading')}>
               {shown === 'part' ? (
-                <YourPart analytics={analytics} report={report} lanes={board.lanes} sessions={sessions} now={now} onShowSession={onShowSession} />
+                <YourPart analytics={analytics} report={report} lanes={lanes} sessions={sessions} now={now} onShowSession={onShowSession} />
               ) : (
-                <SessionsPart analytics={analytics} report={report} lanes={board.lanes} sessions={sessions} now={now} onShowSession={onShowSession} />
+                <SessionsPart analytics={analytics} report={report} lanes={lanes} sessions={sessions} now={now} onShowSession={onShowSession} />
               )}
             </div>
           )
@@ -174,7 +142,7 @@ export function UsageDialog({ board, account: first, now, onClose, onShowSession
           <p className="ca-empty">Reading what your sessions used…</p>
         ) : (
           <div className={cx('ca-usage-report', loading && 'is-loading')}>
-            <Stats report={report} onAccounts={() => onAccounts(account ?? undefined)} />
+            <Stats report={report} onAccounts={() => onAccounts(planAccount)} />
             <Charts days={report.days} order={order} />
             <div className="ca-usage-by">
               <span className="ca-usage-by-label" id="ca-usage-by">
@@ -182,12 +150,62 @@ export function UsageDialog({ board, account: first, now, onClose, onShowSession
               </span>
               <Seg options={analyticsOn ? BYS_ANALYTICS : BYS} value={by} onPick={setBy} labelledBy="ca-usage-by" look="text" />
             </div>
-            <Table report={report} by={by} order={order} sessions={sessions} lanes={board.lanes} onAccount={(a) => setAccount(a)} onShowSession={onShowSession} />
+            <Table report={report} by={by} order={order} sessions={sessions} lanes={lanes} onAccount={(a) => setAccount(a)} onShowSession={onShowSession} />
             <Notes report={report} />
           </div>
         )}
       </div>
     </Dialog>
+  );
+}
+
+type Reports = ReturnType<typeof useUsageReports>;
+
+function coverage({ machines, order, report, waiting, missing, off }: Reports, shown: UsageView, error: string | null, picked: string, account: string | null, now: number) {
+  if (shown === 'experiments') return { problems: error ? [error] : [], asOf: machines.length > 1 ? 'This computer' : '' };
+  const problems = [...missing];
+  if (picked && !machines.some((m) => m.id === picked)) problems.push('This computer is no longer linked.');
+  else if (account && !order.includes(account)) problems.push('This account is no longer available.');
+  if (off.length && shown !== 'cost') problems.push('Your part and Sessions are off on ' + off.join(', ') + '.');
+  if (problems.length && report) problems.unshift('Partial totals.');
+  const asOf = waiting.length && machines.length > 1 ? `Reading ${waiting.join(', ')}…`
+    : report ? (readNote(report) ?? (report.asOf ? `Read ${agoPhrase(report.asOf, now)}` : 'Reading…')) : '';
+  return { problems, asOf };
+}
+
+function ReportFilters({ reports, picked, account, setPicked, setAccount }: {
+  reports: Reports;
+  picked: string;
+  account: string | null;
+  setPicked: (id: string) => void;
+  setAccount: (label: string | null) => void;
+}) {
+  const { machines, order } = reports;
+  return (
+    <>
+      {(machines.length > 1 || picked) && (
+        <div className="ca-start-select ca-usage-computer">
+          <select aria-label="Computer" title={machines.find((m) => m.id === picked)?.name} value={picked} onChange={(e) => { setPicked(e.target.value); setAccount(null); }}>
+            <option value="">All computers</option>
+            {machines.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            {picked && !machines.some((m) => m.id === picked) && <option value={picked}>Unlinked computer</option>}
+          </select>
+          <Icon name="chevron-down" size={12} />
+        </div>
+      )}
+      <div className="ca-start-select ca-usage-account">
+        <select aria-label="Account" title={account ?? undefined} value={account ?? ''} onChange={(e) => setAccount(e.target.value || null)}>
+          <option value="">All accounts</option>
+          {account && !order.includes(account) && <option value={account}>{account}</option>}
+          {order.map((a) => (
+            <option key={a} value={a}>
+              {a}
+            </option>
+          ))}
+        </select>
+        <Icon name="chevron-down" size={12} />
+      </div>
+    </>
   );
 }
 
@@ -234,8 +252,8 @@ function Stats({ report: r, onAccounts }: { report: TokenReport; onAccounts: () 
 function Charts({ days, order }: { days: SpendDay[]; order: string[] }) {
   const [hover, setHover] = useState<{ i: number; chart: 'total' | 'daily' } | null>(null);
   const run = useMemo(() => cumulative(days), [days]);
-  const accounts = useMemo(() => order.filter((a) => days.some((d) => (d.api[a] ?? 0) > 0)), [order, days]);
-  const other = days.some((d) => Object.keys(d.api).some((a) => !order.slice(0, 6).includes(a) && d.api[a] > 0));
+  const accounts = useMemo(() => order.slice(0, SERIES).filter((a) => days.some((d) => (d.api[a] ?? 0) > 0)), [order, days]);
+  const other = days.some((d) => Object.keys(d.api).some((a) => !accounts.includes(a) && d.api[a] > 0));
   return (
     <div className="ca-usage-charts" onMouseLeave={() => setHover(null)}>
       <figure className="ca-usage-chart">
@@ -255,7 +273,7 @@ function Charts({ days, order }: { days: SpendDay[]; order: string[] }) {
       <figure className="ca-usage-chart">
         <figcaption className="ca-usage-legend">
           <span className="ca-usage-chart-title">Each day at API prices</span>
-          {accounts.slice(0, 6).map((a) => (
+          {accounts.map((a) => (
             <span key={a} className="ca-usage-key">
               <i className="ca-usage-swatch" style={{ background: seriesColor(a, order) }} />
               {a}

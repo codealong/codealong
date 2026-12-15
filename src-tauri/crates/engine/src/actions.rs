@@ -75,6 +75,13 @@ pub mod params {
 
     pub use codealong_peer::api::params::*;
 
+    #[derive(Serialize, Deserialize)]
+    pub struct LedgerReport {
+        pub days: u32,
+        pub account: Option<String>,
+        pub analytics: bool,
+    }
+
     /// `session-move`: another account (same harness or cross-provider) it goes on under, or the
     /// worktree it goes on in, by its lane's id (Codealong's chats for a new chat).
     #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -362,6 +369,12 @@ const REQUESTS: &[Request] = &[
     Request { name: api::SENT_FILE, here: sent_file, wait: Some(IMAGE_WAIT), ..ANY },
     // A search runs as you type, so a device slow to answer is left out rather than waited for.
     Request { name: api::SEARCH, here: search, back: found_back, wait: Some(Duration::from_secs(4)), ..ANY },
+    Request {
+        name: api::LEDGER_REPORT, here: ledger_report,
+        command: |_| Err("Read linked computers in the Analytics window.".into()),
+        knows: |_| Some((codealong_peer::proto::LEDGER_REPORT, "to include it in Analytics.")),
+        ..ANY
+    },
     Request { name: api::ARCHIVED_SESSIONS, here: archived_sessions, wait: Some(Duration::from_secs(4)), ..ANY },
     Request { name: api::ROUTE, here: route, ..ANY },
     Request { name: api::START_OPTIONS, here: start_options, ..ANY },
@@ -1407,6 +1420,14 @@ mod tests {
         config::write(&config::Config::default()).unwrap();
 
         let engine = Handle::for_tests();
+        let report = json!({ "days": 7, "account": "atlas", "analytics": false });
+        assert_eq!(api::reach(api::LEDGER_REPORT), Some(Reach::Read));
+        assert!(command_may_ask(api::LEDGER_REPORT, &report).is_err());
+        assert!(answer(&engine, api::LEDGER_REPORT, report.clone(), true).is_err());
+        assert!(answer(&engine, api::LEDGER_REPORT, json!({ "days": 366, "analytics": true }), false).is_err());
+        let shared: crate::analytics::DeviceReport = typed(answer(&engine, api::LEDGER_REPORT, report, false).unwrap()).unwrap();
+        assert_eq!(shared.cost.days.len(), 7);
+        assert!(shared.analytics.is_none());
         let err = answer(&engine, FORK_TERMINAL, json!({ "key": "claude:claude:abc" }), false).unwrap_err();
         assert!(err.contains("doesn't know how to"), "{err}");
         let err = answer(&engine, "session-launch-rockets", json!({}), true).unwrap_err();
