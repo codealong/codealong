@@ -38,6 +38,7 @@ function feedOf(bot: BotItem | null, helper: Partial<Session> = {}): DesktopFeed
     todos: [],
     labels: [],
     bots: bot ? [bot] : [],
+    keep: null,
   };
 }
 
@@ -102,21 +103,34 @@ describe('a bot on the desktop', () => {
     expect(el.querySelector('.ca-deskbot-bubble')?.childElementCount).toBe(0);
   });
 
-  it('sizes its window to the bubble only once the bubble is turned the way it goes', () => {
-    // The page as laid out: the face at the card's top, or under the bubble (200 tall) while the
-    // bubble is over it. The window is at the top of the screen, where new cards go: no room over
-    // the face, so the bubble goes under it.
-    const box = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) });
-    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+  /** The page as laid out, which jsdom doesn't: the face at the card's top, or under the bubble
+   *  (`tall`) while the bubble is over it; and the window `screenY` down a 900-point screen. */
+  function laidOut(tall: number, screenY: number, availTop: number): () => void {
+    const box = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+    const rects = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       const card = this.closest('.ca-deskbot');
       const bubble = !!card?.querySelector('.ca-deskbot-bubble');
-      if (this.classList.contains('ca-deskbot-face')) return box(12, bubble && card!.classList.contains('is-up') ? 224 : 12, FACE, FACE) as DOMRect;
-      if (this.classList.contains('ca-deskbot')) return box(12, 12, bubble ? 320 : FACE, bubble ? 260 : FACE) as DOMRect;
-      return box(0, 0, 0, 0) as DOMRect;
+      if (this.classList.contains('ca-deskbot-face')) return box(12, bubble && card!.classList.contains('is-up') ? 12 + tall + 12 : 12, FACE, FACE);
+      if (this.classList.contains('ca-deskbot')) return box(12, 12, bubble ? 320 : FACE, bubble ? tall + 12 + FACE : FACE);
+      return box(0, 0, 0, 0);
     });
-    Object.defineProperty(window, 'screenY', { configurable: true, value: 25 });
-    Object.defineProperty(window.screen, 'availTop', { configurable: true, value: 25 });
+    const heights = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('ca-deskbot-bubble') ? tall : 0;
+    });
+    Object.defineProperty(window, 'screenY', { configurable: true, value: screenY });
+    Object.defineProperty(window.screen, 'availTop', { configurable: true, value: availTop });
     Object.defineProperty(window.screen, 'availHeight', { configurable: true, value: 900 });
+    return () => {
+      rects.mockRestore();
+      heights.mockRestore();
+      for (const [on, name] of [[window, 'screenY'], [window.screen, 'availTop'], [window.screen, 'availHeight']] as const) delete (on as unknown as Record<string, unknown>)[name];
+    };
+  }
+
+  it('sizes its window to the bubble only once the bubble is turned the way it goes', () => {
+    // The window is at the top of the screen, where new cards go: no room over the face, so the
+    // bubble goes under it.
+    const restore = laidOut(200, 25, 25);
     try {
       // Every fit keeps the face's middle, 36 down: none is sent for the bubble over it, which
       // would have the window pushed back down onto the screen, and the face kept there.
@@ -133,8 +147,23 @@ describe('a bot on the desktop', () => {
       expect(keeps().length).toBe(1);
       expect(keeps().map((k) => k[1])).toEqual([36]);
     } finally {
-      spy.mockRestore();
-      for (const [on, name] of [[window, 'screenY'], [window.screen, 'availTop'], [window.screen, 'availHeight']] as const) delete (on as unknown as Record<string, unknown>)[name];
+      restore();
+    }
+  });
+
+  it('put back after a relaunch with its bubble up, turns the bubble the way it was', () => {
+    // Its window 300 down the screen, the face under a 400-point bubble, 448 down the window, as
+    // the engine kept it. Taken to be at the window's top, the face would have had no room over it.
+    const restore = laidOut(400, 300, 0);
+    try {
+      const { el } = mount({ ...feedOf(botItem({ asks: [ASK] })), keep: [308, 448] });
+      expect(el.querySelector('.ca-deskbot')!.classList.contains('is-up')).toBe(true);
+      expect(engine.sent('fit_desktop').map((f) => (f.keep as number[])[1])).toEqual([448]);
+      act(() => root!.unmount());
+      mount(feedOf(botItem({ asks: [ASK] })));
+      expect(host!.querySelector('.ca-deskbot')!.classList.contains('is-down')).toBe(true);
+    } finally {
+      restore();
     }
   });
 

@@ -207,6 +207,10 @@ pub struct Feed {
     /// The bot, for a bot's card: its face, its session and its open questions to you. Its
     /// session's lane, and those of its helpers, cut down to them, are in `lanes`.
     pub bots: Vec<codealong_engine::bots::Item>,
+    /// The point of the card's window its page keeps in place (`Pin::keep`), from the window's
+    /// top left: a bot's face, which its page goes by until it has measured itself, so a card put
+    /// back with its bubble up turns the bubble the way it was.
+    pub keep: Option<(f64, f64)>,
 }
 
 /// The lane a session is listed under as its own, on whichever Mac it's on, cut down to that
@@ -335,6 +339,7 @@ pub fn feed(shown: Shown, pin: &Pinned, last_title: Option<&str>) -> Feed {
         todos,
         labels,
         bots,
+        keep: None,
     }
 }
 
@@ -798,7 +803,7 @@ pub fn feed_for(app: &AppHandle, label: &str, shown: Shown) -> Option<Feed> {
     let state = app.try_state::<Desktop>()?;
     let inner = state.inner.lock().ok()?;
     let (_, pin) = inner.cards.iter().find(|(l, _)| l == label)?;
-    Some(feed(shown, &pin.what, pin.title.as_deref()))
+    Some(Feed { keep: pin.keep, ..feed(shown, &pin.what, pin.title.as_deref()) })
 }
 
 /// Sends each card what it shows after the engine publishes, or your other Macs' worktrees
@@ -811,7 +816,7 @@ pub fn publish(app: &AppHandle, shown: Shown) {
         let Ok(mut inner) = state.inner.lock() else { return };
         let Inner { cards, sent, dirty, .. } = &mut *inner;
         for (label, pin) in cards.iter_mut() {
-            let mut feed = feed(shown, &pin.what, pin.title.as_deref());
+            let mut feed = Feed { keep: pin.keep, ..feed(shown, &pin.what, pin.title.as_deref()) };
             if feed.title.is_some() && feed.title != pin.title {
                 pin.title = feed.title.clone();
                 *dirty = true;
