@@ -82,8 +82,8 @@ export interface RowSection {
 /** The rows in the groups they're listed in, each group's rows under its one heading, where its
  *  first row is, with the headings that are there with nothing under them. A group's rows that
  *  come apart join the first of them: a group is its heading's key (Quick.tsx), and two headings
- *  for one group (Sessions, around Bots) left copies of old rows behind on the page, which the
- *  selection then scrolled to. The panel lists its rows in this order, so the arrows and ⌘1 to ⌘9
+ *  for one group left copies of old rows behind on the page, which the selection then scrolled
+ *  to. The panel lists its rows in this order, so the arrows and ⌘1 to ⌘9
  *  go down them as they're drawn. `routed`: what's typed goes to Jev; `searching`: it's looked
  *  for; `inSendTo`: the box finds the session a prompt goes to. */
 export function rowSections(rows: Row[], { routed, searching, inSendTo }: { routed: boolean; searching: boolean; inSendTo: boolean }): RowSection[] {

@@ -144,13 +144,12 @@ describe('rowSections', () => {
     expect(groups([])).toEqual([]);
   });
 
-  // Sessions showed twice, around Bots, and the page kept copies of old rows under the second.
+  // Sessions showed twice, around another group, and the page kept copies of old rows under the second.
   it('lists a group under one heading, where its first row is, when its rows come apart', () => {
-    const bot = sessionRow({ key: 'claude:northwind:triage', group: 'bots' });
-    expect(groups([found, bot, foundToo, moreRow, todoRow()], { searching: true })).toEqual([
+    expect(groups([found, todoRow(), foundToo, moreRow, prRow], { searching: true })).toEqual([
       ['found', [KESTREL, WREN, 'more:found']],
-      ['bots', ['claude:northwind:triage']],
       ['todos', ['todo:t1']],
+      ['prs', [`pr:${pr.key}`]],
     ]);
   });
 

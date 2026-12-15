@@ -3697,7 +3697,11 @@ likeliest. Jev never changes the bar's menus; they stay as you set them. The sam
 a running session may already be doing it (start rows say so, and sending to it is offered), and
 puts the sessions it thinks you mean first among the search results and in Send to, which lists
 every one it weighed (up to 20), not only the ones it suggests. A session that's running leads one that isn't when Jev finds them close (a
-stopped one counts half against running ones), since sending to it doesn't resume anything.
+stopped one counts half against running ones), since sending to it doesn't resume anything. A bot's
+session goes to Jev as the bot's, by its name and, where Jev may read what the session says, the
+start of its standing prompt, however long ago you last wrote to it, so what's meant for a bot (by
+its name or for what it does) is suggested as a send to it; its earlier sessions aren't weighed, since
+what's sent to one goes to the bot anyway.
 Suggested is there from the moment what you type goes to Jev (a few words, not a word or two of a
 search), saying it's working until Jev answers. At the next key the last answer's suggestions stay
 where they were, dimmed and without keys, doing nothing until Jev answers again, and the group only
@@ -7137,7 +7141,8 @@ or has no session; while the bot's schedules are paused, each of its runs is ski
 so, and its times that pass aren't run once they're resumed, but Run now still reaches the bot; an
 orchestrator whose bot's schedules are paused is off (All projects' keeps watch over its sessions
 meanwhile), and starting it again resumes them; New schedule… has Wakes a bot beside the other things a schedule does. The quick
-panel finds a bot's session by the bot's name or `bot:<slug>`, first, under Bots.
+panel finds a bot's session by the bot's name or `bot:<slug>` among the sessions it finds, and its
+suggestions send what you type to a bot when it's for that bot (see *Suggestions in the quick panel*).
 
 What's sent goes as whose it is: what you send as yours, what a schedule you made sends as yours with
 its line, and what another session, a schedule or bot an agent made, or a helper sends as Codealong's. A bot's
