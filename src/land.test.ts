@@ -1061,6 +1061,17 @@ if [ "$1" = pr ] && [ "$2" = show ]; then
         echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"request-changes","rounds":1,"sent":"claude:claude:me"}}'
       fi
       ;;
+    slow_changes)
+      # Still at it at the second look, and done by the third.
+      if [ "$n" -lt 3 ]; then
+        echo '{"autoReview":{"stage":"reviewing","head":"'"$head"'","rounds":1}}'
+      else
+        echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"request-changes","rounds":1,"sent":"claude:claude:me"}}'
+      fi
+      ;;
+    never_done)
+      echo '{"autoReview":{"stage":"reviewing","head":"'"$head"'","rounds":1}}'
+      ;;
     pending_note)
       # Real project::back_note while delivery is pending: must NOT bypass the gate!
       echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"request-changes","rounds":1,"note":"It goes to the PR'\''s primary session once that runs here and doesn'\''t wait on you."}}'
@@ -1227,6 +1238,43 @@ git rev-parse HEAD >"$tmp/rev_head"
 echo changes >"$tmp/mode"
 scripts/land.sh --reviewed-by "codex, gpt" >"$tmp/out" 2>&1
 echo "reviewed-by: rc=$? landed=$(grep -c '^Landed:' "$tmp/out") shows=$([ -f "$tmp/shows" ] && wc -l <"$tmp/shows" | tr -d ' ' || echo 0)"
+rm -f "$tmp/pr"
+
+# 5. A laptop asleep through a pause hasn't waited that long: the clock goes 3 s on in a pause of
+#    one, past the 2 s this waits, and the review that comes after still stops the landing.
+cat >"$tmp/bin/sleep" <<'SLEEP'
+#!/bin/bash
+exec /bin/sleep "$(cat "$FAKE/nap")"
+SLEEP
+step chmod +x "$tmp/bin/sleep"
+step git worktree add -q "$tmp/asleep" -b asleep origin/main
+step cd "$tmp/asleep"
+echo "export const s = 1;" >src/s.ts
+step git add -A
+step git commit -q -m "asleep: one"
+git rev-parse HEAD >"$tmp/rev_head"
+echo slow_changes >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+echo 3 >"$tmp/nap"
+before_eq="$(cat "$tmp/enqueues" 2>/dev/null || echo 0)"
+CODEALONG_LAND_POLL=1 CODEALONG_LAND_REVIEW_WAIT=2 scripts/land.sh >"$tmp/out" 2>&1
+rc=$?
+after_eq="$(cat "$tmp/enqueues" 2>/dev/null || echo 0)"
+echo "asleep: rc=$rc delta_enqueues=$((after_eq - before_eq)) msg=$(grep -c 'wasn.t queued yet' "$tmp/out")"
+rm -f "$tmp/pr"
+
+# 6. A review that never ends is waited for so many pauses, and then it queues without it.
+step git worktree add -q "$tmp/stuck" -b stuck origin/main
+step cd "$tmp/stuck"
+echo "export const k = 1;" >src/k.ts
+step git add -A
+step git commit -q -m "stuck: one"
+git rev-parse HEAD >"$tmp/rev_head"
+echo never_done >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+echo 0 >"$tmp/nap"
+CODEALONG_LAND_POLL=20 CODEALONG_LAND_REVIEW_WAIT=60 scripts/land.sh >"$tmp/out" 2>&1
+echo "stuck: rc=$? landed=$(grep -c '^Landed:' "$tmp/out") looks=$(cat "$tmp/show_n") msg=$(grep -c 'finish within 60s; queueing anyway' "$tmp/out")"
 `;
 
 test('land.sh waits for code PR review before queueing and stops on request-changes', { timeout: LANDING_WAIT }, async () => {
@@ -1243,5 +1291,7 @@ test('land.sh waits for code PR review before queueing and stops on request-chan
     'approve: rc=0 landed=1',
     'capped: rc=0 landed=1 noted=1',
     'reviewed-by: rc=0 landed=1 shows=0',
+    'asleep: rc=4 delta_enqueues=0 msg=1',
+    'stuck: rc=0 landed=1 looks=4 msg=1',
   ]);
 });

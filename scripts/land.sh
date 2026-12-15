@@ -443,18 +443,23 @@ wait_review() {
     fi
   fi
 
-  local began=$SECONDS start_wait="${CODEALONG_LAND_REVIEW_START:-90}" max_wait="${CODEALONG_LAND_REVIEW_WAIT:-900}"
+  # How long it has waited is told by its pauses, not by $SECONDS, which goes on while a laptop
+  # sleeps with its lid closed: this script and the review's news stop then, and on waking the
+  # time was up before the review could be read (#785 and #797, 2026-12-14).
+  local waited=0 each="${CODEALONG_LAND_POLL:-20}"
+  local start_wait="${CODEALONG_LAND_REVIEW_START:-90}" max_wait="${CODEALONG_LAND_REVIEW_WAIT:-900}"
   local said=0 out status parsed kind stage rhead suggests rounds sent_to note send_wait
   while :; do
     out="$(codealong pr show "$pr_url" --json 2>"$log")"
     status=$?
     if [ "$status" != 0 ] || [ -z "$out" ]; then
-      if grep -q "doesn't read" "$log" 2>/dev/null && [ $((SECONDS - began)) -lt "$start_wait" ]; then
+      if grep -q "doesn't read" "$log" 2>/dev/null && [ "$waited" -lt "$start_wait" ]; then
         if [ "$said" = 0 ]; then
           echo "Pull request #$number ($pr_url): waiting for agent review before queueing…"
           said=1
         fi
         pause
+        waited=$((waited + each))
         continue
       fi
       return 0
@@ -489,12 +494,13 @@ EOF
     # PR is listed on the board without autoReview: wait briefly if we just marked a draft ready
     # and Codealong hasn't observed the transition yet; otherwise own-PR review is off.
     if [ "$kind" != ok ]; then
-      if [ "${was_draft:-0}" = 1 ] && [ $((SECONDS - began)) -lt "$start_wait" ]; then
+      if [ "${was_draft:-0}" = 1 ] && [ "$waited" -lt "$start_wait" ]; then
         if [ "$said" = 0 ]; then
           echo "Pull request #$number ($pr_url): waiting for agent review before queueing…"
           said=1
         fi
         pause
+        waited=$((waited + each))
         continue
       fi
       return 0
@@ -510,11 +516,12 @@ EOF
         echo "Pull request #$number ($pr_url): waiting for agent review of $(short "$head") before queueing…"
         said=1
       fi
-      if [ $((SECONDS - began)) -ge "$max_wait" ]; then
+      if [ "$waited" -ge "$max_wait" ]; then
         echo "Agent review of pull request #$number didn't finish within ${max_wait}s; queueing anyway."
         return 0
       fi
       pause
+      waited=$((waited + each))
       continue
     fi
     if [ "$stage" = kept ] && [ "$suggests" = request-changes ]; then
@@ -524,7 +531,7 @@ EOF
         return 0
       fi
       # Wait briefly for Job::Send to deliver the review file to the session before exiting.
-      if [ -z "$sent_to" ] && [ $((SECONDS - began)) -lt "$max_wait" ]; then
+      if [ -z "$sent_to" ] && [ "$waited" -lt "$max_wait" ]; then
         send_wait=$((SECONDS + ${CODEALONG_LAND_SEND_WAIT:-30}))
         while [ "$SECONDS" -lt "$send_wait" ]; do
           pause
