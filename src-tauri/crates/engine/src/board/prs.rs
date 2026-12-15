@@ -99,6 +99,15 @@ fn has_owner(owners: &[String], owner: &str) -> bool {
     owners.iter().any(|o| o.eq_ignore_ascii_case(owner))
 }
 
+/// Whether a worktree's branch of a PR's name can be the PR's branch, by the forks its checkout
+/// has a remote for (`owners`) and its HEAD: not when the PR comes from a fork with none, since
+/// that's another branch of the same name (someone's `app3` beside yours), unless the PR's head
+/// commit is the worktree's HEAD. An agent can push to a fork by its address and leave no remote
+/// for it; the branch is the PR's while the PR's head is what's checked out here.
+fn holds_branch(owners: &[String], head: Option<&str>, p: &PrRaw) -> bool {
+    p.head_owner.as_ref().map_or(true, |o| has_owner(owners, o) || (head.is_some() && p.head_oid.as_deref() == head))
+}
+
 /// The PR for a lane: an open one on its branch, else one merged or closed in the last
 /// seven days whose head is still the lane's HEAD.
 pub fn find_pr(seed: &LaneSeed, prs: &HashMap<String, Vec<PrRaw>>, now: i64) -> Option<Pr> {
@@ -108,7 +117,7 @@ pub fn find_pr(seed: &LaneSeed, prs: &HashMap<String, Vec<PrRaw>>, now: i64) -> 
         return None;
     }
     let list = prs.get(slug)?;
-    let ours = |p: &&PrRaw| &p.head_ref == branch && p.head_owner.as_ref().map_or(true, |o| has_owner(&seed.head_owners, o));
+    let ours = |p: &&PrRaw| &p.head_ref == branch && holds_branch(&seed.head_owners, seed.head.as_deref(), p);
     let open = list.iter().filter(ours).filter(|p| p.state.is_open()).max_by_key(|p| p.updated_at);
     let pick = open.or_else(|| {
         list.iter()
@@ -149,8 +158,9 @@ pub fn find_pr(seed: &LaneSeed, prs: &HashMap<String, Vec<PrRaw>>, now: i64) -> 
 /// ended, since it wrote the branch even if the PR was opened later, and one that worked there
 /// in the same window as the rest. A PR from the default branch (a fork's `main`) links no
 /// sessions by branch: every session on `main` would match. Nor does a PR from a fork the
-/// worktree's checkout has no remote for, to it or its sessions' pushes: its branch is another
-/// of the same name (someone's `app3` beside yours), as `find_pr` has it.
+/// worktree's checkout has no remote for, to it or its sessions' pushes, unless its head commit
+/// is the worktree's HEAD: its branch is another of the same name (someone's `app3` beside
+/// yours), as `find_pr` has it (`holds_branch`).
 ///
 /// So do sessions in the repo whose records show they pushed to the PR's branch while they
 /// worked in the PR's time (`links.pushed`): one in a worktree on a branch of its own that
@@ -220,7 +230,7 @@ pub fn pr_items(seeds: &[LaneSeed], lanes: &[Lane], prs: &HashMap<String, Vec<Pr
 /// A PR sessions made in a repo whose PRs aren't read (`pr_items`): in the project whose repo it's
 /// in, by its name in any case, else under the project of the session it's for. None when no
 /// session it's for is on the board, which leaves it no project.
-fn made_item(repos: &HashMap<&str, (&str, &str, Option<&str>)>, owners: &HashMap<&Path, &[String]>, idx: &PrIndex<'_>, slug: &str, p: &PrRaw, login: Option<&str>, links: &PrLinks) -> Option<PrItem> {
+fn made_item(repos: &HashMap<&str, (&str, &str, Option<&str>)>, owners: &Owners<'_>, idx: &PrIndex<'_>, slug: &str, p: &PrRaw, login: Option<&str>, links: &PrLinks) -> Option<PrItem> {
     if let Some((&local, &repo)) = repos.iter().find(|(s, _)| s.eq_ignore_ascii_case(slug)) {
         return Some(pr_item_with(idx, owners, local, repo, p, None, login, links));
     }
@@ -458,11 +468,14 @@ pub fn pr_card(seeds: &[LaneSeed], lanes: &[Lane], slug: &str, renamed: &HashMap
     item
 }
 
-/// The GitHub owners each worktree's checkout has a remote for (`LaneSeed::head_owners`), by
-/// its path, a lane's id: the forks whose branches it can be on.
-fn owners_of(seeds: &[LaneSeed]) -> HashMap<&Path, &[String]> {
-    seeds.iter().map(|s| (s.path.as_path(), s.head_owners.as_slice())).collect()
+/// The GitHub owners each worktree's checkout has a remote for (`LaneSeed::head_owners`), the
+/// forks whose branches it can be on, and its HEAD, by its path, a lane's id (`holds_branch`).
+fn owners_of(seeds: &[LaneSeed]) -> Owners<'_> {
+    seeds.iter().map(|s| (s.path.as_path(), (s.head_owners.as_slice(), s.head.as_deref()))).collect()
 }
+
+/// What `owners_of` reads for each worktree.
+pub(super) type Owners<'a> = HashMap<&'a Path, (&'a [String], Option<&'a str>)>;
 
 /// Each project's repo by its slug: the project, the repo's name and its default branch.
 fn repos_of(seeds: &[LaneSeed]) -> HashMap<&str, (&str, &str, Option<&str>)> {
@@ -485,17 +498,17 @@ fn branch_freed<'a>(list: impl IntoIterator<Item = &'a PrRaw>, p: &PrRaw) -> Opt
 
 /// A PR with its worktrees and sessions, as `pr_items` says. `freed` is when an earlier PR from
 /// its branch ended (`branch_freed`), when that's known.
-pub(super) fn pr_item(lanes: &[Lane], owners: &HashMap<&Path, &[String]>, slug: &str, repo: (&str, &str, Option<&str>), p: &PrRaw, freed: Option<i64>, login: Option<&str>, links: &PrLinks) -> PrItem {
+pub(super) fn pr_item(lanes: &[Lane], owners: &Owners<'_>, slug: &str, repo: (&str, &str, Option<&str>), p: &PrRaw, freed: Option<i64>, login: Option<&str>, links: &PrLinks) -> PrItem {
     let idx = PrIndex::new(lanes, links);
     pr_item_with(&idx, owners, slug, repo, p, freed, login, links)
 }
 
-fn pr_item_with(idx: &PrIndex<'_>, owners: &HashMap<&Path, &[String]>, slug: &str, (project, repo, default_branch): (&str, &str, Option<&str>), p: &PrRaw, freed: Option<i64>, login: Option<&str>, links: &PrLinks) -> PrItem {
+fn pr_item_with(idx: &PrIndex<'_>, owners: &Owners<'_>, slug: &str, (project, repo, default_branch): (&str, &str, Option<&str>), p: &PrRaw, freed: Option<i64>, login: Option<&str>, links: &PrLinks) -> PrItem {
     let slug_idx = idx.by_slug.get(slug);
     let here: &[&Lane] = slug_idx.map_or(&[], |s| s.lanes.as_slice());
-    // Whether a lane's branch of the PR's name can be the PR's: not when the PR comes from a fork
-    // its checkout has no remote for. A lane with no seed to say (a test's) can.
-    let holds_head = |l: &Lane| p.head_owner.as_ref().map_or(true, |o| owners.get(Path::new(&l.id)).map_or(true, |have| has_owner(have, o)));
+    // Whether a lane's branch of the PR's name can be the PR's (`holds_branch`). A lane with no
+    // seed to say (a test's) can.
+    let holds_head = |l: &Lane| owners.get(Path::new(&l.id)).map_or(true, |&(have, head)| holds_branch(have, head, p));
     let head = p.head_ref.as_str();
     let (opened, ended) = (p.created_at, p.merged_at.or(p.closed_at));
     let before_end = move |s: &Session| ended.map_or(true, |end| s.started_at.unwrap_or(s.last_activity) <= end);
@@ -1121,17 +1134,21 @@ mod tests {
             pushed: HashMap::from([("ours".to_string(), push.clone()), ("reviewer".to_string(), push)]),
             ..Default::default()
         };
-        let listed = |owner: &str| {
-            let p = PrRaw { head_owner: Some(owner.into()), author: Some(owner.into()), ..pr(PrState::Open, 0) };
+        let listed_at = |owner: &str, head: &str| {
+            let p = PrRaw { head_owner: Some(owner.into()), author: Some(owner.into()), head_oid: Some(head.into()), ..pr(PrState::Open, 0) };
             let item = pr_card(&seeds, &lanes, "sprucehq/spark", &HashMap::new(), &p, Some("gwen"), &links, &BTreeSet::new());
             item.sessions.into_iter().map(|x| (x.key, x.pushes)).collect::<Vec<_>>()
         };
+        let listed = |owner: &str| listed_at(owner, "5ab1c9e");
         assert_eq!(listed("gwen"), vec![("ours".to_string(), 1), ("reviewer".to_string(), 1)]);
         // GitHub may name the owner in another case than the remote's URL.
         assert_eq!(listed("Gwen"), listed("gwen"));
         // Ana's `portal` isn't the one checked out here: only the session whose records show it
         // worked on her PR is listed, and its pushes to this `portal` weren't to hers.
         assert_eq!(listed("ana"), vec![("reviewer".to_string(), 0)]);
+        // Unless its head is the worktree's HEAD: pushed there by the fork's address, with no
+        // remote for it.
+        assert_eq!(listed_at("ana", "0ef4ed2"), listed("gwen"));
     }
 
     #[test]
@@ -2001,8 +2018,14 @@ mod tests {
         assert_eq!(find_pr(&s, &prs, NOW).map(|p| p.number), Some(1037), "an owner in another case than the remote's");
         let mut other_owner = pr(PrState::Open, 0);
         other_owner.head_owner = Some("stranger".into());
-        prs.insert("sprucehq/spark".to_string(), vec![other_owner]);
+        other_owner.head_oid = Some("5ab1c9e".into());
+        prs.insert("sprucehq/spark".to_string(), vec![other_owner.clone()]);
         assert!(find_pr(&s, &prs, NOW).is_none());
+        // Pushed to a fork by its address, with no remote for it here: the PR's head is the
+        // worktree's HEAD.
+        other_owner.head_oid = s.head.clone();
+        prs.insert("sprucehq/spark".to_string(), vec![other_owner]);
+        assert_eq!(find_pr(&s, &prs, NOW).map(|p| p.number), Some(1037), "a fork's PR whose head is checked out here");
         let mut main = s.clone();
         main.branch = Some("main".into());
         assert_eq!(find_pr(&main, &prs, NOW).map(|p| p.number), None);

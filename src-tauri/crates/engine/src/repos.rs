@@ -49,7 +49,9 @@ pub fn load_checkout(root: &Path) -> Option<Checkout> {
     let mut github_owners = Vec::new();
     if let Some((owner, name)) = &github {
         github_owners.push(owner.clone());
-        for (_, url) in &remotes {
+        // The forks with a remote here, then the ones a branch is pushed to by address.
+        let pushed = parse_branch_urls(&config);
+        for url in remotes.iter().map(|(_, url)| url).chain(&pushed) {
             if let Some((o, n)) = normalize_url(url).as_deref().and_then(github_of) {
                 if &n == name && !github_owners.contains(&o) {
                     github_owners.push(o);
@@ -144,6 +146,28 @@ pub fn parse_remotes(config: &str) -> Vec<(String, String)> {
                     out.push((name.clone(), v.trim().to_string()));
                 }
             }
+        }
+    }
+    out
+}
+
+/// What a branch's `remote` and `pushRemote` name in a git config, which may be an address
+/// rather than a remote: `git push -u <url> <branch>` writes the URL as the branch's `remote`,
+/// so an agent that pushes to a fork that way leaves the fork's address and no remote for it.
+/// Git reads keys in any case, and a value may be quoted.
+pub fn parse_branch_urls(config: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut in_branch = false;
+    for line in config.lines() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            in_branch = t.starts_with("[branch \"");
+            continue;
+        }
+        let Some((key, value)) = t.split_once('=').filter(|_| in_branch) else { continue };
+        let key = key.trim();
+        if key.eq_ignore_ascii_case("remote") || key.eq_ignore_ascii_case("pushremote") {
+            out.push(value.trim().trim_matches('"').to_string());
         }
     }
     out
@@ -380,6 +404,19 @@ mod tests {
         assert_eq!(remotes[1], ("origin".to_string(), "git@github.com:sprucehq/spark.git".to_string()));
         assert_eq!(github_of("github.com/sprucehq/spark"), Some(("sprucehq".into(), "spark".into())));
         assert_eq!(github_of("gitlab.com/a/b"), None);
+    }
+
+    #[test]
+    fn a_fork_a_branch_is_pushed_to_by_address_is_one_of_the_checkouts_owners() {
+        let root = crate::fixtures::scratch("branch-urls");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let cfg = "[remote \"origin\"]\n\turl = git@github.com:sprucehq/spark.git\n[branch \"portal\"]\n\tremote = https://github.com/ana/spark.git\n\tmerge = refs/heads/portal\n[branch \"router\"]\n\tremote = origin\n\tpushRemote = \"git@github.com:Ken/spark.git\"\n[branch \"docs\"]\n\tremote = https://github.com/lee/spark-docs.git\n[remote \"upstream\"]\n\tpushremote = https://github.com/max/spark.git\n";
+        std::fs::write(root.join(".git/config"), cfg).unwrap();
+        // A branch's `remote` or `pushRemote` given as a URL, not a remote's name; the URL of
+        // another repo isn't a fork of this one, and only a branch's say counts.
+        let c = load_checkout(&root).unwrap();
+        assert_eq!(c.github_owners, vec!["sprucehq", "ana", "Ken"]);
+        assert_eq!(parse_branch_urls(cfg), vec!["https://github.com/ana/spark.git", "origin", "git@github.com:Ken/spark.git", "https://github.com/lee/spark-docs.git"]);
     }
 
     #[test]
