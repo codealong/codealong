@@ -71,7 +71,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`.
   survives `agy`'s startup reconciliation and shows in `agy` (`session/list`, `/resume`) and the
   Antigravity app; `Reader::reread_at` also reads `annotations/<id>.pbtxt` so an already-running
   `agy` writing its older in-memory summary at turn end doesn't revert the title on the board.
-- Opening a WAL database whose harness has quit: `harness.rs` (`open_database`). Its immutable
+- Opening a WAL database whose harness has quit: `harness/database.rs` (`open_database`). Its immutable
   fallback can read a stale `conversations/<id>.db` without its WAL (`latest_step` returns `None` or
   an older timestamp than `latest_step_at`), so `Reader::reread` counts a read as behind only where
   a step was read before, keeps prior `failed` and `.max()` timestamps (`prompted_at`,
