@@ -268,7 +268,9 @@ over all seven. Before changing one of them, read the file that names it below; 
   `claude_code_cli`, `claude_ai`). Neither would have helped: the two Max accounts have no 5-hour
   limit since 2026-10-31, the Team seat's answer had no `juniper_tide` block, and none of the
   three state files' 1,452 cached flags had `tengu_cedar_ember`; `tengu_nifty_lemur` was on only
-  in `~/.claude.json`.
+  in `~/.claude.json`. On 2.1.347 (2026-12-14) all four accounts' state files cache
+  `tengu_nifty_lemur` as `{"enabled": false, "version": 0}` and none has `tengu_cedar_ember`, so
+  Claude Code itself offers none of them a reset.
 
 ## Claude app
 

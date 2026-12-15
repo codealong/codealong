@@ -4,8 +4,9 @@
 // the chip, which says how many, what kind and when the first expires, stays up while the pointer
 // is on it, and asks again before Use a reset spends one, the first to expire, saying how that
 // went in a toast. Cancel, a double-click on the button that asked, and moving to another
-// account's card spend nothing; one its provider only counts can't be used from here, and its card
-// says so.
+// account's card spend nothing; one holding resets whose limits are low lists them in its card
+// without Use a reset, saying when it will offer one; one its provider only counts can't be used
+// from here, and its card says so.
 // @fixture-run: PREVIEW_USAGE=scripts/preview/resets-usage-sample.json PREVIEW_RESETS=scripts/preview/resets-sample.json PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/resets-check.js
 (function () {
   var chipOf = function (account) {
@@ -89,10 +90,14 @@
     .then(function () {
       check('and a toast says it went, with what’s left', true);
       enter(chipOf('claude'));
-      return wait(400);
+      return until(function () { return q('.ca-usage-popover .ca-resets') && q('.ca-uchip-name', q('.ca-usage-popover')).textContent === 'claude'; }, 3000);
     })
     .then(function () {
-      check('an account holding resets below its limits has no card for them', !q('.ca-resets'));
+      var shown = q('.ca-usage-popover');
+      check('an account holding resets below its limits lists them in its card', q('.ca-resets-title', shown).textContent === '2 limit resets' && /^Full resets · the first expires [A-Z][a-z]{2} \d+$/.test(q('.ca-resets-text', shown).textContent), shown.textContent);
+      check('without Use a reset, saying when it will offer one', !q('.ca-resets button', shown) && /^Once a limit is close to running out, you can use one here\.$/.test((q('.ca-resets-early', shown) || {}).textContent || ''), shown.textContent);
+      check('its card lists its limits too, in place of the chip’s tooltip', all('.ca-ucard-meters .ca-meter', shown).length === 2 && !chipOf('claude').getAttribute('title'), all('.ca-ucard-meters .ca-meter', shown).length);
+      check('and its chip says they’re there to a screen reader, with no clock', /\. 2 limit resets$/.test(chipOf('claude').getAttribute('aria-label')) && !q('.ca-uchip-resets', chipOf('claude')), chipOf('claude').getAttribute('aria-label'));
       leave(chipOf('claude'));
       enter(chipOf('claude2'));
       return wait(400);

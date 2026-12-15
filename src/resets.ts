@@ -1,5 +1,6 @@
-// The limit resets an account holds, as the engine reads them (resets.rs): which accounts the
-// status bar marks (only once close to a limit), and the words its card uses.
+// The limit resets an account holds, as the engine reads them (resets.rs): which accounts' cards
+// list them (any that holds one), which the status bar marks and offers to use one of (only once
+// close to a limit), and the words its card uses.
 import { count, duration } from './format';
 import type { Meter, Resets, Usage } from './types';
 
@@ -25,13 +26,22 @@ export function closeToLimit(meters: Meter[]): boolean {
   return meters.some((m) => m.severity !== 'normal' || m.percent >= CLOSE_TO_LIMIT);
 }
 
-/** The resets to show on `u`'s chip and card: only when it's signed in, holds some, and is close
- *  to a limit. */
-export function offered(list: Resets[] | undefined, u: Usage): Resets | undefined {
-  if (u.needsSignIn || !closeToLimit(u.meters)) return undefined;
+/** The resets `u`'s card lists: whenever it's signed in and holds some, close to a limit or not,
+ *  so hovering its chip says they're there (asked 2026-12-14). */
+export function held(list: Resets[] | undefined, u: Usage): Resets | undefined {
+  if (u.needsSignIn) return undefined;
   const r = resetsOf(list, u.account);
   return holds(r) ? r : undefined;
 }
+
+/** The resets `u`'s chip marks and its card offers to use: held, and only once it's close to a
+ *  limit (asked 2026-11-27). */
+export function offered(list: Resets[] | undefined, u: Usage): Resets | undefined {
+  return closeToLimit(u.meters) ? held(list, u) : undefined;
+}
+
+/** What a card listing resets says in place of Use a reset while no limit is close to running out. */
+export const LATER_NOTE = 'Once a limit is close to running out, you can use one here.';
 
 /** Its card offers Use a reset: Codealong can use one, and knows which (a use names it). One the
  *  provider only counts, its card says why not. */

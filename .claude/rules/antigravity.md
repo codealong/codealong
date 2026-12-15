@@ -422,7 +422,8 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`.
   info found" for this account. AI credits (G1, Google One's) pay for use past the plan's quota
   while "Use AI Credits" is on (`useG1Credits`), drawn as you go: there's nothing like a limit
   reset to hold and use (agy 1.5.11 and the app's 2.24.0, 2026-11-18; `remaining_credits` 0
-  here). `/boost` is a command for several agents, not a quota. The app reads the same quotas from
+  here; agy 1.5.30's `/changelog` still has none, 2026-12-14, only a `Quota reset time` status
+  line indicator for when a bucket resets by itself). `/boost` is a command for several agents, not a quota. The app reads the same quotas from
   `cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels` and its language server has
   `GetUserStatus` and `RetrieveUserQuotaSummary`, both behind its CSRF token, so without the
   command line there's nothing Codealong reads (`Antigravity::no_limits`).
