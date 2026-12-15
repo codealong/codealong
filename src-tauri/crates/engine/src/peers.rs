@@ -2630,6 +2630,39 @@ mod tests {
     }
 
     #[test]
+    fn an_opted_in_desktop_brings_a_dashboard_to_a_reader_that_missed_its_publisher() {
+        use crate::dashboards::{Op, apply_in};
+        let book = device("Book", vec![]);
+        let desk = device("Desk", vec![]);
+        let mini = device("Mini", vec![]);
+        for d in [&book, &desk, &mini] {
+            let mut cfg = d.peers.0.lock().cfg.clone();
+            cfg.sync_dashboards = true;
+            d.peers.configure(&cfg);
+        }
+        for (a, b) in [(&book, &desk), (&desk, &mini), (&book, &mini)] {
+            join(a, b);
+            link(a, b);
+        }
+        for d in [&book, &mini] {
+            desk.peers.0.lock().conns[&key_of(d)].close.close("sleep");
+            until("desk away", || !desk.peers.0.lock().conns.contains_key(&key_of(d)) && !d.peers.0.lock().conns.contains_key(&key_of(&desk)));
+        }
+        apply_in(&book.dir.join("dashboards"), Op::Create { name: "Progress".into(), project: "Web".into(), keeper: None }, 1).unwrap();
+        let copies = |d: &Device| d.peers.remote_dashboards(Some("Web"), None);
+        until("copy on intermediary", || copies(&mini).len() == 1);
+        book.peers.0.lock().conns[&key_of(&mini)].close.close("sleep");
+        until("publisher offline", || mini.peers.0.lock().conns.is_empty());
+        assert!(copies(&desk).is_empty());
+        join(&desk, &mini);
+        until("forwarded dashboard", || copies(&desk).len() == 1);
+        assert_eq!(copies(&desk)[0].id, copies(&mini)[0].id);
+        assert_eq!(copies(&desk)[0].name, "Progress · Book");
+        desk.peers.unlink(&key_of(&book)).unwrap();
+        assert!(copies(&desk).is_empty());
+    }
+
+    #[test]
     fn desktop_replication_catches_up_from_a_third_mac_without_live_access() {
         let book = device("Book", vec![lane("/app", vec![session("claude:claude:s", Status::Working)])]);
         let mini = device("Mini", vec![]);
