@@ -72,7 +72,7 @@
   await waitFor(function () { return q('.ca-team-messages').textContent.includes('lunch'); });
   check('DM only', !q('.ca-team-messages').textContent.includes('retry'));
   var recipient = await waitFor('[aria-label="Recipient computer"]');
-  check('choose a computer for a private message', !recipient.value && recipient.options.length === 3);
+  check('one online computer is selected and can be changed', recipient.value === 'two' && recipient.options.length === 2);
   recipient.value = 'three';
   recipient.dispatchEvent(new Event('change', {bubbles: true}));
   box = q('.ca-team textarea');
@@ -101,6 +101,10 @@
   button('Members & sharing').click();
   var group = await waitFor('.ca-team summary');
   check('one member with two computers', group.textContent.includes('Sam') && group.textContent.includes('2 computers'));
+  var include = all('.ca-team label').find(function (l) { return l.textContent.includes('Include my linked computers'); }).querySelector('input');
+  include.click();
+  await waitFor(function () { return !window.teamFixture.includeComputers; });
+  check('computers can be excluded independently of publishing', window.teamFixture.options.activity);
   group.click();
   check('each computer retains permissions', all('.ca-team details .ca-team-row').length === 2 && !button('Unlink'));
   window.teamFixture.me = 'three';

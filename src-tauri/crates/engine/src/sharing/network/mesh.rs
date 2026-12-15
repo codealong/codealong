@@ -85,6 +85,7 @@ impl Local {
     /// project, deletion and the durable signed withdrawal are one atomic file write.
     pub(super) fn leave(&mut self, project: &str, key: &iroh::SecretKey) -> Result<Option<Room>> {
         let Some(mut r) = self.rooms.remove(project) else { return Ok(None) };
+        if r.computers.parent.is_some() { self.declined_links.insert(r.id.clone()); }
         if r.host == self.me || r.revoked { return Ok(None); }
         let Some(h) = &mut r.history else { return Ok(Some(r)) };
         if r.waiting.is_some() { return Ok(None); }
@@ -325,6 +326,78 @@ mod tests {
     }
 
     #[test]
+    fn another_desktop_can_join_once_and_carry_work_while_the_original_is_asleep() {
+        use crate::sharing::computers::claim;
+        let (mut host, mut owner, mut viewer) = team();
+        let mut mini = Computer::new("mini");
+        let (h, a, b, id) = (host.id(), owner.id(), mini.id(), owner.room().id.clone());
+        let primary = owner.key.clone();
+        let admin = host.key.clone();
+        let grant = |host: &mut Computer, list| host.edit().grant_computers(&admin, &mut Live::default(), &a, list);
+        let proof = claim(&mini.key, &h, &id, &a);
+        assert!(owner.edit().add_desktop(&primary, "personal", proof.clone(), None).is_err());
+        owner.edit().computers.set_enabled(true);
+        assert!(owner.edit().add_desktop(&primary, "personal", claim(&mini.key, &h, "other", &a), None).is_err());
+        assert!(owner.edit().add_desktop(&primary, "personal", proof.clone(), None).unwrap());
+        let list = owner.room().pending_computers(&a).unwrap();
+        assert!(grant(&mut host, list.clone()).is_err(), "old invitations cover one computer");
+        host.edit().computers.sponsors.insert(a.clone(), 0);
+        assert!(grant(&mut host, list.clone()).unwrap());
+        assert!(!grant(&mut host, list.clone()).unwrap(), "lost ack is safe");
+        assert!(host.room().member(&b).unwrap().comment);
+        owner.talk(&mut host);
+        let grant_id = owner.room().identities.admissions[&b].clone();
+        let enrolled = Some((b.clone(), grant_id));
+        assert!(mini.state.local.accept_offer(&mini.key, "primary", "work", &h, &id, &a, true, enrolled).unwrap().1);
+        let p = host.room().history.as_ref().unwrap().policy.clone().unwrap();
+        mini.edit().accept_policy(&b, p).unwrap();
+        assert!(!mini.room().publication.options.activity);
+        let key = mini.key.clone();
+        let (request, _) = mini.edit().request_link(&key).unwrap();
+        assert!(owner.edit().add_desktop(&primary, "personal", proof.clone(), request).unwrap());
+        owner.talk(&mut mini);
+        assert_eq!(mini.room().person_id(&b), a);
+        assert!(!mini.room().computers.include);
+        owner.say("Before closing the lid");
+        owner.talk(&mut mini);
+        mini.say("The second computer is online");
+        mini.talk(&mut viewer);
+        assert_eq!(viewer.view().messages.len(), 2);
+        assert_eq!(viewer.room().person_id(&b), a);
+        assert!(!owner.edit().computers.retain(&[("personal".into(), "Desk".into(), false)]), "sleep keeps membership");
+        assert!(owner.edit().computers.retain(&[]), "unlink withdraws membership");
+        assert!(grant(&mut host, owner.room().pending_computers(&a).unwrap()).unwrap());
+        assert!(!grant(&mut host, list).unwrap());
+        assert!(host.room().member(&b).is_err());
+        assert!(host.room().member(&a).is_ok());
+    }
+
+    #[test]
+    fn delegated_computers_follow_the_persons_role_and_removal() {
+        use crate::sharing::computers::claim;
+        let (mut host, _, mut viewer) = team();
+        let (admin, owner, extra) = (host.key.clone(), viewer.id(), Computer::new("other"));
+        let (h, b, id) = (host.id(), extra.id(), viewer.room().id.clone());
+        let mut live = Live::default();
+        let key = viewer.key.clone();
+        viewer.edit().computers.set_enabled(true);
+        viewer.edit().add_desktop(&key, "other", claim(&extra.key, &h, &id, &owner), None).unwrap();
+        let list = viewer.room().pending_computers(&owner).unwrap();
+        host.edit().computers.sponsors.insert(owner.clone(), 0);
+        host.edit().grant_computers(&admin, &mut live, &owner, list.clone()).unwrap();
+        assert!(!host.room().member(&b).unwrap().comment);
+        assert!(host.edit().manage(&mut live, TeamChange::Role { id: b.clone(), comment: true }, 0).is_err());
+        host.edit().manage(&mut live, TeamChange::Role { id: owner.clone(), comment: true }, 0).unwrap();
+        host.grant();
+        assert!(host.room().member(&b).unwrap().comment);
+        assert!(host.edit().grant_computers(&admin, &mut live, &owner, list.clone()).is_err(), "stale admission");
+        host.edit().remove(&mut live, &owner).unwrap();
+        host.grant();
+        assert!(host.room().member(&b).is_err());
+        assert!(host.edit().grant_computers(&admin, &mut live, &owner, list).is_err());
+    }
+
+    #[test]
     fn project_identity_needs_both_keys_and_can_travel_through_another_member() {
         let (mut a, mut b, mut c) = team();
         let (host, owner, device) = (a.id(), b.id(), c.id());
@@ -529,7 +602,7 @@ mod tests {
         let r = Room::join("work", &member, "B", &code).unwrap();
         let (name, secret) = r.waiting.clone().unwrap();
         guest.state.local.add("work", r).unwrap();
-        let old = ProjectRequest::Join { room: id.clone(), secret: secret.clone(), name: name.clone() };
+        let old = ProjectRequest::Join { computers: None, room: id.clone(), secret: secret.clone(), name: name.clone() };
         assert!(host.state.handle(&member, old, 11, &host.file).is_err());
         let enroll = || ProjectRequest::Enroll { room: id.clone(), secret: secret.clone(), name: name.clone() };
         let reply = host.state.handle(&member, enroll(), 12, &host.file).unwrap();
@@ -537,7 +610,7 @@ mod tests {
         guest.state.update("work", &id, reply, &[], String::new(), &guest.file).unwrap();
         assert!(guest.room().waiting.is_some());
         let mut live = host.state.live.remove(&id).unwrap();
-        host.edit().manage(&mut live, TeamChange::Admit { id: member.clone(), allow: true }, 13).unwrap();
+        host.edit().manage(&mut live, TeamChange::Admit { id: member.clone(), allow: true, computers: None }, 13).unwrap();
         host.grant();
         let reply = host.state.handle(&member, enroll(), 14, &host.file).unwrap();
         assert!(matches!(reply, ProjectReply::Approved(_)));

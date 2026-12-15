@@ -32,11 +32,15 @@
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, 'Sam');
   box.dispatchEvent(new Event('input', {bubbles: true}));
   var start = await waitFor(function () { return q('.ca-team-start button[type=submit]:enabled'); });
-  var offline = q('.ca-team-start input[type=checkbox]');
+  var optionsShown = all('.ca-team-start input[type=checkbox]');
+  check('linked computers on for new teams', optionsShown.length === 2 && optionsShown[0].checked);
+  var offline = optionsShown[1];
   check('new teams default to keeping shared work', offline.checked);
   offline.click();
   start.click();
   var person = await waitFor(function () { return button('Invite person'); });
+  check('start passes linking choice without publishing', changes[0].change.computers && !v.options.activity);
+  check('existing host can manage computer inclusion before the first invitation', all('.ca-team label').some(function (l) { return l.textContent.includes('Include my linked computers'); }));
   person.click();
   var invite = await waitFor(function () { return button('Create invitation'); });
   invite.click();

@@ -26,6 +26,31 @@ fn desktop(st: &State, key: &str) -> bool {
     st.cfg.enabled && st.linked.iter().any(|l| l.key == key && !l.watches())
 }
 
+// The same direct desktop connection can bootstrap a project replica. Never
+// offer these across a carrier. Check the serial again on the worker thread.
+pub(super) fn team_desktop(st: &State, key: &str, serial: Option<u64>) -> bool {
+    capable(st, key) && st.conns.get(key).is_some_and(|c|
+        serial.is_none_or(|s| s == c.serial) && c.knows.iter().any(|k| k == peerproto::TEAM_LINK))
+}
+
+impl Peers {
+    pub(crate) fn desktops(&self) -> Vec<(String, String, bool)> {
+        let st = self.0.lock();
+        st.linked.iter().filter(|l| !l.watches()).map(|l| (l.key.clone(), l.name.clone(), team_desktop(&st, &l.key, None))).collect()
+    }
+
+    pub(crate) fn team_connection(&self, key: &str, serial: u64) -> bool {
+        team_desktop(&self.0.lock(), key, Some(serial))
+    }
+
+    pub(crate) fn team_link(&self, key: &str, update: codealong_peer::sharing::ComputerLink) {
+        let st = self.0.lock();
+        if team_desktop(&st, key, None) {
+            let _ = st.conns[key].tx.send(packet(Exchange::TeamLink(Box::new(update))));
+        }
+    }
+}
+
 fn packet(update: Exchange) -> Msg {
     Msg::Replica { update: Box::new(update) }
 }
@@ -121,6 +146,11 @@ pub(super) fn receive(inner: &Inner, from: &str, serial: u64, update: Exchange) 
     let mut st = inner.lock();
     if !capable(&st, from) || st.conns[from].serial != serial { return; }
     match update {
+        Exchange::TeamLink(update) => {
+            if team_desktop(&st, from, Some(serial)) {
+                crate::sharing::network::computer_link(from, serial, *update);
+            }
+        }
         Exchange::Seal(p) => {
             if p.stamp.author != from || !p.permits(&me.hex, &me.hex) { return; }
             let Some(c) = st.replicas.get_mut(from) else { return };

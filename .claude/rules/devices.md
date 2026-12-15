@@ -108,3 +108,15 @@ machines. A dismissal covers only that request. Hosted rooms assign admission id
 only the caller's own declaration in Sync. Offline rooms use the grant stream and advertise
 per-device revisions in Heads. Exchange profiles only under the same signed policy with a
 peer advertising identity support. New grants and role changes retire old streams.
+
+With Include my linked computers, only mutual direct desktop links advertising REPLICA
+and TEAM_LINK exchange ComputerLink offers and claims. Never relay one as a checkpoint.
+The local project must be configured under the same name and free of another team.
+Only a project key signs a claim. The host accepts a versioned computer list over the
+original member’s authenticated project connection, tied to the current admission, only
+for the host or an explicitly approved sponsor. A normal Join with no list keeps its
+original meaning. An older host cannot acknowledge a computer list. The signed policy
+format stays unchanged. Desktop names and personal keys stay out of that policy, feeds
+and messages. The new desktop enrolls on its own project connection with publication off.
+Both project keys still sign the existing identity link, with the code carried by the
+personal connection. The owner’s settings and DMs are never copied.

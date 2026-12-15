@@ -10,22 +10,31 @@ import { Face, type RoomProps } from './ProjectTeam';
 
 type Props = Pick<RoomProps, 'project' | 'view' | 'change' | 'busy'>;
 
+function IncludeComputers({checked, disabled, onChange}: {checked: boolean; disabled: boolean; onChange: (enabled: boolean) => void}) {
+  return <div>
+    <label><CheckBox checked={checked} disabled={disabled} onChange={onChange} />Include my linked computers</label>
+    <p>Computers linked in Devices join under your name if they have a project with the same name. Each chooses what to share.</p>
+  </div>;
+}
+
 export function JoinTeam({ project, change, busy }: Pick<Props, 'project' | 'change' | 'busy'>) {
   const [mode, setMode] = useState<'create' | 'join'>('create');
+  const [include, setInclude] = useState(true);
   const [replicate, setReplicate] = useState(true);
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   return <form className="ca-team-page ca-team-start" onSubmit={(e) => {
     e.preventDefault();
-    void change(mode === 'join' ? { kind: 'join', name, code } : { kind: replicate ? 'createReplicated' : 'create', name });
+    void change(mode === 'join' ? { kind: 'join', name, code, computers: include } : { kind: replicate ? 'createReplicated' : 'create', name, computers: include });
   }}>
     <h3>{project}</h3><h2>{mode === 'join' ? 'Join a project team' : 'Start a project team'}</h2>
     <p>Bring channels, private messages and shared sessions together in {project}. Your sessions stay private until you share them.</p>
     <Seg label="Set up a team" options={[{ id: 'create', label: 'Start a team' }, { id: 'join', label: 'Join with a code' }]} value={mode} onPick={setMode} />
     <label>Your name<input autoComplete="off" required value={name} onChange={(e) => setName(e.target.value)} /></label>
+    <IncludeComputers checked={include} disabled={busy} onChange={setInclude} />
     {mode === 'join' ? <>
       <label>Invitation code<input autoComplete="off" spellCheck={false} required value={code} onChange={(e) => setCode(e.target.value)} /></label>
-      <p>This connects your current project to the team. Ask the host to approve your request. For a second computer, use a distinct name and link it in Members &amp; sharing.</p>
+      <p>Ask the host to approve your request, including access for your linked computers if selected.</p>
     </> : <label><CheckBox checked={replicate} onChange={setReplicate} />Keep shared work available offline</label>}
     {(mode === 'create' ? replicate : code.trim().startsWith('cap2.')) ?
       <p>Members keep copies of shared activity and discussions. Access changes take effect as computers reconnect. Conversations still open directly from their owner.</p>
@@ -92,6 +101,7 @@ function Publish({ project, view: v, change, busy }: Props) {
 
 function Invitations({ view: v, change, busy }: Props) {
   const [comment, setComment] = useState(false);
+  const [single, setSingle] = useState<string[]>([]);
   const [code, setCode] = useState('');
   const [copied, setCopied] = useState(false);
   return <div className="ca-team-group">
@@ -110,8 +120,9 @@ function Invitations({ view: v, change, busy }: Props) {
     {v.pending.map((m) => <Row key={m.id} className="ca-team-row">
       <strong>{m.name} · {m.comment ? 'Can comment' : 'Viewer'}</strong>
       <span title={m.id}>{m.id.slice(0, 12)}</span>
+      <label><CheckBox checked={!single.includes(m.id)} onChange={(on) => setSingle(on ? single.filter((id) => id !== m.id) : [...single, m.id])} />Allow their linked computers</label>
       <Button size="sm" disabled={busy} onClick={() => void change({kind: 'admit', id: m.id, allow: false})}>Decline</Button>
-      <Button size="sm" variant="primary" disabled={busy} onClick={() => void change({kind: 'admit', id: m.id, allow: true})}>Approve</Button>
+      <Button size="sm" variant="primary" disabled={busy} onClick={() => void change({kind: 'admit', id: m.id, allow: true, computers: !single.includes(m.id)})}>Approve</Button>
     </Row>)}
   </div>;
 }
@@ -136,8 +147,12 @@ function MyComputers(props: Props) {
   const [owner, setOwner] = useState('');
   const [code, setCode] = useState('');
   const [copied, setCopied] = useState(false);
-  const identity = v.identity;
+  const identity = v.identity ?? (v.me === v.host ? {owners: {} as Record<string, string>, requests: [], requesting: null} : null);
   if (!identity) return null;
+  if (v.joinedFrom) return <div className="ca-team-group"><h2>My computers</h2>
+    <p>Joined through {person(v, v.joinedFrom)}. Manage linked computers on your original computer. Only work you approve here is shared.</p>
+  </div>;
+  const requests = identity.requests.filter((id) => !v.automatic?.[id]);
   const pending = identity.requesting;
   const linked = identity.owners[v.me] || computers(v, v.me).length > 1;
   const canRequest = !linked && v.me !== v.host;
@@ -147,9 +162,12 @@ function MyComputers(props: Props) {
   }
   return <div className="ca-team-group">
     <h2>My computers</h2>
-    <p>Use one name for work, mentions and chat. Permissions and private messages stay on each computer.</p>
-    {identity.requests.length > 0 && <p>Only enter a code you generated on your own computer.</p>}
-    {identity.requests.map((device) => <ConfirmLink key={device} device={device} {...props} />)}
+    {!identity.owners[v.me] && !pending && <>
+      <IncludeComputers checked={!!v.includeComputers} disabled={busy} onChange={(enabled) => void change({kind: 'includeComputers', enabled})} />
+      {v.includeComputers && <p>Turning this off removes automatically added computers when the host reconnects. Private messages stay on the computers that exchanged them.</p>}
+    </>}
+    {requests.length > 0 && <p>Only enter a code you generated on your own computer.</p>}
+    {requests.map((device) => <ConfirmLink key={device} device={device} {...props} />)}
     {pending ? <>
       <p>On {person(v, pending)}, open Members &amp; sharing and enter the code to link this computer.</p>
       <div className="ca-team-line">
@@ -161,7 +179,7 @@ function MyComputers(props: Props) {
         <Button size="sm" disabled={busy} onClick={() => void change({kind: 'unlinkIdentity', device: v.me})}>Cancel request</Button>
       </div>
     </> : <>
-      {!identity.owners[v.me] && !identity.requests.length && <p>Join on another computer with a new invitation and a distinct name, then get a link code there.</p>}
+      {!identity.owners[v.me] && !v.includeComputers && !requests.length && <p>For manual linking, join on another computer with a separate invitation and a distinct name.</p>}
       {canRequest && <div className="ca-team-line">
         <label>Already a member?
           <select aria-label="Your name on the other computer" value={owner} onChange={(e) => setOwner(e.target.value)}>
@@ -179,7 +197,8 @@ function MemberList({view: v, change, busy}: Props) {
   const [confirm, setConfirm] = useState('');
   const host = v.me === v.host;
   function computer(m: ProjectMember, grouped: boolean) {
-    const unlink = v.identity?.owners[m.id] && (v.me === m.id || v.me === v.identity.owners[m.id]);
+    const automatic = v.automatic?.[m.id];
+    const unlink = !automatic && v.identity?.owners[m.id] && (v.me === m.id || v.me === v.identity.owners[m.id]);
     return <Row className="ca-team-row" key={m.id}>
       {!grouped && <Face view={v} id={m.id} presence />}
       <strong title={m.id}>{m.name}{m.id === v.me && (grouped ? ' (this computer)' : ' (you)')}</strong>
@@ -189,7 +208,9 @@ function MemberList({view: v, change, busy}: Props) {
         else setConfirm('unlink' + m.id);
       }}>{confirm === 'unlink' + m.id ? 'Confirm unlink' : 'Unlink'}</Button>}
       {m.id === v.host ? 'Host' : host ? <>
-        <label><CheckBox checked={m.comment} disabled={busy} onChange={(comment) => void change({kind: 'role', id: m.id, comment})} />Can comment</label>
+        {!automatic && !v.sponsors?.includes(m.id) && !v.identity?.owners[m.id] &&
+          <Button size="sm" disabled={busy} onClick={() => void change({kind: 'allowComputers', id: m.id})}>Allow linked computers</Button>}
+        <label><CheckBox checked={m.comment} disabled={busy || !!automatic} onChange={(comment) => void change({kind: 'role', id: m.id, comment})} />Can comment</label>
         <Button size="sm" disabled={busy} onClick={() => {
           if (confirm === m.id) { setConfirm(''); void change({kind: 'remove', id: m.id}); }
           else setConfirm(m.id);
@@ -203,11 +224,12 @@ function MemberList({view: v, change, busy}: Props) {
       return devices.length === 1 ? computer(m, false) : <details key={m.id} className="ca-team-group">
         <summary><Face view={v} id={m.id} presence /><strong>{m.name}{mine(v, m.id) && ' (you)'}</strong> · {devices.length} computers · {online(v, m.id) ? 'Online' : 'Offline'}</summary>
         {devices.map((d) => computer(d, true))}
-        {host && v.replicated && <p>Changing comment access unlinks the affected computer.</p>}
+        {host && <p>Automatically added computers follow this person’s permissions. Removing the person removes those computers too.</p>}
+        {host && v.replicated && devices.some((d) => d.id !== m.id && !v.automatic?.[d.id]) && <p>Changing comment access unlinks manually linked computers.</p>}
       </details>;
     })}
     {confirm && <div className="ca-team-line">
-      <span>{confirm.startsWith('unlink') ? 'Unlinking keeps team access under a separate name.' : 'Remove this computer from the team?'}</span>
+      <span>{confirm.startsWith('unlink') ? 'Unlinking keeps team access under a separate name.' : Object.values(v.automatic ?? {}).includes(confirm) ? 'Remove this person and their automatically linked computers?' : 'Remove this computer from the team?'}</span>
       <Button size="sm" variant="ghost" onClick={() => setConfirm('')}>Cancel</Button>
     </div>}
   </>;

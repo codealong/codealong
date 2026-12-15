@@ -7335,7 +7335,7 @@ reviewsFirst?: boolean | null,
  */
 suggests: RepoCfg, };
 
-export type TeamChange = { "kind": "create", name: string, } | { "kind": "createReplicated", name: string, } | { "kind": "join", name: string, code: string, } | { "kind": "invite", comment: boolean, } | { "kind": "requestIdentity", owner: string, } | { "kind": "confirmIdentity", device: string, code: string, } | { "kind": "unlinkIdentity", device: string, } | { "kind": "direct", person: string, post: TeamPost, } | { "kind": "admit", id: string, allow: boolean, } | { "kind": "remove", id: string, } | { "kind": "role", id: string, comment: boolean, } | { "kind": "publish", options: PublishOptions, scope: string, } | { "kind": "channel", name: string, } | { "kind": "post", post: TeamPost, } | { "kind": "seen", ids: Array<string>, } | { "kind": "leave" };
+export type TeamChange = { "kind": "create", name: string, computers?: boolean, } | { "kind": "createReplicated", name: string, computers?: boolean, } | { "kind": "join", name: string, code: string, computers?: boolean, } | { "kind": "includeComputers", enabled: boolean, } | { "kind": "allowComputers", id: string, } | { "kind": "invite", comment: boolean, } | { "kind": "requestIdentity", owner: string, } | { "kind": "confirmIdentity", device: string, code: string, } | { "kind": "unlinkIdentity", device: string, } | { "kind": "direct", person: string, post: TeamPost, } | { "kind": "admit", id: string, allow: boolean, computers?: boolean, } | { "kind": "remove", id: string, } | { "kind": "role", id: string, comment: boolean, } | { "kind": "publish", options: PublishOptions, scope: string, } | { "kind": "channel", name: string, } | { "kind": "post", post: TeamPost, } | { "kind": "seen", ids: Array<string>, } | { "kind": "leave" };
 
 export type TeamFile = { 
 /**
@@ -7378,7 +7378,7 @@ export type TeamPresence = { looking: TeamTopic | null, typing: boolean, };
 
 export type TeamTopic = { "kind": "channel", name: string, } | { "kind": "session", owner: string, id: string, } | { "kind": "pull", repo: string, number: number, } | { "kind": "direct", to: string, };
 
-export type TeamView = { me: string, host: string, room: string, waiting: boolean, online: boolean, replicated?: boolean, cached?: Array<TeamActivity>, identity?: TeamIdentityView, pending: Array<ProjectMember>, members: Array<ProjectMember>, channels: Array<string>, active: Array<TeamActivity>, messages: Array<TeamMessage>, queued: Array<string>, unread: Array<string>, options: PublishOptions, localKeys: { [key in string]: string }, error: string | null, };
+export type TeamView = { me: string, host: string, room: string, waiting: boolean, online: boolean, replicated?: boolean, cached?: Array<TeamActivity>, identity?: TeamIdentityView, includeComputers?: boolean, joinedFrom?: string, automatic?: { [key in string]: string }, sponsors?: Array<string>, pending: Array<ProjectMember>, members: Array<ProjectMember>, channels: Array<string>, active: Array<TeamActivity>, messages: Array<TeamMessage>, queued: Array<string>, unread: Array<string>, options: PublishOptions, localKeys: { [key in string]: string }, error: string | null, };
 
 export type TerminalCaret = { x: number, y: number, 
 /**

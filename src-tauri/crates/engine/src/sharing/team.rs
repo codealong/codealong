@@ -20,15 +20,17 @@ pub(super) const LIMIT: usize = 16;
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TeamChange {
-    Create { name: String },
-    CreateReplicated { name: String },
-    Join { name: String, code: String },
+    Create { name: String, #[cfg_attr(feature = "ts-bindings", ts(optional))] computers: Option<bool> },
+    CreateReplicated { name: String, #[cfg_attr(feature = "ts-bindings", ts(optional))] computers: Option<bool> },
+    Join { name: String, code: String, #[cfg_attr(feature = "ts-bindings", ts(optional))] computers: Option<bool> },
+    IncludeComputers { enabled: bool },
+    AllowComputers { id: String },
     Invite { comment: bool },
     RequestIdentity { owner: String },
     ConfirmIdentity { device: String, code: String },
     UnlinkIdentity { device: String },
     Direct { person: String, post: TeamPost },
-    Admit { id: String, allow: bool },
+    Admit { id: String, allow: bool, #[cfg_attr(feature = "ts-bindings", ts(optional))] computers: Option<bool> },
     Remove { id: String },
     Role { id: String, comment: bool },
     Publish { options: PublishOptions, scope: String },
@@ -53,6 +55,14 @@ pub struct TeamView {
     pub cached: Vec<TeamActivity>,
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub identity: Option<super::identity::IdentityView>,
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub include_computers: bool,
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub joined_from: Option<String>,
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub automatic: BTreeMap<String, String>,
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub sponsors: Vec<String>,
     pub pending: Vec<ProjectMember>,
     pub members: Vec<ProjectMember>,
     pub channels: Vec<String>,
@@ -73,6 +83,8 @@ pub(super) struct Room {
     pub members: Vec<ProjectMember>,
     #[serde(default)]
     pub identities: replica::Directory,
+    #[serde(default)]
+    pub computers: super::computers::Links,
     pub channels: Vec<String>,
     pub log: Vec<TeamMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -100,6 +112,8 @@ pub(super) struct Live {
     pub synced: BTreeMap<String, i64>,
     pub syncing: BTreeSet<String>,
     pub error: Option<String>,
+    pub computer_error: Option<String>,
+    pub desktop_names: BTreeMap<String, String>,
 }
 
 impl Live {
@@ -152,6 +166,8 @@ pub(super) struct Departure {
 pub(super) struct Local {
     pub me: String,
     pub rooms: BTreeMap<String, Room>,
+    #[serde(default)]
+    pub declined_links: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub departures: BTreeMap<String, Departure>,
 }
@@ -191,21 +207,25 @@ impl Room {
     pub fn create(project: &str, me: &str, name: &str) -> Result<Self> {
         Ok(Self {
             id: peerproto::nonce(), host: me.into(), publication: Publication::new(project), members: vec![person(me, name, true)?],
-            identities: Default::default(), channels: vec!["general".into()], log: vec![], direct: vec![], outbox: vec![], seen: BTreeSet::new(),
+            identities: Default::default(), computers: Default::default(), channels: vec!["general".into()], log: vec![], direct: vec![], outbox: vec![], seen: BTreeSet::new(),
             waiting: None, revoked: false, history: None,
         })
     }
 
     pub fn join(project: &str, me: &str, name: &str, code: &str) -> Result<Self> {
-        let mut r = Self::create(project, me, name)?;
         let parts = code.trim().split('.').collect::<Vec<_>>();
         ensure!(parts.len() == 4 && matches!(parts[0], "cap1" | "cap2") && parts[1..].iter().all(|p| token(p)), "Paste a project invitation.");
-        r.host = peerproto::key_hex(&peerproto::parse_key(parts[1])?);
+        Self::connecting(project, me, name, parts[1], parts[2], parts[0] == "cap2", parts[3])
+    }
+
+    pub fn connecting(project: &str, me: &str, name: &str, host: &str, id: &str, replicated: bool, secret: &str) -> Result<Self> {
+        let mut r = Self::create(project, me, name)?;
+        r.host = peerproto::key_hex(&peerproto::parse_key(host)?);
         ensure!(r.host != me, "That's your own project.");
-        r.id = parts[2].into();
+        r.id = id.into();
         r.members.clear();
-        if parts[0] == "cap2" { r.history = Some(Default::default()); }
-        r.waiting = Some((name.trim().into(), parts[3].into()));
+        if replicated { r.history = Some(Default::default()); }
+        r.waiting = Some((name.trim().into(), secret.into()));
         Ok(r)
     }
 
@@ -220,6 +240,14 @@ impl Room {
     pub fn remove(&mut self, live: &mut Live, id: &str) -> Result<()> {
         ensure!(id != self.host, "The creator can't be removed.");
         self.member(id)?;
+        if self.computers.children.remove(id).is_some() {
+            self.computers.blocked.insert(id.into());
+        }
+        self.computers.sponsors.remove(id);
+        for child in self.computers.children_of(id) {
+            self.computers.children.remove(&child);
+            self.remove(live, &child)?;
+        }
         self.members.retain(|m| m.id != id);
         self.identities.profiles.remove(id);
         self.identities.admissions.remove(id);
@@ -240,22 +268,32 @@ impl Room {
                 live.invite = Some((secret, now + INVITE, comment));
                 return Ok(Some(code));
             }
-            TeamChange::Admit { id, allow } => {
+            TeamChange::Admit { id, allow, computers } => {
                 let index = live.pending.iter().position(|(p, _)| p.id == id).ok_or_else(|| anyhow::anyhow!("Invitation expired."))?;
                 if allow {
                     let p = &live.pending[index].0;
                     ensure!(self.members.len() < LIMIT && self.members.iter().all(|m| !m.name.eq_ignore_ascii_case(&p.name) && m.id != p.id), "Choose a different name or remove a member first.");
                     self.members.push(p.clone());
+                    if computers == Some(true) { self.computers.sponsors.insert(id.clone(), 0); }
                 } else {
                     live.declined.retain(|_, until| *until > now);
                     live.declined.insert(id, now + APPROVAL);
                 }
                 live.pending.remove(index);
             }
+            TeamChange::AllowComputers { id } => {
+                self.member(&id)?;
+                ensure!(!self.computers.children.contains_key(&id) && self.person_id(&id) == id, "Choose the person's main computer.");
+                self.computers.sponsors.entry(id).or_insert(0);
+            }
             TeamChange::Role { id, comment } => {
                 ensure!(id != self.host, "The creator can always comment.");
                 let p = self.members.iter_mut().find(|m| m.id == id).ok_or_else(|| anyhow::anyhow!("Unknown member."))?;
+                ensure!(!self.computers.children.contains_key(&id), "Change access on the person's main computer.");
                 p.comment = comment;
+                for computer in &mut self.members {
+                    if self.computers.children.get(&computer.id) == Some(&id) { computer.comment = comment; }
+                }
             }
             TeamChange::Remove { id } => self.remove(live, &id)?,
             TeamChange::Channel { name } => {
@@ -386,13 +424,21 @@ impl Room {
         let mine = self.person_id(me);
         let unread = messages.iter().filter(|m| self.person_id(&m.author) != mine && !self.seen.contains(&m.id)).map(|m| m.id.clone()).collect();
         TeamView {
-            me: me.into(), room: self.id.clone(), host: self.host.clone(), members: self.members.clone(), channels: self.channels.clone(),
+            me: me.into(), room: self.id.clone(), host: self.host.clone(), channels: self.channels.clone(),
+            members: self.members.iter().cloned().map(|mut m| {
+                if let Some(name) = live.desktop_names.get(&m.id) { m.name = name.clone(); }
+                m
+            }).collect(),
+            sponsors: self.computers.sponsors.keys().cloned().collect(),
+            include_computers: self.computers.include,
+            joined_from: self.computers.parent.as_ref().map(|p| p.owner.clone()),
+            automatic: self.computers.automatic(me),
             pending: live.pending.iter().filter(|(_, until)| now < *until).map(|(p, _)| p.clone()).collect(),
             identity, online, waiting: self.waiting.is_some(), messages, unread, queued: self.outbox.iter().map(|m| m.id.clone()).collect(),
             active, replicated: self.history.is_some(), cached, options: self.publication.options.clone(),
             local_keys: BTreeMap::new(), error: if self.revoked { Some("Access ended. Leave this project to join again.".into()) }
                 else if live.expired { Some("Invitation expired. Cancel this request and ask the host for a new code.".into()) }
-                else if let Some(error) = &live.error { Some(error.clone()) }
+                else if let Some(error) = live.computer_error.as_ref().or(live.error.as_ref()) { Some(error.clone()) }
                 else if live.refused_until > now { Some("A message was refused after access changed.".into()) }
                 else { self.history.as_ref().filter(|h| !h.withheld.is_empty()).map(|_| "Access changed. Some unsynced posts were kept privately.".into()) },
         }

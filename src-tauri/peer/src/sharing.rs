@@ -142,6 +142,27 @@ pub struct TeamActivity {
     pub feed: ProjectFeed,
 }
 
+/// Sent over a mutual desktop link only. The keys here identify project
+/// endpoints. No personal device key or computer name goes to the project.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum ComputerLink {
+    Offer {
+        project: String, host: String, room: String, owner: String, replicated: bool,
+        admitted: Option<(String, String)>,
+    },
+    Claim {
+        project: String, room: String, proof: crate::replication::Stamp,
+        link: Option<(replica::Identity, String)>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Computers {
+    pub admission: String,
+    pub revision: u64,
+    pub devices: Vec<crate::replication::Stamp>,
+}
+
 /// Independent from personal devices' Msg and api::REQUESTS. The host sequences public
 /// conversations. A private exchange goes directly to its recipient, including when both are
 /// guests. Each publisher answers reads of its own session text directly.
@@ -150,7 +171,11 @@ pub enum ProjectRequest {
     Depart { room: String, stream: String, clear: Box<replica::Activity> },
     Enroll { room: String, secret: String, name: String },
     Exchange { room: String, update: Box<replica::Exchange> },
-    Join { room: String, secret: String, name: String },
+    Join {
+        room: String, secret: String, name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computers: Option<Computers>,
+    },
     Sync {
         room: String,
         presence: TeamPresence,
@@ -171,6 +196,7 @@ pub enum ProjectRequest {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum ProjectReply {
+    Computers,
     Approved(Box<replica::Policy>),
     Exchange(Box<replica::Exchange>),
     Waiting,

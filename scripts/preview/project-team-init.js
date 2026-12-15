@@ -11,7 +11,7 @@
   }
   var topic = { kind: 'session', owner: 'two', id: 'session-two' };
   var view = {
-    me: 'one', host: 'one', room: 'room', waiting: false, online: true, pending: [],
+    includeComputers: true, automatic: {}, sponsors: ['two'], me: 'one', host: 'one', room: 'room', waiting: false, online: true, pending: [],
     members: [member('one', 'Alex'), member('two', 'Sam'), member('three', 'Laptop')],
     identity: {owners: {three: 'two'}, requests: [], requesting: null}, channels: ['general', 'release'],
     active: [work('one', 'Check invoice totals', 'billing'), work('two', 'Handle duplicate payments', 'checkout')],
@@ -54,6 +54,7 @@
         view.unread = view.unread.filter(function (id) { return !c.ids.includes(id); });
         return wait(150).then(function () { window.teamRead = true; return null; });
       }
+      if (c.kind === 'includeComputers') view.includeComputers = c.enabled;
       if (c.kind === 'direct') window.teamDirect = c;
       if (c.kind === 'requestIdentity') {
         view.identity.requesting = c.owner;
