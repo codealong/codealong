@@ -45,7 +45,7 @@ export function selectedRow(view: View, selectedKey: string | null, visible: rea
   // Dashboards lists no rows, and the canvas has a selection of its own (its cards'): what was
   // selected in another view, or kept from the last launch, stays out of the window's keys there,
   // which would otherwise act on a session that isn't shown.
-  if (view === 'dashboards' || view === 'canvas') return null;
+  if (view === 'team' || view === 'dashboards' || view === 'canvas') return null;
   const [selectedLaneId, selectedSessionKey] = selectedKey?.split('::') ?? [];
   return (
     visible.find((r) => r.key === selectedKey) ??
@@ -114,7 +114,7 @@ export interface PanelOn {
  *  card's (staying open at session width when nothing is selected unless explicitly hidden). */
 export function panelKindOf(view: View, on: PanelOn): PanelKind | null {
   // Dashboards draws its own panel, of an item picked (ui/dashboards/DashboardsHost.tsx).
-  return on.boardless || view === 'dashboards' || ((view === 'canvas' || view === 'kanban') && on.boardPanelHidden)
+  return on.boardless || view === 'team' || view === 'dashboards' || ((view === 'canvas' || view === 'kanban') && on.boardPanelHidden)
     ? null
     : view === 'schedules'
       ? on.scheduleSession

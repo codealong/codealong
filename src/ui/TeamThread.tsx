@@ -3,12 +3,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { teamPage } from '../api';
 import { useLatest } from '../latest';
-import { canPost, computers, contact, draftFrom, messagesFor, mine, people, person, sessionOf, topicKey, topicLabel, workOf } from '../team';
+import { canPost, computers, contact, draftFrom, messagesFor, mine, people, person, reactions, sessionOf, topicKey, topicLabel, workOf, type Discussion } from '../team';
 import type { PostAction, SharedPage, SharedTurn, TeamMessage, TeamTopic } from '../types';
-import type { RoomProps } from './ProjectTeam';
-import { Button, CheckBox, cx } from './primitives';
+import { Face } from './ProjectTeam';
+import type { Room } from './TeamRoom';
+import { Button, CheckBox, cx, Icon, STATUS_WORD } from './primitives';
 
-type Props = RoomProps & { topic: TeamTopic; focus?: string };
+type Props = Room & { topic: TeamTopic; focus?: string; thread?: Discussion };
 type SessionTopic = Extract<TeamTopic, {kind: 'session'}>;
 const ACTION = { discuss: 'Message', resolve: 'Resolved', suggest: 'Suggestion', handoff: 'Handoff', approve: 'Looks good', changes: 'Changes requested' };
 
@@ -104,7 +105,7 @@ interface Target {
   turn?: SharedTurn;
 }
 
-function Compose({view: v, topic, busy, change, target, setTarget, onType, sent}: Props & {
+function Compose({view: v, topic, thread, busy, change, target, setTarget, onType, sent}: Props & {
   target: Target; setTarget: (t: Target) => void; sent: () => void;
 }) {
   const [body, setBody] = useState('');
@@ -112,7 +113,8 @@ function Compose({view: v, topic, busy, change, target, setTarget, onType, sent}
   const [action, setAction] = useState<PostAction>('discuss');
   const [mention, setMention] = useState<string[]>([]);
   const [link, setLink] = useState<TeamTopic | null>(null);
-  const {reply, turn} = target;
+  const {turn} = target;
+  const reply = thread?.root ?? target.reply;
   const destinations = topic.kind === 'direct' ? computers(v, topic.to) : [];
   const [choice, setRecipient] = useState(destinations.length === 1 ? destinations[0].id : '');
   const recipient = reply ? contact(v, reply) : choice;
@@ -134,7 +136,7 @@ function Compose({view: v, topic, busy, change, target, setTarget, onType, sent}
     }
   }}>
     {typing.size > 0 && <span>{[...typing].join(', ')} typing…</span>}
-    {(destinations.length > 1 || missing) && <label>Send only to
+    {((destinations.length > 1 && !thread) || missing) && <label>Send only to
       <select aria-label="Recipient computer" disabled={!!reply} value={missing ? '' : recipient} onChange={(e) => setRecipient(e.target.value)}>
         {missing && <option disabled value="">Choose a computer</option>}
         {destinations.map((m) => <option key={m.id} value={m.id}>
@@ -142,116 +144,184 @@ function Compose({view: v, topic, busy, change, target, setTarget, onType, sent}
         </option>)}
       </select>
     </label>}
-    {(reply || turn) && <div className="ca-team-line"><span>{reply ? 'Reply to ' + person(v, reply.author) + ' · ' + reply.post.body : 'On turn · ' + turn?.text}</span>
+    {!thread && (reply || turn) && <div className="ca-team-line"><span>{reply ? 'Reply to ' + person(v, reply.author) + ' · ' + reply.post.body : 'On turn · ' + turn?.text}</span>
       <Button size="sm" icon="x" aria-label="Cancel reply" onClick={() => setTarget({})} /></div>}
     {mention.length > 0 && <div className="ca-team-line">{mention.map((id) => <Button size="sm" key={id}
       onClick={() => setMention(mention.filter((m) => m !== id))}>@{person(v, id)} ×</Button>)}</div>}
     <textarea ref={box} aria-label="Message teammates" rows={2} readOnly={busy} value={body} onChange={(e) => { setBody(e.target.value); onType(); }}
-      placeholder={topic.kind === 'direct' ? 'Private message to ' + person(v, topic.to) : 'Message the team · Never sent to an agent'} />
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          e.currentTarget.form?.requestSubmit();
+        }
+      }}
+      placeholder={thread ? 'Reply in thread' : review ? 'Add a comment' : 'Message ' + topicLabel(v, topic)} />
     <div className="ca-team-line">
       {review && <select aria-label="Message type" value={action} onChange={(e) => setAction(e.target.value as PostAction)}>
         <option value="discuss">Comment</option><option value="suggest">Suggestion</option><option value="handoff">Handoff</option>
         <option value="approve">Looks good</option><option value="changes">Request changes</option>
       </select>}
       {topic.kind !== 'direct' && <select aria-label="Mention" value="" onChange={(e) => setMention([...mention, e.target.value])}>
-        <option value="" disabled>@ Mention</option>
+        <option value="" disabled>@</option>
         {people(v).filter((m) => !mine(v, m.id) && !mention.includes(m.id)).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
       </select>}
       <Links view={v} link={link} setLink={setLink} />
-      <Button size="sm" variant="primary" type="submit" disabled={busy || missing || !body.trim()}>Send</Button>
+      <select aria-label="Add emoji" value="" onChange={(e) => { setBody(body + e.target.value); box.current?.focus(); }}>
+        <option value="" disabled>☺</option>
+        {reactions.map((r) => <option key={r}>{r}</option>)}
+      </select>
+      <Button size="sm" variant="primary" type="submit" icon="send" title="Send" aria-label="Send" disabled={busy || missing || !body.trim()} />
     </div>
   </form>;
 }
 
-function jump(id: string) {
-  document.getElementById('ca-team-msg-' + id)?.scrollIntoView({block: 'center'});
+function jump(id: string, side = false) {
+  document.getElementById((side ? 'ca-team-reply-' : 'ca-team-msg-') + id)?.scrollIntoView({block: 'center'});
+}
+
+function Attachment({room, link}: {room: Props; link: TeamTopic}) {
+  if (link.kind === 'direct') return null;
+  const {view: v, open, detail} = room;
+  const { trees, pulls } = workOf(v);
+  const session = link.kind === 'session' ? sessionOf(v, link) : null;
+  const pr = pulls.get(topicKey(link))?.pr;
+  const tree = trees.find((w) => link.kind === 'session' ? w.owner === link.owner && w.tree.sessions.some((s) => s.id === link.id) :
+    link.kind === 'pull' && w.tree.repo === link.repo && w.tree.pr?.number === link.number);
+  const label = link.kind === 'session' ? 'Session' : link.kind === 'pull' ? 'Pull request' : 'Channel';
+  const status = session ? STATUS_WORD[session.status] : pr ? pr.failed ? 'Checks failed' : pr.pending ? 'Checks pending' : pr.passed ? 'Checks passed' : pr.state : '';
+  return <button className="ca-team-attachment" type="button" onClick={() =>
+    link.kind === 'channel' || topicKey(room.place.to) === topicKey(link) ? open(link) : detail(link)}>
+    <Icon name={session ? 'terminal' : pr ? 'pr' : 'link'} size={16} />
+    <span><strong>{session?.title || topicLabel(v, link)}</strong><span>{label}{tree?.tree.branch && ' · ' + tree.tree.branch}</span></span>
+    {status && <span>{status}</span>}<Icon name="chevron-right" size={14} />
+  </button>;
+}
+
+function Message({room, m, picked, toggle}: {room: Props; m: TeamMessage; picked: boolean; toggle: () => void}) {
+  const {view: v, topic, focus, thread, change, busy, reply, groups, saved, save} = room;
+  const {post: p, id} = m;
+  const group = groups.byId.get(id)!;
+  const chips = group.reactions.get(id);
+  const send = (body: string, action: PostAction = 'discuss') => {
+    const post = {topic, body, action, reply: m.id, anchor: action === 'resolve' ? m.post.anchor : null, mention: [], link: null};
+    if (topic.kind !== 'direct') return void change({kind: 'post', post});
+    const to = contact(v, m);
+    if (to) void change({kind: 'direct', person: topic.to, post: {...post, topic: {kind: 'direct', to}}});
+  };
+  const count = group.replies.length;
+  const own = mine(v, m.author);
+  const via = topic.kind === 'direct' && computers(v, topic.to).length > 1 && v.members.find((d) => d.id === contact(v, m));
+  const enabled = canPost(v, topic) && p.action !== 'resolve';
+  return <article className={cx('ca-team-post', (picked || focus === id && !thread) && 'is-selected')} id={(thread ? 'ca-team-reply-' : 'ca-team-msg-') + id}>
+    <Face view={v} id={m.author} />
+    <div className="ca-team-text">
+      <div className="ca-team-by">
+        <strong>{own ? 'You' : person(v, m.author)}</strong>
+        {via && <span>{own ? 'To ' : 'From '}{via.name}</span>}
+        <time title={new Date(m.at).toLocaleString()}>{v.queued.includes(id) ? 'Queued' : time(m)}</time>
+        {saved.includes(id) && <Icon name="pin" size={13} />}
+        {p.action !== 'discuss' && <strong>{ACTION[p.action]}</strong>}
+        {group.resolved && !thread && 'Resolved'}
+      </div>
+      {p.anchor && <Button size="sm" variant="ghost" onClick={() => document.getElementById('ca-team-turn-' + p.anchor)?.scrollIntoView({block: 'center'})}>On a turn · {p.anchor.slice(0, 6)}</Button>}
+      <p>{p.mention.map((k) => <strong key={k}>@{mine(v, k) ? 'You' : person(v, k)} </strong>)}{p.body}</p>
+      {p.link && <Attachment room={room} link={p.link} />}
+      {chips && <div className="ca-team-chips">{Array.from(chips, ([emoji, ids]) =>
+        <Button key={emoji} size="sm" title={ids.map((x) => person(v, x)).join(', ')} aria-pressed={ids.includes(v.me)}
+          disabled={!enabled || busy || ids.includes(v.me)} onClick={() => send(emoji)}>{emoji} {ids.length}</Button>)}</div>}
+      {!thread && count > 0 && <button type="button" className="ca-team-replies" onClick={() => reply(m)}>
+        {Array.from(new Set(group.replies.map((r) => r.author))).slice(0, 3).map((id) => <Face key={id} view={v} id={id} />)}
+        <strong>{count} {count === 1 ? 'reply' : 'replies'}</strong> Last reply {time(group.replies[count - 1])}
+        <Icon name="chevron-right" size={12} />
+      </button>}
+    </div>
+    <div className="ca-team-tools">
+      {enabled && <>
+        <select aria-label="React" value="" disabled={busy} onChange={(e) => send(e.target.value)}>
+          <option value="" disabled>☺</option>
+          {reactions.map((r) => <option key={r} disabled={chips?.get(r)?.includes(v.me)}>{r}</option>)}
+        </select>
+        {!thread && <Button variant="ghost" size="sm" icon="message" title="Reply" aria-label="Reply" onClick={() => reply(m)} />}
+        {!thread && !group.resolved && <Button variant="ghost" size="sm" icon="circle-check" title="Resolve" aria-label="Resolve" disabled={busy} onClick={() => send('Resolved', 'resolve')} />}
+      </>}
+      <Button variant="ghost" size="sm" icon="pin" title="Save in Inbox" aria-label="Save in Inbox" aria-pressed={saved.includes(id)} onClick={() => save(id)} />
+      <Button variant="ghost" size="sm" icon="check" title="Select for draft" aria-label="Select for draft" aria-pressed={picked} onClick={toggle} />
+    </div>
+  </article>;
+}
+
+function time(m: TeamMessage) {
+  return new Date(m.at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+}
+
+function day(m: TeamMessage) {
+  const date = new Date(m.at);
+  return date.toDateString() === new Date().toDateString() ? 'Today' : date.toLocaleDateString();
 }
 
 export function TeamThread(props: Props) {
-  const { view: v, topic, project, open, focus, busy, change, draft, botSessions } = props;
+  const { view: v, topic, project, thread, focus, groups, change, draft, botSessions } = props;
   const [target, setTarget] = useState<Target>({});
   const [picked, setPicked] = useState<string[]>([]);
-  const messages = messagesFor(v, topic);
+  const all = messagesFor(v, topic);
+  const messages = thread ? [thread.root, ...thread.replies] : all.filter((m) => groups.byId.get(m.id)?.root === m);
   const ids = new Set(v.unread);
-  const unread = messages.filter((m) => ids.has(m.id)).map((m) => m.id);
+  const unread = all.filter((m) => {
+    if (!ids.has(m.id)) return false;
+    const g = groups.byId.get(m.id)!;
+    return thread ? g === thread : g.root === m || !g.replies.includes(m) && m.post.reply === g.root.id;
+  }).map((m) => m.id);
   const unseen = useLatest(unread);
   const update = useLatest(change);
   const feed = useRef<HTMLDivElement>(null);
-  const follow = useRef(!focus);
+  const follow = useRef(!focus || !!thread);
+  const [firstNew] = useState(unread[0]);
   const session = topic.kind === 'session' && sessionOf(v, topic);
   const localKey = topic.kind === 'session' && topic.owner === v.me ? v.localKeys[topic.id] : undefined;
-  const resolved = new Set(messages.filter((m) => m.post.action === 'resolve').map((m) => m.post.reply));
-  const byId = new Map(messages.map((m) => [m.id, m]));
+  const root = thread?.root.id;
   useEffect(() => {
-    if (focus) jump(focus);
-  }, [focus]);
+    if (focus && focus !== root) {
+      follow.current = false;
+      jump(focus, !!root);
+    }
+  }, [focus, root]);
   useEffect(() => {
     const el = feed.current;
     if (el && follow.current) el.scrollTop = el.scrollHeight;
   }, [messages.length]);
   useEffect(() => {
-    if (!unseen.current.length) return;
+    if (!unseen.current.length || !feed.current) return;
+    // In compact windows the detail pane replaces the channel until it's closed.
     const mark = () => {
-      if (!document.hidden && unseen.current.length) void update.current({kind: 'seen', ids: unseen.current});
+      if (!document.hidden && feed.current?.clientHeight && unseen.current.length) void update.current({kind: 'seen', ids: unseen.current});
     };
-    mark();
+    const resize = new ResizeObserver(mark);
+    resize.observe(feed.current);
     document.addEventListener('visibilitychange', mark);
-    return () => document.removeEventListener('visibilitychange', mark);
+    return () => { resize.disconnect(); document.removeEventListener('visibilitychange', mark); };
   }, [unread.length, unseen, update]);
 
-  function resolve(m: TeamMessage) {
-    const post = {topic, body: 'Resolved', action: 'resolve' as const, reply: m.id, anchor: m.post.anchor, mention: [], link: null};
-    if (topic.kind === 'direct') {
-      const to = contact(v, m);
-      if (to) void change({kind: 'direct', person: topic.to, post: {...post, topic: {kind: 'direct', to}}});
-    } else void change({kind: 'post', post});
-  }
   const quote = () => draftFrom(v, messages.filter((m) => picked.includes(m.id)));
   return <section className="ca-team-thread">
-    <div className="ca-team-line"><h2>{topicLabel(v, topic)}</h2>
-      {topic.kind === 'direct' ? 'Private' : 'Project discussion'}
-    </div>
-    {topic.kind === 'session' && session && session.conversation &&
+    {!thread && topic.kind === 'session' && session && session.conversation &&
       <Conversation project={project} topic={topic} name={person(v, topic.owner)} comment={canPost(v, topic)}
         anchor={target.turn?.id} messages={messages} jump={jump} setAnchor={(turn) => setTarget({turn})}
         fork={(text) => draft(null, 'Selected turns from ' + topicLabel(v, topic) + '\n\n' + text)} />}
-    {topic.kind === 'session' && (!session || !session.conversation) && <p>{session && v.cached?.some((a) => a.member === topic.owner)
+    {!thread && topic.kind === 'session' && (!session || !session.conversation) && <p>{session && v.cached?.some((a) => a.member === topic.owner)
       ? person(v, topic.owner) + ' shared this from a computer that is offline. Only saved activity and discussion are available.'
       : session ? 'Conversation text is private.' : 'Session offline or no longer shared.'}</p>}
-    {topic.kind === 'pull' && <p>Feedback stays here. It does not submit a review on GitHub.</p>}
+    {!thread && topic.kind === 'pull' && <p>Feedback stays here. It does not submit a review on GitHub.</p>}
     <div className="ca-team-messages" ref={feed} onScroll={(e) => {
       const el = e.currentTarget;
       follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
     }}>
       {!messages.length && <p>Start the discussion here.</p>}
-      {messages.map((m) => {
-        const {post: p, id} = m;
-        const reply = p.reply && byId.get(p.reply);
-        const own = mine(v, m.author);
-        const via = topic.kind === 'direct' && computers(v, topic.to).length > 1 &&
-          v.members.find((d) => d.id === contact(v, m));
-        return <article className={cx(p.reply && 'is-reply', (id === focus || picked.includes(id)) && 'is-selected')} key={id} id={'ca-team-msg-' + id}>
-          <div className="ca-team-line">
-            <label><CheckBox checked={picked.includes(id)} onChange={(on) => setPicked(on ? [...picked, id] : picked.filter((x) => x !== id))} />
-              {person(v, m.author)}{own && ' (you)'}</label>
-            {via && <span>{own ? 'To ' : 'From '}{via.name}</span>}
-            {p.action !== 'discuss' && <strong>{ACTION[p.action]}</strong>}
-            {resolved.has(id) && 'Resolved'}
-            <span>{v.queued.includes(id) ? 'Queued' : new Date(m.at).toLocaleString()}</span>
-          </div>
-          {reply && <Button size="sm" variant="ghost" onClick={() => jump(reply.id)}>↳ {person(v, reply.author)} · {reply.post.body}</Button>}
-          {p.anchor && <Button size="sm" variant="ghost" onClick={() => {
-            const el = document.getElementById('ca-team-turn-' + p.anchor);
-            if (el) el.scrollIntoView({block: 'center'});
-          }}>On a turn · {p.anchor.slice(0, 6)}</Button>}
-          <p>{p.mention.map((k) => <strong key={k}>@{person(v, k)} </strong>)}{p.body}</p>
-          {p.link && p.link.kind !== 'direct' && <Button size="sm" onClick={() => open(p.link!)}>{topicLabel(v, p.link)}</Button>}
-          {canPost(v, topic) && p.action !== 'resolve' && <div className="ca-team-line">
-            <Button variant="ghost" size="sm" onClick={() => setTarget({reply: m})}>Reply</Button>
-            {!p.reply && !resolved.has(id) && <Button variant="ghost" size="sm" disabled={busy} onClick={() => resolve(m)}>Resolve</Button>}
-          </div>}
-        </article>;
-      })}
+      {messages.map((m, i) => <div key={m.id}>
+        {thread && i === 1 && <div className="ca-team-divider">{thread.replies.length} {thread.replies.length === 1 ? 'reply' : 'replies'}</div>}
+        {!thread && (!i || day(messages[i - 1]) !== day(m)) && <div className="ca-team-divider">{day(m)}</div>}
+        {firstNew === m.id && <div className="ca-team-divider is-new">New</div>}
+        <Message room={props} m={m} picked={picked.includes(m.id)} toggle={() => setPicked(picked.includes(m.id) ? picked.filter((x) => x !== m.id) : [...picked, m.id])} />
+      </div>)}
     </div>
     {picked.length > 0 && <div className="ca-team-line">{picked.length} selected
       {localKey && <Button size="sm" onClick={() => draft(localKey, quote())}>Draft for agent</Button>}

@@ -17,6 +17,7 @@ import type { SavedView } from '../savedViews';
 import type { DevicesView, LabelColor, Status } from '../types';
 import { cx, Icon, NavItem, PickChip, Seg, StatusGlyph } from './primitives';
 import { LabelDot } from './TodoBits';
+import { TeamNav, useTeamBadge } from './ProjectTeam';
 import { SidebarUpdate } from './Updates';
 import { joinKeys, keysIn, platform } from '../platform';
 
@@ -203,17 +204,12 @@ export function analyticsTitle(): string {
 }
 
 export function Sidebar(props: SidebarProps) {
-  return props.collapsed ? <Rail {...props} /> : <Open {...props} />;
+  const badge = useTeamBadge();
+  const views = props.views.map((v) => v.id === 'team' ? { ...v, badge } : v);
+  return props.collapsed ? <Rail {...props} views={views} /> : <Open {...props} views={views} />;
 }
 
 function Open(p: SidebarProps) {
-  const [naming, setNaming] = useState<string | null>(null);
-  const showDevices = !!p.devices?.enabled && p.devices.devices.length > 0;
-  const save = () => {
-    if (naming === null) return;
-    p.onSave(naming.trim() || p.suggestion);
-    setNaming(null);
-  };
   return (
     <nav className="ca-side" aria-label="Sidebar">
       <div className="ca-side-scroll">
@@ -227,6 +223,23 @@ function Open(p: SidebarProps) {
             <SideBoardsList key={v.id} v={v} p={p} />
           ),
         )}
+        {p.view === 'team' ? <TeamNav /> : <ViewFilters {...p} />}
+      </div>
+      <SidebarUpdate />
+      {p.foot}
+    </nav>
+  );
+}
+
+function ViewFilters(p: SidebarProps) {
+  const [naming, setNaming] = useState<string | null>(null);
+  const showDevices = !!p.devices?.enabled && p.devices.devices.length > 0;
+  const save = () => {
+    if (naming === null) return;
+    p.onSave(naming.trim() || p.suggestion);
+    setNaming(null);
+  };
+  return <>
         {showDevices && p.devices && (
           <>
             <SideLabel label="Devices" onClear={p.deviceFilter.length > 0 ? p.onClearDevices : undefined} />
@@ -318,11 +331,7 @@ function Open(p: SidebarProps) {
             </button>
           )
         )}
-      </div>
-      <SidebarUpdate />
-      {p.foot}
-    </nav>
-  );
+  </>;
 }
 
 export interface SideFacet {
@@ -417,7 +426,7 @@ function Rail(p: SidebarProps) {
       {p.views.map((v) => (
         <RailButton key={v.id} icon={v.icon} label={`${v.label}${v.kbd ? ` (${joinKeys(v.kbd)})` : ''}${v.id === 'prs' && v.badge ? ` · ${v.badgeTitle}` : ''}`} active={p.view === v.id} badge={v.id === 'sessions' ? needs : v.badge} onClick={() => p.onView(v.id)} />
       ))}
-      {showDevices && p.devices && (
+      {p.view !== 'team' && showDevices && p.devices && (
         <>
           <span className="ca-rail-sep" aria-hidden="true" />
           <RailButton icon="device-desktop" label={`${p.devices.me.name || 'This device'} · this machine`} active={p.deviceFilter.includes('here')} badge={p.deviceNeeds.get(null)} onClick={() => p.onDevice('here')} />
@@ -436,7 +445,7 @@ function Rail(p: SidebarProps) {
         </>
       )}
       <span className="ca-rail-sep" aria-hidden="true" />
-      <RailButton icon="filter" label={filtered ? `Filtered: ${p.filters.join(', ')}. Show the sidebar` : 'Filters: show the sidebar'} active={filtered} badge={p.filters.length} tone="ink" onClick={p.onExpand} />
+      {p.view === 'team' ? <RailButton icon="message" label="Show channels and messages" onClick={p.onExpand} /> : <RailButton icon="filter" label={filtered ? `Filtered: ${p.filters.join(', ')}. Show the sidebar` : 'Filters: show the sidebar'} active={filtered} badge={p.filters.length} tone="ink" onClick={p.onExpand} />}
       <span className="ca-rail-fill" />
       <SidebarUpdate compact />
       <RailButton icon="chart-bar" label={analyticsTitle()} onClick={p.onAnalytics} />

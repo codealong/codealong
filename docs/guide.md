@@ -6563,7 +6563,7 @@ nothing.
 
 ## Project teams
 
-*Choose a project, then the people button beside its name.*
+Choose a project, then **Team** in the sidebar, below Dashboards when enabled.
 
 A team puts everyone's shared work in one project. Each person keeps a normal local project,
 which can have a different name, folders and checkouts on their machine. A team belongs to
@@ -6573,13 +6573,13 @@ set up a project first. All projects and Elsewhere have no team.
 ### Invite someone
 
 1. Pick **Start a team** and enter the name others will see. For a team that can work while
-   this computer sleeps, check **Keep shared work available offline**. Pick **Start team**.
+   this computer sleeps, leave **Keep shared work available offline** checked. Pick **Start team**.
    Keep this computer online while inviting people. Its server works with the window closed.
-2. In **Members & sharing**, create an invitation and send the code privately. A code works
+2. In **Members & sharing**, pick **Invite person**, create an invitation and send the code privately. A code works
    once, for ten minutes. A replacement invalidates the previous unused code. By default a
    viewer can see shared work and chat in channels and direct messages. Tick **Also allow
    session and PR comments** for someone who will review work with you.
-3. The other person chooses their local project, opens **Project team**, picks **Join with a
+3. The other person chooses their local project, opens **Team**, picks **Join with a
    code**, gives their name and pastes the code. Compare the start of their identity with the
    one on your request before approving it. A name alone doesn't identify a person. The host
    has 30 minutes from the request to approve. If the request expires or the hosting server
@@ -6629,22 +6629,29 @@ access. Other people can keep what they've already seen.
 
 ### Discuss work
 
-- In **Project activity**, filter by person or search. Each checkout shows its owner. Two
+- Pick a channel or a person under **Direct messages**. **Enter** sends, **Shift+Enter**
+  adds a line. Hover over a message to reply in a side panel, react or save it on this
+  computer. **Threads** lists discussions with replies. **Inbox** includes filters for
+  mentions, saved messages and direct messages. The magnifying glass searches the team's
+  messages on this computer. The global search and window controls stay in the title bar.
+- **Link work** attaches a shared session, pull request or channel. Opening a session or
+  pull request alongside the chat keeps your message in place. On narrow windows, close
+  the panel to return to the conversation.
+- In **Shared work**, filter by person or search. Each checkout shows its owner. Two
   people working on the same PR see a single PR in the list. **Follow** opens what someone
   else is looking at in the team. Private conversations never announce their topic or typing.
 - Open a session or PR to discuss it. The owner can also open **Discussion** in a shared
   session's header. **Comment** on a particular turn, reply, resolve a comment, suggest a
   change, request changes or leave a handoff. Review decisions stay in Codealong. Only the
   person running an agent can give it instructions or answer an approval.
-- Check one or more messages. **Draft for agent** adds the selected, attributed feedback to
+- Choose **Select for draft** on one or more messages. **Draft for agent** adds the selected, attributed feedback to
   your own session's editable draft. **Draft for bot** does the same for a local bot with an
   active session in this project. **Draft new session** opens the quick panel. You can
   also select shared turns and draft a new session from those excerpts. You choose whether
   to send. A team member never gets access to your shell or a way to start an agent on your Mac.
 - The host can add channels. Messages, linked work and mentions in them and in session and
   PR discussions are visible to the whole team, including people who join later. Choose a
-  person's name under **Direct messages** for a private exchange. **Inbox** searches your
-  message history and can show just mentions. Read state is yours.
+  person's name under **Direct messages** for a private exchange. Read state is yours.
 
 ### Offline and leaving
 
@@ -6653,7 +6660,7 @@ setup is needed. A session's owner serves conversation pages on demand while onl
 stay in memory. Direct messages wait on the sender's computer until the two computers are online.
 The host manages invitations, comment permissions, channels and removal in both modes.
 
-**By default**, including for existing teams, keep the host online for message delivery.
+**With offline sharing off**, keep the host online for message delivery.
 It orders project messages. Guests need fresh membership from the host and lose access
 after a short timeout if disconnected. Live activity stays in memory and expires on disconnect.
 

@@ -8,6 +8,7 @@ import { AGES, VIEWS, viewsFor, type Age, type View } from './mainViews';
 import type { ScheduleSort } from './schedules';
 import { asText, flag, oneOf, readStored, strings, textByName, useStored, writeStored } from './stored';
 import type { TodoSort } from './todos';
+import { ALL_PROJECTS } from './quick';
 import { toggleShown } from './boardLists';
 import type { BoardLayout } from './ui/BoardBar';
 import type { CanvasMode } from './ui/CanvasHost';
@@ -110,7 +111,7 @@ const PR_GROUP_STORED = oneOf(PR_GROUPS.map((o) => o.id));
 const STARTED_STORED = oneOf(STARTED_PLACES.map((o) => o.id));
 
 /** All persisted main-window layout, view, sort, group, and panel-size preferences. */
-export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean } | null) {
+export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean } | null, resolveProject: (picked: string | null) => string) {
   const boardsSaid = said ? !!said.boards : null;
   const dashboardsSaid = said ? !!said.dashboards : null;
   // A project window keeps its choice to itself; the main window's is remembered.
@@ -131,7 +132,8 @@ export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean } | 
     if (dashboardsSaid !== null) setDashboardsSeen(dashboardsSaid);
   }, [dashboardsSaid, setDashboardsSeen]);
   const dashboardsOn = dashboardsSaid ?? dashboardsSeen;
-  const views = viewsFor({ boards: boardsOn, dashboards: dashboardsOn });
+  const scope = resolveProject(project);
+  const views = viewsFor({ boards: boardsOn, dashboards: dashboardsOn, team: !!scope && scope !== ALL_PROJECTS && scope !== 'Elsewhere' });
   const view: View = views.some((v) => v.id === storedView) ? storedView : 'sessions';
   // The Board view's layout the sidebar's Board goes back to: the last one shown, defaulting to Map.
   const [lastLayout, setLastLayout] = useStored<BoardLayout>(BOARD_LAYOUT_KEY, LAYOUT_STORED, 'canvas');
@@ -151,7 +153,9 @@ export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean } | 
 
   // The sidebar folds to a rail of the views and devices (⌃⌘S), and stays as you left it. It
   // starts folded: the list gets the room, and the filters are a click away.
-  const [sideCollapsed, setSideCollapsed] = useStored(SIDEBAR_COLLAPSED_KEY, flag, true);
+  const normalSidebar = useStored(SIDEBAR_COLLAPSED_KEY, flag, true);
+  const teamSidebar = useStored('codealong.team-sidebar-collapsed', flag, false);
+  const [sideCollapsed, setSideCollapsed] = view === 'team' ? teamSidebar : normalSidebar;
   const toggleSidebar = useCallback(() => setSideCollapsed((c) => !c), [setSideCollapsed]);
   const [boardPanelHidden, setBoardPanelHidden] = useStored(BOARD_PANEL_HIDDEN_KEY, flag, false);
   // A session's panel in Sessions can take the whole window (⇧⌘F), for working through sessions one
@@ -191,7 +195,7 @@ export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean } | 
   const [scheduleLines, setScheduleLines] = useStored<RowLines>(SCHEDULE_ROWS_KEY, ROWS_STORED, 'one');
 
   return {
-    project,
+    project, scope,
     setProject,
     setView,
     boardsOn,

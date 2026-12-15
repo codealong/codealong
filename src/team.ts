@@ -2,8 +2,8 @@
 // across machines. Session and checkout IDs are meaningful only alongside their publisher.
 import type { ProjectFeed, SharedPull, TeamMessage, TeamTopic, TeamView } from './types';
 
-export type Destination = 'work' | 'members' | 'inbox' | TeamTopic;
-export type OpenTeam = (to: Destination, message?: string) => void;
+export type Destination = 'work' | 'threads' | 'members' | 'inbox' | TeamTopic;
+export type OpenTeam = (to: Destination, message?: string, thread?: boolean) => void;
 
 // Only presentation follows identity links. Session topics and every local action
 // keep the original computer id, even on two computers with the same session id.
@@ -122,4 +122,63 @@ export function unreadFor(v: TeamView) {
 export function draftFrom(v: TeamView, messages: TeamMessage[]) {
   return messages.map((m) => 'Feedback from ' + person(v, m.author) + ' on ' + topicLabel(v, locationOf(v, m)) +
     '\n' + m.post.body.split('\n').map((line) => '> ' + line).join('\n')).join('\n\n');
+}
+
+export const reactions = ['👍', '❤️', '🎉', '👀', '✅', '🙌'];
+
+export interface Discussion {
+  root: TeamMessage;
+  replies: TeamMessage[];
+  reactions: Map<string, Map<string, string[]>>;
+  latest: number;
+  resolved: boolean;
+}
+
+// Older versions can read a reaction as an ordinary emoji reply. Never hide a
+// link, mention or comment on a turn inside a chip. Replies needn't arrive in order.
+export function threadsOf(v: TeamView) {
+  const messages = new Map(v.messages.map((m) => [m.id, m]));
+  const byId = new Map<string, Discussion>();
+  const discussions: Discussion[] = [];
+  function thread(m: TeamMessage) {
+    const path = new Set<string>();
+    let root = m;
+    while (!byId.has(root.id) && root.post.reply) {
+      const parent = messages.get(root.post.reply);
+      if (!parent || path.has(parent.id) || !sameConversation(v, parent, m)) break;
+      path.add(root.id);
+      root = parent;
+    }
+    let group = byId.get(root.id);
+    if (!group) {
+      group = { root, replies: [], reactions: new Map(), latest: root.at, resolved: false };
+      discussions.push(group);
+      byId.set(root.id, group);
+    }
+    for (const id of path) byId.set(id, group);
+    return group;
+  }
+  const parents = new Set(v.messages.map((m) => m.post.reply));
+  for (const m of v.messages) {
+    const group = thread(m);
+    if (group.root === m) continue;
+    const p = m.post;
+    group.latest = Math.max(group.latest, m.at);
+    if (p.action === 'resolve') group.resolved = true;
+    if (!p.reply || parents.has(m.id) || p.action !== 'discuss' || p.link || p.anchor || p.mention.length || !reactions.includes(p.body)) {
+      group.replies.push(m);
+      continue;
+    }
+    const chips = group.reactions.get(p.reply) ?? new Map<string, string[]>();
+    const authors = chips.get(p.body) ?? [];
+    if (!authors.includes(m.author)) authors.push(m.author);
+    chips.set(p.body, authors);
+    group.reactions.set(p.reply, chips);
+  }
+  return { discussions, byId };
+}
+
+function sameConversation(v: TeamView, a: TeamMessage, b: TeamMessage) {
+  if (a.post.topic.kind === 'direct') return contact(v, a) === contact(v, b);
+  return topicKey(a.post.topic) === topicKey(b.post.topic);
 }

@@ -6,21 +6,21 @@ import { copyText } from '../clipboard';
 import { computers, mine, online, people, person } from '../team';
 import type { ProjectMember, PublishOptions, SharePreview } from '../types';
 import { Button, CheckBox, Row, Seg } from './primitives';
-import type { RoomProps } from './ProjectTeam';
+import { Face, type RoomProps } from './ProjectTeam';
 
 type Props = Pick<RoomProps, 'project' | 'view' | 'change' | 'busy'>;
 
-export function JoinTeam({ change, busy }: Pick<Props, 'change' | 'busy'>) {
+export function JoinTeam({ project, change, busy }: Pick<Props, 'project' | 'change' | 'busy'>) {
   const [mode, setMode] = useState<'create' | 'join'>('create');
-  const [replicate, setReplicate] = useState(false);
+  const [replicate, setReplicate] = useState(true);
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   return <form className="ca-team-page ca-team-start" onSubmit={(e) => {
     e.preventDefault();
     void change(mode === 'join' ? { kind: 'join', name, code } : { kind: replicate ? 'createReplicated' : 'create', name });
   }}>
-    <h2>Work together in this project</h2>
-    <p>See shared sessions, discuss a turn and message each other. Only the person running an agent can direct it.</p>
+    <h3>{project}</h3><h2>{mode === 'join' ? 'Join a project team' : 'Start a project team'}</h2>
+    <p>Bring channels, private messages and shared sessions together in {project}. Your sessions stay private until you share them.</p>
     <Seg label="Set up a team" options={[{ id: 'create', label: 'Start a team' }, { id: 'join', label: 'Join with a code' }]} value={mode} onPick={setMode} />
     <label>Your name<input autoComplete="off" required value={name} onChange={(e) => setName(e.target.value)} /></label>
     {mode === 'join' ? <>
@@ -181,6 +181,7 @@ function MemberList({view: v, change, busy}: Props) {
   function computer(m: ProjectMember, grouped: boolean) {
     const unlink = v.identity?.owners[m.id] && (v.me === m.id || v.me === v.identity.owners[m.id]);
     return <Row className="ca-team-row" key={m.id}>
+      {!grouped && <Face view={v} id={m.id} presence />}
       <strong title={m.id}>{m.name}{m.id === v.me && (grouped ? ' (this computer)' : ' (you)')}</strong>
       <span>{v.active.some((a) => a.member === m.id) ? 'Online' : 'Offline'}</span>
       {unlink && <Button size="sm" disabled={busy} onClick={() => {
@@ -200,7 +201,7 @@ function MemberList({view: v, change, busy}: Props) {
     {people(v).map((m) => {
       const devices = computers(v, m.id);
       return devices.length === 1 ? computer(m, false) : <details key={m.id} className="ca-team-group">
-        <summary><strong>{m.name}{mine(v, m.id) && ' (you)'}</strong> · {devices.length} computers · {online(v, m.id) ? 'Online' : 'Offline'}</summary>
+        <summary><Face view={v} id={m.id} presence /><strong>{m.name}{mine(v, m.id) && ' (you)'}</strong> · {devices.length} computers · {online(v, m.id) ? 'Online' : 'Offline'}</summary>
         {devices.map((d) => computer(d, true))}
         {host && v.replicated && <p>Changing comment access unlinks the affected computer.</p>}
       </details>;
@@ -216,15 +217,19 @@ export function TeamMembers(props: Props) {
   const {view: v, change, busy} = props;
   const [confirm, setConfirm] = useState('');
   const host = v.me === v.host;
+  const [invite, setInvite] = useState(false);
   const leave = v.waiting ? 'Cancel request' : host ? 'Close team' : 'Leave team';
-  return <section className="ca-team-page">
-    <h2>{v.waiting ? 'Waiting for the host' : 'Members'}</h2>
+  return <section className="ca-team-page ca-team-members">
+    <div className="ca-team-line">
+      <h2>{v.waiting ? 'Waiting for the host' : props.project}</h2>
+      {host && <Button size="sm" icon="plus" className="ca-team-end" aria-pressed={invite} onClick={() => setInvite(!invite)}>Invite person</Button>}
+    </div>
+    {host && (invite || v.pending.length > 0) && <Invitations {...props} />}
     {v.replicated && <p>Members keep shared work offline. Changes to access take effect as computers reconnect.</p>}
     {!host && v.waiting && <p title={v.me}>Your identity starts with {v.me.slice(0, 12)}. Compare it with the host before approval.</p>}
     {!v.waiting && <>
       <MemberList {...props} />
       <MyComputers {...props} />
-      {host && <Invitations {...props} />}
       <Publish {...props} />
     </>}
     {confirm === 'leave' && <p>{host ? (v.replicated ? 'Sharing ends as members reconnect to this computer. ' : 'This ends sharing for everyone. ') : ''}Your local team history will be removed. Other members may retain previous messages.</p>}
