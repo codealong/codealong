@@ -113,6 +113,7 @@ pub(super) struct Live {
     pub syncing: BTreeSet<String>,
     pub error: Option<String>,
     pub computer_error: Option<String>,
+    pub removed_computer: bool,
     pub desktop_names: BTreeMap<String, String>,
 }
 
@@ -438,9 +439,12 @@ impl Room {
             active, replicated: self.history.is_some(), cached, options: self.publication.options.clone(),
             local_keys: BTreeMap::new(), error: if self.revoked { Some("Access ended. Leave this project to join again.".into()) }
                 else if live.expired { Some("Invitation expired. Cancel this request and ask the host for a new code.".into()) }
-                else if let Some(error) = live.computer_error.as_ref().or(live.error.as_ref()) { Some(error.clone()) }
+                else if let Some(error) = live.error.as_ref().or(live.computer_error.as_ref()) { Some(error.clone()) }
                 else if live.refused_until > now { Some("A message was refused after access changed.".into()) }
-                else { self.history.as_ref().filter(|h| !h.withheld.is_empty()).map(|_| "Access changed. Some unsynced posts were kept privately.".into()) },
+                else if self.history.as_ref().is_some_and(|h| !h.withheld.is_empty()) { Some("Access changed. Some unsynced posts were kept privately.".into()) }
+                else if live.removed_computer && self.computers.desktops.values().any(|p| self.member(&p.author).is_err()) {
+                    Some("A removed computer needs its own invitation to rejoin.".into())
+                } else { None },
         }
     }
 }
