@@ -572,6 +572,21 @@ describe('sessionPrs', () => {
     expect(sessionPrs([listedHere], onBranch('fix', null), there)).toEqual([]);
     expect(sessionPrs([listedHere], onBranch('fix', null), s, elsewhere)).toEqual([]);
   });
+
+  it('keeps the worktree’s PR of a session on another Mac when this Mac doesn’t list it', () => {
+    // That Mac links it to merged #11, which this Mac lists, and its worktree there has open #12,
+    // which this Mac hasn't read.
+    const there = { ...session('@mini:k', 'needs', NOW), branch: 'fix' };
+    const merged = fx.prItem({ number: 11, url: 'u/11', state: 'merged', sessions: [] });
+    const open = fx.prItem({ number: 12, url: 'u/12', sessions: [] });
+    const linked = (...ns: number[]) => Object.fromEntries(ns.map((n) => [`${merged.repoSlug}#${n}`.toLowerCase(), [{ key: '@mini:k', lane: '@mini:/r', primary: 'opened' as const }]]));
+    const worktree = onBranch('fix', { ...pr('open'), number: 12, url: 'u/12' });
+    expect(sessionPrs([merged], worktree, there, linked(11)).map((p) => p.number)).toEqual([12, 11]);
+    // Listed and linked here too, it's there once.
+    expect(sessionPrs([merged, open], worktree, there, linked(11, 12)).map((p) => p.number)).toEqual([12, 11]);
+    // Listed, with no link to the session: it didn't work on it, as before.
+    expect(sessionPrs([merged, open], worktree, there, linked(11)).map((p) => p.number)).toEqual([11]);
+  });
 });
 
 describe('rowPrsOf', () => {

@@ -423,17 +423,19 @@ function workedOn(p: PrItem, key: string, elsewhere?: PrSessionsElsewhere): PrSe
  *  `pr_items`, and `elsewhere` for a session on another of your Macs); else its worktree's PR,
  *  when the session is on the worktree's branch. A PR associated only through a helper
  *  (`PrSession.viaHelper`) shows while open so long-lived bots don't pile up merged/closed PRs;
- *  open PRs come before ended ones. A PR the board doesn't list (one on another device's repo)
- *  still comes from its worktree. */
+ *  open PRs come before ended ones. A PR the board doesn't list (one on a repo only another
+ *  device reads, or that this Mac hasn't read since it opened) still comes from its worktree,
+ *  beside the ones another Mac links. */
 export function sessionPrs(prs: PrItem[], lane: Lane, s: Session, elsewhere?: PrSessionsElsewhere): Pr[] {
   const worked = prs.filter((p) => {
     const entry = workedOn(p, s.key, elsewhere);
     return !!entry && (!entry.viaHelper || isOpenPr(p));
   });
-  if (worked.length > 0) {
-    return [...worked.filter(isOpenPr), ...worked.filter((p) => !isOpenPr(p))];
-  }
-  return lane.pr && (s.branch ?? lane.branch) === lane.branch ? [lane.pr] : [];
+  const own = lane.pr && (s.branch ?? lane.branch) === lane.branch ? lane.pr : null;
+  const linkedThere = worked.some((p) => !p.sessions.some((x) => x.key === s.key));
+  const listed = (pr: Pr) => prs.some((p) => p.url.toLowerCase() === pr.url.toLowerCase());
+  const all: Pr[] = own && (worked.length === 0 || (linkedThere && !listed(own))) ? [...worked, own] : worked;
+  return [...all.filter(isOpenPr), ...all.filter((p) => !isOpenPr(p))];
 }
 
 /** The PRs a session directly worked on (excluding `viaHelper` links from its helpers), for
