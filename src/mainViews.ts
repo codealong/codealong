@@ -5,7 +5,7 @@ const DAY = 24 * 60 * 60 * 1000;
 
 /** The views. Kanban and Canvas are the Board view's two layouts (BoardBar.tsx), each with a
  *  chord of its own; the sidebar lists the Board view once. */
-export type View = 'sessions' | 'prs' | 'todo' | 'schedules' | 'kanban' | 'canvas' | 'dashboards';
+export type View = 'sessions' | 'prs' | 'todo' | 'schedules' | 'kanban' | 'canvas' | 'dashboards' | 'team';
 export const VIEWS: { id: View; label: string; icon: string }[] = [
   { id: 'sessions', label: 'Sessions', icon: 'terminal' },
   { id: 'prs', label: 'PRs', icon: 'pr' },
@@ -14,11 +14,12 @@ export const VIEWS: { id: View; label: string; icon: string }[] = [
   { id: 'kanban', label: 'Kanban', icon: 'layout-kanban' },
   { id: 'canvas', label: 'Canvas', icon: 'layout-grid' },
   { id: 'dashboards', label: 'Dashboards', icon: 'layout-dashboard' },
+  { id: 'team', label: 'Team', icon: 'users' },
 ];
 /** The views the experiments turned on have: none of the Board view's while boards are off
  *  (`[experimental] boards`), and no Dashboards while dashboards are (`[experimental] dashboards`). */
-export function viewsFor(on: { boards: boolean; dashboards: boolean }): typeof VIEWS {
-  return VIEWS.filter((v) => (on.boards || (v.id !== 'kanban' && v.id !== 'canvas')) && (on.dashboards || v.id !== 'dashboards'));
+export function viewsFor(on: { boards: boolean; dashboards: boolean; team?: boolean }): typeof VIEWS {
+  return VIEWS.filter((v) => (on.team || v.id !== 'team') && (on.boards || (v.id !== 'kanban' && v.id !== 'canvas')) && (on.dashboards || v.id !== 'dashboards'));
 }
 /** What each view says until the engine has read this Mac's board once. */
 export const READING: Record<View, string> = {
@@ -28,6 +29,7 @@ export const READING: Record<View, string> = {
   schedules: 'Reading schedules…',
   kanban: 'Reading todos…',
   canvas: 'Reading sessions…',
+  team: 'Reading team…',
   dashboards: 'Reading dashboards…',
 };
 /** What the list's find says it finds in, in each view (ui/ListBar.tsx). */
@@ -38,6 +40,7 @@ export const FIND_IN: Record<View, string> = {
   schedules: 'Find in schedules',
   kanban: 'Find in todos and sessions',
   canvas: 'Find on the canvas',
+  team: 'Search messages',
   dashboards: 'Find on the dashboard',
 };
 /** How recently a worktree or session must have been active to show. */

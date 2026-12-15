@@ -26,13 +26,18 @@
   function button(word) {
     return all('.ca-team button').find(function (b) { return b.textContent.trim() === word; });
   }
-  var toggle = await waitFor('.ca-team-toggle');
+  var toggle = await waitFor(function () { return q('.ca-rail-btn[aria-label="Team"]') || all('.ca-nav-label').find(function (x) { return x.textContent === 'Team'; }); });
   toggle.click();
   var box = await waitFor('.ca-team-start input');
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, 'Sam');
   box.dispatchEvent(new Event('input', {bubbles: true}));
   var start = await waitFor(function () { return q('.ca-team-start button[type=submit]:enabled'); });
+  var offline = q('.ca-team-start input[type=checkbox]');
+  check('new teams default to keeping shared work', offline.checked);
+  offline.click();
   start.click();
+  var person = await waitFor(function () { return button('Invite person'); });
+  person.click();
   var invite = await waitFor(function () { return button('Create invitation'); });
   invite.click();
   await waitFor('.ca-team input[readonly]');

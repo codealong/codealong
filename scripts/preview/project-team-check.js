@@ -3,8 +3,31 @@
 // mixes their messages. Team posts and resolves are human actions only.
 (async function () {
   function button(word) {
-    return all('.ca-team button').find(function (b) { return b.textContent.trim().indexOf(word) === 0; });
+    return all('.ca-team button, .ca-side .ca-nav').find(function (b) { return b.getAttribute('aria-label') === word || (b.querySelector('.ca-nav-label') || b).textContent.trim().indexOf(word) === 0; });
   }
+  await waitFor('.ca-team-replies');
+  check('Team in the sidebar with the global toolbar intact', !!button('Team') && !!q('.ca-search') && !!q('.ca-win-bar-end .ca-barplace') && !q('.ca-team-toggle') && !!q('.ca-win-body.is-boardless .ca-team'));
+  check('one room per person', all('.ca-team-chat').length === 3 && !button('Laptop'));
+  check('only the root in the channel', !q('.ca-team-messages').textContent.includes('add a test'));
+  q('.ca-team-replies').click();
+  await waitFor('.ca-team-detail textarea');
+  check('replies in the thread panel', q('.ca-team-detail').textContent.includes('add a test'));
+  var reply = q('.ca-team-detail textarea');
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(reply, 'Thanks!');
+  reply.dispatchEvent(new Event('input', {bubbles: true}));
+  await waitFor(function () { return !q('.ca-team-detail [aria-label="Send"]').disabled; });
+  q('.ca-team-detail [aria-label="Send"]').click();
+  await waitFor(function () { return q('.ca-team-detail .ca-team-messages').textContent.includes('Thanks!'); });
+  check('reply stays in thread', window.teamFixture.messages.at(-1).post.reply === 'question' && !q('.ca-team-main .ca-team-messages').textContent.includes('Thanks!'));
+  q('.ca-team-detail .ca-team-attachment').click();
+  await waitFor('.ca-team-detail .ca-team-transcript');
+  check('linked session beside channel', q('.ca-team-main h2').textContent.includes('general') && q('.ca-team-detail').textContent.includes('Read only'));
+  button('Threads').click();
+  await waitFor('.ca-team-result');
+  q('.ca-team-result').click();
+  await waitFor('.ca-team-detail textarea');
+  check('Threads returns to the conversation', q('.ca-team-detail').textContent.includes('Thanks!'));
+  button('Shared work').click();
   await waitFor(function () { return button('Handle duplicate'); });
   check('one work list for two members', !!button('Check invoice') && !!button('Handle duplicate'));
   check('one PR', all('.ca-team-row').filter(function (b) { return b.textContent.includes('#84'); }).length === 1);
@@ -51,10 +74,15 @@
   var later = await waitFor(function () { return all('.ca-team-messages article').find(function (m) {
     return m.textContent.includes('To your laptop');
   }); });
-  Array.from(later.querySelectorAll('button')).find(function (b) { return b.textContent.trim() === 'Reply'; }).click();
-  await waitFor(function () { return recipient.disabled; });
-  check('reply stays on the computer in the original exchange', recipient.value === 'three');
-  button('# general').click();
+  later.querySelector('[aria-label="Reply"]').click();
+  var dmReply = await waitFor('.ca-team-detail textarea');
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(dmReply, 'Following up');
+  dmReply.dispatchEvent(new Event('input', {bubbles: true}));
+  await waitFor(function () { return !q('.ca-team-detail [aria-label="Send"]').disabled; });
+  q('.ca-team-detail [aria-label="Send"]').click();
+  await waitFor(function () { return window.teamDirect.post.body === 'Following up'; });
+  check('reply stays on the computer in the original exchange', window.teamDirect.post.topic.to === 'three');
+  button('general').click();
   await waitFor(function () { return !q('.ca-team-messages').textContent.includes('lunch'); });
   check('no leaked text or reply', !q('.ca-team textarea').value && !q('.ca-team-compose [aria-label="Cancel reply"]'));
   button('Members & sharing').click();

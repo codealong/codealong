@@ -31,7 +31,7 @@ import { useBusyNotice } from './ui/useServerWait';
 import { focusAtEnd } from './ui/focusTrap';
 import { useDoneHelpers } from './ui/DoneHelpers';
 import { Button, cx } from './ui/primitives';
-import { ProjectTeam, TeamButton } from './ui/ProjectTeam';
+import { ProjectTeam, TeamPage } from './ui/ProjectTeam';
 import { ProjectSwitcher } from './ui/ProjectSwitcher';
 import { usePrLinks } from './ui/PrLink';
 import type { PrRowItem } from './ui/PrsView';
@@ -121,7 +121,7 @@ export function App() {
   const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>([]);
   const { board, deviceLanes } = useLinkedSessions(localBoard, devices, ahead);
   useObserve(engineBoard, devices);
-  const prefs = useMainPrefs(board ? (board.experimental ?? {}) : null);
+  const prefs = useMainPrefs(board ? (board.experimental ?? {}) : null, (picked) => currentProject(picked, projectsOf(board?.projects ?? [], deviceLanes), loading));
   const { view, views, setView, age, setAge, lastLayout, canvasMode, setCanvasMode, boardsOn } = prefs;
 
   const [bayFilter, setBayFilter] = useState<readonly Filter[]>([]);
@@ -216,7 +216,7 @@ export function App() {
   const [openedColumns, setOpenedColumns] = useState<ReadonlySet<string>>(() => new Set());
   // The board the Board view shows, of the project's boards (boards/useBoards.ts), none while the
   // project has none. The project is worked out as the lists work it out, which need the board.
-  const boardsProject = currentProject(prefs.project, projectsOf(board?.projects ?? [], deviceLanes), loading);
+  const boardsProject = prefs.scope;
   const boards = useBoards(boardsProject);
   const shownBoard = boards.board;
   const columnOpen = useCallback((c: KanbanColumn) => columnShown(c, openedColumns.has(`${shownBoard?.id}:${c.id}`)), [openedColumns, shownBoard?.id]);
@@ -772,7 +772,7 @@ export function App() {
     startForTodos: todoView.startForTodos,
     startForTodo: todoView.startForTodo,
     newSession,
-    openFind,
+    openFind: view === 'team' ? () => document.querySelector<HTMLButtonElement>('.ca-team-search')?.click() : openFind,
     setQuery,
     setCanvasFit,
     openRow,
@@ -815,7 +815,7 @@ export function App() {
   const scheduleGroupActs = viewGroupActs(groupsHas, 'schedules', false, prefs.scheduleGroup, schedView.scheduleListed.grouped, groupPrefs, toggleIn(setOpenScheduleGroups));
 
   // The Board view with no board to show: nothing can be selected, so it has no panel.
-  const boardless = ((view === 'kanban' || view === 'canvas') && !shownBoard) || view === 'dashboards';
+  const boardless = ((view === 'kanban' || view === 'canvas') && !shownBoard) || view === 'dashboards' || view === 'team';
   const boardHidden = (view === 'kanban' || view === 'canvas') && prefs.boardPanelHidden;
   // Which panel is on the right, for its width: the view's own, or on the canvas the selected card's.
   const panelKind = panelKindOf(view, { boardless, boardPanelHidden: prefs.boardPanelHidden, scheduleSession: !!schedView.scheduleSessionShown, canvasKind: canvasPanelKind(canvasPick), selectedKind: picks.sessions.rows.length > 0 ? 'agent' : selected?.kind });
@@ -901,7 +901,7 @@ export function App() {
         history={sessionHistory}
         historyTitle={historyTitle}
         onTravel={(dir) => travel.current(dir, false)}
-        switcher={<><ProjectSwitcher logoStatus={logoStatus} projects={projects} current={current} total={lists.totalLanes} actions={lists.actions} onPick={pickProject} onOpenWindow={switcherWindow} onAddProject={() => openSettings('projects', NEW_PROJECT)} onEditProjects={() => openSettings('projects')} /><TeamButton /></>}
+        switcher={<ProjectSwitcher logoStatus={logoStatus} projects={projects} current={current} total={lists.totalLanes} actions={lists.actions} onPick={pickProject} onOpenWindow={switcherWindow} onAddProject={() => openSettings('projects', NEW_PROJECT)} onEditProjects={() => openSettings('projects')} />}
         onQuick={() => newSession({ laneId: startLaneId })}
         onShowListening={(l) => reveal.current({ kind: 'session', laneId: l.laneId, key: l.key })}
         onListen={() => void showQuick({ listen: true, project: projectNow.current, opener: windowLabel() })}
@@ -968,7 +968,7 @@ export function App() {
           }
         />
         {prefs.sideCollapsed ? <span aria-hidden="true" /> : <Resizer panel="before" cssVar="--sidebar-w" onResize={prefs.setSidebarWidth} />}
-        {view === 'dashboards' ? <DashboardsHost v={dashView} /> : <MainBoardList
+        {view === 'team' ? <TeamPage /> : view === 'dashboards' ? <DashboardsHost v={dashView} /> : <MainBoardList
           boardRef={boardRef}
           listRef={listRef}
           searchRef={searchRef}
@@ -1192,7 +1192,7 @@ export function App() {
     </div>
   );
   return (
-    <ProjectTeam project={current} projects={projects} bots={board?.bots} homeOf={(key) => homes.get(key) ?? allHomes.get(key)}
+    <ProjectTeam shown={view === 'team'} show={() => setView('team')} project={current} projects={projects} bots={board?.bots} homeOf={(key) => homes.get(key) ?? allHomes.get(key)}
       onShow={mainActs.showSessionFromPanel} onNew={(prompt) => newSession({ laneId: startLaneId, prompt })} report={setToast}>
       <WindowReport.Provider value={report}>{page}</WindowReport.Provider>
     </ProjectTeam>

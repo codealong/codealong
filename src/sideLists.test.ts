@@ -32,6 +32,7 @@ describe('the sidebar’s views', () => {
       ['schedules', 'Schedules', 2],
       ['board', 'Board', ''],
       ['dashboards', 'Dashboards', ''],
+      ['team', 'Team', ''],
     ]);
     // Dashboards has no keys of its own: ⌃Tab gets to it, and the sidebar counts its dashboards.
     expect(views[5].kbd).toBeUndefined();
@@ -39,6 +40,11 @@ describe('the sidebar’s views', () => {
     expect(views[4].kbd).toEqual(['⇧', '⌘', 'B']);
     expect(sideViewsOf(VIEWS, 'kanban', counts)[4].kbd).toEqual(['⇧', '⌘', 'K']);
     expect(views[0].kbd).toEqual(['⇧', '⌘', 'S']);
+  });
+
+  it('shows Team for one project independently of the experiments', () => {
+    expect(viewsFor({ boards: false, dashboards: false, team: true }).at(-1)?.id).toBe('team');
+    expect(viewsFor({ boards: true, dashboards: true, team: false }).at(-1)?.id).toBe('dashboards');
   });
 
   it('has no Board view while boards are off', () => {

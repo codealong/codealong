@@ -26,6 +26,21 @@
   message('first', 'two', topic, 'Could you check the retry case before we merge?', 'turn-two');
   message('response', 'one', topic, 'Yes, I can cover that in the invoice test.', null);
   message('private', 'two', {kind: 'direct', to: 'one'}, 'Private lunch plans', null);
+  var general = {kind: 'channel', name: 'general'};
+  message('hello', 'one', general, 'Could you review the checkout change before we ship?', null);
+  view.messages.at(-1).post.link = {kind: 'pull', repo: 'northwind/shop', number: 84};
+  view.messages.at(-1).post.mention = ['two'];
+  message('yes', 'two', general, 'On it. I’ll check the retry case on my laptop.', null);
+  message('react', 'one', general, '👍', null);
+  view.messages.at(-1).post.reply = 'yes';
+  message('question', 'two', general, 'What if a customer submits the same order twice?', null);
+  view.messages.at(-1).post.link = topic;
+  message('answer', 'one', general, 'We should add a test for that.', null);
+  view.messages.at(-1).post.reply = 'question';
+  message('followup', 'two', general, 'I’ll check the receipt number too.', null);
+  view.messages.at(-1).post.reply = 'question';
+  message('update', 'one', general, 'The invoice change is ready to review.', null);
+  view.unread = ['private'];
   window.teamFixture = view;
   mockInvoke({
     team_view: function () { return JSON.parse(JSON.stringify(view)); },
@@ -53,5 +68,5 @@
       return null;
     }
   });
-  waitFor('.ca-team-toggle').then(function (b) { b.click(); });
+  waitFor(function () { return q('.ca-rail-btn[aria-label="Team"]') || all('.ca-nav-label').find(function (x) { return x.textContent === 'Team'; }); }).then(function (b) { b.click(); });
 })();

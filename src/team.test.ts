@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TeamActivity, TeamMessage, TeamTopic, TeamView } from './types';
-import { canPost, computers, contact, draftFrom, messagesFor, mine, online, people, person, sessionOf, topicKey, unreadFor, workOf } from './team';
+import { canPost, computers, contact, draftFrom, messagesFor, mine, online, people, person, sessionOf, topicKey, threadsOf, unreadFor, workOf } from './team';
 
 function checkout(member: string, repo = 'example/web'): TeamActivity {
   return {
@@ -108,5 +108,35 @@ describe('one team in a project', () => {
     expect(unreadFor(v)(direct)).toBe(1);
     expect(unreadFor(v)(topic)).toBe(1);
     expect(draftFrom(v, [v.messages[3]])).toBe('Feedback from B on A · Plan by a\n> Try this\n> next');
+  });
+});
+
+describe('project discussions', () => {
+  it('groups late parents and emoji replies without hiding comments or attachments', () => {
+    const v = view();
+    const root = message('a', 'root', topic);
+    const reply = message('b', 'answer', topic);
+    const chip = message('a', 'chip', topic);
+    const link = message('b', 'link', topic);
+    reply.post.reply = root.id;
+    chip.post.reply = link.post.reply = reply.id;
+    chip.post.body = link.post.body = '👍';
+    link.post.link = topic;
+    v.messages = [reply, root, chip, link];
+    const {discussions, byId} = threadsOf(v);
+    expect(discussions).toHaveLength(1);
+    expect(byId.get(link.id)?.root).toBe(root);
+    expect(discussions[0].replies).toEqual([reply, link]);
+    expect(discussions[0].reactions.get(reply.id)?.get('👍')).toEqual(['a']);
+  });
+
+  it('never follows a reply reference between a DM, another computer and a channel', () => {
+    const v = view();
+    const first = message('b', 'secret', {kind: 'direct', to: 'a'});
+    const other = message('c', 'other', {kind: 'direct', to: 'a'});
+    const post = message('a', 'public', {kind: 'channel', name: 'general'});
+    other.post.reply = post.post.reply = first.id;
+    v.messages = [first, other, post];
+    expect(threadsOf(v).discussions.map((g) => g.root.id)).toEqual(['secret', 'other', 'public']);
   });
 });

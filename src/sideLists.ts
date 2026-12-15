@@ -54,7 +54,7 @@ export function sideViewsOf(views: readonly { id: View; label: string; icon: str
               ? counts.todos
               : v.id === 'schedules'
                 ? counts.schedules
-                : board || v.id === 'dashboards'
+                : board || v.id === 'dashboards' || v.id === 'team'
                   ? ''
                   : counts.prsComing && counts.prs === 0
                     ? ''
@@ -95,7 +95,7 @@ export function sideStatusesOf(counts: { needs: number; unread: number; working:
 
 /** Whether the sidebar's age filter narrows the view: not Todo, the canvas, Schedules or Dashboards. */
 export function ageAppliesIn(view: View): boolean {
-  return view !== 'todo' && view !== 'canvas' && view !== 'schedules' && view !== 'dashboards';
+  return view !== 'todo' && view !== 'canvas' && view !== 'schedules' && view !== 'dashboards' && view !== 'team';
 }
 
 /** A facet the view offers, with its options and the picks among them. */
