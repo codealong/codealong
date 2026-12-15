@@ -80,6 +80,7 @@
         "name": "",
         "port": 47471,
         "remote_control": false,
+        "sync_dashboards": false,
         "tailscale": true
       },
       "experimental": {
@@ -597,6 +598,7 @@
           "name": "",
           "port": 47471,
           "remote_control": false,
+          "sync_dashboards": false,
           "tailscale": true
         },
         "experimental": {
@@ -1117,6 +1119,7 @@
         "name": "",
         "port": 47471,
         "remote_control": false,
+        "sync_dashboards": false,
         "tailscale": true
       },
       "experimental": {
@@ -1675,6 +1678,7 @@
         "name": "",
         "port": 47471,
         "remote_control": false,
+        "sync_dashboards": false,
         "tailscale": true
       },
       "experimental": {
@@ -2232,6 +2236,7 @@
         "name": "",
         "port": 47471,
         "remote_control": false,
+        "sync_dashboards": false,
         "tailscale": true
       },
       "experimental": {
@@ -2858,6 +2863,7 @@
         "name": "",
         "port": 47471,
         "remote_control": false,
+        "sync_dashboards": false,
         "tailscale": true
       },
       "experimental": {
@@ -3456,6 +3462,7 @@
         "name": "",
         "port": 47471,
         "remote_control": false,
+        "sync_dashboards": false,
         "tailscale": true
       },
       "experimental": {
@@ -4087,6 +4094,7 @@
         "name": "",
         "port": 47471,
         "remote_control": false,
+        "sync_dashboards": false,
         "tailscale": true
       },
       "experimental": {
