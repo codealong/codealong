@@ -1,7 +1,7 @@
 //! One shared project can sit over differently named local projects. The creator holds the
-//! roster and orders channel and discussion posts. Private mail is delivered peer to peer.
+//! roster and orders posts for hosted teams. Private mail is delivered peer to peer.
 //! Only members can publish work. Joining alone never publishes the joiner's local work.
-//! Persist human messages and delivery receipts here, never someone else's board or transcript.
+//! Offline teams can also persist explicitly shared activity. Never persist a transcript.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -130,10 +130,22 @@ impl Live {
     }
 }
 
+/// What remains after leaving. Keep no messages, activity or invitation, only the
+/// signed withdrawal and its intended recipients until membership is closed.
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Departure {
+    pub host: String,
+    pub targets: BTreeSet<String>,
+    pub stream: String,
+    pub clear: replica::Activity,
+}
+
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub(super) struct Local {
     pub me: String,
     pub rooms: BTreeMap<String, Room>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub departures: BTreeMap<String, Departure>,
 }
 
 impl Local {
@@ -151,6 +163,7 @@ impl Local {
 
     pub fn add(&mut self, project: &str, room: Room) -> Result<()> {
         ensure!(!self.rooms.contains_key(project) && self.rooms.values().all(|r| r.id != room.id), "Already sharing this project.");
+        ensure!(!self.departures.contains_key(&room.id), "Waiting for the host to confirm you left this team.");
         self.rooms.insert(project.into(), room);
         Ok(())
     }
@@ -340,6 +353,7 @@ impl Room {
                 if let Some(current) = active.iter_mut().find(|p| p.member == *k) {
                     current.feed = a.feed.clone();
                 } else {
+                    if a.feed == ProjectFeed::default() { continue; }
                     let mut feed = a.feed.clone();
                     for s in feed.worktrees.iter_mut().flat_map(|w| &mut w.sessions) { s.conversation = false; }
                     cached.push(TeamActivity { member: k.clone(), feed, presence: TeamPresence::default() });

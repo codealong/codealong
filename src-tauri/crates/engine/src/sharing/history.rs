@@ -21,7 +21,10 @@ fn post_id(stream: &str, n: usize, m: &TeamMessage) -> String {
     hash(&(stream, n, &m.author, m.at, &m.post))
 }
 
-fn policy_hash(grants: &[Grant], channels: &[String], closed: &BTreeMap<String, Vec<String>>) -> String {
+const PAGE: usize = 32;
+type Closed = BTreeMap<String, Vec<(usize, String)>>;
+
+fn policy_hash(grants: &[Grant], channels: &[String], closed: &Closed) -> String {
     hash(&(grants, channels, closed))
 }
 
@@ -40,7 +43,7 @@ pub(super) struct History {
 }
 
 impl History {
-    fn grant(&self, member: &str) -> Result<&Grant> {
+    pub(super) fn grant(&self, member: &str) -> Result<&Grant> {
         self.policy.as_ref().and_then(|p| p.grants.iter().find(|g| g.member.id == member))
             .ok_or_else(|| anyhow::anyhow!("This member has no active grant."))
     }
@@ -65,10 +68,16 @@ impl History {
         for (stream, list) in &self.logs {
             let count = have.logs.get(stream).map_or(0, |(n, _)| *n);
             if count > 0 && count <= list.len() {
-                ensure!(list[count - 1].proof.hash == have.logs[stream].1, "Conflicting project history.");
+                // Two writers using the same restored key can fork a stream. Never
+                // overwrite either prefix or stall unrelated authors and withdrawals.
+                if list[count - 1].proof.hash != have.logs[stream].1 { continue; }
             }
-            out.posts.extend(list.iter().skip(count).take(32 - out.posts.len()).cloned());
-            if out.posts.len() == 32 { break; }
+            let space = PAGE - out.posts.len();
+            if policy.closed.contains_key(stream) && (count % PAGE != 0 || list.len().saturating_sub(count).min(PAGE) > space) {
+                continue;
+            }
+            out.posts.extend(list.iter().skip(count).take(space).cloned());
+            if out.posts.len() == PAGE { break; }
         }
         for (key, feed) in &self.feeds {
             if have.activity.get(key).copied().unwrap_or(0) < feed.proof.revision {
@@ -101,7 +110,7 @@ impl History {
         Ok(())
     }
 
-    fn accept_activity(&mut self, id: &str, a: Activity) -> Result<bool> {
+    pub(super) fn accept_activity(&mut self, id: &str, a: Activity) -> Result<bool> {
         let author = &a.proof.author;
         let stream = &self.grant(author)?.stream;
         a.proof.verify(&activity_scope(id, stream))?;
@@ -119,8 +128,11 @@ impl History {
         self.feeds.retain(|k, _| policy.grants.iter().any(|g| &g.member.id == k && self.policy.as_ref().is_some_and(|old| old.grants.contains(g))));
         for (stream, rows) in &mut self.logs {
             if valid.contains(stream) { continue; }
-            let accepted = policy.closed.get(stream);
-            let keep = rows.iter().enumerate().take_while(|(i, r)| accepted.and_then(|v| v.get(*i)) == Some(&r.proof.hash)).count();
+            // Every hash commits to the preceding chain. If we only had a partial
+            // page, let a peer send it again with its closing proof.
+            let keep = policy.closed.get(stream).and_then(|ends| ends.iter().rev().find(|(n, hash)| {
+                *n > 0 && rows.get(n - 1).is_some_and(|r| r.proof.hash == *hash)
+            })).map_or(0, |(n, _)| *n);
             self.withheld.extend(rows.drain(keep..).filter(|r| r.message.author == me).map(|r| r.message));
         }
         self.policy = Some(policy);
@@ -141,8 +153,11 @@ impl Room {
         if let Some(p) = old {
             if p.grants == grants && p.channels == channels { return Ok(()); }
             for grant in p.grants.iter().filter(|g| !grants.contains(g)) {
-                let log = h.logs.get(&grant.stream);
-                closed.insert(grant.stream.clone(), log.into_iter().flatten().map(|r| r.proof.hash.clone()).collect());
+                let log = h.logs.get(&grant.stream).map(Vec::as_slice).unwrap_or_default();
+                let ends = log.chunks(PAGE).enumerate().map(|(i, chunk)| {
+                    (i * PAGE + chunk.len(), chunk.last().unwrap().proof.hash.clone())
+                }).collect();
+                closed.insert(grant.stream.clone(), ends);
             }
         }
         let revision = old.map_or(1, |p| p.proof.revision + 1);
@@ -182,7 +197,8 @@ impl Room {
         r.proof.verify(&stream_scope(&self.id, &r.stream))?;
         ensure!(r.proof.hash == hash(&(&r.previous, &r.message)) && !matches!(r.message.post.topic, TeamTopic::Direct {..}), "Invalid public post.");
         if let Some(closed) = p.closed.get(&r.stream) {
-            ensure!(closed.get(n) == Some(&r.proof.hash), "Expired grant.");
+            // The final link of every touched stream is checked before committing.
+            ensure!(closed.last().is_some_and(|(len, _)| n < *len), "Expired grant.");
         } else {
             ensure!(h.grant(author)?.stream == r.stream, "Unknown grant.");
             self.validate_public(author, &r.message)?;
@@ -196,11 +212,23 @@ impl Room {
     }
 
     pub fn merge(&mut self, me: &str, batch: Batch) -> Result<bool> {
-        ensure!(self.history.is_some() && batch.posts.len() <= 32 && batch.activity.len() <= 4, "Invalid project exchange.");
+        ensure!(self.history.is_some() && batch.posts.len() <= PAGE && batch.activity.len() <= 4, "Invalid project exchange.");
         let mut changed = false;
         if let Some(policy) = batch.policy { changed |= self.accept_policy(me, policy)?; }
         if self.revoked { return Ok(changed); }
-        for r in batch.posts { changed |= self.accept_post(r)?; }
+        let mut streams = BTreeSet::new();
+        for r in batch.posts {
+            streams.insert(r.stream.clone());
+            changed |= self.accept_post(r)?;
+        }
+        let h = self.history.as_ref().unwrap();
+        for stream in streams {
+            if let Some(ends) = h.policy.as_ref().and_then(|p| p.closed.get(&stream)) {
+                let rows = &h.logs[&stream];
+                let last = rows.last().unwrap();
+                ensure!(ends.iter().any(|(n, hash)| *n == rows.len() && *hash == last.proof.hash), "Incomplete or unapproved history.");
+            }
+        }
         for a in batch.activity { changed |= self.history.as_mut().unwrap().accept_activity(&self.id, a)?; }
         Ok(changed)
     }

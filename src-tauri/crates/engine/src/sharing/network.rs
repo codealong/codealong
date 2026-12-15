@@ -83,7 +83,7 @@ fn service(engine: &Handle, create: bool) -> Result<Option<Arc<Service>>> {
 fn start_service(engine: &Handle, create: bool) -> Result<Option<Arc<Service>>> {
     let path = path();
     let mut local = store::read::<Local>(&path, "shared projects")?.unwrap_or_default();
-    if !create && local.rooms.is_empty() { return Ok(None); }
+    if !create && local.rooms.is_empty() && local.departures.is_empty() { return Ok(None); }
     ensure!(!crate::os::in_tests(), "Project networking is disabled in tests.");
     let key = devicekey::project_key(local.me.is_empty())?;
     let me = peerproto::key_hex(&key.public());
@@ -156,10 +156,8 @@ pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: 
         }
         TeamChange::Join { name, code } => local.add(project, Room::join(project, &me, &name, &code)?)?,
         TeamChange::Leave => {
-            if let Some(r) = local.rooms.remove(project) {
-                state.live.remove(&r.id);
-                if r.host != me { departure = Some(r); }
-            }
+            if let Some(r) = local.rooms.get(project) { state.live.remove(&r.id); }
+            departure = local.leave(project, &s.secret)?;
         }
         action => {
             let r = local.rooms.get_mut(project).ok_or_else(|| anyhow!("Unknown project."))?;
@@ -198,6 +196,7 @@ pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: 
     local.save(&s.path)?;
     state.local = local;
     drop(state);
+    s.prompt();
     if let Some(r) = departure {
         std::thread::spawn(move || { let _ = s.ask(&r.host, ProjectRequest::Leave { room: r.id }); });
     }
@@ -294,10 +293,12 @@ impl Service {
 
     fn answer(&self, actor: &str, request: ProjectRequest) -> Result<ProjectReply> {
         if let ProjectRequest::Exchange { room, update } = request {
-            return Ok(self.answer_exchange(actor, &room, *update).unwrap_or(ProjectReply::Retry));
+            return Ok(self.lock().answer_exchange(actor, &room, *update, &self.path).unwrap_or(ProjectReply::Retry));
         }
-        if let ProjectRequest::Leave { room } = &request {
-            return self.leave_replicated(actor, room);
+        if let ProjectRequest::Depart { room, stream, clear } = request {
+            let answer = self.lock().withdraw(actor, &room, &stream, *clear, &self.secret, &self.path);
+            self.prompt();
+            return Ok(answer.unwrap_or(ProjectReply::Retry));
         }
         if let ProjectRequest::Read { room, session, before } = request {
             return Ok(ProjectReply::Page(self.read(actor, &room, &session, before)?));
@@ -343,7 +344,7 @@ impl State {
         let id = match &request {
             ProjectRequest::Enroll { room, .. } | ProjectRequest::Join { room, .. } | ProjectRequest::Sync { room, .. } | ProjectRequest::Leave { room }
                 | ProjectRequest::Deliver { room, .. } => room.clone(),
-            ProjectRequest::Exchange { .. } | ProjectRequest::Read { .. } => bail!("No transcript here."),
+            ProjectRequest::Exchange { .. } | ProjectRequest::Depart { .. } | ProjectRequest::Read { .. } => bail!("Not a hosted request."),
         };
         let mut next = self.local.clone();
         let me = &next.me;
@@ -375,7 +376,7 @@ impl State {
                 for m in messages { changed |= r.receive(actor, m, Some(me), now)?; }
                 ProjectReply::Delivered
             }
-            ProjectRequest::Leave { .. } if r.host == *me => {
+            ProjectRequest::Leave { .. } if r.host == *me && r.history.is_none() => {
                 r.remove(l, actor)?;
                 changed = true;
                 ProjectReply::Delivered
@@ -476,7 +477,9 @@ impl Service {
     fn tick(self: Arc<Self>) {
         let _ = self.worker.set(std::thread::current());
         let busy = Arc::new(Mutex::new(BTreeSet::new()));
+        let mut next_departure = BTreeMap::new();
         loop {
+            self.retry_departures(&mut next_departure);
             let projects = {
                 let state = self.lock();
                 let now = now_ms();

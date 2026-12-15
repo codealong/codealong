@@ -95,4 +95,7 @@ Apply its signed membership first. Each grant has a fresh hash chain, and a clos
 only keeps the prefix the creator saw. Each publisher owns its latest activity revision.
 Only direct presence is live. No team grants a personal device access. Direct messages
 and conversation pages always go between the two members themselves. The opt-in peer test `project_and_personal_connections_are_distinct` exercises the
-protocol split with real iroh endpoints.
+protocol split with real iroh endpoints. The opt-in engine test
+`project_guests_without_creator` exercises public posts and direct messages over two
+temporary iroh endpoints with the host offline. A departure signs an empty feed, retries
+across restarts and names the grant so it cannot close a later admission.

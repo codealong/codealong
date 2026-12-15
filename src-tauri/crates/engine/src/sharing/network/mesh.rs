@@ -61,37 +61,114 @@ impl State {
     }
 }
 
+impl Local {
+    /// Only hosted projects use the old single best-effort notification. In an offline
+    /// project, deletion and the durable signed withdrawal are one atomic file write.
+    pub(super) fn leave(&mut self, project: &str, key: &iroh::SecretKey) -> Result<Option<Room>> {
+        let Some(mut r) = self.rooms.remove(project) else { return Ok(None) };
+        if r.host == self.me || r.revoked { return Ok(None); }
+        let Some(h) = &mut r.history else { return Ok(Some(r)) };
+        if r.waiting.is_some() { return Ok(None); }
+        let stream = h.grant(&self.me)?.stream.clone();
+        h.publish(&r.id, key, ProjectFeed::default())?;
+        let targets = r.members.iter().filter(|m| m.id != self.me).map(|m| m.id.clone()).collect();
+        self.departures.insert(r.id, Departure {
+            host: r.host, stream, targets, clear: h.feeds[&self.me].clone(),
+        });
+        Ok(None)
+    }
+}
+
+impl State {
+    pub(super) fn withdraw(&mut self, peer: &str, room: &str, stream: &str, clear: replica::Activity,
+        key: &iroh::SecretKey, path: &std::path::Path) -> Result<ProjectReply> {
+        let mut next = self.local.clone();
+        let Some(r) = next.rooms.values_mut().find(|r| r.id == room) else { return Ok(ProjectReply::Delivered) };
+        let Some(h) = &mut r.history else { return Ok(ProjectReply::Denied) };
+        // A lost ack and a retry after being re-invited must both be harmless.
+        if h.grant(peer).is_err() || h.grant(peer)?.stream != stream { return Ok(ProjectReply::Delivered); }
+        ensure!(clear.proof.author == peer && clear.feed == ProjectFeed::default(), "Invalid withdrawal.");
+        h.accept_activity(room, clear)?;
+        let mut live = self.live.get(room).cloned().unwrap_or_default();
+        live.present.remove(peer);
+        if r.host == next.me {
+            r.remove(&mut live, peer)?;
+            r.issue(key)?;
+        }
+        next.save(path)?;
+        live.synced.clear();
+        self.local = next;
+        self.live.insert(room.into(), live);
+        Ok(ProjectReply::Delivered)
+    }
+
+    fn acknowledge(&mut self, id: &str, stream: &str, peer: &str, path: &std::path::Path) -> Result<()> {
+        let mut next = self.local.clone();
+        let Some(left) = next.departures.get_mut(id).filter(|d| d.stream == stream) else { return Ok(()) };
+        if left.host == peer {
+            // The authoritative removal will now also reach the other members via sync.
+            next.departures.remove(id);
+        } else {
+            left.targets.remove(peer);
+        }
+        next.save(path)?;
+        self.local = next;
+        Ok(())
+    }
+
+    fn denied(&mut self, id: &str, peer: &str, path: &std::path::Path) -> Result<()> {
+        let mut next = self.local.clone();
+        if let Some(r) = next.rooms.values_mut().find(|r| r.id == id && r.host == peer) {
+            r.revoked = true;
+            next.save(path)?;
+            self.local = next;
+            self.live.remove(id);
+        }
+        Ok(())
+    }
+
+    pub(super) fn answer_exchange(&mut self, peer: &str, room: &str, incoming: Exchange, path: &std::path::Path) -> Result<ProjectReply> {
+        let now = now_ms();
+        // Only a denial from the authenticated creator ends membership. After closing
+        // a room there is no remaining entry, so answer that case explicitly too.
+        let Some(r) = self.local.rooms.values().find(|r| r.id == room) else { return Ok(ProjectReply::Denied) };
+        if r.host == self.local.me && (r.history.is_none() || r.member(peer).is_err()) {
+            return Ok(ProjectReply::Denied);
+        }
+        self.apply_exchange(room, peer, incoming, now, path)?;
+        Ok(ProjectReply::Exchange(Box::new(self.packet(room, peer, now)?)))
+    }
+}
+
 impl Service {
     pub(super) fn prompt(&self) {
         if let Some(worker) = self.worker.get() { worker.unpark(); }
     }
 
-    pub(super) fn answer_exchange(&self, peer: &str, room: &str, incoming: Exchange) -> Result<ProjectReply> {
-        let mut st = self.lock();
+    pub(super) fn retry_departures(self: &Arc<Self>, next: &mut BTreeMap<String, i64>) {
         let now = now_ms();
-        // Only a denial from the authenticated creator ends membership. After closing
-        // a room there is no remaining entry, so answer that case explicitly too.
-        let Some(r) = st.local.rooms.values().find(|r| r.id == room) else { return Ok(ProjectReply::Denied) };
-        if r.host == st.local.me && (r.history.is_none() || r.member(peer).is_err()) {
-            return Ok(ProjectReply::Denied);
+        let departures = {
+            let st = self.lock();
+            next.retain(|id, _| st.local.departures.contains_key(id));
+            st.local.departures.iter().filter(|(id, _)| !next.get(*id).is_some_and(|due| now < *due))
+                .map(|(id, d)| (id.clone(), d.clone())).collect::<Vec<_>>()
+        };
+        for (room, left) in departures {
+            next.insert(room.clone(), now + 60_000);
+            for peer in left.targets {
+                let service = self.clone();
+                let (id, stream) = (room.clone(), left.stream.clone());
+                let request = ProjectRequest::Depart { room: id.clone(), stream: stream.clone(), clear: Box::new(left.clear.clone()) };
+                crate::throttle::background("codealong-team-leave", move || {
+                    if let Ok(ProjectReply::Delivered) = service.ask(&peer, request) {
+                        // A failed local save leaves the durable retry in place.
+                        if let Err(e) = service.lock().acknowledge(&id, &stream, &peer, &service.path) {
+                            eprintln!("Could not record project departure: {e}");
+                        }
+                    }
+                }, |_| {});
+            }
         }
-        st.apply_exchange(room, peer, incoming, now, &self.path)?;
-        Ok(ProjectReply::Exchange(Box::new(st.packet(room, peer, now)?)))
-    }
-
-    pub(super) fn leave_replicated(&self, peer: &str, room: &str) -> Result<ProjectReply> {
-        let mut st = self.lock();
-        let mut local = st.local.clone();
-        let r = local.rooms.values_mut().find(|r| r.id == room && r.host == local.me).ok_or_else(|| anyhow!("Unknown project."))?;
-        let mut l = st.live.get(room).cloned().unwrap_or_default();
-        r.remove(&mut l, peer)?;
-        r.issue(&self.secret)?;
-        local.save(&self.path)?;
-        l.synced.clear();
-        st.local = local;
-        st.live.insert(room.to_string(), l);
-        self.prompt();
-        Ok(ProjectReply::Delivered)
     }
 
     pub(super) fn sync_replicated(self: &Arc<Self>, project: &str, room: &str, publication: &super::super::Publication, feed: ProjectFeed, oversized: bool) -> Result<()> {
@@ -111,22 +188,25 @@ impl Service {
         }
         let l = st.live.entry(room.into()).or_default();
         l.error = oversized.then(|| "Activity is too large to share. Try hiding titles or todos.".into());
+        let mut due = vec![];
         for target in targets {
             if !changed && l.synced.get(&target).is_some_and(|at| (0..6_000).contains(&(now - at))) { continue; }
             if !l.syncing.insert(target.clone()) { continue; }
             l.synced.insert(target.clone(), now);
-            let service = self.clone();
-            let id = room.to_string();
-            std::thread::spawn(move || {
-                let result = service.exchange(&id, &target);
-                let mut st = service.lock();
-                if let Some(l) = st.live.get_mut(&id) {
+            due.push(target);
+        }
+        drop(st);
+        for target in due {
+            let (work, done) = (self.clone(), self.clone());
+            let (id, to) = (room.to_string(), target.clone());
+            let finished = id.clone();
+            crate::throttle::background("codealong-project-peer", move || work.exchange(&id, &to), move |result| {
+                if let Some(l) = done.lock().live.get_mut(&finished) {
                     l.syncing.remove(&target);
-                    if result.is_err() { l.heads.remove(&target); }
+                    if !matches!(result, Some(Ok(()))) { l.heads.remove(&target); }
                 }
             });
         }
-        drop(st);
         self.deliver(project, room)
     }
 
@@ -146,13 +226,7 @@ impl Service {
                     if caught_up { break; }
                 }
                 ProjectReply::Denied => {
-                    let mut next = st.local.clone();
-                    if let Some(r) = next.rooms.values_mut().find(|r| r.id == id && r.host == peer) {
-                        r.revoked = true;
-                        next.save(&self.path)?;
-                        st.local = next;
-                        st.live.remove(id);
-                    }
+                    st.denied(id, peer, &self.path)?;
                     break;
                 }
                 _ => break,
@@ -223,6 +297,162 @@ mod tests {
         }
         a.state.local.add("work", r).unwrap();
         (a,b,c)
+    }
+
+    /// Opt in to the real iroh transport. Two temporary keys and synthetic posts only.
+    /// The creator never starts a listener, and no personal endpoint is involved.
+    #[test]
+    #[ignore]
+    fn project_guests_without_creator() {
+        fn online(c: Computer) -> Arc<Service> {
+            let s = Arc::new(Service {
+                engine: Handle::over(crate::model::Board::default()), path: c.file,
+                net: Iroh::for_projects(c.key.clone()).unwrap(), secret: c.key,
+                worker: OnceLock::new(), state: Mutex::new(c.state),
+            });
+            assert!(s.net.online(Duration::from_secs(30)));
+            let listener = s.clone();
+            std::thread::spawn(move || listener.listen());
+            s
+        }
+        let (a, mut b, mut c) = team();
+        b.say("from b");
+        c.say("from c");
+        b.post(TeamTopic::Direct { to: c.id() }, "private").unwrap();
+        let (id, peer) = (a.room().id.clone(), c.id());
+        let (sender, recipient) = (online(b), online(c));
+        sender.exchange(&id, &peer).unwrap();
+        sender.deliver("work", &id).unwrap();
+        for computer in [sender, recipient] {
+            let st = computer.lock();
+            let room = &st.local.rooms["work"];
+            assert_eq!(room.history.as_ref().unwrap().logs.values().map(Vec::len).sum::<usize>(), 2);
+            assert_eq!(room.direct.len(), 1);
+            assert!(room.outbox.is_empty());
+            drop(st);
+            computer.net.close();
+        }
+        assert!(a.view().messages.is_empty());
+    }
+
+    #[test]
+    fn enrolment_is_versioned_and_approval_and_revocation_require_the_creator() {
+        let (mut host, mut guest) = (Computer::new("admin"), Computer::new("guest"));
+        let (admin, member) = (host.id(), guest.id());
+        let mut r = Room::create("work", &admin, "A").unwrap();
+        let id = r.id.clone();
+        let mut live = Live::default();
+        r.history = Some(Default::default());
+        r.issue(&host.key).unwrap();
+        let code = r.manage(&mut live, TeamChange::Invite { comment: false }, 10).unwrap().unwrap();
+        assert!(code.starts_with("cap2."));
+        host.state.local.add("work", r).unwrap();
+        host.state.live.insert(id.clone(), live);
+        let r = Room::join("work", &member, "B", &code).unwrap();
+        let (name, secret) = r.waiting.clone().unwrap();
+        guest.state.local.add("work", r).unwrap();
+        let old = ProjectRequest::Join { room: id.clone(), secret: secret.clone(), name: name.clone() };
+        assert!(host.state.handle(&member, old, 11, &host.file).is_err());
+        let enroll = || ProjectRequest::Enroll { room: id.clone(), secret: secret.clone(), name: name.clone() };
+        let reply = host.state.handle(&member, enroll(), 12, &host.file).unwrap();
+        assert!(matches!(reply, ProjectReply::Waiting));
+        guest.state.update("work", &id, reply, &[], String::new(), &guest.file).unwrap();
+        assert!(guest.room().waiting.is_some());
+        let mut live = host.state.live.remove(&id).unwrap();
+        host.edit().manage(&mut live, TeamChange::Admit { id: member.clone(), allow: true }, 13).unwrap();
+        host.grant();
+        let reply = host.state.handle(&member, enroll(), 14, &host.file).unwrap();
+        assert!(matches!(reply, ProjectReply::Approved(_)));
+        guest.state.update("work", &id, reply, &[], String::new(), &guest.file).unwrap();
+        assert!(!guest.room().member(&member).unwrap().comment);
+        assert!(guest.room().waiting.is_none());
+        let legacy = ProjectRequest::Leave { room: id.clone() };
+        assert!(host.state.handle(&member, legacy, 15, &host.file).is_err());
+        let packet = guest.state.packet(&id, &admin, 16).unwrap();
+        assert!(matches!(host.state.answer_exchange(&member, &id, packet.clone(), &host.file).unwrap(), ProjectReply::Exchange(_)));
+        host.edit().remove(&mut live, &member).unwrap();
+        host.grant();
+        assert!(matches!(host.state.answer_exchange(&member, &id, packet.clone(), &host.file).unwrap(), ProjectReply::Denied));
+        guest.state.denied(&id, "another member", &guest.file).unwrap();
+        assert!(!guest.room().revoked);
+        guest.state.denied(&id, &admin, &guest.file).unwrap();
+        assert!(guest.room().revoked);
+        host.state.local.rooms.clear();
+        assert!(matches!(host.state.answer_exchange(&member, &id, packet, &host.file).unwrap(), ProjectReply::Denied));
+    }
+
+    #[test]
+    fn leaving_with_the_creator_asleep_withdraws_activity_and_retries_across_restart() {
+        let (mut a, mut b, mut c) = team();
+        let (room, who, key) = (b.room().id.clone(), b.id(), b.key.clone());
+        let feed = ProjectFeed { worktrees: vec![], todos: vec![SharedTask { id: "t".into(), title: "Details".into(), done: false }] };
+        b.edit().history.as_mut().unwrap().publish(&room, &key, feed).unwrap();
+        b.say("public");
+        b.talk(&mut c);
+        assert_eq!(c.view().cached.len(), 1);
+        assert!(b.state.local.leave("work", &key).unwrap().is_none());
+        b.state.local.save(&b.file).unwrap();
+        b.state.local = store::read::<Local>(&b.file, "team").unwrap().unwrap();
+        assert!(b.state.local.rooms.is_empty());
+        let d = b.state.local.departures[&room].clone();
+        assert_eq!(d.targets.len(), 2);
+        assert!(!serde_json::to_string(&d).unwrap().contains("Details"));
+        let withdraw = |receiver: &mut Computer| receiver.state.withdraw(&who, &room, &d.stream, d.clear.clone(), &receiver.key, &receiver.file);
+        let mut bad = d.clear.clone();
+        bad.proof.revision += 3;
+        assert!(c.state.withdraw(&who, &room, &d.stream, bad, &c.key, &c.file).is_err());
+        assert!(matches!(withdraw(&mut c).unwrap(), ProjectReply::Delivered));
+        assert!(c.view().cached.is_empty());
+        assert_eq!(c.view().messages.len(), 1);
+        b.state.acknowledge(&room, &d.stream, &c.id(), &b.file).unwrap();
+        assert_eq!(b.state.local.departures[&room].targets, BTreeSet::from([a.id()]));
+        assert!(matches!(withdraw(&mut a).unwrap(), ProjectReply::Delivered));
+        assert!(a.room().member(&who).is_err());
+        assert!(matches!(withdraw(&mut a).unwrap(), ProjectReply::Delivered));
+        b.state.acknowledge(&room, &d.stream, &a.id(), &b.file).unwrap();
+        assert!(b.state.local.departures.is_empty());
+        a.edit().members.push(ProjectMember { id: who.clone(), name: "B".into(), comment: true });
+        a.grant();
+        withdraw(&mut a).unwrap();
+        assert!(a.room().member(&who).is_ok());
+    }
+
+    #[test]
+    fn a_closed_chain_replicates_in_complete_proven_pages() {
+        let (mut a, mut b, mut c) = team();
+        for i in 0..39 { b.say(&i.to_string()); }
+        b.talk(&mut a);
+        a.edit().remove(&mut Live::default(), &b.id()).unwrap();
+        a.grant();
+        let h = a.room().history.as_ref().unwrap();
+        let p = h.policy.clone().unwrap();
+        let ends = p.closed.values().next().unwrap();
+        assert_eq!(ends.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [32, 39]);
+        let me = c.id();
+        c.edit().accept_policy(&me, p).unwrap();
+        let id = a.room().id.clone();
+        let mut packet = a.state.packet(&id, &me, 1).unwrap();
+        packet.batch = h.batch(&c.room().history.as_ref().unwrap().heads()).unwrap();
+        packet.batch.posts.pop();
+        assert!(c.state.apply_exchange(&id, &a.id(), packet, 1, &c.file).is_err());
+        assert!(c.view().messages.is_empty());
+        a.talk(&mut c);
+        assert_eq!(a.view().messages, c.view().messages);
+    }
+
+    #[test]
+    fn a_forked_stream_cannot_block_an_unrelated_members_updates() {
+        let (mut a, mut b, mut c) = team();
+        let before = b.state.local.clone();
+        b.say("one");
+        b.talk(&mut a);
+        b.state.local = before;
+        b.say("other history");
+        b.talk(&mut c);
+        c.say("independent");
+        a.talk(&mut c);
+        assert!(a.view().messages.iter().any(|m| m.post.body == "independent"));
+        assert!(!a.view().messages.iter().any(|m| m.post.body == "other history"));
     }
 
     #[test]

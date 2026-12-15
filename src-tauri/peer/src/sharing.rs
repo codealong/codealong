@@ -147,6 +147,7 @@ pub struct TeamActivity {
 /// guests. Each publisher answers reads of its own session text directly.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum ProjectRequest {
+    Depart { room: String, stream: String, clear: Box<replica::Activity> },
     Enroll { room: String, secret: String, name: String },
     Exchange { room: String, update: Box<replica::Exchange> },
     Join { room: String, secret: String, name: String },
