@@ -47,6 +47,14 @@ export function topicKey(t: Destination) {
   }
 }
 
+// A window can have two composers. Only the public topic being viewed
+// can carry typing presence, and only for its own composer.
+export function teamPresence(to: Destination, detail: 'members' | TeamTopic | undefined, typing: string | null) {
+  const topic = detail && detail !== 'members' ? detail : to;
+  const looking = typeof topic !== 'string' && topic.kind !== 'direct' ? topic : null;
+  return { looking, typing: !!looking && topicKey(looking) === typing };
+}
+
 export function person(v: TeamView, id: string) {
   return v.members.find((m) => m.id === personId(v, id))?.name ?? 'Former member';
 }
@@ -171,7 +179,8 @@ export function threadsOf(v: TeamView) {
     }
     const chips = group.reactions.get(p.reply) ?? new Map<string, string[]>();
     const authors = chips.get(p.body) ?? [];
-    if (!authors.includes(m.author)) authors.push(m.author);
+    const who = personId(v, m.author);
+    if (!authors.includes(who)) authors.push(who);
     chips.set(p.body, authors);
     group.reactions.set(p.reply, chips);
   }

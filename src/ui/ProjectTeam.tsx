@@ -11,7 +11,7 @@ import { useLatest } from '../latest';
 import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { ALL_PROJECTS } from '../quick';
 import type { TeamChange, TeamPresence, TeamTopic, TeamView } from '../types';
-import { mine, online, people, person, personId, topicKey, topicLabel, unreadFor, workOf, type Destination, type OpenTeam } from '../team';
+import { mine, online, people, person, personId, teamPresence, topicKey, topicLabel, unreadFor, workOf, type Destination, type OpenTeam } from '../team';
 import { Button, NavItem, Row, STATUS_WORD } from './primitives';
 import { JoinTeam, TeamMembers } from './TeamMembers';
 import { TeamRoom, TeamPicker, type Picker } from './TeamRoom';
@@ -50,6 +50,7 @@ interface Place {
   message?: string;
   thread?: boolean;
   detail?: 'members' | TeamTopic;
+  sideReply?: string;
 }
 
 export function ProjectTeam({ project, projects, bots, shown, show, homeOf, onShow, onNew, report, children }: Omit<Props, 'draft'> & {
@@ -81,14 +82,13 @@ function useTeamFeed(project: string, enabled: boolean, place: Place | null) {
   const [error, setError] = useState('');
   const v = result?.project === project ? result.view : undefined;
   const shown = place?.project === project;
-  const typing = useRef(0);
+  const typing = useRef<{key: string; at: number} | null>(null);
   const generation = useRef(0);
   const refresh = useLatest(async () => {
     const gen = ++generation.current;
-    const topic = shown && place.detail && place.detail !== 'members' ? place.detail :
-      shown && typeof place.to !== 'string' && place.to.kind !== 'direct' ? place.to : null;
+    const recent = typing.current && Date.now() - typing.current.at < 4000 ? typing.current.key : null;
     const presence: TeamPresence | null = shown && !document.hidden
-      ? { looking: topic, typing: !!topic && Date.now() - typing.current < 4000 } : null;
+      ? teamPresence(place.to, place.detail, recent) : null;
     try {
       const view = await teamView(project, presence);
       if (gen === generation.current) setResult({ project, view });
@@ -118,7 +118,7 @@ function Controller({ project, children, bots, draft, shown, show }: Props) {
   const { view: v, refresh, typing, error, setError } = useTeamFeed(project, enabled, shown ? place : null);
   const current = useLatest(project);
   const open: OpenTeam = (to, message, thread) => {
-    typing.current = 0;
+    typing.current = null;
     setError('');
     pick(undefined);
     if (!shown) show();
@@ -158,9 +158,9 @@ function Controller({ project, children, bots, draft, shown, show }: Props) {
   const problem = error || v?.error || '';
   const room: RoomProps | undefined = v && !v.waiting ? {
     view: v, project, change, busy, open, place, draft, pick,
-    detail: (detail) => { typing.current = 0; setPlace({...place, detail}); },
+    detail: (detail, sideReply) => { typing.current = null; setPlace({...place, detail, sideReply}); },
     botSessions: botsIn(bots, project).flatMap((b) => b.session && !b.id.startsWith('@') && !b.session.startsWith('@') ? [{key: b.session, name: b.name}] : []),
-    onType: () => { typing.current = Date.now(); },
+    onType: (topic) => { typing.current = topic.kind === 'direct' ? null : { key: topicKey(topic), at: Date.now() }; },
   } : undefined;
   const start = v === undefined ? <p>Loading…</p> : !v ? <JoinTeam project={project} change={change} busy={busy} /> :
     v.waiting ? <TeamMembers view={v} project={project} change={change} busy={busy} /> : null;
@@ -178,9 +178,9 @@ export interface RoomProps {
   open: OpenTeam;
   draft: Props['draft'];
   botSessions: {key: string; name: string}[];
-  onType: () => void;
+  onType: (topic: TeamTopic) => void;
   place: Place;
-  detail: (to?: Place['detail']) => void;
+  detail: (to?: Place['detail'], sideReply?: string) => void;
   pick: (picker: Picker) => void;
 }
 

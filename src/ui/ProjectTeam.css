@@ -10,6 +10,7 @@
 .ca-team-picker input { width: 100%; margin-bottom: var(--space-2); }
 .ca-team-layout, .ca-team-main, .ca-team-detail { display: flex; min-width: 0; min-height: 0; flex: 1; }
 .ca-team-main, .ca-team-detail { flex-direction: column; }
+.ca-team-context:not([hidden]) { display: flex; flex: 1; min-height: 0; }
 .ca-team-detail { flex: 0 0 clamp(338px, 35%, 510px); border-left: 1px solid var(--line); }
 .ca-team-layout { overflow: hidden; }
 .ca-team-head {

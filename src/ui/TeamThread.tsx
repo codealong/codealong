@@ -148,7 +148,7 @@ function Compose({view: v, topic, thread, busy, change, target, setTarget, onTyp
       <Button size="sm" icon="x" aria-label="Cancel reply" onClick={() => setTarget({})} /></div>}
     {mention.length > 0 && <div className="ca-team-line">{mention.map((id) => <Button size="sm" key={id}
       onClick={() => setMention(mention.filter((m) => m !== id))}>@{person(v, id)} ×</Button>)}</div>}
-    <textarea ref={box} aria-label="Message teammates" rows={2} readOnly={busy} value={body} onChange={(e) => { setBody(e.target.value); onType(); }}
+    <textarea ref={box} aria-label="Message teammates" rows={2} readOnly={busy} value={body} onChange={(e) => { setBody(e.target.value); onType(topic); }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
           e.preventDefault();
@@ -209,6 +209,7 @@ function Message({room, m, picked, toggle}: {room: Props; m: TeamMessage; picked
     if (to) void change({kind: 'direct', person: topic.to, post: {...post, topic: {kind: 'direct', to}}});
   };
   const count = group.replies.length;
+  const unread = group.replies.some((r) => v.unread.includes(r.id));
   const own = mine(v, m.author);
   const via = topic.kind === 'direct' && computers(v, topic.to).length > 1 && v.members.find((d) => d.id === contact(v, m));
   const enabled = canPost(v, topic) && p.action !== 'resolve';
@@ -227,11 +228,11 @@ function Message({room, m, picked, toggle}: {room: Props; m: TeamMessage; picked
       <p>{p.mention.map((k) => <strong key={k}>@{mine(v, k) ? 'You' : person(v, k)} </strong>)}{p.body}</p>
       {p.link && <Attachment room={room} link={p.link} />}
       {chips && <div className="ca-team-chips">{Array.from(chips, ([emoji, ids]) =>
-        <Button key={emoji} size="sm" title={ids.map((x) => person(v, x)).join(', ')} aria-pressed={ids.includes(v.me)}
-          disabled={!enabled || busy || ids.includes(v.me)} onClick={() => send(emoji)}>{emoji} {ids.length}</Button>)}</div>}
+        <Button key={emoji} size="sm" title={ids.map((x) => person(v, x)).join(', ')} aria-pressed={ids.some((x) => mine(v, x))}
+          disabled={!enabled || busy || ids.some((x) => mine(v, x))} onClick={() => send(emoji)}>{emoji} {ids.length}</Button>)}</div>}
       {!thread && count > 0 && <button type="button" className="ca-team-replies" onClick={() => reply(m)}>
         {Array.from(new Set(group.replies.map((r) => r.author))).slice(0, 3).map((id) => <Face key={id} view={v} id={id} />)}
-        <strong>{count} {count === 1 ? 'reply' : 'replies'}</strong> Last reply {time(group.replies[count - 1])}
+        <strong>{count} {count === 1 ? 'reply' : 'replies'}</strong> {unread ? <strong>Unread</strong> : 'Last reply ' + time(group.replies[count - 1])}
         <Icon name="chevron-right" size={12} />
       </button>}
     </div>
@@ -239,7 +240,7 @@ function Message({room, m, picked, toggle}: {room: Props; m: TeamMessage; picked
       {enabled && <>
         <select aria-label="React" value="" disabled={busy} onChange={(e) => send(e.target.value)}>
           <option value="" disabled>☺</option>
-          {reactions.map((r) => <option key={r} disabled={chips?.get(r)?.includes(v.me)}>{r}</option>)}
+          {reactions.map((r) => <option key={r} disabled={chips?.get(r)?.some((x) => mine(v, x))}>{r}</option>)}
         </select>
         {!thread && <Button variant="ghost" size="sm" icon="message" title="Reply" aria-label="Reply" onClick={() => reply(m)} />}
         {!thread && !group.resolved && <Button variant="ghost" size="sm" icon="circle-check" title="Resolve" aria-label="Resolve" disabled={busy} onClick={() => send('Resolved', 'resolve')} />}

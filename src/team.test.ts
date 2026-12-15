@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TeamActivity, TeamMessage, TeamTopic, TeamView } from './types';
-import { canPost, computers, contact, draftFrom, messagesFor, mine, online, people, person, sessionOf, topicKey, threadsOf, unreadFor, workOf } from './team';
+import { canPost, computers, contact, draftFrom, messagesFor, mine, online, people, person, sessionOf, topicKey, teamPresence, threadsOf, unreadFor, workOf } from './team';
 
 function checkout(member: string, repo = 'example/web'): TeamActivity {
   return {
@@ -112,6 +112,27 @@ describe('one team in a project', () => {
 });
 
 describe('project discussions', () => {
+  it('never sends DM typing or transfers typing between visible composers', () => {
+    const dm = {kind: 'direct', to: 'c'} as const;
+    const channel = {kind: 'channel', name: 'general'} as const;
+    expect(teamPresence(dm, undefined, topicKey(dm))).toEqual({looking: null, typing: false});
+    expect(teamPresence(dm, topic, topicKey(dm))).toEqual({looking: topic, typing: false});
+    expect(teamPresence(channel, topic, topicKey(channel)).typing).toBe(false);
+    expect(teamPresence(channel, topic, topicKey(topic)).typing).toBe(true);
+  });
+
+  it('counts a reaction once per person', () => {
+    const v = view();
+    v.identity = {owners: {c: 'a'}, requests: [], requesting: null};
+    v.messages = [message('b', 'root', topic), ...['a', 'c'].map((id) => {
+      const m = message(id, id, topic);
+      m.post.reply = 'root';
+      m.post.body = '🎉';
+      return m;
+    })];
+    expect(threadsOf(v).discussions[0].reactions.get('root')?.get('🎉')).toEqual(['a']);
+  });
+
   it('groups late parents and emoji replies without hiding comments or attachments', () => {
     const v = view();
     const root = message('a', 'root', topic);
