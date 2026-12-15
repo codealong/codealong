@@ -1,0 +1,70 @@
+// Checks the heartbeat in the main window's status bar (Pulse.tsx): it's the bar's last thing,
+// after Refresh, in its far right corner and inside its height. With the stub's beats
+// (fake-tauri.js `samplePulse`) it draws beats on its line, each in its account's color in the
+// Analytics window (`--chart-N`), and they move. Resting on it opens a card over it, inside the
+// window and covered by nothing, that says its beats a minute, the last hour and day at API
+// prices, the busiest session and what the writing comes to for fun; a click on the session asks
+// the main window to show it. A click on the heartbeat opens the Analytics window.
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/pulse-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/pulse-check.js
+(function () {
+  var pulse = function () { return q('.ca-statusbar-end .ca-pulse'); };
+  var card = function () { return q('.ca-pulsecard'); };
+  var enter = function (el) { el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body })); };
+  var beats = function () { return all('.ca-pulse-beat'); };
+
+  say('pulse check: waiting for the heartbeat');
+  until(function () { return !!pulse() && calls('pulse').length > 0 && beats().length > 0; }, 20000, 'no heartbeat with beats in the status bar')
+    .then(function () {
+      var end = q('.ca-statusbar-end');
+      var before = pulse().previousElementSibling;
+      check('it is the status bar’s last thing, after Refresh', end.lastElementChild === pulse() && !!before && before.getAttribute('aria-label') === 'Refresh usage', end.lastElementChild ? end.lastElementChild.className : 'nothing');
+      var r = pulse().getBoundingClientRect();
+      var bar = q('.ca-statusbar').getBoundingClientRect();
+      check('in the bar’s far right corner, inside its height', r.right <= window.innerWidth && window.innerWidth - r.right <= 24 && r.top >= bar.top && r.bottom <= bar.bottom, JSON.stringify({ pulse: r, bar: bar, width: window.innerWidth }));
+      var strokes = beats().map(function (p) { return p.style.stroke; });
+      check('each beat is in its account’s color', strokes.every(function (s) { return /^var\(--(chart-\d|line-strong)\)$/.test(s); }), strokes.join(' '));
+      check('and drawn in a color, not the line’s', getComputedStyle(beats()[0]).stroke !== getComputedStyle(q('.ca-pulse-base')).stroke, getComputedStyle(beats()[0]).stroke);
+      check('it says its rate to a screen reader', /^Heartbeat: [\d,]+ model calls? a minute, [\d.,]+ tokens a second\. Show Analytics$/.test(pulse().getAttribute('aria-label')), pulse().getAttribute('aria-label'));
+      var first = beats().map(function (p) { return p.getAttribute('d'); }).join('|');
+      return wait(800).then(function () {
+        check('and its beats move', beats().map(function (p) { return p.getAttribute('d'); }).join('|') !== first, '');
+      });
+    })
+    .then(function () {
+      enter(pulse());
+      return until(function () { return !!card() && /last hour/.test(card().textContent); }, 5000).catch(function () {});
+    })
+    .then(function () {
+      var c = card();
+      check('resting on it opens its card, with the last hour', !!c && /last hour/.test(c.textContent), c ? c.textContent : 'no card');
+      if (!c) return;
+      var text = c.textContent;
+      check('it says its beats a minute and how fast it writes', /[\d,]+ beats? a minute/.test(text) && /tokens a second/.test(text), text);
+      check('the last hour and day at API prices', /\$38\.42 the last hour, \$612\.50 the last day/.test(text), text);
+      check('and for fun, the typists and War and Peace', /people typing flat out/.test(text) && /War and Peace \d+ times over/.test(text), text);
+      var r = c.getBoundingClientRect();
+      var p = pulse().getBoundingClientRect();
+      check('over the heartbeat, inside the window', r.bottom <= p.top + 1 && r.left >= 0 && r.right <= window.innerWidth && r.top >= 0, JSON.stringify({ card: r, pulse: p }));
+      var hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      check('nothing covers it', !!hit && c.contains(hit), hit ? hit.className : 'nothing there');
+      var session = q('.ca-pulsecard-session');
+      check('it names the busiest session', !!session && session.textContent.trim().length > 0, session ? session.textContent : 'none');
+      if (!session) return;
+      session.click();
+      return wait(300).then(function () {
+        var asked = last('show_main');
+        var reveal = asked ? asked.reveal : null;
+        check('a click on it asks the main window to show it', !!reveal && reveal.kind === 'session' && !!reveal.key, JSON.stringify(reveal));
+        check('and the card goes', !card(), '');
+      });
+    })
+    .then(function () {
+      pulse().click();
+      return until(function () { return !!q('.ca-usage'); }, 5000).catch(function () {});
+    })
+    .then(function () {
+      check('a click on the heartbeat opens the Analytics window', !!q('.ca-usage') && calls('token_report').length > 0, '');
+    })
+    .then(done, stopped);
+})();

@@ -1,5 +1,6 @@
-// The main window's status bar along its foot: one chip per account, in config order. Each limit shows
-// how full it is and how long until it resets, after a clock once it's past RESET_CLOCK_ABOVE,
+// The main window's status bar along its foot: one chip per account, in config order, and in its
+// far corner the heartbeat of every model call (Pulse.tsx). Each limit shows how full it is and
+// how long until it resets, after a clock once it's past RESET_CLOCK_ABOVE,
 // where the reset is worth a glance. Per-model limits, like Fable's weekly limit, are marked with
 // sparkles and their model's name where a chip shows them beside its others; a chip that shows
 // just one doesn't name it (`cursor Cursor`, `antigravity Gemini` said little), and its tooltip
@@ -39,6 +40,7 @@ import { earlyNote, held, heldNote, LATER_NOTE, offered, resetsTitle, usable } f
 import { cardTitle, flagged, readNote, trainingOf } from '../training';
 import type { DeviceView, Load, Meter, Resets, Severity, Training, Usage } from '../types';
 import { LoadTag } from './LoadTag';
+import { Pulse } from './Pulse';
 import { Button, cx, Icon } from './primitives';
 import { useDismiss } from './useDismiss';
 import { useSort, type SortProps } from './useSort';
@@ -682,6 +684,7 @@ export function StatusBar({ usage: board, now, onRefresh, onUsage, onSignIn, tra
           title={lastRead ? `Claude usage read ${agoPhrase(lastRead, now)}; it refreshes every 2 minutes. Refresh now` : 'Refresh usage'}
           onClick={onRefresh}
         />
+        <Pulse order={board.map((u) => u.account)} onOpen={() => onUsage()} />
       </div>
     </div>
   );

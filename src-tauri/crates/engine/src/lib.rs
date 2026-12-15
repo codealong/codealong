@@ -114,6 +114,7 @@ pub mod prdiff;
 mod previews;
 mod prices;
 mod prlinks;
+pub mod pulse;
 mod providerflags;
 mod reconnect;
 mod repos;

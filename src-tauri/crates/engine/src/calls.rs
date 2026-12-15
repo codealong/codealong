@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 use crate::util::{self, words};
-use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, resets, route, routelog, runcode, schedules, search, send, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, views, zoom_scale as zoom};
+use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, pulse, resets, route, routelog, runcode, schedules, search, send, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, views, zoom_scale as zoom};
 
 /// Who made a `calls::call` request, verified at the server socket (`server.rs`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -250,6 +250,25 @@ calls! {
     fn experiment_report(c, experiment: Option<String>) -> Result<experiments::report::Report, String> {
         let cfg = config::current().map_err(words)?;
         experiments::report::build(&cfg, experiment.as_deref()).map_err(words)
+    }
+
+    /// The heartbeat at the foot of the main window (pulse.rs): the last couple of minutes' model
+    /// calls on every account. Asking keeps the ledger reading calls as they're written for a
+    /// while.
+    fn pulse(c) -> Result<pulse::Pulse, String> {
+        let now = util::now_ms();
+        pulse::ask(now);
+        pulse::read(now).map_err(words)
+    }
+
+    /// What the heartbeat's card says of the last hour and day (pulse.rs), its busiest session
+    /// named as the board names it.
+    fn pulse_card(c) -> Result<pulse::Card, String> {
+        let mut card = pulse::card(util::now_ms()).map_err(words)?;
+        if let Some(b) = card.busiest.as_mut() {
+            b.title = c.engine.board().session(&b.key).map(|(_, s)| s.title.clone());
+        }
+        Ok(card)
     }
 
     /// What one session used and cost, by model, for its panel.

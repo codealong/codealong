@@ -414,6 +414,41 @@ function sampleJevUsage(days) {
   var since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 11, 15, 12).getTime();
   return { days: out, since: since };
 }
+/** The heartbeat's beats (pulse.rs `read`): the last two minutes cut into slots of 1.3 seconds,
+ *  each with a call or none by its own hash, so the same moment has the same beats whenever it's
+ *  asked, about thirty a minute, on the board's accounts, as tall as a few tokens or a page. */
+function samplePulse(board) {
+  var accounts = (board.usage || []).map(function (u) { return u.account; });
+  if (!accounts.length) accounts = ['claude'];
+  var now = Date.now();
+  var slot = 1300;
+  var beats = [];
+  for (var t = Math.floor((now - 120e3) / slot) * slot; t <= now; t += slot) {
+    var h = hashOf('beat' + t);
+    if (h < 0.15 || h > 0.75 || t < now - 120e3) continue;
+    var size = hashOf('size' + t);
+    beats.push({ at: t + Math.round(size * 900), account: accounts[Math.floor(hashOf('who' + t) * accounts.length)], output: Math.round(Math.pow(10, 1.3 + size * 2.4)) });
+  }
+  var minute = beats.filter(function (b) { return b.at > now - 60e3; });
+  var written = minute.reduce(function (n, b) { return n + b.output; }, 0);
+  return { beats: beats, perMinute: minute.length, perSecond: written / 60, lastAt: beats.length ? beats[beats.length - 1].at : null, asOf: now - 1500 };
+}
+
+/** What the heartbeat's card says of the last hour and day (pulse.rs `card`), with the board's
+ *  first session as the busiest. */
+function samplePulseCard(board) {
+  var first = null;
+  (board.lanes || []).forEach(function (l) { (l.sessions || []).forEach(function (s) { if (!first) first = s; }); });
+  return {
+    hour: { calls: 2441, sessions: 31, output: 1129786, prompt: 408853773, cacheRead: 402720000, api: 38.42, unpriced: 0 },
+    day: { calls: 31200, sessions: 74, output: 9820000, prompt: 5120000000, cacheRead: 5010000000, api: 612.5, unpriced: 0 },
+    // As the engine has it: no less than the last sixty seconds.
+    peakPerSecond: Math.max(521.4, samplePulse(board).perSecond),
+    busiest: first ? { key: first.key, output: 18400, title: first.title } : null,
+    models: [{ key: 'claude-opus-5-5', output: 812000 }, { key: 'gpt-6.3', output: 203000 }, { key: 'claude-haiku-5-5', output: 68000 }],
+  };
+}
+
 function sampleReport(board, days, account) {
   var accounts = (board.usage || []).map(function (u) { return u.account; }).filter(function (a) { return !account || a === account; });
   var weight = {};
@@ -1047,6 +1082,11 @@ window.__TAURI_INTERNALS__ = {
     if (cmd === 'token_report') {
       return Promise.all([fetch('./board.json').then(function (r) { return r.json(); }), optionalJson('./tokens-fixture.json')]).then(function (all) {
         return all[1] || sampleReport(all[0], (args || {}).days || 30, (args || {}).account || null);
+      });
+    }
+    if (cmd === 'pulse' || cmd === 'pulse_card') {
+      return fetch('./board.json').then(function (r) { return r.json(); }).then(function (board) {
+        return cmd === 'pulse' ? samplePulse(board) : samplePulseCard(board);
       });
     }
     if (cmd === 'analytics_report') {

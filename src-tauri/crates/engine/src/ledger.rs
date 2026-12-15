@@ -7,7 +7,9 @@
 //! Each harness says where its calls are recorded (`Adapter::token_files`, `token_use`,
 //! `token_uses_since`). Records only grow at the end, so each file is read whole once and after
 //! that from where the last read stopped, as search.rs reads them. A background thread reads
-//! them after launch (`spawn`), oldest file first, and every minute after.
+//! them after launch (`spawn`), oldest file first, and every minute after. While a window shows
+//! the heartbeat (pulse.rs `wanted`), the files the file watcher hears written are read as it
+//! hears them too (`nudge_files`), so its beats come seconds after their calls, not a minute.
 //!
 //! One call is often written more than once: Claude Code writes a reply's usage again on each
 //! line of it as it streams, the first copies short of the final count, and copies a
@@ -39,7 +41,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -394,17 +396,38 @@ pub(crate) fn with_db<R>(f: impl FnOnce(&Connection) -> Result<R>) -> Result<R> 
 static CAUGHT_UP: AtomicI64 = AtomicI64::new(0);
 static FILLING: AtomicBool = AtomicBool::new(false);
 
-fn nudger() -> &'static Mutex<Option<Sender<()>>> {
-    static TX: OnceLock<Mutex<Option<Sender<()>>>> = OnceLock::new();
+/// When the ledger last read anything: every record, or the files the watcher heard written.
+static HEARD: AtomicI64 = AtomicI64::new(0);
+
+/// What the background thread is asked for.
+enum Nudge {
+    /// Read every record now (`nudge`).
+    All,
+    /// Read these files, which the file watcher heard written (`nudge_files`).
+    Files(Vec<PathBuf>),
+}
+
+/// The files the last read of every record found, by path, with the account each is of (its place
+/// in that read's list) and what reading it needs. A file the watcher hears written is read alone
+/// only if it's here: one that's new waits for the next read of them all, which finds it.
+type Known = HashMap<PathBuf, (usize, TokenFile)>;
+
+/// How long the thread waits, once the watcher has heard a file written, for the rest of what's
+/// being written before it reads: a reply streams into its record a line at a time.
+const GATHER: Duration = Duration::from_millis(750);
+
+fn nudger() -> &'static Mutex<Option<Sender<Nudge>>> {
+    static TX: OnceLock<Mutex<Option<Sender<Nudge>>>> = OnceLock::new();
     TX.get_or_init(|| Mutex::new(None))
 }
 
-/// Reads every account's records after `delay`, then what's new every minute or when nudged.
+/// Reads every account's records after `delay`, then what's new every minute or when nudged, and
+/// in between the files the watcher hears written, when it's asked to (`between_reads`).
 /// `project_of` says the projects a session on the board may be about, by its key
 /// (`decisions::session_projects`), for which decision model may read its prompts (stance.rs
 /// `pass`).
 pub fn spawn(delay: Duration, project_of: impl Fn(&str) -> Option<Vec<Option<String>>> + Send + 'static) {
-    let (tx, rx) = channel::<()>();
+    let (tx, rx) = channel::<Nudge>();
     *nudger().lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
     FILLING.store(!path().exists(), Ordering::Relaxed);
     std::thread::spawn(move || {
@@ -419,6 +442,7 @@ pub fn spawn(delay: Duration, project_of: impl Fn(&str) -> Option<Vec<Option<Str
                 return;
             }
         };
+        let mut known = Known::new();
         loop {
             let t = Instant::now();
             let accounts = crate::config::current().map(|c| crate::harness::all_accounts(&c)).unwrap_or_default();
@@ -429,7 +453,8 @@ pub fn spawn(delay: Duration, project_of: impl Fn(&str) -> Option<Vec<Option<Str
                     eprintln!("The token ledger couldn't start over for subagents' calls: {e:#}");
                 }
             }
-            let mut caught = catch_up(&db, &accounts);
+            let mut caught = catch_up_with(&db, &accounts, 0, Some(&mut known));
+            HEARD.store(now_ms(), Ordering::Relaxed);
             if analytics {
                 crate::turns::pass(&db, &accounts, &mut caught);
             }
@@ -444,13 +469,41 @@ pub fn spawn(delay: Duration, project_of: impl Fn(&str) -> Option<Vec<Option<Str
             if analytics {
                 crate::stance::pass(&db, &project_of);
             }
-            match rx.recv_timeout(Duration::from_secs(60)) {
-                Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(_) => break,
+            if !between_reads(&db, &rx, &accounts, &known) {
+                break;
             }
-            while rx.try_recv().is_ok() {}
         }
     });
+}
+
+/// Waits a minute for the next read of every record, or until one's asked for, reading on their
+/// own meanwhile the files the watcher hears written. False once nothing can ask any more.
+fn between_reads(db: &Connection, rx: &Receiver<Nudge>, accounts: &[AccountCfg], known: &Known) -> bool {
+    let due = Instant::now() + Duration::from_secs(60);
+    // Files written all the time never hold off the next read of them all past its minute.
+    while Instant::now() < due {
+        let mut paths = match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
+            Ok(Nudge::Files(paths)) => paths,
+            Ok(Nudge::All) | Err(RecvTimeoutError::Timeout) => break,
+            Err(RecvTimeoutError::Disconnected) => return false,
+        };
+        std::thread::sleep(GATHER);
+        let mut all = false;
+        while let Ok(n) = rx.try_recv() {
+            match n {
+                Nudge::All => all = true,
+                Nudge::Files(more) => paths.extend(more),
+            }
+        }
+        if all {
+            break;
+        }
+        // What it couldn't read, the next read of them all reads again, and says.
+        read_heard(db, accounts, known, paths);
+        HEARD.store(now_ms(), Ordering::Relaxed);
+    }
+    while rx.try_recv().is_ok() {}
+    true
 }
 
 /// When the app's ledger last caught up with every record (0 before its first read ends), and
@@ -470,10 +523,27 @@ pub fn problem() -> Option<String> {
     problem_slot().lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// When the ledger last read anything (0 before its first read): every record, or the files the
+/// watcher heard written.
+pub fn heard() -> i64 {
+    HEARD.load(Ordering::Relaxed)
+}
+
 /// Asks the background thread to read what's new now: the Analytics window is opening.
 pub fn nudge() {
+    send(Nudge::All);
+}
+
+/// Asks the background thread to read these files now, which the file watcher heard written: a
+/// window shows the heartbeat (pulse.rs `wanted`). Those it doesn't know yet wait for its next
+/// read of every record.
+pub fn nudge_files(paths: Vec<PathBuf>) {
+    send(Nudge::Files(paths));
+}
+
+fn send(n: Nudge) {
     if let Some(tx) = nudger().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        let _ = tx.send(());
+        let _ = tx.send(n);
     }
 }
 
@@ -570,33 +640,64 @@ pub fn catch_up(db: &Connection, accounts: &[AccountCfg]) -> Caught {
 /// `catch_up`, leaving out files last written before `since`: for a check of recent days
 /// (`--snapshot --tokens`), which needn't read years of records.
 pub fn catch_up_since(db: &Connection, accounts: &[AccountCfg], since: i64) -> Caught {
+    catch_up_with(db, accounts, since, None)
+}
+
+/// `catch_up_since`, noting in `known` the files it found, for the files the watcher hears
+/// written to be read on their own until the next (`read_heard`).
+fn catch_up_with(db: &Connection, accounts: &[AccountCfg], since: i64, known: Option<&mut Known>) -> Caught {
     let mut files = Vec::new();
-    for account in accounts {
+    for (i, account) in accounts.iter().enumerate() {
         let Some(adapter) = crate::harness::of(account) else { continue };
         for file in adapter.token_files(account) {
             let Ok(meta) = std::fs::metadata(&file.path) else { continue };
             if since > 0 && crate::util::mtime_ms(&file.path).unwrap_or(0) < since {
                 continue;
             }
-            files.push((meta.created().ok(), account, adapter, file));
+            files.push((meta.created().ok(), i, file));
         }
     }
     // Oldest first, every account's together: a call a later file copies (a fork, a session
     // moved to another account) stays with the session it came from.
     files.sort_by_key(|f| f.0);
+    if let Some(known) = known {
+        *known = files.iter().map(|(_, i, f)| (f.path.clone(), (*i, f.clone()))).collect();
+    }
     let mut caught = Caught::default();
-    for (_, account, adapter, file) in files {
-        match read_file(db, account, adapter.harness().config(), &file, &|line, st| adapter.token_use(line, st), &|p| adapter.token_model(p)) {
-            Ok(n) => caught.read += n,
-            // Deleted since it was listed, as Claude Code deletes old transcripts: nothing to read.
-            Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
-            Err(e) => caught.failed.push(format!("{}: {e:#}", crate::util::tilde(&file.path))),
-        }
+    for (_, i, file) in &files {
+        read_one(db, &accounts[*i], file, &mut caught);
     }
     for account in accounts {
         let Some(adapter) = crate::harness::of(account) else { continue };
         if let Err(e) = read_rows(db, account, adapter.harness().config(), &|after| adapter.token_uses_since(account, after.max(since))) {
             caught.failed.push(format!("{}'s calls: {e:#}", account.name));
+        }
+    }
+    caught
+}
+
+/// Reads one of `account`'s record files into `db` from where it was left, noting in `caught`
+/// how much it read or why it couldn't.
+fn read_one(db: &Connection, account: &AccountCfg, file: &TokenFile, caught: &mut Caught) {
+    let Some(adapter) = crate::harness::of(account) else { return };
+    match read_file(db, account, adapter.harness().config(), file, &|line, st| adapter.token_use(line, st), &|p| adapter.token_model(p)) {
+        Ok(n) => caught.read += n,
+        // Deleted since it was listed, as Claude Code deletes old transcripts: nothing to read.
+        Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
+        Err(e) => caught.failed.push(format!("{}: {e:#}", crate::util::tilde(&file.path))),
+    }
+}
+
+/// Reads the files the watcher heard written among those the last read of every record found,
+/// each from where it was left; the rest wait for the next, as do the calls a harness keeps in a
+/// database (`token_uses_since`).
+fn read_heard(db: &Connection, accounts: &[AccountCfg], known: &Known, mut paths: Vec<PathBuf>) -> Caught {
+    paths.sort();
+    paths.dedup();
+    let mut caught = Caught::default();
+    for (i, file) in paths.iter().filter_map(|p| known.get(p)) {
+        if let Some(account) = accounts.get(*i) {
+            read_one(db, account, file, &mut caught);
         }
     }
     caught
@@ -1098,6 +1199,20 @@ fn price_group(g: &Group, price: Option<&Price>, per_token: bool) -> Spent {
     }
 }
 
+/// What the calls since `from` came to at API prices, priced as a report prices them, and how
+/// many of their tokens no price was found for: the heartbeat's card (pulse.rs).
+pub(crate) fn api_since(db: &Connection, overrides: &BTreeMap<String, Price>, from: i64) -> Result<(f64, u64)> {
+    let mut found: HashMap<String, Option<Price>> = HashMap::new();
+    let (mut api, mut unpriced) = (0.0, 0);
+    for g in groups(db, Calls::Since(from, None), &prices::thresholds(overrides), false)? {
+        let price = found.entry(g.model.clone()).or_insert_with(|| prices::price_of(&g.model, overrides)).as_ref();
+        let s = price_group(&g, price, false);
+        api += s.api;
+        unpriced += s.unpriced;
+    }
+    Ok((api, unpriced))
+}
+
 /// The local date `days` days before today's, and the dates from it through today.
 fn day_range(db: &Connection, days: u32) -> Result<Vec<String>> {
     let first: String = db.query_row("SELECT date('now', 'localtime', ?1)", [format!("-{} days", days.max(1) - 1)], |r| r.get(0))?;
@@ -1477,6 +1592,47 @@ mod tests {
         with_db(|db| set_meta(db, "test-note", "kept here")).unwrap();
         assert_eq!(with_db(|db| meta(db, "test-note")).unwrap().as_deref(), Some("kept here"));
         assert!(file.exists());
+    }
+
+    /// While a window shows the heartbeat, the files the watcher hears written are read on their
+    /// own, each from where the last read left it, and no others; one the last read of every
+    /// record didn't find waits for the next.
+    #[test]
+    fn the_files_the_watcher_heard_are_read_alone_and_a_new_one_waits() {
+        let home = crate::fixtures::scratch("ledger-heard");
+        let dir = home.join("sessions/2026/12/14");
+        std::fs::create_dir_all(&dir).unwrap();
+        let kestrel = AccountCfg { harness: "codex".into(), home: home.to_string_lossy().into_owned(), ..account("kestrel") };
+        let accounts = std::slice::from_ref(&kestrel);
+        let rollout = |id: &str| dir.join(format!("rollout-2026-12-14T13-26-00-01a27000-0000-7000-8000-0000000000{id}.jsonl"));
+        let meta = |id: &str| format!(r#"{{"type":"session_meta","payload":{{"id":"01a27000-0000-7000-8000-0000000000{id}","cwd":"/Users/me/projects/northwind-app"}}}}"#);
+        let call = |at: &str, total: u64| format!(r#"{{"timestamp":"2026-12-14T21:{at}.000Z","type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"total_tokens":{total}}},"last_token_usage":{{"input_tokens":100,"output_tokens":10}}}}}}}}"#);
+        let add = |id: &str, line: String| {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(rollout(id)).unwrap();
+            writeln!(f, "{line}").unwrap();
+        };
+        let calls = |db: &Connection| db.query_row("SELECT count(*) FROM calls", [], |r| r.get::<_, i64>(0)).unwrap();
+        for id in ["a1", "b2"] {
+            add(id, meta(id));
+        }
+        add("a1", call("26:10", 110));
+        add("b2", call("26:20", 110));
+        let db = db();
+        let mut known = Known::new();
+        assert!(catch_up_with(&db, accounts, 0, Some(&mut known)).failed.is_empty());
+        assert_eq!((calls(&db), known.len()), (2, 2));
+
+        add("a1", call("27:10", 220));
+        add("b2", call("27:20", 220));
+        add("c3", meta("c3"));
+        add("c3", call("27:30", 110));
+        let heard = read_heard(&db, accounts, &known, vec![rollout("a1"), rollout("a1"), rollout("c3"), home.join("elsewhere.jsonl")]);
+        assert!(heard.failed.is_empty() && heard.read > 0);
+        assert_eq!(calls(&db), 3, "a1's new call, and not b2's, which nobody heard, nor c3's, which is new");
+
+        assert!(catch_up_with(&db, accounts, 0, Some(&mut known)).failed.is_empty());
+        assert_eq!((calls(&db), known.len()), (5, 3), "the next read of every record reads the rest, and knows c3 from then on");
     }
 
     #[test]
