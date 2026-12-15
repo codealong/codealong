@@ -54,6 +54,12 @@ pub(super) fn after_feed(conn: &Conn, proof: Option<&Checkpoint>, key: &str) {
 }
 
 impl Cached {
+    /// Rebuild the derived fields we don't write to device-feeds.json.
+    pub(super) fn restore(&mut self) {
+        self.replica.fill_needs();
+        if self.dashboards.as_mut().is_some_and(|copy| copy.index().is_none()) { self.dashboards = None; }
+    }
+
     pub(super) fn display(&self) -> &Replica {
         self.indirect.as_ref().unwrap_or(&self.replica)
     }

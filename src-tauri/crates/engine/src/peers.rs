@@ -1215,7 +1215,7 @@ fn feed_loop(inner: Arc<Inner>) {
         st = inner.wake.wait_timeout(st, wait).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
         let now = Instant::now();
 
-        dashboards::tick(&inner, &mut st, now);
+        st = dashboards::tick(&inner, st, now);
         let due: Vec<(String, u64)> = if st.cfg.enabled { feeds_behind(&st).into_iter().filter(|(_, _, at)| at.is_none_or(|t| t <= now)).map(|(k, s, _)| (k, s)).collect() } else { Vec::new() };
         if !due.is_empty() {
             let boards = st.boards;
@@ -1988,7 +1988,7 @@ fn save_linked(dir: &Path, linked: &[Linked]) -> Result<()> {
 /// Read leniently: what each device last said is a cache, filled again as each connects.
 fn load_cache(dir: &Path) -> HashMap<String, Cached> {
     let mut cache: HashMap<String, Cached> = crate::store::read_or_default(&cache_path(dir));
-    cache.values_mut().for_each(|c| c.replica.fill_needs());
+    cache.values_mut().for_each(Cached::restore);
     cache
 }
 
@@ -2611,21 +2611,32 @@ mod tests {
         enable(&a, true);
         join(&a, &b);
         link(&a, &b);
-        assert!(b.peers.remote_dashboards(None, None).is_empty());
+        assert!(b.peers.remote_dashboard_list("Example", 1).is_empty());
         enable(&b, true);
-        let here = || b.peers.remote_dashboards(Some("Example"), None);
+        let here = || b.peers.remote_dashboard_list("Example", 2);
         until("published dashboard", || here().len() == 1);
         let copy = here().remove(0);
         assert_eq!(copy.name, "Incidents · Book");
         assert!(copy.id.starts_with('@') && crate::dashboards::check::id(&copy.id).is_err());
-        assert!(b.peers.remote_dashboards(Some("Elsewhere"), None).is_empty());
+        assert!(b.peers.remote_dashboard_list("Elsewhere", 2).is_empty());
         apply_in(&folder, Op::Rename { id: made.id.clone(), name: "Availability".into() }, 2).unwrap();
         until("name follows", || here().first().is_some_and(|d| d.name.starts_with("Availability")));
+        let body = serde_json::from_value(json!({
+            "title":"Update", "content":{"kind":"note","text":"Resolved"}, "staleAfter":"1h"
+        })).unwrap();
+        apply_in(&folder, Op::Put { id: made.id.clone(), section: "status".into(), body, by: crate::dashboards::Writer::You }, 3).unwrap();
+        let listed = |at| b.peers.remote_dashboard_list("Example", at).remove(0);
+        until("section edit reaches the reader", || listed(3).sections == 1);
+        let whole = b.peers.remote_dashboard(&copy.id).unwrap();
+        assert_eq!(whole.name, listed(3).name);
+        assert_eq!(whole.sections[0].body.title, "Update");
+        assert_eq!(listed(3).stale, 0);
+        assert_eq!(listed(3_600_004).stale, 1);
         enable(&b, false);
         assert!(here().is_empty());
         enable(&b, true);
         until("resubscribed", || here().len() == 1);
-        apply_in(&folder, Op::Delete { id: made.id }, 3).unwrap();
+        apply_in(&folder, Op::Delete { id: made.id }, 4).unwrap();
         until("empty inventory removes old dashboard", || here().is_empty());
     }
 
@@ -2649,7 +2660,7 @@ mod tests {
             until("desk away", || !desk.peers.0.lock().conns.contains_key(&key_of(d)) && !d.peers.0.lock().conns.contains_key(&key_of(&desk)));
         }
         apply_in(&book.dir.join("dashboards"), Op::Create { name: "Progress".into(), project: "Web".into(), keeper: None }, 1).unwrap();
-        let copies = |d: &Device| d.peers.remote_dashboards(Some("Web"), None);
+        let copies = |d: &Device| d.peers.remote_dashboard_list("Web", 1);
         until("copy on intermediary", || copies(&mini).len() == 1);
         book.peers.0.lock().conns[&key_of(&mini)].close.close("sleep");
         until("publisher offline", || mini.peers.0.lock().conns.is_empty());

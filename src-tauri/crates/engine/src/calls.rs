@@ -1241,14 +1241,14 @@ calls! {
     fn dashboards_list(c, project: String) -> Result<Vec<dashboards::Listed>, String> {
         let now = util::now_ms();
         let mut list = dashboards::list(&project, now);
-        list.extend(c.peers.remote_dashboards(Some(&project), None).iter().map(|d| d.listed(now)));
+        list.extend(c.peers.remote_dashboard_list(&project, now));
         Ok(list)
     }
 
     /// One dashboard, whole.
     fn dashboard_get(c, id: String) -> Result<dashboards::Dashboard, String> {
         if id.starts_with('@') {
-            return c.peers.remote_dashboards(None, Some(&id)).pop().ok_or_else(|| "This dashboard is no longer shared.".into());
+            return c.peers.remote_dashboard(&id).ok_or_else(|| "This dashboard is no longer shared.".into());
         }
         dashboards::get(&id).map_err(words)
     }
@@ -1257,6 +1257,7 @@ calls! {
     /// but the one that made it (`window_label`), which has it.
     fn dashboard_op(c, op: dashboards::Op, window_label: Option<String>) -> Result<dashboards::Applied, String> {
         let applied = dashboards::apply(op, util::now_ms()).map_err(words)?;
+        c.peers.dashboard_changed();
         dashboards::changed(&applied, window_label.as_deref());
         Ok(applied)
     }
