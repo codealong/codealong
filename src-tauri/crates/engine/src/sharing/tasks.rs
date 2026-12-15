@@ -61,7 +61,25 @@ pub struct TeamTodoEvent {
 fn tag(post: &TeamPost) -> Option<&str> {
     if post.action != PostAction::Discuss || post.link.is_some() || !post.mention.is_empty() { return None; }
     if !matches!(&post.topic, TeamTopic::Channel { name } if name == "general") { return None; }
-    post.anchor.as_deref()?.strip_prefix(PREFIX)
+    let anchor = post.anchor.as_deref()?.strip_prefix(PREFIX)?;
+    let body = &post.body;
+    if anchor == "create" {
+        return (post.reply.is_none() && valid_title(body.strip_prefix(TITLE)?).is_ok()).then_some(anchor);
+    }
+    // Chat replies can inherit the entire anchor they answer. Bind edits to
+    // their previous version so even a verbatim echo remains a chat reply.
+    let (marker, parent) = anchor.rsplit_once('/')?;
+    if post.reply.as_ref()?.get(..20)? != parent { return None; }
+    let matches = match marker {
+        "rename" => valid_title(body.strip_prefix(RENAME)?).is_ok(),
+        "describe" => body.strip_prefix(NOTES)?.len() <= 8192,
+        "todo" => body == "Marked as todo",
+        "progress" => body == "Started work",
+        "done" => body == "Marked done",
+        "unassign" => body == "Cleared the assignee",
+        _ => marker.strip_prefix("assign/").is_some_and(token) && !body.strip_prefix("Assigned to ")?.is_empty(),
+    };
+    matches.then_some(marker)
 }
 
 pub(super) fn record(m: &TeamMessage) -> bool {
@@ -118,7 +136,10 @@ impl Room {
             ensure!(*task.versions.get(field).unwrap_or(&task.id) == parent, "Someone edited this field. Review the latest value and try again.");
             post.reply = Some(parent);
         } else { ensure!(id.is_none(), "Choose a new todo."); }
-        post.anchor = Some(format!("{PREFIX}{marker}"));
+        post.anchor = Some(match &post.reply {
+            Some(parent) => format!("{PREFIX}{marker}/{}", parent.get(..20).ok_or_else(|| anyhow::anyhow!("Invalid todo version."))?),
+            None => format!("{PREFIX}{marker}"),
+        });
         post.body = body;
         self.write(me, key, post, now)?;
         if let Some(id) = id { return Ok(id); }
@@ -214,6 +235,35 @@ mod tests {
     use crate::peerproto;
     use codealong_peer::sharing::ProjectMember;
     use iroh::SecretKey;
+
+
+    #[test]
+    fn replies_with_a_copied_anchor_stay_in_chat_and_do_not_edit_the_todo() {
+        let key = SecretKey::generate();
+        let me = peerproto::key_hex(&key.public());
+        let other = peerproto::key_hex(&SecretKey::generate().public());
+        let mut room = Room::create("Work", &me, "Sam").unwrap();
+        room.members.push(ProjectMember { name: "Alex".into(), id: other.clone(), comment: false });
+        let create = TeamTodoEdit::Create { title: "Ship".into() };
+        let id = room.change_todo(&me, &key, None, create, 1).unwrap();
+        let edit = TeamTodoEdit::Status { after: id.clone(), status: TeamTodoStatus::Done };
+        room.change_todo(&me, &key, Some(id.clone()), edit, 2).unwrap();
+        let live = Live::default();
+        let before = room.view(&me, &live, 2).todos;
+        for (i, body) in [(0, "I can help"), (1, "Still working"), (1, "Marked done")] {
+            let parent = &room.log[i];
+            let post = TeamPost { reply: Some(parent.id.clone()), body: body.into(), ..parent.post.clone() };
+            room.post(&other, post, 3).unwrap();
+        }
+        // Even a reply pointing to the same root must match the field's body.
+        let changed = TeamPost { body: "Wait".into(), ..room.log[1].post.clone() };
+        room.post(&other, changed, 4).unwrap();
+        let after = room.view(&me, &live, 5);
+        assert_eq!(after.todos, before);
+        assert_eq!(after.messages.len(), 4);
+        assert_eq!(after.unread.len(), 4);
+        assert_eq!(room.badge(&me, None, 5), 4);
+    }
 
     #[test]
     fn hosted_todos_queue_while_asleep_and_rejoining_cannot_inherit_assignments() {

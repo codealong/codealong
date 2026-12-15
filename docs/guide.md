@@ -6731,8 +6731,7 @@ Team todos use the project's discussion history. In an offline team, members can
 them while disconnected. In a hosted team, queued edits wait for the host. Edits to
 different fields merge independently. If two people edit the same field offline, all
 copies settle on the same version when they sync. New members can see earlier edits.
-Older builds show updates as messages in **#general**. Update both computers to use
-the list and assignment controls.
+Use a build with team todos on each computer to plan together.
 
 ### Discuss work
 
