@@ -47,6 +47,18 @@ impl Engine {
         self.seeds.iter().filter_map(|s| Some((s.path.clone(), crate::git::last_head(&s.path).or_else(|| s.head.clone())?))).collect()
     }
 
+    /// The worktrees as the listing had them, each with its HEAD as git last read it, for the
+    /// board: a fork's PR is a worktree's while its head commit is the worktree's HEAD (board/prs.rs
+    /// `holds_branch`), and an agent that commits and pushes to the fork by its address moves
+    /// HEAD with no rescan. Borrowed while no HEAD has moved, as most of the time.
+    pub(super) fn seeds_now(&self) -> std::borrow::Cow<'_, [LaneSeed]> {
+        let moved = |s: &LaneSeed| crate::git::last_head(&s.path).filter(|h| s.head.as_ref() != Some(h));
+        if !self.seeds.iter().any(|s| moved(s).is_some()) {
+            return std::borrow::Cow::Borrowed(&self.seeds);
+        }
+        std::borrow::Cow::Owned(self.seeds.iter().map(|s| LaneSeed { head: moved(s).or_else(|| s.head.clone()), ..s.clone() }).collect())
+    }
+
     pub(super) fn on_git(&mut self, path: PathBuf, info: Option<GitInfo>) {
         self.perf.git_jobs += 1;
         // A run that fell over leaves what was known of the worktree as it is, and one that found
@@ -110,6 +122,43 @@ fn git_worker(jobs: &Mutex<Receiver<GitJob>>, run: impl Fn(&Path, Option<&str>) 
 
 #[cfg(test)]
 mod tests {
+    /// A commit moves HEAD before the worktree listing is read again; the board has the HEAD git
+    /// read since, so a fork's PR at that commit, pushed there by the fork's address, is the
+    /// worktree's with no rescan.
+    #[test]
+    fn the_board_has_each_worktrees_head_as_git_last_read_it() {
+        use super::*;
+        let wt = crate::fixtures::scratch("seeds-now").join("app");
+        std::fs::create_dir_all(&wt).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git").args(["-c", "user.name=T", "-c", "user.email=t@example.com"]).args(args).current_dir(&wt).output().unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q", "-b", "portal"]);
+        std::fs::write(wt.join("a.txt"), "one\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "first"]);
+        let listed = git(&["rev-parse", "HEAD"]);
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let seed = LaneSeed { repo_slug: Some("sprucehq/spark".into()), head_owners: vec!["sprucehq".into()], branch: Some("portal".into()), head: Some(listed.clone()), default_branch: Some("main".into()), ..folder_seed(wt.clone(), "P", "spark", false) };
+        engine.seeds = vec![seed];
+        assert!(matches!(engine.seeds_now(), std::borrow::Cow::Borrowed(_)), "nothing read since the listing");
+
+        std::fs::write(wt.join("a.txt"), "two\n").unwrap();
+        git(&["commit", "-qam", "second"]);
+        let now = git(&["rev-parse", "HEAD"]);
+        crate::git::status(&wt, None);
+        assert_eq!(engine.seeds_now()[0].head.as_deref(), Some(now.as_str()));
+        assert_eq!(engine.seeds[0].head.as_deref(), Some(listed.as_str()), "the listing's is kept as it was");
+
+        let fork = |head: &str| crate::github::PrRaw { head_owner: Some("ana".into()), head_oid: Some(head.into()), ..board::fixtures::pr(crate::model::PrState::Open, 0) };
+        let prs = |head: &str| HashMap::from([("sprucehq/spark".to_string(), vec![fork(head)])]);
+        assert!(board::find_pr(&engine.seeds_now()[0], &prs(&now), 0).is_some(), "the fork's PR at the commit made since");
+        assert!(board::find_pr(&engine.seeds[0], &prs(&now), 0).is_none(), "which the listing's HEAD would miss");
+    }
+
     /// A git run that finds a worktree as it was changes nothing to publish.
     #[test]
     fn git_that_finds_nothing_new_asks_for_no_publish() {

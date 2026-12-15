@@ -31,7 +31,7 @@ import { onReloadMenu, onWaitingHidden, onWaitingOpen, showMain, waitingAsked, t
 import { boardAhead, renameAhead, sentWorthSaying, useAhead } from '../ahead';
 import { useKeyPerf } from '../perf';
 import { useTypingTrace } from '../typingTrace';
-import { prCardItem } from '../boardLists';
+import { prCardItem, prSessionsOf } from '../boardLists';
 import { showContextMenu, type MenuSpec } from '../contextMenu';
 import { deviceOf, floatingLanes } from '../devices';
 import { useEditorIcons } from '../editors';
@@ -439,6 +439,7 @@ export function Waiting() {
           now={now}
           zoom={board?.zoom}
           board={everywhere}
+          prsElsewhere={prSessionsOf(devices)}
           device={deviceOf(devices, replying.session.key)}
           can={can(replying.lane, replying.session)}
           canFor={can}

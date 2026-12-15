@@ -37,7 +37,7 @@ mod sessions;
 mod standing;
 mod worktrees;
 #[cfg(test)]
-mod fixtures;
+pub(crate) mod fixtures;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -79,6 +79,8 @@ pub struct LaneSeed {
     pub callsign: String,
     pub origin: Origin,
     pub branch: Option<String>,
+    /// HEAD's commit as the worktree listing had it; the board is handed the one git read since
+    /// (`Engine::seeds_now`).
     pub head: Option<String>,
     /// The default branch name without the remote, e.g. `main`.
     pub default_branch: Option<String>,

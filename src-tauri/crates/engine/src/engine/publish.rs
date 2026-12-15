@@ -9,7 +9,7 @@ impl Engine {
     /// A PR the board doesn't list, matched to these lanes' worktrees and sessions.
     pub(super) fn pr_card(&self, lanes: &[Lane], slug: &str, raw: &PrRaw, login: Option<&str>) -> PrItem {
         let links = self.pr_links();
-        board::pr_card(&self.seeds, lanes, slug, self.github.repo_names(), raw, self.github.login().or(login), &links, &self.working_elsewhere)
+        board::pr_card(&self.seeds_now(), lanes, slug, self.github.repo_names(), raw, self.github.login().or(login), &links, &self.working_elsewhere)
     }
 
     /// What pr-links.json and the sessions' records say of PRs, for the board, a moved
@@ -145,10 +145,11 @@ impl Engine {
         let unlisted_running = board::unlisted_running_by_lane(&self.seeds, &unlisted_live);
         let load = self.load.now();
         let machines = self.machines.with_my_load(load.as_ref().map(|l| l.level));
+        let seeds = self.seeds_now();
         let mut board = board::compose_with_occupancy(board::Inputs {
             now,
             apps: &apps,
-            seeds: &self.seeds,
+            seeds: &seeds,
             sessions: self.sessions_with_wakes(now, &usage, &sides, &listenings, wakes),
             git: &self.git,
             prs: self.github.prs(),
