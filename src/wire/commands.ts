@@ -131,6 +131,7 @@ export interface ServerCommands {
   session_stream: { args: { key: string }; result: Stream | null };
   session_task_output: { args: { key: string; id: string }; result: string };
   session_task_stop: { args: { key: string; id: string }; result: string };
+  session_terminals: { args: { key: string }; result: Array<TerminalGlance> };
   session_tokens: { args: { key: string }; result: SessionSpent };
   session_tool_output: { args: { key: string; cursor: number; n: number }; result: ToolOutput };
   session_unqueue: { args: { key: string; id: string }; result: Unqueued };

@@ -41,6 +41,7 @@ function has(over: Partial<MainHas> = {}): MainHas {
     view: 'sessions',
     open: (lane, target) => void did.push(`open ${target} of ${lane.callsign}`),
     board: fx.board({ lanes: [app] }),
+    devices: null,
     editors: undefined,
     newSession: ({ laneId }) => void did.push(`new session in ${laneId}`),
     todoItems: { current: (project, link, context, title) => [{ label: `Add to todo: ${project}, ${JSON.stringify(link)}, ${context.label}, ${title ?? ''}`, run: () => {} }] },

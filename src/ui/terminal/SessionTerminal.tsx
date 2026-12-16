@@ -1,10 +1,12 @@
 // The terminal a session runs in, for a session started or resumed in Codealong's own terminal
 // (`[apps] terminal = "codealong"`, launch/codealong.rs): a switch under its header between its
 // conversation and its terminal, and the terminal itself in the conversation's place, where you
-// type to the agent directly. Popped out, the panel says where it is, as the drawer does.
+// type to the agent directly. Popped out, the panel says where it is, as the drawer does. A
+// session on another Mac's runs in a terminal there, which stays in this window.
 
 import { useState } from 'react';
 import { terminalPutBack, terminalWindow } from '../../api';
+import { shortOf } from '../../devices';
 import { errorText } from '../../report';
 import { setDrawer, setSessionView, useDrawer, usePoppedTerminals, type SessionView } from '../../terminals';
 import type { TerminalGlance } from '../../types';
@@ -35,7 +37,7 @@ export function SessionViewSwitch({ sessionKey, home, view }: { sessionKey: stri
           {error}
         </span>
       )}
-      {view === 'terminal' && !away && (
+      {view === 'terminal' && !away && !shortOf(home.id) && (
         <button type="button" className="ca-termdrawer-act" aria-label="Pop it out" title="Pop its terminal out into a window of its own" onClick={() => void terminalWindow(sessionKey, home.id, true).catch((e: unknown) => setError(errorText(e)))}>
           <Icon name="picture-in-picture-on" size={14} />
         </button>

@@ -172,7 +172,8 @@ pub struct TerminalInput {
     pub force: bool,
 }
 
-/// `terminal-open`: a new shell under the session, at `size` when the device says one.
+/// `terminal-open`: a new shell under the session, at `size` when the device says one, with
+/// `cell` from a Mac's window (`terminal::Cell`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct TerminalOpen {
@@ -180,9 +181,12 @@ pub struct TerminalOpen {
     pub key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<crate::terminal::Size>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cell: Option<crate::terminal::Cell>,
 }
 
-/// `terminal-resize`: the terminal `id` under the session, at `size`.
+/// `terminal-resize`: the terminal `id` under the session, at `size`, with `cell` from a Mac's
+/// window (`terminal::Cell`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct TerminalResize {
@@ -190,6 +194,29 @@ pub struct TerminalResize {
     pub key: String,
     pub id: String,
     pub size: crate::terminal::Size,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cell: Option<crate::terminal::Cell>,
+}
+
+/// `terminal-read`: the terminal `id` under the session, as text: what's selected, or `all` it
+/// holds.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct TerminalRead {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    pub id: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub all: bool,
+}
+
+/// `terminal-close`: the terminal `id` under the session.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct TerminalClose {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    pub id: String,
 }
 
 /// `session-model`: the model, as its account's list names it (`opus`, `haiku[1m]`).

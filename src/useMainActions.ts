@@ -32,7 +32,7 @@ import { bare } from './platform';
 import { notReviewedWords, reviewedWords } from './prDraft';
 import { errorText, type Report } from './report';
 import { itemPrimaryHolds, todoAgent, todoPrompt, type TodoItem, type useTodoStore } from './todos';
-import type { Board, Lane, Pr, PrItem, Session, Todo } from './types';
+import type { Board, DevicesView, Lane, Pr, PrItem, Session, Todo } from './types';
 import type { Drill } from './ui/MainPanel';
 import type { useMergeDone } from './ui/MergeDone';
 import type { PrRowItem } from './ui/PrsView';
@@ -175,6 +175,8 @@ export function useMainBasicActions(deps: BasicActionsDeps) {
 
 export interface MainActionsDeps {
   board: Board | null;
+  /** Your other devices, whose sessions' menus open terminals there (`DeviceView.terminals`). */
+  devices: DevicesView | null;
   prefs: ReturnType<typeof useMainPrefs>;
   lists: ReturnType<typeof useBoardLists>;
   boards: ReturnType<typeof useBoards>;
@@ -224,6 +226,7 @@ export interface MainActionsDeps {
 export function useMainActions(deps: MainActionsDeps) {
   const {
     board,
+    devices,
     prefs,
     lists,
     boards,
@@ -347,6 +350,7 @@ export function useMainActions(deps: MainActionsDeps) {
     view,
     open,
     board,
+    devices,
     editors,
     newSession,
     todoItems: todoItemsRef,

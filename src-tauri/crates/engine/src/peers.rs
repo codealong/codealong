@@ -1629,7 +1629,14 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Out, running: &Arc<At
             return;
         }
         // Another Mac's replies aren't shown here yet: its panel reads the conversation.
-        Msg::Stream(_) | Msg::Terminal(_) => return,
+        Msg::Stream(_) => return,
+        // A terminal there that a window here shows (remote_terminals.rs).
+        Msg::Terminal(frame) => {
+            if Inner::is_linked(&inner.lock(), key) {
+                crate::remote_terminals::frame(short_of(key), frame);
+            }
+            return;
+        }
         // A side conversation asked about here, of a session there.
         Msg::Side(mut side) => {
             let linked = Inner::is_linked(&inner.lock(), key);
@@ -2320,7 +2327,7 @@ mod tests {
         until("what changed", || phone.terminal_screen(&d.short, "t-1").is_some_and(|s| s.text() == ["Continue? [y/N]", "y", "Restoring…"]));
 
         // Typing acts as you, so it needs remote control there.
-        let enter = codealong_peer::terminal::Input::Key { code: "Enter".into(), text: None, mods: Default::default() };
+        let enter = codealong_peer::terminal::Input::Key { code: "Enter".into(), text: None, unshifted: None, mods: Default::default(), action: Default::default() };
         let typed = phone.terminal_input(&d.short, "claude:claude:s2", "t-1", vec![enter.clone()], None, false);
         assert!(typed.unwrap_err().contains("Remote control is off on Mini"));
         let on = DevicesCfg { remote_control: true, ..mac.peers.0.lock().cfg.clone() };
@@ -2345,6 +2352,67 @@ mod tests {
             mac.peers.0.forget(&mut st, &key).unwrap();
         }
         assert!(!mac.peers.0.lock().terminals.watched("t-1", Instant::now()));
+    }
+
+    /// Another of your Macs' windows use a terminal here as your phone does (remote_terminals.rs
+    /// there): its frames go on to the windows watching it, and typing into it, reading it, opening
+    /// and closing one need remote control here, from a Mac that says its command never asks for
+    /// them (`proto::MAC_TERMINALS`). One from before, which would pass on what an agent asked, is
+    /// told to update.
+    #[test]
+    fn another_macs_windows_watch_a_terminal_here_and_type_into_it() {
+        let mini = device("Mini", vec![lane("/Users/sam/app", vec![session("claude:claude:s2", Status::Needs)])]);
+        let book = device("Book", vec![]);
+        join(&book, &mini);
+        link(&book, &mini);
+        let short = short_of(&key_of(&mini)).to_string();
+        until("the Mini's hello", || book.peers.knows(&short, peerproto::MAC_TERMINALS) == Some(true));
+        assert!(book.peers.view().devices[0].terminals, "the windows show its sessions' terminals");
+
+        // A window on the Book shows the Mini's terminal t-1 (as listing and watching do there).
+        let id = peerfeed::remote_key(&short, "t-1");
+        let tab = codealong_peer::terminal::Tab { id: "t-1".into(), shell: "zsh".into(), running: true, ..Default::default() };
+        crate::remote_terminals::with_shown(|s| {
+            s.on_listed(&short, "claude:claude:s2", &[tab]);
+            assert!(s.on_watch(&id, "main", true, Instant::now()).unwrap().ask.is_some());
+        });
+        let watch = json!({ "key": "claude:claude:s2", "id": "t-1", "on": true });
+        book.peers.ask(&short, "terminal-watch", watch, Duration::from_secs(5)).unwrap();
+        mini.peers.terminal(&term_frame(1, true, &[(0, "$ make")]));
+        mini.peers.terminal(&term_frame(2, false, &[(1, "ok")]));
+        until("its screen on the Book", || {
+            crate::remote_terminals::with_shown(|s| s.kept(&id)).is_some_and(|f| {
+                let mut screen = codealong_peer::terminal::Screen::default();
+                screen.apply(f);
+                screen.text() == ["$ make", "ok", ""]
+            })
+        });
+
+        // Typing acts as you there, so it needs remote control on at the Mini.
+        let typed = json!({ "key": "claude:claude:s2", "id": "t-1", "inputs": [{ "kind": "mouse", "action": "down", "button": "left", "x": 4.0, "y": 8.0, "mods": {} }] });
+        let refused = book.peers.ask(&short, "terminal-input", typed.clone(), Duration::from_secs(5)).unwrap_err();
+        assert!(refused.contains("Remote control is off on Mini"), "{refused}");
+        let on = DevicesCfg { remote_control: true, ..mini.peers.0.lock().cfg.clone() };
+        mini.board.lock().unwrap().devices = on.clone();
+        mini.peers.configure(&on);
+        assert_eq!(book.peers.ask(&short, "terminal-input", typed, Duration::from_secs(5)).unwrap(), json!(true));
+        let (method, asked) = mini.asked.lock().unwrap().last().cloned().unwrap();
+        assert_eq!((method.as_str(), &asked["params"]["inputs"][0]["kind"], &asked["watching"]), ("terminal-input", &json!("mouse"), &json!(false)));
+
+        // A Mac from before says nothing of it: what it passes on may be an agent's there.
+        let secret = "00112233445566778899".to_string();
+        mini.peers.0.lock().codes.push((secret.clone(), now_ms() + LINK_CODE_FOR_MS));
+        let code = Ticket { key: mini.peers.0.me.get().unwrap().key, secret }.encode();
+        let older = codealong_peer::client::Client::new(mini.dir.with_extension("older"), SecretKey::generate(), "Studio".into(), "0.1.0".into(), peerproto::MAC, Box::new(|| {}));
+        assert_eq!(older.link_wire(&code, reconnect(&mini)).unwrap(), "Mini");
+        let d = older.devices().remove(0);
+        until("the Mini's hello", || older.knows_terminals(&d.short));
+        let before = mini.asked.lock().unwrap().len();
+        let refused = older.terminal_open(&d.short, "claude:claude:s2", None).unwrap_err();
+        assert!(refused.contains("Update Codealong on Studio to use Mini's terminals from there."), "{refused}");
+        assert_eq!(mini.asked.lock().unwrap().len(), before, "the Mini never ran it");
+        // Watching it still reads, as it did.
+        older.terminal_watch(&d.short, "claude:claude:s2", "t-1", true).unwrap();
     }
 
     #[test]

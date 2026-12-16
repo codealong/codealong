@@ -117,6 +117,7 @@ mod prlinks;
 pub mod pulse;
 mod providerflags;
 mod reconnect;
+pub mod remote_terminals;
 mod repos;
 mod rerequest;
 pub mod resets;

@@ -1787,6 +1787,9 @@ window.__TAURI_INTERNALS__ = {
     // colors, a table drawn with box characters, a wide character), a window showing it is sent
     // it whole, and what's typed is echoed on the prompt's line, as a shell would.
     if (cmd === 'terminal_open') return Promise.resolve(fakeTerminalOpen(args || {}));
+    // A session's terminals as its Mac lists them (remote_terminals.rs for another Mac's): those a
+    // check opened under it.
+    if (cmd === 'session_terminals') return Promise.resolve(((window.__terminals || {})[(args || {}).key]) || []);
     if (cmd === 'terminal_watch') {
       if ((args || {}).on) setTimeout(function () { fakeTerminalFrame((args || {}).id, true); }, 0);
       return Promise.resolve(null);
@@ -2411,7 +2414,9 @@ function previewTerminalWindow() {
   return previewTerminal;
 }
 function fakeTerminalOpen(args) {
-  var id = 'term-preview-' + ++fakeTermCount;
+  // One under a session on another Mac has that Mac's short id in front, as the engine names it.
+  var there = /^@[^:]+:/.exec(args.key || '');
+  var id = (there ? there[0] : '') + 'term-preview-' + ++fakeTermCount;
   var size = args.size || { cols: 100, rows: 14 };
   fakeTerms[id] = { id: id, cols: size.cols, rows: size.rows, typed: '', seq: 0, command: args.command || null };
   var glance = { id: id, session: args.key, title: '', shell: 'zsh', folder: args.folder || '/Users/me/projects/northwind-app', startedAt: Date.now(), running: true };
