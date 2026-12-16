@@ -366,7 +366,7 @@ pub fn yours_label(run: &Run) -> String {
 /// session that waits on your next message, or on your answer to a reply that asked you something,
 /// which the command is: one taking a turn keeps its turn's line, and one that asks you to allow
 /// something, holds its turn on a question or a message, is stuck, has stopped or failed stays as
-/// it is.
+/// it is, as does one sent something since you ran it, whose turn on that has ended.
 pub fn overlay_yours(s: &mut Session, now: i64) {
     let Some(run) = yours_going(&s.key, s.last_prompt_at, now) else { return };
     let excerpt = yours_label(&run);
@@ -1949,6 +1949,16 @@ mod tests {
             assert_eq!(shown(&s), shown(&other), "{:?} {:?}", other.status, other.excerpt);
         }
 
+        // Sent something since you ran it, it went on without it: what that turn ended with is
+        // yours to read, and answers its helper's session, though the command runs on (a server).
+        for went_on in [Session { last_prompt_at: 1_500, ..yours.clone() }, Session { status: Status::Idle, last_prompt_at: 1_500, ..yours.clone() }, Session { status: Status::Needs, asks: true, last_prompt_at: 1_500, ..yours.clone() }] {
+            let mut s = went_on.clone();
+            overlay_yours(&mut s, 2_000);
+            assert_eq!((s.status, s.status_since, s.excerpt.clone(), s.asks), (went_on.status, went_on.status_since, went_on.excerpt.clone(), went_on.asks));
+            assert_eq!(s.running.as_ref().map(|r| r.yours), Some(true), "its command still runs");
+            assert!(s.left_running() && s.unfinished() && !s.waits_in_background());
+        }
+
         // It ended, and its session is being told: it waits on it until the prompt comes.
         mark(&run.id, |r| r.telling_since = Some(5_000));
         let mut s = yours.clone();
@@ -2035,6 +2045,12 @@ mod tests {
         let mut s = yours.clone();
         overlay_input(&mut s, T + 2_000, asking);
         assert_eq!(s.status, Status::Unread, "no run laid over it");
+        // One that went on to another turn since: its command still needs you for the question.
+        let mut s = Session { last_prompt_at: T + 1_100, ..yours.clone() };
+        overlay_yours(&mut s, T + 2_000);
+        assert_eq!(s.status, Status::Unread);
+        overlay_input(&mut s, T + 2_000, asking);
+        assert_eq!((s.status, s.need()), (Status::Needs, Some(Need::Input)));
         // A newer run that works doesn't hide the older one's question; of two that ask, the
         // first to ask.
         let newer = Run { id: "run-test-input-newer".into(), own_terminal: Some("term-test-works".into()), allowed_at: T + 1_200, ..run.clone() };
