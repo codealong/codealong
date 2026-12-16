@@ -259,18 +259,29 @@ pub(super) fn make_as(text: String, author: Option<QueueAuthor>) -> HeldPrompt {
     HeldPrompt { id: format!("acp-q-{at}-{seq}"), at, text, author, bot_voice: false }
 }
 
+/// Puts `entry` in the place of `slot`, the queued message about the same thing it replaces
+/// (`supersede_key`), with the earlier of their two times: news of that thing has waited since
+/// then. The long wait (`steer/waited.rs` `LONG_WAIT_MS`) goes by it, and with the newer one's
+/// time a helper whose news came more often than that wait would have kept its news out of the
+/// turn for good. Returns `entry` as the queue lists it.
+fn replace_in_place(slot: &mut HeldPrompt, mut entry: HeldPrompt) -> QueuedMessage {
+    entry.at = entry.at.min(slot.at);
+    let wire = entry.to_wire();
+    *slot = entry;
+    wire
+}
+
 /// Restores a dequeued priority head (`entry`) back to the front of `priority_next`, preserving
 /// original FIFO order among priority entries (so `[A, B]` stays `[A, B]` instead of `[B, A]`),
 /// while still replacing an older entry about the same thing (`supersede_key`) in place.
 fn prepend_priority_entry_into(queue: &mut Vec<HeldPrompt>, entry: HeldPrompt) -> (QueuedMessage, Option<String>) {
-    let wire = entry.to_wire();
     if let Some(topic) = supersede_key(&entry) {
         if let Some(pos) = queue.iter().position(|m| supersede_key(m).as_deref() == Some(topic.as_str())) {
             let replaced_id = Some(queue[pos].id.clone());
-            queue[pos] = entry;
-            return (wire, replaced_id);
+            return (replace_in_place(&mut queue[pos], entry), replaced_id);
         }
     }
+    let wire = entry.to_wire();
     queue.insert(0, entry);
     (wire, None)
 }
@@ -282,7 +293,7 @@ fn prepend_priority_entry_into(queue: &mut Vec<HeldPrompt>, entry: HeldPrompt) -
 ///   steering anchors follow the replacement slot.
 /// - Other messages append at the back.
 fn enqueue_entry_into(queue: &mut Vec<HeldPrompt>, entry: HeldPrompt) -> (QueuedMessage, Option<String>) {
-    let wire = entry.to_wire();
+    let mut wire = entry.to_wire();
     let mut replaced_id = None;
     if is_user(&entry) {
         if let Some(pos) = queue.iter().position(|m| !is_user(m)) {
@@ -293,7 +304,7 @@ fn enqueue_entry_into(queue: &mut Vec<HeldPrompt>, entry: HeldPrompt) -> (Queued
     } else if let Some(topic) = supersede_key(&entry) {
         if let Some(pos) = queue.iter().position(|m| supersede_key(m).as_deref() == Some(topic.as_str())) {
             replaced_id = Some(queue[pos].id.clone());
-            queue[pos] = entry;
+            wire = replace_in_place(&mut queue[pos], entry);
             let mut idx = 0;
             queue.retain(|item| {
                 let keep = idx <= pos || supersede_key(item).as_deref() != Some(topic.as_str());
@@ -663,7 +674,7 @@ pub(super) fn normalize(queue: &mut Vec<HeldPrompt>) {
     for entry in std::mem::take(queue) {
         if let Some(topic) = supersede_key(&entry) {
             if let Some(&pos) = first_pos.get(&topic) {
-                out[pos] = entry;
+                replace_in_place(&mut out[pos], entry);
                 continue;
             }
             first_pos.insert(topic, out.len());
@@ -2135,6 +2146,33 @@ mod tests {
         restored.push(latest.clone());
         normalize(&mut restored);
         assert_eq!(restored.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), [latest.id, b_id]);
+    }
+
+    /// News that takes older news's place keeps the time the older was queued, which the long wait
+    /// (`steer/waited.rs`) goes by: with its own, news of a helper that came every few minutes would
+    /// never have waited long enough to go into the turn.
+    #[test]
+    fn news_that_takes_older_news_place_keeps_when_that_was_queued() {
+        use crate::helpers::{words, News, Note};
+        let note = |news: News| Note { helper: "codex:codex:helper-a".into(), title: "Check staging".into(), news };
+        let queued = |news: News, at: i64| HeldPrompt { at, ..make_as(crate::send::by_codealong(&words(&[note(news)])), Some(QueueAuthor::Codealong)) };
+        let asks = || News::OnUser(Some("Asks you · Which color?".into()));
+
+        let mut queue = Vec::new();
+        enqueue_entry_into(&mut queue, queued(asks(), 1_000));
+        let (wire, replaced) = enqueue_entry_into(&mut queue, queued(News::Ended, 200_000));
+        assert!(replaced.is_some());
+        assert_eq!((queue.len(), queue[0].at, wire.at), (1, 1_000, 1_000));
+        assert!(queue[0].text.contains("ended its turn"), "{}", queue[0].text);
+
+        // Put back ahead of what goes next, and in a queue restored with copies, the same.
+        let mut next = vec![queued(asks(), 300_000)];
+        let (wire, _) = prepend_priority_entry_into(&mut next, queued(News::Ended, 2_000));
+        assert_eq!((next.len(), next[0].at, wire.at), (1, 2_000, 2_000));
+        let mut restored = vec![queued(asks(), 3_000), queued(News::Ended, 400_000)];
+        normalize(&mut restored);
+        assert_eq!((restored.len(), restored[0].at), (1, 3_000));
+        assert!(restored[0].text.contains("ended its turn"), "{}", restored[0].text);
     }
 
     #[test]

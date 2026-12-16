@@ -1230,7 +1230,8 @@ running turn and leaves the rest waiting; an OpenCode session's wait for the tur
 There, a long turn doesn't keep Codealong's messages and other agents' from its agent until it ends:
 once one of them has waited five minutes and the turn is still running, all of theirs that wait go
 into it, oldest first, each as Send now would put it in, and the next that comes waits its own five
-minutes. Yours wait for the turn's end however long it runs, since you queued them and can send
+minutes. A newer review or helper's news that takes an older one's place takes its wait too, so news
+that keeps coming more often than that still goes in. Yours wait for the turn's end however long it runs, since you queued them and can send
 them now yourself. None goes while the session waits on you to allow a call or answer a question,
 nor once you've picked a model or effort for after the turn (they go after it, at the turn's end).
 One its agent won't take into the turn (Codex takes none into a turn that compacts or reviews)
