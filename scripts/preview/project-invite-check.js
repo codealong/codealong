@@ -32,14 +32,19 @@
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, 'Sam');
   box.dispatchEvent(new Event('input', {bubbles: true}));
   var start = await waitFor(function () { return q('.ca-team-start button[type=submit]:enabled'); });
-  var optionsShown = all('.ca-team-start input[type=checkbox]');
-  check('linked computers on for new teams', optionsShown.length === 2 && optionsShown[0].checked);
-  var offline = optionsShown[1];
+  function option(text) {
+    return all('.ca-team-start label').find(function (label) { return label.textContent.includes(text); }).querySelector('input');
+  }
+  var sessions = option('Share project sessions');
+  check('setup explains agent access before sharing by default', sessions.checked && q('.ca-team-start').textContent.includes('their agents'));
+  sessions.click();
+  check('linked computers on for new teams', option('Include my linked computers').checked);
+  var offline = option('Keep shared work available offline');
   check('new teams default to keeping shared work', offline.checked);
   offline.click();
   start.click();
   var person = await waitFor(function () { return button('Invite person'); });
-  check('start passes linking choice without publishing', changes[0].change.computers && !v.options.activity);
+  check('start passes linking choice without publishing', changes[0].change.computers && changes[0].change.sessions === false && !v.options.activity);
   button('Computers').click();
   await waitFor('#ca-team-options-computers:not([hidden])');
   check('existing host can manage computer inclusion before the first invitation', all('.ca-team label').some(function (l) { return l.textContent.includes('Include my linked computers'); }));
@@ -53,6 +58,7 @@
   check('read only by default', changes[1].change.comment === false);
   button('Sharing').click();
   await waitFor('#ca-team-options-sharing:not([hidden])');
+  check('existing teams see agent access before publishing', q('#ca-team-options-sharing').textContent.includes('Their agents'));
   var activity = all('.ca-team label').find(function (el) { return el.textContent.includes('Repositories'); });
   activity.querySelector('input').click();
   var preview = await waitFor(function () { return button('Preview sharing'); });
