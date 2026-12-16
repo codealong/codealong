@@ -115,6 +115,17 @@ describe('what the Schedules view lists and selects', () => {
     expect([w.current.scheduleSessionShown?.session.key, w.current.scheduleRow]).toEqual([before.key, null]);
   });
 
+  it('keeps a session picked in the first schedule’s panel shown when another order puts another first', async () => {
+    const soon = (x: ScheduleItem, inMinutes: number) => ({ ...x, nextAt: fx.NOW + inMinutes * 60_000 });
+    const w = await mount({ board: fx.board({ lanes: [app, site], schedules: [soon(triage, 60), soon(digest, 120)] }) });
+    act(() => w.current.setScheduleId(null));
+    expect(w.current.selectedSchedule?.id).toBe('Triage');
+    act(() => w.current.showSessionHere(today.key));
+    // Triage ran, and Digest comes next now.
+    w.rerender(has({ board: fx.board({ lanes: [app, site], schedules: [soon(triage, 24 * 60), soon(digest, 120)] }) }));
+    expect([w.current.selectedSchedule?.id, w.current.scheduleSessionShown?.session.key]).toEqual(['Triage', today.key]);
+  });
+
   it('says a session’s title where the views list it, including hydrated archived targets in allHomes', async () => {
     const wNone = await mount({ homes: sessionHomes([site]), allHomes: sessionHomes([site]) });
     const wArchived = await mount({ homes: sessionHomes([site]), allHomes: sessionHomes([app, site]) });

@@ -2620,8 +2620,9 @@ on), as a PR's or a todo's panel has theirs: chips under its header, or with its
 chevron beside its switch, kept for every schedule), each under its worktree with what it's doing.
 Listed are the latest run's and any other still at work or waiting on you, with the rest, archived
 ones too, a click away (List N more). Resting the pointer on one shows it in the peek; a click
-shows its own panel in place of the schedule's, with the way back; a double-click opens it where
-it lives, and its right-click menu is a session's. Beside their label a tick for
+shows its own panel in place of the schedule's, with the way back; with its details open, a
+double-click on one's row (or its arrow) opens it where it lives; and its right-click menu is a
+session's. Beside their label a tick for
 each run, the oldest first, says at a glance how it's been going: grey for one that went as it
 should (started, sent, went on, ran), hollow for one that did nothing (skipped, missed), amber for
 one waiting for its session, red for one that failed. Under it the latest six are a line each, the

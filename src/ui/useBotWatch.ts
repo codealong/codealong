@@ -46,6 +46,8 @@ export function useBotWatch(bot: BotItem | null, board: Board, draft: Bot, setDr
     value,
     choices,
     pick,
+    /** Saved, it would keep watch over something other than it does now. */
+    changed: value !== watchValue(was),
     /** Has the bot saved as `id` keep watch over what was picked. */
     apply: (id: string) => keepWatch(id, was, value),
   };
