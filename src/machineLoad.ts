@@ -1,12 +1,13 @@
-// How busy a machine is, as it reads itself (the engine's load.rs): its words for the windows,
-// and the other machine the quick panel offers when the one a start goes to is strained. A
+// How busy a machine is, as it reads itself (the engine's load.rs): its words and bars for the
+// windows, how full its disk is, and the other machine the quick panel offers when the one a start
+// goes to is strained. A
 // strained machine starts a session as slowly as it does everything else, so a calm one that has
 // the same repo is offered, on one key, never switched to by itself: the worktree you picked, its
 // changes and its terminal are where they are.
 
 import { shortOf } from './devices';
 import { repoKey } from './quick';
-import type { DeviceView, Lane, Load, LoadLevel } from './types';
+import type { DeviceView, Disk, Lane, Load, LoadLevel } from './types';
 
 /** Takes the machine the quick panel offers (`calmerMachine`), with the start's repo there. */
 export const CALMER_CHORD = 'Shift+Cmd+D';
@@ -14,8 +15,14 @@ export const CALMER_CHORD = 'Shift+Cmd+D';
 export const LOAD_WORDS: Record<LoadLevel, string> = { calm: 'Calm', busy: 'Busy', strained: 'Strained' };
 
 /** What a load's level means, for the card on its tag (LoadTag.tsx), as far as it was measured:
- *  a machine whose OS keeps no load average (Windows) goes by its memory alone. */
+ *  a machine whose OS keeps no load average (Windows) goes by its memory alone. Then its disk,
+ *  once it's getting full. */
 export function loadSays(l: Load): string {
+  const disk = l.disk?.level === 'strained' ? ' Its disk is almost full: a build or a session writing there may fail.' : l.disk?.level === 'busy' ? ' Its disk is getting full.' : '';
+  return levelSays(l) + disk;
+}
+
+function levelSays(l: Load): string {
   if (l.perCpu === null) {
     if (l.level === 'calm') return 'Memory enough. Windows keeps no load average, so how busy its CPUs are isn’t known.';
     return l.level === 'busy' ? 'Memory is getting short. Windows keeps no load average, so its CPUs aren’t counted.' : 'Memory is critical: everything on it waits, a new session too.';
@@ -24,19 +31,95 @@ export function loadSays(l: Load): string {
   return l.level === 'busy' ? 'Every CPU has work, or memory is getting short, but it keeps up.' : 'Far more work than its CPUs can do, or memory critical: everything on it waits, a new session too.';
 }
 
-/** A load's CPUs and memory, each in words, for the card's rows. */
-export function loadRows(l: Load): { cpu: string; memory: string } {
-  const cpu = l.perCpu === null ? `${l.cpus} CPUs; Windows keeps no load average` : `${l.perCpu} per CPU over five minutes, ${l.cpus} CPUs`;
-  const memory = l.memoryFree === null ? (l.memoryShort ? 'Getting short' : 'Not read') : `${l.memoryFree}% free${l.memoryShort ? ', getting short' : ''}`;
-  return { cpu, memory };
+/** What the card on a load's tag is headed with: its level, or its disk when that's almost full
+ *  and the machine otherwise isn't strained. */
+export function loadHead(l: Load, name: string): string {
+  if (l.level !== 'strained' && l.disk?.level === 'strained') return `${name}’s disk is almost full`;
+  return `${name} is ${l.level}`;
 }
 
-/** A load's numbers, for a tooltip: "load 27 per CPU of 10, 40% of memory free". */
+/** What the usage bar's tag says in words, when it says any: that this machine is strained, or
+ *  that its disk is almost full. Otherwise it's an icon alone, which opens the same card. */
+export function loadAlert(l: Load): string | null {
+  if (l.level === 'strained') return 'Machine strained';
+  return l.disk?.level === 'strained' ? 'Disk almost full' : null;
+}
+
+/** The higher of a load's level and its disk's: what the usage bar's tag is colored by. */
+export function loadWorst(l: Load): LoadLevel {
+  const disk = l.disk?.level ?? 'calm';
+  return LEVELS.indexOf(disk) > LEVELS.indexOf(l.level) ? disk : l.level;
+}
+
+const LEVELS: readonly LoadLevel[] = ['calm', 'busy', 'strained'];
+
+/** One of a load's bars on its card: how full its CPUs, memory or disk are. */
+export interface LoadMeter {
+  key: 'cpu' | 'memory' | 'disk';
+  label: string;
+  /** How much of the bar is filled, 0 to 100; null for one that wasn't measured, which has
+   *  words alone. */
+  fill: number | null;
+  /** Beside the bar: "40%", or "42×" for CPUs asked for more than they can do. */
+  value: string;
+  /** Under it, in plain words: "All 10 busy, 41 more tasks waiting for each". */
+  detail: string;
+  level: LoadLevel;
+}
+
+/** A load's CPUs, memory and disk as bars, each full as far as that one is: what a load average
+ *  per CPU says is put as how many CPUs are busy and how many tasks wait for each. */
+export function loadMeters(l: Load): LoadMeter[] {
+  const meters = [cpuMeter(l), memoryMeter(l)];
+  if (l.disk) meters.push(diskMeter(l.disk));
+  return meters;
+}
+
+function cpuMeter(l: Load): LoadMeter {
+  const level = l.cpuLevel ?? l.level;
+  const p = l.perCpu;
+  if (p === null) return { key: 'cpu', label: 'CPUs', fill: null, value: '', detail: `${l.cpus} CPUs; Windows keeps no load average`, level: 'calm' };
+  if (p < 1) {
+    const busy = Math.round(p * l.cpus);
+    const detail = busy === 0 ? `Next to nothing on its ${l.cpus} CPUs` : `About ${busy} of its ${l.cpus} CPUs busy`;
+    return { key: 'cpu', label: 'CPUs', fill: p * 100, value: `${Math.round(p * 100)}%`, detail, level };
+  }
+  // Its load per CPU is a tenth under 2 and whole from there (load.rs `rounded`).
+  const waiting = Math.round((p - 1) * 10) / 10;
+  const detail = p < 2 ? `All ${l.cpus} busy, some work waiting its turn` : `All ${l.cpus} busy, ${waiting} more ${waiting === 1 ? 'task' : 'tasks'} waiting for each`;
+  return { key: 'cpu', label: 'CPUs', fill: 100, value: `${p}×`, detail, level };
+}
+
+function memoryMeter(l: Load): LoadMeter {
+  // A machine of an older build sends no level of its own for memory: short is busy.
+  const level = l.memoryLevel ?? (l.memoryShort ? 'busy' : 'calm');
+  const says = level === 'strained' ? 'critical' : level === 'busy' || l.memoryShort ? 'getting short' : 'enough';
+  if (l.memoryFree === null) return { key: 'memory', label: 'Memory', fill: null, value: '', detail: l.memoryShort ? 'Getting short' : 'Not read', level };
+  return { key: 'memory', label: 'Memory', fill: 100 - l.memoryFree, value: `${100 - l.memoryFree}%`, detail: `${l.memoryFree}% free, ${says}`, level };
+}
+
+function diskMeter(d: Disk): LoadMeter {
+  const used = d.size > 0 ? Math.max(0, Math.min(100, ((d.size - d.free) / d.size) * 100)) : 0;
+  const says = d.level === 'strained' ? ', almost full' : d.level === 'busy' ? ', getting full' : '';
+  return { key: 'disk', label: 'Disk', fill: used, value: `${Math.round(used)}%`, detail: `${diskBytes(d.free)} free of ${diskBytes(d.size)}${says}`, level: d.level };
+}
+
+/** A disk's bytes as Finder counts them, in thousands: "8.3 GB", "120 GB", "1.2 TB". */
+export function diskBytes(bytes: number): string {
+  const gb = bytes / 1e9;
+  if (gb >= 1000) return `${(gb / 1000).toFixed(1)} TB`;
+  if (gb >= 10) return `${Math.round(gb)} GB`;
+  return `${gb.toFixed(1)} GB`;
+}
+
+/** A load's numbers, for a tooltip: "load 27 per CPU of 10, 40% of memory free, 120 GB of disk
+ *  free". */
 export function loadNumbers(l: Load): string {
   const parts: string[] = [];
   if (l.perCpu !== null) parts.push(`load ${l.perCpu} per CPU of ${l.cpus}`);
   if (l.memoryFree !== null) parts.push(`${l.memoryFree}% of memory free`);
   if (l.memoryShort) parts.push('memory getting short');
+  if (l.disk) parts.push(`${diskBytes(l.disk.free)} of disk free${l.disk.level === 'strained' ? ', almost full' : ''}`);
   return parts.join(', ');
 }
 

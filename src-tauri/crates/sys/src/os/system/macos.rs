@@ -20,6 +20,7 @@ pub fn system() -> System {
     // SAFETY: getloadavg fills at most three doubles.
     unsafe { libc::getloadavg(load.as_mut_ptr(), 3) };
     let swap: Option<libc::xsw_usage> = sysctl("vm.swapusage");
+    let disk = disk_space(&crate::util::home());
     System {
         load,
         cpus: sysctl::<i32>("hw.ncpu").unwrap_or(0).max(0) as u32,
@@ -29,7 +30,25 @@ pub fn system() -> System {
         swap_total: swap.map_or(0, |s| s.xsu_total),
         swap_used: swap.map_or(0, |s| s.xsu_used),
         pressure: sysctl::<i32>("kern.memorystatus_vm_pressure_level").and_then(super::Pressure::of_level),
+        disk_free: disk.map(|d| d.0),
+        disk_size: disk.map(|d| d.1),
     }
+}
+
+/// The room on the disk `path` is on: what's free for you to write (`f_bavail`, which leaves out
+/// what APFS could purge, so a little less than Finder's Available) and its size, in bytes.
+/// `statfs`, whose counts are 64-bit on macOS where `statvfs`'s are 32.
+pub fn disk_space(path: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: statfs reads the NUL-ended path and fills the struct it's given.
+    let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c.as_ptr(), &mut fs) } != 0 {
+        return None;
+    }
+    let unit = fs.f_bsize as u64;
+    let size = fs.f_blocks.saturating_mul(unit);
+    (size > 0).then(|| (fs.f_bavail.saturating_mul(unit), size))
 }
 
 /// What a process of yours holds of memory, compressed and swapped included: Activity

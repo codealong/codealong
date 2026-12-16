@@ -708,7 +708,16 @@ pub fn board(now: i64) -> Board {
     board.usage = usage(&c);
     board.github_polled = true;
     board.github_current = prs.keys().map(|slug| (slug.clone(), Some(c.ago(2)))).collect();
-    board.load = Some(Load { level: LoadLevel::Calm, per_cpu: Some(0.4), cpus: 10, memory_free: Some(46), memory_short: false });
+    board.load = Some(Load {
+        level: LoadLevel::Calm,
+        per_cpu: Some(0.4),
+        cpus: 10,
+        memory_free: Some(46),
+        memory_short: false,
+        cpu_level: Some(LoadLevel::Calm),
+        memory_level: Some(LoadLevel::Calm),
+        disk: Some(Disk { free: 310_000_000_000, size: 994_662_584_320, level: LoadLevel::Calm }),
+    });
     board.when_limited = cfg.limits.when_hit;
     board.nudge_about = cfg.pull_requests.nudge_about;
     board.reviews = cfg.reviews.clone();

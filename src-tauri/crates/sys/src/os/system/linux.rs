@@ -13,6 +13,7 @@ pub fn system() -> System {
     let memory = kb("MemTotal").unwrap_or(0) * 1024;
     let available = kb("MemAvailable").map(|a| a * 1024);
     let (swap_total, swap_free) = (kb("SwapTotal").unwrap_or(0) * 1024, kb("SwapFree").unwrap_or(0) * 1024);
+    let disk = disk_space(&crate::util::home());
     System {
         load,
         cpus: std::thread::available_parallelism().map_or(0, |n| n.get() as u32),
@@ -22,7 +23,24 @@ pub fn system() -> System {
         swap_total,
         swap_used: swap_total.saturating_sub(swap_free),
         pressure: None,
+        disk_free: disk.map(|d| d.0),
+        disk_size: disk.map(|d| d.1),
     }
+}
+
+/// The room on the disk `path` is on: what's free for you to write (`f_bavail`, without what's
+/// kept for root) and its size, in bytes. `statvfs`, whose counts are 64-bit there.
+pub fn disk_space(path: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: statvfs reads the NUL-ended path and fills the struct it's given.
+    let mut fs: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut fs) } != 0 {
+        return None;
+    }
+    let unit = fs.f_frsize as u64;
+    let size = (fs.f_blocks as u64).saturating_mul(unit);
+    (size > 0).then(|| ((fs.f_bavail as u64).saturating_mul(unit), size))
 }
 
 /// A `Name: <n> kB` line of `/proc/meminfo` or `/proc/<pid>/status`, in kB.

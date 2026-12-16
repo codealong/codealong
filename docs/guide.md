@@ -7137,11 +7137,19 @@ work, or memory is getting short) or strained (four threads or more for each CPU
 them waiting, or memory critical), with a little slack between the levels so a machine near a line doesn't change
 at each reading. Windows keeps no load average, so a Windows machine goes by its memory alone. The
 quick panel's machine menu (⌘D) says each machine's word, this one's too, with its numbers on
-hover, and so does each linked machine's card in Settings › Devices while it's connected; the
-usage bar says *Machine strained* while this one is. Resting the pointer on that, or a Tab to it,
-opens a card: what the level means (as far as it was measured: on Windows, memory alone), the load
-per CPU and how much memory is free, and how busy each of your other machines is (or that it's
-away), with the quick panel's key for a calm one when there is one. When the machine a start goes to is strained
+hover, and so does each linked machine's card in Settings › Devices while it's connected. With it
+goes how much room the disk your home is on has: getting full once what's free is under 10% of it
+or 50 GB, whichever is less, and almost full under 5% or 20 GB, coming back a level once a quarter
+more is free. A full disk doesn't slow a machine, so it isn't part of the word, which is how
+quickly something started there gets going; it stops what writes there instead. The usage bar
+ends with a gauge for this machine, amber while it's busy or its disk getting full, which says
+*Machine strained* while it is, and *Disk almost full* while that is. Resting the pointer on it, or
+a Tab to it, opens a card: what the level means (as far as it was measured: on Windows, memory
+alone), a bar each for its CPUs, memory and disk, colored by its own level, with what it is in
+plain words under it (*About 4 of its 10 CPUs busy*; at a load of 42 per CPU, *42×* and *All 10
+busy, 41 more tasks waiting for each*; *50% free, getting short*; *120 GB free of 995 GB*),
+and how busy each of your other machines is (or that it's away), with the quick panel's key for a
+calm one when there is one. When the machine a start goes to is strained
 and another that's calm has a checkout of the same GitHub repo (whatever each calls it, a renamed
 repo too; a folder with no GitHub repo by its project and name), or for a general chat any calm
 machine, the quick panel says so above its menus, and ⇧⌘D, or the note's button, switches the
@@ -7150,8 +7158,9 @@ switches by itself: the worktree you picked, its changes and its terminal are on
 picked. A machine whose remote control is off isn't offered, nor a busy one, which would only trade
 one wait for another, nor anything while the prompt starts with a skill's `/name`, which another
 machine would take as words. A machine just reconnected says its load once its first feed has come. `codealong devices` says each machine's
-load, this one's on its first line, and `--json` has the numbers, for an agent choosing where to
-start a helper. Machines on builds before this don't say theirs.
+load and disk, this one's on its first line, and `--json` has the numbers, for an agent choosing
+where to start a helper. Machines on builds before this don't say theirs, and machines on builds
+from before the disk was read say nothing of it.
 
 ## For agents
 

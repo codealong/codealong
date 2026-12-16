@@ -1,14 +1,15 @@
 //! How busy this machine is, read every half a minute for the board (`Board::load`) and for your
 //! other machines (`DeviceInfo::load`, peers.rs). The windows show it where you pick a machine to
 //! start a session on, and the quick panel offers a calm machine when the one a start goes to is
-//! strained (src/machineLoad.ts).
+//! strained (src/machineLoad.ts). How much room its disk has goes with it, in a level of its own.
 //!
-//! A reading is a few system calls (os::system: the load average and a few sysctls), no process.
-//! It's put in a word, calm, busy or strained, with some slack between the levels so that a machine
-//! near a line doesn't flip at each reading, and its numbers are rounded, so the board, and the
-//! feeds that follow it, change only when they move: under a steady load, every few minutes.
+//! A reading is a few system calls (os::system: the load average, a few sysctls and the disk's
+//! `statfs`), no process. It's put in a word, calm, busy or strained, with some slack between the
+//! levels so that a machine near a line doesn't flip at each reading, and its numbers are rounded,
+//! so the board, and the feeds that follow it, change only when they move: under a steady load,
+//! every few minutes.
 
-use codealong_peer::model::{Load, LoadLevel};
+use codealong_peer::model::{Disk, Load, LoadLevel};
 
 use crate::os::system::{Pressure, System};
 
@@ -32,12 +33,21 @@ const FREE_BUSY: u32 = 20;
 const FREE_STRAINED: u32 = 10;
 const FREE_SLACK: u32 = 5;
 
-/// The levels the CPUs and memory each put the machine at on the reading before: each comes back
-/// down only past its own slack.
+/// What's free on the disk, in percent of its size and in GB, at or under which it's getting full
+/// (busy) and almost full (strained): whichever of the two is less, so that a big disk isn't
+/// called full with a hundred GB to spare, nor a small one only once it has a few left. It comes
+/// back down a level once a quarter more than its line is free.
+const DISK_BUSY: (u64, u64) = (10, 50);
+const DISK_STRAINED: (u64, u64) = (5, 20);
+const GB: u64 = 1_000_000_000;
+
+/// The levels the CPUs, memory and disk each put the machine at on the reading before: each comes
+/// back down only past its own slack.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Was {
     cpu: Option<LoadLevel>,
     memory: Option<LoadLevel>,
+    disk: Option<LoadLevel>,
 }
 
 /// This machine's load, as last read.
@@ -92,8 +102,21 @@ pub fn load_of(s: &System, was: Was) -> Option<(Load, Was)> {
         Some(p) => p != Pressure::Normal,
         None => memory.is_some_and(|m| m >= LoadLevel::Busy),
     };
-    let load = Load { level, per_cpu: per_cpu.map(rounded), cpus: s.cpus, memory_free: s.free_percent.map(|f| (f + 2) / 5 * 5), memory_short };
-    Some((load, Was { cpu, memory }))
+    let disk = match (s.disk_free, s.disk_size) {
+        (Some(free), Some(size)) if size > 0 => Some(Disk { free: two_figures(free), size, level: disk_level(free, size, was.disk) }),
+        _ => None,
+    };
+    let load = Load {
+        level,
+        per_cpu: per_cpu.map(rounded),
+        cpus: s.cpus,
+        memory_free: s.free_percent.map(|f| (f + 2) / 5 * 5),
+        memory_short,
+        cpu_level: cpu,
+        memory_level: memory,
+        disk: disk.clone(),
+    };
+    Some((load, Was { cpu, memory, disk: disk.map(|d| d.level) }))
 }
 
 /// The level the load per CPU puts a machine at. Going down waits for it to fall a little under
@@ -125,7 +148,46 @@ fn memory_level(s: &System, was: Option<LoadLevel>) -> Option<LoadLevel> {
     })
 }
 
-/// A load in words, for the command: `strained: 27 per CPU of 10, 40% of memory free`.
+/// The level what's free on a disk of `size` puts it at. Going down waits for a quarter more than
+/// the line it crossed going up to be free.
+fn disk_level(free: u64, size: u64, was: Option<LoadLevel>) -> LoadLevel {
+    let line = |(percent, gb): (u64, u64)| (size / 100 * percent).min(gb * GB);
+    let (busy, strained) = (line(DISK_BUSY), line(DISK_STRAINED));
+    let slack = |l: u64| l + l / 4;
+    let was = was.unwrap_or(LoadLevel::Calm);
+    if free <= strained || (was == LoadLevel::Strained && free <= slack(strained)) {
+        LoadLevel::Strained
+    } else if free <= busy || (was >= LoadLevel::Busy && free <= slack(busy)) {
+        LoadLevel::Busy
+    } else {
+        LoadLevel::Calm
+    }
+}
+
+/// A count to its first two figures (123 GB is 120 GB, 8.34 GB is 8.3 GB), so what's free on a disk
+/// that builds write to and clean changes only when it moves.
+fn two_figures(n: u64) -> u64 {
+    let mut unit = 1u64;
+    while n / unit >= 100 {
+        unit *= 10;
+    }
+    (n + unit / 2) / unit * unit
+}
+
+/// A disk's bytes as the command says them: in GB, to a tenth under 10, and in TB from a thousand.
+fn gb_words(bytes: u64) -> String {
+    let gb = bytes as f64 / GB as f64;
+    if gb >= 1000.0 {
+        format!("{:.1} TB", gb / 1000.0)
+    } else if gb >= 10.0 {
+        format!("{gb:.0} GB")
+    } else {
+        format!("{gb:.1} GB")
+    }
+}
+
+/// A load in words, for the command: `strained: 27 per CPU of 10, 40% of memory free, 120 GB of
+/// 995 GB disk free`.
 pub fn words(l: &Load) -> String {
     let level = match l.level {
         LoadLevel::Calm => "calm",
@@ -141,6 +203,14 @@ pub fn words(l: &Load) -> String {
     }
     if l.memory_short {
         parts.push("memory getting short".into());
+    }
+    if let Some(d) = &l.disk {
+        parts.push(format!("{} of {} disk free", gb_words(d.free), gb_words(d.size)));
+        match d.level {
+            LoadLevel::Calm => {}
+            LoadLevel::Busy => parts.push("disk getting full".into()),
+            LoadLevel::Strained => parts.push("disk almost full".into()),
+        }
     }
     if parts.is_empty() {
         level.into()
@@ -259,8 +329,70 @@ mod tests {
         let _on = AsIf::new(Os::MacOs);
         let l = read(&machine(270.0, 10, Some(38), Some(Pressure::Warn)), Was::default());
         assert_eq!(words(&l), "strained: 27 per CPU of 10, 40% of memory free, memory getting short");
-        let windows = Load { level: LoadLevel::Calm, per_cpu: None, cpus: 8, memory_free: None, memory_short: false };
+        let windows = Load { level: LoadLevel::Calm, per_cpu: None, cpus: 8, memory_free: None, memory_short: false, cpu_level: None, memory_level: None, disk: None };
         assert_eq!(words(&windows), "calm");
+        let full = with_disk(machine(2.0, 10, Some(60), Some(Pressure::Normal)), 8_340_000_000, 994_660_000_000);
+        assert_eq!(words(&read(&full, Was::default())), "calm: 0.2 per CPU of 10, 60% of memory free, 8.3 GB of 995 GB disk free, disk almost full");
+        let roomy = with_disk(machine(2.0, 10, None, None), 1_234_000_000_000, 2_000_000_000_000);
+        assert_eq!(words(&read(&roomy, Was::default())), "calm: 0.2 per CPU of 10, 1.2 TB of 2.0 TB disk free");
+    }
+
+    fn with_disk(s: System, free: u64, size: u64) -> System {
+        System { disk_free: Some(free), disk_size: Some(size), ..s }
+    }
+
+    fn disk_at(free_gb: f64, size_gb: u64, was: Option<LoadLevel>) -> LoadLevel {
+        let s = with_disk(machine(2.0, 10, Some(60), Some(Pressure::Normal)), (free_gb * GB as f64) as u64, size_gb * GB);
+        read(&s, Was { disk: was, ..Was::default() }).disk.unwrap().level
+    }
+
+    #[test]
+    fn a_disk_is_full_by_what_is_free_on_it_for_its_size() {
+        let _on = AsIf::new(Os::MacOs);
+        // A 1 TB disk: getting full at 50 GB free, almost full at 20.
+        assert_eq!(disk_at(120.0, 1000, None), LoadLevel::Calm);
+        assert_eq!(disk_at(45.0, 1000, None), LoadLevel::Busy);
+        assert_eq!(disk_at(12.0, 1000, None), LoadLevel::Strained);
+        // A small one goes by its share: 10% and 5% of 256 GB are under 50 and 20 GB.
+        assert_eq!(disk_at(30.0, 256, None), LoadLevel::Calm);
+        assert_eq!(disk_at(20.0, 256, None), LoadLevel::Busy);
+        assert_eq!(disk_at(11.0, 256, None), LoadLevel::Strained);
+        // A big one by GB: 150 GB free of 4 TB is room enough, under 4%.
+        assert_eq!(disk_at(150.0, 4000, None), LoadLevel::Calm);
+        // It doesn't touch the machine's level, which is how quickly it gets things going.
+        let full = read(&with_disk(machine(2.0, 10, Some(60), Some(Pressure::Normal)), 5 * GB, 1000 * GB), Was::default());
+        assert_eq!((full.level, full.cpu_level, full.memory_level), (LoadLevel::Calm, Some(LoadLevel::Calm), Some(LoadLevel::Calm)));
+        // Not read: nothing said of it.
+        assert_eq!(read(&machine(2.0, 10, Some(60), None), Was::default()).disk, None);
+    }
+
+    #[test]
+    fn a_disk_comes_back_down_a_level_only_past_its_slack() {
+        let _on = AsIf::new(Os::MacOs);
+        // A quarter more than the line it crossed: 25 GB over 20, 62.5 over 50.
+        assert_eq!(disk_at(23.0, 1000, Some(LoadLevel::Strained)), LoadLevel::Strained);
+        assert_eq!(disk_at(26.0, 1000, Some(LoadLevel::Strained)), LoadLevel::Busy);
+        assert_eq!(disk_at(60.0, 1000, Some(LoadLevel::Busy)), LoadLevel::Busy);
+        assert_eq!(disk_at(60.0, 1000, None), LoadLevel::Calm);
+        assert_eq!(disk_at(70.0, 1000, Some(LoadLevel::Strained)), LoadLevel::Calm);
+        // And the reading carries it over.
+        let mut r = Reading::default();
+        let at = |gb: u64| move || with_disk(machine(2.0, 10, Some(60), Some(Pressure::Normal)), gb * GB, 1000 * GB);
+        r.on_tick(0, at(15));
+        r.on_tick(30_000, at(23));
+        assert_eq!(r.now().unwrap().disk.unwrap().level, LoadLevel::Strained);
+    }
+
+    #[test]
+    fn what_is_free_on_a_disk_is_rounded_to_two_figures() {
+        assert_eq!(two_figures(123_456_789_012), 120_000_000_000);
+        assert_eq!(two_figures(8_349_999_999), 8_300_000_000);
+        assert_eq!(two_figures(8_350_000_000), 8_400_000_000);
+        assert_eq!(two_figures(99_600_000_000), 100_000_000_000);
+        assert_eq!((two_figures(42), two_figures(0)), (42, 0));
+        let _on = AsIf::new(Os::MacOs);
+        let l = read(&with_disk(machine(2.0, 10, Some(60), None), 123_456_789_012, 994_662_584_320), Was::default());
+        assert_eq!(l.disk, Some(Disk { free: 120_000_000_000, size: 994_662_584_320, level: LoadLevel::Calm }));
     }
 
     #[test]

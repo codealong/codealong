@@ -20,9 +20,9 @@
 .ca-load.is-strained .ca-load-dot {
   background: var(--alert-solid);
 }
-/* In the usage bar, only while this machine is strained: a chip in the alert's colors, as high,
-   as round and in the same type as the notices' chip beside it (Notices.css) and the account
-   chips. */
+/* In the usage bar, while this machine is strained or its disk almost full: a chip in the alert's
+   colors, as high, as round and in the same type as the notices' chip beside it (Notices.css) and
+   the account chips. */
 .ca-load.is-bar {
   gap: 6px;
   height: 22px;
@@ -33,7 +33,23 @@
   color: var(--alert);
   font: var(--type-meta-strong);
 }
-/* The card on a load's tag: what its level means, its CPUs and memory, your other machines. */
+/* Otherwise a gauge alone, as quiet as the refresh button beside it, amber while the machine is
+   busy or its disk getting full. */
+.ca-load.is-bar.is-quiet {
+  width: 22px;
+  padding: 0;
+  justify-content: center;
+  background: none;
+  color: var(--ink-3);
+}
+.ca-load.is-bar.is-quiet:hover {
+  background: var(--neutral-tint);
+  color: var(--ink-2);
+}
+.ca-load.is-bar.is-quiet.is-busy {
+  color: var(--attn);
+}
+/* The card on a load's tag: what its level means, its CPUs, memory and disk, your other machines. */
 /* Over HoverCard.css's width, which comes later in the sheet. */
 .ca-hovercard.ca-loadcard {
   width: 300px;
@@ -41,17 +57,29 @@
 .ca-loadcard-title {
   font: var(--type-body-strong);
 }
-.ca-loadcard-rows {
+.ca-loadcard-meters {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 2px var(--space-3);
+  gap: var(--space-2);
   margin: var(--space-1) 0 0;
 }
-.ca-loadcard-rows dt {
+/* A bar for each: its name, the usage meters' track (StatusBar.css, whose colors go by level) and
+   how full it is, with what that is in words under the track. */
+.ca-loadbar.ca-meter {
+  grid-template-columns: 52px minmax(0, 1fr) 36px;
+  align-items: center;
+  gap: 2px var(--space-2);
+}
+.ca-loadbar-label {
   color: var(--ink-3);
 }
-.ca-loadcard-rows dd {
-  margin: 0;
+.ca-loadbar .ca-meter-value {
+  font: var(--type-code-sm);
+  color: var(--ink-2);
+  text-align: right;
+}
+.ca-loadbar-detail {
+  grid-column: 2 / -1;
+  color: var(--ink-2);
   font-variant-numeric: tabular-nums;
 }
 .ca-loadcard-machine {
