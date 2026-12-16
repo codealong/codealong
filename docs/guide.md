@@ -6670,10 +6670,12 @@ restore **before joining or starting a team**. Pick one of these methods.
   and approve it. Enter the one-time approval on the new computer. Check that the person
   IDs match. Only approve computers you control. They receive the recovery secret too.
 - **Restore with code** takes the private recovery code, including its check characters.
-- **1Password backup** works with the 1Password desktop app and [1Password CLI 2](https://developer.1password.com/docs/cli/app-integration/).
+- **1Password backup** works with the 1Password desktop app and [1Password CLI 2.30 or later](https://developer.1password.com/docs/cli/app-integration/).
   In 1Password, open **Settings › Developer** and turn on **Integrate with 1Password CLI**.
   In Codealong, choose **Connect to 1Password**, then select a personal account you control.
-  Approve requests in 1Password. Only opening this connection asks for account details.
+  Approve requests in 1Password. If macOS blocks access despite that setting, check
+  **System Settings › Privacy & Security › Files & Folders** for the app requesting access
+  and allow **Data shared by 1Password**.
   - **Back up to 1Password** saves a Login named **Codealong recovery ·** followed by your
     person ID in the account’s built-in Personal, Private or Employee vault. Codealong reads
     the saved code back and checks it. Backing up again verifies the existing item without

@@ -132,8 +132,9 @@ lack an authorized data protection keychain access group (Apple TN3137). Exercis
 tests. A person-restricted invitation proves possession of the existing project key
 over the fresh invitation and exact joining endpoint, then still requires admission.
 
-The optional 1Password backup (sharing/account/vault.rs) uses CLI 2 with desktop
-integration. Pass the Login template on stdin. With no --vault, item create uses
+The optional 1Password backup (sharing/account/vault.rs) uses CLI 2.30+ with desktop
+integration. Check the version before writing because older releases lack --reveal.
+Pass the Login template on stdin. With no --vault, item create uses
 the selected account’s built-in private vault (op item create --help). Pin its
 user UUID, never pick an account by email or a vault by name. Filter item list
 by tag and check the vault type before fetching a secret. Never surface CLI output

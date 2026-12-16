@@ -1,7 +1,7 @@
 //! Explicit local backup through 1Password CLI 2. Never run on sync or identity
 //! lookup. The recovery code crosses only the child's pipes. Even JSON errors
 //! can contain field values, so no CLI output or parser diagnostics reach IPC.
-use std::{collections::BTreeMap, path::Path, sync::Mutex, time::Duration};
+use std::{collections::BTreeMap, ffi::OsString, path::Path, sync::Mutex, time::Duration};
 use anyhow::{anyhow, bail, ensure, Result};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use crate::{os, procs};
@@ -9,7 +9,15 @@ use super::{Keys, PersonStatus};
 
 const TAG: &str = "Codealong/identity-v1";
 const TITLE: &str = "Codealong recovery · ";
-const SETUP: &str = "Open 1Password, sign in and enable “Integrate with 1Password CLI” in Settings › Developer. Approve the request and try again.";
+const INSTALL: &str = "Install 1Password CLI 2.30 or later in its standard location and try again.";
+
+fn setup() -> anyhow::Error {
+    let help = "Open 1Password, sign in and enable “Integrate with 1Password CLI” in Settings › Developer. Approve the request and try again.";
+    if os::is_macos() {
+        return anyhow!("{help} If macOS blocked access, check “Data shared by 1Password” for the requesting app in System Settings › Privacy & Security › Files & Folders.");
+    }
+    anyhow!(help)
+}
 const INVALID: &str = "The 1Password backup doesn’t match this person ID. Check the item in 1Password.";
 static BUSY: Mutex<()> = Mutex::new(());
 
@@ -107,28 +115,45 @@ fn executable() -> Result<String> {
         }
     };
     candidates.into_iter().find(|p| Path::new(p).is_file())
-        .ok_or_else(|| anyhow!("Install 1Password CLI 2 in its standard location and try again."))
+        .ok_or_else(|| anyhow!(INSTALL))
+}
+
+fn overrides(names: impl Iterator<Item=OsString>) -> Vec<OsString> {
+    names.filter(|k| k.to_string_lossy().to_ascii_uppercase().starts_with("OP_")).collect()
 }
 
 struct Op(String);
 
 impl Op {
-    fn run<T: DeserializeOwned>(&self, args: &[&str], input: &str) -> Result<T> {
+    fn invoke(&self, args: &[&str], input: &str) -> Result<String> {
         // Don't inherit a service account, Connect server, debug mode, session
         // token or alternate configuration from the shell that started Codealong.
-        let unset: Vec<_> = std::env::vars_os().map(|(k, _)| k)
-            .filter(|k| k.to_string_lossy().to_ascii_uppercase().starts_with("OP_")).collect();
+        let unset = overrides(std::env::vars_os().map(|(k, _)| k));
+        procs::run_stdin_without(&self.0, args, input, &unset, Duration::from_secs(90))
+            .map_err(|_| setup())
+    }
+
+    // --reveal arrived in CLI 2.30. Check before creating an item we might
+    // otherwise be unable to verify. This command needs no vault authorization.
+    fn compatible(&self) -> Result<()> {
+        let version = self.invoke(&["--version"], "")?;
+        let mut parts = version.trim().split('.');
+        let mut number = || parts.next().and_then(|n| n.parse::<u32>().ok()).ok_or_else(|| anyhow!(INSTALL));
+        ensure!((number()?, number()?) >= (2, 30), INSTALL);
+        Ok(())
+    }
+
+    fn run<T: DeserializeOwned>(&self, args: &[&str], input: &str) -> Result<T> {
         let mut args = args.to_vec();
         args.push("--format=json");
         if !os::is_windows() { args.push("--cache=false"); }
-        let out = procs::run_stdin_without(&self.0, &args, input, &unset, Duration::from_secs(90))
-            .map_err(|_| anyhow!(SETUP))?;
+        let out = self.invoke(&args, input)?;
         serde_json::from_str(&out).map_err(|_| anyhow!("Unexpected response from 1Password. Check your 1Password CLI version."))
     }
 
     fn accounts(&self) -> Result<Vec<VaultAccount>> {
         let accounts: Vec<VaultAccount> = self.run(&["account", "list"], "")?;
-        ensure!(!accounts.is_empty() && accounts.iter().all(|a| valid_id(&a.id)), SETUP);
+        ensure!(!accounts.is_empty() && accounts.iter().all(|a| valid_id(&a.id)), setup());
         Ok(accounts)
     }
 
@@ -142,7 +167,7 @@ impl Op {
     // Search only metadata for tagged logins. Even an exact copy in a shared
     // vault is ineligible. Never let the renderer supply an item or vault id.
     fn find(&self, account: &str) -> Result<BTreeMap<String, Vec<Item>>> {
-        ensure!(valid_id(account), SETUP);
+        ensure!(valid_id(account), setup());
         let items: Vec<Item> = self.run(&["item", "list", "--account", account, "--categories", "Login", "--tags", TAG], "")?;
         let mut vaults = BTreeMap::new();
         let mut backups = BTreeMap::new();
@@ -208,6 +233,7 @@ pub fn act(action: VaultAction) -> Result<VaultReply> {
     ensure!(!os::in_tests(), "No real vault in tests.");
     let _guard = BUSY.try_lock().map_err(|_| anyhow!("A 1Password request is already in progress."))?;
     let op = Op(executable()?);
+    op.compatible()?;
     match action {
         VaultAction::Accounts => Ok(VaultReply::Accounts { accounts: op.accounts()? }),
         VaultAction::Find { account } => Ok(VaultReply::Found { identities: op.find(&account)?.into_keys().collect() }),
@@ -247,6 +273,23 @@ mod tests {
                 {"id":"username","type":"STRING","value":keys.pin.uuid},
                 {"id":"password","type":"CONCEALED","value":keys.code()}
             ]})
+    }
+
+    #[test]
+    fn incompatible_cli_fails_before_vault_access_and_credentials_are_not_inherited() {
+        for (version, ok) in [("2.29.1", false), ("2.30.0", true), ("2.32.1\n", true), ("unexpected", false)] {
+            let op = mock(Box::new(move |_, args, _, _| {
+                assert_eq!(args, ["--version"]);
+                Ok(version.into())
+            }));
+            assert_eq!(op.compatible().is_ok(), ok);
+        }
+        procs::stand_in::set(None);
+        assert!(os::as_if(os::Os::MacOs, setup).to_string().contains("Files & Folders"));
+        assert!(!os::as_if(os::Os::Linux, setup).to_string().contains("Files & Folders"));
+        let vars = ["OP_CONNECT_HOST", "OP_SERVICE_ACCOUNT_TOKEN", "Op_Session_x", "OP_DEBUG", "PATH", "SHOP_HOST"];
+        let removed = overrides(vars.into_iter().map(OsString::from));
+        assert_eq!(removed, vars[..4].iter().map(OsString::from).collect::<Vec<_>>());
     }
 
     #[test]
