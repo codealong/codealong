@@ -4655,7 +4655,9 @@ command in the background is ("Waiting on your command · `npm test`"), out of Y
 notch's count, its conversation ending with the command and where what it prints goes; once it's
 sent, the turn the session takes on it is its own. A session taking a turn, or waiting on you to
 allow something or answer a question it holds its turn on, stays as it is, and so does one what it
-printed can't be sent to (below).
+printed can't be sent to (below). One sent something after you ran the command, a server you leave
+running say, went on without waiting for it: once its turn on that ends, it's in Your turn (or
+told to the session it works for) as it would be without the command.
 Either way, when the command stops at a question in a terminal under the session (`Continue?
 [y/N]`, a password, `Press Enter to start`), the session needs you: it's flagged Needs input, with
 the question ("Waiting for input · `Continue? [y/N]`"), in Needs you, the notch's count and
