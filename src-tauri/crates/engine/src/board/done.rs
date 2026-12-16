@@ -69,6 +69,11 @@ mod tests {
         let plain = archived(None, None);
         assert_eq!(plain.done, None);
         assert!(!is_done(&plain, 0), "Archive cleans up at once: Archived");
+        // Marked done, taken back, then archived: the worktree the sweep still has from then
+        // doesn't make it Done, nor bring it back on its PR's news.
+        let archived_after = archived(None, Some(Some("its pull request is open")));
+        assert_eq!(archived_after.done, None);
+        assert!(!is_done(&archived_after, 0));
         let mut back = session("a");
         apply_done(&mut back, Some(10 * DAY), 3 * DAY, Some(None));
         assert_eq!(back.done, None, "taken out of the archive, it's no longer done");

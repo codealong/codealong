@@ -36,7 +36,7 @@ import { keptByOrchestrator, orchestratorActions } from './orchestrators';
 import { copyItem, type Editors, item, laidOut, type Left, newSessionItem, prItem, sections, sessionDesktopItem } from './menus/shared';
 import { CHORDS } from './menus/chords';
 import { labelsMenu } from './menus/entities';
-import { again, askingOfHelpers, finishSession, held, helpersChosen, holding, unfinishedHelpers, type DoneHelpersCan } from './menus/done';
+import { again, askingOfHelpers, finishSession, held, helpersChosen, hold, unfinishedHelpers, type DoneHelpersCan } from './menus/done';
 
 export * from './menus/shared';
 export * from './menus/chords';
@@ -897,9 +897,9 @@ export function sessionsActions(picked: { lane: Lane; session: Session }[], can:
   // under way holds those it's in, the rest go, and the same again soon after ends the work too.
   const finishAll = (list: Session[], cleanUp: boolean) => {
     const now = Date.now();
-    const going = list.map((s) => ({ s, stop: held(s.key, now) }));
+    const going = list.map((s) => ({ s, stop: held(s.key, cleanUp, now) }));
     const working = going.filter((g) => !g.stop && g.s.status === 'working').map((g) => g.s);
-    for (const s of working) holding.set(s.key, now);
+    for (const s of working) hold(s.key, cleanUp, now);
     const asked = going.filter((g) => !working.includes(g.s));
     const still = working.length > 0 ? `${titles(working)} ${working.length === 1 ? 'is' : 'are'} still working.` : '';
     if (asked.length === 0) return report.info(`${still} ${again(working.length, cleanUp)}`);
@@ -920,7 +920,7 @@ export function sessionsActions(picked: { lane: Lane; session: Session }[], can:
     void busy(`${cleanUp ? 'Archiving' : 'Wrapping up'} ${count(asked.length, 'session')}…`, Promise.all(answers)).then((out) => {
       const finished = out.filter((o) => o.ok?.done);
       const heldBack = out.filter((o) => o.ok && !o.ok.done);
-      for (const o of heldBack) holding.set(o.s.key, Date.now());
+      for (const o of heldBack) hold(o.s.key, cleanUp, Date.now());
       const waits = working.length + heldBack.length;
       const words = [
         finished.length > 0 ? `${cleanUp ? 'Archived' : 'Done with'} ${count(finished.length, 'session')}.` : '',

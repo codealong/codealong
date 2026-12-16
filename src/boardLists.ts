@@ -4,7 +4,7 @@
 // React hook that wires them lives in useBoardLists.ts; these rules are pure functions with
 // tests (boardLists.test.ts).
 
-import { AGENT_BAY, botHelperListed, bySession, filterByAge, heldBack, helperAtWork, helpsAnAgent, homeOf, type HelperGlance, inboxCounts, isDone, keptCopy, listedStatus, listedUnder, prNeedsWork, runsShownKey, selfShownKey, sideTitle, snoozedApart, unattended, waitingSince, workingFor, worktreeName, type BoardRow, type Filter, type LaneCopies, type Placed } from './lanes';
+import { AGENT_BAY, botHelperListed, bySession, filterByAge, heldBack, helperAtWork, helpsAnAgent, homeOf, type HelperGlance, inboxCounts, keptCopy, listedStatus, listedUnder, prNeedsWork, runsShownKey, selfShownKey, sideTitle, snoozedApart, unattended, waitingSince, workingFor, worktreeName, type BoardRow, type Filter, type LaneCopies, type Placed } from './lanes';
 import type { Pins } from './pins';
 import type { RefKind } from './canvas/model';
 import type { BoardDoc } from './boards/model';
@@ -404,22 +404,14 @@ export function archivedIn(lanes: Lane[], project: string, query = '', said: Sai
     .sort((a, b) => b.session.lastActivity - a.session.lastActivity);
 }
 
-/** Whether every Done session (lanes.ts `isDone`) that the engine's pages hold for the search has
- *  loaded (`archived_sessions`, newest first): none is left to load, or a page has reached an
- *  Archived one. Done ones are those you finished lately, so they come first; one whose worktree
- *  is kept long after (its pull request open) can come later, and shows once its page has. Not by
- *  the rows listed: a linked machine's older ones come whole, beside the pages, and would say so
- *  too soon. */
-export function doneAllLoaded(pages: readonly SessionItem[], hasMore: boolean, now: number): boolean {
-  return !hasMore || pages.some((r) => !isDone(r.session, now));
-}
-
-/** The archived sessions the Sessions view lists, of those loaded: every one with Done & Archived
- *  open; with it shut, while a search is on, the Done ones it finds, so what you finished lately
- *  is found as the sessions still listed are; else none. */
+/** The archived sessions the Sessions view lists, of those loaded, in the order it lists them,
+ *  which its keys and picks go by too: every one with Done & Archived open, the Done ones first
+ *  (`doneApart`); with it shut, while a search is on, the Done ones it finds, so what you finished
+ *  lately is found as the sessions still listed are; else none. */
 export function archivedListed<T extends { session: Session }>(rows: readonly T[], open: boolean, searching: boolean, now: number): readonly T[] {
-  if (open) return rows;
-  return searching ? doneApart(rows, now).done : [];
+  const { done, archived } = doneApart(rows, now);
+  if (open) return [...done, ...archived];
+  return searching ? done : [];
 }
 
 /** The archived sessions in a board's project that it has by hand: a board shows what you put on

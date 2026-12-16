@@ -223,7 +223,7 @@ pub fn archive_batch(engine: &Handle, from: &From, keys: &[String], archived: bo
                         crate::dismissed::undone(&key);
                     }
                     // Archived, it's cleaned up as Archive in a window cleans one up.
-                    let cleaned_up = if archived { crate::actions::clean_up_archived(engine, &s, &who) } else { None };
+                    let cleaned_up = if archived { crate::actions::clean_up_archived(engine, &key, &who) } else { None };
                     changed.push(ArchivedSession { key, title, kept_in_harness, cleaned_up });
                 }
                 Err(e) => kept.push(KeptSession { key, title, why: words(e) }),

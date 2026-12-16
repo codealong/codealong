@@ -139,8 +139,12 @@ impl crate::harness::Copies for ClaudeCode {
 impl crate::harness::BackgroundJobs for ClaudeCode {
     /// `claude rm <job>` for each background job whose record names the worktree: once the
     /// folder is gone it drops the job's state and keeps its transcript (2.1.296).
+    /// The jobs that held the worktree at `path` go with it, but for one whose scratch folder holds
+    /// work that's nowhere else (`job_sweep::unsaved_in`), which `claude rm` would delete with it:
+    /// that one stays, for the sweep to look at as it looks at every finished job.
     fn forget_worktree(&self, ctx: &crate::harness::Ctx, path: &Path) -> Vec<crate::cleanup::AccountCommand> {
-        teardown::jobs_in(&ctx.account.home_path(), path).into_iter().map(|job| teardown::forget(ctx.account, &job)).collect()
+        let home = ctx.account.home_path();
+        teardown::jobs_in(&home, path).into_iter().filter(|job| crate::job_sweep::unsaved_in(&home.join("jobs").join(job)).is_none()).map(|job| teardown::forget(ctx.account, &job)).collect()
     }
 
     fn finished_jobs(&self, ctx: &crate::harness::Ctx) -> Vec<crate::job_sweep::Finished> {
@@ -1874,6 +1878,33 @@ fn holds_in(mode: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Clean up worktree…, Archive and the sweep take a job that held the worktree with it, but
+    /// not one whose scratch folder holds work that's nowhere else, which `claude rm` would delete
+    /// with it.
+    #[test]
+    fn a_jobs_record_goes_with_its_worktree_unless_its_folder_holds_unsaved_work() {
+        use crate::harness::BackgroundJobs;
+        let home = crate::fixtures::scratch("claude-forget-worktree");
+        let home = dunce::canonicalize(&*home).unwrap();
+        let wt = home.join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        for job in ["1df9ebbd", "2ab8c7de"] {
+            let dir = home.join("jobs").join(job);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("state.json"), serde_json::json!({ "worktreePath": wt }).to_string()).unwrap();
+        }
+        let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let ctx = crate::harness::Ctx { account: &account };
+        let jobs = |c: Vec<crate::cleanup::AccountCommand>| { let mut j: Vec<String> = c.into_iter().map(|c| c.command.rsplit(' ').next().unwrap_or_default().to_string()).collect(); j.sort(); j };
+        assert_eq!(jobs(ClaudeCode.forget_worktree(&ctx, &wt)), ["1df9ebbd", "2ab8c7de"]);
+        // One made a repository in its scratch folder, with a file in it that's nowhere else.
+        let clone = home.join("jobs/2ab8c7de/tmp/clone");
+        std::fs::create_dir_all(&clone).unwrap();
+        crate::procs::run("git", &["init", "-q", clone.to_str().unwrap()], None, Duration::from_secs(60)).unwrap();
+        std::fs::write(clone.join("notes.txt"), "").unwrap();
+        assert_eq!(jobs(ClaudeCode.forget_worktree(&ctx, &wt)), ["1df9ebbd"]);
+    }
 
     #[test]
     fn a_sign_in_from_elsewhere_reads_the_page_auth_login_prints() {

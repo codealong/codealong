@@ -539,14 +539,13 @@ impl Engine {
     }
 
     /// What Mark as done keeps of each session archived by it (`board::apply_done`): when it was
-    /// marked done, its days, and whether the worktree made for it waits to go. Only Mark as done
-    /// leaves a worktree to the sweep, so one marked done before its archive said so is too.
+    /// marked done, its days, and whether the worktree made for it waits to go. Only its archive
+    /// says it was marked done: a worktree the sweep still has from an earlier Mark as done (taken
+    /// back, then archived) doesn't make it Done.
     pub(super) fn with_done(&self, mut sessions: Vec<Session>) -> Vec<Session> {
         let wait_ms = crate::worktree_sweep::wait_ms(&self.cfg);
         for s in sessions.iter_mut().filter(|s| s.archived) {
-            let waiting = self.done_waiting.get(&s.key).map(Option::as_deref);
-            let done_at = self.seen.done_at(&s.key).or_else(|| waiting.and(self.seen.archived_at(&s.key)));
-            board::apply_done(s, done_at, wait_ms, waiting);
+            board::apply_done(s, self.seen.done_at(&s.key), wait_ms, self.done_waiting.get(&s.key).map(Option::as_deref));
         }
         sessions
     }

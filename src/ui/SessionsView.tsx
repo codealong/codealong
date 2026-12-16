@@ -473,9 +473,6 @@ interface SessionsViewProps {
   /** While a search is on with Done & Archived shut: list only the Done ones of `archived`, and
    *  offer the rest it found (boardLists.ts `archivedListed`). */
   archivedDoneOnly?: boolean;
-  /** Whether every Done one the search found has loaded (boardLists.ts `doneAllLoaded`), so Show
-   *  earlier can count the rest. Defaults to none being left to load. */
-  archivedDoneLoaded?: boolean;
   /** Total archived sessions matching the current view/filters (shown on the section badge even
    *  while folded and before all pages have been loaded). Defaults to `archived.length`. */
   archivedCount?: number;
@@ -546,7 +543,6 @@ const NO_KEYS: ReadonlySet<string> = new Set();
 interface ArchivedSectionProps {
   archived: SessionItem[];
   doneOnly: boolean;
-  doneLoaded: boolean;
   count?: number;
   hasMore?: boolean;
   loading?: boolean;
@@ -565,15 +561,15 @@ interface ArchivedSectionProps {
  *  ones, each the latest first. With a
  *  search on and the section shut, only the Done ones it found, and Show earlier for what else it
  *  found; finding none Done, it stays shut, its count saying how many it found. */
-function ArchivedSection({ archived, doneOnly, doneLoaded, count, hasMore, loading, loadingMore, error, onLoadMore, onRetry, now, folded, onToggle, row }: ArchivedSectionProps) {
+function ArchivedSection({ archived, doneOnly, count, hasMore, loading, loadingMore, error, onLoadMore, onRetry, now, folded, onToggle, row }: ArchivedSectionProps) {
   const total = count ?? archived.length;
   const { done, archived: rest } = doneApart(archived, now);
   // Shut too while a search finds nothing Done, unless reading what it found failed.
   const shut = folded || (doneOnly && done.length === 0 && !error);
   if (total === 0 && !error) return null;
-  // What else a search found waits behind Show earlier, counted once every Done one it found has
-  // loaded (`doneLoaded`).
-  const earlierLeft = doneOnly && doneLoaded ? Math.max(0, total - done.length) : 0;
+  // What else a search found waits behind Show earlier, counted once every one it found has
+  // loaded: one kept Done for its open pull request may be on a later page than Archived ones.
+  const earlierLeft = doneOnly && !hasMore ? Math.max(0, total - done.length) : 0;
   const remaining = doneOnly ? 0 : Math.max(0, total - archived.length);
   const foot = (label: string, onClick?: () => void, disabled?: boolean) => (
     <div className="ca-archived-foot">
@@ -590,6 +586,7 @@ function ArchivedSection({ archived, doneOnly, doneLoaded, count, hasMore, loadi
           {loading && archived.length === 0 ? (
             <div className="ca-archived-loading">Loading archived sessions…</div>
           ) : (
+            // In the order its keys and picks go by (boardLists.ts `archivedListed`).
             (doneOnly ? done : [...done, ...rest]).map(row)
           )}
           {error && (
@@ -611,7 +608,7 @@ function ArchivedSection({ archived, doneOnly, doneLoaded, count, hasMore, loadi
 }
 
 export function SessionsView(props: SessionsViewProps) {
-  const { orchestrators = [], botKeys, onPlaceBot, bots = [], botsShown = 'active', onBotsShown, listening, pinned, snoozedPins, topHelpers, botFamilies, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onOpen, onContextMenu, prsFor, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedDoneOnly = false, archivedDoneLoaded, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, searching = false, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, startedByOf, onShowBot, onShowSession } = props;
+  const { orchestrators = [], botKeys, onPlaceBot, bots = [], botsShown = 'active', onBotsShown, listening, pinned, snoozedPins, topHelpers, botFamilies, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onOpen, onContextMenu, prsFor, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedDoneOnly = false, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, searching = false, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, startedByOf, onShowBot, onShowSession } = props;
   const isFolded = (id: string) => !!sectionFolded?.(id);
   const toggleSection = (id: string) => sectionToggle?.(id);
   const shown = helpersShown ?? NO_KEYS;
@@ -845,7 +842,6 @@ export function SessionsView(props: SessionsViewProps) {
       <ArchivedSection
         archived={archived}
         doneOnly={archivedDoneOnly}
-        doneLoaded={archivedDoneLoaded ?? !archivedHasMore}
         count={archivedCount}
         hasMore={archivedHasMore}
         loading={archivedLoading}

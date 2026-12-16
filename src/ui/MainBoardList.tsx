@@ -5,7 +5,7 @@
 import { useMemo, type Dispatch, type MutableRefObject, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { answerLink, archivedSessions, openUrl, type Reveal } from '../api';
 import type { KanbanColumn } from '../boardKanban';
-import { facetsOn, labelPick, onlyPick, prSessionsOf, doneAllLoaded, type Facets } from '../boardLists';
+import { facetsOn, labelPick, onlyPick, prSessionsOf, type Facets } from '../boardLists';
 import { openPrsBySession } from '../bots';
 import { columnsOf, takesAll } from '../boards/model';
 import { columnOf } from '../boards/rules';
@@ -719,7 +719,6 @@ export function MainBoardList(p: MainBoardListProps) {
                 desktop={(r) => (r.lane.device || r.session.archived ? null : sessionPin(r.session))}
                 archived={archivedItems}
                 archivedDoneOnly={!!query && !sectionFolds.showArchived}
-                archivedDoneLoaded={doneAllLoaded(archivedState.items, archivedState.hasMore, now)}
                 archivedCount={lists.archivedTotal}
                 archivedHasMore={archivedState.hasMore}
                 archivedLoading={archivedState.loading}

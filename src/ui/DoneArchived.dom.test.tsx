@@ -33,7 +33,7 @@ function archivedText(el: HTMLElement): string[] {
   return [...rows, ...more];
 }
 
-function render(props: { archived: SessionItem[]; count?: number; doneOnly?: boolean; doneLoaded?: boolean; open: boolean; hasMore?: boolean; error?: string; toggle?: () => void }) {
+function render(props: { archived: SessionItem[]; count?: number; doneOnly?: boolean; open: boolean; hasMore?: boolean; error?: string; toggle?: () => void }) {
   const el = document.body.appendChild(document.createElement('div'));
   const root = createRoot(el);
   act(() =>
@@ -60,7 +60,6 @@ function render(props: { archived: SessionItem[]; count?: number; doneOnly?: boo
         desktop={() => null}
         archived={props.archived}
         archivedDoneOnly={props.doneOnly}
-        archivedDoneLoaded={props.doneLoaded}
         archivedCount={props.count}
         archivedHasMore={props.hasMore}
         archivedError={props.error}
@@ -99,7 +98,7 @@ describe('Done & Archived', () => {
   it('lists only the Done ones a search found with the section shut, and offers the rest', () => {
     const toggle = vi.fn();
     // Six found: two Done, and of the four Archived one has loaded.
-    const { el, folded, unmount } = render({ archived: rows.slice(0, 3), count: 6, doneOnly: true, doneLoaded: true, open: true, toggle });
+    const { el, folded, unmount } = render({ archived: rows.slice(0, 3), count: 6, doneOnly: true, open: true, toggle });
     expect(folded()).toBe(false);
     expect(archivedText(el)).toEqual(['✓ Retry the export (3d)', '✓ Rename the setting (Kept)', '[Show 4 earlier]']);
     act(() => el.querySelector<HTMLButtonElement>('.ca-archived-more')?.click());
@@ -107,9 +106,10 @@ describe('Done & Archived', () => {
     unmount();
   });
 
-  it('loads more before counting what’s earlier while the engine has more Done ones to give', () => {
-    // An Archived one listed beside the pages (a linked machine's) doesn't say the Done are all in.
-    const { el, unmount } = render({ archived: rows.slice(0, 3), count: 61, doneOnly: true, doneLoaded: false, open: true, hasMore: true });
+  it('loads more before counting what’s earlier while the engine has more to give', () => {
+    // An Archived one loaded doesn't say the Done are all in: one kept for its open pull request
+    // can be on a later page.
+    const { el, unmount } = render({ archived: rows.slice(0, 3), count: 61, doneOnly: true, open: true, hasMore: true });
     expect(archivedText(el)).toEqual(['✓ Retry the export (3d)', '✓ Rename the setting (Kept)', '[Show more]']);
     unmount();
   });

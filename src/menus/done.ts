@@ -129,13 +129,22 @@ export function again(n: number, cleanUp: boolean): string {
   if (cleanUp) return n === 1 ? ARCHIVE_AGAIN : ARCHIVE_AGAIN_MANY;
   return n === 1 ? DONE_AGAIN : DONE_AGAIN_MANY;
 }
-/** Sessions Mark as done was held on, by key, with when: each window's own. */
-export const holding = new Map<string, number>();
-/** Whether Mark as done on `key` now ends work under way too: it was held on it a moment ago.
- *  Asking uses the hold up. */
-export function held(key: string, now: number): boolean {
-  const at = holding.get(key);
-  holding.delete(key);
+
+/** Sessions Mark as done or Archive was held on, by which and the session's key, with when: each
+ *  window's own. Held by one, the other doesn't end the work: each is asked again itself. */
+const holding = new Map<string, number>();
+const holdKey = (key: string, cleanUp: boolean) => `${cleanUp ? 'archive' : 'done'} ${key}`;
+
+/** Notes that work under way held Mark as done (or with `cleanUp`, Archive) on `key` at `at`. */
+export function hold(key: string, cleanUp: boolean, at: number): void {
+  holding.set(holdKey(key, cleanUp), at);
+}
+
+/** Whether Mark as done (or with `cleanUp`, Archive) on `key` now ends work under way too: the
+ *  same was held on it a moment ago. Asking uses the hold up. */
+export function held(key: string, cleanUp: boolean, now: number): boolean {
+  const at = holding.get(holdKey(key, cleanUp));
+  holding.delete(holdKey(key, cleanUp));
   return at !== undefined && now - at <= DONE_HOLD_MS;
 }
 
@@ -151,10 +160,10 @@ export function finishSession(s: Session, can: DoneCan, cleanUp = false): void {
   const { report } = can;
   const busy = <T>(label: string, work: Promise<T>) => (report.busy ? report.busy(label, work) : work);
   const holds = (why: string) => {
-    holding.set(s.key, Date.now());
+    hold(s.key, cleanUp, Date.now());
     report.info(`${why} ${again(1, cleanUp)}`);
   };
-  const stop = held(s.key, Date.now());
+  const stop = held(s.key, cleanUp, Date.now());
   if (!stop && s.status === 'working' && !waitsInBackground(s)) return holds(`“${s.title}” is still working.`);
   askingOfHelpers([s], can.doneHelpers, (endHelpers) => {
     can.left?.(cleanUp ? 'archived' : 'done');
