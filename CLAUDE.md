@@ -130,9 +130,9 @@ some work is, answer with one.
 Codealong has an agent of another provider review each code pull request a session of yours
 opens (`[reviews.own]`, docs/guide.md *Reviews of your own pull requests*). For code changes,
 `scripts/land.sh` opens the pull request and waits for the first review pass before queueing it
-for `main`'s merge queue: if it approves or only comments, `land.sh` queues it right away; if it
-requests changes, `land.sh` stops before queueing so fixes land on the same pull request in one
-CI run. Automatic reviews cap at `[reviews.own] max_rounds` per PR, with a session-wide
+for `main`'s merge queue: if it approves or only comments, `land.sh` says whose it was and queues
+it right away; if it requests changes, `land.sh` stops before queueing so fixes land on the same
+pull request in one CI run. Automatic reviews cap at `[reviews.own] max_rounds` per PR, with a session-wide
 backstop at twice that (reset by a clean/manual review or a user prompt; when held, the session
 is told once not to wait).
 
