@@ -88,7 +88,7 @@ import { useReloads } from '../reload';
 import { errorText } from '../report';
 import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { useLatest } from '../latest';
-import { LiveReply } from '../liveReply';
+import { LiveReply, recordedOf, recordHas } from '../liveReply';
 import { scaleOf } from '../zoom';
 import { useThreadFind, type FindAsk } from './ThreadFind';
 import { Reading } from './Tip';
@@ -112,6 +112,20 @@ const LOOK_BACK = 16;
 /** A message this long after the step before it heads itself again, though the same speaker said
  *  the one before: the agent woken by a background job's report long after it went quiet. */
 const PAUSE = 10 * 60_000;
+/** The record's words of the turn when a live reply showing the same is still to come. */
+const NOTHING_RECORDED: readonly string[] = [];
+
+/** The reads of what's new after a read's first page, of the session `key` (`askNewer`): the
+ *  latest asked for, and the latest of them to land and be taken in, by their place in
+ *  `readsAsked`. */
+interface NewerReads {
+  key: string;
+  ready: boolean;
+  asked: number;
+  landed: number;
+}
+const newerReads = (key: string): NewerReads => ({ key, ready: false, asked: 0, landed: 0 });
+
 /** What ⌘F searches: your prompts, the replies (another session's message among them, which
  *  reads as one), what Codealong sent by itself (its card opens while the find is in it), notes, the calls' lines, a call's input and output once it's open, the commands
  *  you ran with what they printed, the page a call made, and the files a call sent you, by what
@@ -423,9 +437,18 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
   const current = landed === asked;
   const title = useLatest(s.title);
   const orchestratingNow = useLatest(!!s.orchestrator);
+  // Every read of the record's end asked for, counted, and the count's latest to land: what left
+  // the live reply stays until a read asked after it left has landed (liveReply.ts `Left`).
+  const readsAsked = useRef(0);
+  const [readLanded, setReadLanded] = useState(0);
+  // The reads of what's new since this read's first page (`askNewer`): none until it lands.
+  const newer = useRef<NewerReads>(newerReads(s.key));
   useEffect(() => {
     const read = ++reading.current;
     const at = Date.now();
+    const asking = ++readsAsked.current;
+    const reads = newerReads(s.key);
+    newer.current = reads;
     setAsked(read);
     jumped.current = null;
     seeking.current = null;
@@ -447,6 +470,8 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
         setItems(p.items);
         placeBefore(p.before);
         after.current = p.after;
+        reads.ready = true;
+        setReadLanded(asking);
         setLanded(read);
         setLoaded(true);
         if (p.before != null && p.items[0]?.kind !== 'you') void lookBack(read, p.before);
@@ -532,32 +557,45 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
   // As the session goes on: what's new since the last read, and once a read lands, what came while
   // it was on its way. OpenCode rereads a message still streaming, so an item already here is
   // replaced by its place.
-  useEffect(() => {
-    const read = reading.current;
-    if (!loaded || error || !current) return;
-    let live = true;
-    const notice = `conversation:${s.key}`;
-    // Only the latest read says whether the conversation is updating: one a reload or the
-    // session's going on asked again for after it says nothing, however it ends.
-    const latest = () => live && read === reading.current;
-    sessionNewer(s.key, after.current)
+  // Each read that lands is taken in, though another was asked for since: dropping it left the
+  // thread behind for as long as its session changed faster than it was read. Not one that lands
+  // after a read asked later, which has all it has, and taken in after it would put what came
+  // before after what's new. One read on its way doesn't hold up the next, which may come back
+  // first from a machine away for a moment.
+  const askNewer = useCallback(() => {
+    const reads = newer.current;
+    // Before its first page lands, that read has the end.
+    if (!reads.ready) return;
+    const asking = ++readsAsked.current;
+    reads.asked = asking;
+    // Only this read's: another session's, a read from the start or a panel gone takes it over.
+    const ours = () => newer.current === reads;
+    // Only the latest asked says whether the conversation is updating: one a reload or the
+    // session's going on asked again after it says nothing, however it ends.
+    const notice = `conversation:${reads.key}`;
+    const says = () => ours() && reads.asked === asking;
+    sessionNewer(reads.key, after.current)
       .then((p) => {
-        if (!latest()) return;
-        clearNotice(notice);
+        if (!ours() || asking < reads.landed) return;
+        reads.landed = asking;
+        if (says()) clearNotice(notice);
         // After the record's read, which may have the message now. A question that waits
         // changes the status without a line written.
-        askStream(s.key, () => live);
+        askStream(reads.key, ours);
+        setReadLanded(asking);
         if (p.items.length === 0) return;
         after.current = p.after;
         if (follows()) anchor.current = { kind: 'end' };
         const fresh = new Set(p.items.map((it) => it.cursor));
         setItems((old) => [...old.filter((it) => !fresh.has(it.cursor)), ...p.items]);
       })
-      .catch((e: unknown) => latest() && reportNotice(failedNotice(notice, 'A conversation isn’t updating', `Couldn’t read what’s new in “${s.title}”; it’s asked again as the session goes on`, e)));
-    return () => {
-      live = false;
-    };
-  }, [s.lastActivity, s.status, s.title, loaded, error, current, s.key, askStream, follows, reloads]);
+      .catch((e: unknown) => says() && reportNotice(failedNotice(notice, 'A conversation isn’t updating', `Couldn’t read what’s new in “${title.current}”; it’s asked again as the session goes on`, e)));
+  }, [askStream, follows, title]);
+  useEffect(() => {
+    if (loaded && !error && current) askNewer();
+  }, [s.lastActivity, s.status, loaded, error, current, askNewer, reloads]);
+  // A panel gone asks nothing more.
+  useEffect(() => () => void (newer.current = newerReads('')), []);
 
   /** Lands the view as `anchor` says, once what was read or written in has laid out: after the
    *  items here, and after the reply streaming in (`Writing`). */
@@ -768,17 +806,34 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
   const { queued, visibleSends } = queue;
   const { showing: sent, found } = useMemo(() => inRecord(queue.sends, items), [queue.sends, items]);
   const showing = useMemo(() => visibleSends(sent), [visibleSends, sent]);
-  // A live ACP stream holds its text until the next tool call or turn end, even after the harness
-  // has already flushed that exact message to its transcript: suppress the duplicate once recorded.
-  const recorded = useMemo(() => {
-    if (showing.some((a) => a.change.kind === 'send' && !a.change.working)) return null;
-    const last = items[items.length - 1];
-    return last?.kind === 'agent' ? last.text.trim() : null;
-  }, [items, showing]);
-  const writes = useSyncExternalStore(reply.subscribe, () => {
-    const t = active ? reply.get()?.text : null;
-    return !!t && t.trim() !== recorded;
-  });
+  // A live reply goes on showing after the record has it, until the stream lets it go: an ACP
+  // stream at the next call or the turn's end, a Claude Code session's as the next message begins
+  // or a read asks (claude/live.rs). What the turn's record says (`recordedOf`), wherever a call
+  // came after it, doesn't show again. While a message of yours is on its way, the reply to it
+  // could say the same as the last.
+  const recorded = useMemo(() => (showing.some((a) => a.change.kind === 'send' && !a.change.working) ? NOTHING_RECORDED : recordedOf(items)), [items, showing]);
+  const recordedNow = useLatest(recorded);
+  // The board that says the turn ended comes ahead of the read of the record it sets off, so the
+  // reply stays until a read asked since has landed, with the record's copy.
+  // `asked`: the reads asked for as it last started or ended.
+  const [turn, setTurn] = useState({ active, asked: -1 });
+  if (turn.active !== active) setTurn({ active, asked: readsAsked.current });
+  const live = active || readLanded <= turn.asked;
+  // A message that leaves the live reply before the record's copy is read is kept where it was
+  // (liveReply.ts `Left`), and the record read for it now, not once a board says it changed.
+  useEffect(() => {
+    reply.onLeave = (text) => {
+      if (recordHas(text, recordedNow.current)) return null;
+      const asked = readsAsked.current;
+      askNewer();
+      return asked;
+    };
+    return () => {
+      reply.onLeave = null;
+    };
+  }, [reply, askNewer, recordedNow]);
+  useLayoutEffect(() => reply.landed(readLanded), [reply, readLanded]);
+  const writes = useSyncExternalStore(reply.subscribe, () => reply.shows(live, recorded));
   const rows = useMemo(() => foldTurns(rawRows, { mode: toolDisplay, active: active || writes, undrawn }), [rawRows, toolDisplay, active, writes, undrawn]);
   // Runs go by what's drawn: a run's time under a dash that isn't would be lost.
   const headings = useMemo(() => headingsOf(folded.filter((it) => !undrawn(it))), [folded, undrawn]);
@@ -945,7 +1000,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
               ))}
               <Writing
                 reply={reply}
-                active={active}
+                active={live}
                 recorded={recorded}
                 now={now}
                 label={s.status === 'working' ? 'Writing' : undefined}

@@ -1102,7 +1102,8 @@ follow the setting too.
 
 A session's record has a reply only once the agent has written all of it, so the panel would show
 it only then. A session Codealong runs shows its reply as it's written, under "Writing", until its
-record has it. (Your messages and the agent's say only when they were: your bubble says it's
+record has it. A reply stays where it is while the panel reads the record's copy, as the next one
+begins or the turn ends, so it doesn't go and come back. (Your messages and the agent's say only when they were: your bubble says it's
 yours, and the header names the account; Codealong's and another session's say who sent them.) With Settings › Agents › Show Claude Code replies as they're
 written (`[sessions] live_replies`), so does a Claude Code session in any terminal or background
 job: the Codealong plugin gets a `MessageDisplay` hook that hands Codealong each paragraph as the
