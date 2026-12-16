@@ -3,7 +3,7 @@
 // fall back cleanly to defaults.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { ListGroupBy } from './groups';
+import type { ListGroupBy, ScheduleGroupBy } from './groups';
 import { AGES, VIEWS, viewsFor, type Age, type View } from './mainViews';
 import type { ScheduleSort } from './schedules';
 import { asText, flag, oneOf, readStored, strings, textByName, useStored, writeStored } from './stored';
@@ -14,7 +14,7 @@ import type { CanvasMode } from './ui/CanvasHost';
 import type { RowLines } from './ui/ListBar';
 import { PR_GROUPS, PR_SORTS, PR_TABS, type PrGroupBy, type PrSort, type PrTab } from './ui/PrsView';
 import { usePanelWidth } from './ui/Resizer';
-import { SCHEDULE_SORTS } from './ui/SchedulesView';
+import { SCHEDULE_GROUPS, SCHEDULE_SORTS } from './ui/SchedulesView';
 import { SESSION_GROUPS, SESSION_ROWS, SESSION_SORTS, STARTED_PLACES, type SessionSort, type StartedPlace } from './ui/SessionsView';
 import { TODO_SORTS } from './ui/TodoView';
 
@@ -104,6 +104,7 @@ const PR_SORT_STORED = oneOf(PR_SORTS.map((o) => o.id));
 const PR_TAB_STORED = oneOf(PR_TABS.map((o) => o.id));
 const TODO_SORT_STORED = oneOf(TODO_SORTS.map((o) => o.id));
 const SCHEDULE_SORT_STORED = oneOf(SCHEDULE_SORTS.map((o) => o.id));
+const SCHEDULE_GROUP_STORED = oneOf(SCHEDULE_GROUPS.map((o) => o.id));
 const ROWS_STORED = oneOf(SESSION_ROWS.map((o) => o.id));
 const GROUP_STORED = oneOf(SESSION_GROUPS.map((o) => o.id));
 const PR_GROUP_STORED = oneOf(PR_GROUPS.map((o) => o.id));
@@ -181,7 +182,7 @@ export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean } | 
   const [sessionGroup, setSessionGroup] = useStored<ListGroupBy>(SESSION_GROUP_KEY, GROUP_STORED, leftOnWorktrees ? 'worktree' : 'none');
   const [prGroup, setPrGroup] = useStored<PrGroupBy>(PR_GROUP_KEY, PR_GROUP_STORED, 'none');
   const [todoGroup, setTodoGroup] = useStored<ListGroupBy>(TODO_GROUP_KEY, GROUP_STORED, 'none');
-  const [scheduleGroup, setScheduleGroup] = useStored<ListGroupBy>(SCHEDULE_GROUP_KEY, GROUP_STORED, 'none');
+  const [scheduleGroup, setScheduleGroup] = useStored<ScheduleGroupBy>(SCHEDULE_GROUP_KEY, SCHEDULE_GROUP_STORED, 'none');
   // How PRs, Todo, and Schedules order what isn't pinned or done.
   const [prSort, setPrSort] = useStored<PrSort>(PR_SORT_KEY, PR_SORT_STORED, 'status');
   const [prTab, setPrTab] = useStored<PrTab>(PR_TAB_KEY, PR_TAB_STORED, 'all');

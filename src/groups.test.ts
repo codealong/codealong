@@ -123,7 +123,9 @@ describe('reorderGroup', () => {
 
 describe('groupPrefs helpers', () => {
   it('parses groupOrders safely and expands collapsed groups during search', () => {
-    expect(groupOrdersCodec.parse('{"project":["B","A"],"repo":[1,"r"],"worktree":null}')).toEqual({ project: ['B', 'A'], repo: ['r'], worktree: [] });
+    // One kept before Schedules grouped by bot has no bot order, which starts alphabetical.
+    expect(groupOrdersCodec.parse('{"project":["B","A"],"repo":[1,"r"],"worktree":null}')).toEqual({ project: ['B', 'A'], repo: ['r'], worktree: [], bot: [] });
+    expect(groupOrdersCodec.parse('{"bot":["b-2","b-1"]}')?.bot).toEqual(['b-2', 'b-1']);
     expect(groupOrdersCodec.parse('[]')).toBeUndefined();
     const collapsed = new Set([groupCollapseKey('sessions', 'project/Alpha')]);
     expect(isGroupCollapsed('sessions', 'project/Alpha', collapsed, false)).toBe(true);

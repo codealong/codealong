@@ -420,20 +420,13 @@ describe('PRs, Todo, and Schedules row cleanups', () => {
         harnessItems={[]}
         now={fx.NOW}
         selectedId={null}
-        selectedSession={null}
+        sessionShown={false}
         sessionTitle={() => null}
-        sessionsOf={() => ({ rows: [], more: 0 })}
-        placed={() => null}
-        allShown={new Set()}
         showFinished={false}
         onToggleFinished={() => {}}
-        onToggleAll={() => {}}
         onSelect={() => {}}
         onEdit={() => {}}
         onMenu={() => {}}
-        onSelectSession={() => {}}
-        onOpenSession={() => {}}
-        onSessionMenu={() => {}}
         onOpenHarness={() => {}}
         onNew={() => {}}
       />,
@@ -643,20 +636,13 @@ describe('SchedulesView orchestrator display and search parity', () => {
         harnessItems={[]}
         now={fx.NOW}
         selectedId={null}
-        selectedSession={null}
+        sessionShown={false}
         sessionTitle={() => null}
-        sessionsOf={() => ({ rows: [], more: 0 })}
-        placed={() => null}
-        allShown={new Set()}
         showFinished={false}
         onToggleFinished={() => {}}
-        onToggleAll={() => {}}
         onSelect={() => {}}
         onEdit={() => {}}
         onMenu={() => {}}
-        onSelectSession={() => {}}
-        onOpenSession={() => {}}
-        onSessionMenu={() => {}}
         onOpenHarness={() => {}}
         onNew={() => {}}
       />,
@@ -672,9 +658,9 @@ describe('SchedulesView orchestrator display and search parity', () => {
       expect(row('o-nw')?.getAttribute('aria-label')).toBe('Northwind orchestrator');
       expect(row('o-ops')?.getAttribute('aria-label')).toBe('Devops watch, for Ops');
       // Searching Schedules by the exact rendered row title finds each orchestrator.
-      expect(schedulesIn(items, [], 'Atlas', shown('o-atlas')).map((x) => x.id)).toEqual(['o-atlas']);
-      expect(schedulesIn(items, [], ALL_PROJECTS, shown('o-nw')).map((x) => x.id)).toEqual(['o-nw']);
-      expect(schedulesIn(items, [], 'Ops', shown('o-ops')).map((x) => x.id)).toEqual(['o-ops']);
+      expect(schedulesIn(items, [], [], 'Atlas', shown('o-atlas')).map((x) => x.id)).toEqual(['o-atlas']);
+      expect(schedulesIn(items, [], [], ALL_PROJECTS, shown('o-nw')).map((x) => x.id)).toEqual(['o-nw']);
+      expect(schedulesIn(items, [], [], 'Ops', shown('o-ops')).map((x) => x.id)).toEqual(['o-ops']);
     } finally {
       view.unmount();
     }

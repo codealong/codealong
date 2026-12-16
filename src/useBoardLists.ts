@@ -319,8 +319,8 @@ export function useBoardLists(input: ListsInput) {
 
   // The Todo view: the project's todos, with the worktrees and sessions they're linked to.
   const homes = useMemo<Map<string, Placed>>(() => sessionHomes(lanes), [lanes]);
-  // Archived ones too, for what's listed under a schedule (`scheduleSessions`): an archived run's
-  // session still has the ones it started under it, and every one is a click away.
+  // Archived ones too, for what a schedule's panel lists (`scheduleSessions`): an archived run's
+  // session still has the ones it started after it, and every one is a click away.
   const allHomes = useMemo<Map<string, Placed>>(() => {
     const m = sessionHomes(rawLanes);
     for (const r of archived?.hydrated ?? []) if (!m.has(r.session.key)) m.set(r.session.key, { lane: r.lane, session: r.session });

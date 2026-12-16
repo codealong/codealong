@@ -41,7 +41,7 @@ import type { WaitingQueue } from '../useWaitingQueue';
 import type { ListPicksKeys, useListPicks } from '../useListPicks';
 import type { useTodoView } from '../useTodoView';
 import { Inspector } from './Inspector';
-import { PeekOnHover, type PeekSession, type ShowSession } from './PanelSession';
+import { PeekOnHover, type PeekSession, type PlaceActs, type ShowSession } from './PanelSession';
 import { PrInspector } from './PrInspector';
 import type { PanelBackTo } from './primitives';
 import type { PrRowItem } from './PrsView';
@@ -217,13 +217,14 @@ export interface MainPanelProps {
   showSessionFromPanel: (lane: Lane, session: Session) => void;
   /** Shows a schedule in the Schedules view, from a session it ran. */
   showSchedule: (id: string) => void;
-  /** The Schedules view's panel, which the window draws (SchedulePanel.tsx). */
-  schedulePanel: ReactNode;
+  /** The Schedules view's panel, which the window draws (SchedulePanel.tsx), its sessions doing
+   *  what a PR's or a todo's do here (`places`). */
+  schedulePanel: (places: PlaceActs) => ReactNode;
   /** Renders a schedule's panel right inside the Board page when a schedule is selected on Map. */
-  boardSchedulePanel: (item: ScheduleItem) => ReactNode;
+  boardSchedulePanel: (item: ScheduleItem, places: PlaceActs) => ReactNode;
   /** Shows a schedule inside the Board page instead of leaving the Board view. */
   onShowBoardSchedule?: (id: string) => void;
-  /** A session selected under its schedule there, whose own panel shows in its place, with the
+  /** A session picked in its schedule's panel there, whose own panel shows in its place, with the
    *  way back to the schedule's. */
   scheduleSession: (Placed & { back: { label: string; onBack: () => void } }) | null;
   /** What the Schedules view's panel shows (App.tsx `panelFrom`) and what its way back says: what
@@ -287,6 +288,10 @@ export function MainPanel(props: MainPanelProps) {
     peekHide().catch(() => {});
     open(lane, session.openTarget);
   };
+  // What a schedule's panel's worktrees and sessions do, as the ones in a PR's or a todo's do, with
+  // the peek on a hover.
+  const schedulePlaces: PlaceActs = { onShowSession: showFromPanel, onOpenSession: openFromPanel, onShowLane: showLaneFromPanel, onLaneMenu: laneMenu, onSessionMenu: (lane, s) => sessionMenu(lane, s, 'worktree') };
+  const peeking = (panel: ReactNode) => <PeekOnHover.Provider value={peekFromPanel}>{panel}</PeekOnHover.Provider>;
 
   /** What the strip over a todo's panel runs: Start (⌘N), Done (⇧⌘E), Snooze (⌃⌘1–7) and Due….
    *  Done or snoozed, one that waits goes on to the next, as a session does in Sessions; one that
@@ -556,7 +561,7 @@ export function MainPanel(props: MainPanelProps) {
       case 'pr':
         return prPanel(prRowOf(canvasPicked.pr));
       case 'schedule':
-        return boardSchedulePanel(canvasPicked.schedule);
+        return peeking(boardSchedulePanel(canvasPicked.schedule, schedulePlaces));
       case 'sessions':
         return (
           <SessionPickPanel
@@ -604,7 +609,7 @@ export function MainPanel(props: MainPanelProps) {
   })();
 
   return view === 'schedules' ? (
-    ((scheduleFrom ? drilledPanel(scheduleFrom.key, middleTruncate(scheduleFrom.label, 40)) : null) ?? (scheduleSession ? sessionPanel(scheduleSession.lane, scheduleSession.session, scheduleSession.back) : schedulePanel))
+    ((scheduleFrom ? drilledPanel(scheduleFrom.key, middleTruncate(scheduleFrom.label, 40)) : null) ?? (scheduleSession ? sessionPanel(scheduleSession.lane, scheduleSession.session, scheduleSession.back) : peeking(schedulePanel(schedulePlaces))))
   ) : view === 'canvas' ? (
     canvasPanel ?? (
       <aside className="ca-insp ca-insp--empty">

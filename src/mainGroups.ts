@@ -4,7 +4,7 @@
 // its chip does. Every list's groups collapse/expand and reorder by dragging. A repo's has its
 // menu everywhere.
 
-import type { ListGroupBy, RepoName } from './groups';
+import type { RepoName, ScheduleGroupBy } from './groups';
 import { placeGroupFor, type GroupPrefs } from './groupPrefs';
 import type { LaneItem } from './lanes';
 import type { SelectHow } from './picks';
@@ -46,7 +46,7 @@ export function viewGroupActs(
   has: GroupsHas,
   view: string,
   rows: boolean,
-  by: ListGroupBy,
+  by: ScheduleGroupBy,
   grouped: { groups: readonly { key: string }[] } | null | undefined,
   prefs: GroupPrefs,
   toggle: (key: string) => void,

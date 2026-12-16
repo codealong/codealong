@@ -6,9 +6,9 @@
 // orchestrator does (useBotWatch.ts), and what it may do. An existing bot's
 // dialog has Its work beside that: what wakes it, with Pause its schedules (what you and other
 // sessions write still reaches it), its notes, its sessions and what came of what was sent to it
-// (BotFace.tsx `BotWork`), where its session's panel had a face of its own. The
-// engine checks what's saved (bots/mod.rs `check`) and says why it can't be. The schedules that
-// wake it are made in Schedules (Wakes a bot).
+// (BotFace.tsx `BotWork`), where its session's panel had a face of its own, each schedule a click
+// from Schedules. The engine checks what's saved (bots/mod.rs `check`) and says why it can't be.
+// The schedules that wake it are made in Schedules (Wakes a bot).
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { botHome, botMoveStatus, botOp, cancelBotMove } from '../api';
@@ -86,9 +86,11 @@ export interface BotDialogProps {
   /** Where a new one's sessions start: the worktree the window has selected, if any. */
   folder?: string;
   onMoved?: (message: string) => void;
+  /** Shows one of the schedules that wake it in Schedules (Its work), the dialog closing. */
+  onShowSchedule?: (id: string) => void;
 }
 
-export function BotDialog({ bot, board, devices, now, folder = '', onMoved }: BotDialogProps) {
+export function BotDialog({ bot, board, devices, now, folder = '', onMoved, onShowSchedule }: BotDialogProps) {
   const [draft, setDraft] = useState<Bot>(() => (bot ? botOfItem(bot) : newBot(folder)));
   const [slugTouched, setSlugTouched] = useState(!!bot);
   const [error, setError] = useState<string | null>(null);
@@ -142,6 +144,14 @@ export function BotDialog({ bot, board, devices, now, folder = '', onMoved }: Bo
       );
   };
 
+  // A schedule that wakes it shows in Schedules, the dialog closing, once nothing changed here
+  // waits to be saved: closing would lose it.
+  const showSchedule = (id: string) => {
+    if (bot && JSON.stringify(draft) !== JSON.stringify(botOfItem(bot))) return setError('Save or cancel what you changed first, then open a schedule.');
+    closeBotDialog();
+    onShowSchedule?.(id);
+  };
+
   if (pending && bot) return <PendingMoveDialog bot={bot} pending={pending} onMoved={onMoved} />;
   if (moving && bot && devices) return <MoveBot bot={bot} devices={devices} device={moving} back={() => setMoving('')} done={(message) => { onMoved?.(message); closeBotDialog(); }} />;
   if (deleting && bot) return <BotDeleteDialog bot={bot} board={board} onBack={() => setDeleting(false)} onDone={closeBotDialog} />;
@@ -179,7 +189,7 @@ export function BotDialog({ bot, board, devices, now, folder = '', onMoved }: Bo
         {bot && <DialogTop bot={bot} tab={tab} onTab={setTab} />}
         {tab === 'work' && bot ? (
           <div className="ca-botface ca-botdlg-work">
-            <BotWork bot={bot} schedules={board.schedules} now={now} pause={{ paused: draft.paused, saved: draft.paused === bot.paused, onPause: (paused) => setDraft((d) => ({ ...d, paused })) }} />
+            <BotWork bot={bot} schedules={board.schedules} now={now} onShowSchedule={onShowSchedule && showSchedule} pause={{ paused: draft.paused, saved: draft.paused === bot.paused, onPause: (paused) => setDraft((d) => ({ ...d, paused })) }} />
           </div>
         ) : (
           <>

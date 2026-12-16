@@ -19,7 +19,7 @@
 
 import { byDay, newestFirst, type DayId } from '../days';
 import { absolute, ago, count } from '../format';
-import { groupOptions, groupsOf, noneLabel, placeIn, type GroupBy, type Grouped, type ListGroup, type ListGroupBy, type Place } from '../groups';
+import { groupOptions, groupsOf, noneLabel, placeIn, type GroupBy, type Grouped, type ListGroup, type ListGroupBy, type Place, type PlaceBy } from '../groups';
 import { selectHow, type SelectHow } from '../picks';
 import { helpsAnAgent, listedStatus } from '../lanes';
 import { heldForAgent, prFlag, type PrPrimary } from '../prStatus';
@@ -164,7 +164,7 @@ export function prMove(r: Pick<PrRowItem, 'pr' | 'sessions'>): ReturnType<typeof
 
 /** Where a PR goes, grouped: the worktree that holds it, or none here; its repo, by its slug on
  *  GitHub; or its project. */
-export function prPlace(r: PrRowItem, by: GroupBy): Place {
+export function prPlace(r: PrRowItem, by: PlaceBy): Place {
   if (by === 'worktree') return placeIn(r.lane, by);
   if (by === 'project') return r.pr.project ? { key: r.pr.project, lane: null, repo: null, project: r.pr.project } : { key: '', lane: null, repo: null, project: null };
   const slug = r.pr.repoSlug;

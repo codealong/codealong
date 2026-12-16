@@ -102,11 +102,11 @@
         })
         .then(function () {
           check('and the way back brings the schedule’s panel back', !q('.ca-laneinsp'));
-          // Shown from a session under a schedule, the way back is to the session's panel.
-          var nested = all('.ca-lane.is-nested[role="option"]', list())[0];
-          if (!nested) return void note('no session under a schedule here, so a heading’s press from one went unchecked');
-          press(nested);
-          return until(function () { return q('.ca-sessinsp'); }, 3000, 'a session’s panel under its schedule')
+          // Shown from a session picked in a schedule's panel, the way back is to the session's panel.
+          var chip = all('.ca-schedinsp .ca-schedinsp-sessions .ca-places-group > .ca-chip:not(.ca-wtchip)')[0];
+          if (!chip) return void note('no session in the schedule’s panel here, so a heading’s press from one went unchecked');
+          chip.click();
+          return until(function () { return q('.ca-sessinsp'); }, 3000, 'a session’s panel in its schedule’s place')
             .then(function () {
               press(h);
               return until(function () { return q('.ca-laneinsp > .ca-reply-queue .ca-panelback.is-strip'); }, 3000, 'the worktree’s panel in the session’s place');
@@ -115,7 +115,7 @@
               back.click();
               return until(function () { return q('.ca-sessinsp') && !q('.ca-laneinsp'); }, 3000, 'the session’s panel again');
             })
-            .then(function () { check('from a session under a schedule, the way back is to the session’s panel', true); });
+            .then(function () { check('from a session picked in a schedule’s panel, the way back is to the session’s panel', true); });
         });
     })
     .then(function () {

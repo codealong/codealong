@@ -7,9 +7,10 @@
 // row's menu (menus.ts `scheduleMenu`), whose Run now and Pause send their change; and
 // the dialog, which previews a time as it's written and saves what it was given, and whose
 // session field (FieldPicker.tsx) finds a session by typing, says how long since it did anything,
-// and brings its worktree. Under a schedule, set in as helpers are in Sessions, its latest run's
-// session and the ones it started, an earlier run's a click away (boardLists.ts
-// `scheduleSessions`); one picked there shows its own panel, with the way back to the schedule's.
+// and brings its worktree. In a schedule's panel, as a PR's or a todo's has theirs, its latest
+// run's session and the ones it started, an earlier run's a click away (boardLists.ts
+// `scheduleSessions`), and no session set in under its row; one picked there shows its own panel,
+// with the way back to the schedule's.
 // One your machines share says which of them runs it next and where each run went, and its
 // dialog keeps which machines run it, and changes it.
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json scripts/preview.sh schedules '' scripts/preview/schedules-check.js
@@ -27,50 +28,44 @@
   };
   var bare = function (l) { return l.replace(/ ✓$/, ''); };
 
-  // The rows set in under schedule `name`, up to the next schedule's.
-  var under = function (name) {
-    var out = [];
-    for (var el = named(name).nextElementSibling; el && !el.classList.contains('ca-schedrow'); el = el.nextElementSibling) out.push(el);
-    return out;
-  };
-  var sessionsUnder = function (name) { return under(name).filter(function (el) { return el.classList.contains('is-nested') && !el.classList.contains('is-fold'); }); };
-  var foldUnder = function (name) { return under(name).filter(function (el) { return el.classList.contains('is-fold'); })[0]; };
+  // The sessions the panel's chips name, and its button to the rest (SchedulePanel.tsx).
+  var chips = function () { return all('.ca-schedinsp .ca-schedinsp-sessions .ca-places-group > .ca-chip:not(.ca-wtchip)'); };
+  var fold = function () { return q('.ca-schedinsp .ca-schedinsp-more'); };
   var shownCount = 0;
   var moreCount = 0;
 
   say('schedules check: waiting for the schedules');
   until(function () { return rows().length >= 5; }, 20000, 'the sample schedules')
     .then(function () {
+      check('no session is set in under a schedule’s row', !q('.ca-schedlist .ca-lane.is-nested'), all('.ca-schedlist .ca-lane.is-nested').map(function (el) { return el.textContent; }).join(' | '));
+      try { localStorage.removeItem('codealong.scheduleSessionsOpen'); } catch (e) { /* its details as they start */ }
+      press(named('Morning triage'));
+      return until(function () { return q('.ca-schedinsp-name') && q('.ca-schedinsp-name').textContent === 'Morning triage' && chips().length > 0; }, 3000, 'its panel, with its sessions');
+    })
+    .then(function () {
       // The board is this Mac's: its sessions may have started others of their own, so the counts
-      // go by what the fold says.
-      var listed = sessionsUnder('Morning triage');
-      shownCount = listed.length;
-      check('under a schedule, its latest run’s session and the two it started at least', listed.length >= 3, listed.map(function (el) { return el.textContent; }).join(' | '));
-      var fold = foldUnder('Morning triage');
-      var more = fold && /List (\d+) more sessions?/.exec(fold.textContent);
+      // go by what the button says.
+      shownCount = chips().length;
+      check('its panel names its latest run’s session and the two it started at least', shownCount >= 3, chips().map(function (el) { return el.textContent; }).join(' | '));
+      var more = fold() && /List (\d+) more sessions?/.exec(fold().textContent);
       moreCount = more ? Number(more[1]) : 0;
-      check('an earlier run’s, done with, a click away', moreCount >= 1, fold ? fold.textContent : 'none');
-      // Return on the button is the button's: it neither changes the schedule nor opens a session.
-      var button = fold.querySelector('button');
-      button.focus();
-      button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-      check('Return on it is its own, not the selected schedule’s', !q('.ca-scheddlg'), 'the dialog opened');
-      button.click();
-      return until(function () { return sessionsUnder('Morning triage').length === shownCount + moreCount; }, 3000, 'every session listed');
+      check('an earlier run’s, done with, a click away', moreCount >= 1, fold() ? fold().textContent : 'none');
+      fold().click();
+      return until(function () { return chips().length === shownCount + moreCount; }, 3000, 'every session listed');
     })
     .then(function () {
-      check('and back to the latest and those at work', /List only the latest run/.test(foldUnder('Morning triage').textContent), foldUnder('Morning triage').textContent);
-      foldUnder('Morning triage').querySelector('button').click();
-      return until(function () { return sessionsUnder('Morning triage').length === shownCount; }, 3000, 'the fold');
+      check('and back to the latest and those at work', /List only the latest run/.test(fold().textContent), fold().textContent);
+      fold().click();
+      return until(function () { return chips().length === shownCount; }, 3000, 'the fold');
     })
     .then(function () {
-      press(sessionsUnder('Morning triage')[1]);
+      chips()[1].click();
       return until(function () { return !!q('.ca-panelback'); }, 3000, 'the session’s own panel');
     })
     .then(function () {
       var back = q('.ca-panelback');
       check('a session picked there shows its own panel, the way back naming the schedule', back.textContent.indexOf('Morning triage') >= 0 && !q('.ca-schedinsp'), back.textContent);
-      check('it’s the one selected, not its schedule', sessionsUnder('Morning triage')[1].classList.contains('is-selected') && !named('Morning triage').classList.contains('is-selected'), named('Morning triage').className);
+      check('and its schedule’s row isn’t the one selected meanwhile', !named('Morning triage').classList.contains('is-selected'), named('Morning triage').className);
       // The window's keys go by it, as by a session selected in a list: ⌘N starts in its worktree.
       var n = sent('show_quick').length;
       q('.ca-schedlist').focus();

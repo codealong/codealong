@@ -216,14 +216,30 @@ describe('schedules', () => {
   const sendsTo = (session: string, folder = ''): Pick<Schedule, 'run'> => ({ run: { ...blankSchedule(folder).run, to: 'session', session } });
 
   it('runs in its worktree, else its session’s, on this Mac', () => {
-    expect(scheduleLane(blankSchedule('/w/atlas'), lanes)?.id).toBe('/w/atlas');
-    expect(scheduleLane(sendsTo('claude:claude:b'), lanes)?.id).toBe('/w/brave-otter');
-    expect(scheduleLane(sendsTo('claude:claude:b', '/w/atlas'), lanes)?.id).toBe('/w/atlas');
+    expect(scheduleLane(blankSchedule('/w/atlas'), lanes, [])?.id).toBe('/w/atlas');
+    expect(scheduleLane(sendsTo('claude:claude:b'), lanes, [])?.id).toBe('/w/brave-otter');
+    expect(scheduleLane(sendsTo('claude:claude:b', '/w/atlas'), lanes, [])?.id).toBe('/w/atlas');
     // A chat of its own, a chat's session, another Mac's, and one that's gone are in none here.
-    expect(scheduleLane(blankSchedule(''), lanes)).toBeNull();
-    expect(scheduleLane(sendsTo('claude:claude:chat'), lanes)).toBeNull();
-    expect(scheduleLane(sendsTo('@mini:claude:claude:e'), lanes)).toBeNull();
-    expect(scheduleLane(blankSchedule('/w/gone'), lanes)).toBeNull();
+    expect(scheduleLane(blankSchedule(''), lanes, [])).toBeNull();
+    expect(scheduleLane(sendsTo('claude:claude:chat'), lanes, [])).toBeNull();
+    expect(scheduleLane(sendsTo('@mini:claude:claude:e'), lanes, [])).toBeNull();
+    expect(scheduleLane(blankSchedule('/w/gone'), lanes, [])).toBeNull();
+  });
+
+  // A bot that starts its sessions in atlas, one in a chat of its own, and the schedules waking them.
+  const ops = fx.bot({ id: 'b-ops', name: 'Ops', worktree: '/w/atlas', project: 'Atlas' });
+  const chatty = fx.bot({ id: 'b-chat', name: 'Chatty' });
+  const wakes = (bot: string, folder = ''): Pick<Schedule, 'run'> & { runsIn?: string } => ({ run: { ...blankSchedule(folder).run, to: 'bot', bot } });
+
+  it('runs where the bot it wakes works, when it has no worktree of its own', () => {
+    expect(scheduleLane(wakes('b-ops'), lanes, [ops])?.id).toBe('/w/atlas');
+    expect(scheduleProject(wakes('b-ops'), lanes, [ops])).toBe('Atlas');
+    // Its own worktree, where its watch looks, comes first.
+    expect(scheduleLane(wakes('b-ops', '/w/app'), lanes, [ops])?.id).toBe('/w/app');
+    // A bot in a chat of its own, one that's gone, or bots not said, are in none.
+    expect(scheduleLane(wakes('b-chat'), lanes, [ops, chatty])).toBeNull();
+    expect(scheduleProject(wakes('b-gone'), lanes, [ops])).toBeNull();
+    expect(scheduleProject(wakes('b-ops'), lanes, undefined)).toBeNull();
   });
 
   it('groups them under project, repo or worktree, alphabetically by default or in custom order', () => {
@@ -262,14 +278,32 @@ describe('schedules', () => {
     expect(g?.folded).toBe(1);
   });
 
+  it('groups them under the bot each wakes, alphabetically or in custom order, the rest last', () => {
+    const at = (id: string, over: Partial<ScheduleItem> = {}) => item({ id, name: id, ...over });
+    const xs = [
+      at('s-perf', { ...wakes('b-ops'), nextAt: NOW + HOUR }),
+      at('s-new', { nextAt: NOW + 2 * HOUR }),
+      at('s-chat', { ...wakes('b-chat'), nextAt: NOW + 3 * HOUR }),
+      at('s-ci', { ...wakes('b-ops'), nextAt: NOW + 4 * HOUR }),
+      at('s-gone', { ...wakes('b-gone'), nextAt: NOW + 5 * HOUR }),
+      at('s-paused', { ...wakes('b-ops'), paused: true }),
+    ];
+    const byBot = (order?: string[]) => scheduleListing(xs, 'next', { by: 'bot', lanes, bots: [ops, chatty], order, opened: new Set(), whole: false }).grouped!;
+    const fmt = (gs: { key: string; bot?: { name: string } | null; rows: ScheduleItem[] }[]) => gs.map((g) => `${g.bot?.name ?? 'none'} ${g.rows.map((x) => x.id).join(' ')}`);
+    expect(fmt(byBot().groups)).toEqual(['Chatty s-chat', 'Ops s-perf s-ci', 'none s-new s-gone']);
+    expect(byBot().apart.map((x) => `${x.id}: ${fmt(x.groups).join(', ')}`)).toEqual(['paused: Ops s-paused']);
+    expect(fmt(byBot(['b-ops']).groups)[0]).toBe('Ops s-perf s-ci');
+    expect(byBot().groups[1]).toMatchObject({ by: 'bot', key: 'b-ops', bot: { id: 'b-ops', name: 'Ops' }, lane: null, project: null });
+  });
+
   it('runs in the worktree the engine found for a folder written from your home', () => {
     const kestrel = fx.lane({ id: '/Users/me/code/kestrel', project: 'Kestrel' });
     const theirs = fx.lane({ id: '/Users/sam/code/kestrel', project: 'Kestrel' });
     const shared = { ...blankSchedule('~/code/kestrel'), worktree: '/Users/me/code/kestrel' };
-    expect(scheduleLane(shared, [theirs, kestrel])?.id).toBe('/Users/me/code/kestrel');
-    expect(scheduleProject(shared, [theirs, kestrel])).toBe('Kestrel');
+    expect(scheduleLane(shared, [theirs, kestrel], [])?.id).toBe('/Users/me/code/kestrel');
+    expect(scheduleProject(shared, [theirs, kestrel], [])).toBe('Kestrel');
     // The view doesn't read `~` itself: which home it is is the engine's to say.
-    expect(scheduleLane(blankSchedule('~/code/kestrel'), [theirs, kestrel])).toBeNull();
+    expect(scheduleLane(blankSchedule('~/code/kestrel'), [theirs, kestrel], [])).toBeNull();
   });
 
   it('offers this Mac’s worktrees, not its chats', () => {
@@ -293,23 +327,23 @@ describe('schedules', () => {
 
   it('is where it runs here, for one another machine shared whose checkout is elsewhere here', () => {
     const shared = { ...blankSchedule('~/code/atlas'), runsIn: '/w/atlas' };
-    expect(scheduleProject(shared, lanes)).toBe('Atlas');
+    expect(scheduleProject(shared, lanes, [])).toBe('Atlas');
     expect(doesWords(shared, () => null)).toBe('New session in atlas on Auto');
   });
 
   it('is an orchestrator’s project, and All projects’ is in none', () => {
-    expect(scheduleProject({ ...blankSchedule(''), orchestrates: { project: 'Atlas' } }, lanes)).toBe('Atlas');
-    expect(scheduleProject({ ...blankSchedule('/w/atlas'), orchestrates: {} }, lanes)).toBeNull();
+    expect(scheduleProject({ ...blankSchedule(''), orchestrates: { project: 'Atlas' } }, lanes, [])).toBe('Atlas');
+    expect(scheduleProject({ ...blankSchedule('/w/atlas'), orchestrates: {} }, lanes, [])).toBeNull();
   });
 
   it('is in its worktree’s project, else its session’s', () => {
-    expect(scheduleProject(blankSchedule('/w/atlas'), lanes)).toBe('Atlas');
-    expect(scheduleProject(sendsTo('claude:claude:b'), lanes)).toBe('Northwind');
+    expect(scheduleProject(blankSchedule('/w/atlas'), lanes, [])).toBe('Atlas');
+    expect(scheduleProject(sendsTo('claude:claude:b'), lanes, [])).toBe('Northwind');
     // Its own worktree wins over its session's.
-    expect(scheduleProject(sendsTo('claude:claude:b', '/w/atlas'), lanes)).toBe('Atlas');
-    expect(scheduleProject(blankSchedule(''), lanes)).toBeNull();
-    expect(scheduleProject(sendsTo('claude:claude:chat'), lanes)).toBeNull();
-    expect(scheduleProject(blankSchedule('/w/gone'), lanes)).toBeNull();
+    expect(scheduleProject(sendsTo('claude:claude:b', '/w/atlas'), lanes, [])).toBe('Atlas');
+    expect(scheduleProject(blankSchedule(''), lanes, [])).toBeNull();
+    expect(scheduleProject(sendsTo('claude:claude:chat'), lanes, [])).toBeNull();
+    expect(scheduleProject(blankSchedule('/w/gone'), lanes, [])).toBeNull();
   });
 
   it('offers this machine and your others to prefer, not phones', () => {

@@ -1,4 +1,5 @@
-// A list grouped by project, repo or worktree: Group by, over Sessions, PRs, Todo and Schedules.
+// A list grouped by project, repo or worktree: Group by, over Sessions, PRs, Todo and Schedules;
+// Schedules also by the bot each wakes.
 // Non-apart sections merge into one unified list of groups so sorting orders rows underneath each
 // group without reordering the groups themselves. Groups default to alphabetical order, remember
 // user-dragged custom order per grouping kind (`order`), and put rows with no group last. Folded
@@ -8,14 +9,24 @@
 
 import { repoOf } from './boards/rules';
 import { worktreeName } from './lanes';
-import type { Lane } from './types';
+import type { Emblem, Lane } from './types';
 
 /** Whether a list is grouped, and by what. */
 export type ListGroupBy = 'none' | 'project' | 'repo' | 'worktree';
 /** A group of a project's, a repo's or a worktree's rows. */
 export type PlaceBy = Exclude<ListGroupBy, 'none'>;
-/** What a grouped list's groups are: projects, repos or worktrees. */
-export type GroupBy = PlaceBy;
+/** What a grouped list's groups are: projects, repos or worktrees, or (Schedules) the bots their
+ *  rows wake. */
+export type GroupBy = PlaceBy | 'bot';
+/** Whether Schedules is grouped, and by what: as the other lists are, or by the bot each wakes. */
+export type ScheduleGroupBy = ListGroupBy | 'bot';
+
+/** A bot heading the schedules that wake it. */
+export interface GroupBot {
+  id: string;
+  name: string;
+  face?: Emblem;
+}
 
 /** Group by's buttons, each tooltip saying what the list puts under a heading (`sessions`). */
 export function groupOptions(what: string): { id: ListGroupBy; label: string; icon: string; title: string }[] {
@@ -29,7 +40,7 @@ export function groupOptions(what: string): { id: ListGroupBy; label: string; ic
 
 /** What the heading over rows in no group says for `by`. */
 export function noneLabel(by: GroupBy, worktreeNone: string): string {
-  return by === 'project' ? 'No project' : by === 'repo' ? 'No repo' : worktreeNone;
+  return by === 'project' ? 'No project' : by === 'repo' ? 'No repo' : by === 'bot' ? 'No bot' : worktreeNone;
 }
 
 /** How many rows a group lists (a session with what's nested under it counting as one) before it
@@ -56,6 +67,8 @@ export interface ListGroup<R> {
   repo: RepoName | null;
   /** The project heading a project's group. */
   project: string | null;
+  /** The bot heading a bot's group (Schedules). */
+  bot?: GroupBot | null;
   rows: R[];
   /** Every row of it, the ones folded away too: where a row selected out of sight is. */
   all: R[];
@@ -91,6 +104,8 @@ export interface Place {
   lane: Lane | null;
   repo: RepoName | null;
   project: string | null;
+  /** The bot that heads its group, grouped by bot. */
+  bot?: GroupBot | null;
 }
 
 export function repoNameOf(lane: Lane): RepoName {
@@ -108,9 +123,10 @@ export function placeIn(lane: Lane | null, by: PlaceBy): Place {
 }
 
 /** A group's display name for alphabetical ordering and drag labels. */
-export function groupLabel(place: Pick<Place, 'lane' | 'repo' | 'project'>): string {
+export function groupLabel(place: Pick<Place, 'lane' | 'repo' | 'project' | 'bot'>): string {
   if (place.lane) return worktreeName(place.lane);
   if (place.repo) return place.repo.name;
+  if (place.bot) return place.bot.name;
   return place.project ?? '';
 }
 
@@ -147,7 +163,7 @@ export interface GroupOptions<R> {
 }
 
 /**
- * `sections`' rows grouped by project, repo or worktree. Non-apart sections merge into one unified
+ * `sections`' rows grouped by project, repo or worktree (or, in Schedules, bot). Non-apart sections merge into one unified
  * `groups` list ordered by `order` then alphabetically (with rows in no group last), keeping each
  * group's rows in the input sections' active sort order so sorting never reorders the groups.
  * Sections matching `apart` group among themselves in the same group order. Each group folds rows
@@ -190,7 +206,7 @@ export function groupRows<S extends { id: string; rows: unknown[] }>(sections: S
     const opened = away.length > 0 && o.opened.has(fold);
     const shown = opened ? units : units.filter((u) => !away.includes(u));
     const folded = opened ? 0 : away.reduce((n, u) => n + u.length, 0);
-    return { key, by, lane: place.lane, repo: place.repo, project: place.project, rows: shown.flat(), all: units.flat(), folded, fold, opened };
+    return { key, by, lane: place.lane, repo: place.repo, project: place.project, bot: place.bot ?? null, rows: shown.flat(), all: units.flat(), folded, fold, opened };
   };
   const groups = [...main].sort(compare).map(([key, g]) => build(key, g.place, g.units, key ? `${by}/${key}` : `main/${by}/`));
   const apart: GroupedSection<S, R>[] = [];

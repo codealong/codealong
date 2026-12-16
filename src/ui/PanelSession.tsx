@@ -1,13 +1,13 @@
-// The worktrees and sessions behind a PR or a todo, as their panels show them (`PanelPlaces`): as
-// chips at first, a worktree's chip and its sessions' after it, as the lists' rows name them, the
-// primary session's worktree and that session leading (`primaryFirst`); and
+// The worktrees and sessions behind a PR, a todo or a schedule, as their panels show them
+// (`PanelPlaces`): as chips at first, a worktree's chip and its sessions' after it, as the lists'
+// rows name them, the primary session's worktree and that session leading (`primaryFirst`); and
 // with the panel's details open, drawn like the sidebar's tree (`PanelPlace`), each session under
 // its worktree (`PanelSession`) with its title, then who runs it and what it's doing, as the
 // Sessions view says it. A worktree on another of your Macs wears that Mac's badge in both. In
 // the main window, the pointer resting on a session, chip or row, shows it in the peek beside
 // the panel (`usePeekOnHover`, peek.rs `beside`), as resting on a pill of the floating bar does,
 // the panel staying as it was; a click shows it in Sessions (`ShowSession`), as the peek's Main
-// window button does. On a row, double-click or the arrow opens it where it runs, as
+// window button does (a schedule's, in Schedules, in its schedule's panel's place). On a row, double-click or the arrow opens it where it runs, as
 // double-click does in every list, a click waiting a moment for the second, but for one on
 // another Mac, which has nowhere here to open. A click on a worktree shows it in Worktrees; a
 // right-click on either gives its menu.
@@ -150,6 +150,10 @@ interface PanelPlaceProps {
    *  says that means. */
   primary?: { key: string; means: string } | null;
 }
+
+/** What a panel's worktrees and sessions do: a click shows one, a double-click (or the arrow)
+ *  opens a session where it runs, and a right-click gives either's menu. */
+export type PlaceActs = Pick<PanelPlaceProps, 'onShowLane' | 'onLaneMenu' | 'onShowSession' | 'onOpenSession' | 'onSessionMenu'>;
 
 /** A worktree and its sessions in a panel, as the sidebar's tree draws them. */
 export function PanelPlace({ lane, sessions, note, now, onShowLane, onLaneMenu, onShowSession, onOpenSession, onSessionMenu, primary = null }: PanelPlaceProps) {

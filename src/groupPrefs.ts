@@ -1,10 +1,10 @@
 // Persisted group preferences shared by the grouped index views (Sessions, PRs, Todo, Schedules):
-// custom drag order per grouping kind (`project`, `repo`, `worktree`, defaulting to alphabetical)
+// custom drag order per grouping kind (`project`, `repo`, `worktree`, `bot`, defaulting to alphabetical)
 // and per-view collapsed group headers. Searching temporarily opens collapsed groups so matching
 // rows are never hidden, matching sectionFolds.ts.
 
 import { useCallback, useMemo } from 'react';
-import { groupsOf, reorderGroup, type GroupBy, type Grouped, type ListGroup, type ListGroupBy } from './groups';
+import { groupsOf, reorderGroup, type GroupBy, type Grouped, type ListGroup, type ScheduleGroupBy } from './groups';
 import { groupOfRow, toggleFoldList, unfoldList } from './sectionFolds';
 import { strings, useStored, type Codec } from './stored';
 import type { GroupedSessions } from './ui/SessionsView';
@@ -14,7 +14,7 @@ export const GROUP_COLLAPSED_KEY = 'codealong.groupCollapsed';
 
 export type GroupOrders = Record<GroupBy, string[]>;
 
-const EMPTY_ORDERS: GroupOrders = { project: [], repo: [], worktree: [] };
+const EMPTY_ORDERS: GroupOrders = { project: [], repo: [], worktree: [], bot: [] };
 
 const listOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
@@ -23,7 +23,7 @@ export const groupOrdersCodec: Codec<GroupOrders> = {
     const v: unknown = JSON.parse(raw);
     if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
     const o = v as Record<string, unknown>;
-    return { project: listOf(o.project), repo: listOf(o.repo), worktree: listOf(o.worktree) };
+    return { project: listOf(o.project), repo: listOf(o.repo), worktree: listOf(o.worktree), bot: listOf(o.bot) };
   },
   format: (value) => JSON.stringify(value),
 };
@@ -61,7 +61,7 @@ export function sessionGroupFoldsHolding(grouped: GroupedSessions | null | undef
 }
 
 /** Builds a `onPlace` handler for a grouped view, or undefined when ungrouped. */
-export function placeGroupFor(prefs: GroupPrefs, by: ListGroupBy, grouped: { groups: readonly { key: string }[] } | null | undefined): ((key: string, index: number) => void) | undefined {
+export function placeGroupFor(prefs: GroupPrefs, by: ScheduleGroupBy, grouped: { groups: readonly { key: string }[] } | null | undefined): ((key: string, index: number) => void) | undefined {
   if (by === 'none') return undefined;
   const shown = orderedGroupKeys(grouped);
   return (key, index) => prefs.placeGroup(by, shown, key, index);

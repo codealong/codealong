@@ -68,7 +68,7 @@ export function selectedRow(view: View, selectedKey: string | null, visible: rea
 
 /** What says which session the panel shows. */
 export interface ShownSessionOn {
-  /** The session selected under a schedule, by key. */
+  /** The session picked in a schedule's panel, which shows in its place, by key. */
   scheduleSession: string | null;
   /** A PR or a worktree shows in the panel's place (`Drill`). */
   drilled: boolean;
@@ -77,7 +77,7 @@ export interface ShownSessionOn {
   canvasSel: { ref: RefKind; key: string } | null;
 }
 
-/** The session whose conversation the panel shows, by key: in Sessions, under a schedule, on a
+/** The session whose conversation the panel shows, by key: in Sessions, from a schedule's, on a
  *  Kanban card, or as the canvas's selected card; never a bot's stand-in, which is no session
  *  (bots.ts `standIn`). One a PR's or todo's panel shows in the peek
  *  isn't it: the panel stays on the PR or todo. */
@@ -102,7 +102,7 @@ export interface PanelOn {
   boardless: boolean;
   /** Whether the user explicitly hid the right-hand inspector panel on Board views. */
   boardPanelHidden?: boolean;
-  /** A session is selected under a schedule. */
+  /** A session picked in a schedule's panel shows in its place. */
   scheduleSession: boolean;
   /** What the canvas's selected card is; none when nothing is selected there. */
   canvasKind: 'lane' | 'session' | 'todo' | 'pr' | 'schedule' | null;

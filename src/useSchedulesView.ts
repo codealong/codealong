@@ -1,17 +1,16 @@
 // The Schedules view's own state in the main window (App.tsx), and what's done to schedules from
-// its rows, its panel and its menus: the schedule selected and a session selected under it, whose
-// panel shows meanwhile; the schedules listing every session of theirs; the finished ones folded
-// away; the schedule its dialog makes or changes (ui/ScheduleDialog.tsx); and the schedules the
+// its rows, its panel and its menus: the schedule selected and a session picked in its panel, whose
+// panel shows meanwhile; the finished ones folded away; the schedule its dialog makes or changes (ui/ScheduleDialog.tsx); and the schedules the
 // harnesses keep themselves, which are read while the view shows. What the view lists is worked
 // out in boardLists.ts and schedules.ts; how it's sorted and grouped (its View menu) is kept with
 // the other lists' in App.tsx.
 
 import { useEffect, useMemo, useState } from 'react';
-import { harnessSchedules, openHarnessLink, scheduleOp } from './api';
+import { harnessSchedules, openHarnessLink, peekHide, scheduleOp } from './api';
 import { harnessSchedulesIn, scheduleAtWork, scheduleSessions, schedulesIn, sessionItemOf } from './boardLists';
 import { showContextMenu } from './contextMenu';
 import type { Placed } from './lanes';
-import type { ListGroupBy } from './groups';
+import type { ScheduleGroupBy } from './groups';
 import { SCHEDULE_KEY, SCHEDULE_SESSION_KEY } from './mainPrefs';
 import * as menus from './menus';
 import { ALL_PROJECTS } from './quick';
@@ -32,10 +31,10 @@ export interface SchedulesViewInput {
   allHomes: ReadonlyMap<string, Placed>;
   /** The worktree of the row selected, which a new schedule starts in. */
   selectedLane: Lane | null;
-  /** How the view lists them (its View menu): sorted, and grouped by project, repo or worktree,
-   *  in custom or alphabetical order, with the groups opened past their fold. */
+  /** How the view lists them (its View menu): sorted, and grouped by project, repo, worktree or
+   *  bot, in custom or alphabetical order, with the groups opened past their fold. */
   scheduleSort: ScheduleSort;
-  scheduleGroup: ListGroupBy;
+  scheduleGroup: ScheduleGroupBy;
   groupOrder?: readonly string[];
   openScheduleGroups: ReadonlySet<string>;
   report: Report;
@@ -46,13 +45,11 @@ export interface SchedulesViewInput {
 
 export function useSchedulesView(input: SchedulesViewInput) {
   const { view, board, current, query, homes, allHomes, selectedLane, scheduleSort, scheduleGroup, groupOrder, openScheduleGroups, report, setToast, open } = input;
-  // The Schedules view's selected schedule, and the one its dialog makes or changes; a session
-  // selected under it, whose panel shows meanwhile; and the schedules listing every session of
-  // theirs, not only the latest run's and those at work. The two selected are kept across launches
+  // The Schedules view's selected schedule, and the one its dialog makes or changes; and a session
+  // picked in its panel, whose panel shows meanwhile. The two selected are kept across launches
   // (mainPrefs.ts `SCHEDULE_KEY`): one that's gone by then is passed over below.
   const [scheduleId, setScheduleId] = useStored(SCHEDULE_KEY, textOrNone, null);
   const [scheduleSession, setScheduleSession] = useStored(SCHEDULE_SESSION_KEY, textOrNone, null);
-  const [schedulesAll, setSchedulesAll] = useState<ReadonlySet<string>>(() => new Set());
   // The Schedules view's finished schedules are folded away until asked for.
   const [showFinished, setShowFinished] = useState(false);
   // The schedules the harnesses keep themselves, read while the Schedules view shows: they're read
@@ -61,28 +58,29 @@ export function useSchedulesView(input: SchedulesViewInput) {
   const [scheduleEdit, setScheduleEdit] = useState<Schedule | null>(null);
   // The Schedules view's schedules (the project's, as the find narrows them), the one selected (the
   // first it lists, until one is picked), and the session selected under it while it's still listed there.
-  const projectSchedules = useMemo(() => schedulesIn(board?.schedules ?? [], board?.lanes ?? [], current, ''), [board?.schedules, board?.lanes, current]);
-  const shownSchedules = useMemo(() => schedulesIn(projectSchedules, board?.lanes ?? [], ALL_PROJECTS, query), [projectSchedules, board?.lanes, query]);
+  const projectSchedules = useMemo(() => schedulesIn(board?.schedules ?? [], board?.lanes ?? [], board?.bots, current, ''), [board?.schedules, board?.lanes, board?.bots, current]);
+  const shownSchedules = useMemo(() => schedulesIn(projectSchedules, board?.lanes ?? [], board?.bots, ALL_PROJECTS, query), [projectSchedules, board?.lanes, board?.bots, query]);
   const shownHarnessSchedules = useMemo(() => harnessSchedulesIn(harnessItems, allHomes, board?.lanes ?? [], current, query), [harnessItems, allHomes, board?.lanes, current, query]);
   // A harness's schedule selected, by its key, which no schedule of Codealong's has.
   const selectedHarness: HarnessSchedule | null = shownHarnessSchedules.find((h) => h.key === scheduleId) ?? null;
-  // As the view lists them (its View menu): sorted, and grouped by worktree or repo, the pinned
-  // ones first, as the other lists are.
+  // As the view lists them (its View menu): sorted, and grouped by project, repo, worktree or
+  // bot, the pinned ones first, as the other lists are.
   const scheduleHomes = view === 'schedules' ? allHomes : null;
   const scheduleListed = useMemo(
     () =>
       scheduleListing(shownSchedules, scheduleSort, {
         by: scheduleGroup,
         lanes: board?.lanes ?? [],
+        bots: board?.bots,
         order: groupOrder,
         opened: openScheduleGroups,
         whole: !!query,
         // The one picked never folds away, wherever it goes as it's shown from a card, paused, or
-        // sorted or found otherwise; nor one with a session at work under it, which takes a look
-        // through every session, so only while Schedules shows.
+        // sorted or found otherwise; nor one with a session at work or waiting on you, which takes
+        // a look through every session, so only while Schedules shows.
         awake: (x) => x.id === scheduleId || (!!scheduleHomes && scheduleAtWork(x, scheduleHomes)),
       }),
-    [shownSchedules, scheduleSort, scheduleGroup, board?.lanes, groupOrder, openScheduleGroups, query, scheduleId, scheduleHomes],
+    [shownSchedules, scheduleSort, scheduleGroup, board?.lanes, board?.bots, groupOrder, openScheduleGroups, query, scheduleId, scheduleHomes],
   );
   const selectedSchedule: ScheduleItem | null = selectedHarness ? null : (shownSchedules.find((x) => x.id === scheduleId) ?? firstSchedule(scheduleListed));
   const scheduleSessionShown = !scheduleSession
@@ -143,12 +141,24 @@ export function useSchedulesView(input: SchedulesViewInput) {
       }),
       at,
     ).catch((e: unknown) => setToast(String(e)));
+  // What a schedule's panel does to it (SchedulePanel.tsx): Run now, its switch, Edit and its menu.
+  const panelActs = (x: ScheduleItem | null) => ({
+    onRun: () => x && runSchedule(x),
+    onPause: (paused: boolean) => x && pauseSchedule(x, paused),
+    onEdit: () => x && setScheduleEdit(scheduleOf(x)),
+    onMenu: (at?: { x: number; y: number }) => x && scheduleMenu(x, at),
+  });
+  // A session picked in a schedule's panel, shown in its place with the way back. The peek up for
+  // it goes first, as from any panel (MainPanel.tsx `showFromPanel`); one that didn't hide goes
+  // once the pointer leaves it.
+  const showSessionHere = (key: string) => {
+    peekHide().catch(() => {});
+    setScheduleSession(key);
+  };
 
   return {
     setScheduleId,
     setScheduleSession,
-    schedulesAll,
-    setSchedulesAll,
     showFinished,
     setShowFinished,
     scheduleEdit,
@@ -167,5 +177,7 @@ export function useSchedulesView(input: SchedulesViewInput) {
     pauseSchedule,
     newSchedule,
     scheduleMenu,
+    panelActs,
+    showSessionHere,
   };
 }

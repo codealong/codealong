@@ -5,7 +5,7 @@
 import { useMemo, type Dispatch, type MutableRefObject, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { answerLink, archivedSessions, openUrl, type Reveal } from '../api';
 import type { KanbanColumn } from '../boardKanban';
-import { facetsOn, labelPick, onlyPick, prSessionsOf, recentAllLoaded, scheduleSessions, type Facets } from '../boardLists';
+import { facetsOn, labelPick, onlyPick, prSessionsOf, recentAllLoaded, type Facets } from '../boardLists';
 import { openPrsBySession } from '../bots';
 import { columnsOf, takesAll } from '../boards/model';
 import { columnOf } from '../boards/rules';
@@ -260,7 +260,6 @@ export function MainBoardList(p: MainBoardListProps) {
     groupedTodos,
     kanbanCols,
     subjects,
-    allHomes,
   } = lists;
   const shownBoard = boards.board;
   const {
@@ -284,7 +283,7 @@ export function MainBoardList(p: MainBoardListProps) {
   const { boardMenu, setBoardEdit, columnMenu, setColumnEdit } = boardEdits;
   const { sessionMenu, sessionMenuSpec, laneMenuSpec, showPrOf, kanbanActs, showSideOf, helperActions, movedByKey, botStartersByKey, showSessionFromPanel } = mainActs;
   const { pickedKeys, pickedRows, selectTodoRow, clearPick: clearTodoPick, pickMenu, pickMenuSpec, todoMenu, todoMenuSpec, moveTodo, showTodo } = todoView;
-  const { scheduleListed, shownHarnessSchedules, selectedHarness, selectedSchedule, scheduleSessionShown, sessionTitle, schedulesAll, setSchedulesAll, showFinished, setShowFinished, setScheduleId, setScheduleSession, openHarness, setScheduleEdit, scheduleMenu, newSchedule } = schedView;
+  const { scheduleListed, shownHarnessSchedules, selectedHarness, selectedSchedule, scheduleSessionShown, sessionTitle, showFinished, setShowFinished, setScheduleId, setScheduleSession, openHarness, setScheduleEdit, scheduleMenu, newSchedule } = schedView;
   const { prMenu, prMenuSpec, prChipMenu } = prMenus;
   const botKeys = useMemo(() => botsListed.map((r) => r.session.key), [botsListed]);
   // A session on another of your Macs has the PRs that Mac says it worked on, as the PRs view does.
@@ -513,34 +512,17 @@ export function MainBoardList(p: MainBoardListProps) {
             problem={board.schedulesProblem ?? undefined}
             now={now}
             selectedId={selectedHarness?.key ?? selectedSchedule?.id ?? null}
-            selectedSession={scheduleSessionShown?.session.key ?? null}
+            sessionShown={!!scheduleSessionShown}
             sessionTitle={sessionTitle}
             botName={(id) => board.bots?.find((b) => b.id === id)?.name ?? null}
-            sessionsOf={(x) => scheduleSessions(x, allHomes, schedulesAll.has(x.id))}
-            placed={(key) => allHomes.get(key) ?? null}
-            allShown={schedulesAll}
             showFinished={showFinished}
             onToggleFinished={() => setShowFinished(!showFinished)}
-            onToggleAll={(id) =>
-              setSchedulesAll((all) => {
-                const next = new Set(all);
-                if (!next.delete(id)) next.add(id);
-                return next;
-              })
-            }
-            // A press on the row whose panel shows a worktree in its place brings its own back.
+            // A press on the row whose panel shows a worktree, or a session, in its place brings its own back.
             onSelect={(id) => {
               pressRow(`schedule:${id}`, 'one');
               setScheduleId(id);
               setScheduleSession(null);
             }}
-            onSelectSession={(id, home) => {
-              pressRow(`schedule:${id}/${home.session.key}`, 'one');
-              setScheduleId(id);
-              setScheduleSession(home.session.key);
-            }}
-            onOpenSession={(home) => open(home.lane, home.session.openTarget)}
-            onSessionMenu={(home) => sessionMenu(home.lane, home.session, 'session')}
             onOpenHarness={openHarness}
             onEdit={(item) => setScheduleEdit(scheduleOf(item))}
             onMenu={scheduleMenu}
