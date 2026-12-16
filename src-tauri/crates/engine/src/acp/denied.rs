@@ -122,7 +122,7 @@ impl Denying {
         self.over.recv_timeout(wait).ok()?;
         let mut went = None;
         while let Some((name, id)) = self.next_of_yours() {
-            let this = steer::steer_waiting(&account(&name)?, &self.key, id);
+            let this = steer::steer_waiting(&account(&name)?, &self.key, id, steer::Unsteered::GoesNext);
             // One refused because it asked you something just then goes once you've answered.
             let asked = matches!(this, HeldSteered::Refused(_)) && state().sessions.get(&self.key).is_some_and(|h| !h.permissions.is_empty());
             let stop = this != HeldSteered::Went && !asked;

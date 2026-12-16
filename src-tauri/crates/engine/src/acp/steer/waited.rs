@@ -12,21 +12,24 @@
 //! (`steer::can_steer`). One at a time rather than as one message: Send now claims one queued
 //! message and puts it back alone when the agent won't take it, and each stays its own line in the
 //! queue to edit or remove meanwhile. Never your own queued prompts, which you chose to queue and
-//! can send now yourself, nor one a model or effort you picked for after the turn waits for. Not
-//! while the session waits on you (a call to allow, a question) or another message is on its way
-//! in; one the agent won't take waits for the turn's end, as after Send now. A turn shorter than
-//! that takes what waited at its end as before, and one its adapter holds open only for agents it
-//! left running in the background is `steer_held_queues`'.
+//! can send now yourself. Not while the session waits on you (a call to allow, a question), nor
+//! once you've picked a model or effort for after the turn (what waits goes after it, as
+//! `takes_held_steer` has it), nor while another message is on its way in. Once the agent won't
+//! take one into the turn (it answers `promptRequired` on codex-acp's compact or review turns),
+//! it stays in its place in the queue (`Unsteered::StaysInPlace`, never ahead of your queued
+//! replies as Send now's goes) and nothing more goes into that turn. A turn shorter than that
+//! takes what waited at its end as before, and one its adapter holds open only for agents it left
+//! running in the background is `steer_held_queues`'.
 //!
-//! `Waited` keeps what's on its way and what was refused, and when to look again though no board
-//! comes (`automate::WakeTimer`); serve.rs runs it on each board and at the time it asks for.
+//! `Waited` keeps what's on its way and which turns refused, and when to look again though no
+//! board comes (`automate::WakeTimer`); serve.rs runs it on each board and at the time it asks for.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use super::super::queue::is_user;
 use super::super::{state, Hosted};
-use super::{can_steer_hosted, steer_waiting, unconfirmed, HeldSteered};
+use super::{can_steer_hosted, steer_waiting, unconfirmed, HeldSteered, Unsteered};
 use crate::automate::WakeTimer;
 use crate::config::AccountCfg;
 use crate::model::{Board, Session};
@@ -58,8 +61,8 @@ pub struct Turn {
     pub title: String,
     /// When the turn began, to tell it from the next (`Hosted::since`).
     pub since: i64,
-    /// A message can go into the turn now: its agent takes one mid-turn, nothing waits on you and
-    /// nothing else is on its way in.
+    /// A message can go into the turn now: its agent takes one mid-turn, nothing waits on you, no
+    /// model or effort you picked waits for the turn's end, and nothing else is on its way in.
     pub takes: bool,
     /// What waits, in the queue's order.
     pub queue: Vec<Held>,
@@ -74,14 +77,15 @@ pub struct Due {
     pub ids: Vec<String>,
 }
 
-/// What's on its way into long turns and what their agents wouldn't take, and when to look again.
+/// What's on its way into long turns and which turns wouldn't take a message, and when to look
+/// again.
 #[derive(Default)]
 pub struct Waited {
     /// Sessions whose due messages are going in.
     on_way: HashSet<String>,
-    /// The messages each session's agent wouldn't take into the turn begun at the time with them,
-    /// which wait for its end.
-    refused: HashMap<String, (i64, HashSet<String>)>,
+    /// The turn (by when it began) each session's agent wouldn't take a message into: what waits
+    /// goes at its end.
+    refused: HashMap<String, i64>,
     wake: WakeTimer,
 }
 
@@ -93,23 +97,24 @@ impl Waited {
     /// What goes into a turn at `now` (ms) of `turns`, read with the board `rev`: each session's
     /// messages that may go, once the oldest of them has waited `LONG_WAIT_MS`, all of them in
     /// one go (so the turn is broken into once, not at each one's mark), marked as on their way;
-    /// not while the turn can't take one or some are on their way already. Forgets the sessions
-    /// no longer in a turn with something waiting, and what was refused in a turn that ended.
+    /// not while the turn can't take one or some are on their way already, nor into a turn that
+    /// refused one. Forgets the sessions no longer in a turn with something waiting, and a refusal
+    /// once its turn ended.
     pub fn on_turns(&mut self, turns: &[Turn], rev: u64, now: i64) -> Vec<Due> {
         self.wake.observe(rev);
-        self.refused.retain(|k, (since, _)| turns.iter().any(|t| t.key == *k && t.since == *since));
+        self.refused.retain(|k, since| turns.iter().any(|t| t.key == *k && t.since == *since));
         let mut next: Option<i64> = None;
         let mut soonest = |at: i64| next = Some(next.map_or(at, |n: i64| n.min(at)));
         let mut due = Vec::new();
-        for t in turns {
-            let refused = self.refused.get(&t.key).map(|(_, ids)| ids);
-            let mut going: Vec<&Held> = t.queue.iter().filter(|m| !m.stays && !refused.is_some_and(|r| r.contains(&m.id))).collect();
+        for t in turns.iter().filter(|t| self.refused.get(&t.key) != Some(&t.since)) {
+            let mut going: Vec<&Held> = t.queue.iter().filter(|m| !m.stays).collect();
             let Some(oldest) = going.iter().map(|m| m.at).min() else { continue };
             if now < oldest + LONG_WAIT_MS {
                 soonest(oldest + LONG_WAIT_MS);
                 continue;
             }
-            // While it waits on you, or Send now is on its way, the board that says it's over comes.
+            // While it waits on you, or for a switch you picked, or Send now is on its way, the
+            // board that says it's over comes.
             if !t.takes {
                 continue;
             }
@@ -137,18 +142,13 @@ impl Waited {
         (due, self.wake())
     }
 
-    /// What was due for `key`'s turn begun at `since` is over, the agent having refused `refused`:
-    /// those wait for the turn's end.
-    pub fn on_steered(&mut self, key: &str, since: i64, refused: Vec<String>) {
+    /// What was due for `key`'s turn begun at `since` is over; where its agent `refused` one,
+    /// nothing more goes into that turn, and what waits goes at its end.
+    pub fn on_steered(&mut self, key: &str, since: i64, refused: bool) {
         self.on_way.remove(key);
-        if refused.is_empty() {
-            return;
+        if refused {
+            self.refused.insert(key.to_string(), since);
         }
-        let e = self.refused.entry(key.to_string()).or_insert_with(|| (since, HashSet::new()));
-        if e.0 != since {
-            *e = (since, HashSet::new());
-        }
-        e.1.extend(refused);
     }
 }
 
@@ -170,6 +170,12 @@ pub fn turns(board: &Board) -> Vec<Turn> {
         .collect()
 }
 
+/// Whether a model or effort you picked while the turn ran waits for its end (`Hosted::pending_model`,
+/// `pending_effort`): what's queued goes after it, so nothing goes into the turn meanwhile.
+fn switch_waits(h: &Hosted) -> bool {
+    h.pending_model.is_some() || h.pending_effort.is_some()
+}
+
 /// `s`'s turn as `Waited` reads it, from what Codealong holds for it (`h`), whose agent takes a
 /// message into it now where `steers` says (`can_steer_hosted`, which waits on any call to allow
 /// or form to fill in). A question asked aside waits on you too (`Session::waits_at_a_prompt`).
@@ -179,7 +185,7 @@ fn turn_of(s: &Session, h: &Hosted, steers: bool) -> Turn {
         key: s.key.clone(),
         title: s.title.clone(),
         since: h.since,
-        takes: steers && !s.waits_at_a_prompt(),
+        takes: steers && !s.waits_at_a_prompt() && !switch_waits(h),
         queue: h.queue.iter().map(|m| Held { id: m.id.clone(), at: m.at, stays: is_user(m) || bound(&m.id) }).collect(),
     }
 }
@@ -189,8 +195,8 @@ fn turn_of(s: &Session, h: &Hosted, steers: bool) -> Turn {
 struct Put {
     /// Some went in.
     went: bool,
-    /// The ones its agent wouldn't take.
-    refused: Vec<String>,
+    /// Its agent wouldn't take one into the turn.
+    refused: bool,
     /// One left the queue without its delivery being known: why.
     unknown: Option<String>,
 }
@@ -220,7 +226,9 @@ pub fn steer_waited(due: Vec<Due>, waited: &Arc<Mutex<Waited>>, report: impl Fn(
 
 /// Puts the messages `ids` waiting for the hosted session `key`'s turn into it, in that order, as
 /// Send now does on its `account`, while the turn still takes them: one that left the queue
-/// meanwhile is passed over, and once the turn ended or asks you something the rest wait.
+/// meanwhile is passed over; once the turn ended, asks you something or has a switch you picked
+/// waiting for its end, the rest wait; and once the agent won't take one, that one stays in its
+/// place and the rest wait for the turn's end with it.
 fn put_in(key: &str, ids: &[String], account: impl Fn(&str) -> Option<AccountCfg>) -> Put {
     let mut put = Put::default();
     for id in ids {
@@ -230,17 +238,20 @@ fn put_in(key: &str, ids: &[String], account: impl Fn(&str) -> Option<AccountCfg
             if !h.queue.iter().any(|m| m.id == *id) {
                 continue;
             }
-            if !can_steer_hosted(h, st.agents.get(&h.account).map(AsRef::as_ref), true) {
+            if !can_steer_hosted(h, st.agents.get(&h.account).map(AsRef::as_ref), true) || switch_waits(h) {
                 break;
             }
             h.account.clone()
         };
         let Some(a) = account(&name) else { break };
-        match steer_waiting(&a, key, id.clone()) {
+        match steer_waiting(&a, key, id.clone(), Unsteered::StaysInPlace) {
             HeldSteered::Went => put.went = true,
             // Refused as it asked you something just then: it goes once you've answered.
             HeldSteered::Refused(_) if state().sessions.get(key).is_some_and(|h| !h.permissions.is_empty()) => break,
-            HeldSteered::Refused(id) => put.refused.push(id),
+            HeldSteered::Refused(_) => {
+                put.refused = true;
+                break;
+            }
             HeldSteered::Unknown(why) => {
                 put.unknown = Some(why);
                 break;
@@ -254,7 +265,7 @@ fn put_in(key: &str, ids: &[String], account: impl Fn(&str) -> Option<AccountCfg
 mod tests {
     use super::super::super::queue::{self, QueueAuthor};
     use super::super::super::tests::{heard, stand_in};
-    use super::super::super::{key_of, STEERS, STEERS_PROMPT_REQUIRED};
+    use super::super::super::{key_of, options::OrderedSwitch, STEERS, STEERS_PROMPT_REQUIRED};
     use super::*;
     use crate::model::{Harness, Status};
     use crate::store;
@@ -296,9 +307,9 @@ mod tests {
         assert_eq!(w.wake(), None);
     }
 
-    /// Nothing goes while the session waits on you (a call to allow, a question) or Send now is on
-    /// its way: it goes once that's over, as the board then says. Nor while what was due is still
-    /// going in; what came meanwhile goes after.
+    /// Nothing goes while the session waits on you (a call to allow, a question, a switch you
+    /// picked for the turn's end) or Send now is on its way: it goes once that's over, as the
+    /// board then says. Nor while what was due is still going in; what came meanwhile goes after.
     #[test]
     fn nothing_goes_while_it_waits_on_you_or_another_is_on_its_way() {
         let mut w = Waited::new();
@@ -312,34 +323,32 @@ mod tests {
         t.queue.push(held("q2", MIN, false));
         assert!(w.on_turns(&[t.clone()], 3, 10 * MIN).is_empty(), "q1 is still going in");
         assert_eq!(w.wake(), Some(10 * MIN + ON_ITS_WAY_MS), "looked at again in case its board came first");
-        w.on_steered(&t.key, t.since, Vec::new());
+        w.on_steered(&t.key, t.since, false);
         t.queue.remove(0);
         assert_eq!(ids(&w.on_turns(&[t], 4, 10 * MIN)), vec![vec!["q2".to_string()]]);
     }
 
-    /// One the agent wouldn't take waits for the turn's end, as after Send now, while the others
-    /// go; in the session's next turn it may go in again.
+    /// Once the agent wouldn't take one into a turn, nothing more goes into that turn, what came
+    /// since included: it all waits for the turn's end, as after Send now. In the session's next
+    /// turn what still waits may go in again.
     #[test]
-    fn one_the_agent_refuses_waits_for_the_turns_end() {
+    fn once_the_agent_refuses_one_the_rest_wait_for_the_turns_end() {
         let mut w = Waited::new();
         let mut t = turn(vec![held("q1", 0, false), held("q2", 0, false)]);
         assert_eq!(ids(&w.on_turns(&[t.clone()], 1, 6 * MIN)), vec![vec!["q1".to_string(), "q2".into()]]);
-        w.on_steered(&t.key, t.since, vec!["q1".into()]);
-        t.queue.retain(|m| m.id != "q2");
+        w.on_steered(&t.key, t.since, true);
         t.queue.push(held("q3", 6 * MIN, false));
-        assert!(w.on_turns(&[t.clone()], 2, 7 * MIN).is_empty(), "q1 is refused, and q3 hasn't waited");
-        assert_eq!(w.wake(), Some(11 * MIN));
-        assert_eq!(ids(&w.on_turns(&[t.clone()], 3, 11 * MIN)), vec![vec!["q3".to_string()]]);
-        w.on_steered(&t.key, t.since, Vec::new());
+        assert!(w.on_turns(&[t.clone()], 2, 20 * MIN).is_empty(), "the turn refused");
+        assert_eq!(w.wake(), None);
 
-        // Its turn ended with q1 still behind prompts of yours, and another began.
-        t.since = 20 * MIN;
-        t.queue = vec![held("q1", 0, false)];
-        assert_eq!(ids(&w.on_turns(&[t], 4, 21 * MIN)), vec![vec!["q1".to_string()]]);
+        // Its turn ended with them still behind prompts of yours, and another began.
+        t.since = 30 * MIN;
+        assert_eq!(ids(&w.on_turns(&[t], 3, 31 * MIN)), vec![vec!["q1".to_string(), "q2".into(), "q3".into()]]);
     }
 
     /// What a hosted session holds reads as a turn: yours and one a model you picked goes before
-    /// stay, and it takes nothing while it asks you something.
+    /// stay, and it takes nothing while it asks you something or a model or effort you picked
+    /// waits for the turn's end.
     #[test]
     fn a_hosted_sessions_queue_reads_as_its_turn() {
         let mut h = Hosted { account: "kestrel".into(), id: "t1".into(), running: true, since: 100, ..Default::default() };
@@ -353,47 +362,106 @@ mod tests {
         assert_eq!(stays, vec![(yours.id, true), (news.id.clone(), false), (agents.id, false)]);
         assert!(t.takes && t.since == 100);
         assert!(!turn_of(&s, &h, false).takes, "its agent takes nothing now");
+        h.pending_model = Some(OrderedSwitch::new("gpt-6.3", 1));
+        assert!(!turn_of(&s, &h, true).takes, "a model picked for after the turn goes first");
+        h.pending_model = None;
+        h.pending_effort = Some(OrderedSwitch::new("high", 2));
+        assert!(!turn_of(&s, &h, true).takes, "an effort picked for after the turn goes first");
+        h.pending_effort = None;
         s.status = Status::Needs;
         assert!(!turn_of(&s, &h, true).takes, "it asks you something");
         // A model you picked for after the turn goes before the message it was picked with.
-        use super::super::super::options::{AfterPromptSwitch, BoundSwitch, OrderedSwitch};
+        use super::super::super::options::{AfterPromptSwitch, BoundSwitch};
         h.after_prompt_switch = AfterPromptSwitch::from_slots(Some(BoundSwitch::from_ordered(news.id, OrderedSwitch::new("gpt-6.3", 1))), None);
         assert!(turn_of(&s, &h, true).queue[1].stays);
     }
 
-    /// What's due goes into the turn as Send now puts each, in the order given, leaving yours
-    /// queued; one that left the queue meanwhile is passed over.
-    #[test]
-    fn what_is_due_goes_in_as_send_now_puts_it() {
+    /// A stand-in adapter for the hosted Codex session `s1` of `acct`, answering each
+    /// `_session/steering` with `outcome`, in a running turn with yours, Codealong's and an agent's
+    /// messages queued; their ids, in that order.
+    fn running_with_three_queued(acct: &str, outcome: &str) -> (std::path::PathBuf, String, [String; 3]) {
         let _ = super::super::super::NOTIFY.set(Box::new(|_| {}));
-        let acct = "test-waited-put-in";
         let dir = store::test_dir(acct);
         let key = key_of(Harness::Codex, acct, "s1");
-        let script = r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"_session/steering"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"outcome\":\"injected\"}}";; esac; done"#;
-        let ag = stand_in(acct, script, &dir);
+        let script = format!(
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"_session/steering"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"outcome\":\"{outcome}\"}}}}";; esac; done"#
+        );
+        let ag = stand_in(acct, &script, &dir);
         *ag.caps.lock().unwrap() = serde_json::json!({ STEERS: true, STEERS_PROMPT_REQUIRED: true });
         state().sessions.insert(key.clone(), Hosted { account: acct.into(), id: "s1".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, running: true, ..Default::default() });
-        let (yours, news, agents) = {
-            let mut st = state();
-            let h = st.sessions.get_mut(&key).unwrap();
-            let yours = queue::enqueue(h, "Use the staging bucket".into(), Some(QueueAuthor::User));
-            let news = queue::enqueue(h, "Atlas's checks passed".into(), Some(QueueAuthor::Codealong));
-            let agents = queue::enqueue(h, "Northwind wants your approval".into(), Some(QueueAuthor::Agent));
-            (yours, news, agents)
-        };
-        let a: AccountCfg = serde_json::from_value(serde_json::json!({ "name": acct, "harness": "codex", "home": "/h" })).unwrap();
-        let put = put_in(&key, &[agents.id.clone(), "gone".into(), news.id.clone()], |_| Some(a.clone()));
-        assert_eq!(put, Put { went: true, refused: Vec::new(), unknown: None });
-        let steered: Vec<String> = heard(&dir).into_iter().filter(|l| l.contains("_session/steering")).collect();
-        assert_eq!(steered.len(), 2, "{steered:?}");
-        assert!(steered[0].contains("Northwind wants your approval") && steered[1].contains("Atlas's checks passed"), "{steered:?}");
-        assert_eq!(state().sessions[&key].queue.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), vec![yours.id]);
+        let mut st = state();
+        let h = st.sessions.get_mut(&key).unwrap();
+        let yours = queue::enqueue(h, "Use the staging bucket".into(), Some(QueueAuthor::User)).id;
+        let news = queue::enqueue(h, "Atlas's checks passed".into(), Some(QueueAuthor::Codealong)).id;
+        let agents = queue::enqueue(h, "Northwind wants your approval".into(), Some(QueueAuthor::Agent)).id;
+        drop(st);
+        (dir, key, [yours, news, agents])
+    }
+
+    fn account(acct: &str) -> AccountCfg {
+        serde_json::from_value(serde_json::json!({ "name": acct, "harness": "codex", "home": "/h" })).unwrap()
+    }
+
+    fn steered(dir: &std::path::Path) -> Vec<String> {
+        heard(dir).into_iter().filter(|l| l.contains("_session/steering")).collect()
+    }
+
+    fn queued(key: &str) -> Vec<String> {
+        state().sessions[key].queue.iter().map(|m| m.id.clone()).collect()
+    }
+
+    fn done(acct: &str, key: &str, dir: &std::path::Path) {
         {
             let mut st = state();
-            st.sessions.remove(&key);
+            st.sessions.remove(key);
             st.agents.remove(acct);
         }
-        super::super::super::remember::clear_unflushed_queue(&key);
-        let _ = std::fs::remove_dir_all(&dir);
+        super::super::super::remember::clear_unflushed_queue(key);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// What's due goes into the turn as Send now puts each, in the order given, leaving yours
+    /// queued; one that left the queue meanwhile is passed over. With an effort you picked for
+    /// after the turn, none goes.
+    #[test]
+    fn what_is_due_goes_in_as_send_now_puts_it() {
+        let acct = "test-waited-put-in";
+        let (dir, key, [yours, news, agents]) = running_with_three_queued(acct, "injected");
+        let a = account(acct);
+        state().sessions.get_mut(&key).unwrap().pending_effort = Some(OrderedSwitch::new("high", 1));
+        assert_eq!(put_in(&key, &[agents.clone(), news.clone()], |_| Some(a.clone())), Put::default());
+        assert!(steered(&dir).is_empty(), "the effort you picked goes first, at the turn's end");
+        state().sessions.get_mut(&key).unwrap().pending_effort = None;
+
+        let put = put_in(&key, &[agents.clone(), "gone".into(), news.clone()], |_| Some(a.clone()));
+        assert_eq!(put, Put { went: true, refused: false, unknown: None });
+        let steered = steered(&dir);
+        assert_eq!(steered.len(), 2, "{steered:?}");
+        assert!(steered[0].contains("Northwind wants your approval") && steered[1].contains("Atlas's checks passed"), "{steered:?}");
+        assert_eq!(queued(&key), vec![yours]);
+        done(acct, &key, &dir);
+    }
+
+    /// A turn that won't take a message as it runs (codex-acp answers `promptRequired` on its
+    /// compact and review turns) leaves it in its place in the queue, not next as Send now's goes:
+    /// nothing goes ahead of your queued reply, which runs first at the turn's end, and nothing
+    /// more is tried in that turn.
+    #[test]
+    fn one_the_turn_wont_take_stays_in_its_place_behind_yours() {
+        let acct = "test-waited-prompt-required";
+        let (dir, key, [yours, news, agents]) = running_with_three_queued(acct, "promptRequired");
+        let a = account(acct);
+        let put = put_in(&key, &[news.clone(), agents.clone()], |_| Some(a.clone()));
+        assert_eq!(put, Put { went: false, refused: true, unknown: None });
+        assert_eq!(steered(&dir).len(), 1, "nothing more is tried in that turn");
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            assert!(h.priority_next.is_empty() && h.steering.is_none());
+            assert_eq!(h.queue.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), vec![yours.clone(), news, agents]);
+            let (next, _, _) = queue::take_next_prompt(h).unwrap();
+            assert_eq!(next.id, yours, "your reply runs first at the turn's end");
+        }
+        done(acct, &key, &dir);
     }
 }
