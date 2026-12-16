@@ -754,17 +754,21 @@ fn notify_declined(engine: &Handle, h: &HeldWake) {
 /// failed-delivery notices.
 fn notify_live_sender(engine: &Handle, from: Option<&str>, text: String) {
     let Some(from) = from else { return };
-    let board = engine.board();
-    let origins = crate::origins::current();
-    let target = origins.follow_move(from, |k| board.session(k).is_some());
-    let Some((_, s)) = board.session(&target) else { return };
-    if !s.live || s.archived {
-        return;
-    }
+    let Some(target) = live_sender(&engine.board(), &crate::origins::current(), from) else { return };
     let engine = engine.clone();
     std::thread::spawn(move || {
         crate::outbox::send_or_hold_codealong(&engine, &target, &text);
     });
+}
+
+/// The session `from` (or its moved copy) to tell why its message didn't go, where it's still
+/// live and unarchived on this Mac: Codealong's word never starts or loads a sender again, which
+/// one that has stopped (or been put away, as Codealong puts away a session it runs) would spend
+/// a turn on for nothing (acp/queue/unread.rs too).
+pub(crate) fn live_sender(board: &Board, origins: &Origins, from: &str) -> Option<String> {
+    let target = origins.follow_move(from, |k| board.session(k).is_some());
+    let (_, s) = board.session(&target)?;
+    (s.live && !s.archived).then_some(target)
 }
 
 /// Board-driven tick (`serve.rs::WakeAskAutomation`) + background clock: expires stale held wakes

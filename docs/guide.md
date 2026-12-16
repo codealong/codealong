@@ -1240,7 +1240,9 @@ shows, and Codealong's own are dropped. Another agent's are dropped too, and Cod
 session that sent them, as its own message: which session they were for, that its turn was stopped
 (or ended on an error) before it took them in, how each began, and to send them again if they still
 matter, all of them in one message (held while that session waits on you to answer a prompt, as
-other messages to it are). A side conversation's have nobody to tell. The Codex app's queue (when Codex is set to queue follow-ups) shows whole at the end of the
+other messages to it are). Only a sender still running on this Mac is told: one that has stopped,
+or that Codealong ran and has put away, isn't started again for it, and one on another device isn't
+reached from here. A side conversation's have nobody to tell. The Codex app's queue (when Codex is set to queue follow-ups) shows whole at the end of the
 thread, after the turn that's running, whoever queued it: from Codealong, from the Codex app's own
 box, or from another device, and still there after Codealong restarts. While the turn could take it
 sooner, each queued message has Send now (the bolt) beside Queued until this turn ends, as Steer beside one in
