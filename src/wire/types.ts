@@ -2450,6 +2450,20 @@ message: string,
  */
 noted: boolean, };
 
+/**
+ * How much room a machine's disk has: the one its home, repos, worktrees and builds are on.
+ */
+export type Disk = { 
+/**
+ * What's free on it for you, in bytes, to two figures so it changes only when it moves.
+ */
+free: number, size: number, 
+/**
+ * Busy as it gets full, strained when almost full and what's written there may fail. Kept out
+ * of the machine's `level`: a full disk doesn't slow what starts there, it stops its writes.
+ */
+level: LoadLevel, };
+
 export type DrawnFace = { picture: string, name: string, 
 /**
  * The words it was drawn as, which the bot keeps once it wears it (`Bot::drawn_as`), so a
@@ -3557,7 +3571,16 @@ memoryFree: number | null,
 /**
  * macOS says memory is getting short (its memory pressure isn't normal).
  */
-memoryShort: boolean, };
+memoryShort: boolean, 
+/**
+ * The levels its CPUs and its memory each put it at (`level` is the higher), which the
+ * windows color their bars by. None where not measured, or from an older build.
+ */
+cpuLevel?: LoadLevel | null, memoryLevel?: LoadLevel | null, 
+/**
+ * The disk its home is on. None where not read, or from an older build.
+ */
+disk?: Disk | null, };
 
 export type LoadLevel = "calm" | "busy" | "strained";
 

@@ -392,7 +392,7 @@ mod tests {
     #[test]
     fn placement_prefers_here_on_a_tie_and_only_considers_connected_ready_workers() {
         use codealong_peer::model::LoadLevel::*;
-        let load = |level| Some(crate::model::Load { level, cpus: 4, per_cpu: None, memory_free: None, memory_short: false });
+        let load = |level| Some(crate::model::Load { level, cpus: 4, per_cpu: None, memory_free: None, memory_short: false, cpu_level: None, memory_level: None, disk: None });
         let mut view = server::DevicesSummary { enabled: true, ..Default::default() };
         view.me.load = load(Busy);
         let worker = |short: &str, level| server::DeviceSummary { device: crate::peers::DeviceView {

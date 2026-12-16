@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calmerMachine, loadNumbers, loadRows, loadSays, loadSentence } from './machineLoad';
+import { calmerMachine, diskBytes, loadAlert, loadHead, loadMeters, loadNumbers, loadSays, loadSentence, loadWorst } from './machineLoad';
 import * as fx from './testing/fixtures';
 import type { DeviceView, Lane, Load, LoadLevel } from './types';
 
@@ -86,9 +86,53 @@ describe('the machine the quick panel offers', () => {
 });
 
 describe('a load in words', () => {
-  it('says its CPUs and memory on the card', () => {
-    expect(loadRows({ level: 'strained', perCpu: 9, cpus: 10, memoryFree: 45, memoryShort: true })).toEqual({ cpu: '9 per CPU over five minutes, 10 CPUs', memory: '45% free, getting short' });
-    expect(loadRows({ level: 'calm', perCpu: null, cpus: 8, memoryFree: null, memoryShort: false })).toEqual({ cpu: '8 CPUs; Windows keeps no load average', memory: 'Not read' });
+  const bars = (l: Parameters<typeof loadMeters>[0]) => loadMeters(l).map((m) => [m.label, m.fill === null ? null : Math.round(m.fill), m.value, m.detail, m.level]);
+
+  it('puts its CPUs, memory and disk on the card as bars, how full each is in plain words', () => {
+    const strained = { level: 'strained', perCpu: 42, cpus: 10, memoryFree: 50, memoryShort: true, cpuLevel: 'strained', memoryLevel: 'busy', disk: { free: 120e9, size: 995e9, level: 'calm' } } as const;
+    expect(bars(strained)).toEqual([
+      // Forty-two times what its CPUs can do: one task on each, 41 more waiting.
+      ['CPUs', 100, '42×', 'All 10 busy, 41 more tasks waiting for each', 'strained'],
+      ['Memory', 50, '50%', '50% free, getting short', 'busy'],
+      ['Disk', 88, '88%', '120 GB free of 995 GB', 'calm'],
+    ]);
+    const calm = { level: 'calm', perCpu: 0.4, cpus: 10, memoryFree: 60, memoryShort: false, cpuLevel: 'calm', memoryLevel: 'calm', disk: { free: 8.3e9, size: 256e9, level: 'strained' } } as const;
+    expect(bars(calm)).toEqual([
+      ['CPUs', 40, '40%', 'About 4 of its 10 CPUs busy', 'calm'],
+      ['Memory', 40, '40%', '60% free, enough', 'calm'],
+      ['Disk', 97, '97%', '8.3 GB free of 256 GB, almost full', 'strained'],
+    ]);
+    expect(bars({ ...calm, perCpu: 1.5, cpuLevel: 'busy' })[0]).toEqual(['CPUs', 100, '1.5×', 'All 10 busy, some work waiting its turn', 'busy']);
+    expect(bars({ ...calm, perCpu: 2, cpuLevel: 'busy' })[0][3]).toBe('All 10 busy, 1 more task waiting for each');
+    expect(bars({ ...calm, perCpu: 0 })[0][3]).toBe('Next to nothing on its 10 CPUs');
+  });
+
+  it('says what it can of a machine that measured less, or sent less', () => {
+    // Windows keeps no load average; memory not read; no disk.
+    expect(bars({ level: 'calm', perCpu: null, cpus: 8, memoryFree: null, memoryShort: false })).toEqual([
+      ['CPUs', null, '', '8 CPUs; Windows keeps no load average', 'calm'],
+      ['Memory', null, '', 'Not read', 'calm'],
+    ]);
+    // A machine of an older build sends no level for its CPUs or memory: the machine's, and short memory as busy.
+    expect(bars({ level: 'strained', perCpu: 9, cpus: 10, memoryFree: 45, memoryShort: true }).map((b) => b[4])).toEqual(['strained', 'busy']);
+  });
+
+  it('says a disk’s bytes as Finder does', () => {
+    expect([diskBytes(8.34e9), diskBytes(120e9), diskBytes(994.66e9), diskBytes(1.2e12)]).toEqual(['8.3 GB', '120 GB', '995 GB', '1.2 TB']);
+  });
+
+  it('says in the usage bar only what needs saying: strained, or a disk almost full', () => {
+    const l = { level: 'calm', perCpu: 0.4, cpus: 10, memoryFree: 60, memoryShort: false } as const;
+    expect(loadAlert(l)).toBeNull();
+    expect(loadAlert({ ...l, level: 'busy' })).toBeNull();
+    expect(loadAlert({ ...l, level: 'strained', disk: { free: 5e9, size: 1e12, level: 'strained' } })).toBe('Machine strained');
+    expect(loadAlert({ ...l, disk: { free: 5e9, size: 1e12, level: 'strained' } })).toBe('Disk almost full');
+    expect(loadAlert({ ...l, disk: { free: 40e9, size: 1e12, level: 'busy' } })).toBeNull();
+    // Its color goes by the fuller of the two.
+    expect(loadWorst({ ...l, disk: { free: 40e9, size: 1e12, level: 'busy' } })).toBe('busy');
+    expect(loadWorst({ ...l, level: 'strained', disk: { free: 40e9, size: 1e12, level: 'busy' } })).toBe('strained');
+    expect(loadHead({ ...l, disk: { free: 5e9, size: 1e12, level: 'strained' } }, 'This machine')).toBe('This machine’s disk is almost full');
+    expect(loadHead({ ...l, level: 'busy' }, 'Mac mini')).toBe('Mac mini is busy');
   });
 
   it('says what its level means only as far as it was measured', () => {
@@ -97,6 +141,9 @@ describe('a load in words', () => {
     const windows = loadSays({ level: 'calm', perCpu: null, cpus: 8, memoryFree: 60, memoryShort: false });
     expect(windows).not.toMatch(/CPUs to spare/);
     expect(windows).toMatch(/isn’t known/);
+    // Then its disk, once that's getting full.
+    const full = loadSays({ level: 'calm', perCpu: 0.3, cpus: 8, memoryFree: 60, memoryShort: false, disk: { free: 5e9, size: 1e12, level: 'strained' } });
+    expect(full).toMatch(/^CPUs to spare.* Its disk is almost full/);
   });
 
   it('says its level and numbers', () => {
@@ -104,5 +151,6 @@ describe('a load in words', () => {
     // Windows keeps no load average.
     expect(loadNumbers({ level: 'calm', perCpu: null, cpus: 8, memoryFree: 55, memoryShort: false })).toBe('55% of memory free');
     expect(loadSentence({ level: 'calm', perCpu: null, cpus: 8, memoryFree: null, memoryShort: false }, 'This machine')).toBe('This machine is calm.');
+    expect(loadNumbers({ level: 'calm', perCpu: 0.4, cpus: 10, memoryFree: 60, memoryShort: false, disk: { free: 8.3e9, size: 256e9, level: 'strained' } })).toBe('load 0.4 per CPU of 10, 60% of memory free, 8.3 GB of disk free, almost full');
   });
 });

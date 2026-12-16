@@ -1,8 +1,9 @@
-//! The machine on Windows: its memory as `GlobalMemoryStatusEx` counts it, a process's commit,
-//! threads' priorities, and whether the workstation is locked.
+//! The machine on Windows: its memory as `GlobalMemoryStatusEx` counts it, its disk's room, a
+//! process's commit, threads' priorities, and whether the workstation is locked.
 
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
+use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, OpenInputDesktop, DESKTOP_SWITCHDESKTOP};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -19,6 +20,7 @@ pub fn system() -> System {
     let ok = unsafe { GlobalMemoryStatusEx(&mut m) } != 0;
     let swap_total = m.ullTotalPageFile.saturating_sub(m.ullTotalPhys);
     let swap_free = m.ullAvailPageFile.saturating_sub(m.ullAvailPhys).min(swap_total);
+    let disk = disk_space(&crate::util::home());
     System {
         load: [0.0; 3],
         cpus: std::thread::available_parallelism().map_or(0, |n| n.get() as u32),
@@ -28,7 +30,20 @@ pub fn system() -> System {
         swap_total,
         swap_used: swap_total - swap_free,
         pressure: None,
+        disk_free: disk.map(|d| d.0),
+        disk_size: disk.map(|d| d.1),
     }
+}
+
+/// The room on the disk `path` is on: what's free for you to write (your quota's share of it) and
+/// its size, in bytes.
+pub fn disk_space(path: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let (mut free, mut size) = (0u64, 0u64);
+    // SAFETY: reads the NUL-ended path and writes the two counts it's given; the third may be null.
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, &mut size, std::ptr::null_mut()) } != 0;
+    (ok && size > 0).then_some((free, size))
 }
 
 /// What a process of yours holds of memory, paged out included: its commit charge.

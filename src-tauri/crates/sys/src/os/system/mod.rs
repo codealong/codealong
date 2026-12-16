@@ -1,4 +1,4 @@
-//! The machine as a whole: its load, memory and swap, what a process holds of memory (for
+//! The machine as a whole: its load, memory, swap and disk, what a process holds of memory (for
 //! `codealong hygiene`), how the OS schedules Codealong's threads and the app, and how many files
 //! the server may hold open.
 
@@ -17,7 +17,7 @@ mod windows;
 #[cfg(target_os = "windows")]
 pub use windows::*;
 
-/// This machine's load, memory and swap.
+/// This machine's load, memory, swap and disk.
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct System {
@@ -37,6 +37,12 @@ pub struct System {
     /// Only macOS says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pressure: Option<Pressure>,
+    /// The disk your home is on, where your repos, worktrees and builds are: what's free on it for
+    /// you to write, and its size, in bytes. None where it couldn't be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disk_free: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disk_size: Option<u64>,
 }
 
 /// macOS's memory pressure: `kern.memorystatus_vm_pressure_level`, which is 1 when memory is

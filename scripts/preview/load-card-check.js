@@ -1,18 +1,30 @@
 // Checks the card on a machine's load (LoadTag.tsx): this machine strained, the usage bar's
 // "Machine strained" chip opens a card when the pointer rests on it, saying what strained means,
-// its CPUs and memory, and how busy your other machines are (the Mac mini calm, the Studio away),
-// with the quick panel's key for a calm one, nothing covering it; it goes when the pointer leaves.
-// A Tab to the chip opens it too. A linked machine's tag in Settings › Devices, a dialog drawn
-// over the cards, has its numbers in a tooltip instead.
+// its CPUs, memory and disk as bars with plain words under each, and how busy your other machines
+// are (the Mac mini calm, the Studio away), with the quick panel's key for a calm one, nothing
+// covering it; it goes when the pointer leaves. A Tab to the chip opens it too. With its disk
+// almost full the chip says so instead; calm, with room on its disk, it's a gauge alone, which
+// opens the same card. A linked machine's tag in Settings › Devices, a dialog drawn over the
+// cards, has its numbers in a tooltip instead.
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/load-card-check.js
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_PLATFORM=linux PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/load-card-check.js
 (function () {
-  var strained = { level: 'strained', perCpu: 9, cpus: 10, memoryFree: 45, memoryShort: true };
+  var disk = function (free, level) { return { free: free, size: 995e9, level: level }; };
+  var strained = { level: 'strained', perCpu: 9, cpus: 10, memoryFree: 45, memoryShort: true, cpuLevel: 'strained', memoryLevel: 'busy', disk: disk(120e9, 'calm') };
+  var calm = { level: 'calm', perCpu: 0.4, cpus: 10, memoryFree: 60, memoryShort: false, cpuLevel: 'calm', memoryLevel: 'calm', disk: disk(120e9, 'calm') };
   // This runs before the app's script: the board says this machine is strained.
+  var board = null;
   var real = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {
     var p = real(cmd, args, options);
-    return cmd === 'get_board' ? p.then(function (b) { b.load = strained; return b; }) : p;
+    return cmd === 'get_board' ? p.then(function (b) { b.load = strained; board = b; return b; }) : p;
+  };
+  // The engine's next board, with this machine's load as `load`.
+  var send = function (load) {
+    var b = JSON.parse(JSON.stringify(board));
+    b.load = load;
+    window.__emit('board', b);
+    return wait(400);
   };
 
   var linux = window.__CODEALONG_PLATFORM__ === 'linux' || /\bLinux\b/.test(navigator.userAgent);
@@ -36,7 +48,11 @@
       check('resting on the chip opens its card', !!c, 'no card');
       if (!c) return;
       check('it says this machine is strained and what that means', /This machine is strained/.test(c.textContent) && /everything on it waits/.test(c.textContent), c.textContent);
-      check('it says its CPUs and memory', /9 per CPU over five minutes, 10 CPUs/.test(c.textContent) && /45% free, getting short/.test(c.textContent), c.textContent);
+      var bars = all('.ca-loadcard .ca-loadbar').map(function (b) { return b.textContent; });
+      check('it has a bar for its CPUs, memory and disk', bars.length === 3 && all('.ca-loadcard .ca-meter-track').length === 3, bars.join(' | '));
+      check('its CPUs nine times what they can do, in plain words', /9×/.test(bars[0]) && /All 10 busy, 8 more tasks waiting for each/.test(bars[0]) && !!q('.ca-loadcard .ca-loadbar.is-critical[data-meter="cpu"]'), bars[0]);
+      check('its memory getting short', /55%/.test(bars[1]) && /45% free, getting short/.test(bars[1]) && !!q('.ca-loadcard .ca-loadbar.is-warning[data-meter="memory"]'), bars[1]);
+      check('and its disk', /88%/.test(bars[2]) && /120 GB free of 995 GB/.test(bars[2]), bars[2]);
       var r = c.getBoundingClientRect();
       var hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       check('nothing covers it', !!hit && c.contains(hit), hit ? hit.className : 'nothing there');
@@ -45,6 +61,33 @@
       check('and the quick panel’s key for a calm one', /offers a calm one/.test(c.textContent) && c.textContent.indexOf(linux ? 'Ctrl+Shift+D' : '⇧⌘D') >= 0, c.textContent);
       leave(chip());
       return wait(600).then(function () { check('it goes when the pointer leaves', !card(), card() ? card().textContent : ''); });
+    })
+    .then(function () { return send(Object.assign({}, calm, { disk: disk(8.3e9, 'strained') })); })
+    .then(function () {
+      // Calm, but its disk almost full: the chip says that.
+      check('with its disk almost full the chip says so', /Disk almost full/.test(chip().textContent) && chip().classList.contains('is-strained'), chip().className + ' ' + chip().textContent);
+      enter(chip());
+      return until(function () { return !!card(); }, 3000).catch(function () {}).then(function () {
+        var c = card();
+        check('and its card is headed with it', !!c && /This machine’s disk is almost full/.test(c.textContent) && /8.3 GB free of 995 GB, almost full/.test(c.textContent), c ? c.textContent : 'no card');
+        leave(chip());
+        return wait(600);
+      });
+    })
+    .then(function () { return send(calm); })
+    .then(function () {
+      // Calm with room on its disk: a gauge alone, saying nothing until asked.
+      var g = chip();
+      check('calm, the usage bar has a gauge alone', !!g && g.classList.contains('is-quiet') && g.textContent.trim() === '' && !!g.querySelector('svg'), g ? g.className + ' "' + g.textContent + '"' : 'no gauge');
+      check('which names what it says for a screen reader', !!g && /This machine is calm/.test(g.getAttribute('aria-label') || ''), g ? g.getAttribute('aria-label') : '');
+      enter(g);
+      return until(function () { return !!card(); }, 3000).catch(function () {}).then(function () {
+        var c = card();
+        check('resting on it opens the same card', !!c && /This machine is calm/.test(c.textContent) && /About 4 of its 10 CPUs busy/.test(c.textContent) && all('.ca-loadcard .ca-loadbar').length === 3, c ? c.textContent : 'no card');
+        check('without the quick panel’s offer, which is for a strained one', !!c && !/offers a calm one/.test(c.textContent), c ? c.textContent : '');
+        leave(g);
+        return wait(600).then(function () { return send(strained); });
+      });
     })
     .then(function () {
       // From the keyboard: a Tab to the chip opens it, and leaving the chip puts it away.

@@ -2965,7 +2965,7 @@ mod tests {
     #[test]
     fn a_linked_machine_says_how_busy_it_is_and_follows_it() {
         use crate::model::{Load, LoadLevel};
-        let load = |level, per_cpu| Load { level, per_cpu: Some(per_cpu), cpus: 8, memory_free: Some(50), memory_short: false };
+        let load = |level, per_cpu| Load { level, per_cpu: Some(per_cpu), cpus: 8, memory_free: Some(50), memory_short: false, cpu_level: Some(level), memory_level: Some(LoadLevel::Calm), disk: None };
         let a = device("Book", vec![]);
         let b = device("Mini", vec![]);
         b.board.lock().unwrap().load = Some(load(LoadLevel::Calm, 0.3));

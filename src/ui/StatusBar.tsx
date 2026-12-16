@@ -499,7 +499,8 @@ interface StatusBarProps {
   /** Puts the accounts in this order in config.toml; a failure is the caller's to say, and the
    *  chips go back. */
   onReorder?: (accounts: string[]) => Promise<void>;
-  /** How busy this machine is (load.rs): said at the bar's end only while it's strained. */
+  /** How busy this machine is and how full its disk (load.rs): a gauge at the bar's end, in words
+   *  while it's strained or the disk almost full. */
   load?: Load | null;
   /** Your other machines, for its card to say how busy each is. */
   machines?: readonly DeviceView[];
@@ -674,7 +675,7 @@ export function StatusBar({ usage: board, now, onRefresh, onUsage, onSignIn, tra
         />
       )}
       <div className="ca-statusbar-end">
-        {load?.level === 'strained' && <LoadTag load={load} name="This machine" bar others={machines} />}
+        {load && <LoadTag load={load} name="This machine" bar others={machines} />}
         {notices}
         <Button
           variant="ghost"
