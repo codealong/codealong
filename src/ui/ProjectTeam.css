@@ -256,6 +256,10 @@
 .ca-team-fold ~ .ca-team-chat { padding-left: var(--space-5); }
 .ca-team-toolbar { box-sizing: border-box; min-height: 56px; height: auto; flex-wrap: wrap; padding-block: var(--space-3); }
 .ca-team-filters {
+  /* Leave space for focus inside the scrollable area without growing the toolbar. */
+  box-sizing: border-box;
+  padding: var(--space-1);
+  margin-block: calc(-1 * var(--space-1));
   gap: var(--space-3);
   margin-left: var(--space-3);
   overflow-x: auto;

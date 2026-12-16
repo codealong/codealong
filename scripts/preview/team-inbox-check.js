@@ -23,6 +23,12 @@
   project.value = 'Kestrel';
   project.dispatchEvent(new Event('change', {bubbles:true}));
   await results(4);
+  var mark = button('Mark all read');
+  mark.focus();
+  var bounds = mark.getBoundingClientRect();
+  var clip = mark.closest('.ca-team-filters').getBoundingClientRect();
+  check('keyboard focus on Mark all read fits in the toolbar', document.activeElement === mark &&
+    bounds.top - clip.top >= 4 && clip.bottom - bounds.bottom >= 4 && clip.right - bounds.right >= 4);
   row('fresh account').click();
   await waitFor('.ca-team-detail textarea');
   check('reply opens the right thread', q('.ca-team-detail').textContent.includes('fresh account') && q('.ca-team-head .ca-team-project').textContent.includes('Kestrel'));
