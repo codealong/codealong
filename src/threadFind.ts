@@ -46,18 +46,56 @@ const unmarked = (text: string): string =>
 const CODE_SPAN = '(`[^`]+`)';
 const IMAGE_OUTSIDE_CODE = new RegExp(String.raw`${CODE_SPAN}|!\[[^\]]*\]\([^)]*\)`, 'g');
 const LINK_OUTSIDE_CODE = new RegExp(String.raw`${CODE_SPAN}|\[([^\]]*)\]\([^)]*\)`, 'g');
+/** A line that opens a fenced block, as Markdown.tsx `blocks` reads one: three backticks or more. */
+const FENCE_OPENS = /^\s*(`{3,})/;
 
-/** Markdown as it reads once laid out, near enough: images gone, links as their words, and the
- *  marks for code, math, emphasis and headings left out where they're drawn, so a glob written
- *  without them (`apps/*`, `__tests__`) is found as it shows. */
-export function plainOf(markdown: string): string {
-  return unmarked(
+/** Markdown's fenced blocks and the words around them, as Markdown.tsx `blocks` reads them: a
+ *  block runs from its fence to a line of as many backticks or more, or to the text's end, and
+ *  holds its lines as written (`code`), without its fences. No words around a block, no part. */
+export function fencedParts(markdown: string): { code: boolean; text: string }[] {
+  const parts: { code: boolean; text: string }[] = [];
+  const lines = markdown.split('\n');
+  let words: string[] = [];
+  const said = () => {
+    if (words.length > 0) parts.push({ code: false, text: words.join('\n') });
+    words = [];
+  };
+  let i = 0;
+  while (i < lines.length) {
+    const fence = FENCE_OPENS.exec(lines[i++]);
+    if (!fence) {
+      words.push(lines[i - 1]);
+      continue;
+    }
+    said();
+    const close = new RegExp(`^\\s*\`{${fence[1].length},}\\s*$`);
+    const from = i;
+    while (i < lines.length && !close.test(lines[i])) i++;
+    parts.push({ code: true, text: lines.slice(from, i++).join('\n') });
+  }
+  said();
+  return parts;
+}
+
+/** Words around code blocks as they read: images gone, links as their words, the marks for code,
+ *  math, emphasis and headings left out. */
+const plainWords = (markdown: string): string =>
+  unmarked(
     markdown
       .replace(IMAGE_OUTSIDE_CODE, (_, code?: string) => code ?? ' ')
       .replace(LINK_OUTSIDE_CODE, (_, code?: string, words?: string) => code ?? words ?? '')
       .replace(/^\s*(?:\$\$|\\\[|\\\])\s*$/gm, '')
       .replace(/^ {0,3}(#{1,6}|>+)\s+/gm, ''),
   );
+
+/** Markdown as it reads once laid out, near enough: images gone, links as their words, and the
+ *  marks for code, math, emphasis and headings left out where they're drawn, so a glob written
+ *  without them (`apps/*`, `__tests__`) is found as it shows. A fenced block's lines are as
+ *  written (`fencedParts`), so a fence's backticks never pair with a code span in the words. */
+export function plainOf(markdown: string): string {
+  return fencedParts(markdown)
+    .map((p) => (p.code ? p.text : plainWords(p.text)))
+    .join('\n');
 }
 
 /** What an item shows, as plain text: your prompt (a command you ran with `!` as you typed it), a

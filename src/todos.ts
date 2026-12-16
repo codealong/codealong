@@ -644,14 +644,15 @@ export function todosPrompt(ts: Todo[], holding?: (t: Todo) => boolean): string 
   return [`Work on these ${ts.length} todos:`, ...parts, footer, ...primaries].join('\n\n');
 }
 
+/** Text on one line, its spaces and line breaks run together, cut to `max` with an ellipsis. */
+export function oneLine(text: string, max: number): string {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
 /** The first line of a description, for a row. Images drop out; a file leaves its name. */
 export function snippet(description: string, max = 140): string {
-  const text = description
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(FILE_LINK, (_, name: string) => ` ${name} `)
-    .replace(/\s+/g, ' ')
-    .trim();
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  return oneLine(description.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(FILE_LINK, (_, name: string) => ` ${name} `), max);
 }
 
 const IMAGE_NAME = /^[0-9a-f]{16}\.(png|jpg|gif|webp)$/;

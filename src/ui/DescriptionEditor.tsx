@@ -10,8 +10,8 @@ import { copyImage, imageUrl, openAttachment, openUrl } from '../api';
 import { showContextMenu } from '../contextMenu';
 import { keptImageMenu } from '../menus';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
-import { attachmentsIn, inlines, insertAttachments, pieces, snippet, withoutAttachment } from '../todos';
-import { plainOf } from '../threadFind';
+import { attachmentsIn, inlines, insertAttachments, oneLine, pieces, withoutAttachment } from '../todos';
+import { fencedParts, plainOf } from '../threadFind';
 import { prLabel, prRefOf } from '../prLinks';
 import type { Attachment } from '../types';
 import { FileWhy } from './fileActions';
@@ -203,29 +203,17 @@ interface DescriptionEditorProps {
   onError: (message: string) => void;
 }
 
-/** A list item's marker and a code block's fence, which a description draws as such and its line
- *  leaves out. */
-const LIST_MARK = /^[ \t]*(?:[-+*]|\d+[.)])[ \t]+/;
-const FENCE = /^[ \t]*(?:```|~~~)/;
+/** A list item's marker, which a description draws as such and its line leaves out. */
+const LIST_MARK = /^[ \t]*(?:[-+*]|\d+[.)])[ \t]+/gm;
 
 /** A description as one line, for a row or a card: its words as they read drawn as Markdown
  *  (`DescriptionEditor`): headings, emphasis and code without their marks, links as their
  *  words (threadFind.ts `plainOf`), and lists without their markers. A code block's lines stay
- *  as written, a diff's `+` and `-` and a shell comment's `#` with them, without its fences. */
+ *  as written, a diff's `+` and `-` and a shell comment's `#` with them, without its fences
+ *  (`fencedParts`). Nothing is read again once it's plain: code that looks like an image stays. */
 export function descriptionLine(description: string, max = 140): string {
-  const read: string[] = [];
-  let words: string[] = [];
-  let fenced = false;
-  for (const line of description.split('\n')) {
-    if (FENCE.test(line)) {
-      if (!fenced) read.push(plainOf(words.join('\n')));
-      words = [];
-      fenced = !fenced;
-    } else if (fenced) read.push(line);
-    else words.push(line.replace(LIST_MARK, ''));
-  }
-  read.push(plainOf(words.join('\n')));
-  return snippet(read.join('\n'), max);
+  const read = fencedParts(description).map((p) => (p.code ? p.text : plainOf(p.text.replace(LIST_MARK, ''))));
+  return oneLine(read.join('\n'), max);
 }
 
 /** Focus alone doesn't make the words a draft. Until you type, and once the board has what

@@ -29,6 +29,14 @@ describe('plainOf', () => {
     expect(plainOf('Change `handlers[key](event)` to `handlers[key](payload)`, see [the PR](https://x/1).')).toBe('Change handlers[key](event) to handlers[key](payload), see the PR.');
     expect(plainOf('Write `![alt](src)` for ![a picture](images/a.png)')).toBe('Write ![alt](src) for  ');
   });
+
+  it('reads the words around a fenced block as Markdown, and its lines as written', () => {
+    // A fence's backticks don't pair with a code span or another fence in the words after it.
+    expect(plainOf('```sh\nnpm test\n```\nSee [the PR](https://x/1) in `x`.')).toBe('npm test\nSee the PR in x.');
+    expect(plainOf('```sh\na **b**\n```\nSee [the PR](https://x/1).\n```\nc\n```')).toBe('a **b**\nSee the PR.\nc');
+    // A longer fence closes a block, a shorter one doesn't, and one never closed runs to the end.
+    expect(plainOf('````md\n```\n[a](b)\n`````\n[c](d)\n```\n[e](f)')).toBe('```\n[a](b)\nc\n[e](f)');
+  });
 });
 
 describe('shownText', () => {

@@ -146,4 +146,9 @@ it('keeps the code in a description’s line as written', () => {
   expect(descriptionLine('Change `handlers[key](event)` to `handlers[key](payload)`.')).toBe('Change handlers[key](event) to handlers[key](payload).');
   const text = ['## Change', '- swap the call:', '```diff', '- handlers[key](event)', '+ handlers[key](payload)', '```', '```sh', '# then', 'npm test', '```', '* done'].join('\n');
   expect(descriptionLine(text)).toBe('Change swap the call: - handlers[key](event) + handlers[key](payload) # then npm test done');
+  // Code that looks like an image stays, in a line and in a block.
+  expect(descriptionLine('Write `![alt](src)` for ![a picture](images/a.png)')).toBe('Write ![alt](src) for');
+  expect(descriptionLine('```md\n![alt](src)\n```')).toBe('![alt](src)');
+  // A link after a code block and before a code span reads as its words.
+  expect(descriptionLine('```sh\nnpm test\n```\nSee [the PR](https://x/1) in `x`.')).toBe('npm test See the PR in x.');
 });
