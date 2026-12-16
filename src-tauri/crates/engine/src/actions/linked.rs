@@ -155,7 +155,7 @@ pub(super) fn done(engine: &Handle, c: &Call) -> Result<Value, String> {
         return Err("Only the session that started this remote helper may mark it done.".into());
     }
     let from = From::Command(Some(parent.clone()));
-    lifecycle::done_for_agent(engine, &Call { from: &from, ..*c }, Some(&parent), key, false)
+    done::done_for_agent(engine, &Call { from: &from, ..*c }, Some(&parent), key, false)
 }
 
 /// Only conversation operations are shared. Settings, notes and schedules belong to the home.
