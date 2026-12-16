@@ -1,7 +1,7 @@
 //! Local person identity. The only long-lived secret is a random recovery seed in
 //! the OS credential store. The UUID and signing generation are a public pin. A
 //! locked store, damaged pin or failed write must never silently replace a person.
-use std::sync::Mutex;
+use std::{sync::Mutex, time::{Duration, Instant}};
 use anyhow::{anyhow, bail, ensure, Result};
 use data_encoding::BASE32_NOPAD;
 use iroh::SecretKey;
@@ -10,7 +10,38 @@ use crate::{config, os, store};
 
 mod transfer;
 const SERVICE: &str = "Codealong person";
-static CACHE: Mutex<Option<Keys>> = Mutex::new(None);
+static CACHE: Mutex<Cache> = Mutex::new(Cache { current: None, failed: None });
+
+#[derive(Default)]
+struct Cache {
+    current: Option<Keys>,
+    failed: Option<(Instant, String)>,
+}
+
+impl Cache {
+    // A locked keychain is one failure on this machine. Retrying once per
+    // room on every heartbeat would leave a queue of blocked sync workers.
+    fn obtain(&mut self, background: bool, now: impl Fn() -> Instant, load: impl FnOnce() -> Result<Keys>) -> Result<&mut Keys> {
+        if let Some((until, message)) = &self.failed {
+            if background && now() < *until { bail!("{message}"); }
+        }
+        if self.current.is_none() {
+            match load() {
+                Ok(keys) => self.install(keys),
+                Err(error) => {
+                    self.failed = Some((now() + Duration::from_secs(30), error.to_string()));
+                    return Err(error);
+                }
+            }
+        }
+        Ok(self.current.as_mut().unwrap())
+    }
+
+    fn install(&mut self, keys: Keys) {
+        self.current = Some(keys);
+        self.failed = None;
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Pin {
@@ -102,9 +133,10 @@ impl Keys {
 // Never ask the keychain under the project network lock.
 pub(super) fn keys(used: bool) -> Result<Keys> {
     ensure!(!os::in_tests(), "No real identity in tests.");
-    let mut cache = CACHE.lock().unwrap();
-    if cache.is_none() { *cache = Some(Keys::load()?); }
-    let keys = cache.as_mut().unwrap();
+    let mut cache = if used {
+        CACHE.try_lock().map_err(|_| anyhow!("The keychain is busy. Retrying."))?
+    } else { CACHE.lock().unwrap() };
+    let keys = cache.obtain(used, Instant::now, Keys::load)?;
     if used && !keys.pin.used {
         let mut pin = keys.pin.clone();
         pin.used = true;
@@ -143,7 +175,7 @@ fn restore(keys: Keys) -> Result<Keys> {
     let pin = store::read(&pin_path(), "person identity")?;
     let keys = keys.check(pin, super::network::has_memberships()?)?;
     keys.install()?;
-    *cache = Some(keys.clone());
+    cache.install(keys.clone());
     Ok(keys)
 }
 
@@ -162,7 +194,7 @@ pub fn act(action: PersonAction) -> Result<PersonStatus> {
             match action {
                 Rotate { .. } => {
                     let mut cache = CACHE.lock().unwrap();
-                    let Some(k) = cache.as_mut().filter(|k| k.pin.uuid == *uuid) else { bail!("Open settings again."); };
+                    let Some(k) = cache.current.as_mut().filter(|k| k.pin.uuid == *uuid) else { bail!("Open settings again."); };
                     let mut pin = k.pin.clone();
                     pin.generation = pin.generation.checked_add(1).ok_or_else(|| anyhow!("Identity version exhausted."))?;
                     save(&pin)?;
@@ -182,6 +214,23 @@ pub fn act(action: PersonAction) -> Result<PersonStatus> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_rooms_share_one_failed_lookup_but_settings_and_restore_can_retry_now() {
+        let mut cache = Cache::default();
+        let start = Instant::now();
+        let locked = || Err(anyhow!("Keychain unavailable"));
+        assert!(cache.obtain(true, || start, locked).is_err());
+        assert!(cache.obtain(true, || start + Duration::from_secs(29), || panic!("retried early")).is_err());
+        assert!(cache.obtain(true, || start + Duration::from_secs(30), || Ok(Keys::new([1;32]))).is_ok());
+        let mut cache = Cache::default();
+        assert!(cache.obtain(true, || start, locked).is_err());
+        assert!(cache.obtain(false, || start, || Ok(Keys::new([2;32]))).is_ok());
+        let mut cache = Cache::default();
+        assert!(cache.obtain(true, || start, locked).is_err());
+        cache.install(Keys::new([3;32]));
+        assert!(cache.obtain(true, || start, || panic!("restore already installed")).is_ok());
+    }
 
     #[test]
     fn recovery_and_rotation_preserve_the_person_but_never_another_projects_key() {
