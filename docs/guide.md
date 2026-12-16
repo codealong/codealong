@@ -1229,9 +1229,10 @@ There, a long turn doesn't keep Codealong's messages and other agents' from its 
 once one of them has waited five minutes and the turn is still running, all of theirs that wait go
 into it, oldest first, each as Send now would put it in, and the next that comes waits its own five
 minutes. Yours wait for the turn's end however long it runs, since you queued them and can send
-them now yourself, as does one a model or effort you picked for after the turn goes before. None
-goes while the session waits on you to allow a call or answer a question, and one its agent won't
-take into the turn waits for the turn's end.
+them now yourself. None goes while the session waits on you to allow a call or answer a question,
+nor once you've picked a model or effort for after the turn (they go after it, at the turn's end).
+One its agent won't take into the turn (Codex takes none into a turn that compacts or reviews)
+keeps its place in the queue, behind yours, and the rest wait with it for the turn's end.
 In a Claude Code or Codex session it runs, denying a call the agent asks to make sends yours into the turn
 too, in the order you sent them, since the agent carries on with that turn and would otherwise try
 something else with them unread; Codealong's and other agents' wait on as before. When it waits

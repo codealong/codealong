@@ -1206,14 +1206,27 @@ fn steer_held_head(key: &str, account: impl Fn(&str) -> Option<AccountCfg>) -> H
     if let Some(e) = held_steers().get_mut(key) {
         e.at = crate::util::now_ms();
     }
-    steer_waiting(&a, key, id)
+    steer_waiting(&a, key, id, Unsteered::GoesNext)
 }
 
 /// Puts the message `id` that waits for the hosted session `key` into the turn it's taking, as
-/// Send now does (`steer_queued`), and says what came of it.
-pub(super) fn steer_waiting(a: &AccountCfg, key: &str, id: String) -> HeldSteered {
-    let result = steer_queued(a, key, &id, None);
+/// Send now does (`steer_queued`), one the turn won't take as it ends going where `unsteered`
+/// says, and says what came of it.
+pub(super) fn steer_waiting(a: &AccountCfg, key: &str, id: String, unsteered: Unsteered) -> HeldSteered {
+    let result = steer_queued_with(a, key, &id, None, REQUEST_TIMEOUT, &crate::attachments::images_dir(), &crate::attachments::files_dir(), unsteered);
     held_steered(result.map(|_| ()), state().sessions.get(key).is_some_and(|h| h.queue.iter().any(|m| m.id == id)), id)
+}
+
+/// Where a queued message goes that the running turn won't take (its agent answers
+/// `promptRequired`: the turn is settling, or codex-acp's compact or review turn takes no steer).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Unsteered {
+    /// Next, alone and before the rest of the queue: Send now, which you asked for.
+    GoesNext,
+    /// Back in its place in the queue, for the turn's end: a message put in by itself after it
+    /// waited (`steer/waited.rs`), which mustn't go ahead of your queued replies, nor out of the
+    /// batch Codealong's messages go in at a turn's end.
+    StaysInPlace,
 }
 
 /// What came of steering the message `id` that waited (`result`): one that failed and is still
@@ -1230,10 +1243,12 @@ fn held_steered(result: Result<()>, queued: bool, id: String) -> HeldSteered {
 /// Sends a message Codealong holds in `Hosted::queue` (`id`) into the running turn now via
 /// `_session/steering`, leaving any other queued messages waiting in order.
 pub fn steer_queued(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path>) -> Result<Steered> {
-    steer_queued_with(a, key, id, fallback, REQUEST_TIMEOUT, &crate::attachments::images_dir(), &crate::attachments::files_dir())
+    steer_queued_with(a, key, id, fallback, REQUEST_TIMEOUT, &crate::attachments::images_dir(), &crate::attachments::files_dir(), Unsteered::GoesNext)
 }
 
-fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path>, timeout: Duration, images: &Path, files: &Path) -> Result<Steered> {
+#[allow(clippy::too_many_arguments)]
+fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path>, timeout: Duration, images: &Path, files: &Path, unsteered: Unsteered) -> Result<Steered> {
+    let in_place = unsteered == Unsteered::StaysInPlace;
     check_not_handing_over()?;
     enum Ready {
         Extension {
@@ -1328,7 +1343,9 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                 }
                 SteerMode::Prompt => {
                     if h.prompt_id.is_none() {
-                        if h.turn.as_ref().is_some_and(Claim::is_sent) {
+                        if in_place {
+                            bail!("Its turn is ending, so it goes in its place at the turn's end.");
+                        } else if h.turn.as_ref().is_some_and(Claim::is_sent) {
                             let msg = h.queue.remove(pos);
                             h.queue_gen = h.queue_gen.wrapping_add(1);
                             h.close_after_turn = false;
@@ -1503,7 +1520,8 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                             sc.written = false;
                         }
                         Next::SendNow
-                    } else if same_turn(&orig_turn, &h.turn)
+                    } else if !in_place
+                        && same_turn(&orig_turn, &h.turn)
                         && (prompt_required || ((h.prompt_id.is_none() || prompt_settled) && !HANDING_OVER.load(Ordering::SeqCst) && h.permissions.is_empty()))
                     {
                         // Keep `h.steering` visible to handover until `write_queue` succeeds so
@@ -1520,6 +1538,8 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                             "Codealong is updating its server."
                         } else if !h.permissions.is_empty() {
                             "It's waiting on you: answer it first."
+                        } else if in_place && same_turn(&orig_turn, &h.turn) {
+                            "Its turn doesn't take it now, so it waits in its place for the turn's end."
                         } else {
                             "Its turn ended and another started; it's still queued."
                         };
@@ -2305,7 +2325,7 @@ mod tests {
             assert!(Instant::now() < deadline, "adapter did not start");
             std::thread::sleep(Duration::from_millis(20));
         }
-        let err = steer_queued_with(&account(acct, "claude"), &key, &q.id, None, Duration::from_millis(250), &dir, &dir).unwrap_err().to_string();
+        let err = steer_queued_with(&account(acct, "claude"), &key, &q.id, None, Duration::from_millis(250), &dir, &dir, Unsteered::GoesNext).unwrap_err().to_string();
         assert!(err.contains("wasn't put back in the queue"), "{err}");
         assert!(state().sessions[&key].queue.is_empty(), "uncertain post-write timeout must not auto-requeue");
         assert!(state().sessions[&key].steering.is_none());
@@ -3280,7 +3300,7 @@ done
         let first_prompt_id = state().sessions[&key].prompt_id.unwrap();
         let q1 = send(&a, &key, "slow steer", None).unwrap().queued.unwrap();
 
-        let err = steer_queued_with(&a, &key, &q1, None, Duration::from_millis(200), &dir, &dir).unwrap_err().to_string();
+        let err = steer_queued_with(&a, &key, &q1, None, Duration::from_millis(200), &dir, &dir, Unsteered::GoesNext).unwrap_err().to_string();
         assert!(err.contains("Couldn't confirm Send now"), "{err}");
         wait_until("adapter saw slow steer", 10, || saw_steer.exists());
         {
@@ -3390,7 +3410,7 @@ while [ ! -f '{gate}' ]; do sleep 0.05; done
         let big = "x".repeat(300_000);
         let q1 = send(&a, &key, &big, None).unwrap().queued.unwrap();
 
-        let err = steer_queued_with(&a, &key, &q1, None, Duration::from_millis(200), &dir, &dir).unwrap_err().to_string();
+        let err = steer_queued_with(&a, &key, &q1, None, Duration::from_millis(200), &dir, &dir, Unsteered::GoesNext).unwrap_err().to_string();
         assert!(err.contains("Couldn't confirm Send now") || err.contains("timed out") || err.contains("reading its input"), "{err}");
         assert!(!gate.exists(), "write must time out while adapter is still stalled");
 
@@ -4650,7 +4670,7 @@ while [ ! -f '{gate}' ]; do sleep 0.05; done
             }
         }
 
-        let err = steer_queued_with(&a, &key, &q1, None, Duration::from_millis(150), &dir, &dir).unwrap_err().to_string();
+        let err = steer_queued_with(&a, &key, &q1, None, Duration::from_millis(150), &dir, &dir, Unsteered::GoesNext).unwrap_err().to_string();
         assert!(!err.contains("may have already reached"), "zero-byte timeout must not be reported uncertain: {err}");
         {
             let st = state();
@@ -4707,7 +4727,7 @@ while [ ! -f '{gate}' ]; do sleep 0.05; done
         });
         wait_until("sibling request holds stdin writer", 10, || entered.load(Ordering::SeqCst));
 
-        let err = steer_queued_with(&a, &key, &q1, None, Duration::from_millis(150), &dir, &dir).unwrap_err().to_string();
+        let err = steer_queued_with(&a, &key, &q1, None, Duration::from_millis(150), &dir, &dir, Unsteered::GoesNext).unwrap_err().to_string();
         assert!(!gate.exists(), "steer must time out acquiring writer while sibling still blocks");
         assert!(!err.contains("may have already reached"), "timed-out writer acquisition wrote zero bytes: {err}");
         {
@@ -5182,7 +5202,7 @@ done
         let qa = send(&a, &key, "Draft A", None).unwrap().queued.unwrap();
         let _qb = send(&a, &key, "Draft B", None).unwrap().queued.unwrap();
 
-        let err = steer_queued_with(&a, &key, &qa, None, Duration::from_millis(200), &dir, &dir).unwrap_err().to_string();
+        let err = steer_queued_with(&a, &key, &qa, None, Duration::from_millis(200), &dir, &dir, Unsteered::GoesNext).unwrap_err().to_string();
         assert!(err.contains("timed out"), "{err}");
         wait_until("adapter saw timed-out steer", 10, || saw_steer.exists());
         assert!(state().sessions[&key].steering.is_some(), "timed-out steer retains claim until resolved");
@@ -7299,7 +7319,7 @@ done
         let id2_bg = review2.id.clone();
         let a2_bg = a2.clone();
         let dir2_bg = dir2.clone();
-        let t2 = std::thread::spawn(move || steer_queued_with(&a2_bg, &key2_bg, &id2_bg, None, Duration::from_secs(15), &dir2_bg, &dir2_bg));
+        let t2 = std::thread::spawn(move || steer_queued_with(&a2_bg, &key2_bg, &id2_bg, None, Duration::from_secs(15), &dir2_bg, &dir2_bg, Unsteered::GoesNext));
         wait_until("adapter saw steer (part B)", 5, || saw2.exists());
 
         // `hand_over_with` skips the busy adapter, stops its stdout reader, and returns cleanly.
