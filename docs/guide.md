@@ -1774,12 +1774,13 @@ changes), when it's approved, merged or closed, when its checks fail, and when i
 conflict with its base (someone merged into the base what it conflicts with), with where it
 stands (ready to merge, its checks are still running), so it takes it from there. A conflict is
 told once, and again only if it comes back after it was resolved; one resolved before the
-message could go isn't told, nor is a check that failed and has passed, or is running again, by
-then. So is an approval: GitHub says a PR is approved and lists the review
+message could go isn't told. So is an approval: GitHub says a PR is approved and lists the review
 that approved it a little apart, and whichever comes first is told, until changes are asked for
 or new commits take the approval back. An approval says who gave it, you included, even one given
 before the nudge or watch began, when GitHub could be read for it. An approval on a PR that has merged or closed by the time
-it's told isn't news (what the reviewer wrote with it still is). The message never asks
+it's told isn't news (what the reviewer wrote with it still is), nor is one taken back by then.
+Failing checks are the ones failing as the message goes: one that failed and has passed, or is
+running again, by then isn't told, and one failing in its place is. The message never asks
 it to merge, an approval included: an open PR's ends "Not a go-ahead to merge.", and the agent
 merges only if you asked it to. A session whose news changes nothing for it ends its turn with
 `codealong session seen me`, as the codealong skill tells it to, so a turn that only says it
@@ -1820,8 +1821,10 @@ PR's news waits with Codealong instead of in that queue, and isn't listed there 
 turn ends, everything that came during it goes as one message, written then, saying where the PR
 stands at that moment. If the turn is still running five minutes after the first of it came, the
 news goes into the turn as Send now would put it, where its agent takes that (Claude Code's, Codex's
-and Antigravity's), and waits in its queue as before where it doesn't. A session in a terminal is
-told as it was, at its next step.
+and Antigravity's), and waits in its queue as before where it doesn't, or where you've picked a
+model or effort for after the turn. When you stop its turn, or the turn ends on an error, the news
+doesn't start a turn by itself: it waits for the next turn you start to end. A session in a
+terminal is told as it was, at its next step.
 
 Updates that ask for work (comments, reviews, failing checks, a conflict) wait a minute for more to
 come, three minutes at most from the first, and go as one message. Comments and reviews by bots are
