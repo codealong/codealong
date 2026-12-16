@@ -989,6 +989,13 @@ calls! {
         crate::sharing::network::counts(&c.engine).map_err(words)
     }
 
+    // A caller may check for overlapping work without opening a team room.
+    // Keep team_caller on the full index, messages, transcripts and all mutations.
+    fn team_session_index(c) -> Result<Vec<crate::sharing::team::TeamSessionSummary>, String> {
+        if matches!(c.caller, Caller::Unverified) { return Err("Couldn't verify caller process.".into()); }
+        crate::sharing::network::sessions(&c.engine, None).map(crate::sharing::team::summaries).map_err(words)
+    }
+
     fn team_sessions(c, project: Option<String>) -> Result<Vec<crate::sharing::team::TeamSessions>, String> {
         team_caller(c)?;
         crate::sharing::network::sessions(&c.engine, project.as_deref()).map_err(words)
@@ -1584,6 +1591,7 @@ mod tests {
             assert!(person_vault(&c, crate::sharing::account::vault::VaultAction::Accounts).err().is_some_and(|message| message.contains("Only a person")));
             assert!(team_counts(&c).is_err());
             assert!(team_sessions(&c, None).is_err());
+            if matches!(c.caller, Caller::Unverified) { assert!(team_session_index(&c).is_err()); }
             assert!(team_view(&c, "P".into(), None, None).is_err());
             assert!(team_preview(&c, "P".into(), Default::default()).is_err());
             assert!(team_change(&c, "P".into(), None, crate::sharing::team::TeamChange::Leave).is_err());

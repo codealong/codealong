@@ -12,6 +12,8 @@ import calls from '../src-tauri/crates/engine/src/calls.rs?raw';
 // added somewhere else is checked too.
 const sources = import.meta.glob<string>(['./**/*.{ts,tsx}', '!./**/*.test.{ts,tsx}'], { query: '?raw', import: 'default', eager: true });
 // And the engine's, for the calls the app makes of its server itself.
+// Some read-only projections are only for agents using the command line.
+const cli = import.meta.glob<string>('../src-tauri/crates/engine/src/cli/**/*.rs', { query: '?raw', import: 'default', eager: true });
 const rust = import.meta.glob<string>('../src-tauri/src/**/*.rs', { query: '?raw', import: 'default', eager: true });
 
 /** The app's own commands: the names in lib.rs's one `app_commands!` list, a path's last part. */
@@ -53,6 +55,10 @@ describe('the commands the window invokes', () => {
   // The server's calls the app makes itself, which no window invokes (an image from another
   // device, the terminal tab of a session a window shows, improve.rs).
   for (const [file, text] of Object.entries(rust)) for (const m of text.matchAll(/view::call(?:_as)?\(\s*"(\w+)"/g)) callers.set(m[1], file.replace(/^\.\.\//, ''));
+  // Match typed CLI calls against the same handlers in both directions.
+  for (const [file, text] of Object.entries(cli)) {
+    for (const m of text.matchAll(/\.call_server_typed(?:_within)?(?:::[^(]+)?\(\s*"(\w+)"/g)) callers.set(m[1], file);
+  }
   const unreadable: string[] = [];
   for (const [file, text] of Object.entries(sources)) {
     const { names, unnamed } = invoked(text);
@@ -68,6 +74,7 @@ describe('the commands the window invokes', () => {
     expect(callers.size).toBeGreaterThan(0);
     // Multi-line `calls!` signatures (such as `move_session`) must be parsed too.
     expect(serverCalls(calls)).toContain('move_session');
+    expect(callers.get('team_session_index')).toContain('/cli/team.rs');
   });
 
   it('are each named by a plain string', () => {
@@ -77,7 +84,7 @@ describe('the commands the window invokes', () => {
   it('are the ones lib.rs registers', () => {
     // Both sides at once, so one run says everything that's out of step.
     const unregistered = [...callers].filter(([name]) => !handlers.has(name)).map(([name, file]) => `${name} is invoked in ${file} but is neither in app_commands! in src-tauri/src/lib.rs nor in calls.rs`);
-    const uncalled = [...handlers].filter((name) => !callers.has(name)).map((name) => `${name} is a command in lib.rs or calls.rs but nothing in src invokes it`);
+    const uncalled = [...handlers].filter((name) => !callers.has(name)).map((name) => `${name} is a command in lib.rs or calls.rs but no window, app or CLI code invokes it`);
     const apart = [...unregistered, ...uncalled];
     expect(apart, apart.join('\n')).toEqual([]);
   });

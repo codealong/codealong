@@ -57,6 +57,41 @@ pub struct TeamSessions {
     pub worktrees: Vec<SharedWorktree>,
 }
 
+/// Only this projection may go to an agent. Leave out membership keys,
+/// machine ids, resource handles, discussion, presence and conversation access.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSessionSummary {
+    pub project: String,
+    pub person: String,
+    pub repo: String,
+    pub branch: Option<String>,
+    pub pr: Option<u64>,
+    pub title: Option<String>,
+    pub status: crate::model::Status,
+    pub last_activity: i64,
+    pub offline: bool,
+}
+
+pub fn summaries(feeds: Vec<TeamSessions>) -> Vec<TeamSessionSummary> {
+    let mut rows = vec![];
+    for publisher in feeds {
+        let mut seen = BTreeSet::new();
+        for lane in publisher.worktrees {
+            for session in lane.sessions {
+                if !seen.insert(session.id) { continue; }
+                rows.push(TeamSessionSummary {
+                    project: publisher.project.clone(), person: publisher.name.clone(),
+                    repo: lane.repo.clone(), branch: lane.branch.clone(), pr: lane.pr.as_ref().map(|p| p.number),
+                    title: session.title, status: session.status, last_activity: session.at, offline: publisher.offline,
+                });
+            }
+        }
+    }
+    rows
+}
+
 #[derive(Clone, Default, Debug, Serialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
