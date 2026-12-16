@@ -1772,7 +1772,8 @@ changes), when it's approved, merged or closed, when its checks fail, and when i
 conflict with its base (someone merged into the base what it conflicts with), with where it
 stands (ready to merge, its checks are still running), so it takes it from there. A conflict is
 told once, and again only if it comes back after it was resolved; one resolved before the
-message could go isn't told. So is an approval: GitHub says a PR is approved and lists the review
+message could go isn't told, nor is a check that failed and has passed, or is running again, by
+then. So is an approval: GitHub says a PR is approved and lists the review
 that approved it a little apart, and whichever comes first is told, until changes are asked for
 or new commits take the approval back. An approval says who gave it, you included, even one given
 before the nudge or watch began, when GitHub could be read for it. An approval on a PR that has merged or closed by the time
@@ -1811,6 +1812,14 @@ under way, if any, has ended and settled for a few seconds, and isn't told at al
 merged the PR itself or already said it landed (a merge you made in Codealong's merge box is still
 told). Still not a close, nor what came in with
 the merge, and a session that has stopped isn't resumed for it. Everything has its merge already.
+
+A session Codealong runs itself holds what's sent while its turn runs until the turn ends, so its
+PR's news waits with Codealong instead of in that queue, and isn't listed there as Queued: once the
+turn ends, everything that came during it goes as one message, written then, saying where the PR
+stands at that moment. If the turn is still running five minutes after the first of it came, the
+news goes into the turn as Send now would put it, where its agent takes that (Claude Code's, Codex's
+and Antigravity's), and waits in its queue as before where it doesn't. A session in a terminal is
+told as it was, at its next step.
 
 Updates that ask for work (comments, reviews, failing checks, a conflict) wait a minute for more to
 come, three minutes at most from the first, and go as one message. Comments and reviews by bots are

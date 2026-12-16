@@ -141,6 +141,13 @@ pub fn tell(engine: &crate::engine::Handle, key: &str, text: &str) -> Result<Sen
     send_here(engine, key, text, Sender::Codealong, false)
 }
 
+/// `tell`, into the turn the session is taking at once where its way in takes that, as Send now
+/// does, and as `tell` goes otherwise: a PR's news that waited long enough for the turn of a
+/// session that holds what's sent till its turn ends (`waits_for_its_turn`, nudges.rs).
+pub fn tell_now(engine: &crate::engine::Handle, key: &str, text: &str) -> Result<Sent> {
+    send_here(engine, key, text, Sender::Codealong, true)
+}
+
 /// Tells a cut-off session to carry on after a restart (`reconnect.rs` `Why::CutOff`). For a
 /// hosted session, claims the cut atomically (`acp::carry_on`) so a concurrent manual Carry on
 /// or user reply never queues a second prompt behind the running turn; returns `Ok(false)` when
@@ -742,6 +749,14 @@ impl Delivery<'_> {
 /// (`Session::waits_in_background`) takes it as a new turn at once.
 fn mid_turn(session: &Session) -> bool {
     (session.status == Status::Working && !session.waits_in_background()) || crate::harness::turn_running(session)
+}
+
+/// Whether what's sent to a session now waits for the whole turn it's taking to end, however
+/// long that runs: one Codealong runs holds it in its queue till then (acp/queue.rs), where a
+/// terminal's takes it at its next step. Not one whose adapter holds the turn open only for
+/// agents it left running, which takes it at once (`acp::steer_into`).
+pub(crate) fn waits_for_its_turn(session: &Session) -> bool {
+    session.hosted && mid_turn(session)
 }
 
 /// The prompt went, where it lives.
@@ -1795,6 +1810,19 @@ mod tests {
     use crate::model::{Harness, Session, Status, Surface};
     use serde_json::json;
     use std::time::Instant;
+
+    /// What's sent to a session Codealong runs waits for the turn it's taking to end; a terminal's
+    /// takes it at its next step, and one whose turn is held open only for agents it left running
+    /// takes it at once, as one between turns does.
+    #[test]
+    fn what_a_hosted_session_is_sent_mid_turn_waits_for_the_turn_to_end() {
+        let working = Session { status: Status::Working, ..crate::fixtures::session("codex:kestrel:t1") };
+        let hosted = Session { hosted: true, ..working.clone() };
+        assert!(waits_for_its_turn(&hosted));
+        assert!(!waits_for_its_turn(&working), "a terminal's takes it at its next step");
+        assert!(!waits_for_its_turn(&Session { agents: vec!["Trim the fixtures".into()], ..hosted.clone() }));
+        assert!(!waits_for_its_turn(&Session { status: Status::Idle, ..hosted }));
+    }
 
     /// What types into a session's box waits for what's typing there already (a send behind a
     /// Remove), and what types into another session's doesn't.
