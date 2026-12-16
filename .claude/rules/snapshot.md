@@ -118,7 +118,8 @@ its words reach the model only where they chose it, and a prompt they keep from 
   active sessions on this Mac (15 unless given), and with `--decider` asks that decision model
   live for `snooze_for` and `waits_until` (`autosnooze::for_session`, `insights::SNOOZE_FOR`).
   That request is the turn's whole read, so each row has it too (`read`, `answers`, `ms`,
-  `error`): two models' runs side by side compare every question a read asks.
+  `error`): two models' runs side by side compare every question a read asks. A session that
+  model wasn't asked of, or gave no answer about, has no read there, never the board's own.
   **Real** with `--decider`: a paid request each.
 - `--snapshot --jev-usage [days]`: what Settings › Decisions says decision models' requests used
   each of the last days (30 unless given), by feature and by model, from the app's ledger.
