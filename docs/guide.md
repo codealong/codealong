@@ -5868,8 +5868,11 @@ labeled *Stuck*, with how long nothing has happened. It's usually on something t
 itself, such as a sign-in no one is at or a process that never exits. In Claude Code, whose
 commands are cut off well before that, it's 30 minutes with nothing in its transcript or its
 subagents' logs, and the row names the command it's on. In every other agent, and in any session
-Codealong runs itself, it's two hours, which leaves a slow build alone. It's working again as soon
-as something comes of it; until then you can stop its turn or write to it.
+Codealong runs itself, it's two hours, which leaves a slow build alone, and the time a turn waited
+on your answer isn't counted. It's working again as soon as something comes of it; until then you
+can stop its turn or write to it. Where only what's written of a turn says it's running (Codex,
+Aside Browser, and the Cursor and Antigravity apps, in sessions Codealong doesn't run itself), it
+reads as over after 10 to 30 quiet minutes, so it doesn't get this far.
 
 A wait that says what it's for isn't stuck, however quiet: a command, a Monitor or agents its turn
 left running (below), a command it runs in your terminal, a rest the agent chose to take until a

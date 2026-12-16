@@ -674,6 +674,17 @@ mod tests {
         assert_eq!(stuck.stalled_since, Some(NOW - 3 * DAY_MS));
         assert_eq!(stuck.excerpt.as_deref(), Some(format!("Stuck on `gcloud auth login` for {{for:{}}}", NOW - 3 * DAY_MS).as_str()));
         assert_eq!(session_headline(&stuck).0, "`claude2` is stuck · Portal daily log + photo sync");
+        // An agent that looked into it and tagged it as polling or running a job has it working
+        // again; its tag of a server says nothing of why the turn is quiet.
+        let tagged = |kind: &str| {
+            let mut s = stuck.clone();
+            crate::board::apply_insight(&mut s, &crate::model::SessionInsight { background: Some(kind.into()), by: Some("codex:kestrel:boss".into()), ..Default::default() });
+            (s.status, s.stalled_since)
+        };
+        for kind in ["polling", "job"] {
+            assert_eq!(tagged(kind), (Status::Working, None), "{kind}");
+        }
+        assert_eq!(tagged("server"), (Status::Needs, stuck.stalled_since));
         let silent = claude_session(&a, Some(&r), Some(&t), 0, NOW, &Quiet::default()).unwrap();
         assert!(silent.excerpt.as_deref().unwrap_or_default().starts_with("No activity for {for:"));
         let sub = claude_session(&a, Some(&r), Some(&t), 0, NOW, &Quiet { subagent_at: Some(NOW - 60_000), running: None, ..Default::default() }).unwrap();

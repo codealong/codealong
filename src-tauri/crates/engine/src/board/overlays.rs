@@ -868,7 +868,7 @@ pub fn aside_holds(s: &Session, at: i64, sides: &[crate::side::Glance]) -> bool 
 /// worked out, so they follow it:
 /// - a finished turn whose reply asks you something is Needs you, with the question;
 /// - a busy session gone quiet on a command that isn't waiting for typing is working on it,
-///   not stuck;
+///   not stuck, as is one an agent tagged as polling or running a job (`explains_quiet`);
 /// - a command left running in the background says whether it polls or runs a job, is left
 ///   running when it's a server or watcher and nothing else it started there runs beside it
 ///   (the turn is over; the engine makes that *Your turn* when you haven't seen it;
@@ -884,13 +884,11 @@ pub fn apply_insight(s: &mut Session, i: &SessionInsight) {
     if s.status == Status::Unread && i.asks_you.unwrap_or(0.0) >= ASKS_YOU {
         needs_your_answer(s);
     }
-    if let (Some(since), Some(p)) = (s.stalled_since, i.waits_for_input) {
-        if p < WAITS_FOR_INPUT {
-            s.status = Status::Working;
-            s.stalled_since = None;
-            s.status_since = Some(s.status_since.unwrap_or(since).min(since));
-            s.excerpt = s.excerpt.as_deref().map(|e| e.replacen("Stuck on", "Running", 1));
-        }
+    if let Some(since) = s.stalled_since.filter(|_| explains_quiet(i)) {
+        s.status = Status::Working;
+        s.stalled_since = None;
+        s.status_since = Some(s.status_since.unwrap_or(since).min(since));
+        s.excerpt = s.excerpt.as_deref().map(|e| e.replacen("Stuck on", "Running", 1));
     }
     if let (Some(cmd), Some(kind)) = (s.background.clone(), i.background.as_deref()) {
         let shown = code(&truncate(&one_line(&cmd, 200), 80));
@@ -1014,7 +1012,8 @@ fn stale_background_poll(s: &mut Session, i: &SessionInsight, now: i64) {
 }
 
 /// Marks a session stuck once the turn it's taking has gone `TURN_STALL_MS` with nothing new, as
-/// its record, its turn's start and `Session::alive_at` say: a turn waiting on a process that
+/// its record, its turn's start and `Session::alive_at` say (the engine's `with_stalled_turns` has
+/// that count from when you last had something of its to answer): a turn waiting on a process that
 /// never exits read as working for as long as that ran, a day and more, since only Claude Code's
 /// reader had such a rule and a turn Codealong runs is working until its adapter answers
 /// (2026-12-15). After Jev's read and what terminal.rs knows the session waits on, so that each
