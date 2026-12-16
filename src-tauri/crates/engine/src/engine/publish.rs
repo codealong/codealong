@@ -211,6 +211,7 @@ impl Engine {
         board.reviews = self.cfg.reviews.clone();
         board.repos = self.cfg.repos.clone();
         board.repo_settings = repo_settings;
+        self.deploys.apply(&mut board.prs);
         for pr in &mut board.prs {
             pr.review_first = board.repo_settings.pull_requests(&self.cfg.pull_requests, pr).reviews_first;
         }
@@ -902,6 +903,7 @@ mod tests {
             last_review: None,
             stale_approval: None,
             turn: None,
+            deploy: None,
             shared_review: Default::default(),
         };
         let pr_old = make_pr_item(739, "Stale PR");
@@ -1030,6 +1032,7 @@ mod tests {
         engine.on_github(ghpoll::Event::Repo(
             "northwind/publish-wake".into(),
             Ok(crate::github::RepoPrs {
+                deploys: Default::default(),
                 login: Some("gwen".into()),
                 prs: vec![
                     raw_pr(739, "Stale PR", "77aa111111111111111111111111111111111111"),
@@ -1049,6 +1052,7 @@ mod tests {
         engine.on_github(ghpoll::Event::Repo(
             "northwind/publish-wake".into(),
             Ok(crate::github::RepoPrs {
+                deploys: Default::default(),
                 login: Some("gwen".into()),
                 prs: vec![
                     raw_pr(739, "Stale PR", "99cc333222222222222222222222222222222222"),

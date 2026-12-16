@@ -103,6 +103,7 @@ fn pairs() -> Vec<Pair> {
         Session, Emblem, PeerTalk, Artifact, Helper, WaitingHelpers, Orchestrator, SessionBot, SessionMode, ContextUse, QueuedMessage, OwnMessage, SessionLimit, ConnectionLost, ApiError, SignedOut, Suggestions, SideAnswer, Raised, AgentSeen, BackgroundTask, RunningIn, SessionOrigin, ChromeTabs, BrowserTab,
         SessionInsight, Finished, DoneKept, Checks, Label, PrLabel, Pr, StaleApproval, GitInfo, Target, Lane, Cleanup, Lost, Preview, PreviewServer, DeviceTag, Meter, Usage, SignedInAs, Load, Disk, ProjectSummary, ChromeStatus, AccountInfo, Notice, SessionTarget, Board,
         TodoHint, PrItem, LastReview, AutoReview, ReviewPart, PrSession,
+        PrDeploy,
     ];
     pairs.extend(others());
     pairs

@@ -142,6 +142,8 @@ pub enum Msg {
     GitDone(PathBuf, Option<GitInfo>),
     /// Something GitHub was asked in the background came back (ghpoll.rs).
     Github(ghpoll::Event),
+    /// What a repo's merged PRs came to, by its deployments (deploys.rs).
+    Deploys(crate::deploys::Found),
     /// GitHub organization avatars fetched in the background (orgavatars.rs).
     OrgAvatars(Option<Vec<(String, crate::orgavatars::Outcome)>>),
     /// A repo cloned in the background for a PR that waits on your review, or not, or none when
@@ -650,6 +652,8 @@ struct Engine {
     /// GitHub as the engine has it: the PRs read, when it's asked again, and what it calls each
     /// repo now (ghpoll.rs).
     github: GhPoll,
+    /// Which merged PRs are deployed, by their repos' deployments (deploys.rs).
+    deploys: crate::deploys::Deploys,
     /// Cached GitHub organization avatars for projects (orgavatars.rs).
     org_avatars: crate::orgavatars::OrgAvatars,
     /// The repos cloned for PRs that wait on your review in repos with no checkout here
@@ -740,6 +744,10 @@ impl Engine {
             let _ = back.send(Msg::Github(event));
         }));
         let back = tx.clone();
+        let deploys = crate::deploys::Deploys::new(Arc::new(move |found| {
+            let _ = back.send(Msg::Deploys(found));
+        }));
+        let back = tx.clone();
         let jev_jobs = crate::decisions::worker(move |id, answer| {
             let _ = back.send(Msg::JevDone(id, answer));
         });
@@ -819,6 +827,7 @@ impl Engine {
             lane_checkout: HashMap::new(),
             codealong_sources: Vec::new(),
             github,
+            deploys,
             org_avatars: crate::orgavatars::OrgAvatars::new(if crate::os::in_tests() { PathBuf::new() } else { config::cache_dir().join("org-avatars") }),
             clones: crate::clones::Clones::default(),
             passing: false,
@@ -1051,6 +1060,7 @@ impl Engine {
                 }
                 Ok(Msg::GitDone(path, info)) => self.on_git(path, info),
                 Ok(Msg::Github(event)) => self.on_github(event),
+                Ok(Msg::Deploys(found)) => self.on_deploys(found),
                 Ok(Msg::OrgAvatars(results)) => self.on_org_avatars(results),
                 Ok(Msg::Cloned(c, went)) => self.on_cloned(c, went),
                 Ok(Msg::RefreshGithub) => self.github.poll(&self.seeds, false, Now::real()),
@@ -1634,6 +1644,13 @@ impl Engine {
         }
     }
 
+    /// Takes in what a repo's merged PRs came to, by its deployments (deploys.rs).
+    fn on_deploys(&mut self, found: crate::deploys::Found) {
+        if self.deploys.on_found(found, Instant::now()) {
+            self.mark_dirty("deploys");
+        }
+    }
+
     fn tick(&mut self) {
         let t = Instant::now();
         self.tick_readers();
@@ -1661,6 +1678,7 @@ impl Engine {
         self.refresh_org_avatars();
         // A worktree with commits on no remote can go once GitHub says a merged PR ends at its HEAD.
         self.github.ask_heads(&board::heads_on_no_remote(&self.seeds, &self.git, &self.heads_now()), Now::real());
+        self.deploys.ask(crate::deploys::wanted(self.github.prs(), self.github.deploys(), &self.seeds), Instant::now());
         let every = if self.usage_backoff { USAGE_BACKOFF } else { USAGE_EVERY };
         if self.usage_last.map(|t| t.elapsed() >= every).unwrap_or(true) {
             self.fetch_usage();

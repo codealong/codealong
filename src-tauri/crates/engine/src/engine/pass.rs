@@ -80,6 +80,8 @@ pub(super) fn snapshot_engine(with_github: bool, with_usage: bool) -> Engine {
             e.github.take(answer, &e.seeds, Now::real());
         }
         e.github.took_all(slugs);
+        let wanted = crate::deploys::wanted(e.github.prs(), e.github.deploys(), &e.seeds);
+        e.deploys.work_now(wanted, Instant::now());
         lap("github", &t);
     }
     let answers = parallel_map(e.team_file_asks(), |ask| Some(teamfile::read(&ask)));

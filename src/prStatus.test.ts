@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { agentApproves, approvedBefore, asksFor, chipWord, commentPreview, commentText, commentsToAsk, heldForAgent, mayApprove, nudgeKind, nudgeMerges, nudgeWords, prFlag, prPills, prReady, primaryHere, primaryWords, reviewedBefore, reviewMark, reviewersWords, staleWords, withMerges, yourReview, yourVerdictStands, type PrFacts } from './prStatus';
 import * as fx from './testing/fixtures';
-import type { LastReview, PrComment, PrItem, Turn } from './types';
+import type { LastReview, PrComment, PrDeploy, PrItem, Turn } from './types';
 
 const checks = fx.checks;
 const facts = (f: Partial<PrFacts> = {}): PrFacts => ({ state: 'open', checks: checks({ passed: 12 }), merge: 'blocked', base: 'main', ...f });
@@ -109,6 +109,20 @@ describe('prPills', () => {
   it("says only merged or closed once it's done", () => {
     expect(texts({ state: 'merged', merge: 'unknown', checks: checks({ failed: 1 }) })).toEqual([['Merged', 'merged']]);
     expect(texts({ state: 'closed', merge: 'unknown' })).toEqual([['Closed', 'quiet']]);
+  });
+
+  it('says how far a merged PR has gone toward production where its repo records deploys', () => {
+    const deployed = (deploy: PrDeploy) => prPills(facts({ state: 'merged', deploy }));
+    const to = { environment: 'production' };
+    expect(deployed({ ...to, state: 'waiting' }).map((p) => [p.text, p.tone, p.title])).toEqual([['Merged', 'merged', 'Merged, and not deployed to production yet']]);
+    expect(deployed({ ...to, state: 'deploying', says: 'Deploying: Migrations' }).map((p) => [p.text, p.tone, p.icon, p.title])).toEqual([['Deploying', 'plain', 'circle-dashed', 'Merged, and deploying to production (“Deploying: Migrations”)']]);
+    expect(deployed({ ...to, state: 'failed' }).map((p) => [p.text, p.tone, p.title])).toEqual([['Deploy failed', 'alert', 'Merged, but the deploy to production failed']]);
+    const live = deployed({ environment: 'Production – web', state: 'deployed', at: Date.UTC(2026, 11, 15, 14, 2) })[0];
+    expect([live.text, live.tone, live.icon]).toEqual(['Deployed', 'pass', 'check']);
+    expect(live.title).toMatch(/^Merged, and deployed to Production – web .*2026/);
+    // Deployed before GitHub's earliest deployment it read: when isn't said.
+    expect(deployed({ ...to, state: 'deployed' })[0].title).toBe('Merged, and deployed to production');
+    expect(chipWord(facts({ state: 'merged', deploy: { ...to, state: 'deployed' } }))).toBe('Deployed');
   });
 });
 

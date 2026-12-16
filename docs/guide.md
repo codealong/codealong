@@ -1785,6 +1785,23 @@ its own. Sorted by when they were opened, the tab's open PRs are under the
 day each was opened, the newest first, snoozed ones too. Merged & closed is folded at the end
 either way.
 
+#### Deployed PRs
+
+In a repo that records its deploys on GitHub (its Deployments: Vercel, Netlify and Render do, a
+GitHub Actions job with an `environment:` does, and a deploy script can through the API), a merged
+PR says how far it has gone toward production in place of Merged: Deploying while a deployment
+that has it is on its way, Deploy failed when the latest one that has it failed, and Deployed once
+one that has it went live, with when on hover. One that no deployment has yet stays Merged, and
+its hover says it isn't deployed yet. Production is the environment named so: `production`,
+`Production – web` as Vercel names a project's, `prod`, `prod-eu`. The latest fifty deployments
+of the repo are read with its PRs, and while a deploy is on its way they're read as often as
+running checks are. A deployment has a PR when the commit the PR became on its default branch is
+the one deployed or behind it, which git in the repo's checkout here says, so it goes by what was
+last fetched there: a deployment of a commit not fetched yet says nothing of the PRs it may have,
+and they say nothing of their deploy until it is. A PR deployed before the earliest deployment read
+says Deployed without when. A sign-in that may read a repo's PRs but not its deployments (a
+fine-grained token without them) shows them merged, as before.
+
 #### Nudging a PR's primary session
 
 A PR's primary session can be nudged with what happens on it. It's off for a PR until turned on
