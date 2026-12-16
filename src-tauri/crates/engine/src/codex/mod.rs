@@ -478,7 +478,7 @@ impl crate::harness::Adapter for Codex {
             crate::model::Surface::Cli => Some("Codex asks in its terminal; answer it there.".to_string()),
             _ => Some("Codex asks in its own window; answer it there.".to_string()),
         };
-        Ok(th.asked_aside.as_ref().map(|a| aside::pending(a, cannot)))
+        Ok(aside::open(th.asked_aside.as_ref(), crate::acp::answered_aside(&s.key).as_deref()).map(|a| aside::pending(a, cannot)))
     }
 
     fn recognizes_aside_id(&self, id: &str) -> bool {
@@ -493,8 +493,9 @@ impl crate::harness::Adapter for Codex {
         let Some((th, _)) = parse_rollout(&path, 0, None) else {
             return Some(Err(anyhow::Error::new(crate::harness::AsideRecordUnavailable)));
         };
-        let asked = th.asked_aside.filter(|a| a.id == id);
-        Some(asked.ok_or_else(|| anyhow::anyhow!("It isn't asking that any more.")).and_then(|a| aside::reply(&a, answers)))
+        // One already answered in the turn it's taking isn't answered again.
+        let asked = aside::open(th.asked_aside.as_ref(), crate::acp::answered_aside(&s.key).as_deref()).filter(|a| a.id == id);
+        Some(asked.ok_or_else(|| anyhow::anyhow!("It isn't asking that any more.")).and_then(|a| aside::reply(a, answers)))
     }
 
     fn aside_record_path(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<PathBuf> {
@@ -1566,6 +1567,16 @@ impl crate::harness::Reader for Reader {
                 let name = index.and_then(|i| i.get(&th.id)).map(|(n, _)| n.as_str());
                 let asked = asks::waiting(th, &self.notes).map(|n| (n.what(), n.at));
                 let held = self.held(path, th);
+                // A question asked aside whose answer Codealong put into the turn it's taking no
+                // longer waits on you, though its record asks it until the agent takes the answer.
+                let answered;
+                let th = match &th.asked_aside {
+                    Some(a) if aside::open(Some(a), crate::acp::answered_aside(&key).as_deref()).is_none() => {
+                        answered = ThreadInfo { asked_aside: None, ..th.clone() };
+                        &answered
+                    }
+                    _ => th,
+                };
                 let mut s = session::codex_session_for(account, th, name, terminals.get(&th.id).copied(), held, self.stopped_by_quit.contains(path), look.seen.seen_at(&key), look.now, asked, crate::acp::has_turn(&key))?;
                 s.tasks = session::codex_tasks(th, held, self.terminals_since(path), look.now);
                 s.archived = path.starts_with(&archived_dir) || look.archived_only_here(&key, s.last_activity);

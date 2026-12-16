@@ -61,6 +61,13 @@ pub fn of(payload: &Value, at: i64) -> Option<Aside> {
     (!questions.is_empty()).then_some(Aside { id, at, questions })
 }
 
+/// The questions asked aside that still wait on you: not ones whose answer Codealong has put
+/// into the turn the session is taking (`answered`, their id among what it waits on, from
+/// `acp::answered_aside`), which its record has only once its agent takes it at its next step.
+pub fn open<'a>(asked: Option<&'a Aside>, answered: Option<&str>) -> Option<&'a Aside> {
+    asked.filter(|a| answered.and_then(|id| id.strip_prefix(ASIDE_ID)) != Some(a.id.as_str()))
+}
+
 /// The questions as the panel shows them, `cannot` saying where they're answered instead when
 /// it isn't here.
 pub fn pending(a: &Aside, cannot: Option<String>) -> Pending {
@@ -151,5 +158,17 @@ mod tests {
         assert!(declined.contains(r#"{"answer":"","question":"Which color?""#) && declined.contains(r#""answer":"","question":"Anything else? Say so.""#), "{declined}");
         // Any other agent message asks nothing.
         assert!(of(&json!({ "type": "item_completed", "item": { "type": "AgentMessage", "id": "m", "phase": "final_answer", "content": [] } }), 0).is_none());
+    }
+
+    /// Questions whose answer went into the running turn wait on you no more, though the record
+    /// asks them until its agent takes the answer; a question asked since still does.
+    #[test]
+    fn questions_answered_in_the_turn_wait_no_more() {
+        let asked = Aside { id: "call_1cb8".into(), at: 7, questions: Vec::new() };
+        assert_eq!(open(Some(&asked), None), Some(&asked));
+        assert_eq!(open(Some(&asked), Some("aside-call_1cb8")), None);
+        assert_eq!(open(Some(&asked), Some("aside-call_9cdc")), Some(&asked));
+        assert_eq!(open(Some(&asked), Some("call_1cb8")), Some(&asked), "an id of another kind of ask isn't this one");
+        assert_eq!(open(None, Some("aside-call_1cb8")), None);
     }
 }

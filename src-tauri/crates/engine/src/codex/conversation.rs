@@ -37,7 +37,7 @@ fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item>
             let Some(it) = p.get("item") else { return Vec::new() };
             let at = p.get("completed_at_ms").and_then(Value::as_i64).unwrap_or(at);
             let s = |k: &str| it.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-            match it.get("type").and_then(Value::as_str) {
+            let items = match it.get("type").and_then(Value::as_str) {
                 Some("CommandExecution") => {
                     // Usually `[shell, "-lc", script]`.
                     let script = match it.get("command") {
@@ -137,10 +137,26 @@ fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item>
                 }
                 Some("ContextCompaction") => vec![item(at, "note", "Compacted")],
                 _ => Vec::new(),
-            }
+            };
+            finished(items, it.get("id").and_then(Value::as_str))
         }
         _ => Vec::new(),
     }
+}
+
+/// A completed item's calls as finished ones. A call the panel shows with no output and no
+/// result is one still running, or waiting on you while its session does (SessionThread.tsx
+/// `callState`), but Codex records a call only once it's done: an image it looked at, a change, a
+/// search or a rest gave back nothing to show. So each such call gets an empty result, by the
+/// item's id, as Claude Code's calls get theirs. Without one, an image an agent looked at after
+/// asking you something aside said "Waiting for you" (2026-12-16).
+fn finished(mut items: Vec<Item>, id: Option<&str>) -> Vec<Item> {
+    let Some(id) = id.filter(|id| !id.is_empty()) else { return items };
+    let Some(call) = items.iter_mut().find(|i| i.kind == "tool" && i.output.is_none() && i.id.is_none()) else { return items };
+    call.id = Some(id.to_string());
+    let done = Item { id: Some(id.to_string()), ..item(call.at, "result", "") };
+    items.push(done);
+    items
 }
 
 /// Formats a completed `Extension` `clock.sleep` item: requested duration when it ran full term,
@@ -342,6 +358,29 @@ mod tests {
         // Once the turn ends, nothing is running, whatever went unanswered.
         std::fs::write(&path, [lines.join("\n"), line("event_msg", r#"{"type":"turn_aborted"}"#)].join("\n") + "\n").unwrap();
         assert!(open_calls(&path).is_empty() && turn_calls(&path).is_empty());
+    }
+
+    /// Codex records a call only once it's done, so one with nothing to show for it comes with an
+    /// empty result by its id: a call with neither shows as running, or as waiting on you while
+    /// its session asks something aside (an image it looked at said "Waiting for you",
+    /// 2026-12-16). One with its output on its line, or with no id to pair one by, is as it was.
+    #[test]
+    fn a_call_codex_finished_with_nothing_to_show_is_done() {
+        let line = |it: Value| conversation_items(&serde_json::json!({ "timestamp": "2026-12-16T13:59:29.041Z", "type": "event_msg", "payload": { "type": "item_completed", "item": it } }), 0);
+        for it in [
+            serde_json::json!({ "type": "ImageView", "id": "exec-1", "path": "file:///Users/me/projects/kestrel/shots/plan.png" }),
+            serde_json::json!({ "type": "FileChange", "id": "exec-1", "changes": { "/Users/me/projects/kestrel/src/a.ts": { "type": "update" } }, "status": "completed" }),
+            serde_json::json!({ "type": "Extension", "id": "exec-1", "kind": "web.search", "query": "kestrel release notes" }),
+            serde_json::json!({ "type": "McpToolCall", "id": "exec-1", "server": "figma", "tool": "get_metadata" }),
+        ] {
+            let items = line(it);
+            assert_eq!(items.iter().map(|i| (i.kind, i.id.as_deref(), i.output.as_deref())).collect::<Vec<_>>(), [("tool", Some("exec-1"), None), ("result", Some("exec-1"), None)], "{}", items[0].text);
+            assert!(crate::transcript::open_tools(&items).is_empty());
+        }
+        let ran = line(serde_json::json!({ "type": "CommandExecution", "id": "exec-2", "command": ["/bin/zsh", "-lc", "ls"], "aggregated_output": "a.ts\n", "exit_code": 0, "status": "completed" }));
+        assert_eq!(ran.iter().map(|i| (i.kind, i.output.as_deref())).collect::<Vec<_>>(), [("tool", Some("a.ts"))]);
+        let unnamed = line(serde_json::json!({ "type": "ImageView", "path": "file:///Users/me/projects/kestrel/shots/plan.png" }));
+        assert_eq!(unnamed.iter().map(|i| (i.kind, i.id.as_deref())).collect::<Vec<_>>(), [("tool", None)]);
     }
 
     /// A command you ran with `!` in its terminal UI, as 0.162.1 records it (a scratch thread in
@@ -558,7 +597,7 @@ mod tests {
                 "completed_at_ms": 1_797_029_300_000_i64
             }
         });
-        assert_eq!(conversation_items(&full, 1).iter().map(|i| (i.kind, i.text.as_str())).collect::<Vec<_>>(), [("tool", "Rested · 5m")]);
+        assert_eq!(conversation_items(&full, 1).iter().map(|i| (i.kind, i.text.as_str())).collect::<Vec<_>>(), [("tool", "Rested · 5m"), ("result", "")]);
 
         // Interrupted early by new input: show both elapsed and requested duration.
         let early = serde_json::json!({
@@ -571,6 +610,6 @@ mod tests {
                 "completed_at_ms": 1_797_029_041_185_i64
             }
         });
-        assert_eq!(conversation_items(&early, 2).iter().map(|i| (i.kind, i.text.as_str())).collect::<Vec<_>>(), [("tool", "Rested · 11s (of 45s)")]);
+        assert_eq!(conversation_items(&early, 2).iter().map(|i| (i.kind, i.text.as_str())).collect::<Vec<_>>(), [("tool", "Rested · 11s (of 45s)"), ("result", "")]);
     }
 }

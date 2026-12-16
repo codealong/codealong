@@ -66,8 +66,14 @@ pub(super) fn answer(engine: &Handle, c: &Call, key: &str, id: &str, answer: api
         Some(yours) => yours.to_string(),
         None => text.map_err(words)?,
     };
+    // Into the turn it's taking, which has it from then on, though its record shows it only once
+    // its agent takes it (`acp::answered_aside`); else as its next prompt, which its record has
+    // as the turn begins.
     let said = match acp::steer(key, &text).map_err(words)? {
-        Some(said) => said,
+        Some(said) => {
+            acp::note_answered_aside(key, id);
+            said
+        }
         None => send::send_here(engine, key, &text, sender_of(c.from), false).map_err(words)?.message,
     };
     Ok(Some(Value::String(said)))
@@ -189,7 +195,11 @@ pub(super) fn answer_saying(
         |f| send::at_the_box(key, f),
         |text, snap| {
             let pre_write = || aside_guard_pre_write_valid(snap, &origins_path);
-            acp::steer_aside_if(key, text, &pre_write)
+            let steered = acp::steer_aside_if(key, text, &pre_write);
+            if matches!(steered, Ok(Some(_))) {
+                acp::note_answered_aside(key, id);
+            }
+            steered
         },
         |text, snap| {
             let pre_write = || aside_guard_pre_write_valid(snap, &origins_path);

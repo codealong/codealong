@@ -1642,6 +1642,44 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
     }
 }
 
+/// The questions each hosted session's agent asked aside (actions/aside.rs) that Codealong has
+/// put your answer to into the turn it's taking, by session key: the question's id among what it
+/// waits on, and the turn's `since`. Its record has the answer only once its agent takes it at
+/// its next step, which can be minutes away: 2m17s behind a context compaction on 2026-12-16,
+/// while the question showed as still asked and each click on Answer sent it again.
+static ANSWERED_ASIDE: OnceLock<Mutex<HashMap<String, (String, i64)>>> = OnceLock::new();
+
+fn answered_asides() -> std::sync::MutexGuard<'static, HashMap<String, (String, i64)>> {
+    ANSWERED_ASIDE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Notes that the turn the hosted session `key` is taking has your answer to the question `id`
+/// its agent asked aside, and has the board composed again, which shows it working on; with no
+/// turn running, nothing has it yet.
+pub fn note_answered_aside(key: &str, id: &str) {
+    let turn = state().sessions.get(key).filter(|h| h.running).map(|h| h.since);
+    let mut answered = answered_asides();
+    match turn {
+        Some(since) => answered.insert(key.to_string(), (id.to_string(), since)),
+        None => answered.remove(key),
+    };
+    drop(answered);
+    notify(Change::Board);
+}
+
+/// The question asked aside that the turn the hosted session `key` is still taking has your
+/// answer to (`note_answered_aside`). None once that turn has ended: one that ended before its
+/// agent took the answer leaves the question asked.
+pub fn answered_aside(key: &str) -> Option<String> {
+    let turn = state().sessions.get(key).filter(|h| h.running).map(|h| h.since);
+    let mut answered = answered_asides();
+    match answered.get(key) {
+        Some((id, since)) if Some(*since) == turn => Some(id.clone()),
+        Some(_) => answered.remove(key).and(None),
+        None => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
@@ -1656,6 +1694,54 @@ mod tests {
 
     fn account(name: &str, harness: &str) -> AccountCfg {
         serde_json::from_value(json!({ "name": name, "harness": harness, "home": "/h" })).unwrap()
+    }
+
+    /// An answer put into a hosted Codex session's turn takes its question out of what it waits
+    /// on while the record still asks it (its agent takes the answer at its next step, 2m17s
+    /// behind a compaction on 2026-12-16), so it isn't asked, or answered, again. A turn that
+    /// ends without taking it leaves the question asked, and a later turn has nothing of it.
+    #[test]
+    fn a_question_answered_into_the_turn_waits_no_more_until_that_turn_ends() {
+        let dir = store::test_dir("acp-answered-aside");
+        let home = dir.join("codex");
+        let rollouts = home.join("sessions/2026/12/16");
+        std::fs::create_dir_all(&rollouts).unwrap();
+        let id = "answered-aside";
+        let asks = r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","delivery":"async","id":"call_1","questions":[{"title":"Which version?","options":["With the chart","Table only"]}]}}}"#;
+        std::fs::write(rollouts.join(format!("rollout-2026-12-16T13-59-22-{id}.jsonl")), format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":\"/work\"}}}}\n{asks}\n")).unwrap();
+        let acct: AccountCfg = serde_json::from_value(json!({ "name": "test-answered-aside", "harness": "codex", "home": home })).unwrap();
+        let key = key_of(Harness::Codex, &acct.name, id);
+        let s = crate::model::Session { hosted: true, live: true, ..crate::model::Session::new(Harness::Codex, &acct.name, id) };
+        let adapter = crate::harness::adapter(Harness::Codex);
+        let ctx = crate::harness::Ctx { account: &acct };
+        let asked = || adapter.asked_aside_checked(&ctx, &s).unwrap().map(|p| p.id);
+        let reply = || adapter.aside_reply(&ctx, &s, "aside-call_1", Some(&json!({ "Which version?": "Table only" }))).unwrap();
+        let turn = |running: bool, since: i64| {
+            let mut st = state();
+            let h = st.sessions.entry(key.clone()).or_insert_with(|| Hosted { account: acct.name.clone(), id: id.into(), cwd: "/work".into(), ..Default::default() });
+            (h.running, h.since) = (running, since);
+        };
+        turn(true, 1_000);
+        assert_eq!(asked().as_deref(), Some("aside-call_1"));
+        assert!(reply().is_ok());
+        note_answered_aside(&key, "aside-call_1");
+        assert_eq!(answered_aside(&key).as_deref(), Some("aside-call_1"));
+        assert_eq!(asked(), None, "answered in its turn, it waits on you no more");
+        assert_eq!(reply().unwrap_err().to_string(), "It isn't asking that any more.");
+        // Another turn began without its agent taking it: asked again.
+        turn(true, 2_000);
+        assert_eq!((answered_aside(&key), asked().as_deref()), (None, Some("aside-call_1")));
+        note_answered_aside(&key, "aside-call_1");
+        assert_eq!(asked(), None);
+        // That turn ended without its agent taking it: asked again, and noted with no turn
+        // running, nothing has it.
+        turn(false, 2_000);
+        assert_eq!((answered_aside(&key), asked().as_deref()), (None, Some("aside-call_1")));
+        note_answered_aside(&key, "aside-call_1");
+        turn(true, 3_000);
+        assert_eq!(asked().as_deref(), Some("aside-call_1"));
+        state().sessions.remove(&key);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
