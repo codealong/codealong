@@ -262,7 +262,7 @@ mod tests {
     #[test]
     fn a_machine_near_a_line_stays_where_it_was() {
         let _on = AsIf::new(Os::MacOs);
-        let at = |per_cpu: f64, was| read(&machine(per_cpu * 10.0, 10, Some(60), Some(Pressure::Normal)), Was { cpu: Some(was), memory: Some(LoadLevel::Calm) }).level;
+        let at = |per_cpu: f64, was| read(&machine(per_cpu * 10.0, 10, Some(60), Some(Pressure::Normal)), Was { cpu: Some(was), memory: Some(LoadLevel::Calm), disk: None }).level;
         // Up at the line, down only a little under it.
         assert_eq!(at(0.9, LoadLevel::Calm), LoadLevel::Calm);
         assert_eq!(at(0.9, LoadLevel::Busy), LoadLevel::Busy);
@@ -291,14 +291,14 @@ mod tests {
     #[test]
     fn what_is_free_comes_back_down_a_level_only_past_its_slack() {
         let _on = AsIf::new(Os::Linux);
-        let at = |free: u32, was| read(&machine(1.0, 10, Some(free), None), Was { cpu: Some(LoadLevel::Calm), memory: Some(was) }).level;
+        let at = |free: u32, was| read(&machine(1.0, 10, Some(free), None), Was { cpu: Some(LoadLevel::Calm), memory: Some(was), disk: None }).level;
         assert_eq!(at(11, LoadLevel::Busy), LoadLevel::Busy);
         assert_eq!(at(11, LoadLevel::Strained), LoadLevel::Strained);
         assert_eq!(at(16, LoadLevel::Strained), LoadLevel::Busy);
         assert_eq!(at(24, LoadLevel::Busy), LoadLevel::Busy);
         assert_eq!(at(26, LoadLevel::Busy), LoadLevel::Calm);
         // The CPUs' level doesn't hold memory's up: busy CPUs with memory to spare aren't short.
-        let l = read(&machine(20.0, 10, Some(24), None), Was { cpu: Some(LoadLevel::Busy), memory: Some(LoadLevel::Calm) });
+        let l = read(&machine(20.0, 10, Some(24), None), Was { cpu: Some(LoadLevel::Busy), memory: Some(LoadLevel::Calm), disk: None });
         assert_eq!((l.level, l.memory_short), (LoadLevel::Busy, false));
     }
 

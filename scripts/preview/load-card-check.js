@@ -8,6 +8,7 @@
 // cards, has its numbers in a tooltip instead.
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/load-card-check.js
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_PLATFORM=linux PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/load-card-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_GLASS=1 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/load-card-check.js
 (function () {
   var disk = function (free, level) { return { free: free, size: 995e9, level: level }; };
   var strained = { level: 'strained', perCpu: 9, cpus: 10, memoryFree: 45, memoryShort: true, cpuLevel: 'strained', memoryLevel: 'busy', disk: disk(120e9, 'calm') };
@@ -19,13 +20,14 @@
     var p = real(cmd, args, options);
     return cmd === 'get_board' ? p.then(function (b) { b.load = strained; board = b; return b; }) : p;
   };
-  // The engine's next board, with this machine's load as `load`.
-  var send = function (load) {
+  // The engine's next board, with this machine's load as `load`, once the usage bar shows it.
+  var send = function (load, shown) {
     var b = JSON.parse(JSON.stringify(board));
     b.load = load;
     window.__emit('board', b);
-    return wait(400);
+    return until(function () { return !!chip() && shown(chip()); }, 3000).catch(function () {});
   };
+  var gone = function () { return until(function () { return !card(); }, 3000).catch(function () {}); };
 
   var linux = window.__CODEALONG_PLATFORM__ === 'linux' || /\bLinux\b/.test(navigator.userAgent);
   var chip = function () { return q('.ca-statusbar-end .ca-load.is-bar'); };
@@ -62,7 +64,7 @@
       leave(chip());
       return wait(600).then(function () { check('it goes when the pointer leaves', !card(), card() ? card().textContent : ''); });
     })
-    .then(function () { return send(Object.assign({}, calm, { disk: disk(8.3e9, 'strained') })); })
+    .then(function () { return send(Object.assign({}, calm, { disk: disk(8.3e9, 'strained') }), function (c) { return /Disk almost full/.test(c.textContent); }); })
     .then(function () {
       // Calm, but its disk almost full: the chip says that.
       check('with its disk almost full the chip says so', /Disk almost full/.test(chip().textContent) && chip().classList.contains('is-strained'), chip().className + ' ' + chip().textContent);
@@ -71,14 +73,17 @@
         var c = card();
         check('and its card is headed with it', !!c && /This machine’s disk is almost full/.test(c.textContent) && /8.3 GB free of 995 GB, almost full/.test(c.textContent), c ? c.textContent : 'no card');
         leave(chip());
-        return wait(600);
+        return gone();
       });
     })
-    .then(function () { return send(calm); })
+    .then(function () { return send(calm, function (c) { return c.classList.contains('is-quiet'); }); })
     .then(function () {
       // Calm with room on its disk: a gauge alone, saying nothing until asked.
       var g = chip();
       check('calm, the usage bar has a gauge alone', !!g && g.classList.contains('is-quiet') && g.textContent.trim() === '' && !!g.querySelector('svg'), g ? g.className + ' "' + g.textContent + '"' : 'no gauge');
+      // Glass gives the bar's alert chips a red tint and ring (glass.css): not this one.
+      var look = g ? getComputedStyle(g) : null;
+      check('with nothing of an alert’s look', !!look && look.boxShadow === 'none' && /^(transparent|rgba\(0, 0, 0, 0\))$/.test(look.backgroundColor), look ? look.backgroundColor + ' / ' + look.boxShadow : '');
       check('which names what it says for a screen reader', !!g && /This machine is calm/.test(g.getAttribute('aria-label') || ''), g ? g.getAttribute('aria-label') : '');
       enter(g);
       return until(function () { return !!card(); }, 3000).catch(function () {}).then(function () {
@@ -86,7 +91,7 @@
         check('resting on it opens the same card', !!c && /This machine is calm/.test(c.textContent) && /About 4 of its 10 CPUs busy/.test(c.textContent) && all('.ca-loadcard .ca-loadbar').length === 3, c ? c.textContent : 'no card');
         check('without the quick panel’s offer, which is for a strained one', !!c && !/offers a calm one/.test(c.textContent), c ? c.textContent : '');
         leave(g);
-        return wait(600).then(function () { return send(strained); });
+        return gone().then(function () { return send(strained, function (c) { return /Machine strained/.test(c.textContent); }); });
       });
     })
     .then(function () {

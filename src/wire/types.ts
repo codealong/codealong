@@ -2427,6 +2427,17 @@ lanes: Array<Lane>,
  */
 prSessions: { [key in string]: Array<PrSession> }, };
 
+export type Disk = { 
+/**
+ * What's free on it for you, in bytes, to two figures so it changes only when it moves.
+ */
+free: number, size: number, 
+/**
+ * Busy as it gets full, strained when almost full and what's written there may fail. Kept out
+ * of the machine's `level`: a full disk doesn't slow what starts there, it stops its writes.
+ */
+level: LoadLevel, };
+
 export type DoneOutcome = { 
 /**
  * The time of the board that shows it archived here; none when nothing moved yet or the
@@ -2449,20 +2460,6 @@ message: string,
  * session leaving its list says it was done.
  */
 noted: boolean, };
-
-/**
- * How much room a machine's disk has: the one its home, repos, worktrees and builds are on.
- */
-export type Disk = { 
-/**
- * What's free on it for you, in bytes, to two figures so it changes only when it moves.
- */
-free: number, size: number, 
-/**
- * Busy as it gets full, strained when almost full and what's written there may fail. Kept out
- * of the machine's `level`: a full disk doesn't slow what starts there, it stops its writes.
- */
-level: LoadLevel, };
 
 export type DrawnFace = { picture: string, name: string, 
 /**
