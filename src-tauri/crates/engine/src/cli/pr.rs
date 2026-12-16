@@ -97,19 +97,43 @@ struct PrDetail<'a> {
 /// lines and its verdict, which `autoReview` only sums up. It's what its reviewer's session said,
 /// so none where a boundary group keeps that session from the one running this command; nor, for
 /// a review another of your machines wrote, whose session isn't named here, where one keeps any
-/// of the PR's own sessions from it.
+/// of the PR's own sessions from it, the one it went back to among them.
 fn agent_review(c: &mut Client, key: &str, store: &autoreview::Store) -> Result<Option<WrittenReview>> {
     let Some(review) = autoreview::written(store, key).into_iter().next() else { return Ok(None) };
     let of: Vec<String> = match &review.session {
         Some(s) => vec![s.clone()],
-        None => find_pr(c.board()?, key).map(|p| p.sessions.iter().map(|s| s.key.clone()).collect()).unwrap_or_default(),
+        None => {
+            let origin = store.prs.get(&crate::prlinks::pr_key(key)).and_then(|t| t.origin.clone());
+            find_pr(c.board()?, key).into_iter().flat_map(|p| p.sessions.iter().map(|s| s.key.clone())).chain(origin).collect()
+        }
     };
-    for s in &of {
-        if c.veils(s)? {
-            return Ok(None);
+    Ok((!kept_from_reader(c, &of)?).then_some(review))
+}
+
+/// Whether a boundary group keeps what any of the sessions `keys` said from the session running
+/// this command. One that's listed goes by `Client::veils`, with what you let this session read.
+/// A review outlasts the session that wrote it, which isn't kept once its worktree is gone
+/// (board.rs `ReviewFallback`): one listed nowhere goes by the account its key names, and where
+/// nothing says whose words they are they're kept, as the server has it (actions.rs
+/// `boundary_keeper`).
+fn kept_from_reader(c: &mut Client, keys: &[String]) -> Result<bool> {
+    if !c.cfg()?.routing.groups.iter().any(|g| g.boundary) {
+        return Ok(false);
+    }
+    let Some(reader) = c.reader()? else { return Ok(false) };
+    for key in keys {
+        let kept = match c.session_anywhere(key)? {
+            Some(_) => c.veils(key)?,
+            None => match crate::boundary::account_of_key(key) {
+                Some(account) => !crate::boundary::may_read(c.cfg()?, Some(&reader), account),
+                None => true,
+            },
+        };
+        if kept {
+            return Ok(true);
         }
     }
-    Ok(Some(review))
+    Ok(keys.is_empty())
 }
 
 /// What a PR's nudge that tells of `about` leaves out that a session may be waiting on, with
@@ -477,9 +501,24 @@ mod tests {
         assert_eq!((r.head.as_str(), r.summary.as_str(), r.verdict), ("bbb", "One nit.", Some(crate::github::Verdict::Comment)));
         assert_eq!((r.comments[0].path.as_str(), r.comments[0].line, r.comments[0].body.as_str()), ("src/a.rs", 2, "This says the old name."));
         assert_eq!(read(author, Some(inside)), None, "written inside a boundary group its reader isn't in");
+        // A reviewer's session is listed nowhere once its worktree is gone: its key says whose it was.
+        assert_eq!(read(author, Some("claude:claude-work:gone")), None, "written inside, by a session that's gone");
+        assert!(read(author, Some("claude:claude:gone")).is_some(), "written outside any, by one that's gone");
+        assert_eq!(read(author, Some("gone")), None, "nothing says whose it was");
         // Another machine's, whose session isn't known here, goes by the PR's own.
         assert!(read(author, None).is_some());
         assert_eq!(read(inside, None), None);
+        // With none of those listed any more, by the one the store has it went back to, or not at all.
+        let unlisted = |origin: Option<&str>| {
+            let mut left = board(author);
+            left.prs[0].sessions.clear();
+            let mut store = store(None);
+            store.prs.get_mut("o/r#7").unwrap().origin = origin.map(String::from);
+            agent_review(&mut Client::over_server(crate::engine::Handle::over(left), Some(boundary_cfg()), Some(author)), "o/r#7", &store).unwrap()
+        };
+        assert!(unlisted(Some("claude:claude:gone")).is_some());
+        assert_eq!(unlisted(Some("claude:claude-work:gone")), None);
+        assert_eq!(unlisted(None), None, "nothing says whose it was");
         let mut c = Client::over_server(crate::engine::Handle::over(board(author)), None, None);
         assert_eq!(agent_review(&mut c, "o/r#8", &store(None)).unwrap(), None, "none was written of it");
     }
