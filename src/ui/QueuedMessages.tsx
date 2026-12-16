@@ -1,6 +1,7 @@
 // Queued messages waiting on a session's running turn, shared by a session's full record
 // (`SessionThread.tsx`) and a bot's conversation (`BotConversation.tsx`): optimistic send/unqueue
-// tracking (`ahead.ts`), Send now, Edit (back into the reply box), Remove, and failure recovery.
+// tracking (`ahead.ts`), how long each has waited (`queuedFor`, by the window's ticking `now`), Send
+// now, Edit (back into the reply box), Remove, and failure recovery.
 
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import { fromCodealong, heldWords, steerAhead, unqueueAhead, useAhead, type Ahead } from '../ahead';
@@ -12,7 +13,7 @@ import { errorText } from '../report';
 import { useAside } from '../side';
 import type { QueuedMessage, Session } from '../types';
 import { Button } from './primitives';
-import { HeldCard, heldItem, NotYetSaid, queuedKey, queuedState, uneditable } from './ThreadRows';
+import { HeldCard, heldItem, NotYetSaid, queuedKey, queuedState, queuedWord, uneditable } from './ThreadRows';
 
 export interface UnheldError {
   key: string;
@@ -165,7 +166,7 @@ export function QueuedMessagesList({ session: s, queue, now, answeredBelow = fal
                 side={
                   <>
                     <span className="ca-meta" title={queuedState(queueHarness)}>
-                      Queued
+                      {queuedWord(m.at, now)}
                     </span>
                     {(s.steerable || s.hosted) && (
                       <span className="ca-thread-heldacts">
@@ -184,7 +185,7 @@ export function QueuedMessagesList({ session: s, queue, now, answeredBelow = fal
             key={queuedKey(m)}
             prompt={queuedKey(m)}
             text={m.text}
-            state={queuedState(queueHarness)}
+            state={queuedState(queueHarness, m.at, now)}
             // While the turn would take it sooner (`steerable`), each held message offers
             // Send now, Edit and Remove; hosted ACP sessions hold the queue in Codealong
             // so they offer Edit and Remove even when their adapter can't steer mid-turn,

@@ -970,7 +970,8 @@ written for its agent. The button at the end of its line, or a click on the line
 whole message (and closes it again), as does ⌘F finding something in it; one whose line says all it
 does, and that links to nothing, has nothing to open. A file or an image sent with it shows as in a prompt of yours, a chip or
 the image in place. One its session still holds shows the same way at the end of the conversation,
-saying Queued where it would say when, with Send now and Remove but not Edit: its words are its
+saying Queued where it would say when, and how long once that's a minute (Queued 1h 57m), with
+Send now and Remove but not Edit: its words are its
 agent's. A device whose build is from before gets the note
 it showed, the message's first line under who it's from; so does the phone, as a note. An artifact Claude Code published shows under its call as its title, a link that opens it,
 with what the call did (Published · version 3), and stays out of a fold; web links in a tool's
@@ -1218,7 +1219,9 @@ A message you send shows faint at the end of the conversation, Sending… and th
 session's record has it. Its session shows as working in every window from the moment you send it
 until the board shows the turn it started, or where that turn went since, so its row doesn't go
 back to *Needs you* while the record has your message and the board doesn't yet. One its harness holds until the turn that's running ends says Queued until
-this turn ends for as long as it waits: Antigravity's command line queues what's typed while it works
+this turn ends for as long as it waits, and once it has waited a minute, how long too (Queued 6m, until
+this turn ends), counting on as it waits, so a message held for hours doesn't look as fresh as one
+held a moment: Antigravity's command line queues what's typed while it works
 (its `Queued Messages` setting, Queue by default), and its record has the message only once the turn
 is over. A session Codealong runs itself (In Codealong, whatever its agent) holds what's sent while a turn
 runs in Codealong: each message waits at the end of the conversation, after the turn, saying Queued
