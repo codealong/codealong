@@ -42,6 +42,7 @@ use crate::peerproto::{self, Msg, VERSION};
 use crate::tailnet;
 use crate::util::now_ms;
 
+mod answer;
 mod dashboards;
 mod replication;
 mod terms;
@@ -999,14 +1000,6 @@ impl Peers {
     }
 }
 
-/// Whether a device that asks `method` about a session is sent its side conversations as they
-/// change from then on (`Msg::Side`): it asked one, or reads or closes them, as a window showing
-/// the session does.
-fn follows_sides(method: &str) -> bool {
-    use codealong_peer::api;
-    [api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_CLOSE, api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER].contains(&method)
-}
-
 fn retire_pending(st: &mut State, peer: Option<&str>, why: &str) {
     let gone: Vec<u64> = st.pending.iter().filter(|(_, (k, _))| peer.is_none_or(|p| k == p)).map(|(&id, _)| id).collect();
     for id in gone {
@@ -1119,90 +1112,6 @@ impl Inner {
             return res;
         }
         crate::config::current().map_err(|e| format!("{e:#}"))
-    }
-
-    fn may_read_session(&self, watching: bool, key: &str) -> Result<(), String> {
-        if watching { return Ok(()); }
-        let cfg = self.config()?;
-        let (board, archived) = (self.hooks.snapshot)();
-        crate::actions::boundary_may_read_in(&cfg, &board, &archived, &crate::actions::From::Device, key)
-    }
-
-    fn watch_sessions(&self, key: &str, serial: u64, params: Value) -> Result<(), String> {
-        let (watching, keys) = {
-            let st = self.lock();
-            if !Self::is_linked(&st, key) || !st.conns.get(key).is_some_and(|c| c.serial == serial) {
-                return Err(format!("{} isn't linked with this device.", self.my_name(&st)));
-            }
-            let watching = st.linked.iter().find(|l| l.key == key).is_some_and(Linked::watches);
-            let keys = codealong_peer::api::params::Keys::deserialize(&params).map(|p| p.keys).unwrap_or_default();
-            (watching, keys)
-        };
-        if !watching && !keys.is_empty() {
-            let cfg = self.config()?;
-            let (board, archived) = (self.hooks.snapshot)();
-            for k in &keys {
-                crate::actions::boundary_may_read_in(&cfg, &board, &archived, &crate::actions::From::Device, k)?;
-            }
-        }
-        let mut st = self.lock();
-        let linked = Self::is_linked(&st, key);
-        match st.conns.get_mut(key) {
-            Some(c) if c.serial == serial && linked => { c.watching = keys.into_iter().collect(); Ok(()) }
-            _ => Err(format!("{} isn't linked with this device.", self.my_name(&st))),
-        }
-    }
-
-    /// Runs a linked device's request, after checking it may make it.
-    fn answer(&self, from: &str, method: &str, params: Value) -> std::result::Result<Value, String> {
-        let (linked, watching, control, me, them, knows, notes) = {
-            let st = self.lock();
-            let watching = st.linked.iter().find(|l| l.key == from).is_some_and(Linked::watches);
-            let knows = st.conns.get(from).map(|c| c.knows.clone()).unwrap_or_default();
-            let notes = st.conns.get(from).is_some_and(|c| !c.knows.iter().any(|k| k == peerproto::PEER_ITEMS));
-            (Self::is_linked(&st, from), watching, st.cfg.remote_control, self.my_name(&st), self.name_of(&st, from), knows, notes)
-        };
-        if !linked {
-            return Err(format!("{me} isn't linked with this device."));
-        }
-        // Who may ask for what is api::REQUESTS's: reading and listing for any linked device,
-        // driving an agent only with remote control on here.
-        let acts = codealong_peer::api::reach(method) == Some(codealong_peer::api::Reach::Control);
-        if acts && !control {
-            return Err(format!("{REMOTE_CONTROL_OFF}{me}; turn it on there in Settings › Devices."));
-        }
-        let key = params.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
-        // What devices.log says it was about: the session, or the bot a request about one names.
-        let about = if key.is_empty() { params.get("bot").and_then(Value::as_str).map(|b| format!("bot {b}")).unwrap_or_default() } else { key.clone() };
-        if follows_sides(method) && !key.is_empty() && knows.iter().any(|k| k == peerproto::SIDES) && self.may_read_session(watching, &key).is_ok() {
-            let mut st = self.lock();
-            if Self::is_linked(&st, from) {
-                st.sides_asked.entry(from.to_string()).or_default().insert(key.clone());
-            }
-        }
-        let started = std::time::Instant::now();
-        // An agent return address is always relative to the authenticated connection.
-        let mut params = params;
-        if matches!(method, codealong_peer::api::BOT_HOME | codealong_peer::api::HELPER_START | codealong_peer::api::AGENT_MESSAGE | codealong_peer::api::HELPER_DONE) {
-            let object = params.as_object_mut().ok_or("Missing agent request.")?;
-            object.insert("device".into(), Value::String(short_of(from).to_string()));
-        }
-        let mut got = (self.hooks.answer)(method, params, watching);
-        if let Ok(v) = &mut got {
-            if !peerfeed::knows_every_harness(&knows) {
-                peerfeed::for_knows(v, &knows);
-            }
-            if notes && (method == codealong_peer::api::SESSION_PAGE || method == codealong_peer::api::SESSION_NEWER) {
-                peerfeed::peer_items_as_notes(v);
-            }
-            if method == codealong_peer::api::BOT_CONVERSATION && !knows.iter().any(|k| k == peerproto::BOT_ASKS) {
-                peerfeed::bot_conversation_for_older(v);
-            }
-        }
-        if acts {
-            audit(&them, short_of(from), method, &about, &got, started.elapsed());
-        }
-        got
     }
 }
 
@@ -1926,18 +1835,6 @@ fn iroh_loop(inner: Arc<Inner>, gen: u64) {
         let st = inner.lock();
         wait.retain(|k, _| !st.conns.contains_key(k));
     }
-}
-
-/// Every request that acts on a session here from another device, what it was, how it went and
-/// how long it took (the device stops waiting after a while: codealong-peer's `ACT_WAIT`), in
-/// devices.log. The prompt itself isn't written down.
-fn audit(from: &str, short: &str, method: &str, key: &str, got: &std::result::Result<Value, String>, took: std::time::Duration) {
-    let took = format!("{:.1} s", took.as_secs_f64());
-    let outcome = match got {
-        Ok(_) => format!("done in {took}"),
-        Err(e) => format!("refused after {took}: {e}"),
-    };
-    log_device(&format!("{} {from} ({short}) {method} {key}: {outcome}\n", crate::perf::stamp()));
 }
 
 /// Every connection to a linked device that closed, how long it was open and why, in
