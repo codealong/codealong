@@ -141,3 +141,9 @@ it('reads a Markdown description as one line, as it shows drawn', () => {
   expect(descriptionLine('#87 merged\n**Bold** line\n-1 left in apps/*')).toBe('#87 merged Bold line -1 left in apps/*');
   expect(descriptionLine('## Problem\nIt fails.', 11)).toBe('Problem It…');
 });
+
+it('keeps the code in a description’s line as written', () => {
+  expect(descriptionLine('Change `handlers[key](event)` to `handlers[key](payload)`.')).toBe('Change handlers[key](event) to handlers[key](payload).');
+  const text = ['## Change', '- swap the call:', '```diff', '- handlers[key](event)', '+ handlers[key](payload)', '```', '```sh', '# then', 'npm test', '```', '* done'].join('\n');
+  expect(descriptionLine(text)).toBe('Change swap the call: - handlers[key](event) + handlers[key](payload) # then npm test done');
+});

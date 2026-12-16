@@ -24,6 +24,11 @@ describe('plainOf', () => {
     expect(plainOf('With $n$ options, a judge awards $n - 1$ points, down to $0$.')).toBe('With n options, a judge awards n - 1 points, down to 0.');
     expect(plainOf('Costs $5 to $10, use `$n$` in code, or \\(O(n)\\) and $$x^2$$.')).toBe('Costs $5 to $10, use $n$ in code, or O(n) and x^2.');
   });
+
+  it('keeps code that looks like a link or an image as it’s written', () => {
+    expect(plainOf('Change `handlers[key](event)` to `handlers[key](payload)`, see [the PR](https://x/1).')).toBe('Change handlers[key](event) to handlers[key](payload), see the PR.');
+    expect(plainOf('Write `![alt](src)` for ![a picture](images/a.png)')).toBe('Write ![alt](src) for  ');
+  });
 });
 
 describe('shownText', () => {

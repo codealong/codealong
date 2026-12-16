@@ -205,14 +205,27 @@ interface DescriptionEditorProps {
 
 /** A list item's marker and a code block's fence, which a description draws as such and its line
  *  leaves out. */
-const LIST_MARK = /^[ \t]*(?:[-+*]|\d+[.)])[ \t]+/gm;
-const FENCE = /^[ \t]*(?:```|~~~).*$/gm;
+const LIST_MARK = /^[ \t]*(?:[-+*]|\d+[.)])[ \t]+/;
+const FENCE = /^[ \t]*(?:```|~~~)/;
 
 /** A description as one line, for a row or a card: its words as they read drawn as Markdown
  *  (`DescriptionEditor`): headings, emphasis and code without their marks, links as their
- *  words (threadFind.ts `plainOf`), and lists and code blocks without their markers and fences. */
+ *  words (threadFind.ts `plainOf`), and lists without their markers. A code block's lines stay
+ *  as written, a diff's `+` and `-` and a shell comment's `#` with them, without its fences. */
 export function descriptionLine(description: string, max = 140): string {
-  return snippet(plainOf(description.replace(FENCE, '').replace(LIST_MARK, '')), max);
+  const read: string[] = [];
+  let words: string[] = [];
+  let fenced = false;
+  for (const line of description.split('\n')) {
+    if (FENCE.test(line)) {
+      if (!fenced) read.push(plainOf(words.join('\n')));
+      words = [];
+      fenced = !fenced;
+    } else if (fenced) read.push(line);
+    else words.push(line.replace(LIST_MARK, ''));
+  }
+  read.push(plainOf(words.join('\n')));
+  return snippet(read.join('\n'), max);
 }
 
 /** Focus alone doesn't make the words a draft. Until you type, and once the board has what
