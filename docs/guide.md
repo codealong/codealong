@@ -6809,6 +6809,9 @@ delivery, Codealong cancels the queued message when it learns of the change.
 By default, starting or joining a team shares repositories, branches, PR numbers and checks,
 session status, activity times, titles and conversation text from this computer. Sharing
 begins on admission. You can choose activity, titles and text separately in **Sharing**.
+Agents on teammates’ computers can read shared session summaries, including branch names
+and any titles you share. Agents may send those details to their model providers. The
+team command doesn’t give them access to your conversation text.
 Personal todo titles and completion remain off unless selected. Approval covers
 existing and future work in those repositories, including new worktrees. A new repository
 matched by a project pattern needs a fresh preview. Todo sharing includes unlinked project

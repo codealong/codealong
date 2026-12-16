@@ -35,7 +35,7 @@ export function JoinTeam({ project, change, busy }: Pick<Props, 'project' | 'cha
     <label>Your name<input autoComplete="off" required value={name} onChange={(e) => setName(e.target.value)} /></label>
     <div>
       <label><CheckBox checked={sessions} disabled={busy} onChange={setSessions} />Share project sessions from this Mac</label>
-      <p>Everyone on this team can see activity and titles in the current repositories and open earlier and future prompts and replies while you’re online. Text may contain secrets. Members can keep copies. Tool output and personal todos stay private.</p>
+      <p>Teammates and their agents can see activity and session titles in the current repositories. While you’re online, teammates can also open earlier and future prompts and replies. Text may contain secrets. Members can keep copies. Tool output and personal todos stay private.</p>
     </div>
     <IncludeComputers checked={include} disabled={busy} onChange={setInclude} />
     {mode === 'join' ? <>
@@ -65,7 +65,7 @@ function Publish({ project, view: v, change, busy }: Props) {
   const off = { activity: false, titles: false, todos: false, conversations: false };
   return <div className="ca-team-group">
     <h2>Share from this Mac · {v.options.activity ? 'On' : 'Off'}</h2>
-    <p>Everyone in this project can see shared work, including future activity in the repositories you approve.</p>
+    <p>Everyone on this team can see shared work, including future activity in the repositories you approve. Their agents can read shared session activity and any titles you share.</p>
     {(!opts.activity || !opts.titles || !opts.conversations) && <Button size="sm" disabled={checking || busy}
       onClick={() => { setPreview(undefined); setOpts({...opts, activity: true, titles: true, conversations: true}); }}>Select all session sharing options</Button>}
     {option('activity', 'Repositories, branches, PR checks and session status')}
