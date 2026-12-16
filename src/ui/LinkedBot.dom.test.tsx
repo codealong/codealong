@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { engine, settle } from '../testing/dom';
+import { engine, press, settle } from '../testing/dom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -141,6 +141,48 @@ describe('a bot on another machine', () => {
     act(() => host.querySelector<HTMLButtonElement>('#ca-botdlg-settings-tab')!.click());
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Its name"]')?.value).toBe('Lookout');
     expect(engine.sent('bot_settings').filter((a) => a.save)).toHaveLength(0);
+  });
+
+  it('never asks this machine to pick its emoji, as it opens or as its picker does, and takes one typed here', async () => {
+    engine.answer('bot_settings', ({ save }: Record<string, unknown>) => (save ? { ...(save as Bot), updatedAt: 50 } : { ...home, emoji: '' }));
+    engine.answer('device_start_options', { accounts: [], groups: [], codexProjects: [], claudeModels: [] });
+    act(() => openBotDialog({ ...card, emoji: '' }));
+    const host = mount();
+    await settle();
+    await settle();
+    // Past the moment a bot here with no emoji is picked one for its name.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 800)));
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Its face"]')!.click());
+    await settle();
+
+    expect(engine.sent('bot_emoji')).toHaveLength(0);
+    expect(host.querySelector('button[aria-label="Pick again"]')).toBeNull();
+    expect(host.querySelector('.ca-facepick-note')?.textContent).toContain('picked on its home machine');
+    type(host.querySelector<HTMLInputElement>('input[aria-label="An emoji of your own"]')!, '🦉');
+    act(() => button(host, 'Save')!.click());
+    await settle();
+    expect(engine.sent('bot_settings').find((a) => a.save)?.save).toMatchObject({ emoji: '🦉' });
+    expect(engine.sent('bot_emoji')).toHaveLength(0);
+  });
+
+  it('finds a schedule on Return, and doesn’t save the bot', async () => {
+    engine.answer('bot_settings', home);
+    engine.answer('device_start_options', { accounts: [], groups: [], codexProjects: [], claudeModels: [] });
+    engine.answer('bot_schedules', [wake]);
+    act(() => openBotDialog(card));
+    const host = mount();
+    await settle();
+    await settle();
+    act(() => host.querySelector<HTMLButtonElement>('#ca-botdlg-work-tab')!.click());
+    await settle();
+    const find = host.querySelector<HTMLInputElement>('input[aria-label="Find schedule"]')!;
+    act(() => find.focus());
+    type(find, 'sweep');
+    // The list is inside Bot settings' form, where Return would save it.
+    expect(press('Enter').defaultPrevented).toBe(true);
+    await settle();
+    expect(engine.sent('bot_settings').filter((a) => a.save)).toHaveLength(0);
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
   });
 
   it('on a machine from before, says to update it there and still lists the schedules', async () => {
