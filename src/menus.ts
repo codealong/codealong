@@ -10,16 +10,16 @@
 // done; what happens once it's confirmed (the window going on, saying how it went, the dialog
 // back where GitHub refuses the merge) is here.
 
-import { botOp, closeSession, forkSession, getAccounts, moveSession, moveSessionTo, ownSessions, resumeSession, sessionCancel, sessionWindow, signIn, stopListening, switchSessionPlace, type MergeDone, type MoveOptions, NONE_CHOSEN, type HelpersChosen } from './api';
+import { botOp, closeSession, forkSession, getAccounts, moveSession, moveSessionTo, ownSessions, resumeSession, sessionCancel, sessionWindow, signIn, stopListening, switchSessionPlace, type MergeDone, type MoveOptions, type HelpersChosen } from './api';
 import { moveSubmenuLabel, moveTargetsFor, type MoveFollow, type MoveTarget } from './handoff';
 import { archiveAhead, asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead, sendAhead, sentWorthSaying, snoozeAhead, unreadAhead } from './ahead';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
 import { shortOf } from './devices';
 import { agoPhrase, count } from './format';
 import { folderMenu, opensInEditor, terminalTarget } from './editors';
-import { EDITS, HARNESS_WORD, MOVES_FOLDERS, renames } from './harness';
+import { EDITS, MOVES_FOLDERS, renames } from './harness';
 import { chromeLabel, openLabel } from './open';
-import { asideable, closable, endedOnApiError, endedSignedOut, exitsItsOwnWay, seenable, stoppable, unfinished, unreadable, waitsInBackground } from './lanes';
+import { asideable, closable, endedOnApiError, endedSignedOut, seenable, stoppable, unreadable } from './lanes';
 import { AUTO_SNOOZE_CHORD, autoSnooze, snoozeMenu, type AutoSnooze } from './snooze';
 import { rememberResumed, resumeAccount, resumedIn } from './start';
 import { switchPlacesFor } from './switchPlace';
@@ -36,10 +36,12 @@ import { keptByOrchestrator, orchestratorActions } from './orchestrators';
 import { copyItem, type Editors, item, laidOut, type Left, newSessionItem, prItem, sections, sessionDesktopItem } from './menus/shared';
 import { CHORDS } from './menus/chords';
 import { labelsMenu } from './menus/entities';
+import { askingOfHelpers, DONE_AGAIN, DONE_AGAIN_MANY, held, helpersChosen, holding, markDone, unfinishedHelpers, type DoneHelpersCan } from './menus/done';
 
 export * from './menus/shared';
 export * from './menus/chords';
 export * from './menus/entities';
+export * from './menus/done';
 
 // The accounts in config.toml, for Move to: a menu is built at once, so they're read ahead, as a
 // window loads this, and again as a session's actions are built for its menu or its panel (a
@@ -204,67 +206,6 @@ export type CanPlace = keyof typeof SESSION_CAN;
  *  still be missing for a session (a window that has no board yet has no worktrees to move it
  *  to), which the place says by passing undefined. */
 export type CanIn<P extends CanPlace> = { [K in (typeof SESSION_CAN)[P][number]]-?: SessionCan[K] };
-
-/** A window's part in asking what becomes of helpers as their session is marked done
- *  (`SessionCan.doneHelpers`): the board's worktrees, and its dialog. */
-export interface DoneHelpersCan {
-  lanes: readonly Lane[];
-  ask: (ask: DoneHelpersAsk) => void;
-}
-
-/** What the dialog asks about: the sessions being marked done, their helpers whose work isn't
- *  over, and what comes of the answer (`end`: those helpers end with them, their work stopped;
- *  else they're made sessions of your own). Cancelled, nothing is done. */
-export interface DoneHelpersAsk {
-  sessions: Session[];
-  helpers: Session[];
-  then: (end: boolean) => void;
-}
-
-/** The helpers of the sessions `keys` names whose work isn't over (lanes.ts `unfinished`), in
- *  `lanes`, at any depth (the helpers those started too), each once (not where it visits) and
- *  not one marked done with them: at work, or waiting on you. Mark as done asks about these,
- *  and about no others: a helper whose work is over ends with its session, as the review it did
- *  is done. Ending one ends those under it, so each is shown (`helpersChosen`). The engine sorts
- *  them so (actions.rs `finish_helpers`). */
-export function unfinishedHelpers(lanes: readonly Lane[], keys: readonly string[]): Session[] {
-  const all = lanes.flatMap((l) => l.sessions).filter((h) => !h.visitor && !h.archived);
-  const seen = new Set(keys);
-  const parents = [...keys];
-  const out: Session[] = [];
-  for (let parent = parents.shift(); parent !== undefined; parent = parents.shift()) {
-    for (const h of all) {
-      if (h.helper?.parent !== parent || seen.has(h.key)) continue;
-      seen.add(h.key);
-      if (unfinished(h)) out.push(h);
-      parents.push(h.key);
-    }
-  }
-  return out;
-}
-
-/** Marks done as `go` does, once a window has asked what becomes of the helpers of `sessions`
- *  whose work isn't over, where there are any and the window has its dialog (`doneHelpers`):
- *  with the keys of those you chose to end, so the engine ends those and no others, one that
- *  came since the dialog showed among them. */
-function askingOfHelpers(sessions: Session[], doneHelpers: DoneHelpersCan | undefined, go: (helpers: HelpersChosen) => void) {
-  const helpers = doneHelpers ? unfinishedHelpers(doneHelpers.lanes, sessions.map((s) => s.key)) : [];
-  if (doneHelpers && helpers.length > 0) return doneHelpers.ask({ sessions, helpers, then: (end) => go(helpersChosen(doneHelpers.lanes, helpers, end)) });
-  go(NONE_CHOSEN);
-}
-
-/** The helpers shown, chosen to make your own, or to end (`end`), and with them the helpers
- *  they started in turn, at any depth: their work was for those, and the engine would otherwise
- *  make the unfinished ones yours as they end. */
-export function helpersChosen(lanes: readonly Lane[], helpers: readonly Session[], end: boolean): HelpersChosen {
-  const keys = helpers.map((h) => h.key);
-  if (!end) return { end: [], keep: keys };
-  const all = lanes.flatMap((l) => l.sessions).filter((h) => !h.visitor && !h.archived);
-  for (let i = 0; i < keys.length; i++) {
-    for (const h of all) if (h.helper?.parent === keys[i] && !keys.includes(h.key)) keys.push(h.key);
-  }
-  return { end: keys, keep: [] };
-}
 
 /** What a window's Merge and done… dialog asks about: the session, the PR it's the primary
  *  session of, and what comes of it once confirmed. */
@@ -571,27 +512,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
   const goesOn = s.limit && s.status !== 'working' ? ' and go on' : '';
   const suggested = s.limit?.moveTo && moveTo.includes(s.limit.moveTo) && goesOn ? s.limit.moveTo : null;
   const archive = can.archive ?? ((archived: boolean) => (archived ? settle('archived')(archiveAhead(s.key, true)) : void archiveAhead(s.key, false).catch((e: unknown) => report.error(errorText(e)))));
-  // Work under way holds it, and Mark as done again soon after ends that too. A session that's
-  // working is held here; one that left a command or agents running in the background, by the
-  // engine, which says which.
-  const holds = (why: string) => {
-    holding.set(s.key, Date.now());
-    report.info(`${why} ${DONE_AGAIN}`);
-  };
-  const done = () => {
-    const stop = held(s.key, Date.now());
-    if (!stop && s.status === 'working' && !waitsInBackground(s)) return holds(`“${s.title}” is still working.`);
-    askingOfHelpers([s], can.doneHelpers, (endHelpers) => {
-      can.left?.('done');
-      busy(`Wrapping up ${s.title}…`, doneAhead(s.key, stop, undefined, endHelpers))
-        .then((r) => {
-          if (!r.done) holds(r.message);
-          else if (can.undoDone) can.undoDone(r.message);
-          else if (r.noted) report.info(r.message);
-        })
-        .catch((e: unknown) => report.error(errorText(e)));
-    });
-  };
+  const done = () => markDone(s, can);
   // Merged from the window's dialog and marked done with it, ahead of GitHub: the session has left
   // as the dialog goes, and the window goes on, as from Mark as done. How it went is said as Mark
   // as done says it, so a floating window says only what didn't go as asked. A merge GitHub
@@ -769,65 +690,10 @@ function botViews(lane: Lane, s: Session, can: SessionCan): { showSession?: Menu
   return { showSession, earlierSessions: past.length > 0 ? { label: 'Earlier sessions', items: past } : undefined };
 }
 
-/** What a button that runs Mark as done on `s` is called: Turn off for a session an orchestrator
- *  keeps going itself (orchestrators.ts `keptByOrchestrator`), which it turns off; else Done, its
- *  bot's session among them. */
-export function doneLabel(s: Session): string {
-  return keptByOrchestrator(s) ? 'Turn off' : 'Done';
-}
-
-/** What Mark as done does to `s`, for the tooltip of a button that runs it: for an orchestrator's
- *  session, turning the orchestrator off. */
-export function doneTitle(s: Session): string {
-  if (keptByOrchestrator(s)) return 'Turn off the orchestrator: it stops keeping watch, and its session is marked done. Its notes are kept for when it’s started again.';
-  return `Mark as done: ${whatDoneDoes(s)}`;
-}
-
-/** What Mark as done does to `s` (idle.rs `ending`), as the rest of a sentence: Merge and done…
- *  says it too. A session holding a worktree its harness made for it exits its harness's way,
- *  which removes the worktree or asks you about it; while that can't be, its tab closes and the
- *  worktree stays. */
-export function whatDoneDoes(s: Session): string {
-  const plain = 'it closes where Codealong can close it, and is marked seen and archived';
-  if (!s.ownWorktree) return plain;
-  const harness = HARNESS_WORD[s.harness];
-  const worktree = s.ownWorktree.split('/').filter(Boolean).pop() ?? s.ownWorktree;
-  if (exitsItsOwnWay(s)) {
-    return `${harness} exits it, removing the worktree it made for it (${worktree}), or asking in its terminal whether to keep it if anything there would be lost. It’s marked seen and archived`;
-  }
-  // A background job stops, and Codealong removes its worktree after (the engine's cleanup.rs).
-  if (s.attachCommand != null && s.live) {
-    return `its background job stops, and the worktree ${harness} made for it (${worktree}) goes too unless something there would be lost: uncommitted files, or commits on no remote. It’s marked seen and archived`;
-  }
-  // A worktree Codealong made (not Claude's own `-w`): goes once the session ends, stays while a
-  // hosted session stays loaded.
-  if (s.harness !== 'claude' || s.ownWorktree.includes('/.codealong/worktrees/')) {
-    if (s.live && !closable(s)) {
-      return `${plain}. Its worktree (${worktree}) stays while it runs`;
-    }
-    return `${plain}, and its worktree (${worktree}) goes too unless something there would be lost: uncommitted files, or commits on no remote`;
-  }
-  return `${plain}. While it’s busy or waiting on you, its terminal just closes and the worktree ${harness} made for it (${worktree}) stays`;
-}
-
-/** How long after Mark as done was held by work under way another ends that too. */
-export const DONE_HOLD_MS = 15_000;
-const DONE_AGAIN = 'Mark it done again to end that too.';
-const DONE_AGAIN_MANY = 'Mark them done again to end that too.';
-/** Sessions Mark as done was held on, by key, with when: each window's own. */
-const holding = new Map<string, number>();
 /** Sessions moved from this window, by key, from the click on, unless the move fails or the
  *  session goes on as itself: one moved out goes on as its copy, and a second move would make a
  *  second copy beside it (start.rs `move_to`). Each window's own. */
 const movedHere = new Set<string>();
-
-/** Whether Mark as done on `key` now ends work under way too: it was held on it a moment ago.
- *  Asking uses the hold up. */
-function held(key: string, now: number): boolean {
-  const at = holding.get(key);
-  holding.delete(key);
-  return at !== undefined && now - at <= DONE_HOLD_MS;
-}
 
 /** Where Carry on resumes a session, as its box would with no place picked (start.ts
  *  `resumeChoice`): where its account's sessions last went on from here, else in Codealong when
