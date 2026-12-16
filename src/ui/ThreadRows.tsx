@@ -9,7 +9,7 @@ import { selectedForMenu, type MenuSpec } from '../contextMenu';
 import { fileInLine } from '../filePaths';
 import { absolute, agoPhrase } from '../format';
 import { harnessOfKey, heldUntil } from '../harness';
-import { LiveReply } from '../liveReply';
+import { LiveReply, recordHas } from '../liveReply';
 import { plainOf, shownText } from '../threadFind';
 import { itemKey as keyOf, summarizeTools, summaryIcon, turnFoldLabel, turnMatchesFind, type ThreadRow, type ToolCall } from '../turnFolds';
 import type { Harness, Question, QueuedMessage, ToolOutput, TranscriptItem } from '../types';
@@ -525,22 +525,34 @@ export const ToolRun = memoRow(ToolRunView, ['stateOf', 'inBox']);
 export const Said = memoRow(SaidView);
 
 /** The reply a session is writing, at the conversation's end until its record has it (`active`
- *  while it's working or waits on you). It reads `reply` itself, so it's all that renders as the
- *  reply grows, at most once a frame, and has the view land as `onShown` says once the reply has
- *  laid out. A `memoRow` row, so the rest of the conversation rendering leaves it be. The call it's
- *  running before it writes anything shows on the working line instead (Working.tsx `RunningTool`),
- *  so its coming and going doesn't move the conversation. */
-function WritingView({ reply, active, recorded, now, label, who, head, onMenu, onShown }: { reply: LiveReply; active: boolean; recorded?: string | null; now: number; label?: string; who: string; head?: number; onMenu?: (items: MenuSpec) => void; onShown: () => void }) {
-  const text = useSyncExternalStore(reply.subscribe, () => {
-    const t = active ? reply.get()?.text : null;
-    return t && t.trim() !== recorded ? t : null;
-  });
-  useLayoutEffect(() => onShown(), [text, onShown]);
-  const item = useMemo<TranscriptItem | null>(() => (text ? { at: now, kind: 'agent', text, failed: false, cursor: 0, n: 0 } : null), [text, now]);
-  if (item) return <Said item={item} now={now} label={label} who={who} head={head} foot={now} onMenu={onMenu} />;
-  return null;
+ *  while it's working or waits on you), after what left it before the thread had the record's
+ *  copy (liveReply.ts `Left`). Neither shows once the record's words have it (`recorded`,
+ *  liveReply.ts `recordedOf`), which a call after it can follow. It reads `reply` itself, so it's
+ *  all that renders as the reply grows, at most once a frame, and has the view land as `onShown`
+ *  says once the reply has laid out. A `memoRow` row, so the rest of the conversation rendering
+ *  leaves it be. The call it's running before it writes anything shows on the working line instead
+ *  (Working.tsx `RunningTool`), so its coming and going doesn't move the conversation. */
+function WritingView({ reply, active, recorded, now, label, who, head, onMenu, onShown }: { reply: LiveReply; active: boolean; recorded: readonly string[]; now: number; label?: string; who: string; head?: number; onMenu?: (items: MenuSpec) => void; onShown: () => void }) {
+  const text = useSyncExternalStore(reply.subscribe, () => reply.writing(active, recorded));
+  const left = useSyncExternalStore(reply.subscribe, reply.getLeft);
+  // Not twice, where the stream came back to one.
+  const kept = useMemo(() => left.filter((l) => l.text !== text && !recordHas(l.text, recorded)), [left, recorded, text]);
+  useLayoutEffect(() => onShown(), [text, kept, onShown]);
+  const item = useMemo<TranscriptItem | null>(() => (text ? said(text, now) : null), [text, now]);
+  return (
+    <>
+      {kept.map((l, i) => (
+        // When, under the last of them, while nothing comes after it.
+        <Said key={`left:${l.id}`} item={said(l.text, now)} now={now} who={who} head={i === 0 ? head : undefined} foot={!item && i === kept.length - 1 ? now : undefined} onMenu={onMenu} />
+      ))}
+      {item && <Said item={item} now={now} label={label} who={who} head={kept.length === 0 ? head : undefined} foot={now} onMenu={onMenu} />}
+    </>
+  );
 }
 export const Writing = memoRow(WritingView);
+
+/** The agent's words as a row of its own, said `at`, before its record has them. */
+const said = (text: string, at: number): TranscriptItem => ({ at, kind: 'agent', text, failed: false, cursor: 0, n: 0 });
 
 /** A command you ran in the session's shell with `!` or in Codealong's terminal: the command as
  *  typed (led by `!`), its output underneath with links clickable and failure styling when non-zero,

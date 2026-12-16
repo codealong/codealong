@@ -737,3 +737,136 @@ describe('on-demand full tool output', () => {
     act(() => root.unmount());
   });
 });
+
+describe('SessionThread live reply handing over to its record', () => {
+  const key = 'claude:claude:live1';
+  const frame = () => act(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
+  /** The agent's words on screen, in order, each with where it came from: the record, what was
+   *  kept as it left the live reply, or what's being written. */
+  const said = (host: HTMLElement) =>
+    [...host.querySelectorAll('.ca-thread-said.is-agent, .ca-thread-tool')].map((el) => (el.classList.contains('ca-thread-tool') ? 'call' : (el.querySelector('.ca-thread-agent')?.textContent ?? '')));
+  /** Reads of what's new, answered as the test says. */
+  const reads = () => {
+    const due: ((p: TranscriptPage) => void)[] = [];
+    engine.answer('session_newer', () => new Promise<TranscriptPage>((r) => due.push(r)));
+    return {
+      answer: async (items: TranscriptItem[], after: number) => {
+        due.shift()!({ items, before: null, after });
+        await settle();
+      },
+      waiting: () => due.length,
+    };
+  };
+  const mount = async (s: Session) => {
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    const show = (next: Session) => act(() => root.render(createElement(SessionThread, { session: next, now: 1_700_000_500_000, onOpen: () => {}, fallback: null })));
+    show(s);
+    for (let i = 0; i < 4; i++) await settle();
+    return {
+      host,
+      show,
+      done: () => {
+        act(() => root.unmount());
+        host.remove();
+      },
+    };
+  };
+  const stream = async (text: string | null) => {
+    act(() => engine.emit('hosted-stream', text == null ? { key } : { key, text, tool: null }));
+    await frame();
+    await settle();
+  };
+
+  it('keeps a reply the next one takes the place of until the record’s copy is read, which it reads at once', async () => {
+    engine.answer('session_page', () => ({ items: [item(0, 'you', 'Check the config.')], before: null, after: 10 }));
+    engine.answer('session_stream', () => null);
+    const newer = reads();
+    const working = session({ key, status: 'working', live: true });
+    const t = await mount(working);
+    await newer.answer([], 10);
+
+    await stream('Looking at the config.');
+    expect(said(t.host)).toEqual(['Looking at the config.']);
+    const asked = engine.sent('session_newer').length;
+    // The record has it, and the stream goes on to the next message before a board says so.
+    await stream('Now the hook.');
+    expect(said(t.host)).toEqual(['Looking at the config.', 'Now the hook.']);
+    expect(engine.sent('session_newer')).toHaveLength(asked + 1);
+
+    await newer.answer([item(10, 'agent', 'Looking at the config.'), item(20, 'tool', 'Bash · ls', { id: 't1' })], 30);
+    // The record's copy in its place, before its call, and only once.
+    expect(said(t.host)).toEqual(['Looking at the config.', 'call', 'Now the hook.']);
+    t.done();
+  });
+
+  it('doesn’t show a reply again once its record has it, though a call came after it', async () => {
+    engine.answer('session_page', () => ({ items: [item(0, 'you', 'Check the config.')], before: null, after: 10 }));
+    // Claude Code's stream goes once a read asks after the record has it: not yet.
+    engine.answer('session_stream', () => ({ key, text: 'Looking at the config.', tool: null }));
+    const newer = reads();
+    const t = await mount(session({ key, status: 'working', live: true }));
+    await newer.answer([], 10);
+    await stream('Looking at the config.');
+    t.show(session({ key, status: 'working', live: true, lastActivity: 1_700_000_400_000 }));
+    await settle();
+    await newer.answer([item(10, 'agent', 'Looking at the config.\n'), item(20, 'tool', 'Bash · ls', { id: 't1' })], 30);
+    await frame();
+    expect(said(t.host)).toEqual(['Looking at the config.', 'call']);
+    t.done();
+  });
+
+  it('keeps the turn’s last reply as the turn ends until the read that sets off lands', async () => {
+    engine.answer('session_page', () => ({ items: [item(0, 'you', 'Check the config.')], before: null, after: 10 }));
+    engine.answer('session_stream', () => null);
+    const newer = reads();
+    const t = await mount(session({ key, status: 'working', live: true }));
+    await newer.answer([], 10);
+    await stream('All done: the config reads fine.');
+    expect(said(t.host)).toEqual(['All done: the config reads fine.']);
+
+    // The board says the turn ended, ahead of the read of the record it sets off.
+    t.show(session({ key, status: 'idle', live: true, lastActivity: 1_700_000_400_000 }));
+    await settle();
+    expect(newer.waiting()).toBe(1);
+    expect(said(t.host)).toEqual(['All done: the config reads fine.']);
+
+    await newer.answer([item(10, 'agent', 'All done: the config reads fine.')], 20);
+    expect(said(t.host)).toEqual(['All done: the config reads fine.']);
+    expect(t.host.querySelector('.ca-thread-who')).toBeNull();
+    t.done();
+  });
+
+  it('takes in each read of what’s new that lands, though the board asked again meanwhile, but not one a later read landed ahead of', async () => {
+    engine.answer('session_page', () => ({ items: [item(0, 'you', 'Check the config.')], before: null, after: 10 }));
+    engine.answer('session_stream', () => null);
+    const due: ((p: TranscriptPage) => void)[] = [];
+    engine.answer('session_newer', () => new Promise<TranscriptPage>((r) => due.push(r)));
+    const answer = async (i: number, items: TranscriptItem[], after: number) => {
+      due[i]({ items, before: null, after });
+      await settle();
+    };
+    const t = await mount(session({ key, status: 'working', live: true }));
+    // The session goes on while the first read is on its way: the next is asked at once, so a
+    // read that hangs holds nothing up.
+    t.show(session({ key, status: 'working', live: true, lastActivity: 1_700_000_400_000 }));
+    await settle();
+    expect(engine.sent('session_newer').map((a) => a.after)).toEqual([10, 10]);
+
+    await answer(0, [item(10, 'agent', 'Halfway there.')], 20);
+    expect(said(t.host)).toEqual(['Halfway there.']);
+    await answer(1, [item(10, 'agent', 'Halfway there.'), item(20, 'agent', 'Done.')], 30);
+    expect(said(t.host)).toEqual(['Halfway there.', 'Done.']);
+
+    // Two more: the later one lands first, and the earlier, with less, after it.
+    t.show(session({ key, status: 'working', live: true, lastActivity: 1_700_000_410_000 }));
+    await settle();
+    t.show(session({ key, status: 'working', live: true, lastActivity: 1_700_000_420_000 }));
+    await settle();
+    expect(engine.sent('session_newer').map((a) => a.after)).toEqual([10, 10, 30, 30]);
+    await answer(3, [item(30, 'tool', 'Bash · ls', { id: 't1' }), item(40, 'agent', 'All checked.')], 50);
+    await answer(2, [item(30, 'tool', 'Bash · ls', { id: 't1' })], 40);
+    expect(said(t.host)).toEqual(['Halfway there.', 'Done.', 'call', 'All checked.']);
+    t.done();
+  });
+});

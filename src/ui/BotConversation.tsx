@@ -14,7 +14,7 @@ import { sessionNamed } from '../codealongLinks';
 import { below, showContextMenu } from '../contextMenu';
 import { absolute, agoPhrase, count, duration } from '../format';
 import { waitingOnHelpers } from '../lanes';
-import { LiveReply } from '../liveReply';
+import { LiveReply, wordsOf } from '../liveReply';
 import type { BotEntry, BotItem, BotStatusLine, Session, TranscriptItem } from '../types';
 import { BotAskInline } from './BotAsk';
 import { inline, Markdown } from './Markdown';
@@ -279,11 +279,12 @@ function Answering({ bot, session: s, now, onGrow }: { bot: BotItem; session: Se
     };
   }, [s.key, s.lastActivity]);
   useLayoutEffect(onGrow, [recorded, onGrow]);
+  const words = useMemo(() => (recorded ? [wordsOf(recorded)] : []), [recorded]);
   return (
     <div className="ca-botconv-said is-writing">
       <Working session={s} tips={false} reply={reply} onGrow={onGrow} />
       {recorded && <Markdown text={recorded} className="ca-thread-agent" />}
-      <Writing reply={reply} active recorded={recorded} now={now} who={bot.name} onShown={onGrow} />
+      <Writing reply={reply} active recorded={words} now={now} who={bot.name} onShown={onGrow} />
     </div>
   );
 }
