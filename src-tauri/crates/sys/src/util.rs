@@ -943,6 +943,49 @@ pub fn without_cd(command: &str) -> &str {
     }
 }
 
+/// A script without its leading `set -e` or `set -euo pipefail`, each on a line of its own or
+/// ended by `;`. Those say how the shell runs the script, not what it runs, so a call named by
+/// its first line would otherwise read `set -e` whatever it did. The script as it is when
+/// that's all there is.
+pub fn without_set(script: &str) -> &str {
+    let mut rest = script.trim_start();
+    while let Some((first, after)) = rest.split_once(['\n', ';']) {
+        if !sets_options(first) || after.trim().is_empty() {
+            break;
+        }
+        rest = after.trim_start();
+    }
+    if sets_options(rest) {
+        script
+    } else {
+        rest
+    }
+}
+
+/// Whether a line only sets the shell's options: `set -e`, `set +x`, `set -euo pipefail`,
+/// `set -o errexit`. Not `set -- a b`, which sets the script's arguments.
+fn sets_options(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    if words.next() != Some("set") {
+        return false;
+    }
+    let letters = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphabetic());
+    // The word before was `-o`, or ended in it (`-euo`), so this one names an option.
+    let mut named = false;
+    let mut any = false;
+    for word in words {
+        if named && letters(word) {
+            named = false;
+        } else if let Some(flags) = word.strip_prefix(['-', '+']).filter(|f| letters(f)) {
+            named = flags.ends_with('o');
+        } else {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
 /// How many recent places of work a parsed log keeps: enough for `board::session_seed` to
 /// skip the ones outside every worktree.
 const WORK_KEPT: usize = 12;
@@ -1242,6 +1285,23 @@ mod tests {
         assert_eq!(without_cd("cd ../x"), "cd ../x");
         assert_eq!(without_cd("cd ../x || exit 1"), "cd ../x || exit 1");
         assert_eq!(without_cd("git status && cd .."), "git status && cd ..");
+    }
+
+    #[test]
+    fn drops_leading_lines_that_only_set_shell_options() {
+        assert_eq!(without_set("set -e\ngh pr checks 12 --watch"), "gh pr checks 12 --watch");
+        assert_eq!(without_set("set -euo pipefail\n\ncd /Users/me/projects/kestrel && npm test"), "cd /Users/me/projects/kestrel && npm test");
+        assert_eq!(without_set("  set -e\nset -o pipefail\nset +x\nnpm test"), "npm test");
+        assert_eq!(without_set("set -eu; npm test"), "npm test");
+        // Only options set: nothing else to name it by.
+        assert_eq!(without_set("set -e"), "set -e");
+        assert_eq!(without_set("set -euo pipefail\n"), "set -euo pipefail\n");
+        // Not an option, or not only options.
+        assert_eq!(without_set("set -- a b\necho $1"), "set -- a b\necho $1");
+        assert_eq!(without_set("set\nnpm test"), "set\nnpm test");
+        assert_eq!(without_set("set -e && npm test"), "set -e && npm test");
+        assert_eq!(without_set("setup.sh\nnpm test"), "setup.sh\nnpm test");
+        assert_eq!(without_set("npm test\nset -e"), "npm test\nset -e");
     }
 
     #[test]

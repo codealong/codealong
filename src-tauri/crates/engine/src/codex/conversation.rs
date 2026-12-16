@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::rollout::{error_message, event_payload, file_path_of, format_sleep_duration, is_turn_event, prose_of};
 use crate::transcript::{clip_input, clip_output_to, item, kept_whole, stopped, text_of, Image, Item, Page, FULL_OUTPUT_MAX, IMAGES, OUTPUT_MAX};
-use crate::util::{code, one_line, read_line_at, without_cd};
+use crate::util::{code, one_line, read_line_at, without_cd, without_set};
 
 /// One rollout line as conversation items (transcript.rs): prompts and replies, and completed
 /// commands, file changes, MCP calls and searches with what they gave back.
@@ -67,7 +67,7 @@ fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item>
                         shell,
                         // The folder the agent chose for it, often another worktree than the thread's.
                         cwd: shell.then(|| it.get("cwd").and_then(Value::as_str).map(file_path_of)).flatten(),
-                        ..item(at, "tool", format!("Shell · {}", code(&one_line(without_cd(&script), 80))))
+                        ..item(at, "tool", format!("Shell · {}", code(&one_line(without_cd(without_set(&script)), 80))))
                     }]
                 }
                 Some("FileChange") => {
@@ -360,6 +360,21 @@ mod tests {
         assert_eq!((items[0].input.as_deref(), items[0].shell, items[0].cwd.as_deref()), (Some("echo bang-$((6*7)) && pwd"), true, Some("/Users/me/projects/kestrel")));
         let agents = conversation_items(&ran("agent"), 0);
         assert_eq!((agents.len(), agents[0].kind), (1, "tool"));
+    }
+
+    /// A script that starts by setting the shell's options is named by what it runs, with the
+    /// script whole as its input; one that only sets them keeps that as its name.
+    #[test]
+    fn a_script_is_named_by_what_it_runs_not_its_set_lines() {
+        let ran = |script: &str| {
+            conversation_items(&serde_json::json!({ "timestamp": "2026-12-15T10:00:00.000Z", "type": "event_msg", "payload": { "type": "item_completed", "item": {
+                "type": "CommandExecution", "command": ["/bin/zsh", "-lc", script], "status": "in_progress" } } }), 0).remove(0)
+        };
+        let script = "set -euo pipefail\ncd /Users/me/projects/kestrel && gh pr checks 12 --watch\ngh run view 7";
+        let watch = ran(script);
+        assert_eq!((watch.text.as_str(), watch.input.as_deref()), ("Shell · `gh pr checks 12 --watch`", Some(script)));
+        assert_eq!(ran("set -e; npm test").text, "Shell · `npm test`");
+        assert_eq!(ran("set -e").text, "Shell · `set -e`");
     }
 
     /// A change to one file, and an image it looked at, name the file on their line for the
