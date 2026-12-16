@@ -242,6 +242,8 @@ pub struct Replayed {
     /// The model's likeliest (`likeliest`), or why it didn't answer.
     pub first: std::result::Result<Choice, String>,
     pub agreed: bool,
+    /// How long it took to ask, the request's making included, so models compare on time too.
+    pub ms: u64,
 }
 
 /// The likeliest thing a route says to do, in a route's own words: its action with its likeliest
@@ -282,13 +284,15 @@ pub fn replay(decider: &str, since: i64, most: usize, ask: impl Fn(&Kept) -> Res
 fn replay_of(decider: &str, routes: &[Kept], since: i64, most: usize, chats: &Path, ask: impl Fn(&Kept) -> Result<crate::route::Route>) -> Replay {
     let mut out = Replay { decider: decider.to_string(), ..Default::default() };
     for k in routes.iter().rev().filter(|k| k.at >= since && k.suggested.is_some()).take(most) {
+        let started = std::time::Instant::now();
         let first = ask(k).map(|r| likeliest(&r)).map_err(|e| format!("{e:#}"));
+        let ms = started.elapsed().as_millis() as u64;
         let agreed = first.as_ref().is_ok_and(|f| agrees(f, &k.did, chats));
         out.routes += 1;
         out.agreed += agreed as usize;
         out.jev_first += (k.rank == Some(0) && k.asked.as_ref().is_some_and(|a| a.model.starts_with("jev"))) as usize;
         out.failed += first.is_err() as usize;
-        out.each.push(Replayed { at: k.at, project: k.project.clone(), text: k.text.clone(), did: k.did.clone(), jev_rank: k.rank, first, agreed });
+        out.each.push(Replayed { at: k.at, project: k.project.clone(), text: k.text.clone(), did: k.did.clone(), jev_rank: k.rank, first, agreed, ms });
     }
     out
 }
