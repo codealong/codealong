@@ -12,7 +12,31 @@
     el.dispatchEvent(new Event('change', {bubbles:true}));
   }
   function write(n) {return waitFor(function () {return window.todoWrites.length >= n && !q('.ca-joint-details input:disabled') && !q('[aria-label="Assign team todo"]:disabled');});}
+  function rightOf(bar, left) {
+    var switcher = bar.querySelector('[aria-label="Todo list"]').getBoundingClientRect();
+    var tools = bar.querySelector(left).getBoundingClientRect();
+    var edge = bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight);
+    return Math.abs(edge - switcher.right) < 1 && tools.right <= switcher.left &&
+      Math.abs((tools.top + tools.bottom) - (switcher.top + switcher.bottom)) < 2;
+  }
   await rows(8);
+  var list = q('.ca-joint-list');
+  var bar = list.querySelector('.ca-joint-bar');
+  var bounds = function (selector) {return bar.querySelector(selector).getBoundingClientRect();};
+  function filtersFit(wrapped) {
+    var assignee = bounds('[aria-label="Filter by assignee"]');
+    var project = bounds('[aria-label="Filter team todos by project"]');
+    var toggle = bounds('[aria-label="Todo list"]');
+    return rightOf(bar, '.ca-btn') && bar.scrollWidth <= bar.clientWidth &&
+      assignee.top === project.top && assignee.right <= project.left &&
+      (wrapped ? assignee.top >= toggle.bottom : project.top < toggle.bottom && project.right <= toggle.left);
+  }
+  check('wide Team toolbar keeps both filters beside Planning and the switch on the right', filtersFit(false));
+  for (var width of [500, 450]) {
+    list.style.flex = '0 0 ' + width + 'px';
+    check('both filters wrap together below the switch at ' + width + 'px', filtersFit(true));
+  }
+  list.style.flex = '';
   choose('Filter by assignee', 'b');
   await rows(2);
   check('same teammate across projects', !!row('offline') && !!row('onboarding'));
@@ -87,5 +111,17 @@
   q('[aria-label="Todo list"] button:first-child').click();
   await waitFor('.ca-todonew');
   check('personal todos untouched', !q('.ca-joint') && !document.body.textContent.includes('Review the preview'));
+  var personal = q('.ca-listbar');
+  check('Personal has View on the left and the switch on the right', rightOf(personal, '.ca-viewmenu-btn'));
+  // Make the tools too wide to fit beside Find in one line, even on a wide screen.
+  personal.style.width = '430px';
+  var chips = all('.ca-side-chip');
+  for (var chip of chips.slice(0, 3)) chip.click();
+  await waitFor('.ca-listfilters');
+  press(document.body, '/', {code: 'Slash'});
+  await waitFor('.ca-listfind input');
+  check('filters and Find wrap without moving the switch', rightOf(personal, '.ca-viewmenu-btn') &&
+    personal.querySelector('.ca-listfind').getBoundingClientRect().top >= personal.querySelector('[aria-label="Todo list"]').getBoundingClientRect().bottom &&
+    personal.scrollWidth <= personal.clientWidth);
   done();
 })().catch(stopped);

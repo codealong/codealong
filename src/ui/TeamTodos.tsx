@@ -228,7 +228,7 @@ export function TeamTodos({rooms, all, mask, setMask, planning}: {
   return <div className={cx('ca-joint', !planning && !!selected && 'has-selection')}>
     <section className="ca-joint-list">
       <header className="ca-joint-bar">
-        {planning ? <h2>Planning</h2> : <TodoScope shared />}
+        {planning && <h2>Planning</h2>}
         <Button variant="ghost" size="sm" icon={planning ? 'list-check' : 'chart-bar'}
           onClick={() => rooms[0].open(planning ? 'todos' : 'planning')}>{planning ? 'Todos' : 'Planning'}</Button>
         <select aria-label="Filter by assignee" value={selectedPerson ? filter : ''} onChange={(e) => {pick(''); setFilter(e.target.value);}}>
@@ -237,11 +237,12 @@ export function TeamTodos({rooms, all, mask, setMask, planning}: {
             {member.label}{scope.length > 1 && key !== 'me' && ' · ' + member.projects.join(', ')}
           </option>)}
         </select>
-        {all && <select className="ca-team-end" aria-label="Filter team todos by project" value={mask} onChange={(e) => {pick(''); setFilter(''); setMask(e.target.value);}}>
+        {all && <select className={cx(planning && 'ca-team-end')} aria-label="Filter team todos by project" value={mask} onChange={(e) => {pick(''); setFilter(''); setMask(e.target.value);}}>
           <option value="">All projects</option>
           {!visible.length && <option value={mask}>{mask}</option>}
           {rooms.map((r) => <option key={r.project} value={r.project}>{r.project}</option>)}
         </select>}
+        {!planning && <TodoScope shared />}
       </header>
       <AddTodo key={mask} rooms={scope} single={!all || !!mask} pick={(key) => {setFilter(''); pick(key);}} />
       <div className="ca-joint-rows">

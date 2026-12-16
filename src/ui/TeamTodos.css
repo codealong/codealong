@@ -11,7 +11,7 @@
   min-height: 0;
   flex: 1;
 }
-.ca-joint-list { flex-grow: 1.16; }
+.ca-joint-list { flex-grow: 1.16; container: todo-list / inline-size; }
 .ca-joint-details { border-left: 1px solid var(--line); }
 .ca-joint-bar, .ca-joint-add, .ca-joint-item, .ca-joint-item > button {
   display: flex;
@@ -31,6 +31,20 @@
 .ca-joint-add { flex-wrap: wrap; }
 .ca-joint-add input:not([type="checkbox"]) { flex: 1; border: 0; padding-inline: 0; }
 .ca-joint-add select, .ca-joint-bar select { max-width: 38%; }
+/* Both lists keep the same switch at the end of their toolbar. Only the
+   filters move down when the detail pane leaves too little room. */
+.ca-todo-scope { flex: none; margin-left: auto; }
+.ca-joint-bar:has(> .ca-todo-scope) { min-height: 0; padding-block: 3px; }
+.ca-joint-bar:has(> .ca-todo-scope) select { flex: 0 1 112px; }
+@container todo-list (max-width: 507px) {
+  .ca-joint-bar:has(> .ca-todo-scope) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ca-joint-bar:has(> .ca-todo-scope) .ca-btn { justify-self: start; }
+  .ca-joint-bar:has(> .ca-todo-scope) select { grid-row: 2; max-width: 100%; }
+  .ca-joint-bar:has(> .ca-todo-scope) select:only-of-type { grid-column: 1 / -1; }
+}
 .ca-joint-rows, .ca-joint-content { flex: 1; overflow: auto; min-height: 0; }
 .ca-joint-rows .ca-label {
   padding: var(--space-4) var(--space-3) var(--space-1);
