@@ -1246,7 +1246,7 @@ fn build_supervisor(continuer: Arc<Mutex<reconnect::Continuer>>, reviewer: Arc<M
     supervisor.add(AgentMoveAutomation(None));
     supervisor.add(OutboxAutomation(None));
     supervisor.add(WakeAskAutomation(None));
-    supervisor.add(HeldQueueAutomation);
+    supervisor.add(HeldQueueAutomation(Arc::new(Mutex::new(acp::Waited::new()))));
     supervisor
 }
 
@@ -1538,16 +1538,37 @@ impl automate::Automation for WakeAskAutomation {
     }
 }
 
-/// What waited for a hosted session's turn goes into it while its adapter holds that turn open
-/// only for its background agents (`acp::steer_held_queues`).
-struct HeldQueueAutomation;
+/// What waited for a hosted session's turn goes into it: while its adapter holds that turn open
+/// only for its background agents (`acp::steer_held_queues`), and once a message from Codealong
+/// or another agent has waited five minutes for a turn still running (`acp::Waited`), looked at
+/// again then though no board comes.
+struct HeldQueueAutomation(Arc<Mutex<acp::Waited>>);
 impl automate::Automation for HeldQueueAutomation {
     fn name(&self) -> &'static str {
         "held-queue"
     }
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
-        let engine = engine.clone();
-        crate::acp::steer_held_queues(board, move |went| engine.went(crate::engine::Trouble::HeldQueue, went));
+        let report = {
+            let engine = engine.clone();
+            move |went| engine.went(crate::engine::Trouble::HeldQueue, went)
+        };
+        acp::steer_held_queues(board, report.clone());
+        let turns = acp::waited_turns(board);
+        let (due, wake) = {
+            let mut w = lock_automation(&self.0, self.name())?;
+            (w.on_turns(&turns, board.rev, board.generated_at), w.wake())
+        };
+        acp::steer_waited(due, &self.0, report.clone());
+        if let Some(at) = wake {
+            let (engine, waited) = (engine.clone(), self.0.clone());
+            automate::spawn_wake_loop("codealong-waited-wake", at, move |at| {
+                let board = engine.board();
+                let turns = acp::waited_turns(&board);
+                let (due, next) = lock_wake(&waited, "held-queue", &engine)?.woke(at, &turns, board.rev, util::now_ms());
+                acp::steer_waited(due, &waited, report.clone());
+                next
+            });
+        }
         Ok(())
     }
 }

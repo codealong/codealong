@@ -3792,28 +3792,29 @@ Commands:
               typed into their terminal or sent to the Codex app, and one taking a turn
               there reads it at its next step, as a Claude Code session does. OpenCode
               sessions get it posted to their service, and sessions Codealong runs get
-              it from Codealong, queued while they work. Antigravity's command line
-              (`agy`) and Cursor's command line (`cursor-agent`) get it typed into their
-              terminal (`agy` holds one that comes while it works until its turn ends
-              under its `Queued Messages` setting). One waiting on its user to answer a
-              prompt gets it once they have: Codealong holds it until then, in the order
-              sent, for up to a day, the answer says it's held (don't send it again),
-              and your session is told if it can't be sent. Nothing is sent to a
-              conversation in the Antigravity or Cursor apps, which take no prompts from
-              outside. One that isn't running (`status` stopped, `live` false) Codealong
-              resumes out of sight with the message, telling it it had stopped, and the
-              answer says so: it takes a while to start, and spends its account's usage.
-              Its user can turn that off (`[sessions] resume_for_any_session`), and with
-              only `resume_for_sessions_it_started` on it's done just for the session
-              that started yours and the ones yours started (`codealong start`), or for
-              a bot's own session whose user lets it wake sessions (`bot edit
-              --may-wake`, which also has sessions that skip permission prompts take its
-              messages without asking). When automatic resuming is off (or the target
-              skips permission prompts where your session doesn't), Codealong's server
-              holds the message for up to a day and puts a Resume & send confirmation on
-              the target session for its user to approve or decline (the answer says
-              it's held; don't send it again). Archived sessions are never resumed or
-              held
+              it from Codealong, queued while they work and put into a turn still
+              running once it has waited five minutes, where their agent takes that.
+              Antigravity's command line (`agy`) and Cursor's command line
+              (`cursor-agent`) get it typed into their terminal (`agy` holds one that
+              comes while it works until its turn ends under its `Queued Messages`
+              setting). One waiting on its user to answer a prompt gets it once they
+              have: Codealong holds it until then, in the order sent, for up to a day,
+              the answer says it's held (don't send it again), and your session is told
+              if it can't be sent. Nothing is sent to a conversation in the Antigravity
+              or Cursor apps, which take no prompts from outside. One that isn't running
+              (`status` stopped, `live` false) Codealong resumes out of sight with the
+              message, telling it it had stopped, and the answer says so: it takes a
+              while to start, and spends its account's usage. Its user can turn that off
+              (`[sessions] resume_for_any_session`), and with only
+              `resume_for_sessions_it_started` on it's done just for the session that
+              started yours and the ones yours started (`codealong start`), or for a
+              bot's own session whose user lets it wake sessions (`bot edit --may-wake`,
+              which also has sessions that skip permission prompts take its messages
+              without asking). When automatic resuming is off (or the target skips
+              permission prompts where your session doesn't), Codealong's server holds
+              the message for up to a day and puts a Resume & send confirmation on the
+              target session for its user to approve or decline (the answer says it's
+              held; don't send it again). Archived sessions are never resumed or held
   pending     What a session waits on its user for, when Codealong can see it
               (`pending`): the tool call it asks to run (`id`, which `session answer`
               names; `label`, the call in a line; `input`, all of it; `cannot`, why
@@ -4097,16 +4098,17 @@ first (a Claude app session can't, so nothing is sent). Codex sessions get it as
 prompt, typed into their terminal or sent to the Codex app, and one taking a turn there
 reads it at its next step, as a Claude Code session does. OpenCode sessions get it
 posted to their service, and sessions Codealong runs get it from Codealong, queued while
-they work. Antigravity's command line (`agy`) and Cursor's command line (`cursor-agent`)
-get it typed into their terminal (`agy` holds one that comes while it works until its
-turn ends under its `Queued Messages` setting). One waiting on its user to answer a
-prompt gets it once they have: Codealong holds it until then, in the order sent, for up
-to a day, the answer says it's held (don't send it again), and your session is told if
-it can't be sent. Nothing is sent to a conversation in the Antigravity or Cursor apps,
-which take no prompts from outside. One that isn't running (`status` stopped, `live`
-false) Codealong resumes out of sight with the message, telling it it had stopped, and
-the answer says so: it takes a while to start, and spends its account's usage. Its user
-can turn that off (`[sessions] resume_for_any_session`), and with only
+they work and put into a turn still running once it has waited five minutes, where their
+agent takes that. Antigravity's command line (`agy`) and Cursor's command line
+(`cursor-agent`) get it typed into their terminal (`agy` holds one that comes while it
+works until its turn ends under its `Queued Messages` setting). One waiting on its user
+to answer a prompt gets it once they have: Codealong holds it until then, in the order
+sent, for up to a day, the answer says it's held (don't send it again), and your session
+is told if it can't be sent. Nothing is sent to a conversation in the Antigravity or
+Cursor apps, which take no prompts from outside. One that isn't running (`status`
+stopped, `live` false) Codealong resumes out of sight with the message, telling it it
+had stopped, and the answer says so: it takes a while to start, and spends its account's
+usage. Its user can turn that off (`[sessions] resume_for_any_session`), and with only
 `resume_for_sessions_it_started` on it's done just for the session that started yours
 and the ones yours started (`codealong start`), or for a bot's own session whose user
 lets it wake sessions (`bot edit --may-wake`, which also has sessions that skip
@@ -4150,12 +4152,14 @@ Options:
       --now
           Put it into the turn the session is taking, as Send now does in Codealong.
           Without it, a session at work takes it where its way in puts it: a session
-          Codealong runs, and Antigravity's `agy`, hold it till the turn ends; Claude
-          Code and the Codex app may take it at their next step. For what changes what
-          it should be doing now (a constraint it's about to run into, a correction, a
-          stop), not news or its next task. Where its way in can't take it mid-turn, it
-          waits for the turn to end as any send does, and the answer says where it went;
-          a bot (`bot:<slug>`) takes its messages only once its session's turn ends
+          Codealong runs holds it till the turn ends, or five minutes into a longer one
+          where its agent takes it mid-turn, and Antigravity's `agy` till the turn ends;
+          Claude Code and the Codex app may take it at their next step. For what changes
+          what it should be doing now (a constraint it's about to run into, a
+          correction, a stop), not news or its next task. Where its way in can't take it
+          mid-turn, it waits for the turn to end as any send does, and the answer says
+          where it went; a bot (`bot:<slug>`) takes its messages only once its session's
+          turn ends
 
   -h, --help
           Print help

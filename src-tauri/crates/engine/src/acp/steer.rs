@@ -15,6 +15,11 @@
 //! `agy acp`), because older `claude-agent-acp` (e.g. v0.63.0) and `codex-acp` (e.g. v1.13.1) drop
 //! `_meta` and start an untracked detached turn if the active turn ended before injection. `steer`
 //! remains available for Codex async-aside answers (`actions/aside.rs`).
+//!
+//! Besides your Send now, what waited goes in by the same path (`steer_waiting`): into a turn
+//! its adapter holds open only for background agents (`steer_held_queues`), and once a message
+//! from Codealong or another agent has waited `LONG_WAIT_MS` for a turn still running
+//! (`steer/waited.rs`).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -469,6 +474,9 @@ pub(super) fn persist_timed_out_rollbacks(sync: &super::remember::SyncGuard, pic
 
 mod prompt;
 mod recovery;
+mod waited;
+
+pub use waited::{steer_waited, turns as waited_turns, Waited};
 
 pub(super) use prompt::{
     flush_steer_recovery, merge_snapshot_returned, notify_superseded, snapshot_has_returned, snapshot_recovery, snapshot_recovery_chain_returned, take_superseded_held, visit_recovery_chain,
@@ -678,7 +686,7 @@ pub(super) fn takes_into_turn(ag: &Agent) -> bool {
     steer_mode(ag, true) == Some(SteerMode::Extension)
 }
 
-fn can_steer_hosted(h: &Hosted, ag: Option<&Agent>, require_prompt_required: bool) -> bool {
+pub(super) fn can_steer_hosted(h: &Hosted, ag: Option<&Agent>, require_prompt_required: bool) -> bool {
     let Some(mode) = ag.filter(|a| !a.client.is_closed()).and_then(|a| steer_mode(a, require_prompt_required)) else {
         return false;
     };

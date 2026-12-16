@@ -1225,9 +1225,16 @@ ahead of Codealong's own messages and other agents', in the order you sent them;
 review of a PR takes the place of an older one still waiting, and Codealong's messages waiting one
 after another go in one turn together, each still its own line to edit or remove. In a Claude Code, Codex or Antigravity session it runs, each has Send now (the bolt) too, which puts just that one into the
 running turn and leaves the rest waiting; an OpenCode session's wait for the turn to end.
+There, a long turn doesn't keep Codealong's messages and other agents' from its agent until it ends:
+once one of them has waited five minutes and the turn is still running, all of theirs that wait go
+into it, oldest first, each as Send now would put it in, and the next that comes waits its own five
+minutes. Yours wait for the turn's end however long it runs, since you queued them and can send
+them now yourself, as does one a model or effort you picked for after the turn goes before. None
+goes while the session waits on you to allow a call or answer a question, and one its agent won't
+take into the turn waits for the turn's end.
 In a Claude Code or Codex session it runs, denying a call the agent asks to make sends yours into the turn
 too, in the order you sent them, since the agent carries on with that turn and would otherwise try
-something else with them unread; Codealong's and other agents' still wait for the turn to end. When it waits
+something else with them unread; Codealong's and other agents' wait on as before. When it waits
 on you for another call too, they go once you've answered that, and after a model or effort you picked
 meanwhile they wait for the turn to end. Denying a plan or declining its questions sends none.
 A Claude Code session whose turn has ended, leaving agents it started running in the background,

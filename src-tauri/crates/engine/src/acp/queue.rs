@@ -1,7 +1,9 @@
 //! Queued follow-up prompts for sessions Codealong runs over ACP (`Hosted::queue`).
 //!
-//! Prompts sent while a turn runs wait until the current `session/prompt` ends, with three rules
-//! to keep automated backlogs from drowning a session:
+//! Prompts sent while a turn runs wait until the current `session/prompt` ends, unless sent in
+//! with Send now (`acp/steer.rs`), or from Codealong or another agent and the turn is still
+//! running once they've waited `LONG_WAIT_MS` (`acp/steer/waited.rs`), with three rules to keep
+//! automated backlogs from drowning a session:
 //! - User-authored prompts stay FIFO among themselves and sit ahead of automated Codealong/agent
 //!   messages so a user reply isn't buried behind a review backlog.
 //! - A newer Codealong message that is the latest word on something supersedes an older queued
