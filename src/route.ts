@@ -207,13 +207,16 @@ export function todoLaneFor(lane: Lane, lanes: Lane[]): Lane {
  * repo has no reusable worktree at all.
  *
  * A session on another of your machines (`machines`; route.rs offers a connected machine's) is
- * suggested as one here is: sent to, or shown in Codealong. New work starts on this one.
+ * suggested as one here is: sent to, or shown in Codealong, which is all it is when its machine
+ * doesn't take what's sent from here (`sends`: remote control off there, devices.ts
+ * `replyUnavailable`). New work starts on this one.
  */
 export function suggestions(
   route: Route,
   board: Board,
   isolatesIn: readonly string[] | ((lane: Lane) => readonly string[]) = [],
   machines: Lane[] = [],
+  sends: (s: Session) => boolean = () => true,
 ): Suggestion[] {
   const prob = (a: string) => route.actions.find(([x]) => x === a)?.[1] ?? 0;
   const laneOf = (pick: RoutePick | undefined) => (pick ? (board.lanes.find((l) => l.id === pick.id) ?? null) : null);
@@ -227,7 +230,7 @@ export function suggestions(
 
   const toSession = (pick: RoutePick | undefined, p: number, find: boolean): Suggestion | null => {
     const found = pick && findSession(board, pick.id, machines);
-    return found ? toSessionSuggestion(found.lane, found.session, p, find) : null;
+    return found ? toSessionSuggestion(found.lane, found.session, p, find || !sends(found.session)) : null;
   };
   const [s1, s2] = route.sessions;
   const [l1] = route.lanes;

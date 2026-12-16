@@ -284,6 +284,11 @@ describe('suggestions', () => {
     // Without their worktrees, a pick there is skipped, and new work here is all that's left.
     expect(suggestions(r, b).map((s) => s.key)).toEqual(['start:/api']);
     expect(duplicateOf(route({ duplicate: { id: '@abc:s:deploy', p: 0.7 } }), b, [there])?.lane.id).toBe('@abc:/api');
+    // A machine that doesn't let this one act on its sessions (remote control off there) has its
+    // session shown, not sent to, and the same pick opened twice is one row.
+    const shown = suggestions({ ...r, repos: [{ id: 'P//api', p: 0.8 }] }, b, [], [there], (s) => !s.key.startsWith('@abc:'));
+    expect(shown.map((s) => s.key)).toEqual(['open:@abc:s:deploy', 'open:@abc:s:asks', 'start:/api']);
+    expect(suggestionWords(shown[0], { now: fx.NOW, text: 'x', account: null, onModel: '', place: null, makesWorktree: false, terminal: 'Ghostty', behind: false, duplicate: null }).title).toBe('Open “@abc:s:deploy”');
   });
 });
 
