@@ -7,7 +7,7 @@ import { deviceLabel } from '../../devices';
 import { middleTruncate } from '../../format';
 import { HARNESS_WORD, sessionPlace } from '../../harness';
 import { archivedShows, branchLabel } from '../../lanes';
-import { chipWord, reviewMark } from '../../prStatus';
+import { chipShade, chipWord, reviewMark } from '../../prStatus';
 import { repoChipParts, worktreeChipParts } from '../../rowSignal';
 import type { GitInfo, Lane, Pr, PrItem, Session } from '../../types';
 import { ProjectIcon, ProjectPrefix, ProjectShown, useProjectAvatar } from '../ProjectSaid';
@@ -265,7 +265,7 @@ export function RepoChip({ repo, slug, project, onShowOnly }: { repo: string; sl
  *  stands, as the PR's header leads with it (`chipWord`: Ready to merge, Review requested…). An
  *  approval of an earlier commit is marked beside the words too, which say what GitHub says; the
  *  board's PR (`PrItem`) also says what's asked of you and of others. */
-export function PrChip({ pr, compact = false, titled = true, onMenu, onShow, onOpen, inRow = false }: { pr: Pr & Partial<Pick<PrItem, 'reviewRequested' | 'reviewersAsked' | 'requestedBy' | 'snoozedUntil' | 'autoReview' | 'base' | 'headOid'>>; compact?: boolean; titled?: boolean; onMenu?: () => void; onShow?: () => void; onOpen?: () => void; inRow?: boolean }) {
+export function PrChip({ pr, compact = false, titled = true, onMenu, onShow, onOpen, inRow = false }: { pr: Pr & Partial<Pick<PrItem, 'reviewRequested' | 'reviewersAsked' | 'requestedBy' | 'snoozedUntil' | 'autoReview' | 'base' | 'headOid' | 'deploy'>>; compact?: boolean; titled?: boolean; onMenu?: () => void; onShow?: () => void; onOpen?: () => void; inRow?: boolean }) {
   const c = pr.checks;
   const open = pr.state !== 'merged' && pr.state !== 'closed';
   const word = chipWord(pr);
@@ -274,7 +274,7 @@ export function PrChip({ pr, compact = false, titled = true, onMenu, onShow, onO
   const found = reviewMark(pr);
   const mark = found && (compact || found.key === 'asked' || found.key === 'agent' || found.key === 'stale') ? found : null;
   return (
-    <Chip kind="pr" className={`ca-pr--${pr.state}`} title={titled ? title : undefined} does={onShow ? 'show it in the main window' : 'open it on GitHub'} act={onShow ?? onOpen} twice={twice} inRow={inRow} onMenu={onMenu}>
+    <Chip kind="pr" className={`ca-pr--${chipShade(pr)}`} title={titled ? title : undefined} does={onShow ? 'show it in the main window' : 'open it on GitHub'} act={onShow ?? onOpen} twice={twice} inRow={inRow} onMenu={onMenu}>
       <Icon name={PR_ICON[pr.state]} size={12} stroke={1.75} />
       {/* One run of text, so the word sits on the number's baseline: as two pieces of the chip,
           each centered on its own, a zoomed page put the sans word a pixel below the mono. */}

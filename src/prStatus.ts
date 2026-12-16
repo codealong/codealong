@@ -370,6 +370,14 @@ export function chipWord(pr: PrFacts): string {
   return first.text;
 }
 
+/** What a PR's chip is colored by (chips.css `.ca-pr--*`): its state, or once it's merged, a
+ *  deploy that went live (green) or failed (red), as its pill is (`mergedPill`). */
+export function chipShade(pr: Pick<PrFacts, 'state' | 'deploy'>): string {
+  if (pr.state === 'merged' && pr.deploy?.state === 'deployed') return 'deployed';
+  if (pr.state === 'merged' && pr.deploy?.state === 'failed') return 'deploy-failed';
+  return pr.state;
+}
+
 /** Why a PR is your move, if it is: your review is asked for, or it's yours and GitHub would
  *  merge it, or its checks fail, or it's held up by something you can fix. It marks the PR's row
  *  and puts it under Review requested, Ready to merge or Needs work, sorted by status (PrsView.tsx
