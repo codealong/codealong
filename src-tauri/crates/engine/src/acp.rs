@@ -65,7 +65,7 @@ pub use permissions::{answer, answer_form, form_instance, pending};
 use permissions::{on_form, on_permission, on_withdrawn, reply_to_instance, Permission};
 #[cfg(test)]
 use permissions::{offered, pending_of, pick, Offered, PLAN};
-pub use queue::{ack_returned, drop_stale_reviews, glance as glance_batched, mark_bot_voice, parse_batch_items as batched, queued_review_refs, unqueue, BotVoiceMark, QueueAuthor};
+pub use queue::{ack_returned, drop_stale_reviews, glance as glance_batched, mark_bot_voice, parse_batch_items as batched, queued_review_refs, unqueue, unread, BotVoiceMark, QueueAuthor};
 #[cfg(test)]
 pub(crate) use queue::format_batch;
 use queue::HeldPrompt;
@@ -1470,7 +1470,7 @@ fn abandon_with(key: &str, turn: &Claim, was: (i64, Option<String>, Option<i64>,
                     h.cut_off_shown = was_shown;
                 }
             }
-            let (had, returned) = queue::return_all(h);
+            let (had, returned) = queue::return_all(h, queue::unread::Ended::Failed);
             if had {
                 queue_changed = true;
                 let tail = if returned { "What was sent while it was being picked up wasn't sent and was put back in the reply box." } else { "What was sent while it was being picked up wasn't sent either." };

@@ -18,9 +18,10 @@
 //! inference. Queued prompts are persisted in `hosted.json` across server crashes
 //! (`remember::try_note_queue` / `note_queue`), and user prompts are returned to the reply box
 //! (`Hosted::returned` -> `Session::returned_queued`) when a turn is stopped or fails instead of
-//! being silently discarded. A prompt claimed for the next turn stays in `Hosted::starting_prompt`
-//! (and on disk in `hosted.json`) until `session/prompt` is actually written, so a Stop or crash
-//! during `ready_model` still recovers it.
+//! being silently discarded. Codealong's own messages are dropped then; another agent's are too,
+//! and the agent that sent them is told (`unread`). A prompt claimed for the next turn stays in
+//! `Hosted::starting_prompt` (and on disk in `hosted.json`) until `session/prompt` is actually
+//! written, so a Stop or crash during `ready_model` still recovers it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -37,6 +38,9 @@ use super::{notify, release, state, Change, Claim, Hosted, State, HANDING_OVER};
 use crate::harness::Unqueued;
 use crate::model::{QueuedMessage, Session};
 use crate::util::now_ms;
+
+pub mod unread;
+use unread::Ended;
 
 /// Queued prompt claimed for the next turn while `ready_model` / `start_request_if` runs.
 /// Stays owned by `claim` so `cancel_begin` / `let_go` only drain it before `Claim::send()` wins;
@@ -974,7 +978,7 @@ pub(super) enum UnwrittenDisposition {
 /// Returns `(queue_changed, should_wake_idle)` (`should_wake_idle` is meaningful for `Repark`).
 pub(super) fn dispose_unwritten_prompt_locked(key: &str, h: &mut Hosted, disposition: UnwrittenDisposition) -> (bool, bool) {
     match disposition {
-        UnwrittenDisposition::ReturnAll => (return_all(h).0, false),
+        UnwrittenDisposition::ReturnAll => (return_all(h, Ended::Stopped).0, false),
         UnwrittenDisposition::RestoreOnly => (restore_unwritten_prompt_locked(h), false),
         UnwrittenDisposition::Repark => repark_starting_locked(key, h),
     }
@@ -1263,6 +1267,8 @@ pub(super) fn resolve_starting_failed(key: &str, turn: &Claim) {
             let Some(mut sp) = h.starting_prompt.take() else { return false };
             if is_user(&sp.msg) {
                 h.returned.push(sp.msg.into_wire());
+            } else {
+                unread::note(h, [&sp.msg], Ended::Failed);
             }
             h.returned.append(&mut sp.deferred_returned);
             true
@@ -1415,8 +1421,9 @@ pub(super) fn restore_relative(queue: &mut Vec<HeldPrompt>, msg: HeldPrompt, bef
 /// put them back in the reply box instead of discarding them. While `h.steering` (or post-handoff
 /// `h.steer_recovery` awaiting a replacement `session/prompt` result) is still unresolved, later
 /// user prompts wait in `deferred_returned` so Stop cannot expose them ahead of the steered prompt.
-/// Returns `(had_any, returned_any)`.
-pub(super) fn return_all(h: &mut Hosted) -> (bool, bool) {
+/// Other agents' messages are noted for their senders to be told the turn `ended` so
+/// (`unread::note`). Returns `(had_any, returned_any)`.
+pub(super) fn return_all(h: &mut Hosted, ended: Ended) -> (bool, bool) {
     if h.starting_prompt.is_some() || !h.priority_next.is_empty() || !h.queue.is_empty() {
         h.queue_gen = h.queue_gen.wrapping_add(1);
     }
@@ -1425,6 +1432,7 @@ pub(super) fn return_all(h: &mut Hosted) -> (bool, bool) {
     let starting = h.starting_prompt.take();
     let mut drained = std::mem::take(&mut h.priority_next);
     drained.append(&mut h.queue);
+    unread::note(h, starting.iter().map(|sp| &sp.msg).chain(&drained), ended);
     let mut rec_guard = if h.steering.is_none() {
         h.steer_recovery.as_ref().and_then(|(_, rec)| {
             let g = rec.lock().unwrap_or_else(|e| e.into_inner());
@@ -1459,13 +1467,14 @@ pub(super) fn return_all(h: &mut Hosted) -> (bool, bool) {
 /// already ran for `run_turn_loop` to resolve from the pipe write result. While a claim-owned
 /// `starting_prompt`, in-flight `steering`, or post-handoff `steer_recovery` is still unresolved,
 /// drained user prompts wait in `deferred_returned` so windows cannot expose or acknowledge them
-/// ahead of the earlier prompt.
+/// ahead of the earlier prompt. It's a Stop's: other agents' messages are noted as stopped.
 pub(super) fn return_waiting(h: &mut Hosted) -> (bool, bool) {
     let mut drained = std::mem::take(&mut h.priority_next);
     drained.append(&mut h.queue);
     if !drained.is_empty() {
         h.queue_gen = h.queue_gen.wrapping_add(1);
     }
+    unread::note(h, &drained, Ended::Stopped);
     if let Some(sc) = h.steering.as_mut() {
         return_from(&mut sc.deferred_returned, drained)
     } else if let Some((_, rec)) = h.steer_recovery.as_ref() {
@@ -1488,12 +1497,12 @@ pub(super) fn return_waiting(h: &mut Hosted) -> (bool, bool) {
 
 /// Drains any unwritten `starting_prompt`, `priority_next`, and `h.queue` on a failed turn (`Err`,
 /// `refusal`, or `max_tokens`), moving user-authored prompts into `h.returned` and appending a note
-/// to `h.error`. Returns whether the queue changed.
+/// to `h.error`. Returns whether the queue changed. A turn stopped (`cancelled`) has no error.
 pub(super) fn return_on_error(h: &mut Hosted) -> bool {
     if h.starting_prompt.is_none() && h.priority_next.is_empty() && h.queue.is_empty() {
         return false;
     }
-    let (_, returned) = return_all(h);
+    let (_, returned) = return_all(h, if h.error.is_some() { Ended::Failed } else { Ended::Stopped });
     if let Some(e) = h.error.as_mut() {
         e.push_str(if returned {
             " What was sent while it ran wasn't sent and was put back in the reply box."
@@ -1851,7 +1860,7 @@ mod tests {
         enqueue(&mut h, "This message is from another agent, “Helper” (claude on claude, session claude:claude:h), sent with `codealong session send`; it isn't from your user.\n\nDone.".into(), Some(QueueAuthor::Agent));
         let user2 = enqueue(&mut h, "Also check tests.".into(), Some(QueueAuthor::User));
 
-        let (had, returned) = return_all(&mut h);
+        let (had, returned) = return_all(&mut h, Ended::Stopped);
         assert!(had && returned);
         assert!(h.starting_prompt.is_none());
         assert!(h.queue.is_empty());
@@ -2023,7 +2032,7 @@ mod tests {
         // Stop/error returns user-authored prompts (both claimed `starting_prompt` and queued)
         // even when their text still starts with Codealong's byline.
         let edited2 = enqueue(&mut h, edited_text.clone(), Some(QueueAuthor::User));
-        let (_, returned_any) = return_all(&mut h);
+        let (_, returned_any) = return_all(&mut h, Ended::Stopped);
         assert!(returned_any);
         assert_eq!(h.returned, vec![edited, edited2]);
     }
@@ -2263,7 +2272,7 @@ mod tests {
             queue: vec![c.clone()],
             ..Default::default()
         };
-        let (had, ret) = return_all(&mut h);
+        let (had, ret) = return_all(&mut h, Ended::Stopped);
         assert!(had && ret);
         assert!(h.starting_prompt.is_none() && h.queue.is_empty());
         assert_eq!(h.returned, vec![a.into_wire(), b, c.into_wire()]);

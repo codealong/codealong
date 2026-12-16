@@ -326,7 +326,16 @@ pub fn start() -> Result<Ctx, String> {
     {
         let (engine, watchers) = (engine.clone(), peers.clone());
         acp::init(move |change| match change {
-            acp::Change::Board => engine.hosted_changed(),
+            acp::Change::Board => {
+                engine.hosted_changed();
+                // Other agents' messages a stopped or failed turn dropped unread: their senders
+                // are told, off this thread, which may hold the queue's locks.
+                let dropped = acp::unread::take();
+                if !dropped.is_empty() {
+                    let engine = engine.clone();
+                    std::thread::spawn(move || acp::unread::tell(&engine, dropped));
+                }
+            }
             acp::Change::Stream(s) => {
                 // Linked devices watching the session get it too (a phone showing it).
                 watchers.stream(s.clone());
