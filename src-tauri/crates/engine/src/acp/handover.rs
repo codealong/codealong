@@ -38,6 +38,7 @@ pub(super) use recovered::{
 };
 
 use super::{hear, note_queue, note_turn, notify, package_stamp, queue, resume_turn, state, stopped, sync_turn, Agent, Change, Claim, HeldPrompt, Hosted, Permission, State, TurnMark, HANDING_OVER};
+use super::queue::unread::{self, Ended};
 use crate::model::{Harness, QueuedMessage};
 use crate::os::procs::Fd;
 use crate::rpc;
@@ -1200,6 +1201,7 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, o
             let mut restored_effort = None;
             let mut restored_dispatch_idle = false;
             let (mut queue, mut pnext, cut_off, not_cut_off, unflushed_pause, sync_item) = if let Some((cancel_id, at)) = s.unflushed_pause {
+                unread::note_key(&key, s.starting_prompt.iter().chain(&priority_next).chain(&handed_queue), Ended::Stopped);
                 if let Some(p) = prev {
                     if !s.queue_dirty {
                         merge_returned(&mut returned, p.returned);
@@ -1229,7 +1231,7 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, o
                             merge_returned(&mut returned, p.returned);
                         }
                     }
-                    queue::return_from(&mut returned, all_q);
+                    unread::return_from_key(&key, &mut returned, all_q, Ended::handed_over(s.cancelled));
                     let pause_at = s.not_cut_off.map_or(now, |w| w.max(now));
                     let cancel_id = if s.cancelled { s.note_seq.max(s.since) } else { s.since };
                     (
@@ -1241,6 +1243,7 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, o
                         Some(UnreusedSync::Pause(key.clone(), cancel_id, pause_at, remembered)),
                     )
                 } else {
+                    unread::note_key(&key, &s.starting_prompt, Ended::Restarted);
                     if let Some(sp) = s.starting_prompt.filter(queue::is_user) {
                         merge_returned(&mut returned, vec![sp.into_wire()]);
                     }
@@ -1261,7 +1264,7 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, o
                         let mut all_q = Vec::new();
                         all_q.append(&mut priority_next);
                         all_q.append(&mut handed_queue);
-                        queue::return_from(&mut returned, all_q);
+                        unread::return_from_key(&key, &mut returned, all_q, Ended::Stopped);
                         let sync_item = (s.queue_dirty || !returned.is_empty()).then(|| UnreusedSync::Queue(key.clone(), remembered));
                         (Vec::new(), Vec::new(), None, prev_not_cut, None, sync_item)
                     } else if terminated {
@@ -1277,7 +1280,7 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, o
                         let mut all_q = Vec::new();
                         all_q.append(&mut priority_next);
                         all_q.append(&mut handed_queue);
-                        queue::return_from(&mut returned, all_q);
+                        unread::return_from_key(&key, &mut returned, all_q, Ended::Failed);
                         let block_at = prev_not_cut.unwrap_or(0).max(s.not_cut_off.unwrap_or(0)).max(now).max(s.since).max(s.note_seq);
                         let block_id = (s.note_seq.max(s.since).max(prev_seq).max(prev_cut.unwrap_or(0)) + 1).max(block_at);
                         error = Some("Its previous agent is still running; couldn't stop it to recover.".into());
@@ -1357,7 +1360,7 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, o
                     }
                     all_q.append(&mut priority_next);
                     all_q.append(&mut handed_queue);
-                    queue::return_from(&mut returned, all_q);
+                    unread::return_from_key(&key, &mut returned, all_q, Ended::Restarted);
                 }
                 let sync_item = if let Some((cancel_id, at)) = turn.pending_pause {
                     Some(UnreusedSync::Pause(key.clone(), cancel_id, at, remembered))
@@ -1745,7 +1748,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                             super::steer::merge_snapshot_returned(rec, &mut base_returned);
                         }
                         let (queue, returned) = if suppressed {
-                            queue::return_from(&mut base_returned, all_queued);
+                            unread::return_from_key(&s.key, &mut base_returned, all_queued, Ended::handed_over(s.cancelled));
                             (Vec::new(), base_returned)
                         } else {
                             (all_queued, base_returned)
@@ -2018,6 +2021,94 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         false
+    }
+
+    /// A handed-over session of the account in `dir`, with what waits for it.
+    fn handed_session(dir: &std::path::Path, key: &str, running: bool, queue: Vec<HeldPrompt>) -> HandedSession {
+        let id = key.rsplit(':').next().unwrap_or_default().to_string();
+        HandedSession {
+            key: key.into(),
+            id,
+            cwd: "/w".into(),
+            loaded: true,
+            held: true,
+            running,
+            autonomous_busy: false,
+            background_waiting: false,
+            autonomous_at: 0,
+            prompt_id: running.then_some(1),
+            since: 1000,
+            note_seq: 1000,
+            permissions: Vec::new(),
+            queued_items: queue.clone(),
+            queue,
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            starting_prompt: None,
+            returned: Vec::new(),
+            pending_model: None,
+            pending_effort: None,
+            pending_switch_order: (0, 0),
+            text: String::new(),
+            tool: None,
+            error: None,
+            options: Value::Null,
+            no_model: None,
+            remembered: true,
+            remembered_file: Some(dir.join("hosted.json")),
+            cut_off: None,
+            not_cut_off: None,
+            cancelled: false,
+            steer_recovery: None,
+            unflushed_pause: None,
+            queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
+            after_prompt_switch: None,
+            out_of_turn_permissions: Vec::new(),
+            close_after_turn: false,
+        }
+    }
+
+    #[test]
+    fn a_hand_over_whose_turn_doesnt_go_on_tells_the_agents_whose_messages_it_drops() {
+        use queue::unread::{dropped_for, from_agent};
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let dir = crate::store::test_dir("unread-handover");
+        let agent = |from: &str| queue::make_as(from_agent(from, "Approve the northwind plan?"), Some(queue::QueueAuthor::Agent));
+        let yours = queue::make_as("Check the tests.".into(), Some(queue::QueueAuthor::User));
+        let acct = "test-unread-handover";
+        // A turn stopped just before the relaunch, whose adapter the new build couldn't take.
+        let stopped = format!("antigravity:{acct}:s-stopped");
+        let mut s = handed_session(&dir, &stopped, true, vec![agent("claude:work:helper"), yours.clone()]);
+        s.cancelled = true;
+        // One running that the new build couldn't stop to recover: what it had to start is
+        // dropped as the restart's, and what waited as its failing's.
+        let running = format!("antigravity:{acct}:s-running");
+        let mut r = handed_session(&dir, &running, true, vec![agent("codex:work:docs")]);
+        r.starting_prompt = Some(agent("claude:work:helper"));
+        // An idle one whose queue the new build couldn't keep.
+        let idle = format!("antigravity:{acct}:s-idle");
+        let i = handed_session(&dir, &idle, false, vec![agent("claude:work:helper")]);
+        // A Stop the old build hadn't written down yet, and one written down after the turn began.
+        let paused = format!("antigravity:{acct}:s-paused");
+        let mut p = handed_session(&dir, &paused, true, vec![agent("claude:work:helper")]);
+        p.unflushed_pause = Some((1500, 1500));
+        let written = format!("antigravity:{acct}:s-written");
+        let w = handed_session(&dir, &written, true, vec![agent("claude:work:helper")]);
+        state().sessions.insert(written.clone(), Hosted { account: acct.into(), id: "s-written".into(), not_cut_off: Some(5000), note_seq: 5000, ..Hosted::default() });
+        restore_unreused_sessions(acct, vec![s, r, i, p, w], false);
+        assert_eq!(state().sessions[&stopped].returned.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![yours.id.as_str()]);
+        assert_eq!(dropped_for(&stopped), vec![("claude:work:helper".to_string(), Ended::Stopped)]);
+        assert_eq!(dropped_for(&running), vec![("claude:work:helper".to_string(), Ended::Restarted), ("codex:work:docs".to_string(), Ended::Failed)]);
+        assert_eq!(dropped_for(&idle), vec![("claude:work:helper".to_string(), Ended::Restarted)]);
+        assert_eq!(dropped_for(&paused), vec![("claude:work:helper".to_string(), Ended::Stopped)]);
+        assert_eq!(dropped_for(&written), vec![("claude:work:helper".to_string(), Ended::Stopped)]);
+        for key in [&stopped, &running, &idle, &paused, &written] {
+            state().sessions.remove(key);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Handing over an ACP adapter with an active turn, a pending permission request, and a queued

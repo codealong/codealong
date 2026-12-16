@@ -901,7 +901,7 @@ fn detach_queue_disposition(key: &str, h: &mut Hosted, stopped_before_send: bool
     if keep_work {
         !h.queue.is_empty() || !h.priority_next.is_empty()
     } else {
-        queue::return_waiting(h).0
+        queue::return_waiting(h, queue::unread::Ended::Failed).0
     }
 }
 
@@ -965,6 +965,7 @@ fn let_go_session_with_turn(h: &mut Hosted, claim: DetachClaim, verified: bool, 
     queue_changed |= detach_queue_disposition(&claim.key, h, stopped_before_send, keep_work);
     if phase != Phase::PromptTurn && disposition == DetachDisposition::Suppress {
         if let Some(sc) = h.steering.take_if(|s| !s.written && !s.superseded) {
+            queue::unread::note(h, [&sc.msg], queue::unread::Ended::Failed);
             queue::return_from(&mut h.returned, vec![sc.msg]);
             merge_returned(&mut h.returned, sc.deferred_returned);
             h.queue_gen = h.queue_gen.wrapping_add(1);
@@ -1030,7 +1031,9 @@ fn live_has_recoverable_work(h: &Hosted, skipped_accounts: &HashSet<String>, act
 fn scrub_suppressed(q: &mut HandedRecoveredQueue) -> bool {
     let mut drained = std::mem::take(&mut q.priority_next);
     drained.append(&mut q.queue);
-    queue::return_from(&mut q.returned, drained);
+    // Another agent's message is noted for its sender, told by the next build (serve.rs
+    // `hand_over`).
+    queue::unread::return_from_key(&q.key, &mut q.returned, drained, queue::unread::Ended::Restarted);
     q.priority_next_ids.clear();
     q.dispatch_idle_priority = false;
     (q.pending_model, q.pending_effort, q.pending_switch_order, q.after_prompt_model_id, q.after_prompt_effort_id) = (None, None, (0, 0), None, None);
@@ -1399,7 +1402,7 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
                     }
                     let mut all_q = priority_next;
                     all_q.extend(queue);
-                    queue::return_from(&mut entry.returned, all_q);
+                    queue::unread::return_from_key(&key, &mut entry.returned, all_q, queue::unread::Ended::handed_over(entry.unflushed_pause.is_some()));
                     entry.queue.clear();
                     entry.priority_next.clear();
                     (entry.pending_model, entry.pending_effort, entry.succeeded_switch, entry.after_prompt_switch, entry.turn_switch_err) = (None, None, (None, None), None, None);
@@ -1703,6 +1706,7 @@ fn handle_cold_prompt_error(key: &str, account: &str, expected_cancel_gen: u64, 
             return;
         }
         let deferred = h.steering.take().map(|s| s.deferred_returned).unwrap_or_default();
+        queue::unread::note(h, [&msg], queue::unread::Ended::Failed);
         if queue::is_user(&msg) && !h.returned.iter().any(|m| m.id == msg.id) {
             h.returned.push(msg.into_wire());
         }
@@ -1757,4 +1761,51 @@ fn spawn_cold_worker(spec: LaunchSpec) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::acp::queue::unread::{dropped_for, from_agent, Ended};
+    use crate::acp::queue::QueueAuthor;
+
+    fn agent(from: &str, said: &str) -> HeldPrompt {
+        queue::make_as(from_agent(from, said), Some(QueueAuthor::Agent))
+    }
+
+    fn sorted(mut d: Vec<(String, Ended)>) -> Vec<(String, Ended)> {
+        d.sort_by(|a, b| a.0.cmp(&b.0));
+        d
+    }
+
+    #[test]
+    fn a_suppressed_queue_a_hand_over_drops_tells_its_senders() {
+        let yours = queue::make_as("Check the tests.".into(), Some(QueueAuthor::User));
+        let mut q = HandedRecoveredQueue { key: "claude:work:recovered-scrub".into(), queue: vec![agent("claude:work:helper", "Approve?"), yours.clone()], ..Default::default() };
+        scrub_suppressed(&mut q);
+        assert_eq!(q.returned.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![yours.id.as_str()]);
+        assert_eq!(dropped_for("claude:work:recovered-scrub"), vec![("claude:work:helper".to_string(), Ended::Restarted)]);
+    }
+
+    #[test]
+    fn an_adapter_let_go_under_a_turn_tells_the_senders_of_its_unsent_steer_and_queue() {
+        let mut h = Hosted { account: "work".into(), id: "recovered-let-go".into(), not_cut_off: Some(1), ..Hosted::default() };
+        queue::enqueue(&mut h, from_agent("codex:work:docs", "Docs done."), Some(QueueAuthor::Agent));
+        h.steering = Some(steer::SteerClaim::new(agent("claude:work:helper", "Deploy atlas?"), Vec::new(), Vec::new()));
+        let claim = DetachClaim { key: "claude:work:recovered-let-go".into(), turn: None, was_autonomous: false, phase: Phase::Idle };
+        let out = let_go_session_with_turn(&mut h, claim, true, false);
+        assert!(out.disposition == DetachDisposition::Suppress);
+        assert_eq!(sorted(dropped_for("recovered-let-go")), vec![("claude:work:helper".to_string(), Ended::Failed), ("codex:work:docs".to_string(), Ended::Failed)]);
+    }
+
+    #[test]
+    fn a_recovered_prompt_that_couldnt_go_after_a_restart_tells_its_sender() {
+        let key = "claude:test-recovered-cold:recovered-cold";
+        let msg = agent("claude:work:helper", "Deploy atlas?");
+        let steering = Some(steer::SteerClaim::new(msg.clone(), Vec::new(), Vec::new()));
+        state().sessions.insert(key.into(), Hosted { account: "test-recovered-cold".into(), id: "recovered-cold".into(), steering, ..Hosted::default() });
+        handle_cold_prompt_error(key, "test-recovered-cold", 0, 0, msg, anyhow::anyhow!("its adapter didn't start"));
+        state().sessions.remove(key);
+        assert_eq!(dropped_for("recovered-cold"), vec![("claude:work:helper".to_string(), Ended::Failed)]);
+    }
 }
