@@ -427,7 +427,10 @@ fn deciding(args: &Args) -> Result<(config::Config, Option<crate::decisions::Dec
 /// `codealong --snapshot --auto-snooze [how many] [--decider <name>]`: prints what auto-snooze
 /// picks for the newest active sessions on this Mac (15 unless given), and with `--decider` asks
 /// that decision model live for `snooze_for` and `waits_until` so the prompt wording can be
-/// calibrated against real sessions. Real with `--decider`: asks the provider.
+/// calibrated against real sessions. The same request is the session's whole read, so it prints
+/// that too (`read`, as the board would show it, and the model's `answers`), with how long it took
+/// or why it failed: two models' runs side by side compare every question a turn's read asks.
+/// Real with `--decider`: asks the provider.
 fn auto_snooze(args: &Args, rest: &[String]) -> Done {
     let n: usize = match rest.first().filter(|d| !d.starts_with("--")) {
         Some(d) => d.parse().map_err(|_| Stop::Usage)?,
@@ -452,14 +455,22 @@ fn auto_snooze(args: &Args, rest: &[String]) -> Done {
     for (lane, s) in rows {
         let mut s = s.clone();
         let mut model_probs: Option<Vec<(String, f64)>> = None;
+        let (mut answers, mut ms, mut error) = (None, None, None);
         if let Some(t) = &trial {
             if let Some((kind, _)) = crate::insights::ask(&s, now) {
                 if let Some(decider) = crate::decisions::of_session(&cfg, &board.lanes, lane, &s).filter(|d| d.is(&t.models[0])) {
                     let req = crate::insights::request_with_pr(&s, lane.pr.as_ref(), kind, decider.model(), None);
-                    if let Ok(answer) = crate::decisions::ask(crate::jev::Feature::Sessions, &decider, &req) {
-                        model_probs = Some(crate::jev::choice(&answer, "snooze_for"));
-                        let read = crate::insights::read(kind, &answer);
-                        s.insight = crate::insights::merged(Some(&read), crate::insights::landing_said(&s), None);
+                    let started = std::time::Instant::now();
+                    let asked = crate::decisions::ask(crate::jev::Feature::Sessions, &decider, &req);
+                    ms = Some(started.elapsed().as_millis() as u64);
+                    match asked {
+                        Ok(answer) => {
+                            model_probs = Some(crate::jev::choice(&answer, "snooze_for"));
+                            let read = crate::insights::read(kind, &answer);
+                            s.insight = crate::insights::merged(Some(&read), crate::insights::landing_said(&s), None);
+                            answers = Some(answer["answers"].clone());
+                        }
+                        Err(e) => error = Some(format!("{e:#}")),
                     }
                 }
             }
@@ -475,6 +486,10 @@ fn auto_snooze(args: &Args, rest: &[String]) -> Done {
             "snoozeFor": s.insight.as_ref().and_then(|i| i.snooze_for.as_deref()),
             "snoozeForP": s.insight.as_ref().and_then(|i| i.snooze_for_p),
             "probs": model_probs,
+            "read": s.insight,
+            "answers": answers,
+            "ms": ms,
+            "error": error,
             "auto": picked,
         }));
     }
