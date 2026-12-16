@@ -32,6 +32,18 @@
 //! waiting on you to answer a prompt isn't sent anything (what's typed would answer it), and is
 //! told once it isn't; a send that fails, or a PR whose news can't be read from GitHub, is tried
 //! again a little later, each time later than the last, a few times before it's given up on.
+//!
+//! A session Codealong runs holds what's sent while its turn runs until the turn ends
+//! (`send::waits_for_its_turn`), so each update sent to it then waited in its queue, saying where
+//! the PR stood when it was written: five about one PR piled up behind one long turn in half an
+//! hour, two of them saying checks failed that had passed on a rerun by the time they could be
+//! read (2026-12-15). Its news stays owed instead, and goes once the turn ends, as one message
+//! written then from the PR as it stands; if the turn is still running once the news has been
+//! owed `acp::LONG_WAIT_MS`, it goes into the turn as Send now puts a message (`Job::now`,
+//! `send::tell_now`), where its agent takes that, and is queued as before where it doesn't. Owed,
+//! it shows as no queued message. A session that takes a message at its next step (a terminal's)
+//! is told as it was. A failed check that passed, or runs again, before it's told is no news, as a
+//! conflict resolved by then isn't.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Mutex;
@@ -122,6 +134,10 @@ pub struct Job {
     /// When its session was last told the PR was approved, while that approval stands
     /// (`Nudger::approvals`): told again, it would start a turn that only says it knew.
     pub approval_told: Option<i64>,
+    /// Its session holds what's sent till its turn ends, and the news has waited
+    /// `acp::LONG_WAIT_MS` for that turn: it goes into the turn, as Send now puts a message
+    /// (`send::tell_now`).
+    pub now: bool,
 }
 
 /// What a nudge tells a session that isn't running, which it's resumed for: what asks for work,
@@ -289,6 +305,33 @@ struct Owed {
     last_owed_at: i64,
 }
 
+impl Owed {
+    /// Takes out of what's owed what the PR, as the board lists it now (`pr`), says is no news
+    /// any more: a conflict resolved before it could be told (its session waited on you or on its
+    /// turn, a send failed), though GitHub may not know again by the time it could be, and a check
+    /// that failed and has passed since, or runs again (`Checks::failing`). With nothing left,
+    /// the next update starts a batch of its own.
+    fn still_news(&mut self, conflicts: bool) {
+        self.why.conflicts &= conflicts;
+        self.why.failed.retain(|c| self.pr.checks.failing.contains(c));
+        if self.why == Why::default() {
+            (self.first_owed_at, self.last_owed_at) = (0, 0);
+        }
+    }
+
+    /// Whether what's owed to `session` waits for the turn it's taking, where what's sent would
+    /// only wait in its queue till then (`send::waits_for_its_turn`): until the time it has been
+    /// owed `acp::LONG_WAIT_MS` (Err), and from then on it goes into the turn (Ok(true)). Ok(false)
+    /// where it goes as any send does.
+    fn for_its_turn(&self, session: &Session, now: i64) -> Result<bool, i64> {
+        if !crate::send::waits_for_its_turn(session) {
+            return Ok(false);
+        }
+        let at = self.first_owed_at + crate::acp::LONG_WAIT_MS;
+        if now < at { Err(at) } else { Ok(true) }
+    }
+}
+
 /// What each PR on the board stood at when last seen, so each update is noticed once, as it
 /// happens, and what each session is still to be told.
 #[derive(Default)]
@@ -309,7 +352,8 @@ pub struct Nudger {
     /// window was told by that job, then again by the job for the update it made itself: a session
     /// was told the same comment twice a minute apart (2026-11-30). Kept while the PR is listed.
     read: HashMap<(String, String), i64>,
-    /// Follow-up wake timer for merge-settle and coalescing quiet windows (`wake`/`woke`).
+    /// Follow-up wake timer for merge-settle, coalescing quiet windows and news held for a
+    /// session's turn (`wake`/`woke`).
     wake: WakeTimer,
     /// Quiet window (ms) to coalesce rapid PR updates before sending (`filter::COALESCE_MS` in
     /// `new()`, 0 in `default()`).
@@ -356,14 +400,9 @@ impl Nudger {
             };
             let seen = Seen { on: pr.nudge, updated_at: pr.updated_at, state: pr.state, failed: pr.checks.failed > 0, conflicts, watched: pr.watched };
             seen_now.insert(key.clone(), seen);
-            for ((pr_key, _), owed) in self.owed.iter_mut() {
-                if *pr_key == key {
-                    owed.pr = pr.clone();
-                    // A conflict resolved before it could be told (its session waited on you, a
-                    // send failed) is no news, though GitHub may not know again by the time it
-                    // could be.
-                    owed.why.conflicts &= conflicts;
-                }
+            for (_, owed) in self.owed.iter_mut().filter(|((pr_key, _), _)| *pr_key == key) {
+                owed.pr = pr.clone();
+                owed.still_news(conflicts);
             }
             let Some(was) = was else { continue };
             // The board says the nudge only while a PR is open: one that just ended is still
@@ -497,6 +536,15 @@ impl Nudger {
                     continue;
                 }
             }
+            // A session that holds what's sent till its turn ends is told once it ends, from the
+            // PR as it stands then, or into the turn once the news has waited long enough.
+            let into_turn = match o.for_its_turn(session, now) {
+                Ok(into_turn) => into_turn,
+                Err(at) => {
+                    settle_wake = Some(settle_wake.map_or(at, |w| w.min(at)));
+                    continue;
+                }
+            };
             // Coalesce bursts of non-urgent PR updates (comments, check failures, conflicts) over
             // a short quiet window so rapid events reach the session as one message.
             if self.coalesce_ms > 0 && o.retry.failures == 0 && filter::needs_coalesce(&o.why, o.pr.watched) {
@@ -525,6 +573,7 @@ impl Nudger {
                 stopped,
                 user_merged: o.user_merged,
                 approval_told: self.approvals.get(&(pr_key.clone(), s.clone())).copied(),
+                now: into_turn,
             });
         }
         self.wake.schedule(settle_wake);
@@ -532,7 +581,8 @@ impl Nudger {
         out
     }
 
-    /// When to look again for a merge nudge settling after a turn, though no board comes by then.
+    /// When to look again for a merge nudge settling after a turn, a burst's quiet window ending, or
+    /// news held for a session's turn reaching `acp::LONG_WAIT_MS`, though no board comes by then.
     /// Once for each time: none while one asked for comes no later.
     pub fn wake(&mut self) -> Option<i64> {
         self.wake.take_wake()
@@ -1034,12 +1084,14 @@ enum Delivered {
     Skipped,
 }
 
-/// Sends a job's message as a window's send does, by `send::tell`, or `send::tell_waking` for a
-/// session that isn't running, if that still goes (`still_due`).
+/// Sends a job's message as a window's send does, by `send::tell` (`tell_now`, into the turn,
+/// for news that waited long for it: `Job::now`), or `send::tell_waking` for a session that isn't
+/// running, if that still goes (`still_due`).
 fn deliver(engine: &Handle, job: &Job, text: &str) -> Result<Delivered, String> {
     if engine.read(|b| b.automation_blocked(&job.session) || (!job.stopped && !runs_here(b, &job.session))) { return Ok(Delivered::Skipped); }
+    let tell = if job.now { crate::send::tell_now } else { crate::send::tell };
     let told = if !job.stopped {
-        crate::send::tell(engine, &job.session, text).map(|_| Delivered::Sent(None))
+        tell(engine, &job.session, text).map(|_| Delivered::Sent(None))
     } else if engine.read(|b| still_due(b, job)) {
         bring_back(engine, &job.session).and_then(|_| crate::send::tell_waking(engine, &job.session, text)).map(|resumed| match resumed {
             Some(r) => Delivered::Sent(r.key.filter(|k| *k != job.session)),
@@ -1521,7 +1573,7 @@ mod tests {
     #[test]
     fn a_resume_is_checked_again_before_it_goes() {
         let p = pr("o/r#1", PrState::Open, &[A, B]);
-        let job = Job { pr: p.clone(), why: Why { since: Some(UPDATED), ..Why::default() }, session: A.into(), last: false, about: NudgeAbout::FeedbackAndChecks, runs_about: NudgeAbout::Everything, stopped: true, user_merged: false, approval_told: None };
+        let job = Job { pr: p.clone(), why: Why { since: Some(UPDATED), ..Why::default() }, session: A.into(), last: false, about: NudgeAbout::FeedbackAndChecks, runs_about: NudgeAbout::Everything, stopped: true, user_merged: false, approval_told: None, now: false };
         assert!(still_due(&resuming(vec![p.clone()], vec![stopped(A), stopped(B)]), &job));
         assert!(!still_due(&resuming(vec![p.clone()], vec![stopped(A), live(B)]), &job), "B started meanwhile");
         assert!(!still_due(&board(vec![p.clone()], vec![stopped(A), stopped(B)]), &job), "the setting went off");
@@ -1599,7 +1651,7 @@ mod tests {
     /// its primary went on as meanwhile; a copy that couldn't be made primary stays said.
     #[test]
     fn a_prs_failure_is_taken_back_by_a_send_to_the_copy_its_primary_went_on_as() {
-        let job = |pr: &str, session: &str| Job { pr: self::pr(pr, PrState::Open, &[session]), why: Why::default(), session: session.into(), last: false, about: NudgeAbout::Everything, runs_about: NudgeAbout::Everything, stopped: true, user_merged: false, approval_told: None };
+        let job = |pr: &str, session: &str| Job { pr: self::pr(pr, PrState::Open, &[session]), why: Why::default(), session: session.into(), last: false, about: NudgeAbout::Everything, runs_about: NudgeAbout::Everything, stopped: true, user_merged: false, approval_told: None, now: false };
         let mut outcomes = Outcomes::default();
         outcomes.went(&job("o/r#1", A), Some("o/r#1 couldn't be read.".into()));
         outcomes.went(&job("o/r#2", A), None);
@@ -1744,7 +1796,7 @@ mod tests {
     #[test]
     fn news_that_cant_be_read_is_tried_again_before_its_left_out() {
         let p = pr("o/r#1", PrState::Approved, &[A]);
-        let job = Job { pr: p.clone(), why: Why { since: Some(UPDATED), approved: true, ..Why::default() }, session: A.into(), last: false, about: NudgeAbout::Everything, runs_about: NudgeAbout::Everything, stopped: false, user_merged: false, approval_told: None };
+        let job = Job { pr: p.clone(), why: Why { since: Some(UPDATED), approved: true, ..Why::default() }, session: A.into(), last: false, about: NudgeAbout::Everything, runs_about: NudgeAbout::Everything, stopped: false, user_merged: false, approval_told: None, now: false };
         let e = message(&job, Some(Err("gh timed out after 30s")), Some("me")).unwrap_err();
         assert_eq!(e, "What's new on o/r#1 couldn't be read: gh timed out after 30s");
         // The last try says what the board knows.
@@ -1880,7 +1932,7 @@ mod tests {
         let went = sent_through(&nudger, at(PrState::Approved, UPDATED + 5_000), &read, NOW + 60_000);
         assert!(went.len() == 1 && went[0].contains("- ana commented: “One more thing.”"), "{went:?}");
 
-        let approved = Job { pr: PrItem { state: PrState::Approved, ..open.clone() }, why: Why { approved: true, ..Why::default() }, session: A.into(), last: false, about: NudgeAbout::Everything, runs_about: NudgeAbout::Everything, stopped: false, user_merged: false, approval_told: None };
+        let approved = Job { pr: PrItem { state: PrState::Approved, ..open.clone() }, why: Why { approved: true, ..Why::default() }, session: A.into(), last: false, about: NudgeAbout::Everything, runs_about: NudgeAbout::Everything, stopped: false, user_merged: false, approval_told: None, now: false };
         let said = |reviews: Vec<PrReview>| message(&approved, Some(Ok(&detail(reviews, vec![]))), Some("me")).unwrap().unwrap();
         // Yours too, and a comment or a request for changes isn't an approval.
         assert!(said(vec![review("ana", "APPROVED"), review("me", "APPROVED"), review("bo", "COMMENTED")]).contains("- ana and me approved it.\n"));
@@ -2123,7 +2175,7 @@ mod tests {
         assert!(text.ends_with(&format!("{NOT_A_MERGE}\nIts approvals and merges aren't passed on to you: `codealong pr watch o/r#1` if you wait on one.")), "{text}");
         assert!(told(true).ends_with(NOT_A_MERGE));
 
-        let job = |pr: &PrItem, why: Why, about: NudgeAbout| Job { pr: pr.clone(), why, session: A.into(), last: true, about, runs_about: about, stopped: false, user_merged: false, approval_told: None };
+        let job = |pr: &PrItem, why: Why, about: NudgeAbout| Job { pr: pr.clone(), why, session: A.into(), last: true, about, runs_about: about, stopped: false, user_merged: false, approval_told: None, now: false };
         let read = |job: Job| message(&job, None, Some("me")).unwrap().unwrap();
         let failed = Why { failed: vec!["lint".into()], ..Why::default() };
         assert!(read(job(&failing, failed.clone(), NudgeAbout::FeedbackChecksAndMerges)).ends_with("\nIts approvals aren't passed on to you: `codealong pr watch o/r#1` if you wait on one."));
@@ -2634,5 +2686,92 @@ mod tests {
         let jobs = nudger.due(&board(vec![approved], vec![live(A)]), wake_at + 1_000);
         assert_eq!(jobs.len(), 1);
         assert!(jobs[0].why.approved);
+    }
+
+    const MIN: i64 = 60_000;
+
+    /// A session Codealong runs, taking a turn: what's sent to it waits in its queue till the
+    /// turn ends.
+    fn hosted_in_turn(key: &str) -> Session {
+        Session { hosted: true, status: crate::model::Status::Working, ..live(key) }
+    }
+
+    /// Checks of which `failing` fail.
+    fn failing(failing: &[&str]) -> Checks {
+        Checks { failed: failing.len() as u32, failing: failing.iter().map(|c| c.to_string()).collect(), ..Checks::default() }
+    }
+
+    /// News for a session Codealong runs stays owed while it takes a turn, rather than queued a
+    /// message an update: two comments, a check failing on one shard and then on another, each
+    /// passing on its rerun, and an approval, all in one turn, go as one message once it ends,
+    /// of the PR as it stands then, and nothing of the checks that passed. A terminal session
+    /// taking a turn is told as before, at its next step.
+    #[test]
+    fn updates_during_a_hosted_turn_go_as_one_message_at_its_end() {
+        use crate::acp::LONG_WAIT_MS;
+        let mut nudger = Nudger::default();
+        let open = pr("o/r#1", PrState::Open, &[A]);
+        let at = |p: &PrItem| board(vec![p.clone()], vec![hosted_in_turn(A)]);
+        sent(&mut nudger, &at(&open));
+        let updates = [
+            PrItem { updated_at: UPDATED + 1, ..open.clone() },
+            PrItem { updated_at: UPDATED + 2, checks: failing(&["test (shard 1)"]), ..open.clone() },
+            PrItem { updated_at: UPDATED + 3, ..open.clone() },
+            PrItem { updated_at: UPDATED + 4, checks: failing(&["test (shard 2)"]), ..open.clone() },
+            PrItem { updated_at: UPDATED + 5, state: PrState::Approved, ..open.clone() },
+        ];
+        for (n, update) in updates.iter().enumerate() {
+            assert!(nudger.due(&at(update), NOW + n as i64 * 30_000).is_empty(), "update {n} waits for the turn's end");
+        }
+        assert_eq!(nudger.wake(), Some(NOW + LONG_WAIT_MS), "or till it has waited five minutes");
+        let ended = Session { hosted: true, status: crate::model::Status::Unread, ..live(A) };
+        let jobs = nudger.due(&board(vec![updates[4].clone()], vec![ended]), NOW + 3 * MIN);
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].why, Why { since: Some(UPDATED), approved: true, ..Why::default() }, "neither shard, which both passed again");
+        assert_eq!((jobs[0].pr.state, jobs[0].now), (PrState::Approved, false));
+
+        let mut nudger = Nudger::default();
+        let working = Session { status: crate::model::Status::Working, ..live(A) };
+        sent(&mut nudger, &board(vec![open], vec![working.clone()]));
+        assert_eq!(nudger.due(&board(vec![updates[0].clone()], vec![working]), NOW).len(), 1, "a terminal session's");
+    }
+
+    /// News owed to a session Codealong runs once its turn has kept it five minutes goes into the
+    /// turn, as Send now puts a message (`Job::now`), looked at then though no board comes; what
+    /// comes after waits five minutes of its own.
+    #[test]
+    fn news_owed_five_minutes_into_a_hosted_turn_goes_into_it() {
+        use crate::acp::LONG_WAIT_MS;
+        let mut nudger = Nudger::default();
+        let open = pr("o/r#1", PrState::Open, &[A]);
+        let at = |updated: i64| board(vec![PrItem { updated_at: updated, ..open.clone() }], vec![hosted_in_turn(A)]);
+        sent(&mut nudger, &at(UPDATED));
+        assert!(nudger.due(&at(UPDATED + 1), NOW).is_empty());
+        let wake = nudger.wake().expect("looked at again at five minutes");
+        assert_eq!(wake, NOW + LONG_WAIT_MS);
+        assert!(nudger.due(&at(UPDATED + 1), wake - 1).is_empty());
+        let (jobs, next) = nudger.woke(wake, &at(UPDATED + 1), wake);
+        assert_eq!((jobs.len(), next), (1, None));
+        assert!(jobs[0].now, "into the turn, as Send now");
+        assert!(!nudger.told(&jobs[0], true, wake));
+        assert!(nudger.due(&at(UPDATED + 2), wake + MIN).is_empty(), "the next waits five minutes of its own");
+        assert_eq!(nudger.wake(), Some(wake + MIN + LONG_WAIT_MS));
+    }
+
+    /// A check that failed and passed, or runs again, before it could be told (its session waited
+    /// on you, or on its turn) isn't told; one still failing is.
+    #[test]
+    fn a_failed_check_that_passed_before_it_could_be_told_is_not() {
+        let waiting = Session { status: crate::model::Status::Needs, ..live(A) };
+        let at = |checks: &[&str], s: &Session| board(vec![PrItem { checks: failing(checks), ..pr("o/r#1", PrState::Open, &[A]) }], vec![s.clone()]);
+        let mut nudger = Nudger::default();
+        sent(&mut nudger, &at(&[], &waiting));
+        assert!(sent(&mut nudger, &at(&["lint", "test"], &waiting)).is_empty());
+        assert!(sent(&mut nudger, &at(&["test"], &waiting)).is_empty(), "lint passed");
+        assert_eq!(sent(&mut nudger, &at(&["test"], &live(A)))[0].why, Why { failed: vec!["test".into()], ..Why::default() }, "test still fails");
+        let mut nudger = Nudger::default();
+        sent(&mut nudger, &at(&[], &waiting));
+        sent(&mut nudger, &at(&["lint"], &waiting));
+        assert!(sent(&mut nudger, &at(&[], &live(A))).is_empty(), "running again");
     }
 }

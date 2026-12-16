@@ -476,7 +476,7 @@ mod prompt;
 mod recovery;
 mod waited;
 
-pub use waited::{steer_waited, turns as waited_turns, Waited};
+pub use waited::{steer_waited, turns as waited_turns, Waited, LONG_WAIT_MS};
 
 pub(super) use prompt::{
     flush_steer_recovery, merge_snapshot_returned, notify_superseded, snapshot_has_returned, snapshot_recovery, snapshot_recovery_chain_returned, take_superseded_held, visit_recovery_chain,
