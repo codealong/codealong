@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { act, engine, settle } from '../testing/dom';
 import { createRoot } from 'react-dom/client';
 import { TitleField } from './TodoPanel';
-import { DescriptionEditor } from './DescriptionEditor';
+import { DescriptionEditor, descriptionLine } from './DescriptionEditor';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -113,4 +113,31 @@ it('leaves the controls a description draws to themselves: its file preview, car
   } finally {
     act(() => root.unmount());
   }
+});
+
+it('reads a Markdown description as one line, as it shows drawn', () => {
+  const text = [
+    'Approved on 2026-12-15.',
+    '',
+    '## Problem',
+    '`graphql-env.d.ts` puts **each type** on one line, see [the PR](https://github.com/northwind/app/pull/87).',
+    '',
+    '```sh',
+    'yarn nx run web:codegen',
+    '```',
+    '',
+    '- the `tada` target',
+    '  * nested, with __emphasis__',
+    '1. Regenerate twice',
+    '2) Typecheck',
+    '> A quote',
+    '![image](images/0123456789abcdef.png)',
+    '[crash.log](files/fedcba9876543210/crash.log)',
+  ].join('\n');
+  expect(descriptionLine(text, 400)).toBe(
+    'Approved on 2026-12-15. Problem graphql-env.d.ts puts each type on one line, see the PR. yarn nx run web:codegen the tada target nested, with emphasis Regenerate twice Typecheck A quote crash.log',
+  );
+  // Words that only look like marks stay: a PR number, a bold line, a negative number, a glob.
+  expect(descriptionLine('#87 merged\n**Bold** line\n-1 left in apps/*')).toBe('#87 merged Bold line -1 left in apps/*');
+  expect(descriptionLine('## Problem\nIt fails.', 11)).toBe('Problem It…');
 });

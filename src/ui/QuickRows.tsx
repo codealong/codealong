@@ -12,7 +12,7 @@ import { GROUP_WORD, type TodoRow } from '../quick';
 import type { Row, RowSection, SuggestRow } from '../quickRows';
 import { sureness, toSessionSuggestion, type Suggestion, type suggestionWords } from '../route';
 import { skillWhere } from '../skills';
-import { snippet, todoAgent } from '../todos';
+import { todoAgent } from '../todos';
 import type { Lane, PrItem, Route } from '../types';
 import { DeviceBadge } from './DeviceBadge';
 import { SnoozeChip } from './LaneRow';
@@ -20,6 +20,7 @@ import { CheckBox, Chip, cx, Icon, Kbd, Marked, SaidText, STATUS_WORD, SessionEm
 import { ProjectPrefix } from './ProjectSaid';
 import { PrGlyph } from './PrsView';
 import { TodoGlyph } from './TodoBits';
+import { descriptionLine } from './DescriptionEditor';
 import type { DragProps } from './useRowDrag';
 
 /** A suggestion's row in words: what ⏎ does, why, and where (route.ts `suggestionWords`, as the
@@ -64,7 +65,7 @@ function todoState(r: TodoRow): string {
   const live = r.item.sessions.find((x) => x.session.live);
   if (live) return `${live.session.account} · ${STATUS_WORD[live.session.status]}`;
   const n = r.item.sessions.length;
-  return snippet(t.description, 120) || (n > 0 ? `${n} session${n === 1 ? '' : 's'}` : 'No session yet');
+  return descriptionLine(t.description, 120) || (n > 0 ? `${n} session${n === 1 ? '' : 's'}` : 'No session yet');
 }
 
 /** What a found PR's row says under its title: its number, who opened it, and where it stands.

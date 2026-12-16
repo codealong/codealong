@@ -10,7 +10,8 @@ import { copyImage, imageUrl, openAttachment, openUrl } from '../api';
 import { showContextMenu } from '../contextMenu';
 import { keptImageMenu } from '../menus';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
-import { attachmentsIn, inlines, insertAttachments, pieces, withoutAttachment } from '../todos';
+import { attachmentsIn, inlines, insertAttachments, pieces, snippet, withoutAttachment } from '../todos';
+import { plainOf } from '../threadFind';
 import { prLabel, prRefOf } from '../prLinks';
 import type { Attachment } from '../types';
 import { FileWhy } from './fileActions';
@@ -200,6 +201,18 @@ interface DescriptionEditorProps {
   value: string;
   onSave: (text: string) => void;
   onError: (message: string) => void;
+}
+
+/** A list item's marker and a code block's fence, which a description draws as such and its line
+ *  leaves out. */
+const LIST_MARK = /^[ \t]*(?:[-+*]|\d+[.)])[ \t]+/gm;
+const FENCE = /^[ \t]*(?:```|~~~).*$/gm;
+
+/** A description as one line, for a row or a card: its words as they read drawn as Markdown
+ *  (`DescriptionEditor`): headings, emphasis and code without their marks, links as their
+ *  words (threadFind.ts `plainOf`), and lists and code blocks without their markers and fences. */
+export function descriptionLine(description: string, max = 140): string {
+  return snippet(plainOf(description.replace(FENCE, '').replace(LIST_MARK, '')), max);
 }
 
 /** Focus alone doesn't make the words a draft. Until you type, and once the board has what
