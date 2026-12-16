@@ -145,11 +145,19 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
             last_prompt: th.last_user_message.clone(),
             started_at: th.started_at,
             // Waiting on you since its oldest unanswered call, not since the turn before it ended:
-            // Needs you is a queue by that time.
+            // Needs you is a queue by that time. Questions asked aside wait from when they were
+            // asked: its agent works on meanwhile, so the calls it makes and the rollout's last
+            // line move on, and a wait that moved with them was a new one on every board (a
+            // helper's session was told of one question 45 times, 2026-12-15).
             status_since: match status {
                 _ if cut_off.is_some() => cut_off,
                 Status::Working => th.turn_started_at,
-                Status::Needs => asked.as_ref().map(|(_, at)| *at).or_else(|| th.pending_calls.iter().map(|c| c.at).min()).or(Some(th.last_ts)),
+                Status::Needs => asked
+                    .as_ref()
+                    .map(|(_, at)| *at)
+                    .or_else(|| th.asked_aside.as_ref().filter(|_| th.pending_approval.is_none()).map(|a| a.at))
+                    .or_else(|| th.pending_calls.iter().map(|c| c.at).min())
+                    .or(Some(th.last_ts)),
                 _ => th.last_complete_at,
             },
             last_prompt_at: th.last_prompt_at.or(th.started_at).unwrap_or(th.last_ts),
@@ -222,6 +230,16 @@ mod tests {
         let mut th = ThreadInfo { id: "01a0c4a6".into(), cwd: "/r".into(), last_ts: NOW - 1_000, turn_open: true, turn_started_at: Some(NOW - 5_000), asked_aside: Some(aside), ..Default::default() };
         let s = codex_session(&a, &th, None, None, None, false, 0, NOW, None).unwrap();
         assert_eq!((s.status, s.excerpt.as_deref(), s.need()), (Status::Needs, Some("Asks you · Which color?"), Some(Need::Question)));
+        // It waits from when it asked, however its agent works on meanwhile: what it writes and
+        // the commands it runs don't make it a new wait.
+        assert_eq!(s.status_since, Some(NOW - 2_000));
+        let working_on = ThreadInfo {
+            last_ts: NOW - 10,
+            pending_calls: vec![PendingCall { call_id: "c".into(), at: NOW - 500, what: "Run · `sleep 60`".into(), limit_ms: 60_000, input: String::new() }],
+            ..th.clone()
+        };
+        let still = codex_session(&a, &working_on, None, None, None, false, 0, NOW, None).unwrap();
+        assert_eq!((still.status, still.status_since), (Status::Needs, Some(NOW - 2_000)));
         th.turn_open = false;
         th.last_complete_at = Some(NOW - 1_000);
         assert_eq!(codex_session(&a, &th, None, None, None, false, NOW, NOW, None).unwrap().status, Status::Needs);
