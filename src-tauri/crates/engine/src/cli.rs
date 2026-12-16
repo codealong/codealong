@@ -15,6 +15,7 @@
 //! - `client.rs`: `Client`, where answers come from (the server, or the files).
 //! - `lookup.rs`: the session or worktree a command's words name.
 //! - `whoami.rs`: which session runs the command (`find_me`), and `whoami`.
+//! - `team.rs`: read-only `sessions team` search.
 //! - `session.rs`: `sessions`, `session`. `pr.rs`: `pr`. `worktree.rs`: `worktrees`, `worktree`,
 //!   `preview`, `reuse`. `todo.rs`: `todo`. `board_cmd.rs`: `board`, `canvas`.
 //! - `start_cmd.rs`: `start`. `schedule.rs`: `schedule`, `orchestrator`. `bot.rs`: `bot`.
@@ -51,6 +52,7 @@ mod schedule;
 mod session;
 mod setup;
 mod start_cmd;
+mod team;
 mod terminal;
 mod todo;
 mod whoami;
@@ -203,7 +205,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: OrchestratorCmd,
     },
-    /// Sessions on the board: every agent, live or not, with its status and where it works. Lists by default; `find` searches. This machine's, and with --devices your other machines' too.
+    /// Sessions on the board: every agent, live or not, with its status and where it works. Lists by default. `find` searches. Use --devices to include your other machines. Use `sessions team` for teammates’ shared activity.
     Sessions(SessionsArgs),
     /// One session: in full (`show`: status, excerpt, folder, branch, PR, how to resume it, and where its own records are), its conversation (`transcript`), replies suggested for its user to send with a click (`suggest`), in the Codealong app (`open`), a message to it where it runs (`send`), what it waits on its user for (`pending`) and denying it (`answer`), stopping its turn (`stop`), naming it (`rename`) and forking it into the background (`fork`). A session on another of your machines is named by its key as `sessions --devices` lists it (`@<short>:…`) or by its id, and what's asked of it is asked of that machine, as Codealong's windows ask it; a message to it, or marking it done, isn't the command's to do there.
     Session {
@@ -340,6 +342,8 @@ struct SessionsArgs {
 
 #[derive(Subcommand, Debug)]
 enum SessionsCmd {
+    /// Check for overlapping work in teammates’ published sessions. Match all words across shared titles, people, projects, repos, branches and PR numbers. Read-only, newest activity first. An offline result is the last shared state. An empty list does not rule out private or unavailable work. Never searches conversation text.
+    Team(team::TeamArgs),
     /// Sessions whose title, name, excerpt, account, worktree, branch or PR contains the words (all of them, any case), or whose prompts and replies do, for sessions active in the last `[search] days`. The session running it is left out: for whether another session covers something. A session whose title or name is the words comes first, then those whose title or name has them, then those whose row does, then those that only mention them; within each, as `sessions` orders them.
     Find {
         query: Vec<String>,
@@ -1116,6 +1120,7 @@ fn run(cmd: Cmd, c: &mut Client, json: bool) -> Result<()> {
         Cmd::Orchestrator { cmd } => orchestrator(cmd, c, json),
         Cmd::Bot { cmd } => bot(cmd, c, json),
         Cmd::Sessions(args) => match args.cmd {
+            Some(SessionsCmd::Team(args)) => team::list(c, args, json),
             Some(SessionsCmd::Find { query, filter }) => sessions(c, &filter, &query, json),
             Some(SessionsCmd::CloseIdle { after, archive, dry_run }) => close_idle(c, &after, archive, dry_run, json),
             None => sessions(c, &args.filter, &[], json),

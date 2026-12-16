@@ -7415,6 +7415,8 @@ export type TeamPost = { topic: TeamTopic, body: string, anchor: string | null, 
 
 export type TeamPresence = { looking: TeamTopic | null, typing: boolean, };
 
+export type TeamSessionSummary = { project: string, person: string, repo: string, branch: string | null, pr: number | null, title: string | null, status: Status, lastActivity: number, offline: boolean, };
+
 export type TeamSessions = { project: string, room: string, owner: string, person: string, name: string, offline: boolean, worktrees: Array<SharedWorktree>, };
 
 export type TeamTodo = { id: string, title: string, description: string, status: TeamTodoStatus, assignee: string | null, author: string, at: number, versions: { [key in string]: string }, activity: Array<TeamTodoEvent>, };

@@ -98,6 +98,10 @@ enrollment both leave publication off. Keep the Sessions index on the same prese
 membership checks and offline snapshots as Shared work. A person filters the index, but
 opening a discussion always uses the original project, room, publisher and session id.
 
+The `sessions team` command uses `team_session_index`, the agent-readable summary
+of published session rows. Keep the full index, transcripts, rooms and team changes
+behind `team_caller`. Never add a session action key to a teammate summary.
+
 Only the creator orders posts in original `cap1` teams. They require a
 live host for membership refresh. Opt-in `cap2` teams exchange signed public data between
 members (`sharing/history.rs` and `sharing/network/mesh.rs`). Enroll needs the creator.

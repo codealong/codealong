@@ -1,0 +1,155 @@
+//! A separate list for comparing work. Shared sessions have no local action
+//! keys and never participate in session lookup or personal transcript search.
+
+use super::*;
+use crate::{search, sharing::team::TeamSessionSummary, util::truncate};
+
+#[derive(Args, Debug)]
+pub(super) struct TeamArgs {
+    /// Words or issue references to match, for example "checkout retry" or "#42".
+    query: Vec<String>,
+    /// Only this local project name. Defaults to all joined projects.
+    #[arg(long)]
+    project: Option<String>,
+    /// A teammate’s display name or first name, with or without @. Matching names are all included.
+    #[arg(long)]
+    person: Option<String>,
+    /// Only this status (needs, error, working, unread, idle, stopped).
+    #[arg(long)]
+    status: Option<String>,
+    /// Only a checkout with this pull request number.
+    #[arg(long)]
+    pr: Option<u64>,
+    /// Only live publications. Combine with --status working for current work.
+    #[arg(long)]
+    online: bool,
+    /// Active within 90m, 24h, 3d or all (default).
+    #[arg(long, default_value = "all", hide_default_value = true)]
+    since: String,
+    /// Return at most this many results.
+    #[arg(long)]
+    limit: Option<usize>,
+}
+
+fn matches_words(row: &TeamSessionSummary, words: &[String]) -> bool {
+    if words.is_empty() { return true; }
+    let mut text = format!("{}\n{}\n{}\n{}\n{}", row.person, row.project, row.repo,
+        row.branch.as_deref().unwrap_or(""), row.title.as_deref().unwrap_or("")).to_lowercase();
+    if let Some(pr) = row.pr { text.push_str(&format!("\n#{pr}")); }
+    words.iter().all(|word| {
+        // An issue reference is exact: #42 is not #420, even in a branch or title.
+        if let Some(number) = word.strip_prefix('#').filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+            return text.split('#').skip(1).any(|s| s.starts_with(number)
+                && !s[number.len()..].starts_with(|c: char| c.is_ascii_digit()));
+        }
+        search::has_word(&text, word, words.len())
+    })
+}
+
+fn select(mut rows: Vec<TeamSessionSummary>, args: &TeamArgs, now: i64) -> Result<Vec<TeamSessionSummary>> {
+    let since = parse_since(&args.since)?.map(|d| now.saturating_sub(d));
+    let status = args.status.as_deref().map(parse_status).transpose()?;
+    let words: Vec<_> = args.query.iter().flat_map(|q| q.split_whitespace()).map(str::to_lowercase).collect();
+    let person = args.person.as_ref().map(|p| p.trim().trim_start_matches('@').to_lowercase());
+    rows.retain(|r| {
+        (!args.online || !r.offline)
+            && args.project.as_ref().is_none_or(|p| p.eq_ignore_ascii_case(&r.project))
+            && args.pr.is_none_or(|pr| r.pr == Some(pr))
+            && status.is_none_or(|s| s == r.status)
+            && since.is_none_or(|at| r.last_activity >= at)
+            && person.as_ref().is_none_or(|who| {
+                let name = r.person.to_lowercase();
+                *who == name || name.split_whitespace().next() == Some(who.as_str())
+            })
+            && matches_words(r, &words)
+    });
+    rows.sort_by_key(|r| std::cmp::Reverse(r.last_activity));
+    if let Some(limit) = args.limit { rows.truncate(limit); }
+    Ok(rows)
+}
+
+// A teammate's text, including titles and branch names, is untrusted terminal data.
+fn cell(value: &str) -> String {
+    value.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
+pub(super) fn list(c: &mut Client, args: TeamArgs, json: bool) -> Result<()> {
+    let index = c.call_server_typed("team_session_index", serde_json::json!({}))?;
+    let now = now_ms();
+    let rows = select(index, &args, now)?;
+    if json { return print_json(&rows); }
+    let table = rows.iter().map(|r| vec![
+        cell(&r.person), cell(&r.project), if r.offline { "saved" } else { "online" }.to_owned(),
+        lower_debug(&r.status), ago(now.saturating_sub(r.last_activity)), cell(&r.repo),
+        cell(r.branch.as_deref().unwrap_or("")), r.pr.map(|n| format!("#{n}")).unwrap_or_default(),
+        truncate(&cell(r.title.as_deref().unwrap_or("(title private)")), 80),
+    ]).collect();
+    print!("{}", table_text(&["PERSON", "PROJECT", "SOURCE", "STATUS", "AGO", "REPO", "BRANCH", "PR", "TITLE"], table));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sharing::team::{summaries, TeamSessions};
+    use codealong_peer::sharing::{SharedSession, SharedWorktree};
+
+    fn args(words: &[&str]) -> TeamArgs {
+        let cli = Cli::try_parse_from([&["codealong", "sessions", "team"], words].concat()).unwrap();
+        let Cmd::Sessions(SessionsArgs { cmd: Some(SessionsCmd::Team(args)), .. }) = cli.cmd else { panic!() };
+        args
+    }
+
+    fn rows() -> Vec<TeamSessionSummary> {
+        let one = TeamSessionSummary {
+            person: "Alex Smith".into(), project: "Shop".into(), repo: "store/web".into(),
+            branch: Some("cart-retry".into()), title: Some("Invoice error #42".into()),
+            status: Status::Working, last_activity: 200_000, pr: Some(107), offline: false,
+        };
+        let two = TeamSessionSummary { title: Some("Invoice error #420".into()), last_activity: 300_000, offline: true, ..one.clone() };
+        let three = TeamSessionSummary { person: "Alexa".into(), title: None, status: Status::Idle, last_activity: 100_000, ..one.clone() };
+        vec![one, two, three]
+    }
+
+    #[test]
+    fn team_cli_filters_by_person_project_status_and_live_source() {
+        let f = args(&["--person", "@ALEx", "--project", "shop", "--online", "--status", "working", "--pr", "107"]);
+        let items = select(rows(), &f, 301_000).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].person, "Alex Smith");
+        assert!(!items[0].offline);
+        assert_eq!(select(rows(), &args(&["--person", "Alex"]), 301_000).unwrap().len(), 2);
+        assert!(select(rows(), &args(&["--project", "Other"]), 301_000).unwrap().is_empty());
+        assert!(select(rows(), &args(&["--pr", "42"]), 301_000).unwrap().is_empty());
+        assert!(select(rows(), &args(&["--status", "wrong"]), 301_000).is_err());
+        assert!(select(rows(), &args(&["--since", "yesterday"]), 301_000).is_err());
+    }
+
+    #[test]
+    fn search_matches_metadata_and_exact_issue_numbers_before_applying_limits() {
+        let search = |q: &[&str]| select(rows(), &args(q), 301_000).unwrap();
+        assert_eq!(search(&["INVOICE retry", "web", "#42"]).len(), 1);
+        assert_eq!(search(&["#107"]).len(), 3);
+        assert_eq!(search(&["#420", "--online"]).len(), 0);
+        assert_eq!(search(&["--since", "1m"]).len(), 1);
+        assert!(search(&["--limit", "1"])[0].offline);
+        assert_eq!(search(&["--status", "idle", "--limit", "1"])[0].title, None);
+        assert_eq!(cell("abc\x1b[2J\n").chars().filter(|c| c.is_control()).count(), 0);
+    }
+
+    #[test]
+    fn only_disclosed_fields_reach_agents_even_for_a_hidden_title() {
+        let lane = SharedWorktree {
+            id: "private-lane".into(), repo: "shop/web".into(), branch: Some("cart".into()), pr: None,
+            sessions: vec![SharedSession { id: "private-session".into(), at: 5, status: Status::Working, title: None, conversation: true }],
+        };
+        let feed = TeamSessions {
+            owner: "private-endpoint".into(), person: "private-key".into(), room: "private-room".into(),
+            name: "Sam".into(), project: "Shop".into(), offline: false, worktrees: vec![lane.clone(), lane],
+        };
+        assert_eq!(serde_json::to_value(summaries(vec![feed])).unwrap(), serde_json::json!([{
+            "person":"Sam", "project":"Shop", "repo":"shop/web", "branch":"cart",
+            "title":null, "pr":null, "status":"working", "lastActivity":5, "offline":false
+        }]));
+    }
+}

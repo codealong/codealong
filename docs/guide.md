@@ -6829,6 +6829,23 @@ Choose a shared row to open its read-only conversation and discussion in **Team*
 The list never loads conversation text. An offline team keeps the last shared activity,
 and the conversation can open again once its computer reconnects.
 
+### Check for overlapping work from the command line
+
+`codealong sessions team` lists the same shared teammate sessions across projects,
+newest activity first. People and local agents can read these summaries. The command
+returns JSON when piped or with `--json`. It needs a running Codealong server.
+
+- `codealong sessions team --person Alex --online --status working` shows Alex’s current work.
+- `codealong sessions team --project Shop --since 3d "checkout retry"` finds rows with
+  both words anywhere in the shared title, person, project, repository, branch or PR number.
+- `codealong sessions team "#42"` matches that reference in shared metadata.
+  `--pr 42` matches only the PR on the checkout. Use `--limit 10` to keep the newest ten matches.
+
+Display names can repeat. A saved result (`offline: true`) describes the last publication.
+Missing or private work cannot be ruled out from these results. The command never opens
+conversations or exposes team messages, membership keys or controls. Use `sessions --devices`
+and `sessions find` for your own work.
+
 ### Team todos
 
 Choose **Todo › Team** or **Team › Todos**. Everyone on that team, including viewers,

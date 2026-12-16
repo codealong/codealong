@@ -121,8 +121,9 @@ Commands:
                 `orchestrator list` names its bot and its schedule: `bot show` has the
                 bot, and `schedule show` the schedule that wakes it, with its runs
   sessions      Sessions on the board: every agent, live or not, with its status and
-                where it works. Lists by default; `find` searches. This machine's, and
-                with --devices your other machines' too
+                where it works. Lists by default. `find` searches. Use --devices to
+                include your other machines. Use `sessions team` for teammates’ shared
+                activity
   session       One session: in full (`show`: status, excerpt, folder, branch, PR, how
                 to resume it, and where its own records are), its conversation
                 (`transcript`), replies suggested for its user to send with a click
@@ -3527,12 +3528,17 @@ Options:
 
 ```
 Sessions on the board: every agent, live or not, with its status and where it works.
-Lists by default; `find` searches. This machine's, and with --devices your other
-machines' too
+Lists by default. `find` searches. Use --devices to include your other machines. Use
+`sessions team` for teammates’ shared activity
 
 Usage: codealong sessions [OPTIONS] [COMMAND]
 
 Commands:
+  team        Check for overlapping work in teammates’ published sessions. Match all
+              words across shared titles, people, projects, repos, branches and PR
+              numbers. Read-only, newest activity first. An offline result is the last
+              shared state. An empty list does not rule out private or unavailable work.
+              Never searches conversation text
   find        Sessions whose title, name, excerpt, account, worktree, branch or PR
               contains the words (all of them, any case), or whose prompts and replies
               do, for sessions active in the last `[search] days`. The session running
@@ -3563,11 +3569,11 @@ Options:
       --table
           Tables, even when piped
 
-      --account <ACCOUNT>
-          Only this account (claude, claude2, codex, opencode, antigravity, cursor)
-
       --verbose
           Say on stderr whether Codealong's server or the files answered
+
+      --account <ACCOUNT>
+          Only this account (claude, claude2, codex, opencode, antigravity, cursor)
 
       --status <STATUS>
           Only this status: needs (waiting on you), error, working, unread (its turn
@@ -3622,6 +3628,56 @@ Options:
           At most this many, most recently prompted first
           
           [default: 50]
+
+  -h, --help
+          Print help
+```
+
+## codealong sessions team
+
+```
+Check for overlapping work in teammates’ published sessions. Match all words across
+shared titles, people, projects, repos, branches and PR numbers. Read-only, newest
+activity first. An offline result is the last shared state. An empty list does not rule
+out private or unavailable work. Never searches conversation text
+
+Usage: codealong sessions team [OPTIONS] [QUERY]...
+
+Arguments:
+  [QUERY]...
+          Words or issue references to match, for example "checkout retry" or "#42"
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --project <PROJECT>
+          Only this local project name. Defaults to all joined projects
+
+      --person <PERSON>
+          A teammate’s display name or first name, with or without @. Matching names are
+          all included
+
+      --table
+          Tables, even when piped
+
+      --status <STATUS>
+          Only this status (needs, error, working, unread, idle, stopped)
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+      --pr <PR>
+          Only a checkout with this pull request number
+
+      --online
+          Only live publications. Combine with --status working for current work
+
+      --since <SINCE>
+          Active within 90m, 24h, 3d or all (default)
+
+      --limit <LIMIT>
+          Return at most this many results
 
   -h, --help
           Print help
