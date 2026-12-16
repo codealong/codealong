@@ -99,8 +99,13 @@ membership checks and offline snapshots as Shared work. A person filters the ind
 opening a discussion always uses the original project, room, publisher and session id.
 
 The `sessions team` command uses `team_session_index`, the agent-readable summary
-of published session rows. Keep the full index, transcripts, rooms and team changes
-behind `team_caller`. Never add a session action key to a teammate summary.
+of published session rows. Never add a session action key to a teammate summary.
+Keep the full index, transcripts, rooms and general team changes behind `team_caller`.
+The narrow exception for sending is `team_session_link` (`sharing/network/links.rs`).
+It requires the team's local `agentLinks` permission. The agent and target must both
+be in this computer's current publication. Only queue the fixed DM and its native
+session link after rechecking the preview against the session, permissions, person
+and their exact admitted computers. Never accept caller-supplied message text here.
 
 Only the creator orders posts in original `cap1` teams. They require a
 live host for membership refresh. Opt-in `cap2` teams exchange signed public data between
