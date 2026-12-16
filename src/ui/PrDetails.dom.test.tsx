@@ -114,3 +114,39 @@ describe('a merge box on its own', () => {
     el.remove();
   });
 });
+
+describe('the tab a PR opens on', () => {
+  // It opened on Reviews when the agent's review waited there or someone asked for changes to a
+  // PR of yours; now every PR opens on what its author says it does (asked 2026-12-16), and then
+  // on whichever tab it showed last.
+  async function opened(pr: PrItem): Promise<string | null | undefined> {
+    engine.answer('pr_detail', () => Promise.reject('not read'));
+    engine.answer('merge_box', () => Promise.reject('not read'));
+    engine.answer('pr_draft', { draft: null, submitted: null });
+    const item = { kind: 'pr' as const, key: pr.key, pr, lane: null, sessions: [], places: [], primary: null };
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    act(() => root.render(<PrInspector item={item} now={fx.NOW} report={report} lanes={[]} usage={[]} onShowSession={none} onOpenSession={none} onShowLane={none} onLaneMenu={none} onSessionMenu={none} />));
+    await settle();
+    const tab = el.querySelector('.ca-prtabs [role="tab"][aria-selected="true"]')?.textContent;
+    act(() => root.unmount());
+    el.remove();
+    return tab;
+  }
+  const agents = { stage: 'drafted' as const, head: 'abc', at: 0, rounds: 1, suggests: 'request-changes' as const };
+
+  it('is Description, even when the agent’s review waits on yours', async () => {
+    expect(await opened(fx.prItem({ number: 1790, reviewRequested: true, autoReview: agents }))).toMatch(/^Description/);
+  });
+
+  it('is Description on a PR of yours someone asked changes to, or an agent reviewed', async () => {
+    expect(await opened(fx.prItem({ number: 1791, mine: true, state: 'changes' }))).toMatch(/^Description/);
+    expect(await opened(fx.prItem({ number: 1792, mine: true, autoReview: { ...agents, stage: 'kept', own: true } }))).toMatch(/^Description/);
+  });
+
+  it('is the one it showed last, once it has shown one', async () => {
+    const pr = fx.prItem({ number: 1793, reviewRequested: true, autoReview: agents });
+    showPrTab(pr.key, 'review');
+    expect(await opened(pr)).toMatch(/^Reviews/);
+  });
+});
