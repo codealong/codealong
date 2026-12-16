@@ -4,7 +4,8 @@
 // one line until two are picked; the ones that go on running by their next run, the ones with a
 // time first, until Name sorts them by name; grouped by worktree, every schedule Codealong keeps
 // under a heading, the ones in no worktree last in their section, the harnesses' own not grouped,
-// the arrows going through the rows in the order they're drawn, past the headings, and a press on
+// the arrows going through the rows in the order they're drawn, past the headings (by bot too:
+// schedules-bots-check.js), and a press on
 // a worktree's heading showing its panel in the schedule's place, with the way back. Each choice
 // is remembered, and the View button says what isn't at its default.
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json scripts/preview.sh schedules '' scripts/preview/schedules-view-check.js
@@ -32,7 +33,7 @@
       var add = q('.ca-schednew');
       var gap = Math.abs(add.getBoundingClientRect().top - bar.getBoundingClientRect().bottom);
       check('New schedule sits flush under the strip with no gap or second top line', gap <= 1 && getComputedStyle(add).borderTopWidth === '0px', 'gap=' + gap + ', borderTop=' + getComputedStyle(add).borderTopWidth);
-      check('View has Sort, Group and Rows', viewChoices('Sort').join('|') === 'Next run|Last run|Added|Name' && viewChoices('Group').join('|') === 'No groups|Project|Repo|Worktree' && viewChoices('Rows').join('|') === 'Two lines|One line', [viewChoices('Sort'), viewChoices('Group'), viewChoices('Rows')].join(' / '));
+      check('View has Sort, Group and Rows', viewChoices('Sort').join('|') === 'Next run|Last run|Added|Name' && viewChoices('Group').join('|') === 'No groups|Project|Repo|Worktree|Bot' && viewChoices('Rows').join('|') === 'Two lines|One line', [viewChoices('Sort'), viewChoices('Group'), viewChoices('Rows')].join(' / '));
       check('each row is on one line until two are picked', on('One line', 'Rows') && rows().every(function (r) { return r.classList.contains('is-slim') && !q('.ca-lane-line2', r); }), rows().filter(function (r) { return !r.classList.contains('is-slim'); }).map(name).join(', '));
       var nexts = going().map(function (r) { var n = q('.ca-schedrow-next', r); return n ? n.textContent : ''; });
       var timed = nexts.map(function (n) { return /^(Next |Due now)/.test(n); });
