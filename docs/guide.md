@@ -1996,7 +1996,9 @@ One that can't start says why where you asked for it. An agent starts the same w
 review <pr> [--account <account or routing group>]`, which names the round's session to follow
 (`codealong session wait`); `codealong pr show` says where a PR's review stands, and piped or with `--json` has the latest
 review whole (`agentReview`: its text, its comments on lines and its verdict), unless a boundary
-group keeps what its reviewer said from the session asking. So Settings › Automation shows the reviewer,
+group keeps what its reviewer said from the session asking. A review another of your machines wrote
+goes by the PR's own sessions instead, as handing it back does: that machine doesn't say which
+account its reviewer was on. So Settings › Automation shows the reviewer,
 where reviews go and what's submitted with automatic reviews off as well. The Codex app's own review
 page is offered last, apart from Codealong's.
 
