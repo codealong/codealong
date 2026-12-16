@@ -264,11 +264,11 @@ describe('SessionThread hosted ACP queued prompts and Writing deduplication', ()
     expect(agentBubbles[0].textContent).toContain(recordedReply);
     expect(agentBubbles[0].textContent).not.toContain('Writing');
 
-    // Hosted ACP queued message renders after the turn, says "Queued until this turn ends", and offers Edit + Remove without Send now.
+    // Hosted ACP queued message renders after the turn, says how long it has been queued and until when, and offers Edit + Remove without Send now.
     const queued = host.querySelector('.ca-thread-said.is-ahead[data-prompt="queued:acp-q-1"]');
     expect(queued).not.toBeNull();
     expect(queued?.textContent).toContain('How much work remains here?');
-    expect(queued?.querySelector('.ca-thread-meta .ca-meta')?.textContent).toBe('Queued until this turn ends');
+    expect(queued?.querySelector('.ca-thread-meta .ca-meta')?.textContent).toBe('Queued 1m, until this turn ends');
     expect(queued?.querySelector('.ca-thread-sendnow')).toBeNull();
     expect(queued?.querySelector('.ca-thread-editheld')).not.toBeNull();
     expect(queued?.querySelector('.ca-thread-unqueue')).not.toBeNull();
@@ -358,7 +358,7 @@ describe('SessionThread hosted ACP queued prompts and Writing deduplication', ()
     expect(host.textContent).not.toContain('not from your user; reply here');
     const card = host.querySelector('.ca-msgcard');
     expect(card?.textContent).toContain('ken approved');
-    expect(card?.querySelector('.ca-msgcard-head > .ca-meta')?.textContent).toBe('Queued');
+    expect(card?.querySelector('.ca-msgcard-head > .ca-meta')?.textContent).toBe('Queued 1m');
     expect(card?.querySelector('.ca-thread-sendnow')).not.toBeNull();
     expect(card?.querySelector('.ca-thread-unqueue')).not.toBeNull();
     expect(card?.querySelector('.ca-thread-editheld')).toBeNull();
@@ -405,7 +405,7 @@ describe('SessionThread hosted ACP queued prompts and Writing deduplication', ()
     // Closed, the whole of it waits under its line; a click on the line opens it.
     expect(card?.querySelector<HTMLElement>('.ca-msgcard-body')?.hidden).toBe(true);
     const state = card?.querySelector<HTMLElement>('.ca-msgcard-head > .ca-meta');
-    expect(state?.textContent).toBe('Queued');
+    expect(state?.textContent).toBe('Queued 1m');
     expect(state?.title).toBe('Queued until this turn ends');
     expect(card?.querySelector('.ca-thread-sendnow')).not.toBeNull();
     expect(card?.querySelector('.ca-thread-unqueue')).not.toBeNull();

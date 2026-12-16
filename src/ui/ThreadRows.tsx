@@ -7,7 +7,7 @@ import { sessionToolOutput } from '../api';
 import { dismiss, type Ahead } from '../ahead';
 import { selectedForMenu, type MenuSpec } from '../contextMenu';
 import { fileInLine } from '../filePaths';
-import { absolute, agoPhrase } from '../format';
+import { absolute, agoPhrase, duration } from '../format';
 import { harnessOfKey, heldUntil } from '../harness';
 import { LiveReply, recordHas } from '../liveReply';
 import { plainOf, shownText } from '../threadFind';
@@ -614,8 +614,25 @@ function YourAnswers({ answers }: { answers: ReturnType<typeof answeredOf> }) {
   );
 }
 
-/** What a message its harness holds says it waits for. */
-export const queuedState = (harness: Harness | null) => `Queued until ${heldUntil(harness)}`;
+/** How long a held message has waited, said beside Queued so one held for hours (a PR's news whose
+ *  checks have passed since) doesn't look as fresh as one held a second: `6m`, `1h 57m`, as long
+ *  as running work goes (`duration`), and nothing in its first minute, which that would only call
+ *  `<1m`. */
+export function queuedFor(at: number, now: number): string | null {
+  return at > 0 && now - at >= 60_000 ? duration(at, now) : null;
+}
+
+/** What a message its harness holds says it waits for, and since `at` how long (`queuedFor`). */
+export function queuedState(harness: Harness | null, at = 0, now = 0): string {
+  const waited = queuedFor(at, now);
+  return waited ? `Queued ${waited}, until ${heldUntil(harness)}` : `Queued until ${heldUntil(harness)}`;
+}
+
+/** Queued, and how long (`queuedFor`), where a card says it in place of when. */
+export function queuedWord(at: number, now: number): string {
+  const waited = queuedFor(at, now);
+  return waited ? `Queued ${waited}` : 'Queued';
+}
 
 /** A queued message's key among the prompts. */
 export const queuedKey = (m: QueuedMessage) => `queued:${m.id}`;
