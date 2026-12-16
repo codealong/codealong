@@ -1,9 +1,13 @@
 // Collaboration is independent of personal links. These calls never go to a linked Mac.
-import type { PersonAction, PublishOptions, TeamChange, TeamPresence } from '../types';
+import type { PersonAction, PublishOptions, TeamChange, TeamPresence, VaultAction } from '../types';
 import { serverCall } from './core';
 
 export function personIdentity(action: PersonAction) {
   return serverCall('person_identity', { action });
+}
+
+export function personVault(action: VaultAction) {
+  return serverCall('person_vault', { action });
 }
 
 export function teamCounts() {

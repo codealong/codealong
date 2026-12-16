@@ -125,12 +125,19 @@ A private group send pins the admissions and uses separate direct deliveries wit
 one display id. Acknowledging one must never clear a second recipient’s outbox entry.
 
 The local person pin (person.json) stores a UUID, signing generation and whether an
-identity has been used. The seed lives only in OS credential storage. Never send it to
+identity has been used. The local seed lives in OS credential storage. Never send it to
 an automatically linked computer or in a project feed. Explicit transfer uses a
 one-use ephemeral key, recovery accepts a checksummed code. Apple Passwords backup is manual. These builds
 lack an authorized data protection keychain access group (Apple TN3137). Exercise these with made-up keys in
 tests. A person-restricted invitation proves possession of the existing project key
 over the fresh invitation and exact joining endpoint, then still requires admission.
+
+The optional 1Password backup (sharing/account/vault.rs) uses CLI 2 with desktop
+integration. Pass the Login template on stdin. With no --vault, item create uses
+the selected account’s built-in private vault (op item create --help). Pin its
+user UUID, never pick an account by email or a vault by name. Filter item list
+by tag and check the vault type before fetching a secret. Never surface CLI output
+or parse errors in the window. Test with procs::stand_in, never a real vault.
 
 With Include my linked computers, only mutual direct desktop links advertising REPLICA
 and TEAM_LINK exchange ComputerLink offers and claims. Never relay one as a checkpoint.

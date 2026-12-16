@@ -1,13 +1,14 @@
 // Only an explicit reveal asks for a recovery secret. A closed panel or a
 // different action drops the previous input and output, including on error.
 import { useEffect, useState } from 'react';
-import { personIdentity } from '../api';
+import { personIdentity, personVault } from '../api';
 import { copyText } from '../clipboard';
 import { platform } from '../platform';
-import type { PersonAction, PersonStatus } from '../types';
+import type { PersonAction, PersonStatus, VaultAccount, VaultAction } from '../types';
+import { ProfileSelect } from './ProfileSelect';
 import { Button } from './primitives';
 
-type Step = 'home' | 'transfer' | 'approve' | 'restore' | 'rotate' | 'reveal';
+type Step = 'home' | 'transfer' | 'approve' | 'restore' | 'rotate' | 'reveal' | 'vault';
 
 function Output({label, value, privateCode}: {label: string; value: string; privateCode?: boolean}) {
   const [copied, setCopied] = useState(false);
@@ -90,9 +91,15 @@ function IdentityPanel() {
       </>}
     </>}
     {step === 'home' && !busy && <>
+      {pick('vault', '1Password backup')}
       <p>{person?.used ? 'Leave your independent teams before switching to a different identity.' : 'Already use Codealong on another computer?'}</p>
       <div className="ca-team-line">{pick('transfer', 'Use another computer')}{pick('restore', 'Restore with code')}</div>
     </>}
+    {step === 'vault' && <VaultPanel uuid={uuid} used={!!person?.used} onBusy={setBusy} onRestore={(result) => {
+      setPerson(result);
+      show('home');
+      setNote(restored);
+    }} />}
     {step === 'transfer' && <>
       <p>On your trusted computer, open Settings › Devices › Manage identity › Approve another computer. Exchange codes directly within 10 minutes. This replaces your local identity, so save its recovery code first.</p>
       {!output ? <Button size="sm" onClick={() => void run({kind: 'request'})}>Create request</Button> : <>
@@ -126,4 +133,88 @@ function IdentityPanel() {
     {note && <p role="status">{note}</p>}
     {step !== 'home' && <Button size="sm" variant="ghost" onClick={() => show('home')}>Back to identity</Button>}
   </fieldset>;
+}
+
+// Account discovery only runs on an explicit visit. Switching accounts drops
+// the previous result, including any pending choice of identity to restore.
+function VaultPanel({uuid, used, onBusy, onRestore}: {
+  uuid: string; used: boolean; onBusy: (busy: boolean) => void; onRestore: (result: PersonStatus) => void;
+}) {
+  const [accounts, setAccounts] = useState<VaultAccount[]>([]);
+  const [account, setAccount] = useState('');
+  const [identities, setIdentities] = useState<string[]>([]);
+  const [target, setTarget] = useState('');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const [waiting, setWaiting] = useState(false);
+  function choose(id: string) {
+    setAccount(id);
+    setTarget('');
+    setIdentities([]);
+    setNote('');
+    setError('');
+  }
+  async function request(action: VaultAction) {
+    onBusy(true);
+    setWaiting(true);
+    setError('');
+    setNote('');
+    try {
+      const reply = await personVault(action);
+      switch (reply.kind) {
+        case 'accounts':
+          setAccounts(reply.accounts);
+          choose(reply.accounts.length === 1 ? reply.accounts[0].id : '');
+          break;
+        case 'found':
+          setIdentities(reply.identities);
+          setTarget(reply.identities.length === 1 ? reply.identities[0] : '');
+          if (!reply.identities.length) setNote('No Codealong backups found in this account.');
+          break;
+        case 'saved': setNote('Identity backed up and verified in 1Password.'); break;
+        case 'verified': setNote('Verified. The saved recovery code matches your identity.'); break;
+        case 'restored': onRestore(reply.person); break;
+      }
+    } catch (e) { setError(String(e)); }
+    finally { setWaiting(false); onBusy(false); }
+  }
+  const blocked = used && target && target !== uuid;
+  return <>
+    <strong>1Password backup</strong>
+    {!accounts.length ? <>
+      <p>Use the 1Password desktop app and CLI to save or restore your identity. Your projects and messages stay separate.</p>
+      <Button size="sm" onClick={() => void request({kind: 'accounts'})}>Connect to 1Password</Button>
+    </> : <>
+      <label className="ca-field"><span>1Password account</span>
+        <ProfileSelect value={account} onChange={choose} profiles={[
+          ...(accounts.length > 1 ? [{id: '', name: 'Choose an account'}] : []),
+          ...accounts.map(a => ({id: a.id, name: a.email + ' · ' + a.url})),
+        ]} />
+      </label>
+      {!identities.length ? <>
+        <p>Use a personal account you control. Codealong saves your recovery code in the account’s built-in private vault. Anyone with the code can act as you.</p>
+        <div className="ca-team-line">
+          {uuid && <Button size="sm" disabled={!account} onClick={() => void request({kind: 'backup', account, uuid})}>Back up to 1Password</Button>}
+          {uuid && <Button size="sm" disabled={!account} onClick={() => void request({kind: 'verify', account, uuid})}>Verify backup</Button>}
+          <Button size="sm" disabled={!account} onClick={() => void request({kind: 'find', account})}>Restore from 1Password</Button>
+        </div>
+      </> : <>
+        <label className="ca-field"><span>Person ID to restore</span>
+          <ProfileSelect value={target} onChange={(id) => {setTarget(id); setError('');}} profiles={[
+            ...(identities.length > 1 ? [{id: '', name: 'Choose an identity'}] : []),
+            ...identities.map(id => ({id, name: id})),
+          ]} />
+        </label>
+        <p>{blocked ? 'Leave this computer’s independent teams before switching identities.' :
+          'Confirm the person ID above. This replaces the local identity. Save your current recovery code first. Team membership stays separate.'}</p>
+        <div className="ca-team-line">
+          <Button size="sm" disabled={!target || !!blocked} onClick={() => void request({kind: 'restore', account, uuid: target, current: uuid})}>Restore identity</Button>
+          <Button size="sm" variant="ghost" onClick={() => choose(account)}>Cancel</Button>
+        </div>
+      </>}
+    </>}
+    {waiting && <p role="status">Waiting for 1Password…</p>}
+    {note && <p role="status">{note}</p>}
+    {error && <p role="alert">{error}</p>}
+  </>;
 }

@@ -8050,6 +8050,12 @@ extraUsable?: boolean | null,
  */
 signedInAs?: SignedInAs, };
 
+export type VaultAccount = { id: string, email: string, url: string, };
+
+export type VaultAction = { "kind": "accounts" } | { "kind": "find", account: string, } | { "kind": "backup", account: string, uuid: string, } | { "kind": "verify", account: string, uuid: string, } | { "kind": "restore", account: string, uuid: string, current: string, };
+
+export type VaultReply = { "kind": "accounts", accounts: Array<VaultAccount>, } | { "kind": "found", identities: Array<string>, } | { "kind": "saved" } | { "kind": "verified" } | { "kind": "restored", person: PersonStatus, };
+
 export type Verdict = "approve" | "comment" | "request-changes";
 
 export type VoiceCfg = { 
