@@ -593,8 +593,9 @@ its records show it made, edited or commented on the PR (`gh pr create`, `gh pr 
 worked in a worktree on the PR's branch while the PR was open. So there's usually nothing to do.
 
 - `codealong pr show <pr>` has a PR's branches, the worktrees on its branch and its sessions,
-  in full. `<pr>` is its URL, `owner/name#number`, or a number in this folder's repo. Use it to
-  find the sessions to read before picking up someone else's PR.
+  in full, and the latest review an agent wrote of it (`agentReview`). `<pr>` is its URL,
+  `owner/name#number`, or a number in this folder's repo. Use it to find the sessions to read
+  before picking up someone else's PR.
 - **Link by hand only what Codealong can't see:** a PR you opened some other way (GitHub's
   website, an API or MCP tool), or one you worked on without being on its branch or touching it
   through `gh` (reviewing it, fixing its checks from another worktree):

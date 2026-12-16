@@ -147,7 +147,10 @@ minutes on a quiet Mac, forty with twenty agents building. Now they run on GitHu
   passes. The queue rebases: `main` stays a straight line, and its commits are copies of the
   branch's with ids of their own. The script rewrites nothing itself, so what lands is the
   commit it was asked to land, and a branch that doesn't apply on `main` is its author's to
-  rebase and test again. A change
+  rebase and test again. Where Codealong reviews your own pull requests, a code change waits for
+  the first review before it's queued: one that requests changes stops the landing, and one that
+  approves or only comments is printed, its findings and who wrote it, for whoever lands it to
+  weigh while the queue goes on. A change
   whose checks fail is put out of the queue and stays its pull request: `land.sh` names the
   run, `gh run view <id> --log-failed` says why, and landing the fix takes the same pull
   request. Nothing is built or tested on the Mac, so landings don't wait on each other there.

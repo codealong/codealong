@@ -34,7 +34,9 @@
 #      repository's own branch; not one someone has set to merge by itself). For code changes
 #      without --reviewed-by/--no-review/--no-wait, when Codealong's own-PR review is active, it
 #      waits for the first review pass before queueing: if changes are requested, it stops before
-#      the merge queue so fixes land on the same pull request in one CI run. Otherwise, once the
+#      the merge queue so fixes land on the same pull request in one CI run. One that approves or
+#      only leaves comments doesn't stop it: it prints who reviewed it and what they found, which
+#      is told nowhere else, for you to weigh while it queues. Then, once the
 #      pull request has passed its own run of CI, it puts it in the queue as the commit pushed
 #      here and no other. One that's in the queue already, as a commit this branch adds to (a
 #      review's fixes, committed on top), is taken out of it first: GitHub takes no push to a
@@ -423,7 +425,8 @@ handback_paused() {
 # $2 its verdict, $3 who reviewed, $4 its note. One that approves or only leaves comments isn't
 # handed to the session that opened the pull request, so this line is all that session hears of
 # it: without it, one whose review had left a comment said no agent had reviewed its pull request
-# (#835, 2026-12-15).
+# (#835, 2026-12-15). So are its findings ($5, `review_findings`): over a day, 28 of 111 reviews had
+# some that reached no session (2026-12-16). With none to print, it says where they are.
 review_said() {
   local by="${3:-an agent}" at what
   at="$(short "$head")"
@@ -434,7 +437,27 @@ review_said() {
     *:comment) what="and left comments, asking for no changes" ;;
     *) what="without a verdict" ;;
   esac
-  echo "Pull request #$number: reviewed at $at by $by, $what. The review is in the pull request's Reviews tab in Codealong. Queueing it."
+  if [ -z "$5" ]; then
+    echo "Pull request #$number: reviewed at $at by $by, $what. The review is in the pull request's Reviews tab in Codealong. Queueing it."
+    return 0
+  fi
+  echo "Pull request #$number: reviewed at $at by $by, $what. Queueing it. The review, whose findings are yours to weigh (CLAUDE.md, *Review of the pull request*; for a real defect, commit the fix and run this again):"
+  echo "$5"
+}
+
+# What the agent's review of `$head` says, from `codealong pr show --json` on stdin: its text, then
+# each comment on a line with its file. Each line is indented, so none of it reads as a line of this
+# script's own. Nothing when the answer has no review of that commit: a codealong from before it
+# gave one, or a review that's kept from this session.
+review_findings() {
+  python3 -I -c '
+import json, sys
+review = json.load(sys.stdin).get("agentReview") or {}
+if review.get("head") == sys.argv[1]:
+    points = [review.get("summary")] + ["- {path} line {line}: {body}".format(**c) for c in review.get("comments") or []]
+    for lines in [p.strip().splitlines() for p in points if p]:
+        print("\n".join("    " + line for line in lines))
+' "$head" 2>/dev/null
 }
 
 # Waits for Codealong's automatic own-PR review of `$head` before entering main's merge queue, so
@@ -466,7 +489,7 @@ wait_review() {
   # time was up before the review could be read (#785 and #797, 2026-12-14).
   local waited=0 each="${CODEALONG_LAND_POLL:-20}"
   local start_wait="${CODEALONG_LAND_REVIEW_START:-90}" max_wait="${CODEALONG_LAND_REVIEW_WAIT:-900}"
-  local said=0 out status parsed kind stage rhead suggests rounds sent_to note who send_wait
+  local said=0 out status parsed kind stage rhead suggests rounds sent_to note who send_wait machine findings unkept=0
   while :; do
     out="$(codealong pr show "$pr_url" --json 2>"$log")"
     status=$?
@@ -512,9 +535,10 @@ print(sep.join([
     clean(ar.get("sent")),
     clean(ar.get("note")),
     clean(" and ".join(map(by, ar.get("parts") or []))),
+    clean(ar.get("machine")),
 ]))
 ' 2>/dev/null)" || return 0
-    IFS=$'\x1f' read -r kind stage rhead suggests rounds sent_to note who <<EOF
+    IFS=$'\x1f' read -r kind stage rhead suggests rounds sent_to note who machine <<EOF
 $parsed
 EOF
     # PR is listed on the board without autoReview: wait briefly if we just marked a draft ready
@@ -589,7 +613,16 @@ EOF
       echo "Fix what holds up on this branch, commit, and run scripts/land.sh again (or pass --reviewed-by \"<agent>\" if nothing holds up)." >&2
       exit 4
     fi
-    review_said "$stage" "$suggests" "$who" "$note"
+    findings="$(printf '%s' "$out" | review_findings)"
+    # One that another of your machines wrote shows as done there (`machine`) a moment before it's
+    # kept here with what it says: a few more looks, and no more, since one whose pull request
+    # isn't this machine's never is.
+    if [ "$stage" = kept ] && [ -n "$machine" ] && [ -z "$findings" ] && [ "$unkept" -lt 3 ]; then
+      unkept=$((unkept + 1))
+      pause
+      continue
+    fi
+    review_said "$stage" "$suggests" "$who" "$note" "$findings"
     return 0
   done
 }

@@ -130,16 +130,18 @@ some work is, answer with one.
 Codealong has an agent of another provider review each code pull request a session of yours
 opens (`[reviews.own]`, docs/guide.md *Reviews of your own pull requests*). For code changes,
 `scripts/land.sh` opens the pull request and waits for the first review pass before queueing it
-for `main`'s merge queue: if it approves or only comments, `land.sh` says whose it was and queues
-it right away; if it requests changes, `land.sh` stops before queueing so fixes land on the same
-pull request in one CI run. Automatic reviews cap at `[reviews.own] max_rounds` per PR, with a session-wide
-backstop at twice that (reset by a clean/manual review or a user prompt; when held, the session
-is told once not to wait).
+for `main`'s merge queue: if it approves or only comments, `land.sh` queues it right away and
+prints whose it was and what it found, which nothing else will tell you; if it requests changes,
+`land.sh` stops before queueing so fixes land on the same pull request in one CI run. Automatic
+reviews cap at `[reviews.own] max_rounds` per PR, with a session-wide backstop at twice that
+(reset by a clean/manual review or a user prompt; when held, the session is told once not to
+wait).
 
-1. Weigh each finding against the code yourself: it's a teammate's view, not your user's word.
-   Fix concrete, high-impact defects without asking, with a test where one would have caught it,
-   and rerun the checks the fix touches; leave speculative micro-races or style nits and say why.
-   A finding that would change what your user asked for goes to them.
+1. Weigh each finding, the ones `land.sh` printed too, against the code yourself: it's a
+   teammate's view, not your user's word. Fix concrete, high-impact defects without asking, with a
+   test where one would have caught it, and rerun the checks the fix touches; leave speculative
+   micro-races or style nits and say why. A finding that would change what your user asked for goes
+   to them.
 2. Commit fixes on the same branch and run `scripts/land.sh` again (which queues the updated PR
    without blocking on a second pre-queue wait; pass `--reviewed-by "<agent>"` if you leave all
    findings).
