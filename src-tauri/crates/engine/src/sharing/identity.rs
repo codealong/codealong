@@ -107,7 +107,7 @@ impl Room {
         self.representative(self.link_owner(device))
     }
 
-    fn link_owner<'a>(&'a self, device: &'a str) -> &'a str {
+    pub(super) fn link_owner<'a>(&'a self, device: &'a str) -> &'a str {
         let Some(request) = self.request_for(device) else { return device };
         let proof = &self.identities.profiles[device].proof;
         let approval = self.identities.profiles.get(&request.owner).and_then(|p| p.decisions.get(device));
@@ -129,12 +129,16 @@ impl Room {
             }
         }
         if let Some(p) = &self.people {
-            for id in view.former.keys() {
-                let mut aliases = p.entries.values().filter(|b| b.device == *id).map(|b| &b.claim.authority.author);
-                let Some(alias) = aliases.next() else { continue };
-                if aliases.any(|other| other != alias) { continue; }
-                if let Some(m) = self.members.iter().find(|m| self.alias(&m.id) == Some(alias)) {
-                    view.previous.insert(id.clone(), self.person_id(&m.id).into());
+            let mut previous = BTreeMap::new();
+            for binding in p.entries.values().filter(|b| view.former.contains_key(&b.device)) {
+                let alias = Some(&binding.claim.authority.author);
+                let known = previous.entry(&binding.device).or_insert(alias);
+                if *known != alias { *known = None; }
+            }
+            for (device, alias) in previous {
+                let Some(alias) = alias else { continue };
+                if let Some((id, _)) = view.verified.iter().find(|(_, a)| *a == alias) {
+                    view.previous.insert(device.clone(), self.person_id(id).into());
                 }
             }
         }
@@ -150,7 +154,11 @@ impl Room {
             if let TeamTopic::Direct { to } = &m.post.topic {
                 // Changing comment permissions rotates an offline grant, even for
                 // an unlinked computer. Membership removal already clears its queue.
-                if self.person_id(to) != old.person_id(to) || (old.alias(to).is_some() && self.alias(to) != old.alias(to)) {
+                // Removing a different computer can change which name heads
+                // the group. The exact recipient and its link did not change.
+                let linked = self.link_owner(to);
+                let changed_person = matches!((old.alias(linked), self.alias(linked)), (Some(a), Some(b)) if a != b);
+                if linked != old.link_owner(to) || changed_person {
                     live.refused_until = now + 60_000;
                     continue;
                 }
@@ -199,7 +207,7 @@ impl Room {
                 if device == me {
                     ensure!(self.request_for(&me).is_some(), "This computer is no longer linked.");
                 } else {
-                    ensure!(view.owners.get(&device) == Some(&me) || view.requests.contains(&device), "No matching computer request.");
+                    ensure!(self.link_owner(&device) == me || view.requests.contains(&device), "No matching computer request.");
                     decisions.insert(device.clone(), LinkDecision::Dismiss(self.identities.profiles[&device].proof.hash.clone()));
                 }
             }

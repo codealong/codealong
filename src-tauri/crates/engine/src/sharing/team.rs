@@ -125,6 +125,7 @@ pub(super) struct Live {
     pub syncing: BTreeSet<String>,
     pub error: Option<String>,
     pub computer_error: Option<String>,
+    pub person_error: Option<String>,
     pub removed_computer: bool,
     pub supports_people: bool,
     pub claim: Option<Box<replica::PersonClaim>>,
@@ -132,6 +133,13 @@ pub(super) struct Live {
 }
 
 impl Live {
+    pub fn person_result(&mut self, result: Result<()>) {
+        self.person_error = result.err().map(|e| {
+            self.claim = None;
+            format!("Couldn’t verify your identity. {e} Team sync is still enabled.")
+        });
+    }
+
     pub fn retry_after(&mut self, now: i64, error: String) {
         self.retry.fail(now, 4_000, Some(60_000), u32::MAX);
         self.error = Some(error);
@@ -439,20 +447,25 @@ impl Room {
         Ok(true)
     }
 
-    fn unread(&self, mine: &str, message: &TeamMessage) -> bool {
-        !super::tasks::record(message) && self.person_id(&message.author) != mine && !self.seen.contains(&message.id)
+    fn unread(&self, me: &str, identity: Option<&super::identity::IdentityView>, message: &TeamMessage) -> bool {
+        if self.seen.contains(&message.id) || super::tasks::record(message) { return false; }
+        // Resolve once per roster, including the user's previous computers.
+        // Never hash the directory again for every post on a badge refresh.
+        let Some(view) = identity else { return message.author != me };
+        let mine = view.owners.get(me).map_or(me, String::as_str);
+        view.owners.get(&message.author).or_else(|| view.previous.get(&message.author)).unwrap_or(&message.author) != mine
     }
 
     // All projects needs the same count as the room, without building its
     // activity feed, sorting messages or sending any message text to the window.
     pub fn badge(&self, me: &str, live: Option<&Live>, now: i64) -> usize {
         if self.waiting.is_some() { return 0; }
-        let mine = self.person_id(me);
+        let identity = self.identity_view(me);
         let history = self.history.iter().flat_map(|h| h.logs.values().flatten().map(|r| &r.message));
         let unread = self.log.iter().chain(history).chain(&self.direct).chain(&self.outbox)
-            .filter(|m| self.unread(mine, m)).count();
+            .filter(|m| self.unread(me, identity.as_ref(), m)).count();
         unread + live.iter().flat_map(|l| &l.pending).filter(|(_, until)| now < *until).count()
-            + self.identity_view(me).map_or(0, |v| v.requests.len())
+            + identity.map_or(0, |v| v.requests.len())
     }
 
     pub fn view(&self, me: &str, live: &Live, now: i64) -> TeamView {
@@ -485,8 +498,7 @@ impl Room {
         messages.retain(|m| !super::tasks::record(m));
         messages.sort_by(|a,b| (a.at, &a.id).cmp(&(b.at, &b.id)));
         let identity = self.identity_view(me);
-        let mine = self.person_id(me);
-        let unread = messages.iter().filter(|m| self.unread(mine, m)).map(|m| m.id.clone()).collect();
+        let unread = messages.iter().filter(|m| self.unread(me, identity.as_ref(), m)).map(|m| m.id.clone()).collect();
         TeamView {
             me: me.into(), room: self.id.clone(), host: self.host.clone(), channels: self.channels.clone(),
             members: self.members.iter().cloned().map(|mut m| {
@@ -504,7 +516,7 @@ impl Room {
             active, replicated: self.history.is_some(), cached, options: self.publication.options.clone(),
             local_keys: BTreeMap::new(), error: if self.revoked { Some("Access ended. Leave this project to join again.".into()) }
                 else if live.expired { Some("Invitation expired. Cancel this request and ask the host for a new code.".into()) }
-                else if let Some(error) = live.error.as_ref().or(live.computer_error.as_ref()) { Some(error.clone()) }
+                else if let Some(error) = live.error.as_ref().or(live.computer_error.as_ref()).or(live.person_error.as_ref()) { Some(error.clone()) }
                 else if live.refused_until > now { Some("A message was refused after access changed.".into()) }
                 else if self.history.as_ref().is_some_and(|h| !h.withheld.is_empty()) { Some("Access changed. Some unsynced posts were kept privately.".into()) }
                 else if live.removed_computer && self.computers.desktops.values().any(|p| self.member(&p.author).is_err()) {

@@ -127,8 +127,8 @@ one display id. Acknowledging one must never clear a second recipient’s outbox
 The local person pin (person.json) stores a UUID, signing generation and whether an
 identity has been used. The seed lives only in OS credential storage. Never send it to
 an automatically linked computer or in a project feed. Explicit transfer uses a
-one-use ephemeral key, recovery accepts a checksummed code, and optional iCloud backup
-uses a separate synchronizable item keyed by UUID. Exercise these with made-up keys in
+one-use ephemeral key, recovery accepts a checksummed code. Apple Passwords backup is manual. These builds
+lack an authorized data protection keychain access group (Apple TN3137). Exercise these with made-up keys in
 tests. A person-restricted invitation proves possession of the existing project key
 over the fresh invitation and exact joining endpoint, then still requires admission.
 

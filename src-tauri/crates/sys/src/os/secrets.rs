@@ -69,29 +69,6 @@ pub fn delete(service: &str) {
     };
 }
 
-/// Explicit opt-in, kept separately from the device-local login keychain.
-/// Read the synchronizable item back before reporting a successful save.
-#[cfg(target_os = "macos")]
-pub fn person_backup(id: &str, save: Option<&str>) -> Result<String> {
-    use security_framework::passwords::{self, PasswordOptions};
-    let options = || {
-        let mut query = PasswordOptions::new_generic_password("Codealong person backup", id);
-        query.set_access_synchronized(Some(true));
-        query
-    };
-    if let Some(code) = save {
-        passwords::set_generic_password_options(code.as_bytes(), options())
-            .map_err(|_| anyhow::anyhow!("Couldn’t save to iCloud Keychain. Check iCloud settings or use a recovery code."))?;
-    }
-    let data = passwords::generic_password(options()).map_err(|_| anyhow::anyhow!("No accessible iCloud backup for this person ID."))?;
-    String::from_utf8(data).map_err(|_| anyhow::anyhow!("Invalid backup."))
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn person_backup(_id: &str, _save: Option<&str>) -> Result<String> {
-    anyhow::bail!("iCloud Keychain needs a Mac.")
-}
-
 /// Credential Manager's generic credentials, each named for its service.
 #[cfg(target_os = "windows")]
 mod credentials {

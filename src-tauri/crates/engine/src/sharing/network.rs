@@ -111,6 +111,16 @@ fn started(engine: &Handle) -> Result<Arc<Service>> {
     service(engine, false)?.ok_or_else(|| anyhow!("Choose a shared project."))
 }
 
+// Called with the identity cache locked. A new room cannot enroll with
+// the old seed between this check and installation of the replacement.
+pub(super) fn has_memberships() -> Result<bool> {
+    let active = |local: &Local| local.rooms.values().any(|r| r.computers.parent.is_none() && !r.revoked);
+    if let Some(s) = SERVER.get() { return Ok(active(&s.lock().local)); }
+    let _start = START.lock().unwrap();
+    if let Some(s) = SERVER.get() { return Ok(active(&s.lock().local)); }
+    Ok(store::read::<Local>(&path(), "shared projects")?.as_ref().is_some_and(active))
+}
+
 pub fn counts(engine: &Handle) -> Result<BTreeMap<String, usize>> {
     let Some(s) = service(engine, false)? else { return Ok(BTreeMap::new()) };
     let st = s.lock();
@@ -341,8 +351,9 @@ impl Service {
 
     fn answer(&self, actor: &str, request: ProjectRequest) -> Result<ProjectReply> {
         if let Err(e) = self.witness_claim(actor, &request) {
+            // Identity is optional. A bad or stale claim must never prevent
+            // a membership refresh, withdrawal or unrelated public message.
             eprintln!("Project identity: {e}");
-            return Ok(ProjectReply::Retry);
         }
         if let ProjectRequest::Join { room, computers: Some(list), .. } = request {
             return self.set_computers(&room, actor, list).map(ProjectReply::Computers);
@@ -582,12 +593,16 @@ impl Service {
     }
 
     fn sync(self: &Arc<Self>, project: &str, room: &str) -> Result<()> {
-        self.prepare_person(project, room)?;
+        self.sync_after_identity(project, room, self.prepare_person(project, room))
+    }
+
+    fn sync_after_identity(self: &Arc<Self>, project: &str, room: &str, identity: Result<()>) -> Result<()> {
         let (me, r, presence, known, sent) = {
             let mut state = self.lock();
             let State { local, live } = &mut *state;
             let r = local.rooms.get(project).filter(|r| r.id == room).ok_or_else(|| anyhow!("Project closed."))?;
             let l = live.entry(r.id.clone()).or_default();
+            l.person_result(identity);
             if r.history.is_some() && r.waiting.is_none() {
                 let publication = r.publication.clone();
                 drop(state);
@@ -860,7 +875,15 @@ mod tests {
         let project = Room::create("Host", &host, "Alex").unwrap();
         let room = project.id.clone();
         a.lock().local.add("Host", project).unwrap();
+        a.apply_person("Host", &room, &crate::sharing::account::Keys::new([25;32])).unwrap();
         a.sync("Host", &room).unwrap();
+        // Production ticks the host independently. Drive its presence here
+        // too, so discovery of an extra network endpoint can take longer
+        // than a lease without simulating a host that went to sleep.
+        let sync = |guest: &Arc<Service>, name: &str| {
+            a.sync("Host", &room).unwrap();
+            guest.sync(name, &room).unwrap();
+        };
         for (guest, person, id) in [(&b, "Sam", &sender), (&c, "Lee", &recipient)] {
             let invite = {
                 let mut state = a.lock();
@@ -869,19 +892,39 @@ mod tests {
             };
             let r = Room::join(person, id, person, &invite).unwrap();
             guest.lock().local.add(person, r).unwrap();
-            guest.sync(person, &room).unwrap();
+            sync(guest, person);
             {
                 let mut state = a.lock();
                 let State { local, live } = &mut *state;
                 local.rooms.get_mut("Host").unwrap().manage(live.get_mut(&room).unwrap(), TeamChange::Admit { id: id.clone(), allow: true, computers: Some(true) }, now_ms()).unwrap();
             }
-            guest.sync(person, &room).unwrap();
-            guest.sync(person, &room).unwrap();
+            sync(guest, person);
+            sync(guest, person);
             assert!(guest.lock().local.rooms[person].member(id).is_ok());
+            let seed = if person == "Sam" { [9;32] } else { [10;32] };
+            let keys = crate::sharing::account::Keys::new(seed);
+            guest.apply_person(person, &room, &keys).unwrap();
+            sync(guest, person);
+            let alias = peerproto::key_hex(&keys.authority(&host, &room).public());
+            assert_eq!(guest.lock().local.rooms[person].alias(id), Some(alias.as_str()));
+            assert_eq!(a.lock().local.rooms["Host"].alias(id), Some(alias.as_str()));
+            let mut original = guest.lock().local.rooms[person].clone();
+            original.people = None;
+            let wrong = original.claim(id, &crate::sharing::account::Keys::new([13;32])).unwrap();
+            guest.lock().live.get_mut(&room).unwrap().claim = Some(wrong.clone());
+            sync(guest, person);
+            assert_eq!(a.lock().local.rooms["Host"].alias(id), Some(alias.as_str()));
+            guest.lock().live.get_mut(&room).unwrap().claim = Some(wrong);
+            a.sync("Host", &room).unwrap();
+            guest.sync_after_identity(person, &room, Err(anyhow!("Locked keychain"))).unwrap();
+            let st = guest.lock();
+            assert!(st.live[&room].claim.is_none());
+            let v = st.local.rooms[person].view(id, &st.live[&room], now_ms());
+            assert!(v.online && v.error.unwrap().contains("Locked keychain"));
         }
         let code = c.lock().local.rooms.get_mut("Lee").unwrap()
             .link_identity(&c.secret, TeamChange::RequestIdentity { owner: host.clone() }).unwrap().unwrap();
-        c.sync("Lee", &room).unwrap();
+        sync(&c, "Lee");
         a.lock().local.rooms.get_mut("Host").unwrap()
             .link_identity(&a.secret, TeamChange::ConfirmIdentity { device: recipient.clone(), code }).unwrap();
         {
@@ -889,15 +932,15 @@ mod tests {
             let r = state.local.rooms.get_mut("Sam").unwrap();
             r.post(&sender, post(&sender, TeamTopic::Channel { name: "general".into() }).post, now_ms()).unwrap();
         }
-        b.sync("Sam", &room).unwrap();
-        c.sync("Lee", &room).unwrap();
+        sync(&b, "Sam");
+        sync(&c, "Lee");
         {
             let mut state = b.lock();
             let r = state.local.rooms.get_mut("Sam").unwrap();
             assert_eq!(r.person_id(&recipient), host);
             r.direct_to(&sender, &host, post(&sender, TeamTopic::Direct { to: recipient }).post, now_ms()).unwrap();
         }
-        b.sync("Sam", &room).unwrap();
+        sync(&b, "Sam");
         assert_eq!(a.lock().local.rooms["Host"].log.len(), 1);
         assert!(a.lock().local.rooms["Host"].direct.is_empty());
         assert!(b.lock().local.rooms["Sam"].outbox.is_empty());
@@ -916,20 +959,20 @@ mod tests {
             r.add_desktop(&b.secret, "desktop", proof.clone(), None).unwrap();
         }
         b.offer_project(&crate::peers::Peers::for_tests(), Some(&[("desktop".into(), "Desk".into(), false)]), "Sam").unwrap();
-        b.sync("Sam", &room).unwrap();
+        sync(&b, "Sam");
         let admission = b.lock().local.rooms["Sam"].identities.admissions[&extra].clone();
         d.lock().local.accept_offer(&d.secret, "original", "Sam", &host, &room, &sender, false, Some((extra.clone(), admission))).unwrap();
-        d.sync("Sam", &room).unwrap();
-        d.sync("Sam", &room).unwrap();
+        sync(&d, "Sam");
+        sync(&d, "Sam");
         let (request, _) = d.lock().local.rooms.get_mut("Sam").unwrap().request_link(&d.secret).unwrap();
         b.lock().local.rooms.get_mut("Sam").unwrap().add_desktop(&b.secret, "desktop", proof, request).unwrap();
-        d.sync("Sam", &room).unwrap();
-        b.sync("Sam", &room).unwrap();
-        d.sync("Sam", &room).unwrap();
+        sync(&d, "Sam");
+        sync(&b, "Sam");
+        sync(&d, "Sam");
         assert_eq!(a.lock().local.rooms["Host"].person_id(&extra), sender);
         assert_eq!(d.lock().local.rooms["Sam"].log.len(), 1);
         assert!(d.lock().local.rooms["Sam"].direct.is_empty());
-        for s in [a, b, c, d] { s.net.close(); }
+        for s in [&a, &b, &c, &d] { s.net.close(); }
     }
 
 }
