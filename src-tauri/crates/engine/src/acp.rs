@@ -1850,7 +1850,7 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option
     // prompts still waiting in `h.queue`.
     h.recovering_cut = None;
     h.cancel_gen = h.cancel_gen.wrapping_add(1);
-    let queue_changed = queue::return_waiting(h).0;
+    let queue_changed = queue::return_waiting(h, queue::unread::Ended::Stopped).0;
     if let Some(turn) = h.turn.as_ref() { turn.mark_cancelled(); }
     h.autonomous_busy = false;
     let at = now_ms();

@@ -1248,13 +1248,17 @@ they end, and messages that waited for that turn go in the same way, one at a ti
 reply to the last. A Stop ends only the session's turn: agents it started in the background go on
 (to stop one, ask the session, or close it). When the turn is stopped, or ends on an error (a refusal, the token limit), nothing that waited is
 sent: your messages go back into the session's box, after what's written there, the next time it
-shows, and Codealong's own are dropped. Another agent's are dropped too, and Codealong tells the
-session that sent them, as its own message: which session they were for, that its turn was stopped
-(or ended on an error) before it took them in, how each began, and to send them again if they still
+shows, and Codealong's own are dropped. Another agent's are dropped too, as is one on its way into
+the turn as it's stopped or fails (by Send now, or after waiting five minutes), and what waited for
+a turn that didn't go on once Codealong restarted; Codealong tells the session that sent them, as
+its own message: which session they were for, that its turn was stopped, ended on an error or ended
+as Codealong restarted before it took them in, how each began, and to send them again if they still
 matter, all of them in one message (held while that session waits on you to answer a prompt, as
 other messages to it are). Only a sender still running on this Mac is told: one that has stopped,
 or that Codealong ran and has put away, isn't started again for it, and one on another device isn't
-reached from here. A side conversation's have nobody to tell. The Codex app's queue (when Codex is set to queue follow-ups) shows whole at the end of the
+reached from here. Nor is one told of a message that may have gone in (its answer never came), or
+of a queue Codealong's server finds in its records as it starts after a crash. A side
+conversation's have nobody to tell. The Codex app's queue (when Codex is set to queue follow-ups) shows whole at the end of the
 thread, after the turn that's running, whoever queued it: from Codealong, from the Codex app's own
 box, or from another device, and still there after Codealong restarts. While the turn could take it
 sooner, each queued message has Send now (the bolt) beside Queued until this turn ends, as Steer beside one in

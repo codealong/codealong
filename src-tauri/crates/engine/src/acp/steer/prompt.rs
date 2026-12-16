@@ -502,7 +502,10 @@ fn nearest_unresolved_predecessor(rec: &Arc<Mutex<HandoffRecovery>>) -> Option<A
     }
     None
 }
+/// Puts `msg`, a steer that didn't go in, back in the reply box where it's the user's, and notes it
+/// for its sender where it's another agent's (`queue::unread`).
 fn merge_into_returned_or_target(h: &mut Hosted, target: Option<&Arc<Mutex<HandoffRecovery>>>, msg: Option<&HeldPrompt>, before_ids: &[String], after_ids: &[String], deferred: &[QueuedMessage]) {
+    queue::unread::note(h, msg, queue::unread::ended_of(h));
     if let Some(rec) = target {
         let mut r = rec.lock().unwrap_or_else(|e| e.into_inner());
         if r.queued.is_some() || r.direct.as_ref().is_some_and(queue::is_user) { merge_steering_returned(&mut r.deferred_returned, msg, before_ids, after_ids, deferred); return; }
@@ -573,6 +576,9 @@ fn recover_delayed_steer(
     reinstated_rec: Option<&Arc<Mutex<HandoffRecovery>>>,
 ) {
     let stopped = turn_stopped_or_failed(&Some(turn_for_stop.clone()), prev_cancel_gen, h);
+    // What's dropped here is noted for its sender (`queue::unread`): the previous turn's failing
+    // is an error's unless the turn was stopped too.
+    let ended = queue::unread::ended_after(h, !prev_clean, stopped);
     if !prev_clean {
         // Previous turn already failed (`refusal`, `max_tokens`, `cancelled`, or `Err`): keep
         // rejected drafts OUT of runnable `h.queue` and drain waiting items directly into
@@ -585,6 +591,7 @@ fn recover_delayed_steer(
                     if stopped {
                         append_deferred_to_steering(h, steer_id, &rec_deferred);
                         if !flush_matching_steering(h, steer_id, Some(&msg)) {
+                            queue::unread::note(h, [&msg], ended);
                             merge_steering_returned(&mut h.returned, Some(&msg), &live_before, &live_after, &rec_deferred);
                         }
                     } else {
@@ -592,6 +599,7 @@ fn recover_delayed_steer(
                         queue::restore_relative(&mut h.queue, msg, &live_before, &live_after);
                         let mut drained = std::mem::take(&mut h.priority_next);
                         drained.append(&mut h.queue);
+                        queue::unread::note(h, &drained, ended);
                         queue::return_from(&mut h.returned, drained);
                         merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
                     }
@@ -604,6 +612,7 @@ fn recover_delayed_steer(
                 if !stopped {
                     let mut drained = std::mem::take(&mut h.priority_next);
                     drained.append(&mut h.queue);
+                    queue::unread::note(h, &drained, ended);
                     queue::return_from(&mut combined, drained);
                 }
                 for d in rec_deferred {
@@ -613,6 +622,7 @@ fn recover_delayed_steer(
                 }
                 // Merge `msg` around `combined` using `direct_before_ids` so drafts queued after
                 // `msg` stay behind `msg` even when the queue was empty when `msg` was sent.
+                queue::unread::note(h, [&msg], ended);
                 merge_steering_returned(&mut h.returned, Some(&msg), direct_before_ids, &[], &combined);
                 return;
             }
@@ -621,6 +631,7 @@ fn recover_delayed_steer(
         if !stopped {
             let mut drained = std::mem::take(&mut h.priority_next);
             drained.append(&mut h.queue);
+            queue::unread::note(h, &drained, ended);
             queue::return_from(&mut h.returned, drained);
         }
         merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
@@ -1038,6 +1049,8 @@ fn rollback_prompt_steer_locked(
                 } else {
                     let prev_res = prev_settled.or_else(|| prep.recovery.lock().unwrap_or_else(|e| e.into_inner()).prev_settled.take());
                     let prev_failed = prev_res.as_ref().is_some_and(|r| !is_clean_stop(r));
+                    // What's dropped here is noted for its sender as the previous turn ended.
+                    let ended = prev_res.as_ref().map_or_else(|| queue::unread::ended_of(h), queue::unread::ended_by);
                     if prev_failed {
                         // Previous turn already failed (`refusal`, `max_tokens`, `cancelled`, or
                         // `Err`): keep rejected drafts OUT of runnable `h.queue` and persist
@@ -1053,6 +1066,7 @@ fn rollback_prompt_steer_locked(
                             if !stopped {
                                 let mut drained = std::mem::take(&mut h.priority_next);
                                 drained.append(&mut h.queue);
+                                queue::unread::note(h, &drained, ended);
                                 queue::return_from(&mut h.returned, drained);
                             }
                             merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
@@ -1062,6 +1076,7 @@ fn rollback_prompt_steer_locked(
                             if stopped {
                                 append_deferred_to_steering(h, Some(&msg.id), &rec_deferred);
                                 if !flush_matching_steering(h, Some(&msg.id), Some(&msg)) {
+                                    queue::unread::note(h, [&msg], ended);
                                     merge_steering_returned(&mut h.returned, Some(&msg), &live_before, &live_after, &rec_deferred);
                                 }
                             } else {
@@ -1069,6 +1084,7 @@ fn rollback_prompt_steer_locked(
                                 queue::restore_relative(&mut h.queue, msg, &live_before, &live_after);
                                 let mut drained = std::mem::take(&mut h.priority_next);
                                 drained.append(&mut h.queue);
+                                queue::unread::note(h, &drained, ended);
                                 queue::return_from(&mut h.returned, drained);
                                 merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
                             }
@@ -1077,6 +1093,7 @@ fn rollback_prompt_steer_locked(
                             if !stopped {
                                 let mut drained = std::mem::take(&mut h.priority_next);
                                 drained.append(&mut h.queue);
+                                queue::unread::note(h, &drained, ended);
                                 queue::return_from(&mut h.returned, drained);
                             }
                             merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
@@ -1090,6 +1107,7 @@ fn rollback_prompt_steer_locked(
                         if stopped {
                             append_deferred_to_steering(h, Some(&msg.id), &rec_deferred);
                             if !flush_matching_steering(h, Some(&msg.id), Some(&msg)) {
+                                queue::unread::note(h, [&msg], ended);
                                 merge_steering_returned(&mut h.returned, Some(&msg), &live_before, &live_after, &rec_deferred);
                             }
                         } else {
@@ -1125,6 +1143,7 @@ fn rollback_prompt_steer_locked(
                 } else if let Some((msg, before_ids, after_ids)) = queued {
                     append_deferred_to_steering(h, Some(&msg.id), &rec_deferred);
                     if !flush_matching_steering(h, Some(&msg.id), Some(&msg)) {
+                        queue::unread::note(h, [&msg], queue::unread::ended_of(h));
                         merge_steering_returned(&mut h.returned, Some(&msg), &before_ids, &after_ids, &rec_deferred);
                     }
                 } else {
@@ -1765,6 +1784,33 @@ mod tests {
         if let Some(f) = hook {
             f();
         }
+    }
+
+    #[test]
+    fn a_steer_agy_refused_once_its_turn_stopped_or_failed_is_told_to_its_sender() {
+        use super::super::super::queue::unread::{dropped_for, from_agent, Ended};
+        use super::super::super::queue::QueueAuthor;
+        let hosted = |id: &str| Hosted { account: "work".into(), id: id.into(), ..Hosted::default() };
+        let msg = |said: &str| queue::make_as(from_agent("claude:work:helper", said), Some(QueueAuthor::Agent));
+        let sorted = |id: &str| {
+            let mut d = dropped_for(id);
+            d.sort_by(|a, b| a.0.cmp(&b.0));
+            d
+        };
+        // Stopped while the previous turn's failing was on its way: the steered message is dropped.
+        let mut h = hosted("prompt-steer-stopped");
+        recover_delayed_steer(&mut h, true, Some((msg("Deploy atlas?"), Vec::new(), Vec::new())), None, &[], None, Vec::new(), &Claim::already_cancelled(), 0, false, None);
+        assert_eq!(sorted("prompt-steer-stopped"), vec![("claude:work:helper".to_string(), Ended::Stopped)]);
+        // The turn it went for ended on a refusal: it and what waited are dropped as an error's.
+        let mut h = hosted("prompt-steer-failed");
+        queue::enqueue(&mut h, from_agent("codex:work:docs", "Docs done."), Some(QueueAuthor::Agent));
+        recover_delayed_steer(&mut h, true, Some((msg("Deploy atlas?"), Vec::new(), Vec::new())), None, &[], None, Vec::new(), &Claim::already_sent(), 0, false, None);
+        assert!(h.queue.is_empty());
+        assert_eq!(sorted("prompt-steer-failed"), vec![("claude:work:helper".to_string(), Ended::Failed), ("codex:work:docs".to_string(), Ended::Failed)]);
+        // One sent with Send now that the turn refused once it was stopped.
+        let mut h = hosted("prompt-steer-direct");
+        recover_delayed_steer(&mut h, true, None, Some(msg("Now, please.")), &[], None, Vec::new(), &Claim::already_cancelled(), 0, true, None);
+        assert_eq!(sorted("prompt-steer-direct"), vec![("claude:work:helper".to_string(), Ended::Stopped)]);
     }
 }
 

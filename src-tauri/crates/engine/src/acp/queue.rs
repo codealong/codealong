@@ -1480,14 +1480,15 @@ pub(super) fn return_all(h: &mut Hosted, ended: Ended) -> (bool, bool) {
 /// already ran for `run_turn_loop` to resolve from the pipe write result. While a claim-owned
 /// `starting_prompt`, in-flight `steering`, or post-handoff `steer_recovery` is still unresolved,
 /// drained user prompts wait in `deferred_returned` so windows cannot expose or acknowledge them
-/// ahead of the earlier prompt. It's a Stop's: other agents' messages are noted as stopped.
-pub(super) fn return_waiting(h: &mut Hosted) -> (bool, bool) {
+/// ahead of the earlier prompt. Other agents' messages are noted as the turn `ended`: a Stop's, or
+/// its agent's stopping under it (handover/recovered.rs `let_go_session_with_turn`).
+pub(super) fn return_waiting(h: &mut Hosted, ended: Ended) -> (bool, bool) {
     let mut drained = std::mem::take(&mut h.priority_next);
     drained.append(&mut h.queue);
     if !drained.is_empty() {
         h.queue_gen = h.queue_gen.wrapping_add(1);
     }
-    unread::note(h, &drained, Ended::Stopped);
+    unread::note(h, &drained, ended);
     if let Some(sc) = h.steering.as_mut() {
         return_from(&mut sc.deferred_returned, drained)
     } else if let Some((_, rec)) = h.steer_recovery.as_ref() {

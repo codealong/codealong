@@ -93,6 +93,11 @@ struct Handover {
     paused_sessions: Vec<acp::HandedPause>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     recovered_queues: Vec<acp::HandedRecoveredQueue>,
+    /// Other agents' messages the server dropped unread and hadn't told their senders of yet
+    /// (acp/queue/unread.rs), its hand-over's own drops among them. A build before them ignores
+    /// them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unread: Vec<acp::unread::Unread>,
 }
 
 /// `codealong serve`: runs the server here until it's asked to quit.
@@ -226,6 +231,7 @@ pub fn start() -> Result<Ctx, String> {
                 eprintln!("Restored {n} recovered ACP queue(s) from the server's last build.");
             }
         }
+        acp::unread::take_over(h.unread);
         h.terminals
     });
     // And the side conversations' copies the last build left running, which it hands nothing of:
@@ -326,16 +332,7 @@ pub fn start() -> Result<Ctx, String> {
     {
         let (engine, watchers) = (engine.clone(), peers.clone());
         acp::init(move |change| match change {
-            acp::Change::Board => {
-                engine.hosted_changed();
-                // Other agents' messages a stopped or failed turn dropped unread: their senders
-                // are told, off this thread, which may hold the queue's locks.
-                let dropped = acp::unread::take();
-                if !dropped.is_empty() {
-                    let engine = engine.clone();
-                    std::thread::spawn(move || acp::unread::tell(&engine, dropped));
-                }
-            }
+            acp::Change::Board => engine.hosted_changed(),
             acp::Change::Stream(s) => {
                 // Linked devices watching the session get it too (a phone showing it).
                 watchers.stream(s.clone());
@@ -438,7 +435,7 @@ pub fn hand_over(lifelines: bool) -> String {
     if !lifelines {
         acp::release_lifelines(&mut agents);
     }
-    let mut handed = Handover { version: 1, pid: std::process::id(), terminals: terminals::hand_over(&dir), agents, paused_sessions: acp::hand_over_pauses(), recovered_queues };
+    let mut handed = Handover { version: 1, pid: std::process::id(), terminals: terminals::hand_over(&dir), agents, paused_sessions: acp::hand_over_pauses(), recovered_queues, ..Default::default() };
     // Room for every terminal's and ACP adapter's descriptors at once, as nothing reads them until
     // the new build does.
     let (keep, give) = match os::pty::HandOverSocket::pair(HAND_OVER_ROOM) {
@@ -500,16 +497,23 @@ pub fn hand_over(lifelines: bool) -> String {
     drop(give);
     let _ = std::fs::create_dir_all(&dir);
     let file = dir.join(HANDOVER_LIST);
+    // Taken last, after what the hand-over itself dropped; this build's again if it can't go.
+    handed.unread = acp::unread::hand_over();
     let written = serde_json::to_vec(&handed).map_err(|e| e.to_string()).and_then(|b| std::fs::write(&file, b).map_err(|e| e.to_string()));
     if let Err(e) = written {
+        acp::unread::take_over(handed.unread);
         return format!("couldn't write {}: {e}", file.display());
     }
-    let Ok(exe) = std::env::current_exe() else { return "couldn't find its binary".into() };
+    let Ok(exe) = std::env::current_exe() else {
+        acp::unread::take_over(handed.unread);
+        return "couldn't find its binary".into();
+    };
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().filter(|(k, _)| k != HANDOVER_VAR && k != HANDOVER_FDS_VAR).collect();
     env.push((HANDOVER_VAR.into(), file.clone().into_os_string()));
     env.push((HANDOVER_FDS_VAR.into(), keep.fd().to_string().into()));
     let err = os::procs::exec_keeping(&exe, &args, &env, &[keep.fd()]);
+    acp::unread::take_over(handed.unread);
     format!("couldn't run {}: {err}", exe.display())
 }
 
@@ -1247,6 +1251,7 @@ fn build_supervisor(continuer: Arc<Mutex<reconnect::Continuer>>, reviewer: Arc<M
     supervisor.add(OutboxAutomation(None));
     supervisor.add(WakeAskAutomation(None));
     supervisor.add(HeldQueueAutomation(Arc::new(Mutex::new(acp::Waited::new()))));
+    supervisor.add(UnreadAutomation);
     supervisor
 }
 
@@ -1535,6 +1540,19 @@ impl automate::Automation for WakeAskAutomation {
             Some(state) => crate::wakeask::tick_on(state, engine, board, util::now_ms()),
             None => crate::wakeask::tick(engine, board, util::now_ms()),
         }
+    }
+}
+
+/// Other agents' messages a session Codealong runs dropped unread, as its turn was stopped or
+/// ended, are told to the agents that sent them (acp/queue/unread.rs).
+struct UnreadAutomation;
+impl automate::Automation for UnreadAutomation {
+    fn name(&self) -> &'static str {
+        "unread"
+    }
+    fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
+        acp::unread::on_board(engine, board);
+        Ok(())
     }
 }
 

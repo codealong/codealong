@@ -567,11 +567,13 @@ fn turn_stopped_or_failed(orig: &Option<Claim>, orig_cancel_gen: u64, h: &Hosted
 /// Drains any remaining `priority_next`/`queue` items from the same stopped/cancelled turn into
 /// `h.steering.deferred_returned` before flushing `msg` into `h.returned` with its saved anchors,
 /// so an extension steering reply handled before `run_turn_loop` finishes draining preserves FIFO order.
+/// Other agents' messages it drops are noted for their senders (`queue::unread`).
 fn flush_stopped_steer(h: &mut Hosted, orig_turn: &Option<Claim>, msg: &HeldPrompt) {
     if same_turn(orig_turn, &h.turn) && (!h.priority_next.is_empty() || !h.queue.is_empty()) {
         let mut drained = std::mem::take(&mut h.priority_next);
         drained.append(&mut h.queue);
         h.queue_gen = h.queue_gen.wrapping_add(1);
+        queue::unread::note(h, &drained, queue::unread::ended_of(h));
         if let Some(sc) = h.steering.as_mut() {
             queue::return_from(&mut sc.deferred_returned, drained);
         } else {
@@ -762,8 +764,10 @@ pub(super) fn merge_steering_returned(
 
 /// Clears `h.steering` and flushes any `deferred_returned` prompts into `h.returned`, placing
 /// `returned_user` (if the steered prompt itself was not delivered and is user-authored) at its
-/// original relative position among the deferred entries.
+/// original relative position among the deferred entries. One that's another agent's is dropped
+/// as one that waited is (`queue::unread`).
 pub(super) fn flush_steering_returned(h: &mut Hosted, returned_user: Option<&HeldPrompt>) {
+    queue::unread::note(h, returned_user, queue::unread::ended_of(h));
     let (before_ids, after_ids, deferred) = h.steering.take().map(|sc| (sc.before_ids, sc.after_ids, sc.deferred_returned)).unwrap_or_default();
     merge_steering_returned(&mut h.returned, returned_user, &before_ids, &after_ids, &deferred);
 }
@@ -1652,6 +1656,28 @@ mod tests {
 
     fn account(name: &str, harness: &str) -> AccountCfg {
         serde_json::from_value(json!({ "name": name, "harness": harness, "home": "/h" })).unwrap()
+    }
+
+    #[test]
+    fn a_steer_whose_turn_stopped_before_it_went_in_is_told_to_its_sender_with_what_waited() {
+        use queue::unread::{dropped_for, from_agent, Ended};
+        // Put in after it waited (steer/waited.rs) or with Send now, an agent's message is on its
+        // way into the turn when the turn is stopped: it and what still waits are dropped.
+        let mut h = Hosted { account: "work".into(), id: "steer-stopped-unread".into(), ..Hosted::default() };
+        let steered = queue::make_as(from_agent("claude:work:helper", "May I merge the atlas fix?"), Some(QueueAuthor::Agent));
+        queue::enqueue(&mut h, from_agent("codex:work:docs", "The kestrel docs are done."), Some(QueueAuthor::Agent));
+        let yours = queue::enqueue(&mut h, "Check the tests too.".into(), Some(QueueAuthor::User));
+        h.steering = Some(SteerClaim::new(steered.clone(), Vec::new(), Vec::new()));
+        h.cancel_gen = 1;
+        assert!(matches!(commit_priority_next(&mut h, steered, &None, 0), PriorityCommit::Stopped(false)));
+        assert_eq!(h.returned.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![yours.id.as_str()]);
+        assert_eq!(dropped_for("steer-stopped-unread"), vec![("codex:work:docs".to_string(), Ended::Stopped), ("claude:work:helper".to_string(), Ended::Stopped)]);
+        // One whose turn ended on an error says so.
+        let mut h = Hosted { account: "work".into(), id: "steer-failed-unread".into(), error: Some("Overloaded.".into()), ..Hosted::default() };
+        let steered = queue::make_as(from_agent("claude:work:helper", "Ready?"), Some(QueueAuthor::Agent));
+        h.steering = Some(SteerClaim::new(steered.clone(), Vec::new(), Vec::new()));
+        flush_stopped_steer(&mut h, &None, &steered);
+        assert_eq!(dropped_for("steer-failed-unread"), vec![("claude:work:helper".to_string(), Ended::Failed)]);
     }
 
     fn steer_script(outcome: &str) -> String {
