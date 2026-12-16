@@ -10,10 +10,10 @@ type Team = ReturnType<typeof useTeamSessions>;
 
 export function PeopleFilter({team}: {team: Team}) {
   const {people, picked, toggle} = team;
-  if (team.error) return <div className="ca-device-banner" role="alert">Couldn’t load team sessions · {team.error}</div>;
-  if (!people.size) return null;
+  const warning = team.error && <div className="ca-device-banner" role="alert">Couldn’t refresh team sessions · {team.error}</div>;
+  if (!people.size) return warning || null;
   const names = [...people.values()];
-  return <div className="ca-session-people" role="group" aria-label="Whose sessions">
+  return <>{warning}<div className="ca-session-people" role="group" aria-label="Whose sessions">
     <Icon name="users" size={14} />
     <button type="button" aria-pressed={!picked.length} onClick={() => toggle('all')}>All</button>
     <button type="button" aria-pressed={picked.includes('mine')} onClick={() => toggle('mine')}>Mine</button>
@@ -21,7 +21,7 @@ export function PeopleFilter({team}: {team: Team}) {
       <button type="button" key={id} aria-pressed={picked.includes(id)} onClick={() => toggle(id)}>
         {name}{names.indexOf(name) !== names.lastIndexOf(name) && ' · ' + id.slice(0, 6)}
       </button>)}
-  </div>;
+  </div></>;
 }
 
 export function TeammateRows({team, now}: {team: Team; now: number}) {

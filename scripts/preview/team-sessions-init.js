@@ -30,6 +30,9 @@
     return value.then(function (board) {
       board.lanes.forEach(function (lane) {
         var v = views[lane.project];
+        if (!window.mineTarget && lane.project === 'Northwind' && lane.sessions.length) {
+          window.mineTarget = {kind:'session', laneId:lane.id, key:lane.sessions[0].key};
+        }
         if (v) lane.sessions.forEach(function (s) {v.localKeys['local-' + s.key] = s.key;});
       });
       return board;

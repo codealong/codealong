@@ -22,7 +22,9 @@ export function useTeamSessions(project: string, open: boolean | undefined, quer
         const feeds = await teamSessions(project === ALL_PROJECTS ? null : project);
         if (!stopped) setIndex({project, feeds});
       } catch (e) {
-        if (!stopped) setIndex({project, feeds: [], error: String(e)});
+        if (!stopped) setIndex((prior) => ({
+          project, feeds: prior?.project === project ? prior.feeds : [], error: String(e),
+        }));
       }
       if (!stopped) timer = setTimeout(read, 6000);
     }
@@ -34,5 +36,10 @@ export function useTeamSessions(project: string, open: boolean | undefined, quer
     const feeds = (active?.feeds ?? []).filter((f) => project === ALL_PROJECTS || f.project === project);
     return teamSessionList(feeds, chosen, query, cutoff, filters, devices.length > 0 || facetsOn(facets, 'sessions').length > 0);
   }, [active, project, chosen, query, cutoff, filters, devices, facets]);
-  return {...list, error: active?.error, toggle: (id: string) => choose(toggleSessionPerson(list.picked, id))};
+  // A reveal can come from a different view, before the index has loaded.
+  // Consult the saved selection even when no people are currently listed.
+  const revealMine = () => {
+    if (chosen.length && !chosen.includes('mine')) choose([]);
+  };
+  return {...list, error: active?.error, revealMine, toggle: (id: string) => choose(toggleSessionPerson(list.picked, id))};
 }

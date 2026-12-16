@@ -28,8 +28,9 @@
   check('discussion targets that publisher and mentions the person', sent.change.post.topic.owner === 'laptop' && sent.change.post.mention.join() === 'sam');
   all('.ca-side .ca-nav').find(function (b) {return b.querySelector('.ca-nav-label')?.textContent === 'Sessions';}).click();
   await rows(1);
-  pick('All');
+  window.__emit('reveal', window.mineTarget);
   await rows(2);
+  check('opening a personal session widens a teammate-only filter', !!q('.ca-lane:not(.ca-shared-row)'));
   var prompt = await waitFor('.ca-composer-field textarea');
   prompt.focus();
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(prompt,'@Maya look at this');

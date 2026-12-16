@@ -1,7 +1,7 @@
 import { useState, type KeyboardEvent, type SyntheticEvent } from 'react';
 import { typed } from '../platform';
 import { mine, people, person } from '../team';
-import { completing, inlineMentions, mentioned, mentionPeople } from '../teamMentions';
+import { completeName, completing, inlineMentions, mentioned, mentionPeople } from '../teamMentions';
 import type { TeamPost, TeamView } from '../types';
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
@@ -20,12 +20,12 @@ export function useTeamMentions(view: TeamView | undefined, body: string, edit: 
   };
   const complete = (name: string) => {
     if (!cursor || !list) return;
-    const before = body.slice(0, list.start) + name + ' ';
-    edit(before + body.slice(cursor.at).trimStart());
+    const next = completeName(body, list.start, cursor.at, name);
+    edit(next.text);
     setCursor(undefined);
     const field = cursor.field;
     field.focus();
-    requestAnimationFrame(() => field.setSelectionRange(before.length, before.length));
+    requestAnimationFrame(() => field.setSelectionRange(next.caret, next.caret));
   };
   const onKeyDown = (e: KeyboardEvent<Field>) => {
     if (!list || e.nativeEvent.isComposing || !typed(e) || e.shiftKey) return false;
