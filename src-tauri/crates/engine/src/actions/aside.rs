@@ -68,7 +68,9 @@ pub(super) fn answer(engine: &Handle, c: &Call, key: &str, id: &str, answer: api
     };
     // Into the turn it's taking, which has it from then on, though its record shows it only once
     // its agent takes it (`acp::answered_aside`); else as its next prompt, which its record has
-    // as the turn begins.
+    // as the turn begins. One whose steer went unconfirmed is noted too: it may well be in the
+    // turn, so, as Send now doesn't put such a message back, it isn't offered again to be sent
+    // twice, and the turn ending without it asks it again.
     let said = match acp::steer(key, &text).map_err(words)? {
         Some(said) => {
             acp::note_answered_aside(key, id);
@@ -196,6 +198,7 @@ pub(super) fn answer_saying(
         |text, snap| {
             let pre_write = || aside_guard_pre_write_valid(snap, &origins_path);
             let steered = acp::steer_aside_if(key, text, &pre_write);
+            // Confirmed or not, as `answer` notes it.
             if matches!(steered, Ok(Some(_))) {
                 acp::note_answered_aside(key, id);
             }
