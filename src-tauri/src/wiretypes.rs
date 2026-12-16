@@ -21,9 +21,10 @@ use ts_rs::{Config as TsConfig, TypeVisitor, TS};
 use crate::model;
 
 /// The files the board's model is in.
-const FILES: [(&str, &str); 6] = [
+const FILES: [(&str, &str); 7] = [
     ("peer/src/model.rs", include_str!("../peer/src/model.rs")),
     ("peer/src/usage.rs", include_str!("../peer/src/usage.rs")),
+    ("peer/src/load.rs", include_str!("../peer/src/load.rs")),
     ("peer/src/bots.rs", include_str!("../peer/src/bots.rs")),
     ("peer/src/side.rs", include_str!("../peer/src/side.rs")),
     ("crates/model/src/core.rs", include_str!("../crates/model/src/core.rs")),
