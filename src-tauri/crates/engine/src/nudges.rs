@@ -40,10 +40,14 @@
 //! read (2026-12-15). Its news stays owed instead, and goes once the turn ends, as one message
 //! written then from the PR as it stands; if the turn is still running once the news has been
 //! owed `acp::LONG_WAIT_MS`, it goes into the turn as Send now puts a message (`Job::now`,
-//! `send::tell_now`), where its agent takes that, and is queued as before where it doesn't. Owed,
-//! it shows as no queued message. A session that takes a message at its next step (a terminal's)
-//! is told as it was. A failed check that passed, or runs again, before it's told is no news, as a
-//! conflict resolved by then isn't.
+//! `send::tell_now`), where its agent takes that and no model or effort you picked for after the
+//! turn goes first, and is queued as before where it doesn't. Owed, it shows as no queued message.
+//! Where such a session's turn was stopped or ended on an error (`Session::ended_short`), a
+//! message would start a turn nobody asked for, so its news waits for a later turn to end. A
+//! session that takes a message at its next step (a terminal's) is told as it was. What's told is
+//! the PR as it stands when it's told (`Owed::still_news`): a failed check that passed, or runs
+//! again, by then is no news, nor a conflict resolved or an approval taken back; a check that took
+//! a failed one's place is.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Mutex;
@@ -306,29 +310,41 @@ struct Owed {
 }
 
 impl Owed {
-    /// Takes out of what's owed what the PR, as the board lists it now (`pr`), says is no news
-    /// any more: a conflict resolved before it could be told (its session waited on you or on its
-    /// turn, a send failed), though GitHub may not know again by the time it could be, and a check
-    /// that failed and has passed since, or runs again (`Checks::failing`). With nothing left,
-    /// the next update starts a batch of its own.
+    /// Brings what's owed to what the PR, as the board lists it now (`pr`), says: a conflict
+    /// resolved before it could be told (its session waited on you or on its turn, a send failed)
+    /// is no news, though GitHub may not know again by the time it could be; the checks owed as
+    /// failing are the ones that fail now (`Checks::failing`), none once they've passed or run
+    /// again, and the one failing now where it took another's place with nothing green between;
+    /// and an approval is no news once the PR isn't approved. With nothing left, the next update
+    /// starts a batch of its own.
     fn still_news(&mut self, conflicts: bool) {
         self.why.conflicts &= conflicts;
-        self.why.failed.retain(|c| self.pr.checks.failing.contains(c));
+        if !self.why.failed.is_empty() {
+            self.why.failed = self.pr.checks.failing.clone();
+        }
+        self.why.approved &= self.pr.state == PrState::Approved;
         if self.why == Why::default() {
             (self.first_owed_at, self.last_owed_at) = (0, 0);
         }
     }
 
-    /// Whether what's owed to `session` waits for the turn it's taking, where what's sent would
-    /// only wait in its queue till then (`send::waits_for_its_turn`): until the time it has been
-    /// owed `acp::LONG_WAIT_MS` (Err), and from then on it goes into the turn (Ok(true)). Ok(false)
-    /// where it goes as any send does.
-    fn for_its_turn(&self, session: &Session, now: i64) -> Result<bool, i64> {
+    /// Whether what's owed to `session` waits for a turn of its: where its last turn here was
+    /// stopped or ended on an error (`Session::ended_short`), until a later turn ends as it should,
+    /// since a message now would start a turn nobody asked for (Err(None): the board says when);
+    /// where what's sent would only wait in its queue till its turn ends
+    /// (`send::waits_for_its_turn`), until it has been owed `acp::LONG_WAIT_MS` (Err(Some)), and
+    /// from then on into the turn (Ok(true)). Ok(false) where it goes as any send does. The five
+    /// minutes of news held over a stop count from the turn after it.
+    fn for_its_turn(&mut self, session: &Session, now: i64) -> Result<bool, Option<i64>> {
+        if session.ended_short {
+            self.first_owed_at = now;
+            return Err(None);
+        }
         if !crate::send::waits_for_its_turn(session) {
             return Ok(false);
         }
         let at = self.first_owed_at + crate::acp::LONG_WAIT_MS;
-        if now < at { Err(at) } else { Ok(true) }
+        if now < at { Err(Some(at)) } else { Ok(true) }
     }
 }
 
@@ -537,11 +553,12 @@ impl Nudger {
                 }
             }
             // A session that holds what's sent till its turn ends is told once it ends, from the
-            // PR as it stands then, or into the turn once the news has waited long enough.
+            // PR as it stands then, or into the turn once the news has waited long enough; one
+            // whose turn was stopped, once a later turn ends.
             let into_turn = match o.for_its_turn(session, now) {
                 Ok(into_turn) => into_turn,
                 Err(at) => {
-                    settle_wake = Some(settle_wake.map_or(at, |w| w.min(at)));
+                    settle_wake = at.map_or(settle_wake, |at| Some(settle_wake.map_or(at, |w| w.min(at))));
                     continue;
                 }
             };
@@ -1764,8 +1781,9 @@ mod tests {
         assert!(nudger.told(&job, false, NOW), "refused: tried again");
         assert!(nudger.due(&at(UPDATED + 9, PrState::Changes), NOW + 1000).is_empty(), "not straight away");
         let again = nudger.due(&at(UPDATED + 9, PrState::Changes), NOW + RETRY_MS).remove(0);
-        // From the first update on, with both changes of state.
-        assert_eq!(again.why, Why { since: Some(UPDATED), approved: true, changes: true, ..Why::default() });
+        // From the first update on, with the changes asked for; the approval they took back
+        // before it could be told isn't told.
+        assert_eq!(again.why, Why { since: Some(UPDATED), changes: true, ..Why::default() });
         assert!(!nudger.told(&again, true, NOW + RETRY_MS));
         assert!(nudger.due(&at(UPDATED + 9, PrState::Changes), NOW + 10 * RETRY_MAX_MS).is_empty(), "told: owed no longer");
     }
@@ -2773,5 +2791,50 @@ mod tests {
         sent(&mut nudger, &at(&[], &waiting));
         sent(&mut nudger, &at(&["lint"], &waiting));
         assert!(sent(&mut nudger, &at(&[], &live(A))).is_empty(), "running again");
+        // One that took the place of the first, with nothing green between: the PR is still red.
+        let mut nudger = Nudger::default();
+        sent(&mut nudger, &at(&[], &waiting));
+        sent(&mut nudger, &at(&["lint"], &waiting));
+        sent(&mut nudger, &at(&["lint", "test"], &waiting));
+        assert_eq!(sent(&mut nudger, &at(&["test"], &live(A)))[0].why, Why { failed: vec!["test".into()], ..Why::default() }, "lint passed on its rerun");
+    }
+
+    /// An approval taken back before it could be told (new commits dismissed it, or changes were
+    /// asked for) isn't told; what was said with it still is.
+    #[test]
+    fn an_approval_taken_back_before_it_could_be_told_is_not() {
+        let waiting = Session { status: crate::model::Status::Needs, ..live(A) };
+        let at = |state: PrState, updated: i64, s: &Session| board(vec![PrItem { updated_at: updated, ..pr("o/r#1", state, &[A]) }], vec![s.clone()]);
+        let mut nudger = Nudger::default();
+        sent(&mut nudger, &at(PrState::Open, UPDATED, &waiting));
+        assert!(sent(&mut nudger, &at(PrState::Approved, UPDATED + 1, &waiting)).is_empty());
+        assert!(sent(&mut nudger, &at(PrState::Open, UPDATED + 2, &waiting)).is_empty());
+        assert_eq!(sent(&mut nudger, &at(PrState::Open, UPDATED + 2, &live(A)))[0].why, Why { since: Some(UPDATED), ..Why::default() });
+    }
+
+    /// News for a session Codealong runs whose turn was stopped, or ended on an error, waits for a
+    /// later turn to end as it should rather than start one nobody asked for: what came before
+    /// the stop and after it is told once the next turn its user starts has ended, held during
+    /// that turn as any turn's news is, five minutes from its start.
+    #[test]
+    fn news_held_over_a_stopped_or_failed_turn_waits_for_the_next_turns_end() {
+        use crate::acp::LONG_WAIT_MS;
+        use crate::model::Status;
+        for ended in [Status::Idle, Status::Error] {
+            let mut nudger = Nudger::default();
+            let open = pr("o/r#1", PrState::Open, &[A]);
+            let at = |updated: i64, s: Session| board(vec![PrItem { updated_at: updated, ..open.clone() }], vec![s]);
+            let short = Session { hosted: true, status: ended, ended_short: true, ..live(A) };
+            sent(&mut nudger, &at(UPDATED, hosted_in_turn(A)));
+            assert!(nudger.due(&at(UPDATED + 1, hosted_in_turn(A)), NOW).is_empty());
+            assert!(nudger.due(&at(UPDATED + 1, short.clone()), NOW + MIN).is_empty(), "{ended:?}: stopped, it starts no turn");
+            assert!(nudger.due(&at(UPDATED + 2, short.clone()), NOW + 10 * MIN).is_empty(), "{ended:?}: nor for what comes after");
+            assert_eq!(nudger.wake(), None, "the board says when it's no longer so");
+            assert!(nudger.due(&at(UPDATED + 2, hosted_in_turn(A)), NOW + 11 * MIN).is_empty(), "{ended:?}: its user's next turn");
+            assert_eq!(nudger.wake(), Some(NOW + 10 * MIN + LONG_WAIT_MS));
+            let jobs = nudger.due(&at(UPDATED + 2, Session { hosted: true, status: Status::Unread, ..live(A) }), NOW + 12 * MIN);
+            assert_eq!(jobs.len(), 1, "{ended:?}");
+            assert_eq!((jobs[0].why.since, jobs[0].now), (Some(UPDATED), false));
+        }
     }
 }

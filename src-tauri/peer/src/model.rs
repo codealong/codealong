@@ -617,6 +617,11 @@ pub struct Session {
     /// is shown as `Status::Needs` for an ACP form or a Codex `asks_aside` question).
     #[serde(skip)]
     pub turn_open: bool,
+    /// Codealong runs it, and the last turn it ran was stopped or ended on an error, with none
+    /// begun since: what waited for that turn wasn't sent by itself, and a PR's news waits for a
+    /// later turn to end (nudges.rs). For the engine's rules.
+    #[serde(skip)]
+    pub ended_short: bool,
     /// When the harness's latest turn started (e.g. Codex `task_started`), which advances even
     /// when `last_prompt_at` does not (`codex/rollout.rs`).
     #[serde(skip)]
@@ -1042,6 +1047,7 @@ impl Session {
             artifacts: Vec::new(),
             color: None,
             turn_open: false,
+            ended_short: false,
             turn_started_at: None,
             emblem: None,
             peers: Vec::new(),

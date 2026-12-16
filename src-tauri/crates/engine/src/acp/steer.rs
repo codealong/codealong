@@ -970,7 +970,10 @@ fn steer_direct_if(
         if author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
             return Err(crate::send::WaitsOnItsUser { to: key.to_string(), title: String::new(), agent: true }.into());
         }
-        if !can_steer_hosted(h, ag.as_deref(), require_prompt_required) {
+        // What Codealong puts in by itself (a PR's news that waited long for the turn, nudges.rs)
+        // goes after a model or effort you picked for after the turn, as what waited in the queue
+        // does (`waited::switch_waits`); your own Send now goes in at once.
+        if !can_steer_hosted(h, ag.as_deref(), require_prompt_required) || (author == Some(QueueAuthor::Codealong) && waited::switch_waits(h)) {
             return Ok(None);
         }
         let ag = ag.unwrap();

@@ -1523,11 +1523,14 @@ pub(super) fn shown(list: &[QueuedMessage]) -> Vec<QueuedMessage> {
         .collect()
 }
 
-/// Projects `h.queue` and `h.returned` onto `s` for the board.
+/// Projects `h.queue` and `h.returned` onto `s` for the board, and whether the last turn ended
+/// as nothing that waited is sent after (`Session::ended_short`): stopped (`Hosted::not_cut_off`,
+/// a Stop's mark until the next turn begins) or on an error (`Hosted::error`).
 pub(super) fn overlay(h: &Hosted, s: &mut Session) {
     s.queued = h.queue.iter().map(|m| QueuedMessage::new(m.id.clone(), m.at, crate::attachments::shorten(&m.text))).collect();
     s.queued_at = h.queue.iter().map(|m| m.at).max();
     s.returned_queued = shown(&h.returned);
+    s.ended_short = !h.running && (h.not_cut_off.is_some() || h.error.is_some());
 }
 
 /// Validates and prepares removal of `id` from `h.queue` under `st`, refusing while a server
@@ -1881,6 +1884,22 @@ mod tests {
         assert_eq!(s.queued, vec![q.clone()]);
         assert_eq!(s.queued_at, Some(q.at));
         assert_eq!(s.returned_queued, vec![r]);
+        assert!(!s.ended_short);
+    }
+
+    /// A session whose last turn was stopped, or ended on an error, says so on the board until
+    /// another turn begins: what waits for it, a PR's news among it, isn't sent by itself.
+    #[test]
+    fn overlay_says_the_last_turn_was_stopped_or_ended_on_an_error() {
+        let ended_short = |h: &Hosted| {
+            let mut s = Session::new(Harness::Codex, "codex", "t1");
+            overlay(h, &mut s);
+            s.ended_short
+        };
+        assert!(ended_short(&Hosted { not_cut_off: Some(1_000), ..Hosted::default() }), "stopped");
+        assert!(ended_short(&Hosted { error: Some("The agent refused.".into()), ..Hosted::default() }), "on an error");
+        assert!(!ended_short(&Hosted { not_cut_off: Some(1_000), running: true, ..Hosted::default() }), "another turn runs");
+        assert!(!ended_short(&Hosted::default()), "it ended as it should");
     }
 
     #[test]

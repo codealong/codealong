@@ -172,7 +172,7 @@ pub fn turns(board: &Board) -> Vec<Turn> {
 
 /// Whether a model or effort you picked while the turn ran waits for its end (`Hosted::pending_model`,
 /// `pending_effort`): what's queued goes after it, so nothing goes into the turn meanwhile.
-fn switch_waits(h: &Hosted) -> bool {
+pub(super) fn switch_waits(h: &Hosted) -> bool {
     h.pending_model.is_some() || h.pending_effort.is_some()
 }
 
@@ -462,6 +462,28 @@ mod tests {
             let (next, _, _) = queue::take_next_prompt(h).unwrap();
             assert_eq!(next.id, yours, "your reply runs first at the turn's end");
         }
+        done(acct, &key, &dir);
+    }
+
+    /// What Codealong puts into a turn by itself as Send now puts a message (a PR's news that
+    /// waited long for the turn, send.rs `tell_now`) goes after a model or effort you picked for
+    /// after the turn, as what waits in the queue does, the send queueing it behind the turn;
+    /// your own Send now goes in at once.
+    #[test]
+    fn what_codealong_puts_in_goes_after_a_model_or_effort_you_picked() {
+        let acct = "test-waited-news-switch";
+        let (dir, key, _) = running_with_three_queued(acct, "injected");
+        for (model, effort) in [(Some("gpt-6.3"), None), (None, Some("high"))] {
+            {
+                let mut st = state();
+                let h = st.sessions.get_mut(&key).unwrap();
+                (h.pending_model, h.pending_effort) = (model.map(|m| OrderedSwitch::new(m, 1)), effort.map(|e| OrderedSwitch::new(e, 2)));
+            }
+            assert!(super::super::steer_now(&key, "Atlas was approved", Some(QueueAuthor::Codealong)).unwrap().is_none(), "{model:?} {effort:?}");
+            assert!(steered(&dir).is_empty());
+        }
+        assert!(super::super::steer_now(&key, "Use the staging bucket", Some(QueueAuthor::User)).unwrap().is_some(), "your Send now");
+        assert_eq!(steered(&dir).len(), 1);
         done(acct, &key, &dir);
     }
 }
