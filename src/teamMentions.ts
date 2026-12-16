@@ -10,12 +10,15 @@ export function mentionPeople(view?: TeamView, direct?: string) {
 
 function handles(members: ProjectMember[]) {
   const names = new Map<string, string | null>();
+  const aliases = new Map<string, string | null>();
   for (const {id, name} of members) {
-    for (const alias of new Set([name, name.split(/\s/)[0]])) {
-      const key = alias.toLowerCase();
-      names.set(key, names.has(key) ? null : id);
-    }
+    const full = name.toLowerCase();
+    names.set(full, names.has(full) ? null : id);
+    const first = full.split(/\s/)[0];
+    aliases.set(first, aliases.has(first) ? null : id);
   }
+  // A full name takes precedence even when it is somebody else's first name.
+  for (const [first, id] of aliases) if (!names.has(first)) names.set(first, id);
   return [...names].sort(([a], [b]) => b.length - a.length);
 }
 
@@ -36,6 +39,14 @@ export function mentioned(body: string, members: ProjectMember[]) {
   return [...new Set(inlineMentions(body, members).map((m) => m.id))];
 }
 
+// Preserve line breaks, indentation and punctuation following a mention.
+export function completeName(body: string, start: number, caret: number, name: string) {
+  const suffix = body.slice(caret);
+  const space = !suffix || !/^[\s.,!?:;)]/u.test(suffix);
+  const prefix = body.slice(0, start) + name + (space ? ' ' : '');
+  return {text: prefix + suffix, caret: prefix.length + Number(suffix.startsWith(' '))};
+}
+
 export function completing(body: string, caret: number, members: ProjectMember[]) {
   if (caret < 0 || !members.length) return;
   const word = /(?:^|[\s([{"“‘])@([\p{L}\p{M}\p{N}_.-]*)$/u.exec(body.slice(0, caret));
@@ -43,6 +54,7 @@ export function completing(body: string, caret: number, members: ProjectMember[]
   const prefix = word[1].toLowerCase();
   const options = members.filter((m) => m.name.toLowerCase().startsWith(prefix));
   if (!options.length) return;
-  const start = caret - prefix.length;
+  options.sort((a, b) => Number(b.name.toLowerCase() === prefix) - Number(a.name.toLowerCase() === prefix));
+  const start = caret - word[1].length;
   return {options, start, whole: mentioned('@' + prefix, members).length > 0};
 }

@@ -654,10 +654,11 @@ export function App() {
     todoView.clearPick();
   });
 
+  const clearForReveal = () => { clearFilters(); lists.teammates.revealMine(); };
   const mainActs = useMainActions({
     board, prefs, lists, boards, toasts, todoStore, todoView, groupPrefs, botOrder, mainCanvas, columnOpen,
     selected, setSelectedKey, panelFrom, drill, setDrill, moving, setMoving, activeSessions,
-    unfoldSessionRow, clearFilters, setQuery, open, openRow, setArchived, newSession, reveal, queue, leftAndOn,
+    unfoldSessionRow, clearFilters: clearForReveal, setQuery, open, openRow, setArchived, newSession, reveal, queue, leftAndOn,
     picks, sessionPins, lanePins, onDesktop, keptSessions, mergingDone, doneHelpers, boardItems: boardEdits.boardItems,
     facets, setFacets, focusBox, setRenaming, setPreviewFor, openSettings, setCleaning, setDeleting,
   });
@@ -711,7 +712,7 @@ export function App() {
     visible,
     setDeviceFilter,
     setQuery,
-    clearFilters,
+    clearFilters: clearForReveal,
     setDrill,
     setSnoozing,
     setRevealFind,

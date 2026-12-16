@@ -1,5 +1,5 @@
-// Invitations grant a place in this project. Publishing from this Mac is always a
-// separate decision. The preview also pins the set of repositories the user reviewed.
+// Setup offers this computer’s current repositories when a person starts or joins.
+// Later changes in Sharing pin the reviewed repositories through a preview.
 import { useState } from 'react';
 import { teamPreview } from '../api';
 import { copyText } from '../clipboard';
