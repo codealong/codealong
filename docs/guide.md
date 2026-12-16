@@ -6024,7 +6024,10 @@ nothing the helper wrote is typed in as if you'd written it. It's sent while the
 this Mac, or is one Codealong runs whose process a server restart ended (the message takes it up
 again), and isn't waiting on you to answer a prompt, several helpers' news in one message (reports
 that arrive while another reporting helper is still at work are gathered for up to a minute), and a
-send that doesn't go is tried again a few times, then said in a notice. A reporting helper whose
+send that doesn't go is tried again a few times, then said in a notice. In a session Codealong runs,
+news of one helper still queued behind its turn gives way to newer news of that helper, in its
+place, as an older review of a pull request does to a newer one, so the session reads only where
+each helper stands now. A reporting helper whose
 start never made a session is told of to its parent ten minutes on, so a part doesn't sit
 unstarted. When the parent has stopped
 on this Mac (Claude Code's background service ends an idle job after an hour) and isn't archived or

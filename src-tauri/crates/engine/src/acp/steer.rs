@@ -1368,7 +1368,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                         drop(sync);
                         drop(rollback_guard);
                         notify(Change::Board);
-                        bail!("A newer review for that pull request already replaced it.");
+                        bail!(queue::REPLACED);
                     }
                     PriorityCommit::Stopped(returned) => {
                         note_queue_locked(&sync, key);
@@ -1483,7 +1483,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                     if h.steering.as_ref().is_some_and(|sc| sc.superseded) {
                         flush_steering_returned(h, None);
                         h.queue_gen = h.queue_gen.wrapping_add(1);
-                        Next::Restored("A newer review for that pull request already replaced it.")
+                        Next::Restored(queue::REPLACED)
                     } else if turn_stopped_or_failed(&orig_turn, orig_cancel_gen, h) {
                         let returned = queue::is_user(&msg);
                         flush_stopped_steer(h, &orig_turn, &msg);
@@ -1541,7 +1541,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                             }
                             PriorityCommit::Superseded => {
                                 note_queue_locked(&sync, key);
-                                Next::Restored("A newer review for that pull request already replaced it.")
+                                Next::Restored(queue::REPLACED)
                             }
                         }
                     }
@@ -3916,7 +3916,7 @@ done
         let r_new2 = queue::enqueue(state().sessions.get_mut(&key2).unwrap(), new_review_text, Some(QueueAuthor::Codealong));
         std::fs::write(&gate2, "go").unwrap();
         let err = t2.join().unwrap().unwrap_err().to_string();
-        assert!(err.contains("newer review"), "{err}");
+        assert!(err.contains(queue::REPLACED), "{err}");
         {
             let st = state();
             let h = &st.sessions[&key2];
@@ -5827,7 +5827,7 @@ done
             },
         );
         let err_idle = send_held(&a, &key, old_review.clone(), 0, None).unwrap_err().to_string();
-        assert!(err_idle.contains("newer review"), "idle send_held must reject superseded review: {err_idle}");
+        assert!(err_idle.contains(queue::REPLACED), "idle send_held must reject superseded review: {err_idle}");
         assert!(state().sessions[&key].steering.is_none());
         assert!(!state().sessions[&key].running);
         assert!(heard(&dir).is_empty(), "superseded old review must never be sent to adapter");
@@ -5844,7 +5844,7 @@ done
             queue::enqueue(h, new_review_text, Some(QueueAuthor::Codealong))
         };
         let err_busy = send_held(&a, &key, old_review.clone(), 0, None).unwrap_err().to_string();
-        assert!(err_busy.contains("newer review"), "busy send_held must reject superseded review: {err_busy}");
+        assert!(err_busy.contains(queue::REPLACED), "busy send_held must reject superseded review: {err_busy}");
         let h = state().sessions[&key].clone();
         assert!(h.steering.is_none());
         assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![new_review.id.as_str()], "old review must not overwrite newer review in queue");
@@ -5907,7 +5907,7 @@ done
         let err = finish_prompt_steer(&key2, &old_held.text, prep, Some((old_held.clone(), Vec::new(), Vec::new())), REQUEST_TIMEOUT, &dir2, &dir2)
             .unwrap_err()
             .to_string();
-        assert!(err.contains("newer review"), "{err}");
+        assert!(err.contains(queue::REPLACED), "{err}");
         assert!(!heard(&dir2).iter().any(|l| l.contains("1111111")), "superseded old review must never be written to adapter pipe");
         std::fs::write(&gate2, "go").unwrap();
         cleanup(acct2, &key2, &dir2);

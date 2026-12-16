@@ -1257,7 +1257,7 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
             }
             Begin::AlreadyGoing => return Ok(Some(CarriedOn::AlreadyGoing)),
             Begin::Stopped => return Ok(None),
-            Begin::Superseded => { note_queue_locked(&sync, key); drop(sync); notify(Change::Board); bail!("A newer review for that pull request already replaced it."); }
+            Begin::Superseded => { note_queue_locked(&sync, key); drop(sync); notify(Change::Board); bail!(queue::REPLACED); }
             Begin::Queue if pre_commit.is_some() => return Ok(None),
             Begin::Queue => {}
         }

@@ -4,8 +4,10 @@
 //! to keep automated backlogs from drowning a session:
 //! - User-authored prompts stay FIFO among themselves and sit ahead of automated Codealong/agent
 //!   messages so a user reply isn't buried behind a review backlog.
-//! - A newer Codealong own-PR review (`glance::of_single` with `About::Review` and a PR URL)
-//!   supersedes an older queued review for that same PR in place.
+//! - A newer Codealong message that is the latest word on something supersedes an older queued
+//!   one about the same thing in place (`supersede_key`): an own-PR review (`glance::of_single`
+//!   with `About::Review` and a PR URL) one for that same PR, and Codealong's news of one helper
+//!   (helpers.rs `words`) the news of that helper.
 //! - When draining, consecutive Codealong messages coalesce (up to `MAX_BATCH_ITEMS` /
 //!   `MAX_BATCH_BYTES`) into a single turn instead of running N separate turns, while staying
 //!   individual items in `Session::queued` until popped so Edit / Remove still work per card.
@@ -74,6 +76,10 @@ const MAX_BATCH_BYTES: usize = 32 * 1024;
 
 /// Suffix of the leading line on a coalesced batch (`format_batch` / `glance`).
 const BATCH_LEAD_SUFFIX: &str = " messages from Codealong arrived while your last turn ran; handle them together:";
+
+/// What Send now on a queued message says when a newer one about the same thing (`supersede_key`)
+/// took its place while it went.
+pub(super) const REPLACED: &str = "A newer message about the same pull request or helper already replaced it.";
 
 /// Known sender of a queued hosted ACP prompt, preserved across persistence and handover so
 /// user-edited copies of automated messages are never reclassified by their retained byline.
@@ -169,7 +175,7 @@ fn is_codealong(entry: &HeldPrompt) -> bool {
 /// via `glance::of_single`, respecting schedule/nudge/helper precedence). Returns `None` when the
 /// entry is not from Codealong, is another kind of Codealong message quoting review text, or has
 /// no PR URL (so URL-less legacy reviews from different repositories never collide).
-pub(super) fn review_pr_key(entry: &HeldPrompt) -> Option<String> {
+fn review_pr_key(entry: &HeldPrompt) -> Option<String> {
     if !is_codealong(entry) {
         return None;
     }
@@ -182,6 +188,37 @@ pub(super) fn review_pr_key(entry: &HeldPrompt) -> Option<String> {
         return None;
     }
     g.pr?.url.map(|u| u.trim().to_string()).filter(|u| !u.is_empty())
+}
+
+/// The session key of the one helper `entry` is Codealong's news of (helpers.rs `words`, "Your
+/// helper …"). None for anything else: news of several helpers at once, a start that never made
+/// its session, a helper's own message to its session (an agent's), a batch.
+fn helper_news_key(entry: &HeldPrompt) -> Option<String> {
+    if !is_codealong(entry) {
+        return None;
+    }
+    let body = crate::send::from_codealong(&entry.text)?;
+    if parse_batch_items(body).is_some() {
+        return None;
+    }
+    let g = crate::glance::of_single(body);
+    match g.parts.as_slice() {
+        [one] if g.about == crate::glance::About::Helper => one.session.as_ref().map(|s| s.key.clone()),
+        _ => None,
+    }
+}
+
+/// What a queued message is the latest word on, so that a newer one about the same thing takes its
+/// place rather than going in after it: the PR an own-PR review is of (`review_pr_key`), or the
+/// helper Codealong's news of one helper is about (`helper_news_key`), which only ever says where
+/// that helper stands now. Told of a question on every board while its agent worked on, one
+/// helper's session had 43 copies of that news queued behind a long turn (2026-12-15). None for a
+/// message that's news in itself.
+pub(super) fn supersede_key(entry: &HeldPrompt) -> Option<String> {
+    if let Some(url) = review_pr_key(entry) {
+        return Some(format!("review {url}"));
+    }
+    helper_news_key(entry).map(|key| format!("helper {key}"))
 }
 
 /// Returns `(pr_url, short_head)` if `entry` is a Codealong-bylined own-PR review (`About::Review`
@@ -218,11 +255,11 @@ pub(super) fn make_as(text: String, author: Option<QueueAuthor>) -> HeldPrompt {
 
 /// Restores a dequeued priority head (`entry`) back to the front of `priority_next`, preserving
 /// original FIFO order among priority entries (so `[A, B]` stays `[A, B]` instead of `[B, A]`),
-/// while still deduping same-PR reviews in place.
+/// while still replacing an older entry about the same thing (`supersede_key`) in place.
 fn prepend_priority_entry_into(queue: &mut Vec<HeldPrompt>, entry: HeldPrompt) -> (QueuedMessage, Option<String>) {
     let wire = entry.to_wire();
-    if let Some(pr_key) = review_pr_key(&entry) {
-        if let Some(pos) = queue.iter().position(|m| review_pr_key(m).as_deref() == Some(pr_key.as_str())) {
+    if let Some(topic) = supersede_key(&entry) {
+        if let Some(pos) = queue.iter().position(|m| supersede_key(m).as_deref() == Some(topic.as_str())) {
             let replaced_id = Some(queue[pos].id.clone());
             queue[pos] = entry;
             return (wire, replaced_id);
@@ -234,8 +271,9 @@ fn prepend_priority_entry_into(queue: &mut Vec<HeldPrompt>, entry: HeldPrompt) -
 
 /// Inserts `entry` into `queue` according to priority and dedupe rules:
 /// - User prompts insert ahead of non-user messages (FIFO among user prompts).
-/// - Own-PR reviews for a PR that already has a queued review replace the older review in place,
-///   returning its replaced ID so in-flight steering anchors follow the replacement slot.
+/// - A message about something an older queued one is about (`supersede_key`: an own-PR review's
+///   PR, one helper's news) replaces the older in place, returning its replaced ID so in-flight
+///   steering anchors follow the replacement slot.
 /// - Other messages append at the back.
 fn enqueue_entry_into(queue: &mut Vec<HeldPrompt>, entry: HeldPrompt) -> (QueuedMessage, Option<String>) {
     let wire = entry.to_wire();
@@ -246,13 +284,13 @@ fn enqueue_entry_into(queue: &mut Vec<HeldPrompt>, entry: HeldPrompt) -> (Queued
         } else {
             queue.push(entry);
         }
-    } else if let Some(pr_key) = review_pr_key(&entry) {
-        if let Some(pos) = queue.iter().position(|m| review_pr_key(m).as_deref() == Some(pr_key.as_str())) {
+    } else if let Some(topic) = supersede_key(&entry) {
+        if let Some(pos) = queue.iter().position(|m| supersede_key(m).as_deref() == Some(topic.as_str())) {
             replaced_id = Some(queue[pos].id.clone());
             queue[pos] = entry;
             let mut idx = 0;
             queue.retain(|item| {
-                let keep = idx <= pos || review_pr_key(item).as_deref() != Some(pr_key.as_str());
+                let keep = idx <= pos || supersede_key(item).as_deref() != Some(topic.as_str());
                 idx += 1;
                 keep
             });
@@ -266,8 +304,9 @@ fn enqueue_entry_into(queue: &mut Vec<HeldPrompt>, entry: HeldPrompt) -> (Queued
 }
 
 /// Rewrites `old_id` -> `new_id` inside any in-flight steer's `before_ids` / `after_ids` when an
-/// existing queued own-PR review is replaced in place, preserving slot identity without matching
-/// freshly appended reviews for the same PR after a removal.
+/// existing queued message is replaced in place by a newer one about the same thing
+/// (`supersede_key`), preserving slot identity without matching freshly appended ones after a
+/// removal.
 fn rename_steer_anchor(h: &mut Hosted, old_id: &str, new_id: &str) {
     let rewrite = |ids: &mut [String]| {
         for id in ids {
@@ -291,19 +330,19 @@ fn rename_steer_anchor(h: &mut Hosted, old_id: &str, new_id: &str) {
     }
 }
 
-fn mark_steering_superseded(h: &mut Hosted, new_pr_key: Option<&str>) {
-    let Some(pr_key) = new_pr_key else { return };
+fn mark_steering_superseded(h: &mut Hosted, new_topic: Option<&str>) {
+    let Some(topic) = new_topic else { return };
     let mut changed = false;
     if let Some(sc) = h.steering.as_mut() {
-        if review_pr_key(&sc.msg).as_deref() == Some(pr_key) {
+        if supersede_key(&sc.msg).as_deref() == Some(topic) {
             sc.superseded = true;
             changed = true;
         }
     }
     if let Some((_, rec)) = &h.steer_recovery {
         super::steer::visit_recovery_chain(rec, |r| {
-            if r.queued.as_ref().is_some_and(|(msg, _, _)| review_pr_key(msg).as_deref() == Some(pr_key))
-                || r.direct.as_ref().is_some_and(|msg| review_pr_key(msg).as_deref() == Some(pr_key))
+            if r.queued.as_ref().is_some_and(|(msg, _, _)| supersede_key(msg).as_deref() == Some(topic))
+                || r.direct.as_ref().is_some_and(|msg| supersede_key(msg).as_deref() == Some(topic))
             {
                 r.superseded = true;
                 changed = true;
@@ -352,7 +391,7 @@ fn prepare_enqueue_entry(
     }
     let preserve_priority = omit_steering && h.steering.as_ref().is_some_and(|s| s.msg.id == entry.id && s.priority);
     let supersedes_steering = !omit_steering
-        && review_pr_key(&entry).is_some_and(|pr| h.steering.as_ref().is_some_and(|sc| review_pr_key(&sc.msg).as_deref() == Some(pr.as_str())));
+        && supersede_key(&entry).is_some_and(|t| h.steering.as_ref().is_some_and(|sc| supersede_key(&sc.msg).as_deref() == Some(t.as_str())));
     let (msg, replaced_id, next_list, write) = if preserve_priority {
         let mut next_priority = h.priority_next.clone();
         let (msg, replaced_id) = prepend_priority_entry_into(&mut next_priority, entry);
@@ -502,7 +541,7 @@ fn enqueue_running_with(
     rollback_fn: impl FnOnce(&SyncGuard, &str) -> Result<()>,
 ) -> Result<Option<String>> {
     let entry = held.cloned().unwrap_or_else(|| make_as(text, author));
-    let new_pr_key = review_pr_key(&entry);
+    let new_topic = supersede_key(&entry);
     let clear_steering = held.is_some();
     let (turn_id, expected_gen, msg, preserve_priority, next_list, replaced_id, write) = {
         let mut st = state();
@@ -512,7 +551,7 @@ fn enqueue_running_with(
         if clear_steering && super::steer::take_superseded_held(h) {
             drop(st);
             note_queue_locked(sync, key);
-            bail!("A newer review for that pull request already replaced it.");
+            bail!(REPLACED);
         }
         if !clear_steering && author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
             return Err(crate::send::WaitsOnItsUser { to: key.to_string(), title: String::new(), agent: true }.into());
@@ -543,7 +582,7 @@ fn enqueue_running_with(
         if clear_steering && super::steer::take_superseded_held(h) {
             drop(st);
             note_queue_locked(sync, key);
-            bail!("A newer review for that pull request already replaced it.");
+            bail!(REPLACED);
         }
         if !clear_steering && author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
             drop(st);
@@ -574,7 +613,7 @@ fn enqueue_running_with(
                     super::handover::clear_active_idle_dispatch(key);
                 }
             } else {
-                mark_steering_superseded(h, new_pr_key.as_deref());
+                mark_steering_superseded(h, new_topic.as_deref());
                 if let Some(old_id) = replaced_id.as_deref() {
                     rename_steer_anchor(h, old_id, &msg.id);
                     super::options::reconcile_after_prompt_switch(h);
@@ -596,18 +635,19 @@ fn enqueue_running_with(
 #[cfg(test)]
 pub(super) fn enqueue(h: &mut Hosted, text: String, author: Option<QueueAuthor>) -> QueuedMessage {
     let entry = make_as(text, author);
-    let new_pr_key = review_pr_key(&entry);
+    let new_topic = supersede_key(&entry);
     let (wire, replaced_id) = enqueue_entry_into(&mut h.queue, entry);
-    mark_steering_superseded(h, new_pr_key.as_deref());
+    mark_steering_superseded(h, new_topic.as_deref());
     if let Some(old_id) = replaced_id.as_deref() {
         rename_steer_anchor(h, old_id, &wire.id);
     }
     wire
 }
 
-/// Normalizes a restored or handed-over queue: deduplicates same-PR own reviews (keeping the
-/// latest at the first occurrence's slot) and stably partitions user prompts ahead of automated
-/// messages so displayed order matches dequeue order.
+/// Normalizes a restored or handed-over queue: deduplicates messages about the same thing
+/// (`supersede_key`: same-PR own reviews, one helper's news), keeping the latest at the first
+/// occurrence's slot, and stably partitions user prompts ahead of automated messages so displayed
+/// order matches dequeue order.
 pub(super) fn normalize(queue: &mut Vec<HeldPrompt>) {
     if queue.len() < 2 {
         return;
@@ -615,12 +655,12 @@ pub(super) fn normalize(queue: &mut Vec<HeldPrompt>) {
     let mut first_pos: HashMap<String, usize> = HashMap::new();
     let mut out: Vec<HeldPrompt> = Vec::with_capacity(queue.len());
     for entry in std::mem::take(queue) {
-        if let Some(pr_key) = review_pr_key(&entry) {
-            if let Some(&pos) = first_pos.get(&pr_key) {
+        if let Some(topic) = supersede_key(&entry) {
+            if let Some(&pos) = first_pos.get(&topic) {
                 out[pos] = entry;
                 continue;
             }
-            first_pos.insert(pr_key, out.len());
+            first_pos.insert(topic, out.len());
         }
         out.push(entry);
     }
@@ -805,8 +845,8 @@ pub(super) fn seed_starting_prompt(key: &str, turn: &Claim, text: &str, author: 
         let new_sp = (track_prompt && h.starting_prompt.is_none()).then(|| StartingPrompt::new(make_as(text.to_string(), author), Some(turn.clone())));
         let supersedes_steering = new_sp
             .as_ref()
-            .and_then(|s| review_pr_key(&s.msg))
-            .is_some_and(|pr| h.steering.as_ref().is_some_and(|sc| review_pr_key(&sc.msg).as_deref() == Some(pr.as_str())));
+            .and_then(|s| supersede_key(&s.msg))
+            .is_some_and(|t| h.steering.as_ref().is_some_and(|sc| supersede_key(&sc.msg).as_deref() == Some(t.as_str())));
         let write = queue_write_with_starting(key, h, new_sp.as_ref().map(|s| &s.msg), supersedes_steering);
         (new_sp, write)
     };
@@ -817,7 +857,7 @@ pub(super) fn seed_starting_prompt(key: &str, turn: &Claim, text: &str, author: 
             false
         } else if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
             if let Some(sp) = new_sp {
-                mark_steering_superseded(h, review_pr_key(&sp.msg).as_deref());
+                mark_steering_superseded(h, supersede_key(&sp.msg).as_deref());
                 if h.starting_prompt.is_none() {
                     h.starting_prompt = Some(sp);
                     h.queue_gen = h.queue_gen.wrapping_add(1);
@@ -952,11 +992,11 @@ fn restore_unwritten_prompt_locked(h: &mut Hosted) -> bool {
         let items = if sp.parts.is_empty() { vec![sp.msg] } else { sp.parts };
         let mut kept = Vec::with_capacity(items.len());
         for item in items {
-            let newer_pr_exists = review_pr_key(&item).is_some_and(|pk| {
-                h.priority_next.iter().any(|m| review_pr_key(m).as_deref() == Some(pk.as_str()))
-                    || h.queue.iter().any(|m| review_pr_key(m).as_deref() == Some(pk.as_str()))
+            let newer_exists = supersede_key(&item).is_some_and(|t| {
+                h.priority_next.iter().any(|m| supersede_key(m).as_deref() == Some(t.as_str()))
+                    || h.queue.iter().any(|m| supersede_key(m).as_deref() == Some(t.as_str()))
             });
-            if newer_pr_exists {
+            if newer_exists {
                 superseded_by_newer = true;
             } else {
                 kept.push(item);
@@ -1339,14 +1379,14 @@ pub(super) fn return_from(returned: &mut Vec<QueuedMessage>, queue: Vec<HeldProm
 /// Restores `msg` into `queue` at its original relative position using the surviving IDs that sat
 /// before (`before_ids`) and after (`after_ids`) it when claimed, clamped to preserve the
 /// user-before-automated queue invariant:
-/// - If a newer own-PR review for the same PR URL is already in `queue`, drops the stale `msg` so
-///   the newer review stands instead of dispatching both.
+/// - If a newer message about the same thing (`supersede_key`) is already in `queue`, drops the
+///   stale `msg` so the newer one stands instead of dispatching both.
 /// - Places `msg` ahead of the first surviving entry in `after_ids` (if any), else immediately
 ///   after the last surviving entry in `before_ids` (if any), else at the start of its tier (`lo`)
 ///   so entries enqueued while `msg` was in flight stay behind `msg` in FIFO order.
 pub(super) fn restore_relative(queue: &mut Vec<HeldPrompt>, msg: HeldPrompt, before_ids: &[String], after_ids: &[String]) {
-    if let Some(pr_key) = review_pr_key(&msg) {
-        if queue.iter().any(|m| review_pr_key(m).as_deref() == Some(pr_key.as_str())) {
+    if let Some(topic) = supersede_key(&msg) {
+        if queue.iter().any(|m| supersede_key(m).as_deref() == Some(topic.as_str())) {
             return;
         }
     }
@@ -2030,6 +2070,41 @@ mod tests {
         assert_eq!(h.queue.len(), 7);
         assert_eq!(h.queue[1].id, r1_v2.id, "queued review must survive a later held-review notice");
         assert_eq!(h.queue[6].id, held_entry.id);
+    }
+
+    /// Codealong's news of one helper only says where that helper stands now, so a newer one takes
+    /// the older's place, as a newer review of a PR does: a helper told of on every board queued
+    /// a copy each time behind its session's long turn (2026-12-15). News of another helper, of
+    /// several at once, and a helper's own message to its session stay.
+    #[test]
+    fn newer_news_of_a_helper_replaces_its_older_queued_news_only() {
+        use crate::helpers::{words, News, Note};
+        let (a, b) = ("codex:codex:helper-a", "codex:codex:helper-b");
+        let note = |helper: &str, news: News| Note { helper: helper.into(), title: "Check staging".into(), news };
+        let asks = || News::OnUser(Some("Asks you · Which color?".into()));
+        let news = |notes: &[Note]| crate::send::by_codealong(&words(notes));
+        let mut h = Hosted::default();
+        let a1 = enqueue(&mut h, news(&[note(a, asks())]), Some(QueueAuthor::Codealong));
+        let b1 = enqueue(&mut h, news(&[note(b, News::Ended)]), Some(QueueAuthor::Codealong));
+        let own = enqueue(&mut h, "Found the earlier mocks; going on with those.".into(), Some(QueueAuthor::Agent));
+        let both = enqueue(&mut h, news(&[note(a, News::Ended), note(b, News::Ended)]), Some(QueueAuthor::Codealong));
+        let ids = |h: &Hosted| h.queue.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&h), [a1.id.clone(), b1.id.clone(), own.id.clone(), both.id.clone()]);
+
+        // Told of the same wait again, and then of its turn's end: each takes a1's place.
+        let a2 = enqueue(&mut h, news(&[note(a, asks())]), Some(QueueAuthor::Codealong));
+        assert_eq!(ids(&h), [a2.id.clone(), b1.id.clone(), own.id.clone(), both.id.clone()]);
+        let a3 = enqueue(&mut h, news(&[note(a, News::Ended)]), Some(QueueAuthor::Codealong));
+        assert_eq!(ids(&h), [a3.id.clone(), b1.id.clone(), own.id.clone(), both.id.clone()]);
+        assert!(h.queue[0].text.contains("ended its turn"), "{}", h.queue[0].text);
+
+        // A queue restored with copies keeps the latest, where the first was.
+        let mut restored = vec![make_as(news(&[note(a, asks())]), Some(QueueAuthor::Codealong)), make_as(news(&[note(b, asks())]), Some(QueueAuthor::Codealong))];
+        let b_id = restored[1].id.clone();
+        let latest = make_as(news(&[note(a, News::Ended)]), Some(QueueAuthor::Codealong));
+        restored.push(latest.clone());
+        normalize(&mut restored);
+        assert_eq!(restored.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), [latest.id, b_id]);
     }
 
     #[test]

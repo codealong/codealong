@@ -469,22 +469,23 @@ use tests::run_on_settled_before_lock_hook;
 #[cfg(test)]
 pub(in crate::acp) use tests::set_on_settled_before_lock_hook;
 
-/// Whether `msg` is an automated own-PR review that has already been superseded by a newer review
-/// for the same PR currently sitting in `h.steering`, an unsuperseded `h.steer_recovery` (excluding
-/// `ignore_rec`, e.g. a reinstated predecessor), `h.priority_next`, or `h.queue`.
-fn review_superseded_in_flight(h: &Hosted, msg: &HeldPrompt, ignore_rec: Option<&Arc<Mutex<HandoffRecovery>>>) -> bool {
-    let Some(pr_key) = queue::review_pr_key(msg) else { return false };
-    let same_pr = |other: &HeldPrompt| other.id != msg.id && queue::review_pr_key(other).as_deref() == Some(pr_key.as_str());
-    if h.steering.as_ref().is_some_and(|sc| !sc.superseded && same_pr(&sc.msg)) {
+/// Whether `msg` is an automated message that has already been superseded by a newer one about the
+/// same thing (`queue::supersede_key`: an own-PR review's PR, one helper's news) currently sitting
+/// in `h.steering`, an unsuperseded `h.steer_recovery` (excluding `ignore_rec`, e.g. a reinstated
+/// predecessor), `h.priority_next`, or `h.queue`.
+fn superseded_in_flight(h: &Hosted, msg: &HeldPrompt, ignore_rec: Option<&Arc<Mutex<HandoffRecovery>>>) -> bool {
+    let Some(topic) = queue::supersede_key(msg) else { return false };
+    let same_topic = |other: &HeldPrompt| other.id != msg.id && queue::supersede_key(other).as_deref() == Some(topic.as_str());
+    if h.steering.as_ref().is_some_and(|sc| !sc.superseded && same_topic(&sc.msg)) {
         return true;
     }
-    if h.priority_next.iter().any(&same_pr) || h.queue.iter().any(&same_pr) {
+    if h.priority_next.iter().any(&same_topic) || h.queue.iter().any(&same_topic) {
         return true;
     }
     if let Some((_, rec)) = &h.steer_recovery {
         if ignore_rec.is_none_or(|me| !Arc::ptr_eq(rec, me)) {
             let r = rec.lock().unwrap_or_else(|e| e.into_inner());
-            if !r.superseded && (r.queued.as_ref().is_some_and(|(m, _, _)| same_pr(m)) || r.direct.as_ref().is_some_and(&same_pr)) {
+            if !r.superseded && (r.queued.as_ref().is_some_and(|(m, _, _)| same_topic(m)) || r.direct.as_ref().is_some_and(&same_topic)) {
                 return true;
             }
         }
@@ -545,11 +546,11 @@ fn flush_steering_into_returned_or_reinstated(
 }
 
 /// Marks `prev_rec` (and any parked recovery chain behind it) superseded if `new_msg` is an
-/// automated own-PR review for the same PR URL.
+/// automated message about the same thing (`queue::supersede_key`).
 pub(in crate::acp) fn mark_recovery_superseded_by(prev_rec: Option<&(Claim, Arc<Mutex<HandoffRecovery>>)>, new_msg: &HeldPrompt) {
-    let Some(pr_key) = queue::review_pr_key(new_msg) else { return };
+    let Some(topic) = queue::supersede_key(new_msg) else { return };
     let Some((_, rec)) = prev_rec else { return };
-    let matches = |m: &HeldPrompt| m.id != new_msg.id && queue::review_pr_key(m).as_deref() == Some(pr_key.as_str());
+    let matches = |m: &HeldPrompt| m.id != new_msg.id && queue::supersede_key(m).as_deref() == Some(topic.as_str());
     visit_recovery_chain(rec, |r| {
         if r.queued.as_ref().is_some_and(|(m, _, _)| matches(m)) || r.direct.as_ref().is_some_and(matches) {
             r.superseded = true;
@@ -578,7 +579,7 @@ fn recover_delayed_steer(
         // `h.returned` so a restart during any pending model switch never runs failed-turn drafts.
         if can_restore {
             if let Some((msg, before_ids, after_ids)) = queued {
-                if !review_superseded_in_flight(h, &msg, reinstated_rec) {
+                if !superseded_in_flight(h, &msg, reinstated_rec) {
                     let (live_before, live_after) = live_anchors(h, &before_ids, &after_ids);
                     h.queue_gen = h.queue_gen.wrapping_add(1);
                     if stopped {
@@ -627,7 +628,7 @@ fn recover_delayed_steer(
     }
     if can_restore {
         if let Some((msg, before_ids, after_ids)) = queued {
-            if !review_superseded_in_flight(h, &msg, reinstated_rec) {
+            if !superseded_in_flight(h, &msg, reinstated_rec) {
                 let (live_before, live_after) = live_anchors(h, &before_ids, &after_ids);
                 h.queue_gen = h.queue_gen.wrapping_add(1);
                 if stopped {
@@ -667,7 +668,7 @@ fn recover_superseded_delayed_steer(
     let pred = nearest_unresolved_predecessor(self_rec);
     if can_restore {
         if let Some((msg, before_ids, after_ids)) = queued {
-            if !review_superseded_in_flight(h, &msg, Some(self_rec)) {
+            if !superseded_in_flight(h, &msg, Some(self_rec)) {
                 h.queue_gen = h.queue_gen.wrapping_add(1);
                 if prev_clean && !session_stopped {
                     merge_into_returned_or_target(h, pred.as_ref(), None, &[], &[], &rec_deferred);
@@ -678,7 +679,7 @@ fn recover_superseded_delayed_steer(
                 return;
             }
         } else if let Some(msg) = direct {
-            if !review_superseded_in_flight(h, &msg, Some(self_rec)) {
+            if !superseded_in_flight(h, &msg, Some(self_rec)) {
                 h.queue_gen = h.queue_gen.wrapping_add(1);
                 merge_into_returned_or_target(h, pred.as_ref(), Some(&msg), direct_before_ids, &[], &rec_deferred);
                 return;
@@ -1667,7 +1668,7 @@ pub(in crate::acp) fn finish_prompt_steer_as(
                 }
             }
             let why = if state().sessions.get(key).is_some_and(|h| h.steering.as_ref().is_some_and(|sc| sc.superseded)) {
-                "A newer review for that pull request already replaced it."
+                queue::REPLACED
             } else if HANDING_OVER.load(Ordering::SeqCst) {
                 "Codealong is updating its server."
             } else if prep.new_turn.is_cancelled() {
