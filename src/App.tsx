@@ -42,7 +42,7 @@ import { useGroupPrefs } from './groupPrefs';
 import { useBotOrder } from './bots';
 import { FilterChips } from './ui/ListBar';
 import { HarnessSchedulePanel, SchedulePanel } from './ui/SchedulePanel';
-import { scheduleOf } from './schedules';
+import type { PlaceActs } from './ui/PanelSession';
 import { useBoardAsks } from './boards/useBoardAsks';
 import { useBoardEdits } from './boards/useBoardEdits';
 import { useDashboardsView, withDashboards } from './dashboards/useDashboardsView';
@@ -598,7 +598,7 @@ export function App() {
   const focusBox = () => window.setTimeout(() => focusAtEnd('.ca-sessinsp .ca-composer textarea'));
 
   // Back and forward through the sessions you looked at (history.ts): the one whose conversation
-  // the panel shows, in Sessions, under a schedule, or as the canvas's selected card. One a PR's or
+  // the panel shows, in Sessions, from a schedule's, or as the canvas's selected card. One a PR's or
   // todo's panel shows in the peek isn't among them: the panel stays on the PR or todo.
   const shownSession = shownSessionOf(view, { scheduleSession: schedView.scheduleSessionShown?.session.key ?? null, drilled: !!drill, selected, canvasSel });
   // Where ⌃` opens a terminal (mainKeys.ts): in the folder of that session, or of the session whose
@@ -875,17 +875,15 @@ export function App() {
     board, deviceLanes, devices?.devices,
   );
 
-  const renderSchedulePanel = (item: ScheduleItem | null) => (
+  const renderSchedulePanel = (item: ScheduleItem | null, places: PlaceActs) => (
     <SchedulePanel
       item={item}
       now={now}
-      sessionOf={(key) => homes.get(key) ?? allHomes.get(key) ?? null}
+      homes={allHomes}
+      places={places}
       onShowSession={mainActs.showSessionFromPanel}
       botOf={(id) => board?.bots?.find((b) => b.id === id)}
-      onRun={() => item && schedView.runSchedule(item)}
-      onPause={(paused) => item && schedView.pauseSchedule(item, paused)}
-      onEdit={() => item && schedView.setScheduleEdit(scheduleOf(item))}
-      onMenu={(at) => item && schedView.scheduleMenu(item, at)}
+      {...schedView.panelActs(item)}
     />
   );
 
@@ -1125,11 +1123,11 @@ export function App() {
             }}
             scheduleSession={schedView.scheduleSessionShown && (schedView.selectedSchedule || schedView.selectedHarness) ? { ...schedView.scheduleSessionShown, back: { label: schedView.selectedHarness?.name ?? schedView.selectedSchedule?.name ?? '', onBack: () => schedView.setScheduleSession(null) } } : null}
             scheduleFrom={view === 'schedules' && panelFrom ? { key: panelFrom, label: schedView.scheduleSessionShown?.session.title ?? schedView.selectedHarness?.name ?? schedView.selectedSchedule?.name ?? '' } : null}
-            schedulePanel={
+            schedulePanel={(places) =>
               schedView.selectedHarness ? (
-                <HarnessSchedulePanel item={schedView.selectedHarness} now={now} sessionOf={(key) => homes.get(key) ?? allHomes.get(key) ?? null} onShowSession={mainActs.showSessionFromPanel} onOpen={() => schedView.openHarness(schedView.selectedHarness!)} />
+                <HarnessSchedulePanel item={schedView.selectedHarness} now={now} sessionOf={(key) => homes.get(key) ?? allHomes.get(key) ?? null} onShowSession={(_lane, s) => schedView.showSessionHere(s.key)} onOpen={() => schedView.openHarness(schedView.selectedHarness!)} />
               ) : (
-                renderSchedulePanel(schedView.selectedSchedule)
+                renderSchedulePanel(schedView.selectedSchedule, { ...places, onShowSession: (_lane, s) => schedView.showSessionHere(s.key) })
               )
             }
           />

@@ -1,6 +1,6 @@
 // A list's groups, wherever Group by groups one (Sessions, PRs, Todo, Schedules; groups.ts): each
-// group's collapsible heading (a project's, a repo's, a worktree's, or the one over rows in
-// none), its indented rows as its list draws them, and the way to the ones folded away past
+// group's collapsible heading (a project's, a repo's, a worktree's, a bot's in Schedules, or the
+// one over rows in none), its indented rows as its list draws them, and the way to the ones folded away past
 // `GROUP_SHOWN`. In Sessions a worktree's heading is a selectable row; in PRs, Todo and Schedules
 // a press on one shows the worktree's panel in place of the one beside the list. All non-empty
 // groups reorder directly by dragging (`useGroupDrag`).
@@ -9,7 +9,7 @@ import type { ReactNode } from 'react';
 import { groupLabel, type ListGroup } from '../groups';
 import type { SelectHow } from '../picks';
 import type { DesktopPinned, Lane } from '../types';
-import { GroupFoldRow, NoneHead, ProjectHead, RepoHead, WorktreeHead } from './LaneRow';
+import { BotHead, GroupFoldRow, NoneHead, ProjectHead, RepoHead, WorktreeHead } from './LaneRow';
 import { ProjectSaidHere } from './ProjectSaid';
 import { useRowDrag, type DragProps } from './useRowDrag';
 
@@ -51,11 +51,12 @@ interface HeadProps {
   domId?: string;
   selected?: boolean;
   drag?: DragProps;
-  /** What the heading over rows in no project, repo or worktree says. */
+  /** What the heading over rows in no project, repo, worktree or bot says. */
   none: string;
 }
 
-/** A group's heading: its worktree's, its repo's, its project's, or the one over rows in none. */
+/** A group's heading: its worktree's, its repo's, its project's, its bot's, or the one over rows
+ *  in none. */
 export function GroupHead({ g, acts, now, rows, domId, selected = false, drag, none }: HeadProps) {
   const collapsed = !!acts.collapsed?.(g);
   const onCollapse = acts.onCollapse ? () => acts.onCollapse!(g) : undefined;
@@ -85,6 +86,7 @@ export function GroupHead({ g, acts, now, rows, domId, selected = false, drag, n
   }
   if (g.repo) return <RepoHead repo={g.repo} count={count} collapsed={collapsed} onCollapse={onCollapse} onMenu={() => acts.onMenu(g)} drag={drag} />;
   if (g.project) return <ProjectHead project={g.project} count={count} collapsed={collapsed} onCollapse={onCollapse} drag={drag} />;
+  if (g.bot) return <BotHead bot={g.bot} count={count} collapsed={collapsed} onCollapse={onCollapse} drag={drag} />;
   return <NoneHead label={none} count={count} collapsed={collapsed} onCollapse={onCollapse} />;
 }
 

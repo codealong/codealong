@@ -18,7 +18,7 @@ import { hasActiveHelpers, hasActiveRuns, hasActiveSides, stripWorkingFor } from
 import { selectHow, type SelectHow } from '../picks';
 import { untilWords } from '../snooze';
 import type { HelperCount, RunCount, SideCount } from '../boardLists';
-import type { RepoName } from '../groups';
+import type { GroupBot, RepoName } from '../groups';
 import type { SaidLine } from '../quick';
 import type { AgentSeen, BotItem, GitInfo, Label, Lane, Pr, Raised, Session, SideGlance, Starting, Suggestions, Todo } from '../types';
 import { Chip, cx, Drift, HarnessChip, Icon, MoreChip, PrChip, Rich, Row, SaidText, STATUS_WORD, SessionEmblem, SessionGlyph, WorktreeChip } from './primitives';
@@ -242,6 +242,27 @@ function ProjectHeadView({ project, count, collapsed = false, onCollapse, drag }
 }
 
 export const ProjectHead = memoRow(ProjectHeadView);
+
+/** A bot heading the schedules that wake it (Schedules grouped by bot): chevron toggle, its face
+ *  (else a robot), its name, and count. Clicking toggles collapse; dragging reorders groups. */
+function BotHeadView({ bot, count, collapsed = false, onCollapse, drag }: { bot: GroupBot; count: number; collapsed?: boolean; onCollapse?: () => void; drag?: DragProps }) {
+  return (
+    <Row role="heading" level={4} className={cx('ca-lane', 'ca-grouphead', 'is-bot-head', collapsed && 'is-collapsed', !!onCollapse && 'is-collapsible')} drag={drag} onClick={onCollapse}>
+      <GroupToggle collapsed={collapsed} label={bot.name} onCollapse={onCollapse} />
+      <div className="ca-seg ca-seg-main" title={`The bot ${bot.name}`}>
+        <div className="ca-grouphead-line">
+          <span className="ca-grouphead-icon" aria-hidden="true">
+            {bot.face ? <SessionEmblem emblem={bot.face} of={bot.id} size={14} /> : <Icon name="robot" size={14} />}
+          </span>
+          <span className="ca-grouphead-name">{bot.name}</span>
+          <span className="ca-grouphead-count">{count}</span>
+        </div>
+      </div>
+    </Row>
+  );
+}
+
+export const BotHead = memoRow(BotHeadView);
 
 /** The heading of rows in no worktree, repo or project, last in the list: what they lack and their
  *  count, collapsible like any other group. */

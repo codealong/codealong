@@ -1695,24 +1695,36 @@ describe('the Schedules view’s list', () => {
   const names = (xs: ScheduleItem[]) => xs.map((x) => x.name);
 
   it('lists the project’s, by its worktree or the session it sends to', () => {
-    expect(names(schedulesIn(items, lanes, 'Northwind', ''))).toEqual(['Triage', 'Nudge']);
-    expect(names(schedulesIn(items, lanes, 'Atlas', ''))).toEqual(['Deploys']);
+    expect(names(schedulesIn(items, lanes, [], 'Northwind', ''))).toEqual(['Triage', 'Nudge']);
+    expect(names(schedulesIn(items, lanes, [], 'Atlas', ''))).toEqual(['Deploys']);
     // A chat of its own is in no project: only All projects lists it.
-    expect(names(schedulesIn(items, lanes, ALL_PROJECTS, ''))).toEqual(['Triage', 'Deploys', 'Standup', 'Nudge']);
+    expect(names(schedulesIn(items, lanes, [], ALL_PROJECTS, ''))).toEqual(['Triage', 'Deploys', 'Standup', 'Nudge']);
+  });
+
+  it('lists one that wakes a bot, with no worktree of its own, in its bot’s project', () => {
+    const wakes = (id: string, bot: string, folder = '') => item(id, folder, { run: { ...blankSchedule(folder).run, to: 'bot', bot } });
+    const bots = [fx.bot({ id: 'b-ops', worktree: '/w/atlas', project: 'Atlas' }), fx.bot({ id: 'b-chat' })];
+    const xs = [wakes('Perf triage', 'b-ops'), wakes('Watch CI', 'b-ops', '/w/app'), wakes('Chat', 'b-chat'), wakes('Gone', 'b-gone')];
+    expect(names(schedulesIn(xs, lanes, bots, 'Atlas', ''))).toEqual(['Perf triage']);
+    // Its own worktree comes first; a bot in a chat of its own, or one that's gone, is in none.
+    expect(names(schedulesIn(xs, lanes, bots, 'Northwind', ''))).toEqual(['Watch CI']);
+    // A bot whose worktree isn't on the board here still says its project, as it does for one
+    // whose own worktree isn't.
+    expect(names(schedulesIn(xs, [], [fx.bot({ id: 'b-ops', worktree: '/w/gone', project: 'Atlas' })], 'Atlas', ''))).toEqual(['Perf triage', 'Watch CI']);
   });
 
   it('narrows to what the find has, by name, when or what it says', () => {
-    expect(names(schedulesIn(items, lanes, ALL_PROJECTS, 'gh run'))).toEqual(['Deploys']);
-    expect(names(schedulesIn(items, lanes, 'Northwind', 'standup'))).toEqual([]);
+    expect(names(schedulesIn(items, lanes, [], ALL_PROJECTS, 'gh run'))).toEqual(['Deploys']);
+    expect(names(schedulesIn(items, lanes, [], 'Northwind', 'standup'))).toEqual([]);
     const cmd = [item('Prune', '/w/app', { run: { ...blankSchedule('/w/app').run, to: 'command', command: 'python3 prune.py' } })];
-    expect(names(schedulesIn(cmd, lanes, 'Northwind', 'prune.py'))).toEqual(['Prune']);
+    expect(names(schedulesIn(cmd, lanes, [], 'Northwind', 'prune.py'))).toEqual(['Prune']);
     // Orchestrators keep their stored names authoritative so searching by what's shown always finds them.
     const orchs = [
       item('Northwind orchestrator', '', { orchestrates: { project: 'Northwind' }, whenWords: 'When something in Northwind needs a look' }),
       item('Orchestrator', '', { id: 'o-renamed', orchestrates: { project: 'Atlas' }, whenWords: 'When something in Atlas needs a look' }),
     ];
-    expect(schedulesIn(orchs, lanes, ALL_PROJECTS, 'Northwind orchestrator').map((x) => x.id)).toEqual(['Northwind orchestrator']);
-    expect(schedulesIn(orchs, lanes, 'Atlas', 'Orchestrator').map((x) => x.id)).toEqual(['o-renamed']);
+    expect(schedulesIn(orchs, lanes, [], ALL_PROJECTS, 'Northwind orchestrator').map((x) => x.id)).toEqual(['Northwind orchestrator']);
+    expect(schedulesIn(orchs, lanes, [], 'Atlas', 'Orchestrator').map((x) => x.id)).toEqual(['o-renamed']);
   });
 
   it('lists the harnesses’ own in the project of the session each wakes, or the folder it starts in', () => {
@@ -1733,7 +1745,7 @@ describe('the Schedules view’s list', () => {
     expect(listed(ALL_PROJECTS, 'nightly')).toEqual(['Nightly']);
   });
 
-  it('lists under a schedule its latest run’s sessions and the ones at work, the rest when asked', () => {
+  it('lists in a schedule’s panel its latest run’s sessions and the ones at work, the rest when asked', () => {
     const started = (key: string, from: string, over: Partial<Session> = {}) => session(key, { origin: { key: from, how: 'started' }, ...over });
     const homes = sessionHomes([
       fx.lane({

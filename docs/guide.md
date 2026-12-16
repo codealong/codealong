@@ -159,7 +159,7 @@ at its left folds the group away or opens it again (a click anywhere on a projec
 heading does too); folded groups stay folded across launches, each list its own, and a search opens
 them while it's on. A group lists five rows and folds the rest behind Show N
 more (never a session that waits on you or is working, a review asked of you, a todo in
-progress or in review, or a schedule with such a session under it, and none while a search is on), and a helper is in its session's group,
+progress or in review, or a schedule with such a session of its own, and none while a search is on), and a helper is in its session's group,
 under it, wherever it works. A row selected while its group hides it (shown from elsewhere,
 say) opens its group.
 
@@ -168,9 +168,11 @@ Todo a todo is under the worktree its actions use (the first linked, else its ne
 The ones in no worktree here go under No worktree here (No worktree in Todo), last in the list,
 and Merged & closed (Done in Todo) stays
 folded, grouped among its own. Grouped, todos keep your order but aren't reordered by hand. In
-Schedules a schedule is under the worktree it runs in, or that of the session it sends to; one that
-starts a chat of its own is under No worktree, the one-offs, the paused and the finished are grouped
-among themselves, and the harnesses' own schedules aren't grouped. The schedule selected never folds
+Schedules a schedule is under the worktree it runs in, or that of the session it sends to or of the
+bot it wakes; one that starts a chat of its own is under No worktree, the one-offs, the paused and
+the finished are grouped among themselves, and the harnesses' own schedules aren't grouped. Schedules
+also groups by Bot: each bot, with its face, heads the schedules that wake it, and the ones that
+wake none go under No bot. The schedule selected never folds
 away, wherever pausing it or another order takes it. A press on a worktree's heading shows the
 worktree in the schedule's panel's place, with the way back on its strip.
 
@@ -197,7 +199,7 @@ heading leads with its project's organization avatar where it has one.
 
 Drag a group's heading up or down to put the groups in an order of your own; in Sessions grouped by
 worktree, ⌃⌘↑ ⌃⌘↓ move the selected worktree's heading too. One order is kept for projects, one for
-repos and one for worktrees, shared by the four lists, and a group new since you placed them goes
+repos and one for worktrees, shared by the four lists (and one for Schedules' bots), and a group new since you placed them goes
 after them, alphabetically. The rows in no project, repo or worktree (No project, No repo, No
 worktree here) are always last. Pin worktree, in a worktree heading's menu (⌃⌘P), keeps the worktree
 listed whatever age the sidebar narrows the list to. A worktree shown from elsewhere (its chip in a session's panel, a PR's Show worktree, a link)
@@ -2598,14 +2600,11 @@ ready. The Schedules view (⇧⌘L) lists the project's (under All projects, eve
 each saying when it runs, what it does and when next, and a mark when it can't run as it is or its
 last run failed; New schedule… at the top of the list makes one, in the worktree selected, else
 where the quick panel would start. A schedule is in its worktree's project, else in the project
-of the session it sends to; one that starts a chat of its own is in none, and only All projects
-lists it. Under each schedule, set in as a session's helpers are in Sessions, are the sessions its
-runs started or sent to, each followed by the sessions it started (what a triage handed on): the
-latest run's, and any other still at work or waiting on you, with the rest, archived ones too, a
-click away (List N more). One picked there shows its own panel in place of the schedule's, with the
-way back; Return or a double-click opens it where it lives, and its right-click menu is a session's.
-View, in the bar over the list, has Sort, Group (see [Grouped by project, repo or
-worktree](#grouped-by-project-repo-or-worktree)) and Rows, each kept as you leave it. Sort orders the schedules
+of the session it sends to, or of the bot it wakes (where that bot starts its sessions); one that
+starts a chat of its own, or wakes a bot in a chat of its own, is in none, and only All projects
+lists it. View, in the bar over the list, has Sort, Group (see [Grouped by project, repo or
+worktree](#grouped-by-project-repo-or-worktree); Schedules can also be grouped by the bot each
+wakes) and Rows, each kept as you leave it. Sort orders the schedules
 Codealong keeps, the one-offs and the paused among themselves: Next run, as it starts, puts the
 soonest next run first, then the ones that watch or wait for an event, as they were made; Last run the
 one that ran latest first; Added the newest first, each row's age then saying when it was added
@@ -2615,7 +2614,14 @@ runs, with what it does and when it runs next at the line's end; on two, those a
 their own.
 The panel beside a schedule says when it runs on its first line, with a switch at that line's end
 that turns it on (*Active*) and off (*Paused*), and when next at the start of the strip over it, and
-has its prompt (or command), the session it keeps going, and its runs. Beside their label a tick for
+has its sessions, its prompt (or command), the session it keeps going, and its runs. Its sessions
+are the ones its runs started or sent to, each with the sessions it started (what a triage handed
+on), as a PR's or a todo's panel has theirs: chips under its header, or with its details open (the
+chevron beside its switch, kept for every schedule), each under its worktree with what it's doing.
+Listed are the latest run's and any other still at work or waiting on you, with the rest, archived
+ones too, a click away (List N more). Resting the pointer on one shows it in the peek; a click
+shows its own panel in place of the schedule's, with the way back; a double-click opens it where
+it lives, and its right-click menu is a session's. Beside their label a tick for
 each run, the oldest first, says at a glance how it's been going: grey for one that went as it
 should (started, sent, went on, ran), hollow for one that did nothing (skipped, missed), amber for
 one waiting for its session, red for one that failed. Under it the latest six are a line each, the
@@ -7374,8 +7380,9 @@ emblem` takes, on `codealong bot edit <slug>` or `bot add`: `--emoji` any one em
 drawn in the background, `--drawn=no` its emoji alone, and `--reset-face` the emoji the decision
 model picks for it, as the settings do. The
 settings label none of their fields: each says what it is in its tooltip, and only a new bot's say
-what a bot is. A bot's settings have Its work beside them: the schedules that wake it, with Pause its
-schedules (Resume its schedules once paused, saved with the rest), the dashboards it keeps (a click
+what a bot is. A bot's settings have Its work beside them: the schedules that wake it, the finished
+ones last, each a click from its panel in Schedules (once what you changed in the settings is saved
+or cancelled), with Pause its schedules (Resume its schedules once paused, saved with the rest), the dashboards it keeps (a click
 shows one in Dashboards, *Dashboards*; `bot show` lists them too), the start of its notes
 (Open, Show in Finder), its sessions with why each earlier one was taken over from, and what came of
 what was sent to it lately. A bot's session's panel is a session's, with the bot's status inline

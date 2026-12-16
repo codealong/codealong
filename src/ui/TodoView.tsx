@@ -16,7 +16,7 @@
 
 import { forwardRef, useContext, type ReactNode } from 'react';
 import { absolute, ago, middleTruncate } from '../format';
-import { groupOptions, groupsOf, noneLabel, placeIn, type GroupBy, type Grouped, type Place } from '../groups';
+import { groupOptions, groupsOf, noneLabel, placeIn, type Grouped, type Place, type PlaceBy } from '../groups';
 import { selectHow, type SelectHow } from '../picks';
 import { todoRowLanes, todoRowSessions } from '../rowSignal';
 import { attachmentsIn, blockedBy, itemSection, SECTION_WORD, statusSection, todoPr, type TodoItem, type TodoSection, type TodoSectionId, type TodoSort } from '../todos';
@@ -39,7 +39,7 @@ export const TODO_GROUPS = groupOptions('todos');
 export const TODO_NONE = 'No worktree';
 
 /** Where a todo goes, grouped: its project, its worktree's repo, or its worktree. */
-export function todoPlace(r: TodoItem, by: GroupBy): Place {
+export function todoPlace(r: TodoItem, by: PlaceBy): Place {
   if (by === 'project') {
     const project = r.todo.project || (r.lane && !r.lane.startsChats ? r.lane.project : null) || null;
     return project ? { key: project, lane: null, repo: null, project } : { key: '', lane: null, repo: null, project: null };

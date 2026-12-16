@@ -94,7 +94,8 @@ function showKept(d: DashKept): void {
  *  settings, under Its work (BotDialog.tsx). */
 export function BotWork({ bot, schedules, now, onShowSchedule, pause }: BotWorkProps) {
   const notes = useNotes(bot.notes, bot.notesAt);
-  const triggers = triggersOf(bot, schedules);
+  // The ones that go on running first, then the finished (a one-off that ran, spent times).
+  const triggers = triggersOf(bot, schedules).sort((a, b) => Number(a.finished != null) - Number(b.finished != null));
   const kept = bot.dashboards ?? [];
   const shown = notes?.split('\n').slice(0, NOTES_LINES).join('\n').trimEnd();
   return (
@@ -109,11 +110,11 @@ export function BotWork({ bot, schedules, now, onShowSchedule, pause }: BotWorkP
         {pause && !pause.paused && !pause.saved && <p className="ca-schedinsp-note">Its schedules wake it again once you save.</p>}
         {triggers.length === 0 && <p className="ca-schedinsp-note">Nothing wakes it yet: a schedule can (Wakes a bot, in its dialog), and so does what you write to it.</p>}
         {triggers.map((s) => (
-          <button key={s.id} type="button" className="ca-sessinsp-kin ca-botface-trigger" title={`${s.name}: ${s.whenWords}`} disabled={!onShowSchedule} onClick={() => onShowSchedule?.(s.id)}>
-            <Icon name={s.paused || pause?.paused ? 'player-pause' : whenIcon(s.when)} size={11} />
+          <button key={s.id} type="button" className="ca-sessinsp-kin ca-botface-trigger" title={`${s.name}: ${s.whenWords}${onShowSchedule ? '. Click to show it in Schedules.' : ''}`} disabled={!onShowSchedule} onClick={() => onShowSchedule?.(s.id)}>
+            <Icon name={s.finished != null ? 'check' : s.paused || pause?.paused ? 'player-pause' : whenIcon(s.when)} size={11} />
             <span className="ca-sessinsp-kin-title">{s.name}</span>
-            <span className="ca-sessinsp-kin-age">{s.whenWords}</span>
-            {s.nextAt != null && !s.paused && !pause?.paused && <span className="ca-sessinsp-kin-age">{resetsPhrase(s.nextAt, now)}</span>}
+            <span className="ca-sessinsp-kin-age">{s.finished != null ? 'Finished' : s.whenWords}</span>
+            {s.nextAt != null && s.finished == null && !s.paused && !pause?.paused && <span className="ca-sessinsp-kin-age">{resetsPhrase(s.nextAt, now)}</span>}
           </button>
         ))}
       </section>

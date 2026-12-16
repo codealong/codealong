@@ -4,7 +4,7 @@
 // engine's (src-tauri/src/schedules/); these only say it.
 
 import { resetsPhrase } from './format';
-import { groupRows, groupsOf, placeIn, type GroupBy, type Grouped, type ListGroupBy, type Place } from './groups';
+import { groupRows, groupsOf, placeIn, type GroupBy, type Grouped, type Place, type ScheduleGroupBy } from './groups';
 import { homeOf, sessionHomes, type Placed } from './lanes';
 import { ALL_PROJECTS, laneGroups } from './quick';
 import type { BotItem, DevicesView, Lane, Schedule, ScheduleItem, ScheduleOutcome, ScheduleRunsOn, ScheduleWhen } from './types';
@@ -214,27 +214,36 @@ export interface ScheduleSection {
   rows: ScheduleItem[];
 }
 
-/** What the Schedules view lists, in order: its sections, and grouped by worktree or repo
- *  (groups.ts) when the view is, the pinned groups first with the ones that go on running, and
- *  the one-offs, the paused and the finished each grouped among themselves. */
+/** What the Schedules view lists, in order: its sections, and grouped by project, repo, worktree
+ *  or bot (groups.ts) when the view is, the pinned groups first with the ones that go on running,
+ *  and the one-offs, the paused and the finished each grouped among themselves. */
 export interface ScheduleListing {
   sections: ScheduleSection[];
   grouped: Grouped<ScheduleSection, ScheduleItem> | null;
 }
 
-/** Where a schedule goes when grouped by project, repo or worktree. */
-export function schedulePlace(s: Pick<ScheduleItem, 'run' | 'runsIn' | 'worktree' | 'orchestrates'>, lanes: Lane[], by: GroupBy): Place {
-  if (by === 'project') {
-    const project = scheduleProject(s, lanes);
-    return project ? { key: project, lane: null, repo: null, project } : { key: '', lane: null, repo: null, project: null };
+/** Where a schedule goes when grouped by project, repo, worktree, or the bot it wakes (none for
+ *  one that wakes none, or a bot that's gone). */
+export function schedulePlace(s: Pick<ScheduleItem, 'run' | 'runsIn' | 'worktree' | 'orchestrates'>, lanes: Lane[], by: GroupBy, bots: readonly BotItem[] | undefined): Place {
+  const none = { key: '', lane: null, repo: null, project: null };
+  if (by === 'bot') {
+    const bot = botWoken(s, bots);
+    return bot ? { ...none, key: bot.id, bot: { id: bot.id, name: bot.name, face: bot.face } } : none;
   }
-  return placeIn(scheduleLane(s, lanes), by);
+  if (by === 'project') {
+    const project = scheduleProject(s, lanes, bots);
+    return project ? { ...none, key: project, project } : none;
+  }
+  return placeIn(scheduleLane(s, lanes, bots), by);
 }
 
 export interface ScheduleGrouping {
-  by: ListGroupBy;
+  by: ScheduleGroupBy;
   /** Every worktree on the board, for where each schedule runs (`scheduleLane`). */
   lanes: Lane[];
+  /** The bots on the board, for where a schedule that wakes one goes (`scheduleLane`), and its
+   *  group by bot. */
+  bots?: readonly BotItem[];
   /** Custom user group order for `by`; alphabetical by default. */
   order?: readonly string[];
   /** The groups opened past `GROUP_SHOWN`. */
@@ -258,7 +267,7 @@ export function scheduleListing(items: ScheduleItem[], sort: ScheduleSort, group
   const grouped =
     by === 'none'
       ? null
-      : groupRows(sections, by, (x) => schedulePlace(x, group.lanes, by), {
+      : groupRows(sections, by, (x) => schedulePlace(x, group.lanes, by, group.bots), {
           order: group.order,
           opened: group.opened,
           whole: group.whole,
@@ -383,25 +392,36 @@ export function sessionFolder(lanes: Lane[], key: string): string {
 }
 
 /** The project a schedule is in, for the Schedules view to list it under: its worktree's, else
- *  the project of the session it sends to. None for a chat of its own, or a worktree that's gone. */
-export function scheduleProject(s: Pick<ScheduleItem, 'run' | 'runsIn' | 'worktree' | 'orchestrates'>, lanes: Lane[]): string | null {
+ *  the project of the session it sends to, or of the bot it wakes. None for a chat of its own, or a
+ *  worktree that's gone. */
+export function scheduleProject(s: Pick<ScheduleItem, 'run' | 'runsIn' | 'worktree' | 'orchestrates'>, lanes: Lane[], bots: readonly BotItem[] | undefined): string | null {
   // An orchestrator's is the project it keeps watch over; All projects' is in none.
   if (s.orchestrates) return s.orchestrates.project ?? null;
-  return scheduleLane(s, lanes)?.project ?? null;
+  const lane = scheduleLane(s, lanes, bots);
+  // A bot whose worktree isn't on the board here still says its project.
+  return lane ? (lane.project ?? null) : (botWoken(s, bots)?.project ?? null);
 }
 
 /** The worktree a schedule runs in, on this Mac: the one the engine found for its folder
  *  (`worktree`: a folder written from your home, `~/code/atlas`, as one your machines share writes
  *  it, is read only there), else the one at its folder's path, else the worktree of the session it
- *  sends to. None for a chat of its own, or a worktree that's gone. What Group by puts it under,
- *  and what says its project (`scheduleProject`). */
-export function scheduleLane(s: Pick<ScheduleItem, 'run' | 'runsIn' | 'worktree'>, lanes: Lane[]): Lane | null {
+ *  sends to, or the one the bot it wakes starts its sessions in: what it does goes on there. None
+ *  for a chat of its own, or a worktree that's gone. What Group by puts it under, and what says
+ *  its project (`scheduleProject`). */
+export function scheduleLane(s: Pick<ScheduleItem, 'run' | 'runsIn' | 'worktree'>, lanes: Lane[], bots: readonly BotItem[] | undefined): Lane | null {
   const folder = s.runsIn ?? s.run.folder;
   const here = (l: Lane) => !l.device && !l.startsChats;
   const lane = (s.worktree ? lanes.find((l) => here(l) && l.id === s.worktree) : undefined) ?? (folder ? lanes.find((l) => here(l) && l.path === folder) : undefined);
   if (lane) return lane;
+  const bot = botWoken(s, bots)?.worktree;
+  if (bot) return lanes.find((l) => here(l) && l.id === bot) ?? null;
   const home = s.run.to === 'session' ? homeOf(lanes, s.run.session) : null;
   return home && !home.lane.device && !home.lane.startsChats ? home.lane : null;
+}
+
+/** The bot a schedule wakes (`To::Bot`), while it's on the board. */
+export function botWoken(s: Pick<ScheduleItem, 'run'>, bots: readonly BotItem[] | undefined): BotItem | undefined {
+  return s.run.to === 'bot' && s.run.bot ? bots?.find((b) => b.id === s.run.bot) : undefined;
 }
 
 /** Where a new schedule starts: the worktree selected, when it's in the project shown, else the

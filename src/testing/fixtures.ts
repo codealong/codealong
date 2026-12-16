@@ -15,6 +15,7 @@ import type {
   BarItem,
   BarReview,
   Board,
+  BotItem,
   Checks,
   DevicesView,
   DeviceView,
@@ -199,6 +200,13 @@ export function todo(over: Partial<Todo> = {}): Todo {
     due: null,
     ...over,
   };
+}
+
+/** A bot with no session yet, nothing waking it, starting its sessions in a chat of its own. Its
+ *  slug is its id, and its name follows from it. */
+export function bot(over: Partial<BotItem> = {}): BotItem {
+  const id = over.id ?? 'b-watch';
+  return { id, slug: id, name: `Bot ${id}`, prompt: 'Keep watch.', folder: '', account: '', freshAfter: '', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 0, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md', ...over };
 }
 
 /** A board with nothing on it, once the engine's first scan is done. */

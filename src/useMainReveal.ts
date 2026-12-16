@@ -220,7 +220,7 @@ export function useMainReveal(deps: MainRevealDeps) {
       setRevealed((n) => n + 1);
       setRevealFind(null);
       const x = board?.schedules?.find((s) => s.id === r.id);
-      const home = x ? (scheduleProject(x, board?.lanes ?? []) ?? ALL_PROJECTS) : current;
+      const home = x ? (scheduleProject(x, board?.lanes ?? [], board?.bots) ?? ALL_PROJECTS) : current;
       if (current !== ALL_PROJECTS && current !== home) pickProject(home);
       setQuery('');
       setView('schedules');

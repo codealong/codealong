@@ -86,8 +86,8 @@
       check('the harnesses’ own are listed apart, read only, saying whose', !!kept && kept.classList.contains('is-harness') && kept.textContent.indexOf('Claude Code cron job') >= 0 && /Next in/.test(kept.textContent), kept ? kept.textContent : 'no row');
       var codex = named('Nightly atlas triage');
       check('a paused one says so', !!codex && codex.querySelector('.ca-schedrow-next').textContent === 'Paused', codex ? codex.textContent : 'no row');
-      var wakes = kept && kept.nextElementSibling;
-      check('with the session it wakes set in under it', !!wakes && wakes.classList.contains('is-nested'), wakes ? wakes.className : 'none');
+      var next = kept && kept.nextElementSibling;
+      check('with no session set in under it: its panel names it', !next || !next.classList.contains('is-nested'), next ? next.className : 'none');
       press(kept);
       return until(function () { return q('.ca-schedinsp-name') && q('.ca-schedinsp-name').textContent === 'Check the northwind deploy and report'; }, 3000, 'its panel');
     })

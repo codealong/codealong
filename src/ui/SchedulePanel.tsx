@@ -1,15 +1,21 @@
 // A schedule's panel, beside the Schedules view's list: when it runs next (at the start of the
 // strip over it), when it runs (on the header's first line, beside its icon) and the switch that
-// turns it on and off at that line's end, what it does and what it's told, which of your machines
-// runs it next, how its watch's last look went, the session it keeps going, and its latest runs
-// (ScheduleRuns.tsx). Run now and Edit are on the strip over it, as what's commonly done to a
+// turns it on and off at that line's end, the sessions its runs started or sent to (as a PR's or a
+// todo's panel has theirs: chips under its header, or with its details open, under their
+// worktrees), what it does and what it's told, which of your machines runs it next, how its
+// watch's last look went, the session it keeps going, and its latest runs (ScheduleRuns.tsx). Run now and Edit are on the strip over it, as what's commonly done to a
 // session, a PR or a todo is over theirs (SessionPanel.tsx `QueueStrip`), whose Next stays dimmed:
 // schedules don't wait on you. Its menu (menus.ts `scheduleMenu`) has those and the rest.
 
+import { useState } from 'react';
+import { scheduleSessions } from '../boardLists';
 import { absolute, ago, agoPhrase, tildePath } from '../format';
 import { HARNESS_APP, HARNESS_WORD } from '../harness';
+import type { Placed } from '../lanes';
 import { nextWords, whenIcon } from '../schedules';
 import type { BotItem, HarnessSchedule, Lane, ScheduleItem, Session } from '../types';
+import { DetailsButton, PanelPlaces, useDetailsOpen, type PlaceActs } from './PanelSession';
+import { prPlaces } from './PrsView';
 import { Button, Icon, SessionEmblem, SessionGlyph, cx, headerMenu } from './primitives';
 import { ScheduleRuns } from './ScheduleRuns';
 import { QueueStrip, type StripAction } from './SessionPanel';
@@ -21,11 +27,20 @@ function ScheduleStrip({ buttons, of, next }: { buttons: StripAction[]; of: stri
   return <QueueStrip hotkeys={{ nowhere: NOWHERE.schedules }} buttons={buttons} of={of} say={next} />;
 }
 
+/** A session and its worktree by key, where the board has it. */
+type SessionOf = (key: string) => { lane: Lane; session: Session } | null;
+
+/** Whether a schedule's sessions show their details, for every schedule, as you left them. */
+const SESSIONS_KEY = 'codealong.scheduleSessionsOpen';
+
 export interface SchedulePanelProps {
   item: ScheduleItem | null;
   now: number;
-  /** A session and its worktree by key, where the board has it. */
-  sessionOf: (key: string) => { lane: Lane; session: Session } | null;
+  /** Where each session is, archived ones too (useBoardLists.ts `allHomes`): the ones it names,
+   *  and the sessions its runs started or sent to (boardLists.ts `scheduleSessions`). */
+  homes: ReadonlyMap<string, Placed>;
+  /** What those sessions and their worktrees do (MainPanel.tsx), as in a PR's or a todo's panel. */
+  places: PlaceActs;
   onShowSession: (lane: Lane, session: Session) => void;
   /** A bot by its id, for a schedule that wakes one (bots.ts). */
   botOf?: (id: string) => BotItem | undefined;
@@ -92,7 +107,7 @@ function OnSwitch({ paused, problem, onPause }: { paused: boolean; problem: bool
 
 /** A schedule a harness keeps, beside the list: what it is and where, when it runs, what keeps it
  *  going, what it's told, and the way to it where it lives. Read only: it's changed there. */
-export function HarnessSchedulePanel({ item: h, now, sessionOf, onShowSession, onOpen }: { item: HarnessSchedule; now: number; sessionOf: SchedulePanelProps['sessionOf']; onShowSession: SchedulePanelProps['onShowSession']; onOpen: () => void }) {
+export function HarnessSchedulePanel({ item: h, now, sessionOf, onShowSession, onOpen }: { item: HarnessSchedule; now: number; sessionOf: SessionOf; onShowSession: SchedulePanelProps['onShowSession']; onOpen: () => void }) {
   const session = h.session ? sessionOf(h.session) : null;
   const next = nextWords({ paused: h.paused, nextAt: h.nextAt, when: { kind: 'time', rule: '' }, problem: h.problem }, now, 'strip');
   return (
@@ -154,7 +169,7 @@ function startsWords(to: ScheduleItem['run']['to']) {
 }
 
 /** The bot a schedule wakes (`To::Bot`), a click from its session: how it stands now. */
-function WakesBot({ bot, sessionOf, onShowSession }: { bot: BotItem | undefined; sessionOf: SchedulePanelProps['sessionOf']; onShowSession: SchedulePanelProps['onShowSession'] }) {
+function WakesBot({ bot, sessionOf, onShowSession }: { bot: BotItem | undefined; sessionOf: SessionOf; onShowSession: SchedulePanelProps['onShowSession'] }) {
   if (!bot) return <p className="ca-schedinsp-line">Wakes a bot that’s gone.</p>;
   const home = bot.session ? sessionOf(bot.session) : null;
   const stands = bot.paused ? 'paused' : bot.session ? `session ${bot.n}` : 'no session';
@@ -172,7 +187,38 @@ function WakesBot({ bot, sessionOf, onShowSession }: { bot: BotItem | undefined;
   );
 }
 
-export function SchedulePanel({ item, now, sessionOf, onShowSession, botOf, onRun, onPause, onEdit, onMenu }: SchedulePanelProps) {
+/** The sessions its runs started or sent to, and the ones those started, listed as `listing`
+ *  says (boardLists.ts `scheduleSessions`): as chips, or `open`, under their worktrees, with the
+ *  way to the rest, or back to the latest run's and those at work. */
+function ScheduleSessions({ listing: { rows, more }, open, all, onAll, places, now }: { listing: { rows: Placed[]; more: number }; open: boolean; all: boolean; onAll: () => void; places: PlaceActs; now: number }) {
+  const shown = prPlaces([], rows).map(({ lane, sessions }) => ({ lane, sessions }));
+  const fold = more > 0 && (
+    <button type="button" className="ca-linkbtn ca-schedinsp-more" onClick={onAll}>
+      {all ? 'List only the latest run’s and those at work' : `List ${more} more ${more === 1 ? 'session' : 'sessions'}`}
+    </button>
+  );
+  if (!open) {
+    return (
+      <div className="ca-schedinsp-sessions">
+        {shown.length > 0 && <PanelPlaces {...places} places={shown} open={false} label="Its sessions" now={now} />}
+        {fold}
+      </div>
+    );
+  }
+  return (
+    <section className="ca-insp-sec">
+      <h4 className="ca-label">Worktrees and sessions</h4>
+      {shown.length > 0 && <PanelPlaces {...places} places={shown} open label="Its sessions" now={now} />}
+      {fold}
+    </section>
+  );
+}
+
+export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, onRun, onPause, onEdit, onMenu }: SchedulePanelProps) {
+  // Its sessions' details, open or not as you left them for every schedule; and the one whose
+  // earlier runs' sessions are listed too.
+  const [open, toggleOpen] = useDetailsOpen(SESSIONS_KEY);
+  const [allOf, setAllOf] = useState<string | null>(null);
   if (!item) {
     return (
       <aside className="ca-insp ca-insp--empty" aria-label="Schedule details">
@@ -181,6 +227,10 @@ export function SchedulePanel({ item, now, sessionOf, onShowSession, botOf, onRu
     );
   }
   const s = item;
+  const sessionOf: SessionOf = (key) => homes.get(key) ?? null;
+  const all = allOf === s.id;
+  const listing = scheduleSessions(s, homes, all);
+  const sessions = listing.rows.length + listing.more > 0 && <ScheduleSessions listing={listing} open={open} all={all} onAll={() => setAllOf(all ? null : s.id)} places={places} now={now} />;
   const maker = s.createdBy ? sessionOf(s.createdBy) : null;
   const thread = s.thread ? sessionOf(s.thread) : null;
   const target = s.run.to === 'session' ? sessionOf(s.run.session) : null;
@@ -208,6 +258,7 @@ export function SchedulePanel({ item, now, sessionOf, onShowSession, botOf, onRu
           <Icon name={whenIcon(s.when)} size={14} />
           <WhenLine words={s.whenWords} />
           {s.finished != null ? <span className="ca-tag">Finished</span> : <OnSwitch paused={s.paused} problem={!!s.problem} onPause={onPause} />}
+          {sessions && <DetailsButton open={open} says="each of its sessions under its worktree, with what it’s doing" onToggle={toggleOpen} />}
           <Button variant="ghost" size="sm" icon="dots" aria-label="More" title="Run, pause, change or delete it" onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
             onMenu({ x: r.left, y: r.bottom });
@@ -221,6 +272,7 @@ export function SchedulePanel({ item, now, sessionOf, onShowSession, botOf, onRu
           <span title={absolute(s.createdAt)}>Added {agoPhrase(s.createdAt, now)}</span>
           {maker ? <span>by an agent, “{maker.session.title}”</span> : s.createdBy ? <span>by an agent</span> : null}
         </div>
+        {!open && sessions}
       </header>
       {s.problem && (
         <div className="ca-schedproblem" role="alert">
@@ -234,6 +286,7 @@ export function SchedulePanel({ item, now, sessionOf, onShowSession, botOf, onRu
         </p>
       )}
       {s.createdBy && <p className="ca-schedinsp-note">An agent made it, so what it sends goes as Codealong’s, not as yours, and the sessions it starts are that agent’s.</p>}
+      {open && sessions}
 
       {/* The header says when; this is what more there is to it. */}
       {(s.when.kind === 'watch' || s.when.kind === 'fired' || s.onlyIf.trim()) && (

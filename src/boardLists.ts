@@ -14,7 +14,7 @@ import { ALL_PROJECTS, hasWords, inProject, queryWords, saidLine, type SaidLine 
 import { isOpen, type TodoItem } from './todos';
 import { primaryHere } from './prStatus';
 import { scheduleProject } from './schedules';
-import type { Board, DevicesView, HarnessSchedule, Label, Lane, PrItem, PrSession, ProjectSummary, ScheduleItem, Session, TextHit, Todo } from './types';
+import type { Board, BotItem, DevicesView, HarnessSchedule, Label, Lane, PrItem, PrSession, ProjectSummary, ScheduleItem, Session, TextHit, Todo } from './types';
 import type { ActionCounts } from './ui/ProjectSwitcher';
 import { prIsOpen, prPlaces, type PrRowItem, prSessionsNow, reviewSnoozed } from './ui/PrsView';
 import { helpersUnder, recentlyDone, type SessionItem, type StartedPlace } from './ui/SessionsView';
@@ -332,10 +332,11 @@ export function todoLabelOptions(rows: TodoItem[], labels: Label[], f: Facets, s
 }
 
 /** The schedules the Schedules view lists: those in the project shown (schedules.ts
- *  `scheduleProject`; every one under All projects), as the find narrows them. */
-export function schedulesIn(items: ScheduleItem[], lanes: Lane[], project: string, query: string): ScheduleItem[] {
+ *  `scheduleProject`, which a bot's schedule takes from its bot; every one under All projects), as
+ *  the find narrows them. */
+export function schedulesIn(items: ScheduleItem[], lanes: Lane[], bots: readonly BotItem[] | undefined, project: string, query: string): ScheduleItem[] {
   const words = query.trim().toLowerCase();
-  return items.filter((x) => (project === ALL_PROJECTS || scheduleProject(x, lanes) === project) && (!words || [x.name, x.whenWords, x.run.prompt, x.run.command ?? ''].some((t) => t.toLowerCase().includes(words))));
+  return items.filter((x) => (project === ALL_PROJECTS || scheduleProject(x, lanes, bots) === project) && (!words || [x.name, x.whenWords, x.run.prompt, x.run.command ?? ''].some((t) => t.toLowerCase().includes(words))));
 }
 
 /** The schedules the harnesses keep that the Schedules view lists: in the project shown, by the
@@ -351,19 +352,19 @@ export function harnessSchedulesIn(items: HarnessSchedule[], homes: ReadonlyMap<
   return items.filter((h) => (project === ALL_PROJECTS || projectsOf(h).includes(project)) && (!words || [h.name, h.whenWords, h.prompt, h.kind].some((t) => t.toLowerCase().includes(words))));
 }
 
-/** A session at work, or waiting on you: listed under its schedule whichever run it's from. */
+/** A session at work, or waiting on you: listed in its schedule's panel whichever run it's from. */
 const SESSION_AT_WORK: readonly Session['status'][] = ['needs', 'error', 'working', 'unread'];
 
-/** Whether a schedule has a session at work or waiting on you under it: grouped, it never folds
- *  away (schedules.ts `scheduleListing`), as such a session never does in Sessions. */
+/** Whether a schedule has a session at work or waiting on you: grouped, it never folds away
+ *  (schedules.ts `scheduleListing`), as such a session never does in Sessions. */
 export function scheduleAtWork(item: Pick<ScheduleItem, 'runs'>, homes: ReadonlyMap<string, Placed>): boolean {
   return scheduleSessions(item, homes, false).rows.some((p) => SESSION_AT_WORK.includes(p.session.status));
 }
 
-/** The sessions listed under a schedule in the Schedules view (SchedulesView.tsx), as helpers are
- *  under the session they work for in Sessions: each one its runs started or sent to, the latest
- *  run's first, each followed by the sessions its agent started (what a triage found, handed on),
- *  not its helpers, which are listed under it in Sessions. Listed: the latest run's, and any other
+/** The sessions a schedule's panel lists (SchedulePanel.tsx), as a PR's or a todo's lists theirs:
+ *  each one its runs started or sent to, the latest run's first, each followed by the sessions its
+ *  agent started (what a triage found, handed on), not its helpers, which are listed under it in
+ *  Sessions. Listed: the latest run's, and any other
  *  at work or waiting on you, archived ones left out; the rest only with `all`. `more` is how many
  *  are listed only then. */
 export function scheduleSessions(item: Pick<ScheduleItem, 'runs'>, homes: ReadonlyMap<string, Placed>, all: boolean): { rows: Placed[]; more: number } {

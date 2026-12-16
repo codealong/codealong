@@ -1,0 +1,84 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from 'vitest';
+import { act } from '../testing/dom';
+import { createRoot } from 'react-dom/client';
+import type { ReactNode } from 'react';
+import { sessionHomes } from '../lanes';
+import { blankSchedule } from '../schedules';
+import * as fx from '../testing/fixtures';
+import type { ScheduleItem } from '../types';
+import type { PlaceActs } from './PanelSession';
+import { SchedulePanel } from './SchedulePanel';
+
+// The strip over the panel measures itself with ResizeObserver, which jsdom omits.
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
+function render(node: ReactNode) {
+  const el = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(el);
+  act(() => root.render(node));
+  return { el, rerender: (next: ReactNode) => act(() => root.render(next)) };
+}
+
+const click = (el: Element | null | undefined) => act(() => el?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+const button = (el: Element, words: RegExp) => [...el.querySelectorAll('button')].find((b) => words.test(b.textContent ?? '') || words.test(b.getAttribute('aria-label') ?? ''));
+
+// Its latest run started a session in atlas, which started one in kestrel; an earlier run's
+// session is in atlas too.
+const latest = fx.session({ key: 'claude:claude:latest', title: 'Morning triage', lastActivity: fx.NOW - 60_000 });
+const handed = fx.session({ key: 'claude:claude:handed', title: 'Fix the flaky check', origin: { key: latest.key, how: 'started' } });
+const earlier = fx.session({ key: 'claude:claude:earlier', title: 'Yesterday’s triage', lastActivity: fx.NOW - 86_400_000 });
+const atlas = fx.lane({ id: '/w/atlas', callsign: 'atlas', project: 'Atlas', sessions: [latest, earlier] });
+const kestrel = fx.lane({ id: '/w/kestrel', callsign: 'kestrel', project: 'Atlas', sessions: [handed] });
+const homes = sessionHomes([atlas, kestrel]);
+const run = (session: string, at: number) => ({ at, outcome: 'started' as const, why: 'Its time came', said: '', session, byHand: false });
+const item: ScheduleItem = { ...blankSchedule('/w/atlas'), id: 's-triage', name: 'Triage', whenWords: 'Weekdays at 9:00', runs: [run(latest.key, fx.NOW - 60_000), run(earlier.key, fx.NOW - 86_400_000)], asked: 0 };
+
+function panel(over: { item?: ScheduleItem; places?: Partial<PlaceActs> } = {}) {
+  const places: PlaceActs = { onShowLane: vi.fn(), onLaneMenu: vi.fn(), onShowSession: vi.fn(), onOpenSession: vi.fn(), onSessionMenu: vi.fn(), ...over.places };
+  const props = { item: over.item ?? item, now: fx.NOW, homes, places, onShowSession: vi.fn(), onRun: vi.fn(), onPause: vi.fn(), onEdit: vi.fn(), onMenu: vi.fn() };
+  return { node: <SchedulePanel {...props} />, places };
+}
+
+describe('a schedule’s panel lists the sessions its runs started, as a PR’s or a todo’s does', () => {
+  it('as chips under its header: the latest run’s and what it started, the rest a click away', () => {
+    window.localStorage.clear();
+    const { node, places } = panel();
+    const { el } = render(node);
+    const chips = el.querySelector('header .ca-schedinsp-sessions');
+    expect(chips?.textContent).toContain('Morning triage');
+    expect(chips?.textContent).toContain('Fix the flaky check');
+    expect(chips?.textContent).not.toContain('Yesterday’s triage');
+    click(button(el, /List 1 more session/));
+    expect(el.querySelector('header .ca-schedinsp-sessions')?.textContent).toContain('Yesterday’s triage');
+    // A click on one shows it, as the window says (its schedule's panel's place, in Schedules).
+    click([...el.querySelectorAll('header .ca-chip')].find((c) => c.textContent?.includes('Fix the flaky check')));
+    expect(places.onShowSession).toHaveBeenCalledWith(kestrel, handed);
+  });
+
+  it('under their worktrees with its details open, as you left them for every schedule', () => {
+    window.localStorage.clear();
+    const { el } = render(panel().node);
+    click(button(el, /Details/));
+    expect(el.querySelector('header .ca-schedinsp-sessions')).toBeNull();
+    const tree = el.querySelector('[role="tree"][aria-label="Its sessions"]');
+    expect([...(tree?.querySelectorAll('.ca-nav-label') ?? [])].map((n) => n.textContent)).toEqual(['atlas', 'kestrel']);
+    expect(tree?.textContent).toContain('Morning triage');
+    // Another schedule's panel opens with its details open too.
+    const other = render(panel({ item: { ...item, id: 's-other' } }).node);
+    expect(other.el.querySelector('[role="tree"][aria-label="Its sessions"]')).not.toBeNull();
+  });
+
+  it('says nothing of sessions for one whose runs started none', () => {
+    window.localStorage.clear();
+    const { el } = render(panel({ item: { ...item, runs: [] } }).node);
+    expect(el.querySelector('.ca-schedinsp-sessions')).toBeNull();
+    expect(button(el, /Details/)).toBeUndefined();
+  });
+});

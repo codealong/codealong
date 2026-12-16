@@ -97,7 +97,7 @@ describe('what the Schedules view lists and selects', () => {
     expect(w.current.selectedSchedule?.id).toBe('Deploys');
   });
 
-  it('shows a session selected under a schedule while that schedule lists it, as the row the window’s keys act on', async () => {
+  it('shows a session picked in a schedule’s panel while that schedule lists it, as the row the window’s keys act on', async () => {
     const w = await mount();
     expect([w.current.scheduleSessionShown, w.current.scheduleRow]).toEqual([null, null]);
     act(() => w.current.setScheduleSession(today.key));
@@ -233,11 +233,10 @@ describe('what’s done to a schedule', () => {
 });
 
 describe('what the view keeps while the window is open', () => {
-  it('lists every session of the schedules asked to, and folds the finished ones away until asked', async () => {
+  it('folds the finished ones away until asked', async () => {
     const w = await mount();
-    expect([w.current.schedulesAll.size, w.current.showFinished]).toEqual([0, false]);
-    act(() => w.current.setSchedulesAll(new Set(['Triage'])));
+    expect(w.current.showFinished).toBe(false);
     act(() => w.current.setShowFinished(true));
-    expect([[...w.current.schedulesAll], w.current.showFinished]).toEqual([['Triage'], true]);
+    expect(w.current.showFinished).toBe(true);
   });
 });
