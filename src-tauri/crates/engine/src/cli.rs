@@ -740,7 +740,7 @@ enum AnalyticsCmd {
 
 #[derive(Subcommand, Debug)]
 enum PrCmd {
-    /// One PR: its state, branches, the worktrees on its branch, the sessions that worked on it (each with how often its records show it pushed to the PR's branch, `pushes`), which is its primary one (`primary`) and why (`primaryBy`: picked, pushed, opened, started or helper), and whether that one is nudged (`nudge`) and of what (`nudgeAbout`: everything where the PR is watched, else what `[pull_requests] nudge_about` keeps it to).
+    /// One PR: its state, branches, the worktrees on its branch, the sessions that worked on it (each with how often its records show it pushed to the PR's branch, `pushes`), which is its primary one (`primary`) and why (`primaryBy`: picked, pushed, opened, started or helper), and whether that one is nudged (`nudge`) and of what (`nudgeAbout`: everything where the PR is watched, else what `[pull_requests] nudge_about` keeps it to). As JSON, the latest review an agent wrote of it is there whole (`agentReview`: the commit it's of, who wrote it, its text, its comments on lines and its verdict), one kept in Codealong too; not to a session outside the boundary group of the one that wrote it.
     Show {
         /// The PR: its URL, owner/name#number, or a number (#123) in the repo of the current folder's worktree.
         pr: String,

@@ -15,6 +15,7 @@ use serde::Serialize;
 
 use crate::actions::params;
 use crate::api;
+use crate::autoreview::{self, WrittenReview};
 use crate::model::{Board, PrState};
 use crate::server::{self, Request};
 use crate::start::lane_for_path;
@@ -87,6 +88,28 @@ struct PrDetail<'a> {
     /// watched, else what `[pull_requests] nudge_about` keeps it to for its repo.
     #[serde(skip_serializing_if = "Option::is_none")]
     nudge_about: Option<crate::config::NudgeAbout>,
+    /// The latest review an agent wrote of it (`agent_review`), which scripts/land.sh prints.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_review: Option<WrittenReview>,
+}
+
+/// The latest review an agent wrote of PR `key`, of whichever commit: its text, its comments on
+/// lines and its verdict, which `autoReview` only sums up. It's what its reviewer's session said,
+/// so none where a boundary group keeps that session from the one running this command; nor, for
+/// a review another of your machines wrote, whose session isn't named here, where one keeps any
+/// of the PR's own sessions from it.
+fn agent_review(c: &mut Client, key: &str, store: &autoreview::Store) -> Result<Option<WrittenReview>> {
+    let Some(review) = autoreview::written(store, key).into_iter().next() else { return Ok(None) };
+    let of: Vec<String> = match &review.session {
+        Some(s) => vec![s.clone()],
+        None => find_pr(c.board()?, key).map(|p| p.sessions.iter().map(|s| s.key.clone()).collect()).unwrap_or_default(),
+    };
+    for s in &of {
+        if c.veils(s)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(review))
 }
 
 /// What a PR's nudge that tells of `about` leaves out that a session may be waiting on, with
@@ -123,13 +146,14 @@ pub(super) fn pr_show(c: &mut Client, pr: &str, json: bool) -> Result<()> {
     if c.app.is_none() {
         bail!("Codealong isn't running, and PRs come through it.");
     }
+    let agent_review = if json { agent_review(c, &key, &crate::store::read_or_default(&autoreview::path()))? } else { None };
     let board = c.board()?;
     let p = find_pr(board, &key).ok_or_else(|| anyhow!("Codealong doesn't read {key}: its repo isn't in a project and no session here worked on it, or it's closed and older than GitHub's recent list."))?;
     let all = all_sessions(board);
     let rows: Vec<SessionRow> = p.sessions.iter().filter_map(|ps| all.iter().find(|(s, _)| s.key == ps.key)).map(|(s, l)| session_row(s, l, &board.todos)).collect();
     let nudge_about = p.nudge.then(|| crate::nudges::about_of(board, p));
     if json {
-        return print_json(&PrDetail { pr: p, session_rows: rows, nudge_about });
+        return print_json(&PrDetail { pr: p, session_rows: rows, nudge_about, agent_review });
     }
     println!("{} {} ({})", p.key, p.title, lower_debug(&p.state));
     println!("{} → {}  {}", p.head, p.base.as_deref().unwrap_or("?"), p.url);
@@ -423,6 +447,41 @@ mod tests {
         board.repo_settings.mine.insert(crate::config::repo_key("o/r"), table(NudgeAbout::Everything));
         assert_eq!(nudge_note(&board, "o/r#8", None), None);
         assert_eq!(nudge_note(&board, "o/r#7", Some(&open)), None);
+    }
+
+    /// `pr show` has the latest review an agent wrote of a PR, whole, and keeps from a session
+    /// outside a boundary group what one inside it wrote.
+    #[test]
+    fn pr_show_has_the_latest_agents_review_its_reader_may_read() {
+        use super::super::tests::{boundary_cfg, session};
+        let (author, plain, inside) = ("claude:claude:author", "claude:claude:plain", "claude:claude-work:inside");
+        let on = |key: &str, account: &str| crate::model::Session { account: account.into(), ..session(key, false, None) };
+        let lanes = vec![crate::fixtures::lane("/work/atlas", vec![on(author, "claude"), on(plain, "claude"), on(inside, "claude-work")])];
+        // The PR as its session `by` opened it.
+        let board = |by: &str| {
+            let mut pr = pr_item(crate::model::PrState::Open, false);
+            pr.sessions = vec![serde_json::from_value(json!({ "key": by, "lane": "/work/atlas" })).unwrap()];
+            Board { lanes: lanes.clone(), prs: vec![pr], ..Board::default() }
+        };
+        let store = |by: Option<&str>| -> autoreview::Store {
+            let round = |head: &str, review: &str, session: Option<&str>| json!({ "head": head, "stage": "kept", "at": 1, "parts": [{ "who": "auto", "at": 1, "state": "done", "session": session, "agent": "Codex, gpt", "review": review }] });
+            let latest = "One nit.\n\n```review-comments\n[{\"path\":\"src/a.rs\",\"line\":2,\"body\":\"This says the old name.\"}]\n```\n\nVerdict: comment";
+            serde_json::from_value(json!({ "prs": { "o/r#7": { "rounds": [round("aaa", "Fine.\n\nVerdict: approve", None), round("bbb", latest, by)] } } })).unwrap()
+        };
+        // What `author` is given of a review that the session `by` wrote, of a PR `of` opened.
+        let read = |of: &str, by: Option<&str>| {
+            let mut c = Client::over_server(crate::engine::Handle::over(board(of)), Some(boundary_cfg()), Some(author));
+            agent_review(&mut c, "o/r#7", &store(by)).unwrap()
+        };
+        let r = read(author, Some(plain)).expect("the review");
+        assert_eq!((r.head.as_str(), r.summary.as_str(), r.verdict), ("bbb", "One nit.", Some(crate::github::Verdict::Comment)));
+        assert_eq!((r.comments[0].path.as_str(), r.comments[0].line, r.comments[0].body.as_str()), ("src/a.rs", 2, "This says the old name."));
+        assert_eq!(read(author, Some(inside)), None, "written inside a boundary group its reader isn't in");
+        // Another machine's, whose session isn't known here, goes by the PR's own.
+        assert!(read(author, None).is_some());
+        assert_eq!(read(inside, None), None);
+        let mut c = Client::over_server(crate::engine::Handle::over(board(author)), None, None);
+        assert_eq!(agent_review(&mut c, "o/r#8", &store(None)).unwrap(), None, "none was written of it");
     }
 
     /// A watch the file still has holds only while the board has it, or where this command picks

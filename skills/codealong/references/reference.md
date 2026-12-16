@@ -5197,7 +5197,10 @@ Commands:
           branch, `pushes`), which is its primary one (`primary`) and why (`primaryBy`:
           picked, pushed, opened, started or helper), and whether that one is nudged
           (`nudge`) and of what (`nudgeAbout`: everything where the PR is watched, else
-          what `[pull_requests] nudge_about` keeps it to)
+          what `[pull_requests] nudge_about` keeps it to). As JSON, the latest review an
+          agent wrote of it is there whole (`agentReview`: the commit it's of, who wrote
+          it, its text, its comments on lines and its verdict), one kept in Codealong
+          too; not to a session outside the boundary group of the one that wrote it
   link    Link a session to a PR it worked on that Codealong can't see by itself: a PR
           opened another way (the website, an API tool), or one worked on from a
           worktree that isn't on its branch
@@ -5273,7 +5276,10 @@ One PR: its state, branches, the worktrees on its branch, the sessions that work
 (each with how often its records show it pushed to the PR's branch, `pushes`), which is
 its primary one (`primary`) and why (`primaryBy`: picked, pushed, opened, started or
 helper), and whether that one is nudged (`nudge`) and of what (`nudgeAbout`: everything
-where the PR is watched, else what `[pull_requests] nudge_about` keeps it to)
+where the PR is watched, else what `[pull_requests] nudge_about` keeps it to). As JSON,
+the latest review an agent wrote of it is there whole (`agentReview`: the commit it's
+of, who wrote it, its text, its comments on lines and its verdict), one kept in
+Codealong too; not to a session outside the boundary group of the one that wrote it
 
 Usage: codealong pr show [OPTIONS] <PR>
 

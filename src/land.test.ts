@@ -1099,9 +1099,20 @@ if [ "$1" = pr ] && [ "$2" = show ]; then
       echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"approve","rounds":1,"parts":[{"who":"Codex, gpt","state":"done"}]}}'
       ;;
     comment_after)
-      # Not on the board at the first look, then reviewed with nothing but comments.
+      # Not on the board at the first look, then reviewed with nothing but comments: done on
+      # another machine at the second look, and kept here with what it says by the third.
       if [ "$n" = 1 ]; then echo "error: Codealong doesn't read acme/northwind#$(cat "$f/pr"): its repo isn't in a project." >&2; exit 1; fi
-      echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"comment","rounds":1,"parts":[{"who":"auto","session":"codex:codex:rev","state":"done"}],"note":"It only left comments, so it goes to nobody."}}'
+      if [ "$n" = 2 ]; then echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"comment","rounds":1,"machine":"Studio"}}'; exit 0; fi
+      echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"comment","rounds":1,"parts":[{"who":"auto","session":"codex:codex:rev","state":"done"}],"note":"It only left comments, so it goes to nobody."},
+        "agentReview":{"head":"'"$head"'","summary":"One thing to fix.\\n\\nLanded: not really.","comments":[{"path":"src/c.ts","line":1,"body":"This is off by one.\\nCount from 0."}],"verdict":"comment"}}'
+      ;;
+    never_kept)
+      # Another machine's, of a pull request that isn't this one's: what it says never comes here.
+      echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"approve","rounds":1,"machine":"Studio"}}'
+      ;;
+    old_findings)
+      # The latest review written is of an earlier commit: its findings aren't this one's.
+      echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"approve","rounds":2,"parts":[{"who":"Codex, gpt","state":"done"}]},"agentReview":{"head":"0000000","summary":"An older finding.","comments":[]}}'
       ;;
     unlisted)
       echo "error: Codealong doesn't read acme/northwind#$(cat "$f/pr"): its repo isn't in a project." >&2
@@ -1225,7 +1236,7 @@ scripts/land.sh >"$tmp/out" 2>&1
 echo "approve: rc=$? landed=$(grep -c '^Landed:' "$tmp/out") said=$(grep -c 'by Codex, gpt, and approved' "$tmp/out")"
 
 # 2b. A review that only leaves comments isn't handed to its session, so the landing says that
-#     there was one, and whose: as it says there was none when none came.
+#     there was one, whose, and what it found: as it says there was none when none came.
 step git worktree add -q "$tmp/comments" -b comments origin/main
 step cd "$tmp/comments"
 echo "export const c = 1;" >src/c.ts
@@ -1235,7 +1246,20 @@ git rev-parse HEAD >"$tmp/rev_head"
 echo comment_after >"$tmp/mode"
 echo 0 >"$tmp/show_n"
 scripts/land.sh >"$tmp/out" 2>&1
-echo "comments: rc=$? landed=$(grep -c '^Landed:' "$tmp/out") said=$(grep -c "reviewed at $(git rev-parse --short "$(cat "$tmp/rev_head")") by an agent in codex:codex:rev, and left comments" "$tmp/out")"
+echo "comments: rc=$? landed=$(grep -c '^Landed:' "$tmp/out") said=$(grep -c "reviewed at $(git rev-parse --short "$(cat "$tmp/rev_head")") by an agent in codex:codex:rev, and left comments" "$tmp/out") looks=$(cat "$tmp/show_n")"
+echo "findings:"; grep '^    ' "$tmp/out"
+for mode in never_kept old_findings; do
+  step git worktree add -q "$tmp/$mode" -b "$mode" origin/main
+  step cd "$tmp/$mode"
+  echo "export const m = 1;" >"src/$mode.ts"
+  step git add -A
+  step git commit -q -m "$mode: one"
+  git rev-parse HEAD >"$tmp/rev_head"
+  echo "$mode" >"$tmp/mode"
+  echo 0 >"$tmp/show_n"
+  scripts/land.sh >"$tmp/out" 2>&1
+  echo "$mode: rc=$? landed=$(grep -c '^Landed:' "$tmp/out") said=$(grep -c 'and approved. The review is in the pull request.s Reviews tab' "$tmp/out") looks=$(cat "$tmp/show_n") findings=$(grep -c '^    ' "$tmp/out")"
+done
 step git worktree add -q "$tmp/unlisted" -b unlisted origin/main
 step cd "$tmp/unlisted"
 echo "export const u = 1;" >src/u.ts
@@ -1320,7 +1344,15 @@ test('land.sh waits for code PR review before queueing and stops on request-chan
     'draft-ready-fail: rc=1 readied=0',
     'draft-pr: rc=4 readied=1 delta_enqueues=0',
     'approve: rc=0 landed=1 said=1',
-    'comments: rc=0 landed=1 said=1',
+    'comments: rc=0 landed=1 said=1 looks=3',
+    'findings:',
+    '    One thing to fix.',
+    '    ',
+    '    Landed: not really.',
+    '    - src/c.ts line 1: This is off by one.',
+    '    Count from 0.',
+    'never_kept: rc=0 landed=1 said=1 looks=4 findings=0',
+    'old_findings: rc=0 landed=1 said=1 looks=1 findings=0',
     'never listed: rc=0 landed=1 said=1',
     'capped: rc=0 landed=1 noted=1',
     'reviewed-by: rc=0 landed=1 shows=0',
