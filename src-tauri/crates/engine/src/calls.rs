@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 use crate::util::{self, words};
-use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, pulse, resets, route, routelog, runcode, schedules, search, send, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, views, zoom_scale as zoom};
+use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, pulse, remote_terminals, resets, route, routelog, runcode, schedules, search, send, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, views, zoom_scale as zoom};
 
 /// Who made a `calls::call` request, verified at the server socket (`server.rs`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1209,11 +1209,27 @@ calls! {
         actions::run(&c.engine, &c.peers, api::SIDE_FORGET, &key, actions::params::SideForget { id, ..Default::default() }).map(|_| ())
     }
 
+    /// The terminals of Codealong's own under a session: this Mac's as the board lists them, or
+    /// another Mac's as it does, by their ids here (remote_terminals.rs).
+    fn session_terminals(c, key: String) -> Result<Vec<terminals::Glance>, String> {
+        if remote_terminals::is_theirs(&key) {
+            return remote_terminals::list(&c.engine, &c.peers, &key);
+        }
+        Ok(terminals::glances().remove(&key).unwrap_or_default())
+    }
+
     /// Opens a terminal of Codealong's own (terminals.rs) in `folder` (or its parent folder when
     /// `folder` names a file): a shell, or `command` run in one. For a session when `key` is
     /// non-empty, or standalone (`""`, shown in a window of its own). `size` and `theme` are the
-    /// window's, which it measured.
+    /// window's, which it measured. For a session on another Mac, a shell there in the folder it
+    /// works in, in that Mac's colors.
     fn terminal_open(c, key: String, folder: String, command: Option<String>, size: Option<terminals::Size>, theme: Option<terminals::Theme>) -> Result<terminals::Glance, String> {
+        if remote_terminals::is_theirs(&key) {
+            if command.is_some() {
+                return Err("Run it on the machine the session runs on.".into());
+            }
+            return remote_terminals::open(&c.engine, &c.peers, &key, size);
+        }
         if !key.is_empty() && c.engine.find_session(&key).is_none() {
             return Err("Codealong doesn't list that session.".into());
         }
@@ -1229,42 +1245,69 @@ calls! {
 
     /// A window shows a terminal (`on`), and is sent its frames while it says so again every few
     /// seconds; or stops showing it.
+    /// Each of these is for a terminal here, or one on another Mac by its id here
+    /// (remote_terminals.rs), which that Mac is asked for.
     fn terminal_watch(c, id: String, on: bool, window_label: Option<String>) -> Result<(), String> {
-        terminals::watch(&id, window_label.as_deref().unwrap_or("main"), on)
+        let window = window_label.as_deref().unwrap_or("main");
+        if remote_terminals::is_theirs(&id) {
+            return remote_terminals::watch(&c.engine, &c.peers, &id, window, on);
+        }
+        terminals::watch(&id, window, on)
     }
 
     /// What a window typed or did with the mouse in a terminal, in order.
     fn terminal_input(c, id: String, inputs: Vec<terminals::Input>) -> Result<(), String> {
+        if remote_terminals::is_theirs(&id) {
+            return remote_terminals::input(&c.engine, &c.peers, &id, inputs);
+        }
         terminals::input(&id, inputs)
     }
 
     /// Pastes into a terminal. False when the text could run commands as it's pasted (a line
     /// break where the program doesn't bracket pastes) and `force` wasn't given.
     fn terminal_paste(c, id: String, text: String, force: bool) -> Result<bool, String> {
+        if remote_terminals::is_theirs(&id) {
+            return remote_terminals::paste(&c.engine, &c.peers, &id, text, force);
+        }
         terminals::paste(&id, text, force)
     }
 
     fn terminal_resize(c, id: String, size: terminals::Size) -> Result<(), String> {
+        if remote_terminals::is_theirs(&id) {
+            return remote_terminals::resize(&c.engine, &c.peers, &id, size);
+        }
         terminals::resize(&id, size)
     }
 
-    /// A window's colors, for a terminal it shows.
+    /// A window's colors, for a terminal it shows. Another Mac's terminal keeps its own windows'.
     fn terminal_theme(c, id: String, theme: terminals::Theme) -> Result<(), String> {
+        if remote_terminals::is_theirs(&id) {
+            return Ok(());
+        }
         terminals::theme(&id, theme)
     }
 
     /// The text selected in a terminal.
     fn terminal_copy(c, id: String) -> Result<Option<String>, String> {
+        if remote_terminals::is_theirs(&id) {
+            return remote_terminals::read(&c.engine, &c.peers, &id, false);
+        }
         terminals::copy(&id)
     }
 
     /// Everything a terminal holds as text, scrollback included.
     fn terminal_text(c, id: String) -> Result<String, String> {
+        if remote_terminals::is_theirs(&id) {
+            return remote_terminals::read(&c.engine, &c.peers, &id, true).map(Option::unwrap_or_default);
+        }
         terminals::text(&id)
     }
 
     /// Closes a terminal, hanging up on what runs in it.
     fn terminal_close(c, id: String) -> Result<(), String> {
+        if remote_terminals::is_theirs(&id) {
+            return remote_terminals::close(&c.engine, &c.peers, &id);
+        }
         terminals::close(&id)
     }
 

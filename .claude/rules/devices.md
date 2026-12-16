@@ -63,6 +63,17 @@ The worker never imports the parent's board. `peerfeed.rs` qualifies bot cards a
 for windows. An already qualified parent keeps its own prefix. `devices.ts` resolves the address
 against both boards and the bot's current session for display only.
 
+## Terminals between Macs
+
+A Mac takes typing into its terminals, opening, sizing, reading and closing them
+(actions/terminals.rs `FROM_A_MAC`) from another Mac only when that Mac's hello says
+`proto::MAC_TERMINALS` (peers.rs `answer`), which promises its `codealong` command never asks
+them: the command is turned down by each request's `command` gate before `device-ask` or
+`elsewhere`, and `elsewhere` sends `TYPED` only for `From::Here`. A Mac from before that would
+pass on an unknown request from its command, so the gate stays on the receiving side. The viewing
+Mac keeps which session a remote terminal is under from the last listing, relays its frames to
+the windows under `@short:id` and keeps a whole screen for a second window (remote_terminals.rs).
+
 ## Moving a bot
 
 `proto::BOT_HOME` gates a control request stamped by the receiving connection. The UI and

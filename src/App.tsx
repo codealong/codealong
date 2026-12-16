@@ -656,7 +656,7 @@ export function App() {
 
   const clearForReveal = () => { clearFilters(); lists.teammates.revealMine(); };
   const mainActs = useMainActions({
-    board, prefs, lists, boards, toasts, todoStore, todoView, groupPrefs, botOrder, mainCanvas, columnOpen,
+    board, devices, prefs, lists, boards, toasts, todoStore, todoView, groupPrefs, botOrder, mainCanvas, columnOpen,
     selected, setSelectedKey, panelFrom, drill, setDrill, moving, setMoving, activeSessions,
     unfoldSessionRow, clearFilters: clearForReveal, setQuery, open, openRow, setArchived, newSession, reveal, queue, leftAndOn,
     picks, sessionPins, lanePins, onDesktop, keptSessions, mergingDone, doneHelpers, boardItems: boardEdits.boardItems,

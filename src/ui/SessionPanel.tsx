@@ -47,7 +47,7 @@ import { WaitingRuns } from './WaitingRuns';
 import { openBotDialog } from '../botDialog';
 import { TerminalDrawer } from './terminal/TerminalDrawer';
 import { FileTerminalSession } from './fileActions';
-import { besideOf, homeTerminalOf, idleRunnerOf, setDrawer, useSessionView } from '../terminals';
+import { besideOf, homeTerminalOf, idleRunnerOf, setDrawer, useSessionTerminals, useSessionView } from '../terminals';
 import { useSideAnswering } from '../side';
 import { SessionTerminal, SessionViewSwitch, showView } from './terminal/SessionTerminal';
 import { useBotPanel } from './BotConversation';
@@ -159,7 +159,8 @@ export interface SessionPanelProps extends Omit<SessionHeaderProps, 'seenAbove' 
   dialog?: ReactNode;
   /** Its terminals of Codealong's own (`Board.terminals`), in a drawer under the box, for a
    *  session on this Mac: in the main window's panel and in a card (SessionCard.tsx), so a
-   *  command run from either shows there. The terminal it runs in is the panel's alone. */
+   *  command run from either shows there. The terminal it runs in is the panel's alone. A session
+   *  on another Mac has its drawer of the terminals there, read from it (`useSessionTerminals`). */
   terminals?: TerminalGlance[];
 }
 
@@ -539,6 +540,10 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const unavailable = replyUnavailable(device, false);
   const replies = !unavailable;
   const key = s.key;
+  // The terminals its drawer lists: this Mac's, or another Mac's, read from it while shown.
+  const shownTerminals = useSessionTerminals(key, terminals, device);
+  // Where the drawer opens a new one: the session's folder here; there, the folder it works in.
+  const drawerFolder = folder ?? (shownTerminals ? '' : null);
   const run = useMemo(
     () =>
       folder === null || runFolderNow === null
@@ -570,7 +575,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const [rewinding, setRewinding] = useState<{ key: string; answered: TranscriptItem; questions: Question[] } | null>(null);
   // The terminal it runs in, for a session started or resumed in Codealong's own: the panel
   // shows that or its conversation, and the drawer the terminals beside it.
-  const home = variant === 'panel' && folder !== null ? homeTerminalOf(terminals) : null;
+  const home = variant === 'panel' && drawerFolder !== null ? homeTerminalOf(shownTerminals) : null;
   const view = useSessionView(key);
   const inTerminal = !!home && view === 'terminal';
   // A bot's session now shows its bot's conversation (BotConversation.tsx), and its record when
@@ -655,11 +660,11 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               above={copy ? <MovedNote to={copy} onShow={header.onShowSession} /> : <SnoozeSuggestion session={s} snooze={header.actions?.snooze} now={now} />}
             />
           )}
-          {folder !== null && terminals && (
+          {drawerFolder !== null && shownTerminals && (
             <TerminalDrawer
               session={s}
-              folder={folder}
-              terminals={besideOf(terminals)}
+              folder={drawerFolder}
+              terminals={besideOf(shownTerminals)}
               onLeave={() => {
                 // ⌃` in a terminal hides it and hands the keyboard back to the box, as VS Code's
                 // ⌃` hides its terminal; ⌃` in the box shows it again.

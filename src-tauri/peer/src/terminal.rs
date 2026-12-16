@@ -274,25 +274,85 @@ impl Screen {
 
 /// What a device types into a terminal, read on the Mac as codealong-vt's `screen::Input`, which
 /// encodes it for the modes its program set (application cursor keys, the Kitty keyboard
-/// protocol, mouse reporting).
+/// protocol, mouse reporting). A phone sends keys, text, the wheel and scrolls; another Mac's
+/// window sends what its drawer sends its own terminals (`Mouse`, `Focus`, `Select`, a key let
+/// go), which only a Mac that says `proto::MAC_TERMINALS` is sent. Pixels are from the grid's top
+/// left, in cells of the size the device last said (`Cell`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Input {
     /// A key, by the name `KeyboardEvent.code` gives it (`Enter`, `Escape`, `ArrowUp`, `KeyC`),
-    /// with the text it typed.
+    /// with the text it typed; from a Mac's window, with the character it gives with no modifiers
+    /// on your layout (what Ctrl and a letter go by), and whether it was pressed, held or let go.
     Key {
         code: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unshifted: Option<String>,
         #[serde(default)]
         mods: Mods,
+        #[serde(default, skip_serializing_if = "KeyAction::is_press")]
+        action: KeyAction,
     },
     /// Text typed some other way: the phone's keyboard, dictation.
     Text { text: String },
-    /// The wheel, in rows (up is negative), at a point on the grid in the Mac's pixels.
-    Wheel { rows: f64, x: f64, y: f64 },
+    /// A mouse button, or the pointer moving, at a point on the grid in pixels.
+    Mouse {
+        action: MouseAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        button: Option<MouseButton>,
+        x: f64,
+        y: f64,
+        #[serde(default)]
+        mods: Mods,
+    },
+    /// The wheel, in rows (up is negative), at a point on the grid in pixels.
+    Wheel {
+        rows: f64,
+        x: f64,
+        y: f64,
+        #[serde(default, skip_serializing_if = "Mods::none")]
+        mods: Mods,
+    },
+    /// The window showing it took or lost the keyboard.
+    Focus { on: bool },
     /// The view moved in the scrollback.
     Scroll { to: ScrollTo },
+    /// Selects everything, or nothing.
+    Select { all: bool },
+}
+
+/// A key pressed, held down so it repeats, or let go.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyAction {
+    #[default]
+    Press,
+    Repeat,
+    Release,
+}
+
+impl KeyAction {
+    fn is_press(&self) -> bool {
+        *self == KeyAction::Press
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MouseAction {
+    Down,
+    Up,
+    Move,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MouseButton {
+    Left,
+    Middle,
+    Right,
 }
 
 /// The modifiers held with a key.
@@ -318,11 +378,26 @@ pub enum ScrollTo {
     PageDown,
 }
 
+impl Mods {
+    fn none(&self) -> bool {
+        *self == Mods::default()
+    }
+}
+
 /// A terminal's size in cells.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Size {
     pub cols: u16,
     pub rows: u16,
+}
+
+/// A cell's size in the pixels of the window that shows the terminal: what the Mac reads its
+/// mouse's places by. A Mac's window says it as it sizes a terminal; a phone, which sends no
+/// mouse, doesn't, and the Mac takes its own windows' then.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cell {
+    pub width: u16,
+    pub height: u16,
 }
 
 #[cfg(test)]
@@ -392,15 +467,20 @@ mod tests {
         assert_eq!(s.text(), ["Continue? [y/N]", "  y", "", ""]);
     }
 
+    fn key(code: &str, text: Option<&str>, mods: Mods) -> Input {
+        Input::Key { code: code.into(), text: text.map(String::from), unshifted: None, mods, action: KeyAction::Press }
+    }
+
     #[test]
     fn inputs_read_as_the_macs_windows_send_them() {
         let typed = [
-            Input::Key { code: "Enter".into(), text: None, mods: Mods::default() },
-            Input::Key { code: "KeyC".into(), text: Some("c".into()), mods: Mods { ctrl: true, ..Default::default() } },
+            key("Enter", None, Mods::default()),
+            key("KeyC", Some("c"), Mods { ctrl: true, ..Default::default() }),
             Input::Text { text: "y".into() },
-            Input::Wheel { rows: -3.0, x: 0.0, y: 0.0 },
+            Input::Wheel { rows: -3.0, x: 0.0, y: 0.0, mods: Mods::default() },
             Input::Scroll { to: ScrollTo::PageUp },
         ];
+        // What a phone sends reads as it always has: nothing it leaves out is written.
         let json = serde_json::to_value(&typed).unwrap();
         assert_eq!(
             json,
@@ -412,5 +492,27 @@ mod tests {
                 { "kind": "scroll", "to": "pageUp" },
             ])
         );
+        assert_eq!(serde_json::from_value::<Vec<Input>>(json).unwrap(), typed);
+    }
+
+    /// What another Mac's window sends reads back whole, as its drawer writes it (src/ui/terminal/
+    /// keys.ts, controller.ts), so the Mac asked encodes it as its own window's.
+    #[test]
+    fn a_macs_window_sends_what_its_drawer_does() {
+        let window = serde_json::json!([
+            { "kind": "key", "code": "KeyQ", "text": "a", "unshifted": "a", "mods": {}, "action": "press" },
+            { "kind": "key", "code": "KeyQ", "unshifted": "a", "mods": {}, "action": "release" },
+            { "kind": "mouse", "action": "down", "button": "left", "x": 14.5, "y": 30.0, "mods": { "shift": true } },
+            { "kind": "mouse", "action": "move", "x": 80.0, "y": 30.0, "mods": {} },
+            { "kind": "wheel", "rows": 2.0, "x": 1.0, "y": 2.0, "mods": { "alt": true } },
+            { "kind": "focus", "on": true },
+            { "kind": "select", "all": true },
+        ]);
+        let read: Vec<Input> = serde_json::from_value(window).unwrap();
+        assert_eq!(read[1], Input::Key { code: "KeyQ".into(), text: None, unshifted: Some("a".into()), mods: Mods::default(), action: KeyAction::Release });
+        assert_eq!(read[2], Input::Mouse { action: MouseAction::Down, button: Some(MouseButton::Left), x: 14.5, y: 30.0, mods: Mods { shift: true, ..Default::default() } });
+        assert_eq!(read[6], Input::Select { all: true });
+        let again: Vec<Input> = serde_json::from_value(serde_json::to_value(&read).unwrap()).unwrap();
+        assert_eq!(again, read, "it goes on as it came");
     }
 }

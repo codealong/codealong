@@ -4621,6 +4621,21 @@ server, a crash) ends them. To keep using your terminal app for all of this, set
 "terminal"` in config.toml's `[apps]`: ⌃` then opens the session's folder in your terminal app as
 before, and the commands below run in its tabs.
 
+A session on another of your Macs has its drawer here too, of its terminals of Codealong's own
+there, once Codealong on both is from 2026-12-16 or later: ⌃` (or New terminal in its menu, or +
+in its drawer) opens a shell on that Mac, in the folder the session works in there, whatever
+`run_in` says here, and a session running in Codealong's terminal there gets its switch between
+conversation and terminal here too. They're drawn and typed into as this Mac's are: keys, the
+mouse and selection, pastes, Copy and Copy all text, Send to the session, × to close one. Its
+screen comes from that Mac only while a window here shows it, as what changed, at most ten times a
+second, in that Mac's colors; what's typed goes over the link. They stay in this window: there's
+no popping one out into a window of its own. Watching one is any linked Mac's, as reading a
+session is; typing, pasting, sizing, opening and closing one act on that Mac as you, so they need
+remote control on there, and each is written to its devices.log (not what was typed). Only
+Codealong's windows ask: the `codealong` command, which an agent may type, never does, here or of
+another Mac, and a Mac takes them only from one whose build says so. A Mac from before shows no
+drawer for its sessions; Run on a command and `!` still run only on the session's own Mac.
+
 ### Sessions in Codealong's terminal
 
 Codealong's own terminal can be the one sessions start in, in place of Ghostty, iTerm2, Terminal
@@ -7224,9 +7239,9 @@ folder, and Fit to this phone, which gives the terminal the phone's size until t
 Its screen is sent to the phone only while the phone shows it, as what changed, at most ten times
 a second. Watching is any linked phone's; typing, pasting, a new shell and sizing one act on its
 Mac as you, so they need remote control on there, and each is written to that Mac's devices.log
-(not what was typed). No other Mac and no `codealong` command types into a session's terminal:
-only you, there or from your phone. A command in a tab of Ghostty or Terminal can't be read or
-typed into from the phone, and is answered there.
+(not what was typed). No `codealong` command types into a session's terminal: only you, there,
+from your phone, or from another Mac's windows (*Terminals under a session*). A command in a tab
+of Ghostty or Terminal can't be read or typed into from the phone, and is answered there.
 
 Each machine names its own projects, and another machine's worktrees go into this one's by their
 repos. To have the same work be the same project on both, under the same name, Sync projects on a

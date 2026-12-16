@@ -3,6 +3,13 @@
 import type { TerminalFrame, TerminalGlance, TerminalInput, TerminalSize, TerminalTheme } from '../types';
 import { appCall, serverCall, inTauri, onServerEvent } from './core';
 
+/** A session's terminals of Codealong's own: for one on another Mac, as that Mac lists them, by
+ *  their ids here (remote_terminals.rs). This Mac's are on the board (`Board.terminals`). */
+export async function sessionTerminals(key: string): Promise<TerminalGlance[]> {
+  if (!inTauri) return [];
+  return serverCall('session_terminals', { key });
+}
+
 /** Opens a terminal of Codealong's own for a session (terminals.rs), in `folder`: a shell, or
  *  `command` run in one, at the size the window measured and in its colors. */
 export async function terminalOpen(key: string, folder: string, command: string | null, size: TerminalSize | null, theme: TerminalTheme | null): Promise<TerminalGlance> {

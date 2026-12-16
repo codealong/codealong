@@ -11,15 +11,19 @@
 // into the session's box (`addToBox`), for you to say what it's for and send, or its selection
 // sent as it is (`sendToTheSession`), when the text says enough by itself. It's never sent
 // without you asking: the shell there is yours, and so is what it printed.
+//
+// A session on another of your Macs has its terminals there (remote_terminals.rs): read from that
+// Mac while a place in the window shows the session (`useSessionTerminals`), by ids with its short
+// id in front, and drawn and typed into through this Mac's server as this Mac's are.
 
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import { sendAhead } from './ahead';
-import { inTauri, onTerminalWindows, onWindowKeys, saveAttachment, terminalOpen, terminalWindows, windowKeys } from './api';
+import { inTauri, onTerminalWindows, onWindowKeys, saveAttachment, sessionTerminals, terminalClose, terminalOpen, terminalWindows, windowKeys } from './api';
 import { shortOf } from './devices';
 import { addToDraft } from './drafts';
 import { errorText } from './report';
 import { attachmentRef } from './todos';
-import type { Sent, Session, TerminalGlance, TerminalSize, TerminalTheme } from './types';
+import type { DeviceView, Sent, Session, TerminalGlance, TerminalSize, TerminalTheme } from './types';
 
 /** A session's drawer: open or folded to its tabs, the tab shown, and when it last asked for the
  *  keyboard (a new terminal does); and when the terminal the session runs in last asked for it,
@@ -46,6 +50,89 @@ export function drawerOf(key: string): Drawer {
 export function setDrawer(key: string, change: Partial<Drawer>): void {
   drawers.set(key, { ...drawerOf(key), ...change });
   emit();
+}
+
+/** How often a session on another Mac has its terminals read again while a place in the window
+ *  shows it, so one opened or closed there comes and goes here. */
+export const THEIRS_EVERY = 3000;
+
+const NO_TERMINALS: TerminalGlance[] = [];
+
+/** Another Mac's session's terminals, as it last listed them, and how many places show it. */
+interface Theirs {
+  list: TerminalGlance[];
+  shown: number;
+  timer: ReturnType<typeof setInterval> | null;
+}
+const theirs = new Map<string, Theirs>();
+
+/** Whether a session's terminals are on another Mac that shows them here (`DeviceView.terminals`)
+ *  and is there now. */
+export function theirsShown(key: string, device: DeviceView | null | undefined): boolean {
+  return !!shortOf(key) && !!device?.terminals && device.online;
+}
+
+/** Another Mac's session's terminals as last read, which the menus go by between reads. */
+export function theirTerminalsOf(key: string): TerminalGlance[] {
+  return theirs.get(key)?.list ?? NO_TERMINALS;
+}
+
+function changeTheirs(key: string, change: (list: TerminalGlance[]) => TerminalGlance[]): void {
+  const t = theirs.get(key);
+  if (!t) return;
+  const list = change(t.list);
+  if (JSON.stringify(list) === JSON.stringify(t.list)) return;
+  t.list = list;
+  emit();
+}
+
+function readTheirs(key: string): void {
+  sessionTerminals(key).then(
+    (list) => changeTheirs(key, () => list),
+    () => {
+      // One read that fails (the Mac dropped off a moment) leaves the drawer as it was till the next.
+    },
+  );
+}
+
+/** A place in the window shows the session `key`, on another Mac: its terminals are read now and
+ *  every `THEIRS_EVERY` while any place does. Returns what it calls as it stops. */
+function showTheirs(key: string): () => void {
+  const t = theirs.get(key) ?? { list: NO_TERMINALS, shown: 0, timer: null };
+  theirs.set(key, t);
+  t.shown += 1;
+  if (t.shown === 1) {
+    readTheirs(key);
+    t.timer = setInterval(() => readTheirs(key), THEIRS_EVERY);
+  }
+  return () => {
+    t.shown -= 1;
+    if (t.shown > 0 || !t.timer) return;
+    clearInterval(t.timer);
+    t.timer = null;
+  };
+}
+
+/** A session's terminals of Codealong's own, for a place in the window that shows it: this Mac's
+ *  as the board lists them (`here`), or, for a session on another Mac that shows them here, as
+ *  that Mac lists them; none from one that doesn't (away, or from before), for which the place
+ *  shows no drawer. */
+export function useSessionTerminals(key: string, here: TerminalGlance[] | undefined, device: DeviceView | null | undefined): TerminalGlance[] | undefined {
+  const there = theirsShown(key, device);
+  const subscribe = useCallback(
+    (l: () => void) => {
+      listeners.add(l);
+      const stop = there ? showTheirs(key) : null;
+      return () => {
+        listeners.delete(l);
+        stop?.();
+      };
+    },
+    [key, there],
+  );
+  const list = useSyncExternalStore(subscribe, () => (there ? theirTerminalsOf(key) : NO_TERMINALS));
+  if (!shortOf(key)) return here;
+  return there ? list : undefined;
 }
 
 /** A session's drawer, as it changes. */
@@ -268,9 +355,16 @@ export async function showTerminal(key: string, folder: string, terminals: Termi
 
 /** A session's New terminal and Show terminal (⌃`, menus.ts `SessionCan.ownTerminal`) in a window
  *  that shows its drawer: a terminal of Codealong's own under it, in `folder`, for a session on
- *  this Mac, unless config.toml keeps them in your terminal app (`[apps] run_in`). */
-export function ownTerminalFor(key: string, folder: string, runIn: string | undefined, terminals: TerminalGlance[] | undefined, failed: (e: unknown) => void): { has: boolean; run: () => void } | undefined {
-  if (runIn === 'terminal' || shortOf(key)) return undefined;
+ *  this Mac, unless config.toml keeps them in your terminal app (`[apps] run_in`); for one on
+ *  another Mac that shows its terminals here (`device`), one there, in the folder it works in,
+ *  whatever this Mac's setting, as your terminal app here can't open one there. */
+export function ownTerminalFor(key: string, folder: string, runIn: string | undefined, terminals: TerminalGlance[] | undefined, failed: (e: unknown) => void, device?: DeviceView | null): { has: boolean; run: () => void } | undefined {
+  if (shortOf(key)) {
+    if (!theirsShown(key, device)) return undefined;
+    const list = besideOf(theirTerminalsOf(key));
+    return { has: list.length > 0, run: () => void showTerminal(key, '', list).catch(failed) };
+  }
+  if (runIn === 'terminal') return undefined;
   const list = terminals ?? [];
   return { has: list.length > 0, run: () => void showTerminal(key, folder, list).catch(failed) };
 }
@@ -331,6 +425,14 @@ export async function sendToTheSession(s: Session, text: string): Promise<Sent |
  *  (the server asks the main window to show it). */
 export async function openTerminal(key: string, folder: string, command: string | null = null): Promise<TerminalGlance> {
   const t = await terminalOpen(key, folder, command, lastSize, themeOf());
+  // Another Mac's drawer has it before that Mac's next list does, so it shows at once.
+  if (shortOf(key)) changeTheirs(key, (list) => [...list.filter((x) => x.id !== t.id), t]);
   if (key) setDrawer(key, { open: true, active: t.id, focusAt: Date.now() });
   return t;
+}
+
+/** Closes a terminal, hanging up on what runs in it; one on another Mac leaves its drawer at once. */
+export async function closeTerminal(t: TerminalGlance): Promise<void> {
+  await terminalClose(t.id);
+  if (shortOf(t.id)) changeTheirs(t.session, (list) => list.filter((x) => x.id !== t.id));
 }

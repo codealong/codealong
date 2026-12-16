@@ -136,7 +136,7 @@ export function SessionCard({ lane, session, apps, now, board, there, prsElsewhe
       // folder in your terminal app, as it has no drawer here. The terminal it runs in isn't in a
       // card's drawer (SessionPanel.tsx), so with only that one, ⌃` opens a shell beside it.
       answering: s.key === session.key && answering,
-      ownTerminal: s.key === session.key ? ownTerminalFor(s.key, runFolder(lane, s), apps.runIn, besideOf(board?.terminals?.[s.key] ?? NO_TERMINALS), (e: unknown) => report.error(errorText(e))) : undefined,
+      ownTerminal: s.key === session.key ? ownTerminalFor(s.key, runFolder(lane, s), apps.runIn, besideOf(board?.terminals?.[s.key] ?? NO_TERMINALS), (e: unknown) => report.error(errorText(e)), panel.device) : undefined,
       keys: 'chords',
     } satisfies menus.CanIn<'card'>),
   });

@@ -96,8 +96,9 @@ export interface SessionCan {
   /** New session here…, when it's more than the quick panel on the worktree. */
   newSession?: () => void;
   /** A terminal of Codealong's own under the session (terminals.ts `showTerminal`), where the
-   *  window shows one and `[apps] run_in` keeps them in Codealong: it takes ⌃` from Open in your
-   *  terminal app, which stays in the folder's menu. `has` says it has one already. */
+   *  window shows one and `[apps] run_in` keeps them in Codealong, or on the session's own Mac
+   *  for one on another that shows them here: it takes ⌃` from Open in your terminal app, which
+   *  stays in the folder's menu. `has` says it has one already. */
   ownTerminal?: { run: () => void; has: boolean };
   /** Add to todo and Remove from todo, where the todos are (the main window). */
   todos?: MenuSpec;
@@ -262,8 +263,9 @@ export interface SessionActions {
   resume?: MenuGroup;
   /** Moves a running or Codealong-hosted session to another place (terminal, Codealong, etc.). */
   runIn?: MenuGroup;
-  /** A new terminal in its folder, on this Mac (⌃`): `ownTerminal` where the session has terminals
-   *  of Codealong's own, else the terminal app's, which the menu has as the first of `folder`. */
+  /** A new terminal in its folder (⌃`): `ownTerminal` where the session has terminals of
+   *  Codealong's own (on its Mac, for one on another), else the terminal app's here, which the menu
+   *  has as the first of `folder`. */
   terminal?: MenuAction;
   folder?: MenuAction | MenuGroup;
   /** Its terminal of Codealong's own, in the drawer under it: shown, or a new one (⌃`). */

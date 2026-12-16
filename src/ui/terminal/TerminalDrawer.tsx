@@ -3,13 +3,16 @@
 // alone; with no terminals, nothing, until one is opened (the session's New terminal, ⌃`, or Run
 // on a command). The drawer is as tall as you left it last, dragged by its top edge, in every
 // session. What a box sends goes to the session, never to a terminal: the terminal takes its keys
-// itself, so the drawer sits under the box rather than between it and the conversation.
+// itself, so the drawer sits under the box rather than between it and the conversation. A session
+// on another Mac has its drawer here too, of its terminals there (terminals.ts
+// `useSessionTerminals`), which stay in this window: a window of their own is this Mac's.
 
 import { useEffect, useRef, useState } from 'react';
 import { errorText } from '../../report';
-import { terminalClose, terminalPutBack, terminalWindow } from '../../api';
+import { terminalPutBack, terminalWindow } from '../../api';
+import { shortOf } from '../../devices';
 import { useStored, type Codec } from '../../stored';
-import { askingNow, drawerOf, openTerminal, setDrawer, shownOf, startedAsking, terminalName, useDrawer, usePoppedTerminals } from '../../terminals';
+import { askingNow, closeTerminal, drawerOf, openTerminal, setDrawer, shownOf, startedAsking, terminalName, useDrawer, usePoppedTerminals } from '../../terminals';
 import type { Session, TerminalGlance } from '../../types';
 import { Button, cx, Icon } from '../primitives';
 import { TerminalView } from './TerminalView';
@@ -26,7 +29,8 @@ const LEAST_HEIGHT = 96;
 
 export interface TerminalDrawerProps {
   session: Session;
-  /** Where a new one starts: the session's folder on this Mac. */
+  /** Where a new one starts: the session's folder on this Mac; for one on another Mac, nothing,
+   *  as it starts in the folder the session works in there. */
   folder: string;
   terminals: TerminalGlance[];
   /** ⌃` in a terminal: the keyboard goes back to the box. */
@@ -95,7 +99,8 @@ export function TerminalDrawer({ session, folder, terminals, onLeave }: Terminal
   // Popped out into a window of its own, it's drawn there, not here too.
   const away = !!shown && popped.includes(shown.id);
   const another = () => void openTerminal(sessionKey, shown?.folder || folder).catch(onError);
-  const close = (t: TerminalGlance) => void terminalClose(t.id).catch(onError);
+  const close = (t: TerminalGlance) => void closeTerminal(t).catch(onError);
+  const theirs = !!shortOf(sessionKey);
   const drag = (e: React.PointerEvent<HTMLDivElement>) => {
     const start = e.clientY;
     const from = height;
@@ -137,11 +142,11 @@ export function TerminalDrawer({ session, folder, terminals, onLeave }: Terminal
             </div>
           );
         })}
-        <button type="button" className="ca-termdrawer-act" aria-label="New terminal" title="New terminal in this session’s folder" onClick={another}>
+        <button type="button" className="ca-termdrawer-act" aria-label="New terminal" title={theirs ? 'New terminal in this session’s folder, on its machine' : 'New terminal in this session’s folder'} onClick={another}>
           <Icon name="plus" size={14} />
         </button>
         <span className="ca-termdrawer-gap" />
-        {open && shown && !away && (
+        {open && shown && !away && !theirs && (
           <button type="button" className="ca-termdrawer-act" aria-label="Pop it out" title="Pop it out into a window of its own" onClick={() => void terminalWindow(sessionKey, shown.id, true).catch(onError)}>
             <Icon name="picture-in-picture-on" size={14} />
           </button>

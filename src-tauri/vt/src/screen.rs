@@ -187,8 +187,9 @@ pub struct Theme {
     pub dark: bool,
 }
 
-/// What a window sends a terminal. Pixel positions are from the grid's top left.
-#[derive(Deserialize, Clone, Debug, PartialEq)]
+/// What a window sends a terminal. Pixel positions are from the grid's top left. Written out again
+/// as it came for a terminal on another Mac (codealong-peer's `terminal::Input`, which reads it).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "TerminalInput"))]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -239,7 +240,7 @@ pub enum Input {
     Select { all: bool },
 }
 
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct Mods4 {
@@ -264,7 +265,7 @@ impl Mods4 {
     }
 }
 
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum KeyAction {
@@ -274,7 +275,7 @@ pub enum KeyAction {
     Release,
 }
 
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum MouseAction {
@@ -283,7 +284,7 @@ pub enum MouseAction {
     Move,
 }
 
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum MouseButton {
@@ -292,7 +293,7 @@ pub enum MouseButton {
     Right,
 }
 
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum ScrollTo {

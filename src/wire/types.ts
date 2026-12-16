@@ -2319,7 +2319,12 @@ since: number | null, lastSeen: number | null, remoteControl: boolean, app: stri
  * It has this device on its list too. A link made from either side is made on both, so this
  * is false only when the other device forgot this one.
  */
-linkedBack: boolean, delegation?: boolean, loading: boolean, usage: Array<Usage>, 
+linkedBack: boolean, delegation?: boolean, 
+/**
+ * Its sessions' terminals of Codealong's own show and take typing here, as on your phone
+ * (`proto::MAC_TERMINALS`, remote_terminals.rs).
+ */
+terminals?: boolean, loading: boolean, usage: Array<Usage>, 
 /**
  * `mac`, `phone` or `tablet` (`peerproto::MAC`…).
  */

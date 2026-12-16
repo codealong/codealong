@@ -130,8 +130,9 @@ pub const SESSION_TERMINALS: &str = "session-terminals";
 pub const TERMINAL_WATCH: &str = "terminal-watch";
 /// Types into a terminal of a session's (`params::TerminalInput`): keys and text, as the Mac's
 /// drawer sends them, or a paste, answering false when a paste was held back because it would run
-/// commands as it's pasted, which `force` sends anyway. Only you type: at the Mac or from your
-/// phone, never the command or another Mac, where an agent may have asked.
+/// commands as it's pasted, which `force` sends anyway. Only you type: at the Mac, from your phone,
+/// or from another of your Macs' windows when both say `proto::MAC_TERMINALS`; never the command,
+/// here or on another Mac, where an agent may have asked.
 pub const TERMINAL_INPUT: &str = "terminal-input";
 /// Opens a new shell under a session, in the folder it works in (`params::TerminalOpen`),
 /// answering its `terminal::Tab`. Only you open one, as with `TERMINAL_INPUT`.
@@ -139,6 +140,14 @@ pub const TERMINAL_OPEN: &str = "terminal-open";
 /// Sizes a terminal of a session's to a device's screen (`params::TerminalResize`), as a window
 /// showing it does, which redraws it for that size there too. Only you, as with `TERMINAL_INPUT`.
 pub const TERMINAL_RESIZE: &str = "terminal-resize";
+/// A terminal of a session's as text (`params::TerminalRead`): what's selected in it, or with
+/// `all` everything it holds, scrollback included; answering a string, or null with nothing
+/// selected. Read as its screen is, and asked only of a Mac that says `proto::MAC_TERMINALS`.
+pub const TERMINAL_READ: &str = "terminal-read";
+/// Closes a terminal under a session (`params::TerminalClose`), hanging up on what runs in it, as
+/// a drawer's × does; not the one the session itself runs in. Only you, as with `TERMINAL_INPUT`,
+/// and asked only of a Mac that says `proto::MAC_TERMINALS`.
+pub const TERMINAL_CLOSE: &str = "terminal-close";
 /// What a new terminal's shell on the machine takes as a command's first word: the programs on
 /// its PATH and the shell's own, answering a list of names. A block in a reply with no language
 /// gets Run where each of its lines starts with one. Machines before 2026-11-15 refuse it as a
@@ -358,7 +367,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 88] = [
+pub const REQUESTS: [(&str, Reach); 90] = [
     (HELPER_DONE, Reach::Control),
     (HELPER_START, Reach::Control),
     (AGENT_MESSAGE, Reach::Control),
@@ -417,13 +426,15 @@ pub const REQUESTS: [(&str, Reach); 88] = [
     (SESSION_TASK_STOP, Reach::Control),
     // It runs what it's given in a shell, as you; the machine asked takes it only from a phone.
     (SESSION_RUN, Reach::Control),
-    // A terminal's screen is read as a session's conversation is; typing into one, opening one and
-    // sizing one act as you there.
+    // A terminal's screen and text are read as a session's conversation is; typing into one,
+    // opening, sizing and closing one act as you there.
     (SESSION_TERMINALS, Reach::Read),
     (TERMINAL_WATCH, Reach::Read),
+    (TERMINAL_READ, Reach::Read),
     (TERMINAL_INPUT, Reach::Control),
     (TERMINAL_OPEN, Reach::Control),
     (TERMINAL_RESIZE, Reach::Control),
+    (TERMINAL_CLOSE, Reach::Control),
     // It runs the asked Mac's drawing account, on that account's usage, as a start does.
     (SESSION_EMBLEM_DRAW, Reach::Control),
     (START, Reach::Control),

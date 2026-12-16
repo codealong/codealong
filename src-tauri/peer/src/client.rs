@@ -752,12 +752,12 @@ impl Client {
     /// Opens a new shell under a session on `device`, in the folder it works in, at `size` when
     /// given. Needs remote control there.
     pub fn terminal_open(&self, device: &str, key: &str, size: Option<terminal::Size>) -> std::result::Result<terminal::Tab, String> {
-        read(self.ask(device, api::TERMINAL_OPEN, of(params::TerminalOpen { key: key.into(), size }), ACT_WAIT)?)
+        read(self.ask(device, api::TERMINAL_OPEN, of(params::TerminalOpen { key: key.into(), size, cell: None }), ACT_WAIT)?)
     }
 
     /// Sizes the terminal `id` under a session on `device` to `size`. Needs remote control there.
     pub fn terminal_resize(&self, device: &str, key: &str, id: &str, size: terminal::Size) -> std::result::Result<(), String> {
-        self.ask(device, api::TERMINAL_RESIZE, of(params::TerminalResize { key: key.into(), id: id.into(), size }), ACT_WAIT).map(|_| ())
+        self.ask(device, api::TERMINAL_RESIZE, of(params::TerminalResize { key: key.into(), id: id.into(), size, cell: None }), ACT_WAIT).map(|_| ())
     }
 
     /// Stops the turn a session on `device` is taking (one whose feed says `stoppable`). Says what
@@ -1335,7 +1335,7 @@ fn write_json<T: Serialize>(path: &Path, v: &T) {
 /// opts out of `proto::SCHEDULES` and `proto::ARCHIVED` and continues receiving archived rows
 /// inline on `FeedMsg::lanes`.
 fn watcher_knows() -> Vec<String> {
-    proto::KNOWS.into_iter().filter(|k| !matches!(*k, proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST)).map(String::from).collect()
+    proto::KNOWS.into_iter().filter(|k| !matches!(*k, proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS)).map(String::from).collect()
 }
 
 #[cfg(test)]

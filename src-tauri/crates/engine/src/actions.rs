@@ -33,6 +33,7 @@ mod session;
 mod terminals;
 mod todos;
 
+pub(crate) use terminals::FROM_A_MAC as TERMINALS_FROM_A_MAC;
 use device::*;
 use done::*;
 use lifecycle::*;
@@ -434,13 +435,17 @@ const REQUESTS: &[Request] = &[
     // its agent asks with `codealong terminal run`, which you allow. Nor another Mac's, where an
     // agent may have asked (`elsewhere`, `run_command`); a phone's is yours, as a window's is.
     Request { name: api::SESSION_RUN, here: run_command, command: run_is_yours, ..ANY },
-    // A session's terminals of Codealong's own, for your phone (actions/terminals.rs): listed and
-    // watched as its conversation is read, and typed into, opened and sized only by you.
+    // A session's terminals of Codealong's own, for your phone and your other Macs' windows
+    // (actions/terminals.rs, remote_terminals.rs): listed, watched and read as its conversation is,
+    // and typed into, opened, sized and closed only by you. Another Mac does those, and reads one's
+    // text, only once it says it takes them from a Mac (`proto::MAC_TERMINALS`).
     Request { name: api::SESSION_TERMINALS, here: terminals::session_terminals, ..ANY },
     Request { name: api::TERMINAL_WATCH, here: terminals::terminal_watch, command: terminals::terminal_is_yours, ..ANY },
-    Request { name: api::TERMINAL_INPUT, here: terminals::terminal_input, command: terminals::terminal_is_yours, ..ANY },
-    Request { name: api::TERMINAL_OPEN, here: terminals::terminal_open, command: terminals::terminal_is_yours, ..ANY },
-    Request { name: api::TERMINAL_RESIZE, here: terminals::terminal_resize, command: terminals::terminal_is_yours, ..ANY },
+    Request { name: api::TERMINAL_READ, here: terminals::terminal_read, command: terminals::terminal_is_yours, knows: from_a_mac, ..ANY },
+    Request { name: api::TERMINAL_INPUT, here: terminals::terminal_input, command: terminals::terminal_is_yours, knows: from_a_mac, ..ANY },
+    Request { name: api::TERMINAL_OPEN, here: terminals::terminal_open, command: terminals::terminal_is_yours, knows: from_a_mac, ..ANY },
+    Request { name: api::TERMINAL_RESIZE, here: terminals::terminal_resize, command: terminals::terminal_is_yours, knows: from_a_mac, ..ANY },
+    Request { name: api::TERMINAL_CLOSE, here: terminals::terminal_close, command: terminals::terminal_is_yours, knows: from_a_mac, ..ANY },
     // Which blocks with no language get Run, on a device that shows this one's sessions.
     Request { name: api::SHELL_COMMANDS, here: |_, _| to_value(crate::runcode::commands()), ..ANY },
     // A session listens through the microphone and the audio of the Mac it runs on, which are
@@ -547,6 +552,12 @@ fn listening_is_yours(params: &Value) -> Result<(), String> {
 
 fn in_windows(_: &Value) -> Result<(), String> {
     Err("Your calendar is asked for, and a meeting taken or passed on, in Codealong's windows: taking one turns on this Mac's microphone and hears what it plays, which are its user's to start.".into())
+}
+
+/// What a Mac must say to be asked for its terminals from here (actions/terminals.rs `TYPED`, and
+/// their text): one from before takes them only from a phone.
+fn from_a_mac(_: &Value) -> Option<(&'static str, &'static str)> {
+    Some((codealong_peer::proto::MAC_TERMINALS, "to use its terminals from here."))
 }
 
 fn run_is_yours(_: &Value) -> Result<(), String> {
@@ -786,9 +797,10 @@ fn elsewhere(req: &Request, from: &From) -> Result<(), String> {
     if req.name == api::SESSION_RUN {
         return Err("Run it on the machine the session runs on.".into());
     }
-    // Nor types into a terminal of its, opens one or sizes one for another Mac (actions/terminals.rs).
-    if matches!(req.name, api::TERMINAL_INPUT | api::TERMINAL_OPEN | api::TERMINAL_RESIZE) {
-        return Err("Type into its terminal on the machine it runs on.".into());
+    // It types into a terminal of its, opens, sizes or closes one only for this Mac's windows: you
+    // (actions/terminals.rs). The command is turned down before this (`terminal_is_yours`).
+    if terminals::TYPED.contains(&req.name) && !matches!(from, From::Here) {
+        return Err("Type into its terminal in Codealong, or on the machine it runs on.".into());
     }
     // The other device would take it as its user's, and not as an agent's, which may mark done
     // only its own session and those it started (agentdone.rs).
@@ -849,7 +861,7 @@ pub(crate) fn retire_session(engine: &Handle, key: &str) -> Result<(), String> {
 
 /// The requests that hand over what a session said: its conversation, what it waits on, what it
 /// printed, the files it sent, a side conversation about it, its terminals' screens.
-pub(crate) const READS_TEXT: [&str; 16] = [api::SESSION_PAGE, api::SESSION_NEWER, api::SESSION_TOOL_OUTPUT, api::SESSION_PENDING, api::SESSION_STREAM, api::SESSION_TASK_OUTPUT, api::SENT_FILE, api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER, HANDOFF, api::SESSION_TERMINALS, api::TERMINAL_WATCH];
+pub(crate) const READS_TEXT: [&str; 17] = [api::SESSION_PAGE, api::SESSION_NEWER, api::SESSION_TOOL_OUTPUT, api::SESSION_PENDING, api::SESSION_STREAM, api::SESSION_TASK_OUTPUT, api::SENT_FILE, api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER, HANDOFF, api::SESSION_TERMINALS, api::TERMINAL_WATCH, api::TERMINAL_READ];
 
 /// Turns down, from a session outside a boundary group (boundary.rs), a request that would hand
 /// it what one of the group's sessions said: asked by the `codealong` command, which says which

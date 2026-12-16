@@ -9,6 +9,7 @@ import type { HelperCount, ListRow, RunCount, SideCount } from './boardLists';
 import { openBotAttach, openBotDelete, openBotDialog } from './botDialog';
 import type { RefKind } from './canvas/model';
 import type { MenuAction, MenuSpec } from './contextMenu';
+import { deviceOf } from './devices';
 import { forkOriginKeys } from './handoff';
 import { isFinished } from './lanes';
 import type { View } from './mainViews';
@@ -17,7 +18,7 @@ import type { Pins } from './pins';
 import { errorText, type Report } from './report';
 import { relatedMenuItems } from './rowSignal';
 import { ownTerminalFor } from './terminals';
-import type { Board, Label, Lane, Session } from './types';
+import type { Board, DevicesView, Label, Lane, Session } from './types';
 import { revealSessionKey } from './ui/BotConversation';
 import { runFolder } from './ui/RunButton';
 import type { SessionItem } from './ui/SessionsView';
@@ -42,6 +43,8 @@ export interface MainHas {
   /** Opens one of a worktree's targets where it lives. */
   open: (lane: Lane, target: string) => void;
   board: Board | null;
+  /** Your other devices: a session on one that shows its terminals here opens one there. */
+  devices: DevicesView | null;
   editors: menus.Editors | undefined;
   newSession: (at: { laneId: string | null }) => void;
   /** Add to todo and Remove from todo (useTodoView.ts `todoMenuItems`), as the latest render has them. */
@@ -100,7 +103,7 @@ export function sessionCanOf(has: MainHas, lane: Lane, s: Session, pin: 'session
     terminal: board?.apps.terminal ?? 'Terminal',
     editors: has.editors,
     newSession: () => has.newSession({ laneId: lane.id }),
-    ownTerminal: ownTerminalFor(s.key, runFolder(lane, s), board?.apps.runIn, board?.terminals?.[s.key], (e: unknown) => report.error(errorText(e))),
+    ownTerminal: ownTerminalFor(s.key, runFolder(lane, s), board?.apps.runIn, board?.terminals?.[s.key], (e: unknown) => report.error(errorText(e)), deviceOf(has.devices, s.key)),
     todos: has.todoItems.current(lane.project, { session: s.key }, { session: s.key, worktree: lane.id, label: `${s.account} in ${lane.callsign}` }, s.title),
     pin:
       pin === 'session'

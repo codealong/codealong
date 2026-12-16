@@ -131,6 +131,40 @@ describe('SessionPanel turn blockers', () => {
   });
 });
 
+describe('SessionPanel for a session on another Mac', () => {
+  it('has a drawer of its terminals there, read from it, which stay in this window', async () => {
+    const key = '@a1b2c3d4e5:claude:claude:mini-s1';
+    const session = fx.session({ key, account: 'claude', status: 'idle', live: true });
+    const lane = fx.lane({ id: '@a1b2c3d4e5:/Users/me/projects/northwind-app', path: '/Users/me/projects/northwind-app', sessions: [session] });
+    const there: TerminalGlance = { id: '@a1b2c3d4e5:t-1', session: key, title: '', shell: 'zsh', folder: '~/projects/northwind-app', startedAt: fx.NOW - 60_000, running: true, program: 'npm' };
+    const el = renderPanel(
+      [lane],
+      { lane, session, apps: fx.board().apps, now: fx.NOW, onOpen: () => {}, device: fx.deviceView({ short: 'a1b2c3d4e5', online: true, remoteControl: true, terminals: true }) },
+      () => engine.answer('session_terminals', [there]),
+    );
+    await settle();
+
+    expect(engine.sent('session_terminals')).toEqual([{ key }]);
+    const tab = el.querySelector<HTMLButtonElement>('.ca-termtab-name');
+    expect(tab?.querySelector('.ca-termtab-label')?.textContent).toBe('npm');
+    expect(el.querySelector('[aria-label="New terminal"]')?.getAttribute('title')).toBe('New terminal in this session’s folder, on its machine');
+    act(() => tab!.click());
+    await settle();
+    expect(el.querySelector('.ca-term')).not.toBeNull();
+    expect(el.querySelector('[aria-label="Pop it out"]')).toBeNull();
+  });
+
+  it('has none from a Mac that doesn’t show its terminals here', async () => {
+    const key = '@a1b2c3d4e5:claude:claude:mini-s2';
+    const session = fx.session({ key, account: 'claude', status: 'idle', live: true });
+    const lane = fx.lane({ id: '@a1b2c3d4e5:/Users/me/projects/northwind-app', path: '/Users/me/projects/northwind-app', sessions: [session] });
+    const el = renderPanel([lane], { lane, session, apps: fx.board().apps, now: fx.NOW, onOpen: () => {}, device: fx.deviceView({ short: 'a1b2c3d4e5', online: true }) });
+    await settle();
+    expect(engine.sent('session_terminals')).toEqual([]);
+    expect(el.querySelector('.ca-termdrawer')).toBeNull();
+  });
+});
+
 describe('SessionPanel for a bot', () => {
   it('gives a shell block in the bot’s conversation Run, for its session in its folder', async () => {
     const session = fx.session({ key: 'antigravity:antigravity:kestrel-bot', harness: 'antigravity', account: 'antigravity', cwd: '/r/kestrel', status: 'idle', live: true, bot: { id: 'b-kestrel', slug: 'kestrel', name: 'Kestrel', n: 1, current: true } });

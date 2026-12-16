@@ -65,6 +65,12 @@ impl Inner {
         if acts && !control {
             return Err(format!("{REMOTE_CONTROL_OFF}{me}; turn it on there in Settings › Devices."));
         }
+        // Your other Macs' windows type into this one's terminals and read them as your phone does,
+        // once they say their command never asks for that (actions/terminals.rs); one from before
+        // would pass on what an agent there asked.
+        if crate::actions::TERMINALS_FROM_A_MAC.contains(&method) && !watching && !knows.iter().any(|k| k == peerproto::MAC_TERMINALS) {
+            return Err(format!("Update Codealong on {them} to use {me}'s terminals from there."));
+        }
         let key = params.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
         // What devices.log says it was about: the session, or the bot a request about one names.
         let about = if key.is_empty() { params.get("bot").and_then(Value::as_str).map(|b| format!("bot {b}")).unwrap_or_default() } else { key.clone() };
