@@ -345,6 +345,13 @@ calls! {
         actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_DONE, &key, actions::params::Done { stop, end_helpers, keep_helpers, clean_up, ..Default::default() })?)
     }
 
+    /// Deletes a session for good (`actions::delete`): it ends as Archive ends it, and its
+    /// conversation is deleted where its harness keeps it. `stop` ends work under way too, as the
+    /// window that asked has said. Returns what happened, as `session_done` does.
+    fn session_delete(c, key: String, stop: bool) -> Result<DoneOutcome, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, actions::DELETE, &key, actions::params::Done { stop, ..Default::default() })?)
+    }
+
     /// Marks sessions seen, each on the device it's on: its status changes there, and so on every
     /// device. Returns the time of the board that shows the sessions on this device seen (none
     /// when they're all on other devices, whose feeds show it as they come in).

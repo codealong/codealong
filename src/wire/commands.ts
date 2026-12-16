@@ -119,6 +119,7 @@ export interface ServerCommands {
   session_ack_returned: { args: { key: string; ids: Array<string> }; result: void };
   session_answer: { args: { key: string; id: string; answer: Answer; answers?: JsonValue | null; message?: string | null }; result: AnswerResult };
   session_cancel: { args: { key: string }; result: string };
+  session_delete: { args: { key: string; stop: boolean }; result: DoneOutcome };
   session_discard_held: { args: { key: string; id: string }; result: string };
   session_done: { args: { key: string; stop: boolean; endHelpers: Array<string>; keepHelpers: Array<string>; cleanUp: boolean }; result: DoneOutcome };
   session_newer: { args: { key: string; after: number }; result: TranscriptPage<TranscriptItem> };

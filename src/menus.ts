@@ -17,7 +17,7 @@ import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
 import { shortOf } from './devices';
 import { agoPhrase, count } from './format';
 import { folderMenu, opensInEditor, terminalTarget } from './editors';
-import { EDITS, MOVES_FOLDERS, renames } from './harness';
+import { DELETES, EDITS, MOVES_FOLDERS, renames } from './harness';
 import { chromeLabel, openLabel } from './open';
 import { asideable, closable, endedOnApiError, endedSignedOut, seenable, stoppable, unreadable } from './lanes';
 import { AUTO_SNOOZE_CHORD, autoSnooze, snoozeMenu, type AutoSnooze } from './snooze';
@@ -73,6 +73,8 @@ export interface SessionCan {
   editBot?: (id: string) => void;
   /** Asks whether to delete it (botDialog.ts `openBotDelete`). */
   deleteBot?: (id: string) => void;
+  /** Asks whether to delete a session for good (sessionDelete.ts `openSessionDelete`). */
+  deleteSession?: (s: Session) => void;
   /** Puts an existing session under a bot as its helper (botDialog.ts `openBotAttach`). */
   attachBot?: { bots: readonly BotItem[]; run: (botId: string) => void };
   /** The earlier sessions of the bot whose session it is that the window can show, and what shows
@@ -168,7 +170,7 @@ export interface SessionCan {
  *  conversation there links, is its part and `waitingNamed`. */
 export const SESSION_CAN = {
   /** The main window's lists and panels (mainCan.ts). */
-  main: ['report', 'keys', 'open', 'terminal', 'editors', 'newSession', 'ownTerminal', 'todos', 'pin', 'desktop', 'windows', 'rename', 'worktrees', 'archive', 'undoDone', 'left', 'failed', 'mergeDone', 'doneHelpers', 'moving', 'boards', 'related', 'selectFinished', 'labels', 'editBot', 'deleteBot', 'attachBot', 'botSessions'],
+  main: ['report', 'keys', 'open', 'terminal', 'editors', 'newSession', 'ownTerminal', 'todos', 'pin', 'desktop', 'windows', 'rename', 'worktrees', 'archive', 'undoDone', 'left', 'failed', 'mergeDone', 'doneHelpers', 'moving', 'boards', 'related', 'selectFinished', 'labels', 'editBot', 'deleteBot', 'deleteSession', 'attachBot', 'botSessions'],
   /** A row of the quick panel (ui/Quick.tsx). */
   quick: ['doneHelpers', 'report', 'open', 'terminal', 'reveal', 'reply', 'rename', 'labels', 'worktrees', 'editors', 'desktop'],
   /** A pill on the floating bar (ui/Bar.tsx). */
@@ -360,6 +362,8 @@ export interface SessionActions {
   mergeDone?: MenuAction;
   /** None for an orchestrator's session, which is turned off instead (`done`). */
   archive?: MenuAction;
+  /** Delete…: asks first, then deletes it for good (`deletable`). */
+  delete?: MenuAction;
   copyId: MenuAction;
   copyResume?: MenuAction;
 }
@@ -407,6 +411,15 @@ function carryOnLimitAction(
  *  its box all go this way. */
 export function signInTo(account: string): Promise<string> {
   return signIn(account).then(() => `Signing in to ${account} in your terminal.`);
+}
+
+/** Whether Delete… is offered for `s`: one on this device, of a harness that can delete it for good
+ *  (harness.ts `DELETES`), not one in the Claude app, which keeps its own, nor a bot's or an
+ *  orchestrator's own session, which goes as its bot or orchestrator does. */
+export function deletable(lane: Pick<Lane, 'device'>, s: Session): boolean {
+  if (lane.device || s.visitor || !DELETES.includes(s.harness)) return false;
+  if (s.harness === 'claude' && s.surface === 'app') return false;
+  return !s.bot?.current && !keptByOrchestrator(s);
 }
 
 export function sessionActions(lane: Lane, s: Session, can: SessionCan): SessionActions {
@@ -671,6 +684,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     done: s.archived || (s.orchestrator && lane.device) ? undefined : ((keptByOrchestrator(s) && turnOff) || { label: 'Mark as done', run: done }),
     mergeDone: merges ? { label: `Merge #${merges.number} and done…`, run: () => void askMerge(merges) } : undefined,
     archive: keptByOrchestrator(s) && !s.archived ? undefined : { label: s.archived ? 'Unarchive' : s.harness === 'codex' ? 'Archive in Codex' : 'Archive', run: () => (s.archived ? unarchive() : finishSession(s, can, true)) },
+    delete: can.deleteSession && deletable(lane, s) ? { label: 'Delete…', run: () => can.deleteSession?.(s) } : undefined,
     copyId: copyItem('Copy session ID', s.id, 'session ID', report) as MenuAction,
     copyResume: copyItem('Copy resume command', s.resumeCommand, 'resume command', report),
     look: orchestrating.look,
@@ -772,6 +786,7 @@ const SESSION_MENU = [
   ['todos', 'boards', 'labels', 'related'],
   ['stop', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'snooze', 'quiet', 'own', 'underBot', 'close', 'done', 'mergeDone', 'archive', 'selectFinished'],
   ['copyId', 'copyResume'],
+  ['delete'],
 ] as const;
 
 /** A session's Listen…, or Stop listening while it hears: for one of this Mac's that isn't put

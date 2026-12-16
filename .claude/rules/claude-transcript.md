@@ -16,6 +16,10 @@ a turn stops at, what a call used, compaction, names and wakeups. Found by readi
 this Mac's transcripts; read it before changing how a transcript is read (`claude/transcript.rs`,
 `claude/turns.rs`, `claude/names.rs`, `claude/wakeups.rs`). Paths are under `src-tauri/crates/engine/src/`.
 
+- What's kept of one session by its id, which Delete deletes (`claude/delete.rs`): its
+  transcripts, `<session>/` beside them, `file-history/<session>` (what `/rewind` restores) and
+  `session-env/<session>`; not `history.jsonl`, the prompt history across sessions, which Claude
+  Code appends to as it runs.
 - Transcripts, `<home>/projects/<encoded cwd>/<session>.jsonl`, subagents' logs,
   `<session>/subagents/agent-*.jsonl` (the same format, every line `isSidechain: true`, with an
   `agent-*.meta.json` beside each: `description`, `requestShape: "background"` for one run in

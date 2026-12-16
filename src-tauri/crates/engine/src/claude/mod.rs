@@ -19,6 +19,7 @@ pub mod asks;
 mod builtin;
 mod conversation;
 pub mod daemon;
+mod delete;
 mod dialog;
 mod exiting;
 pub mod held;
@@ -790,6 +791,22 @@ impl crate::harness::Adapter for ClaudeCode {
             name_transcript(p, name)?;
         }
         Ok(paths)
+    }
+
+    fn deletes(&self) -> bool {
+        true
+    }
+
+    /// Deletes what Claude Code keeps of it (delete.rs), as its own cleanup would. Not a session
+    /// of the Claude app, which keeps its sessions itself.
+    fn delete(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<String> {
+        if s.surface == crate::model::Surface::App {
+            anyhow::bail!("“{}” is the Claude app's, which keeps no way for another program to delete it.", s.title);
+        }
+        if delete::delete_files(&ctx.account.home_path(), &s.id)?.is_empty() {
+            anyhow::bail!("Claude Code has no record of “{}” to delete.", s.title);
+        }
+        Ok("Claude Code's record of it is deleted.".into())
     }
 
     /// Escape, Claude Code's own interrupt: pressed in the terminal it runs in, or, for a

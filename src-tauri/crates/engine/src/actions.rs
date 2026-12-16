@@ -69,6 +69,9 @@ pub const AGENT_SEEN: &str = "session-agent-seen";
 /// Archiving or unarchiving one or more idle sessions from the `codealong` command
 /// (`codealong session archive`), on this machine alone, with one Undo toast for the batch.
 pub const AGENT_ARCHIVE: &str = "session-agent-archive";
+/// Deleting a session for good (actions/done.rs `delete`): from a window on its own machine, once
+/// its user has said so, and never from the command.
+pub const DELETE: &str = "session-delete";
 /// Moves a session to another place (Codealong, terminal, background, app) on this machine.
 pub const SWITCH_PLACE: &str = "session-place";
 
@@ -338,6 +341,8 @@ const REQUESTS: &[Request] = &[
     Request { name: AGENT_SEEN, only_here: Some("A session marks its own turn seen, on the machine it runs on."), here: agent_seen, ..ANY },
     // Archiving idle sessions from the command, on this Mac alone, with one Undo toast for a batch.
     Request { name: AGENT_ARCHIVE, only_here: Some("Archive sessions on the machine they run on."), here: agent_archive, ..ANY },
+    // Deleting one for good, in a window on its own Mac, once its user has said so.
+    Request { name: DELETE, only_here: Some("Delete a session in Codealong on the machine it runs on."), command: delete_is_its_users, here: delete, ..ANY },
     // A snooze is kept on the session's Mac, so it's snoozed there and everywhere it shows.
     Request { name: api::SESSION_SNOOZE, here: snooze, ..ANY },
     // So is setting one aside for its side conversation, which runs there too.
@@ -578,6 +583,12 @@ fn sign_in_is_yours(_: &Value) -> Result<(), String> {
 
 fn held_is_its_users(_: &Value) -> Result<(), String> {
     Err("Held messages are for the session's user to answer or discard, in Codealong's windows.".into())
+}
+
+/// Deleting a session throws its conversation away for good, so it's its user's alone, asked in
+/// a window: never an agent's, from the command.
+fn delete_is_its_users(_: &Value) -> Result<(), String> {
+    Err("Deleting a session is its user's to do, in Codealong's windows: it can't be undone. Archive it (`codealong session archive`) if it's finished with.".into())
 }
 
 /// Mark as done's helpers as `device` knows them (`params::Done`'s `end_helpers` and
@@ -1744,6 +1755,10 @@ mod tests {
         assert!(command_may_ask(api::SESSION_DONE, &json!({})).unwrap_err().contains("where the command doesn't mark sessions done"));
         assert!(command_may_ask(api::SESSION_ARCHIVE, &json!({ "archived": true })).unwrap_err().contains("where the command doesn't archive sessions"));
         assert!(elsewhere(find(AGENT_ARCHIVE).unwrap(), &command).unwrap_err().contains("on the machine they run on"));
+        // Delete is its user's alone, in a window on the session's own Mac: never the command's,
+        // nor another device's.
+        assert!((find(DELETE).unwrap().command)(&json!({ "stop": true })).unwrap_err().contains("its user's to do"));
+        assert!(elsewhere(find(DELETE).unwrap(), &From::Here).unwrap_err().contains("on the machine it runs on"));
         // A deny with words would hand the session an agent's words as its user's.
         let saying = json!({ "id": "t1", "answer": "deny", "message": "Do it this way" });
         assert!(command_may_ask(api::SESSION_ANSWER, &saying).unwrap_err().contains("not say what to do instead"));
