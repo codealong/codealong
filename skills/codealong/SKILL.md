@@ -308,7 +308,8 @@ or Cursor.
   resumes), and Codealong's main window shows one Undo for the whole batch. Sessions that
   are working, waiting on their user, have an unread reply, are running a background command or a
   Codealong terminal, are listening to a meeting, or have unfinished helpers are kept as they are;
-  for your own session, use `codealong session done me --archive`.
+  for your own session, use `codealong session done me --archive`. Deleting a session (its
+  conversation gone for good) is your user's alone, in Codealong; the command never deletes one.
 - `codealong session seen me --note "<what it came to>"`, run as a turn's last step, says that
   turn needs nothing from your user: a loop's tick or a check that found nothing new, a watch
   with nothing to report. Once the turn ends it's idle rather than Your turn, shown with your

@@ -433,6 +433,12 @@ pub fn set_archived(codex_home: &Path, thread_id: &str, archived: bool) -> Resul
     call(codex_home, method, json!({ "threadId": thread_id })).map(|_| ())
 }
 
+/// Deletes a thread in Codex, archived or not: its rollout goes, from `archived_sessions` too
+/// (0.177.3, checked on a scratch `CODEX_HOME` on 2026-12-16).
+pub fn delete_thread(codex_home: &Path, thread_id: &str) -> Result<()> {
+    call(codex_home, "thread/delete", json!({ "threadId": thread_id })).map(|_| ())
+}
+
 /// Names a thread in Codex: a line in its thread index (`session_index.jsonl`) and the name in
 /// its state database, where the Codex app reads it. It refuses an archived thread ("no rollout
 /// found"; 0.158.0-alpha.2, checked on a scratch `CODEX_HOME`).

@@ -120,6 +120,14 @@ export async function sessionDone(key: string, stop: boolean, helpers: HelpersCh
   return serverCall('session_done', { key, stop, endHelpers: helpers.end, keepHelpers: helpers.keep, cleanUp });
 }
 
+/** Deletes a session for good, once you've said so (ui/DeleteSessionDialog.tsx): it ends as
+ *  Archive ends it, work under way stopped, and its conversation is deleted where its harness
+ *  keeps it. Only a session on this device, of a harness that can (harness.ts `DELETES`). */
+export async function sessionDelete(key: string): Promise<Done> {
+  if (!inTauri) return { done: true, message: '', at: null };
+  return serverCall('session_delete', { key, stop: true });
+}
+
 /** Archives or unarchives a session; Codex threads are archived in Codex itself. Returns the
  *  time of the board that shows it, as `markSeen` does. */
 export async function archiveSession(key: string, archived: boolean): Promise<number | null> {

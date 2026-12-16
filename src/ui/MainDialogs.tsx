@@ -24,6 +24,8 @@ import { BotDialog } from './BotDialog';
 import { closeBotDialog, useBotDialog } from '../botDialog';
 import { BotAttachDialog } from './BotAttach';
 import { BotDeleteDialog } from './BotDelete';
+import { DeleteSessionDialog } from './DeleteSessionDialog';
+import { closeSessionDelete, useSessionDelete } from '../sessionDelete';
 import { SettingsDialog } from './SettingsDialog';
 import { SetupDialog } from './SetupDialog';
 import { SnoozeDialog } from './SnoozeDialog';
@@ -51,6 +53,22 @@ export interface MainDialogsProps {
 
 /** The Bot dialog, where something asked for it (botDialog.ts `openBotDialog`), or the question
  *  whether to delete a bot (`openBotDelete`). */
+/** Delete… on a session (sessionDelete.ts): asked first, and what came of it said in a toast. */
+function SessionDeleteHost({ setToast }: { setToast: (message: string) => void }) {
+  const asked = useSessionDelete();
+  if (!asked) return null;
+  return (
+    <DeleteSessionDialog
+      session={asked}
+      onClose={closeSessionDelete}
+      onDone={(said) => {
+        closeSessionDelete();
+        setToast(said);
+      }}
+    />
+  );
+}
+
 export function BotDialogHost({ board, devices, now, setToast, onShowSchedule }: { board: Board | null; devices: DevicesView | null; now: number; setToast: (message: string) => void; onShowSchedule: (id: string) => void }) {
   const on = useBotDialog();
   if (!on || !board) return null;
@@ -149,6 +167,7 @@ export function MainDialogs(p: MainDialogsProps) {
       {mergingDialog}
       {helpersDialog}
       <BotDialogHost board={board} devices={devices} now={now} setToast={setToast} onShowSchedule={(id) => reveal.current({ kind: 'schedule', id })} />
+      <SessionDeleteHost setToast={setToast} />
       {scheduleEdit && board && <ScheduleDialog schedule={scheduleEdit} board={board} devices={devices} now={now} onClose={() => setScheduleEdit(null)} onSaved={setScheduleId} />}
       {boardEdit && <BoardDialog board={boardEdit.board} project={current} onSave={saveBoard} onClose={() => setBoardEdit(null)} {...ruleChoices} />}
       {columnEdit && <ColumnDialog column={columnEdit.column} onSave={saveColumn} onClose={() => setColumnEdit(null)} {...ruleChoices} />}

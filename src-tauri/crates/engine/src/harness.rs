@@ -1327,6 +1327,19 @@ pub trait Adapter: Sync {
         Ok(None)
     }
 
+    /// Whether Delete can remove a session of this harness for good (`delete`): its menu offers it
+    /// only where this says so (harness/caps.rs `HarnessCaps::deletes`).
+    fn deletes(&self) -> bool {
+        false
+    }
+
+    /// Deletes `s`'s conversation where the harness keeps it, so it's gone from the harness and
+    /// from Codealong's lists, which read it there (actions/done.rs `Leave::Delete`, once it has
+    /// ended and been archived). Says what went; an error where it can't, which Delete passes on.
+    fn delete(&self, _ctx: &Ctx, s: &Session) -> Result<String> {
+        bail!("{} keeps no way for another program to delete “{}”.", self.harness().word(), s.title)
+    }
+
     /// Whether this harness tracks archives natively (`archive` archives in the harness itself),
     /// so Codealong defers to the harness's own archive state unless Codealong archived it
     /// `only_here` (`ArchivedSession::only_here`).

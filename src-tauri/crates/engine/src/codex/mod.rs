@@ -1082,6 +1082,19 @@ impl crate::harness::Adapter for Codex {
         true
     }
 
+    fn deletes(&self) -> bool {
+        true
+    }
+
+    /// Deletes the thread in Codex (`appserver::delete_thread`), the Codex app's list with it. One
+    /// Codealong runs is let go of by codex-acp's own app-server first, as `archive` does; one the
+    /// Codex app or a terminal has loaded is refused, as its archive is.
+    fn delete(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<String> {
+        crate::acp::delete_held(&ctx.account.name, self.harness(), &s.id)?;
+        appserver::delete_thread(&ctx.account.home_path(), &s.id)?;
+        Ok("Codex's thread is deleted.".into())
+    }
+
     fn reader(&self, _wake: crate::harness::Wake) -> Box<dyn crate::harness::Reader> {
         Box::new(Reader::default())
     }

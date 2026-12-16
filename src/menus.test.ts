@@ -5,7 +5,7 @@ import { asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead } 
 import { getAccounts, moveSession, moveSessionTo, openInChrome, openUrl, resumeSession, scheduleOp, sendToSession, setPrPrimary, type Done, type MergeDone, NONE_CHOSEN } from './api';
 import type { MoveFollow } from './handoff';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
-import { CARRY_ON_LIMIT, carryOnIn, chordLetter, chordSigns, chorded, CHORDS, DONE_HOLD_MS, SESSION_CAN, SUGGESTION_CHORDS, suggestionChord, doneLabel, doneTitle, fileMenu, keptImageMenu, keyed, laneActions, laneMenu, lanesActions, lanesMenu, mergesWith, prMenu, prsActions, prsMenu, repoMenu, sessionActions, sessionMenu, sessionsActions, sessionsMenu, todoMenu, todoPanelMenu, todosMenu, toggleWaiting, TRY_AGAIN, linkMenu, unfinishedHelpers, helpersChosen, type CanPlace, type DoneHelpersAsk, type MergeDoneAsk, type SessionCan, type SessionsCan, type TodoEdit } from './menus';
+import { CARRY_ON_LIMIT, carryOnIn, deletable, chordLetter, chordSigns, chorded, CHORDS, DONE_HOLD_MS, SESSION_CAN, SUGGESTION_CHORDS, suggestionChord, doneLabel, doneTitle, fileMenu, keptImageMenu, keyed, laneActions, laneMenu, lanesActions, lanesMenu, mergesWith, prMenu, prsActions, prsMenu, repoMenu, sessionActions, sessionMenu, sessionsActions, sessionsMenu, todoMenu, todoPanelMenu, todosMenu, toggleWaiting, TRY_AGAIN, linkMenu, unfinishedHelpers, helpersChosen, type CanPlace, type DoneHelpersAsk, type MergeDoneAsk, type SessionCan, type SessionsCan, type TodoEdit } from './menus';
 import type { MergeForm } from './merge';
 import { openLabel } from './open';
 import { setPlatform } from './platform';
@@ -748,6 +748,7 @@ describe('what each window can do to a session', () => {
     selectFinished: ['main'],
     editBot: ['main'],
     deleteBot: ['main'],
+    deleteSession: ['main'],
     attachBot: ['main'],
     botSessions: ['main'],
   };
@@ -775,6 +776,7 @@ describe('what each window can do to a session', () => {
     rename: noop,
     editBot: noop,
     deleteBot: noop,
+    deleteSession: noop,
     attachBot: { bots: [], run: noop },
     botSessions: () => ({ past: [], show: noop }),
     worktrees: lanes,
@@ -822,7 +824,7 @@ describe('what each window can do to a session', () => {
     const plain = labels(sessionMenu(lane(), mine, base));
     const more = (menu: Menu) => labels(sessionMenu(lane(), mine, canOf(menu))).filter((l) => l !== '-' && !plain.includes(l));
     expect(Object.fromEntries(Object.entries(MENUS).map(([name, menu]) => [name, more(menu)]))).toEqual({
-      'the main window': ['New terminal', 'Open in its own window', 'Move to worktree ›', 'Add to todo ›', 'Add to board ›', 'Labels ›', 'Show finished helper', 'Rename…', 'Pin session', 'Pin to desktop', 'Merge #7 and done…', 'Select 2 finished'],
+      'the main window': ['New terminal', 'Open in its own window', 'Move to worktree ›', 'Add to todo ›', 'Add to board ›', 'Labels ›', 'Show finished helper', 'Rename…', 'Pin session', 'Pin to desktop', 'Merge #7 and done…', 'Select 2 finished', 'Delete…'],
       'the quick panel': ['Open in main window', 'Reply here', 'Move to worktree ›', 'Labels ›', 'Rename…', 'Pin to desktop'],
       'a pill on the bar': ['Fix login · api', 'Open in main window', 'Reply here', 'Rename…', 'Pin to desktop'],
       'a card on the desktop': ['Open in main window', 'Reply here', 'Rename…', 'Pin to desktop'],
@@ -1278,6 +1280,21 @@ describe('Merge and done', () => {
     }
     expect(failed).toEqual([null, 'Couldn’t merge #7: Head branch was modified. “Fix login” isn’t done.']);
     expect(said).toEqual([]);
+  });
+});
+
+describe('deletable', () => {
+  it('offers Delete… only for a session here whose harness can delete it for good', () => {
+    const here = lane();
+    expect(deletable(here, session({ harness: 'claude', surface: 'cli' }))).toBe(true);
+    expect(deletable(here, session({ harness: 'codex' }))).toBe(true);
+    // The Claude app keeps its own; another device's isn't this one's to delete; a harness with no
+    // way to delete one, none.
+    expect(deletable(here, session({ harness: 'claude', surface: 'app' }))).toBe(false);
+    expect(deletable(lane({ device: { short: 'mini', name: 'Mini' } as Lane['device'] }), session())).toBe(false);
+    expect(deletable(here, session({ harness: 'opencode' }))).toBe(false);
+    // A bot's own session goes as its bot does.
+    expect(deletable(here, session({ bot: { id: 'b1', name: 'triage', current: true } as Session['bot'] }))).toBe(false);
   });
 });
 

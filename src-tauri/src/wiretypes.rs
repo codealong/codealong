@@ -392,6 +392,7 @@ fn generate_harness() -> String {
          \x20 readonly edits: boolean;\n\
          \x20 readonly takesBetweenSteps: boolean;\n\
          \x20 readonly signsInElsewhere: boolean;\n\
+         \x20 readonly deletes: boolean;\n\
          \x20 readonly efforts: readonly { readonly id: string; readonly label: string }[];\n\
          }\n\n",
     );
@@ -412,7 +413,7 @@ fn generate_harness() -> String {
         };
         let efforts: Vec<String> = c.efforts.iter().map(|(id, label)| format!("{{ id: {}, label: {} }}", literal(id), literal(label))).collect();
         out.push_str(&format!(
-            "  {}: {{ id: {}, word: {}, app: {}, account: {}, rename: '{}', nameKept: {}, movesAccounts: {}, movesFolders: {}, freshSide: {}, draws: '{}', edits: {}, takesBetweenSteps: {}, signsInElsewhere: {}, efforts: [{}] }},\n",
+            "  {}: {{ id: {}, word: {}, app: {}, account: {}, rename: '{}', nameKept: {}, movesAccounts: {}, movesFolders: {}, freshSide: {}, draws: '{}', edits: {}, takesBetweenSteps: {}, signsInElsewhere: {}, deletes: {}, efforts: [{}] }},\n",
             c.id,
             literal(c.id),
             literal(c.word),
@@ -427,6 +428,7 @@ fn generate_harness() -> String {
             c.edits,
             c.takes_between_steps,
             c.signs_in_elsewhere,
+            c.deletes,
             efforts.join(", "),
         ));
     }

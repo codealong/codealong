@@ -151,7 +151,9 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
 - Side conversations, as Codex's `/side` makes them (0.157.1): `codex/side.rs` (`SideThread`,
   `last_turn`). Not there: without `excludeTurns` the fork is refused ("ephemeral paginated
   thread/fork requires `excludeTurns: true`"); `thread/start {ephemeral: true}` runs turns with
-  nothing written too, and `thread/delete {threadId}` removes a thread and its rollout; a
+  nothing written too, and `thread/delete {threadId}` removes a thread and its rollout, archived
+  or not (0.177.3, on a scratch `CODEX_HOME` 2026-12-16: Delete, `codex/appserver.rs`
+  `delete_thread`); a
   `turn_context` line also names the turn's `effort`, and its `sandbox_policy` its roots. Codex's
   own `/side` injects a "Side conversation boundary" user message, gives its copy the thread's
   permissions too, and tells it to change nothing unless asked. Its terminal won't `/fork` while

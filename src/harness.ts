@@ -123,6 +123,9 @@ export function editsHeld(harness: Harness | null): string {
  *  `supports_move_folder`). */
 export const MOVES_FOLDERS: readonly Harness[] = HARNESS_IDS.filter((h) => HARNESS_CAPS[h].movesFolders);
 
+/** The harnesses whose sessions Delete can remove for good (`Adapter::deletes`). */
+export const DELETES: readonly Harness[] = HARNESS_IDS.filter((h) => HARNESS_CAPS[h].deletes);
+
 /** Where a harness keeps a name given here, in a few words for the rename box. */
 export const NAME_KEPT: Record<Harness, string> = mapCaps((c) => c.nameKept);
 

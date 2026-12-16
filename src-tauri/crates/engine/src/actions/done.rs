@@ -18,6 +18,10 @@ pub(super) enum Leave {
     /// Archive: the worktree made for it goes now, where nothing in it would be lost, as Clean up
     /// worktree… does, and the session is Archived at once.
     Archive,
+    /// Delete: as Archive, and then its conversation goes too, where its harness keeps it
+    /// (`Adapter::delete`), so nothing of it is left to list or resume. Only from a window here,
+    /// once you've said so (actions.rs `DELETE`).
+    Delete,
 }
 
 impl Leave {
@@ -37,7 +41,7 @@ impl Leave {
     fn archived(self, engine: &Handle, keys: Vec<String>) -> Option<i64> {
         match self {
             Leave::Done => engine.mark_done(keys),
-            Leave::Archive => None,
+            Leave::Archive | Leave::Delete => None,
         }
     }
 
@@ -45,9 +49,27 @@ impl Leave {
     fn what(self) -> crate::dismissed::What {
         match self {
             Leave::Done => crate::dismissed::What::Done,
-            Leave::Archive => crate::dismissed::What::Archive,
+            Leave::Archive | Leave::Delete => crate::dismissed::What::Archive,
         }
     }
+
+    /// Delete's last step, once the session has ended and been archived: its conversation goes
+    /// where its harness keeps it. What to say of it, and whether it stayed; None for the others.
+    fn delete_conversation(self, account: &config::AccountCfg, s: &crate::model::Session) -> Option<(String, bool)> {
+        (self == Leave::Delete).then(|| match harness::adapter(s.harness).delete(&harness::Ctx { account }, s) {
+            Ok(said) => (said, false),
+            Err(e) => (format!("Its conversation stays: {}", words(e)), true),
+        })
+    }
+}
+
+/// Delete, from its menu in a window here once you've said so: it ends as Archive ends it, the
+/// worktree made for it removed where nothing in it would be lost, and then its conversation is
+/// deleted where its harness keeps it (`Leave::Delete`). Work under way is stopped, as you were
+/// told. Says what happened, as `done` does.
+pub(super) fn delete(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Done = c.read()?;
+    finish(engine, c, c.session()?, Leave::Delete, p.stop, Helpers::Sort(Chosen { end: &p.end_helpers, keep: &p.keep_helpers }), None)
 }
 
 /// Done with it, from its menu, its key or the strip: it ends as far as Codealong can end it
@@ -163,9 +185,13 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, leave: Leave, stop: b
     if let Some(hint) = hint {
         message = format!("{message} {hint}.");
     }
+    let deleted = leave.delete_conversation(&account, s);
+    if let Some((words, _)) = &deleted {
+        message = format!("{message} {words}");
+    }
     // Helpers made yours are worth saying where the session leaving its list says the rest: a
     // window that couldn't ask what becomes of them says it.
-    let noted = note.is_some() || hint.is_some() || archived.kept.is_some() || worktree.is_some_and(|(_, noted)| noted) || helped.noted;
+    let noted = note.is_some() || hint.is_some() || archived.kept.is_some() || worktree.is_some_and(|(_, noted)| noted) || helped.noted || deleted.is_some_and(|(_, stayed)| stayed);
     let mut answer = to_value(api::Done { done: true, message, noted })?;
     answer["at"] = shown_at(c, at);
     Ok(answer)
@@ -184,6 +210,8 @@ pub(super) fn finished_words(leave: Leave, title: &str, ended: Option<&str>, by:
         }
         (Leave::Archive, Some(what)) => format!("Archived “{title}”: {what}."),
         (Leave::Archive, None) => format!("Archived “{title}”."),
+        (Leave::Delete, Some(what)) => format!("Deleted “{title}”: {what}."),
+        (Leave::Delete, None) => format!("Deleted “{title}”."),
     }
 }
 
@@ -650,6 +678,7 @@ mod tests {
         assert!(Leave::Done.keeps(&three));
         assert!(!Leave::Done.keeps(&none), "kept no days, Mark as done cleans up at once too");
         assert!(!Leave::Archive.keeps(&three));
+        assert!(!Leave::Delete.keeps(&three));
         // A window's Archive asks for it; an older build's request, or the command's, is Mark as done.
         assert_eq!(Leave::asked(&params::Done { clean_up: true, ..Default::default() }), Leave::Archive);
         assert_eq!(Leave::asked(&params::Done::default()), Leave::Done);
@@ -675,5 +704,6 @@ mod tests {
         assert_eq!(finished_words(Leave::Done, "Fix", None, Some("Lead")), "“Lead” marked “Fix” done: it's archived.");
         assert_eq!(finished_words(Leave::Archive, "Fix", Some("its terminal is closed"), None), "Archived “Fix”: its terminal is closed.");
         assert_eq!(finished_words(Leave::Archive, "Fix", None, None), "Archived “Fix”.");
+        assert_eq!(finished_words(Leave::Delete, "Fix", Some("its terminal is closed"), None), "Deleted “Fix”: its terminal is closed.");
     }
 }

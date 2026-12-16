@@ -145,7 +145,7 @@ too. Sessions are pinned here, with ⌃⌘P or the right-click menu, and their p
 Done & Archived reads none of its sessions until it's opened or the list searched (its heading counts
 them all, your other Macs' too); then it loads them 50 at a time, this Mac's and the others' together,
 with Show more at its foot for the next, and Retry where a read failed. The Done ones (see
-[Archive, close and mark as done](#archive-close-and-mark-as-done)) are listed first, with a check
+[Archive, close, mark as done and delete](#archive-close-mark-as-done-and-delete)) are listed first, with a check
 where the Archived ones have the archive box, and a chip saying how long what was made for them is kept (`2d`), or
 Kept once that's past and something still keeps their worktree, which its tooltip names. Day headings in Started sort are plain dividers and don't fold. Searching temporarily opens folded active sections so matches aren't hidden, and jumping to a session or worktree opens its section.
 
@@ -214,7 +214,7 @@ in All projects with every project's. Chats you start without a folder in the Cl
 or outside a project in the Codex app, are one worktree for each app, Claude app chats and Codex
 chats.
 
-#### Archive, close and mark as done
+#### Archive, close, mark as done and delete
 
 A session you've finished with is Done or Archived. Mark as done keeps what was made for it a while,
 so it can come back whole: it's Done. Archive cleans that up at once: it's Archived. Both end it the
@@ -244,6 +244,16 @@ archived. It stays listed on the PRs it worked on (see *PRs*), and wherever an a
 shows, its status glyph is an archive box, unless it's still at work, waiting on you or failed. It closes nothing that would take more than the session with it: a terminal that shows
 other sessions too stays open, and a session in the Claude or Codex app is only archived, since the
 app has no way for another program to close it.
+
+**Delete…**, at the foot of a session's right-click menu, removes it for good. It asks first, saying
+what goes, and then ends the session as Archive does (stopping what it's doing, and removing the
+worktree made for it unless something in it would be lost), and deletes its conversation where its
+harness keeps it: Claude Code's transcript, its subagents' logs and saved tool output, and what it
+keeps for `/rewind` and its shell, by the session's id; a Codex thread, through Codex, so the Codex
+app no longer lists it either. Nothing of it is left to list, search or resume, and there's no Undo.
+It's offered for sessions of Claude Code and Codex on this Mac, not for one in the Claude app, which
+keeps its own, nor for a bot's or an orchestrator's own session; and only from a window, never from
+the `codealong` command, so an agent can't delete one.
 
 The worktree made for a session (a Claude Code background job's, one Claude Code made for it with
 `--worktree` or EnterWorktree, or one Codealong created under `.codealong/worktrees/` — see *New
@@ -6605,7 +6615,7 @@ background job is stopped, and a Claude Code or Antigravity session Codealong ru
 process for it closed (Closes its session). Nothing closes by itself, and the conversation stays and
 resumes. With **Also archive them** (remembered), each is marked seen and archived too, as Mark as
 done does: it's Done, the worktree made for one that closed kept for its days before it goes (see
-[Archive, close and mark as done](#archive-close-and-mark-as-done)), and the sessions Codealong can't close (in the Claude or Codex app, or a Codex session
+[Archive, close, mark as done and delete](#archive-close-mark-as-done-and-delete)), and the sessions Codealong can't close (in the Claude or Codex app, or a Codex session
 Codealong runs) are listed to be archived only, staying open where they are. `codealong sessions
 close-idle --dry-run [--archive]` lists the same from the command line.
 
