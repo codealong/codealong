@@ -1,0 +1,43 @@
+// @fixture-run: PREVIEW_INIT=scripts/preview/team-sessions-init.js PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/team-sessions-check.js
+(async function () {
+  function pick(word) { all('.ca-session-people button').find(function (b) {return b.textContent === word;}).click(); }
+  function rows(n) { return waitFor(function () {return all('.ca-shared-row').length === n;}); }
+  await rows(2);
+  check('all projects starts with local and shared sessions', !!q('.ca-lane:not(.ca-shared-row)') && q('.ca-session-people button[aria-pressed=true]').textContent === 'All');
+  pick('Mine'); await rows(0);
+  check('mine keeps local sessions', !!q('.ca-lane'));
+  pick('All'); await rows(2);
+  pick('Sam'); await rows(1);
+  check('one person hides private rows', !q('.ca-lane:not(.ca-shared-row)') && q('.ca-shared-row').textContent.includes('account setup'));
+  pick('Maya'); await rows(2);
+  pick('Maya'); await rows(1);
+  check('filtering reads no transcripts', window.teamReads.length === 0);
+  q('.ca-shared-row button').click();
+  await waitFor('.ca-team-transcript');
+  check('opens from the publishing computer in the right team', window.teamReads[0].project === 'Kestrel' && window.teamReads[0].member === 'laptop');
+  var box = await waitFor('.ca-team-compose textarea');
+  box.focus();
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(box,'Can you review @sa');
+  box.dispatchEvent(new Event('input',{bubbles:true}));
+  box.dispatchEvent(new KeyboardEvent('keyup',{key:'a',bubbles:true}));
+  (await waitFor('.ca-mention-options button')).click();
+  await waitFor(function () { return box.value.trim() === 'Can you review @Sam'; });
+  check('completion uses the person', box.value.trim() === 'Can you review @Sam');
+  q('.ca-team-compose [aria-label=Send]').click();
+  var sent = await waitFor(function () { return window.teamPosts.find(function (w) {return w.change.kind === 'post';}); });
+  check('discussion targets that publisher and mentions the person', sent.change.post.topic.owner === 'laptop' && sent.change.post.mention.join() === 'sam');
+  all('.ca-side .ca-nav').find(function (b) {return b.querySelector('.ca-nav-label')?.textContent === 'Sessions';}).click();
+  await rows(1);
+  pick('All');
+  await rows(2);
+  var prompt = await waitFor('.ca-composer-field textarea');
+  prompt.focus();
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(prompt,'@Maya look at this');
+  prompt.dispatchEvent(new Event('input',{bubbles:true}));
+  var share = await waitFor(function () { return all('.ca-composer button').find(function (b) {return b.textContent.includes('Draft in team discussion');}); });
+  check('typing in the agent prompt posts nothing', window.teamPosts.length === 1);
+  share.click();
+  await waitFor(function () {return q('.ca-team-compose textarea')?.value === '@Maya look at this';});
+  check('sharing stages a separate draft for review', window.teamPosts.length === 1 && q('.ca-team-head').textContent.includes('Northwind'));
+  done();
+})().catch(stopped);

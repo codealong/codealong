@@ -40,6 +40,7 @@ import { BoardEmpty } from './BoardEmpty';
 import { CanvasHost } from './CanvasHost';
 import type { GroupActs } from './Groups';
 import { KanbanView } from './KanbanView';
+import { PeopleFilter, TeammateRows } from './TeamSessions';
 import { TodoScope } from './ProjectTeam';
 import { byWords, ListBar, ListFind, ListTools, rowsSetting, ViewMenu, viewSetting } from './ListBar';
 import type { Drill } from './MainPanel';
@@ -424,6 +425,7 @@ export function MainBoardList(p: MainBoardListProps) {
           {(view === 'kanban' || view === 'canvas') && shownBoard && <BoardPanelToggle open={!boardPanelHidden} onToggle={() => setBoardPanelHidden((h) => !h)} />}
         </ListBar>
       )}
+      {view === 'sessions' && !loading && <PeopleFilter team={lists.teammates} />}
       <div className="ca-board-body">
         {devices?.asks.map((a) => (
           <div key={a.key} className="ca-device-banner" role="alert">
@@ -457,7 +459,9 @@ export function MainBoardList(p: MainBoardListProps) {
               ? `No sessions in ${current} match “${query}”${textSearchBuilding ? ' yet: Codealong is still reading what recent sessions said' : ''}.`
               : bayFilter.length > 0 || facetsOn(facets, view).length > 0
                 ? 'No sessions here right now.'
-                : cutoff > 0
+                : !lists.teammates.mine
+                  ? 'No shared sessions available for these people and filters.'
+                  : cutoff > 0
                   ? `No sessions ${AGES.find((a) => a.id === age)?.title.toLowerCase()}.`
                   : 'No sessions in the last 14 days.'}
           </div>
@@ -665,7 +669,8 @@ export function MainBoardList(p: MainBoardListProps) {
                 onContextMenu={(r) => (picks.prs.keys.has(r.key) ? picks.prs.menu() : prMenu(r))}
               />
             )}
-            {view === 'sessions' && (
+            {view === 'sessions' && <TeammateRows team={lists.teammates} now={now} key={current} />}
+            {view === 'sessions' && lists.teammates.mine && (
               <SessionsView
                 orchestrators={leadListed}
                 searching={!!query}

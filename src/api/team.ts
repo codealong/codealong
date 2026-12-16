@@ -14,6 +14,10 @@ export function teamCounts() {
   return serverCall('team_counts');
 }
 
+export function teamSessions(project: string | null) {
+  return serverCall('team_sessions', { project });
+}
+
 export function teamView(project: string, room: string | null, presence: TeamPresence | null) {
   return serverCall('team_view', { project, room, presence });
 }

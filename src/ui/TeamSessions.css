@@ -1,0 +1,9 @@
+.ca-session-people { flex: none; display: flex; gap: var(--space-1); align-items: center; padding: var(--space-2) var(--space-3); overflow-x: auto; color: var(--ink-3); border-bottom: 1px solid var(--line); }
+.ca-session-people > * { flex: none; }
+.ca-session-people button { border: 0; border-radius: var(--radius-sm); background: transparent; padding: var(--space-1) var(--space-2); color: var(--ink-2); font: var(--type-meta); cursor: pointer; }
+.ca-session-people button:hover { background: var(--surface-hover); }
+.ca-session-people button[aria-pressed=true] { color: var(--ink); background: var(--surface-selected); }
+.ca-lane.ca-shared-row { display: block; }
+.ca-shared-row button { display: flex; width: 100%; align-items: center; text-align: left; cursor: pointer; gap: var(--space-3); background: none; border: none; padding: var(--space-2) var(--space-3); font: var(--type-meta); color: var(--ink-3); }
+.ca-shared-text { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: var(--space-1); color: var(--ink); }
+.ca-shared-text strong { font: var(--type-label); color: var(--ink-2); }

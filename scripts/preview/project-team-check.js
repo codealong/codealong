@@ -17,11 +17,12 @@
   await waitFor('.ca-team-detail textarea');
   check('replies in the thread panel', q('.ca-team-detail').textContent.includes('add a test'));
   var reply = q('.ca-team-detail textarea');
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(reply, 'Thanks!');
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(reply, 'Thanks! @sam');
   reply.dispatchEvent(new Event('input', {bubbles: true}));
   await waitFor(function () { return !q('.ca-team-detail [aria-label="Send"]').disabled; });
   q('.ca-team-detail [aria-label="Send"]').click();
   await waitFor(function () { return q('.ca-team-detail .ca-team-messages').textContent.includes('Thanks!'); });
+  check('inline name mentions the person once, including their linked computer', window.teamFixture.messages.at(-1).post.mention.join() === 'two');
   check('reply stays in thread', window.teamFixture.messages.at(-1).post.reply === 'question' && !q('.ca-team-main .ca-team-messages').textContent.includes('Thanks!'));
   q('.ca-team-detail .ca-team-attachment').click();
   await waitFor('.ca-team-detail .ca-team-transcript');

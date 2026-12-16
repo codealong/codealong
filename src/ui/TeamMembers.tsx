@@ -20,18 +20,23 @@ function IncludeComputers({checked, disabled, onChange}: {checked: boolean; disa
 export function JoinTeam({ project, change, busy }: Pick<Props, 'project' | 'change' | 'busy'>) {
   const [mode, setMode] = useState<'create' | 'join'>('create');
   const [include, setInclude] = useState(true);
+  const [sessions, setSessions] = useState(true);
   const [replicate, setReplicate] = useState(true);
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   return <form className="ca-team-page ca-team-start" onSubmit={(e) => {
     e.preventDefault();
-    void change(mode === 'join' ? { kind: 'join', name, code, computers: include } : { kind: replicate ? 'createReplicated' : 'create', name, computers: include });
+    void change(mode === 'join' ? { kind: 'join', name, code, sessions, computers: include } : { kind: replicate ? 'createReplicated' : 'create', name, sessions, computers: include });
   }}>
     <h3>{project}</h3><h2>{mode === 'join' ? 'Join a project team' : 'Start a project team'}</h2>
-    <p>Bring channels, private messages and shared sessions together in {project}. Your sessions stay private until you share them.</p>
+    <p>Bring channels, private messages and shared sessions together in {project}.</p>
     <Seg label="Set up a team" options={[{ id: 'create', label: 'Start a team' }, { id: 'join', label: 'Join with a code' }]} value={mode} onPick={setMode} />
     <p>Replacing a computer? Restore your identity in Settings › Devices before joining.</p>
     <label>Your name<input autoComplete="off" required value={name} onChange={(e) => setName(e.target.value)} /></label>
+    <div>
+      <label><CheckBox checked={sessions} disabled={busy} onChange={setSessions} />Share project sessions from this Mac</label>
+      <p>Everyone on this team can see activity and titles in the current repositories and open earlier and future prompts and replies while you’re online. Text may contain secrets. Members can keep copies. Tool output and personal todos stay private.</p>
+    </div>
     <IncludeComputers checked={include} disabled={busy} onChange={setInclude} />
     {mode === 'join' ? <>
       <label>Invitation code<input autoComplete="off" spellCheck={false} required value={code} onChange={(e) => setCode(e.target.value)} /></label>
@@ -61,6 +66,8 @@ function Publish({ project, view: v, change, busy }: Props) {
   return <div className="ca-team-group">
     <h2>Share from this Mac · {v.options.activity ? 'On' : 'Off'}</h2>
     <p>Everyone in this project can see shared work, including future activity in the repositories you approve.</p>
+    {(!opts.activity || !opts.titles || !opts.conversations) && <Button size="sm" disabled={checking || busy}
+      onClick={() => { setPreview(undefined); setOpts({...opts, activity: true, titles: true, conversations: true}); }}>Select all session sharing options</Button>}
     {option('activity', 'Repositories, branches, PR checks and session status')}
     {opts.activity && <>
       {option('titles', 'Session titles')}

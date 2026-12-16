@@ -92,7 +92,13 @@ These are other people. Keep their connections on the separate project keychain 
 `codealong/project/1` endpoint. Only `peer/src/sharing.rs` messages go over it. No personal
 device links, phone privileges or actions. `sharing.rs` cuts a fresh publication from approved
 repos on the local board. Its salt, project id and membership live in `project-sharing.json`
-through store.rs. Only the creator orders posts in original `cap1` teams. They require a
+through store.rs. The new-team form sends an explicit sessions choice for this computer,
+including earlier prompt and reply text. An absent choice from an older client and automatic
+enrollment both leave publication off. Keep the Sessions index on the same presence lease,
+membership checks and offline snapshots as Shared work. A person filters the index, but
+opening a discussion always uses the original project, room, publisher and session id.
+
+Only the creator orders posts in original `cap1` teams. They require a
 live host for membership refresh. Opt-in `cap2` teams exchange signed public data between
 members (`sharing/history.rs` and `sharing/network/mesh.rs`). Enroll needs the creator.
 Apply its signed membership first. Each grant has a fresh hash chain, and a closed grant

@@ -7372,7 +7372,7 @@ reviewsFirst?: boolean | null,
  */
 suggests: RepoCfg, };
 
-export type TeamChange = { "kind": "todo", id: string | null, edit: TeamTodoEdit, } | { "kind": "create", name: string, computers?: boolean, } | { "kind": "createReplicated", name: string, computers?: boolean, } | { "kind": "join", name: string, code: string, computers?: boolean, } | { "kind": "includeComputers", enabled: boolean, } | { "kind": "allowComputers", id: string, } | { "kind": "invite", comment: boolean, } | { "kind": "invitePerson", comment: boolean, source: string, alias: string, } | { "kind": "directAll", person: string, recipients: { [key in string]: string }, post: TeamPost, } | { "kind": "requestIdentity", owner: string, } | { "kind": "confirmIdentity", device: string, code: string, } | { "kind": "unlinkIdentity", device: string, } | { "kind": "direct", person: string, post: TeamPost, } | { "kind": "admit", id: string, allow: boolean, computers?: boolean, } | { "kind": "remove", id: string, } | { "kind": "role", id: string, comment: boolean, } | { "kind": "publish", options: PublishOptions, scope: string, } | { "kind": "channel", name: string, } | { "kind": "post", post: TeamPost, } | { "kind": "seen", ids: Array<string>, } | { "kind": "leave" };
+export type TeamChange = { "kind": "todo", id: string | null, edit: TeamTodoEdit, mention?: Array<string>, } | { "kind": "create", name: string, computers?: boolean, sessions?: boolean, } | { "kind": "createReplicated", name: string, computers?: boolean, sessions?: boolean, } | { "kind": "join", name: string, code: string, computers?: boolean, sessions?: boolean, } | { "kind": "includeComputers", enabled: boolean, } | { "kind": "allowComputers", id: string, } | { "kind": "invite", comment: boolean, } | { "kind": "invitePerson", comment: boolean, source: string, alias: string, } | { "kind": "directAll", person: string, recipients: { [key in string]: string }, post: TeamPost, } | { "kind": "requestIdentity", owner: string, } | { "kind": "confirmIdentity", device: string, code: string, } | { "kind": "unlinkIdentity", device: string, } | { "kind": "direct", person: string, post: TeamPost, } | { "kind": "admit", id: string, allow: boolean, computers?: boolean, } | { "kind": "remove", id: string, } | { "kind": "role", id: string, comment: boolean, } | { "kind": "publish", options: PublishOptions, scope: string, } | { "kind": "channel", name: string, } | { "kind": "post", post: TeamPost, } | { "kind": "seen", ids: Array<string>, } | { "kind": "leave" };
 
 export type TeamContact = { project: string, name: string, source: string, alias: string, };
 
@@ -7414,6 +7414,8 @@ export type TeamMessage = { id: string, author: string, at: number, post: TeamPo
 export type TeamPost = { topic: TeamTopic, body: string, anchor: string | null, reply: string | null, mention: Array<string>, link: TeamTopic | null, action: PostAction, };
 
 export type TeamPresence = { looking: TeamTopic | null, typing: boolean, };
+
+export type TeamSessions = { project: string, room: string, owner: string, person: string, name: string, offline: boolean, worktrees: Array<SharedWorktree>, };
 
 export type TeamTodo = { id: string, title: string, description: string, status: TeamTodoStatus, assignee: string | null, author: string, at: number, versions: { [key in string]: string }, activity: Array<TeamTodoEvent>, };
 

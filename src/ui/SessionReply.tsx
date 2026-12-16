@@ -23,6 +23,7 @@ import { noteDraftTaken } from '../typingTrace';
 import { asideable, seenable, stoppable } from '../lanes';
 import { beingRead, notAsked, shownSide, showSides, startingSide, useAside, usePopped, useSideAnswer, useSideRunning } from '../side';
 import { COMMANDS, commandWords, slashCommand, slashMatches } from '../slash';
+import { usePromptMentions } from './ProjectTeam';
 import { completed, matching, mentionsIn, sessionSkills, skillNamed, typedAt, writtenFor } from '../skills';
 import { rememberResumed, resumeChoice, resumedIn, resumeIn, withResumePlace, type ResumePicks } from '../start';
 import { switchPlacesFor } from '../switchPlace';
@@ -73,6 +74,7 @@ type DeviceBadgeTag = Pick<DeviceTag, 'name' | 'color' | 'online' | 'lastSeen'>;
 
 interface ComposerProps {
   session: Session;
+  project?: string;
   terminal: string;
   /** The device it runs on, when that's another of yours: said beside its account, which is that
    *  device's, so a message isn't sent thinking it goes to this one. */
@@ -223,7 +225,7 @@ function useStopControl(s: Session, aside: boolean, setNote: (n: Note | null) =>
   return { sideRun, canStop, stopping, stop, stopsAgain, setEscaped };
 }
 
-function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false, waiting, onSending, onSent, onFailed, onNext, onAsked, keyed = false, onAllow, onDeny, onDenySaying, asked = false, runIn, runsUnder = false, sayKeys = false, moves, onMove, above }: ComposerProps) {
+function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside = false, waiting, onSending, onSent, onFailed, onNext, onAsked, keyed = false, onAllow, onDeny, onDenySaying, asked = false, runIn, runsUnder = false, sayKeys = false, moves, onMove, above }: ComposerProps) {
   // A side conversation shows above the box, in this window and every other, so the box is its.
   const aside = useAside(s.key) || onlyAside;
   // Out in a window of its own, where what's asked of it here shows.
@@ -426,6 +428,7 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
   // Where the caret is, for the `/name` being typed there; moved as the text is typed, the
   // caret moved, or a name finished.
   const [caret, setCaret] = useState(0);
+  const team = usePromptMentions(aside ? undefined : project, s.key, text, setText);
   const mention = typedAt(text, Math.min(caret, text.length));
   // The session's skills, read once a slash is typed (its worktree's and its account's, on the
   // device it runs on).
@@ -822,6 +825,8 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
     <div ref={root} className={cx('ca-composer', aside && 'is-aside')}>
       {listing && <SlashList options={options} active={at} onPick={complete} onHover={setPicked} />}
       {!aside && !listing && above}
+      {team.menu}
+      {team.share}
       {suggested && (
         <SuggestedReplies
           ref={suggestionList}
@@ -858,14 +863,15 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
             setEscaped(false);
             if (note && !note.error) setNote(null);
           }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-          onBlur={() => setEscaped(false)}
+          onSelect={(e) => { setCaret(e.currentTarget.selectionStart); team.onSelect(e); }}
+          onBlur={() => { setEscaped(false); team.close(); }}
           onKeyDown={(e) => {
             // ⏎ ends a press whose words are this box's (talk.ts `enterEndsTalk`).
             if (e.key === 'Enter' && enterEndsTalk(e.currentTarget, e.nativeEvent.isComposing, (err) => setNote({ text: errorText(err), error: true }))) {
               e.preventDefault();
               return;
             }
+            if (team.onKeyDown(e)) return;
             // The list's keys come first while it's up: the arrows choose, ⇥ finishes the name,
             // and so does ⏎ unless the name is already whole, which sends it as ⏎ does. Escape
             // puts the list away, and stops nothing.
@@ -1109,6 +1115,7 @@ export function TalkButton({ box, onFailed }: { box: RefObject<HTMLTextAreaEleme
 
 export interface ReplyProps {
   session: Session;
+  project?: string;
   terminal: string;
   /** The device the session runs on, when that's another of yours. */
   device?: DeviceBadgeTag | null;
@@ -1160,7 +1167,7 @@ export function SideReply({ session, terminal, inWindow }: { session: Session; t
 /** The bottom of a session's panel: what it waits on you for, if anything, its side conversation
  *  while it has one, and the box that sends it a message. The box is the same one throughout, so
  *  it keeps what's in it as the session starts and stops waiting. */
-export function Reply({ session, terminal, device, runIn, runsUnder, onOpen, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onNext, onAsked, sayKeys, moves, onMove, onFollowMove, above, docked }: ReplyProps) {
+export function Reply({ session, project, terminal, device, runIn, runsUnder, onOpen, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onNext, onAsked, sayKeys, moves, onMove, onFollowMove, above, docked }: ReplyProps) {
   const waiting = !takesReply(session);
   // What the box's ⌘⏎ and ⌘⌫ do, once there's a call to answer here.
   const [call, setCall] = useState<CallKeys | null>(null);
@@ -1172,7 +1179,7 @@ export function Reply({ session, terminal, device, runIn, runsUnder, onOpen, aut
       {waiting && <Approval key={`wait:${session.key}`} session={session} terminal={terminal} deviceName={device?.name} onOpen={onOpen} onAnswered={onAnswered} keys={keys} onKeys={takeKeys} onNext={onNext} onFollowMove={onFollowMove} />}
       {docked}
       <SideStrip key={`side:${session.key}`} sideKey={session.key} words={SESSION_SIDES} />
-      <Composer key={`box:${session.key}`} session={session} terminal={terminal} autoFocus={autoFocus} waiting={boxAnswers(session)} onSending={onSending} onSent={onSent} onFailed={onFailed} onNext={onNext} onAsked={onAsked} keyed={keys} onAllow={callKeys?.allow} onDeny={callKeys?.deny} onDenySaying={callKeys?.denySaying} asked={callKeys?.asked} runIn={runIn} runsUnder={runsUnder} sayKeys={sayKeys} moves={moves} onMove={onMove} above={above} machine={device} />
+      <Composer key={`box:${session.key}`} project={project} session={session} terminal={terminal} autoFocus={autoFocus} waiting={boxAnswers(session)} onSending={onSending} onSent={onSent} onFailed={onFailed} onNext={onNext} onAsked={onAsked} keyed={keys} onAllow={callKeys?.allow} onDeny={callKeys?.deny} onDenySaying={callKeys?.denySaying} asked={callKeys?.asked} runIn={runIn} runsUnder={runsUnder} sayKeys={sayKeys} moves={moves} onMove={onMove} above={above} machine={device} />
     </>
   );
 }

@@ -14,7 +14,7 @@ import { ALL_PROJECTS, hasWords, inProject, queryWords, saidLine, type SaidLine 
 import { isOpen, type TodoItem } from './todos';
 import { primaryHere } from './prStatus';
 import { scheduleProject } from './schedules';
-import type { Board, BotItem, DevicesView, HarnessSchedule, Label, Lane, PrItem, PrSession, ProjectSummary, ScheduleItem, Session, TextHit, Todo } from './types';
+import type { Board, BotItem, DevicesView, HarnessSchedule, Label, Lane, PrItem, PrSession, ProjectSummary, ScheduleItem, Session, SharedSession, SharedWorktree, TeamSessions, TextHit, Todo } from './types';
 import type { ActionCounts } from './ui/ProjectSwitcher';
 import { prIsOpen, prPlaces, type PrRowItem, prSessionsNow, reviewSnoozed } from './ui/PrsView';
 import { helpersUnder, recentlyDone, type SessionItem, type StartedPlace } from './ui/SessionsView';
@@ -996,4 +996,47 @@ export function projectActions(lanes: Lane[], projects: { name: string }[], cuto
 /** How many sessions need you, or are working, on each device, for the sidebar's devices. */
 export function deviceCountsOf(lanes: Lane[], devices: { short: string }[], count: (lanes: Lane[], short: string | null) => number): Map<string | null, number> {
   return new Map<string | null, number>([null, ...devices.map((d) => d.short)].map((m) => [m, count(lanes, m)]));
+}
+
+// A shared row has no local session key, account, commands or waiting action.
+// Retain the publishing endpoint, even when several belong to one person.
+export interface TeammateSession {
+  key: string;
+  publisher: TeamSessions;
+  lane: SharedWorktree;
+  session: SharedSession;
+}
+
+function sharedFilter({ session, lane: {pr} }: TeammateSession, f: Filter) {
+  if (f === 'review') return !!pr && pr.state !== 'closed' && pr.state !== 'merged';
+  if (f === 'merged') return pr?.state === 'merged';
+  if (f === 'work') return !!pr && pr.state !== 'closed' && pr.state !== 'merged' && (pr.failed > 0 || pr.state === 'changes');
+  return (AGENT_BAY[session.status] ?? 'idle') === f;
+}
+
+export function teamSessionList(feeds: TeamSessions[], chosen: string[], query: string, cutoff: number, filters: readonly Filter[], personalOnly: boolean) {
+  const people = new Map(feeds.map((f) => [f.person, f.name]));
+  const picked = chosen.filter((id) => id === 'mine' || people.has(id));
+  const mine = !picked.length || picked.includes('mine');
+  const found = new Map<string, TeammateSession>();
+  for (const publisher of feeds) {
+    const {person, name, project, room, owner} = publisher;
+    if (personalOnly || (picked.length && !picked.includes(person))) continue;
+    for (const lane of publisher.worktrees) {
+      for (const session of lane.sessions) {
+        if (session.at < cutoff) continue;
+        const key = JSON.stringify([room, owner, session.id]);
+        const row = {key, publisher, lane, session};
+        if (filters.length && !filters.some((f) => sharedFilter(row, f))) continue;
+        if (query && !described([name, project, lane.repo, lane.branch ?? '', lane.pr ? '#' + lane.pr.number : '', session.title ?? ''], query)) continue;
+        if (!found.has(key)) found.set(key, row);
+      }
+    }
+  }
+  return {mine, picked, people, rows: [...found.values()].sort((a, b) => b.session.at - a.session.at || a.key.localeCompare(b.key))};
+}
+
+export function toggleSessionPerson(picked: string[], id: string) {
+  if (id === 'all') return [];
+  return picked.includes(id) ? picked.filter((p) => p !== id) : [...picked, id];
 }

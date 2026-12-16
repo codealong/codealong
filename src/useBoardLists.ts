@@ -2,6 +2,7 @@
 // boardKanban.ts: keeps each list memoized until its own inputs change, so rows and memos
 // downstream see stable arrays between board pushes.
 
+import { useTeamSessions } from './useTeamSessions';
 import { useCallback, useMemo } from 'react';
 import {
   addedSessions,
@@ -75,6 +76,7 @@ const AT_WORK: ReadonlySet<TodoSectionId> = new Set(['in-progress', 'review']);
 const onNoBoard = (): boolean => false;
 
 export interface ListsInput {
+  sessionsOpen?: boolean;
   board: Board | null;
   /** Other devices' worktrees, with your changes on top. */
   deviceLanes: Lane[];
@@ -142,6 +144,8 @@ export function useBoardLists(input: ListsInput) {
 
   const projects = useMemo(() => projectsOf(board?.projects ?? [], deviceLanes), [board?.projects, deviceLanes]);
   const current = currentProject(project, projects, loading);
+
+  const teammates = useTeamSessions(current, input.sessionsOpen, query, cutoff, filter, facets, deviceFilter);
 
   // Archived sessions leave every view but the Archived list.
   const rawLanes = useMemo(() => withDevices(board?.lanes ?? [], deviceLanes, deviceFilter), [board?.lanes, deviceLanes, deviceFilter]);
@@ -252,7 +256,7 @@ export function useBoardLists(input: ListsInput) {
     () => ({ orchestrators: leadListed, leads: orchestratorRows, listening: listeningRows, pinned: allPinned, asleepPins, topHelpers, sections: sessionSecs, groups: groupedSecs, archived: archivedShown }),
     [leadListed, orchestratorRows, listeningRows, allPinned, asleepPins, topHelpers, sessionSecs, groupedSecs, archivedShown],
   );
-  const sessionRows = useMemo<ListRow[]>(() => visibleSessionRows(sessionParts, sectionFolded, groupCollapsed ? (g) => groupCollapsed('sessions', g) : undefined), [sessionParts, sectionFolded, groupCollapsed]);
+  const sessionRows = useMemo<ListRow[]>(() => teammates.mine ? visibleSessionRows(sessionParts, sectionFolded, groupCollapsed ? (g) => groupCollapsed('sessions', g) : undefined) : [], [teammates.mine, sessionParts, sectionFolded, groupCollapsed]);
   const hasSessions = useMemo(() => hasSessionSections(sessionParts, showArchived, !!query) || archivedTotal > 0 || !!archived?.error, [sessionParts, showArchived, query, archivedTotal, archived?.error]);
   // What waits on you, for working through it from a session's panel (useWaitingQueue.ts).
   const waitingRows = useMemo(() => waitingQueue([...orchestratorRows, ...shownSessions]), [orchestratorRows, shownSessions]);
@@ -460,7 +464,8 @@ export function useBoardLists(input: ListsInput) {
     groupedTodos,
     sessionParts,
     sessionRows,
-    hasSessions,
+    teammates,
+    hasSessions: (teammates.mine && hasSessions) || teammates.rows.length > 0,
     waitingRows,
     laneById,
     prRowOf: prRow,

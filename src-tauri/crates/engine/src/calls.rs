@@ -989,6 +989,11 @@ calls! {
         crate::sharing::network::counts(&c.engine).map_err(words)
     }
 
+    fn team_sessions(c, project: Option<String>) -> Result<Vec<crate::sharing::team::TeamSessions>, String> {
+        team_caller(c)?;
+        crate::sharing::network::sessions(&c.engine, project.as_deref()).map_err(words)
+    }
+
     fn team_view(c, project: String, room: Option<String>, presence: Option<codealong_peer::sharing::TeamPresence>) -> Result<Option<crate::sharing::team::TeamView>, String> {
         team_caller(c)?;
         crate::sharing::network::view(&c.engine, &project, room.as_deref(), presence).map_err(words)
@@ -1578,6 +1583,7 @@ mod tests {
             assert!(person_identity(&c, crate::sharing::account::PersonAction::View).is_err());
             assert!(person_vault(&c, crate::sharing::account::vault::VaultAction::Accounts).err().is_some_and(|message| message.contains("Only a person")));
             assert!(team_counts(&c).is_err());
+            assert!(team_sessions(&c, None).is_err());
             assert!(team_view(&c, "P".into(), None, None).is_err());
             assert!(team_preview(&c, "P".into(), Default::default()).is_err());
             assert!(team_change(&c, "P".into(), None, crate::sharing::team::TeamChange::Leave).is_err());
