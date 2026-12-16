@@ -8,7 +8,7 @@
 // folded to a line; a click on a comment's head opens it on GitHub. A bot's long report shows cut
 // short, without its HTML, until Show all, and Codealong's hidden mark never shows. The tab
 // counts what's still open from others. A PR of yours someone asked for changes to opens on
-// Reviews, without a review-of-yours section. A clean follow-up to an author reply at the same
+// Description, as every PR does, and its Reviews has no review-of-yours section. A clean follow-up to an author reply at the same
 // commit clears the earlier agent findings from the count, even after another opinion, keeping their history; one nobody
 // has looked at says so.
 // @fixture-run: scripts/preview.sh prs '' scripts/preview/pr-reviews-check.js
@@ -164,10 +164,11 @@
       return show(picked[1]);
     })
     .then(function () {
+      check('a PR of yours someone asked for changes to opens on Description', shownTab() === 'Description', shownTab());
+      press(tab('Reviews'));
       return until(function () { return shownTab() === 'Reviews' && all('.ca-prrev').length > 0; }, 5000, 'your PR with changes asked for never showed its reviews');
     })
     .then(function () {
-      check('a PR of yours someone asked for changes to opens on Reviews', shownTab() === 'Reviews', shownTab());
       check('with no review of yours to show, only everyone’s', !q('.ca-prinsp [aria-label="Your review"]') && !!q('.ca-prrevs'), (q('.ca-prinsp [aria-label="Your review"]') || {}).textContent);
       check('a later opinion keeps the reply follow-up’s earlier findings cleared from the count', tabCount('Reviews') === null, tabCount('Reviews'));
       press(q('.ca-more-btn', person('ana')));

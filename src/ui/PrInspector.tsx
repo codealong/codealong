@@ -9,10 +9,10 @@
 // count in the header and ⌥⌘F go to) and Reviews (yours first: the agent's, your draft on GitHub,
 // AgentReview.tsx; then everyone's, each person's verdict with what they wrote, PrReviewers.tsx).
 // In PRs the panel can take the whole window (⇧⌘F, App.tsx). The tabs stay at the top as what's
-// under them scrolls. A PR opens on the tab it showed last, else on its reviews when the agent's
-// is there to read and the PR waits on yours or someone asked for changes to yours
-// (agentReview.ts `openingTab`), else its description; a window keeps which (`usePrTab`), so the
-// line over its box can show the Reviews tab. Under the header is the merge box's row of buttons
+// under them scrolls. A PR opens on the tab it showed last, else on its description, whatever
+// waits on its Reviews tab (asked 2026-12-16: that tab's count and the line over the box say
+// what's there); a window keeps which (`usePrTab`), so the line over its box can show the Reviews
+// tab. Under the header is the merge box's row of buttons
 // (MergeBox.tsx). `PrDetails` is that body on its own, which the panel and a PR's card
 // (PrCard.tsx) each scroll under the strip of what's commonly done to the PR (PrStrip.tsx:
 // Approve, Comment, Snooze, Review with, GitHub) and over the box that reviews it (PrBox.tsx),
@@ -26,7 +26,7 @@
 // for one to a PR the board lists, which shows here.
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react';
-import { openingTab, type PrTab } from '../agentReview';
+import type { PrTab } from '../agentReview';
 import { below, showContextMenu } from '../contextMenu';
 import { openPrFile, openUrl, prCommentAsks, prDetail } from '../api';
 import { useEditorIcons } from '../editors';
@@ -91,7 +91,7 @@ export function showPrTab(key: string, tab: PrTab) {
 }
 
 /** Which of a PR's tabs shows, for its details and what's beside them: the one it showed last,
- *  else where it opens. `show` brings a tab into view from outside the tab bar (the line over the
+ *  else Description. `show` brings a tab into view from outside the tab bar (the line over the
  *  box), `shown` counting those. */
 export interface PrTabs {
   tab: PrTab;
@@ -103,7 +103,7 @@ export interface PrTabs {
 export function usePrTab(pr: PrItem): PrTabs {
   const kept = useSyncExternalStore(watchTabs, () => tabsShown.get(pr.key));
   const [shown, setShown] = useState(0);
-  const tab = kept ?? openingTab(pr);
+  const tab = kept ?? 'description';
   const pick = (to: PrTab) => showPrTab(pr.key, to);
   return { tab, pick, show: (to) => (pick(to), setShown((n) => n + 1)), shown };
 }

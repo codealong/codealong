@@ -1,9 +1,9 @@
 // Checks what's shown of Codealong's automatic reviews (autoreview.rs, `[reviews]`) and your draft
 // review, in a PR panel's tabs (PrInspector.tsx `PrDetails`). The latest open PR is made one that
 // waits on your review, whose agent reviewed an earlier commit into a draft review of yours, with
-// new commits since: its panel opens on its Reviews tab (agentReview.ts `openingTab`), which counts
-// the draft's comments, beside Description and Changes, which counts its files. The tab says
-// where the latest round stands (review.ts `autoReviewWords`), its Draft link the PR's files
+// new commits since: its panel opens on Description, as every PR's does (PrInspector.tsx
+// `usePrTab`), and its Reviews tab counts the draft's comments, beside Description and Changes,
+// which counts its files. The tab says where the latest round stands (review.ts `autoReviewWords`), its Draft link the PR's files
 // (open_url) and, when the PR lists a session, the session. Then your draft as GitHub has it
 // (pr_draft, stubbed; AgentReview.tsx `DraftReview`): its text as Markdown, the line naming the
 // agent it was reviewed with in italics, then each comment with its file, folder and line, the lines around
@@ -19,14 +19,14 @@
 // latest three reviews a click away, each with its age, and a `+` for the rest, which wrap, an
 // earlier one saying whose and when, including a second review of the same commit.
 // The file count goes to Changes. The next
-// PR's review didn't start: it opens on Description, and its Reviews tab says why in red with
+// PR's review didn't start: its Reviews tab says why in red with
 // Try again beside it, as the line over its box does, saying why on hover; each tries it again
 // (review_pr_again). The
 // third is still being reviewed, so it's held out of what waits on you (prStatus.ts
 // `heldForAgent`): its row says Agent reviewing in place of Review requested, under Agent reviewing, its Reviews tab has a
 // dot, and says it waits on you once that's done. A fourth is made a PR of yours an agent
-// reviewed (`[reviews.own]`) with handing back off: it opens on Reviews, says why its review hasn't
-// gone back, and Send hands it to its primary session (send_agent_review). Then Settings ›
+// reviewed (`[reviews.own]`) with handing back off: it too opens on Description, and its Reviews
+// says why its review hasn't gone back, and Send hands it to its primary session (send_agent_review). Then Settings ›
 // Automation (no longer Accounts) has the switch, off by default, with the PR nudge, the usage
 // limit and the network error; off, the reviewer and where reviews go still show, since Review
 // with… starts the same review; turned on it saves `[reviews]` as config.toml has it, and the
@@ -214,7 +214,9 @@
       await until(function () { return !!auto() && !!tab('Reviews'); }, 5000, 'the PR panel shows no automatic review');
       var labels = all('.ca-prinsp .ca-tab').map(function (t) { return t.firstChild.textContent; });
       check('the PR’s parts are tabs: Description, Changes and Reviews', labels.join(' | ') === 'Description | Changes | Reviews', labels.join(' | '));
-      check('it opens on Reviews, as the agent’s review waits there', shownTab() === 'Reviews' && !hidden(auto()) && hidden(q('.ca-prinsp [aria-label="Description"]')), shownTab());
+      check('it opens on Description, though the agent’s review waits on Reviews', shownTab() === 'Description' && hidden(auto()) && !hidden(q('.ca-prinsp [aria-label="Description"]')), shownTab());
+      press(tab('Reviews'));
+      await until(function () { return shownTab() === 'Reviews' && !hidden(auto()); }, 2000, 'Reviews never showed');
       var fileCount = q('.ca-prinsp .ca-prinsp-files') || q('.ca-prinsp .ca-prinsp-size');
       check('Changes counts its files', !!tabCount('Changes') && fileCount.textContent.indexOf(tabCount('Changes') + ' file') >= 0, tabCount('Changes') + ' / ' + fileCount.textContent);
       var says = q('.ca-prinsp-auto-says').textContent;
@@ -326,7 +328,7 @@
       if (failed && row(failed)) {
         press(row(failed));
         await until(function () { return !!tab('Reviews') && q('.ca-prinsp .ca-insp-call').textContent === failed; }, 5000, 'the second PR never showed');
-        check('a PR whose review didn’t get done opens on its description', shownTab() === 'Description', shownTab());
+        check('a PR whose review didn’t get done opens on Description too', shownTab() === 'Description', shownTab());
         press(tab('Reviews'));
         await until(function () { return auto() && /didn’t start/.test(auto().textContent); }, 5000, 'the second PR shows no review that didn’t start');
         var red = getComputedStyle(q('.ca-prinsp-auto-says')).color;
@@ -364,7 +366,8 @@
       if (yours && row(yours)) {
         press(row(yours));
         await until(function () { return !!tab('Reviews') && q('.ca-prinsp .ca-insp-call').textContent === yours; }, 5000, 'your PR never showed');
-        check('a PR of yours an agent reviewed opens on Review', shownTab() === 'Reviews', shownTab());
+        check('a PR of yours an agent reviewed opens on Description too', shownTab() === 'Description', shownTab());
+        press(tab('Reviews'));
         await until(function () { return auto() && /Agent reviewed 6666666/.test(auto().textContent); }, 5000, 'your PR shows no agent review');
         var sendTo = all('.ca-prinsp-auto .ca-linkbtn').filter(function (b) { return /^Send to “/.test(b.textContent); })[0];
         check('it says why its review hasn’t gone back, and offers to send it to its primary session', !!sendTo && q('.ca-prinsp-auto-note').textContent === HAND_OFF, all('.ca-prinsp-auto .ca-linkbtn').map(function (b) { return b.textContent; }).join(', '));

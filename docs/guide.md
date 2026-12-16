@@ -2502,8 +2502,8 @@ how many replies follow; a resolved one is folded to a line. A click on any comm
 on GitHub, where its replies are. Three show for each person, besides what's open, until Show more,
 and a long report (a bot's) shows cut short until Show all. The tab counts your draft's comments
 while you have a draft, else what's still open from others. A PR opens on the tab it showed last,
-else on Reviews when the agent's review is there to read and the PR waits on yours, or when someone
-asked for changes to a PR of yours, else on Description. The tree under On this Mac says whether the
+else on Description, even when the agent's review or a request for changes waits on Reviews: the
+tab's count and the line over the box say so. The tree under On this Mac says whether the
 worktree has anything GitHub doesn't, and lists the agents that worked on the PR, including one
 that made the worktree from another folder, with each one's title and what it's doing. Resting the
 pointer on one of those sessions, here or in a todo's panel (or a review's Session link), shows it
