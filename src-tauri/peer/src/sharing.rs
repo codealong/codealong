@@ -185,6 +185,10 @@ pub enum ProjectRequest {
         computers: Option<Computers>,
     },
     Sync {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        people: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        claim: Option<Box<replica::PersonClaim>>,
         room: String,
         presence: TeamPresence,
         feed: Option<ProjectFeed>,
@@ -212,6 +216,8 @@ pub enum ProjectReply {
     Denied,
     Retry,
     Synced {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        people: Option<Box<replica::People>>,
         members: Vec<ProjectMember>,
         channels: Vec<String>,
         active: Option<Vec<TeamActivity>>,

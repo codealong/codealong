@@ -11,7 +11,7 @@
   function team(room, todos) {
     return {room: room, host: 'b', me: 'desktop', waiting: false, online: true, replicated: true,
       members: [{id:'a', name:'Alex'}, {id:'desktop', name:'Laptop'}, {id:'b', name:'Sam', comment:true}],
-      pending: [], identity: {owners:{desktop:'a'},requests:[],requesting:null},
+      pending: [], identity: {verified:{a:room+'-alex',b:room+'-sam'},owners:{desktop:'a'},requests:[],requesting:null},
       channels:['general'], messages:[], unread:[], active:[], queued:[], localKeys:{}, error:null,
       todoPeople: {a:room+'-alex',b:room+'-sam'}, todos:todos,
       options:{activity:false, titles:false, todos:false, conversations:false}};

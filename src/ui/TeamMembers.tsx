@@ -30,6 +30,7 @@ export function JoinTeam({ project, change, busy }: Pick<Props, 'project' | 'cha
     <h3>{project}</h3><h2>{mode === 'join' ? 'Join a project team' : 'Start a project team'}</h2>
     <p>Bring channels, private messages and shared sessions together in {project}. Your sessions stay private until you share them.</p>
     <Seg label="Set up a team" options={[{ id: 'create', label: 'Start a team' }, { id: 'join', label: 'Join with a code' }]} value={mode} onPick={setMode} />
+    <p>Replacing a computer? Restore your identity in Settings › Devices before joining.</p>
     <label>Your name<input autoComplete="off" required value={name} onChange={(e) => setName(e.target.value)} /></label>
     <IncludeComputers checked={include} disabled={busy} onChange={setInclude} />
     {mode === 'join' ? <>
@@ -101,16 +102,27 @@ function Publish({ project, view: v, change, busy }: Props) {
 
 function Invitations({ view: v, change, busy }: Props) {
   const [comment, setComment] = useState(false);
+  const [contact, setContact] = useState('');
+  const contacts = v.contacts ?? [];
+  const selected = contacts.find((c) => c.alias === contact);
   const [single, setSingle] = useState<string[]>([]);
   const [code, setCode] = useState('');
   const [copied, setCopied] = useState(false);
   return <div className="ca-team-group">
     <h2>Invite a teammate</h2>
     <p>Viewers can read shared work, edit team todos, chat in channels and send private messages. New members can read earlier discussions and team todos.</p>
+    {(contacts.length > 0 || contact) && <label>Invite
+      <select aria-label="Invite a known teammate" disabled={busy} value={contact} onChange={(e) => {setContact(e.target.value); setCode('');}}>
+        <option value="">Anyone with the code</option>
+        {contact && !selected && <option disabled value={contact}>Unavailable</option>}
+        {contacts.map((c) => <option key={c.alias} value={c.alias}>{c.name} · {c.project}</option>)}
+      </select>
+    </label>}
+    {selected && <p>Only {selected.name} can redeem this code from {selected.project}. You’ll still approve the request here.</p>}
     <label><CheckBox checked={comment} onChange={(on) => { setComment(on); setCode(''); }} />Also allow session and PR comments</label>
     <div className="ca-team-line">
-      <Button variant="primary" size="sm" disabled={busy} onClick={async () => {
-        const data = await change({ kind: 'invite', comment });
+      <Button variant="primary" size="sm" disabled={busy || !!contact && !selected} onClick={async () => {
+        const data = await change(selected ? {kind: 'invitePerson', comment, source: selected.source, alias: selected.alias} : {kind: 'invite', comment});
         if (data) { setCode(data); setCopied(false); }
       }}>{code ? 'Replace code' : 'Create invitation'}</Button>
       {code && <><input readOnly aria-label="Invitation code" value={code} onFocus={(e) => e.target.select()} />
@@ -217,10 +229,13 @@ function MemberList({view: v, change, busy}: Props) {
   const host = v.me === v.host;
   function computer(m: ProjectMember, grouped: boolean) {
     const automatic = v.automatic?.[m.id];
-    const unlink = !automatic && v.identity?.owners[m.id] && (v.me === m.id || v.me === v.identity.owners[m.id]);
+    const verified = v.identity?.verified?.[m.id];
+    const sameKey = verified && verified === v.identity?.verified?.[v.identity.owners[m.id]];
+    const unlink = !sameKey && !automatic && v.identity?.owners[m.id] && (v.me === m.id || v.me === v.identity.owners[m.id]);
     return <Row className="ca-team-row" key={m.id}>
       {!grouped && <Face view={v} id={m.id} presence />}
       <strong title={m.id}>{m.name}{m.id === v.me && (grouped ? ' (this computer)' : ' (you)')}</strong>
+      {verified && !grouped && <span title={'Project identity · ' + verified}>Verified · {verified.slice(0, 8)}</span>}
       <span>{v.active.some((a) => a.member === m.id) ? 'Online' : 'Offline'}</span>
       {unlink && <Button size="sm" disabled={busy} onClick={() => {
         if (confirm === 'unlink' + m.id) { setConfirm(''); void change({kind: 'unlinkIdentity', device: m.id}); }

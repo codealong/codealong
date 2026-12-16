@@ -72,7 +72,17 @@
   await waitFor(function () { return q('.ca-team-messages').textContent.includes('lunch'); });
   check('DM only', !q('.ca-team-messages').textContent.includes('retry'));
   var recipient = await waitFor('[aria-label="Recipient computer"]');
-  check('one online computer is selected and can be changed', recipient.value === 'two' && recipient.options.length === 2);
+  check('one online computer is selected and can be changed', recipient.value === 'two' && recipient.options.length === 3);
+  recipient.value = recipient.options[0].value;
+  recipient.dispatchEvent(new Event('change', {bubbles:true}));
+  box = q('.ca-team textarea');
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'For Sam');
+  box.dispatchEvent(new Event('input', {bubbles:true}));
+  await waitFor(function () {return !button('Send').disabled;});
+  button('Send').click();
+  await waitFor(function () {return window.teamAudience && !box.value;});
+  check('DM to the selected computers only', window.teamAudience.person === 'two' &&
+    JSON.stringify(window.teamAudience.recipients) === JSON.stringify({two:'second',three:'third'}));
   recipient.value = 'three';
   recipient.dispatchEvent(new Event('change', {bubbles: true}));
   box = q('.ca-team textarea');

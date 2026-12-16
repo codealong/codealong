@@ -113,9 +113,24 @@ Shared team todos (sharing/tasks.rs) are a projection of channel posts, independ
 published read-only personal todo summaries. An anchor on #general carries the operation,
 so older members can read its text and forward the unchanged signed record. A reply
 references the previous edit of the same field or its creation. Never use message arrival
-order or clocks to resolve concurrent edits. Assignment tokens include the room, the
-person's primary project key and its current admission. Never match by name or silently
-carry an assignment to a new admission.
+order or clocks to resolve concurrent edits. Unverified assignment tokens hash the room,
+primary project key and admission. A signed directory (sharing/people.rs) binds those
+tokens to a project-scoped person key. Resolve on read, never rewrite a signed log.
+Only a continuous role change may carry an existing proof onto a new grant. Rejoining
+needs a fresh proof. A name or a UUID never suffices. Sync and Heads advertise the
+directory version. Only send claims to a capable creator, and only witness a claim
+on that device's authenticated connection. Relay the signed directory, never the
+recovery seed or global person ID. Independent membership still controls every read.
+A private group send pins the admissions and uses separate direct deliveries with
+one display id. Acknowledging one must never clear a second recipient’s outbox entry.
+
+The local person pin (person.json) stores a UUID, signing generation and whether an
+identity has been used. The seed lives only in OS credential storage. Never send it to
+an automatically linked computer or in a project feed. Explicit transfer uses a
+one-use ephemeral key, recovery accepts a checksummed code, and optional iCloud backup
+uses a separate synchronizable item keyed by UUID. Exercise these with made-up keys in
+tests. A person-restricted invitation proves possession of the existing project key
+over the fresh invitation and exact joining endpoint, then still requires admission.
 
 With Include my linked computers, only mutual direct desktop links advertising REPLICA
 and TEAM_LINK exchange ComputerLink offers and claims. Never relay one as a checkpoint.

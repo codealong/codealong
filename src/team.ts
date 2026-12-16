@@ -8,7 +8,7 @@ export type OpenTeam = (to: Destination, message?: string, thread?: boolean) => 
 // Only presentation follows identity links. Session topics and every local action
 // keep the original computer id, even on two computers with the same session id.
 export function personId(v: TeamView, device: string) {
-  return v.identity?.owners[device] ?? device;
+  return v.identity?.owners[device] ?? v.identity?.previous?.[device] ?? device;
 }
 
 export function people(v: TeamView) {
@@ -17,6 +17,34 @@ export function people(v: TeamView) {
 
 export function computers(v: TeamView, owner: string) {
   return v.members.filter((m) => personId(v, m.id) === owner);
+}
+
+// A group DM commits to exactly the set of admissions shown when
+// composing it. A change forces the sender to choose again.
+export function audience(v: TeamView, to: string) {
+  const devices = computers(v, to);
+  if (devices.length < 2 || devices.some((d) => !v.identity?.admissions?.[d.id])) return '';
+  return JSON.stringify(Object.fromEntries(devices.map((d) => [d.id, v.identity!.admissions![d.id]])));
+}
+
+// This join stays on this computer. A verified project endpoint already
+// present in both local rosters can connect two different project aliases.
+// No identity is ever inferred from a name, even when two labels match.
+export function planningPeople(rooms: {view: TeamView; project: string}[]) {
+  const options = new Map<string, {label: string; projects: string[]; assignees: Map<string, string>}>();
+  for (const {view: v, project} of rooms) {
+    for (const member of people(v)) {
+      const token = v.todoPeople?.[member.id];
+      if (!token) continue;
+      const own = mine(v, member.id);
+      const key = own ? 'me' : v.identity?.verified?.[member.id] ? member.id : JSON.stringify([v.room, token]);
+      const group = options.get(key) ?? {label: own ? 'Me' : member.name, projects: [] as string[], assignees: new Map<string, string>()};
+      group.projects.push(project);
+      group.assignees.set(v.room, token);
+      options.set(key, group);
+    }
+  }
+  return options;
 }
 
 export function mine(v: TeamView, id: string) {
@@ -56,7 +84,7 @@ export function teamPresence(to: Destination, detail: 'members' | TeamTopic | un
 }
 
 export function person(v: TeamView, id: string) {
-  return v.members.find((m) => m.id === personId(v, id))?.name ?? 'Former member';
+  return v.members.find((m) => m.id === personId(v, id))?.name ?? v.identity?.former?.[id] ?? 'Former member';
 }
 
 export function sessionOf(v: TeamView, t: Extract<TeamTopic, {kind: 'session'}>) {

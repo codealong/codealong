@@ -27,6 +27,8 @@ pub enum TeamChange {
     IncludeComputers { enabled: bool },
     AllowComputers { id: String },
     Invite { comment: bool },
+    InvitePerson { comment: bool, source: String, alias: String },
+    DirectAll { person: String, recipients: BTreeMap<String, String>, post: TeamPost },
     RequestIdentity { owner: String },
     ConfirmIdentity { device: String, code: String },
     UnlinkIdentity { device: String },
@@ -64,6 +66,8 @@ pub struct TeamView {
     pub automatic: BTreeMap<String, String>,
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub sponsors: Vec<String>,
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub contacts: Vec<super::contacts::TeamContact>,
     pub pending: Vec<ProjectMember>,
     pub members: Vec<ProjectMember>,
     pub channels: Vec<String>,
@@ -88,6 +92,8 @@ pub(super) struct Room {
     pub members: Vec<ProjectMember>,
     #[serde(default)]
     pub identities: replica::Directory,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub people: Option<Box<replica::People>>,
     #[serde(default)]
     pub computers: super::computers::Links,
     pub channels: Vec<String>,
@@ -103,6 +109,7 @@ pub(super) struct Room {
 
 #[derive(Clone, Default)]
 pub(super) struct Live {
+    pub invitee: Option<(String, String)>,
     pub invite: Option<(String, i64, bool)>,
     pub pending: Vec<(ProjectMember, i64)>,
     pub declined: BTreeMap<String, i64>,
@@ -119,6 +126,8 @@ pub(super) struct Live {
     pub error: Option<String>,
     pub computer_error: Option<String>,
     pub removed_computer: bool,
+    pub supports_people: bool,
+    pub claim: Option<Box<replica::PersonClaim>>,
     pub desktop_names: BTreeMap<String, String>,
 }
 
@@ -149,10 +158,11 @@ impl Live {
             return Ok(());
         }
         let (expected, until, comment) = self.invite.as_ref().ok_or_else(|| anyhow::anyhow!("Invite required."))?;
-        ensure!(expected == secret && now < *until && self.pending.len() < LIMIT, "Invalid invitation.");
+        ensure!(self.accepts_invite(expected, id, secret) && now < *until && self.pending.len() < LIMIT, "Invalid invitation.");
         // Redeeming a code near its deadline leaves a full approval window.
         self.pending.push((person(id, name, *comment)?, now + APPROVAL));
         self.declined.remove(id);
+        self.invitee = None;
         self.invite = None;
         Ok(())
     }
@@ -213,7 +223,7 @@ impl Room {
     pub fn create(project: &str, me: &str, name: &str) -> Result<Self> {
         Ok(Self {
             id: peerproto::nonce(), host: me.into(), publication: Publication::new(project), members: vec![person(me, name, true)?],
-            identities: Default::default(), computers: Default::default(), channels: vec!["general".into()], log: vec![], direct: vec![], outbox: vec![], seen: BTreeSet::new(),
+            identities: Default::default(), people: None, computers: Default::default(), channels: vec!["general".into()], log: vec![], direct: vec![], outbox: vec![], seen: BTreeSet::new(),
             waiting: None, revoked: false, history: None,
         })
     }
@@ -271,6 +281,7 @@ impl Room {
                 let secret = peerproto::nonce();
                 let version = if self.history.is_some() { "cap2" } else { "cap1" };
                 let code = format!("{version}.{}.{}.{secret}", self.host, self.id);
+                live.invitee = None;
                 live.invite = Some((secret, now + INVITE, comment));
                 return Ok(Some(code));
             }
@@ -320,6 +331,31 @@ impl Room {
         }
         self.seen.extend(self.log.iter().chain(&self.direct)
             .filter(|m| ids.contains(&m.id)).map(|m| m.id.clone()));
+    }
+
+    // Pin the exact audience visible when the draft was composed, including
+    // each admission. A new computer must never inherit an unsent draft.
+    pub fn direct_all(&mut self, me: &str, person: &str, recipients: &BTreeMap<String, String>, post: TeamPost, now: i64) -> Result<()> {
+        let devices = self.destinations(person);
+        ensure!(!devices.is_empty() && &devices == recipients && self.person_id(me) != person &&
+            matches!(&post.topic, TeamTopic::Direct { to } if to == person) && post.reply.is_none(),
+            "The recipient’s computers changed. Choose them again.");
+        let id = peerproto::nonce();
+        let mut copies = vec![];
+        for to in devices.into_keys() {
+            let mut post = post.clone();
+            post.topic = TeamTopic::Direct { to };
+            let m = TeamMessage { id: id.clone(), at: now, author: me.into(), post };
+            self.validate(me, &m, true)?;
+            copies.push(m);
+        }
+        self.outbox.extend(copies);
+        Ok(())
+    }
+
+    pub(super) fn destinations(&self, person: &str) -> BTreeMap<String, String> {
+        self.members.iter().filter(|m| self.person_id(&m.id) == person)
+            .filter_map(|m| Some((m.id.clone(), self.admission_key(&m.id)?))).collect()
     }
 
     pub fn direct_to(&mut self, me: &str, person: &str, post: TeamPost, now: i64) -> Result<()> {
@@ -439,9 +475,13 @@ impl Room {
                 }
             }
         } else if !online { active.clear(); }
-        messages.extend_from_slice(&self.direct);
-        messages.extend_from_slice(&self.outbox);
-        let todos = super::tasks::collect(messages.iter());
+        // Each private recipient acknowledges independently. A group send
+        // has one message id, so it appears only once on the sender's side.
+        let mut sent = BTreeSet::new();
+        messages.extend(self.direct.iter().chain(&self.outbox).filter(|m|
+            m.author != me || !matches!(m.post.topic, TeamTopic::Direct { .. }) || sent.insert(&m.id)).cloned());
+        let mut todos = super::tasks::collect(messages.iter());
+        self.resolve_todos(&mut todos);
         messages.retain(|m| !super::tasks::record(m));
         messages.sort_by(|a,b| (a.at, &a.id).cmp(&(b.at, &b.id)));
         let identity = self.identity_view(me);
@@ -457,6 +497,7 @@ impl Room {
             include_computers: self.computers.include,
             joined_from: self.computers.parent.as_ref().map(|p| p.owner.clone()),
             automatic: self.computers.automatic(me),
+            contacts: vec![],
             pending: live.pending.iter().filter(|(_, until)| now < *until).map(|(p, _)| p.clone()).collect(),
             todos, todo_people: self.todo_people(me),
             identity, online, waiting: self.waiting.is_some(), messages, unread, queued: self.outbox.iter().map(|m| m.id.clone()).collect(),

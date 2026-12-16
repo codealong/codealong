@@ -2,7 +2,7 @@
 // change targets one room, one todo and the version of the field on screen.
 import { useRef, useState } from 'react';
 import { ago } from '../format';
-import { people, person, personId } from '../team';
+import { people, person, personId, planningPeople } from '../team';
 import type { TeamTodo, TeamTodoStatus, TeamView } from '../types';
 import { Face, ProjectTag, TodoScope, type RoomProps } from './ProjectTeam';
 import { Button, CheckBox, cx, Icon, Row, Seg } from './primitives';
@@ -154,11 +154,11 @@ function Details({entry, close, select}: {entry: Entry; close: () => void; selec
 
 // A planning dashboard is a view of this team's list. The counts and
 // assignees need no second publication or access to anyone's private dashboards.
-function Planning({room, open}: {room: RoomProps; open: (todo: TeamTodo) => void}) {
+function Planning({room, open, assignee}: {room: RoomProps; assignee?: string; open: (todo: TeamTodo) => void}) {
   const {view, project} = room;
-  const tasks = view.todos ?? [];
+  const tasks = (view.todos ?? []).filter((t) => !assignee || t.assignee === assignee);
   const ongoing = tasks.filter((t) => t.status !== 'done');
-  const owners = people(view).map((m) => ({name: m.name, id: m.id, tasks: ongoing.filter((t) => personFor(view, t)?.id === m.id)}));
+  const owners = people(view).filter((m) => !assignee || view.todoPeople?.[m.id] === assignee).map((m) => ({name: m.name, id: m.id, tasks: ongoing.filter((t) => personFor(view, t)?.id === m.id)}));
   const free = ongoing.filter((t) => !personFor(view, t));
   const done = tasks.filter((t) => t.status === 'done');
   const started = ongoing.filter((t) => t.status === 'inProgress').length;
@@ -186,7 +186,7 @@ function Planning({room, open}: {room: RoomProps; open: (todo: TeamTodo) => void
       {stats.map(([label, count]) => <div key={label}><strong>{count}</strong>{label}</div>)}
     </div>
     <div className="ca-plan-owners">
-      {card('Unassigned', free)}
+      {!assignee && card('Unassigned', free)}
       {owners.map((m) => card(m.name, m.tasks, m.id))}
     </div>
     {done.length > 0 && <details><summary>Completed · {done.length}</summary>
@@ -200,8 +200,12 @@ export function TeamTodos({rooms, all, mask, setMask, planning}: {
   rooms: RoomProps[]; all: boolean; mask: string; setMask: (project: string) => void;
 }) {
   const [picked, pick] = useState('');
-  const visible = rooms.filter((r) => !all || !mask || r.project === mask);
-  const entries = visible.flatMap((room) => (room.view.todos ?? []).map((todo) => ({room, todo, key: keyOf(room, todo.id)})))
+  const [filter, setFilter] = useState('');
+  const scope = rooms.filter((r) => !all || !mask || r.project === mask);
+  const options = planningPeople(scope);
+  const selectedPerson = options.get(filter);
+  const visible = scope.filter((r) => !selectedPerson || selectedPerson.assignees.has(r.view.room));
+  const entries = visible.flatMap((room) => (room.view.todos ?? []).filter((todo) => !selectedPerson || todo.assignee === selectedPerson.assignees.get(room.view.room)).map((todo) => ({room, todo, key: keyOf(room, todo.id)})))
     .sort((a, b) => b.todo.at - a.todo.at);
   const sections = groups.map(({id, label}) => ({label, rows: entries.filter((e) => e.todo.status === id)}));
   const selected = entries.find((e) => e.key === picked);
@@ -216,15 +220,21 @@ export function TeamTodos({rooms, all, mask, setMask, planning}: {
         {planning ? <h2>Planning</h2> : <TodoScope shared />}
         <Button variant="ghost" size="sm" icon={planning ? 'list-check' : 'chart-bar'}
           onClick={() => rooms[0].open(planning ? 'todos' : 'planning')}>{planning ? 'Todos' : 'Planning'}</Button>
-        {all && <select className="ca-team-end" aria-label="Filter team todos by project" value={mask} onChange={(e) => {pick(''); setMask(e.target.value);}}>
+        <select aria-label="Filter by assignee" value={selectedPerson ? filter : ''} onChange={(e) => {pick(''); setFilter(e.target.value);}}>
+          <option value="">Everyone</option>
+          {[...options].map(([key, member]) => <option key={key} value={key}>
+            {member.label}{scope.length > 1 && key !== 'me' && ' · ' + member.projects.join(', ')}
+          </option>)}
+        </select>
+        {all && <select className="ca-team-end" aria-label="Filter team todos by project" value={mask} onChange={(e) => {pick(''); setFilter(''); setMask(e.target.value);}}>
           <option value="">All projects</option>
           {!visible.length && <option value={mask}>{mask}</option>}
           {rooms.map((r) => <option key={r.project} value={r.project}>{r.project}</option>)}
         </select>}
       </header>
-      <AddTodo key={mask} rooms={visible} single={!all || !!mask} pick={pick} />
+      <AddTodo key={mask} rooms={scope} single={!all || !!mask} pick={(key) => {setFilter(''); pick(key);}} />
       <div className="ca-joint-rows">
-        {planning && visible.map((room) => <Planning key={room.view.room} room={room} open={(todo) => open(room, todo)} />)}
+        {planning && visible.map((room) => <Planning key={room.view.room} room={room} assignee={selectedPerson?.assignees.get(room.view.room)} open={(todo) => open(room, todo)} />)}
         {!planning && sections.map(({label, rows}) => rows.length > 0 && <section key={label}>
           <div className="ca-label">{label} · {rows.length}</div>
           {rows.map((entry) => <Item key={entry.key} entry={entry} selected={current === entry}

@@ -90,8 +90,7 @@ impl Room {
     pub(super) fn todo_people(&self, me: &str) -> BTreeMap<String, String> {
         if self.member(me).is_err() || self.waiting.is_some() { return BTreeMap::new(); }
         self.members.iter().filter(|m| self.person_id(&m.id) == m.id).filter_map(|m| {
-            let grant = self.identities.admissions.get(&m.id)?;
-            let key = codealong_peer::replication::digest(format!("{}/{}/{}", self.id, m.id, grant).as_bytes());
+            let key = self.alias(&m.id).map(str::to_owned).or_else(|| self.admission_key(&m.id))?;
             Some((m.id.clone(), key))
         }).collect()
     }

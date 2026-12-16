@@ -6646,6 +6646,40 @@ dialog keeps the conversation and any open thread in place.
    additional details, then **Preview sharing**. Check the worktrees, sessions and todos
    listed. **Share with this team** starts live updates.
 
+### Keep your identity when you replace a computer
+
+Codealong creates a local person ID and recovery secret the first time you use identity
+settings or participate directly in a team. There’s no sign-in. The secret stays in the
+system credential store. Teams see different public keys for the same person, never the
+person ID or recovery secret. A computer still has its own project connection key, which
+can appear in more than one team. **Verified** in Members means the computer proved control
+of its project identity. Check who you’re inviting separately.
+
+Open **Settings › Devices › Manage identity** on your original computer. Save the recovery
+code in a password manager. Anyone with the code can prove they are you. On a replacement,
+restore **before joining or starting a team**. Pick one of these methods.
+
+- **Use another computer** creates a request good for ten minutes. On your trusted
+  computer choose **Approve another computer**, compare the full request on both screens
+  and approve it. Enter the one-time approval on the new computer. Check that the person
+  IDs match. Only approve computers you control. They receive the recovery secret too.
+- **Restore with code** takes the private recovery code, including its check characters.
+- On a Mac, **Back up to iCloud Keychain** saves a separate synchronizable copy. Keep
+  your person ID. Use **Restore from iCloud** with that ID on another Mac with the same
+  iCloud Keychain. The save checks the local item. Sync depends on Apple, your settings
+  and keychain access for the build you use. Keep your recovery code as well.
+
+Once a computer has used an identity for team work, it accepts only that identity for
+recovery. **Rotate key** changes its signing key at the next sync. This leaves the person
+ID and recovery secret intact. For a lost computer, remove its project access and unlink
+it in Devices. A lost recovery code cannot be revoked by rotating a signing key.
+
+Restoring an identity grants no membership or host authority and copies no history.
+Rejoin through the usual invitation and approval, or use the automatic linking below.
+The original host computer still controls the team. To invite a person from another team,
+select their name and project in **Invite person**. Only a computer with their identity
+in that team can redeem the code. The new team sets its own permissions.
+
 ### Use one name on several computers
 
 Leave **Include my linked computers** checked when creating or joining the team. The host
@@ -6670,6 +6704,10 @@ stay as they are. For an existing member, the host can choose **Allow linked com
 - If the host removes an individual computer, it stays excluded from automatic enrollment
   for this team, even if its owner rejoins. Invite that computer separately to restore access.
 
+Independently admitted computers restored from the same identity appear together once
+their proofs reach the creator. Remove each independent membership separately. Automatically
+enrolled computers use the existing link without receiving the recovery secret.
+
 **Manual linking** still works for existing memberships or computers with different project names.
 
 1. Invite and approve each computer separately. On your second computer, join with a
@@ -6690,7 +6728,9 @@ permission also ends its links. Link it again after the change reaches both comp
 
 Each computer keeps its own private history and read state. When a teammate has several
 computers, a new direct message selects an online computer if available. You can change
-the recipient computer before sending. Replies go back to the computer
+the recipient computer before sending or choose **All computers** to address the current
+set. Each gets a separate direct delivery, including computers that come online later.
+If the set changes as you type, choose again. Replies go back to the computer
 in the original exchange. If the chosen computer changes hands in the member list before
 delivery, Codealong cancels the queued message when it learns of the change.
 
@@ -6723,12 +6763,18 @@ and completion counts. Pick a todo to edit it, or add one directly from the dash
 Everyone with the same project history sees the same plan. This dashboard is built from
 team todos. It needs no dashboard sync setting and shares none of your personal dashboards.
 
-An assignment belongs to the person's current project membership. Sleep, restarts and
-working from another linked computer keep that membership. Removing and re-inviting
-someone, even under the same name, creates a new membership. In an offline team, changing
-comment permission also replaces it. The todo stays in the list and shows **Needs
-reassignment**. If a computer joins another person's group, choose the group owner
-to move its earlier assignments to that person.
+Use **Everyone** in Team todos or Planning to filter by assignee. In All projects, **Me**
+covers your memberships. Codealong combines teammates across projects locally when the
+same verified computer represents them. Different computers without a common link appear
+separately. Matching names never merge assignments.
+
+After the creator and member sync their identities, assignments follow the person through
+comment permission changes and replacement computers. Earlier assignments to their active
+membership are included. While a person is absent the list shows **Needs reassignment**.
+If they rejoin and prove the same identity, any tasks still assigned to them return.
+Older versions and members who have yet to prove an identity use the current admission
+only. A new admission or an offline role change can invalidate those assignments. Update
+both computers and let them sync before replacing one.
 
 Your personal todos stay separate. Publishing **Project todo titles and completion** still
 shows read-only summaries in **Shared work**. Creating a team todo shares only what you

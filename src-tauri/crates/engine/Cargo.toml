@@ -21,6 +21,9 @@ ts-bindings = ["dep:ts-rs", "codealong-model/ts-bindings", "codealong-github/ts-
 [dependencies]
 aho-corasick = "1"
 anyhow = "1"
+blake3 = "1"
+ring = "0.17"
+uuid = "1"
 clap = { version = "4", features = ["derive", "wrap_help"] }
 codealong-github = { path = "../github" }
 codealong-model = { path = "../model" }
