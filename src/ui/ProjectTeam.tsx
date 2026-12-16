@@ -11,12 +11,13 @@ import { useLatest } from '../latest';
 import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { ALL_PROJECTS } from '../quick';
 import type { TeamChange, TeamTopic, TeamView } from '../types';
-import { mine, online, people, person, personId, pending, topicKey, topicLabel, unreadFor, workOf, type TeamList, type InboxFilter, type OpenTeam } from '../team';
+import { canPost, mine, online, people, person, personId, pending, topicKey, topicLabel, unreadFor, workOf, type TeamList, type InboxFilter, type OpenTeam } from '../team';
 import { Button, Dialog, Icon, NavItem, Row, Seg, STATUS_WORD } from './primitives';
 import { JoinTeam, TeamMembers } from './TeamMembers';
 import { TeamContent, TeamPicker, type Picker } from './TeamInbox';
 import { useTeamFeeds, type Place } from '../useTeamFeeds';
 import { readStored, strings, writeStored } from '../stored';
+import { useTeamMentions } from './TeamMentions';
 import { TeamDrafts } from './TeamThread';
 
 interface Props {
@@ -42,6 +43,7 @@ interface Context {
   personal: () => void;
   badge: number;
   page: ReactNode;
+  openSession: (place: Place) => void;
   watch: (p?: string) => void;
   browse: (list: TeamList) => void;
   manage: (p: string, tab?: Tab) => void;
@@ -49,6 +51,10 @@ interface Context {
   available: boolean;
 }
 const Team = createContext<Context | null>(null);
+
+export function useOpenTeamSession() {
+  return useContext(Team)?.openSession;
+}
 
 // Team todos use Team's own page, so personal Todo shortcuts and agent
 // actions cannot operate on a hidden selection while editing shared work.
@@ -67,6 +73,23 @@ export function TeamSettingsButton({project}: {project: string}) {
   const ctx = useContext(Team);
   if (!ctx) return null;
   return <Button size="sm" variant="ghost" icon="users" onClick={() => ctx.manage(project)}>Team settings</Button>;
+}
+
+// Agent send never posts to the team. Only an explicit click copies the
+// text (no attachments) into a draft for this published session.
+export function usePromptMentions(project: string | undefined, session: string, text: string, edit: (body: string) => void) {
+  const room = useContext(Team)?.rooms.find((r) => r.project === project);
+  const v = room?.view;
+  const id = v && text.includes('@') && Object.keys(v.localKeys).find((id) => v.localKeys[id] === session);
+  const topic = v && id ? {kind: 'session' as const, owner: v.me, id} : undefined;
+  const mentions = useTeamMentions(v && topic && canPost(v, topic) ? v : undefined, text, edit);
+  const share = room && v && topic && mentions.ids.length > 0 && <Button size="sm" icon="message-circle"
+    title="Copy text into the team discussion for review. Send there to notify teammates."
+    onClick={() => {
+      room.drafts.appendPrompt(v.room, topic, text);
+      room.open(topic);
+    }}>Draft in team discussion · {mentions.ids.map((id) => '@' + person(v, id)).join(', ')}</Button>;
+  return {...mentions, share};
 }
 
 export function TeamButton({ session, project }: { session: string; project: string }) {
@@ -247,6 +270,7 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   const picked = rooms.filter((r) => overlay?.rooms.includes(r.view.room));
   return <Team.Provider value={{all, rooms, current, list, badge, page, watch: feeds.watchSession, browse, manage,
     joined: selected.length, show, personal,
+    openSession: (place) => { clear(); feeds.stopTyping(); setPlace(place); show(); },
     available: available.length > 0, setup: () => setAdding(true)}}>
     {children}
     {shown && overlay && picked.length > 0 && <TeamPicker {...overlay} rooms={picked} error={error(picked[0].project)} close={clear} />}

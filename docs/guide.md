@@ -6687,9 +6687,11 @@ dialog keeps the conversation and any open thread in place.
    one on your request before approving it. A name alone doesn't identify a person. The host
    has 30 minutes from the request to approve. If the request expires or the hosting server
    restarts before approval, cancel the request and join again with a fresh code.
-4. Each person chooses what to publish. In **Team settings › Sharing**, turn on activity, pick any
-   additional details, then **Preview sharing**. Check the worktrees, sessions and todos
-   listed. **Share with this team** starts live updates.
+4. **Share project sessions from this Mac** starts checked for both people. Clear it before
+   starting or joining to keep this computer's work private. Existing teams keep their choices.
+   To change them, open **Team settings › Sharing**, select the session sharing options
+   and choose **Preview sharing**. Review the worktrees, sessions and todos listed,
+   then choose **Share with this team**.
 
 ### Keep your identity when you replace a computer
 
@@ -6756,7 +6758,7 @@ stay as they are. For an existing member, the host can choose **Allow linked com
   directly linked computers running a compatible version join. Phones and tablets don’t.
   A project already connected to another team stays there. No additional invitation or
   name is needed. Your approved computers count toward the team's 16-computer limit.
-- Each computer starts with sharing off. It can participate independently in an offline
+- Each automatically added computer starts with sharing off. It can participate independently in an offline
   team after enrollment. The original host still manages membership. A teammate’s extra
   computers follow their comment permission. Removing someone removes their automatically
   added computers too. Access changes take effect as computers reconnect.
@@ -6798,9 +6800,10 @@ delivery, Codealong cancels the queued message when it learns of the change.
 
 ### What others can see
 
-Starting or joining leaves all your work private. Activity shares repositories, branches,
-PR numbers and checks, session status and activity times. Session titles, prompt and agent
-text, and project todo titles and completion are three separate choices. Approval covers
+By default, starting or joining a team shares repositories, branches, PR numbers and checks,
+session status, activity times, titles and conversation text from this computer. Sharing
+begins on admission. You can choose activity, titles and text separately in **Sharing**.
+Personal todo titles and completion remain off unless selected. Approval covers
 existing and future work in those repositories, including new worktrees. A new repository
 matched by a project pattern needs a fresh preview. Todo sharing includes unlinked project
 todos. Work linked outside the approved scope, sessions on linked devices, protected accounts
@@ -6811,6 +6814,20 @@ shows plain prompt and response text. It omits structured tool output, terminal 
 attachments and approval prompts. The text itself can still contain code, paths and secrets.
 Review it before enabling this. **Stop sharing my work** withdraws live activity and conversation
 access. Other people can keep what they've already seen.
+
+### See a teammate’s sessions
+
+In **Sessions**, **All** includes a **Teammates** section above your own sessions.
+Choose **Mine** for just your computers or pick one or more names in the header.
+Pick a name again to remove it. **All** clears the selection. The filter remembers your
+selection on this computer. With **All projects** selected, each row names the project.
+The same person's linked computers share one filter. A teammate only appears with
+sessions they've published. Search matches shared titles, people, projects, repositories,
+branches and PR numbers. Device, agent and label filters apply to your own work.
+
+Choose a shared row to open its read-only conversation and discussion in **Team**.
+The list never loads conversation text. An offline team keeps the last shared activity,
+and the conversation can open again once its computer reconnects.
 
 ### Team todos
 
@@ -6850,6 +6867,16 @@ copies settle on the same version when they sync. New members can see earlier ed
 Use a build with team todos on each computer to plan together.
 
 ### Discuss work
+
+- Type **@** to choose a teammate. A unique first name or full name works regardless of
+  capitalization. **Tab** completes a name. Channels, replies, session and PR discussions
+  deliver mentions to **Team › Mentions**. A direct message can only mention its recipient.
+  A new mention in a team todo title or description also posts that field to **#general**.
+  Assignment is separate.
+- In a published session's agent prompt, **Draft in team discussion** copies the text into
+  an editable discussion draft. Review it and choose **Send** there to notify the people
+  you mentioned. Sending to the agent alone never creates a team message. The ordinary
+  conversation sharing setting still applies to the prompt.
 
 - Pick a channel or a person in the sidebar. **Enter** sends, **Shift+Enter**
   adds a line. Hover over a message to reply in a side panel, react or save it on this

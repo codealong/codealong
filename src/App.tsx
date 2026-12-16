@@ -253,6 +253,7 @@ export function App() {
 
   // What each view lists, from the board, the filters and the search (boardLists.ts).
   const lists = useBoardLists({
+    sessionsOpen: view === 'sessions' && !loading,
     board,
     deviceLanes,
     devices,
@@ -359,7 +360,7 @@ export function App() {
   const [pendingKanbanNonAgent, setPendingKanbanNonAgent] = useState<string | null>(null);
   const activeSessions = useMemo(() => activeSessionRows(lists.sessionParts), [lists.sessionParts]);
   const archivedSelected = view === 'sessions' && selectedSessionKey ? archivedState.byKey.get(selectedSessionKey) : undefined;
-  const selected = selectedRow(view, selectedKey, visible, {
+  const selected = view === 'sessions' && !lists.teammates.mine ? null : selectedRow(view, selectedKey, visible, {
     todoItems: lists.todoItems,
     prRows: lists.prRows,
     held,

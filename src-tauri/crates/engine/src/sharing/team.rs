@@ -20,10 +20,10 @@ pub(super) const LIMIT: usize = 16;
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TeamChange {
-    Todo { id: Option<String>, edit: super::tasks::TeamTodoEdit },
-    Create { name: String, #[cfg_attr(feature = "ts-bindings", ts(optional))] computers: Option<bool> },
-    CreateReplicated { name: String, #[cfg_attr(feature = "ts-bindings", ts(optional))] computers: Option<bool> },
-    Join { name: String, code: String, #[cfg_attr(feature = "ts-bindings", ts(optional))] computers: Option<bool> },
+    Todo { id: Option<String>, edit: super::tasks::TeamTodoEdit, #[cfg_attr(feature = "ts-bindings", ts(optional))] mention: Option<Vec<String>> },
+    Create { name: String, #[cfg_attr(feature = "ts-bindings", ts(optional))] computers: Option<bool>, #[cfg_attr(feature = "ts-bindings", ts(optional))] sessions: Option<bool> },
+    CreateReplicated { name: String, #[cfg_attr(feature = "ts-bindings", ts(optional))] computers: Option<bool>, #[cfg_attr(feature = "ts-bindings", ts(optional))] sessions: Option<bool> },
+    Join { name: String, code: String, #[cfg_attr(feature = "ts-bindings", ts(optional))] computers: Option<bool>, #[cfg_attr(feature = "ts-bindings", ts(optional))] sessions: Option<bool> },
     IncludeComputers { enabled: bool },
     AllowComputers { id: String },
     Invite { comment: bool },
@@ -41,6 +41,20 @@ pub enum TeamChange {
     Post { post: TeamPost },
     Seen { ids: Vec<String> },
     Leave,
+}
+
+/// One publisher on the Sessions page. Keep the device for opening a
+/// discussion and the person for filtering all of their machines together.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct TeamSessions {
+    pub project: String,
+    pub room: String,
+    pub owner: String,
+    pub person: String,
+    pub name: String,
+    pub offline: bool,
+    pub worktrees: Vec<SharedWorktree>,
 }
 
 #[derive(Clone, Default, Debug, Serialize)]
@@ -468,13 +482,11 @@ impl Room {
             + identity.map_or(0, |v| v.requests.len())
     }
 
-    pub fn view(&self, me: &str, live: &Live, now: i64) -> TeamView {
-        let mut messages = self.log.clone();
+    fn activity(&self, me: &str, live: &Live, now: i64) -> (Vec<TeamActivity>, Vec<TeamActivity>, bool) {
         let mut cached = vec![];
         let mut active = live.activity(now);
         let mut online = self.authorized(me, me, live, now);
         if let Some(h) = &self.history {
-            messages.extend(h.logs.values().flatten().map(|r| r.message.clone()));
             active.retain(|a| self.member(&a.member).is_ok());
             online = active.iter().any(|a| a.member != me);
             for (k, a) in h.feeds.iter().filter(|(k, _)| k.as_str() != me && self.member(k).is_ok()) {
@@ -488,6 +500,34 @@ impl Room {
                 }
             }
         } else if !online { active.clear(); }
+        (active, cached, online)
+    }
+
+    pub fn sessions(&self, project: &str, me: &str, live: &Live, now: i64) -> Vec<TeamSessions> {
+        if self.waiting.is_some() || self.member(me).is_err() { return vec![]; }
+        let (active, cached, _) = self.activity(me, live, now);
+        let mine = self.person_id(me);
+        self.members.iter().filter_map(|m| {
+            let person = self.person_id(&m.id);
+            if person == mine { return None; }
+            let name = &self.member(person).ok()?.name;
+            let current = active.iter().find(|a| a.member == m.id);
+            let publisher = current.or_else(|| cached.iter().find(|a| a.member == m.id));
+            let worktrees = publisher.into_iter().flat_map(|a| &a.feed.worktrees)
+                .filter(|w| !w.sessions.is_empty()).cloned().collect();
+            Some(TeamSessions {
+                project: project.into(), room: self.id.clone(), owner: m.id.clone(),
+                person: person.into(), name: name.clone(), offline: current.is_none(), worktrees,
+            })
+        }).collect()
+    }
+
+    pub fn view(&self, me: &str, live: &Live, now: i64) -> TeamView {
+        let (active, cached, online) = self.activity(me, live, now);
+        let mut messages = self.log.clone();
+        if let Some(h) = &self.history {
+            messages.extend(h.logs.values().flatten().map(|r| r.message.clone()));
+        }
         // Each private recipient acknowledges independently. A group send
         // has one message id, so it appears only once on the sender's side.
         let mut sent = BTreeSet::new();

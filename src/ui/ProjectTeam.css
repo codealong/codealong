@@ -327,3 +327,9 @@
   .ca-team-head select { max-width: 100px; }
   .ca-team-filters { padding-inline: var(--space-2); }
 }
+
+.ca-mention-options { display: flex; flex: none; gap: var(--space-1); overflow-x: auto; padding: var(--space-1); }
+.ca-mention-options button { flex: none; cursor: pointer; padding: var(--space-1) var(--space-2); font: var(--type-meta); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-2); }
+.ca-mention-options button[aria-pressed=true], .ca-mention-options button:hover { color: var(--ink); background: var(--surface-selected); }
+.ca-joint-add .ca-mention-options, .ca-joint-add .ca-mention-note { flex-basis: 100%; }
+.ca-mention-note { color: var(--ink-3); font: var(--type-meta); }

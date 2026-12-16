@@ -632,6 +632,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
             <p className="ca-sessinsp-remote" role="status">{unavailable}</p>
           ) : (
             <Reply
+              project={lane.project}
               session={copy?.session ?? s}
               terminal={terminal}
               device={device}

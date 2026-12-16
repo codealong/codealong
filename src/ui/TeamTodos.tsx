@@ -1,6 +1,8 @@
 // Personal todos and the session actions on them stay in TodoView. Here each
 // change targets one room, one todo and the version of the field on screen.
 import { useRef, useState } from 'react';
+import { mentioned, mentionPeople } from '../teamMentions';
+import { useTeamMentions } from './TeamMentions';
 import { ago } from '../format';
 import { people, person, personId, planningPeople } from '../team';
 import type { TeamTodo, TeamTodoStatus, TeamView } from '../types';
@@ -51,6 +53,7 @@ function AddTodo({rooms, single, pick}: {rooms: RoomProps[]; single: boolean; pi
   const [title, setTitle] = useState('');
   const destination = target || (single ? rooms[0]?.view.room : '');
   const room = rooms.find((r) => r.view.room === destination);
+  const mentions = useTeamMentions(room?.view, title, setTitle);
   const disabled = !room || room.busy || !title.trim();
   return <form className="ca-joint-add" onSubmit={async (e) => {
     e.preventDefault();
@@ -58,17 +61,19 @@ function AddTodo({rooms, single, pick}: {rooms: RoomProps[]; single: boolean; pi
     // Keep focus in the composer during a planning session. Read-only
     // preserves focus through the save and prevents losing a second edit.
     input.current?.focus();
-    const id = await room.change({kind: 'todo', id: null, edit: {kind: 'create', title: title.trim()}});
+    const id = await room.change({kind: 'todo', id: null, mention: mentions.ids, edit: {kind: 'create', title: title.trim()}});
     if (id) { setTitle(''); pick(keyOf(room, id)); }
   }}>
     <Icon name="plus" size={15} />
-    <input ref={input} aria-label="New team todo" placeholder="New team todo" maxLength={240} value={title} readOnly={room?.busy}
+    <input ref={input} onSelect={mentions.onSelect} onKeyDown={mentions.onKeyDown} onBlur={mentions.close} aria-label="New team todo" placeholder="New team todo" maxLength={240} value={title} readOnly={room?.busy}
       onChange={(e) => { setTitle(e.target.value); if (destination) setTarget(destination); }} />
     <select aria-label="Add to project" disabled={room?.busy} value={room?.view.room ?? ''} onChange={(e) => setTarget(e.target.value)}>
       <option disabled value="">Choose project</option>
       {rooms.map((r) => <option key={r.view.room} value={r.view.room}>{r.project}</option>)}
     </select>
     <Button type="submit" size="sm" disabled={disabled}>Add</Button>
+    {mentions.menu}
+    {!!mentions.ids.length && <span className="ca-mention-note">Mentions will post this title in #general.</span>}
   </form>;
 }
 
@@ -76,6 +81,7 @@ function TextField({entry: {room, todo}, field}: {entry: Entry; field: 'title' |
   const [draft, setDraft] = useState<{value: string; after: string}>();
   const after = todo.versions[field] ?? todo.id;
   const title = field === 'title';
+  const mentions = useTeamMentions(room.view, draft?.value ?? '', (value) => draft && setDraft({...draft, value}));
   if (!draft) return <button type="button" className={cx('ca-joint-text', title && 'is-title')}
     aria-label={title ? 'Edit team todo title' : 'Edit team todo description'}
     onClick={() => setDraft({value: todo[field], after})}>
@@ -83,17 +89,22 @@ function TextField({entry: {room, todo}, field}: {entry: Entry; field: 'title' |
   </button>;
   const stale = after !== draft.after;
   const value = draft.value;
+  const prior = mentioned(todo[field], mentionPeople(room.view));
+  const notify = mentions.ids.filter((id) => !prior.includes(id));
+  const handlers = {onSelect: mentions.onSelect, onKeyDown: mentions.onKeyDown, onBlur: mentions.close};
   const change = (text: string) => setDraft({...draft, value: text});
   return <form className="ca-joint-field" onSubmit={async (e) => {
     e.preventDefault();
     if (room.busy || stale || (title && !value.trim())) return;
-    const result = await room.change({kind: 'todo', id: todo.id, edit: title
+    const result = await room.change({kind: 'todo', id: todo.id, mention: notify, edit: title
       ? {kind: 'rename', after, title: value}
       : {kind: 'describe', after, description: value}});
     if (result !== false) setDraft(undefined);
   }}>
-    {title ? <input autoFocus aria-label="Todo title" maxLength={240} value={value} disabled={room.busy} onChange={(e) => change(e.target.value)} /> :
-      <textarea autoFocus aria-label="Todo description" rows={5} value={value} disabled={room.busy} onChange={(e) => change(e.target.value)} />}
+    {title ? <input autoFocus {...handlers} aria-label="Todo title" maxLength={240} value={value} disabled={room.busy} onChange={(e) => change(e.target.value)} /> :
+      <textarea autoFocus {...handlers} aria-label="Todo description" rows={5} value={value} disabled={room.busy} onChange={(e) => change(e.target.value)} />}
+    {mentions.menu}
+    {!!notify.length && <span className="ca-mention-note">New mentions will post this {field} in #general.</span>}
     {stale && <div role="alert">Someone edited this field. The latest value is “{todo[field]}”.
       <Button size="sm" onClick={() => setDraft({after, value})}>Keep my edit</Button></div>}
     <div className="ca-team-line">

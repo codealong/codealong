@@ -1,6 +1,7 @@
 // The discussion and the agent's record have separate lifetimes. Keep a turn's opaque
 // anchor with a comment, never copy its text into the durable log automatically.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { MentionText, useTeamMentions } from './TeamMentions';
 import { teamPage } from '../api';
 import { useLatest } from '../latest';
 import { audience, canPost, computers, contact, draftFrom, messagesFor, mine, people, person, reactions, sessionOf, topicKey, topicLabel, workOf, type Discussion } from '../team';
@@ -126,6 +127,14 @@ export class TeamDrafts {
   forget(room: string) {
     for (const key of this.values.keys()) if (JSON.parse(key)[0] === room) this.put(key);
   }
+  appendPrompt(room: string, topic: SessionTopic, text: string) {
+    const key = JSON.stringify([room, topicKey(topic), null]);
+    const old = this.get(key);
+    this.put(key, {
+      action: 'discuss', mention: [], link: null, choice: '', target: {}, ...old,
+      body: old?.body ? old.body + '\n\n' + text : text,
+    });
+  }
   get(key: string) { return this.values.get(key); }
   put(key: string, value?: MessageDraft) {
     if (value) this.values.set(key, value);
@@ -159,6 +168,7 @@ function Compose({view: v, topic, project, thread, busy, change, editor, onType,
 }) {
   const {value: {body, action, mention, link, target, choice}, update} = editor;
   const box = useRef<HTMLTextAreaElement>(null);
+  const mentions = useTeamMentions(v, body, (body) => update({body}), topic.kind === 'direct' ? topic.to : undefined);
   const {turn} = target;
   const reply = thread?.root ?? target.reply;
   const destinations = topic.kind === 'direct' ? computers(v, topic.to) : [];
@@ -174,7 +184,7 @@ function Compose({view: v, topic, project, thread, busy, change, editor, onType,
     e.preventDefault();
     if (busy || missing || !body.trim()) return;
     box.current?.focus();
-    const post = {topic, action, body: body.trim(), mention, link, reply: reply?.id ?? null, anchor: turn?.id ?? reply?.post.anchor ?? null};
+    const post = {topic, action, body: body.trim(), mention: [...new Set([...mention, ...mentions.ids])], link, reply: reply?.id ?? null, anchor: turn?.id ?? reply?.post.anchor ?? null};
     const result = topic.kind === 'direct'
       ? together ? await change({kind: 'directAll', person: topic.to, recipients: JSON.parse(group), post})
         : await change({kind: 'direct', person: topic.to, post: {...post, topic: {kind: 'direct', to: recipient ?? ''}}})
@@ -197,8 +207,10 @@ function Compose({view: v, topic, project, thread, busy, change, editor, onType,
       <Button size="sm" icon="x" aria-label="Cancel reply" onClick={() => update({target: {}})} /></div>}
     {mention.length > 0 && <div className="ca-team-line">{mention.map((id) => <Button size="sm" key={id}
       onClick={() => update({mention: mention.filter((m) => m !== id)})}>@{person(v, id)} ×</Button>)}</div>}
-    <textarea ref={box} aria-label="Message teammates" rows={2} readOnly={busy} value={body} onChange={(e) => { update({body: e.target.value}); onType(topic); }}
+    {mentions.menu}
+    <textarea onSelect={mentions.onSelect} onBlur={mentions.close} ref={box} aria-label="Message teammates" rows={2} readOnly={busy} value={body} onChange={(e) => { update({body: e.target.value}); onType(topic); }}
       onKeyDown={(e) => {
+        if (mentions.onKeyDown(e)) return;
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
           e.preventDefault();
           e.currentTarget.form?.requestSubmit();
@@ -274,7 +286,7 @@ function Message({room, m, picked, toggle}: {room: Props; m: TeamMessage; picked
         {group.resolved && !thread && 'Resolved'}
       </div>
       {p.anchor && <Button size="sm" variant="ghost" onClick={() => document.getElementById('ca-team-turn-' + p.anchor)?.scrollIntoView({block: 'center'})}>On a turn · {p.anchor.slice(0, 6)}</Button>}
-      <p>{p.mention.map((k) => <strong key={k}>@{mine(v, k) ? 'You' : person(v, k)} </strong>)}{p.body}</p>
+      <p><MentionText view={v} post={p} /></p>
       {p.link && <Attachment room={room} link={p.link} />}
       {chips && <div className="ca-team-chips">{Array.from(chips, ([emoji, ids]) =>
         <Button key={emoji} size="sm" title={ids.map((x) => person(v, x)).join(', ')} aria-pressed={ids.some((x) => mine(v, x))}

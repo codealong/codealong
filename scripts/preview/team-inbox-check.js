@@ -57,9 +57,10 @@
   row('mobile changes').click();
   box = await waitFor('.ca-team-main textarea');
   check('same person in different rooms has separate drafts', box.value === '' && box.placeholder.includes('Kestrel'));
-  enter(box, 'For Kestrel');
+  enter(box, 'For Kestrel @Sam @Maya');
   (await waitFor('.ca-team-compose [aria-label="Send"]:enabled')).click();
   var sent = await waitFor(function () { return window.inboxWrites.find(function (r) {return r.change.kind === 'direct';}); });
+  check('only the DM recipient can be mentioned', sent.change.post.mention.join() === 'sam');
   check('DM stays with the source room', sent.project === 'Kestrel' && sent.room === 'bird' && sent.change.post.topic.to === 'sam');
   button('Back to list').click(); await results(2);
   row('Mac mini').click();
@@ -109,7 +110,7 @@
   button('Start team', '.ca-team-settings').click();
   await waitFor(function () {return button('Atlas team settings');});
   check('start from All projects creates only the selected team', window.inboxWrites.some(function (w) {
-    return w.project === 'Atlas' && w.room === null && w.change.kind === 'createReplicated';
+    return w.project === 'Atlas' && w.room === null && w.change.kind === 'createReplicated' && w.change.sessions === true;
   }) && !!button('Invite person', '.ca-team-settings'));
   button('Close', '.ca-team-settings').click();
   await results(9);

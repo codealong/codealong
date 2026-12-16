@@ -95,6 +95,25 @@ impl Room {
         }).collect()
     }
 
+    // Task records have a fixed shape understood by older peers. Keep the
+    // notification a normal channel post in the same local transaction.
+    pub(super) fn edit_todo(&mut self, me: &str, key: &iroh::SecretKey, id: Option<String>,
+        edit: TeamTodoEdit, mention: Vec<String>, now: i64) -> Result<String> {
+        let note = match &edit {
+            TeamTodoEdit::Create { title } | TeamTodoEdit::Rename { title, .. } => Some(format!("Team todo · {title}")),
+            TeamTodoEdit::Describe { description, .. } => Some(format!("Team todo notes · {description}")),
+            _ => None,
+        };
+        let id = self.change_todo(me, key, id, edit, now)?;
+        if let Some(body) = note.filter(|_| !mention.is_empty()) {
+            self.write(me, key, TeamPost {
+                topic: TeamTopic::Channel { name: "general".into() }, action: PostAction::Discuss,
+                body, anchor: None, reply: None, mention, link: None,
+            }, now)?;
+        }
+        Ok(id)
+    }
+
     pub(super) fn change_todo(&mut self, me: &str, key: &iroh::SecretKey, id: Option<String>, edit: TeamTodoEdit, now: i64) -> Result<String> {
         self.member(me)?;
         ensure!(self.waiting.is_none(), "Wait for team approval.");
@@ -235,6 +254,23 @@ mod tests {
     use codealong_peer::sharing::ProjectMember;
     use iroh::SecretKey;
 
+
+    #[test]
+    fn mentioned_todo_has_one_normal_notification_and_one_compatible_record() {
+        let key = SecretKey::generate();
+        let me = peerproto::key_hex(&key.public());
+        let other = peerproto::key_hex(&SecretKey::generate().public());
+        let mut room = Room::create("Work", &me, "Sam").unwrap();
+        room.members.push(ProjectMember { name: "Alex".into(), id: other.clone(), comment: false });
+        let create = TeamTodoEdit::Create { title: "Review with @Alex".into() };
+        let id = room.edit_todo(&me, &key, None, create, vec![other.clone()], 1).unwrap();
+        let view = room.view(&other, &Live::default(), 2);
+        assert_eq!(view.todos.len(), 1);
+        assert_eq!(view.todos[0].id, id);
+        assert_eq!(view.messages.len(), 1);
+        assert_eq!(view.messages[0].post.mention, [other]);
+        assert_eq!(view.unread, [view.messages[0].id.clone()]);
+    }
 
     #[test]
     fn replies_with_a_copied_anchor_stay_in_chat_and_do_not_edit_the_todo() {

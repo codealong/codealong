@@ -63,11 +63,12 @@
   (await waitFor('.ca-joint-field button[type="submit"]:enabled')).click();
   await waitFor(function () {return row('Review the preview') && !q('[aria-label="Todo title"]');});
   q('[aria-label="Edit team todo description"]').click();
-  enter(await waitFor('[aria-label="Todo description"]'), 'Print and mobile');
+  enter(await waitFor('[aria-label="Todo description"]'), 'Print and mobile @sam');
   (await waitFor('.ca-joint-field button[type="submit"]')).click();
   await write(7);
+  check('description mentions the right person', window.todoWrites[6].change.mention.join() === 'b');
   check('title and description update independently', window.todoWrites[6].change.edit.after === 'new-4' &&
-    window.todoRooms.Kestrel.todos[3].description === 'Print and mobile');
+    window.todoRooms.Kestrel.todos[3].description === 'Print and mobile @sam');
   choose('Filter team todos by project', 'Northwind'); await rows(5);
   check('filter stays inside the view', q('.ca-projswitch-btn').textContent.includes('All projects') && !row('onboarding'));
   q('.ca-joint-bar button.ca-btn').click();

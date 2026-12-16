@@ -24,7 +24,7 @@ pub mod network;
 use codealong_peer::sharing::{ProjectFeed, SharedWorktree, SharedSession, SharedPull, SharedPage, SharedTurn, SharedTask};
 
 /// Activity publishes worktrees, branch names, PR status and session status. Titles, conversation
-/// text and the titles of project todos each require a separate opt-in.
+/// text and personal todo titles can be switched off independently.
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct PublishOptions {
@@ -74,6 +74,10 @@ impl Publication {
 
     pub fn project(&self) -> &str {
         &self.project
+    }
+
+    fn sessions(&self, cfg: &Config, board: &Board) -> Result<Self> {
+        self.preview(cfg, board, PublishOptions { activity: true, titles: true, conversations: true, todos: false })
     }
 
     pub fn preview(&self, cfg: &Config, board: &Board, options: PublishOptions) -> Result<Self> {
@@ -198,6 +202,44 @@ mod tests {
         let b = Board { project_rules: cfg.projects.clone(), lanes: vec![l], ..Board::default() };
         let p = Publication::new("P").preview(&cfg, &b, PublishOptions { activity: true, ..Default::default() }).unwrap();
         (cfg, b, p)
+    }
+
+    #[test]
+    fn session_setup_shares_conversation_access_but_never_prompt_text_in_activity() {
+        let (cfg, b, _) = example();
+        let p = Publication::new("P").sessions(&cfg, &b).unwrap();
+        let feed = p.project_view(&cfg, &b).feed;
+        let session = &feed.worktrees[0].sessions[0];
+        assert!(session.title.is_some() && session.conversation);
+        assert!(!p.options.todos);
+        assert!(!serde_json::to_string(&feed).unwrap().contains("customer details"));
+        let legacy = serde_json::from_str::<team::TeamChange>(r#"{"kind":"create","name":"Sam"}"#).unwrap();
+        assert!(matches!(legacy, team::TeamChange::Create {sessions: None, ..}));
+    }
+
+    #[test]
+    fn session_list_respects_membership_and_hosted_activity_expiry() {
+        use codealong_peer::sharing::{ProjectMember, TeamActivity};
+        let (cfg, b, p) = example();
+        let mut room = team::Room::create("P", "a", "Alex").unwrap();
+        let mut live = team::Live::default();
+        room.members.push(ProjectMember {id: "b".into(), name: "Sam".into(), comment: false});
+        for id in ["a", "b", "former"] {
+            live.present.insert(id.into(), (1, TeamActivity {
+                member: id.into(), presence: Default::default(), feed: p.project_view(&cfg, &b).feed,
+            }));
+        }
+        let rows = room.sessions("P", "a", &live, 1);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].owner, "b");
+        assert_eq!(rows[0].worktrees[0].sessions.len(), 1);
+        let expired = room.sessions("P", "a", &live, 1 + team::LEASE);
+        assert!(expired[0].offline && expired[0].worktrees.is_empty());
+        room.waiting = Some(Default::default());
+        assert!(room.sessions("P", "a", &live, 1).is_empty());
+        room.waiting = None;
+        room.revoked = true;
+        assert!(room.sessions("P", "a", &live, 1).is_empty());
     }
 
     #[test]

@@ -130,6 +130,16 @@ pub fn counts(engine: &Handle) -> Result<BTreeMap<String, usize>> {
     }).collect())
 }
 
+// No message history, local board projection or presence updates for the Sessions list.
+pub fn sessions(engine: &Handle, project: Option<&str>) -> Result<Vec<TeamSessions>> {
+    let Some(s) = service(engine, false)? else { return Ok(vec![]) };
+    let st = s.lock();
+    let now = now_ms();
+    let empty = Live::default();
+    Ok(st.local.rooms.iter().filter(|(name, _)| project.is_none_or(|p| p == *name))
+        .flat_map(|(name, r)| r.sessions(name, &st.local.me, st.live.get(&r.id).unwrap_or(&empty), now)).collect())
+}
+
 pub fn view(engine: &Handle, project: &str, expected: Option<&str>, presence: Option<TeamPresence>) -> Result<Option<TeamView>> {
     let Some(s) = service(engine, false)? else { return Ok(None) };
     let now = now_ms();
@@ -177,23 +187,31 @@ pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: 
     let now = now_ms();
     let mut result = None;
     let mut departure = None;
+    let setup = |r: &mut Room, computers: Option<bool>, sessions: Option<bool>| -> Result<()> {
+        r.computers.include = computers.unwrap_or(false);
+        // An older client or a linked computer never consents by omission.
+        if sessions == Some(true) {
+            r.publication = r.publication.sessions(&cfg, &engine.board())?;
+        }
+        Ok(())
+    };
     match change {
-        TeamChange::Create { name, computers } => {
+        TeamChange::Create { name, computers, sessions } => {
             let mut r = Room::create(project, &me, &name)?;
-            r.computers.include = computers.unwrap_or(false);
+            setup(&mut r, computers, sessions)?;
             r.issue(&s.secret)?;
             local.add(project, r)?;
         }
-        TeamChange::CreateReplicated { name, computers } => {
+        TeamChange::CreateReplicated { name, computers, sessions } => {
             let mut r = Room::create(project, &me, &name)?;
-            r.computers.include = computers.unwrap_or(false);
+            setup(&mut r, computers, sessions)?;
             r.history = Some(Default::default());
             r.issue(&s.secret)?;
             local.add(project, r)?;
         }
-        TeamChange::Join { name, code, computers } => {
+        TeamChange::Join { name, code, computers, sessions } => {
             let mut r = local.join_team(project, &name, &code, keys.as_ref())?;
-            r.computers.include = computers.unwrap_or(false);
+            setup(&mut r, computers, sessions)?;
             local.add(project, r)?;
         }
         TeamChange::Leave => {
@@ -212,7 +230,9 @@ pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: 
                     if !enabled { live.desktop_names.clear(); }
                     live.computer_error = None;
                 }
-                TeamChange::Todo { id, edit } => result = Some(r.change_todo(&me, &s.secret, id, edit, now)?),
+                TeamChange::Todo { id, edit, mention } => {
+                    result = Some(r.edit_todo(&me, &s.secret, id, edit, mention.unwrap_or_default(), now)?);
+                }
                 TeamChange::Seen { ids } => r.mark_seen(ids),
                 TeamChange::Publish { options, scope } => {
                     if options.activity {
