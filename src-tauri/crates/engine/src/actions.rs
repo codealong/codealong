@@ -25,6 +25,7 @@ use crate::{acp, config, harness, peerfeed, send, stops, transcript};
 mod aside;
 mod bots;
 mod device;
+mod done;
 mod lifecycle;
 pub(crate) mod linked;
 mod prompts;
@@ -33,12 +34,13 @@ mod terminals;
 mod todos;
 
 use device::*;
+use done::*;
 use lifecycle::*;
 use prompts::*;
 use session::*;
 
 pub use device::{image_from, picture_from};
-pub use lifecycle::end_after_turn;
+pub use done::end_after_turn;
 pub(crate) use lifecycle::{archive_moved, ensure_fork_not_blocked, hand_over, hand_over_leg, labels_follow};
 pub(crate) use prompts::{sender_of, sent_after};
 #[cfg(test)]
@@ -841,7 +843,7 @@ pub fn local(engine: &Handle, from: &From, name: &str, key: &str, params: impl S
 /// with `make_own`.
 pub(crate) fn retire_session(engine: &Handle, key: &str) -> Result<(), String> {
     let params = Value::Null;
-    lifecycle::finish(engine, &Call { key, params: &params, from: &From::Here }, key, true, lifecycle::Helpers::Leave, None).map(|_| ())
+    done::finish(engine, &Call { key, params: &params, from: &From::Here }, key, true, done::Helpers::Leave, None).map(|_| ())
 }
 
 /// The requests that hand over what a session said: its conversation, what it waits on, what it
