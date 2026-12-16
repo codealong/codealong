@@ -68,9 +68,15 @@
   button('Shared work').click();
   await waitFor('.ca-team-work');
   check('both projects have their own work', !!button('Review account setup') && !!button('Verify invoice totals'));
+  var shop = button('Verify invoice totals').closest('.ca-team-repository');
+  check('one repository heading and owner for both branches', shop.querySelectorAll('h3').length === 1 &&
+    shop.querySelectorAll('.ca-team-branch').length === 2 && shop.querySelectorAll('.ca-team-author').length === 1);
+  check('detached work stays visible, without a divider per branch', q('.ca-team-inbox').textContent.includes('Detached') &&
+    getComputedStyle(q('.ca-team-branch')).borderTopWidth === '0px');
   enter(q('[aria-label="Find work across teams"]'), 'invoice');
   await waitFor(function () {return !button('Review account setup');});
   check('one work search across teams', !!button('Verify invoice totals'));
+  check('filter prunes empty groups', all('.ca-team-repository').length === 1 && all('.ca-team-branch').length === 1);
   button('Threads').click(); await results(1);
   check('thread rollup identifies the source', row('fresh account').textContent.includes('Kestrel'));
   button('Search messages').click();

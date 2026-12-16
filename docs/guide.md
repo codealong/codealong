@@ -6858,8 +6858,10 @@ Use a build with team todos on each computer to plan together.
 - **Link work** attaches a shared session, pull request or channel. Opening a session or
   pull request alongside the chat keeps your message in place. On narrow windows, close
   the panel to return to the conversation.
-- In **Shared work**, search across teams or select one project to filter by person. Each checkout shows its owner. Two
-  people working on the same PR see a single PR in the list. **Follow** opens what someone
+- In **Shared work**, search across teams or select one project to filter by person.
+  Branches are grouped by repository. If the same computer shared every branch, its
+  owner appears beside the repository. Otherwise each branch shows its owner. People
+  working on the same PR see a single PR in the list. **Follow** opens what someone
   else is looking at in the team. Private conversations never announce their topic or typing.
 - Open a session or PR to discuss it. The owner can also open **Discussion** in a shared
   session's header. **Comment** on a particular turn, reply, resolve a comment, suggest a

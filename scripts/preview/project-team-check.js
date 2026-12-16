@@ -42,6 +42,9 @@
   button('Shared work').click();
   await waitFor(function () { return button('Handle duplicate'); });
   check('one work list for two members', !!button('Check invoice') && !!button('Handle duplicate'));
+  check('different owners stay beside their branches in a shared repo', all('.ca-team-repository').length === 1 &&
+    button('Check invoice').closest('.ca-team-branch').querySelector('.ca-team-author').textContent.includes('Alex') &&
+    button('Handle duplicate').closest('.ca-team-branch').querySelector('.ca-team-author').textContent.includes('Sam'));
   check('one PR', all('.ca-team-row').filter(function (b) { return b.textContent.includes('#84'); }).length === 1);
   button('Handle duplicate').click();
   await waitFor('.ca-team-transcript article');
