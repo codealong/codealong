@@ -74,6 +74,14 @@ describe('a question’s words', () => {
     expect(asked.textContent).not.toContain('](');
     expect(el.querySelector('.ca-thread-answers .ca-thread-answer')?.textContent).toBe('Include it');
   });
+
+  it('keep an image and a follow-up to their words in the call’s line, which is a button', () => {
+    const shown: Question = { question: 'Does this read right? ![the mock](/Users/me/projects/northwind-app/mock.png) :codex-followup[Try it]{prompt="Try the mock"}', options: [{ label: 'Yes' }] };
+    const el = mount(<ToolLine item={{ at: 1, kind: 'tool', text: 'AskUserQuestion', cursor: 1, n: 0, failed: false, id: 'q-mock', questions: [shown] }} state="done" />);
+    const line = el.querySelector('.ca-thread-toollabel')!;
+    expect(line.textContent).toBe('Asks you · Does this read right? the mock Try it');
+    expect(line.querySelector('img, button')).toBeNull();
+  });
 });
 
 describe('a choice in the list', () => {
