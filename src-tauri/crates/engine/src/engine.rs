@@ -710,6 +710,9 @@ struct Engine {
     insights: crate::insights::Store,
     /// Turns that just ended, waiting with what's working for Jev's read of their reply.
     read_holds: crate::insights::ReadHolds,
+    /// A session's key → when a board last had it waiting on you (`with_stalled_turns`), as the
+    /// board is composed, which only reads the engine, so behind a lock.
+    waited_on_you: Mutex<HashMap<String, i64>>,
     /// Tracks retry backoff, in-flight archive workers, and unpersisted-move flush pacing for
     /// move handovers (`engine/handover.rs`).
     handovers: handover::HandoverTracker,
@@ -839,6 +842,7 @@ impl Engine {
             jev_todos_failed: None,
             insights: crate::insights::Store::load(),
             read_holds: crate::insights::ReadHolds::default(),
+            waited_on_you: Mutex::default(),
             handovers: handover::HandoverTracker::default(),
             emblems: crate::emblems::Store::load(),
         }

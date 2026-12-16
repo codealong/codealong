@@ -623,9 +623,9 @@ impl Engine {
         // A bot's open question to you, after an orchestrator's quieting, which would take it back.
         self.with_bot_asks(&mut sessions);
         let sessions = with_runs(sessions, now);
-        let mut sessions = self.with_starts(sessions, now);
+        let sessions = self.with_starts(sessions, now);
         // A turn gone quiet for hours, once everything that explains a long wait has had its say.
-        sessions.iter_mut().for_each(|s| board::apply_stalled_turn(s, now));
+        let sessions = self.with_stalled_turns(sessions, now);
         let sessions = self.with_suggestions(sessions);
         let sessions = self.with_snoozes(sessions, sides, listenings, now);
         let sessions = self.with_limits(sessions, usage, now);
@@ -667,6 +667,25 @@ impl Engine {
             if let Some(parent) = key { pending.push((parent, *waiting, *since)); }
         }
         board::apply_waiting_helpers(&mut sessions, &pending);
+        sessions
+    }
+
+    /// Turns gone quiet for hours (`board::apply_stalled_turn`). The time a session waited on you
+    /// isn't quiet of its own, and nothing it records need say you answered: a turn goes on as the
+    /// one it was, since its start, its record still until the call you allowed is done. So one
+    /// that asked overnight read as stuck the moment it was allowed, its build only starting. Kept
+    /// here rather than by whoever sends the answer, as it may be given in the session's own window
+    /// as well.
+    fn with_stalled_turns(&self, mut sessions: Vec<Session>, now: i64) -> Vec<Session> {
+        let mut waited = self.waited_on_you.lock().unwrap_or_else(|e| e.into_inner());
+        waited.retain(|_, at| now - *at < board::TURN_STALL_MS);
+        for s in &mut sessions {
+            if s.status == Status::Needs && s.stalled_since.is_none() {
+                waited.insert(s.key.clone(), now);
+            }
+            s.alive_at = s.alive_at.max(waited.get(&s.key).copied());
+            board::apply_stalled_turn(s, now);
+        }
         sessions
     }
 
@@ -900,6 +919,34 @@ mod tests {
         assert_eq!(shown, [("hung", Status::Needs, Some(Need::Stuck), true), ("building", Status::Working, None, true), ("watching", Status::Working, None, false)]);
         assert_eq!(laid[0].stalled_since, Some(now - day));
         assert!(crate::insights::ask(&laid[0], now).is_none(), "nothing for Jev to unmark it by");
+    }
+
+    /// A call that waited on you for hours and was then allowed is being run, not stuck: the turn
+    /// goes on since its old start with nothing new written until the call is done, where
+    /// Codealong runs it and where its harness does.
+    #[test]
+    fn a_turn_isnt_stuck_for_the_time_it_waited_on_you() {
+        use super::*;
+
+        let (tx, _rx) = channel();
+        let engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let now = now_ms();
+        let night = 8 * 3_600_000;
+        for (harness, hosted) in [(Harness::Codex, true), (Harness::Opencode, false)] {
+            let running = Session { hosted, live: true, status: Status::Working, status_since: Some(now - night), last_activity: now - night, ..Session::new(harness, "kestrel", "migrate") };
+            let asking = Session { status: Status::Needs, status_since: Some(now - night), excerpt: Some("Allow `npm run db:migrate`".into()), ..running.clone() };
+            let at = |s: &Session, now: i64| {
+                let s = engine.laid_over(vec![s.clone()], now, &[], &Default::default(), &Default::default()).remove(0);
+                (s.status, s.stalled_since)
+            };
+            assert_eq!(at(&asking, now), (Status::Needs, None));
+            assert_eq!(at(&running, now + 1), (Status::Working, None), "{harness:?}, just allowed");
+            assert_eq!(at(&running, now + board::TURN_STALL_MS - 1), (Status::Working, None), "{harness:?}");
+            // Quiet for as long again since, it's stuck after all, and stays so while it's looked at.
+            for later in [0, 30_000, board::TURN_STALL_MS] {
+                assert_eq!(at(&running, now + board::TURN_STALL_MS + later).0, Status::Needs, "{harness:?}, {later} ms later");
+            }
+        }
     }
 
     /// A turn that just ended, whose reply Jev was asked to read, waits listed with what's working
