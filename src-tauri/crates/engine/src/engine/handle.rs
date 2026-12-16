@@ -27,6 +27,10 @@ pub struct Handle {
     pub(super) published: Arc<RwLock<Published>>,
     /// The app's engine's `Engine::terminal_use`.
     pub(super) terminal_use: Option<Arc<Mutex<crate::stale::Uses>>>,
+    /// Your other machines' worktrees as peers.rs last handed them over (`peer_lanes`), cut to
+    /// the sessions the quick panel's routing could offer (route.rs `kept_elsewhere`): read with
+    /// the board, and never put into it.
+    pub(super) elsewhere: Arc<RwLock<Arc<Vec<Lane>>>>,
     /// In-memory test handle (`for_tests_archiving`): skips disk/config side effects in archive
     /// and hand-over so tests don't depend on this Mac's settings.
     #[cfg(test)]
@@ -38,7 +42,7 @@ impl Handle {
     #[cfg(test)]
     pub fn for_tests() -> Handle {
         let (tx, _) = channel();
-        Handle { tx, published: Arc::default(), terminal_use: None, in_memory: false }
+        Handle { tx, published: Arc::default(), terminal_use: None, elsewhere: Arc::default(), in_memory: false }
     }
 
     /// A handle on a published board whose archived sessions have been extracted into
@@ -92,7 +96,7 @@ impl Handle {
                 }
             }
         });
-        Handle { tx, published, terminal_use: None, in_memory: true }
+        Handle { tx, published, terminal_use: None, elsewhere: Arc::default(), in_memory: true }
     }
 
     /// A handle wired to an in-memory `Engine` for tests that inspect how `Handle::went`
@@ -102,7 +106,7 @@ impl Handle {
         let (tx, rx) = channel();
         let published: Arc<RwLock<Published>> = Arc::default();
         let mut engine = Engine::new(Box::new(|_| {}), tx.clone(), published.clone());
-        let handle = Handle { tx, published, terminal_use: None, in_memory: true };
+        let handle = Handle { tx, published, terminal_use: None, elsewhere: Arc::default(), in_memory: true };
         let next_board = Box::new(move || {
             while let Ok(msg) = rx.try_recv() {
                 match msg {
@@ -187,7 +191,7 @@ impl Handle {
                 }
             }
         });
-        (Handle { tx, published, terminal_use: None, in_memory: true }, archived)
+        (Handle { tx, published, terminal_use: None, elsewhere: Arc::default(), in_memory: true }, archived)
     }
 
     /// A handle on a published board whose `Msg::AttachBot` updates a real `SeenState` and
@@ -228,7 +232,7 @@ impl Handle {
                 }
             }
         });
-        (Handle { tx, published, terminal_use: None, in_memory: true }, seen)
+        (Handle { tx, published, terminal_use: None, elsewhere: Arc::default(), in_memory: true }, seen)
     }
 
     /// A handle on `board` for tests that observe `Msg::Hosted` refreshes (running `on_hosted` to
@@ -262,7 +266,7 @@ impl Handle {
                 }
             }
         });
-        (Handle { tx, published, terminal_use: None, in_memory: true }, talking)
+        (Handle { tx, published, terminal_use: None, elsewhere: Arc::default(), in_memory: true }, talking)
     }
 
     /// A handle on a board read once (`snapshot`, `light_snapshot`), with no engine behind it,
@@ -286,9 +290,16 @@ impl Handle {
             tx,
             published,
             terminal_use: None,
+            elsewhere: Arc::default(),
             #[cfg(test)]
             in_memory: false,
         }
+    }
+
+    /// Your other machines' worktrees with the sessions the quick panel's routing may offer
+    /// (`peer_lanes`), each key with `@<short>:` in front.
+    pub fn elsewhere(&self) -> Arc<Vec<Lane>> {
+        self.elsewhere.read().map(|l| Arc::clone(&l)).unwrap_or_default()
     }
 
     /// Returns one consistent `(Board, ArchivedIndex)` generation published atomically together.
@@ -610,7 +621,12 @@ impl Handle {
     /// on there, which a PR's primary session here isn't resumed beside (nudges.rs
     /// `stopped_primaries`), and the PRs a session is actively working on there (board/prs.rs
     /// `working_elsewhere`), which stay out of `waits_to_merge`.
+    /// The sessions there the quick panel's routing may offer are kept on the handle itself
+    /// (`elsewhere`), so a route reads them as it reads the board, without waiting on the engine.
     pub fn peer_lanes(&self, lanes: &[Lane], pr_sessions: &std::collections::BTreeMap<String, Vec<crate::model::PrSession>>) {
+        if let Ok(mut kept) = self.elsewhere.write() {
+            *kept = Arc::new(crate::route::kept_elsewhere(lanes, crate::util::now_ms()));
+        }
         let _ = self.tx.send(Msg::RunningElsewhere(crate::nudges::running_elsewhere(lanes), crate::board::working_elsewhere(lanes, pr_sessions)));
     }
 

@@ -393,11 +393,23 @@ pub(super) fn found_back(v: Value, device: &str) -> Result<Value, String> {
     to_value(found)
 }
 
-/// Where typed text goes, as the quick panel suggests it (route.rs).
+/// Where typed text goes, as the quick panel suggests it (route.rs): with your other machines'
+/// sessions for the panel here, whose keys say which machine (`@<short>:`), and only this
+/// machine's for a phone, which asks each machine about its own.
 pub(super) fn route(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Route = c.read()?;
     let project = Some(p.project.as_str()).filter(|p| !p.is_empty()).unwrap_or(crate::route::ALL_PROJECTS);
-    to_value(crate::route::suggest(&engine.board(), project, &p.text).map_err(words)?)
+    to_value(crate::route::suggest(&engine.board(), &elsewhere_for(engine, c.from), project, &p.text).map_err(words)?)
+}
+
+/// Your other machines' worktrees a route offers sessions of (route.rs `kept_elsewhere`), for
+/// whoever asks: the panel here, where their keys say which machine. A phone asks each machine
+/// about its own, and keys from this machine's view would name nothing there.
+fn elsewhere_for(engine: &Handle, from: &From) -> std::sync::Arc<Vec<crate::model::Lane>> {
+    match from {
+        From::Here => engine.elsewhere(),
+        From::Device | From::Phone | From::Command(_) => Default::default(),
+    }
 }
 
 
@@ -580,3 +592,20 @@ pub(super) fn make_own(engine: &Handle, c: &Call) -> Result<Value, String> {
     Ok(shown_at(c, engine.make_own(p.keys)))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_route_offers_your_other_machines_sessions_only_to_the_panel_here() {
+        let engine = Handle::for_tests();
+        let tag = crate::model::DeviceTag { name: "Mac mini".into(), short: "abc".into(), color: "teal".into(), online: true, last_seen: None };
+        let live = crate::model::Session { live: true, ..crate::fixtures::session("@abc:s1") };
+        engine.peer_lanes(&[crate::model::Lane { device: Some(tag), ..crate::fixtures::lane("@abc:/a", vec![live]) }], &Default::default());
+        let keys = |from: &From| elsewhere_for(&engine, from).iter().flat_map(|l| l.sessions.iter().map(|s| s.key.clone())).collect::<Vec<_>>();
+        assert_eq!(keys(&From::Here), vec!["@abc:s1"]);
+        for from in [From::Phone, From::Device, From::Command(None)] {
+            assert!(keys(&from).is_empty(), "{from:?}");
+        }
+    }
+}

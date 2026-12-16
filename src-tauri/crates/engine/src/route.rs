@@ -19,6 +19,13 @@
 //! (search.rs `related`) come with the lines that share them, and come though they stopped too
 //! long ago to be offered otherwise.
 //!
+//! Your other machines' sessions are offered after this one's, for the panel here, where their
+//! keys say which machine (`@<short>:`): only a connected machine's, `ELSEWHERE_SESSIONS` at most,
+//! each by its title and where it works and none of what it said, since what may read that is
+//! the settings of the machine it runs on. They come from what that machine last sent
+//! (`kept_elsewhere`), read with the board, so asking costs no wait on the machine, and a request
+//! grows by a few cards at most. A phone asks each machine about its own.
+//!
 //! A bot (bots/mod.rs) is offered as the session it keeps going now, saying it's the bot's, by
 //! name and for what its standing prompt says it does, however long ago it was last prompted: a
 //! message for the bot is Jev's to send there, as one for any session is. Its earlier sessions stay
@@ -52,6 +59,10 @@ const STOPPED_WITHIN_MS: i64 = 3 * 24 * 3600 * 1000;
 const TEXT_CHARS: usize = 240;
 /// Sessions whose conversations share words with the message that go to Jev with their lines.
 const RELATED: usize = 12;
+/// Sessions on your other machines offered at most, after this one's: live ones first, then the
+/// most recently prompted. Twelve took a request from about 19,100 tokens to 20,150, and no
+/// longer to answer (jev.md).
+const ELSEWHERE_SESSIONS: usize = 12;
 
 pub use codealong_peer::api::{Action, AgentPick, NeedPick, Pick, Route};
 
@@ -166,6 +177,9 @@ fn session_card(lane: &Lane, s: &Session, related: Option<&crate::search::Relate
         }
     }
     card.insert("agent".into(), json!(s.account));
+    if let Some(d) = &lane.device {
+        card.insert("machine".into(), json!(format!("{}, another of the user's machines", d.name)));
+    }
     // An orchestrator's session is in Codealong's chats; it's for the project it keeps watch over.
     match &s.orchestrator {
         Some(o) => card.insert("project".into(), json!(o.project.as_deref().unwrap_or("All projects"))),
@@ -249,13 +263,12 @@ fn named_repos(text: &str, lanes: &[&Lane]) -> Vec<String> {
 /// bot's earlier sessions stay out. After them come the sessions bots keep going now, and up to
 /// `RELATED` sessions whose conversations share the message's words (`related`, the likeliest
 /// first), however long ago they stopped: Jev can't pick a session it isn't shown. Returned with
-/// those sessions' lines.
-fn candidates<'a, 'r>(board: &'a Board, project: &str, related: &'r [crate::search::Related], now: i64) -> (Vec<(&'a Lane, &'a Session)>, Vec<&'a Lane>, Vec<&'r crate::search::Related>) {
+/// those sessions' lines. Your other machines' sessions (`elsewhere`) come last
+/// (`on_other_machines`); their worktrees aren't offered, as new work starts on this one.
+fn candidates<'a, 'r>(board: &'a Board, elsewhere: &'a [Lane], project: &str, related: &'r [crate::search::Related], now: i64) -> (Vec<(&'a Lane, &'a Session)>, Vec<&'a Lane>, Vec<&'r crate::search::Related>) {
     let lanes: Vec<&Lane> = board.lanes.iter().filter(|l| in_project(l, project)).collect();
     let offered = offered(&lanes);
-    let mut sessions: Vec<(&Lane, &Session)> = offered.iter().copied().filter(|(_, s)| s.live || now - s.last_prompt_at < STOPPED_WITHIN_MS).collect();
-    sessions.sort_by(|a, b| b.1.live.cmp(&a.1.live).then(b.1.last_prompt_at.cmp(&a.1.last_prompt_at)).then(a.1.key.cmp(&b.1.key)));
-    sessions.truncate(MAX_SESSIONS);
+    let mut sessions = latest(offered.iter().copied(), MAX_SESSIONS, now);
     let related: Vec<&crate::search::Related> = related.iter().filter(|r| offered.iter().any(|(_, s)| s.key == r.key)).take(RELATED).collect();
     let bots = offered.iter().filter(|(_, s)| s.bot.as_ref().is_some_and(|b| b.current)).map(|(_, s)| s.key.as_str());
     for key in bots.chain(related.iter().map(|r| r.key.as_str())) {
@@ -263,6 +276,7 @@ fn candidates<'a, 'r>(board: &'a Board, project: &str, related: &'r [crate::sear
             sessions.extend(offered.iter().find(|(_, s)| s.key == key));
         }
     }
+    sessions.extend(on_other_machines(elsewhere, project, now));
     let mut lanes = lanes;
     lanes.sort_by(|a, b| b.last_activity.cmp(&a.last_activity).then(a.id.cmp(&b.id)));
     lanes.truncate(MAX_LANES);
@@ -271,8 +285,60 @@ fn candidates<'a, 'r>(board: &'a Board, project: &str, related: &'r [crate::sear
 
 /// The sessions of `lanes` that could be offered, however long ago they stopped.
 fn offered<'a>(lanes: &[&'a Lane]) -> Vec<(&'a Lane, &'a Session)> {
-    let earlier = |s: &Session| s.bot.as_ref().is_some_and(|b| !b.current);
-    lanes.iter().flat_map(|l| l.sessions.iter().map(move |s| (*l, s))).filter(|(_, s)| s.visitor.is_none() && !s.archived && !s.helps_an_agent() && !s.headless && !earlier(s)).collect()
+    lanes.iter().flat_map(|l| l.sessions.iter().map(move |s| (*l, s))).filter(|(_, s)| offerable(s)).collect()
+}
+
+/// Whether a session could be offered, however long ago it stopped: its own row, not archived,
+/// not a helper an agent talks to, a headless run or a bot's earlier session (`candidates`).
+fn offerable(s: &Session) -> bool {
+    let earlier = s.bot.as_ref().is_some_and(|b| !b.current);
+    s.visitor.is_none() && !s.archived && !s.helps_an_agent() && !s.headless && !earlier
+}
+
+/// Whether a session that could be offered is recent enough to be: running, or prompted lately.
+fn lately(s: &Session, now: i64) -> bool {
+    s.live || now - s.last_prompt_at < STOPPED_WITHIN_MS
+}
+
+/// The `most` sessions of `sessions` that ran lately, running ones first, then the most recently
+/// prompted.
+fn latest<'a>(sessions: impl Iterator<Item = (&'a Lane, &'a Session)>, most: usize, now: i64) -> Vec<(&'a Lane, &'a Session)> {
+    let mut sessions: Vec<(&Lane, &Session)> = sessions.filter(|(_, s)| lately(s, now)).collect();
+    sessions.sort_by(|a, b| b.1.live.cmp(&a.1.live).then(b.1.last_prompt_at.cmp(&a.1.last_prompt_at)).then(a.1.key.cmp(&b.1.key)));
+    sessions.truncate(most);
+    sessions
+}
+
+/// The sessions on your other machines to offer, in the panel's project: a connected machine's,
+/// as `latest` picks them, `ELSEWHERE_SESSIONS` at most. One that isn't connected would only
+/// take a send that can't go.
+fn on_other_machines<'a>(elsewhere: &'a [Lane], project: &str, now: i64) -> Vec<(&'a Lane, &'a Session)> {
+    let lanes: Vec<&Lane> = elsewhere.iter().filter(|l| in_project(l, project) && connected(l)).collect();
+    latest(offered(&lanes).into_iter(), ELSEWHERE_SESSIONS, now)
+}
+
+/// Whether a worktree is another machine's that's connected and has said since (`DeviceTag::online`).
+fn connected(l: &Lane) -> bool {
+    l.device.as_ref().is_some_and(|d| d.online)
+}
+
+/// What of your other machines' worktrees (`lanes`, as peers.rs hands them to the windows) the
+/// routing could offer sessions of, kept as they come (engine/handle.rs `peer_lanes`): a
+/// connected machine's, with the sessions that could be offered and ran lately. Each route goes
+/// by them again (`on_other_machines`), as a session kept here may have stopped too long ago by
+/// then; one that wasn't kept can't come back before its machine says so, which hands them over
+/// again.
+pub fn kept_elsewhere(lanes: &[Lane], now: i64) -> Vec<Lane> {
+    let kept = |s: &Session| offerable(s) && lately(s, now);
+    lanes
+        .iter()
+        .filter(|l| connected(l) && l.sessions.iter().any(kept))
+        .map(|l| {
+            let mut l = l.clone();
+            l.sessions.retain(kept);
+            l
+        })
+        .collect()
 }
 
 /// The accounts a new session can start on: on, and with somewhere to start.
@@ -414,29 +480,33 @@ fn led_by_auto(board: &Board, cfg: &crate::config::Config, project: Option<&str>
 /// The request for what you typed, in the panel's project.
 #[cfg(test)]
 pub fn request(board: &Board, project: &str, text: &str, model: &str, now: i64) -> Result<Request> {
-    request_with_routing(board, None, None, project, text, &[], model, now)
+    request_with_routing(board, &[], None, None, project, text, &[], model, now)
 }
 
-/// `request`, with the sessions whose conversations share its words (`related`), and an `agent`
-/// question when `[routing] prompt` is set in `cfg`. With `cfg`, a session says what it said only
-/// when `decider`, the model asked, may read it.
+/// `request`, with your other machines' worktrees (`elsewhere`, `kept_elsewhere`), the sessions
+/// whose conversations share its words (`related`), and an `agent` question when `[routing]
+/// prompt` is set in `cfg`. With `cfg`, a session says what it said only when `decider`, the
+/// model asked, may read it; one on another machine never does.
 #[allow(clippy::too_many_arguments)]
-pub fn request_with_routing(board: &Board, cfg: Option<&crate::config::Config>, decider: Option<&crate::decisions::Decider>, project: &str, text: &str, related: &[crate::search::Related], model: &str, now: i64) -> Result<Request> {
+pub fn request_with_routing(board: &Board, elsewhere: &[Lane], cfg: Option<&crate::config::Config>, decider: Option<&crate::decisions::Decider>, project: &str, text: &str, related: &[crate::search::Related], model: &str, now: i64) -> Result<Request> {
     let text = text.trim();
     if text.is_empty() {
         bail!("Nothing to route.");
     }
-    let (sessions, lanes, related) = candidates(board, project, related, now);
+    let (sessions, lanes, related) = candidates(board, elsewhere, project, related, now);
     if lanes.is_empty() {
         bail!("No worktrees in this project to route to.");
     }
 
     let mut session_cards = Map::new();
     for (i, (lane, s)) in sessions.iter().enumerate() {
-        let said = cfg.is_none_or(|c| decider.is_some_and(|d| d.carries(crate::decisions::of_session(c, &board.lanes, lane, s).as_ref())));
+        // What a session on another machine said is for its machine's settings to let go, and
+        // this one can't read them: its accounts and boundaries are its own.
+        let here = lane.device.is_none();
+        let said = here && cfg.is_none_or(|c| decider.is_some_and(|d| d.carries(crate::decisions::of_session(c, &board.lanes, lane, s).as_ref())));
         // A bot's standing prompt is its own, not its session's: it goes only to a model the bot's
         // account and folder let read it too, which can differ from where its session still runs.
-        let standing = s.bot.as_ref().and_then(|b| board.bots.iter().find(|i| i.bot.id == b.id)).map(|i| &i.bot);
+        let standing = s.bot.as_ref().filter(|_| here).and_then(|b| board.bots.iter().find(|i| i.bot.id == b.id)).map(|i| &i.bot);
         let standing = standing.filter(|bot| cfg.is_none_or(|c| decider.is_some_and(|d| d.carries(crate::decisions::for_bot(c, &board.lanes, bot).as_ref())))).map(|bot| bot.prompt.as_str());
         session_cards.insert(format!("s{}", i + 1), session_card(lane, s, related.iter().copied().find(|r| r.key == s.key), standing, said, now));
     }
@@ -765,26 +835,27 @@ pub fn read(req: &Request, response: &Value, ms: u64) -> Result<Route> {
     })
 }
 
-/// Where typed text goes on this device's board, for its quick panel or a linked phone's:
-/// `route`, with the settings as they stand, and only while `[decisions] quick_panel` is on.
-pub fn suggest(board: &Board, project: &str, text: &str) -> Result<Route> {
+/// Where typed text goes on this device's board, for its quick panel or a linked phone's, with
+/// your other machines' sessions for the panel here (`elsewhere`, `kept_elsewhere`): `route`,
+/// with the settings as they stand, and only while `[decisions] quick_panel` is on.
+pub fn suggest(board: &Board, elsewhere: &[Lane], project: &str, text: &str) -> Result<Route> {
     let cfg = crate::config::current()?;
     if !cfg.decisions.quick_panel {
         bail!("Suggestions in the quick panel are off.");
     }
-    route(board, &cfg, project, text)
+    route(board, elsewhere, &cfg, project, text)
 }
 
 /// Routes what you typed: asks the decision model that may read the panel's project
 /// (`route_on`). None may in a project whose `decisions` is `none`.
-pub fn route(board: &Board, cfg: &crate::config::Config, project: &str, text: &str) -> Result<Route> {
+pub fn route(board: &Board, elsewhere: &[Lane], cfg: &crate::config::Config, project: &str, text: &str) -> Result<Route> {
     let in_project = Some(project).filter(|p| *p != ALL_PROJECTS);
     let decider = crate::decisions::for_project(cfg, in_project).ok_or_else(|| anyhow!("No decision model reads what's typed in {project}: its decisions is \"none\"."))?;
-    route_on(board, cfg, &decider, project, text)
+    route_on(board, elsewhere, cfg, &decider, project, text)
 }
 
 /// Routes what you typed with `decider`: builds the request, asks it, reads the answer.
-pub fn route_on(board: &Board, cfg: &crate::config::Config, decider: &crate::decisions::Decider, project: &str, text: &str) -> Result<Route> {
+pub fn route_on(board: &Board, elsewhere: &[Lane], cfg: &crate::config::Config, decider: &crate::decisions::Decider, project: &str, text: &str) -> Result<Route> {
     let searched = Instant::now();
     let lanes: Vec<&Lane> = board.lanes.iter().filter(|l| in_project(l, project)).collect();
     let keys: HashSet<&str> = offered(&lanes).into_iter().map(|(_, s)| s.key.as_str()).collect();
@@ -794,7 +865,7 @@ pub fn route_on(board: &Board, cfg: &crate::config::Config, decider: &crate::dec
     }
     // A fallback, or a retry without images, only while the settings stand as they were asked under.
     let then = crate::config::current().map(|c| crate::decisions::fingerprint(&c)).ok();
-    let mut req = request_with_routing(board, Some(cfg), Some(decider), project, text, &related, decider.model(), crate::util::now_ms())?;
+    let mut req = request_with_routing(board, elsewhere, Some(cfg), Some(decider), project, text, &related, decider.model(), crate::util::now_ms())?;
     let started = Instant::now();
     req.images.attach(&mut req.body);
     let response = crate::decisions::ask_while(crate::jev::Feature::QuickPanel, decider, &req.body, || then.is_some_and(crate::decisions::still))?;
@@ -878,7 +949,7 @@ mod tests {
         let b = board();
         let related = |key: &str, line: &str| crate::search::Related { key: key.into(), shared: vec!["backoff".into()], lines: vec![(true, line.into()), (false, "Added `backoff` to the retries".into())] };
         let found = [related("c:old", "Retry the webhook with backoff"), related("c:2", "the backoff copy"), related("c:a", "archived"), related("claude:elsewhere", "not on the board")];
-        let req = request_with_routing(&b, None, None, "Acme", "add jitter to the backoff", &found, "m", NOW).unwrap();
+        let req = request_with_routing(&b, &[], None, None, "Acme", "add jitter to the backoff", &found, "m", NOW).unwrap();
         // Stopped five days ago, too long to be offered otherwise, it comes after the others;
         // archived ones and ones not in the project stay out.
         assert_eq!(req.sessions, vec!["c:1", "c:2", "c:old"]);
@@ -886,6 +957,76 @@ mod tests {
         let lines = &req.body["state"]["sessions"]["s3"]["lines of its conversation that share words with the message"];
         assert_eq!(lines, &json!(["the user: Retry the webhook with backoff", "the agent: Added backoff to the retries"]));
         assert!(req.body["state"]["sessions"]["s1"].get("lines of its conversation that share words with the message").is_none());
+    }
+
+    /// Another machine's worktree in `project`, its keys and ids with `@<short>:` in front, as
+    /// peers.rs hands them over.
+    fn there(short: &str, online: bool, project: &str, sessions: Vec<Session>) -> Lane {
+        let tag = crate::model::DeviceTag { name: format!("Mac {short}"), short: short.into(), color: "teal".into(), online, last_seen: None };
+        Lane { device: Some(tag), ..lane(&format!("@{short}:/p/api"), project, "api", sessions, NOW) }
+    }
+
+    #[test]
+    fn your_other_machines_sessions_come_after_this_ones_by_title_and_where_only() {
+        let b = board();
+        let old = NOW - 5 * 24 * 3600 * 1000;
+        let elsewhere = kept_elsewhere(
+            &[
+                there("abc", true, "Acme", vec![session("@abc:c:8", "Retry the webhook", Status::Stopped, false, NOW - 120_000), session("@abc:c:9", "Deploy the api", Status::Working, true, NOW - 600_000), session("@abc:c:old", "Long stopped", Status::Stopped, false, old)]),
+                there("def", false, "Acme", vec![session("@def:c:7", "Away", Status::Working, true, NOW)]),
+                Lane { id: "@abc:/p/blog".into(), ..there("abc", true, "Blog", vec![session("@abc:c:6", "Blog post", Status::Idle, true, NOW)]) },
+            ],
+            NOW,
+        );
+        let cfg = crate::config::Config::default();
+        let jev = crate::decisions::for_project(&cfg, None).unwrap();
+        let req = request_with_routing(&b, &elsewhere, Some(&cfg), Some(&jev), "Acme", "deploy the api again", &[], "m", NOW).unwrap();
+        // This machine's first; there, a connected machine's in the project, running ones first.
+        assert_eq!(req.sessions, vec!["c:1", "c:2", "@abc:c:9", "@abc:c:8"]);
+        // New work starts here, so their worktrees aren't offered.
+        assert_eq!(req.lanes, vec!["/p/web", "/p/api"]);
+        let card = &req.body["state"]["sessions"]["s3"];
+        assert_eq!(card["title"], "Deploy the api");
+        assert_eq!(card["machine"], "Mac abc, another of the user's machines");
+        assert_eq!(card["worktree"], "api (main checkout of api)");
+        // What it said is for its own machine's settings to let go; this one's says it.
+        assert!(card.get("latest").is_none(), "{card}");
+        assert_eq!(req.body["state"]["sessions"]["s1"]["latest"], "Ran cargo test");
+        assert!(req.body["state"]["sessions"]["s1"].get("machine").is_none());
+        // A running one there could already be doing it too.
+        let dup = req.body["questions"]["duplicate"]["criteria"].as_object().unwrap();
+        assert_eq!(dup.keys().collect::<Vec<_>>(), vec!["none", "s1", "s2", "s3"]);
+    }
+
+    #[test]
+    fn your_other_machines_offer_a_few_sessions_at_most() {
+        let many: Vec<Session> = (0..ELSEWHERE_SESSIONS + 3).map(|i| session(&format!("@abc:c:{i}"), &format!("Session {i}"), Status::Idle, true, NOW - i as i64 * 60_000)).collect();
+        let elsewhere = kept_elsewhere(&[there("abc", true, "Acme", many)], NOW);
+        let req = request_with_routing(&board(), &elsewhere, None, None, "Acme", "anything", &[], "m", NOW).unwrap();
+        assert_eq!(req.sessions.len(), 2 + ELSEWHERE_SESSIONS);
+        assert_eq!(req.sessions[2..4], ["@abc:c:0", "@abc:c:1"], "the latest of them");
+        // All projects has them too.
+        assert_eq!(request_with_routing(&board(), &elsewhere, None, None, ALL_PROJECTS, "anything", &[], "m", NOW).unwrap().sessions.iter().filter(|k| k.starts_with("@abc:")).count(), ELSEWHERE_SESSIONS);
+    }
+
+    #[test]
+    fn keeps_only_what_routing_could_offer_of_other_machines() {
+        let mut archived = session("@abc:a", "Archived", Status::Idle, false, NOW);
+        archived.archived = true;
+        let mut helper = session("@abc:h", "Helper", Status::Working, true, NOW);
+        helper.helper = Some(crate::model::Helper { parent: Some("@abc:1".into()), pr: None, report: false, yours: false });
+        let stale = session("@abc:s", "Stopped long ago", Status::Stopped, false, NOW - 5 * 24 * 3600 * 1000);
+        let kept = kept_elsewhere(
+            &[
+                there("abc", true, "Acme", vec![archived.clone(), helper, stale.clone(), session("@abc:1", "Live", Status::Idle, true, NOW)]),
+                Lane { id: "@abc:/p/web".into(), ..there("abc", true, "Acme", vec![archived, stale]) },
+                there("def", false, "Acme", vec![session("@def:1", "Away", Status::Idle, true, NOW)]),
+            ],
+            NOW,
+        );
+        // A worktree with nothing to offer, and a machine that isn't connected, aren't kept.
+        assert_eq!(kept.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), vec!["@abc:/p/api"]);
+        assert_eq!(kept[0].sessions.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(), vec!["@abc:1"]);
     }
 
     /// A bot is Jev's to send to: the session it keeps going now is offered as the bot's, with what
@@ -921,7 +1062,7 @@ mod tests {
         let account = b.lanes[0].sessions.iter().find(|s| s.key == "c:bot2").unwrap().account.clone();
         b.bots[0].bot.account = account;
         b.bots[0].bot.folder = "/p/api".into();
-        let for_it = |b: &Board, cfg: &crate::config::Config| request_with_routing(b, Some(cfg), Some(&jev), ALL_PROJECTS, "ask atlas", &[], "m", NOW).unwrap().body["state"]["sessions"].as_object().unwrap().values().find(|c| c["bot"].is_string()).cloned().unwrap();
+        let for_it = |b: &Board, cfg: &crate::config::Config| request_with_routing(b, &[], Some(cfg), Some(&jev), ALL_PROJECTS, "ask atlas", &[], "m", NOW).unwrap().body["state"]["sessions"].as_object().unwrap().values().find(|c| c["bot"].is_string()).cloned().unwrap();
         assert_eq!(for_it(&b, &cfg)["what the bot is for"], "You keep the deploys of the api green.");
         // Moved to a project whose model is another, the bot's prompt stays out, though its
         // session, still where it started, may be read.
@@ -956,7 +1097,7 @@ mod tests {
 
         // All projects goes to the default, Jev: Acme's sessions by their titles alone.
         let jev = crate::decisions::for_project(&cfg, None).unwrap();
-        let req = request_with_routing(&b, Some(&cfg), Some(&jev), ALL_PROJECTS, "the copy", &related, jev.model(), NOW).unwrap();
+        let req = request_with_routing(&b, &[], Some(&cfg), Some(&jev), ALL_PROJECTS, "the copy", &related, jev.model(), NOW).unwrap();
         assert_eq!((card(&req, "c:2")["title"].as_str(), card(&req, "c:2")["repo"].as_str()), (Some("Landing page copy"), Some("web")));
         assert!(card(&req, "c:2").get("latest").is_none() && card(&req, "c:2").get(lines).is_none());
         assert!(card(&req, "c:1").get("latest").is_none());
@@ -965,7 +1106,7 @@ mod tests {
 
         // Asked of Luna, the other way round.
         let luna = crate::decisions::for_project(&cfg, Some("Acme")).unwrap();
-        let req = request_with_routing(&b, Some(&cfg), Some(&luna), ALL_PROJECTS, "the copy", &related, luna.model(), NOW).unwrap();
+        let req = request_with_routing(&b, &[], Some(&cfg), Some(&luna), ALL_PROJECTS, "the copy", &related, luna.model(), NOW).unwrap();
         assert_eq!((card(&req, "c:2")["latest"].as_str(), card(&req, "c:2")[lines][0].as_str()), (Some("Wrote the pricing copy"), Some("the user: rewrite the pricing copy")));
         assert!(card(&req, "c:x").get("latest").is_none());
         assert!(!req.body.to_string().contains("merger"), "{}", req.body);
@@ -976,7 +1117,7 @@ mod tests {
         cfg.decisions.models.push(DecisionModelCfg { name: "jev".into(), provider: "typesafe".into(), model: "jev-preview".into(), fallback: Some("luna".into()) });
         cfg.projects[0].decisions = Some("jev".into());
         let default = crate::decisions::for_project(&cfg, None).unwrap();
-        let req = request_with_routing(&b, Some(&cfg), Some(&default), ALL_PROJECTS, "the copy", &related, default.model(), NOW).unwrap();
+        let req = request_with_routing(&b, &[], Some(&cfg), Some(&default), ALL_PROJECTS, "the copy", &related, default.model(), NOW).unwrap();
         assert!(card(&req, "c:2").get("latest").is_none() && card(&req, "c:x").get("latest").is_some());
     }
 
@@ -1280,7 +1421,7 @@ mod tests {
 
         // Scoped project with project-only routing_prompt: asks `agent_p1` (not global `agent`),
         // so repo starts get Acme's rule while a general chat stays on Auto.
-        let req = request_with_routing(&b, Some(&cfg), Some(&jev), "Acme", "check production logs", &[], "m", NOW).unwrap();
+        let req = request_with_routing(&b, &[], Some(&cfg), Some(&jev), "Acme", "check production logs", &[], "m", NOW).unwrap();
         assert!(req.body["questions"].get("agent").is_none());
         let q = &req.body["questions"]["agent_p1"];
         assert!(q["instructions"].as_str().unwrap().contains("Use authorized for production."));
@@ -1300,18 +1441,18 @@ mod tests {
         assert!(with_p1(json!({ "a1": 0.5, "default": 0.5 })).project_agents.is_empty());
 
         // Another project with neither a project prompt nor a global prompt asks no agent question.
-        let blog_req = request_with_routing(&b, Some(&cfg), Some(&jev), "Blog", "check production logs", &[], "m", NOW).unwrap();
+        let blog_req = request_with_routing(&b, &[], Some(&cfg), Some(&jev), "Blog", "check production logs", &[], "m", NOW).unwrap();
         assert!(blog_req.body["questions"].get("agent").is_none() && blog_req.body["questions"].get("agent_p1").is_none());
 
         // Trailing whitespace in a project name works consistently in both scoped and All projects views.
-        let atlas_scoped = request_with_routing(&b, Some(&cfg), Some(&jev), "Atlas ", "check atlas prod", &[], "m", NOW).unwrap();
+        let atlas_scoped = request_with_routing(&b, &[], Some(&cfg), Some(&jev), "Atlas ", "check atlas prod", &[], "m", NOW).unwrap();
         assert!(atlas_scoped.body["questions"]["agent_p1"]["instructions"].as_str().unwrap().contains("Use authorized for atlas prod."));
         let mut v = answer(&[("start", 1.0)], &[("none", 1.0)], &[("w1", 1.0)], 0.0);
         v["answers"]["agent_p1"] = json!({ "type": "choice", "probabilities": { "a1": 0.9, "default": 0.1 } });
         assert_eq!(read(&atlas_scoped, &v, 1).unwrap().project_agents["Atlas "][0].account, "authorized");
 
         // In All projects: only offered projects with a routing_prompt get an `agent_p{n}` question.
-        let all_req = request_with_routing(&b, Some(&cfg), Some(&jev), ALL_PROJECTS, "check production logs", &[], "m", NOW).unwrap();
+        let all_req = request_with_routing(&b, &[], Some(&cfg), Some(&jev), ALL_PROJECTS, "check production logs", &[], "m", NOW).unwrap();
         assert!(all_req.body["questions"].get("agent").is_none());
         assert!(all_req.body["questions"]["agent_p1"]["instructions"].as_str().unwrap().contains("Use authorized for production."));
         assert!(all_req.body["questions"]["agent_p2"]["instructions"].as_str().unwrap().contains("Use authorized for atlas prod."));
@@ -1327,7 +1468,7 @@ mod tests {
         // With both global and project prompts: explicit `default` overrides the global pick, while
         // an omitted/refused `agent_p1` leaves `project_agents` without an entry so global stands.
         cfg.routing.prompt = "Use personal for quick fixes.".into();
-        let both_req = request_with_routing(&b, Some(&cfg), Some(&jev), ALL_PROJECTS, "fix typo", &[], "m", NOW).unwrap();
+        let both_req = request_with_routing(&b, &[], Some(&cfg), Some(&jev), ALL_PROJECTS, "fix typo", &[], "m", NOW).unwrap();
         assert!(both_req.body["questions"]["agent"]["instructions"].as_str().unwrap().contains("Use personal for quick fixes."));
         let p1_inst = both_req.body["questions"]["agent_p1"]["instructions"].as_str().unwrap();
         assert!(p1_inst.contains("Use personal for quick fixes.") && p1_inst.contains("Use authorized for production."));
@@ -1348,7 +1489,7 @@ mod tests {
         cfg.decisions.models = vec![DecisionModelCfg { name: "luna".into(), provider: "openai".into(), model: "gpt-6-luna".into(), fallback: None }];
         cfg.projects[0].decisions = Some("none".into());
         cfg.projects[1].decisions = Some("luna".into());
-        let opted_out = request_with_routing(&b, Some(&cfg), Some(&jev), ALL_PROJECTS, "check prod", &[], "m", NOW).unwrap();
+        let opted_out = request_with_routing(&b, &[], Some(&cfg), Some(&jev), ALL_PROJECTS, "check prod", &[], "m", NOW).unwrap();
         let serialized = opted_out.body.to_string();
         assert!(!serialized.contains("Use authorized for production."), "{serialized}");
         assert!(!serialized.contains("Use authorized for atlas prod."), "{serialized}");
@@ -1358,7 +1499,7 @@ mod tests {
         cfg.decisions.models.push(DecisionModelCfg { name: "jev".into(), provider: "typesafe".into(), model: "jev-preview".into(), fallback: Some("luna".into()) });
         cfg.projects[0].decisions = Some("jev".into());
         let default_with_fallback = crate::decisions::for_project(&cfg, None).unwrap();
-        let fb_req = request_with_routing(&b, Some(&cfg), Some(&default_with_fallback), ALL_PROJECTS, "check prod", &[], "m", NOW).unwrap();
+        let fb_req = request_with_routing(&b, &[], Some(&cfg), Some(&default_with_fallback), ALL_PROJECTS, "check prod", &[], "m", NOW).unwrap();
         assert!(!fb_req.body.to_string().contains("Use authorized for production."), "{}", fb_req.body);
     }
 }

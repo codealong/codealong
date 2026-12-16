@@ -45,11 +45,12 @@ export type Row = SessionRow | ReviewRow | TodoRow | PrRow | SuggestRow | MoreRo
 /** Jev's suggestions as rows. Jev knows this Mac's worktrees, so it suggests starting only while a
  *  session would start here, not on another Mac. `isolated` is either the place's `isolatesIn` (a
  *  line each) or a per-repo map (`project/repo` -> `isolatesIn`) so each suggested repo starts
- *  where its own project's agent and place would. */
-export function suggestRows(route: Route | null, board: Board | null, elsewhere: boolean, isolated: string | Record<string, readonly string[]>): SuggestRow[] {
+ *  where its own project's agent and place would. `machines`: your other machines' worktrees,
+ *  whose sessions Jev may pick too. */
+export function suggestRows(route: Route | null, board: Board | null, elsewhere: boolean, isolated: string | Record<string, readonly string[]>, machines: Lane[] = []): SuggestRow[] {
   if (!board || !route) return [];
   const isolatesIn = typeof isolated === 'string' ? (isolated ? isolated.split('\n') : []) : (lane: Lane) => isolated[`${lane.project}/${lane.repo}`] ?? [];
-  return suggestions(route, board, isolatesIn)
+  return suggestions(route, board, isolatesIn, machines)
     .filter((sg) => !elsewhere || sg.kind !== 'start')
     .map((sg) => ({ kind: 'suggest', key: sg.key, group: 'suggested', s: sg }));
 }

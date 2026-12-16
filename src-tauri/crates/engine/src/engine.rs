@@ -402,6 +402,7 @@ pub fn start(emit: impl Fn(&Arc<Board>) + Send + 'static) -> Handle {
         tx: tx.clone(),
         published: published.clone(),
         terminal_use: terminal_use.clone(),
+        elsewhere: Arc::default(),
         #[cfg(test)]
         in_memory: false,
     };

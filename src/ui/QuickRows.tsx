@@ -86,9 +86,11 @@ function RowPlace({ lead, project, place }: { lead?: string; project: string; pl
   );
 }
 
-/** What a suggestion's row shows, but its keys. */
-export function SuggestionFace({ sg, describe }: { sg: Suggestion; describe: Describe }) {
+/** What a suggestion's row shows, but its keys. A session on another machine says which, as a
+ *  found one does. */
+export function SuggestionFace({ sg, describe, now }: { sg: Suggestion; describe: Describe; now: number }) {
   const said = describe(sg);
+  const there = (sg.kind === 'send' || sg.kind === 'open') && sg.lane.device;
   return (
     <>
       <span className="ca-quick-plus is-suggest">
@@ -102,6 +104,7 @@ export function SuggestionFace({ sg, describe }: { sg: Suggestion; describe: Des
         </span>
         <span className="ca-quick-row-why">{said.why}</span>
       </span>
+      {there && <DeviceBadge device={there} now={now} />}
       <span className="ca-quick-row-where">{said.where}</span>
       <span className={`ca-quick-sure is-${sureness(sg.p)}`}>{Math.round(sg.p * 100)}%</span>
     </>
@@ -113,6 +116,7 @@ interface StandIn {
   /** The last answer's suggestions, while the next is worked out. */
   last: SuggestRow[];
   describe: Describe;
+  now: number;
   routing: boolean;
   routeProblem: string | null;
   /** Jev suggests just what the new session's row starts. */
@@ -126,11 +130,11 @@ interface StandIn {
 /** What Suggested shows while it has no suggestion for what's typed: the last answer's, dimmed
  *  and doing nothing, while Jev works out the next; else a line in a suggestion's shape, so the
  *  rows under it don't move when suggestions come. */
-export function SuggestedStandIn({ last: lastSuggested, describe, routing, routeProblem, startRowSuggested, asSearch, startLeads }: StandIn) {
+export function SuggestedStandIn({ last: lastSuggested, describe, now, routing, routeProblem, startRowSuggested, asSearch, startLeads }: StandIn) {
   return lastSuggested.length > 0 ? (
     lastSuggested.map((r) => (
       <div key={r.key} role="option" aria-selected={false} aria-disabled="true" data-row={r.key} className="ca-quick-row is-suggest is-stale" onMouseDown={(e) => e.preventDefault()}>
-        <SuggestionFace sg={r.s} describe={describe} />
+        <SuggestionFace sg={r.s} describe={describe} now={now} />
         {/* No key while it does nothing; the column stays, so nothing beside it moves. */}
         <span className="ca-kbds" aria-hidden="true" />
       </div>
@@ -207,10 +211,10 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
         role="option"
         aria-selected={active === r.key}
         className={cx('ca-quick-row', 'is-suggest', active === r.key && 'is-active', held.extraClass)}
-        title={keysIn(`${said.title}\n${said.why}\n${Math.round(r.s.p * 100)}% likely, from ${route?.model ?? 'Jev'} in ${route?.ms ?? 0} ms · ⏎ does it${r.s.kind === 'send' ? ' · ⌥⏎ shows the session in the main window' : r.s.kind === 'open' ? ' · ⌥⏎ opens the session where it lives' : ''}`)}
+        title={keysIn(`${said.title}\n${said.why}\n${Math.round(r.s.p * 100)}% likely, from ${route?.model ?? 'Jev'} in ${route?.ms ?? 0} ms · ⏎ does it${r.s.kind === 'send' ? ' · ⌥⏎ shows the session in the main window' : r.s.kind === 'open' && !r.s.lane.device ? ' · ⌥⏎ opens the session where it lives' : ''}`)}
         {...handlers}
       >
-        <SuggestionFace sg={r.s} describe={describe} />
+        <SuggestionFace sg={r.s} describe={describe} now={now} />
         {n <= 9 && <Kbd keys={['⌘', String(n)]} />}
       </div>
     );

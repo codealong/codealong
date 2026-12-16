@@ -556,8 +556,8 @@ export function Quick() {
     describe,
   } = useQuickRouting({
     board,
+    machines: deviceLanes,
     current,
-    query,
     text,
     routePrompt,
     todo: !!todo,
@@ -1095,7 +1095,7 @@ export function Quick() {
                         refocus();
                       }}
                     />
-                    {s.group === 'suggested' && !s.rows.some((r) => r.kind === 'suggest') && <SuggestedStandIn last={lastSuggested} describe={describe} routing={routing} routeProblem={routeProblem} startRowSuggested={!!startRowSuggested} asSearch={asSearch} startLeads={startLeads} />}
+                    {s.group === 'suggested' && !s.rows.some((r) => r.kind === 'suggest') && <SuggestedStandIn last={lastSuggested} describe={describe} now={now} routing={routing} routeProblem={routeProblem} startRowSuggested={!!startRowSuggested} asSearch={asSearch} startLeads={startLeads} />}
                     {s.rows.map((r) => (
                       <QuickRow key={r.key} r={r} list={rowsShown} />
                     ))}

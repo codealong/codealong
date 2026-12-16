@@ -557,20 +557,21 @@ fn routes(args: &Args, rest: &[String]) -> Done {
     let (cfg, trial) = deciding(args)?;
     let trial = trial.ok_or(Stop::Usage)?;
     let board = route_board(&cfg);
-    Ok(pretty(&crate::routelog::replay(spec, since, most, |k| route_trial(&board, &trial, &k.project, &k.text)).map_err(failed)?))
+    let elsewhere = route_elsewhere();
+    Ok(pretty(&crate::routelog::replay(spec, since, most, |k| route_trial(&board, &elsewhere, &trial, &k.project, &k.text)).map_err(failed)?))
 }
 
 /// What a trial model makes of what was typed in a project's panel, asked only when that
 /// project's words may go to it under config.toml as it is now (`decisions::trying`, read again
 /// for each, so a project switched off meanwhile is): All projects' go by the default, which it
 /// stands in for.
-fn route_trial(board: &model::Board, trial: &crate::decisions::Decider, project: &str, text: &str) -> anyhow::Result<route::Route> {
+fn route_trial(board: &model::Board, elsewhere: &[model::Lane], trial: &crate::decisions::Decider, project: &str, text: &str) -> anyhow::Result<route::Route> {
     let cfg = crate::decisions::trying(&*config::current()?, trial);
     let in_project = Some(project).filter(|p| *p != route::ALL_PROJECTS);
     if !crate::decisions::for_project(&cfg, in_project).is_some_and(|d| d.is(&trial.models[0])) {
         anyhow::bail!("{project} chose another decision model, so what's typed there doesn't go to this one.");
     }
-    route::route_on(board, &cfg, trial, project, text)
+    route::route_on(board, elsewhere, &cfg, trial, project, text)
 }
 
 /// The board a route is asked on here: read now, with the accounts' MCP servers, which the app
@@ -581,6 +582,16 @@ fn route_board(cfg: &config::Config) -> model::Board {
     board.mcp = crate::mcp::read_all(&cfg.accounts);
     crate::search::build_now(crate::search::Scope { accounts: cfg.accounts.clone(), days: cfg.search.days });
     board
+}
+
+/// Your other machines' worktrees a route offers sessions of, as the running server has them
+/// (route.rs `kept_elsewhere`): none without one, as a board read here has no linked machines.
+fn route_elsewhere() -> Vec<model::Lane> {
+    let lanes = crate::server::ask(&crate::server::Request::call("devices", serde_json::json!({})))
+        .and_then(Result::ok)
+        .and_then(|v| serde_json::from_value::<Vec<model::Lane>>(v["lanes"].clone()).ok())
+        .unwrap_or_default();
+    route::kept_elsewhere(&lanes, crate::util::now_ms())
 }
 
 /// `codealong --snapshot --training-off <account>`: turns training off for the account at its
@@ -1117,14 +1128,17 @@ fn route_text(args: &Args, rest: &[String]) -> Done {
     let project = args.option("--project").unwrap_or(route::ALL_PROJECTS);
     let (cfg, trial) = deciding(args)?;
     let board = route_board(&cfg);
+    let elsewhere = route_elsewhere();
     // Another model by hand is asked what you typed whatever the panel's switch says, the
     // sessions' words where it may read them; the panel's own way is the app's request, as
-    // another device asks it.
+    // the panel here asks it, with your other machines' sessions.
     if let Some(trial) = trial {
-        return Ok(pretty(&route_trial(&board, &trial, project, text).map_err(failed)?));
+        return Ok(pretty(&route_trial(&board, &elsewhere, &trial, project, text).map_err(failed)?));
     }
     let params = params::Route { project: project.to_string(), text: text.clone() };
-    Ok(pretty(&actions::local(&engine::Handle::over(board), &From::Device, api::ROUTE, "", params).map_err(Stop::Failed)?))
+    let handle = engine::Handle::over(board);
+    handle.peer_lanes(&elsewhere, &Default::default());
+    Ok(pretty(&actions::local(&handle, &From::Here, api::ROUTE, "", params).map_err(Stop::Failed)?))
 }
 
 fn accounts(_: &Args, _: &[String]) -> Done {

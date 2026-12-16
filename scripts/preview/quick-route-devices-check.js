@@ -1,0 +1,75 @@
+// Checks Jev's suggestion to send to a session on another machine (route.rs `on_other_machines`,
+// route.ts `suggestions` with `machines`): the engine offers a connected machine's sessions too,
+// and when Jev picks one, its row in Suggested names the session and carries the machine's badge,
+// as a found row does; its tooltip leaves out opening it where it lives; ⏎ sends what's typed to
+// it by its key there (`@<short>:…`), which the engine passes to that machine.
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json PREVIEW_ROUTE=scripts/preview/route-sample.json scripts/preview.sh quick '' scripts/preview/quick-route-devices-check.js
+(function () {
+  // This runs before the app's script: a session on the Mac mini gets a title nothing else has,
+  // and Jev's answer picks it.
+  var WORD = 'q' + Math.random().toString(36).slice(2, 10) + 'xz';
+  var picked = null;
+  var real = window.__TAURI_INTERNALS__.invoke;
+  window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {
+    var p = real(cmd, args, options);
+    if (cmd === 'route_quick') {
+      return p.then(function (r) {
+        if (picked) r.sessions = [{ id: picked.key, p: 0.9 }].concat(r.sessions.slice(1));
+        r.action = 'send';
+        return r;
+      });
+    }
+    if (cmd !== 'devices') return p;
+    return p.then(function (view) {
+      view.lanes.forEach(function (l) {
+        if (!l.device || !l.device.online) return;
+        l.sessions.forEach(function (s) {
+          if (s.visitor || s.archived || s.status === 'needs' || s.asks) return;
+          if (!picked || picked.key === s.key) {
+            s.title = 'Tidy the ' + WORD + ' notes';
+            picked = { laneId: l.id, key: s.key, device: l.device.name };
+          }
+        });
+      });
+      return view;
+    });
+  };
+
+  var input = function () { return q('.ca-quick-input textarea'); };
+  var suggestions = function () { return all('.ca-quick-row.is-suggest:not(.is-note):not(.is-stale)'); };
+  var rowFor = function () { return suggestions().filter(function (r) { return r.textContent.indexOf(WORD) >= 0; })[0]; };
+
+  localStorage.setItem('codealong.quick.project', 'All projects');
+  var run = async function () {
+    await until(function () { return !!input() && calls('devices').length > 0 && calls('quick_ready').length > 0; }, 30000, 'the panel and the devices');
+    await wait(300);
+    if (!picked) {
+      check('a session on a connected machine', false, 'devices-sample.json lent the mini no session Jev could send to');
+      return done();
+    }
+    type(input(), 'Tidy up the notes we left half done yesterday');
+    await until(function () { return !!rowFor(); }, 10000, 'a suggestion for the session there').catch(function () {});
+    var row = rowFor();
+    check('Jev’s pick on another machine is suggested', !!row, suggestions().map(function (r) { return r.textContent.slice(0, 60); }).join(' | '));
+    if (!row) return done();
+    var title = q('.ca-quick-row-title', row);
+    check('it says it sends there', /^Send to “Tidy the /.test(title.textContent), title.textContent);
+    var badge = q('.ca-devbadge', row);
+    check('its row says the machine', !!badge && badge.textContent.indexOf('Mac mini') >= 0, badge ? badge.textContent : row.innerHTML);
+    var where = q('.ca-quick-row-where', row);
+    check('the badge comes before where it works, as on a found row', !!badge && !!where && badge.nextElementSibling === where, row.innerHTML);
+    check('it fits its row', row.scrollWidth <= row.clientWidth + 1 && Math.round(row.getBoundingClientRect().height) === Math.round(suggestions()[0].getBoundingClientRect().height), row.scrollWidth + ' > ' + row.clientWidth);
+    check('its tooltip offers showing it, as for a session here', row.title.indexOf('⌥⏎ shows the session in the main window') >= 0, row.title);
+    if (row !== suggestions()[0]) note('it isn’t first: ' + suggestions()[0].textContent.slice(0, 60));
+    var before = sent('send_to_session').length;
+    // A click on a row the pointer didn't move onto selects it; the next does it.
+    row.click();
+    await wait(100);
+    if (sent('send_to_session').length === before) rowFor().click();
+    await until(function () { return sent('send_to_session').length > before; }, 5000, 'a send').catch(function () {});
+    var asked = sent('send_to_session').slice(before).pop();
+    check('picking it sends what’s typed to it there, by its key on this machine', !!asked && asked.key === picked.key && /notes we left/.test(asked.text), JSON.stringify(asked));
+    done();
+  };
+  setTimeout(function () { run().catch(stopped); }, 500);
+})();
