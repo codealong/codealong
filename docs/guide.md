@@ -2548,8 +2548,9 @@ inside their app: yours (`[apps] editor`) when it's one of them, else the first 
 
 ### Todo
 
-When a project has a team, use **Personal** for your own todos or **Team** for the
-[team's shared list](#team-todos). The shortcuts and agent actions below apply to personal todos.
+When a project has a team, use the switch at the top right of the todo list to choose
+**Personal** for your own todos or **Team** for the [team's shared list](#team-todos).
+The shortcuts and agent actions below apply to personal todos.
 
 Work you mean to hand an agent. Each todo has a title, a description that can hold screenshots and
 any other files (paste, drop or attach them; files copied in the Finder paste too) and reads as

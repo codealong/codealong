@@ -391,7 +391,6 @@ export function MainBoardList(p: MainBoardListProps) {
           )}
           {view === 'todo' && (
             <ListTools label="How Todo is listed">
-              <TodoScope />
               <ViewMenu
                 label="How Todo is listed"
                 settings={[viewSetting('Sort', TODO_SORTS, todoSort, 'status', setTodoSort, byWords), viewSetting('Group', TODO_GROUPS, todoGroup, 'none', setTodoGroup, byWords), rowsSetting(TODO_ROWS, todoLines, setTodoLines)]}
@@ -420,6 +419,7 @@ export function MainBoardList(p: MainBoardListProps) {
               }}
             />
           )}
+          {view === 'todo' && <TodoScope />}
           {/* With a bot, the + on the bots' band makes the next one (BotsBand.tsx). */}
           {view === 'sessions' && botFaceRows.length === 0 && <NewBotButton />}
           {(view === 'kanban' || view === 'canvas') && shownBoard && <BoardPanelToggle open={!boardPanelHidden} onToggle={() => setBoardPanelHidden((h) => !h)} />}

@@ -65,7 +65,7 @@ export function TodoScope({shared = false}: {shared?: boolean}) {
     if (scope === 'personal') team.personal();
     else { team.browse('todos'); team.show(); }
   };
-  return <Seg label="Todo list" options={[{id: 'personal', label: 'Personal'}, {id: 'team', label: 'Team'}]}
+  return <Seg className="ca-todo-scope" label="Todo list" options={[{id: 'personal', label: 'Personal'}, {id: 'team', label: 'Team'}]}
     value={shared ? 'team' : 'personal'} onPick={switchTodos} />;
 }
 
