@@ -88,7 +88,7 @@ import { useReloads } from '../reload';
 import { errorText } from '../report';
 import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { useLatest } from '../latest';
-import { LiveReply, recordedOf, recordHas } from '../liveReply';
+import { LiveReply, recordedOf, recordHas, turnOf } from '../liveReply';
 import { scaleOf } from '../zoom';
 import { useThreadFind, type FindAsk } from './ThreadFind';
 import { Reading } from './Tip';
@@ -112,7 +112,7 @@ const LOOK_BACK = 16;
 /** A message this long after the step before it heads itself again, though the same speaker said
  *  the one before: the agent woken by a background job's report long after it went quiet. */
 const PAUSE = 10 * 60_000;
-/** The record's words of the turn when a live reply showing the same is still to come. */
+/** The record's words when a live reply showing the same is still to come. */
 const NOTHING_RECORDED: readonly string[] = [];
 
 /** The reads of what's new after a read's first page, of the session `key` (`askNewer`): the
@@ -437,8 +437,8 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
   const current = landed === asked;
   const title = useLatest(s.title);
   const orchestratingNow = useLatest(!!s.orchestrator);
-  // Every read of the record's end asked for, counted, and the count's latest to land: what left
-  // the live reply stays until a read asked after it left has landed (liveReply.ts `Left`).
+  // Every read of the record's end asked for, counted, and the count's latest to land: the reply
+  // stays as its turn ends until a read asked since has landed.
   const readsAsked = useRef(0);
   const [readLanded, setReadLanded] = useState(0);
   // The reads of what's new since this read's first page (`askNewer`): none until it lands.
@@ -581,7 +581,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
         if (says()) clearNotice(notice);
         // After the record's read, which may have the message now. A question that waits
         // changes the status without a line written.
-        askStream(reads.key, ours);
+        askStream(reads.key, () => ours() && reads.landed === asking);
         setReadLanded(asking);
         if (p.items.length === 0) return;
         after.current = p.after;
@@ -808,11 +808,13 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
   const showing = useMemo(() => visibleSends(sent), [visibleSends, sent]);
   // A live reply goes on showing after the record has it, until the stream lets it go: an ACP
   // stream at the next call or the turn's end, a Claude Code session's as the next message begins
-  // or a read asks (claude/live.rs). What the turn's record says (`recordedOf`), wherever a call
-  // came after it, doesn't show again. While a message of yours is on its way, the reply to it
-  // could say the same as the last.
+  // or a read asks (claude/live.rs). What the record says (`recordedOf`), wherever a call or a
+  // prompt came after it, doesn't show again. While a message of yours is on its way, the reply to
+  // it could say the same as the last.
   const recorded = useMemo(() => (showing.some((a) => a.change.kind === 'send' && !a.change.working) ? NOTHING_RECORDED : recordedOf(items)), [items, showing]);
   const recordedNow = useLatest(recorded);
+  const turnKey = useMemo(() => turnOf(items), [items]);
+  const turnNow = useLatest(turnKey);
   // The board that says the turn ended comes ahead of the read of the record it sets off, so the
   // reply stays until a read asked since has landed, with the record's copy.
   // `asked`: the reads asked for as it last started or ended.
@@ -820,19 +822,19 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
   if (turn.active !== active) setTurn({ active, asked: readsAsked.current });
   const live = active || readLanded <= turn.asked;
   // A message that leaves the live reply before the record's copy is read is kept where it was
-  // (liveReply.ts `Left`), and the record read for it now, not once a board says it changed.
+  // (liveReply.ts `Left`) while its turn goes on, and the record read for it now, not once a
+  // board says it changed.
   useEffect(() => {
     reply.onLeave = (text) => {
       if (recordHas(text, recordedNow.current)) return null;
-      const asked = readsAsked.current;
       askNewer();
-      return asked;
+      return turnNow.current;
     };
     return () => {
       reply.onLeave = null;
     };
-  }, [reply, askNewer, recordedNow]);
-  useLayoutEffect(() => reply.landed(readLanded), [reply, readLanded]);
+  }, [reply, askNewer, recordedNow, turnNow]);
+  useLayoutEffect(() => reply.settle(live ? turnKey : null, recorded), [reply, live, turnKey, recorded]);
   const writes = useSyncExternalStore(reply.subscribe, () => reply.shows(live, recorded));
   const rows = useMemo(() => foldTurns(rawRows, { mode: toolDisplay, active: active || writes, undrawn }), [rawRows, toolDisplay, active, writes, undrawn]);
   // Runs go by what's drawn: a run's time under a dash that isn't would be lost.
