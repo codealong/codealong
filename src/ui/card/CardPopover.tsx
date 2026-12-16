@@ -13,6 +13,7 @@ import type { RefItem } from '../../canvas/model';
 import type { Lane, Pr, Session, Todo } from '../../types';
 import { BranchLabel, cx, HarnessChip, Icon, LaneGlyph, PR_ICON, PrChip, Rich, STATUS_WORD, SessionGlyph } from '../primitives';
 import { LabelChip, TodoGlyph } from '../TodoBits';
+import { descriptionLine } from '../DescriptionEditor';
 import type { CardData } from './data';
 
 function Row({ icon, children }: { icon: string; children: ReactNode }) {
@@ -187,7 +188,7 @@ export function CardDetail({ item, data, now, terminal, todos, homes, onShowPr, 
       const section = sectionOf(t, todos);
       const due = t.due && t.status !== 'done' ? dueWords(t.due, now) : null;
       const blocked = t.status === 'todo' ? blockedBy(t, todos) : [];
-      const text = t.description.replace(/!\[[^\]]*\]\([^)]*\)/g, '').trim();
+      const text = descriptionLine(t.description, 420);
       return (
         <>
           <div className="ca-cvp-head">
@@ -207,7 +208,7 @@ export function CardDetail({ item, data, now, terminal, todos, homes, onShowPr, 
               ))}
             </div>
           )}
-          {text && <p className="ca-cvp-excerpt">{snippet(text, 420)}</p>}
+          {text && <p className="ca-cvp-excerpt">{text}</p>}
           {data.sessions.length > 0 && (
             <div className="ca-cvp-list">
               {data.sessions.slice(0, 5).map(({ lane, session }) => line(lane, session))}

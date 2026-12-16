@@ -19,13 +19,14 @@ import { absolute, ago, middleTruncate } from '../format';
 import { groupOptions, groupsOf, noneLabel, placeIn, type GroupBy, type Grouped, type Place } from '../groups';
 import { selectHow, type SelectHow } from '../picks';
 import { todoRowLanes, todoRowSessions } from '../rowSignal';
-import { attachmentsIn, blockedBy, itemSection, SECTION_WORD, snippet, statusSection, todoPr, type TodoItem, type TodoSection, type TodoSectionId, type TodoSort } from '../todos';
+import { attachmentsIn, blockedBy, itemSection, SECTION_WORD, statusSection, todoPr, type TodoItem, type TodoSection, type TodoSectionId, type TodoSort } from '../todos';
 import type { Label, Lane, Pr, Session, Todo, TodoHint, TodoStatus } from '../types';
 import { Chip, cx, HarnessChip, Icon, Kbd, MoreChip, PrChip, ReorderHint, Row, SectionHeader, WorktreeChip } from './primitives';
 import { rowsOptions, type RowLines } from './ListBar';
 import { ProjectSaidHere, ProjectShown, ProjectTag } from './ProjectSaid';
 import { GroupBlock, useGroupDrag, type GroupActs } from './Groups';
 import { DueChip, LabelChip, TodoGlyph } from './TodoBits';
+import { descriptionLine } from './DescriptionEditor';
 import { useRowDrag, type DragProps } from './useRowDrag';
 import { cmd } from '../platform';
 
@@ -147,7 +148,7 @@ function TodoRow({ item, section, domId, now, slim, added, selected, onSelect, o
   const { todo } = item;
   const shownProject = useContext(ProjectShown);
   const pr = todoPr(item);
-  const detail = snippet(todo.description);
+  const detail = descriptionLine(todo.description);
   const { shown: sessions, rest: moreSessions } = todoRowSessions(item.sessions, slim);
   const lanes = todoRowLanes(item.places.map((p) => p.lane), todo.project, shownProject, under);
   const waiting = todo.pending.length > 0;
