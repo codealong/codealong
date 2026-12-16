@@ -36,7 +36,10 @@ impl State {
         }
         have.people = Some(r.people_version());
         let seen = known.filter(|s| s.policy == have.policy).and_then(|s| s.people);
-        batch.people = r.people_after(seen);
+        // A role change can rotate a grant while its owner is asleep.
+        // Carry the creator's continuity proof with the new policy when the
+        // peer advertises support, before checking its queued private mail.
+        batch.people = r.people_after(known.filter(|s| s.policy <= have.policy).and_then(|s| s.people));
         let claim = l.filter(|_| peer == r.host && seen.is_some()).and_then(|l| l.claim.clone());
         Ok(Exchange { have, batch, claim, presence: l.map(|l| l.presence(now)).unwrap_or_default() })
     }
@@ -55,7 +58,8 @@ impl State {
         // Do not let an old-policy batch race a revocation. First reconcile membership,
         // then ask for any applicable public history against the new policy.
         let payload = if have.policy == version { batch } else {
-            Batch { policy: batch.policy, ..Default::default() }
+            let people = batch.policy.as_ref().filter(|p| p.proof.revision > version).and(batch.people);
+            Batch { policy: batch.policy, people, ..Default::default() }
         };
         if payload.people.is_some() || payload.policy.is_some() || !payload.posts.is_empty() || !payload.activity.is_empty() || !payload.profiles.is_empty() {
             let mut next = self.local.clone();
@@ -359,15 +363,19 @@ mod tests {
         assert!(viewer.room().history.as_ref().unwrap().logs.values().flatten().any(|r|
             r.message.post.anchor.as_ref().is_some_and(|s| s.contains(&legacy))), "signed event intact");
         let mut live = Live::default();
+        host.talk(&mut viewer);
+        viewer.post(TeamTopic::Direct { to: old.clone() }, "wait for B").unwrap();
         host.edit().manage(&mut live, TeamChange::Role { id: old.clone(), comment: false }, 4).unwrap();
         host.grant();
         host.talk(&mut viewer);
         assert_eq!(viewer.view().todo_people[&old], alias, "no need to wake the member");
+        assert_eq!(viewer.room().outbox.len(), 1, "same recipient through the role change");
         assert!(!viewer.room().member(&old).unwrap().comment);
         host.edit().remove(&mut live, &old).unwrap();
         host.grant();
         host.talk(&mut viewer);
         assert!(!viewer.view().todo_people.values().any(|s| s == &alias));
+        assert!(viewer.room().outbox.is_empty(), "actual removal cancels private mail");
         assert_eq!(viewer.view().identity.unwrap().former[&old], "B");
         assert!(host.edit().witness(&admin, &old, *claim.clone()).is_err());
         let replacement = Computer::new("new").id();
@@ -382,6 +390,11 @@ mod tests {
         assert_eq!(viewer.view().identity.unwrap().previous[&old], replacement);
         assert!(!viewer.room().member(&replacement).unwrap().comment);
         assert!(viewer.room().member(&old).is_err());
+        let old_post = super::super::tests::post(&old, TeamTopic::Channel { name: "general".into() });
+        viewer.edit().log.push(old_post.clone());
+        assert!(!viewer.room().view(&replacement, &Live::default(), 0).unread.contains(&old_post.id));
+        assert_eq!(viewer.room().badge(&replacement, None, 0), 0);
+        assert!(viewer.view().unread.contains(&old_post.id));
         assert_eq!(viewer.view().todos[0].assignee.as_ref(), Some(&alias));
     }
 
@@ -397,8 +410,17 @@ mod tests {
         let request = |people| ProjectRequest::Sync { room: room.clone(), presence: Default::default(),
             feed: None, known: String::new(), posts: vec![], after: 0, identity: None, accepts_identities: true, people, claim: None };
         assert!(matches!(a.state.handle(&guest, request(None), 1, &a.file).unwrap(), ProjectReply::Synced { people: None, .. }));
+        let mut missing = b.room().clone();
+        missing.people = None;
+        let wrong = missing.claim(&guest, &Keys::new([10;32])).unwrap();
+        assert!(a.edit().witness(&admin, &guest, *wrong.clone()).is_err());
+        let live = b.state.live.entry(room.clone()).or_default();
+        live.claim = Some(wrong);
+        live.person_result(Err(anyhow!("Identity unavailable")));
         let answer = a.state.handle(&guest, request(Some(0)), 2, &a.file).unwrap();
         b.state.update("work", &room, answer, &[], String::new(), &b.file).unwrap();
+        assert!(b.state.live[&room].claim.is_none());
+        assert!(b.view().error.unwrap().contains("Identity unavailable"));
         assert_eq!(b.view().todo_people[&guest], proof.authority.author);
         assert!(matches!(a.state.handle(&guest, request(Some(1)), 3, &a.file).unwrap(), ProjectReply::Synced { people: None, .. }));
         let mut target = Room::create("another", &host, "Host").unwrap();
@@ -430,6 +452,10 @@ mod tests {
             let claim = a.room().claim(id, &Keys::new([29;32])).unwrap();
             a.edit().witness(&admin, id, *claim).unwrap();
         }
+        // A stale manual unlink must not index a nonexistent link profile
+        // for computers already grouped by a restored person key.
+        a.talk(&mut b);
+        assert!(b.link(TeamChange::UnlinkIdentity { device: second.clone() }).is_err());
         let group = a.room().destinations(&first);
         assert_eq!(group.len(), 2);
         let post = super::super::tests::post(&sender, TeamTopic::Direct { to: first.clone() }).post;
@@ -444,6 +470,14 @@ mod tests {
             assert_eq!(node.view().messages.len(), 1);
         }
         assert!(a.room().history.as_ref().unwrap().logs.is_empty());
+        let before = a.room().clone();
+        let mut remaining = before.clone();
+        let mut live = Live::default();
+        remaining.remove(&mut live, &first).unwrap();
+        remaining.issue(&admin).unwrap();
+        remaining.guard_recipients(&before, &mut live, 12);
+        assert_eq!(remaining.outbox.len(), 1, "losing the first device must not discard the other delivery");
+        assert!(matches!(&remaining.outbox[0].post.topic, TeamTopic::Direct { to } if to == &second));
         let delivered = a.edit().outbox.remove(0);
         a.edit().direct.push(delivered);
         assert_eq!(a.view().messages.len(), 1);

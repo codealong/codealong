@@ -744,7 +744,6 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "plist",
- "security-framework",
  "serde",
  "serde_json",
  "sha2 0.11.3",

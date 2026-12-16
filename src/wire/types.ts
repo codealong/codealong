@@ -4327,7 +4327,7 @@ cwd: string,
  */
 app: string, };
 
-export type PersonAction = { "kind": "view" } | { "kind": "reveal", uuid: string, } | { "kind": "restore", code: string, } | { "kind": "rotate", uuid: string, } | { "kind": "backup", uuid: string, } | { "kind": "cloud", uuid: string, } | { "kind": "request" } | { "kind": "approve", uuid: string, request: string, } | { "kind": "accept", reply: string, };
+export type PersonAction = { "kind": "view" } | { "kind": "reveal", uuid: string, } | { "kind": "restore", code: string, } | { "kind": "rotate", uuid: string, } | { "kind": "request" } | { "kind": "approve", uuid: string, request: string, } | { "kind": "accept", reply: string, };
 
 export type PersonStatus = { uuid: string, generation: number, used: boolean, value: string | null, };
 

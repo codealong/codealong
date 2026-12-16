@@ -139,6 +139,6 @@ impl Room {
     // private message. Multiple simultaneous admissions pick roster order.
     pub(super) fn representative<'a>(&'a self, device: &'a str) -> &'a str {
         let Some(alias) = self.alias(device) else { return device };
-        self.members.iter().find(|m| self.alias(&m.id) == Some(alias)).map_or(device, |m| m.id.as_str())
+        self.members.iter().find(|m| self.link_owner(&m.id) == m.id && self.alias(&m.id) == Some(alias)).map_or(device, |m| m.id.as_str())
     }
 }

@@ -7,7 +7,7 @@ import { platform } from '../platform';
 import type { PersonAction, PersonStatus } from '../types';
 import { Button } from './primitives';
 
-type Step = 'home' | 'transfer' | 'approve' | 'restore' | 'backup' | 'rotate' | 'reveal' | 'cloud';
+type Step = 'home' | 'transfer' | 'approve' | 'restore' | 'rotate' | 'reveal';
 
 function Output({label, value, privateCode}: {label: string; value: string; privateCode?: boolean}) {
   const [copied, setCopied] = useState(false);
@@ -87,15 +87,14 @@ function IdentityPanel() {
       {step === 'home' && <>
         <p>Only you see this ID. Each project recognizes you by a different key. Keep a recovery code somewhere safe.</p>
         <div className="ca-team-line">{pick('reveal', 'Recovery code')}{pick('approve', 'Approve another computer')}{pick('rotate', 'Rotate key')}</div>
-        {mac && <div className="ca-team-line">{pick('backup', 'Back up to iCloud Keychain')}</div>}
       </>}
     </>}
     {step === 'home' && !busy && <>
-      <p>{person?.used ? 'This computer has joined teams. Only the same identity can be restored here.' : 'Already use Codealong on another computer?'}</p>
-      <div className="ca-team-line">{pick('transfer', 'Use another computer')}{pick('restore', 'Restore with code')}{mac && pick('cloud', 'Restore from iCloud')}</div>
+      <p>{person?.used ? 'Leave your independent teams before switching to a different identity.' : 'Already use Codealong on another computer?'}</p>
+      <div className="ca-team-line">{pick('transfer', 'Use another computer')}{pick('restore', 'Restore with code')}</div>
     </>}
     {step === 'transfer' && <>
-      <p>On your trusted computer, open Settings › Devices › Manage identity › Approve another computer. Exchange codes directly within 10 minutes.</p>
+      <p>On your trusted computer, open Settings › Devices › Manage identity › Approve another computer. Exchange codes directly within 10 minutes. This replaces your local identity, so save its recovery code first.</p>
       {!output ? <Button size="sm" onClick={() => void run({kind: 'request'})}>Create request</Button> : <>
         <Output label="Request code" value={output} />
         {enter('Approval code from your trusted computer')}
@@ -108,6 +107,7 @@ function IdentityPanel() {
       <Button size="sm" disabled={!input.trim()} onClick={() => void run({kind: 'approve', request: input, uuid})}>Approve this computer</Button>
     </> : <Output label="Approval code for the new computer" value={output} />)}
     {step === 'reveal' && <>
+      {mac && <p>For iCloud backup, add a private entry in Apple Passwords. Use “Codealong recovery” as the title, your person ID as the user name and this code as the password. Enable iCloud Passwords &amp; Keychain to sync it.</p>}
       <p>Anyone with this code can act as you. Save it in a password manager. It hides after a minute or when you leave this window.</p>
       {output ? <Output privateCode label="Private recovery code" value={output} /> :
         <Button size="sm" onClick={() => void run({kind: 'reveal', uuid})}>Reveal recovery code</Button>}
@@ -116,14 +116,11 @@ function IdentityPanel() {
       <p>Replace this computer’s identity signing key on the next sync. Your ID and recovery code stay the same. Remove lost devices from each team separately.</p>
       <Button size="sm" onClick={() => void run({kind: 'rotate', uuid}, 'Signing key rotated.')}>Rotate signing key</Button>
     </>}
-    {step === 'backup' && <>
-      <p>Save your recovery secret in iCloud Keychain. Keep your person ID to find it. Check that iCloud Keychain sync is enabled on both Macs.</p>
-      <Button size="sm" onClick={() => void run({kind: 'backup', uuid}, 'Backup saved in the local iCloud Keychain. Apple manages sync.')}>Save backup</Button>
-    </>}
-    {(step === 'restore' || step === 'cloud') && <>
-      <p>Restoring replaces an unused local identity. It does not grant access to projects.</p>
-      {enter(step === 'cloud' ? 'Person ID from your backup' : 'Private recovery code')}
-      <Button size="sm" disabled={!input.trim()} onClick={() => void run(step === 'cloud' ? {kind: 'cloud', uuid: input} : {kind: 'restore', code: input}, restored)}>Restore identity</Button>
+    {step === 'restore' && <>
+      <p>Restoring replaces the local identity. Save your existing recovery code first. Team access stays separate.</p>
+      {mac && <p>If you saved a backup in Apple Passwords, find “Codealong recovery” and paste its password here.</p>}
+      {enter('Private recovery code')}
+      <Button size="sm" disabled={!input.trim()} onClick={() => void run({kind: 'restore', code: input}, restored)}>Restore identity</Button>
     </>}
     {error && <p role="alert">{error}</p>}
     {note && <p role="status">{note}</p>}

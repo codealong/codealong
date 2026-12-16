@@ -68,11 +68,11 @@ impl Keys {
         (keys.code().replace('-', "") == code).then_some(keys)
     }
 
-    fn check(mut self, pin: Option<Pin>) -> Result<Self> {
+    fn check(mut self, pin: Option<Pin>, active: bool) -> Result<Self> {
         if let Some(p) = pin {
             ensure!(p.generation > 0, "Invalid identity version.");
             if p.uuid == self.pin.uuid { self.pin = p; }
-            else { ensure!(!p.used, "This computer already represents another person. Restore its original identity."); }
+            else { ensure!(!p.used || !active, "Leave this computer’s independent teams before switching identities."); }
         }
         Ok(self)
     }
@@ -90,7 +90,7 @@ impl Keys {
             let keys = Self::decode(&text).ok_or_else(|| anyhow!("Couldn’t read the identity. Restore it from a backup."))?;
             ensure!(pin.as_ref().is_none_or(|p| p.uuid == keys.pin.uuid), "The keychain identity changed. Restore the original.");
             if pin.is_none() { save(&keys.pin)?; }
-            return keys.check(pin);
+            return keys.check(pin, true);
         }
         ensure!(pin.is_none() && !os::secrets::has(SERVICE), "Unlock the keychain or restore your identity.");
         let keys = Self::new(SecretKey::generate().to_bytes());
@@ -122,8 +122,6 @@ pub enum PersonAction {
     Reveal { uuid: String },
     Restore { code: String },
     Rotate { uuid: String },
-    Backup { uuid: String },
-    Cloud { uuid: String },
     Request,
     Approve { uuid: String, request: String },
     Accept { reply: String },
@@ -142,7 +140,8 @@ pub struct PersonStatus {
 
 fn restore(keys: Keys) -> Result<Keys> {
     let mut cache = CACHE.lock().unwrap();
-    let keys = keys.check(store::read(&pin_path(), "person identity")?)?;
+    let pin = store::read(&pin_path(), "person identity")?;
+    let keys = keys.check(pin, super::network::has_memberships()?)?;
     keys.install()?;
     *cache = Some(keys.clone());
     Ok(keys)
@@ -156,15 +155,8 @@ pub fn act(action: PersonAction) -> Result<PersonStatus> {
         Request => return Ok(PersonStatus { value: Some(transfer::request()?), ..Default::default() }),
         Accept { reply } => restore(transfer::accept(&reply)?)?,
         Restore { code } => restore(Keys::decode(&code).ok_or_else(|| anyhow!("Check the recovery code and try again."))?)?,
-        Cloud { uuid } => {
-            let id = uuid::Uuid::parse_str(uuid.trim()).map_err(|_| anyhow!("Enter the person ID from your backup."))?.to_string();
-            let data = os::secrets::person_backup(&id, None)?;
-            let keys = Keys::decode(&data).ok_or_else(|| anyhow!("Invalid iCloud backup."))?;
-            ensure!(keys.pin.uuid == id, "The backup belongs to a different person.");
-            restore(keys)?
-        }
         View => keys(false)?,
-        Reveal { ref uuid } | Rotate { ref uuid } | Backup { ref uuid } | Approve { ref uuid, .. } => {
+        Reveal { ref uuid } | Rotate { ref uuid } | Approve { ref uuid, .. } => {
             let mut current = keys(false)?;
             ensure!(&current.pin.uuid == uuid, "Your identity changed. Open settings again.");
             match action {
@@ -178,17 +170,13 @@ pub fn act(action: PersonAction) -> Result<PersonStatus> {
                     current = k.clone();
                 }
                 Reveal { .. } => value = Some(current.code()),
-                Backup { .. } => {
-                    let code = current.code();
-                    ensure!(os::secrets::person_backup(uuid, Some(&code))? == code, "Couldn’t verify the backup.");
-                }
                 Approve { request, .. } => value = Some(transfer::approve(&current, &request)?),
                 _ => unreachable!(),
             }
             current
         }
     };
-    Ok(PersonStatus { uuid: keys.pin.uuid, generation: keys.pin.generation, used: keys.pin.used, value })
+    Ok(PersonStatus { uuid: keys.pin.uuid, generation: keys.pin.generation, used: keys.pin.used && super::network::has_memberships()?, value })
 }
 
 #[cfg(test)]
@@ -216,7 +204,8 @@ mod tests {
         assert_ne!(signer, k.signer("host", "one", "mac").public());
         assert_ne!(signer, restored.signer("host", "one", "mini").public());
         k.pin.used = true;
-        assert!(Keys::new([8;32]).check(Some(k.pin.clone())).is_err());
-        assert_eq!(restored.check(Some(k.pin)).unwrap().generation(), 2);
+        assert!(Keys::new([8;32]).check(Some(k.pin.clone()), true).is_err());
+        assert!(Keys::new([8;32]).check(Some(k.pin.clone()), false).is_ok());
+        assert_eq!(restored.check(Some(k.pin), true).unwrap().generation(), 2);
     }
 }

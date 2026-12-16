@@ -6664,13 +6664,15 @@ restore **before joining or starting a team**. Pick one of these methods.
   and approve it. Enter the one-time approval on the new computer. Check that the person
   IDs match. Only approve computers you control. They receive the recovery secret too.
 - **Restore with code** takes the private recovery code, including its check characters.
-- On a Mac, **Back up to iCloud Keychain** saves a separate synchronizable copy. Keep
-  your person ID. Use **Restore from iCloud** with that ID on another Mac with the same
-  iCloud Keychain. The save checks the local item. Sync depends on Apple, your settings
-  and keychain access for the build you use. Keep your recovery code as well.
+- For an optional iCloud backup on a Mac, save the recovery code yourself as a private
+  entry in Apple Passwords. Use **Codealong recovery** as the title and your person ID
+  as the user name. With iCloud Passwords & Keychain enabled, find that entry on your
+  replacement Mac and paste the password into **Restore with code**. Codealong has
+  no access to your Apple Passwords.
 
-Once a computer has used an identity for team work, it accepts only that identity for
-recovery. **Rotate key** changes its signing key at the next sync. This leaves the person
+While this computer has independent memberships, it accepts only the same identity for
+recovery. To switch, save your current code and leave those teams first. Closing a team
+you host ends it for everyone. **Rotate key** changes its signing key at the next sync. This leaves the person
 ID and recovery secret intact. For a lost computer, remove its project access and unlink
 it in Devices. A lost recovery code cannot be revoked by rotating a signing key.
 
