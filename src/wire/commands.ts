@@ -120,7 +120,7 @@ export interface ServerCommands {
   session_answer: { args: { key: string; id: string; answer: Answer; answers?: JsonValue | null; message?: string | null }; result: AnswerResult };
   session_cancel: { args: { key: string }; result: string };
   session_discard_held: { args: { key: string; id: string }; result: string };
-  session_done: { args: { key: string; stop: boolean; endHelpers: Array<string>; keepHelpers: Array<string> }; result: DoneOutcome };
+  session_done: { args: { key: string; stop: boolean; endHelpers: Array<string>; keepHelpers: Array<string>; cleanUp: boolean }; result: DoneOutcome };
   session_newer: { args: { key: string; after: number }; result: TranscriptPage<TranscriptItem> };
   session_page: { args: { key: string; before?: number | null }; result: TranscriptPage<TranscriptItem> };
   session_pending: { args: { key: string }; result: Pending | null };

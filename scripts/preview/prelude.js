@@ -118,6 +118,9 @@
     var c = window.calls(cmd);
     return c.length ? c[c.length - 1][1] : null;
   };
+  // What Archive asked for, their arguments: it ends a session as Mark as done does, with
+  // `cleanUp` (menus/done.ts `finishSession`). Unarchive is still `archive_session`.
+  window.archives = function () { return window.sent('session_done').filter(function (a) { return a && a.cleanUp; }); };
 
   window.q = function (sel, root) { return (root || document).querySelector(sel); };
   window.all = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };

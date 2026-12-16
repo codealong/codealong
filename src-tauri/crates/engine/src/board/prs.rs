@@ -248,9 +248,9 @@ fn made_item(repos: &HashMap<&str, (&str, &str, Option<&str>)>, owners: &Owners<
 /// none. The engine reads the ones in repos whose PRs aren't read by their numbers (ghpoll.rs
 /// `made_to_read`), which are listed only with such a session (`made_item`). Links aren't put
 /// first: every PR an automatic review was started on has one, hundreds of them a month in a busy
-/// repo, and put first they kept the latest PRs from being read. The sessions you marked done this
-/// week (`done`: `recently_done`, in the archive the board leaves them to) count as listed: news on
-/// a PR of theirs brings one back (`done_primaries`), so it's read for that.
+/// repo, and put first they kept the latest PRs from being read. The sessions that are Done
+/// (`done`: done.rs `is_done`, in the archive the board leaves them to) count as listed: news on a
+/// PR of theirs brings one back (`done_primaries`), so it's read for that.
 pub fn worked_prs(links: &PrLinks, lanes: &[Lane], done: &HashSet<&str>) -> Vec<String> {
     let mut on_board: HashSet<&str> = lanes.iter().flat_map(|l| l.sessions.iter().map(|s| s.key.as_str())).collect();
     on_board.extend(done);
@@ -743,7 +743,7 @@ pub fn turn_of(p: &PrRaw, mine: bool, login: Option<&str>, agent_posts: &HashSet
 /// that one: an agent hands work to a helper, which opens the PR, reports
 /// and is marked done (`codealong session done`), and the PR would otherwise have nobody to tell
 /// of a review or a failing check, and no session to merge it from. Failing that, an open one goes
-/// to the session of it you marked done this week (`done_primaries`).
+/// to the session of it that's Done (`done_primaries`).
 fn pr_primary(home: &HomeIndex<'_>, sessions: &[PrSession], key: &str, links: &PrLinks) -> Option<(String, PrimaryBy)> {
     let archived = |k: &str| home.get(k).is_some_and(|(_, s)| s.archived);
     let live: Vec<&PrSession> = sessions.iter().filter(|s| !archived(&s.key)).collect();
@@ -790,22 +790,16 @@ fn most_worked(home: &HomeIndex<'_>, sessions: Vec<&PrSession>, key: &str, links
     Some((best.key.clone(), by))
 }
 
-/// Whether `s` is a session you marked done (archived) since `since` (util.rs `week_start`): by its
-/// last activity, Recently done, as the windows have it (src/lanes.ts `doneThisWeek`).
-pub fn recently_done(s: &Session, since: i64) -> bool {
-    s.archived && s.last_activity >= since
-}
-
 /// An open PR none of whose sessions is still listed, nor a helper's parent (`pr_primary`), goes
-/// to the one of them you marked done this week (`recently_done`, since `since`) that did the most
-/// of its work, as `pr_primary` ranks them: news on it that asks for work brings that one back
-/// (nudges.rs `stopped_primaries`), as a reply of yours would, while it's Recently done. Not an
-/// automatic review, nor a helper: nobody comes back to a helper; nor one moved to another
+/// to the one of them that's Done at `now` (done.rs `is_done`) that did the most of its work, as
+/// `pr_primary` ranks them: news on it that asks for work brings that one back (nudges.rs
+/// `stopped_primaries`), as a reply of yours would, while what was made for it is still kept. Not
+/// an automatic review, nor a helper: nobody comes back to a helper; nor one moved to another
 /// account (`Session::moved_to`), whose copy went on with its work. A PR that has ended keeps none,
-/// as one whose sessions you archived before this week does.
-pub fn done_primaries(prs: &mut [PrItem], lanes: &[Lane], links: &PrLinks, since: i64) {
+/// as one whose sessions are all Archived does.
+pub fn done_primaries(prs: &mut [PrItem], lanes: &[Lane], links: &PrLinks, now: i64) {
     let home = HomeIndex::new(lanes);
-    let done = |k: &str| home.get(k).is_some_and(|(_, s)| recently_done(s, since) && s.helper.is_none() && s.moved_to.is_none());
+    let done = |k: &str| home.get(k).is_some_and(|(_, s)| is_done(s, now) && s.helper.is_none() && s.moved_to.is_none());
     for p in prs.iter_mut().filter(|p| p.primary.is_none() && p.state.is_open()) {
         let key = crate::prlinks::pr_key(&p.key);
         let found = most_worked(&home, p.sessions.iter().filter(|s| done(&s.key)).collect(), &key, links);
@@ -1300,7 +1294,7 @@ mod tests {
         // Every session it had unlinked by hand: it's no one's.
         links.unlinked.insert(("o/r#3".into(), "c".into()));
         assert_eq!(worked_prs(&links, &lanes, &none), ["o/r#6", "o/r#4", "o/r#2", "o/r#1", "o/r#7"]);
-        // One marked done this week, which the board leaves to the archive, as if it were listed:
+        // One that's Done, which the board leaves to the archive, as if it were listed:
         // news on #5 would bring it back.
         assert_eq!(worked_prs(&links, &lanes, &HashSet::from(["gone"])), ["o/r#5", "o/r#6", "o/r#4", "o/r#2", "o/r#1", "o/r#7"]);
     }
@@ -1338,23 +1332,27 @@ mod tests {
     }
 
     #[test]
-    fn an_open_pr_whose_sessions_are_all_archived_goes_to_the_one_done_this_week() {
+    fn an_open_pr_whose_sessions_are_all_archived_goes_to_the_one_thats_done() {
         use crate::util::DAY_MS;
-        let s = |key: &str, at: i64| Session { cwd: "/r/spark-portal".into(), branch: Some("portal".into()), started_at: Some(at - 60_000), last_activity: at, archived: true, ..crate::fixtures::session(key) };
+        // Marked done as it last worked, what was made for it kept three days.
+        let s = |key: &str, at: i64| Session { cwd: "/r/spark-portal".into(), branch: Some("portal".into()), started_at: Some(at - 60_000), last_activity: at, archived: true, done: Some(DoneKept { at, until: at + 3 * DAY_MS, ..Default::default() }), ..crate::fixtures::session(key) };
         let lane = |sessions: Vec<Session>| vec![Lane { repo_slug: Some("sprucehq/spark".into()), branch: Some("portal".into()), ..crate::fixtures::lane("/r/spark-portal", sessions) }];
         let seeds = vec![seed("/r/spark-portal", "portal")];
-        let since = NOW - 2 * DAY_MS;
         let primary = |lanes: &[Lane], state: PrState| {
             let mut p = vec![pr_card(&seeds, lanes, "sprucehq/spark", &HashMap::new(), &pr(state, 0), Some("gwen"), &PrLinks::default(), &BTreeSet::new())];
             let before = p[0].primary.clone();
-            done_primaries(&mut p, lanes, &PrLinks::default(), since);
+            done_primaries(&mut p, lanes, &PrLinks::default(), NOW);
             (before, p[0].primary.clone(), p[0].primary_by)
         };
         // Marked done an hour ago: none of its sessions is listed, so it goes to that one.
         let done = lane(vec![s("done", NOW - 3_600_000)]);
         assert_eq!(primary(&done, PrState::Open), (None, Some("done".to_string()), Some(PrimaryBy::Started)));
-        // Not one done before the week began, nor for a PR that ended.
-        assert_eq!(primary(&lane(vec![s("done", since - 1)]), PrState::Open), (None, None, None));
+        // Not one that's Archived (its days up, or only archived), nor for a PR that ended.
+        assert_eq!(primary(&lane(vec![s("done", NOW - 3 * DAY_MS)]), PrState::Open), (None, None, None));
+        assert_eq!(primary(&lane(vec![Session { done: None, ..s("done", NOW - 3_600_000) }]), PrState::Open), (None, None, None));
+        // Past its days while its worktree waits to go, it's still Done.
+        let waits = Session { done: Some(DoneKept { at: NOW - 4 * DAY_MS, until: NOW - DAY_MS, waits: true, held: Some("its pull request is open".into()) }), ..s("done", NOW - 3_600_000) };
+        assert_eq!(primary(&lane(vec![waits]), PrState::Open).1.as_deref(), Some("done"));
         assert_eq!(primary(&done, PrState::Merged), (None, None, None));
         // A session still listed keeps it, as before.
         let listed = lane(vec![s("done", NOW - 3_600_000), Session { archived: false, ..s("on", NOW - 7_200_000) }]);

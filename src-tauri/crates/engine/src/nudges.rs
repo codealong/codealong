@@ -12,7 +12,7 @@
 //! send take a moment. One here that isn't running is resumed out of sight with it
 //! (`send::tell_waking`) by `[sessions] resume_for_pr_news`, and told then only what asks for work,
 //! or everything where the PR is watched (`for_stopped`), unless another of the PR's sessions runs
-//! or you archived it before this week (`stopped_primaries`). One you marked done this week stays
+//! or it's Archived (`stopped_primaries`). One that's Done (board/done.rs `is_done`) stays
 //! an open PR's primary while none of its sessions is listed (board/prs.rs `done_primaries`): off
 //! the board, it's found in the archive (`Nudger::due_with`), and taken out of it before it's
 //! resumed (`bring_back`). The PR's other
@@ -180,19 +180,18 @@ pub enum Stopped {
 /// its branch on another device of yours that's connected (`elsewhere`, `running_elsewhere`),
 /// unless that one is a helper or a review (`Session::helper`), since the PR's work may have gone
 /// on there and two agents on one branch get in each other's way; and never with the setting off,
-/// for one you archived or marked done before this week (one done since, at `now`, is Recently
-/// done: board/prs.rs `recently_done`, `done_primaries`), or one that goes on only with someone at
-/// this Mac (a Claude app session). `reaches` is asked only where nothing else rules it out, of
-/// the session as it will be when it's resumed: one done this week out of the archive (`bring_back`),
+/// for one that's Archived (one still Done at `now` comes back whole: board/done.rs `is_done`,
+/// board/prs.rs `done_primaries`), or one that goes on only with someone at this Mac (a Claude app
+/// session). `reaches` is asked only where nothing else rules it out, of the session as it will be
+/// when it's resumed: a Done one out of the archive (`bring_back`),
 /// where send.rs `waking` reaches none. The board is the one composed, with its archived sessions
 /// still in it (engine/publish.rs).
 pub fn stopped_primaries(board: &Board, elsewhere: &BTreeSet<String>, on: bool, now: i64, reaches: impl Fn(&Session) -> bool) -> BTreeMap<String, Stopped> {
     let runs = |k: &str| board.session(k).is_some_and(|(_, s)| s.live && !s.archived && s.helper.is_none());
-    let since = crate::util::week_start(now);
     let stopped = |pr: &PrItem| {
         let key = pr.primary.as_deref()?;
         let (_, s) = board.session(key).filter(|(lane, s)| lane.device.is_none() && !s.live)?;
-        Some(if !on || (s.archived && !crate::board::recently_done(s, since)) {
+        Some(if !on || (s.archived && !crate::board::is_done(s, now)) {
             Stopped::Never
         } else if elsewhere.contains(&crate::prlinks::pr_key(&pr.key)) || pr.sessions.iter().any(|o| !o.via_helper && o.key != key && runs(&o.key)) {
             Stopped::Beside
@@ -396,7 +395,7 @@ impl Nudger {
     }
 
     /// `due`, with the archived sessions the board was published with (`Handle::snapshot`): a
-    /// PR's primary session you marked done this week (board/prs.rs `done_primaries`) is told
+    /// PR's primary session that's Done (board/prs.rs `done_primaries`) is told
     /// from there, as it isn't on the board.
     pub fn due_with(&mut self, board: &Board, archived: &ArchivedIndex, now: i64) -> Vec<Job> {
         self.wake.observe(board.rev);
@@ -517,7 +516,7 @@ impl Nudger {
         // A send already under way to a session is let finish first: two typing into one terminal
         // at once would interleave, and one that isn't running would be resumed twice.
         let mut busy: HashSet<String> = self.owed.iter().filter(|(_, o)| o.sending.is_some()).map(|((_, s), _)| s.clone()).collect();
-        // On the board, or done this week and archived (`due_with`).
+        // On the board, or Done and archived (`due_with`).
         let session_of = |k: &str| board.session(k).or_else(|| archived.get(k));
         let waits = |k: &str| session_of(k).is_some_and(|(_, s)| crate::send::waits_on_you(s));
         let mut settle_wake: Option<i64> = None;
@@ -1123,9 +1122,9 @@ fn deliver(engine: &Handle, job: &Job, text: &str) -> Result<Delivered, String> 
     })
 }
 
-/// Takes a PR's primary session that you marked done this week (board/prs.rs `done_primaries`)
-/// out of the archive before it's resumed for the PR's news, as a message of yours would
-/// (actions/prompts.rs `unarchive_to_send`): it's back in your list, Recently done no longer,
+/// Takes a PR's primary session that's Done (board/prs.rs `done_primaries`) out of the archive
+/// before it's resumed for the PR's news, as a message of yours would
+/// (actions/prompts.rs `unarchive_to_send`): it's back in your list, Done no longer,
 /// and a harness may not go on with one it archived (Codex resumes no archived thread).
 fn bring_back(engine: &Handle, key: &str) -> anyhow::Result<()> {
     if !engine.find_session(key).is_some_and(|(_, s)| s.archived) {
@@ -1491,12 +1490,13 @@ mod tests {
         assert_eq!(jobs.iter().map(|j| (j.stopped, j.about, j.why.approved)).collect::<Vec<_>>(), [(false, NudgeAbout::Everything, true)]);
     }
 
-    /// A PR's primary session you marked done this week (board/prs.rs `done_primaries`) is off the
-    /// board once it's published, in the archive: it's found there, and resumed for what asks for
-    /// work, as one that stopped is.
+    /// A PR's primary session that's Done (board/prs.rs `done_primaries`) is off the board once
+    /// it's published, in the archive: it's found there, and resumed for what asks for work, as
+    /// one that stopped is.
     #[test]
-    fn a_primary_done_this_week_is_found_in_the_archive_and_told_what_asks_for_work() {
-        let done = Session { archived: true, last_activity: NOW - 3_600_000, ..stopped(A) };
+    fn a_done_primary_is_found_in_the_archive_and_told_what_asks_for_work() {
+        let at = NOW - 3_600_000;
+        let done = Session { archived: true, last_activity: at, done: Some(crate::model::DoneKept { at, until: at + 3 * crate::util::DAY_MS, ..Default::default() }), ..stopped(A) };
         let published = |updated: i64| {
             let mut b = resuming(vec![PrItem { updated_at: updated, ..pr("o/r#1", PrState::Open, &[A]) }], vec![done.clone()]);
             let archived = ArchivedIndex::extract(&mut b);
@@ -1536,11 +1536,12 @@ mod tests {
         // A session on its branch on another device, which this Mac's board doesn't list.
         let elsewhere = BTreeSet::from(["o/r#1".to_string()]);
         assert_eq!(stopped_primaries(&with(vec![stopped(A)]), &elsewhere, true, NOW, |_| true).get("o/r#1"), Some(&Stopped::Beside));
-        // Never with the setting off, for one you archived before this week, or one Codealong
-        // can't reach. One you marked done this week is resumed as one that stopped is.
-        let done = |at: i64| Session { archived: true, last_activity: at, ..stopped(A) };
+        // Never with the setting off, for one that's Archived, or one Codealong can't reach. One
+        // that's Done, what was made for it still kept, is resumed as one that stopped is.
+        let done = |at: i64| Session { archived: true, last_activity: at, done: Some(crate::model::DoneKept { at, until: at + 3 * crate::util::DAY_MS, ..Default::default() }), ..stopped(A) };
         assert_eq!(of(&with(vec![stopped(A)]), false, true), Some(Stopped::Never));
-        assert_eq!(of(&with(vec![done(NOW - 8 * crate::util::DAY_MS)]), true, true), Some(Stopped::Never));
+        assert_eq!(of(&with(vec![done(NOW - 4 * crate::util::DAY_MS)]), true, true), Some(Stopped::Never), "its days are up: Archived");
+        assert_eq!(of(&with(vec![Session { done: None, ..done(NOW - 3_600_000) }]), true, true), Some(Stopped::Never), "archived, not marked done");
         assert_eq!(of(&with(vec![done(NOW - 3_600_000)]), true, true), Some(Stopped::Resumes));
         assert_eq!(of(&with(vec![done(NOW - 3_600_000), live(B)]), true, true), Some(Stopped::Beside));
         assert_eq!(of(&with(vec![done(NOW - 3_600_000)]), false, true), Some(Stopped::Never));
@@ -2044,8 +2045,8 @@ mod tests {
         let went = sent_through(&nudger, at(UPDATED + 20), &read, NOW + 60_000);
         assert!(went.len() == 1 && went[0].contains("- ken commented: “The finding is fixed.”\n"), "{went:?}");
 
-        // What triage lets be (`triage::triage_nudge`) isn't delivered at all, so a primary marked
-        // done this week stays in the archive: `deliver` is what takes it out (`bring_back`).
+        // What triage lets be (`triage::triage_nudge`) isn't delivered at all, so a primary that's
+        // Done stays in the archive: `deliver` is what takes it out (`bring_back`).
         let nudger = Mutex::new(Nudger::default());
         sent_through(&nudger, at(UPDATED), &read, NOW);
         let jobs = nudger.lock().unwrap().due(&at(UPDATED + 10), NOW);

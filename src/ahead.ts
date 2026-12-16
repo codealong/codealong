@@ -438,10 +438,11 @@ export function archiveAhead(key: string, archived: boolean): Promise<void> {
  *  it (actions.rs `done`). One the engine held for work under way comes back, and so does one it
  *  couldn't do, which rejects with why. With `after`, the engine is asked once that settles:
  *  several done together all show at once, and their terminals close one after another.
- *  Its helpers go as `helpers` chose. */
-export function doneAhead(key: string, stop: boolean, after?: Promise<unknown>, helpers: HelpersChosen = { end: [], keep: [] }): Promise<Done> {
+ *  Its helpers go as `helpers` chose. With `cleanUp` it's Archive: the worktree made for it goes
+ *  now, rather than in a few days. */
+export function doneAhead(key: string, stop: boolean, after?: Promise<unknown>, helpers: HelpersChosen = { end: [], keep: [] }, cleanUp = false): Promise<Done> {
   const shown = doneShown(key);
-  const ask = () => sessionDone(key, stop, helpers);
+  const ask = () => sessionDone(key, stop, helpers, cleanUp);
   const asked = after ? after.then(ask, ask) : ask();
   return asked.then(
     (r) => {

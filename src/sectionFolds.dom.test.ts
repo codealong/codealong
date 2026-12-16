@@ -64,7 +64,7 @@ describe('useSectionFolds', () => {
     const view = mountHook((searching: boolean) => useSectionFolds(searching), true);
 
     expect(view.current.isFolded('working')).toBe(false);
-    // Archived opens on the Recently done sessions the search finds; showArchived adds the rest.
+    // Done & Archived opens on the Done sessions the search finds; showArchived adds the rest.
     expect(view.current.isFolded('archived')).toBe(false);
     expect(view.current.showArchived).toBe(false);
     expect(view.current.toggleFor('working')).toBeUndefined();

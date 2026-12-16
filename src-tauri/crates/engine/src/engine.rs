@@ -303,6 +303,13 @@ pub enum Msg {
     /// but for the ones in the set, which it wouldn't archive just then (`Adapter::archive`).
     /// The reply is the time of the board that shows them, published at once.
     SetArchived(Vec<String>, bool, HashSet<String>, Sender<i64>),
+    /// Sessions just archived by Mark as done, which keeps what was made for them a while
+    /// (`SeenState::mark_done`): Done until that's gone. The reply is the time of the board that
+    /// shows them, published at once.
+    MarkDone(Vec<String>, Sender<i64>),
+    /// Which sessions marked done have a worktree the sweep hasn't removed yet, and why it keeps
+    /// it (`worktree_sweep::Waiting`): they're Done past their days until it has.
+    DoneWaiting(crate::worktree_sweep::Waiting),
     /// The theme, already saved to config.toml.
     SetTheme(Theme),
     /// The board windows' zoom, already saved to config.toml.
@@ -714,6 +721,9 @@ struct Engine {
     /// A session's key → when a board last had it waiting on you (`with_stalled_turns`), as the
     /// board is composed, which only reads the engine, so behind a lock.
     waited_on_you: Mutex<HashMap<String, i64>>,
+    /// The sessions marked done whose worktree the sweep hasn't removed yet (worktree_sweep.rs),
+    /// for what's kept of them (`board::apply_done`).
+    done_waiting: crate::worktree_sweep::Waiting,
     /// Tracks retry backoff, in-flight archive workers, and unpersisted-move flush pacing for
     /// move handovers (`engine/handover.rs`).
     handovers: handover::HandoverTracker,
@@ -844,6 +854,7 @@ impl Engine {
             insights: crate::insights::Store::load(),
             read_holds: crate::insights::ReadHolds::default(),
             waited_on_you: Mutex::default(),
+            done_waiting: crate::worktree_sweep::waiting_now(),
             handovers: handover::HandoverTracker::default(),
             emblems: crate::emblems::Store::load(),
         }
@@ -1185,6 +1196,8 @@ impl Engine {
                     self.publish_for("archived");
                     let _ = reply.send(self.published_at());
                 }
+                Ok(Msg::MarkDone(keys, reply)) => self.on_mark_done(&keys, reply),
+                Ok(Msg::DoneWaiting(waiting)) => self.on_done_waiting(waiting),
                 Ok(Msg::SetPinned(keys)) => {
                     self.seen.set_pinned(keys);
                     self.save_state();
@@ -1631,13 +1644,13 @@ impl Engine {
         // next poll, so it shows with its session at once.
         let links = self.pr_links();
         // And the PRs of yours another machine owns, which this one may review for it. The
-        // sessions marked done this week are in the archive, and their PRs' news brings one back.
-        let since = crate::util::week_start(crate::util::now_ms());
+        // sessions that are Done are in the archive, and their PRs' news brings one back.
+        let now = crate::util::now_ms();
         let worked = self
             .published
             .read()
             .map(|p| {
-                let done: HashSet<&str> = p.archived.iter().filter(|(_, s)| board::recently_done(s, since)).map(|(_, s)| s.key.as_str()).collect();
+                let done: HashSet<&str> = p.archived.iter().filter(|(_, s)| board::is_done(s, now)).map(|(_, s)| s.key.as_str()).collect();
                 board::read_by_number(&links, &p.board.lanes, &done, &self.machines)
             })
             .unwrap_or_default();

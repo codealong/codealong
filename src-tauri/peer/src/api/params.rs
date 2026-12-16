@@ -253,6 +253,8 @@ impl Default for Archive {
 /// with it, their work stopped, and those to make your own sessions, which they stay though
 /// one finished meanwhile. Of the rest, one whose work isn't over is made yours and one whose
 /// work is over ends, as all do from a request that names none (the command, older builds).
+/// `clean_up` is Archive's: the worktree made for it goes now rather than in a few days, so it's
+/// Archived rather than Done (an older build marks it done).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Done {
@@ -261,6 +263,8 @@ pub struct Done {
     pub stop: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub archive: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub clean_up: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub end_helpers: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

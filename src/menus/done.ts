@@ -1,7 +1,10 @@
-// Mark as done, as the windows ask for it (re-exported by menus.ts): what a button that runs it
-// is called and what it says it does, holding it on work under way until it's asked again, asking
-// first what becomes of helpers whose work isn't over, and marking one session done from its menu,
-// its key or a button. Several picked together are marked done by menus.ts `sessionsActions`.
+// Mark as done and Archive, as the windows ask for them (re-exported by menus.ts): what a button
+// that runs Mark as done is called and what it says it does, holding either on work under way
+// until it's asked again, asking first what becomes of helpers whose work isn't over, and ending
+// one session from its menu, its key or a button (`finishSession`). Both end a session alike;
+// Archive removes the worktree made for it now, where Mark as done keeps it a few days and the
+// session is Done meanwhile (the engine's board/done.rs). Several picked together are ended by
+// menus.ts `sessionsActions`.
 
 import { doneAhead } from '../ahead';
 import { NONE_CHOSEN, type HelpersChosen } from '../api';
@@ -116,8 +119,16 @@ export function whatDoneDoes(s: Session): string {
 
 /** How long after Mark as done was held by work under way another ends that too. */
 export const DONE_HOLD_MS = 15_000;
-export const DONE_AGAIN = 'Mark it done again to end that too.';
-export const DONE_AGAIN_MANY = 'Mark them done again to end that too.';
+const DONE_AGAIN = 'Mark it done again to end that too.';
+const DONE_AGAIN_MANY = 'Mark them done again to end that too.';
+const ARCHIVE_AGAIN = 'Archive it again to end that too.';
+const ARCHIVE_AGAIN_MANY = 'Archive them again to end that too.';
+
+/** What doing it again does for `n` sessions its work held back: ends that too. */
+export function again(n: number, cleanUp: boolean): string {
+  if (cleanUp) return n === 1 ? ARCHIVE_AGAIN : ARCHIVE_AGAIN_MANY;
+  return n === 1 ? DONE_AGAIN : DONE_AGAIN_MANY;
+}
 /** Sessions Mark as done was held on, by key, with when: each window's own. */
 export const holding = new Map<string, number>();
 /** Whether Mark as done on `key` now ends work under way too: it was held on it a moment ago.
@@ -128,25 +139,26 @@ export function held(key: string, now: number): boolean {
   return at !== undefined && now - at <= DONE_HOLD_MS;
 }
 
-/** What a window lets Mark as done do for one session: say how it went, ask about its helpers,
- *  go on from the session as it leaves, and offer an undo (`SessionCan`). */
+/** What a window lets Mark as done and Archive do for one session: say how it went, ask about its
+ *  helpers, go on from the session as it leaves, and offer an undo (`SessionCan`). */
 export type DoneCan = Pick<SessionCan, 'report' | 'doneHelpers' | 'left' | 'undoDone'>;
 
-/** Marks `s` done, from its menu, its key or a button. Work under way holds it, and Mark as done
- *  again soon after ends that too: a session that's working is held here; one that left a command
- *  or agents running in the background, by the engine, which says which. */
-export function markDone(s: Session, can: DoneCan): void {
+/** Marks `s` done, or with `cleanUp` archives it, from its menu, its key or a button. Work under
+ *  way holds it, and the same again soon after ends that too: a session that's working is held
+ *  here; one that left a command or agents running in the background, by the engine, which says
+ *  which. */
+export function finishSession(s: Session, can: DoneCan, cleanUp = false): void {
   const { report } = can;
   const busy = <T>(label: string, work: Promise<T>) => (report.busy ? report.busy(label, work) : work);
   const holds = (why: string) => {
     holding.set(s.key, Date.now());
-    report.info(`${why} ${DONE_AGAIN}`);
+    report.info(`${why} ${again(1, cleanUp)}`);
   };
   const stop = held(s.key, Date.now());
   if (!stop && s.status === 'working' && !waitsInBackground(s)) return holds(`“${s.title}” is still working.`);
   askingOfHelpers([s], can.doneHelpers, (endHelpers) => {
-    can.left?.('done');
-    busy(`Wrapping up ${s.title}…`, doneAhead(s.key, stop, undefined, endHelpers))
+    can.left?.(cleanUp ? 'archived' : 'done');
+    busy(`${cleanUp ? 'Archiving' : 'Wrapping up'} ${s.title}…`, doneAhead(s.key, stop, undefined, endHelpers, cleanUp))
       .then((r) => {
         if (!r.done) holds(r.message);
         else if (can.undoDone) can.undoDone(r.message);

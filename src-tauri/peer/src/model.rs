@@ -296,6 +296,11 @@ pub struct Session {
     /// Archived: from Codealong, in Codex, in OpenCode, or in the Claude app. Kept last in its
     /// lane and left out of the lane's status.
     pub archived: bool,
+    /// What Mark as done keeps of it a while, so it can come back whole: it's Done until that's
+    /// gone, then Archived (engine board/done.rs `is_done`). None for one you only archived.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub done: Option<DoneKept>,
     /// A background job has no terminal tab; this opens it in a new one (`claude attach <job>`).
     pub attach_command: Option<String>,
     /// While it runs, the id its harness's app reaches it by as it goes on where it is: a Claude
@@ -995,6 +1000,7 @@ impl Session {
             folder_branch: None,
             synthetic_copy: false,
             archived: false,
+            done: None,
             attach_command: None,
             remote_control: None,
             terminal: None,
@@ -1575,6 +1581,26 @@ pub enum SnoozeWake {
     PrActivity,
     /// The turn it was taking when snoozed ended.
     TurnDone,
+}
+
+/// What Mark as done keeps of a session (`Session::done`): the worktree made for it and its
+/// background job's record stay `[sessions] keep_done_worktrees` days, and the worktree past them
+/// while something keeps it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DoneKept {
+    /// When it was marked done.
+    pub at: i64,
+    /// When what's kept of it is due to go.
+    pub until: i64,
+    /// The worktree made for it hasn't gone yet: it's due, or kept past its days (`held`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
+    /// Why the sweep keeps that worktree, as it last found: "its pull request is open".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub held: Option<String>,
 }
 
 /// That a session's work is done with nothing left for you, and why (`Session::finished`).

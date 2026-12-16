@@ -27,7 +27,7 @@
 import { Fragment, type ReactNode } from 'react';
 import { byDay, newestFirst } from '../days';
 import { groupOptions, groupRows, groupsOf, noneLabel, placeIn, type Grouped, type GroupOptions, type ListGroup, type ListGroupBy, type PlaceBy } from '../groups';
-import { bySession, byStatusTime, doneThisWeek, foldsOf, heldBack, listedStatus, listedUnder, runsShownKey, sidesListed, sidesShownKey, snoozedApart, startedOf, waitingSince, workingFor, type Fold, type LaneItem, type Placed } from '../lanes';
+import { bySession, byStatusTime, foldsOf, isDone, heldBack, listedStatus, listedUnder, runsShownKey, sidesListed, sidesShownKey, snoozedApart, startedOf, waitingSince, workingFor, type Fold, type LaneItem, type Placed } from '../lanes';
 import { sortStarting } from '../lineage';
 import { treeLines, type TreeLine } from '../treeLines';
 import type { SelectHow } from '../picks';
@@ -135,16 +135,16 @@ export function groupSessions(sections: SessionSection[], by: PlaceBy, o: Omit<G
   });
 }
 
-/** The Archived list split at this week (lanes.ts `doneThisWeek`), keeping its order: Recently
- *  done, whose rows have a check for their box, and the rest. A session marked done goes there at
- *  once and stays a week, its worktree kept for part of it (`[sessions] keep_done_worktrees`) so
- *  it can come back whole. With a search, the Recently done ones are listed with Archived shut
+/** The Done & Archived list split by stage (lanes.ts `isDone`), keeping its order: Done, whose
+ *  rows have a check for their box, and Archived. A session marked done is Done while what was
+ *  made for it is kept (`[sessions] keep_done_worktrees`), so it can come back whole; one you
+ *  archive is Archived at once. With a search, the Done ones are listed with the section shut
  *  (boardLists.ts `archivedListed`). */
-export function recentlyDone<T extends { session: Session }>(rows: readonly T[], now: number): { recent: T[]; earlier: T[] } {
-  const recent: T[] = [];
-  const earlier: T[] = [];
-  for (const r of rows) (doneThisWeek(r.session, now) ? recent : earlier).push(r);
-  return { recent, earlier };
+export function doneApart<T extends { session: Session }>(rows: readonly T[], now: number): { done: T[]; archived: T[] } {
+  const done: T[] = [];
+  const archived: T[] = [];
+  for (const r of rows) (isDone(r.session, now) ? done : archived).push(r);
+  return { done, archived };
 }
 
 /** A worktree's heading as a row of the list: selected for its panel, and picked with others. */
@@ -467,15 +467,15 @@ interface SessionsViewProps {
   pinnedKeys: ReadonlySet<string>;
   /** What a session's row pins to the desktop when it's dragged out of the window, if it can be. */
   desktop: (row: SessionItem) => DesktopPinned | null;
-  /** Archived sessions, listed under a fold at the end, those done this week with a check for
-   *  their box (`recentlyDone`). */
+  /** Archived sessions, listed under the Done & Archived fold at the end, the Done ones with a
+   *  check for their box (`doneApart`). */
   archived: SessionItem[];
-  /** While a search is on with Archived shut: list only the Recently done ones of `archived`, and
+  /** While a search is on with Done & Archived shut: list only the Done ones of `archived`, and
    *  offer the rest it found (boardLists.ts `archivedListed`). */
-  archivedRecentOnly?: boolean;
-  /** Whether every Recently done one the search found has loaded (boardLists.ts
-   *  `recentAllLoaded`), so Show earlier can count the rest. Defaults to none being left to load. */
-  archivedRecentLoaded?: boolean;
+  archivedDoneOnly?: boolean;
+  /** Whether every Done one the search found has loaded (boardLists.ts `doneAllLoaded`), so Show
+   *  earlier can count the rest. Defaults to none being left to load. */
+  archivedDoneLoaded?: boolean;
   /** Total archived sessions matching the current view/filters (shown on the section badge even
    *  while folded and before all pages have been loaded). Defaults to `archived.length`. */
   archivedCount?: number;
@@ -545,8 +545,8 @@ const NO_KEYS: ReadonlySet<string> = new Set();
 
 interface ArchivedSectionProps {
   archived: SessionItem[];
-  recentOnly: boolean;
-  recentLoaded: boolean;
+  doneOnly: boolean;
+  doneLoaded: boolean;
   count?: number;
   hasMore?: boolean;
   loading?: boolean;
@@ -560,20 +560,21 @@ interface ArchivedSectionProps {
   row: (r: SessionItem) => ReactNode;
 }
 
-/** The Archived section at the end of Sessions, the latest first, as far as they've loaded, with
- *  Show more for the rest; those done this week have a check for their box (`recentlyDone`). With
- *  a search on and Archived shut, only the Recently done ones it found, and Show earlier for what
- *  else it found; finding none done this week, it stays shut, its count saying how many it found. */
-function ArchivedSection({ archived, recentOnly, recentLoaded, count, hasMore, loading, loadingMore, error, onLoadMore, onRetry, now, folded, onToggle, row }: ArchivedSectionProps) {
+/** The Done & Archived section at the end of Sessions, as far as they've loaded, with Show more
+ *  for the rest: the Done ones first, with a check for their box (`doneApart`), then the Archived
+ *  ones, each the latest first. With a
+ *  search on and the section shut, only the Done ones it found, and Show earlier for what else it
+ *  found; finding none Done, it stays shut, its count saying how many it found. */
+function ArchivedSection({ archived, doneOnly, doneLoaded, count, hasMore, loading, loadingMore, error, onLoadMore, onRetry, now, folded, onToggle, row }: ArchivedSectionProps) {
   const total = count ?? archived.length;
-  const { recent } = recentlyDone(archived, now);
-  // Shut too while a search finds nothing done this week, unless reading what it found failed.
-  const shut = folded || (recentOnly && recent.length === 0 && !error);
+  const { done, archived: rest } = doneApart(archived, now);
+  // Shut too while a search finds nothing Done, unless reading what it found failed.
+  const shut = folded || (doneOnly && done.length === 0 && !error);
   if (total === 0 && !error) return null;
-  // What else a search found waits behind Show earlier, counted once every Recently done one it
-  // found has loaded (`recentLoaded`).
-  const earlierLeft = recentOnly && recentLoaded ? Math.max(0, total - recent.length) : 0;
-  const remaining = recentOnly ? 0 : Math.max(0, total - archived.length);
+  // What else a search found waits behind Show earlier, counted once every Done one it found has
+  // loaded (`doneLoaded`).
+  const earlierLeft = doneOnly && doneLoaded ? Math.max(0, total - done.length) : 0;
+  const remaining = doneOnly ? 0 : Math.max(0, total - archived.length);
   const foot = (label: string, onClick?: () => void, disabled?: boolean) => (
     <div className="ca-archived-foot">
       <button type="button" className="ca-btn ca-archived-more" disabled={disabled} onClick={onClick}>
@@ -583,13 +584,13 @@ function ArchivedSection({ archived, recentOnly, recentLoaded, count, hasMore, l
   );
   return (
     <section className="ca-bayblock ca-archived">
-      <SectionHeader icon="archive" label="Archived" count={total} folded={shut} onToggle={onToggle} />
+      <SectionHeader icon="archive" label="Done & Archived" count={total} folded={shut} onToggle={onToggle} />
       {!shut && (
         <div className="ca-bay-lanes">
           {loading && archived.length === 0 ? (
             <div className="ca-archived-loading">Loading archived sessions…</div>
           ) : (
-            (recentOnly ? recent : archived).map(row)
+            (doneOnly ? done : [...done, ...rest]).map(row)
           )}
           {error && (
             <div className="ca-archived-error" role="alert">
@@ -610,7 +611,7 @@ function ArchivedSection({ archived, recentOnly, recentLoaded, count, hasMore, l
 }
 
 export function SessionsView(props: SessionsViewProps) {
-  const { orchestrators = [], botKeys, onPlaceBot, bots = [], botsShown = 'active', onBotsShown, listening, pinned, snoozedPins, topHelpers, botFamilies, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onOpen, onContextMenu, prsFor, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedRecentOnly = false, archivedRecentLoaded, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, searching = false, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, startedByOf, onShowBot, onShowSession } = props;
+  const { orchestrators = [], botKeys, onPlaceBot, bots = [], botsShown = 'active', onBotsShown, listening, pinned, snoozedPins, topHelpers, botFamilies, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onOpen, onContextMenu, prsFor, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedDoneOnly = false, archivedDoneLoaded, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, searching = false, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, startedByOf, onShowBot, onShowSession } = props;
   const isFolded = (id: string) => !!sectionFolded?.(id);
   const toggleSection = (id: string) => sectionToggle?.(id);
   const shown = helpersShown ?? NO_KEYS;
@@ -843,8 +844,8 @@ export function SessionsView(props: SessionsViewProps) {
       )}
       <ArchivedSection
         archived={archived}
-        recentOnly={archivedRecentOnly}
-        recentLoaded={archivedRecentLoaded ?? !archivedHasMore}
+        doneOnly={archivedDoneOnly}
+        doneLoaded={archivedDoneLoaded ?? !archivedHasMore}
         count={archivedCount}
         hasMore={archivedHasMore}
         loading={archivedLoading}

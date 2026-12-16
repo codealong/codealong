@@ -113,10 +113,11 @@ export const NONE_CHOSEN: HelpersChosen = { end: [], keep: [] };
 
 /** Done with a session: it ends as far as Codealong can end it (its terminal tab closes, its
  *  background job stops), and is marked seen and archived. `stop` ends work under way too, and
- *  its helpers go as `helpers` chose. */
-export async function sessionDone(key: string, stop: boolean, helpers: HelpersChosen = NONE_CHOSEN): Promise<Done> {
+ *  its helpers go as `helpers` chose. With `cleanUp` it's Archive, which removes the worktree
+ *  made for it now; Mark as done keeps it a few days, and the session is Done until then. */
+export async function sessionDone(key: string, stop: boolean, helpers: HelpersChosen = NONE_CHOSEN, cleanUp = false): Promise<Done> {
   if (!inTauri) return { done: true, message: '', at: null };
-  return serverCall('session_done', { key, stop, endHelpers: helpers.end, keepHelpers: helpers.keep });
+  return serverCall('session_done', { key, stop, endHelpers: helpers.end, keepHelpers: helpers.keep, cleanUp });
 }
 
 /** Archives or unarchives a session; Codex threads are archived in Codex itself. Returns the

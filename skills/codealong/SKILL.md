@@ -209,7 +209,7 @@ through the list for something to do. What follows is for when they've asked.
   not, and what would run; `codealong worktrees` has the same as `cleanup`. Remove one when the
   user asks, or one you made yourself once its work has landed. Mark as done on a session
   leaves a worktree Claude Code or Codealong made for it a few days and then removes it the
-  same way, so you needn't.
+  same way, and Archive removes it at once, so you needn't.
 
 ## Messaging other sessions
 
@@ -282,10 +282,17 @@ or Cursor.
   says what a session waits on its user for, and `session answer <key> <id> deny` turns that
   down. Only deny: letting a call through, or answering a session's questions, is its user's
   to do.
+- A session your user has finished with is Done or Archived, both listed under Done & Archived
+  in Codealong. Mark as done (`session done`) ends it and keeps the worktree made for it a few
+  days (`[sessions] keep_done_worktrees`), so it can come back whole: it's Done until that's
+  gone, and news on its PR still brings it back meanwhile. Archive (`session archive`) ends it
+  and cleans that up at once: it's Archived, and stays so. Mark done what may come back; archive
+  what's finished for good.
 - `codealong session done me` ends your own session once this turn ends, when your work has
   landed and nothing is left for you to do: your last reply stays for your user to read. When
   your user asked you to close this session or mark it done, add `--archive`: it's marked seen
-  and archived too, as Mark as done does, so they don't have to file it after you. It stays in
+  and archived too, as Mark as done does (Done, its worktree kept a few days), so they don't
+  have to file it after you. It stays in
   Your turn anyway if your reply asks them something or it doesn't all end (a terminal left
   open, a worktree kept), so say anything they must still do before running it. A
   session you started with `codealong start` can be marked done the same way once you've read
@@ -293,9 +300,12 @@ or Cursor.
   lists. Any other session, and one that's working or waiting on its user, is your user's to
   mark done, in Codealong.
 - When your user asks you to archive finished or old sessions, `codealong session archive <key>...`
-  archives one or more idle or stopped sessions on this machine in a single batch (`--unarchive`
-  brings them back). It's reversible: conversations stay on disk, live terminals and worktrees are
-  left untouched, and Codealong's main window shows one Undo for the whole batch. Sessions that
+  archives one or more idle or stopped sessions on this machine in a single batch, as Archive in
+  Codealong does: each one's terminal closes or its background job stops, the worktree made for
+  it is removed at once unless something in it would be lost (the output says what stayed, and
+  why), and its job's record goes at the next cleanup. Conversations stay on disk, so
+  `--unarchive` brings one back (a removed worktree is made again from its branch when it
+  resumes), and Codealong's main window shows one Undo for the whole batch. Sessions that
   are working, waiting on their user, have an unread reply, are running a background command or a
   Codealong terminal, are listening to a meeting, or have unfinished helpers are kept as they are;
   for your own session, use `codealong session done me --archive`.
@@ -651,8 +661,9 @@ worked in a worktree on the PR's branch while the PR was open. So there's usuall
   from there when the message comes. It makes you the
   one told as `pr nudge` does (`--take`, by the same rule), one approved already says so at once,
   and an approval in the message still isn't a go-ahead to merge. Your session may stop while you
-  wait: it's resumed to be told, unless the user archived it, another of the PR's sessions runs, or
-  they turned that off in Settings, and archiving it ends the watch. `--off` stops the watch and
+  wait: it's resumed to be told, unless it's Archived (one marked done is told while it's Done),
+  another of the PR's sessions runs, or they turned that off in Settings, and archiving it ends
+  the watch. `--off` stops the watch and
   leaves the nudge as it was; `pr show` says whether it's on (`watched`).
 
 ## Accounts

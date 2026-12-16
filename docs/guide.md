@@ -69,7 +69,7 @@ the selected worktree's, or the worktree of the todo or PR selected. A session c
 conversation has shown for a second (a board, a quarter of a second), so the ones passed over on the way down a list aren't stops,
 and each window keeps its own history across launches. One you mark done or archive is still a
 stop: ⌃- right after ⇧⌘E brings back the one you just finished (in the main window, in the
-Archived fold). A session's or worktree's actions have letters (`p` pin, `a` archive, `r` rename,
+Done & Archived fold). A session's or worktree's actions have letters (`p` pin, `a` archive, `r` rename,
 `e` mark seen) and chords that work in every view (⌃⌘P,
 ⌃⌘A, ⌃⌘R, ⌘E, and five with no letter of their own: ⌃⌘W closes a session's terminal, ⇧⌘E marks it
 done, ⇧⌘M asks to merge its PR and mark it done (Merge and done, see *Merging*), ⇧⌘H auto-snoozes
@@ -141,12 +141,13 @@ worktree's own name says nothing, and under a repo's heading a row names only a 
 or one on another Mac. A working session's age is how long its turn has gone on. A snoozed session's row says how long until it's
 back, and a quiet one's says Quiet. Here letters alone do nothing, so a word typed on the list by
 mistake doesn't pin, archive or rename: the keys are the chords, and they work from the panel's box
-too. Sessions are pinned here, with ⌃⌘P or the right-click menu, and their pins show only here. Clicking any section heading's caret (the bots' band, Orchestrator/Orchestrators, Listening, Pinned, Needs you, Your turn, Working, Snoozed, Idle, or Archived) folds or opens its rows; grouped, the groups take the status headings' place. Ambient sections (the bots' band, Orchestrator/Orchestrators, Pinned, Working, Snoozed, Idle) stay folded across launches, while urgent sections start open and Archived starts folded.
-Archived reads none of its sessions until it's opened or the list searched (its heading counts them
-all, your other Macs' too); then it loads them 50 at a time, this Mac's and the others' together,
-with Show more at its foot for the next, and Retry where a read failed. The ones done this week
-(Recently done: their last activity since midnight six days ago, where the Last 7 days heading
-starts) have a check where the others have the archive box. Day headings in Started sort are plain dividers and don't fold. Searching temporarily opens folded active sections so matches aren't hidden, and jumping to a session or worktree opens its section.
+too. Sessions are pinned here, with ⌃⌘P or the right-click menu, and their pins show only here. Clicking any section heading's caret (the bots' band, Orchestrator/Orchestrators, Listening, Pinned, Needs you, Your turn, Working, Snoozed, Idle, or Done & Archived) folds or opens its rows; grouped, the groups take the status headings' place. Ambient sections (the bots' band, Orchestrator/Orchestrators, Pinned, Working, Snoozed, Idle) stay folded across launches, while urgent sections start open and Done & Archived starts folded.
+Done & Archived reads none of its sessions until it's opened or the list searched (its heading counts
+them all, your other Macs' too); then it loads them 50 at a time, this Mac's and the others' together,
+with Show more at its foot for the next, and Retry where a read failed. The Done ones (see
+[Archive, close and mark as done](#archive-close-and-mark-as-done)) are listed first, with a check
+where the Archived ones have the archive box, and a chip saying how long what was made for them is kept (`2d`), or
+Kept once that's past and something still keeps their worktree, which its tooltip names. Day headings in Started sort are plain dividers and don't fold. Searching temporarily opens folded active sections so matches aren't hidden, and jumping to a session or worktree opens its section.
 
 #### Grouped by project, repo or worktree
 
@@ -215,31 +216,41 @@ chats.
 
 #### Archive, close and mark as done
 
-Archive a session with ⌃⌘A (`a` elsewhere) or its right-click menu; Codex threads are archived in
+A session you've finished with is Done or Archived. Mark as done keeps what was made for it a while,
+so it can come back whole: it's Done. Archive cleans that up at once: it's Archived. Both end it the
+same way, and list it under Done & Archived at the end of Sessions.
+
+Archive a session with ⌃⌘A (`a` elsewhere) or its right-click menu. It ends the session as Mark as
+done does (below), marks it seen and archives it, and the worktree made for it goes at once, as
+Clean up worktree… does, unless something in it would be lost (the toast says what), and a
+background job's record goes at the next cleanup. Work under way holds it, as it holds Mark as done:
+Archive again soon after ends that too. Codex threads are archived in
 Codex itself, except one the Codex app or a terminal has open, which Codex archives only from
 there: that one is archived in Codealong only, still listed in Codex, and Mark as done says so. An Aside Browser session is archived in Aside too; Aside has no way to
 take one back out, so a session archived there is unarchived in Aside itself. A message you send an archived session, or a resume, takes it out of the archive as
 it goes (a Codex thread out of Codex's too, since Codex resumes no archived thread); an agent's
 message through the `codealong` command leaves it there. Close terminal, in the right-click menu of a session running in a Ghostty, iTerm2,
 Terminal or Rex tab, closes that tab whatever the session is doing, and End background job stops a Claude
-Code background job; either way its conversation is kept and resumes. Archiving a session
-Codealong runs itself closes its agent's process for it, once a turn under way ends (a Codex one's
-stays, as its adapter can't close one session alone); a message to it, or taking it out of the
-archive, starts it again. Mark as done (⇧⌘E, or Done on the strip) is for a session you're finished
-with: it closes the session's terminal, ends its background job or closes its agent where Codealong
-runs it, as Close does, and marks it seen and archives it, so it leaves every list but
-Archived, where it has a check for its box while its last activity is from this week (Recently
-done: a session you mark done long after its last turn goes in with the box), and a search finds it
-without opening Archived. It stays listed on the PRs it worked on (see *PRs*), and wherever an archived session
+Code background job; either way its conversation is kept and resumes. A session Codealong runs
+itself that's archived some other way (moved, or a helper's) has its agent's process closed, once a
+turn under way ends (a Codex one's stays, as its adapter can't close one session alone); a message to
+it, or taking it out of the archive, starts it again. Mark as done (⇧⌘E, or Done on the strip) is for
+a session you're finished with but may come back to: it closes the session's terminal, ends its
+background job or closes its agent where Codealong runs it, as Close does, and marks it seen and
+archives it, so it leaves every list but Done & Archived. There it's Done, with a check for its box,
+while what was made for it is kept (below), and a search finds it without opening the section; then
+it's Archived. News on a PR of a Done session's brings it back (see *PRs*); an Archived one stays
+archived. It stays listed on the PRs it worked on (see *PRs*), and wherever an archived session
 shows, its status glyph is an archive box, unless it's still at work, waiting on you or failed. It closes nothing that would take more than the session with it: a terminal that shows
 other sessions too stays open, and a session in the Claude or Codex app is only archived, since the
 app has no way for another program to close it.
 
 The worktree made for a session (a Claude Code background job's, one Claude Code made for it with
 `--worktree` or EnterWorktree, or one Codealong created under `.codealong/worktrees/` — see *New
-worktrees*) doesn't go with it at once: it stays three days, so a session that comes back finds it
-as it was, and the toast says how long (Settings › Automation › Clean up after a done session,
-`[sessions] keep_done_worktrees`). A Claude Code session in a terminal that holds a worktree Claude
+worktrees*) doesn't go with it at once when it's marked done: it stays three days, so a session that
+comes back finds it as it was, and the toast says how long (Settings › Automation › Clean up after a
+done session, `[sessions] keep_done_worktrees`). The session is Done until the worktree has gone,
+past its days too while something keeps it, and its row's chip says what. A Claude Code session in a terminal that holds a worktree Claude
 Code made has its terminal closed rather than being sent Claude Code's own `/exit`, which would
 remove the worktree at once where it's unchanged. Once its days are up, Codealong removes it as
 Clean up worktree… does (see [Clean up worktrees](#clean-up-worktrees)), looking once an hour, even
@@ -257,7 +268,8 @@ Claude Code keeps a record of every background job, and the scratch folder its a
 gigabytes. So at the same look, Codealong drops each account's finished jobs (done, stopped, failed,
 or left waiting on an answer) with `claude rm <job>`, worktree or none, once the record hasn't
 changed for the same `[sessions] keep_done_worktrees` days and the session is archived, or no longer
-listed in Codealong at all. The conversation stays, and `claude --resume` still lists it. Not a job
+listed in Codealong at all; one whose session is Archived rather than Done goes at the next look,
+whatever its days. The conversation stays, and `claude --resume` still lists it. Not a job
 that a process still runs, nor one whose scratch folder another session works in, nor one whose
 worktree is still there, which goes first and takes the record with it. Nor one with work in its
 scratch folder that's nowhere else: a repository or worktree the agent made there, with uncommitted
@@ -328,11 +340,11 @@ restart leaves many so), Carry on leads: each cut off resumes where its own Carr
 one after another, told to carry on. A finished session's right-click menu picks all finished
 sessions for you once two or more are listed (**Select N finished**; see
 [Finished sessions](#finished-sessions)), each saying Finished or Looks
-finished in the panel, with why in its tooltip. With a search typed, Sessions' Archived heading
-counts the archived sessions it finds. The Recently done ones among them are listed under it even
-while Archived is shut, so what you finished this week is found as the rest of the list is; **Show
-N earlier** at their foot (or the heading) lists the older ones it found too. Finding none done
-this week, Archived stays shut, its count saying how many older ones match.
+finished in the panel, with why in its tooltip. With a search typed, Sessions' Done & Archived
+heading counts the archived sessions it finds. The Done ones among them are listed under it even
+while the section is shut, so what you finished lately is found as the rest of the list is; **Show
+N earlier** at their foot (or the heading) lists the Archived ones it found too. Finding none Done,
+the section stays shut, its count saying how many Archived ones match.
 
 #### Emblems
 
@@ -1868,7 +1880,7 @@ which starting it picks as the PR's primary: a primary session that has stopped 
 told all of it, an approval, a merge and a close too, which nudges telling everything don't do.
 Archiving that session ends the watch, since the session that takes the PR over next never asked
 to watch it, and unarchived it's watching again; so the card has no box while its primary session
-is one you marked done this week. Moved to another account, its copy goes on watching.
+is one that's Done. Moved to another account, its copy goes on watching.
 
 A primary session on this Mac that has stopped (its terminal closed, or Claude Code's background
 service ended it after an hour idle) is resumed out of sight to be told, as a session is resumed
@@ -1880,10 +1892,10 @@ something, changes asked for, failing checks and a conflict, never an approval, 
 whatever the nudge tells of while it runs, unless the PR is watched. It isn't resumed while another of the PR's sessions runs
 on this Mac, or a session runs in a worktree on the PR's branch on another of your devices that's
 connected, unless that one is a helper or a review, since the work may have gone on there and two
-agents on one branch get in each other's way; then nobody is told until it runs. Nor is one you
-archived or marked done before this week, or one on an account you turned off, and a Claude app
-session, which goes on only in its app, isn't told until it runs. A session you marked done this
-week (Recently done, with a check in Archived) is still the PR's primary session while none of
+agents on one branch get in each other's way; then nobody is told until it runs. Nor is one that's
+Archived (archived, or marked done with nothing of it kept any more), or one on an account you
+turned off, and a Claude app session, which goes on only in its app, isn't told until it runs. A
+session that's Done (with a check in Done & Archived) is still the PR's primary session while none of
 the PR's sessions is still listed: news on it that asks for work takes it out of the archive and
 resumes it with it, as a message of yours would, so it's back in your list. Resumed as a copy
 (Claude Code copies a session a background job had into a new job), the copy becomes the PR's
@@ -6557,7 +6569,8 @@ iTerm2, Terminal or Rex tab, or a tmux pane, closes, which ends the agent's proc
 background job is stopped, and a Claude Code or Antigravity session Codealong runs has its agent's
 process for it closed (Closes its session). Nothing closes by itself, and the conversation stays and
 resumes. With **Also archive them** (remembered), each is marked seen and archived too, as Mark as
-done does, and the sessions Codealong can't close (in the Claude or Codex app, or a Codex session
+done does: it's Done, the worktree made for one that closed kept for its days before it goes (see
+[Archive, close and mark as done](#archive-close-and-mark-as-done)), and the sessions Codealong can't close (in the Claude or Codex app, or a Codex session
 Codealong runs) are listed to be archived only, staying open where they are. `codealong sessions
 close-idle --dry-run [--archive]` lists the same from the command line.
 
@@ -7298,8 +7311,9 @@ for you to read, or, when you asked it to close (`--archive`), is marked seen an
 unless its reply asks you something or it didn't all end (a terminal left open, a worktree kept),
 and a session it started, never one working or waiting on you, while the main
 window says which session did it, with an Undo; `codealong session archive <key>...` archives
-one or more idle or stopped sessions on this machine (or brings them back with `--unarchive`),
-never closing live terminals, deleting worktrees, or touching working, waiting, or unread sessions,
+one or more idle or stopped sessions on this machine (or brings them back with `--unarchive`) as
+Archive does, closing each one's terminal or stopping its job and removing the worktree made for
+it unless something in it would be lost, never touching working, waiting, or unread sessions,
 with one Undo in the main window for the whole batch; `codealong start --todo <id>` starts a session the
 way New session does (`--todo` again for several todos in one session), and `codealong start
 --helper --prompt …` a helper of the session running it (see *Helpers*), whose reply `codealong

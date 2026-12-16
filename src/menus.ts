@@ -36,7 +36,7 @@ import { keptByOrchestrator, orchestratorActions } from './orchestrators';
 import { copyItem, type Editors, item, laidOut, type Left, newSessionItem, prItem, sections, sessionDesktopItem } from './menus/shared';
 import { CHORDS } from './menus/chords';
 import { labelsMenu } from './menus/entities';
-import { askingOfHelpers, DONE_AGAIN, DONE_AGAIN_MANY, held, helpersChosen, holding, markDone, unfinishedHelpers, type DoneHelpersCan } from './menus/done';
+import { again, askingOfHelpers, finishSession, held, helpersChosen, holding, unfinishedHelpers, type DoneHelpersCan } from './menus/done';
 
 export * from './menus/shared';
 export * from './menus/chords';
@@ -511,8 +511,9 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
   // A session a usage limit stopped is told to go on where it moves (actions.rs), so it says so.
   const goesOn = s.limit && s.status !== 'working' ? ' and go on' : '';
   const suggested = s.limit?.moveTo && moveTo.includes(s.limit.moveTo) && goesOn ? s.limit.moveTo : null;
-  const archive = can.archive ?? ((archived: boolean) => (archived ? settle('archived')(archiveAhead(s.key, true)) : void archiveAhead(s.key, false).catch((e: unknown) => report.error(errorText(e)))));
-  const done = () => markDone(s, can);
+  // Archive ends it as Mark as done does (`finishSession`); this takes it out of the archive.
+  const unarchive = can.archive ? () => can.archive?.(false) : () => void archiveAhead(s.key, false).catch((e: unknown) => report.error(errorText(e)));
+  const done = () => finishSession(s, can);
   // Merged from the window's dialog and marked done with it, ahead of GitHub: the session has left
   // as the dialog goes, and the window goes on, as from Mark as done. How it went is said as Mark
   // as done says it, so a floating window says only what didn't go as asked. A merge GitHub
@@ -667,7 +668,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     // another. Its bot's is marked done as any bot's is.
     done: s.archived || (s.orchestrator && lane.device) ? undefined : ((keptByOrchestrator(s) && turnOff) || { label: 'Mark as done', run: done }),
     mergeDone: merges ? { label: `Merge #${merges.number} and done…`, run: () => void askMerge(merges) } : undefined,
-    archive: keptByOrchestrator(s) && !s.archived ? undefined : { label: s.archived ? 'Unarchive' : s.harness === 'codex' ? 'Archive in Codex' : 'Archive', run: () => archive(!s.archived) },
+    archive: keptByOrchestrator(s) && !s.archived ? undefined : { label: s.archived ? 'Unarchive' : s.harness === 'codex' ? 'Archive in Codex' : 'Archive', run: () => (s.archived ? unarchive() : finishSession(s, can, true)) },
     copyId: copyItem('Copy session ID', s.id, 'session ID', report) as MenuAction,
     copyResume: copyItem('Copy resume command', s.resumeCommand, 'resume command', report),
     look: orchestrating.look,
@@ -889,45 +890,46 @@ export function sessionsActions(picked: { lane: Lane; session: Session }[], can:
     return how ? [{ s, how }] : [];
   });
   const toArchive = all.filter((s) => !s.archived && !keptByOrchestrator(s));
-  const archive = can.archive ?? ((keys: string[], archived: boolean) => void Promise.all(keys.map((k) => archiveAhead(k, archived))).catch((e: unknown) => report.error(errorText(e))));
+  // Archive ends them as Mark as done does (`finishAll`); this takes them out of the archive.
+  const unarchive = (keys: string[]) => (can.archive ? can.archive(keys, false) : void Promise.all(keys.map((k) => archiveAhead(k, false))).catch((e: unknown) => report.error(errorText(e))));
   const say = (said: { words: string; wrong: boolean }) => said.words && (said.wrong ? report.error(said.words) : report.info(said.words));
-  // Work under way holds those it's in, as it holds one: the rest are done, and Mark as done
-  // again soon after ends the work too.
-  const doneAll = () => {
+  // Mark as done and Archive end them alike, as they end one (menus/done.ts `finishSession`): work
+  // under way holds those it's in, the rest go, and the same again soon after ends the work too.
+  const finishAll = (list: Session[], cleanUp: boolean) => {
     const now = Date.now();
-    const going = done.map((s) => ({ s, stop: held(s.key, now) }));
+    const going = list.map((s) => ({ s, stop: held(s.key, now) }));
     const working = going.filter((g) => !g.stop && g.s.status === 'working').map((g) => g.s);
     for (const s of working) holding.set(s.key, now);
     const asked = going.filter((g) => !working.includes(g.s));
     const still = working.length > 0 ? `${titles(working)} ${working.length === 1 ? 'is' : 'are'} still working.` : '';
-    if (asked.length === 0) return report.info(`${still} ${working.length === 1 ? DONE_AGAIN : DONE_AGAIN_MANY}`);
-    askingOfHelpers(asked.map((g) => g.s), can.doneHelpers, (endHelpers) => doneThese(asked, working, still, endHelpers));
+    if (asked.length === 0) return report.info(`${still} ${again(working.length, cleanUp)}`);
+    askingOfHelpers(asked.map((g) => g.s), can.doneHelpers, (endHelpers) => finishThese(asked, working, still, endHelpers, cleanUp));
   };
-  const doneThese = (asked: { s: Session; stop: boolean }[], working: Session[], still: string, endHelpers: HelpersChosen) => {
-    can.left?.('done', asked.map((g) => g.s.key));
+  const finishThese = (asked: { s: Session; stop: boolean }[], working: Session[], still: string, endHelpers: HelpersChosen, cleanUp: boolean) => {
+    can.left?.(cleanUp ? 'archived' : 'done', asked.map((g) => g.s.key));
     // They all show as done at once, and the engine ends them one after another.
     let before: Promise<unknown> | undefined;
     const answers = asked.map(({ s, stop }) => {
-      const answer = doneAhead(s.key, stop, before, endHelpers);
+      const answer = doneAhead(s.key, stop, before, endHelpers, cleanUp);
       before = answer;
       return answer.then(
         (ok) => ({ s, ok }),
         (e: unknown) => ({ s, ok: undefined, error: errorText(e) }),
       );
     });
-    void busy(`Wrapping up ${count(asked.length, 'session')}…`, Promise.all(answers)).then((out) => {
+    void busy(`${cleanUp ? 'Archiving' : 'Wrapping up'} ${count(asked.length, 'session')}…`, Promise.all(answers)).then((out) => {
       const finished = out.filter((o) => o.ok?.done);
       const heldBack = out.filter((o) => o.ok && !o.ok.done);
       for (const o of heldBack) holding.set(o.s.key, Date.now());
       const waits = working.length + heldBack.length;
       const words = [
-        finished.length > 0 ? `Done with ${count(finished.length, 'session')}.` : '',
+        finished.length > 0 ? `${cleanUp ? 'Archived' : 'Done with'} ${count(finished.length, 'session')}.` : '',
         ...finished.filter((o) => o.ok?.noted).map((o) => o.ok?.message ?? ''),
         still,
         ...heldBack.map((o) => o.ok?.message ?? ''),
-        waits > 0 ? (waits === 1 ? DONE_AGAIN : DONE_AGAIN_MANY) : '',
+        waits > 0 ? again(waits, cleanUp) : '',
       ];
-      const said = howItWent(words.filter(Boolean).join(' '), 'end', out);
+      const said = howItWent(words.filter(Boolean).join(' '), cleanUp ? 'archive' : 'end', out);
       if (finished.length > 0 && can.undoDone) can.undoDone(keysOf(finished.map((o) => o.s)), said.words);
       else say(said);
     });
@@ -1023,19 +1025,14 @@ export function sessionsActions(picked: { lane: Lane; session: Session }[], can:
             },
           }
         : undefined,
-    done: done.length > 0 ? { label: `Mark ${count(done.length, 'session')} as done`, run: doneAll } : undefined,
-    // Any not archived yet are archived; when all are, they come out of it.
+    done: done.length > 0 ? { label: `Mark ${count(done.length, 'session')} as done`, run: () => finishAll(done, false) } : undefined,
+    // Any not archived yet are archived, ended as Mark as done ends them; when all are, they come
+    // out of it.
     archive:
       toArchive.length > 0
-        ? {
-            label: `Archive ${count(toArchive.length, 'session')}`,
-            run: () => {
-              can.left?.('archived', keysOf(toArchive));
-              archive(keysOf(toArchive), true);
-            },
-          }
+        ? { label: `Archive ${count(toArchive.length, 'session')}`, run: () => finishAll(toArchive, true) }
         : all.length > 0
-          ? { label: `Unarchive ${count(all.length, 'session')}`, run: () => archive(keysOf(all), false) }
+          ? { label: `Unarchive ${count(all.length, 'session')}`, run: () => unarchive(keysOf(all)) }
           : undefined,
     labels: labelsMenu(
       all.filter((s) => !s.visitor),

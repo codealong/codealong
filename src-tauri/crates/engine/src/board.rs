@@ -12,6 +12,7 @@
 //!   read of a reply, quiet, helpers and headless runs, side conversations, a mark of unread,
 //!   a snooze, a move to the top.
 //! - `board/standing.rs`: where a session's work stands, and whether it's finished.
+//! - `board/done.rs`: whether a session you've finished with is Done or Archived.
 //! - `board/prs.rs`: PRs with their worktrees and sessions, and whose move a PR is.
 //! - `board/worktrees.rs`: whether a worktree is reusable, and whether it can go.
 //! - `board/headlines.rs`: a lane's bay and its headline, a session's headline, and where a
@@ -30,6 +31,7 @@
 //! src/testing/ruleCases.json: after a change to one of those, write the cases again first
 //! (`CODEALONG_WRITE_FIXTURES=1 cargo test rule_cases`, from src-tauri/), then `npm test rules`.
 
+mod done;
 mod headlines;
 mod overlays;
 mod prs;
@@ -48,6 +50,7 @@ use crate::model::*;
 use crate::state::{Raise, Snooze, UnreadMark};
 use crate::util::{code, one_line, tilde, truncate, DAY_MS};
 
+pub use done::*;
 pub use headlines::*;
 pub use overlays::*;
 pub use prs::*;
@@ -852,7 +855,7 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
     }
     lanes.sort_by(lane_order);
     let mut pr_list = pr_items(seeds, &lanes, prs, requested, made, github_login, pr_links);
-    done_primaries(&mut pr_list, &lanes, pr_links, crate::util::week_start(now));
+    done_primaries(&mut pr_list, &lanes, pr_links, now);
     crate::autoreview::asked_again(&mut pr_list, auto_reviews.0, read_now(seeds, made), machines);
     merge_waits(&mut pr_list, &lanes, working_elsewhere);
     apply_review_snoozes(&mut pr_list, review_snoozes, now);

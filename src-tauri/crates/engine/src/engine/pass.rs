@@ -73,7 +73,7 @@ pub(super) fn snapshot_engine(with_github: bool, with_usage: bool) -> Engine {
     }
     if with_github {
         let slugs: Vec<String> = board::polled_slugs(&e.seeds).into_iter().collect();
-        // Composed, the board still lists what you archived (engine/publish.rs), done this week or not.
+        // Composed, the board still lists what you archived (engine/publish.rs), Done or not.
         e.github.set_marked(board::worked_prs(&e.pr_links(), &e.compose().lanes, &std::collections::HashSet::new()));
         let made = e.github.made_to_read(&e.seeds);
         for answer in github::read_once(&slugs, &made) {

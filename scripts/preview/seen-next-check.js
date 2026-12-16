@@ -206,8 +206,8 @@
       return wait(300);
     })
     .then(function () {
-      var archived = calls('archive_session');
-      check('⌃⌘A in the box archives it', archived.length === 1 && archived[0][1].key === picked[1].key && archived[0][1].archived === true, JSON.stringify(archived.map(function (c) { return c[1]; })));
+      var archived = archives();
+      check('⌃⌘A in the box archives it', archived.length === 1 && archived[0].key === picked[1].key, JSON.stringify(archived));
       key(document.body, { key: 'f', shiftKey: true, metaKey: true });
       return wait(200);
     })

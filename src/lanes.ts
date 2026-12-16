@@ -5,7 +5,6 @@
 // worktree's sessions from before its latest work (`earlier`) are left out of its status, as
 // archived ones are.
 
-import { weekStart } from './days';
 import { shortOf } from './devices';
 import { agoPhrase, duration, withTimes } from './format';
 import type { InsightLabel } from './insights';
@@ -392,13 +391,15 @@ export function archivedShows(s: Pick<Session, 'status'> & Partial<Pick<Session,
   return !!s.archived && (s.status === 'idle' || s.status === 'stopped' || s.status === 'unread');
 }
 
-/** Whether an archived session was done this week: its last activity since where the Last 7 days
- *  heading starts (days.ts `weekStart`). Its row in Archived has a check for its box
- *  (ui/primitives `SessionGlyph`), and a search finds it with Archived shut (boardLists.ts
- *  `archivedListed`). The engine has it too (board/prs.rs `recently_done`): news on a PR that
- *  asks for work brings such a session back (`done_primaries`). */
-export function doneThisWeek(s: Pick<Session, 'lastActivity'> & Partial<Pick<Session, 'archived'>>, now: number): boolean {
-  return !!s.archived && s.lastActivity >= weekStart(now);
+/** Whether a session you've finished with is Done rather than Archived: marked done, with what
+ *  was made for it still kept, within its days or while its worktree waits to go (the engine's
+ *  board/done.rs `is_done`, which this mirrors). Its row in Done &
+ *  Archived has a check for its box (ui/primitives `SessionGlyph`) and says how long it's kept
+ *  (LaneRow.tsx `DoneChip`), and a search finds it with the section shut (boardLists.ts
+ *  `archivedListed`). News on a PR of one that asks for work brings it back (board/prs.rs
+ *  `done_primaries`). */
+export function isDone(s: Pick<Session, 'done'> & Partial<Pick<Session, 'archived'>>, now: number): boolean {
+  return !!s.archived && !!s.done && (!!s.done.waits || now < s.done.until);
 }
 
 /** Whether Codealong can close a session from its menu (idle.rs `close_one`): one running on

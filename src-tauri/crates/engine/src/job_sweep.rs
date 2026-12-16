@@ -18,7 +18,9 @@
 //!   clone or a worktree it made beside its other scratch files. A clean clone of what's on a
 //!   remote goes with them;
 //! - while the worktree it holds is there: that goes first, and takes the record with it;
-//! - for its days, counted from when its record last changed;
+//! - for its days, counted from when its record last changed, while its session is Done
+//!   (board/done.rs) or isn't listed: one you archived, rather than marked done, keeps nothing, so
+//!   its job goes at the next look (`wait_for`);
 //! - for a day after its harness refused, as Claude Code does for a job its background service
 //!   won't let go, and now and then for any. That's no notice: nothing is lost, and it's tried
 //!   again.
@@ -93,6 +95,17 @@ fn keepers<'a>(board: &'a Board, archived: &'a ArchivedIndex) -> Vec<&'a Session
 
 fn sessions<'a>(board: &'a Board, archived: &'a ArchivedIndex) -> impl Iterator<Item = &'a Session> {
     board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).chain(archived.iter().map(|(_, s)| s))
+}
+
+/// How long `job` of `harness` stays once nothing keeps it: its days, as the worktree of a session
+/// marked done does, while its session is Done or no longer listed; none once that's Archived,
+/// which keeps nothing of it (board/done.rs `is_done`).
+fn wait_for(job: &Finished, harness: Harness, board: &Board, archived: &ArchivedIndex, wait_ms: i64, now: i64) -> i64 {
+    let own = sessions(board, archived).find(|s| s.harness == harness && s.id == job.session);
+    match own {
+        Some(s) if s.archived && !crate::board::is_done(s, now) => 0,
+        _ => wait_ms,
+    }
 }
 
 /// Whether the board has the sessions of `account`: not before its first scan has ended, nor for
@@ -200,7 +213,7 @@ fn plan(board: &Board, archived: &ArchivedIndex, cfg: &Config, store: &Store, no
                 continue;
             }
             let verdict = match read {
-                true => verdict(&job, kept_by(&job, adapter.harness(), &keepers, archived), store.kept.get(&*job.folder.to_string_lossy()), wait_ms(cfg), now, &|p| p.exists()),
+                true => verdict(&job, kept_by(&job, adapter.harness(), &keepers, archived), store.kept.get(&*job.folder.to_string_lossy()), wait_for(&job, adapter.harness(), board, archived, wait_ms(cfg), now), now, &|p| p.exists()),
                 false => Verdict::Stays("its account's sessions aren't on the board".into()),
             };
             out.push(Planned { account: account.name.clone(), job: job.job, session: job.session, changed_at: job.changed, verdict, folder: job.folder, forget: job.forget });
@@ -363,6 +376,22 @@ mod tests {
         let inside = |archived: bool| Session { cwd: "/Users/me/.claude/jobs/1df9ebbd/tmp/kestrel".into(), ..ended("s2", archived) };
         assert_eq!(kept(vec![inside(false)], vec![]).as_deref(), Some("“Title s2” works in its folder"));
         assert_eq!(kept(vec![], vec![inside(true)]), None);
+    }
+
+    #[test]
+    fn an_archived_sessions_job_goes_at_the_next_look_and_a_done_ones_waits() {
+        let wait = |s: Session| {
+            let mut rest = board_with(vec![lane("/r", vec![s])]);
+            let archived = ArchivedIndex::extract(&mut rest);
+            wait_for(&finished("s1"), Harness::Claude, &Board::default(), &archived, WAIT, AT)
+        };
+        assert_eq!(wait(ended("s1", true)), 0, "archived: it keeps nothing");
+        let done = crate::model::DoneKept { at: AT, until: AT + WAIT, ..Default::default() };
+        assert_eq!(wait(Session { done: Some(done.clone()), ..ended("s1", true) }), WAIT, "Done: kept its days");
+        // Its days up, it's Archived; not listed at all, it waits as it did.
+        let up = crate::model::DoneKept { until: AT, ..done };
+        assert_eq!(wait(Session { done: Some(up), ..ended("s1", true) }), 0);
+        assert_eq!(wait(ended("s2", true)), WAIT);
     }
 
     /// A session's folder is known for one in a job's however its path is written, by a link to the

@@ -22,7 +22,12 @@
 //! It's forgotten, never to be removed by this, once a session listed in it is at work again
 //! (Mark as done notes it again), once its folder is gone, and once it holds another branch than
 //! it did: the folder was made again for other work.
+//!
+//! Its session is Done while its worktree waits here, past its days too, and Archived once it's
+//! gone (board/done.rs): the engine is told which wait, and why each stays (`Waiting`), as Mark as
+//! done notes one and as each look ends.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -99,6 +104,21 @@ pub fn wait_ms(cfg: &Config) -> i64 {
     i64::from(cfg.sessions.keep_done_worktrees) * DAY_MS
 }
 
+/// The sessions whose worktree waits here, each with why it stays past its days where it does:
+/// what keeps them Done (board/done.rs `apply_done`).
+pub type Waiting = HashMap<String, Option<String>>;
+
+/// What waits in `store`, with why each stays as the look that found it said (`held`, by
+/// worktree), else as the check last kept it.
+pub fn waiting(store: &Store, held: &HashMap<String, String>) -> Waiting {
+    store.worktrees.iter().map(|l| (l.session.clone(), held.get(&l.worktree).cloned().or_else(|| l.kept.as_ref().map(|k| k.why.clone())))).collect()
+}
+
+/// What waits now, as the file has it: for the engine as it starts. None where it doesn't read.
+pub fn waiting_now() -> Waiting {
+    load().map(|store| waiting(&store, &HashMap::new())).unwrap_or_default()
+}
+
 /// Mark as done on `s`, which has ended and left the worktree made for it (`left`, as
 /// `actions::own_worktree_after` has it): it's noted to go later. What to say of it, and whether
 /// that's worth saying where the session leaving its list says the rest (it isn't, unless the
@@ -111,7 +131,10 @@ pub fn leave_after(engine: &Handle, cfg: &Config, s: &Session, left: bool) -> Op
     let lane = crate::cleanup::own_lane(&board.lanes, s)?;
     let (name, worktree, branch) = (lane.callsign.clone(), lane.id.clone(), lane.branch.clone());
     Some(match change(|store| leave(store, Left { worktree, session: s.key.clone(), at: crate::util::now_ms(), branch, kept: None })) {
-        Ok(_) => (format!("Its worktree, {name}, stays {}, then goes if nothing in it would be lost.", for_days(cfg.sessions.keep_done_worktrees)), false),
+        Ok(store) => {
+            engine.done_waiting(waiting(&store, &HashMap::new()));
+            (format!("Its worktree, {name}, stays {}, then goes if nothing in it would be lost.", for_days(cfg.sessions.keep_done_worktrees)), false)
+        }
         Err(e) => (format!("Its worktree, {name}, stays: Codealong couldn't note it to remove later ({e:#})."), true),
     })
 }
@@ -256,11 +279,16 @@ fn look(engine: &Handle, cfg: &Config, now: i64) {
     };
     let (board, _) = engine.snapshot();
     let (mut forget, mut kept, mut failed) = (Vec::new(), Vec::new(), None);
+    // Why each that stays does, by worktree, for its session's row (`Waiting`).
+    let mut held: HashMap<String, String> = HashMap::new();
     let mut tried = 0;
     let exists = |p: &str| Path::new(p).exists();
     for left in &store.worktrees {
         match verdict(left, &board, wait_ms(cfg), now, &exists) {
             Verdict::Forget(_) => forget.push((left.worktree.clone(), left.at)),
+            Verdict::Stays(why) => {
+                held.insert(left.worktree.clone(), why);
+            }
             Verdict::Goes if tried < MOST_AT_ONCE => {
                 // GitHub is asked only of one that's due, and what it says holds for a day.
                 if let Verdict::Stays(why) = decide(left, &board, wait_ms(cfg), now, &exists, &ask_github) {
@@ -283,6 +311,10 @@ fn look(engine: &Handle, cfg: &Config, now: i64) {
             _ => {}
         }
     }
+    for (worktree, _, why) in &kept {
+        held.insert(worktree.clone(), why.why.clone());
+    }
+    let mut after = store;
     if !forget.is_empty() || !kept.is_empty() {
         let saved = change(|store| {
             store.worktrees.retain(|l| !forget.contains(&(l.worktree.clone(), l.at)));
@@ -293,10 +325,12 @@ fn look(engine: &Handle, cfg: &Config, now: i64) {
             }
             true
         });
-        if let Err(e) = saved {
-            failed = failed.or(Some(format!("{e:#}")));
+        match saved {
+            Ok(store) => after = store,
+            Err(e) => failed = failed.or(Some(format!("{e:#}"))),
         }
     }
+    engine.done_waiting(waiting(&after, &held));
     engine.went(Trouble::Sweep, failed.map_or(Ok(()), Err));
 }
 
@@ -347,6 +381,21 @@ mod tests {
 
     fn at(board: &Board, l: &Left, now: i64) -> Verdict {
         verdict(l, board, WAIT, now, &|_| true)
+    }
+
+    #[test]
+    fn what_waits_keeps_its_session_done_saying_why_it_stays() {
+        let kept = Left { session: "claude:claude:b".into(), worktree: "/r/app/.claude/worktrees/calm-heron".into(), kept: Some(Kept { at: AT, why: "1 commit on no remote".into() }), ..left() };
+        let store = Store { worktrees: vec![left(), kept] };
+        // As the file has it: the check's last word, where it kept one.
+        let none = waiting(&store, &HashMap::new());
+        assert_eq!(none.get(&left().session), Some(&None));
+        assert_eq!(none.get("claude:claude:b"), Some(&Some("1 commit on no remote".to_string())));
+        // A look's own word comes first, by worktree.
+        let held = HashMap::from([(left().worktree, "its pull request is open".to_string())]);
+        assert_eq!(waiting(&store, &held).get(&left().session), Some(&Some("its pull request is open".to_string())));
+        // Gone from the store, it waits no more: Archived.
+        assert!(!waiting(&Store::default(), &held).contains_key(&left().session));
     }
 
     #[test]

@@ -214,10 +214,10 @@ mod tests {
     use super::*;
     use crate::model::{PrState, Session};
 
-    /// A PR's primary session marked done this week is triaged from the archive, on a copy of the
+    /// A PR's primary session that's Done is triaged from the archive, on a copy of the
     /// board in its worktree, leaving the board as it was; one the board lists, from the board.
     #[test]
-    fn a_primary_done_this_week_is_triaged_from_the_archive() {
+    fn a_done_primary_is_triaged_from_the_archive() {
         let done = |key: &str| Session { archived: true, ..crate::fixtures::session(key) };
         let mut b = Board { lanes: vec![crate::fixtures::lane("/w", vec![done("a"), crate::fixtures::session("b")]), crate::fixtures::lane("/v", vec![done("c")])], ..Board::default() };
         let archived = ArchivedIndex::extract(&mut b);

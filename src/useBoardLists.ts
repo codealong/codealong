@@ -173,7 +173,7 @@ export function useBoardLists(input: ListsInput) {
       ),
     [board, current, localArchived, archived?.items, archived?.total, archived?.loading, query, facets.agents, facets.sessionLabels, devices, deviceFilter],
   );
-  // What Archived lists of them: all with it open, the Recently done ones a search finds with it shut.
+  // What Done & Archived lists of them: all with it open, the Done ones a search finds with it shut.
   const archivedShown = useMemo(() => archivedListed(archivedItems, showArchived, !!query, now), [archivedItems, showArchived, query, now]);
   // Worktrees active since the cutoff and pinned ones, each showing only its sessions active
   // since then.

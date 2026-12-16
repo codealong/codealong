@@ -2,9 +2,9 @@
 // Pinned, Needs you, Your turn, Working, Snoozed, Idle, and Archived. Day dividers in Started sort
 // (`NON_FOLDABLE_SECTIONS`) are plain headers and don't fold. Ambient sections
 // (`PERSISTED_SECTION_FOLDS`) remember their state across launches via stored.ts; urgent sections
-// (Needs you, Your turn, Listening) start open each launch; Archived starts folded each launch
-// (`showArchived`). While a search query is active, folded active sections open temporarily and
-// can't be toggled so matching rows are never hidden; Archived opens too, on the Recently done
+// (Needs you, Your turn, Listening) start open each launch; Done & Archived starts folded each
+// launch (`showArchived`). While a search query is active, folded active sections open temporarily
+// and can't be toggled so matching rows are never hidden; Done & Archived opens too, on the Done
 // sessions the search finds (boardLists.ts `archivedListed`), and `showArchived` lists the rest.
 // Pinned's snoozed pins (`SNOOZED_PINS`, and the PRs view's `SNOOZED_PR_PINS`) fold inside it:
 // out of sight each launch until the chip on its heading opens them (`START_FOLDED`).
@@ -64,13 +64,13 @@ export interface SessionSectionParts {
   topHelpers: ReadonlyMap<string, readonly SessionItem[]>;
   sections: readonly SessionSection[];
   groups: GroupedSessions | null;
-  /** The archived sessions listed under Archived when it's open (boardLists.ts `archivedListed`):
-   *  while a search is on with `showArchived` off, only its Recently done matches. */
+  /** The archived sessions listed under Done & Archived when it's open (boardLists.ts
+   *  `archivedListed`): while a search is on with `showArchived` off, only its Done matches. */
   archived: readonly SessionItem[];
 }
 
 /** Whether section `id` is currently folded. Searching temporarily opens active sections so
- *  matches aren't hidden, Archived on its Recently done ones (`SessionSectionParts.archived`, which
+ *  matches aren't hidden, Done & Archived on its Done ones (`SessionSectionParts.archived`, which
  *  `showArchived` makes all of them); day dividers never fold. */
 export function isSectionFolded(id: string, folded: ReadonlySet<string>, showArchived: boolean, searching: boolean): boolean {
   if (id === 'archived') return !showArchived && !searching;

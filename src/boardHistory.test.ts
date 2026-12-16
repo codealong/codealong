@@ -128,7 +128,7 @@ describe('boardHistory', () => {
       sayQueue: vi.fn(),
       setBoxFocus: vi.fn(),
     };
-    // Listed (Recently done, found by a search with Archived shut): selected where it is, Archived
+    // Listed (Done, found by a search with Done & Archived shut): selected where it is, the section
     // left shut.
     travelToStop(done.key, false, ctx);
     expect(ctx.setSelectedKey).toHaveBeenCalledWith(row.key);

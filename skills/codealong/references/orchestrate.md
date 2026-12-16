@@ -309,7 +309,7 @@ for:
   was ended) comes only when something was. `codealong hygiene` alone shows first what it would
   end today.
 - Removing finished worktrees: done sessions' worktrees are already swept after `[sessions]
-  keep_done_worktrees` days (3 by default); for other idle worktrees, a daily session can remove
+  keep_done_worktrees` days (3 by default), and archived sessions' at once; for other idle worktrees, a daily session can remove
   the ones `codealong worktrees` marks `cleanup: ok` that have been idle two days or more, with
   `codealong worktree remove`, never forced.
 - Email triage, on an account with a Gmail connector (`--account`): every 15 minutes in working

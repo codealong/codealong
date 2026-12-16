@@ -58,7 +58,7 @@
       check('⌃⌘P pins it in Sessions', !!p && p.keys.length > 0, JSON.stringify(p && p.keys.slice(0, 2)));
       key({ key: 'a', code: 'KeyA', metaKey: true });
       key({ key: 'a', code: 'KeyA' });
-      check('⌘A and a plain letter archive nothing', calls('archive_session').length === 0);
+      check('⌘A and a plain letter archive nothing', archives().length === 0);
       chord('r');
       return wait(200);
     })
@@ -66,7 +66,7 @@
       var name = document.querySelector('.ca-reply .ca-sessinsp-name');
       check('⌃⌘R shows its name ready to change', !!name);
       chord('a');
-      check('and the shortcuts wait while it is typed', calls('archive_session').length === 0);
+      check('and the shortcuts wait while it is typed', archives().length === 0);
       if (name) name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       return wait(300);
     })
@@ -80,7 +80,7 @@
         chord('a');
         return wait(200);
       }).then(function () {
-        check('⌃⌘A archives it', calls('archive_session').length === 1, String(calls('archive_session').length));
+        check('⌃⌘A archives it', archives().length === 1, String(archives().length));
       });
     })
     .then(done)
