@@ -1,7 +1,7 @@
 // Chips, git branch/drift badges, and PR status chips.
 
 import type { DOMAttributes, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { useContext, useRef } from 'react';
+import { createContext, useContext, useRef } from 'react';
 import { CLICK_WAIT_MS } from '../../bar';
 import { deviceLabel } from '../../devices';
 import { middleTruncate } from '../../format';
@@ -265,7 +265,15 @@ export function RepoChip({ repo, slug, project, onShowOnly }: { repo: string; sl
  *  stands, as the PR's header leads with it (`chipWord`: Ready to merge, Review requested…). An
  *  approval of an earlier commit is marked beside the words too, which say what GitHub says; the
  *  board's PR (`PrItem`) also says what's asked of you and of others. */
-export function PrChip({ pr, compact = false, titled = true, onMenu, onShow, onOpen, inRow = false }: { pr: Pr & Partial<Pick<PrItem, 'reviewRequested' | 'reviewersAsked' | 'requestedBy' | 'snoozedUntil' | 'autoReview' | 'base' | 'headOid' | 'deploy'>>; compact?: boolean; titled?: boolean; onMenu?: () => void; onShow?: () => void; onOpen?: () => void; inRow?: boolean }) {
+/** The board's PRs by URL, lowercased, where a window has them (MainBoardList.tsx): a chip drawn
+ *  from a worktree's own record of its PR (`Lane.pr`, on its heading and its sessions' rows) says
+ *  what only the board knows of it, how far a merged one has gone (`deploy`). */
+export const BoardPrs = createContext<ReadonlyMap<string, PrItem>>(new Map());
+
+export function PrChip({ pr: given, compact = false, titled = true, onMenu, onShow, onOpen, inRow = false }: { pr: Pr & Partial<Pick<PrItem, 'reviewRequested' | 'reviewersAsked' | 'requestedBy' | 'snoozedUntil' | 'autoReview' | 'base' | 'headOid' | 'deploy'>>; compact?: boolean; titled?: boolean; onMenu?: () => void; onShow?: () => void; onOpen?: () => void; inRow?: boolean }) {
+  const board = useContext(BoardPrs);
+  const deploy = given.deploy ?? board.get(given.url.toLowerCase())?.deploy;
+  const pr = deploy ? { ...given, deploy } : given;
   const c = pr.checks;
   const open = pr.state !== 'merged' && pr.state !== 'closed';
   const word = chipWord(pr);

@@ -47,7 +47,7 @@ import type { Drill } from './MainPanel';
 import { snoozedPinsOf } from './PinnedSection';
 import { ALL_PROJECTS } from './ProjectSwitcher';
 import { PR_GROUPS, PR_ROWS, PR_SORTS, PR_TABS, PrsView, type PrRowItem } from './PrsView';
-import { Button, cx, Icon, Tabs } from './primitives';
+import { BoardPrs, Button, cx, Icon, Tabs } from './primitives';
 import { SCHEDULE_GROUPS, SCHEDULE_ROWS, SCHEDULE_SORTS, SchedulesView } from './SchedulesView';
 import { NewBotButton, SessionsBar, SessionsView } from './SessionsView';
 import { startingMenu } from './StartingPanel';
@@ -290,6 +290,7 @@ export function MainBoardList(p: MainBoardListProps) {
   // A session on another of your Macs has the PRs that Mac says it worked on, as the PRs view does.
   const prsElsewhere = prSessionsOf(devices);
   const sessionOpenPrs = useMemo(() => openPrsBySession(board?.prs ?? [], board?.lanes ?? [], botFaceRows, board?.bots ?? [], prsElsewhere), [board?.prs, board?.lanes, botFaceRows, board?.bots, prsElsewhere]);
+  const prsByUrl = useMemo(() => new Map((board?.prs ?? []).map((p) => [p.url.toLowerCase(), p])), [board?.prs]);
 
 
   // The box that adds a todo: at the top of the Todo view, and of the column of a board's Kanban
@@ -346,7 +347,7 @@ export function MainBoardList(p: MainBoardListProps) {
     showTodo,
   });
 
-  return (
+  const list = (
     // Where you are for the finds (findKeys.ts): ⌘F starts here, and ⌥⌘F filters the list from here, but not while a panel takes the whole window.
     <main ref={boardRef} className={cx('ca-board', view === 'canvas' && 'is-canvas', view === 'kanban' && 'is-kanban')} aria-label={VIEWS.find((v) => v.id === view)?.label} data-find={maxed ? undefined : 'window'}>
       {/* One strip in every view, so the find keeps the keyboard as the view changes under it. */}
@@ -763,4 +764,6 @@ export function MainBoardList(p: MainBoardListProps) {
       </div>
     </main>
   );
+  // A chip of a worktree's own PR says what the board knows of it (chips.tsx `BoardPrs`).
+  return <BoardPrs.Provider value={prsByUrl}>{list}</BoardPrs.Provider>;
 }

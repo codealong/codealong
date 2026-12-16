@@ -35,12 +35,15 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 /// git here doesn't know it. None where nothing can be said.
 pub fn deploy_of(commit: &str, deployments: &[Deployment], has: impl Fn(&str, &str) -> Option<bool>) -> Option<PrDeploy> {
     let mut having: Vec<(usize, &Deployment)> = Vec::new();
-    let mut unknown = false;
+    // The newest deployment whose commit git here doesn't know, by its place in the list.
+    let mut unknown: Option<usize> = None;
     for (i, d) in deployments.iter().enumerate() {
         match has(&d.commit, commit) {
             Some(true) => having.push((i, d)),
             Some(false) => {}
-            None => unknown = true,
+            None => {
+                unknown.get_or_insert(i);
+            }
         }
     }
     let said = |state: DeployState, d: &Deployment, at: Option<i64>| PrDeploy { state, environment: d.environment.clone(), at, says: d.description.clone(), url: d.log_url.clone() };
@@ -50,7 +53,11 @@ pub fn deploy_of(commit: &str, deployments: &[Deployment], has: impl Fn(&str, &s
         let earliest = i + 1 == deployments.len();
         return Some(said(DeployState::Deployed, d, (!earliest).then(|| d.live_at.unwrap_or(d.created_at))));
     }
-    if let Some(&(_, d)) = having.first() {
+    if let Some(&(i, d)) = having.first() {
+        // A newer one not known here may have had it too, and gone live.
+        if unknown.is_some_and(|u| u < i) {
+            return None;
+        }
         return match d.went {
             Went::Going => Some(said(DeployState::Deploying, d, None)),
             Went::Failed => Some(said(DeployState::Failed, d, None)),
@@ -58,7 +65,7 @@ pub fn deploy_of(commit: &str, deployments: &[Deployment], has: impl Fn(&str, &s
         };
     }
     let newest = deployments.first()?;
-    (!unknown).then(|| PrDeploy { state: DeployState::Waiting, environment: newest.environment.clone(), at: None, says: None, url: None })
+    unknown.is_none().then(|| PrDeploy { state: DeployState::Waiting, environment: newest.environment.clone(), at: None, says: None, url: None })
 }
 
 /// A repo whose merged PRs' deploys are to be worked out.
@@ -290,6 +297,11 @@ mod tests {
         // A later deploy on its way after one that failed is what's said.
         let again = [deployment("c3", Went::Going, 4 * DAY), deployment("c2", Went::Failed, 3 * DAY), deployment("c1", Went::Deployed, DAY)];
         assert_eq!(deploy_of("m2", &again, line(&main)).map(|d| d.state), Some(DeployState::Deploying));
+        // A newer one whose commit isn't here may have had it and gone live: nothing's said.
+        let newer = [deployment("c9", Went::Deployed, 5 * DAY), deployment("c3", Went::Failed, 3 * DAY), deployment("c1", Went::Deployed, DAY)];
+        assert_eq!(deploy_of("m3", &newer, line(&main)), None);
+        let going = [deployment("c9", Went::Deployed, 5 * DAY), deployment("c3", Went::Going, 3 * DAY)];
+        assert_eq!(deploy_of("m3", &going, line(&main)), None);
         // One that went live before a later one failed stays deployed.
         let since = [deployment("c3", Went::Failed, 3 * DAY), deployment("c2", Went::Deployed, 2 * DAY), deployment("c1", Went::Deployed, DAY)];
         assert_eq!(deploy_of("m2", &since, line(&main)).map(|d| d.state), Some(DeployState::Deployed));

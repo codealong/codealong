@@ -696,7 +696,12 @@ impl GhPoll {
         }
         self.heard = (false, HashSet::new());
         self.asked_ms = Some(now.ms);
-        let slugs: Vec<String> = board::polled_slugs(seeds).into_iter().collect();
+        // A repo whose deploy is on its way is read until it ends, though the worktree of the PR it
+        // deploys went once that merged: its PRs would say Deploying till it's read again.
+        let mut slugs = board::polled_slugs(seeds);
+        let here = |slug: &str| seeds.iter().any(|s| s.repo_slug.as_deref() == Some(slug));
+        slugs.extend(self.deploys.iter().filter(|(slug, d)| d.going(now.ms) && here(slug)).map(|(slug, _)| slug.clone()));
+        let slugs: Vec<String> = slugs.into_iter().collect();
         self.asked_slugs = slugs.clone();
         Some(self.schedule.start(slugs, made, busy, now))
     }
@@ -1180,6 +1185,28 @@ mod tests {
         assert!(s.may_start(true, after(t, 600)));
         // A laptop that slept through most of it: only the clock went on, and the hold is over.
         assert!(s.may_start(true, Now { at: after(t, 60).at, ms: t.ms + HOLD_MS }));
+    }
+
+    #[test]
+    fn a_repo_whose_deploy_is_on_its_way_is_read_till_it_ends() {
+        let t = clock();
+        let slug = "sprucehq/spark".to_string();
+        // Its PR merged and its worktree went: only the main checkout is left, which alone has no
+        // PRs read.
+        let seeds = [seed("/x/spark", &slug, "main")];
+        let going = github::Deployment { environment: "production".into(), commit: "c1".into(), went: github::Went::Going, created_at: t.ms - 60_000, live_at: None, description: None, log_url: None };
+        let with = |d: github::Deployment| {
+            let mut gh = quiet();
+            gh.deploys.insert(slug.clone(), github::Deploys { deployments: vec![d], merged: HashMap::new() });
+            gh
+        };
+        let ask = with(going.clone()).ask(&seeds, true, t).unwrap();
+        assert_eq!(ask.slugs, [slug.clone()]);
+        assert!(ask.busy.contains(&slug), "and read as often as running checks");
+        let ended = github::Deployment { went: github::Went::Deployed, ..going.clone() };
+        assert!(with(ended).ask(&seeds, true, t).unwrap().slugs.is_empty());
+        // Nor one with no checkout here any more.
+        assert!(with(going).ask(&[seed("/x/spur", "spurhq/spur", "main")], true, t).unwrap().slugs.is_empty());
     }
 
     #[test]
