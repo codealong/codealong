@@ -1101,7 +1101,7 @@ if [ "$1" = pr ] && [ "$2" = show ]; then
     comment_after)
       # Not on the board at the first look, then reviewed with nothing but comments.
       if [ "$n" = 1 ]; then echo "error: Codealong doesn't read acme/northwind#$(cat "$f/pr"): its repo isn't in a project." >&2; exit 1; fi
-      echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"comment","rounds":1,"parts":[{"who":"Codex, gpt","state":"done"}],"note":"It only left comments, so it goes to nobody."}}'
+      echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"comment","rounds":1,"parts":[{"who":"auto","session":"codex:codex:rev","state":"done"}],"note":"It only left comments, so it goes to nobody."}}'
       ;;
     unlisted)
       echo "error: Codealong doesn't read acme/northwind#$(cat "$f/pr"): its repo isn't in a project." >&2
@@ -1235,7 +1235,7 @@ git rev-parse HEAD >"$tmp/rev_head"
 echo comment_after >"$tmp/mode"
 echo 0 >"$tmp/show_n"
 scripts/land.sh >"$tmp/out" 2>&1
-echo "comments: rc=$? landed=$(grep -c '^Landed:' "$tmp/out") said=$(grep -c "reviewed at $(git rev-parse --short "$(cat "$tmp/rev_head")") by Codex, gpt, and left comments" "$tmp/out")"
+echo "comments: rc=$? landed=$(grep -c '^Landed:' "$tmp/out") said=$(grep -c "reviewed at $(git rev-parse --short "$(cat "$tmp/rev_head")") by an agent in codex:codex:rev, and left comments" "$tmp/out")"
 step git worktree add -q "$tmp/unlisted" -b unlisted origin/main
 step cd "$tmp/unlisted"
 echo "export const u = 1;" >src/u.ts

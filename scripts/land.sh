@@ -497,6 +497,12 @@ if not isinstance(ar, dict):
 sep = "\x1f"
 def clean(v):
     return str(v or "").replace(sep, " ").replace("\n", " ").replace("\r", " ")
+# A reviewer is named as the settings have it, auto when they leave it to Codealong: its session,
+# where it ran on this machine, says which account it was.
+def by(p):
+    who = p.get("who")
+    who = "an agent" if who in (None, "", "auto") else who
+    return who + " in " + p["session"] if p.get("session") else who
 print(sep.join([
     "ok",
     clean(ar.get("stage")),
@@ -505,7 +511,7 @@ print(sep.join([
     str(ar.get("rounds") or 0),
     clean(ar.get("sent")),
     clean(ar.get("note")),
-    clean(" and ".join(p.get("who") or "" for p in ar.get("parts") or [])),
+    clean(" and ".join(map(by, ar.get("parts") or []))),
 ]))
 ' 2>/dev/null)" || return 0
     IFS=$'\x1f' read -r kind stage rhead suggests rounds sent_to note who <<EOF
