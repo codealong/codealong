@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botOfItem, botActive, botBadge, botFaces, botMenu, botPin, botOfStandIn, botsListedRows, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, openPrsBySession, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
+import { botOfItem, botUnsaved, botActive, botBadge, botFaces, botMenu, botPin, botOfStandIn, botsListedRows, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, openPrsBySession, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
 import { sessionDesktopItem, sessionPin } from './menus/shared';
 import { ALL_PROJECTS } from './quick';
 import { board, devicesView, lane, prItem, session } from './testing/fixtures';
@@ -14,6 +14,22 @@ const NOW = 1_800_000_000_000;
 function bot(id: string, over: Partial<BotItem> = {}): BotItem {
   return { id, slug: id, name: `Bot ${id}`, prompt: 'Keep watch.', folder: '', account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 0, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md', ...over };
 }
+
+describe('what Bot settings would save', () => {
+  it('is a change to its settings, but an emoji picked for it as they opened, or to its watch or picture', () => {
+    const b = bot('ops', { emoji: undefined });
+    const none = { autoEmoji: false, watch: false, picture: false };
+    expect(botUnsaved(b, botOfItem(b), none)).toBe(false);
+    expect(botUnsaved(b, { ...botOfItem(b), paused: true }, none)).toBe(true);
+    // An emoji picked for one with none isn't yours to save; one you chose is.
+    expect(botUnsaved(b, { ...botOfItem(b), emoji: '🛡️' }, { ...none, autoEmoji: true })).toBe(false);
+    expect(botUnsaved(b, { ...botOfItem(b), emoji: '🛡️' }, none)).toBe(true);
+    // What it keeps watch over is held apart from its settings, and so is a picture drawn there.
+    expect(botUnsaved(b, botOfItem(b), { ...none, watch: true })).toBe(true);
+    expect(botUnsaved(b, { ...botOfItem(b), drawn: 5 }, { ...none, picture: true })).toBe(true);
+    expect(botUnsaved(b, botOfItem(b), { ...none, picture: true })).toBe(false);
+  });
+});
 
 describe('bots on linked machines', () => {
   it('never uses a local chat as a remote bot’s stand-in when that machine is filtered out', () => {

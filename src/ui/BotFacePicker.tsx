@@ -88,6 +88,8 @@ export function useBotFace(draft: Bot, setDraft: Dispatch<SetStateAction<Bot>>, 
     /** The emoji picked for its name, once asked: not for one named since. */
     ideas: ideas?.name === name ? ideas.list : null,
     ask,
+    /** Its emoji is still one picked for it, not one you chose: what it wears until you do. */
+    auto: picked,
     /** One you chose or typed, which a new name doesn't change. */
     choose: (emoji: string) => {
       setPicked(false);

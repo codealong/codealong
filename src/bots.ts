@@ -386,6 +386,15 @@ export function botOfItem(b: BotItem): Bot {
   return { id, slug, name, emoji, drawn, prompt, folder, account, model, effort, place, freshAfter, helperDevice, quiet, paused, may, createdAt, updatedAt, createdBy };
 }
 
+/** Whether Bot settings on `b` hold something Save would change (BotDialog.tsx): its settings, but
+ *  an emoji picked for it as they opened (`autoEmoji`), which isn't yours; what it keeps watch
+ *  over (`watch`, held apart from its settings); or a picture drawn and picked there (`picture`). */
+export function botUnsaved(b: BotItem, draft: Bot, also: { autoEmoji: boolean; watch: boolean; picture: boolean }): boolean {
+  const was = botOfItem(b);
+  const settings = JSON.stringify({ ...draft, emoji: also.autoEmoji ? was.emoji : draft.emoji }) !== JSON.stringify(was);
+  return settings || also.watch || (draft.drawn != null && also.picture);
+}
+
 /** A bot as it's saved from its box (BotFace.tsx `BotBox`): as the board has it, with what was
  *  picked there since (`picked`, which the board may not show yet) and the pick made now, so two
  *  picks made before the board shows the first both stay. */

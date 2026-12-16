@@ -12,7 +12,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { botHome, botMoveStatus, botOp, cancelBotMove } from '../api';
-import { BOT_PLACES as PLACES, BOT_PREFIX, botOfItem } from '../bots';
+import { BOT_PLACES as PLACES, BOT_PREFIX, botOfItem, botUnsaved } from '../bots';
 import { closeBotDialog } from '../botDialog';
 import { tildePath } from '../format';
 import { laneBranch, laneGroups } from '../quick';
@@ -144,10 +144,11 @@ export function BotDialog({ bot, board, devices, now, folder = '', onMoved, onSh
       );
   };
 
-  // A schedule that wakes it shows in Schedules, the dialog closing, once nothing changed here
-  // waits to be saved: closing would lose it.
+  // A schedule that wakes it shows in Schedules, the dialog closing, once nothing Save would change
+  // waits here: closing would lose it.
+  const unsaved = (b: BotItem) => botUnsaved(b, draft, { autoEmoji: face.auto, watch: watch.changed, picture: face.chosen != null });
   const showSchedule = (id: string) => {
-    if (bot && JSON.stringify(draft) !== JSON.stringify(botOfItem(bot))) return setError('Save or cancel what you changed first, then open a schedule.');
+    if (bot && unsaved(bot)) return setError('Save or cancel what you changed first, then open a schedule.');
     closeBotDialog();
     onShowSchedule?.(id);
   };

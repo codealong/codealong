@@ -148,11 +148,13 @@ export function useSchedulesView(input: SchedulesViewInput) {
     onEdit: () => x && setScheduleEdit(scheduleOf(x)),
     onMenu: (at?: { x: number; y: number }) => x && scheduleMenu(x, at),
   });
-  // A session picked in a schedule's panel, shown in its place with the way back. The peek up for
-  // it goes first, as from any panel (MainPanel.tsx `showFromPanel`); one that didn't hide goes
-  // once the pointer leaves it.
+  // A session picked in a schedule's panel, shown in its place with the way back. The schedule is
+  // picked too, so it stays the one shown (and the session with it) where it was only the first
+  // listed and another order puts another first. The peek up for it goes first, as from any panel
+  // (MainPanel.tsx `showFromPanel`); one that didn't hide goes once the pointer leaves it.
   const showSessionHere = (key: string) => {
     peekHide().catch(() => {});
+    setScheduleId(selectedHarness?.key ?? selectedSchedule?.id ?? null);
     setScheduleSession(key);
   };
 
