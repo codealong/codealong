@@ -979,6 +979,11 @@ calls! {
         crate::sharing::account::act(action).map_err(words)
     }
 
+    fn person_vault(c, action: crate::sharing::account::vault::VaultAction) -> Result<crate::sharing::account::vault::VaultReply, String> {
+        team_caller(c)?;
+        crate::sharing::account::vault::act(action).map_err(words)
+    }
+
     fn team_counts(c) -> Result<BTreeMap<String, usize>, String> {
         team_caller(c)?;
         crate::sharing::network::counts(&c.engine).map_err(words)
@@ -1564,6 +1569,7 @@ mod tests {
         for actor in [Caller::Unverified, Caller::Agent("some session".into())] {
             c.caller = actor;
             assert!(person_identity(&c, crate::sharing::account::PersonAction::View).is_err());
+            assert!(person_vault(&c, crate::sharing::account::vault::VaultAction::Accounts).err().is_some_and(|message| message.contains("Only a person")));
             assert!(team_counts(&c).is_err());
             assert!(team_view(&c, "P".into(), None, None).is_err());
             assert!(team_preview(&c, "P".into(), Default::default()).is_err());

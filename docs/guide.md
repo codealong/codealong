@@ -6670,6 +6670,19 @@ restore **before joining or starting a team**. Pick one of these methods.
   and approve it. Enter the one-time approval on the new computer. Check that the person
   IDs match. Only approve computers you control. They receive the recovery secret too.
 - **Restore with code** takes the private recovery code, including its check characters.
+- **1Password backup** works with the 1Password desktop app and [1Password CLI 2](https://developer.1password.com/docs/cli/app-integration/).
+  In 1Password, open **Settings › Developer** and turn on **Integrate with 1Password CLI**.
+  In Codealong, choose **Connect to 1Password**, then select a personal account you control.
+  Approve requests in 1Password. Only opening this connection asks for account details.
+  - **Back up to 1Password** saves a Login named **Codealong recovery ·** followed by your
+    person ID in the account’s built-in Personal, Private or Employee vault. Codealong reads
+    the saved code back and checks it. Backing up again verifies the existing item without
+    overwriting it. Rotating a signing key doesn't change your recovery code.
+  - **Verify backup** checks that the saved code still recovers your current identity.
+  - **Restore from 1Password** lists the identities saved by Codealong in that account.
+    Check the person ID, then choose **Restore identity**. This replaces the local identity.
+    Use **Restore with code** for manually saved codes. Keep the Login private and leave its
+    name and Codealong tag intact so the app can find it. A shared copy is never used.
 - For an optional iCloud backup on a Mac, save the recovery code yourself as a private
   entry in Apple Passwords. Use **Codealong recovery** as the title and your person ID
   as the user name. With iCloud Passwords & Keychain enabled, find that entry on your

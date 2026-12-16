@@ -687,12 +687,18 @@ pub fn run_in_bounded(program: &str, args: &[&str], cwd: &Path, env: &[(String, 
 
 /// Runs a program with input on stdin (used for AppleScript).
 pub fn run_stdin(program: &str, args: &[&str], input: &str, timeout: Duration) -> Result<String> {
+    run_stdin_without(program, args, input, &[], timeout)
+}
+
+/// As run_stdin, but without inherited credentials or configuration for the child.
+pub fn run_stdin_without(program: &str, args: &[&str], input: &str, unset: &[std::ffi::OsString], timeout: Duration) -> Result<String> {
     #[cfg(any(test, feature = "in-tests"))]
     if let Some(answer) = stand_in::run(program, args, Some(input), timeout) {
         return answer;
     }
     let mut cmd = command(program, user_path(), None).map_err(|e| not_started(program, e))?;
     cmd.args(args);
+    for key in unset { cmd.env_remove(key); }
     let o = drive(cmd, program, Some(input.as_bytes()), timeout, false)?;
     if o.ok {
         Ok(o.out)
