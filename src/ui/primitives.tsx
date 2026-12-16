@@ -9,5 +9,5 @@
 
 export { BAY_WORD, cx, Icon, Kbd, LaneGlyph, Mark, Marked, OneLine, PR_ICON, PR_WORD, Rich, SaidText, SessionEmblem, SessionGlyph, STATUS_WORD, StatusGlyph, WaitsGlyph } from './primitives/glyphs';
 export { BoxText, Button, CheckBox, Dialog, DialogHostContext, PickChip, Seg, Tabs, useDialogPlace, type DialogHost, type SegOption, type TabOption } from './primitives/controls';
-export { AccountLabel, BranchLabel, Chip, chipHandlers, Drift, driftWords, HarnessChip, MoreChip, PrChip, RepoChip, WorktreeChip, type ClickWait, type HoverHandlers } from './primitives/chips';
+export { AccountLabel, BoardPrs, BranchLabel, Chip, chipHandlers, Drift, driftWords, HarnessChip, MoreChip, PrChip, RepoChip, WorktreeChip, type ClickWait, type HoverHandlers } from './primitives/chips';
 export { BayHeader, headerMenu, NavItem, PanelBack, ReorderHint, Row, rowMenu, SectionHeader, selects, type PanelBackTo } from './primitives/list';

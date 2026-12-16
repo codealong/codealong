@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { CLICK_WAIT_MS } from '../bar';
 import * as fx from '../testing/fixtures';
 import type { GitInfo, PrDeploy } from '../types';
-import { Chip, chipHandlers, driftWords, HarnessChip, MoreChip, PrChip, Row, rowMenu, Seg, selects, SessionGlyph } from './primitives';
+import { BoardPrs, Chip, chipHandlers, driftWords, HarnessChip, MoreChip, PrChip, Row, rowMenu, Seg, selects, SessionGlyph } from './primitives';
 
 describe('driftWords', () => {
   const git = (g: Partial<GitInfo>): GitInfo => fx.git({ base: 'origin/main', baseAhead: 0, baseBehind: 0, ...g });
@@ -229,6 +229,11 @@ describe('the named chips', () => {
     expect(merged({ state: 'deployed', environment: 'production' })).toMatch(/^<span class="ca-pr ca-pr--deployed" title="#12 Deployed: Add it">/);
     expect(merged({ state: 'failed', environment: 'production' })).toMatch(/^<span class="ca-pr ca-pr--deploy-failed" title="#12 Deploy failed: Add it">/);
     expect(merged({ state: 'deploying', environment: 'production' })).toMatch(/^<span class="ca-pr ca-pr--merged" title="#12 Deploying: Add it">/);
+    // A worktree's own record of its PR knows nothing of its deploy: the board's PRs say it.
+    const own = fx.pr({ number: 12, title: 'Add it', state: 'merged', url: 'https://github.com/Acme/App/pull/12' });
+    const board = new Map([['https://github.com/acme/app/pull/12', fx.prItem({ number: 12, state: 'merged', deploy: { state: 'deployed', environment: 'production' } })]]);
+    const inBoard = renderToStaticMarkup(createElement(BoardPrs.Provider, { value: board }, createElement(PrChip, { pr: own, compact: true })));
+    expect(inBoard).toMatch(/^<span class="ca-pr ca-pr--deployed" title="#12 Deployed: Add it">/);
   });
 
   it('marks its review after its number, where its state isn’t in words', () => {
