@@ -25,8 +25,9 @@
 //! puts away a session it runs, would spend a turn on it), and as Codealong's own message, held
 //! while the sender waits on its user (outbox.rs `send_or_hold_codealong`). It says which session
 //! the message was for, that its turn was stopped, ended on an error or ended as Codealong
-//! restarted before it took the message in, how it began, and to send it again if it still
-//! matters. What one session sent and was dropped at once goes to it as one message.
+//! restarted before it took the message in (or, sent into a turn that goes on, that the turn
+//! refused it), how it began, and to send it again if it still matters. What one session sent and
+//! was dropped at once goes to it as one message.
 //!
 //! The sender is the one its byline's answer command names (send.rs `sender_key_of`, as a queued
 //! message's card names it), which Codealong wrote and which an agent's queued message keeps as
@@ -42,7 +43,7 @@ use serde::{Deserialize, Serialize};
 use super::super::Hosted;
 use super::HeldPrompt;
 
-/// How the turn ended that dropped what waited behind it.
+/// How the turn ended that dropped what waited behind it, or what kept a message out of it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum Ended {
@@ -51,6 +52,9 @@ pub enum Ended {
     /// Codealong's server was replaced (a relaunch's hand-over) and the turn didn't go on in the
     /// new one.
     Restarted,
+    /// The turn goes on, but wouldn't take the message sent into it (a steer `agy acp` refused,
+    /// steer/prompt.rs).
+    Refused,
 }
 
 impl Ended {
@@ -62,6 +66,7 @@ impl Ended {
             Ended::Stopped => format!("its turn was stopped before it took {them} in"),
             Ended::Failed => format!("its turn ended on an error before it took {them} in"),
             Ended::Restarted => format!("its turn ended as Codealong restarted, before it took {them} in"),
+            Ended::Refused => format!("the turn it was taking refused {them}"),
         }
     }
 
@@ -71,12 +76,18 @@ impl Ended {
         if stopped { Ended::Stopped } else { Ended::Restarted }
     }
 
+    /// `ended` where the turn a steer was refused by had stopped or failed, else the refusal.
+    pub(in crate::acp) fn refused_unless(ended_first: bool, ended: Ended) -> Ended {
+        if ended_first { ended } else { Ended::Refused }
+    }
+
     /// What its card says of it.
     fn said(self) -> &'static str {
         match self {
             Ended::Stopped => "its turn was stopped",
             Ended::Failed => "its turn ended on an error",
             Ended::Restarted => "its turn ended as Codealong restarted",
+            Ended::Refused => "its turn refused it",
         }
     }
 }
@@ -183,11 +194,19 @@ pub fn take_over(unread: Vec<Unread>) {
     DROPPED.lock().unwrap_or_else(|e| e.into_inner()).extend(unread);
 }
 
-/// Tells the senders of what was dropped since the last board, on one that says who runs: not
-/// while the first scan is under way (a new server's, which a hand-over's drops come before), when
-/// none would show as running yet. Board-driven (serve.rs).
+/// Whether a board is one to tell senders on: not while the first scan is under way (a new
+/// server's, which a hand-over's drops come before), when none would show as running yet, nor
+/// while this server hands over (`handing_over`, never cleared in it), when sessions it runs take
+/// no message and what it noted goes to the next build (`hand_over`) rather than a thread the
+/// exec ends.
+fn tells_on(board: &crate::model::Board, handing_over: bool) -> bool {
+    board.rev > 0 && !board.loading && !handing_over
+}
+
+/// Tells the senders of what was dropped since the last board, where `tells_on` it. Board-driven
+/// (serve.rs).
 pub fn on_board(engine: &crate::engine::Handle, board: &crate::model::Board) {
-    if board.rev == 0 || board.loading {
+    if !tells_on(board, super::super::HANDING_OVER.load(std::sync::atomic::Ordering::SeqCst)) {
         return;
     }
     let dropped = take();
@@ -291,7 +310,7 @@ fn part(para: &str) -> Option<crate::glance::Part> {
     if key.is_empty() || key.contains(char::is_whitespace) || !key.contains(':') {
         return None;
     }
-    let why = [Ended::Stopped, Ended::Failed, Ended::Restarted].into_iter().find(|e| tail.contains(&e.why(n > 1)))?.said();
+    let why = [Ended::Stopped, Ended::Failed, Ended::Restarted, Ended::Refused].into_iter().find(|e| tail.contains(&e.why(n > 1)))?.said();
     let title = to.strip_prefix('“').and_then(|s| s.strip_suffix('”')).unwrap_or_default().trim();
     let what = if n == 1 { "message".to_string() } else { format!("{n} messages") };
     Some(crate::glance::Part {
@@ -301,14 +320,14 @@ fn part(para: &str) -> Option<crate::glance::Part> {
     })
 }
 
-/// Takes out what was noted for the session `id` (a queue's `Hosted` id, or a key) only, for a
+/// Takes out what was noted for the session `id` (a queue's `Hosted` id, or its key) only, for a
 /// test that runs beside others noting their own.
 #[cfg(test)]
 fn take_for(id: &str) -> Vec<Unread> {
     let mut all = DROPPED.lock().unwrap_or_else(|e| e.into_inner());
     let (mine, rest) = std::mem::take(&mut *all).into_iter().partition(|u| match &u.to {
         To::Key(key) => key == id,
-        To::Hosted { id: i, .. } => i == id,
+        To::Hosted { account, id: i } => i == id || id.ends_with(&format!(":{account}:{i}")),
     });
     *all = rest;
     mine
@@ -427,6 +446,10 @@ mod tests {
         on_board(&engine, &crate::model::Board::default());
         on_board(&engine, &crate::model::Board { rev: 1, loading: true, ..crate::model::Board::default() });
         assert_eq!([take_for("unread-handed"), take_for("claude:work:unread-handed-key")].concat(), noted);
+        // Nor does a board a server publishes as it hands over, whose notes go to the next build.
+        let scanned = crate::model::Board { rev: 2, ..crate::model::Board::default() };
+        assert!(tells_on(&scanned, false));
+        assert!(!tells_on(&scanned, true));
     }
 
     #[test]
@@ -467,8 +490,9 @@ mod tests {
             To::Key(key) => (key.clone(), "Atlas c".to_string()),
             To::Hosted { account, id } => (format!("claude:{account}:{id}"), format!("Atlas {id}")),
         };
-        let told = words(&[d("a", 0, Ended::Stopped), d("a", 1, Ended::Stopped), d("b", 2, Ended::Failed), restarted], named, everyone, 60_000);
+        let told = words(&[d("a", 0, Ended::Stopped), d("a", 1, Ended::Stopped), d("b", 2, Ended::Failed), restarted, d("e", 4, Ended::Refused)], named, everyone, 60_000);
         assert!(told[0].1.contains("Your message to “Atlas c” (codex:work:c), sent just now, wasn't taken in: its turn ended as Codealong restarted, before it took it in."), "{}", told[0].1);
+        assert!(told[0].1.contains("Your message to “Atlas e” (claude:work:e), sent just now, wasn't taken in: the turn it was taking refused it."), "{}", told[0].1);
         let g = crate::glance::of_single(&told[0].1);
         let parts = g.parts.iter().map(|p| (p.session.as_ref().map(|s| (s.key.as_str(), s.title.as_str())), p.line.as_str())).collect::<Vec<_>>();
         assert_eq!(
@@ -477,6 +501,7 @@ mod tests {
                 (Some(("claude:work:a", "Atlas a")), "2 messages not taken in: its turn was stopped"),
                 (Some(("claude:work:b", "Atlas b")), "message not taken in: its turn ended on an error"),
                 (Some(("codex:work:c", "Atlas c")), "message not taken in: its turn ended as Codealong restarted"),
+                (Some(("claude:work:e", "Atlas e")), "message not taken in: its turn refused it"),
             ]
         );
         assert!(glance("Your message to “X” (claude:a:b), sent just now, wasn't sent: gone. It began: “x”").is_none(), "the outbox's own word isn't read as this");
