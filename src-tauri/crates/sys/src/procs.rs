@@ -1780,6 +1780,15 @@ mod tests {
     }
 
     #[test]
+    fn stdin_child_does_not_inherit_removed_variables() {
+        let sh = posix_tool("sh");
+        let args = ["-c", "if test -n \"$CARGO_MANIFEST_DIR\"; then echo inherited; else echo cleared; fi"];
+        let timeout = Duration::from_secs(10);
+        assert_eq!(run_stdin(&sh, &args, "", timeout).unwrap().trim(), "inherited");
+        assert_eq!(run_stdin_without(&sh, &args, "", &["CARGO_MANIFEST_DIR".into()], timeout).unwrap().trim(), "cleared");
+    }
+
+    #[test]
     fn output_and_input_bigger_than_a_pipe_go_through_at_once() {
         // The shell prints 200 KB before it reads a byte of its 200 KB of input: neither fits
         // in a pipe, so the input has to go in while the output is read.

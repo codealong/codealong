@@ -105,7 +105,12 @@ impl Keys {
             // A vault unlock can take long enough for another window to change identity.
             // A failed initial keychain read can only recover the pinned person.
             let current = pin.as_ref().map(|p| p.uuid.as_str()).unwrap_or_default();
-            ensure!(current == id || (id.is_empty() && current == self.pin.uuid), "Your identity changed. Open settings again.");
+            if id.is_empty() {
+                ensure!(current.is_empty() || current == self.pin.uuid,
+                    "This computer belongs to a different person. Choose that person’s backup or use Restore with code.");
+            } else {
+                ensure!(current == id, "Your identity changed. Open settings again.");
+            }
         }
         if let Some(p) = pin {
             ensure!(p.generation > 0, "Invalid identity version.");
@@ -252,7 +257,7 @@ mod tests {
         assert!(selected.clone().check(Some(newer.pin), false, expected).is_err());
         assert!(selected.clone().check(None, false, expected).is_err());
         assert!(selected.clone().check(Some(original.pin.clone()), false, expected).is_ok());
-        assert!(selected.clone().check(Some(original.pin.clone()), false, Some("")).is_err());
+        assert!(selected.clone().check(Some(original.pin.clone()), false, Some("")).err().unwrap().to_string().contains("Choose that person"));
         assert!(original.clone().check(Some(original.pin), true, Some("")).is_ok());
     }
 
