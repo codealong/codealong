@@ -288,15 +288,58 @@ describe('Codex directives', () => {
     expect(blocks(':::note\nHeads up.\n:::')).toEqual([{ kind: 'card', name: 'note', attrs: {}, text: 'Heads up.' }]);
   });
 
-  it('reads a code comment alone on its line, and leaves a directive it doesn’t know as text', () => {
+  it('reads a code comment alone on its line, and another directive alone on its line', () => {
     const b = blocks('Two findings:\n::code-comment{title="[P2] Off-by-one" body="Past the end at 0." file="/w/foo.ts" start=10 end=11}\n::created-thread{threadId="t1"}');
     expect(b).toEqual([
       { kind: 'para', text: 'Two findings:' },
-      { kind: 'comment', attrs: { title: '[P2] Off-by-one', body: 'Past the end at 0.', file: '/w/foo.ts', start: '10', end: '11' } },
-      { kind: 'para', text: '::created-thread{threadId="t1"}' },
+      { kind: 'leaves', leaves: [{ name: 'code-comment', attrs: { title: '[P2] Off-by-one', body: 'Past the end at 0.', file: '/w/foo.ts', start: '10', end: '11' } }] },
+      { kind: 'leaves', leaves: [{ name: 'created-thread', attrs: { threadId: 't1' } }] },
+    ]);
+    // One that ends a paragraph, as the browser's does at the end of a reply.
+    expect(blocks('Retried after the build.\n::browser-complete{title="Checked Codealong window availability"}')).toEqual([
+      { kind: 'para', text: 'Retried after the build.' },
+      { kind: 'leaves', leaves: [{ name: 'browser-complete', attrs: { title: 'Checked Codealong window availability' } }] },
     ]);
   });
 
+  it('reads steps in git one after another in one folder as one row', () => {
+    const at = (cwd: string) => `cwd="${cwd}"`;
+    const reply = ['Done.', '', `::git-stage{${at('/w/app')}}`, '', `::git-commit{${at('/w/app')}}`, `::git-push{${at('/w/app')} branch="app"}`, `::git-create-pr{${at('/w/app')} branch="app" url="https://github.com/northwind/app/pull/871" isDraft=false}`, `::git-push{${at('/w/site')} branch="main"}`].join('\n');
+    const b = blocks(reply);
+    expect(b.map((x) => (x.kind === 'leaves' ? x.leaves.map((l) => l.name) : x.kind))).toEqual(['para', ['git-stage', 'git-commit', 'git-push', 'git-create-pr'], ['git-push']]);
+  });
+
+  it('leaves what only looks like a directive as text, and a directive in code as code', () => {
+    // CSS alone on a line, under a name Codex doesn't write, has no attributes to read.
+    expect(blocks('::selection{color:red}')).toEqual([{ kind: 'para', text: '::selection{color:red}' }]);
+    // A name it doesn't know, with attributes, is one.
+    expect(blocks('::thread-renamed{title="Billing"}')).toEqual([{ kind: 'leaves', leaves: [{ name: 'thread-renamed', attrs: { title: 'Billing' } }] }]);
+    expect(blocks('```\n::git-push{cwd="/w" branch="main"}\n```').map((x) => x.kind)).toEqual(['code']);
+    // Mid-line it's words.
+    expect(blocks('Then ::git-push{cwd="/w"} ran.')).toEqual([{ kind: 'para', text: 'Then ::git-push{cwd="/w"} ran.' }]);
+  });
+
+  it('draws each directive alone on its line as Codex’s app shows it', () => {
+    // A PR a step opened is PrLink's to draw, which wants a page; directives.test.ts reads its words.
+    const reply = [
+      '::git-stage{cwd="/w/app"}',
+      '::git-commit{cwd="/w/app"}',
+      '::git-create-branch{cwd="/w/app" branch="codex/fix"}',
+      '::git-push{cwd="/w/app" branch="codex/fix"}',
+      '',
+      '::inbox-item{title="No PRs awaiting review" summary="Check again on the next run"}',
+      '',
+      '::browser-complete{title="Checked the sign-in page"}',
+      '',
+      '::archive-thread{}',
+      '',
+      '::thread-purpose-changed{summary="Now tracks billing"}',
+    ].join('\n');
+    const text = renderToStaticMarkup(createElement(Markdown, { text: reply }))
+      .replace(/<[^>]+>/g, '|')
+      .replace(/\|+/g, '|');
+    expect(text).toBe('|Staged|Committed|Created branch |codex/fix|Pushed |codex/fix|No PRs awaiting review|Check again on the next run|Checked the sign-in page|Archived this chat|Thread purpose changed|Now tracks billing|');
+  });
   it('draws a follow-up and a cited file in a line as theirs', () => {
     const props = (nodes: ReactNode[]) => nodes.filter((n) => isValidElement(n)).map((n) => n.props as Record<string, unknown>);
     expect(props(inline('- :codex-followup[Fix image downloads]{prompt="Implement the \\"download\\" fix. Do not push."}'))).toEqual([{ label: 'Fix image downloads', prompt: 'Implement the "download" fix. Do not push.' }]);
@@ -306,6 +349,8 @@ describe('Codex directives', () => {
     // In code it's code, and in a word or a URL it's the word's.
     expect(props(inline('`:codex-followup[a]{prompt="b"}`')).map((p) => p.children)).toEqual([':codex-followup[a]{prompt="b"}']);
     expect(props(inline('x:codex-file-citation{path="/a"}'))).toEqual([]);
+    // A mark where it answers a passage you annotated, which leaves the marks after it as they are.
+    expect(props(inline('Fixed :codex-annotation{index="2" id="a1"} and *this*.')).map((p) => p.children)).toEqual(['Annotation 2', ['this']]);
   });
 });
 

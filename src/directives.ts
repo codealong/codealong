@@ -1,10 +1,16 @@
 // The directives Codex's app draws in a reply (codex.md has what its instructions to the model
-// say): a writing block, a finished piece of writing to use elsewhere, wrapped as
-// `:::writing{variant="email" id="83147" subject="…"}` … `:::`, with `---tone <label>` before
-// each of two or three versions; a comment on lines of a file (`::code-comment{…}`); a follow-up
-// to click (`:codex-followup[label]{prompt="…"}`); and a file it cites
-// (`:codex-file-citation{path="…" purpose="output"}`). Markdown.tsx draws them, and the thread's
-// find (threadFind.ts) reads them as they're drawn. Inside code they're code.
+// say, and what its app makes of each): a writing block, a finished piece of writing to use
+// elsewhere, wrapped as `:::writing{variant="email" id="83147" subject="…"}` … `:::`, with
+// `---tone <label>` before each of two or three versions; a follow-up to click
+// (`:codex-followup[label]{prompt="…"}`); a file it cites (`:codex-file-citation{path="…"
+// purpose="output"}`); a mark where it answers a passage you annotated
+// (`:codex-annotation{index="2"}`); and, alone on a line (`leavesAt`), a comment on lines of a file
+// (`::code-comment{…}`), a step it took in git (`::git-push{cwd="…" branch="…"}`), an automation
+// run's inbox item, a chat it started, what it did in the browser, its run archived. Markdown.tsx
+// draws them, and the thread's find (threadFind.ts) reads them as they're drawn. Inside code
+// they're code.
+
+import { prLabel, prRefOf } from './prLinks';
 
 /** A directive's attributes, as `{variant="email" id="83147" start=10}` writes them. Codex escapes
  *  a quote in a quoted value (`\"`), and a backslash before one, and nothing else: `\d` in a
@@ -19,9 +25,16 @@ export function attrsOf(src: string): Record<string, string> {
  *  `:::` alone on one, as Codex's writing blocks do. */
 const CARD_OPEN = /^\s*:::([A-Za-z][\w-]*)\s*(\{.*\})?\s*$/;
 const CARD_CLOSE = /^\s*:::\s*$/;
-/** A comment Codex attaches to lines of a file, alone on its line:
+/** A directive alone on its line, `::name{attributes}` (remark-directive's leaf), as Codex
+ *  writes a comment on lines of a file:
  *  `::code-comment{title="[P2] Off-by-one" body="…" file="/path/foo.ts" start=10 end=11}`. */
-export const COMMENT = /^\s*::code-comment(\{.*\})\s*$/;
+const LEAF = /^\s*::([A-Za-z][\w-]*)(\{.*\})\s*$/;
+/** Braces holding attributes as a directive writes them and nothing else: a name Codex isn't known
+ *  to use is a directive only with these, so CSS's `::selection{color:red}` on a line stays text. */
+const ONLY_ATTRS = /^\{\s*(?:[A-Za-z][\w-]*=(?:"(?:[^"\\]|\\.)*"|[^\s"}]+)\s*)*\}$/;
+/** The leaves Codex's app knows (its renderer's list, 26.1120), read however their attributes
+ *  are written. */
+const KNOWN_LEAVES = new Set(['code-comment', 'git-stage', 'git-commit', 'git-create-branch', 'git-push', 'git-create-pr', 'inbox-item', 'created-thread', 'browser-complete', 'archive-thread', 'thread-purpose-changed', 'pr-auto-fix-progress']);
 /** A directive's attributes in a line, quoted values holding `}` and escaped quotes. */
 export const ATTRS = String.raw`\{((?:[^}"]|"(?:[^"\\]|\\.)*")*)\}`;
 const TONE = /^\s*---tone\s+(.+?)\s*$/;
@@ -29,6 +42,102 @@ const FENCE = /^\s*```/;
 
 /** Whether a line opens a block a directive wraps. */
 export const opensCard = (line: string) => CARD_OPEN.test(line);
+
+/** A directive alone on its line. */
+export interface Leaf {
+  name: string;
+  attrs: Record<string, string>;
+}
+
+/** The directive a line is, alone on it, or null. */
+function leafOf(line: string): Leaf | null {
+  const m = LEAF.exec(line);
+  return m && (KNOWN_LEAVES.has(m[1]) || ONLY_ATTRS.test(m[2])) ? { name: m[1], attrs: attrsOf(m[2]) } : null;
+}
+
+/** Whether a line is a directive alone on it, which ends a paragraph. */
+export const opensLeaf = (line: string) => line.trimStart().startsWith('::') && leafOf(line) != null;
+
+const isGitStep = (leaf: Leaf) => leaf.name.startsWith('git-');
+
+/** The directives alone on their lines from line i on that show as one, and the line after them:
+ *  Codex's steps in git one after another in one folder (blank lines between them too) as one
+ *  row, as it writes them at the end of a reply (stage, commit, push, open a PR), any other alone. */
+export function leavesAt(lines: string[], i: number): { leaves: Leaf[]; next: number } | null {
+  const first = opensLeaf(lines[i]) ? leafOf(lines[i]) : null;
+  if (!first) return null;
+  const leaves = [first];
+  let next = i + 1;
+  for (let j = next; isGitStep(first) && j < lines.length; j++) {
+    if (!lines[j].trim()) continue;
+    const step = leafOf(lines[j]);
+    if (!step || !isGitStep(step) || step.attrs.cwd !== first.attrs.cwd) break;
+    leaves.push(step);
+    next = j + 1;
+  }
+  return { leaves, next };
+}
+
+/** What a directive alone on its line shows: its icon and words, and what it names: a branch, a
+ *  link (a PR's, which reads as GitHub shortens it), a chat it started, a line under it. */
+export interface LeafShown {
+  icon: string;
+  words: string;
+  branch?: string;
+  url?: string;
+  thread?: string;
+  detail?: string;
+}
+
+/** A directive's name as words: `thread-purpose-changed` is "Thread purpose changed". */
+const named = (name: string) => name.replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
+
+/** What a directive alone on its line shows, as Codex's app shows it near enough: a step in git
+ *  by what it did, an automation run's inbox item by its title over its summary, a chat it
+ *  started as a link to it, what it did in the browser by its title. One it isn't known to write
+ *  is its name, with its title or summary under it. */
+export function leafShown({ name, attrs }: Leaf): LeafShown {
+  const draft = attrs.isDraft === 'true';
+  switch (name) {
+    case 'git-stage':
+      return { icon: 'check', words: 'Staged' };
+    case 'git-commit':
+      return { icon: 'commit', words: 'Committed' };
+    case 'git-create-branch':
+      return { icon: 'branch', words: 'Created branch', branch: attrs.branch };
+    case 'git-push':
+      return { icon: 'arrow-up', words: 'Pushed', branch: attrs.branch };
+    case 'git-create-pr':
+      return { icon: draft ? 'pr-draft' : 'pr', words: draft ? 'Opened draft' : 'Opened', url: attrs.url };
+    case 'inbox-item':
+      return { icon: 'inbox', words: attrs.title || 'Inbox item', detail: attrs.summary };
+    case 'created-thread':
+      return { icon: 'message-circle', words: attrs.kind === 'chatgpt' ? 'Started a ChatGPT chat' : 'Started a chat', thread: attrs.threadId };
+    case 'browser-complete':
+      return { icon: 'world', words: attrs.title || 'Done in the browser' };
+    case 'archive-thread':
+      return { icon: 'archive', words: 'Archived this chat' };
+    default:
+      return { icon: 'bolt', words: named(name), detail: attrs.title ?? attrs.summary ?? attrs.display_name ?? attrs.description };
+  }
+}
+
+/** The link a step names as it reads: a PR's as GitHub shortens it. */
+const urlWords = (url: string) => {
+  const pr = prRefOf(url);
+  return pr ? prLabel(pr) : url;
+};
+
+/** Directives alone on their lines as plain text, as they're drawn: a code comment as its title,
+ *  file and what it says, steps in git as a row of them, any other as its words and what it names. */
+export function leavesPlain(leaves: Leaf[]): string {
+  const [first] = leaves;
+  if (first.name === 'code-comment') return [first.attrs.title || 'Comment', first.attrs.file, first.attrs.body].filter(Boolean).join(' ');
+  return leaves
+    .map(leafShown)
+    .map((s) => [s.words, s.branch, s.url && urlWords(s.url), s.detail].filter(Boolean).join(' '))
+    .join(' · ');
+}
 
 export interface Card {
   name: string;
@@ -110,14 +219,27 @@ export function tonesOf(text: string): { label: string; text: string }[] {
 /** What a version's button says. */
 export const toneLabel = (t: { label: string }, j: number) => t.label || `Version ${j + 1}`;
 
-/** Inline code, a follow-up (its label, then attributes) or a cited file, matched left to right as
- *  Markdown.tsx's `inline` matches them: a directive takes its quoted attributes whole, backticks
- *  in a prompt included, and a directive inside inline code is code. */
-const INLINE = new RegExp(String.raw`(\`[^\`]+\`)|(?<![\w:]):codex-followup\[([^\]]*)\]${ATTRS}|(?<![\w:]):codex-file-citation${ATTRS}`, 'g');
+/** Inline code, a follow-up (its label, then attributes), a cited file or a mark where Codex
+ *  answers an annotation, matched left to right as Markdown.tsx's `inline` matches them: a
+ *  directive takes its quoted attributes whole, backticks in a prompt included, and a directive
+ *  inside inline code is code. */
+const INLINE = new RegExp(String.raw`(\`[^\`]+\`)|(?<![\w:]):codex-followup\[([^\]]*)\]${ATTRS}|(?<![\w:]):codex-file-citation${ATTRS}|(?<![\w:]):codex-annotation${ATTRS}`, 'g');
+
+/** What a mark where Codex answers a passage you annotated says: which one, as it numbers them. */
+export const annotationWords = (attrs: Record<string, string>) => `Annotation ${attrs.index ?? ''}`.trim();
+
+/** An inline directive as plain text, as `INLINE` matches it: code as it's written, a follow-up
+ *  as its words, a cited file as its path, an annotation's mark as what it says. */
+function plainInline(m: string, code?: string, label?: string, _prompt?: string, cited?: string, annotation?: string): string {
+  if (code != null) return m;
+  if (label != null) return label;
+  if (cited != null) return attrsOf(cited).path ?? '';
+  return annotationWords(attrsOf(annotation ?? ''));
+}
 
 /** A reply with Codex's directives as Markdown.tsx draws them, for reading as plain text: a card
  *  as what its top says (what it is, its versions, an email's fields) and the version it shows
- *  first, a code comment as its title, file and what it says, a follow-up as its words and a
+ *  first, a directive alone on its line as `leavesPlain` reads it, a follow-up as its words and a
  *  cited file as its path. Code is left as it's written. */
 export function plainDirectives(markdown: string): string {
   const lines = markdown.split('\n');
@@ -134,15 +256,13 @@ export function plainDirectives(markdown: string): string {
       i = at.next;
       continue;
     }
-    const comment = fenced ? null : COMMENT.exec(line);
-    if (comment) {
-      const a = attrsOf(comment[1]);
-      out.push([a.title || 'Comment', a.file, a.body].filter(Boolean).join(' '));
-    } else if (fenced || FENCE.test(line)) {
-      out.push(line);
-    } else {
-      out.push(line.replace(INLINE, (m, code?: string, label?: string, _prompt?: string, cited?: string) => (code != null ? m : label != null ? label : (attrsOf(cited ?? '').path ?? ''))));
+    const leaves = fenced ? null : leavesAt(lines, i);
+    if (leaves) {
+      out.push(leavesPlain(leaves.leaves));
+      i = leaves.next;
+      continue;
     }
+    out.push(fenced || FENCE.test(line) ? line : line.replace(INLINE, plainInline));
     i++;
   }
   return out.join('\n');

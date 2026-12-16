@@ -547,9 +547,26 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   can be edited. Also `::code-comment{title body file start end priority}`, one per comment on
   its own line; `- :codex-followup[label]{prompt="…"}`, a follow-up to click;
   `:codex-file-citation{path="…" purpose="source|output"}`, which the app shows as a card that
-  opens the file; and `::created-thread{threadId="…"}` after `create_thread`, which Codealong
-  leaves as text. In this Mac's threads over 30 days to 2026-10-13, replies held 91 file
-  citations, 20 writing blocks, 18 follow-ups and 11 code comments.
+  opens the file; and `:codex-annotation{index="N" id="…"}`, where a reply answers the Nth
+  passage of an earlier reply you selected and commented on. Alone on a line (remark-directive's
+  leaf; its renderer's list in the ChatGPT app 26.1120, which is Codex's app now, bundle id
+  `com.openai.codex`): `::created-thread{threadId="…"}` (or `clientThreadId`, a worktree still
+  being set up; `kind="chatgpt"` for a ChatGPT chat) after `create_thread`; the steps it took in
+  git at the end of a reply, `::git-stage{cwd}`, `::git-commit{cwd}`,
+  `::git-create-branch{cwd branch}`, `::git-push{cwd branch}`, `::git-create-pr{cwd branch url
+  isDraft}`, one after another; an automation run's result, exactly one
+  `::inbox-item{title summary}` at its end, which goes to the app's inbox; `::archive-thread{…}`,
+  on which the app archives the run's thread; `::browser-complete{title}`, what the browser
+  plugin did, which the app shows by its title; and `::thread-purpose-changed`,
+  `::pr-auto-fix-progress`, whose attributes weren't seen. The app takes these lines out of the
+  reply and shows them its own way. Codealong draws them all (directives.ts `leavesAt`,
+  Markdown.tsx `Leaves`), and any other `::name{key="value"}` alone on a line by its name.
+  In this Mac's `thread_history_1.sqlite` (40,799 replies, to 2026-12-16): 446 inbox items, 176
+  commits, 164 pushes, 146 stages, 102 code comments, 43 file citations, 35 PRs, 19 created
+  threads, 2 branches, 1 follow-up, 1 writing block. The app's own `:::github-details{summary
+  open}` (GitHub's `<details>`), `:codex-resource{…}`, `automation-citation`, `task-stub` and
+  `::artifact-template{…}` (template-creator skill) weren't seen in a reply; a `:::` block of any
+  name is still a card.
 
 - Provider flags: recorded `event_msg` / `task_complete` lines have a nested `error` with
   `codex_error_info: "cyber_policy"` (checked local records, 2026-10-19). The protocol also has

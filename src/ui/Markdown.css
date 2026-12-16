@@ -231,6 +231,51 @@
   list-style: none;
 }
 
+/* A directive alone on its line (Markdown.tsx Leaves): a quiet line of what Codex did, its icon
+   ahead of it: its steps in git in one row, an automation run's inbox item with its summary under
+   it, a chat it started, what it did in the browser. */
+.ca-md-leaf {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--ink-2);
+}
+/* On the middle of its first line, when the words run to a second. */
+.ca-md-leaf > .ca-icon {
+  flex: none;
+  margin-top: calc((1lh - 13px) / 2);
+  color: var(--ink-3);
+}
+.ca-md-leaf-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ca-md-leaf-text.is-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-2);
+}
+/* Steps one after another, a dot between them. */
+.ca-md-leaf-step + .ca-md-leaf-step::before {
+  content: '\00b7';
+  margin-right: var(--space-2);
+  color: var(--ink-3);
+}
+.ca-md-leaf-detail {
+  color: var(--ink-3);
+}
+/* A mark where Codex answers a passage you annotated (Markdown.tsx inline). */
+.ca-md-mark {
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--neutral-tint);
+  color: var(--ink-3);
+  font: var(--type-caption);
+  white-space: nowrap;
+}
+
 /* A file Codex cites (Markdown.tsx CitedFile): its name, then its folder. */
 .ca-md-file {
   display: inline-flex;

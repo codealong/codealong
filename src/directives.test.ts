@@ -53,6 +53,23 @@ describe('plainDirectives', () => {
     expect(plainDirectives(email)).toBe('Email Friendly Direct To g@x.io Subject Pilot ready\nHi Greg!');
   });
 
+  it('reads directives alone on their lines as they’re drawn', () => {
+    const reply = [
+      'Shipped it.',
+      '::git-stage{cwd="/w/app"}',
+      '::git-commit{cwd="/w/app"}',
+      '::git-push{cwd="/w/app" branch="app"}',
+      '::git-create-pr{cwd="/w/app" branch="app" url="https://github.com/northwind/app/pull/871" isDraft=true}',
+      '::inbox-item{title="Review queue is empty" summary="No open PRs ask for your review"}',
+      '::created-thread{threadId="01a2"}',
+      '::browser-complete{title="Checked Codealong window availability"}',
+      'Fixed :codex-annotation{index="2" id="a1"} as asked.',
+    ].join('\n');
+    expect(plainDirectives(reply)).toBe(
+      ['Shipped it.', 'Staged · Committed · Pushed app · Opened draft app#871', 'Review queue is empty No open PRs ask for your review', 'Started a chat', 'Checked Codealong window availability', 'Fixed Annotation 2 as asked.'].join('\n'),
+    );
+  });
+
   it('leaves directives in code as they’re written', () => {
     const doc = 'Write it as:\n```\n:::writing{variant="standard" id="1"}\n:::\n```\nor inline `:codex-followup[a]{prompt="b"}`.';
     expect(plainDirectives(doc)).toBe(doc);
