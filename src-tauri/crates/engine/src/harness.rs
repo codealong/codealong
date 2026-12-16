@@ -1676,15 +1676,16 @@ pub fn stoppable(s: &Session, account: Option<&AccountCfg>) -> bool {
 /// Whether what you send to a session can reach the agent in the turn it's taking at once
 /// (`Adapter::steers` or, for a session Codealong runs itself, `acp::can_steer` when its ACP
 /// adapter supports mid-turn steering via `_session/steering` or `agy acp`'s concurrent
-/// `session/prompt`). A hosted session whose ACP turn stays open while waiting on background subagents (`claude-agent-acp`) can still be steered; one stuck
-/// mid-turn takes nothing typed. An unhosted session whose turn is over with something left
+/// `session/prompt`). A hosted session whose ACP turn stays open while waiting on background subagents (`claude-agent-acp`) can still be steered,
+/// and so can one stuck mid-turn: held for that turn's end instead, a message might never go. One
+/// stuck mid-turn elsewhere takes nothing typed. An unhosted session whose turn is over with something left
 /// running in the background takes a prompt as a new turn at once, so there's no turn to send
 /// into.
 pub fn steerable(s: &Session, account: Option<&AccountCfg>) -> bool {
     if s.hosted {
         // A turn its adapter holds open for the agents it left running is still one to send
         // into, though the board shows its reply asking you (`acp::steer_into`).
-        return s.live && (s.status == crate::model::Status::Working || !s.agents.is_empty()) && crate::acp::can_steer(&s.key);
+        return s.live && (s.status == crate::model::Status::Working || s.stalled_since.is_some() || !s.agents.is_empty()) && crate::acp::can_steer(&s.key);
     }
     s.live && s.status == crate::model::Status::Working && !s.left_running() && account.is_some_and(|account| adapter(s.harness).steers(&Ctx { account }, s))
 }

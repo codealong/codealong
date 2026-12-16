@@ -623,7 +623,9 @@ impl Engine {
         // A bot's open question to you, after an orchestrator's quieting, which would take it back.
         self.with_bot_asks(&mut sessions);
         let sessions = with_runs(sessions, now);
-        let sessions = self.with_starts(sessions, now);
+        let mut sessions = self.with_starts(sessions, now);
+        // A turn gone quiet for hours, once everything that explains a long wait has had its say.
+        sessions.iter_mut().for_each(|s| board::apply_stalled_turn(s, now));
         let sessions = self.with_suggestions(sessions);
         let sessions = self.with_snoozes(sessions, sides, listenings, now);
         let sessions = self.with_limits(sessions, usage, now);
@@ -868,6 +870,36 @@ mod tests {
         let as_read = laid(&engine);
         assert_eq!((as_read.status, as_read.need, as_read.stalled_since), (Status::Working, None, None));
         assert!(as_read.steerable, "worked out after Jev's read of it, not before");
+    }
+
+    /// A turn Codealong runs that's gone hours with nothing new needs you as stuck, where its
+    /// turn can be stopped, and Jev isn't asked of it: it read as working for as long as what it
+    /// waited on ran (2026-12-15). One whose turn left a command running is let be.
+    #[test]
+    fn a_turn_quiet_for_hours_needs_you_once_all_that_explains_it_is_laid_over() {
+        use super::*;
+        use crate::model::Need;
+
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        engine.cfg.decisions.sessions = true;
+        let now = now_ms();
+        let quiet = |id: &str, ago: i64| Session {
+            hosted: true,
+            live: true,
+            status: Status::Working,
+            status_since: Some(now - ago - 60_000),
+            last_activity: now - ago,
+            excerpt: Some("`npm run start`".into()),
+            ..Session::new(Harness::Antigravity, "kestrel", id)
+        };
+        let day = 24 * 3_600_000;
+        let built = vec![quiet("hung", day), quiet("building", 90 * 60_000), Session { background: Some("gh pr checks 12 --watch".into()), ..quiet("watching", day) }];
+        let laid = engine.laid_over(built, now, &[], &Default::default(), &Default::default());
+        let shown: Vec<_> = laid.iter().map(|s| (s.id.as_str(), s.status, s.need, s.stoppable)).collect();
+        assert_eq!(shown, [("hung", Status::Needs, Some(Need::Stuck), true), ("building", Status::Working, None, true), ("watching", Status::Working, None, false)]);
+        assert_eq!(laid[0].stalled_since, Some(now - day));
+        assert!(crate::insights::ask(&laid[0], now).is_none(), "nothing for Jev to unmark it by");
     }
 
     /// A turn that just ended, whose reply Jev was asked to read, waits listed with what's working

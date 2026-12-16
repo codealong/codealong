@@ -354,6 +354,7 @@ pub fn claude_session(
             attach_command,
             remote_control: reg.and_then(|r| r.remote_control.clone()),
             stalled_since,
+            alive_at: quiet.subagent_at,
             background: background.then(|| quiet.running.unwrap_or_default().to_string()),
             agents,
             tasks: reg.zip(tr).map(|(r, t)| claude_tasks(r, t, now)).unwrap_or_default(),
@@ -677,6 +678,10 @@ mod tests {
         assert!(silent.excerpt.as_deref().unwrap_or_default().starts_with("No activity for {for:"));
         let sub = claude_session(&a, Some(&r), Some(&t), 0, NOW, &Quiet { subagent_at: Some(NOW - 60_000), running: None, ..Default::default() }).unwrap();
         assert_eq!(sub.status, Status::Working);
+        // Its subagents' logs say it's alive where its own transcript doesn't, for the rule that
+        // speaks of a session Codealong runs, whatever its reader said (`apply_stalled_turn`).
+        assert_eq!(sub.alive_at, Some(NOW - 60_000));
+        assert!(sub.last_activity < NOW - 60_000);
         t.last_ts = NOW - 60_000;
         let busy = claude_session(&a, Some(&reg("busy", NOW - 3 * DAY_MS)), Some(&t), 0, NOW, &Quiet::default()).unwrap();
         assert_eq!(busy.status, Status::Working);

@@ -1391,9 +1391,10 @@ fn reviewing_in(key: &str, r: &Round) -> Vec<(String, i64, usize)> {
 }
 
 /// Whether a reviewer's session waits on you to allow something, which is offered to its harness
-/// first (`Job::Allow`), rather than having ended its turn on a question (`Session::asks`).
+/// first (`Job::Allow`), rather than having ended its turn on a question (`Session::asks`) or gone
+/// quiet partway through it (`Session::stalled_since`), with nothing up to allow.
 fn waits_to_be_allowed(s: &Session) -> bool {
-    s.status == Status::Needs && !s.asks
+    s.status == Status::Needs && !s.asks && s.stalled_since.is_none()
 }
 
 impl Reviewer {
@@ -3335,6 +3336,12 @@ mod tests {
         let jobs = r2.due(&board(vec![pr(7, HEAD)], vec![]), &on(), NOW);
         r2.told(&jobs[0], Went::Started(vec![started(AUTO, S, NOW)]), NOW).unwrap();
         assert!(kinds(&r2.due(&asks, &on(), NOW + 6)).iter().all(|k| !k.starts_with("allow")));
+        // One that's gone quiet mid-turn has nothing up to allow.
+        let stuck = board(vec![pr(7, HEAD)], vec![Session { asks: false, stalled_since: Some(NOW + 1), ..session(Status::Needs, NOW + 1) }]);
+        let mut r3 = Reviewer::default();
+        let jobs = r3.due(&board(vec![pr(7, HEAD)], vec![]), &on(), NOW);
+        r3.told(&jobs[0], Went::Started(vec![started(AUTO, S, NOW)]), NOW).unwrap();
+        assert!(r3.due(&stuck, &on(), NOW + 6).is_empty());
         assert_eq!(r.store.prs["o/r#7"].rounds[0].stage, ReviewStage::Reviewing);
     }
 

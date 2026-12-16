@@ -76,10 +76,8 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
     if !th.has_turns() && asked.is_none() && !hosted_turn {
         return None;
     }
-    let sleeping = th.sleeping.as_ref().filter(|s| {
-        let wake_at = s.duration_ms.map_or(s.at, |d| s.at.saturating_add(d));
-        now - wake_at < CODEX_STALE_MS
-    });
+    let wakes_at = th.sleeping.as_ref().map(|s| s.duration_ms.map_or(s.at, |d| s.at.saturating_add(d)));
+    let sleeping = th.sleeping.as_ref().filter(|_| wakes_at.is_some_and(|at| now - at < CODEX_STALE_MS));
     let fresh = now - th.last_ts < CODEX_STALE_MS || sleeping.is_some();
     // The app runs the threads of `~/.codex` only.
     let app_account = account.home_path() == crate::util::home().join(".codex");
@@ -177,6 +175,7 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
             cut_off,
             turn_open: th.turn_open && cut_off.is_none(),
             turn_started_at: th.turn_started_at,
+            alive_at: wakes_at,
             // `codex resume` goes on in the same rollout, which still says `exec`: someone is at it
             // while a terminal has it, and it's headless again once that ends, as Claude's is.
             headless: th.exec && terminal.is_none(),
@@ -449,6 +448,9 @@ mod tests {
         // 25 minutes into a 30-minute sleep (well past CODEX_STALE_MS = 15m): still Working and live.
         let s = codex_session(&a, &th, None, None, Some(true), false, 0, NOW, None).unwrap();
         assert_eq!((s.status, s.live, s.excerpt.as_deref()), (Status::Working, true, Some("Resting · 30m")));
+        // Quiet until it wakes by its own choosing: no turn is stuck for a rest, however long
+        // (`board::apply_stalled_turn`).
+        assert_eq!(s.alive_at, Some(sleep_at + 30 * min));
         // Once >15m past its scheduled wake time with no new events, it falls back to Idle.
         let expired = codex_session(&a, &th, None, None, Some(true), false, 0, sleep_at + 30 * min + CODEX_STALE_MS + 1, None).unwrap();
         assert_eq!((expired.status, expired.live), (Status::Idle, false));
