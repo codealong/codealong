@@ -362,7 +362,7 @@ export function Work({view: v, open, settings, search}: Pick<RoomProps, 'view' |
   const owner = search === undefined && v.members.some((m) => m.id === selection) ? personId(v, selection) : '';
   const [local, setQuery] = useState('');
   const query = search ?? local;
-  const { trees, pulls, tasks } = workOf(v, owner, query);
+  const { repositories, pulls, tasks } = workOf(v, owner, query);
   const by = (id: string) => person(v, id) + (v.cached?.some((a) => a.member === id) ? ' · Offline' : '');
   const count = unreadFor(v);
   return <section className="ca-team-page">
@@ -377,17 +377,27 @@ export function Work({view: v, open, settings, search}: Pick<RoomProps, 'view' |
       <div key={a.member} className="ca-team-line">{person(v, a.member)} is viewing {topicLabel(v, a.presence.looking!)}
         <Button size="sm" onClick={() => open(a.presence.looking!)}>Follow</Button></div>)}
     {!v.options.activity && <div className="ca-team-callout">Your activity is private. <Button size="sm" onClick={() => settings('sharing')}>Choose what to share</Button></div>}
-    {!trees.length && !tasks.length && <p>{query ? 'No matches.' : v.replicated ? 'No shared work yet.' : 'No work shared by online members yet.'}</p>}
-    {trees.map(({ owner, tree: w }) => <div key={owner + w.id} className="ca-team-group">
-      <div className="ca-team-line"><strong>{w.repo}</strong><span>{w.branch || 'Detached'}</span><strong className="ca-team-owner">{by(owner)}</strong></div>
-      {w.sessions.map((s) => {
-        const t: TeamTopic = { kind: 'session', owner, id: s.id };
-        return <Row className="ca-team-row" key={s.id}>
-          <Button variant="ghost" size="sm" icon="message-circle" onClick={() => open(t)}>{s.title || 'Session ' + s.id.slice(0, 6)}</Button>
-          {count(t) > 0 && <strong>{count(t)} new</strong>}<span>{STATUS_WORD[s.status]}</span>
-        </Row>;
-      })}
-    </div>)}
+    {!repositories.size && !tasks.length && <p>{query ? 'No matches.' : v.replicated ? 'No shared work yet.' : 'No work shared by online members yet.'}</p>}
+    {Array.from(repositories, ([repo, rows]) => {
+      const first = rows[0].owner;
+      const sameOwner = rows.every((r) => r.owner === first);
+      const author = (id: string) => <span className="ca-team-author"><Face view={v} id={id} />{by(id)}</span>;
+      return <section key={repo} className="ca-team-repository">
+        <header><Icon name="folder" size={16} /><h3>{repo}</h3>{sameOwner && author(first)}</header>
+        {rows.map(({owner, tree: w}) => <div className="ca-team-branch" key={owner + ':' + w.id}>
+          <div className="ca-team-branch-name"><Icon name="branch" size={14} />
+            <span>{w.branch || 'Detached'}</span>{!sameOwner && author(owner)}
+          </div>
+          {!!w.sessions.length && <div>{w.sessions.map((s) => {
+            const t: TeamTopic = { kind: 'session', owner, id: s.id };
+            return <Row className="ca-team-row" key={s.id}>
+              <Button variant="ghost" size="sm" icon="message-circle" onClick={() => open(t)}>{s.title || 'Session ' + s.id.slice(0, 6)}</Button>
+              {count(t) > 0 && <strong>{count(t)} new</strong>}<span>{STATUS_WORD[s.status]}</span>
+            </Row>;
+          })}</div>}
+        </div>)}
+      </section>;
+    })}
     {pulls.size > 0 && <h3>Pull requests</h3>}
     {Array.from(pulls, ([key, { repo, pr, owners }]) =>
       <Row key={key} className="ca-team-row"><Button size="sm" variant="ghost" onClick={() => open({ kind: 'pull', repo, number: pr.number })}>

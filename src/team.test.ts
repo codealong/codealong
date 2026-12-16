@@ -87,6 +87,17 @@ describe('one team in a project', () => {
     expect(inboxRows(v, 'Direct', [], false)).toMatchObject([{m: {id: '3'}, topic: {to: 'b'}}]);
   });
 
+  it('groups matching branches under their repository without merging owners or losing empty checkouts', () => {
+    const v = view();
+    v.active[0].feed.worktrees.push({id: 'second', repo: 'example/web', branch: null, pr: null, sessions: []});
+    const {repositories} = workOf(v);
+    expect([...repositories.keys()]).toEqual(['example/api', 'example/web']);
+    expect(repositories.get('example/web')?.map(({tree, owner}) => [tree.branch, owner]))
+      .toEqual([[null, 'b'], ['patch', 'b'], ['patch', 'a']]);
+    expect([...workOf(v, '', 'plan by a').repositories.keys()]).toEqual(['example/web']);
+    expect(workOf(v, 'b').repositories.get('example/web')).toHaveLength(2);
+  });
+
   it('keeps both owners even on identical branches and collapses PRs by repository and number', () => {
     const v = view();
     const {trees, pulls} = workOf(v);

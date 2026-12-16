@@ -42,6 +42,9 @@
       post('answer', channel, 'The new build works with a fresh account.', 2, 'first')
     ], ['ship', 'answer'])
   };
+  views.Northwind.active[2].feed.worktrees.push(
+    {id: 'other', repo: 'northwind/shop', branch: 'receipt-preview', pr: null, sessions: []},
+    {id: 'detached', repo: 'northwind/payments', branch: null, pr: null, sessions: []});
   views.Northwind.messages[0].author = 'maya';
   views.Kestrel.messages[1].author = 'maya';
   views.Kestrel.messages[3].author = 'maya';

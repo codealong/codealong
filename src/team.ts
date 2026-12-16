@@ -135,7 +135,14 @@ export function workOf(v: TeamView, member = '', query = '') {
     for (const task of feed.todos) if (matches(person(v, owner) + ' ' + task.title)) tasks.push({ owner, task });
   }
   trees.sort((a, b) => a.tree.repo.localeCompare(b.tree.repo) || (a.tree.branch ?? '').localeCompare(b.tree.branch ?? ''));
-  return { trees, pulls, tasks };
+  // Keep separate devices' worktrees even when they have the same branch or session ids.
+  const repositories = new Map<string, typeof trees>();
+  for (const row of trees) {
+    const name = row.tree.repo;
+    if (!repositories.has(name)) repositories.set(name, []);
+    repositories.get(name)!.push(row);
+  }
+  return { trees, repositories, pulls, tasks };
 }
 
 export function messagesFor(v: TeamView, t: TeamTopic) {
