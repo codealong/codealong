@@ -25,18 +25,25 @@ export function attrsOf(src: string): Record<string, string> {
  *  `:::` alone on one, as Codex's writing blocks do. */
 const CARD_OPEN = /^\s*:::([A-Za-z][\w-]*)\s*(\{.*\})?\s*$/;
 const CARD_CLOSE = /^\s*:::\s*$/;
+/** A directive's attributes in a line, quoted values holding `}` and escaped quotes. */
+export const ATTRS = String.raw`\{((?:[^}"]|"(?:[^"\\]|\\.)*")*)\}`;
 /** A directive alone on its line, `::name{attributes}` (remark-directive's leaf), as Codex
  *  writes a comment on lines of a file:
- *  `::code-comment{title="[P2] Off-by-one" body="…" file="/path/foo.ts" start=10 end=11}`. */
-const LEAF = /^\s*::([A-Za-z][\w-]*)(\{.*\})\s*$/;
+ *  `::code-comment{title="[P2] Off-by-one" body="…" file="/path/foo.ts" start=10 end=11}`. Its
+ *  braces end at the first `}` outside quotes, so two on one line, or words after one, stay text
+ *  rather than the rest going unseen. */
+const LEAF = new RegExp(String.raw`^\s*::([A-Za-z][\w-]*)(${ATTRS})\s*$`);
+/** One attribute: a name, then a quoted value or a bare one, which holds no `=`. */
+const ATTR = String.raw`[A-Za-z][\w-]*=(?:"(?:[^"\\]|\\.)*"|[^\s"}=]+)`;
 /** Braces holding attributes as a directive writes them and nothing else: a name Codex isn't known
- *  to use is a directive only with these, so CSS's `::selection{color:red}` on a line stays text. */
-const ONLY_ATTRS = /^\{\s*(?:[A-Za-z][\w-]*=(?:"(?:[^"\\]|\\.)*"|[^\s"}]+)\s*)*\}$/;
+ *  to use is a directive only with these, so CSS's `::selection{color:red}` on a line stays text.
+ *  Space between attributes is required and a bare value holds no `=`, so a run of them splits one
+ *  way only: otherwise `{ab=ab=ab=…"}` could be split exponentially many ways before failing, with
+ *  the window drawing it. */
+const ONLY_ATTRS = new RegExp(String.raw`^\{\s*(?:${ATTR}(?:\s+${ATTR})*)?\s*\}$`);
 /** The leaves Codex's app knows (its renderer's list, 26.1120), read however their attributes
  *  are written. */
 const KNOWN_LEAVES = new Set(['code-comment', 'git-stage', 'git-commit', 'git-create-branch', 'git-push', 'git-create-pr', 'inbox-item', 'created-thread', 'browser-complete', 'archive-thread', 'thread-purpose-changed', 'pr-auto-fix-progress']);
-/** A directive's attributes in a line, quoted values holding `}` and escaped quotes. */
-export const ATTRS = String.raw`\{((?:[^}"]|"(?:[^"\\]|\\.)*")*)\}`;
 const TONE = /^\s*---tone\s+(.+?)\s*$/;
 const FENCE = /^\s*```/;
 

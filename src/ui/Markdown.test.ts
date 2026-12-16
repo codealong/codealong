@@ -315,8 +315,15 @@ describe('Codex directives', () => {
     // A name it doesn't know, with attributes, is one.
     expect(blocks('::thread-renamed{title="Billing"}')).toEqual([{ kind: 'leaves', leaves: [{ name: 'thread-renamed', attrs: { title: 'Billing' } }] }]);
     expect(blocks('```\n::git-push{cwd="/w" branch="main"}\n```').map((x) => x.kind)).toEqual(['code']);
-    // Mid-line it's words.
+    // Mid-line it's words, and so are two on one line, or words after one, rather than the rest going unseen.
     expect(blocks('Then ::git-push{cwd="/w"} ran.')).toEqual([{ kind: 'para', text: 'Then ::git-push{cwd="/w"} ran.' }]);
+    expect(blocks('::git-stage{cwd="/w"} ::git-commit{cwd="/w"}')).toEqual([{ kind: 'para', text: '::git-stage{cwd="/w"} ::git-commit{cwd="/w"}' }]);
+    // A quoted value holds its braces.
+    expect(blocks('::inbox-item{title="Fix {a}" summary="b"}')).toEqual([{ kind: 'leaves', leaves: [{ name: 'inbox-item', attrs: { title: 'Fix {a}', summary: 'b' } }] }]);
+    // What isn't attributes stays text however long it runs: read so that it could split many
+    // ways, this never finished.
+    const run = `::x{${'ab='.repeat(200)}"}`;
+    expect(blocks(run)).toEqual([{ kind: 'para', text: run }]);
   });
 
   it('draws each directive alone on its line as Codex’s app shows it', () => {
