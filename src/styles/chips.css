@@ -19,8 +19,8 @@
 .ca-tag { display: inline-flex; align-items: center; gap: var(--space-1); height: 20px; padding: 0 7px; box-sizing: border-box; border-radius: var(--radius-xs); background: var(--neutral-tint); color: var(--ink-2); font: var(--type-caption-strong); white-space: nowrap; }
 
 .ca-pr { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px 0 6px; box-sizing: border-box; border-radius: var(--radius-xs); background: var(--neutral-tint); color: var(--ink-3); font: var(--type-code-sm); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
-.ca-pr--open, .ca-pr--approved { background: var(--pr-open-tint); color: var(--pr-open); }
-.ca-pr--changes, .ca-pr--closed { background: var(--alert-tint); color: var(--alert); }
+.ca-pr--open, .ca-pr--approved, .ca-pr--deployed { background: var(--pr-open-tint); color: var(--pr-open); }
+.ca-pr--changes, .ca-pr--closed, .ca-pr--deploy-failed { background: var(--alert-tint); color: var(--alert); }
 .ca-pr--merged { background: var(--pr-merged-tint); color: var(--pr-merged); }
 .ca-pr .ca-checks { padding-left: 5px; margin-left: 1px; box-shadow: inset 1px 0 0 var(--line); }
 .ca-checks { display: inline-flex; align-items: center; gap: 2px; font: var(--type-code-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }

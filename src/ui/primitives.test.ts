@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { CLICK_WAIT_MS } from '../bar';
 import * as fx from '../testing/fixtures';
-import type { GitInfo } from '../types';
+import type { GitInfo, PrDeploy } from '../types';
 import { Chip, chipHandlers, driftWords, HarnessChip, MoreChip, PrChip, Row, rowMenu, Seg, selects, SessionGlyph } from './primitives';
 
 describe('driftWords', () => {
@@ -224,6 +224,11 @@ describe('the named chips', () => {
     const shows = /^<button type="button" class="ca-pr ca-pr--button ca-pr--open" title="#12 Open: Add it\. Click to show it in the main window, double-click to open it on GitHub\.">/;
     expect(prChip({ onShow: () => {}, onOpen: () => {} })).toMatch(shows);
     expect(prChip({ onShow: () => {}, onOpen: () => {}, inRow: true })).toMatch(shows);
+    // A merged one is green once deployed and red when its deploy failed, its word saying which.
+    const merged = (deploy: PrDeploy) => renderToStaticMarkup(createElement(PrChip, { pr: { ...fx.pr({ number: 12, title: 'Add it', state: 'merged' }), deploy } }));
+    expect(merged({ state: 'deployed', environment: 'production' })).toMatch(/^<span class="ca-pr ca-pr--deployed" title="#12 Deployed: Add it">/);
+    expect(merged({ state: 'failed', environment: 'production' })).toMatch(/^<span class="ca-pr ca-pr--deploy-failed" title="#12 Deploy failed: Add it">/);
+    expect(merged({ state: 'deploying', environment: 'production' })).toMatch(/^<span class="ca-pr ca-pr--merged" title="#12 Deploying: Add it">/);
   });
 
   it('marks its review after its number, where its state isn’t in words', () => {

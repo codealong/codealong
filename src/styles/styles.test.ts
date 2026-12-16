@@ -29,7 +29,7 @@ const index = join(src, 'styles/app.css');
 // Class names built at run time, which no source file spells whole: each name, or prefix with a
 // `*`, with where it's built.
 const BUILT: Record<string, string> = {
-  'ca-pr--*': "a PR's state (primitives.tsx PrChip, PrsView.tsx, PrLink.tsx, card/CardFace.tsx, card/CardPopover.tsx), and `${base}--button` for one that acts (primitives.tsx Chip)",
+  'ca-pr--*': "a PR's state (primitives.tsx PrChip, PrsView.tsx, PrLink.tsx, card/CardFace.tsx, card/CardPopover.tsx), a merged one's deploy (prStatus.ts `chipShade`), and `${base}--button` for one that acts (primitives.tsx Chip)",
   'ca-prpill--*': 'a pill’s key (PrPills.tsx)',
   'ca-glyph--*': 'a status (primitives.tsx StatusGlyph)',
   'ca-bay--*': 'a bay (primitives.tsx Bay)',
