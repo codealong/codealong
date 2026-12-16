@@ -37,7 +37,7 @@ describe('inline mentions', () => {
   it('uses the person behind a computer, and only the intended person in a DM', () => {
     const v: TeamView = {host: 'a', room: 'r', waiting: false, online: true, pending: [], active: [], unread: [],
       channels: [], messages: [], queued: [], error: null, localKeys: {},
-      options: {activity: true, titles: true, conversations: true, todos: false}, members: [...members, person('a', 'Me'), person('mini', 'Computer')], me: 'a', identity: {owners: {mini: 'b'}, requests: [], requesting: null}};
+      options: {activity: true, titles: true, conversations: true, todos: false, agentLinks: false}, members: [...members, person('a', 'Me'), person('mini', 'Computer')], me: 'a', identity: {owners: {mini: 'b'}, requests: [], requesting: null}};
     expect(mentionPeople(v)).toEqual(members);
     expect(mentioned('@Sam @Alex', mentionPeople(v, 'mini'))).toEqual(['b']);
   });

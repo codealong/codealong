@@ -26,6 +26,8 @@
   message('first', 'two', topic, 'Could you check the retry case before we merge?', 'turn-two');
   message('response', 'one', topic, 'Yes, I can cover that in the invoice test.', null);
   message('private', 'two', {kind: 'direct', to: 'one'}, 'Private lunch plans', null);
+  message('agent-link', 'two', {kind: 'direct', to: 'one'}, 'An agent shared this session.', null);
+  view.messages.at(-1).post.link = topic;
   var general = {kind: 'channel', name: 'general'};
   message('hello', 'one', general, 'Could you review the checkout change before we ship?', null);
   view.messages.at(-1).post.link = {kind: 'pull', repo: 'northwind/shop', number: 84};
@@ -43,6 +45,7 @@
   view.unread = ['private', 'answer'];
   window.teamFixture = view;
   mockInvoke({
+    team_preview: function () { return {scope: 'approved', feed: view.active[0].feed}; },
     team_view: function () { return JSON.parse(JSON.stringify(view)); },
     team_page: {before: null, turns: [
       {id: 'turn-one', agent: false, text: 'Prevent duplicate charges if a customer submits the order twice.'},
@@ -54,6 +57,7 @@
         view.unread = view.unread.filter(function (id) { return !c.ids.includes(id); });
         return wait(150).then(function () { window.teamRead = true; return null; });
       }
+      if (c.kind === 'publish' && c.scope === 'approved') view.options = c.options;
       if (c.kind === 'includeComputers') view.includeComputers = c.enabled;
       if (c.kind === 'directAll') window.teamAudience = c;
       if (c.kind === 'direct') window.teamDirect = c;

@@ -48,16 +48,18 @@ fn ensure_user_caller(c: &Ctx) -> Result<(), String> {
 }
 
 fn user_only(c: &Ctx, refused: &str) -> Result<(), String> {
+    if caller_session(c)?.is_some() { return Err(refused.into()); }
+    Ok(())
+}
+
+fn caller_session(c: &Ctx) -> Result<Option<String>, String> {
     match &c.caller {
-        Caller::User => Ok(()),
-        Caller::Agent(_) => Err(refused.into()),
+        Caller::User => Ok(None),
+        Caller::Agent(key) => Ok(Some(key.clone())),
         Caller::Unverified => Err("Couldn't verify caller process.".into()),
         Caller::Pid(pid) => {
             let (board, archived) = c.engine.snapshot();
-            match crate::cli::caller_session_for_pid(&board, archived.iter().map(|(_, s)| s), *pid)? {
-                Some(_) => Err(refused.into()),
-                None => Ok(()),
-            }
+            crate::cli::caller_session_for_pid(&board, archived.iter().map(|(_, s)| s), *pid)
         }
     }
 }
@@ -990,10 +992,17 @@ calls! {
     }
 
     // A caller may check for overlapping work without opening a team room.
-    // Keep team_caller on the full index, messages, transcripts and all mutations.
+    // Keep team_caller on the full index, messages, transcripts and settings.
     fn team_session_index(c) -> Result<Vec<crate::sharing::team::TeamSessionSummary>, String> {
         if matches!(c.caller, Caller::Unverified) { return Err("Couldn't verify caller process.".into()); }
         crate::sharing::network::sessions(&c.engine, None).map(crate::sharing::team::summaries).map_err(words)
+    }
+
+    // No caller-supplied post, resource handles or change to publication. An agent can
+    // only point a teammate at an existing session under the publisher’s explicit grant.
+    fn team_session_link(c, key: String, to: String, send: Option<String>) -> Result<crate::sharing::network::links::SessionLink, String> {
+        let caller = caller_session(c)?;
+        crate::sharing::network::links::request(&c.engine, caller.as_deref(), &key, &to, send.as_deref()).map_err(words)
     }
 
     fn team_sessions(c, project: Option<String>) -> Result<Vec<crate::sharing::team::TeamSessions>, String> {
@@ -1591,7 +1600,10 @@ mod tests {
             assert!(person_vault(&c, crate::sharing::account::vault::VaultAction::Accounts).err().is_some_and(|message| message.contains("Only a person")));
             assert!(team_counts(&c).is_err());
             assert!(team_sessions(&c, None).is_err());
-            if matches!(c.caller, Caller::Unverified) { assert!(team_session_index(&c).is_err()); }
+            if matches!(c.caller, Caller::Unverified) {
+                assert!(team_session_index(&c).is_err());
+                assert!(team_session_link(&c, "key".into(), "Sam".into(), None).unwrap_err().contains("verify"));
+            }
             assert!(team_view(&c, "P".into(), None, None).is_err());
             assert!(team_preview(&c, "P".into(), Default::default()).is_err());
             assert!(team_change(&c, "P".into(), None, crate::sharing::team::TeamChange::Leave).is_err());

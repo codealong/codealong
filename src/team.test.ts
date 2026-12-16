@@ -54,7 +54,7 @@ function view(): TeamView {
     members: ['a', 'b', 'c'].map((id) => ({id, name: id.toUpperCase(), comment: id === 'b'})),
     channels: ['general'], active: [checkout('b'), checkout('a'), checkout('c', 'example/api')],
     messages: [], queued: [], unread: [], localKeys: { session: 'local' },
-    options: {activity: true, titles: true, conversations: false, todos: false}, error: null,
+    options: {activity: true, titles: true, conversations: false, todos: false, agentLinks: false}, error: null,
   };
 }
 

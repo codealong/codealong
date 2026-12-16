@@ -5,6 +5,32 @@ use super::*;
 use crate::{search, sharing::team::TeamSessionSummary, util::truncate};
 
 #[derive(Args, Debug)]
+pub(super) struct ShareArgs {
+    /// A local session key, ID, or me. An agent must itself be shared on the same team.
+    key: String,
+    /// A unique teammate name or first name, with or without @. Includes their linked computers.
+    #[arg(long)]
+    to: String,
+    /// Queue the fixed agent message with the confirmation from a recent preview. Only when asked.
+    #[arg(long)]
+    send: Option<String>,
+}
+
+pub(super) fn share(c: &mut Client, args: ShareArgs, json: bool) -> Result<()> {
+    let key = resolve_session(c, &args.key)?;
+    let link: crate::sharing::network::links::SessionLink = c.call_server_typed("team_session_link",
+        serde_json::json!({"key": key, "to": args.to, "send": args.send}))?;
+    if json { return print_json(&link); }
+    println!("{} · {} · {} · {} · {} computer(s) · {}", if link.queued { "Queued" } else { "Preview" },
+        cell(&link.project), cell(link.title.as_deref().unwrap_or("(title private)")), cell(&link.recipient),
+        link.computers, if link.conversation { "Conversation shared" } else { "Activity only" });
+    if let Some(token) = link.confirmation {
+        println!("To send the direct message, repeat with --send {token}");
+    }
+    Ok(())
+}
+
+#[derive(Args, Debug)]
 pub(super) struct TeamArgs {
     /// Words or issue references to match, for example "checkout retry" or "#42".
     query: Vec<String>,
@@ -93,6 +119,18 @@ mod tests {
     use super::*;
     use crate::sharing::team::{summaries, TeamSessions};
     use codealong_peer::sharing::{SharedSession, SharedWorktree};
+
+    #[test]
+    fn the_share_command_previews_by_default_and_cannot_carry_a_message() {
+        let share = ["codealong", "session", "share", "me", "--to", "@Sam"];
+        let Cmd::Session { cmd: SessionCmd::Share(a) } = Cli::try_parse_from(share).unwrap().cmd else { panic!() };
+        assert!(a.send.is_none());
+        assert_eq!((&*a.to, &*a.key), ("@Sam", "me"));
+        let command = |args: &[&str]| Cli::try_parse_from([share.as_slice(), args].concat());
+        assert!(command(&["--send", "preview"]).is_ok());
+        assert!(command(&["--send"]).is_err());
+        assert!(command(&["--message", "arbitrary text"]).is_err());
+    }
 
     fn args(words: &[&str]) -> TeamArgs {
         let cli = Cli::try_parse_from([&["codealong", "sessions", "team"], words].concat()).unwrap();

@@ -4779,7 +4779,7 @@ icon?: string | null, };
 
 export type ProjectThere = { name: string, repos: Array<string>, };
 
-export type PublishOptions = { activity: boolean, titles: boolean, conversations: boolean, todos: boolean, };
+export type PublishOptions = { activity: boolean, titles: boolean, conversations: boolean, todos: boolean, agentLinks: boolean, };
 
 export type PullRequestsCfg = { 
 /**
@@ -6433,6 +6433,8 @@ moveTo: string | null,
  * continue_when_lifted`). None from Macs before 2026-10-15.
  */
 continues?: boolean, };
+
+export type SessionLink = { project: string, recipient: string, computers: number, title: string | null, conversation: boolean, queued: boolean, confirmation: string | null, };
 
 export type SessionMode = { kind: ModeKind, 
 /**

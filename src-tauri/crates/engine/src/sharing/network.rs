@@ -3,6 +3,7 @@
 //! manages membership. In opt-in offline teams (mesh.rs) everyone can carry public posts.
 //! Transcripts and DMs always travel directly between participants.
 
+pub mod links;
 mod mesh;
 mod people;
 mod computers;

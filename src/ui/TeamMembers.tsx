@@ -57,12 +57,12 @@ function Publish({ project, view: v, change, busy }: Props) {
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
   function option(field: keyof PublishOptions, label: string) {
-    return <label key={field}><CheckBox checked={opts[field]} disabled={checking} onChange={(on) => {
+    return <label key={field}><CheckBox checked={!!opts[field]} disabled={checking} onChange={(on) => {
       setPreview(undefined);
       setOpts({ ...opts, [field]: on });
     }} />{label}</label>;
   }
-  const off = { activity: false, titles: false, todos: false, conversations: false };
+  const off = { activity: false, titles: false, todos: false, conversations: false, agentLinks: false };
   return <div className="ca-team-group">
     <h2>Share from this Mac · {v.options.activity ? 'On' : 'Off'}</h2>
     <p>Everyone on this team can see shared work, including future activity in the repositories you approve. Their agents can read shared session activity and any titles you share.</p>
@@ -73,6 +73,8 @@ function Publish({ project, view: v, change, busy }: Props) {
       {option('titles', 'Session titles')}
       {option('conversations', 'Prompt and agent text, including earlier turns')}
       {option('todos', 'Project todo titles and completion, including unlinked todos')}
+      {option('agentLinks', 'Let agents on this Mac send links to shared sessions')}
+      {opts.agentLinks && <p>Agents can send a direct message with a link to an existing session on this team. They can’t change access or include files.</p>}
       {opts.conversations && <p className="ca-team-callout">Conversation text may contain secrets or code. People can keep copies after you stop sharing.</p>}
     </>}
     <div className="ca-team-line">
