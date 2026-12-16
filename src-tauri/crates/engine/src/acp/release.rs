@@ -544,7 +544,7 @@ pub(super) fn commit_fresh(ag: &Agent, key: &str, mut hosted: Hosted) -> CommitF
         hosted.prompt_id = None;
         hosted.since = super::now_ms();
         hosted.error = Some("Its agent stopped.".into());
-        let _ = super::queue::return_all(&mut hosted);
+        let _ = super::queue::return_all(&mut hosted, super::queue::unread::Ended::Failed);
         *slot = hosted;
         return CommitFresh::AdapterDied;
     }

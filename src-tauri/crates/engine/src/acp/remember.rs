@@ -980,7 +980,8 @@ pub(super) fn drain_failed_before_switch(key: &str, turn: &super::Claim, r: &Res
                 turn.mark_cancelled();
             }
             let _ = super::steer::flush_steer_recovery(h);
-            super::queue::return_all(h)
+            let ended = if stop_reason == Some("cancelled") { super::queue::unread::Ended::Stopped } else { super::queue::unread::Ended::Failed };
+            super::queue::return_all(h, ended)
         })
     }) else {
         return None;

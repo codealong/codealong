@@ -105,6 +105,7 @@ pub(crate) fn of_single(text: &str) -> Glance {
         .or_else(|| crate::reconnect::glance(text))
         .or_else(|| crate::handoff::glance(text))
         .or_else(|| crate::outbox::glance(text))
+        .or_else(|| crate::acp::unread::glance(text))
         .unwrap_or_else(|| line(About::Other, first_sentence(text)))
 }
 
