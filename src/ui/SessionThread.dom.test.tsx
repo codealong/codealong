@@ -495,6 +495,20 @@ describe('SessionThread message the session shows no sign of', () => {
     forget(run);
   });
 
+  it('says how long one its harness holds without listing it has waited, as a listed one does', async () => {
+    // Antigravity's command line says only when it took something to hold (`queuedAt`), never what.
+    const at = Date.now() - 6 * 60_000 - 20_000;
+    const s = session({ key: 'antigravity:antigravity:t4', harness: 'antigravity', account: 'antigravity', status: 'working', statusSince: at - 60_000, live: true, queuedAt: at });
+    const t = await thread(s, [item(0, 'you', 'Start work.')]);
+    act(() => engine.emit('ahead', { from: 'other', put: sent(s.key, 'Then the docs', at) }));
+    for (let i = 0; i < 6; i++) await settle();
+    const held = t.host.querySelector('.ca-thread-said.is-ahead');
+    expect(held?.textContent).toContain('Then the docs');
+    expect(held?.querySelector('.ca-thread-meta .ca-meta')?.textContent).toBe('Queued 6m, until this turn ends');
+    t.close();
+    forget(s);
+  });
+
   it('takes one of Codealong’s own, sent into the turn, as gone in once its record has it as Codealong’s', async () => {
     const news = 'On your PR #7: ken approved it.';
     const run = idle({ key: 'claude:claude:t3', hosted: true });

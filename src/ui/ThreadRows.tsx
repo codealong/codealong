@@ -686,11 +686,13 @@ export function NotYetSaid({ prompt, text, state, action, className, children }:
 /** A message of yours on its way, one its harness holds until the turn ends, or one the session
  *  shows no sign of having taken. Another session's that its harness held, sent into the turn
  *  (Send now), shows as that session's card, as it did held. `onOpen` opens where it runs to look
- *  for it there: none for a session Codealong runs itself, whose conversation is this one. */
-export function Unsaid({ ahead, sessionKey, onOpen }: { ahead: Ahead; sessionKey?: string; onOpen?: () => void }) {
+ *  for it there: none for a session Codealong runs itself, whose conversation is this one. One held
+ *  says how long by the window's `now`, as a listed one does: it's the only row of one whose harness
+ *  says only that it holds something (Antigravity's command line sets `queuedAt` and no list). */
+export function Unsaid({ ahead, now, sessionKey, onOpen }: { ahead: Ahead; now: number; sessionKey?: string; onOpen?: () => void }) {
   const c = ahead.change;
   if (c.kind !== 'send') return null;
-  const state = ahead.doneAt == null ? 'Sending…' : ahead.queued ? queuedState(harnessOfKey(c.key)) : ahead.unconfirmed ? 'Not in the session yet' : 'Sent';
+  const state = ahead.doneAt == null ? 'Sending…' : ahead.queued ? queuedState(harnessOfKey(c.key), ahead.at, now) : ahead.unconfirmed ? 'Not in the session yet' : 'Sent';
   const check = ahead.unconfirmed && (
     <div className="ca-thread-askrow">
       <span>It went, but the session hasn’t shown it. It may not have reached it.</span>
