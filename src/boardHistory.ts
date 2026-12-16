@@ -75,7 +75,7 @@ export interface TravelContext {
   current: string;
   activeSessions: readonly SessionItem[];
   /** The archived sessions Sessions lists now (boardLists.ts `archivedListed`): every one with
-   *  Archived open, and with it shut, the Recently done ones a search finds. */
+   *  Done & Archived open, and with it shut, the Done ones a search finds. */
   archivedListed: readonly SessionItem[];
   homeOf: (key: string) => Placed | undefined;
   pickProject: (project: string) => void;

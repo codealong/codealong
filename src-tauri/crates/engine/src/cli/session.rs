@@ -873,6 +873,9 @@ pub(super) fn session_archive(c: &mut Client, a: ArchiveArgs, json: bool) -> Res
         if let Some(note) = &s.kept_in_harness {
             println!("  “{}” — {note}", s.title);
         }
+        if let Some(cleaned) = &s.cleaned_up {
+            println!("  “{}”: {cleaned}", s.title);
+        }
     }
     for k in &out.kept {
         if k.title.is_empty() {

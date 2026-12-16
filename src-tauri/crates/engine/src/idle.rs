@@ -11,7 +11,8 @@
 //! when every session in it can.
 //!
 //! Asked to archive them too, it does to each what Mark as done does (`actions::done`): marks it
-//! seen and archives it, so it leaves every list but Archived. What Codealong can't end (an app's
+//! seen and archives it, so it leaves every list but Done & Archived, and it's Done while the
+//! worktree made for it is kept. What Codealong can't end (an app's
 //! session, one it runs itself, one in a terminal it can't close) is then listed to be archived
 //! only, and stays open where it is.
 //!
@@ -355,7 +356,8 @@ fn outcome(key: &str, title: String, ends: Ends, ended: Option<&Result<(), Strin
 }
 
 /// `close` for the app, whose engine archives: each session is marked seen, then archived, as
-/// Mark as done does.
+/// Mark as done does, and noted done: the worktree made for one that closed is left to go in a
+/// few days, and it's Done until then (actions/done.rs `done_after_close`).
 pub fn close_on(engine: &crate::engine::Handle, keys: &[String], after_ms: i64, archive: bool) -> Result<Vec<Outcome>, String> {
     let cfg = crate::config::current().map_err(crate::util::words)?;
     let (board, archived_idx) = engine.snapshot();
@@ -372,7 +374,13 @@ pub fn close_on(engine: &crate::engine::Handle, keys: &[String], after_ms: i64, 
         }
         archived
     };
-    Ok(close_in(&board, &archived_idx, &cfg, keys, after_ms, archive.then_some(&archiver as Archiver)))
+    let out = close_in(&board, &archived_idx, &cfg, keys, after_ms, archive.then_some(&archiver as Archiver));
+    let archived: Vec<Session> = out.iter().filter(|o| o.archived).filter_map(|o| board.session(&o.key).or_else(|| archived_idx.get(&o.key)).map(|(_, s)| s.clone())).collect();
+    if !archived.is_empty() {
+        let closed: Vec<String> = out.iter().filter(|o| o.archived && o.closed).map(|o| o.key.clone()).collect();
+        crate::actions::done_after_close(engine, &cfg, &archived, &closed);
+    }
+    Ok(out)
 }
 
 /// Closes one session because you picked Close from its menu, whatever it's doing: its terminal

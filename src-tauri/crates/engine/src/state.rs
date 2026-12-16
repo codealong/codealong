@@ -232,6 +232,11 @@ pub struct ArchivedSession {
     /// it just then (`Adapter::archive`): its reader goes by Codealong's for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub only_here: bool,
+    /// Archived by Mark as done, which keeps what was made for it a while: it's Done until that's
+    /// gone, then Archived (board/done.rs). Archive, and a session's own archiving (a move, a
+    /// helper's), keeps nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub done: bool,
 }
 
 /// Saved ownership marks for a session before `SeenState::attach_bot`, so a failed wake/handoff
@@ -610,9 +615,26 @@ impl SeenState {
     pub fn set_archived(&mut self, key: &str, archived: bool, at: i64, only_here: bool) {
         self.archived.retain(|a| a.key != key);
         if archived {
-            self.archived.push(ArchivedSession { key: key.to_string(), at, only_here });
+            self.archived.push(ArchivedSession { key: key.to_string(), at, only_here, done: false });
             self.pinned.retain(|k| k != key);
         }
+    }
+
+    /// Marks sessions archived as done (`ArchivedSession::done`): Mark as done archives first, then
+    /// this, once what's kept of it is noted. One not archived from Codealong is left as it is.
+    /// True when anything changed.
+    pub fn mark_done(&mut self, keys: &[String]) -> bool {
+        let mut changed = false;
+        for a in self.archived.iter_mut().filter(|a| !a.done && keys.contains(&a.key)) {
+            a.done = true;
+            changed = true;
+        }
+        changed
+    }
+
+    /// The archive of `key` from Codealong, if it was marked done: when.
+    pub fn done_at(&self, key: &str) -> Option<i64> {
+        self.archived.iter().find(|a| a.key == key && a.done).map(|a| a.at)
     }
 
     fn alloc_archive_op(&mut self) -> u64 {
@@ -1092,6 +1114,22 @@ mod tests {
         assert!(s.archived_ids("codex", "codex").contains("t1"));
         s.set_archived("codex:codex:t1", false, 60, false);
         assert_eq!(s.archived_at("codex:codex:t1"), None);
+    }
+
+    #[test]
+    fn a_session_marked_done_is_done_until_its_archive_goes() {
+        let mut s = SeenState::default();
+        s.set_archived("claude:claude:a", true, 50, false);
+        s.set_archived("claude:claude:b", true, 60, false);
+        assert!(s.mark_done(&["claude:claude:a".into(), "claude:claude:none".into()]), "only one archived from Codealong is marked");
+        assert_eq!((s.done_at("claude:claude:a"), s.done_at("claude:claude:b"), s.done_at("claude:claude:none")), (Some(50), None, None));
+        assert!(!s.mark_done(&["claude:claude:a".into()]), "marked already");
+        // Archived again (Archive, a move), or taken out and back, it's archived only.
+        s.set_archived("claude:claude:a", true, 70, false);
+        assert_eq!(s.done_at("claude:claude:a"), None);
+        // A file from before the mark reads with none.
+        let old: ArchivedSession = serde_json::from_str(r#"{"key":"claude:claude:c","at":5}"#).unwrap();
+        assert!(!old.done);
     }
 
     #[test]

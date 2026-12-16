@@ -58,9 +58,10 @@ pub fn may(board: &Board, by: Option<&str>, s: &Session) -> Result<Whose, String
 }
 
 /// Whether the `codealong` command (run by `by`, when inside a session) may archive `s` on
-/// `board`: reversible cleanup of idle or stopped sessions, never interrupting work under way,
-/// hiding something waiting on its user, closing a live terminal in Codealong, or orphaning
-/// unfinished helpers.
+/// `board`, which ends it and cleans up after it as Archive in a window does
+/// (`actions::clean_up_archived`): only an idle or stopped session, never interrupting work under
+/// way, hiding something waiting on its user, closing a terminal in Codealong that runs something,
+/// or orphaning unfinished helpers.
 pub fn may_archive_from_command(board: &Board, by: Option<&str>, s: &Session) -> Result<(), String> {
     if by == Some(s.key.as_str()) {
         return Err("Use `codealong session done me --archive` to archive this session once its turn ends.".into());
@@ -122,6 +123,10 @@ pub struct ArchivedSession {
     /// Why its harness still lists it, where it's archived in Codealong only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_in_harness: Option<String>,
+    /// What archiving it cleaned up, or why something stayed: its terminal closed, the worktree
+    /// made for it removed or kept (`actions::clean_up_archived`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleaned_up: Option<String>,
 }
 
 /// One session `codealong session archive` left as it was, and why.
@@ -158,8 +163,10 @@ pub fn archive_toast_message(by_title: Option<&str>, archived: bool, titles: &[S
 }
 
 /// Archives or unarchives `keys` from the `codealong` command: every qualifying session goes in
-/// one batch on the engine so the board publishes once and the main window shows one Undo toast.
-/// Refuses when nothing changed and nothing was already in the requested state.
+/// one batch on the engine so the board publishes once and the main window shows one Undo toast,
+/// and each one archived is then ended and cleaned up after as Archive in a window does
+/// (`actions::clean_up_archived`). Refuses when nothing changed and nothing was already in the
+/// requested state.
 pub fn archive_batch(engine: &Handle, from: &From, keys: &[String], archived: bool) -> Result<ArchiveOutcome, String> {
     if keys.is_empty() {
         return Err("Give at least one session key.".into());
@@ -177,7 +184,7 @@ pub fn archive_batch(engine: &Handle, from: &From, keys: &[String], archived: bo
         _ => None,
     };
     let by_title = by.and_then(|k| board.session(k)).map(|(_, me)| me.title.clone()).filter(|t| !t.is_empty());
-    let mut ready: Vec<(String, String, Option<crate::dismissed::Leaving>)> = Vec::new();
+    let mut ready: Vec<(String, Session, Option<crate::dismissed::Leaving>)> = Vec::new();
     let mut already = Vec::new();
     let mut kept = Vec::new();
     for key in unique {
@@ -186,7 +193,7 @@ pub fn archive_batch(engine: &Handle, from: &From, keys: &[String], archived: bo
             continue;
         };
         if s.archived == archived {
-            already.push(ArchivedSession { key, title: s.title.clone(), kept_in_harness: None });
+            already.push(ArchivedSession { key, title: s.title.clone(), kept_in_harness: None, cleaned_up: None });
             continue;
         }
         if archived {
@@ -196,7 +203,7 @@ pub fn archive_batch(engine: &Handle, from: &From, keys: &[String], archived: bo
             }
         }
         let leaving = if archived { crate::dismissed::leaving(&board, &s, crate::dismissed::What::Archive, from) } else { None };
-        ready.push((key, s.title.clone(), leaving));
+        ready.push((key, s, leaving));
     }
     if ready.is_empty() && already.is_empty() {
         return Err(refusal_words(&kept));
@@ -205,7 +212,9 @@ pub fn archive_batch(engine: &Handle, from: &From, keys: &[String], archived: bo
     if !ready.is_empty() {
         let batch_keys: Vec<String> = ready.iter().map(|(k, _, _)| k.clone()).collect();
         let results = engine.archive_batch(&batch_keys, archived);
-        for ((key, title, leaving), res) in ready.into_iter().zip(results) {
+        let who = crate::stops::who(&board, from);
+        for ((key, s, leaving), res) in ready.into_iter().zip(results) {
+            let title = s.title.clone();
             match res {
                 Ok(kept_in_harness) => {
                     if let Some(l) = leaving {
@@ -213,7 +222,9 @@ pub fn archive_batch(engine: &Handle, from: &From, keys: &[String], archived: bo
                     } else if !archived {
                         crate::dismissed::undone(&key);
                     }
-                    changed.push(ArchivedSession { key, title, kept_in_harness });
+                    // Archived, it's cleaned up as Archive in a window cleans one up.
+                    let cleaned_up = if archived { crate::actions::clean_up_archived(engine, &s, &who) } else { None };
+                    changed.push(ArchivedSession { key, title, kept_in_harness, cleaned_up });
                 }
                 Err(e) => kept.push(KeptSession { key, title, why: words(e) }),
             }

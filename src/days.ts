@@ -20,7 +20,7 @@ function daysBack(now: number, n: number): number {
 }
 
 /** Where the Last 7 days heading starts: local midnight six days before today. What's after it is
- *  this week's, the Archived list's Recently done among it (boardLists.ts `recentlyDone`). */
+ *  this week's. */
 export function weekStart(now: number): number {
   return daysBack(now, 6);
 }

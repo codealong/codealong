@@ -40,7 +40,8 @@ use prompts::*;
 use session::*;
 
 pub use device::{image_from, picture_from};
-pub use done::end_after_turn;
+pub use done::{clean_up_archived, end_after_turn};
+pub(crate) use done::done_after_close;
 pub(crate) use lifecycle::{archive_moved, ensure_fork_not_blocked, hand_over, hand_over_leg, labels_follow};
 pub(crate) use prompts::{sender_of, sent_after};
 #[cfg(test)]
@@ -843,7 +844,7 @@ pub fn local(engine: &Handle, from: &From, name: &str, key: &str, params: impl S
 /// with `make_own`.
 pub(crate) fn retire_session(engine: &Handle, key: &str) -> Result<(), String> {
     let params = Value::Null;
-    done::finish(engine, &Call { key, params: &params, from: &From::Here }, key, true, done::Helpers::Leave, None).map(|_| ())
+    done::finish(engine, &Call { key, params: &params, from: &From::Here }, key, done::Leave::Done, true, done::Helpers::Leave, None).map(|_| ())
 }
 
 /// The requests that hand over what a session said: its conversation, what it waits on, what it

@@ -377,6 +377,18 @@ fn sessions(c: &Cast) -> Vec<Session> {
         },
         Session { origin: Some(SessionOrigin { key: claude("invoice-export"), how: OriginHow::Fork }), insight: Some(SessionInsight { finished: Some(0.92), landing: Some("pushed".into()), ..Default::default() }), ..said(c.session("claude2", "invoice-totals", INVOICES, "Fix the rounding in invoice totals", Status::Unread, 55, 44), "All done here.") },
         Session { archived: true, ..stopped(said(c.session("claude", "invoice-spike", INVOICES, "Try a PDF export", Status::Idle, 900, 880), "A PDF export needs a headless browser; left it out.")) },
+        // Two marked done, so Done: one an hour ago, its worktree kept three days, and one a week
+        // ago whose worktree stays past them while its pull request is open (board/done.rs).
+        Session {
+            archived: true,
+            done: Some(DoneKept { at: c.ago(60), until: c.ago(60) + 3 * 24 * 60 * MIN, ..Default::default() }),
+            ..stopped(said(c.session("claude2", "invoice-dates", INVOICES, "Show due dates on invoices", Status::Idle, 75, 62), "Due dates show under each total, in the customer's format."))
+        },
+        Session {
+            archived: true,
+            done: Some(DoneKept { at: c.ago(7 * 24 * 60), until: c.ago(4 * 24 * 60), waits: true, held: Some("its pull request is open".into()) }),
+            ..stopped(said(c.session("claude", "invoice-notes", INVOICES, "Let customers add a note to an invoice", Status::Idle, 7 * 24 * 60 + 20, 7 * 24 * 60 + 2), "Notes save with the invoice; the PR waits on review."))
+        },
         // A PR in each state it can be in, each with the session that made it.
         Session {
             chrome: Some(ChromeTabs { tabs: vec![412, 413], open: true, url: "http://localhost:5173/welcome".into(), title: "Welcome to Northwind".into(), profile: Some("Work".into()), profile_dir: Some("Profile 1".into()), at: c.ago(300) }),

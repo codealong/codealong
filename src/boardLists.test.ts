@@ -24,7 +24,7 @@ import {
   projectOfCard,
   laneInQuery,
   placeHelpers,
-  recentAllLoaded,
+  doneAllLoaded,
   revealing,
   toggleShown,
   sessionItemOf,
@@ -77,14 +77,14 @@ import {
 import { canvasLabelOptions, cardMatches, columnShown, kanbanColumns, kanbanOf, kanbanSessionCards } from './boardKanban';
 import { entitiesOf } from './canvas/model';
 import { needsOn } from './devices';
-import { bayOf, doneThisWeek, runsShownKey, selfShownKey, sessionHomes, unattended } from './lanes';
+import { bayOf, isDone, runsShownKey, selfShownKey, sessionHomes, unattended } from './lanes';
 import { ALL_PROJECTS } from './quick';
 import { blankSchedule } from './schedules';
 import { todoItem, type TodoItem } from './todos';
 import * as fx from './testing/fixtures';
 import { prSections } from './ui/PrsView';
 import type { Board, HarnessSchedule, Label, Lane, Pr, PrItem, ProjectSummary, ScheduleItem, Session, SideGlance, TextHit, Todo } from './types';
-import { familiesOf, groupHeadRows, groupSessions, helpersUnder, recentlyDone, sessionSections, type SessionItem } from './ui/SessionsView';
+import { doneApart, familiesOf, groupHeadRows, groupSessions, helpersUnder, sessionSections, type SessionItem } from './ui/SessionsView';
 import { GROUP_SHOWN, groupsOf, type GroupOptions } from './groups';
 
 const NOW = fx.NOW;
@@ -465,25 +465,35 @@ describe('the Sessions view’s lists', () => {
     expect(archivedIn([a, b], ALL_PROJECTS).map((r) => r.key)).toEqual(['/r/b::claude:claude:gone2', '/r/a::claude:claude:gone']);
   });
 
-  it('splits the archived sessions active this week from the rest, keeping their order', () => {
+  it('splits the Done sessions from the Archived ones, keeping their order', () => {
     const now = new Date(2026, 9, 14, 12).getTime();
-    const at = (key: string, t: number): SessionItem => ({ kind: 'agent', key, lane: lane('/r/a'), session: session(key, { archived: true, lastActivity: t }) });
-    const rows = [at('today', now - 3_600_000), at('monday', new Date(2026, 9, 8, 0, 1).getTime()), at('last week', new Date(2026, 9, 7, 23, 59).getTime()), at('august', new Date(2026, 7, 2).getTime())];
-    const { recent, earlier } = recentlyDone(rows, now);
-    expect([recent.map((r) => r.key), earlier.map((r) => r.key)]).toEqual([
-      ['today', 'monday'],
-      ['last week', 'august'],
+    const at = (key: string, t: number, done?: Session['done']): SessionItem => ({ kind: 'agent', key, lane: lane('/r/a'), session: session(key, { archived: true, lastActivity: t, done }) });
+    const kept = (at: number, over: Partial<NonNullable<Session['done']>> = {}) => ({ at, until: at + 3 * DAY, ...over });
+    const rows = [
+      // Marked done an hour ago: Done for its three days.
+      at('today', now - 3_600_000, kept(now - 3_600_000)),
+      // Its days up, but its worktree is kept while its pull request is open: still Done.
+      at('held', now - 5 * DAY, kept(now - 5 * DAY, { waits: true, held: 'its pull request is open' })),
+      // Archived an hour ago, with nothing kept: Archived at once, however recent.
+      at('archived', now - 3_600_000),
+      // Its days up and its worktree gone: Archived.
+      at('swept', now - 4 * DAY, kept(now - 4 * DAY)),
+    ];
+    const { done, archived } = doneApart(rows, now);
+    expect([done.map((r) => r.key), archived.map((r) => r.key)]).toEqual([
+      ['today', 'held'],
+      ['archived', 'swept'],
     ]);
-    // Only an archived session is done: one still listed isn't, however recent.
-    expect(doneThisWeek({ lastActivity: now, archived: false }, now)).toBe(false);
-    // Every one of this week's has loaded once none is left, or a page reached an older one.
-    expect(recentAllLoaded(rows.slice(0, 2), true, now)).toBe(false);
-    expect(recentAllLoaded(rows.slice(0, 3), true, now)).toBe(true);
-    expect(recentAllLoaded(rows.slice(0, 2), false, now)).toBe(true);
-    // Open, Archived lists them all; shut, a search lists the Recently done it finds, and no search none.
+    // Only an archived session is Done: one taken out of the archive isn't, whatever it kept.
+    expect(isDone({ archived: false, done: kept(now) }, now)).toBe(false);
+    // Every Done one has loaded once none is left, or a page reached an Archived one.
+    expect(doneAllLoaded(rows.slice(0, 2), true, now)).toBe(false);
+    expect(doneAllLoaded(rows.slice(0, 3), true, now)).toBe(true);
+    expect(doneAllLoaded(rows.slice(0, 2), false, now)).toBe(true);
+    // Open, Done & Archived lists them all; shut, a search lists the Done it finds, and no search none.
     expect(archivedListed(rows, true, false, now)).toBe(rows);
     expect(archivedListed(rows, true, true, now)).toBe(rows);
-    expect(archivedListed(rows, false, true, now).map((r) => r.key)).toEqual(['today', 'monday']);
+    expect(archivedListed(rows, false, true, now).map((r) => r.key)).toEqual(['today', 'held']);
     expect(archivedListed(rows, false, false, now)).toEqual([]);
   });
 

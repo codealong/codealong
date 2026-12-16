@@ -87,8 +87,8 @@
       return on('Queue C').then(function () { return wait(50); });
     })
     .then(function () {
-      var archived = calls('archive_session')[0];
-      check('⌃⌘A archives and goes on', title() === 'Queue C' && !!archived && archived.key === picked[1].key && archived.archived === true, title());
+      var archived = archives()[0];
+      check('⌃⌘A archives and goes on', title() === 'Queue C' && !!archived && archived.key === picked[1].key, title());
       check('and says so', /Queue B: archived\./.test(strip()), strip());
       check('with the cursor in its box', document.activeElement === box());
       chord('w', 'KeyW');
@@ -131,8 +131,14 @@
       return wait(400);
     })
     .then(function () {
-      var archived = calls('archive_session');
-      check('archiving one that didn’t wait on you is no step through the queue', archived.length === 2 && archived[1].key === picked[5].key && !/archived\./.test(strip()), title() + ' / ' + strip());
+      // At work, it's held as Mark as done holds it, and archived when asked again.
+      check('archiving one at work holds it until asked again', archives().length === 1, JSON.stringify(archives()));
+      chord('a', 'KeyA');
+      return wait(400);
+    })
+    .then(function () {
+      var archived = archives();
+      check('archiving one that didn’t wait on you is no step through the queue', archived.length === 2 && archived[1].key === picked[5].key && archived[1].stop === true && !/archived\./.test(strip()), title() + ' / ' + strip());
     })
     .catch(function (e) { check('ran', false, String(e) + ' at ' + title()); })
     .then(done);

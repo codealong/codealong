@@ -338,10 +338,11 @@ calls! {
 
     /// Done with a session: it ends as far as Codealong can end it, and is marked seen and
     /// archived (`actions::done`). `stop` ends work under way too; `end_helpers` and
-    /// `keep_helpers` are what you chose for its helpers whose work isn't over. Returns whether
-    /// it was done, what happened in a sentence, and the time of the board that shows it.
-    fn session_done(c, key: String, stop: bool, end_helpers: Vec<String>, keep_helpers: Vec<String>) -> Result<DoneOutcome, String> {
-        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_DONE, &key, actions::params::Done { stop, end_helpers, keep_helpers, ..Default::default() })?)
+    /// `keep_helpers` are what you chose for its helpers whose work isn't over; `clean_up` is
+    /// Archive's, which removes the worktree made for it now rather than in a few days. Returns
+    /// whether it was done, what happened in a sentence, and the time of the board that shows it.
+    fn session_done(c, key: String, stop: bool, end_helpers: Vec<String>, keep_helpers: Vec<String>, clean_up: bool) -> Result<DoneOutcome, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_DONE, &key, actions::params::Done { stop, end_helpers, keep_helpers, clean_up, ..Default::default() })?)
     }
 
     /// Marks sessions seen, each on the device it's on: its status changes there, and so on every

@@ -1,15 +1,61 @@
-//! Mark as done: a session ends as far as Codealong can end it without ending more than it
-//! (`idle::ending`), is marked seen and archived, and what was made for it (its worktree, its
-//! helpers) goes as `finish` says. The endings it shares with an agent's own `session done me`
-//! (`end_after_turn`) and with a session on another device that won't end it (`done_anyway`).
+//! Mark as done and Archive: a session ends as far as Codealong can end it without ending more
+//! than it (`idle::ending`), is marked seen and archived, and what was made for it (its worktree,
+//! its helpers) goes as `finish` says. The two differ only in when the worktree made for it goes
+//! (`Leave`): Mark as done keeps it a while, so the session is Done and can come back whole;
+//! Archive removes it now, so the session is Archived at once (board/done.rs). The endings they
+//! share with an agent's own `session done me` (`end_after_turn`) and with a session on another
+//! device that won't end it (`done_anyway`).
 
 use super::*;
 
+/// How a session leaves your lists (`finish`): what becomes of what was made for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Leave {
+    /// Mark as done: the worktree made for it stays `[sessions] keep_done_worktrees` days, to go
+    /// later where nothing in it would be lost (worktree_sweep.rs), and the session is Done until
+    /// it has (`ArchivedSession::done`), then Archived.
+    Done,
+    /// Archive: the worktree made for it goes now, where nothing in it would be lost, as Clean up
+    /// worktree… does, and the session is Archived at once.
+    Archive,
+}
+
+impl Leave {
+    /// What a window or another device asked for (`params::Done::clean_up`).
+    fn asked(p: &params::Done) -> Leave {
+        if p.clean_up { Leave::Archive } else { Leave::Done }
+    }
+
+    /// Whether the worktree made for it stays a while rather than going now: with
+    /// `[sessions] keep_done_worktrees = 0` Mark as done removes it at once, as Archive does.
+    fn keeps(self, cfg: &config::Config) -> bool {
+        self == Leave::Done && cfg.sessions.keep_done_worktrees > 0
+    }
+
+    /// Notes sessions it has just archived as done, where it keeps what was made for them: the
+    /// time of the board that shows it.
+    fn archived(self, engine: &Handle, keys: Vec<String>) -> Option<i64> {
+        match self {
+            Leave::Done => engine.mark_done(keys),
+            Leave::Archive => None,
+        }
+    }
+
+    /// How dismissed.rs notes it.
+    fn what(self) -> crate::dismissed::What {
+        match self {
+            Leave::Done => crate::dismissed::What::Done,
+            Leave::Archive => crate::dismissed::What::Archive,
+        }
+    }
+}
+
 /// Done with it, from its menu, its key or the strip: it ends as far as Codealong can end it
 /// without ending more than it (`idle::ending`), and is marked seen and archived, so it leaves
-/// every list but Archived. The worktree made for it stays a few days, to go later where nothing
-/// in it would be lost (worktree_sweep.rs), or with `[sessions] keep_done_worktrees = 0` goes now:
-/// one its harness made it exits from by its harness's own exit, which cleans that up. Work under way holds it unless `stop` ends that too: then nothing is
+/// every list but Done & Archived. The worktree made for it stays a few days, to go later where
+/// nothing in it would be lost (worktree_sweep.rs), or with `clean_up` (Archive), or `[sessions]
+/// keep_done_worktrees = 0`, goes now (`Leave`): one its harness made it exits from by its
+/// harness's own exit, which cleans that up. Work under way holds it unless `stop` ends that too: then nothing is
 /// done, and the answer's `done` is false, with what's under way. Its helpers go with it, but
 /// for those whose work isn't over that you didn't choose to end (`finish_helpers`). Says what
 /// happened, with the time of the board that shows it, as `archive` does. From the command it
@@ -20,7 +66,7 @@ pub(super) fn done(engine: &Handle, c: &Call) -> Result<Value, String> {
     if let From::Command(by) = c.from {
         return done_for_agent(engine, c, by.as_deref(), key, p.archive);
     }
-    finish(engine, c, key, p.stop, Helpers::Sort(Chosen { end: &p.end_helpers, keep: &p.keep_helpers }), None)
+    finish(engine, c, key, Leave::asked(&p), p.stop, Helpers::Sort(Chosen { end: &p.end_helpers, keep: &p.keep_helpers }), None)
 }
 
 /// Mark as done from the command (agentdone.rs): its own session is ended once its turn ends and
@@ -44,22 +90,23 @@ pub(super) fn done_for_agent(engine: &Handle, c: &Call, by: Option<&str>, key: &
         }
         Whose::Started => {
             let mine = by.and_then(|k| board.session(k).or_else(|| archived_idx.get(k))).map(|(_, me)| me.title.clone()).unwrap_or_else(|| "A session".into());
-            finish(engine, c, key, false, Helpers::Sort(Chosen::default()), Some(&mine))
+            finish(engine, c, key, Leave::Done, false, Helpers::Sort(Chosen::default()), Some(&mine))
         }
     }
 }
 
-/// Ends `key` as far as `idle::ending` says, marks it seen and archives it (`done`), and handles
-/// its helpers as `helpers` says (`Helpers::Sort` runs `finish_helpers`, while `Helpers::Leave`
+/// Ends `key` as far as `idle::ending` says, marks it seen and archives it (`done`), the worktree
+/// made for it kept or removed as `leave` says, and handles its helpers as `helpers` says
+/// (`Helpers::Sort` runs `finish_helpers`, which `leave` goes for too, while `Helpers::Leave`
 /// keeps them untouched for a bot handoff). `by` names the session that asked for it from the
 /// command, which the message says.
-pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: Helpers, by: Option<&str>) -> Result<Value, String> {
+pub(super) fn finish(engine: &Handle, c: &Call, key: &str, leave: Leave, stop: bool, helpers: Helpers, by: Option<&str>) -> Result<Value, String> {
     let cfg = cfg()?;
     let (board, archived_idx) = engine.snapshot();
     let (s, account) = harness::find_with(&board, &archived_idx, &cfg, key).map_err(words)?;
-    // The worktree made for it stays a few days (worktree_sweep.rs), unless config.toml says to
-    // remove it as it's done.
-    let leaves = cfg.sessions.keep_done_worktrees > 0;
+    // The worktree made for it stays a few days (worktree_sweep.rs), unless it's archived or
+    // config.toml says to remove it as it's done.
+    let leaves = leave.keeps(&cfg);
     // Where helpers you chose to keep (or a bot handoff) may work in its worktree, though one
     // finished its turn as you chose, it's left to them.
     let ends = match crate::idle::ending_in(&board, &archived_idx, s, stop) {
@@ -69,8 +116,8 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: 
     let (exits, stops_turn) = (matches!(ends, crate::idle::Ending::Exit(_)), matches!(ends, crate::idle::Ending::Turn));
     let who = stops::who(&board, c.from);
     // How it stands now, before anything of it is ended (dismissed.rs): noted once it's archived.
-    let leaving = crate::dismissed::leaving(&board, s, crate::dismissed::What::Done, c.from);
-    let Ended { what: ended, note, left_worktree } = end(engine, s, &account, ends, &who, true, leaving.clone());
+    let leaving = crate::dismissed::leaving(&board, s, leave.what(), c.from);
+    let Ended { what: ended, note, left_worktree } = end(engine, s, &account, ends, &who, Some(leave), leaving.clone());
     let left_worktree = left_after(left_worktree, leaves, ended.is_some());
     // Its harness asks first, something Codealong couldn't answer: it stays where you'll see the
     // question, and is archived once it has exited (`end`, `idle::finish_when_ended`). Archived
@@ -78,7 +125,7 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: 
     // question up, or the session, where it was called off as Codealong waited. Its helpers'
     // work is done either way.
     if exits && crate::idle::exit_noted(key) {
-        let helped = helpers.apply(engine, &cfg, key, &who);
+        let helped = helpers.apply(engine, &cfg, key, leave, &who);
         let message = [note, helped.said].into_iter().flatten().collect::<Vec<_>>().join(" ");
         return to_value(api::Done { done: false, message, noted: true });
     }
@@ -88,19 +135,13 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: 
     let title = s.title.clone();
     engine.mark_seen(vec![key.to_string()]);
     let archived = engine.archive(key, true).map_err(words)?;
+    let marked = leave.archived(engine, vec![key.to_string()]);
     // Left with work undone, it says how it stood, which a list it has left can't.
     let hint = leaving.as_ref().and_then(|l| {
         l.note();
         l.hint()
     });
-    let what = match ended {
-        Some(what) => format!("{what} and it's archived."),
-        None => "it's archived.".to_string(),
-    };
-    let mut message = match by {
-        Some(by) => format!("“{by}” marked “{title}” done: {what}"),
-        None => format!("Done with “{title}”: {what}"),
-    };
+    let mut message = finished_words(leave, &title, ended.as_deref(), by);
     if let Some(note) = &note {
         message = format!("{message} {note}");
     }
@@ -110,12 +151,12 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: 
     }
     // Only once it's archived: a repo's own teardown can take a minute, and the session would
     // come back to the lists meanwhile. Or it's noted to go in a few days.
-    let worktree = worktree_after(engine, &cfg, s, left_worktree);
+    let worktree = worktree_after(engine, &cfg, s, left_worktree, leaves);
     if let Some((words, _)) = &worktree {
         message = format!("{message} {words}");
     }
-    let helped = helpers.apply(engine, &cfg, key, &who);
-    let at = helped.at.or(archived.at);
+    let helped = helpers.apply(engine, &cfg, key, leave, &who);
+    let at = helped.at.or(marked).or(archived.at);
     if let Some(words) = &helped.said {
         message = format!("{message} {words}");
     }
@@ -128,6 +169,22 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: 
     let mut answer = to_value(api::Done { done: true, message, noted })?;
     answer["at"] = shown_at(c, at);
     Ok(answer)
+}
+
+/// What `finish` says it did with `title`: `ended` says what ended it, and `by` the session that
+/// marked it done from the command.
+pub(super) fn finished_words(leave: Leave, title: &str, ended: Option<&str>, by: Option<&str>) -> String {
+    match (leave, ended) {
+        (Leave::Done, ended) => {
+            let what = ended.map_or_else(|| "it's archived.".to_string(), |what| format!("{what} and it's archived."));
+            match by {
+                Some(by) => format!("“{by}” marked “{title}” done: {what}"),
+                None => format!("Done with “{title}”: {what}"),
+            }
+        }
+        (Leave::Archive, Some(what)) => format!("Archived “{title}”: {what}."),
+        (Leave::Archive, None) => format!("Archived “{title}”."),
+    }
 }
 
 /// What became of a session's helpers as it was marked done (`finish_helpers`).
@@ -161,9 +218,9 @@ impl Helpers<'_> {
         }
     }
 
-    fn apply(self, engine: &Handle, cfg: &config::Config, key: &str, who: &str) -> Helped {
+    fn apply(self, engine: &Handle, cfg: &config::Config, key: &str, leave: Leave, who: &str) -> Helped {
         match self {
-            Self::Sort(chosen) => finish_helpers(engine, cfg, key, chosen, who),
+            Self::Sort(chosen) => finish_helpers(engine, cfg, key, leave, chosen, who),
             Self::Leave => Helped::default(),
         }
     }
@@ -192,8 +249,9 @@ pub(super) fn ends_with_it(h: &crate::model::Session, chosen: Chosen) -> bool {
 /// so is one you chose to end whose work couldn't be stopped (an app's thread, a job that didn't
 /// stop), saying why. The windows ask first, naming what you chose (menus.ts `doneHelpers`).
 /// Each is read from the board as it is when its turn comes: ending the one before can take a
-/// while, and one may go back to work meanwhile. `who` marked `key` done.
-pub(super) fn finish_helpers(engine: &Handle, cfg: &config::Config, key: &str, chosen: Chosen, who: &str) -> Helped {
+/// while, and one may go back to work meanwhile. `who` marked `key` done, or archived it, and its
+/// helpers' worktrees go as `leave` says for its own.
+pub(super) fn finish_helpers(engine: &Handle, cfg: &config::Config, key: &str, leave: Leave, chosen: Chosen, who: &str) -> Helped {
     let (mut done, mut left, mut at) = (0, 0, None);
     // Kept as yours, and why for those you chose to end that couldn't be.
     let (mut kept, mut why_kept) = (Vec::new(), Vec::new());
@@ -215,12 +273,12 @@ pub(super) fn finish_helpers(engine: &Handle, cfg: &config::Config, key: &str, c
             let unfinished = h.unfinished();
             // Its worktree stays a while as its session's does: one it shares with its session
             // most of all, which would go at once with it otherwise.
-            let leaves = cfg.sessions.keep_done_worktrees > 0;
+            let leaves = leave.keeps(cfg);
             match crate::idle::ending_in(&board, &archived_idx, h, unfinished) {
                 Ok(ends) => {
                     let ends = hang_up_instead(ends, leaves);
                     let exits = matches!(ends, crate::idle::Ending::Exit(_));
-                    let Ended { what: ended, note, left_worktree } = end(engine, h, &account, ends, who, true, None);
+                    let Ended { what: ended, note, left_worktree } = end(engine, h, &account, ends, who, Some(leave), None);
                     let left_worktree = left_after(left_worktree, leaves, ended.is_some());
                     // What didn't go for one whose work was over is left unsaid: it's archived
                     // either way, and its own panel says how it stands. Work that goes on isn't:
@@ -244,7 +302,7 @@ pub(super) fn finish_helpers(engine: &Handle, cfg: &config::Config, key: &str, c
                         Ok(shown) => {
                             engine.mark_seen(vec![helper.clone()]);
                             done += 1;
-                            at = shown.at.or(at);
+                            at = leave.archived(engine, vec![helper.clone()]).or(shown.at).or(at);
                             if let Some(kept) = shown.kept {
                                 still_listed.push(format!("“{}” is archived in Codealong only. {kept}", h.title));
                             }
@@ -252,7 +310,7 @@ pub(super) fn finish_helpers(engine: &Handle, cfg: &config::Config, key: &str, c
                             // Its worktree goes once it's archived, or is noted to go later, as a
                             // session's is; one that stays, or didn't all go, is said, as it is for
                             // the session.
-                            if let Some((words, true)) = worktree_after(engine, cfg, h, left_worktree) {
+                            if let Some((words, true)) = worktree_after(engine, cfg, h, left_worktree, leaves) {
                                 worktrees_kept.push(format!("“{}”: {words}", h.title));
                             }
                         }
@@ -325,9 +383,9 @@ impl Ended {
 /// Ends a session as `ends` says: what ended, and what's worth saying besides (why nothing did,
 /// or what didn't go). `who` asked, for stops.log: closing its terminal, stopping its job or
 /// stopping its turn while work is under way is a stop (`stopping`). `archive`: what ends it
-/// archives it, which an exit its harness asks about first does once its process has ended
-/// (`idle::finish_when_ended`), noting then how it stood when it was asked (`leaving`).
-pub(super) fn end(engine: &Handle, s: &crate::model::Session, account: &config::AccountCfg, ends: crate::idle::Ending, who: &str, archive: bool, leaving: Option<crate::dismissed::Leaving>) -> Ended {
+/// archives it as it says, which an exit its harness asks about first does once its process has
+/// ended (`idle::finish_when_ended`), noting then how it stood when it was asked (`leaving`).
+pub(super) fn end(engine: &Handle, s: &crate::model::Session, account: &config::AccountCfg, ends: crate::idle::Ending, who: &str, archive: Option<Leave>, leaving: Option<crate::dismissed::Leaving>) -> Ended {
     use crate::idle::{Ending, Exited};
     let ctx = harness::Ctx { account };
     let adapter = harness::adapter(s.harness);
@@ -370,10 +428,13 @@ pub(super) fn end(engine: &Handle, s: &crate::model::Session, account: &config::
                         // One whose tab didn't close stays where you'll see it, as an agent's
                         // `session done me` leaves one (`end_after_turn`); one that wasn't
                         // archived stays in its list, which says as much.
-                        if archive && closed.is_ok() {
+                        if let (Some(leave), Ok(())) = (archive, &closed) {
                             engine.mark_seen(vec![key.clone()]);
-                            if let (Ok(_), Some(leaving)) = (engine.archive(&key, true), &leaving) {
-                                leaving.note();
+                            if engine.archive(&key, true).is_ok() {
+                                leave.archived(&engine, vec![key.clone()]);
+                                if let Some(leaving) = &leaving {
+                                    leaving.note();
+                                }
                             }
                         }
                     });
@@ -426,15 +487,15 @@ pub fn end_after_turn(engine: &Handle, key: &str, archive: bool) -> Result<Strin
     let (s, account) = harness::find_with(&board, &archived_idx, &cfg, key).map_err(words)?;
     // As Mark as done: the worktree made for it stays a few days, which its harness's own exit would
     // remove at once when clean, so it hangs up instead.
-    let leaves = cfg.sessions.keep_done_worktrees > 0;
+    let leaves = Leave::Done.keeps(&cfg);
     let ends = hang_up_instead(crate::idle::ending_in(&board, &archived_idx, s, false)?, leaves);
     let can_end = !matches!(ends, crate::idle::Ending::Nothing(_));
     // Its own agent asked, and a turn that has ended has nothing to stop.
     let who = "its own agent, with the codealong command";
     let leaving = crate::dismissed::leaving(&board, s, crate::dismissed::What::Done, &From::Command(Some(key.to_string())));
-    let Ended { what: ended, note, left_worktree } = end(engine, s, &account, ends, who, archive, leaving.clone());
+    let Ended { what: ended, note, left_worktree } = end(engine, s, &account, ends, who, archive.then_some(Leave::Done), leaving.clone());
     let left_worktree = left_after(left_worktree, leaves, ended.is_some());
-    let worktree = worktree_after(engine, &cfg, s, left_worktree);
+    let worktree = worktree_after(engine, &cfg, s, left_worktree, leaves);
     let went_wrong = (can_end && note.is_some()) || worktree.as_ref().is_some_and(|(_, partly)| *partly);
     let mut said: Vec<String> = [ended.map(|e| format!("“{}”: {e}.", s.title)), note, worktree.map(|(words, _)| words)].into_iter().flatten().collect();
     if archive && went_wrong {
@@ -446,15 +507,43 @@ pub fn end_after_turn(engine: &Handle, key: &str, archive: bool) -> Result<Strin
             return Ok(said.join(" "));
         }
         engine.mark_seen(vec![key.to_string()]);
+        Leave::Done.archived(engine, vec![key.to_string()]);
         if let Some(leaving) = &leaving {
             leaving.note();
         }
         said.push("It's marked seen and archived, as its user asked.".into());
-        if let Some(helped) = finish_helpers(engine, &cfg, key, Chosen::default(), who).said {
+        if let Some(helped) = finish_helpers(engine, &cfg, key, Leave::Done, Chosen::default(), who).said {
             said.push(helped);
         }
     }
     Ok(said.join(" "))
+}
+
+/// Archive from the `codealong` command (agentdone.rs `archive_batch`), for `s` as it was before
+/// its batch was archived: it ends as Archive from a window ends it (`finish`), its terminal closed
+/// or its job stopped, and the worktree made for it goes now where nothing in it would be lost. The
+/// command archives only sessions with no work under way, so nothing it ends is cut short. `who`
+/// asked, for stops.log. What's worth saying of it, if anything, to follow its title and a colon.
+pub fn clean_up_archived(engine: &Handle, s: &crate::model::Session, who: &str) -> Option<String> {
+    let cfg = cfg().ok()?;
+    let account = harness::account_of(&cfg, s)?;
+    let (board, archived_idx) = engine.snapshot();
+    let ends = crate::idle::ending_in(&board, &archived_idx, s, false).ok()?;
+    let Ended { what, note, left_worktree } = end(engine, s, &account, ends, who, None, None);
+    let worktree = own_worktree_after(engine, &cfg, s, left_after(left_worktree, false, what.is_some()));
+    let said: Vec<String> = [what.map(|w| format!("{w}.")), note, worktree.map(|(words, _)| words)].into_iter().flatten().collect();
+    (!said.is_empty()).then(|| said.join(" "))
+}
+
+/// Sessions something else ended and archived as Mark as done would (`sessions close-idle
+/// --archive`, idle.rs `close_on`), noted as done: the worktree made for each one that `ended`
+/// names is left to go in a few days, as Mark as done leaves it, and they're Done until it has.
+pub(crate) fn done_after_close(engine: &Handle, cfg: &config::Config, archived: &[crate::model::Session], ended: &[String]) {
+    let keeps = Leave::Done.keeps(cfg);
+    for s in archived {
+        worktree_after(engine, cfg, s, ended.contains(&s.key), keeps);
+    }
+    Leave::Done.archived(engine, archived.iter().map(|s| s.key.clone()).collect());
 }
 
 /// How Mark as done ends a session when its harness's own exit would remove the worktree it made
@@ -475,11 +564,11 @@ pub(super) fn left_after(left: bool, leaves: bool, ended: bool) -> bool {
     left || (leaves && ended)
 }
 
-/// What becomes of the worktree made for `s`, which Mark as done ended (`left`, as `left_after`
-/// has it): noted to go in a few days (`[sessions] keep_done_worktrees`), or removed now where
-/// that's 0. What to say of it, and whether that's worth saying.
-fn worktree_after(engine: &Handle, cfg: &config::Config, s: &crate::model::Session, left: bool) -> Option<(String, bool)> {
-    match cfg.sessions.keep_done_worktrees > 0 {
+/// What becomes of the worktree made for `s`, which Mark as done or Archive ended (`left`, as
+/// `left_after` has it): noted to go in a few days where it `keeps` (`Leave::keeps`), or removed
+/// now. What to say of it, and whether that's worth saying.
+fn worktree_after(engine: &Handle, cfg: &config::Config, s: &crate::model::Session, left: bool, keeps: bool) -> Option<(String, bool)> {
+    match keeps {
         true => crate::worktree_sweep::leave_after(engine, cfg, s, left),
         false => own_worktree_after(engine, cfg, s, left),
     }
@@ -531,4 +620,30 @@ pub(super) fn done_anyway(engine: &Handle, peers: &Peers, device: &str, own: &st
     let why = if unknown_done { format!("Codealong there is from before it could be asked to close it: update it on {mac}.") } else { why.to_string() };
     let message = format!("Done with “{title}”: it's archived, but still open on {mac}. {why}");
     to_value(api::Done { done: true, message, noted: true })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archive_cleans_up_at_once_where_mark_as_done_keeps_a_while() {
+        let three: config::Config = toml::from_str("").unwrap();
+        let none: config::Config = toml::from_str("[sessions]\nkeep_done_worktrees = 0\n").unwrap();
+        assert!(Leave::Done.keeps(&three));
+        assert!(!Leave::Done.keeps(&none), "kept no days, Mark as done cleans up at once too");
+        assert!(!Leave::Archive.keeps(&three));
+        // A window's Archive asks for it; an older build's request, or the command's, is Mark as done.
+        assert_eq!(Leave::asked(&params::Done { clean_up: true, ..Default::default() }), Leave::Archive);
+        assert_eq!(Leave::asked(&params::Done::default()), Leave::Done);
+        assert_eq!(Leave::asked(&serde_json::from_value(json!({ "key": "k", "stop": false, "cleanUp": true })).unwrap()), Leave::Archive);
+    }
+
+    #[test]
+    fn what_finishing_says_names_done_or_archived() {
+        assert_eq!(finished_words(Leave::Done, "Fix", Some("its terminal is closed"), None), "Done with “Fix”: its terminal is closed and it's archived.");
+        assert_eq!(finished_words(Leave::Done, "Fix", None, Some("Lead")), "“Lead” marked “Fix” done: it's archived.");
+        assert_eq!(finished_words(Leave::Archive, "Fix", Some("its terminal is closed"), None), "Archived “Fix”: its terminal is closed.");
+        assert_eq!(finished_words(Leave::Archive, "Fix", None, None), "Archived “Fix”.");
+    }
 }

@@ -3223,8 +3223,8 @@ mod tests {
         let batch_answer = serde_json::to_value(crate::agentdone::ArchiveOutcome {
             archived: true,
             changed: vec![
-                crate::agentdone::ArchivedSession { key: "claude:a:child".into(), title: "Word OK response".into(), kept_in_harness: None },
-                crate::agentdone::ArchivedSession { key: "claude:a:other".into(), title: "Other".into(), kept_in_harness: None },
+                crate::agentdone::ArchivedSession { key: "claude:a:child".into(), title: "Word OK response".into(), kept_in_harness: None, cleaned_up: None },
+                crate::agentdone::ArchivedSession { key: "claude:a:other".into(), title: "Other".into(), kept_in_harness: None, cleaned_up: None },
             ],
             already: vec![],
             kept: vec![],

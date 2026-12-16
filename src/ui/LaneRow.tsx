@@ -11,7 +11,7 @@ import { DeviceBadge } from './DeviceBadge';
 import { looseEqual, memoRow } from './memoRow';
 import { useContext, type CSSProperties, type ReactNode } from 'react';
 import { absolute, ago, agoPhrase, duration, elapsedShort, middleTruncate, untilShort } from '../format';
-import { branchLabel, doneThisWeek, foldWords, helperLine, listedStatus, raisedBy, rowPrsOf, sideTitle, snoozedApart, startedOf, waitingHelpersWords, waitingOnHelpers, workingSince, worktreeName, type Fold, type Placed } from '../lanes';
+import { branchLabel, foldWords, helperLine, isDone, listedStatus, raisedBy, rowPrsOf, sideTitle, snoozedApart, startedOf, waitingHelpersWords, waitingOnHelpers, workingSince, worktreeName, type Fold, type Placed } from '../lanes';
 import { startingState, startingTitle } from '../lineage';
 import type { TreeLine } from '../treeLines';
 import { hasActiveHelpers, hasActiveRuns, hasActiveSides, stripWorkingFor } from '../rowSignal';
@@ -393,6 +393,7 @@ function SessionLines({ s, now, stripFor = false, device, where, end, todos, onS
           <SidesChip sides={sides} shown={sidesShown} unread={!!s.sideAnswer} onToggle={onToggleSides} actions={sideActions} now={now} />
           <RaisedChip raised={s.raised} />
           <SnoozeChip until={s.snoozedUntil} now={now} forRoom={s.snoozedForRoom} />
+          <DoneChip s={s} now={now} />
           {!s.orchestrator && !s.bot && <QuietChip quiet={s.quiet} />}
           <Listens sessionKey={s.key} />
           <AgentSeenChip seen={s.agentSeen} />
@@ -509,6 +510,26 @@ export function SnoozeChip({ until, now, away = 'off the floating bar', forRoom 
     <Chip className="ca-snoozechip" title={title}>
       <Icon name="zzz" size={12} />
       {forRoom ? 'Room' : untilShort(until, now)}
+    </Chip>
+  );
+}
+
+/** A Done session's chip (lanes.ts `isDone`): how long what was made for it is kept, as short as
+ *  the age beside it, with until when in its tooltip; past that, why its worktree is still kept.
+ *  None once it's Archived, with nothing of it kept. */
+export function DoneChip({ s, now }: { s: Pick<Session, 'done' | 'archived'>; now: number }) {
+  if (!s.done || !isDone(s, now)) return null;
+  const { until, held } = s.done;
+  const within = now < until;
+  const title = within
+    ? `Done: what was made for it is kept until ${untilWords(until, now)}, so it can come back as it was. Then it’s cleaned up and archived`
+    : held
+      ? `Done: its worktree is kept (${held}). It’s cleaned up and archived once nothing keeps it`
+      : 'Done: its worktree goes at the next cleanup, unless something in it would be lost';
+  return (
+    <Chip className="ca-donechip" title={title}>
+      <Icon name="hourglass" size={12} />
+      {within ? untilShort(until, now) : 'Kept'}
     </Chip>
   );
 }
@@ -792,7 +813,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
       {/* One line leaves the account out: the status says it when pointed at. */}
       <div className="ca-seg ca-seg-glyph" title={oneLine ? `${waitingOnHelpers(s) ? waitingHelpersWords(s.waitingHelpers!) : STATUS_WORD[s.status]} · ${s.account}` : undefined}>
         <TreeLines tree={tree} />
-        <SessionGlyph s={s} recent={doneThisWeek(s, now)} />
+        <SessionGlyph s={s} done={isDone(s, now)} />
       </div>
       {oneLine ? (
         <div className="ca-seg ca-seg-main">
@@ -808,6 +829,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
               <SidesChip sides={sides} shown={sidesShown} unread={!!s.sideAnswer} onToggle={onToggleSides} actions={sideActions} now={now} />
               <RaisedChip raised={s.raised} />
               <SnoozeChip until={s.snoozedUntil} now={now} forRoom={s.snoozedForRoom} />
+              <DoneChip s={s} now={now} />
               {!s.orchestrator && !s.bot && <QuietChip quiet={s.quiet} />}
               <Listens sessionKey={s.key} />
               <AgentSeenChip seen={s.agentSeen} />

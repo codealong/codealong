@@ -538,6 +538,37 @@ impl Engine {
         sessions
     }
 
+    /// What Mark as done keeps of each session archived by it (`board::apply_done`): when it was
+    /// marked done, its days, and whether the worktree made for it waits to go. Only Mark as done
+    /// leaves a worktree to the sweep, so one marked done before its archive said so is too.
+    pub(super) fn with_done(&self, mut sessions: Vec<Session>) -> Vec<Session> {
+        let wait_ms = crate::worktree_sweep::wait_ms(&self.cfg);
+        for s in sessions.iter_mut().filter(|s| s.archived) {
+            let waiting = self.done_waiting.get(&s.key).map(Option::as_deref);
+            let done_at = self.seen.done_at(&s.key).or_else(|| waiting.and(self.seen.archived_at(&s.key)));
+            board::apply_done(s, done_at, wait_ms, waiting);
+        }
+        sessions
+    }
+
+    /// Sessions just archived by Mark as done (`Msg::MarkDone`): noted so with their archive, and
+    /// shown at once; the reply is the time of the board that does.
+    pub(super) fn on_mark_done(&mut self, keys: &[String], reply: std::sync::mpsc::Sender<i64>) {
+        if self.seen.mark_done(keys) {
+            self.save_state();
+        }
+        self.publish_for("done");
+        let _ = reply.send(self.published_at());
+    }
+
+    /// What the sweep says waits of done sessions' worktrees (`Msg::DoneWaiting`).
+    pub(super) fn on_done_waiting(&mut self, waiting: crate::worktree_sweep::Waiting) {
+        if waiting != self.done_waiting {
+            self.done_waiting = waiting;
+            self.mark_dirty("done worktrees");
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn build_sessions(&self, now: i64) -> Vec<Session> {
         self.build_sessions_with_wakes(now, &mut crate::acp::OverlayWakes::default())
@@ -628,6 +659,7 @@ impl Engine {
         let sessions = self.with_stalled_turns(sessions, now);
         let sessions = self.with_suggestions(sessions);
         let sessions = self.with_snoozes(sessions, sides, listenings, now);
+        let sessions = self.with_done(sessions);
         let sessions = self.with_limits(sessions, usage, now);
         let sessions = self.with_connections(sessions, now);
         let sessions = self.with_sign_ins(sessions, now);

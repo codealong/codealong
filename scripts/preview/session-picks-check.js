@@ -64,6 +64,8 @@
   };
 
   var row = function (i) { return document.getElementById('row-' + picked[i].lane + '::' + picked[i].key); };
+  // What Mark as done asked for, not Archive (`archives()`, which goes by the same command).
+  var doneAsked = function () { return sent('session_done').filter(function (a) { return !a.cleanUp; }); };
   // The sessions as the list has them now (marking seen moves them), by letter.
   var order = function () {
     return all('.ca-sessionlist [role=option]').map(function (el) {
@@ -184,9 +186,9 @@
       return wait(150).then(function () { return { o: o, run: run }; });
     })
     .then(function (was) {
-      var asked = sent('archive_session');
+      var asked = archives();
       var after = was.o.slice(was.o.indexOf(was.run) + 3)[0] || '';
-      check('⌃⌘A archives all of them', asked.length === 3 && asked.every(function (a) { return a.archived === true; }), JSON.stringify(asked));
+      check('⌃⌘A archives all of them, ended as Mark as done ends them', asked.length === 3, JSON.stringify(sent('session_done')));
       check('they leave the list at once', was.run.split('').every(function (l) { return !listed('ABCDE'.indexOf(l)); }), order());
       check('the pick goes, and the row after them is selected', !pickPanel() && selectedRows() === after, selectedRows() + ', not ' + after);
       check('one toast says so, with Undo', /Archived 3 sessions\./.test(toast()) && /Undo/.test(toast()), toast());
@@ -211,10 +213,10 @@
       var done = hotkey('Done');
       check('Done takes both, with its key', !!done && /^Done⇧⌘E$/.test(done.textContent), done ? done.textContent : 'none');
       done.click();
-      return until(function () { return sent('session_done').length >= 2; }, 3000, 'both asked').then(function () { return wait(150).then(function () { return two; }); });
+      return until(function () { return doneAsked().length >= 2; }, 3000, 'both asked').then(function () { return wait(150).then(function () { return two; }); });
     })
     .then(function (two) {
-      var asked = sent('session_done').map(function (a) { return a.key; });
+      var asked = doneAsked().map(function (a) { return a.key; });
       var at = two.split('').map(function (l) { return 'ABCDE'.indexOf(l); });
       check('Done asks the engine about each, in the list’s order', JSON.stringify(asked) === JSON.stringify(at.map(function (i) { return picked[i].key; })), JSON.stringify(asked));
       check('they leave the list', !listed(at[0]) && !listed(at[1]), order());

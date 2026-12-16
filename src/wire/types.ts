@@ -2438,6 +2438,24 @@ free: number, size: number,
  */
 level: LoadLevel, };
 
+export type DoneKept = { 
+/**
+ * When it was marked done.
+ */
+at: number, 
+/**
+ * When what's kept of it is due to go.
+ */
+until: number, 
+/**
+ * The worktree made for it hasn't gone yet: it's due, or kept past its days (`held`).
+ */
+waits?: boolean, 
+/**
+ * Why the sweep keeps that worktree, as it last found: "its pull request is open".
+ */
+held?: string, };
+
 export type DoneOutcome = { 
 /**
  * The time of the board that shows it archived here; none when nothing moved yet or the
@@ -5926,6 +5944,11 @@ branch: string | null,
  * lane and left out of the lane's status.
  */
 archived: boolean, 
+/**
+ * What Mark as done keeps of it a while, so it can come back whole: it's Done until that's
+ * gone, then Archived (engine board/done.rs `is_done`). None for one you only archived.
+ */
+done?: DoneKept, 
 /**
  * A background job has no terminal tab; this opens it in a new one (`claude attach <job>`).
  */

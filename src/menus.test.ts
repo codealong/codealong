@@ -978,13 +978,28 @@ describe('several sessions picked together', () => {
     expect(left).toHaveLength(1);
   });
 
-  it('archives the ones not archived yet, and says they left', () => {
+  it('archives the ones not archived yet, ended as Mark as done ends them and cleaned up at once, and says they left', async () => {
+    const ask = vi.mocked(doneAhead);
+    ask.mockReset();
+    ask.mockResolvedValue({ done: true, message: 'Archived.', at: 5 });
     const archived: [string[], boolean][] = [];
     const left: [string, string[]][] = [];
-    const can: SessionsCan = { report, archive: (keys, on) => archived.push([keys, on]), left: (done, keys) => left.push([done, keys]) };
+    const undone: [string[], string][] = [];
+    const can: SessionsCan = { report, archive: (keys, on) => archived.push([keys, on]), left: (done, keys) => left.push([done, keys]), undoDone: (keys, m) => undone.push([keys, m]) };
     sessionsActions([a, b, c], can).archive?.run();
-    expect(archived).toEqual([[['claude:c:1', 'claude:c:2'], true]]);
+    await settled();
+    // Each is asked with `cleanUp`: Archived, not Done. The window's own archive is only for Unarchive.
+    expect(ask.mock.calls.map(([key, stop, , , cleanUp]) => [key, stop, cleanUp])).toEqual([
+      ['claude:c:1', false, true],
+      ['claude:c:2', false, true],
+    ]);
+    expect(archived).toEqual([]);
     expect(left).toEqual([['archived', ['claude:c:1', 'claude:c:2']]]);
+    expect(undone).toEqual([[['claude:c:1', 'claude:c:2'], 'Archived 2 sessions.']]);
+    // All archived, they come out of it.
+    const all = [a, b, c].map((x) => ({ ...x, session: { ...x.session, archived: true } }));
+    sessionsActions(all, can).archive?.run();
+    expect(archived).toEqual([[['claude:c:1', 'claude:c:2', 'claude:c:3'], false]]);
   });
 
   it('closes the ones it can, one after another, and says how many', async () => {
@@ -1075,7 +1090,7 @@ describe('several sessions picked together', () => {
       ask.mockClear();
       sessionsActions([busy], can).done?.run();
       await settled();
-      expect(ask).toHaveBeenLastCalledWith('claude:c:5', true, undefined, NONE_CHOSEN);
+      expect(ask).toHaveBeenLastCalledWith('claude:c:5', true, undefined, NONE_CHOSEN, false);
       // All of them working: nothing's asked, and it says so.
       ask.mockClear();
       said.length = 0;
@@ -1946,7 +1961,7 @@ describe('actions by name', () => {
     expect(asked.map((a) => [a.sessions.map((s) => s.key), a.helpers.map((h) => h.key)])).toEqual([[[boss.key], ['claude:c:w', 'claude:c:n', 'claude:c:bg']]]);
     asked[0].then(true);
     await settled();
-    expect(ask).toHaveBeenLastCalledWith(boss.key, false, undefined, { end: ['claude:c:w', 'claude:c:n', 'claude:c:bg'], keep: [] });
+    expect(ask).toHaveBeenLastCalledWith(boss.key, false, undefined, { end: ['claude:c:w', 'claude:c:n', 'claude:c:bg'], keep: [] }, false);
     expect(left).toEqual(['done']);
     // With none whose work isn't over, or no dialog to ask in, it goes at once, and they're kept.
     ask.mockClear();
@@ -1954,8 +1969,8 @@ describe('actions by name', () => {
     sessionActions(lane(), boss, base).done?.run();
     await settled();
     expect(ask.mock.calls).toEqual([
-      [boss.key, false, undefined, NONE_CHOSEN],
-      [boss.key, false, undefined, NONE_CHOSEN],
+      [boss.key, false, undefined, NONE_CHOSEN, false],
+      [boss.key, false, undefined, NONE_CHOSEN, false],
     ]);
     expect(asked).toHaveLength(1);
     // Picked together, they're asked about once, and the answer goes for each.
@@ -1971,6 +1986,46 @@ describe('actions by name', () => {
       [boss.key, keep],
       [other.key, keep],
     ]);
+  });
+
+  it('archives on ⌃⌘A as Mark as done ends a session, cleaning up at once, and unarchives with the window’s own', async () => {
+    const ask = vi.mocked(doneAhead);
+    ask.mockReset();
+    const said: string[] = [];
+    const left: string[] = [];
+    const undone: string[] = [];
+    const unarchived: boolean[] = [];
+    const can: SessionCan = { ...base, keys: 'chords', report: { error: (m) => said.push(`error: ${m}`), info: (m) => said.push(m) }, left: (d) => left.push(d), undoDone: (m) => undone.push(m), archive: (on) => unarchived.push(on) };
+    const settled = () => new Promise((r) => setTimeout(r, 0));
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(1_000_000);
+    try {
+      ask.mockResolvedValueOnce({ done: true, message: 'Archived “Fix login”: its terminal is closed.', at: 5 });
+      sessionActions(lane(), session(), can).archive?.run();
+      await settled();
+      expect(ask).toHaveBeenLastCalledWith('claude:c:1', false, undefined, NONE_CHOSEN, true);
+      expect(left).toEqual(['archived']);
+      expect(undone).toEqual(['Archived “Fix login”: its terminal is closed.']);
+      // Working, it's held as Mark as done is, and Archive again soon after ends that too.
+      ask.mockClear();
+      sessionActions(lane(), session({ status: 'working' }), can).archive?.run();
+      await settled();
+      expect(ask).not.toHaveBeenCalled();
+      expect(said).toEqual(['“Fix login” is still working. Archive it again to end that too.']);
+      ask.mockResolvedValueOnce({ done: true, message: 'Archived.', at: 6 });
+      sessionActions(lane(), session({ status: 'working' }), can).archive?.run();
+      await settled();
+      expect(ask).toHaveBeenLastCalledWith('claude:c:1', true, undefined, NONE_CHOSEN, true);
+      // Archived, it comes back out through the window's own archive, nothing ended.
+      ask.mockClear();
+      const archived = sessionActions(lane(), session({ archived: true }), can).archive;
+      expect(archived?.label).toBe('Unarchive');
+      archived?.run();
+      expect(unarchived).toEqual([false]);
+      expect(ask).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('marks done on ⇧⌘E, held by work under way until it’s asked again', async () => {
@@ -1990,7 +2045,7 @@ describe('actions by name', () => {
       answer({ done: true, message: 'Done with “Fix login”: its terminal is closed and it’s archived.', at: 5 });
       sessionActions(lane(), session(), can).done?.run();
       await settled();
-      expect(ask).toHaveBeenLastCalledWith('claude:c:1', false, undefined, NONE_CHOSEN);
+      expect(ask).toHaveBeenLastCalledWith('claude:c:1', false, undefined, NONE_CHOSEN, false);
       expect(left).toEqual(['done']);
       expect(said).toEqual([]);
       answer({ done: true, message: 'Done with “Fix login”: it’s archived. It’s still open in the Claude app.', noted: true, at: 5 });
@@ -2015,7 +2070,7 @@ describe('actions by name', () => {
       answer({ done: true, message: 'Done with “Fix login”: its terminal is closed and it’s archived.', at: 7 });
       sessionActions(lane(), busy, can).done?.run();
       await settled();
-      expect(ask).toHaveBeenLastCalledWith('claude:c:2', true, undefined, NONE_CHOSEN);
+      expect(ask).toHaveBeenLastCalledWith('claude:c:2', true, undefined, NONE_CHOSEN, false);
       expect(left).toEqual(['done']);
 
       // Held by the engine (a command left running in the background), then asked too late: held
@@ -2031,11 +2086,11 @@ describe('actions by name', () => {
       answer({ done: false, message: '“Fix login” left `npm run dev` running in the background.' });
       sessionActions(lane(), bg, can).done?.run();
       await settled();
-      expect(ask).toHaveBeenLastCalledWith('claude:c:3', false, undefined, NONE_CHOSEN);
+      expect(ask).toHaveBeenLastCalledWith('claude:c:3', false, undefined, NONE_CHOSEN, false);
       answer({ done: true, message: 'Done with “Fix login”: its terminal is closed and it’s archived.', at: 8 });
       sessionActions(lane(), bg, can).done?.run();
       await settled();
-      expect(ask).toHaveBeenLastCalledWith('claude:c:3', true, undefined, NONE_CHOSEN);
+      expect(ask).toHaveBeenLastCalledWith('claude:c:3', true, undefined, NONE_CHOSEN, false);
 
       // What the engine turns down is said as an error.
       said.length = 0;

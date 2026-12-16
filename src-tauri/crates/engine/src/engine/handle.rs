@@ -822,6 +822,21 @@ impl Handle {
         })
     }
 
+    /// Marks sessions just archived as done (`Msg::MarkDone`): what was made for them is kept a
+    /// while, and they're Done until it's gone (board/done.rs). The time of the board that shows
+    /// it; None when the engine is too busy to say.
+    pub fn mark_done(&self, keys: Vec<String>) -> Option<i64> {
+        let (tx, rx) = channel();
+        self.tx.send(Msg::MarkDone(keys, tx)).ok()?;
+        rx.recv_timeout(SHOWN_WAIT).ok()
+    }
+
+    /// Tells the engine which done sessions' worktrees the sweep hasn't removed yet, and why it
+    /// keeps them (`worktree_sweep::Waiting`).
+    pub fn done_waiting(&self, waiting: crate::worktree_sweep::Waiting) {
+        let _ = self.tx.send(Msg::DoneWaiting(waiting));
+    }
+
     fn archive_in_harness_unlocked(&self, key: &str, archived: bool) -> Result<Option<String>> {
         #[cfg(test)]
         if self.in_memory {

@@ -3554,10 +3554,11 @@ Commands:
               pane, which closes only when every session in it qualifies; a Claude Code
               background job is stopped. Its agent's process ends; the conversation
               stays and resumes as usual. With --archive each is also marked seen and
-              archived, as Mark as done does, and the ones Codealong can't close (in the
-              Claude, Codex, Antigravity or Cursor apps, or run by Codealong where its
-              agent can't close one session and take it up again, as Codex's can't) are
-              archived only. A session Codealong runs whose agent can (Claude Code's,
+              archived, as Mark as done does (Done, the worktree made for it kept a few
+              days), and the ones Codealong can't close (in the Claude, Codex,
+              Antigravity or Cursor apps, or run by Codealong where its agent can't
+              close one session and take it up again, as Codex's can't) are archived
+              only. A session Codealong runs whose agent can (Claude Code's,
               Antigravity's) has that agent closed for it, and the next message starts
               it again. Lists what it would do with --dry-run; run that first
   help        Print this message or the help of the given subcommand(s)
@@ -3779,12 +3780,13 @@ decision model's read with `[decisions] sessions` on, else no question mark at i
 A session in a Ghostty, iTerm2, Terminal, Rex, tmux or Codealong terminal closes with
 its tab or pane, which closes only when every session in it qualifies; a Claude Code
 background job is stopped. Its agent's process ends; the conversation stays and resumes
-as usual. With --archive each is also marked seen and archived, as Mark as done does,
-and the ones Codealong can't close (in the Claude, Codex, Antigravity or Cursor apps, or
-run by Codealong where its agent can't close one session and take it up again, as
-Codex's can't) are archived only. A session Codealong runs whose agent can (Claude
-Code's, Antigravity's) has that agent closed for it, and the next message starts it
-again. Lists what it would do with --dry-run; run that first
+as usual. With --archive each is also marked seen and archived, as Mark as done does
+(Done, the worktree made for it kept a few days), and the ones Codealong can't close (in
+the Claude, Codex, Antigravity or Cursor apps, or run by Codealong where its agent can't
+close one session and take it up again, as Codex's can't) are archived only. A session
+Codealong runs whose agent can (Claude Code's, Antigravity's) has that agent closed for
+it, and the next message starts it again. Lists what it would do with --dry-run; run
+that first
 
 Usage: codealong sessions close-idle [OPTIONS]
 
@@ -3901,19 +3903,26 @@ Commands:
               with --archive is marked seen and archived too; a prompt or message that
               comes to it before then calls that off. A session this one started with
               `codealong start`: it ends now and is marked seen and archived, and
-              Codealong's main window says which session did it, with an Undo. Where a
-              session is archived, its helpers whose work isn't over (at work, or
+              Codealong's main window says which session did it, with an Undo. Either is
+              Done while its worktree is kept, and news on its PR brings it back
+              meanwhile; then it's Archived (`session archive` cleans up at once). Where
+              a session is archived, its helpers whose work isn't over (at work, or
               waiting on its user) are made its user's own sessions rather than ended.
               Never a session that's working, waiting on its user, or on another
               machine; any other session is its user's to mark done, in Codealong
   archive     Archive one or more idle or stopped sessions on this machine (or bring
-              them back with --unarchive), as Archive in Codealong does. Reversible:
-              keeps conversations on disk, never closes live terminals or deletes
-              worktrees, and shows one Undo in Codealong's main window for the batch.
-              Refuses sessions that are working, waiting on their user, have an unread
-              reply, are running a background command or Codealong terminal, are
-              listening to a meeting, or have unfinished helpers; use `session done me
-              --archive` for your own session
+              them back with --unarchive), as Archive in Codealong does: each ends (its
+              terminal closes, or its background job stops), the worktree made for it is
+              removed at once unless something in it would be lost (said with why), and
+              its job's record goes at the next cleanup, so it's Archived rather than
+              Done (`session done` keeps the worktree a few days, for a session that may
+              come back). Conversations stay on disk, so --unarchive brings one back (a
+              removed worktree is made again from its branch when it resumes), and
+              Codealong's main window shows one Undo for the batch. Refuses sessions
+              that are working, waiting on their user, have an unread reply, are running
+              a background command or Codealong terminal, are listening to a meeting, or
+              have unfinished helpers; use `session done me --archive` for your own
+              session
   seen        Mark the turn this session is taking seen, from inside it, when its user
               needs to do nothing about it: a loop's tick or a check that found nothing
               new, a watch with nothing to report. Once the turn ends it's idle rather
@@ -4366,10 +4375,12 @@ lost), and its last reply stays in Your turn for its user to read and mark done,
 --archive is marked seen and archived too; a prompt or message that comes to it before
 then calls that off. A session this one started with `codealong start`: it ends now and
 is marked seen and archived, and Codealong's main window says which session did it, with
-an Undo. Where a session is archived, its helpers whose work isn't over (at work, or
-waiting on its user) are made its user's own sessions rather than ended. Never a session
-that's working, waiting on its user, or on another machine; any other session is its
-user's to mark done, in Codealong
+an Undo. Either is Done while its worktree is kept, and news on its PR brings it back
+meanwhile; then it's Archived (`session archive` cleans up at once). Where a session is
+archived, its helpers whose work isn't over (at work, or waiting on its user) are made
+its user's own sessions rather than ended. Never a session that's working, waiting on
+its user, or on another machine; any other session is its user's to mark done, in
+Codealong
 
 Usage: codealong session done [OPTIONS] <KEY>
 
@@ -4404,12 +4415,16 @@ Options:
 
 ```
 Archive one or more idle or stopped sessions on this machine (or bring them back with
---unarchive), as Archive in Codealong does. Reversible: keeps conversations on disk,
-never closes live terminals or deletes worktrees, and shows one Undo in Codealong's main
-window for the batch. Refuses sessions that are working, waiting on their user, have an
-unread reply, are running a background command or Codealong terminal, are listening to a
-meeting, or have unfinished helpers; use `session done me --archive` for your own
-session
+--unarchive), as Archive in Codealong does: each ends (its terminal closes, or its
+background job stops), the worktree made for it is removed at once unless something in
+it would be lost (said with why), and its job's record goes at the next cleanup, so it's
+Archived rather than Done (`session done` keeps the worktree a few days, for a session
+that may come back). Conversations stay on disk, so --unarchive brings one back (a
+removed worktree is made again from its branch when it resumes), and Codealong's main
+window shows one Undo for the batch. Refuses sessions that are working, waiting on their
+user, have an unread reply, are running a background command or Codealong terminal, are
+listening to a meeting, or have unfinished helpers; use `session done me --archive` for
+your own session
 
 Usage: codealong session archive [OPTIONS] <KEYS>...
 

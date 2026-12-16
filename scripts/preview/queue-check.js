@@ -147,7 +147,7 @@
       return on('Queue C');
     })
     .then(function () {
-      check('archiving goes on to the next', title() === 'Queue C' && called('archive_session') === 1, title());
+      check('archiving goes on to the next', title() === 'Queue C' && archives().length === 1, title());
       check('and says how the last one went', /Queue B: archived/.test(strip()), strip());
       type(box(), 'Yes, go ahead.');
       key(box(), { key: 'Enter', metaKey: true });
