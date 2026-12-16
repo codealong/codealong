@@ -37,15 +37,17 @@ pub fn request(engine: &Handle, caller: Option<&str>, key: &str, to: &str, send:
 }
 
 impl Room {
-    // Work with people, not individual device labels. A first name is useful
-    // only if it identifies exactly one teammate, even with an exact match.
+    // Match the person’s whole name first. Only use the first name as a
+    // fallback, and never use the label of a linked computer.
     fn named_teammate(&self, me: &str, name: &str) -> Result<ProjectMember> {
         let name = name.trim().trim_start_matches('@').to_lowercase();
         ensure!(!name.is_empty(), "Give a teammate’s name.");
-        let mut found = self.members.iter().filter(|m| {
+        let mine = self.person_id(me);
+        let others = self.members.iter().filter(|m| m.id != mine && self.person_id(&m.id) == m.id);
+        let exact = others.clone().any(|m| m.name.trim().to_lowercase() == name);
+        let mut found = others.filter(|m| {
             let label = m.name.trim().to_lowercase();
-            self.person_id(&m.id) == m.id && self.person_id(me) != m.id
-                && (label == name || label.split_whitespace().next() == Some(&name))
+            if exact { label == name } else { label.split_whitespace().next() == Some(&name) }
         });
         let recipient = found.next().ok_or_else(|| anyhow!("No teammate with that name in this project."))?;
         ensure!(found.next().is_none(), "More than one teammate matches. Use a unique full name.");
@@ -174,6 +176,19 @@ mod tests {
         r.identities.admissions.insert("b".into(), peerproto::nonce());
         assert!(send(&mut r, &b).is_err());
         assert!(r.outbox.is_empty());
+    }
+
+    #[test]
+    fn exact_teammate_names_win_but_shared_first_names_are_ambiguous() {
+        let (cfg, b, mut r) = project();
+        r.members.push(ProjectMember { id: "c".into(), name: "Sam Lee".into(), comment: true });
+        r.host_admissions();
+        assert!(r.session_link("a", &cfg, &b, Some(KEY), KEY, "Sam", None, NOW).is_err());
+        r.members[2].name = "Sam".into();
+        let preview = r.session_link("a", &cfg, &b, Some(KEY), KEY, "@sAm", None, NOW).unwrap();
+        assert_eq!(preview.recipient, "Sam");
+        r.session_link("a", &cfg, &b, Some(KEY), KEY, "Sam", preview.confirmation.as_deref(), NOW).unwrap();
+        assert_eq!(r.outbox[0].post.topic, TeamTopic::Direct { to: "c".into() });
     }
 
     #[test]
