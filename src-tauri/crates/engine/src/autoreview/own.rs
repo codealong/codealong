@@ -681,6 +681,7 @@ mod tests {
             last_review: None,
             stale_approval: None,
             turn: None,
+            deploy: None,
             shared_review: Default::default(),
         };
 
@@ -913,6 +914,7 @@ mod tests {
             last_review: None,
             stale_approval: None,
             turn: None,
+            deploy: None,
             shared_review: Default::default(),
         };
 

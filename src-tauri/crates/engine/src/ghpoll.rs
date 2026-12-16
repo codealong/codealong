@@ -359,6 +359,8 @@ impl Heads {
 pub struct GhPoll {
     back: Back,
     prs: HashMap<String, Vec<PrRaw>>,
+    /// What each polled repo's deploys go by, by slug, read with its PRs (deploys.rs).
+    deploys: HashMap<String, github::Deploys>,
     /// The open PRs GitHub's search says wait on your review, by the slug a project's repo has
     /// here: the board lists them for the repos `prs` doesn't read (`board::pr_items`).
     requested: HashMap<String, Vec<PrRaw>>,
@@ -429,6 +431,7 @@ impl GhPoll {
         GhPoll {
             back,
             prs: HashMap::new(),
+            deploys: HashMap::new(),
             requested: HashMap::new(),
             found_in: BTreeSet::new(),
             made: HashMap::new(),
@@ -524,6 +527,11 @@ impl GhPoll {
     /// Each polled repo's PRs, by slug.
     pub fn prs(&self) -> &HashMap<String, Vec<PrRaw>> {
         &self.prs
+    }
+
+    /// What each polled repo's deploys go by, by slug (deploys.rs).
+    pub fn deploys(&self) -> &HashMap<String, github::Deploys> {
+        &self.deploys
     }
 
     /// The PRs that wait on your review, by the slug their repo has here.
@@ -681,6 +689,8 @@ impl GhPoll {
             return None;
         }
         let mut busy: BTreeSet<String> = self.prs.iter().filter(|(_, prs)| github::busy(prs, now.ms)).map(|(slug, _)| slug.clone()).collect();
+        // A deploy on its way is followed as closely as running checks.
+        busy.extend(self.deploys.iter().filter(|(_, d)| d.going(now.ms)).map(|(slug, _)| slug.clone()));
         if self.made.values().any(|prs| github::busy(prs, now.ms)) {
             busy.insert(github::MADE.to_string());
         }
@@ -797,6 +807,7 @@ impl GhPoll {
                 self.heads.learn(&slug, &repo.prs, now.ms);
                 self.answered(&slug, None);
                 self.current.insert(slug.clone(), stamp.map_or(now.ms, |s| s.at));
+                self.deploys.insert(slug.clone(), repo.deploys);
                 self.prs.insert(slug, repo.prs);
                 if repo.login.is_some() {
                     self.login = repo.login;
@@ -954,6 +965,7 @@ impl GhPoll {
                 self.heads.learn(&slug, &repo.prs, now.ms);
                 self.as_done_here(&slug, &mut repo.prs);
                 self.answered(&slug, None);
+                self.deploys.insert(slug.clone(), repo.deploys);
                 self.prs.insert(slug, repo.prs);
                 if repo.login.is_some() {
                     self.login = repo.login;
@@ -1240,7 +1252,7 @@ mod tests {
         glance(&mut gh, Ok(Glance { repos: HashMap::from([("a/b".to_string(), None)]), ..Glance::default() }), now);
         assert!(gh.failures.contains_key("a/b"));
         // Until it answers.
-        gh.on_event(Event::Repo("a/b".into(), Ok(RepoPrs { login: None, prs: vec![] }), None), &[], now);
+        gh.on_event(Event::Repo("a/b".into(), Ok(RepoPrs { deploys: Default::default(), login: None, prs: vec![] }), None), &[], now);
         assert!(gh.failures.is_empty());
 
         // What an answer was read at is noted; a failure keeps the one before.
@@ -1297,7 +1309,7 @@ mod tests {
         let mut gh = quiet();
         let t = clock();
         let seeds = [seed("/x/a-dev", "o/a", "dev"), seed("/x/b-dev", "o/b", "dev")];
-        let ok = |slug: &str| Event::Repo(slug.into(), Ok(RepoPrs { login: None, prs: vec![] }), None);
+        let ok = |slug: &str| Event::Repo(slug.into(), Ok(RepoPrs { deploys: Default::default(), login: None, prs: vec![] }), None);
         let failed = |slug: &str| Event::Repo(slug.into(), Err(Failure::Other(format!("GitHub: couldn't load PRs for {slug}"))), None);
         let text = |gh: &GhPoll| gh.notice().map(|n| n.text);
         gh.ask(&seeds, true, t).unwrap();
@@ -1335,7 +1347,7 @@ mod tests {
         let mut gh = quiet();
         let t = clock();
         let seeds = [seed("/x/a-dev", "o/a", "dev"), seed("/x/b-dev", "o/b", "dev")];
-        let read = |slug: &str, mark: &str, at: i64| Event::Repo(slug.into(), Ok(RepoPrs { login: None, prs: vec![] }), Some(Stamp { glance: mark.into(), at }));
+        let read = |slug: &str, mark: &str, at: i64| Event::Repo(slug.into(), Ok(RepoPrs { deploys: Default::default(), login: None, prs: vec![] }), Some(Stamp { glance: mark.into(), at }));
         let glance = |a: &str, b: &str| Event::Glance(Ok(Glance { repos: HashMap::from([("o/a".to_string(), Some(a.to_string())), ("o/b".to_string(), Some(b.to_string()))]), ..Glance::default() }));
         let current = |a: Option<i64>, b: Option<i64>| BTreeMap::from([("o/a".to_string(), a), ("o/b".to_string(), b)]);
         // A poll on its way that hasn't read them: both are asked about, neither current yet.
@@ -1365,7 +1377,7 @@ mod tests {
         // After a restart with no points left, the poll hands over what was kept from an hour ago.
         gh.ask(&seeds, true, t).unwrap();
         let hour_ago = t.ms - 3_600_000;
-        gh.on_event(Event::Repo("o/a".into(), Ok(RepoPrs { login: None, prs: vec![pr(1)] }), Some(Stamp { glance: "1".into(), at: hour_ago })), &seeds, t);
+        gh.on_event(Event::Repo("o/a".into(), Ok(RepoPrs { deploys: Default::default(), login: None, prs: vec![pr(1)] }), Some(Stamp { glance: "1".into(), at: hour_ago })), &seeds, t);
         gh.on_event(Event::Glance(Err(Failure::RateLimited { resets: Some(t.ms + 600_000) })), &seeds, t);
         assert_eq!(gh.current(), BTreeMap::from([("o/a".to_string(), Some(hour_ago))]));
     }
@@ -1452,7 +1464,7 @@ mod tests {
         gh.on_event(Event::Requested(Ok(found), None), &seeds, clock());
         assert_eq!(reviews(&gh), 1);
         assert!(!gh.polled());
-        gh.on_event(Event::Repo("sprucehq/spark".into(), Ok(RepoPrs { login: Some("gwen".into()), prs: vec![asked] }), None), &seeds, clock());
+        gh.on_event(Event::Repo("sprucehq/spark".into(), Ok(RepoPrs { deploys: Default::default(), login: Some("gwen".into()), prs: vec![asked] }), None), &seeds, clock());
         assert_eq!(reviews(&gh), 1, "once, from the repo's read");
         assert!(!gh.polled());
         assert!(gh.on_event(Event::PollEnded, &seeds, clock()), "the board says so at once");
@@ -1505,7 +1517,7 @@ mod tests {
         let mut gh = quiet();
         let slug = "sprucehq/spark".to_string();
         let asked = |gh: &GhPoll| gh.prs()[&slug][0].review_requested;
-        let answer = |requested: bool| Event::Repo(slug.clone(), Ok(RepoPrs { login: Some("gwen".into()), prs: vec![PrRaw { review_requested: requested, head_oid: Some("c0ffee1".into()), ..pr(1089) }] }), None);
+        let answer = |requested: bool| Event::Repo(slug.clone(), Ok(RepoPrs { deploys: Default::default(), login: Some("gwen".into()), prs: vec![PrRaw { review_requested: requested, head_oid: Some("c0ffee1".into()), ..pr(1089) }] }), None);
         gh.prs.insert(slug.clone(), vec![PrRaw { head_oid: Some("c0ffee1".into()), ..pr(1089) }]);
         let yours = |gh: &GhPoll| gh.prs()[&slug][0].last_review.clone();
         let sent = clock();
@@ -1554,7 +1566,7 @@ mod tests {
         assert_eq!(shown(&gh), None, "an approval of the commit it's at");
         // And so does an answer asked for before GitHub had it.
         gh.schedule.last = Some(sent.at);
-        let answer = Event::Repo(slug.clone(), Ok(RepoPrs { login: Some("gwen".into()), prs: vec![PrRaw { head_oid: Some("c0ffee1".into()), stale_approval: stale, ..pr(1089) }] }), None);
+        let answer = Event::Repo(slug.clone(), Ok(RepoPrs { deploys: Default::default(), login: Some("gwen".into()), prs: vec![PrRaw { head_oid: Some("c0ffee1".into()), stale_approval: stale, ..pr(1089) }] }), None);
         gh.on_event(answer, &[], after(sent, 4));
         assert_eq!(shown(&gh), None, "an answer from before it");
     }
@@ -1602,7 +1614,7 @@ mod tests {
         assert!(gh.on_approved(slug.clone(), 7, Verdict::Comment, None, &seeds, after(sent, 1)));
         // The repo's first read, asked for before your review, comes after it: your review
         // answers the assignment all the same.
-        gh.on_event(Event::Repo(slug.clone(), Ok(RepoPrs { login: Some("gwen".into()), prs: vec![assigned] }), None), &seeds, after(sent, 2));
+        gh.on_event(Event::Repo(slug.clone(), Ok(RepoPrs { deploys: Default::default(), login: Some("gwen".into()), prs: vec![assigned] }), None), &seeds, after(sent, 2));
         let pr = &gh.prs()[&slug][0];
         assert_eq!(pr.last_review.as_ref().map(|r| (r.state, r.commit.as_deref())), Some((LastReviewState::Commented, Some("c0ffee1"))));
         assert_eq!(pr.assigned_review(Some("gwen")), None);
@@ -1613,7 +1625,7 @@ mod tests {
         let mut gh = quiet();
         let slug = "sprucehq/spark".to_string();
         let state = |gh: &GhPoll| (gh.prs()[&slug][0].state, gh.prs()[&slug][0].merged_at.is_some(), gh.prs()[&slug][0].review_requested);
-        let answer = || Event::Repo(slug.clone(), Ok(RepoPrs { login: Some("gwen".into()), prs: vec![PrRaw { review_requested: true, ..pr(1089) }] }), None);
+        let answer = || Event::Repo(slug.clone(), Ok(RepoPrs { deploys: Default::default(), login: Some("gwen".into()), prs: vec![PrRaw { review_requested: true, ..pr(1089) }] }), None);
         gh.prs.insert(slug.clone(), vec![PrRaw { review_requested: true, ..pr(1089) }]);
         let sent = clock();
 

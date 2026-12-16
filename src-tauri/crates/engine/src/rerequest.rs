@@ -236,6 +236,7 @@ mod tests {
             last_review: None,
             stale_approval: None,
             turn,
+            deploy: None,
             shared_review: Default::default(),
         }
     }

@@ -3,7 +3,7 @@
 // they fold into a single "Ready to merge". The PRs view also flags the rows that are your move.
 
 import { absolute, count } from './format';
-import type { AutoReview, Checks, LastReview, Merge, NudgeAbout, PrComment, PrItem, PrimaryBy, PrState, PrStopped, StaleApproval, Turn } from './types';
+import type { AutoReview, Checks, LastReview, Merge, NudgeAbout, PrComment, PrDeploy, PrItem, PrimaryBy, PrState, PrStopped, StaleApproval, Turn } from './types';
 
 /** A pill's color: green for approved and passing, amber for what needs you, red for failing. */
 export type PrTone = 'ready' | 'pass' | 'attn' | 'alert' | 'plain' | 'quiet' | 'merged';
@@ -41,6 +41,9 @@ export interface PrFacts {
   staleApproval?: StaleApproval;
   /** Whose move it is, where its review state doesn't say (`turnPill`). */
   turn?: Turn;
+  /** How far a merged one has gone toward production, where its repo records deploys
+   *  (`mergedPill`). */
+  deploy?: PrDeploy;
 }
 
 /** Your last review of a PR against the commit it's at (`PrItem.lastReview`): `current` when it's
@@ -313,10 +316,30 @@ function checksPill(c: Checks): PrPill | null {
   return null;
 }
 
+/** A merged PR's one pill: Merged, or in a repo that records its deploys on GitHub, how far it
+ *  has gone toward production (deploys.rs): Deploying, Deployed or Deploy failed, the
+ *  deployment's own words in its title. */
+function mergedPill(deploy: PrDeploy | undefined): PrPill {
+  const merged = (tone: PrTone, icon: string | null, text: string, title: string): PrPill => ({ key: 'state', tone, icon, text, short: null, title });
+  if (!deploy) return merged('merged', null, 'Merged', 'Merged');
+  const to = deploy.environment;
+  const said = deploy.says ? ` (“${deploy.says}”)` : '';
+  switch (deploy.state) {
+    case 'waiting':
+      return merged('merged', null, 'Merged', `Merged, and not deployed to ${to} yet`);
+    case 'deploying':
+      return merged('plain', 'circle-dashed', 'Deploying', `Merged, and deploying to ${to}${said}`);
+    case 'failed':
+      return merged('alert', 'x', 'Deploy failed', `Merged, but the deploy to ${to} failed${said}`);
+    case 'deployed':
+      return merged('pass', 'check', 'Deployed', `Merged, and deployed to ${to}${deploy.at ? ` ${absolute(deploy.at)}` : ''}`);
+  }
+}
+
 /** The pills for a PR, in a fixed order so they line up down a list: review, checks, merge, with
  *  a stale approval after the pill it qualifies. */
 export function prPills(pr: PrFacts): PrPill[] {
-  if (pr.state === 'merged') return [{ key: 'state', tone: 'merged', icon: null, text: 'Merged', short: null, title: 'Merged' }];
+  if (pr.state === 'merged') return [mergedPill(pr.deploy)];
   if (pr.state === 'closed') return [{ key: 'state', tone: 'quiet', icon: null, text: 'Closed', short: null, title: 'Closed without merging' }];
   const c = pr.checks;
   if (prReady(pr)) {

@@ -16,6 +16,7 @@ use codealong_model::{Checks, Harness, LastReview, LastReviewState, Merge, PrLab
 use codealong_sys::procs;
 use codealong_sys::util::{now_ms, parse_rfc3339_ms};
 
+mod deployments;
 mod detail;
 mod poll;
 pub mod prmerge;
@@ -34,6 +35,7 @@ pub fn pr_key_from_url(url: &str) -> Option<String> {
     (pull == "pull" && !owner.is_empty() && !name.is_empty() && !number.is_empty()).then(|| format!("{owner}/{name}#{number}"))
 }
 
+pub use deployments::{is_production, Deployment, Deploys, Went};
 pub use detail::{changes_since, detail, for_reading, parse_detail, pr_diff, since, PrComment, PrDetail, PrReview, Since};
 pub use poll::{busy, poll_with, read_once_with, Answer, Ask, Glance, Points, Stamp, REQUESTED, RESERVE};
 pub use reviews::{add_to_draft, comment, draft_review, drop_draft_comment, edit_draft, edit_draft_comment, pending_review, request_review, review, review_with, your_review, Draft, LineComment, PendingReview, Reviewed, Verdict, YourReview, REVIEW_MARK};
@@ -151,11 +153,12 @@ impl PrRaw {
     }
 }
 
-/// One repo's PRs, and who `gh` is signed in as.
+/// One repo's PRs, who `gh` is signed in as, and what its deploys go by.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RepoPrs {
     pub login: Option<String>,
     pub prs: Vec<PrRaw>,
+    pub deploys: Deploys,
 }
 
 /// Open PRs anywhere on GitHub that wait on your review, each with its repo as GitHub names it
@@ -303,6 +306,7 @@ fragment asked on PullRequest {
 const PR_FIELDS: &str = r#"
 fragment pr on PullRequest {
   number title url body state isDraft reviewDecision updatedAt createdAt mergedAt closedAt headRefName headRefOid baseRefName
+  mergeCommit { oid }
   additions deletions changedFiles
   author { login }
   headRepositoryOwner { login }
@@ -355,13 +359,32 @@ fn slug_of(out: &str) -> Option<String> {
     (part(owner) && part(repo)).then(|| name.to_string())
 }
 
-/// A repo's PRs as GitHub answers (`OPEN_QUERY` and `DONE_QUERY`, as one answer), for `parse`.
+/// A repo's PRs as GitHub answers (`OPEN_QUERY` and `DONE_QUERY`, as one answer), with its
+/// deployments beside them where this sign-in may read them (deployments.rs), for `parse`.
 fn fetch_text(owner: &str, name: &str) -> std::result::Result<String, Failure> {
     let repo = [format!("owner={owner}"), format!("name={name}")];
     let done = [repo.clone().as_slice(), &[format!("requested=repo:{owner}/{name} is:pr is:open review-requested:@me")]].concat();
     let open = || gh_paged(&format!("{OPEN_QUERY}{PR_FIELDS}{ASKED_FIELDS}"), &repo, "/data/repository/open", OPEN_PRS);
     let done = || gh_paged(&format!("{DONE_QUERY}{PR_FIELDS}"), &done, "/data/repository/done", DONE_PRS);
-    joined(done, open, "/data/repository", "open").map_err(|e| failed(&e, &format!("PRs for {owner}/{name}")))
+    let (prs, deployments) = std::thread::scope(|scope| {
+        let deployments = scope.spawn(|| deployments::fetch_deployments(owner, name));
+        (joined(done, open, "/data/repository", "open"), deployments.join().ok().and_then(Result::ok))
+    });
+    let prs = prs.map_err(|e| failed(&e, &format!("PRs for {owner}/{name}")))?;
+    Ok(with_deployments(prs, deployments))
+}
+
+/// A repo's PRs as GitHub answered, with its deployments put in beside them, where they came.
+fn with_deployments(prs: String, deployments: Option<Value>) -> String {
+    let Some(found) = deployments.and_then(|d| d.pointer("/data/repository/deployments").cloned()) else { return prs };
+    let Ok(mut answer) = serde_json::from_str::<Value>(&prs) else { return prs };
+    match answer.pointer_mut("/data/repository").and_then(Value::as_object_mut) {
+        Some(repo) => {
+            repo.insert("deployments".into(), found);
+            answer.to_string()
+        }
+        None => prs,
+    }
 }
 
 /// The open PRs that wait on your review, wherever they are (`REQUESTED_QUERY` and
@@ -804,7 +827,9 @@ pub fn parse_with(json: &str, match_author: AuthorMatcher) -> Result<RepoPrs> {
             }
         }
     }
-    Ok(RepoPrs { login: login.map(String::from), prs })
+    let deployments = repo.get("deployments").map(deployments::parse_deployments).unwrap_or_default();
+    let deploys = Deploys { deployments, merged: deployments::merged_commits(repo) };
+    Ok(RepoPrs { login: login.map(String::from), prs, deploys })
 }
 
 /// The searches' PRs that still wait on your review: the requests' search can go on listing one

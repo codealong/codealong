@@ -834,6 +834,7 @@ reviews_first = true
             last_review: None,
             stale_approval: None,
             turn: None,
+            deploy: None,
             shared_review: Default::default(),
         }
     }

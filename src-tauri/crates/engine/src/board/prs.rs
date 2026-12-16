@@ -654,6 +654,7 @@ fn pr_item_with(idx: &PrIndex<'_>, owners: &Owners<'_>, slug: &str, (project, re
         last_review: p.last_review.clone(),
         stale_approval: p.stale_approval.clone(),
         turn: turn_of(p, mine, login, &links.agent_posts),
+        deploy: None,
         shared_review: Default::default(),
     }
 }

@@ -386,10 +386,49 @@ pub struct PrItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub turn: Option<Turn>,
+    /// How far it has gone toward production, once merged in a repo that records its deploys on
+    /// GitHub (deploys.rs). None for any other PR, and while the commits that tell aren't here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub deploy: Option<PrDeploy>,
     /// What this machine's automatic reviews of it come to (autoreview.rs `shared_review`), as its
     /// feed tells your other machines (peerfeed.rs), which weigh it as this one does.
     #[serde(skip)]
     pub shared_review: codealong_peer::pr::SharedReview,
+}
+
+/// How far a merged PR has gone toward production (deploys.rs `deploy_of`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct PrDeploy {
+    pub state: DeployState,
+    /// The environment, as its repo names it: `production`, `Production – web`.
+    pub environment: String,
+    /// When it went live: when the first deployment that had it succeeded, where that's known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub at: Option<i64>,
+    /// What the deployment that has it said last (`Deploying: Migrations`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub says: Option<String>,
+    /// Where that deployment can be followed, such as the run that deploys it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub url: Option<String>,
+}
+
+/// Where a merged PR is: in no deployment yet (waiting), in one on its way (deploying), in one
+/// that succeeded (deployed), or in none that succeeded and the latest that has it failed.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum DeployState {
+    Waiting,
+    Deploying,
+    Deployed,
+    Failed,
 }
 
 /// The review you last submitted on a PR, as GitHub has it (`viewerLatestReview`, which leaves a

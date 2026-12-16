@@ -503,7 +503,7 @@ mod tests {
             snoozed_until: None, snoozed_wake: None, nudge: false, nudge_by_default: false, watched: false, review_first: false, waits_to_merge: false,
             taken_over: false, primary: None, primary_by: None, head: "f".into(), base: None, checks: Checks::default(), merge: Merge::Clean,
             additions: 20, deletions: 10, changed_files: 2, created_at: 0, updated_at: 0, merged_at: None, closed_at: None, lanes: vec![],
-            sessions: vec![], head_oid: None, authored_by: None, labels: vec![], auto_review: None, last_review: None, stale_approval: None, turn: None, shared_review: Default::default(),
+            sessions: vec![], head_oid: None, authored_by: None, labels: vec![], auto_review: None, last_review: None, stale_approval: None, turn: None, deploy: None, shared_review: Default::default(),
         };
         let ci = for_pr(&PrItem { checks: Checks { pending: 1, ..Default::default() }, ..base.clone() }, now(), &z);
         assert_eq!((ci.wake, ci.short.as_str()), (Some(SnoozeWake::ChecksDone), "CI"));

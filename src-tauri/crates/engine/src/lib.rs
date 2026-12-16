@@ -74,6 +74,7 @@ mod fixtures;
 // which is what the checks run (scripts/engine.sh), and not in the app people install.
 #[cfg(debug_assertions)]
 pub mod fixture;
+mod deploys;
 mod ghpoll;
 mod git;
 mod github;

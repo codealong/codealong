@@ -326,7 +326,7 @@ pub(super) fn poll_in(dir: &Path, ask: &Ask, match_author: AuthorMatcher, on: &(
                 };
                 let Some((owner, name)) = slug.split_once('/') else { return };
                 let parse_repo = |s: &str| parse_with(s, match_author);
-                let read = Reading { dir, ask, key: slug, mark, now, fetch: &|| fetch_text(owner, name), parse: &parse_repo, busy: &|repo: &RepoPrs| busy(&repo.prs, now) }.read();
+                let read = Reading { dir, ask, key: slug, mark, now, fetch: &|| fetch_text(owner, name), parse: &parse_repo, busy: &|repo: &RepoPrs| busy(&repo.prs, now) || repo.deploys.going(now) }.read();
                 if let Some((result, stamp)) = read {
                     on(Answer::Repo(slug.clone(), result, stamp));
                 }

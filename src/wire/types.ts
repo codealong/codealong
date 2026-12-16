@@ -2228,6 +2228,8 @@ prompts: boolean,
  */
 models?: Array<DecisionModelCfg>, };
 
+export type DeployState = "waiting" | "deploying" | "deployed" | "failed";
+
 export type DesktopDragEnd = { 
 /**
  * The card stayed on the desktop; false for a drag let go back over its window.
@@ -4453,6 +4455,24 @@ export type PrAutoMerge = { method: PrMethod | null, by: string | null, at: numb
 
 export type PrCommentIn = { id: string, author: string, body: string, path: string | null, };
 
+export type PrDeploy = { state: DeployState, 
+/**
+ * The environment, as its repo names it: `production`, `Production – web`.
+ */
+environment: string, 
+/**
+ * When it went live: when the first deployment that had it succeeded, where that's known.
+ */
+at?: number, 
+/**
+ * What the deployment that has it said last (`Deploying: Migrations`).
+ */
+says?: string, 
+/**
+ * Where that deployment can be followed, such as the run that deploys it.
+ */
+url?: string, };
+
 export type PrFileAsk = { 
 /**
  * The PR, `owner/name#number`.
@@ -4603,7 +4623,12 @@ staleApproval?: StaleApproval,
 /**
  * Whose move it is, where that says more than its review state (`board::turn_of`).
  */
-turn?: Turn, };
+turn?: Turn, 
+/**
+ * How far it has gone toward production, once merged in a repo that records its deploys on
+ * GitHub (deploys.rs). None for any other PR, and while the commits that tell aren't here.
+ */
+deploy?: PrDeploy, };
 
 export type PrLabel = { name: string, 
 /**

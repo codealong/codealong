@@ -2464,7 +2464,7 @@ mod tests {
                 crate::model::PrSession { key: "ci".into(), lane: "/r".into(), pushes: 0, primary: None, via_helper: true },
             ],
             head_oid: None, authored_by: None, labels: vec![], auto_review: None,
-            last_review: None, stale_approval: None, turn: None, shared_review: Default::default(),
+            last_review: None, stale_approval: None, turn: None, deploy: None, shared_review: Default::default(),
         };
         let own_pr = crate::model::PrItem {
             key: "o/r#9".into(), number: 9, title: "Fix".into(), url: "https://github.com/o/r/pull/9".into(),
