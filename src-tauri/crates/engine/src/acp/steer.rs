@@ -6515,7 +6515,8 @@ done
 
         let agent_author = QueueAuthor::from_sender(&crate::send::Sender::Agent(Some("other:s2".into())));
         assert_eq!(agent_author, Some(QueueAuthor::Agent));
-        let sent = steer_direct(&key, "Message from another agent", agent_author, true, Duration::from_millis(200), &dir, &dir)
+        let said = queue::unread::from_agent("claude:work:helper", "Message from another agent");
+        let sent = steer_direct(&key, &said, agent_author, true, Duration::from_millis(200), &dir, &dir)
             .unwrap()
             .expect("timed-out agent steer returns uncertain");
         assert!(sent.uncertain);
@@ -6524,6 +6525,8 @@ done
         std::fs::write(&reject_gate, "go").unwrap();
         wait_until("turn 1 regains ownership after rejected agent steer", 10, || state().sessions[&key].prompt_id == Some(first_prompt_id));
         assert!(state().sessions[&key].returned.is_empty(), "rejected non-user steer must NOT be placed in the user's reply box");
+        // Its sender is told the turn, which goes on, refused it (`queue::unread`).
+        assert_eq!(queue::unread::dropped_for(&key), vec![("claude:work:helper".to_string(), queue::unread::Ended::Refused)]);
 
         std::fs::write(&gate, "go").unwrap();
         wait_until("turn 1 finishes cleanly", 10, || !state().sessions[&key].running);

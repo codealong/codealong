@@ -502,10 +502,7 @@ fn nearest_unresolved_predecessor(rec: &Arc<Mutex<HandoffRecovery>>) -> Option<A
     }
     None
 }
-/// Puts `msg`, a steer that didn't go in, back in the reply box where it's the user's, and notes it
-/// for its sender where it's another agent's (`queue::unread`).
 fn merge_into_returned_or_target(h: &mut Hosted, target: Option<&Arc<Mutex<HandoffRecovery>>>, msg: Option<&HeldPrompt>, before_ids: &[String], after_ids: &[String], deferred: &[QueuedMessage]) {
-    queue::unread::note(h, msg, queue::unread::ended_of(h));
     if let Some(rec) = target {
         let mut r = rec.lock().unwrap_or_else(|e| e.into_inner());
         if r.queued.is_some() || r.direct.as_ref().is_some_and(queue::is_user) { merge_steering_returned(&mut r.deferred_returned, msg, before_ids, after_ids, deferred); return; }
@@ -643,6 +640,7 @@ fn recover_delayed_steer(
                 let (live_before, live_after) = live_anchors(h, &before_ids, &after_ids);
                 h.queue_gen = h.queue_gen.wrapping_add(1);
                 if stopped {
+                    queue::unread::note(h, [&msg], ended);
                     flush_steering_into_returned_or_reinstated(h, steer_id, Some(&msg), &live_before, &live_after, &rec_deferred);
                 } else {
                     flush_steering_into_returned_or_reinstated(h, steer_id, None, &[], &[], &rec_deferred);
@@ -652,6 +650,8 @@ fn recover_delayed_steer(
             }
         } else if let Some(msg) = direct {
             h.queue_gen = h.queue_gen.wrapping_add(1);
+            // Refused by a turn that goes on, unless it had stopped.
+            queue::unread::note(h, [&msg], queue::unread::Ended::refused_unless(stopped, ended));
             flush_steering_into_returned_or_reinstated(h, steer_id, Some(&msg), direct_before_ids, &[], &rec_deferred);
             return;
         }
@@ -676,6 +676,8 @@ fn recover_superseded_delayed_steer(
 ) {
     flush_matching_steering(h, steer_id, None);
     let session_stopped = !h.running || h.turn.as_ref().is_some_and(Claim::is_cancelled) || h.cancel_gen != prev_cancel_gen;
+    // What's dropped here is noted for its sender (`queue::unread`).
+    let ended = queue::unread::ended_after(h, !prev_clean, session_stopped);
     let pred = nearest_unresolved_predecessor(self_rec);
     if can_restore {
         if let Some((msg, before_ids, after_ids)) = queued {
@@ -685,6 +687,7 @@ fn recover_superseded_delayed_steer(
                     merge_into_returned_or_target(h, pred.as_ref(), None, &[], &[], &rec_deferred);
                     queue::restore_relative(&mut h.queue, msg, &before_ids, &after_ids);
                 } else {
+                    queue::unread::note(h, [&msg], ended);
                     merge_into_returned_or_target(h, pred.as_ref(), Some(&msg), &before_ids, &after_ids, &rec_deferred);
                 }
                 return;
@@ -692,6 +695,7 @@ fn recover_superseded_delayed_steer(
         } else if let Some(msg) = direct {
             if !superseded_in_flight(h, &msg, Some(self_rec)) {
                 h.queue_gen = h.queue_gen.wrapping_add(1);
+                queue::unread::note(h, [&msg], queue::unread::Ended::refused_unless(!prev_clean || session_stopped, ended));
                 merge_into_returned_or_target(h, pred.as_ref(), Some(&msg), direct_before_ids, &[], &rec_deferred);
                 return;
             }
@@ -1038,6 +1042,7 @@ fn rollback_prompt_steer_locked(
                         let (live_before, live_after) = live_anchors(h, &before_ids, &after_ids);
                         h.queue_gen = h.queue_gen.wrapping_add(1);
                         if stopped {
+                            queue::unread::note(h, [&msg], queue::unread::ended_of(h));
                             flush_steering_into_returned_or_reinstated(h, Some(&msg.id), Some(&msg), &live_before, &live_after, &rec_deferred);
                         } else {
                             flush_steering_into_returned_or_reinstated(h, Some(&msg.id), None, &[], &[], &rec_deferred);

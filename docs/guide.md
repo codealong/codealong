@@ -1250,7 +1250,8 @@ shows, and Codealong's own are dropped. Another agent's are dropped too, as is o
 the turn as it's stopped or fails (by Send now, or after waiting five minutes), and what waited for
 a turn that didn't go on once Codealong restarted; Codealong tells the session that sent them, as
 its own message: which session they were for, that its turn was stopped, ended on an error or ended
-as Codealong restarted before it took them in, how each began, and to send them again if they still
+as Codealong restarted before it took them in (or refused one sent into it with Send now, as
+Antigravity's can), how each began, and to send them again if they still
 matter, all of them in one message (held while that session waits on you to answer a prompt, as
 other messages to it are). Only a sender still running on this Mac is told: one that has stopped,
 or that Codealong ran and has put away, isn't started again for it, and one on another device isn't
