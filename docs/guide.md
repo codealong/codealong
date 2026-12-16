@@ -6664,7 +6664,9 @@ databases) takes all of it down; otherwise `git worktree remove` (never forced),
 for its branch when no other worktree has it, which keeps a branch whose work isn't merged (one
 whose PR merged too, which git can't tell: the toast names the PR). A lock a
 session left behind as its tab closed comes off first. Then, for a Claude Code background job that
-held the worktree, `claude rm <job>` drops the job's record; its conversation stays. Everything is
+held the worktree, `claude rm <job>` drops the job's record, unless its scratch folder holds work
+that's nowhere else (a repository with uncommitted files or commits on no remote), which keeps it for
+the cleanup of finished jobs to look at; its conversation stays. Everything is
 checked again as it goes, one removal at a time and once more just before it goes, and a worktree
 that changed since (a new commit, a file, its lock) stays and says why. A hook that removes the
 folder but fails at the rest of its teardown is said to have failed.

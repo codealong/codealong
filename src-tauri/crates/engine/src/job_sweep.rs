@@ -129,8 +129,9 @@ fn kept_by(job: &Finished, harness: Harness, keepers: &[&Session], archived: &Ar
 
 /// What a job's scratch files at `folder` hold that's nowhere else: a repository with uncommitted
 /// files or commits on no remote. One that can't be checked, or too many files to look through for
-/// them, counts too.
-fn unsaved_in(folder: &Path) -> Option<String> {
+/// them, counts too. Clean up worktree… asks it too before it drops a job that held the worktree
+/// (claude/mod.rs `forget_worktree`).
+pub(crate) fn unsaved_in(folder: &Path) -> Option<String> {
     let mut why = None;
     let looked = cleanup::find_repo(folder, vec![folder.to_path_buf()], &mut |repo| {
         why = unsaved(repo).map(|what| format!("{} in its folder {what}", repo.strip_prefix(folder).unwrap_or(repo).display()));

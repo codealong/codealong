@@ -24,7 +24,6 @@ import {
   projectOfCard,
   laneInQuery,
   placeHelpers,
-  doneAllLoaded,
   revealing,
   toggleShown,
   sessionItemOf,
@@ -486,13 +485,11 @@ describe('the Sessions view’s lists', () => {
     ]);
     // Only an archived session is Done: one taken out of the archive isn't, whatever it kept.
     expect(isDone({ archived: false, done: kept(now) }, now)).toBe(false);
-    // Every Done one has loaded once none is left, or a page reached an Archived one.
-    expect(doneAllLoaded(rows.slice(0, 2), true, now)).toBe(false);
-    expect(doneAllLoaded(rows.slice(0, 3), true, now)).toBe(true);
-    expect(doneAllLoaded(rows.slice(0, 2), false, now)).toBe(true);
-    // Open, Done & Archived lists them all; shut, a search lists the Done it finds, and no search none.
-    expect(archivedListed(rows, true, false, now)).toBe(rows);
-    expect(archivedListed(rows, true, true, now)).toBe(rows);
+    // Open, Done & Archived lists them all, the Done first, which its keys and picks go by too;
+    // shut, a search lists the Done it finds, and no search none.
+    const interleaved = [rows[2], rows[0], rows[3], rows[1]];
+    expect(archivedListed(interleaved, true, false, now).map((r) => r.key)).toEqual(['today', 'held', 'archived', 'swept']);
+    expect(archivedListed(rows, true, true, now).map((r) => r.key)).toEqual(['today', 'held', 'archived', 'swept']);
     expect(archivedListed(rows, false, true, now).map((r) => r.key)).toEqual(['today', 'held']);
     expect(archivedListed(rows, false, false, now)).toEqual([]);
   });

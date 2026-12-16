@@ -519,20 +519,37 @@ pub fn end_after_turn(engine: &Handle, key: &str, archive: bool) -> Result<Strin
     Ok(said.join(" "))
 }
 
-/// Archive from the `codealong` command (agentdone.rs `archive_batch`), for `s` as it was before
-/// its batch was archived: it ends as Archive from a window ends it (`finish`), its terminal closed
-/// or its job stopped, and the worktree made for it goes now where nothing in it would be lost. The
-/// command archives only sessions with no work under way, so nothing it ends is cut short. `who`
-/// asked, for stops.log. What's worth saying of it, if anything, to follow its title and a colon.
-pub fn clean_up_archived(engine: &Handle, s: &crate::model::Session, who: &str) -> Option<String> {
+/// Archive from the `codealong` command (agentdone.rs `archive_batch`), once its batch is
+/// archived: `key` ends as Archive from a window ends it (`finish`), its terminal closed or its job
+/// stopped, and the worktree made for it goes now where nothing in it would be lost. The command
+/// archives only sessions with no work under way, and each is read again as its turn comes
+/// (`cleans_up`), so nothing it ends is cut short. `who` asked, for stops.log. What's worth saying
+/// of it, if anything, to follow its title and a colon.
+pub fn clean_up_archived(engine: &Handle, key: &str, who: &str) -> Option<String> {
     let cfg = cfg().ok()?;
-    let account = harness::account_of(&cfg, s)?;
+    // As it is now: cleaning up the ones before it can take minutes.
     let (board, archived_idx) = engine.snapshot();
+    let (s, account) = harness::find_with(&board, &archived_idx, &cfg, key).ok()?;
+    if let Err(why) = cleans_up(s) {
+        return Some(why.into());
+    }
     let ends = crate::idle::ending_in(&board, &archived_idx, s, false).ok()?;
     let Ended { what, note, left_worktree } = end(engine, s, &account, ends, who, None, None);
     let worktree = own_worktree_after(engine, &cfg, s, left_after(left_worktree, false, what.is_some()));
     let said: Vec<String> = [what.map(|w| format!("{w}.")), note, worktree.map(|(words, _)| words)].into_iter().flatten().collect();
     (!said.is_empty()).then(|| said.join(" "))
+}
+
+/// Whether the command's Archive goes on to clean `s` up, as it is when its turn comes: not once
+/// it's been taken out of the archive, or has gone back to work, meanwhile.
+pub(super) fn cleans_up(s: &crate::model::Session) -> Result<(), &'static str> {
+    if !s.archived {
+        return Err("it was taken out of the archive meanwhile, so it's left as it is.");
+    }
+    if s.unfinished() || s.left_running() {
+        return Err("it went back to work meanwhile, so it's left open.");
+    }
+    Ok(())
 }
 
 /// Sessions something else ended and archived as Mark as done would (`sessions close-idle
@@ -637,6 +654,19 @@ mod tests {
         assert_eq!(Leave::asked(&params::Done { clean_up: true, ..Default::default() }), Leave::Archive);
         assert_eq!(Leave::asked(&params::Done::default()), Leave::Done);
         assert_eq!(Leave::asked(&serde_json::from_value(json!({ "key": "k", "stop": false, "cleanUp": true })).unwrap()), Leave::Archive);
+    }
+
+    #[test]
+    fn the_commands_archive_cleans_up_only_what_is_still_archived_and_idle() {
+        let idle = crate::model::Session { archived: true, live: true, status: crate::model::Status::Idle, ..crate::fixtures::session("a") };
+        assert_eq!(cleans_up(&idle), Ok(()));
+        // Idle as its batch was archived, at work by the time its turn came.
+        let working = crate::model::Session { status: crate::model::Status::Working, ..idle.clone() };
+        assert!(cleans_up(&working).unwrap_err().contains("went back to work"));
+        let asks = crate::model::Session { status: crate::model::Status::Needs, ..idle.clone() };
+        assert!(cleans_up(&asks).is_err());
+        let back = crate::model::Session { archived: false, ..idle };
+        assert!(cleans_up(&back).unwrap_err().contains("taken out of the archive"));
     }
 
     #[test]

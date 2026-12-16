@@ -1988,6 +1988,48 @@ describe('actions by name', () => {
     ]);
   });
 
+  it('holds Mark as done and Archive apart: one held on work under way doesn’t let the other end it', async () => {
+    const ask = vi.mocked(doneAhead);
+    ask.mockReset();
+    ask.mockResolvedValue({ done: true, message: 'Archived.', at: 5 });
+    const said: string[] = [];
+    const can: SessionCan = { ...base, report: { error: (m) => said.push(`error: ${m}`), info: (m) => said.push(m) } };
+    const settled = () => new Promise((r) => setTimeout(r, 0));
+    const working = session({ key: 'claude:c:7', status: 'working' });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(3_000_000);
+    try {
+      // Done is held; Archive soon after is held too, rather than taking Done's go-ahead.
+      sessionActions(lane(), working, can).done?.run();
+      sessionActions(lane(), working, can).archive?.run();
+      await settled();
+      expect(ask).not.toHaveBeenCalled();
+      expect(said).toEqual(['“Fix login” is still working. Mark it done again to end that too.', '“Fix login” is still working. Archive it again to end that too.']);
+      // Archive again ends it, cleaning up; Done, held before, is still its own to ask again.
+      sessionActions(lane(), working, can).archive?.run();
+      await settled();
+      expect(ask).toHaveBeenLastCalledWith('claude:c:7', true, undefined, NONE_CHOSEN, true);
+      ask.mockClear();
+      // The other way round: Archive held, Done soon after is held.
+      sessionActions(lane(), working, can).archive?.run();
+      sessionActions(lane(), working, { ...can }).done?.run();
+      await settled();
+      expect(ask.mock.calls.map((c) => [c[1], c[4]])).toEqual([[true, false]]);
+      // Several picked: Done held on one doesn't let Archive end it.
+      ask.mockClear();
+      const busy = { lane: lane(), session: session({ key: 'claude:c:8', id: 'e8', title: 'Busy', status: 'working' }) };
+      sessionsActions([busy], { report: can.report }).done?.run();
+      sessionsActions([busy], { report: can.report }).archive?.run();
+      await settled();
+      expect(ask).not.toHaveBeenCalled();
+      sessionsActions([busy], { report: can.report }).archive?.run();
+      await settled();
+      expect(ask.mock.calls.map((c) => [c[0], c[1], c[4]])).toEqual([['claude:c:8', true, true]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('archives on ⌃⌘A as Mark as done ends a session, cleaning up at once, and unarchives with the window’s own', async () => {
     const ask = vi.mocked(doneAhead);
     ask.mockReset();
