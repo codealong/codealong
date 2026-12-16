@@ -42,7 +42,8 @@
   localStorage.setItem('codealong.quick.project', 'All projects');
   var run = async function () {
     await until(function () { return !!input() && calls('devices').length > 0 && calls('quick_ready').length > 0; }, 30000, 'the panel and the devices');
-    await wait(300);
+    // The devices' answer is read, and a session picked from it, once it comes back.
+    await until(function () { return !!picked; }, 5000, 'a session on the mini').catch(function () {});
     if (!picked) {
       check('a session on a connected machine', false, 'devices-sample.json lent the mini no session Jev could send to');
       return done();
@@ -64,8 +65,8 @@
     var before = sent('send_to_session').length;
     // A click on a row the pointer didn't move onto selects it; the next does it.
     row.click();
-    await wait(100);
-    if (sent('send_to_session').length === before) rowFor().click();
+    await until(function () { return sent('send_to_session').length > before || (!!rowFor() && rowFor().classList.contains('is-active')); }, 5000, 'the row selected').catch(function () {});
+    if (sent('send_to_session').length === before && rowFor()) rowFor().click();
     await until(function () { return sent('send_to_session').length > before; }, 5000, 'a send').catch(function () {});
     var asked = sent('send_to_session').slice(before).pop();
     check('picking it sends what’s typed to it there, by its key on this machine', !!asked && asked.key === picked.key && /notes we left/.test(asked.text), JSON.stringify(asked));

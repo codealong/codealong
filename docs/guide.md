@@ -3771,8 +3771,9 @@ what's sent to one goes to the bot anyway. Your other machines' sessions (Settin
 weighed too, after this machine's: up to 12 of a connected machine's, running ones first, then the
 ones you prompted in the last three days, each by its title, where it works and how it stands, never
 by what was said in it, which is for the settings of the machine it runs on. Their rows carry the
-machine's badge; ⏎ sends to one through its machine as to a session here, one waiting on you is
-shown in Codealong, and new work Jev suggests still starts on this machine. They're read from what
+machine's badge; ⏎ sends to one through its machine as to a session here, where that machine lets
+your linked devices act on its sessions (Settings › Devices there), and otherwise shows it in
+Codealong, as it does one waiting on you. New work Jev suggests still starts on this machine. They're read from what
 each machine last sent, so asking waits on none of them, and they add about a thousand tokens to a
 request at most. Your phone's panel weighs the sessions of the machine it asks.
 Suggested is there from the moment what you type goes to Jev (a few words, not a word or two of a

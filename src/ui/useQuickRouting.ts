@@ -4,11 +4,12 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { noteRoute, routeQuick } from '../api';
+import { deviceOf, replyUnavailable } from '../devices';
 import { suggestRows, type Row } from '../quickRows';
 import { errorText } from '../report';
 import { alreadyOnWords, duplicateOf, routeChoice, routeDone, sameStart, startAgentOf, suggestionWords, toSessionSuggestion, worthRouting, type StartFacts, type Suggestion } from '../route';
 import { onModelWords, ownModels, type ChosenStart, type ModelOption } from '../start';
-import type { Board, Lane, Route, RouteChoice, RouteNote, StartAccount, StartPlace } from '../types';
+import type { Board, DevicesView, Lane, Route, RouteChoice, RouteNote, Session, StartAccount, StartPlace } from '../types';
 import { useTallest } from './useTallest';
 
 /** How long typing has to pause before what's typed goes to Jev. */
@@ -16,8 +17,9 @@ const ROUTE_AFTER_MS = 350;
 
 export interface QuickRoutingArgs {
   board: Board | null;
-  /** Your other machines' worktrees, whose sessions Jev may pick too (route.rs `kept_elsewhere`). */
-  machines: Lane[];
+  /** Your other machines' worktrees, whose sessions Jev may pick too (route.rs `kept_elsewhere`),
+   *  and the machines, which say whether one takes what's sent from here. */
+  machines: { lanes: Lane[]; devices: DevicesView | null };
   current: string;
   text: string;
   routePrompt: string;
@@ -44,7 +46,7 @@ export interface QuickRoutingArgs {
 export function useQuickRouting(args: QuickRoutingArgs) {
   const {
     board,
-    machines,
+    machines: { lanes: machines, devices },
     current,
     text,
     routePrompt,
@@ -129,8 +131,11 @@ export function useQuickRouting(args: QuickRoutingArgs) {
   };
   const isolated = isolatedFor(route);
   const lastIsolated = isolatedFor(lastRoute);
-  const jevSuggested = useMemo(() => suggestRows(route, board, !!deviceNow, isolated ? (JSON.parse(isolated) as Record<string, readonly string[]>) : {}, machines), [board, route, deviceNow, isolated, machines]);
-  const jevLastSuggested = useMemo(() => suggestRows(lastRoute, board, !!deviceNow, lastIsolated ? (JSON.parse(lastIsolated) as Record<string, readonly string[]>) : {}, machines), [board, lastRoute, deviceNow, lastIsolated, machines]);
+  // A session on a machine that doesn't let this one act on its sessions is shown, not sent to,
+  // as its panel's box says (SessionPanel.tsx).
+  const sends = useMemo(() => (s: Session) => !replyUnavailable(deviceOf(devices, s.key), false), [devices]);
+  const jevSuggested = useMemo(() => suggestRows(route, board, !!deviceNow, isolated ? (JSON.parse(isolated) as Record<string, readonly string[]>) : {}, machines, sends), [board, route, deviceNow, isolated, machines, sends]);
+  const jevLastSuggested = useMemo(() => suggestRows(lastRoute, board, !!deviceNow, lastIsolated ? (JSON.parse(lastIsolated) as Record<string, readonly string[]>) : {}, machines, sends), [board, lastRoute, deviceNow, lastIsolated, machines, sends]);
 
   /** Whether a suggested start makes a new worktree, as `start` makes it: only where its account
    *  makes worktrees and the worktree isn't for chats. */

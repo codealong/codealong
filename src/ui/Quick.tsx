@@ -556,7 +556,7 @@ export function Quick() {
     describe,
   } = useQuickRouting({
     board,
-    machines: deviceLanes,
+    machines: { lanes: deviceLanes, devices: devicesOn },
     current,
     text,
     routePrompt,
