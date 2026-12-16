@@ -1076,7 +1076,13 @@ kind, with Copy, which copies the writing without the lines around it. An email 
 and subject over it, and when Codex offers versions (Friendly, Direct) you pick one at the top. A
 code comment is a card with the file and lines it's about. A file Codex cites shows its name and
 folder, and opens on a click as a file sent you does. A follow-up it offers is a button that puts its prompt in the session's box, after what's
-there, to send or change.
+there, to send or change. What Codex did that its app shows as a line of its own is a quiet line
+too: its steps in git as one row (Staged · Committed · Pushed `branch` · Opened `repo#12`, the
+PR's link showing the PR in Codealong, the folder in its tooltip), an automation run's inbox item
+by its title over its summary, a chat it started as a link to that chat, what it did in the
+browser by its title, and a run it archived. One Codex writes that Codealong doesn't know yet
+shows by its name, with its title or summary under it. Where it answers a passage you annotated it
+leaves a small mark, "Annotation 1".
 A card the pointer brings up (a PR's, a session's helpers) goes away on a key, which still does
 what it does, but not on ⌘, ⇧, ⌥ or ⌃ alone, nor on ⌘C, which copies what you selected on it, nor
 on keys typed into a field on it. Once you press something on it, it stays up as the pointer

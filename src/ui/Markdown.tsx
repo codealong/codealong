@@ -19,15 +19,18 @@
 // The directives Codex's app draws (directives.ts) are drawn as it draws them, near enough: a
 // writing block as a card with Copy, a code comment as a card, a follow-up it offers as a button
 // that puts its prompt in the session's box, a file it cites as the file, which a click opens
-// (`FileLink`). Another `:::name` block
-// is a card of the same kind; other directives stay as they're written.
+// (`FileLink`), a mark where it answers an annotation as a small tag. Another `:::name` block
+// is a card of the same kind. A directive alone on its line is a quiet line of what happened
+// (`Leaves`): its steps in git as one row naming the branch and the PR, an automation run's inbox
+// item, a chat it started as a link to it, what it did in the browser, and one it isn't known to
+// write by its name; other directives stay as they're written.
 
 import { createContext, Fragment, isValidElement, memo, useContext, useMemo, useState, type ReactNode } from 'react';
 import { openUrl } from '../api';
 import { BARE_SOURCE, codealongLinkOf, codealongNameOf, type CodealongLink } from '../codealongLinks';
 import { isMarkdownFile, localFileAt, localImagePath, pathIn, usePathKind, type PathAt } from '../filePaths';
 import { showLinkMenu } from '../menus';
-import { ATTRS, attrsOf, cardAt, cardFields, cardKind, COMMENT, opensCard, tonesOf, toneLabel, type Card } from '../directives';
+import { annotationWords, ATTRS, attrsOf, cardAt, cardFields, cardKind, leafShown, leavesAt, opensCard, opensLeaf, tonesOf, toneLabel, type Card, type Leaf } from '../directives';
 import { BOLD, BOLD_UNDER, ITALIC } from '../emphasis';
 import { tildePath } from '../format';
 import { MATH_DISPLAY_INLINE, MATH_DOLLAR, MATH_PAREN, mathBlockAt, opensMathBlock, useMath, type MathBlock } from '../math';
@@ -169,8 +172,9 @@ type Block =
    *  writing to use elsewhere (an email, a message, a document), or another's. One still being
    *  written has no `:::` yet and holds the rest. */
   | ({ kind: 'card' } & Card)
-  /** A comment Codex attached to lines of a file (`::code-comment{…}`). */
-  | { kind: 'comment'; attrs: Record<string, string> }
+  /** Directives alone on their lines that show as one (directives.ts `leavesAt`): a comment Codex
+   *  attached to lines of a file (`::code-comment{…}`), its steps in git, an inbox item… */
+  | { kind: 'leaves'; leaves: Leaf[] }
   /** A slide carousel (````carousel … <!-- slide --> … ````), as Antigravity artifacts write one. */
   | { kind: 'carousel'; slides: string[] }
   /** A standalone display math block (`$$ … $$` or `\[ … \]`, math.ts). */
@@ -278,10 +282,10 @@ export function blocks(src: string, written = false): Block[] {
       i = card.next;
       continue;
     }
-    const comment = COMMENT.exec(line);
-    if (comment) {
-      out.push({ kind: 'comment', attrs: attrsOf(comment[1]) });
-      i++;
+    const leaves = leavesAt(lines, i);
+    if (leaves) {
+      out.push({ kind: 'leaves', leaves: leaves.leaves });
+      i = leaves.next;
       continue;
     }
     const h = /^(#{1,6})\s+(.*)$/.exec(line);
@@ -355,7 +359,7 @@ export function blocks(src: string, written = false): Block[] {
       continue;
     }
     const body: string[] = [];
-    while (i < lines.length && lines[i].trim() && !/^(#{1,6})\s|^\s*```|^\s*>/.test(lines[i]) && !ITEM.exec(lines[i]) && !tableAt(lines, i) && !opensMathBlock(lines[i]) && !opensCard(lines[i]) && !COMMENT.test(lines[i])) {
+    while (i < lines.length && lines[i].trim() && !/^(#{1,6})\s|^\s*```|^\s*>/.test(lines[i]) && !ITEM.exec(lines[i]) && !tableAt(lines, i) && !opensMathBlock(lines[i]) && !opensCard(lines[i]) && !opensLeaf(lines[i])) {
       const line = lines[i++];
       body.push(written ? line.trimEnd() : line.trim());
     }
@@ -371,8 +375,9 @@ function linkTarget(raw: string): string {
 
 /** A line's inline marks, each its own group: code, math (display, paren, dollar), bold, a link
  *  (words, then where), a bare link in angle brackets, a Codex follow-up (label, then attributes),
- *  a file Codex cites, italics, an image (words, then where). */
-const INLINE = String.raw`\`([^\`]+)\`|${MATH_DISPLAY_INLINE}|${MATH_PAREN}|${MATH_DOLLAR}|${BOLD}|${BOLD_UNDER}|\[([^\]]+)\]\((<[^>\n]+>|(?:[^()\s\n]|\([^()\s\n]*\))+)(?:\s+(?:"(?:\\.|[^"\n])*"|'(?:\\.|[^'\n])*'))?\s*\)|<(https?:\/\/[^\s>]+)>|(?<![\w:]):codex-followup\[([^\]]*)\]${ATTRS}|(?<![\w:]):codex-file-citation${ATTRS}|${ITALIC}|!\[([^\]\n]*)\]\(([^)\n]+)\)`;
+ *  a file Codex cites, a mark where it answers an annotation, italics, an image (words, then
+ *  where). */
+const INLINE = String.raw`\`([^\`]+)\`|${MATH_DISPLAY_INLINE}|${MATH_PAREN}|${MATH_DOLLAR}|${BOLD}|${BOLD_UNDER}|\[([^\]]+)\]\((<[^>\n]+>|(?:[^()\s\n]|\([^()\s\n]*\))+)(?:\s+(?:"(?:\\.|[^"\n])*"|'(?:\\.|[^'\n])*'))?\s*\)|<(https?:\/\/[^\s>]+)>|(?<![\w:]):codex-followup\[([^\]]*)\]${ATTRS}|(?<![\w:]):codex-file-citation${ATTRS}|(?<![\w:]):codex-annotation${ATTRS}|${ITALIC}|!\[([^\]\n]*)\]\(([^)\n]+)\)`;
 
 /** A line's inline marks as elements: code first, so nothing inside backticks is read as a mark;
  *  math next, so asterisks, underscores or brackets inside a formula aren't read as emphasis or a
@@ -422,17 +427,18 @@ export function inline(text: string, links = true): ReactNode[] {
     } else if (m[9] != null) out.push(links ? <Link key={n++} url={m[9]} /> : m[9]);
     else if (m[10] != null) out.push(<FollowUp key={n++} label={m[10]} prompt={attrsOf(m[11]).prompt ?? ''} />);
     else if (m[12] != null) out.push(<FileLink key={n++} path={attrsOf(m[12]).path ?? ''} opens={links} />);
-    else if (m[13] != null) out.push(<em key={n++}>{inline(m[13], links)}</em>);
+    else if (m[13] != null) out.push(<span key={n++} className="ca-md-mark">{annotationWords(attrsOf(m[13]))}</span>);
+    else if (m[14] != null) out.push(<em key={n++}>{inline(m[14], links)}</em>);
     else {
       // Kept images, local image paths (`![alt](/abs/path.png)` or `file:///…`), and anything else
       // as before: its `!`, then its link.
-      const kept = keptImageOf(m[15]);
-      const local = kept ? null : localImagePath(m[15]);
+      const kept = keptImageOf(m[16]);
+      const local = kept ? null : localImagePath(m[16]);
       out.push(
         kept ? (
-          <KeptImage key={n++} name={kept} alt={m[14]} />
+          <KeptImage key={n++} name={kept} alt={m[15]} />
         ) : local ? (
-          <LocalImage key={n++} path={local} alt={m[14]} />
+          <LocalImage key={n++} path={local} alt={m[15]} />
         ) : (
           <Fragment key={n++}>!{inline(m[0].slice(1), links)}</Fragment>
         ),
@@ -683,6 +689,65 @@ function CodeComment({ attrs }: { attrs: Record<string, string> }) {
   );
 }
 
+/** Directives alone on their lines that show as one (directives.ts `leavesAt`): a code comment as a
+ *  card, steps in git as one row, any other as a line of its own. */
+function Leaves({ leaves }: { leaves: Leaf[] }) {
+  const [first] = leaves;
+  if (first.name === 'code-comment') return <CodeComment attrs={first.attrs} />;
+  if (leaves.length > 1 || first.name.startsWith('git-')) return <GitSteps steps={leaves} />;
+  const shown = leafShown(first);
+  return (
+    <div className="ca-md-leaf">
+      <Icon name={shown.icon} size={13} />
+      <div className="ca-md-leaf-text">
+        <span className="ca-md-leaf-words">
+          {shown.words}
+          {shown.thread && (
+            <>
+              {' '}
+              <SessionLink name={shown.thread} unknown={null} />
+            </>
+          )}
+        </span>
+        {shown.detail && <span className="ca-md-leaf-detail">{shown.detail}</span>}
+      </div>
+    </div>
+  );
+}
+
+/** Codex's steps in git in one folder, as it writes them at the end of a reply, in one row: what
+ *  each did, the branch it named and the PR it opened, which shows in Codealong as any PR's link
+ *  does. The folder is the row's tooltip, as the session's header names its own; the row's icon is
+ *  the last step's. */
+function GitSteps({ steps }: { steps: Leaf[] }) {
+  const shown = steps.map(leafShown);
+  const cwd = steps[0].attrs.cwd;
+  return (
+    <div className="ca-md-leaf" title={cwd ? tildePath(cwd) : undefined}>
+      <Icon name={shown[shown.length - 1].icon} size={13} />
+      <span className="ca-md-leaf-text is-row">
+        {shown.map((s, j) => (
+          <span key={j} className="ca-md-leaf-step">
+            {s.words}
+            {s.branch && (
+              <>
+                {' '}
+                <code className="ca-ic">{s.branch}</code>
+              </>
+            )}
+            {s.url && (
+              <>
+                {' '}
+                <Link url={s.url} />
+              </>
+            )}
+          </span>
+        ))}
+      </span>
+    </div>
+  );
+}
+
 /** A slide carousel (`carousel` fence with `<!-- slide -->` dividers), as Antigravity artifacts
  *  embed light/dark pairs or walkthrough steps. */
 function Carousel({ slides }: { slides: string[] }) {
@@ -883,8 +948,8 @@ function drawBlock(b: Block, i: number): ReactNode {
       return <hr key={i} />;
     case 'card':
       return <DirectiveCard key={i} card={b} />;
-    case 'comment':
-      return <CodeComment key={i} attrs={b.attrs} />;
+    case 'leaves':
+      return <Leaves key={i} leaves={b.leaves} />;
     case 'carousel':
       return <Carousel key={i} slides={b.slides} />;
     case 'math':
