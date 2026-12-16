@@ -419,6 +419,24 @@ handback_paused() {
   esac
 }
 
+# Says how the agent's review of `$head` came out when it doesn't stop the landing: $1 its stage,
+# $2 its verdict, $3 who reviewed, $4 its note. One that approves or only leaves comments isn't
+# handed to the session that opened the pull request, so this line is all that session hears of
+# it: without it, one whose review had left a comment said no agent had reviewed its pull request
+# (#835, 2026-12-15).
+review_said() {
+  local by="${3:-an agent}" at what
+  at="$(short "$head")"
+  case "$1:$2" in
+    failed:*) echo "Pull request #$number: its agent review of $at didn't get done${4:+: $4} Queueing it without one."; return 0 ;;
+    skipped:*) echo "Pull request #$number: its agent review of $at was passed on${4:+: $4} Queueing it without one."; return 0 ;;
+    *:approve) what="and approved" ;;
+    *:comment) what="and left comments, asking for no changes" ;;
+    *) what="without a verdict" ;;
+  esac
+  echo "Pull request #$number: reviewed at $at by $by, $what. The review is in the pull request's Reviews tab in Codealong. Queueing it."
+}
+
 # Waits for Codealong's automatic own-PR review of `$head` before entering main's merge queue, so
 # blocking findings are fixed on the same PR before burning a CI run or spawning a follow-up PR.
 # Skipped for non-code changes, when --reviewed-by / --no-review / --no-wait is passed, when
@@ -448,7 +466,7 @@ wait_review() {
   # time was up before the review could be read (#785 and #797, 2026-12-14).
   local waited=0 each="${CODEALONG_LAND_POLL:-20}"
   local start_wait="${CODEALONG_LAND_REVIEW_START:-90}" max_wait="${CODEALONG_LAND_REVIEW_WAIT:-900}"
-  local said=0 out status parsed kind stage rhead suggests rounds sent_to note send_wait
+  local said=0 out status parsed kind stage rhead suggests rounds sent_to note who send_wait
   while :; do
     out="$(codealong pr show "$pr_url" --json 2>"$log")"
     status=$?
@@ -462,6 +480,7 @@ wait_review() {
         waited=$((waited + each))
         continue
       fi
+      [ "$said" = 0 ] || echo "Codealong planned no agent review of pull request #$number within ${start_wait}s; queueing it without one."
       return 0
     fi
     parsed="$(printf '%s' "$out" | python3 -I -c '
@@ -486,9 +505,10 @@ print(sep.join([
     str(ar.get("rounds") or 0),
     clean(ar.get("sent")),
     clean(ar.get("note")),
+    clean(" and ".join(p.get("who") or "" for p in ar.get("parts") or [])),
 ]))
 ' 2>/dev/null)" || return 0
-    IFS=$'\x1f' read -r kind stage rhead suggests rounds sent_to note <<EOF
+    IFS=$'\x1f' read -r kind stage rhead suggests rounds sent_to note who <<EOF
 $parsed
 EOF
     # PR is listed on the board without autoReview: wait briefly if we just marked a draft ready
@@ -503,6 +523,7 @@ EOF
         waited=$((waited + each))
         continue
       fi
+      [ "$said" = 0 ] || echo "Codealong planned no agent review of pull request #$number within ${start_wait}s; queueing it without one."
       return 0
     fi
     # Already completed a review round on an earlier commit (the author pushed a follow-up fix
@@ -562,6 +583,7 @@ EOF
       echo "Fix what holds up on this branch, commit, and run scripts/land.sh again (or pass --reviewed-by \"<agent>\" if nothing holds up)." >&2
       exit 4
     fi
+    review_said "$stage" "$suggests" "$who" "$note"
     return 0
   done
 }
