@@ -289,17 +289,19 @@ pub fn apply_terminal_running(s: &mut Session, allowed_at: i64, excerpt: String,
 }
 
 /// Lays a user-initiated command run (`terminal.rs::overlay_yours`) over a session waiting on the
-/// next user prompt or reply. One sent something since the command was run (`allowed_at`) went on
-/// without waiting for it, so what that turn ended with is its own: it keeps its status, its
-/// command only said to be running (`Session::running`). A server you ran for a helper otherwise
-/// had it working all night, its next turn's end told to neither you nor its session (2026-12-15).
+/// next user prompt or reply. One that something came into since the command was run (`allowed_at`)
+/// went on without waiting for it, so what that turn ended with is its own: it keeps its status,
+/// its command only said to be running (`Session::running`). That's a prompt of yours, or what moves
+/// `input_at` alone, another session's message, a background task's report or a scheduled wakeup
+/// (`started_after`). A server you ran for a helper otherwise had it working all night, its next
+/// turn's end told to neither you nor its session (2026-12-15).
 pub fn apply_terminal_yours(s: &mut Session, allowed_at: i64, excerpt: String, running: RunningIn) {
     let next = s.stalled_since.is_none() && (matches!(s.status, Status::Idle | Status::Unread) || s.need() == Some(Need::Reply));
     if !next {
         return;
     }
     s.running = Some(running);
-    if s.last_prompt_at > allowed_at {
+    if started_after(s, allowed_at, allowed_at).is_some() {
         return;
     }
     s.status = Status::Working;
@@ -2434,9 +2436,10 @@ mod tests {
         apply_terminal_yours(&mut t, 400, "Waiting on your command · `ls`".into(), RunningIn { terminal: "Ghostty".into(), command: "ls".into(), yours: true });
         assert_eq!(t.status, Status::Working);
         assert!(t.running.as_ref().is_some_and(|r| r.yours));
-        // One sent something after the command was run went on without it; one sent it before waits.
-        for (sent, status) in [(400, Status::Working), (401, Status::Unread)] {
-            let mut u = Session { status: Status::Unread, last_prompt_at: sent, ..crate::fixtures::session("u") };
+        // One sent something after the command was run went on without it, by you or by another
+        // session (its `input_at`); one sent it before waits, its turn ending since or not.
+        for (sent, came, status) in [(400, None, Status::Working), (401, None, Status::Unread), (300, Some(400), Status::Working), (300, Some(401), Status::Unread)] {
+            let mut u = Session { status: Status::Unread, last_prompt_at: sent, input_at: came, turn_ended: Some(450), ..crate::fixtures::session("u") };
             apply_terminal_yours(&mut u, 400, "Waiting on your command · `serve`".into(), RunningIn { terminal: "Ghostty".into(), command: "serve".into(), yours: true });
             assert_eq!(u.status, status);
             assert!(u.running.as_ref().is_some_and(|r| r.yours), "said to be running either way");

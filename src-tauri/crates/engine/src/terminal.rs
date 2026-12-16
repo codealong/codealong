@@ -1951,7 +1951,10 @@ mod tests {
 
         // Sent something since you ran it, it went on without it: what that turn ended with is
         // yours to read, and answers its helper's session, though the command runs on (a server).
-        for went_on in [Session { last_prompt_at: 1_500, ..yours.clone() }, Session { status: Status::Idle, last_prompt_at: 1_500, ..yours.clone() }, Session { status: Status::Needs, asks: true, last_prompt_at: 1_500, ..yours.clone() }] {
+        // Another session's message moves `input_at` alone.
+        let sent = Session { last_prompt_at: 1_500, ..yours.clone() };
+        let messaged = Session { input_at: Some(1_500), ..yours.clone() };
+        for went_on in [Session { status: Status::Idle, ..sent.clone() }, Session { status: Status::Needs, asks: true, ..sent.clone() }, sent, Session { status: Status::Needs, asks: true, ..messaged.clone() }, messaged] {
             let mut s = went_on.clone();
             overlay_yours(&mut s, 2_000);
             assert_eq!((s.status, s.status_since, s.excerpt.clone(), s.asks), (went_on.status, went_on.status_since, went_on.excerpt.clone(), went_on.asks));
