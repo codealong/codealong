@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import reconnectRs from '../src-tauri/crates/engine/src/reconnect.rs?raw';
 import { asideable, ageFiltered, apiErrorWords, archivedShows, bayOf, botHelperListed, branchLabel, bySession, byStatusTime, isFinished, waitsFinished, raisedBy, closable, cutOffWords, endedOnApiError, endedPhrase, endedSignedOut, exitsItsOwnWay, filterByAge, foldsOf, foldWords, helperLine, helperName, helpersAwayWord, helperStands, homeOf, inboxCounts, laneWaits, LIMIT_CARRY_ON_GRACE_MS, limitPhrase, limitWords, listedStatus, liveOrLatest, narrowed, relaned, rowPrsOf, runsShownKey, seenable, sessionFlag, sessionHeadline, sessionPrs, sidesListed, sidesShownKey, signedOutWords, stoppable, unattended, waitingHelpersWords, waitingOnHelpers, waitsInBackground, withoutAccount, workingFor, workingSince } from './lanes';
+import { chipWord } from './prStatus';
 import * as fx from './testing/fixtures';
 import type { Lane, Pr, PrItem, Session, SideGlance } from './types';
 
@@ -544,6 +545,12 @@ describe('sessionPrs', () => {
   it('lists the PRs the session worked on, in the board’s order', () => {
     const prs = [item(9, ['other']), item(8, ['k']), item(5, ['other', 'k'])];
     expect(sessionPrs(prs, onBranch('fix', pr('open')), s).map((p) => p.number)).toEqual([8, 5]);
+  });
+
+  it('gives the board’s own PR, so a chip of it says how far a merged one has gone', () => {
+    const deployed = fx.prItem({ number: 10, url: 'u/10', state: 'merged', deploy: { state: 'deployed', environment: 'production' }, sessions: [{ key: 'k', lane: '/r' }] });
+    const [chip] = sessionPrs([deployed], onBranch('fix', pr('merged')), s);
+    expect(chipWord(chip)).toBe('Deployed');
   });
 
   it('falls back to its worktree’s PR on the same branch, and only then', () => {
