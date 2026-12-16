@@ -430,6 +430,8 @@ fn deciding(args: &Args) -> Result<(config::Config, Option<crate::decisions::Dec
 /// calibrated against real sessions. The same request is the session's whole read, so it prints
 /// that too (`read`, as the board would show it, and the model's `answers`), with how long it took
 /// or why it failed: two models' runs side by side compare every question a turn's read asks.
+/// A session that model wasn't asked of, or gave no answer about, has no read there, rather than
+/// the board's own (`on_trial`), and `auto` is then what's picked without one.
 /// Real with `--decider`: asks the provider.
 fn auto_snooze(args: &Args, rest: &[String]) -> Done {
     let n: usize = match rest.first().filter(|d| !d.starts_with("--")) {
@@ -457,7 +459,9 @@ fn auto_snooze(args: &Args, rest: &[String]) -> Done {
         let mut model_probs: Option<Vec<(String, f64)>> = None;
         let (mut answers, mut ms, mut error) = (None, None, None);
         if let Some(t) = &trial {
-            if let Some((kind, _)) = crate::insights::ask(&s, now) {
+            let asks = crate::insights::ask(&s, now);
+            on_trial(&mut s, None);
+            if let Some((kind, _)) = asks {
                 if let Some(decider) = crate::decisions::of_session(&cfg, &board.lanes, lane, &s).filter(|d| d.is(&t.models[0])) {
                     let req = crate::insights::request_with_pr(&s, lane.pr.as_ref(), kind, decider.model(), None);
                     let started = std::time::Instant::now();
@@ -466,8 +470,7 @@ fn auto_snooze(args: &Args, rest: &[String]) -> Done {
                     match asked {
                         Ok(answer) => {
                             model_probs = Some(crate::jev::choice(&answer, "snooze_for"));
-                            let read = crate::insights::read(kind, &answer);
-                            s.insight = crate::insights::merged(Some(&read), crate::insights::landing_said(&s), None);
+                            on_trial(&mut s, Some((kind, &answer)));
                             answers = Some(answer["answers"].clone());
                         }
                         Err(e) => error = Some(format!("{e:#}")),
@@ -494,6 +497,13 @@ fn auto_snooze(args: &Args, rest: &[String]) -> Done {
         }));
     }
     Ok(pretty(&out))
+}
+
+/// Gives `s` the read of the model on trial, from its answer, in place of the one the board has of
+/// it (another model's, or an agent's tag), which is gone without an answer too: kept, it passed
+/// for the trial's own wherever that model wasn't asked or failed.
+fn on_trial(s: &mut crate::model::Session, answered: Option<(crate::insights::Kind, &serde_json::Value)>) {
+    s.insight = answered.and_then(|(kind, answer)| crate::insights::merged(Some(&crate::insights::read(kind, answer)), crate::insights::landing_said(s), None));
 }
 
 /// `codealong --snapshot --stance [how many] --into <ledger file> [--decider <name>]`: reads the
@@ -1253,6 +1263,22 @@ mod tests {
         let l = line(&["--snapshot", "--project", "Spur", "--route", "fix the build"]);
         let args = Args(&l);
         assert_eq!((args.option("--project"), args.after("--route")), (Some("Spur"), &["fix the build".to_string()][..]));
+    }
+
+    /// `--auto-snooze --decider` prints the read of the model it tries or none: never the board's,
+    /// which another model wrote, where that one wasn't asked or failed.
+    #[test]
+    fn a_trials_read_is_never_the_boards() {
+        let mut s = crate::fixtures::session("claude:claude:abc");
+        let boards = crate::model::SessionInsight { snooze_for: Some("3h".into()), landing: Some("merged".into()), ..Default::default() };
+        s.insight = Some(boards.clone());
+        on_trial(&mut s, None);
+        assert_eq!(s.insight, None, "no answer");
+        s.insight = Some(boards);
+        let answer = serde_json::json!({ "answers": { "snooze_for": { "probabilities": { "15m": 0.9, "3h": 0.1 } } } });
+        on_trial(&mut s, Some((crate::insights::Kind::Turn, &answer)));
+        let read = s.insight.expect("the trial's read");
+        assert_eq!((read.snooze_for.as_deref(), read.landing), (Some("15m"), None));
     }
 
     #[test]
