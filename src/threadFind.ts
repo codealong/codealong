@@ -42,14 +42,19 @@ const unmarked = (text: string): string =>
     },
   );
 
+/** A code span, which holds what looks like a link (`handlers[key](event)`) as it's written. */
+const CODE_SPAN = '(`[^`]+`)';
+const IMAGE_OUTSIDE_CODE = new RegExp(String.raw`${CODE_SPAN}|!\[[^\]]*\]\([^)]*\)`, 'g');
+const LINK_OUTSIDE_CODE = new RegExp(String.raw`${CODE_SPAN}|\[([^\]]*)\]\([^)]*\)`, 'g');
+
 /** Markdown as it reads once laid out, near enough: images gone, links as their words, and the
  *  marks for code, math, emphasis and headings left out where they're drawn, so a glob written
  *  without them (`apps/*`, `__tests__`) is found as it shows. */
 export function plainOf(markdown: string): string {
   return unmarked(
     markdown
-      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(IMAGE_OUTSIDE_CODE, (_, code?: string) => code ?? ' ')
+      .replace(LINK_OUTSIDE_CODE, (_, code?: string, words?: string) => code ?? words ?? '')
       .replace(/^\s*(?:\$\$|\\\[|\\\])\s*$/gm, '')
       .replace(/^ {0,3}(#{1,6}|>+)\s+/gm, ''),
   );
