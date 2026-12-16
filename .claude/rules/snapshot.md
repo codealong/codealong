@@ -104,7 +104,8 @@ its words reach the model only where they chose it, and a prompt they keep from 
 
 - `--snapshot --route <text> [--project <name>] [--decider <name>]`: what the project's decision
   model suggests in the quick panel for it, or with `--decider` that model, whatever `[decisions]
-  quick_panel` says. **Real:** it asks the provider, a request that's paid for; it needs the key,
+  quick_panel` says. Your other machines' sessions are offered as the running server has them
+  (none without one), as `--routes --decider` replays them. **Real:** it asks the provider, a request that's paid for; it needs the key,
   and without `--decider` `[decisions] quick_panel` on.
 - `--snapshot --routes [days] [--decider <name>] [--most <n>]`: how often what you did there was
   Jev's first suggestion, over the last days (7 unless given), with the times it wasn't

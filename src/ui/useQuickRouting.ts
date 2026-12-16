@@ -16,8 +16,9 @@ const ROUTE_AFTER_MS = 350;
 
 export interface QuickRoutingArgs {
   board: Board | null;
+  /** Your other machines' worktrees, whose sessions Jev may pick too (route.rs `kept_elsewhere`). */
+  machines: Lane[];
   current: string;
-  query: string;
   text: string;
   routePrompt: string;
   todo: boolean;
@@ -43,6 +44,7 @@ export interface QuickRoutingArgs {
 export function useQuickRouting(args: QuickRoutingArgs) {
   const {
     board,
+    machines,
     current,
     text,
     routePrompt,
@@ -127,8 +129,8 @@ export function useQuickRouting(args: QuickRoutingArgs) {
   };
   const isolated = isolatedFor(route);
   const lastIsolated = isolatedFor(lastRoute);
-  const jevSuggested = useMemo(() => suggestRows(route, board, !!deviceNow, isolated ? (JSON.parse(isolated) as Record<string, readonly string[]>) : {}), [board, route, deviceNow, isolated]);
-  const jevLastSuggested = useMemo(() => suggestRows(lastRoute, board, !!deviceNow, lastIsolated ? (JSON.parse(lastIsolated) as Record<string, readonly string[]>) : {}), [board, lastRoute, deviceNow, lastIsolated]);
+  const jevSuggested = useMemo(() => suggestRows(route, board, !!deviceNow, isolated ? (JSON.parse(isolated) as Record<string, readonly string[]>) : {}, machines), [board, route, deviceNow, isolated, machines]);
+  const jevLastSuggested = useMemo(() => suggestRows(lastRoute, board, !!deviceNow, lastIsolated ? (JSON.parse(lastIsolated) as Record<string, readonly string[]>) : {}, machines), [board, lastRoute, deviceNow, lastIsolated, machines]);
 
   /** Whether a suggested start makes a new worktree, as `start` makes it: only where its account
    *  makes worktrees and the worktree isn't for chats. */
@@ -151,7 +153,7 @@ export function useQuickRouting(args: QuickRoutingArgs) {
   const lastSuggested = jevLastSuggested.filter((r) => !isStartRow(r.s));
 
   // What Jev said beyond where it goes: a session that may already be on it.
-  const duplicate = board ? duplicateOf(route, board) : null;
+  const duplicate = board ? duplicateOf(route, board, machines) : null;
   const alreadyOn = alreadyOnWords(duplicate);
 
   // The Suggested group is there while what's typed goes to Jev, and only grows meanwhile: an

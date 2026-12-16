@@ -86,6 +86,14 @@ and what text of a request's may go to it, is decisions.rs's (module header).
   and the others stayed right (0.98 to 1.00, 0.90 to 0.97, the schedule watch 0.75 to 0.96, 0.94
   to 0.93). A request was 1,000 to
   5,000 tokens more (33,000 to 35,000–38,000); the search took 85 to 410 ms in a debug build.
+- Sessions on your other machines (route.rs `on_other_machines`, Gemini Decision 2, 2026-12-16,
+  All projects, with a linked Mac mini running 25 sessions): two messages that named sessions
+  only the mini had ("how is the multiplayer access plan coming along?", "where did we land on
+  done vs archived?") came back start, or find on this machine's session that had talked about
+  them, at 0.01 to 0.37, in 18,657 to 19,627 tokens and 580 to 1,064 ms (six requests). Offered
+  twelve of the mini's by title and where they work, both went to the mini's session (send 1.00,
+  1.00; find 0.98), in 20,112 to 20,324 tokens and 613 to 818 ms (three requests): about 1,000
+  tokens more, and no slower that the time could tell.
 - Which todo a new session is for (todojev.rs `link_request`, 1.14, 2026-11-09): with the session's
   worktree and each todo's in the question, a todo noted in the worktree a session ran in was taken
   for its work when the session said little of its own ("Carry on with this branch": 0.79, a link;

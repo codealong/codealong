@@ -3765,7 +3765,14 @@ stopped one counts half against running ones), since sending to it doesn't resum
 session goes to Jev as the bot's, by its name and, where Jev may read what the session says, the
 start of its standing prompt, however long ago you last wrote to it, so what's meant for a bot (by
 its name or for what it does) is suggested as a send to it; its earlier sessions aren't weighed, since
-what's sent to one goes to the bot anyway.
+what's sent to one goes to the bot anyway. Your other machines' sessions (Settings › Devices) are
+weighed too, after this machine's: up to 12 of a connected machine's, running ones first, then the
+ones you prompted in the last three days, each by its title, where it works and how it stands, never
+by what was said in it, which is for the settings of the machine it runs on. Their rows carry the
+machine's badge; ⏎ sends to one through its machine as to a session here, one waiting on you is
+shown in Codealong, and new work Jev suggests still starts on this machine. They're read from what
+each machine last sent, so asking waits on none of them, and they add about a thousand tokens to a
+request at most. Your phone's panel weighs the sessions of the machine it asks.
 Suggested is there from the moment what you type goes to Jev (a few words, not a word or two of a
 search), saying it's working until Jev answers. At the next key the last answer's suggestions stay
 where they were, dimmed and without keys, doing nothing until Jev answers again, and the group only

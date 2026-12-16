@@ -119,8 +119,10 @@ export function worthRouting(text: string): boolean {
   return t.length >= MIN_ROUTE_CHARS && t.split(/\s+/).length >= 2;
 }
 
-function findSession(board: Board, key: string): { lane: Lane; session: Session } | null {
-  return homeOf(board.lanes, key);
+/** A session Jev picked, on this machine's board or another's (`machines`, their worktrees as
+ *  the main window lists them, each key with `@<short>:` in front). */
+function findSession(board: Board, key: string, machines: Lane[] = []): { lane: Lane; session: Session } | null {
+  return homeOf(board.lanes, key) ?? homeOf(machines, key);
 }
 
 /** What's typed going to a session, as a suggestion's row has it: opened when it waits on you to
@@ -203,11 +205,15 @@ export function todoLaneFor(lane: Lane, lanes: Lane[]): Lane {
  * belongs with the work under way in one (reusable.ts `JOIN_AT`, `joinsWork`), and it joins it
  * there. A new worktree only where you often start in one (route.rs `with_habit`), or when the
  * repo has no reusable worktree at all.
+ *
+ * A session on another of your machines (`machines`; route.rs offers a connected machine's) is
+ * suggested as one here is: sent to, or shown in Codealong. New work starts on this one.
  */
 export function suggestions(
   route: Route,
   board: Board,
   isolatesIn: readonly string[] | ((lane: Lane) => readonly string[]) = [],
+  machines: Lane[] = [],
 ): Suggestion[] {
   const prob = (a: string) => route.actions.find(([x]) => x === a)?.[1] ?? 0;
   const laneOf = (pick: RoutePick | undefined) => (pick ? (board.lanes.find((l) => l.id === pick.id) ?? null) : null);
@@ -220,7 +226,7 @@ export function suggestions(
   };
 
   const toSession = (pick: RoutePick | undefined, p: number, find: boolean): Suggestion | null => {
-    const found = pick && findSession(board, pick.id);
+    const found = pick && findSession(board, pick.id, machines);
     return found ? toSessionSuggestion(found.lane, found.session, p, find) : null;
   };
   const [s1, s2] = route.sessions;
@@ -329,8 +335,8 @@ export function sameStart(a: StartFacts, b: StartFacts): boolean {
 }
 
 /** The session that may already be doing what's typed, when Jev thinks one is. */
-export function duplicateOf(route: Route | null, board: Board): { lane: Lane; session: Session } | null {
-  return route?.duplicate ? findSession(board, route.duplicate.id) : null;
+export function duplicateOf(route: Route | null, board: Board, machines: Lane[] = []): { lane: Lane; session: Session } | null {
+  return route?.duplicate ? findSession(board, route.duplicate.id, machines) : null;
 }
 
 /** Sessions found by the typed words, with the ones Jev scored first, in its order; the rest

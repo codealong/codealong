@@ -745,7 +745,7 @@ mod tests {
 
         let (tx, _rx) = channel();
         let slot: Arc<RwLock<Published>> = Arc::default();
-        let handle = Handle { tx: tx.clone(), published: Arc::clone(&slot), terminal_use: None, in_memory: true };
+        let handle = Handle { tx: tx.clone(), published: Arc::clone(&slot), terminal_use: None, elsewhere: Arc::default(), in_memory: true };
         let emit_slot = Arc::clone(&slot);
         let emitted_log: Arc<std::sync::Mutex<Vec<(u64, u64, bool, bool)>>> = Arc::default();
         let log_ref = Arc::clone(&emitted_log);

@@ -257,6 +257,34 @@ describe('suggestions', () => {
     const r = route({ action: 'send', actions: [['send', 1]], sessions: [{ id: 'gone', p: 1 }], lanes: [{ id: '/gone', p: 1 }] });
     expect(suggest(r, b)).toEqual([]);
   });
+
+  it('sends to a session on another machine Jev picked, as to one here', () => {
+    const device = { name: 'Mac mini', short: 'abc', color: 'teal', online: true, lastSeen: null };
+    const there = lane('@abc:/api', [session('@abc:s:deploy', 'idle'), session('@abc:s:asks', 'needs')], 'api', { reuse: 'open', device });
+    const r = route({
+      action: 'send',
+      actions: [
+        ['send', 0.8],
+        ['start', 0.2],
+      ],
+      sessions: [
+        { id: '@abc:s:deploy', p: 0.9 },
+        { id: '@abc:s:asks', p: 0.4 },
+      ],
+      lanes: [{ id: '/api', p: 0.8 }],
+    });
+    const got = suggestions({ ...r, repos: [{ id: 'P//api', p: 0.8 }] }, b, [], [there]);
+    expect(got.map((s) => [s.key, s.lane.id])).toEqual([
+      ['send:@abc:s:deploy', '@abc:/api'],
+      // One waiting on you there is shown, as one here is.
+      ['open:@abc:s:asks', '@abc:/api'],
+      // New work starts here.
+      ['start:/api', '/api'],
+    ]);
+    // Without their worktrees, a pick there is skipped, and new work here is all that's left.
+    expect(suggestions(r, b).map((s) => s.key)).toEqual(['start:/api']);
+    expect(duplicateOf(route({ duplicate: { id: '@abc:s:deploy', p: 0.7 } }), b, [there])?.lane.id).toBe('@abc:/api');
+  });
 });
 
 describe('a question that needs no repo', () => {
