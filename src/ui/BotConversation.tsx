@@ -139,7 +139,7 @@ export function BotConversation({ bot, session, online, now, onShowSession, answ
       {rows.map((r) => (
         <Row key={rowKey(r)} row={r} bot={bot} now={now} inSession={inSession} />
       ))}
-      {session && showing.map((a) => <Unsaid key={a.id} ahead={a} sessionKey={session.key} onOpen={session.hosted ? undefined : onOpen} />)}
+      {session && showing.map((a) => <Unsaid key={a.id} ahead={a} now={now} sessionKey={session.key} onOpen={session.hosted ? undefined : onOpen} />)}
       {session?.status === 'working' ? (answering ? <Answering bot={bot} session={session} now={now} onGrow={follow} /> : <AtWork session={session} />) : session && waitingOnHelpers(session) ? <Waiting session={session} onGrow={follow} /> : null}
       {session && <QueuedMessagesList session={session} queue={queue} now={now} answeredBelow={answeredBelow} />}
     </div>

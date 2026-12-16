@@ -998,7 +998,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
               {/* Opening a session Codealong runs itself shows this conversation again: there's
                   nowhere else to look for the message. */}
               {showing.map((a) => (
-                <Unsaid key={a.id} ahead={a} sessionKey={s.key} onOpen={s.hosted ? undefined : onOpen} />
+                <Unsaid key={a.id} ahead={a} now={now} sessionKey={s.key} onOpen={s.hosted ? undefined : onOpen} />
               ))}
               <Writing
                 reply={reply}
