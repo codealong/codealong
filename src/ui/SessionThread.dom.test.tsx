@@ -800,6 +800,46 @@ describe('SessionThread live reply handing over to its record', () => {
     t.done();
   });
 
+  it('keeps a reply its stream let go of before its record had it, through reads that come back without it', async () => {
+    engine.answer('session_page', () => ({ items: [item(0, 'you', 'Check the config.')], before: null, after: 10 }));
+    engine.answer('session_stream', () => null);
+    const newer = reads();
+    const t = await mount(session({ key, status: 'working', live: true, hosted: true }));
+    await newer.answer([], 10);
+    await stream('Looking at the config.');
+    // A hosted session's stream lets it go at the next call, whether or not its record has it.
+    await stream('');
+    expect(newer.waiting()).toBe(1);
+    await newer.answer([], 10);
+    expect(said(t.host)).toEqual(['Looking at the config.']);
+
+    t.show(session({ key, status: 'working', live: true, hosted: true, lastActivity: 1_700_000_400_000 }));
+    await settle();
+    await newer.answer([item(10, 'agent', 'Looking at the config.'), item(20, 'tool', 'Bash · ls', { id: 't1' })], 30);
+    expect(said(t.host)).toEqual(['Looking at the config.', 'call']);
+    t.done();
+  });
+
+  it('lets a kept reply go once its turn is over and the record read since hasn’t it', async () => {
+    engine.answer('session_page', () => ({ items: [item(0, 'you', 'Check the config.')], before: null, after: 10 }));
+    engine.answer('session_stream', () => null);
+    const newer = reads();
+    const t = await mount(session({ key, status: 'working', live: true, hosted: true }));
+    await newer.answer([], 10);
+    await stream('Looking at the config.');
+    await stream('');
+    await newer.answer([], 10);
+    expect(said(t.host)).toEqual(['Looking at the config.']);
+
+    // Stopped before the record had it: the turn's over, and the read that sets off doesn't have it.
+    t.show(session({ key, status: 'idle', live: true, hosted: true, lastActivity: 1_700_000_400_000 }));
+    await settle();
+    expect(said(t.host)).toEqual(['Looking at the config.']);
+    await newer.answer([], 10);
+    expect(said(t.host)).toEqual([]);
+    t.done();
+  });
+
   it('doesn’t show a reply again once its record has it, though a call came after it', async () => {
     engine.answer('session_page', () => ({ items: [item(0, 'you', 'Check the config.')], before: null, after: 10 }));
     // Claude Code's stream goes once a read asks after the record has it: not yet.
@@ -813,6 +853,30 @@ describe('SessionThread live reply handing over to its record', () => {
     await newer.answer([item(10, 'agent', 'Looking at the config.\n'), item(20, 'tool', 'Bash · ls', { id: 't1' })], 30);
     await frame();
     expect(said(t.host)).toEqual(['Looking at the config.', 'call']);
+    t.done();
+  });
+
+  it('shows a reply once when its record has it with a prompt of yours after it', async () => {
+    engine.answer('session_page', () => ({ items: [item(0, 'you', 'Check the config.')], before: null, after: 10 }));
+    let streaming = true;
+    engine.answer('session_stream', () => (streaming ? { key, text: 'Your first answers are in.', tool: null } : null));
+    const newer = reads();
+    // It waits on a question, which Claude Code writes to the record with what came before it only
+    // once it's answered.
+    const t = await mount(session({ key, status: 'needs', live: true }));
+    await newer.answer([], 10);
+    await frame();
+    await settle();
+    expect(said(t.host)).toEqual(['Your first answers are in.']);
+
+    // Answered: the record has it, then your next prompt, and the stream lets it go.
+    streaming = false;
+    t.show(session({ key, status: 'working', live: true, lastActivity: 1_700_000_400_000 }));
+    await settle();
+    await newer.answer([item(10, 'agent', 'Your first answers are in.'), item(20, 'you', 'Go on.')], 30);
+    await frame();
+    await settle();
+    expect(said(t.host)).toEqual(['Your first answers are in.']);
     t.done();
   });
 
@@ -834,6 +898,34 @@ describe('SessionThread live reply handing over to its record', () => {
     await newer.answer([item(10, 'agent', 'All done: the config reads fine.')], 20);
     expect(said(t.host)).toEqual(['All done: the config reads fine.']);
     expect(t.host.querySelector('.ca-thread-who')).toBeNull();
+    t.done();
+  });
+
+  it('doesn’t take back what’s being written for an answer about it that comes after a later one', async () => {
+    engine.answer('session_page', () => ({ items: [item(0, 'you', 'Check the config.')], before: null, after: 10 }));
+    const streams: ((st: unknown) => void)[] = [];
+    engine.answer('session_stream', () => new Promise((r) => streams.push(r)));
+    const newer = reads();
+    const t = await mount(session({ key, status: 'working', live: true }));
+    await newer.answer([], 10);
+    // As it opened, and after the first read.
+    expect(streams).toHaveLength(2);
+    streams.splice(0).forEach((r) => r(null));
+    t.show(session({ key, status: 'working', live: true, lastActivity: 1_700_000_400_000 }));
+    await settle();
+    t.show(session({ key, status: 'working', live: true, lastActivity: 1_700_000_410_000 }));
+    await settle();
+    await newer.answer([], 10);
+    await newer.answer([], 10);
+    expect(streams).toHaveLength(2);
+    // What the later read was told comes back first; the earlier answer, shorter, after it.
+    act(() => streams[1]({ key, text: 'Looking at the config.', tool: null }));
+    await frame();
+    await settle();
+    act(() => streams[0]({ key, text: 'Looking at', tool: null }));
+    await frame();
+    await settle();
+    expect(said(t.host)).toEqual(['Looking at the config.']);
     t.done();
   });
 

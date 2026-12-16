@@ -527,7 +527,7 @@ export const Said = memoRow(SaidView);
 /** The reply a session is writing, at the conversation's end until its record has it (`active`
  *  while it's working or waits on you), after what left it before the thread had the record's
  *  copy (liveReply.ts `Left`). Neither shows once the record's words have it (`recorded`,
- *  liveReply.ts `recordedOf`), which a call after it can follow. It reads `reply` itself, so it's
+ *  liveReply.ts `recordedOf`), which a call or a prompt after it can follow. It reads `reply` itself, so it's
  *  all that renders as the reply grows, at most once a frame, and has the view land as `onShown`
  *  says once the reply has laid out. A `memoRow` row, so the rest of the conversation rendering
  *  leaves it be. The call it's running before it writes anything shows on the working line instead
