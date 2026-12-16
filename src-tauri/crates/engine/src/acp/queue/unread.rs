@@ -4,22 +4,24 @@
 //! When a turn is stopped, or ends on an error, nothing that waited behind it is sent (queue.rs
 //! `return_all`, `return_waiting`): the user's own prompts go back to the reply box, and
 //! Codealong's own messages (a PR's news, a review, a helper's news) are dropped, with nobody to
-//! tell. An agent that sent one with `codealong session send`
-//! (a helper asking its parent for an approval, say) would never learn it wasn't read, and would
-//! wait on an answer that can't come. So each such message is noted here as it's dropped
-//! (`note`), and the server tells its sender (`tell`, run on the board's next change, serve.rs),
-//! as Codealong's own message, the way it tells a sender whose held message couldn't be sent
-//! (outbox.rs `send_or_hold_codealong`: held while the sender waits on its user, never resuming a
-//! sender that stopped, which isn't waiting on an answer): which session it was for, that its
-//! turn was stopped or ended on an error before it took the message in, how it began, and to send
-//! it again if it still matters. What one session sent and was dropped at once goes to it as one
-//! message.
+//! tell. An agent that sent one with `codealong session send` (a helper asking its parent for an
+//! approval, say) would never learn it wasn't read, and would wait on an answer that can't come.
+//! So each such message is noted here as it's dropped (`note`), and the server tells its sender
+//! (`tell`, run on the board's next change, serve.rs) as Codealong tells a sender why its held
+//! wake didn't go (wakeask.rs `live_sender`): only where the sender, or the copy it moved to, still
+//! runs on this Mac, unarchived, since Codealong's word never starts or loads a session again (one
+//! stopped, or put away as Codealong puts away a session it runs, would spend a turn on it), and
+//! as Codealong's own message, held while the sender waits on its user (outbox.rs
+//! `send_or_hold_codealong`). It says which session the message was for, that its turn was stopped
+//! or ended on an error before it took the message in, how it began, and to send it again if it
+//! still matters. What one session sent and was dropped at once goes to it as one message.
 //!
 //! The sender is the one its byline's answer command names (send.rs `sender_key_of`, as a queued
 //! message's card names it), which Codealong wrote and which an agent's queued message keeps as
 //! long as it's queued: one the user edits and sends again is theirs, and goes back to the reply
 //! box. A side conversation's message, or one sent from a command line no session ran, names no
-//! session, and nobody is told.
+//! session, and nobody is told; nor is a session on another device, which this Mac's board
+//! doesn't run (`@<device>:…`).
 
 use std::sync::Mutex;
 
@@ -97,6 +99,8 @@ pub fn take() -> Vec<Unread> {
 pub fn tell(engine: &crate::engine::Handle, dropped: Vec<Unread>) {
     let (board, archived) = engine.snapshot();
     let cfg = crate::config::current().ok();
+    let origins = crate::origins::current();
+    let reaches = |from: &str| crate::wakeask::live_sender(&board, &origins, from);
     let named = |account: &str, id: &str| {
         let shown = board.lanes.iter().flat_map(|l| &l.sessions).find(|s| s.hosted && s.account == account && s.id == id);
         if let Some(s) = shown {
@@ -107,7 +111,7 @@ pub fn tell(engine: &crate::engine::Handle, dropped: Vec<Unread>) {
         let title = archived.get(&key).map(|(_, s)| s.title.clone()).unwrap_or_default();
         (key, title)
     };
-    for (to, text) in words(&dropped, named, crate::util::now_ms()) {
+    for (to, text) in words(&dropped, named, reaches, crate::util::now_ms()) {
         if let Err(e) = crate::outbox::send_or_hold_codealong_outcome(engine, &to, &text) {
             eprintln!("codealong: couldn't tell {to} its message wasn't taken in: {e:#}");
         }
@@ -117,8 +121,9 @@ pub fn tell(engine: &crate::engine::Handle, dropped: Vec<Unread>) {
 /// What each sender in `dropped` is told, one message a sender, each in the order first dropped:
 /// a paragraph for each session its messages were for (`named`: its key and title, from its
 /// account and id), saying which, why they weren't taken in, how each began, and to send them
-/// again if they still matter. A message a session sent itself isn't told back.
-pub fn words(dropped: &[Unread], named: impl Fn(&str, &str) -> (String, String), now: i64) -> Vec<(String, String)> {
+/// again if they still matter. Each goes to the session `reaches` says it's told at (the sender's
+/// live copy), and none to a sender it says isn't, nor back to the session a message was for.
+pub fn words(dropped: &[Unread], named: impl Fn(&str, &str) -> (String, String), reaches: impl Fn(&str) -> Option<String>, now: i64) -> Vec<(String, String)> {
     let mut told: Vec<(String, Vec<String>)> = Vec::new();
     let mut groups: Vec<(&str, (&str, &str), Vec<&Unread>)> = Vec::new();
     for d in dropped {
@@ -129,13 +134,11 @@ pub fn words(dropped: &[Unread], named: impl Fn(&str, &str) -> (String, String),
     }
     for (from, (account, id), list) in groups {
         let (key, title) = named(account, id);
-        if key == from {
-            continue;
-        }
+        let Some(at) = reaches(from).filter(|at| *at != key && from != key) else { continue };
         let said = paragraph(&key, &title, &list, now);
-        match told.iter_mut().find(|(f, _)| f == from) {
+        match told.iter_mut().find(|(f, _)| *f == at) {
             Some((_, paras)) => paras.push(said),
-            None => told.push((from.to_string(), vec![said])),
+            None => told.push((at, vec![said])),
         }
     }
     told.into_iter().map(|(from, paras)| (from, paras.join("\n\n"))).collect()
@@ -223,6 +226,11 @@ mod tests {
         (format!("claude:{account}:{id}"), "Fix the atlas build".into())
     }
 
+    /// Every sender still runs where it sent from.
+    fn everyone(from: &str) -> Option<String> {
+        Some(from.to_string())
+    }
+
     #[test]
     fn a_stop_tells_each_agent_once_of_what_it_sent_and_leaves_the_rest_as_they_were() {
         let mut h = hosted("unread-stop");
@@ -248,7 +256,7 @@ mod tests {
         assert!(take_for("unread-stop").is_empty(), "each is taken once");
 
         let now = 1_000 + 5 * 60_000;
-        let told = words(&dropped, named, now);
+        let told = words(&dropped, named, everyone, now);
         assert_eq!(told.len(), 2, "one message a sender: {told:?}");
         let (to, text) = &told[0];
         assert_eq!(to, "claude:work:helper");
@@ -266,7 +274,7 @@ mod tests {
         assert!(return_on_error(&mut h));
         let dropped = take_for("unread-error");
         assert_eq!(dropped.iter().map(|d| (d.from.as_str(), d.ended)).collect::<Vec<_>>(), vec![("claude:work:parent", Ended::Failed)]);
-        let told = words(&dropped, named, dropped[0].at);
+        let told = words(&dropped, named, everyone, dropped[0].at);
         assert_eq!(told, vec![("claude:work:parent".to_string(), "Your message to “Fix the atlas build” (claude:work:unread-error), sent just now, wasn't taken in: its turn ended on an error before it took it in. It began: “Approve the plan?” Send it again if it still matters.".to_string())]);
         // A turn stopped with `cancelled` ends with no error: it was stopped.
         let mut h = hosted("unread-cancelled");
@@ -289,16 +297,37 @@ mod tests {
     #[test]
     fn a_session_isnt_told_of_its_own_message_and_one_sender_hears_of_two_sessions_at_once() {
         let d = |id: &str, from: &str| Unread { account: "work".into(), id: id.into(), from: from.into(), text: from_agent(from, "Hi."), at: 0, ended: Ended::Failed };
-        let told = words(&[d("a", "claude:work:a"), d("a", "claude:work:b"), d("c", "claude:work:b")], named, 0);
+        let told = words(&[d("a", "claude:work:a"), d("a", "claude:work:b"), d("c", "claude:work:b")], named, everyone, 0);
         assert_eq!(told.len(), 1, "{told:?}");
         assert_eq!(told[0].0, "claude:work:b");
         assert_eq!(told[0].1.matches("Your message to").count(), 2);
     }
 
     #[test]
+    fn only_a_sender_still_running_here_is_told_and_at_the_copy_it_moved_to() {
+        let session = |key: &str, live: bool, archived: bool| crate::model::Session { live, archived, hosted: true, ..crate::fixtures::session(key) };
+        let sessions = vec![
+            session("claude:work:asleep", false, false),
+            session("claude:work:awake", true, false),
+            session("claude:work:copy", true, false),
+            session("claude:work:gone", true, true),
+        ];
+        let board = crate::model::Board { lanes: vec![crate::fixtures::lane("/r/atlas", sessions)], ..crate::model::Board::default() };
+        let mut origins = crate::origins::Store::default();
+        origins.record_move("claude:work:moved", "claude:work:copy", 1, None);
+        let reaches = |from: &str| crate::wakeask::live_sender(&board, &origins, from);
+        let d = |from: &str| Unread { account: "work".into(), id: "parent".into(), from: from.into(), text: from_agent(from, "Approve?"), at: 0, ended: Ended::Stopped };
+        let dropped = [d("claude:work:asleep"), d("claude:work:awake"), d("claude:work:moved"), d("claude:work:gone"), d("@mini:claude:work:far")];
+        let told = words(&dropped, named, reaches, 0).into_iter().map(|(to, _)| to).collect::<Vec<_>>();
+        // A session Codealong runs and has put away isn't loaded again to be told, nor is an
+        // archived one, nor one on another device, which this Mac's board doesn't run.
+        assert_eq!(told, vec!["claude:work:awake", "claude:work:copy"]);
+    }
+
+    #[test]
     fn its_card_names_the_sessions_and_why() {
         let d = |id: &str, n: i64, ended| Unread { account: "work".into(), id: id.into(), from: "claude:work:x".into(), text: from_agent("claude:work:x", "Hi."), at: n, ended };
-        let told = words(&[d("a", 0, Ended::Stopped), d("a", 1, Ended::Stopped), d("b", 2, Ended::Failed)], |a, id| (format!("claude:{a}:{id}"), format!("Atlas {id}")), 60_000);
+        let told = words(&[d("a", 0, Ended::Stopped), d("a", 1, Ended::Stopped), d("b", 2, Ended::Failed)], |a, id| (format!("claude:{a}:{id}"), format!("Atlas {id}")), everyone, 60_000);
         let g = crate::glance::of_single(&told[0].1);
         let parts = g.parts.iter().map(|p| (p.session.as_ref().map(|s| (s.key.as_str(), s.title.as_str())), p.line.as_str())).collect::<Vec<_>>();
         assert_eq!(parts, vec![(Some(("claude:work:a", "Atlas a")), "2 messages not taken in: its turn was stopped"), (Some(("claude:work:b", "Atlas b")), "message not taken in: its turn ended on an error")]);
