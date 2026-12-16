@@ -207,7 +207,8 @@ or Cursor.
   a new message.
   Add `--fyi` for a one-way notice (a merge commit, a handoff note) where the other session
   should not reply unless blocked. What you send a session at work goes where its way in puts
-  it: sessions Codealong runs, and Antigravity's `agy`, hold it till its turn ends; Claude Code
+  it: sessions Codealong runs hold it till their turn ends, or five minutes into a longer one
+  where their agent takes it mid-turn, and Antigravity's `agy` till its turn ends; Claude Code
   and the Codex app may take it at their next step. Add `--now` to put it into the turn it's
   taking, as Send now does in Codealong, only when it changes what that session should be doing
   right now (a constraint it's about to run into, a correction, a stop), never for news or its
