@@ -34,14 +34,13 @@
 /* Both lists keep the same switch at the end of their toolbar. Only the
    filters move down when the detail pane leaves too little room. */
 .ca-todo-scope { flex: none; margin-left: auto; }
-.ca-joint-bar:has(> .ca-todo-scope) { min-height: 0; padding-block: 3px; }
-.ca-joint-bar:has(> .ca-todo-scope) select { flex: 0 1 112px; }
+.ca-joint-bar:has(> .ca-todo-scope) { min-height: 0; padding-block: 3px; flex-wrap: nowrap; }
+.ca-joint-bar:has(> .ca-todo-scope) .ca-btn { flex: none; justify-self: start; }
 @container todo-list (max-width: 507px) {
   .ca-joint-bar:has(> .ca-todo-scope) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .ca-joint-bar:has(> .ca-todo-scope) .ca-btn { justify-self: start; }
   .ca-joint-bar:has(> .ca-todo-scope) select { grid-row: 2; max-width: 100%; }
   .ca-joint-bar:has(> .ca-todo-scope) select:only-of-type { grid-column: 1 / -1; }
 }

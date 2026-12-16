@@ -39,6 +39,14 @@
   list.style.flex = '';
   choose('Filter by assignee', 'b');
   await rows(2);
+  var member = q('[aria-label="Filter by assignee"]');
+  var widthWithRoom = member.getBoundingClientRect().width;
+  member.style.flex = 'none';
+  check('wide toolbar leaves room for the full assignee and projects', widthWithRoom >= member.getBoundingClientRect().width);
+  member.style.flex = '';
+  list.style.flex = '0 0 508px';
+  check('the toolbar stays on one line until filters wrap together', filtersFit(false));
+  list.style.flex = '';
   check('same teammate across projects', !!row('offline') && !!row('onboarding'));
   choose('Filter by assignee', '');
   await rows(8);
