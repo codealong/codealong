@@ -5200,7 +5200,9 @@ Commands:
           what `[pull_requests] nudge_about` keeps it to). As JSON, the latest review an
           agent wrote of it is there whole (`agentReview`: the commit it's of, who wrote
           it, its text, its comments on lines and its verdict), one kept in Codealong
-          too; not to a session outside the boundary group of the one that wrote it
+          too; not to a session outside the boundary group of the one that wrote it, or
+          for a review another of your machines wrote, outside that of a session of the
+          PR's
   link    Link a session to a PR it worked on that Codealong can't see by itself: a PR
           opened another way (the website, an API tool), or one worked on from a
           worktree that isn't on its branch
@@ -5279,7 +5281,8 @@ helper), and whether that one is nudged (`nudge`) and of what (`nudgeAbout`: eve
 where the PR is watched, else what `[pull_requests] nudge_about` keeps it to). As JSON,
 the latest review an agent wrote of it is there whole (`agentReview`: the commit it's
 of, who wrote it, its text, its comments on lines and its verdict), one kept in
-Codealong too; not to a session outside the boundary group of the one that wrote it
+Codealong too; not to a session outside the boundary group of the one that wrote it, or
+for a review another of your machines wrote, outside that of a session of the PR's
 
 Usage: codealong pr show [OPTIONS] <PR>
 
