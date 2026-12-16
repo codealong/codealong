@@ -3835,6 +3835,10 @@ Commands:
               as Open in main window does in the floating bar. Nothing is opened where
               the session runs (its terminal, the Claude or Codex app). The app opens on
               it when it isn't open
+  share       Point a teammate to an already shared local session by direct message.
+              Preview first, then pass --send with its confirmation to queue the link.
+              Requires permission in Team settings > Sharing. Never changes access or
+              sends files
   send        Send a message to another session where it runs, on any account or
               harness. It's never your user's word: the message starts by saying it's
               from another agent and not the user, which session sent it, how to answer
@@ -4129,6 +4133,42 @@ Arguments:
 Options:
       --json
           JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong session share
+
+```
+Point a teammate to an already shared local session by direct message. Preview first,
+then pass --send with its confirmation to queue the link. Requires permission in Team
+settings > Sharing. Never changes access or sends files
+
+Usage: codealong session share [OPTIONS] --to <TO> <KEY>
+
+Arguments:
+  <KEY>
+          A local session key, ID, or me. An agent must itself be shared on the same
+          team
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --to <TO>
+          A unique teammate name or first name, with or without @. Includes their linked
+          computers
+
+      --send <SEND>
+          Queue the fixed agent message with the confirmation from a recent preview.
+          Only when asked
 
       --table
           Tables, even when piped

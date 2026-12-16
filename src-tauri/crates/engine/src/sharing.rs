@@ -32,6 +32,9 @@ pub struct PublishOptions {
     pub titles: bool,
     pub conversations: bool,
     pub todos: bool,
+    // Local permission only. Never inherited by a newly linked computer.
+    #[serde(default, rename = "agentLinks")]
+    pub agent_links: bool,
 }
 
 /// A project may keep growing through repo patterns. The publisher confirms concrete repos
@@ -77,7 +80,7 @@ impl Publication {
     }
 
     fn sessions(&self, cfg: &Config, board: &Board) -> Result<Self> {
-        self.preview(cfg, board, PublishOptions { activity: true, titles: true, conversations: true, todos: false })
+        self.preview(cfg, board, PublishOptions { activity: true, titles: true, conversations: true, ..Default::default() })
     }
 
     pub fn preview(&self, cfg: &Config, board: &Board, options: PublishOptions) -> Result<Self> {
@@ -194,7 +197,7 @@ mod tests {
     use crate::fixtures::{lane, session};
     use crate::todos::Todo;
 
-    fn example() -> (Config, Board, Publication) {
+    pub(super) fn example() -> (Config, Board, Publication) {
         let cfg = Config { projects: vec![serde_json::from_str(r#"{"name":"P","repos":["github.com/test/*"]}"#).unwrap()], ..Config::default() };
         let mut l = lane("/r", vec![session("private-key")]);
         l.repo_slug = Some("test/r".into());
@@ -211,7 +214,7 @@ mod tests {
         let feed = p.project_view(&cfg, &b).feed;
         let session = &feed.worktrees[0].sessions[0];
         assert!(session.title.is_some() && session.conversation);
-        assert!(!p.options.todos);
+        assert!(!p.options.todos && !p.options.agent_links);
         assert!(!serde_json::to_string(&feed).unwrap().contains("customer details"));
         let legacy = serde_json::from_str::<team::TeamChange>(r#"{"kind":"create","name":"Sam"}"#).unwrap();
         assert!(matches!(legacy, team::TeamChange::Create {sessions: None, ..}));
@@ -278,7 +281,7 @@ mod tests {
     #[test]
     fn visits_boundary_accounts_and_cross_project_todos_do_not_travel() {
         let (mut cfg, mut b, mut p) = example();
-        p.options = PublishOptions { activity: true, titles: true, conversations: true, todos: true };
+        p.options = PublishOptions { activity: true, titles: true, conversations: true, todos: true, ..Default::default() };
         b.todos.push(Todo { project: "P".into(), ..Todo::default() });
         assert_eq!(p.project_view(&cfg, &b).feed.todos.len(), 1);
         b.todos.clear();

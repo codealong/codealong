@@ -1,6 +1,6 @@
 // @fixture-run: PREVIEW_INIT=scripts/preview/project-team-init.js PREVIEW_WAIT=30000 scripts/preview.sh sessions Kestrel scripts/preview/project-team-check.js
 // Two people share one project. Switching into a session, a DM and a channel never
-// mixes their messages. Team posts and resolves are human actions only.
+// mixes their messages. Agent links need an independent sharing permission.
 (async function () {
   function button(word) {
     return all('.ca-team button, .ca-side .ca-nav').find(function (b) { return b.getAttribute('aria-label') === word || (b.querySelector('.ca-nav-label') || b).textContent.trim().indexOf(word) === 0; });
@@ -109,6 +109,10 @@
   q('.ca-team-detail [aria-label="Send"]').click();
   await waitFor(function () { return window.teamDirect.post.body === 'Following up'; });
   check('reply stays on the computer in the original exchange', window.teamDirect.post.topic.to === 'three');
+  q('.ca-team-main .ca-team-attachment').click();
+  await waitFor('.ca-team-detail .ca-team-transcript');
+  check('agent link opens read-only beside the DM', q('.ca-team-main h2').textContent === 'Sam' &&
+    q('.ca-team-main').textContent.includes('An agent shared this session.') && q('.ca-team-detail').textContent.includes('Read only'));
   button('general').click();
   await waitFor(function () { return !q('.ca-team-messages').textContent.includes('lunch'); });
   check('restores only the channel draft without a DM reply', q('.ca-team textarea').value === 'Keep this' && !q('.ca-team-compose [aria-label="Cancel reply"]'));
@@ -129,6 +133,21 @@
   button('Team settings').click();
   var group = await waitFor('.ca-team summary');
   check('one member with two computers', group.textContent.includes('Sam') && group.textContent.includes('2 computers'));
+  button('Computers').click();
+  await waitFor('.ca-team-settings #ca-team-options-computers:not([hidden])');
+  button('Sharing').click();
+  await waitFor('#ca-team-options-sharing:not([hidden])');
+  var links = all('.ca-team label').find(function (l) { return l.textContent.includes('Let agents on this Mac'); }).querySelector('input');
+  check('existing sharing does not enable agent links', !links.checked && window.teamFixture.options.conversations);
+  button('Preview sharing').click();
+  await waitFor(function () { return button('Share with this team'); });
+  links.click();
+  await waitFor(function () { return !button('Share with this team'); });
+  check('grant needs its own preview', links.checked && !window.teamFixture.options.agentLinks);
+  button('Preview sharing').click();
+  (await waitFor(function () { return button('Share with this team'); })).click();
+  await waitFor(function () { return window.teamFixture.options.agentLinks; });
+  check('only the new permission changed', window.teamFixture.options.activity && window.teamFixture.options.conversations && !window.teamFixture.options.todos);
   button('Computers').click();
   await waitFor('.ca-team-settings #ca-team-options-computers:not([hidden])');
   var include = all('.ca-team label').find(function (l) { return l.textContent.includes('Include my linked computers'); }).querySelector('input');

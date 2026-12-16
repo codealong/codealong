@@ -6857,6 +6857,27 @@ Missing or private work cannot be ruled out from these results. The command neve
 conversations or exposes team messages, membership keys or controls. Use `sessions --devices`
 and `sessions find` for your own work.
 
+### Send a teammate a session link
+
+An agent can point a teammate to a session you already share. In **Team settings › Sharing**
+on the computer with the session, select **Let agents on this Mac send links to shared
+sessions**, then **Preview sharing** and **Share with this team**. This permission starts
+off, including on linked computers. It allows a fixed direct message to any teammate.
+Turning it off stops future sends. Messages already queued may still arrive.
+
+For example, ask an agent in a shared session to send Alex a link to that session.
+`codealong session share me --to Alex` previews the project, recipient, number of computers
+and whether conversation text is available. Use a local session key in place of `me` to
+point to another shared session in the same project. A full name or unique first name
+works, with or without @. Only after checking the preview, repeat the command with
+`--send <confirmation>` using the code it returned. A changed recipient, session or
+sharing permission can invalidate the preview. It expires within ten minutes.
+
+Each of Alex’s linked team computers receives the same message, “An agent shared this
+session.” Open its link to see the session and discussion. The command reports when the
+message is queued. Delivery can wait for the computers to reconnect. A link grants no
+additional access. Conversation text still loads on demand if shared, and files stay local.
+
 ### Team todos
 
 Choose **Todo › Team** or **Team › Todos**. Everyone on that team, including viewers,
