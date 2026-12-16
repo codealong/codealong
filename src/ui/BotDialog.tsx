@@ -8,7 +8,9 @@
 // sessions write still reaches it), its notes, its sessions and what came of what was sent to it
 // (BotFace.tsx `BotWork`), where its session's panel had a face of its own, each schedule a click
 // from Schedules. The engine checks what's saved (bots/mod.rs `check`) and says why it can't be.
-// The schedules that wake it are made in Schedules (Wakes a bot).
+// The schedules that wake it are made in Schedules (Wakes a bot). A bot on another of your
+// machines gets this dialog too, with that machine's accounts, worktrees and schedules, saved
+// there (LinkedBot.tsx).
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { botHome, botMoveStatus, botOp, cancelBotMove } from '../api';
@@ -20,9 +22,10 @@ import { scheduleLanes } from '../schedules';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
 import { deviceLabel } from '../devices';
 import type { Board, Bot, BotHomePlan, BotItem, DevicesView, PendingMove, StartPlace } from '../types';
+import type { LinkedSettings } from './LinkedBot';
 import { AgentPromptBox } from './AgentPromptBox';
 import { BotDeleteDialog } from './BotDelete';
-import { BotWork } from './BotFace';
+import { BotWork, type BotPause } from './BotFace';
 import { FaceButton, useBotFace } from './BotFacePicker';
 import { FieldPicker } from './FieldPicker';
 import type { PickerSection } from './Picker';
@@ -77,6 +80,26 @@ export function slugOf(name: string): string {
     .replace(/-+$/, '');
 }
 
+/** What a bot's settings offer it: the accounts and routing groups it can start on, the worktrees
+ *  it can start in (with the one `folder` names), what Auto starts from in that one, and where its
+ *  helpers can run (none to pick from while your machines aren't linked and it has no place for
+ *  them). This machine's, or, for a bot on another (`linked`), that machine's. */
+function useBotChoices(board: Board, devices: DevicesView | null | undefined, draft: Bot, linked: LinkedSettings | undefined) {
+  const accounts = useStartAccounts(!linked);
+  const groups = useStartGroups(!linked);
+  const worktrees = useMemo(() => linked?.lanes ?? scheduleLanes(board.lanes), [linked?.lanes, board.lanes]);
+  const folder = draft.folder;
+  const sections = useMemo((): PickerSection[] => {
+    const gone = folder && !worktrees.some((l) => l.path === folder) ? [{ key: 'gone', options: [{ id: folder, text: folder, label: tildePath(folder), detail: 'Not on the board', lead: <Icon name="folder" size={12} /> }] }] : [];
+    return [{ key: 'none', options: [chatOption('')] }, ...gone, ...laneSections(laneGroups(worktrees, board.pinnedWorktrees ?? []), (l) => l.path)];
+  }, [worktrees, board.pinnedWorktrees, folder]);
+  const worktree = worktrees.find((l) => l.path === folder);
+  const autoGroup = useAutoGroupIn(worktree?.project ?? null, !linked);
+  const helpers = devices?.enabled || draft.helperDevice ? helperPlaces(devices, draft.helperDevice) : null;
+  const from = linked ?? { accounts, groups, lanes: board.lanes, usage: board.usage, helpers };
+  return { accounts: from.accounts, groups: from.groups, lanes: from.lanes, usage: from.usage, helpers: from.helpers, autoGroup: linked ? undefined : autoGroup, sections, worktree };
+}
+
 export interface BotDialogProps {
   /** The bot to change, or none for a new one. */
   bot: BotItem | null;
@@ -88,27 +111,23 @@ export interface BotDialogProps {
   onMoved?: (message: string) => void;
   /** Shows one of the schedules that wake it in Schedules (Its work), the dialog closing. */
   onShowSchedule?: (id: string) => void;
+  /** A bot on another of your machines: what it starts on and in there, and its work, all from
+   *  there, and Save sends it there. Its picture, a move and Delete stay there. */
+  linked?: LinkedSettings;
 }
 
-export function BotDialog({ bot, board, devices, now, folder = '', onMoved, onShowSchedule }: BotDialogProps) {
+export function BotDialog({ bot, board, devices, now, folder = '', onMoved, onShowSchedule, linked }: BotDialogProps) {
   const [draft, setDraft] = useState<Bot>(() => (bot ? botOfItem(bot) : newBot(folder)));
   const [slugTouched, setSlugTouched] = useState(!!bot);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const accounts = useStartAccounts();
-  const groups = useStartGroups();
-  const worktrees = useMemo(() => scheduleLanes(board.lanes), [board.lanes]);
-  const worktreeSections = useMemo((): PickerSection[] => {
-    const gone = draft.folder && !worktrees.some((l) => l.path === draft.folder) ? [{ key: 'gone', options: [{ id: draft.folder, text: draft.folder, label: tildePath(draft.folder), detail: 'Not on the board', lead: <Icon name="folder" size={12} /> }] }] : [];
-    return [{ key: 'none', options: [chatOption('')] }, ...gone, ...laneSections(laneGroups(worktrees, board.pinnedWorktrees ?? []), (l) => l.path)];
-  }, [worktrees, board.pinnedWorktrees, draft.folder]);
-  const worktree = worktrees.find((l) => l.path === draft.folder);
-  const autoGroup = useAutoGroupIn(worktree?.project ?? null);
+  const choices = useBotChoices(board, devices, draft, linked);
+  const { worktree } = choices;
   const nameRef = useRef<HTMLInputElement>(null);
   useEffect(() => nameRef.current?.focus(), []);
   const slug = slugTouched ? draft.slug : slugOf(draft.name);
   const [tab, setTab] = useState<'settings' | 'work'>('settings');
-  const face = useBotFace(draft, setDraft, bot, accounts);
+  const face = useBotFace(draft, setDraft, bot, choices.accounts);
   const watch = useBotWatch(bot, board, draft, setDraft, face.choose);
   // Delete bot… asks in their place, these settings kept as they are to go back to.
   const [deleting, setDeleting] = useState(false);
@@ -125,23 +144,23 @@ export function BotDialog({ bot, board, devices, now, folder = '', onMoved, onSh
     return () => { live = false; };
   }, [id]);
 
+  // Saved here, a picture drawn here and picked is its face, while its face is a picture, and what
+  // it keeps watch over follows the bot as it's saved, a new one by the id it was given.
+  const saveHere = (b: Bot) => botOp({ op: 'save', bot: b }, b.drawn != null ? face.chosen : null).then((done) => watch.apply(done && 'slug' in done ? done.id : b.id));
   const save = () => {
     setBusy(true);
     setError(null);
-    // A picture drawn here and picked is its face, while its face is a picture.
-    botOp({ op: 'save', bot: { ...draft, name: draft.name.trim(), slug } }, draft.drawn != null ? face.chosen : null)
-      // What it keeps watch over follows the bot as it's saved, a new one by the id it was given.
-      .then((done) => watch.apply(done && 'slug' in done ? done.id : draft.id))
-      .then(
-        () => {
-          setBusy(false);
-          closeBotDialog();
-        },
-        (e: unknown) => {
-          setBusy(false);
-          setError(String(e));
-        },
-      );
+    const saved = { ...draft, name: draft.name.trim(), slug };
+    (linked?.save ?? saveHere)(saved).then(
+      () => {
+        setBusy(false);
+        closeBotDialog();
+      },
+      (e: unknown) => {
+        setBusy(false);
+        setError(String(e));
+      },
+    );
   };
 
   // A schedule that wakes it shows in Schedules, the dialog closing, once nothing Save would change
@@ -152,7 +171,10 @@ export function BotDialog({ bot, board, devices, now, folder = '', onMoved, onSh
     closeBotDialog();
     onShowSchedule?.(id);
   };
+  // Its schedules paused or not, under Woken by: saved with the rest.
+  const pause = (b: BotItem): BotPause => ({ paused: draft.paused, saved: draft.paused === b.paused, onPause: (paused) => setDraft((d) => ({ ...d, paused })) });
 
+  if (linked?.over) return linked.over;
   if (pending && bot) return <PendingMoveDialog bot={bot} pending={pending} onMoved={onMoved} />;
   if (moving && bot && devices) return <MoveBot bot={bot} devices={devices} device={moving} back={() => setMoving('')} done={(message) => { onMoved?.(message); closeBotDialog(); }} />;
   if (deleting && bot) return <BotDeleteDialog bot={bot} board={board} onBack={() => setDeleting(false)} onDone={closeBotDialog} />;
@@ -160,15 +182,15 @@ export function BotDialog({ bot, board, devices, now, folder = '', onMoved, onSh
     <Dialog
       className="ca-scheddlg ca-botdlg"
       title={bot ? 'Bot settings' : 'New bot'}
-      // What a bot is, said once, as one is made.
-      lede={bot ? undefined : "An agent Codealong keeps going for you under a name of its own, one session at a time: what's sent to it goes to that session, and once one has gone on long enough a new one takes over from its notes. Schedules wake it; you and other sessions can write to it."}
+      // What a bot is, said once, as one is made; where one on another machine lives.
+      lede={bot ? linked?.lede : "An agent Codealong keeps going for you under a name of its own, one session at a time: what's sent to it goes to that session, and once one has gone on long enough a new one takes over from its notes. Schedules wake it; you and other sessions can write to it."}
       busy={busy}
       onClose={closeBotDialog}
       onSubmit={save}
       aside={
         error ? (
           <span className="ca-form-error">{error}</span>
-        ) : bot ? (
+        ) : bot && !linked ? (
           // Asks first, saying what goes with it (BotDelete.tsx).
           <Button variant="ghost" size="sm" onClick={() => setDeleting(true)}>
             Delete bot…
@@ -190,18 +212,19 @@ export function BotDialog({ bot, board, devices, now, folder = '', onMoved, onSh
         {bot && <DialogTop bot={bot} tab={tab} onTab={setTab} />}
         {tab === 'work' && bot ? (
           <div className="ca-botface ca-botdlg-work">
-            <BotWork bot={bot} schedules={board.schedules} now={now} onShowSchedule={onShowSchedule && showSchedule} pause={{ paused: draft.paused, saved: draft.paused === bot.paused, onPause: (paused) => setDraft((d) => ({ ...d, paused })) }} />
+            {linked?.work(pause(bot)) ?? <BotWork bot={bot} schedules={board.schedules} now={now} onShowSchedule={onShowSchedule && showSchedule} pause={pause(bot)} />}
           </div>
         ) : (
           <>
         <div className="ca-botdlg-who">
-          <FaceButton draft={draft} setDraft={setDraft} bot={bot} face={face} />
+          <FaceButton draft={draft} setDraft={setDraft} bot={bot} face={face} linked={!!linked} />
           <div className="ca-botdlg-names">
             <input ref={nameRef} className="ca-botdlg-name" aria-label="Its name" title="Its name" value={draft.name} spellCheck={false} placeholder="Name it" onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
             <label className="ca-botdlg-handle" title="What it's named by in a command or a message">
               <code>{BOT_PREFIX}</code>
               <input
                 aria-label="What it's named by in a command or a message"
+                readOnly={!!linked}
                 value={slug}
                 spellCheck={false}
                 placeholder="security"
@@ -217,7 +240,7 @@ export function BotDialog({ bot, board, devices, now, folder = '', onMoved, onSh
           <FieldPicker
             name="Where its sessions start"
             prefix="In"
-            sections={worktreeSections}
+            sections={choices.sections}
             value={draft.folder}
             said={worktree ? { label: `${worktree.project} · ${worktree.origin === 'main' ? `${worktree.callsign} (main checkout)` : worktree.callsign}`, detail: laneBranch(worktree) } : undefined}
             none="A chat of its own"
@@ -227,11 +250,11 @@ export function BotDialog({ bot, board, devices, now, folder = '', onMoved, onSh
           <Select label="Where its sessions run" value={(draft.place ?? '') as StartPlace | ''} options={PLACES} onPick={(p) => setDraft({ ...draft, place: p || null })} />
         </div>
         <AgentPromptBox
-          accounts={accounts}
-          groups={groups}
-          autoGroup={autoGroup}
-          lanes={board.lanes}
-          usage={board.usage}
+          accounts={choices.accounts}
+          groups={choices.groups}
+          autoGroup={choices.autoGroup}
+          lanes={choices.lanes}
+          usage={choices.usage}
           now={now}
           account={draft.account}
           model={draft.model ?? ''}
@@ -245,7 +268,7 @@ export function BotDialog({ bot, board, devices, now, folder = '', onMoved, onSh
           onPrompt={(prompt) => setDraft({ ...draft, prompt })}
         />
         <div className="ca-botdlg-options">
-          <Select label="What it keeps watch over" title={WATCH} value={watch.value} options={watch.choices} onPick={watch.pick} />
+          {!linked && <Select label="What it keeps watch over" title={WATCH} value={watch.value} options={watch.choices} onPick={watch.pick} />}
           <Select
             label="How long a session of it goes on"
             title="How long a session of it goes on: one for good, its harness compacting its conversation as it fills, unless you set a time for a new one to take over from its notes, told of the one before (never while that one waits on you)"
@@ -253,7 +276,7 @@ export function BotDialog({ bot, board, devices, now, folder = '', onMoved, onSh
             options={FRESH.some((f) => f.id === draft.freshAfter) ? FRESH : [...FRESH, { id: draft.freshAfter, label: `New session after ${draft.freshAfter}` }]}
             onPick={(freshAfter) => setDraft({ ...draft, freshAfter })}
           />
-          {bot && devices?.enabled && devices.devices.length > 0 && (
+          {bot && !linked && devices?.enabled && devices.devices.length > 0 && (
             <Select
               label="Home machine"
               title="Move the saved bot, its conversation, notes and schedules to a linked machine"
@@ -262,12 +285,12 @@ export function BotDialog({ bot, board, devices, now, folder = '', onMoved, onSh
               onPick={setMoving}
             />
           )}
-          {(devices?.enabled || draft.helperDevice) && (
+          {choices.helpers && (
             <Select
               label="Where helpers run"
               title="For chats and fresh worktrees. Automatic placement checks load, the repo and available accounts. Work in an existing checkout stays here."
               value={draft.helperDevice ?? ''}
-              options={helperPlaces(devices, draft.helperDevice)}
+              options={choices.helpers}
               onPick={(helperDevice) => setDraft({ ...draft, helperDevice })}
             />
           )}

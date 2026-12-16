@@ -1,0 +1,164 @@
+// @vitest-environment jsdom
+import { engine, settle } from '../testing/dom';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { closeBotDialog, openBotDialog } from '../botDialog';
+import { board, deviceView, devicesView, lane, startAccount } from '../testing/fixtures';
+import type { Bot, BotItem, Schedule } from '../types';
+import { BotDialogHost } from './MainDialogs';
+
+const ID = '@k3str3l001:b-1';
+
+/** The bot as its home machine has it, and as its card there shows it here. */
+const home: Bot = {
+  id: ID,
+  slug: 'patrol',
+  name: 'Patrol',
+  emoji: '🔎',
+  prompt: 'Keep watch over the deploys.',
+  folder: '/Users/me/projects/northwind-app',
+  account: 'atlas',
+  freshAfter: '1d',
+  quiet: true,
+  paused: false,
+  may: { send: true, start: true, wake: false },
+  createdAt: 10,
+  updatedAt: 40,
+};
+const card: BotItem = { id: ID, slug: 'patrol', name: 'Patrol', emoji: '🔎', prompt: '', folder: '', account: '', freshAfter: '', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 2, waiting: 0, triggers: [], past: [], runs: [], notes: '' };
+const wake: Schedule = {
+  id: 's-wake',
+  name: 'Weekday sweep',
+  when: { kind: 'time', rule: 'weekdays at 9am' },
+  run: { to: 'bot', bot: 'b-1', prompt: 'Look for new advisories.', folder: '' },
+  onlyIf: '',
+  paused: false,
+  updatedAt: 120,
+  createdAt: 10,
+  catchUp: true,
+  notes: true,
+  once: false,
+} as unknown as Schedule;
+
+const devices = devicesView({
+  devices: [deviceView({ short: 'k3str3l001', key: 'k3str3l001', name: 'Kestrel', online: true, remoteControl: true, delegation: true })],
+  lanes: [lane({ id: '@k3str3l001:/Users/me/projects/northwind-app', path: '/Users/me/projects/northwind-app', project: 'Northwind', callsign: 'northwind-app', device: { short: 'k3str3l001', name: 'Kestrel', color: 'blue', online: true, lastSeen: null } })],
+});
+
+let cleanup: (() => void) | null = null;
+/** What a local bot's Its work showed in Schedules: a linked bot's opens there instead. */
+let shown: string[] = [];
+// Its face asks the settings who draws, here: no one.
+beforeEach(() => engine.answer('get_config', { config: { accounts: [], emblems: { account: '' } } }));
+afterEach(() => {
+  shown = [];
+  cleanup?.();
+  cleanup = null;
+  act(() => closeBotDialog());
+});
+
+function mount() {
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  act(() => root.render(<BotDialogHost board={board()} devices={devices} now={Date.now()} setToast={() => {}} onShowSchedule={(id) => shown.push(id)} />));
+  cleanup = () => act(() => root.unmount());
+  return host;
+}
+
+function type(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  act(() => {
+    Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+const button = (host: HTMLElement, text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === text);
+
+describe('a bot on another machine', () => {
+  it('opens Bot settings as its machine has it, and Save sends the change there', async () => {
+    engine.answer('bot_settings', ({ save }: Record<string, unknown>) => (save ? { ...(save as Bot), updatedAt: 50 } : home));
+    engine.answer('device_start_options', { accounts: [startAccount({ name: 'atlas' })], groups: [], codexProjects: [], claudeModels: [] });
+    act(() => openBotDialog(card));
+    const host = mount();
+    await settle();
+    await settle();
+
+    expect(host.querySelector('.ca-dialog-head h2')?.textContent).toBe('Bot settings');
+    expect(host.querySelector('.ca-dialog-lede')?.textContent).toContain('Lives on Kestrel');
+    const name = host.querySelector<HTMLInputElement>('input[aria-label="Its name"]')!;
+    expect(name.value).toBe('Patrol');
+    expect(host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Keep watch over the deploys.');
+    // Who it is, a move and deleting it stay on its machine.
+    expect(host.querySelector<HTMLInputElement>(`input[aria-label="What it's named by in a command or a message"]`)?.readOnly).toBe(true);
+    expect(button(host, 'Delete bot…')).toBeUndefined();
+    expect(host.querySelector('select[aria-label="Home machine"]')).toBeNull();
+    expect(host.querySelector('select[aria-label="What it keeps watch over"]')).toBeNull();
+    // Its helpers are placed as its machine says: there by default, or here.
+    const helpers = host.querySelector<HTMLSelectElement>('select[aria-label="Where helpers run"]')!;
+    expect([...helpers.options].map((o) => o.textContent)).toEqual(['Helpers on Kestrel', 'Helpers on any available machine', 'Helpers on MacBook Pro']);
+
+    type(name, 'Lookout');
+    act(() => button(host, 'Save')!.click());
+    await settle();
+
+    const asked = engine.sent('bot_settings');
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).toEqual({ bot: ID, save: null });
+    expect(asked[1].bot).toBe(ID);
+    expect(asked[1].save).toMatchObject({ name: 'Lookout', slug: 'patrol', prompt: 'Keep watch over the deploys.', updatedAt: 40 });
+    expect(engine.sent('bot_op')).toHaveLength(0);
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('opens a schedule that wakes it in the settings’ place, and comes back to them as they were', async () => {
+    engine.answer('bot_settings', home);
+    engine.answer('device_start_options', { accounts: [], groups: [], codexProjects: [], claudeModels: [] });
+    engine.answer('bot_schedules', ({ save }: Record<string, unknown>) => [save ?? wake]);
+    act(() => openBotDialog(card));
+    const host = mount();
+    await settle();
+    await settle();
+    type(host.querySelector<HTMLInputElement>('input[aria-label="Its name"]')!, 'Lookout');
+    act(() => host.querySelector<HTMLButtonElement>('#ca-botdlg-work-tab')!.click());
+    await settle();
+
+    expect(host.querySelector('[aria-label="Schedules that wake it"]')?.textContent).toContain('These run on Kestrel');
+    const listed = host.querySelector<HTMLButtonElement>('.ca-botface-trigger')!;
+    expect(listed.textContent).toBe('Weekday sweepweekdays at 9am');
+    act(() => listed.click());
+    await settle();
+    expect(host.querySelector('[aria-label="What it asks of the bot"]')).not.toBeNull();
+    act(() => button(host, 'Save')!.click());
+    await settle();
+    await settle();
+
+    expect(shown).toEqual([]);
+    expect(engine.sent('bot_schedules').filter((a) => a.save)).toEqual([{ bot: ID, save: expect.objectContaining({ id: 's-wake', updatedAt: 120 }) }]);
+    // Back on Its work, with what was typed in its settings still there.
+    expect(host.querySelector('#ca-botdlg-work-tab')?.getAttribute('aria-selected')).toBe('true');
+    act(() => host.querySelector<HTMLButtonElement>('#ca-botdlg-settings-tab')!.click());
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Its name"]')?.value).toBe('Lookout');
+    expect(engine.sent('bot_settings').filter((a) => a.save)).toHaveLength(0);
+  });
+
+  it('on a machine from before, says to update it there and still lists the schedules', async () => {
+    engine.answer('bot_settings', () => {
+      throw 'Update Codealong on Kestrel to change this bot from here.';
+    });
+    engine.answer('bot_schedules', [wake]);
+    act(() => openBotDialog(card));
+    const host = mount();
+    await settle();
+    await settle();
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Update Codealong on Kestrel to change this bot from here.');
+    expect(host.querySelector('input[aria-label="Its name"]')).toBeNull();
+    const listed = host.querySelector<HTMLButtonElement>('.ca-botface-trigger')!;
+    expect(listed.textContent).toContain('Weekday sweep');
+    act(() => listed.click());
+    await settle();
+    expect(host.querySelector('[aria-label="What it asks of the bot"]')).not.toBeNull();
+  });
+});

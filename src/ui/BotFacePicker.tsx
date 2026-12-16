@@ -144,9 +144,22 @@ function useDrawn(latest: { current: Bot }) {
 
 export type BotFace = ReturnType<typeof useBotFace>;
 
-/** Its face, first on the name's line: a tile that shows it and opens the picker. */
-export function FaceButton({ draft, setDraft, bot, face }: { draft: Bot; setDraft: Dispatch<SetStateAction<Bot>>; bot: BotItem | null; face: BotFace }) {
+/** Its face, first on the name's line: a tile that shows it and opens the picker. A bot on another
+ *  machine (`linked`) is drawn there: its picture shows as it is, and one wearing an emoji can
+ *  take another here. */
+export function FaceButton({ draft, setDraft, bot, face, linked = false }: { draft: Bot; setDraft: Dispatch<SetStateAction<Bot>>; bot: BotItem | null; face: BotFace; linked?: boolean }) {
   const [open, setOpen] = useState(false);
+  if (linked && draft.drawn != null) {
+    return (
+      <span className="ca-botdlg-faceanchor">
+        <span className="ca-botdlg-face is-fixed" title="Its picture, drawn on its home machine">
+          <FaceShown draft={draft} picture={face.picture} picking={false} size={face.picture ? 40 : 30} />
+        </span>
+      </span>
+    );
+  }
+  // Only that machine draws one.
+  const offered = linked ? { ...face, canDraw: false } : face;
   return (
     <span className="ca-labelpick-anchor ca-botdlg-faceanchor">
       <button type="button" className={cx('ca-botdlg-face', open && 'is-open')} aria-label="Its face" aria-expanded={open} aria-haspopup="dialog" title="Its face: what its sessions wear" onClick={() => setOpen(!open)}>
@@ -155,7 +168,7 @@ export function FaceButton({ draft, setDraft, bot, face }: { draft: Bot; setDraf
           <Icon name="pencil" size={10} />
         </span>
       </button>
-      {open && <FacePicker draft={draft} setDraft={setDraft} bot={bot} face={face} onClose={() => setOpen(false)} />}
+      {open && <FacePicker draft={draft} setDraft={setDraft} bot={bot} face={offered} onClose={() => setOpen(false)} />}
     </span>
   );
 }

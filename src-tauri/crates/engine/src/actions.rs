@@ -303,7 +303,7 @@ const REQUESTS: &[Request] = &[
     Request { name: api::HELPER_START, here: linked::start, prompt: Some("/spec/prompt"), back: started_back, knows: linked::requires, wait: Some(codealong_peer::client::START_WAIT), ..ANY },
     Request { name: api::AGENT_MESSAGE, here: linked::message, prompt: Some("/text"), knows: linked::requires, ..ANY },
     Request { name: api::HELPER_DONE, here: linked::done, knows: linked::requires, wait: Some(Duration::from_secs(300)), ..ANY },
-    Request { name: api::BOT_HOME, here: bot_home, command: bots::bot_is_yours, knows: |_| Some((codealong_peer::proto::BOT_HOME, "to move bots or edit their schedules.")), wait: Some(Duration::from_secs(60)), ..ANY },
+    Request { name: api::BOT_HOME, here: bot_home, command: bots::bot_is_yours, knows: |p| Some(crate::bots::home::knows(p)), wait: Some(Duration::from_secs(60)), ..ANY },
     Request { name: api::BOT_DESKTOP, here: linked::desktop, command: bots::bot_is_yours, prompt: Some("/text"), knows: linked::requires, ..ANY },
     Request { name: api::SESSION_PAGE, here: page, ..ANY },
     Request { name: api::SESSION_NEWER, here: newer, ..ANY },

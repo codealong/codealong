@@ -1411,6 +1411,13 @@ calls! {
         crate::bots::home::remote_schedules(&c.peers, &bot, save).map_err(words)
     }
 
+    /// A linked bot's settings, read from its home machine after applying an optional edit there
+    /// (bots/home.rs `edit_bot` says what may change from here).
+    fn bot_settings(c, bot: String, save: Option<crate::bots::Bot>) -> Result<crate::bots::Bot, String> {
+        user_only(c, "Change a linked bot in its Bot settings.")?;
+        crate::bots::home::remote_settings(&c.peers, &bot, save).map_err(words)
+    }
+
     /// A change to the schedules (schedules/mod.rs `Op`): what it came to.
     fn schedule_op(c, op: schedules::Op) -> Result<schedules::OpResult, String> {
         let cfg = config::current().map_err(words)?;

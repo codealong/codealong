@@ -22,18 +22,9 @@
 .ca-botface-trigger {
   width: 100%;
 }
-.ca-botwakes {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-.ca-botwakes .ca-sessinsp-kin {
-  padding-block: var(--space-2);
-  font: var(--type-body);
-}
-.ca-botwakes .ca-sessinsp-kin-state {
-  margin-left: auto;
-  font: var(--type-meta);
+/* Finding one among a linked bot's schedules (LinkedBot.tsx), apart from the words above it. */
+.ca-botface-find {
+  margin-block: var(--space-2);
 }
 .ca-botface-notes {
   max-height: 14em;
@@ -109,6 +100,13 @@
 .ca-botdlg-face:hover,
 .ca-botdlg-face.is-open {
   background: var(--surface-hover);
+}
+/* One drawn on another machine, shown as it is: nothing to open here. */
+.ca-botdlg-face.is-fixed {
+  cursor: default;
+}
+.ca-botdlg-face.is-fixed:hover {
+  background: var(--surface);
 }
 .ca-botdlg-face:focus-visible {
   outline: none;

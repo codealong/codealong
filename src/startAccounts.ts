@@ -130,26 +130,30 @@ export function useAutoGroupIn(project: string | null, wanted = true): string {
   return autoGroupIn(options, project);
 }
 
-/** Other devices' accounts, by their short ids, and the reads under way. */
-const devices = new Map<string, { at: number; accounts: StartAccount[] }>();
-const devicesReading = new Map<string, Promise<StartAccount[]>>();
+/** What another device starts sessions on: its accounts and its routing groups. */
+type DeviceRead = { accounts: StartAccount[]; groups: RoutingGroup[] };
+const NOTHING: DeviceRead = { accounts: [], groups: [] };
+
+/** Other devices' accounts and groups, by their short ids, and the reads under way. */
+const devices = new Map<string, DeviceRead & { at: number }>();
+const devicesReading = new Map<string, Promise<DeviceRead>>();
 
 /** Asks a device for its accounts again once what's kept is a minute old. */
-function refreshDevice(device: string): Promise<StartAccount[]> {
+function refreshDevice(device: string): Promise<DeviceRead> {
   const kept = devices.get(device);
-  if (kept && Date.now() - kept.at < FRESH_MS) return Promise.resolve(kept.accounts);
+  if (kept && Date.now() - kept.at < FRESH_MS) return Promise.resolve(kept);
   let reading = devicesReading.get(device);
   if (!reading) {
     reading = deviceStartOptions(device)
       .then(
         (o) => {
-          const accounts = withLists(o);
-          devices.set(device, { at: Date.now(), accounts });
-          return accounts;
+          const got = { accounts: withLists(o), groups: o.groups ?? [] };
+          devices.set(device, { at: Date.now(), ...got });
+          return got;
         },
         // A device that can't be asked now (offline, say) offers what it did last, or nothing,
         // and the box says its sessions' models without a menu until it answers.
-        () => devices.get(device)?.accounts ?? [],
+        () => devices.get(device) ?? NOTHING,
       )
       .finally(() => devicesReading.delete(device));
     devicesReading.set(device, reading);
@@ -157,23 +161,34 @@ function refreshDevice(device: string): Promise<StartAccount[]> {
   return reading;
 }
 
-/** The accounts of the device whose short id is `device` (this Mac's for null), as they're
- *  read; read only while `wanted`. */
-export function useDeviceStartAccounts(device: string | null, wanted = true): StartAccount[] {
-  const here = useStartAccounts(wanted && !device);
-  const [there, setThere] = useState<{ device: string; accounts: StartAccount[] } | null>(null);
+/** What the device whose short id is `device` starts on, as it's read; read only while `wanted`. */
+function useDeviceRead(device: string | null, wanted: boolean): DeviceRead {
+  const [there, setThere] = useState<{ device: string; read: DeviceRead } | null>(null);
   useEffect(() => {
     if (!wanted || !device) return;
     let live = true;
-    void refreshDevice(device).then((accounts) => {
-      if (live) setThere({ device, accounts });
+    void refreshDevice(device).then((read) => {
+      if (live) setThere({ device, read });
     });
     return () => {
       live = false;
     };
   }, [wanted, device]);
-  if (!device) return here;
-  return there?.device === device ? there.accounts : (devices.get(device)?.accounts ?? []);
+  if (!device) return NOTHING;
+  return there?.device === device ? there.read : (devices.get(device) ?? NOTHING);
+}
+
+/** The accounts of the device whose short id is `device` (this Mac's for null), as they're
+ *  read; read only while `wanted`. */
+export function useDeviceStartAccounts(device: string | null, wanted = true): StartAccount[] {
+  const here = useStartAccounts(wanted && !device);
+  const there = useDeviceRead(device, wanted);
+  return device ? there.accounts : here;
+}
+
+/** The routing groups of the device whose short id is `device`, read alongside its accounts. */
+export function useDeviceStartGroups(device: string | null, wanted = true): RoutingGroup[] {
+  return useDeviceRead(device, wanted).groups;
 }
 
 /** A session's account among them: its name and harness. */

@@ -68,7 +68,11 @@ against both boards and the bot's current session for display only.
 `proto::BOT_HOME` gates a control request stamped by the receiving connection. The UI and
 a verified user's terminal ask the local server to initiate a move. The agent request path
 cannot issue this message. Linked schedule edits go through the same gate and must still
-match a wake's id, bot, revision and shell checks.
+match a wake's id, bot, revision and shell checks. Linked settings (`Action::Settings`) go
+only to a machine advertising `proto::BOT_SETTINGS`; an older one is told to update, never
+sent a variant it can't parse. `edit_bot` keeps the bot's id, slug, authorship and drawn
+picture, refuses a stale `updated_at` and a folder the home's board lacks, and the save runs
+through `Op::Save` under the journal lock.
 
 `bots/home.rs` journals one transfer at a time in `bot-moves.json`. Hold its lock before
 changing a bot or schedule, including claiming runs. Never hold it across a peer request.

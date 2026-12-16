@@ -71,6 +71,18 @@ enum Action {
     Accept { ticket: String, bundle: Box<Bundle> },
     Cancel { ticket: String },
     Schedules { bot: String, save: Option<Schedule> },
+    /// The bot's settings as its home has them, after a guarded edit (`edit_bot`) when `save`
+    /// has one. Only a machine that says `proto::BOT_SETTINGS` is asked (actions.rs).
+    Settings { bot: String, save: Option<super::Bot> },
+}
+
+/// What another machine must say it knows to be asked `params`, a `Request`: a read or an edit of
+/// a bot's settings came after moves and wake schedules (actions.rs `Request::knows`).
+pub(crate) fn knows(params: &serde_json::Value) -> (&'static str, &'static str) {
+    if params["action"].get("Settings").is_some() {
+        return (codealong_peer::proto::BOT_SETTINGS, "to change this bot from here.");
+    }
+    (codealong_peer::proto::BOT_HOME, "to move bots or edit their schedules.")
 }
 
 #[derive(Serialize, Deserialize)]
@@ -106,7 +118,62 @@ pub(crate) fn answer(engine: &Handle, request: Request) -> Result<serde_json::Va
             }
             Ok(serde_json::to_value(wakes)?)
         }
+        Action::Settings { bot, save } => Ok(serde_json::to_value(settings(&dir, &board, &cfg, &bot, save, util::now_ms())?)?),
     }
+}
+
+/// A bot's settings for a linked window (`Action::Settings`), after its edit when there's one:
+/// made under the journal's lock, so a move can't take the bot meanwhile, and saved as a local
+/// edit is, so the home's own checks run.
+fn settings(dir: &Path, board: &Board, cfg: &Config, bot: &str, save: Option<super::Bot>, now: i64) -> Result<super::Bot> {
+    let gone = || anyhow!("The bot is no longer here.");
+    let item = board.bots.iter().find(|b| b.bot.id == bot).ok_or_else(gone)?;
+    transfer::visible(dir, item, cfg)?;
+    let Some(edit) = save else { return super::load_in(dir)?.bots.into_iter().find(|b| b.id == bot).ok_or_else(gone) };
+    let _guard = lock(dir)?;
+    allowed(&read(dir)?, bot)?;
+    let file = super::load_in(dir)?;
+    let updated = edit_bot(file.bots.iter().find(|b| b.id == bot).ok_or_else(gone)?, edit, board)?;
+    match super::apply_locked(dir, Op::Save { bot: updated }, None, Some(board), cfg, now)? {
+        super::OpResult::Bot(saved) => Ok(saved),
+        _ => bail!("Couldn't save the bot."),
+    }
+}
+
+// A linked window may change how a bot works: its name and emoji, standing prompt, agent, where
+// it starts and runs, how long a session goes on, whether it's quiet or paused, what it may do
+// and where its helpers run. Who it is stays as the home has it (its id, the slug commands name
+// it by, who made it and when, its drawn picture), and it starts only in a folder this machine
+// has. The home's own save (`save_in`) then checks the rest, as it does a local edit.
+fn edit_bot(current: &super::Bot, edit: super::Bot, board: &Board) -> Result<super::Bot> {
+    ensure!(edit.updated_at == current.updated_at, "This bot changed. Reopen it before editing.");
+    let here = |folder: &str| board.lanes.iter().any(|l| l.device.is_none() && !l.starts_chats && l.path == folder);
+    ensure!(edit.folder.is_empty() || edit.folder == current.folder || here(&edit.folder), "Pick a worktree or checkout on the bot’s home machine.");
+    Ok(super::Bot {
+        name: edit.name,
+        emoji: edit.emoji,
+        prompt: edit.prompt,
+        folder: edit.folder,
+        account: edit.account,
+        model: edit.model,
+        effort: edit.effort,
+        place: edit.place,
+        fresh_after: edit.fresh_after,
+        helper_device: edit.helper_device,
+        quiet: edit.quiet,
+        paused: edit.paused,
+        may: edit.may,
+        ..current.clone()
+    })
+}
+
+/// A linked bot's settings from its home machine, after applying an optional edit there.
+pub(crate) fn remote_settings(peers: &Peers, bot: &str, save: Option<super::Bot>) -> Result<super::Bot> {
+    let (device, id) = split_remote(bot).ok_or_else(|| anyhow!("Select a linked bot."))?;
+    let mut got: super::Bot = ask(peers, device, Action::Settings { bot: id.into(), save })?;
+    // Named here as the windows name it, by its home machine.
+    got.id = bot.into();
+    Ok(got)
 }
 
 // A linked window can edit the timing, prompt and limits of an existing wake. Never let a
@@ -1024,6 +1091,77 @@ mod tests {
         let mapped = offer.mapped(&plan);
         assert_eq!(mapped.bot.model, None);
         assert_eq!(mapped.bot.folder, "/mini/repo");
+    }
+
+    #[test]
+    fn a_linked_window_changes_how_a_bot_works_but_never_who_it_is_nor_a_stale_copy() {
+        use crate::fixtures::lane;
+        let a = scratch("linked-settings");
+        let cfg = bots::tests::atlas();
+        let (mut board, _) = example(&a, &cfg);
+        let mut checkout = lane("/me/projects/northwind-app", vec![]);
+        checkout.path = "/me/projects/northwind-app".into();
+        board.lanes = vec![checkout];
+        bots::change_in(&a, |f| { let b = &mut f.bots[0]; b.drawn = Some(7); b.drawn_as = Some("a lighthouse".into()); b.created_by = Some("claude:atlas:maker".into()); b.updated_at = 40; Ok(()) }).unwrap();
+        let read = settings(&a, &board, &cfg, "b-1", None, 50).unwrap();
+        assert_eq!((read.prompt.as_str(), read.updated_at), ("Keep watch.", 40));
+
+        let mut edit = read.clone();
+        edit.id = "@kestrel:b-1".into();
+        edit.slug = "renamed".into();
+        edit.created_at = 99;
+        edit.created_by = None;
+        edit.drawn = None;
+        edit.drawn_as = None;
+        edit.name = "Lookout".into();
+        edit.emoji = "🔭".into();
+        edit.prompt = "Watch the deploys.".into();
+        edit.folder = "/me/projects/northwind-app".into();
+        edit.fresh_after = "12h".into();
+        edit.quiet = false;
+        edit.paused = true;
+        edit.may.wake = true;
+        edit.helper_device = "auto".into();
+        let saved = settings(&a, &board, &cfg, "b-1", Some(edit.clone()), 60).unwrap();
+        let file = bots::load_in(&a).unwrap();
+        assert_eq!(file.bots.len(), 1);
+        let kept = &file.bots[0];
+        assert_eq!(kept, &saved);
+        // What it does changed.
+        assert_eq!((kept.name.as_str(), kept.emoji.as_str(), kept.prompt.as_str(), kept.folder.as_str()), ("Lookout", "🔭", "Watch the deploys.", "/me/projects/northwind-app"));
+        assert_eq!((kept.fresh_after.as_str(), kept.quiet, kept.paused, kept.may.wake, kept.helper_device.as_str()), ("12h", false, true, true, "auto"));
+        // Who it is didn't.
+        assert_eq!((kept.id.as_str(), kept.slug.as_str(), kept.created_by.as_deref(), kept.drawn, kept.drawn_as.as_deref()), ("b-1", "patrol", Some("claude:atlas:maker"), Some(7), Some("a lighthouse")));
+        assert_eq!(kept.updated_at, 60);
+
+        // A copy read before that save is stale, and changes nothing.
+        let stale = settings(&a, &board, &cfg, "b-1", Some(Bot { prompt: "Something else.".into(), ..edit.clone() }), 70).unwrap_err();
+        assert_eq!(stale.to_string(), "This bot changed. Reopen it before editing.");
+        // Nor does a folder this machine doesn't have, or what its own checks refuse.
+        let fresh = Bot { updated_at: 60, ..edit };
+        let elsewhere = settings(&a, &board, &cfg, "b-1", Some(Bot { folder: "/Users/me/.ssh".into(), ..fresh.clone() }), 70).unwrap_err();
+        assert!(elsewhere.to_string().contains("home machine"), "{elsewhere}");
+        assert!(settings(&a, &board, &cfg, "b-1", Some(Bot { prompt: " ".into(), ..fresh.clone() }), 70).is_err());
+        assert_eq!(bots::load_in(&a).unwrap().bots[0], saved);
+        // A chat of its own is always somewhere it can start.
+        assert_eq!(settings(&a, &board, &cfg, "b-1", Some(Bot { folder: String::new(), ..fresh.clone() }), 80).unwrap().folder, "");
+
+        // Not while it's moving, nor once it has moved.
+        board.bots[0].bot = bots::load_in(&a).unwrap().bots[0].clone();
+        let bundle = Bundle::pack(&a, Offer::source(&a, &board, &board.bots[0], &cfg).unwrap(), &board.bots[0], &cfg, "book", "mini", BTreeMap::new()).unwrap();
+        draining(&a, &bundle);
+        let moving = settings(&a, &board, &cfg, "b-1", Some(Bot { updated_at: 80, ..fresh }), 90).unwrap_err();
+        assert!(moving.to_string().contains("moving"), "{moving}");
+        assert_eq!(bots::load_in(&a).unwrap().bots[0].updated_at, 80);
+    }
+
+    #[test]
+    fn only_a_machine_that_knows_linked_settings_is_asked_for_them() {
+        let ask = |action| serde_json::to_value(Request { device: String::new(), action }).unwrap();
+        let settings = ask(Action::Settings { bot: "b-1".into(), save: None });
+        assert_eq!(knows(&settings), (codealong_peer::proto::BOT_SETTINGS, "to change this bot from here."));
+        assert_eq!(knows(&ask(Action::Schedules { bot: "b-1".into(), save: None })).0, codealong_peer::proto::BOT_HOME);
+        assert_eq!(knows(&ask(Action::Cancel { ticket: "t".into() })).0, codealong_peer::proto::BOT_HOME);
     }
 
     #[test]
