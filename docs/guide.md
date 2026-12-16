@@ -6997,10 +6997,20 @@ destination has gone offline. After that, cancellation waits for the two machine
 If the destination has already started installing the bot, it finishes the move. You can then
 move the bot back.
 
-**Editing schedules from another machine.** Open a linked bot’s chip to search its schedules.
-With remote control on at home, open a schedule to change its timing, message, limits or pause
-state there. Times use its home machine’s clock. Change shell commands and the target bot on
-that machine. Reopen a schedule if someone saved a change since you opened it.
+**Changing a bot from another machine.** Open a linked bot’s chip and you get Bot settings, as
+on its home machine, read from there. With remote control on at home, change its name, emoji,
+standing prompt, account, model and effort, where it starts (one of that machine’s worktrees, or
+a chat of its own) and runs, how long a session goes on, Quiet, what it may do, where its helpers
+run, and whether its schedules are paused; Save sends the change home, where its own checks run.
+Its `bot:` name, its drawn picture, moving it and deleting it stay on the home machine. Reopen
+Bot settings if it was changed since you opened it. A home machine on an older Codealong says to
+update it there, and still lists the schedules.
+
+**Editing schedules from another machine.** Under a linked bot’s **Its work**, search the
+schedules that wake it. With remote control on at home, open a schedule to change its timing,
+message, limits or pause state there. Times use its home machine’s clock. Change shell commands
+and the target bot on that machine. Reopen a schedule if someone saved a change since you opened
+it.
 
 In Bot settings on the home machine, choose where helpers run. **Helpers on this machine** is
 the default. **Helpers on any available machine** lets Codealong choose for a chat or a new

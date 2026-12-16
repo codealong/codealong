@@ -183,6 +183,10 @@ pub const TODO_LIST: &str = "todo-list";
 pub const TERMINALS: &str = "terminals";
 pub const DELEGATION: &str = "delegation";
 pub const BOT_HOME: &str = "bot-home";
+/// A Mac's word that its `api::BOT_HOME` answers a linked window's read and guarded edit of a
+/// bot's settings (bots/home.rs `Action::Settings`): one from before reads only moves and wake
+/// schedules, and refuses the rest as a request it can't parse.
+pub const BOT_SETTINGS: &str = "bot-settings-1";
 pub const REPLICA: &str = "desktop-replica-1";
 pub const DASHBOARDS: &str = "dashboard-replication-1";
 pub const TEAM_LINK: &str = "project-computer-1";
@@ -191,7 +195,7 @@ pub const LEDGER_REPORT: &str = "ledger-report-1";
 /// the path the reply writes (`params::SentFile::path`): a device asks one by path only when it
 /// says so, since one from before reads only `file` and finds none.
 pub const SENT_PICTURES: &str = "sent-pictures";
-pub const KNOWS: [&str; 29] = [SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS];
+pub const KNOWS: [&str; 30] = [SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

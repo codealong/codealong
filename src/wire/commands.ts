@@ -19,6 +19,7 @@ export interface ServerCommands {
   bot_move_status: { args: { bot: string }; result: PendingMove | null };
   bot_op: { args: { op: BotOp; face?: DrawnFace | null }; result: BotOpResult };
   bot_schedules: { args: { bot: string; save?: Schedule | null }; result: Array<Schedule> };
+  bot_settings: { args: { bot: string; save?: Bot | null }; result: Bot };
   bot_template: { args: { project?: string | null }; result: Bot };
   calendar_access: { args: Record<string, never>; result: CalendarStatus };
   cancel_bot_move: { args: { bot: string; ticket?: string | null }; result: string };

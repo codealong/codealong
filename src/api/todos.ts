@@ -49,6 +49,12 @@ export function botSchedules(bot: string, save: Schedule | null = null): Promise
   return serverCall('bot_schedules', { bot, save });
 }
 
+/** A linked bot's settings, read from its home machine; with `save`, saved there first (what may
+ *  change from here: bots/home.rs `edit_bot`). Answers the bot as its home has it. */
+export function botSettings(bot: string, save: Bot | null = null): Promise<Bot> {
+  return serverCall('bot_settings', { bot, save });
+}
+
 /** A change to the bots (bots/mod.rs `Op`): what it came to. The board shows it once the engine
  *  reads bots.json again. A bot saved with a picture drawn in its settings (`face`) wears it. */
 export async function botOp(op: BotOp, face: DrawnFace | null = null): Promise<BotOpResult | null> {

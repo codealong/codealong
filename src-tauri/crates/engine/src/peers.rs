@@ -2005,6 +2005,37 @@ mod tests {
     use serde_json::json;
     use std::net::TcpListener;
 
+    /// A Mac from before linked bot settings is never sent a request it can't parse: it's told to
+    /// update, and nothing goes to it. One that knows them is asked; its moves and wake schedules
+    /// are asked as before.
+    #[test]
+    fn a_mac_from_before_linked_bot_settings_is_told_to_update_and_sent_nothing() {
+        let peers = Peers::for_tests();
+        let key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9".to_string();
+        let short = short_of(&key).to_string();
+        let (tx, rx) = sync_channel::<Going>(4);
+        let older: Vec<String> = peerproto::KNOWS.iter().filter(|k| **k != peerproto::BOT_SETTINGS).map(|k| k.to_string()).collect();
+        {
+            let mut st = peers.0.lock();
+            st.linked.push(Linked { key: key.clone(), name: "Kestrel".into(), linked_at: 1, via: "test".into(), color: None, kind: Some(peerproto::MAC.into()) });
+            st.conns.insert(key.clone(), Conn {
+                serial: 1, dialed: false, via: Via::Test, peer_user: None, addr: None,
+                tx: Out::new(tx, Closer::new(Arc::new(|| {}))), close: Closer::new(Arc::new(|| {})),
+                name: "Kestrel".into(), app: "0.40.0".into(), kind: Some(peerproto::MAC.into()), watching: HashSet::new(),
+                heard: true, linked_there: true, since: 1, outbox: Outbox::for_device_trusted(&older, false), knows: older,
+                fed_board: 0, fed_at: None,
+            });
+        }
+        let bot = format!("@{short}:b-1");
+        let read = crate::bots::home::remote_settings(&peers, &bot, None).unwrap_err().to_string();
+        assert_eq!(read, "Update Codealong on Kestrel to change this bot from here.");
+        let edit = crate::bots::Bot { name: "Patrol".into(), ..Default::default() };
+        let saved = crate::bots::home::remote_settings(&peers, &bot, Some(edit)).unwrap_err().to_string();
+        assert_eq!(saved, read);
+        assert!(rx.try_recv().is_err(), "nothing went to the older Mac");
+        assert_eq!(peers.knows(&short, peerproto::BOT_HOME), Some(true), "its moves and wake schedules are still asked of it");
+    }
+
     #[test]
     fn a_device_that_leaves_big_answers_waiting_is_let_go() {
         let (tx, rx) = sync_channel::<Going>(QUEUE_MAX);

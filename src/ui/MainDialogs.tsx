@@ -19,7 +19,7 @@ import { MeetingsDialog } from './Meetings';
 import { PreviewDialog } from './PreviewBits';
 import { RenameDialog } from './RenameDialog';
 import { ScheduleDialog } from './ScheduleDialog';
-import { LinkedBotWork } from './LinkedBotWork';
+import { LinkedBotDialog } from './LinkedBot';
 import { BotDialog } from './BotDialog';
 import { closeBotDialog, useBotDialog } from '../botDialog';
 import { BotAttachDialog } from './BotAttach';
@@ -51,7 +51,7 @@ export interface MainDialogsProps {
 
 /** The Bot dialog, where something asked for it (botDialog.ts `openBotDialog`), or the question
  *  whether to delete a bot (`openBotDelete`). */
-function BotDialogHost({ board, devices, now, setToast, onShowSchedule }: { board: Board | null; devices: DevicesView | null; now: number; setToast: (message: string) => void; onShowSchedule: (id: string) => void }) {
+export function BotDialogHost({ board, devices, now, setToast, onShowSchedule }: { board: Board | null; devices: DevicesView | null; now: number; setToast: (message: string) => void; onShowSchedule: (id: string) => void }) {
   const on = useBotDialog();
   if (!on || !board) return null;
   if (on !== 'new' && 'deleting' in on) {
@@ -83,7 +83,7 @@ function BotDialogHost({ board, devices, now, setToast, onShowSchedule }: { boar
       />
     );
   }
-  if (on !== 'new' && on.id.startsWith('@')) return <LinkedBotWork key={on.id} bot={on} board={board} devices={devices} now={now} />;
+  if (on !== 'new' && on.id.startsWith('@')) return <LinkedBotDialog key={on.id} bot={on} board={board} devices={devices} now={now} />;
   return <BotDialog onMoved={setToast} onShowSchedule={onShowSchedule} key={on === 'new' ? 'new' : on.id} bot={on === 'new' ? null : on} board={board} devices={devices} now={now} />;
 }
 
