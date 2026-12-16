@@ -127,7 +127,7 @@ export function BotDialog({ bot, board, devices, now, folder = '', onMoved, onSh
   useEffect(() => nameRef.current?.focus(), []);
   const slug = slugTouched ? draft.slug : slugOf(draft.name);
   const [tab, setTab] = useState<'settings' | 'work'>('settings');
-  const face = useBotFace(draft, setDraft, bot, choices.accounts);
+  const face = useBotFace(draft, setDraft, bot, choices.accounts, !!linked);
   const watch = useBotWatch(bot, board, draft, setDraft, face.choose);
   // Delete bot… asks in their place, these settings kept as they are to go back to.
   const [deleting, setDeleting] = useState(false);

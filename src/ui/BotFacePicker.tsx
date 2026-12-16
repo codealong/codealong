@@ -27,8 +27,9 @@ const IDEAS_SHOWN = 24;
  *  moment or the picker asks, while it's one picked for it (a new bot's, one with none; a new name
  *  picks again, and one you chose or it had stays, even when an answer comes after you chose);
  *  and who draws it, read from the settings. Held by the dialog, so it outlasts a look at Its
- *  work. */
-export function useBotFace(draft: Bot, setDraft: Dispatch<SetStateAction<Bot>>, bot: BotItem | null, accounts: { harness: Harness | string }[]) {
+ *  work. A bot on another machine (`linked`) is never picked for here: its name and standing prompt
+ *  would go to this machine's decision model, which its home machine's settings may not allow. */
+export function useBotFace(draft: Bot, setDraft: Dispatch<SetStateAction<Bot>>, bot: BotItem | null, accounts: { harness: Harness | string }[], linked = false) {
   const [picked, setPicked] = useState(!bot?.emoji);
   // What was picked, and for what name.
   const [ideas, setIdeas] = useState<{ name: string; list: string[] } | null>(null);
@@ -39,6 +40,7 @@ export function useBotFace(draft: Bot, setDraft: Dispatch<SetStateAction<Bot>>, 
   const stillPicked = useLatest(picked);
   const askedFor = useRef('');
   const ask = (): Promise<string[]> => {
+    if (linked) return Promise.resolve([]);
     setPicking(true);
     setError(null);
     const asked = latest.current.name.trim();
@@ -62,7 +64,7 @@ export function useBotFace(draft: Bot, setDraft: Dispatch<SetStateAction<Bot>>, 
   const drawn = useDrawn(latest);
   const saved: Emblem | null = bot?.face?.picture ? bot.face : null;
   useEffect(() => {
-    if (!picked || draft.drawn != null || !name || name === askedFor.current) return;
+    if (linked || !picked || draft.drawn != null || !name || name === askedFor.current) return;
     // The picker may have asked for this name while it settled.
     const t = setTimeout(() => askedFor.current !== name && void ask(), NAME_SETTLES_MS);
     return () => clearTimeout(t);
@@ -90,6 +92,8 @@ export function useBotFace(draft: Bot, setDraft: Dispatch<SetStateAction<Bot>>, 
     ask,
     /** Its emoji is still one picked for it, not one you chose: what it wears until you do. */
     auto: picked,
+    /** Emoji are picked for its name here: not for a bot on another machine. */
+    suggests: !linked,
     /** One you chose or typed, which a new name doesn't change. */
     choose: (emoji: string) => {
       setPicked(false);
@@ -207,7 +211,7 @@ function FacePicker({ draft, setDraft, bot, face, onClose }: { draft: Bot; setDr
 function EmojiPane({ draft, face, onClose }: { draft: Bot; face: BotFace; onClose: () => void }) {
   const named = !!draft.name.trim();
   useEffect(() => {
-    if (named && !face.ideas && !face.picking) void face.ask();
+    if (face.suggests && named && !face.ideas && !face.picking) void face.ask();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once as the picker opens so a failed or empty lookup doesn't re-ask automatically; Pick again asks after that
   }, []);
   const ideas = (face.ideas ?? []).slice(0, IDEAS_SHOWN);
@@ -215,15 +219,17 @@ function EmojiPane({ draft, face, onClose }: { draft: Bot; face: BotFace; onClos
   const shown = draft.emoji && !ideas.includes(draft.emoji) ? [draft.emoji, ...ideas.slice(0, IDEAS_SHOWN - 1)] : ideas;
   const [own, setOwn] = useState('');
   // Unasked for this name, it's asking as it opens.
-  const said = face.error ?? (!named ? 'Name it, and emoji that suit its name show here.' : face.picking || !face.ideas ? 'Picking emoji for its name…' : !shown.length ? 'None picked for its name.' : null);
+  const said = !face.suggests ? 'Emoji for its name are picked on its home machine: type or paste one here.' : face.error ?? (!named ? 'Name it, and emoji that suit its name show here.' : face.picking || !face.ideas ? 'Picking emoji for its name…' : !shown.length ? 'None picked for its name.' : null);
   return (
     <>
-      <div className="ca-facepick-head">
-        <span>For its name</span>
-        <button type="button" className="ca-facepick-again" title="Pick again, for its name and standing prompt as they are" aria-label="Pick again" disabled={!named || face.picking} onClick={() => void face.ask()}>
-          <Icon name="refresh" size={12} />
-        </button>
-      </div>
+      {face.suggests && (
+        <div className="ca-facepick-head">
+          <span>For its name</span>
+          <button type="button" className="ca-facepick-again" title="Pick again, for its name and standing prompt as they are" aria-label="Pick again" disabled={!named || face.picking} onClick={() => void face.ask()}>
+            <Icon name="refresh" size={12} />
+          </button>
+        </div>
+      )}
       {shown.length > 0 && (
         <div className="ca-facepick-grid" role="listbox" aria-label="Emoji for its name">
           {shown.map((e) => (

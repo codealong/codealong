@@ -184,7 +184,14 @@ function LinkedWakes({ bot, machine, online, pause, onOpen }: { bot: BotItem; ma
       ) : (
         <>
           <label className="ca-field ca-botface-find">
-            <input aria-label="Find schedule" placeholder="Find schedule" value={filter} onChange={(e) => setFilter(e.target.value)} />
+            <input
+              aria-label="Find schedule"
+              placeholder="Find schedule"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              // Return finds, and doesn't save the bot: the list is inside Bot settings' form.
+              onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()}
+            />
           </label>
           {matches?.length === 0 && <p className="ca-schedinsp-note">No schedules match.</p>}
           {matches?.map((s) => (
