@@ -2565,6 +2565,10 @@ mod tests {
         s.live = true;
         s.status = crate::model::Status::Working;
         assert!(crate::harness::steerable(&s, Some(&cfg)));
+        // Stuck mid-turn (`board::apply_stalled_turn`), its turn is still the one to send into.
+        let stuck = crate::model::Session { status: crate::model::Status::Needs, stalled_since: Some(1), ..s.clone() };
+        assert!(crate::harness::steerable(&stuck, Some(&cfg)));
+        assert!(!crate::harness::steerable(&crate::model::Session { stalled_since: None, ..stuck }, Some(&cfg)), "waiting on an approval");
         s.agents = vec!["Study Codealong's model and effort picker".into()];
         assert!(s.left_running());
         assert!(crate::harness::steerable(&s, Some(&cfg)));

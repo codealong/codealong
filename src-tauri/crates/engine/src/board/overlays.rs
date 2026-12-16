@@ -29,6 +29,10 @@ pub const BACKGROUND_LEFT_RUNNING: f64 = 0.7;
 /// stuck: real polls (CI, a review, a build) finish well within this, while longer waits belong in
 /// `codealong pr watch` or a schedule.
 pub const BACKGROUND_POLL_STALE_MS: i64 = 2 * 60 * 60 * 1000;
+/// How long a turn may run with nothing new before it's stuck, whatever its harness
+/// (`apply_stalled_turn`): long enough for a slow build. Claude Code's own reader says so sooner
+/// (`claude/session.rs` `CLAUDE_STALL_MS`), since none of its commands may run that long.
+pub const TURN_STALL_MS: i64 = 2 * 60 * 60 * 1000;
 /// A session counts as finished for its worktree from this sure.
 pub const FINISHED: f64 = 0.8;
 
@@ -1007,6 +1011,40 @@ fn stale_background_poll(s: &mut Session, i: &SessionInsight, now: i64) {
         s.stalled_since = Some(since);
         s.excerpt = Some(format!("Stuck polling {shown}"));
     }
+}
+
+/// Marks a session stuck once the turn it's taking has gone `TURN_STALL_MS` with nothing new, as
+/// its record, its turn's start and `Session::alive_at` say: a turn waiting on a process that
+/// never exits read as working for as long as that ran, a day and more, since only Claude Code's
+/// reader had such a rule and a turn Codealong runs is working until its adapter answers
+/// (2026-12-15). After Jev's read and what terminal.rs knows the session waits on, so that each
+/// wait already explained is let be, and before your own marks, which come over it:
+/// - what its turn left running in the background, a Monitor or agents among it
+///   (`Session::left_running`), which `stale_background_poll` sees to;
+/// - a command it runs in your terminal (`Session::running`);
+/// - a command Jev read as one that waits on nobody (a Claude Code session past its own rule);
+/// - a poll or a job, by the tag of an agent that looked into it once it was stuck (a tag is
+///   turned down while a turn's running: `read_refused`).
+///
+/// Jev isn't asked about a turn found stuck here: it would say a process that never exits isn't
+/// waiting for typing, and have the session working again.
+pub fn apply_stalled_turn(s: &mut Session, now: i64) {
+    if s.status != Status::Working || s.left_running() || s.running.is_some() || s.insight.as_ref().is_some_and(explains_quiet) {
+        return;
+    }
+    let since = s.last_activity.max(s.status_since.unwrap_or(0)).max(s.alive_at.unwrap_or(0));
+    if since <= 0 || now - since < TURN_STALL_MS {
+        return;
+    }
+    s.status = Status::Needs;
+    s.stalled_since = Some(since);
+    s.excerpt = Some(stalled_excerpt(since, None));
+}
+
+/// Whether a read of a session says why it's quiet mid-turn: the command it's on isn't waiting
+/// for typing, or an agent tagged it as polling or running a job.
+fn explains_quiet(i: &SessionInsight) -> bool {
+    i.waits_for_input.is_some_and(|p| p < WAITS_FOR_INPUT) || (i.by.is_some() && matches!(i.background.as_deref(), Some("polling" | "job")))
 }
 
 /// Whether a session whose reply Jev is being asked to read waits for that read
@@ -2008,6 +2046,63 @@ mod tests {
         apply_insight(&mut kept, &tagged);
         settle_background_insight(&mut kept, &tagged, NOW, NOW);
         assert_eq!(kept.status, Status::Working);
+    }
+
+    /// A turn that's gone two hours with nothing new is stuck, in any harness and where Codealong
+    /// runs it itself: an Antigravity session waiting on a process that never exited read as
+    /// working for a day (2026-12-15).
+    #[test]
+    fn a_turn_quiet_for_two_hours_is_stuck_in_any_harness() {
+        for (harness, hosted) in [(Harness::Antigravity, true), (Harness::Antigravity, false), (Harness::Codex, true), (Harness::Cursor, false), (Harness::Opencode, false), (Harness::Claude, true)] {
+            let turn = |quiet: i64| Session { hosted, live: true, status: Status::Working, status_since: Some(NOW - quiet - 60_000), last_activity: NOW - quiet, excerpt: Some("`npm run start`".into()), ..Session::new(harness, "kestrel", "s1") };
+            let laid = |s: Session, now: i64| {
+                let mut s = s;
+                apply_stalled_turn(&mut s, now);
+                s
+            };
+            let building = laid(turn(TURN_STALL_MS - 1), NOW);
+            assert_eq!((building.status, building.stalled_since, building.excerpt.as_deref()), (Status::Working, None, Some("`npm run start`")), "{harness:?}");
+            let stuck = laid(turn(TURN_STALL_MS - 1), NOW + 1);
+            assert_eq!((stuck.status, stuck.stalled_since, stuck.need()), (Status::Needs, Some(NOW - TURN_STALL_MS + 1), Some(Need::Stuck)), "{harness:?}");
+            assert_eq!(stuck.excerpt, Some(format!("No activity for {{for:{}}}", NOW - TURN_STALL_MS + 1)));
+            assert!(crate::harness::turn_running(&stuck), "its turn can still be stopped");
+            // Its turn began later than anything its record has: it's been quiet since then.
+            let begun = Session { status_since: Some(NOW - 60_000), ..turn(3 * TURN_STALL_MS) };
+            assert_eq!(laid(begun, NOW).status, Status::Working, "{harness:?}");
+            // Something new came of it: working again.
+            assert_eq!(laid(Session { last_activity: NOW, ..turn(TURN_STALL_MS) }, NOW).status, Status::Working, "{harness:?}");
+        }
+    }
+
+    /// A wait that's already explained isn't a stuck turn, however long it's quiet.
+    #[test]
+    fn a_quiet_session_whose_wait_is_known_isnt_stuck() {
+        let quiet = Session { live: true, status: Status::Working, status_since: Some(NOW - 5 * TURN_STALL_MS), last_activity: NOW - 4 * TURN_STALL_MS, ..Session::new(Harness::Codex, "kestrel", "s1") };
+        let read = |set: &dyn Fn(&mut SessionInsight)| Some(insight(|i| set(i)));
+        let after = |s: Session| {
+            let mut s = s;
+            apply_stalled_turn(&mut s, NOW);
+            (s.status, s.stalled_since)
+        };
+        assert_eq!(after(quiet.clone()), (Status::Needs, Some(NOW - 4 * TURN_STALL_MS)));
+        let running = RunningIn { terminal: "Ghostty".into(), command: "npm run deploy".into(), yours: false };
+        for (why, s) in [
+            ("waits on a command it left running, a Monitor among them", Session { background: Some("gh pr checks 12 --watch".into()), ..quiet.clone() }),
+            ("its turn is held for the agents it started", Session { hosted: true, agents: vec!["Review the parser".into()], ..quiet.clone() }),
+            ("waits on a command you allowed in your terminal", Session { running: Some(running), ..quiet.clone() }),
+            ("a subagent of its wrote lately, or it rests until later", Session { alive_at: Some(NOW - TURN_STALL_MS + 1), ..quiet.clone() }),
+            ("Jev read its command as one that waits on nobody", Session { insight: read(&|i| i.waits_for_input = Some(0.1)), ..quiet.clone() }),
+            ("an agent tagged it as polling", Session { insight: read(&|i| (i.background, i.by) = (Some("polling".into()), Some("codex:kestrel:boss".into()))), ..quiet.clone() }),
+        ] {
+            assert_eq!(after(s), (Status::Working, None), "{why}");
+        }
+        // A turn that's over isn't one to be stuck in, and what waits on you says why already.
+        for status in [Status::Idle, Status::Unread, Status::Error, Status::Stopped, Status::Needs] {
+            assert_eq!(after(Session { status, ..quiet.clone() }), (status, None));
+        }
+        // A read that explains nothing about the quiet changes nothing.
+        assert_eq!(after(Session { insight: read(&|i| i.waits_for_input = Some(0.9)), ..quiet.clone() }).0, Status::Needs);
+        assert_eq!(after(Session { insight: read(&|i| (i.background, i.by) = (Some("server".into()), Some("codex:kestrel:boss".into()))), ..quiet }).0, Status::Needs);
     }
 
     #[test]

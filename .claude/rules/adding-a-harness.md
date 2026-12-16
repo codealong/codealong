@@ -127,7 +127,9 @@ lists, a subject each). Adding one:
    `board::resolve_status`, and `board::finalize_session` for its status rules (setting status,
    normalized title, and `open_target`), with
    where each came from (`Session::origin`: what it's a fork of, or which session started it)
-   when its records say; `cwds` (the folders sessions ran in, for their lanes) and `logs` (records that are files
+   when its records say, and `Session::alive_at` for a sign that its turn is alive, or when it's
+   next due, which its record's own times don't give (a turn quiet for two hours is stuck:
+   `board::apply_stalled_turn`); `cwds` (the folders sessions ran in, for their lanes) and `logs` (records that are files
    of lines, searched for a session's worktrees and PRs). Plan usage that comes with the
    sessions is `Reader::usage`. A database is opened with `harness::open_database`, which reads
    a WAL database its writer has closed.

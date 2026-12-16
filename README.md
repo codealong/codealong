@@ -381,7 +381,7 @@ Every session and worktree has a status:
 
 | Status | What it means |
 | --- | --- |
-| **Needs you** | The agent asked you something, wants to run something or hit an error, or a Claude Code session has said it's busy for 30 minutes with nothing new (stuck). |
+| **Needs you** | The agent asked you something, wants to run something or hit an error, or a turn has gone quiet, with nothing new for two hours (30 minutes in Claude Code's own sessions), and looks stuck. |
 | **Your turn** | It finished a turn you haven't looked at yet. |
 | **Working** | It's mid-turn, or a command it left running is still doing something. |
 | **In review** | The worktree's pull request is open. |

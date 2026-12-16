@@ -626,6 +626,12 @@ pub struct Session {
     /// when `last_prompt_at` does not (`codex/rollout.rs`).
     #[serde(skip)]
     pub turn_started_at: Option<i64>,
+    /// When the turn it's taking last showed life outside its own record, or is next due to: a
+    /// subagent's log written (Claude Code), the end of a rest it's taking (Codex), neither of
+    /// which moves `last_activity`. For the engine's rules (`board::apply_stalled_turn`). None
+    /// where nothing of the kind is known.
+    #[serde(skip)]
+    pub alive_at: Option<i64>,
     /// A small picture beside its title, to tell it apart and remember it by (emblems.rs, when
     /// `[emblems]` is on). None until it has one, and from Macs before 2026-10-27, whose emblems
     /// were icons on colors.
@@ -1049,6 +1055,7 @@ impl Session {
             turn_open: false,
             ended_short: false,
             turn_started_at: None,
+            alive_at: None,
             emblem: None,
             peers: Vec::new(),
         }

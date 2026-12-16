@@ -58,7 +58,8 @@ over all seven. Before changing one of them, read the file that names it below; 
   `shell` one has left a command sitting there: `claude/registry.rs` (`RegistryEntry`),
   `board/sessions.rs` (`CLAUDE_STALL_MS`, `claude_busy_since`, `BACKGROUND_QUIET_MS`),
   `claude/shells.rs`. `statusUpdatedAt` isn't refreshed while busy. A `shell` session is never
-  stuck by the 30-minute rule, but Jev can still call its background command stuck (`board/overlays.rs`
+  stuck by the 30-minute rule (nor by `TURN_STALL_MS`, two hours, which is every harness's and is
+  what marks a Claude session Codealong runs: `board/overlays.rs` `apply_stalled_turn`), but Jev can still call its background command stuck (`board/overlays.rs`
   `BACKGROUND_STALLED`), a polling loop with no session activity for `BACKGROUND_POLL_STALE_MS` (2h)
   becomes stuck (`board/overlays.rs` `settle_background_insight`), and a `polling` shell whose last
   reply says the task is done (or landed) is left running rather than working. When a subagent runs

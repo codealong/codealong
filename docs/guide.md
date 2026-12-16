@@ -1583,8 +1583,8 @@ background job, which moves a running command to the background so the agent rea
 a Claude Code, Codex or Antigravity session Codealong runs, and Codex's, OpenCode's and Aside Browser's
 steer. A message the Codex app or Codealong already holds in its queue has a Send now
 of its own in the conversation (above). A stuck session takes a message too, as its own terminal would:
-one stuck mid-turn once the step it's stuck on ends, as its placeholder says (no Send now there),
-and one whose turn ended on a command left running, such as a sign-in, as its next prompt.
+one stuck mid-turn once the step it's stuck on ends, as its placeholder says (Send now there only
+in a session Codealong runs), and one whose turn ended on a command left running, such as a sign-in, as its next prompt.
 
 #### Working through what waits on you
 
@@ -5849,6 +5849,22 @@ for the minute it takes: its tag and suggested replies stay. Tags are kept in ta
 changes` gives as `untagged` until it's tagged again (suggested replies the same way, as
 `unsuggested`). A session on another device keeps its tag on its Mac. What stays until it's taken
 off is a [label](#labels).
+
+### Turns that go quiet
+
+A turn that's running with nothing new to show for it is stuck: it waits on you in *Needs you*,
+labeled *Stuck*, with how long nothing has happened. It's usually on something that won't end by
+itself, such as a sign-in no one is at or a process that never exits. In Claude Code, whose
+commands are cut off well before that, it's 30 minutes with nothing in its transcript or its
+subagents' logs, and the row names the command it's on. In every other agent, and in any session
+Codealong runs itself, it's two hours, which leaves a slow build alone. It's working again as soon
+as something comes of it; until then you can stop its turn or write to it.
+
+A wait that says what it's for isn't stuck, however quiet: a command, a Monitor or agents its turn
+left running (below), a command it runs in your terminal, a rest the agent chose to take until a
+time, and in Claude Code a command Jev reads as a long build rather than one waiting for typing. An
+agent that looks into a stuck session and finds it's only slow can say so, which has it working
+again (`codealong session tag <key> --background polling`, or `job`).
 
 ### Commands left running
 
