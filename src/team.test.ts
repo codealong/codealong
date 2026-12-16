@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TeamActivity, TeamMessage, TeamTopic, TeamView } from './types';
-import { canPost, computers, contact, draftFrom, inboxRows, messagesFor, mine, online, people, person, sessionOf, topicKey, teamPresence, threadsOf, unreadFor, workOf } from './team';
+import { audience, planningPeople, canPost, computers, contact, draftFrom, inboxRows, messagesFor, mine, online, people, person, sessionOf, topicKey, teamPresence, threadsOf, unreadFor, workOf } from './team';
 
 function checkout(member: string, repo = 'example/web'): TeamActivity {
   return {
@@ -11,6 +11,36 @@ function checkout(member: string, repo = 'example/web'): TeamActivity {
     }]},
   };
 }
+
+describe('project identity', () => {
+  it('follows returning members for mentions and old posts but pins each new private audience', () => {
+    const v = view();
+    v.identity = {owners: {c: 'b'}, requesting: null, requests: [], former: {gone: 'Former'},
+      previous: {old: 'a'}, admissions: {b: 'grant1', c: 'grant2'}};
+    expect(mine(v, 'old')).toBe(true);
+    expect(person(v, 'gone')).toBe('Former');
+    expect(person(v, 'old')).toBe('A');
+    const group = audience(v, 'b');
+    expect(JSON.parse(group)).toEqual({b: 'grant1', c: 'grant2'});
+    v.identity.admissions!.c = 'fresh';
+    expect(audience(v, 'b')).not.toBe(group);
+    delete v.identity.admissions!.b;
+    expect(audience(v, 'b')).toBe('');
+  });
+
+  it('can filter by a person across teams without matching display names or mixing up room tokens', () => {
+    const rooms = [view(), view(), view()].map((v, i) => {
+      v.room += i;
+      v.identity = {owners: {}, requests: [], requesting: null, verified: i === 2 ? {} : {b: 'alias' + i}};
+      v.todoPeople = {a: 'mine' + i, b: 'alias' + i};
+      return {view: v, project: v.room};
+    });
+    const options = planningPeople(rooms);
+    expect(options.size).toBe(3);
+    expect([...options.get('me')!.assignees.values()]).toEqual(['mine0', 'mine1', 'mine2']);
+    expect([...options.get('b')!.assignees.values()]).toEqual(['alias0', 'alias1']);
+  });
+});
 
 const topic: TeamTopic = {kind: 'session', owner: 'a', id: 'session'};
 function message(author: string, id: string, destination: TeamTopic): TeamMessage {

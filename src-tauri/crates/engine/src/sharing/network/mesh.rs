@@ -7,6 +7,7 @@ use codealong_peer::sharing::replica::{Batch, Exchange, Heads};
 // Retire the missing-map fallback once all offline peers advertise identity heads.
 // An older peer can be caught up on every stream it understands in one exchange.
 fn caught_up(mut sent: Heads, received: &Heads) -> bool {
+    if received.people.is_none() { sent.people = None; }
     if received.identities.is_none() { sent.identities = None; }
     sent == *received
 }
@@ -33,11 +34,15 @@ impl State {
                 seen.get(*id).copied().unwrap_or_default() < p.proof.revision
             }).map(|(_, p)| p.clone()).collect();
         }
-        Ok(Exchange { have, batch, presence: l.map(|l| l.presence(now)).unwrap_or_default() })
+        have.people = Some(r.people_version());
+        let seen = known.filter(|s| s.policy == have.policy).and_then(|s| s.people);
+        batch.people = r.people_after(seen);
+        let claim = l.filter(|_| peer == r.host && seen.is_some()).and_then(|l| l.claim.clone());
+        Ok(Exchange { have, batch, claim, presence: l.map(|l| l.presence(now)).unwrap_or_default() })
     }
 
     fn apply_exchange(&mut self, room: &str, peer: &str, update: Exchange, now: i64, path: &std::path::Path) -> Result<()> {
-        let Exchange { have, batch, presence } = update;
+        let Exchange { have, batch, presence, .. } = update;
         ensure!(!matches!(presence.looking, Some(TeamTopic::Direct { .. })), "Private conversation.");
         let r = self.local.rooms.values().find(|r| r.id == room).ok_or_else(|| anyhow!("Project closed."))?;
         r.member(&self.local.me)?;
@@ -52,7 +57,7 @@ impl State {
         let payload = if have.policy == version { batch } else {
             Batch { policy: batch.policy, ..Default::default() }
         };
-        if payload.policy.is_some() || !payload.posts.is_empty() || !payload.activity.is_empty() || !payload.profiles.is_empty() {
+        if payload.people.is_some() || payload.policy.is_some() || !payload.posts.is_empty() || !payload.activity.is_empty() || !payload.profiles.is_empty() {
             let mut next = self.local.clone();
             let (project, r) = next.rooms.iter_mut().find(|(_, r)| r.id == room).unwrap();
             if r.merge(&next.me, payload)? {
@@ -74,7 +79,7 @@ impl State {
             let logs = have.logs.into_iter().filter(|(s, _)| ours.logs.contains_key(s)).collect();
             let activity = have.activity.into_iter().filter(|(s, _)| ours.activity.contains_key(s)).collect();
             let identities = have.identities.map(|heads| heads.into_iter().filter(|(id, _)| r.member(id).is_ok()).collect());
-            l.heads.insert(peer.into(), Heads { policy: have.policy, logs, activity, identities });
+            l.heads.insert(peer.into(), Heads { people: have.people, policy: have.policy, logs, activity, identities });
         }
         Ok(())
     }
@@ -323,6 +328,127 @@ mod tests {
         }
         a.state.local.add("work", r).unwrap();
         (a,b,c)
+    }
+
+    #[test]
+    fn witnessed_people_follow_assignments_through_partitions_roles_and_new_computers() {
+        use crate::sharing::{account::Keys, tasks::TeamTodoEdit::*};
+        let (mut host, mut guest, mut viewer) = team();
+        let (admin, author, old, other) = (host.key.clone(), host.id(), guest.id(), viewer.id());
+        let keys = Keys::new([31;32]);
+        let legacy = host.view().todo_people[&old].clone();
+        let id = host.edit().change_todo(&author, &admin, None, Create { title: "Plan".into() }, 1).unwrap();
+        let assign = |token| Assign { after: id.clone(), assignee: Some(token) };
+        host.edit().change_todo(&author, &admin, Some(id.clone()), assign(legacy.clone()), 2).unwrap();
+        let claim = guest.room().claim(&old, &keys).unwrap();
+        assert!(!host.edit().witness(&admin, &other, *claim.clone()).unwrap());
+        let mut forged = claim.clone();
+        forged.authority.hash = other.clone();
+        assert!(host.edit().witness(&admin, &old, *forged).is_err());
+        assert!(host.edit().witness(&admin, &old, *claim.clone()).unwrap());
+        assert!(!host.edit().witness(&admin, &old, *claim.clone()).unwrap());
+        let alias = host.view().todo_people[&old].clone();
+        assert_ne!(alias, legacy);
+        let mut tampered = host.room().people.clone().unwrap();
+        tampered.entries.values_mut().next().unwrap().name = "Wrong".into();
+        assert!(viewer.edit().accept_people(tampered).is_err());
+        host.talk(&mut guest);
+        guest.talk(&mut viewer);
+        assert_eq!(viewer.view().todos[0].assignee.as_ref(), Some(&alias));
+        assert_eq!(viewer.view().todo_people[&old], alias);
+        assert!(viewer.room().history.as_ref().unwrap().logs.values().flatten().any(|r|
+            r.message.post.anchor.as_ref().is_some_and(|s| s.contains(&legacy))), "signed event intact");
+        let mut live = Live::default();
+        host.edit().manage(&mut live, TeamChange::Role { id: old.clone(), comment: false }, 4).unwrap();
+        host.grant();
+        host.talk(&mut viewer);
+        assert_eq!(viewer.view().todo_people[&old], alias, "no need to wake the member");
+        assert!(!viewer.room().member(&old).unwrap().comment);
+        host.edit().remove(&mut live, &old).unwrap();
+        host.grant();
+        host.talk(&mut viewer);
+        assert!(!viewer.view().todo_people.values().any(|s| s == &alias));
+        assert_eq!(viewer.view().identity.unwrap().former[&old], "B");
+        assert!(host.edit().witness(&admin, &old, *claim.clone()).is_err());
+        let replacement = Computer::new("new").id();
+        host.edit().members.push(ProjectMember { id: replacement.clone(), name: "B".into(), comment: false });
+        host.grant();
+        assert_ne!(host.view().todo_people[&replacement], alias);
+        assert!(!host.edit().witness(&admin, &replacement, *claim).unwrap());
+        let fresh = host.room().claim(&replacement, &keys).unwrap();
+        host.edit().witness(&admin, &replacement, *fresh).unwrap();
+        host.talk(&mut viewer);
+        assert_eq!(viewer.view().todo_people[&replacement], alias);
+        assert_eq!(viewer.view().identity.unwrap().previous[&old], replacement);
+        assert!(!viewer.room().member(&replacement).unwrap().comment);
+        assert!(viewer.room().member(&old).is_err());
+        assert_eq!(viewer.view().todos[0].assignee.as_ref(), Some(&alias));
+    }
+
+    #[test]
+    fn hosted_teams_upgrade_incrementally_and_invites_require_a_known_person() {
+        use crate::sharing::account::Keys;
+        let (mut a, mut b, c) = team();
+        let (host, guest, room, admin) = (a.id(), b.id(), a.room().id.clone(), a.key.clone());
+        for node in [&mut a, &mut b] { node.edit().history = None; }
+        let keys = Keys::new([41;32]);
+        let proof = b.room().claim(&guest, &keys).unwrap();
+        a.edit().witness(&admin, &guest, *proof.clone()).unwrap();
+        let request = |people| ProjectRequest::Sync { room: room.clone(), presence: Default::default(),
+            feed: None, known: String::new(), posts: vec![], after: 0, identity: None, accepts_identities: true, people, claim: None };
+        assert!(matches!(a.state.handle(&guest, request(None), 1, &a.file).unwrap(), ProjectReply::Synced { people: None, .. }));
+        let answer = a.state.handle(&guest, request(Some(0)), 2, &a.file).unwrap();
+        b.state.update("work", &room, answer, &[], String::new(), &b.file).unwrap();
+        assert_eq!(b.view().todo_people[&guest], proof.authority.author);
+        assert!(matches!(a.state.handle(&guest, request(Some(1)), 3, &a.file).unwrap(), ProjectReply::Synced { people: None, .. }));
+        let mut target = Room::create("another", &host, "Host").unwrap();
+        let contact = a.state.local.contacts(&target).pop().unwrap();
+        let mut live = Live::default();
+        let code = a.state.local.invite_contact(&mut target, &mut live, 1, contact.source, contact.alias, false).unwrap();
+        let nonce = code.split('.').nth(3).unwrap();
+        assert!(live.knock(&guest, nonce, "B", 2).is_err(), "stripping the restriction cannot work");
+        assert!(b.state.local.join_team("other", "B", &code, Some(&Keys::new([2;32]))).is_err());
+        let joined = b.state.local.join_team("other", "B", &code, Some(&keys)).unwrap();
+        let signed = joined.waiting.unwrap().1;
+        assert!(live.knock(&c.id(), &signed, "B", 3).is_err());
+        live.knock(&guest, &signed, "B", 3).unwrap();
+        assert!(target.member(&guest).is_err(), "requires separate host approval");
+        target.manage(&mut live, TeamChange::Admit { id: guest.clone(), allow: true, computers: None }, 4).unwrap();
+        assert!(!target.member(&guest).unwrap().comment);
+        target.issue(&admin).unwrap();
+        assert!(!target.witness(&admin, &guest, *proof).unwrap());
+        let new_claim = target.claim(&guest, &keys).unwrap();
+        assert_ne!(new_claim.authority.author, b.view().todo_people[&guest]);
+    }
+
+    #[test]
+    fn one_direct_message_has_a_pinned_private_audience_and_independent_receipts() {
+        use crate::sharing::account::Keys;
+        let (mut a, mut b, mut c) = team();
+        let (admin, sender, first, second) = (a.key.clone(), a.id(), b.id(), c.id());
+        for id in [&first, &second] {
+            let claim = a.room().claim(id, &Keys::new([29;32])).unwrap();
+            a.edit().witness(&admin, id, *claim).unwrap();
+        }
+        let group = a.room().destinations(&first);
+        assert_eq!(group.len(), 2);
+        let post = super::super::tests::post(&sender, TeamTopic::Direct { to: first.clone() }).post;
+        a.edit().direct_all(&sender, &first, &group, post.clone(), 7).unwrap();
+        assert_eq!(a.view().messages.len(), 1);
+        assert_eq!(a.room().outbox.len(), 2);
+        for node in [&mut b, &mut c] {
+            let id = node.id();
+            let m = a.room().outbox.iter().find(|m| matches!(&m.post.topic, TeamTopic::Direct { to } if *to == id)).unwrap().clone();
+            assert!(node.edit().receive(&sender, m.clone(), Some(&id), 8).unwrap());
+            assert!(!node.edit().receive(&sender, m, Some(&id), 9).unwrap());
+            assert_eq!(node.view().messages.len(), 1);
+        }
+        assert!(a.room().history.as_ref().unwrap().logs.is_empty());
+        let delivered = a.edit().outbox.remove(0);
+        a.edit().direct.push(delivered);
+        assert_eq!(a.view().messages.len(), 1);
+        a.edit().remove(&mut Live::default(), &second).unwrap();
+        assert!(a.edit().direct_all(&sender, &first, &group, post, 9).is_err());
     }
 
     #[test]
@@ -584,7 +710,7 @@ mod tests {
         }
         let sync = |a: &mut Computer, b: &Computer, accepts_identities| {
             let identity = b.room().identities.profiles.get(&device).cloned();
-            a.state.handle(&device, ProjectRequest::Sync { room: room.clone(), presence: Default::default(),
+            a.state.handle(&device, ProjectRequest::Sync { room: room.clone(), people: None, claim: None, presence: Default::default(),
                 feed: None, known: String::new(), posts: vec![], after: 0, identity, accepts_identities }, 1, &a.file).unwrap()
         };
         let apply = |b: &mut Computer, reply| b.state.update("work", &room, reply, &[], String::new(), &b.file).unwrap();

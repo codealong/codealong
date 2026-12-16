@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { teamPage } from '../api';
 import { useLatest } from '../latest';
-import { canPost, computers, contact, draftFrom, messagesFor, mine, people, person, reactions, sessionOf, topicKey, topicLabel, workOf, type Discussion } from '../team';
+import { audience, canPost, computers, contact, draftFrom, messagesFor, mine, people, person, reactions, sessionOf, topicKey, topicLabel, workOf, type Discussion } from '../team';
 import type { PostAction, SharedPage, SharedTurn, TeamMessage, TeamTopic } from '../types';
 import { Face } from './ProjectTeam';
 import type { Room } from './TeamRoom';
@@ -163,7 +163,9 @@ function Compose({view: v, topic, project, thread, busy, change, editor, onType,
   const reply = thread?.root ?? target.reply;
   const destinations = topic.kind === 'direct' ? computers(v, topic.to) : [];
   const recipient = reply ? contact(v, reply) : choice;
-  const missing = topic.kind === 'direct' && !destinations.some((d) => d.id === recipient);
+  const group = topic.kind === 'direct' && !reply ? audience(v, topic.to) : '';
+  const together = !!group && group === recipient;
+  const missing = topic.kind === 'direct' && !together && !destinations.some((d) => d.id === recipient);
   const review = topic.kind === 'session' || topic.kind === 'pull';
   const typing = new Set(v.active.filter((a) => !mine(v, a.member) && a.presence.typing &&
     a.presence.looking && topicKey(a.presence.looking) === topicKey(topic)).map((a) => person(v, a.member)));
@@ -174,16 +176,18 @@ function Compose({view: v, topic, project, thread, busy, change, editor, onType,
     box.current?.focus();
     const post = {topic, action, body: body.trim(), mention, link, reply: reply?.id ?? null, anchor: turn?.id ?? reply?.post.anchor ?? null};
     const result = topic.kind === 'direct'
-      ? await change({kind: 'direct', person: topic.to, post: {...post, topic: {kind: 'direct', to: recipient ?? ''}}})
+      ? together ? await change({kind: 'directAll', person: topic.to, recipients: JSON.parse(group), post})
+        : await change({kind: 'direct', person: topic.to, post: {...post, topic: {kind: 'direct', to: recipient ?? ''}}})
       : await change({kind: 'post', post});
     if (result !== false) {
       editor.clear(); sent();
     }
   }}>
     {typing.size > 0 && <span>{[...typing].join(', ')} typing…</span>}
-    {((destinations.length > 1 && !thread) || missing) && <label>Send only to
+    {((destinations.length > 1 && !thread) || missing) && <label>Send to
       <select aria-label="Recipient computer" disabled={!!reply} value={missing ? '' : recipient} onChange={(e) => update({choice: e.target.value})}>
         {missing && <option disabled value="">Choose a computer</option>}
+        {group && <option value={group}>All {destinations.length} computers</option>}
         {destinations.map((m) => <option key={m.id} value={m.id}>
           {m.name} · {v.active.some((a) => a.member === m.id) ? 'Online' : 'Offline'}
         </option>)}

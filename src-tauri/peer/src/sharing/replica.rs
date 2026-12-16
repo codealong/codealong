@@ -36,6 +36,30 @@ pub struct Directory {
     pub profiles: BTreeMap<String, Identity>,
 }
 
+/// The permanent verifier delegates to a replaceable identity signer, which
+/// binds one project computer to an admission. Both signatures are room-scoped.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PersonClaim {
+    pub authority: Stamp,
+    pub signer: Stamp,
+    pub admission: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Binding {
+    pub device: String,
+    pub name: String,
+    pub claim: PersonClaim,
+}
+
+/// The creator witnesses enrollment. Keys are hashes of room, device and
+/// grant. Old entries resolve assignments but never authorize access.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct People {
+    pub entries: BTreeMap<String, Binding>,
+    pub proof: Stamp,
+}
+
 /// An admission has a fresh stream. Removal or a role change closes the old stream
 /// at the prefix the administrator accepts. A re-invite cannot revive a revoked key's queue.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -70,6 +94,8 @@ pub struct Activity {
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Heads {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub people: Option<i64>,
     pub policy: i64,
     pub logs: BTreeMap<String, (usize, String)>,
     pub activity: BTreeMap<String, i64>,
@@ -79,6 +105,8 @@ pub struct Heads {
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct Batch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub people: Option<Box<People>>,
     pub policy: Option<Policy>,
     pub posts: Vec<Record>,
     pub activity: Vec<Activity>,
@@ -88,6 +116,8 @@ pub struct Batch {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Exchange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<Box<PersonClaim>>,
     pub have: Heads,
     pub batch: Batch,
     pub presence: TeamPresence,

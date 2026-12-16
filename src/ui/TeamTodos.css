@@ -26,7 +26,7 @@
   font: var(--type-meta);
   border-bottom: 1px solid var(--line);
 }
-.ca-joint-bar { height: 46px; }
+.ca-joint-bar { min-height: 46px; flex-wrap: wrap; }
 .ca-joint-bar .ca-team-project { max-width: 48%; }
 .ca-joint-list > p { border: 0; border-top: 1px solid var(--line); margin: 0; }
 .ca-joint-add input:not([type="checkbox"]) { flex: 1; border: 0; padding-inline: 0; }

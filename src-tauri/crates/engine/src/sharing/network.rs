@@ -4,6 +4,7 @@
 //! Transcripts and DMs always travel directly between participants.
 
 mod mesh;
+mod people;
 mod computers;
 pub(crate) use computers::computer_link;
 use std::collections::{BTreeMap, BTreeSet};
@@ -131,6 +132,7 @@ pub fn view(engine: &Handle, project: &str, expected: Option<&str>, presence: Op
     if let Some(p) = presence.filter(|_| local.check_room(project, expected).is_ok()) { l.focus = Some((now, p)); }
     let mut view = r.view(&local.me, l, now);
     if r.member(&local.me).is_ok() {
+        view.contacts = local.contacts(r);
         let cfg = config::current()?;
         let own = r.publication.project_view(&cfg, &engine.board());
         view.local_keys = own.keys;
@@ -155,6 +157,8 @@ pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: 
     if creating {
         ensure!(super::configured(&cfg, &engine.board(), project), "Pick a configured project first.");
     }
+    let targeted = matches!(&change, TeamChange::Join { code, .. } if code.trim().split('.').count() == 5);
+    let keys = targeted.then(|| super::account::keys(false)).transpose()?;
     let s = service(engine, creating)?.ok_or_else(|| anyhow!("No shared projects."))?;
     let mut state = s.lock();
     if !creating { state.local.check_room(project, expected.as_deref())?; }
@@ -178,7 +182,7 @@ pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: 
             local.add(project, r)?;
         }
         TeamChange::Join { name, code, computers } => {
-            let mut r = Room::join(project, &me, &name, &code)?;
+            let mut r = local.join_team(project, &name, &code, keys.as_ref())?;
             r.computers.include = computers.unwrap_or(false);
             local.add(project, r)?;
         }
@@ -213,6 +217,10 @@ pub fn change(engine: &Handle, project: &str, expected: Option<String>, change: 
                     if let Some(h) = &mut r.history { h.publish(&r.id, &s.secret, ProjectFeed::default())?; }
                 }
                 TeamChange::Post { post } => r.write(&me, &s.secret, post, now)?,
+                TeamChange::InvitePerson { comment, source, alias } => {
+                    result = Some(state.local.invite_contact(r, &mut live, now, source, alias, comment)?);
+                }
+                TeamChange::DirectAll { person, recipients, post } => r.direct_all(&me, &person, &recipients, post, now)?,
                 TeamChange::Direct { person, post } => r.direct_to(&me, &person, post, now)?,
                 link @ (TeamChange::RequestIdentity { .. } | TeamChange::ConfirmIdentity { .. } | TeamChange::UnlinkIdentity { .. }) => {
                     result = r.link_identity(&s.secret, link)?;
@@ -332,6 +340,10 @@ impl Service {
     }
 
     fn answer(&self, actor: &str, request: ProjectRequest) -> Result<ProjectReply> {
+        if let Err(e) = self.witness_claim(actor, &request) {
+            eprintln!("Project identity: {e}");
+            return Ok(ProjectReply::Retry);
+        }
         if let ProjectRequest::Join { room, computers: Some(list), .. } = request {
             return self.set_computers(&room, actor, list).map(ProjectReply::Computers);
         }
@@ -424,7 +436,7 @@ impl State {
                 changed = true;
                 ProjectReply::Delivered
             }
-            ProjectRequest::Sync { presence, feed, known, posts, after, identity, accepts_identities, .. } if r.host == *me && r.history.is_none() => {
+            ProjectRequest::Sync { presence, feed, known, posts, after, identity, accepts_identities, people, .. } if r.host == *me && r.history.is_none() => {
                 changed |= r.host_admissions();
                 if let Some(profile) = identity {
                     ensure!(profile.proof.author == actor, "Wrong computer.");
@@ -450,6 +462,7 @@ impl State {
                 let all = l.activity(now);
                 let version = digest(&all);
                 ProjectReply::Synced {
+                    people: r.people_after(people),
                     identities: accepts_identities.then(|| r.identities.clone()),
                     members: r.members.clone(), channels: r.channels.clone(), active: (version != known).then_some(all), version,
                     messages: r.log.iter().skip(after).take(BATCH).cloned().collect(), rejected, need_feed,
@@ -490,11 +503,15 @@ impl State {
                 l.present.clear();
                 changed = true;
             }
-            ProjectReply::Synced { members, channels, active, version, messages, rejected, need_feed, identities } if r.history.is_none() => {
+            ProjectReply::Synced { members, channels, active, version, messages, rejected, need_feed, identities, people } if r.history.is_none() => {
                 ensure!(members.iter().any(|m| m.id == next.me) && members.iter().any(|m| m.id == r.host), "Invalid membership.");
                 changed = r.members != members || r.channels != channels || !messages.is_empty();
                 r.members = members;
                 changed |= r.hosted_identities(identities)?;
+                if let Some(directory) = people {
+                    l.supports_people = true;
+                    changed |= r.accept_people(directory)?;
+                }
                 r.channels = channels;
                 r.log.extend(messages);
                 if !rejected.is_empty() { l.refused_until = now + 60_000; }
@@ -565,6 +582,7 @@ impl Service {
     }
 
     fn sync(self: &Arc<Self>, project: &str, room: &str) -> Result<()> {
+        self.prepare_person(project, room)?;
         let (me, r, presence, known, sent) = {
             let mut state = self.lock();
             let State { local, live } = &mut *state;
@@ -593,7 +611,8 @@ impl Service {
         } else {
             let hash = digest(&feed);
             let posts: Vec<_> = r.outbox.iter().filter(|m| !matches!(m.post.topic, TeamTopic::Direct { .. })).take(BATCH).cloned().collect();
-            let req = ProjectRequest::Sync { room: room.into(), presence, feed: (sent != hash).then_some(feed), known, posts: posts.clone(),
+            let claim = self.lock().live.get(room).filter(|l| l.supports_people || r.people.is_some()).and_then(|l| l.claim.clone());
+            let req = ProjectRequest::Sync { room: room.into(), people: Some(r.people_version()), claim, presence, feed: (sent != hash).then_some(feed), known, posts: posts.clone(),
                 after: r.log.len(), identity: r.identities.profiles.get(&me).cloned(), accepts_identities: true };
             let answer = self.ask(&r.host, req)?;
             self.lock().update(project, room, answer, &posts, hash, &self.path)?;
@@ -629,8 +648,12 @@ impl Service {
             let mut state = self.lock();
             let mut next = state.local.clone();
             let Some(r) = next.rooms.get_mut(project).filter(|r| r.id == room) else { return Ok(()) };
-            r.outbox.retain(|m| !messages.iter().any(|sent| sent.id == m.id));
-            r.direct.extend(messages);
+            for delivered in messages {
+                if let Some(i) = r.outbox.iter().position(|m| m == &delivered) {
+                    r.outbox.remove(i);
+                    r.direct.push(delivered);
+                }
+            }
             next.save(&self.path)?;
             state.local = next;
         }
@@ -655,7 +678,7 @@ mod tests {
     }
 
     fn sync(room: &str, posts: Vec<TeamMessage>) -> ProjectRequest {
-        ProjectRequest::Sync { room: room.into(), presence: Default::default(), feed: Some(Default::default()), known: String::new(), posts, after: 0, identity: None, accepts_identities: true }
+        ProjectRequest::Sync { room: room.into(), people: None, claim: None, presence: Default::default(), feed: Some(Default::default()), known: String::new(), posts, after: 0, identity: None, accepts_identities: true }
     }
 
     #[test]

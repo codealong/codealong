@@ -16,6 +16,14 @@ use crate::peerproto;
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "TeamIdentityView"))]
 pub struct IdentityView {
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub former: BTreeMap<String, String>,
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub verified: BTreeMap<String, String>,
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub admissions: BTreeMap<String, String>,
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub previous: BTreeMap<String, String>,
     pub owners: BTreeMap<String, String>,
     pub requests: Vec<String>,
     pub requesting: Option<String>,
@@ -96,6 +104,10 @@ impl Room {
     }
 
     pub(super) fn person_id<'a>(&'a self, device: &'a str) -> &'a str {
+        self.representative(self.link_owner(device))
+    }
+
+    fn link_owner<'a>(&'a self, device: &'a str) -> &'a str {
         let Some(request) = self.request_for(device) else { return device };
         let proof = &self.identities.profiles[device].proof;
         let approval = self.identities.profiles.get(&request.owner).and_then(|p| p.decisions.get(device));
@@ -104,8 +116,10 @@ impl Room {
 
     pub(super) fn identity_view(&self, me: &str) -> Option<IdentityView> {
         if self.member(me).is_err() || !self.identities.admissions.contains_key(me) { return None; }
-        let mut view = IdentityView::default();
-        for id in self.identities.profiles.keys() {
+        let mut view = IdentityView { former: self.former_people(), ..Default::default() };
+        for id in self.members.iter().map(|m| &m.id) {
+            if let Some(key) = self.admission_key(id) { view.admissions.insert(id.clone(), key); }
+            if let Some(alias) = self.alias(id) { view.verified.insert(id.clone(), alias.into()); }
             let owner = self.person_id(id);
             if owner != id {
                 view.owners.insert(id.clone(), owner.into());
@@ -114,19 +128,29 @@ impl Room {
                 if id == me { view.requesting = Some(request.owner.clone()); }
             }
         }
+        if let Some(p) = &self.people {
+            for id in view.former.keys() {
+                let mut aliases = p.entries.values().filter(|b| b.device == *id).map(|b| &b.claim.authority.author);
+                let Some(alias) = aliases.next() else { continue };
+                if aliases.any(|other| other != alias) { continue; }
+                if let Some(m) = self.members.iter().find(|m| self.alias(&m.id) == Some(alias)) {
+                    view.previous.insert(id.clone(), self.person_id(&m.id).into());
+                }
+            }
+        }
         Some(view)
     }
 
     /// A DM was composed for a particular person on a particular computer.
     /// Cancel it if a later directory update changes either before delivery.
     pub(super) fn guard_recipients(&mut self, old: &Room, live: &mut Live, now: i64) {
-        if self.identities == old.identities { return; }
+        if self.identities == old.identities && self.people == old.people { return; }
         let pending = std::mem::take(&mut self.outbox);
         for m in pending {
             if let TeamTopic::Direct { to } = &m.post.topic {
                 // Changing comment permissions rotates an offline grant, even for
                 // an unlinked computer. Membership removal already clears its queue.
-                if self.person_id(to) != old.person_id(to) {
+                if self.person_id(to) != old.person_id(to) || (old.alias(to).is_some() && self.alias(to) != old.alias(to)) {
                     live.refused_until = now + 60_000;
                     continue;
                 }

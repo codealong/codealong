@@ -1,0 +1,222 @@
+//! Local person identity. The only long-lived secret is a random recovery seed in
+//! the OS credential store. The UUID and signing generation are a public pin. A
+//! locked store, damaged pin or failed write must never silently replace a person.
+use std::sync::Mutex;
+use anyhow::{anyhow, bail, ensure, Result};
+use data_encoding::BASE32_NOPAD;
+use iroh::SecretKey;
+use serde::{Deserialize, Serialize};
+use crate::{config, os, store};
+
+mod transfer;
+const SERVICE: &str = "Codealong person";
+static CACHE: Mutex<Option<Keys>> = Mutex::new(None);
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Pin {
+    uuid: String,
+    generation: i64,
+    #[serde(default)]
+    used: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct Keys {
+    seed: [u8; 32],
+    pin: Pin,
+}
+
+fn pin_path() -> std::path::PathBuf { config::support_dir().join("person.json") }
+
+fn save(pin: &Pin) -> Result<()> {
+    store::write_private_synced(&pin_path(), serde_json::to_vec(pin)?)
+}
+
+impl Keys {
+    pub(super) fn new(seed: [u8; 32]) -> Self {
+        let id = blake3::derive_key("Codealong 2026-12 person UUID v1", &seed);
+        let uuid = uuid::Builder::from_random_bytes(id[..16].try_into().unwrap()).into_uuid().to_string();
+        Self { seed, pin: Pin { uuid, generation: 1, used: false } }
+    }
+
+    pub(super) fn generation(&self) -> i64 { self.pin.generation }
+
+    // Include the creator even though room ids are random. A second host can
+    // deliberately reuse a room id. Never publish the UUID or a global public key.
+    pub(super) fn authority(&self, host: &str, room: &str) -> SecretKey {
+        let input = [&self.seed[..], host.as_bytes(), room.as_bytes()].concat();
+        SecretKey::from_bytes(&blake3::derive_key("Codealong 2026-12 project person v1", &input))
+    }
+
+    pub(super) fn signer(&self, host: &str, room: &str, device: &str) -> SecretKey {
+        let input = [&self.seed[..], host.as_bytes(), room.as_bytes(), device.as_bytes(), &self.generation().to_be_bytes()].concat();
+        SecretKey::from_bytes(&blake3::derive_key("Codealong 2026-12 device identity signer v1", &input))
+    }
+
+    fn code(&self) -> String {
+        let checksum = blake3::derive_key("Codealong 2026-12 recovery check v1", &self.seed);
+        let payload = BASE32_NOPAD.encode(&[&self.seed[..], &checksum[..4]].concat());
+        let groups: Vec<_> = payload.as_bytes().chunks(6).map(|s| std::str::from_utf8(s).unwrap()).collect();
+        format!("CA1-{}", groups.join("-"))
+    }
+
+    fn decode(text: &str) -> Option<Self> {
+        if text.len() > 256 { return None; }
+        let code = text.trim().to_ascii_uppercase().replace(['-', ' ', '\n', '\r'], "");
+        let bytes = BASE32_NOPAD.decode(code.strip_prefix("CA1")?.as_bytes()).ok()?;
+        let keys = Self::new(bytes.get(..32)?.try_into().ok()?);
+        (keys.code().replace('-', "") == code).then_some(keys)
+    }
+
+    fn check(mut self, pin: Option<Pin>) -> Result<Self> {
+        if let Some(p) = pin {
+            ensure!(p.generation > 0, "Invalid identity version.");
+            if p.uuid == self.pin.uuid { self.pin = p; }
+            else { ensure!(!p.used, "This computer already represents another person. Restore its original identity."); }
+        }
+        Ok(self)
+    }
+
+    fn install(&self) -> Result<()> {
+        let code = self.code();
+        os::secrets::save(SERVICE, &code).map_err(|_| anyhow!("Couldn’t save the identity in the keychain."))?;
+        ensure!(os::secrets::read(SERVICE).as_ref() == Some(&code), "The keychain didn’t keep the identity.");
+        save(&self.pin)
+    }
+
+    fn load() -> Result<Self> {
+        let pin = store::read::<Pin>(&pin_path(), "person identity")?;
+        if let Some(text) = os::secrets::read(SERVICE) {
+            let keys = Self::decode(&text).ok_or_else(|| anyhow!("Couldn’t read the identity. Restore it from a backup."))?;
+            ensure!(pin.as_ref().is_none_or(|p| p.uuid == keys.pin.uuid), "The keychain identity changed. Restore the original.");
+            if pin.is_none() { save(&keys.pin)?; }
+            return keys.check(pin);
+        }
+        ensure!(pin.is_none() && !os::secrets::has(SERVICE), "Unlock the keychain or restore your identity.");
+        let keys = Self::new(SecretKey::generate().to_bytes());
+        keys.install()?;
+        Ok(keys)
+    }
+}
+
+// Never ask the keychain under the project network lock.
+pub(super) fn keys(used: bool) -> Result<Keys> {
+    ensure!(!os::in_tests(), "No real identity in tests.");
+    let mut cache = CACHE.lock().unwrap();
+    if cache.is_none() { *cache = Some(Keys::load()?); }
+    let keys = cache.as_mut().unwrap();
+    if used && !keys.pin.used {
+        let mut pin = keys.pin.clone();
+        pin.used = true;
+        save(&pin)?;
+        keys.pin = pin;
+    }
+    Ok(keys.clone())
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PersonAction {
+    View,
+    Reveal { uuid: String },
+    Restore { code: String },
+    Rotate { uuid: String },
+    Backup { uuid: String },
+    Cloud { uuid: String },
+    Request,
+    Approve { uuid: String, request: String },
+    Accept { reply: String },
+}
+
+#[derive(Serialize, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct PersonStatus {
+    uuid: String,
+    generation: i64,
+    used: bool,
+    // Only returned for an explicit reveal or transfer, never on a team feed.
+    value: Option<String>,
+}
+
+fn restore(keys: Keys) -> Result<Keys> {
+    let mut cache = CACHE.lock().unwrap();
+    let keys = keys.check(store::read(&pin_path(), "person identity")?)?;
+    keys.install()?;
+    *cache = Some(keys.clone());
+    Ok(keys)
+}
+
+pub fn act(action: PersonAction) -> Result<PersonStatus> {
+    ensure!(!os::in_tests(), "No real identity in tests.");
+    use PersonAction::*;
+    let mut value = None;
+    let keys = match action {
+        Request => return Ok(PersonStatus { value: Some(transfer::request()?), ..Default::default() }),
+        Accept { reply } => restore(transfer::accept(&reply)?)?,
+        Restore { code } => restore(Keys::decode(&code).ok_or_else(|| anyhow!("Check the recovery code and try again."))?)?,
+        Cloud { uuid } => {
+            let id = uuid::Uuid::parse_str(uuid.trim()).map_err(|_| anyhow!("Enter the person ID from your backup."))?.to_string();
+            let data = os::secrets::person_backup(&id, None)?;
+            let keys = Keys::decode(&data).ok_or_else(|| anyhow!("Invalid iCloud backup."))?;
+            ensure!(keys.pin.uuid == id, "The backup belongs to a different person.");
+            restore(keys)?
+        }
+        View => keys(false)?,
+        Reveal { ref uuid } | Rotate { ref uuid } | Backup { ref uuid } | Approve { ref uuid, .. } => {
+            let mut current = keys(false)?;
+            ensure!(&current.pin.uuid == uuid, "Your identity changed. Open settings again.");
+            match action {
+                Rotate { .. } => {
+                    let mut cache = CACHE.lock().unwrap();
+                    let Some(k) = cache.as_mut().filter(|k| k.pin.uuid == *uuid) else { bail!("Open settings again."); };
+                    let mut pin = k.pin.clone();
+                    pin.generation = pin.generation.checked_add(1).ok_or_else(|| anyhow!("Identity version exhausted."))?;
+                    save(&pin)?;
+                    k.pin = pin;
+                    current = k.clone();
+                }
+                Reveal { .. } => value = Some(current.code()),
+                Backup { .. } => {
+                    let code = current.code();
+                    ensure!(os::secrets::person_backup(uuid, Some(&code))? == code, "Couldn’t verify the backup.");
+                }
+                Approve { request, .. } => value = Some(transfer::approve(&current, &request)?),
+                _ => unreachable!(),
+            }
+            current
+        }
+    };
+    Ok(PersonStatus { uuid: keys.pin.uuid, generation: keys.pin.generation, used: keys.pin.used, value })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovery_and_rotation_preserve_the_person_but_never_another_projects_key() {
+        let mut k = Keys::new([7; 32]);
+        let id = k.pin.uuid.clone();
+        assert_eq!(uuid::Uuid::parse_str(&id).unwrap().get_version_num(), 4);
+        let code = k.code();
+        let restored = Keys::decode(&code.to_lowercase()).unwrap();
+        assert_eq!(restored.pin.uuid, id);
+        assert!(Keys::decode(&code[..code.len()-2]).is_none());
+        let mut damaged = code.clone();
+        damaged.replace_range(4..5, if &code[4..5] == "A" { "B" } else { "A" });
+        assert!(Keys::decode(&damaged).is_none());
+        let room = k.authority("host", "one").public();
+        let signer = k.signer("host", "one", "mac").public();
+        k.pin.generation += 1;
+        assert_eq!(room, k.authority("host", "one").public());
+        assert_ne!(room, k.authority("host", "two").public());
+        assert_ne!(room, k.authority("other", "one").public());
+        assert_ne!(signer, k.signer("host", "one", "mac").public());
+        assert_ne!(signer, restored.signer("host", "one", "mini").public());
+        k.pin.used = true;
+        assert!(Keys::new([8;32]).check(Some(k.pin.clone())).is_err());
+        assert_eq!(restored.check(Some(k.pin)).unwrap().generation(), 2);
+    }
+}

@@ -13,7 +13,7 @@
   var view = {
     includeComputers: true, automatic: {}, sponsors: ['two'], me: 'one', host: 'one', room: 'room', waiting: false, online: true, pending: [],
     members: [member('one', 'Alex'), member('two', 'Sam'), member('three', 'Laptop')],
-    identity: {owners: {three: 'two'}, requests: [], requesting: null}, channels: ['general', 'release'],
+    identity: {admissions: {one:'first',two:'second',three:'third'},verified: {one:'fc8acff6',two:'7c42e918'},owners: {three: 'two'}, requests: [], requesting: null}, channels: ['general', 'release'],
     active: [work('one', 'Check invoice totals', 'billing'), work('two', 'Handle duplicate payments', 'checkout')],
     messages: [], queued: [], unread: [], options: { activity: true, titles: true, conversations: true, todos: false },
     localKeys: { 'session-one': 'local' }, error: null
@@ -55,6 +55,7 @@
         return wait(150).then(function () { window.teamRead = true; return null; });
       }
       if (c.kind === 'includeComputers') view.includeComputers = c.enabled;
+      if (c.kind === 'directAll') window.teamAudience = c;
       if (c.kind === 'direct') window.teamDirect = c;
       if (c.kind === 'requestIdentity') {
         view.identity.requesting = c.owner;

@@ -50,7 +50,7 @@ impl History {
 
     pub fn heads(&self) -> Heads {
         Heads {
-            identities: None,
+            identities: None, people: None,
             policy: self.policy.as_ref().map_or(0, |p| p.proof.revision),
             logs: self.logs.iter().filter_map(|(s, l)| Some((s.clone(), (l.len(), l.last()?.proof.hash.clone())))).collect(),
             activity: self.feeds.iter().map(|(k, v)| (k.clone(), v.proof.revision)).collect(),
@@ -167,7 +167,9 @@ impl Room {
         let policy = Policy { grants, channels, closed, proof };
         ensure!(serde_json::to_vec(&policy)?.len() <= 2 * 1024 * 1024, "The project membership history is too large.");
         h.install(policy, &self.host);
+        let old = self.identities.admissions.clone();
         self.grant_admissions();
+        self.retain_people(key, old)?;
         Ok(())
     }
 
@@ -220,6 +222,7 @@ impl Room {
         let mut changed = false;
         if let Some(policy) = batch.policy { changed |= self.accept_policy(me, policy)?; }
         if self.revoked { return Ok(changed); }
+        if let Some(people) = batch.people { changed |= self.accept_people(people)?; }
         ensure!(batch.profiles.len() <= self.members.len(), "Too many linked computers.");
         for profile in batch.profiles { changed |= self.install_identity(profile)?; }
         let mut streams = BTreeSet::new();

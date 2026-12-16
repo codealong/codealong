@@ -13,6 +13,7 @@ import { agoPhrase } from '../format';
 import { COLOR_WORD } from '../todos';
 import type { Config, DevicesCfg, DevicesView, DeviceView, LabelColor, Rank } from '../types';
 import { DEVICES_OFF, LABEL_COLORS } from '../types';
+import { PersonSettings } from './PersonSettings';
 import { LoadTag } from './LoadTag';
 import { Button, CheckBox, Seg } from './primitives';
 import { errorText } from '../report';
@@ -69,6 +70,7 @@ export function DevicesPane({ cfg, disabled, onSave, now }: DevicesPaneProps) {
           your tailnet or through iroh, encrypted end to end; nothing goes through a server of Codealong's.
         </p>
       </div>
+      <PersonSettings />
       <fieldset className="ca-settings-fields" disabled={disabled}>
         <label className="ca-field ca-settings-check">
           <CheckBox checked={d.enabled} onChange={(on) => set({ enabled: on })} />

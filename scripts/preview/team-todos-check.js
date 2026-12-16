@@ -13,6 +13,11 @@
   }
   function write(n) {return waitFor(function () {return window.todoWrites.length >= n && !q('.ca-joint-details input:disabled') && !q('[aria-label="Assign team todo"]:disabled');});}
   await rows(8);
+  choose('Filter by assignee', 'b');
+  await rows(2);
+  check('same teammate across projects', !!row('offline') && !!row('onboarding'));
+  choose('Filter by assignee', '');
+  await rows(8);
   check('switch from personal to Team shows all joined lists', !!row('offline') && !!row('onboarding') && !q('.ca-todonew'));
   check('same person on two computers appears once', q('[aria-label="Assign team todo"]').options.length === 3);
   check('expired identity asks for reassignment', !!row('sign-in').querySelector('[title="Needs reassignment"]'));

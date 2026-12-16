@@ -974,6 +974,11 @@ calls! {
 
     /// Project membership and discussions are for the person in the app. They never use the
     /// ordinary device request table, even on a machine with remote control turned on.
+    fn person_identity(c, action: crate::sharing::account::PersonAction) -> Result<crate::sharing::account::PersonStatus, String> {
+        team_caller(c)?;
+        crate::sharing::account::act(action).map_err(words)
+    }
+
     fn team_counts(c) -> Result<BTreeMap<String, usize>, String> {
         team_caller(c)?;
         crate::sharing::network::counts(&c.engine).map_err(words)
@@ -1558,6 +1563,7 @@ mod tests {
         let (mut c, _dir) = ctx();
         for actor in [Caller::Unverified, Caller::Agent("some session".into())] {
             c.caller = actor;
+            assert!(person_identity(&c, crate::sharing::account::PersonAction::View).is_err());
             assert!(team_counts(&c).is_err());
             assert!(team_view(&c, "P".into(), None, None).is_err());
             assert!(team_preview(&c, "P".into(), Default::default()).is_err());
