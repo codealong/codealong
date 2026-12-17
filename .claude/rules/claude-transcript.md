@@ -6,6 +6,7 @@ paths:
   - "src-tauri/crates/engine/src/claude/turns.rs"
   - "src-tauri/crates/engine/src/claude/names.rs"
   - "src-tauri/crates/engine/src/claude/wakeups.rs"
+  - "src-tauri/crates/engine/src/claude/delete.rs"
 ---
 
 # Claude Code's transcripts
