@@ -3826,7 +3826,8 @@ Once you pause typing, the project's decision model (TypeSafe's Jev unless you c
 worktrees and the panel leads with up to five suggestions, each with how likely it is: send it to a
 session that's already going, start new work in a repo (a new worktree when it's a change of its own)
 or, for a question that needs none of your repos, in a chat of its own, open a session, or keep it
-as a todo. New work in a repo starts where the start row at the foot would start it with that repo
+as a todo. What you typed goes to the model as two copies at once and the first answer is taken, so a slow
+one isn't waited for; both count in Settings › Decisions' usage, and what has images in it goes once. New work in a repo starts where the start row at the foot would start it with that repo
 picked, so for the repo the panel already has, it is the start row. It starts in another worktree
 only when Jev is sure (75% or more) the work belongs with the work under way there: a PR that's
 open, or changes not yet landed, in a worktree other than the main checkout. The rest of the repo is
