@@ -4626,12 +4626,15 @@ there, once Codealong on both is from 2026-12-16 or later: ⌃` (or New terminal
 in its drawer) opens a shell on that Mac, in the folder the session works in there, whatever
 `run_in` says here, and a session running in Codealong's terminal there gets its switch between
 conversation and terminal here too. They're drawn and typed into as this Mac's are: keys, the
-mouse and selection, pastes, Copy and Copy all text, Send to the session, × to close one. Its
-screen comes from that Mac only while a window here shows it, as what changed, at most ten times a
-second, in that Mac's colors; what's typed goes over the link. They stay in this window: there's
-no popping one out into a window of its own. Watching one is any linked Mac's, as reading a
-session is; typing, pasting, sizing, opening and closing one act on that Mac as you, so they need
-remote control on there, and each is written to its devices.log (not what was typed). Only
+mouse and selection, pastes, Copy and Copy all text, Send to the session, × to close one (a
+selection sent or added to the session's box goes as a code block however long, as a file kept
+here doesn't go to that Mac). Its screen comes from that Mac only while a window here shows it,
+as what changed, at most ten times a second, in that Mac's colors; what's typed goes over the
+link. They stay in this window: there's no popping one out into a window of its own. The drawer
+shows only while that Mac has remote control on (“Let my linked devices act on sessions here” in
+Settings › Devices there), as a drawer sizes a terminal to fit it: typing, pasting, sizing,
+opening and closing act on that Mac as you, and each is written to its devices.log (not what was
+typed). Only
 Codealong's windows ask: the `codealong` command, which an agent may type, never does, here or of
 another Mac, and a Mac takes them only from one whose build says so. A Mac from before shows no
 drawer for its sessions; Run on a command and `!` still run only on the session's own Mac.

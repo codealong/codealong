@@ -14,7 +14,7 @@ const MINI = 'a1b2c3d4e5';
 let n = 0;
 const sessionOnMini = () => `@${MINI}:claude:claude:s${++n}`;
 const tab = (key: string, id: string, over: Partial<TerminalGlance> = {}): TerminalGlance => ({ id: `@${MINI}:${id}`, session: key, title: '', shell: 'zsh', folder: '~/northwind', startedAt: 1, running: true, ...over });
-const mini = (over: Partial<DeviceView> = {}): DeviceView => fx.deviceView({ short: MINI, online: true, terminals: true, ...over });
+const mini = (over: Partial<DeviceView> = {}): DeviceView => fx.deviceView({ short: MINI, online: true, remoteControl: true, terminals: true, ...over });
 
 afterEach(() => {
   vi.useRealTimers();
@@ -47,13 +47,17 @@ describe('another Mac’s session’s terminals', () => {
     expect(engine.sent('session_terminals')).toHaveLength(2);
   });
 
-  it('aren’t asked for of a Mac that doesn’t show them here, or isn’t there, and this Mac’s are the board’s', async () => {
+  it('aren’t asked for of a Mac that doesn’t show them here, isn’t there or takes no control from here, and this Mac’s are the board’s', async () => {
     const key = sessionOnMini();
     const older = mountHook(() => useSessionTerminals(key, undefined, mini({ terminals: false })));
     const away = mountHook(() => useSessionTerminals(key, undefined, mini({ online: false })));
+    // It would send their screens, but refuse the size and keys a drawer here sends.
+    const watchOnly = mountHook(() => useSessionTerminals(key, undefined, mini({ remoteControl: false })));
     await settle();
     expect(older.current).toBeUndefined();
     expect(away.current).toBeUndefined();
+    expect(watchOnly.current).toBeUndefined();
+    expect(ownTerminalFor(key, '/r/app', undefined, undefined, () => {}, mini({ remoteControl: false }))).toBeUndefined();
     expect(engine.sent('session_terminals')).toEqual([]);
     const here = [tab('claude:claude:h', 't-5')];
     expect(mountHook(() => useSessionTerminals('claude:claude:h', here, null)).current).toBe(here);

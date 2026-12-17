@@ -66,10 +66,13 @@ interface Theirs {
 }
 const theirs = new Map<string, Theirs>();
 
-/** Whether a session's terminals are on another Mac that shows them here (`DeviceView.terminals`)
- *  and is there now. */
+/** Whether a session's terminals are on another Mac that shows them here (`DeviceView.terminals`),
+ *  is there now, and lets this one act on its sessions (`remoteControl`). Without that it would
+ *  still send their screens, but a drawer here sizes a terminal to fit it and types into it, which
+ *  that Mac refuses: the screen would keep that Mac's size, cut off at the drawer's edges, under
+ *  an error. */
 export function theirsShown(key: string, device: DeviceView | null | undefined): boolean {
-  return !!shortOf(key) && !!device?.terminals && device.online;
+  return !!shortOf(key) && !!device?.terminals && device.online && device.remoteControl;
 }
 
 /** Another Mac's session's terminals as last read, which the menus go by between reads. */
@@ -374,21 +377,23 @@ export function ownTerminalFor(key: string, folder: string, runIn: string | unde
 export const BOX_LINES = 40;
 
 /** How a terminal's text goes into a session's box (`addToBox`): in a code block whose fence is
- *  longer than any run of backticks in it, or past `BOX_LINES` as a file's text. Blank lines at
- *  either end are left out; null when nothing's left. */
-export function boxedText(text: string): { block: string } | { file: string } | null {
+ *  longer than any run of backticks in it, or past `BOX_LINES` as a file's text. For a session on
+ *  another Mac (`there`) always a block, as a file kept here doesn't go there with what's sent
+ *  (only images do: actions.rs `carry_images_in`). Blank lines at either end are left out; null
+ *  when nothing's left. */
+export function boxedText(text: string, there = false): { block: string } | { file: string } | null {
   const t = text.replace(/^(?:[ \t]*\n)+/, '').trimEnd();
   if (!t) return null;
-  if (t.split('\n').length > BOX_LINES) return { file: `${t}\n` };
+  if (!there && t.split('\n').length > BOX_LINES) return { file: `${t}\n` };
   const longest = Math.max(0, ...(t.match(/`+/g) ?? []).map((run) => run.length));
   const fence = '`'.repeat(Math.max(3, longest + 1));
   return { block: `${fence}\n${t}\n${fence}` };
 }
 
-/** A terminal's text as a message to a session says it (`boxedText`): a code block, or a file
- *  kept and linked. Null when there's nothing to say. */
-async function boxedWords(text: string): Promise<string | null> {
-  const boxed = boxedText(text);
+/** A terminal's text as a message to session `key` says it (`boxedText`): a code block, or a
+ *  file kept and linked. Null when there's nothing to say. */
+async function boxedWords(key: string, text: string): Promise<string | null> {
+  const boxed = boxedText(text, !!shortOf(key));
   if (!boxed) return null;
   return 'block' in boxed ? boxed.block : attachmentRef(await saveAttachment(new Blob([boxed.file], { type: 'text/plain' }), 'terminal.txt'));
 }
@@ -397,7 +402,7 @@ async function boxedWords(text: string): Promise<string | null> {
  *  cursor, and the session's box shows it in every other window (drafts.ts). False when there was
  *  nothing to add. */
 export async function addToBox(key: string, text: string): Promise<boolean> {
-  const words = await boxedWords(text);
+  const words = await boxedWords(key, text);
   if (!words) return false;
   addToDraft(key, words);
   return true;
@@ -410,7 +415,7 @@ export async function addToBox(key: string, text: string): Promise<boolean> {
 export async function sendToTheSession(s: Session, text: string): Promise<Sent | null> {
   let words: string | null;
   try {
-    words = await boxedWords(text);
+    words = await boxedWords(s.key, text);
   } catch (e) {
     throw new Error(`Couldn’t keep the selection as a file to send: ${errorText(e)}`);
   }

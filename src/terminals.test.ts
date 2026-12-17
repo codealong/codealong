@@ -132,6 +132,25 @@ describe('a terminal’s text in a session’s box', () => {
     expect(told).toEqual([{ key: 's2', text: '```\nnpm test\n```\n\nwhat about this', focus: false }]);
   });
 
+  it('goes in a block however long for a session on another Mac, as a file kept here wouldn’t go there', async () => {
+    const { addToBox, sendToTheSession, boxedText, BOX_LINES } = await import('./terminals');
+    const api = await import('./api');
+    const drafts = await import('./drafts');
+    const { session } = await import('./testing/fixtures');
+    const saved = vi.spyOn(api, 'saveAttachment');
+    const sent = vi.spyOn(api, 'sendToSession').mockResolvedValue({ message: 'Sent.', opened: false });
+    const added = vi.spyOn(drafts, 'addToDraft').mockImplementation(() => {});
+    const long = Array.from({ length: BOX_LINES + 5 }, (_, i) => `line ${i}`).join('\n');
+    const block = '```\n' + long + '\n```';
+    expect(boxedText(long, true)).toEqual({ block });
+    const there = '@9f8e7d6c5b:claude:claude:mini-s1';
+    expect(await addToBox(there, long)).toBe(true);
+    expect(added).toHaveBeenLastCalledWith(there, block);
+    expect(await sendToTheSession(session({ key: there }), long)).toEqual({ message: 'Sent.', opened: false });
+    expect(sent).toHaveBeenLastCalledWith(there, block, false);
+    expect(saved).not.toHaveBeenCalled();
+  });
+
   it('that can’t be kept as a file is neither sent nor said to be in the box', async () => {
     const { sendToTheSession, BOX_LINES } = await import('./terminals');
     const api = await import('./api');

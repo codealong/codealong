@@ -78,12 +78,15 @@ pub struct Ask {
 
 impl Shown {
     /// A session's terminals as its Mac (`device`, by short id) listed them: each is known by the
-    /// session it's under from then on, and one it no longer lists has closed.
+    /// session it's under from then on, and one it no longer lists has closed. A terminal keeps
+    /// its id as it moves to another session there (after `/clear`, or a move to another
+    /// account: codealong-terminals' `adopt` and `follow`), so one listed under a new session is
+    /// asked for under that one, keeping the windows that show it and its screen.
     pub fn on_listed(&mut self, device: &str, session: &str, tabs: &[Tab]) {
         let listed: Vec<String> = tabs.iter().map(|t| remote_key(device, &t.id)).collect();
         self.by.retain(|id, t| t.session != session || split_remote(id).is_some_and(|(d, _)| d != device) || listed.contains(id));
         for id in listed {
-            self.by.entry(id).or_insert_with(|| Theirs::under(session));
+            self.by.entry(id).and_modify(|t| t.session = session.to_string()).or_insert_with(|| Theirs::under(session));
         }
     }
 
@@ -319,6 +322,18 @@ mod tests {
         assert!(s.session_of("@mini:t-2").is_err());
         assert!(s.session_of("@mini:t-1").is_ok() && s.session_of("@mini:t-9").is_ok() && s.session_of("@studio:t-1").is_ok());
         assert!(s.on_watch("@mini:t-2", "main", true, Instant::now()).unwrap_err().contains("closed"));
+    }
+
+    #[test]
+    fn a_terminal_listed_under_another_session_is_asked_for_under_that_one() {
+        let mut s = listed("mini", "claude:claude:a", &["t-1"]);
+        let now = Instant::now();
+        s.on_watch("@mini:t-1", "main", true, now).unwrap();
+        // `/clear` there: the same terminal, now under b, and a no longer polled from here.
+        s.on_listed("mini", "claude:claude:b", &[tab("t-1")]);
+        assert_eq!(s.session_of("@mini:t-1").unwrap(), "claude:claude:b");
+        let stop = s.on_watch("@mini:t-1", "main", false, now).unwrap();
+        assert_eq!(stop.ask, Some(Ask { session: "claude:claude:b".into(), on: false }), "the window that showed it still does, under b");
     }
 
     #[test]
