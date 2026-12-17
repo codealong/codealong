@@ -66,6 +66,8 @@ pub fn ask(engine: &Handle, cfg: &Config, key: &str, place: Place, sender: &crat
     if !s.live && !s.hosted {
         return Err(format!("“{}” isn't running: go on with it where you want it.", s.title));
     }
+    // What would refuse the move whatever its turn does is said now, not once it's free.
+    crate::start::check_move_later(&board, cfg, key, place).map_err(|e| format!("{e:#}"))?;
     let Some(when) = busy(s) else {
         // Free already: it moves as Runs in moves it.
         return crate::actions::move_place(engine, key, place, sender, None);
@@ -74,29 +76,51 @@ pub fn ask(engine: &Handle, cfg: &Config, key: &str, place: Place, sender: &crat
     Ok(said(format!("It goes on {words} once {when}.")))
 }
 
-/// The sessions whose move is under way, or being let go, so a board that comes meanwhile doesn't
-/// start it again.
+/// The sessions being moved, or whose move is being let go: by the automation, or by Move now
+/// (`session-place` with `stop`), so neither starts a move the other is making.
 fn underway() -> &'static Mutex<HashSet<String>> {
     static UNDERWAY: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     UNDERWAY.get_or_init(Default::default)
+}
+
+/// A session being moved (`claim`), until this goes.
+pub struct Claim(String);
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        if let Ok(mut u) = underway().lock() {
+            u.remove(&self.0);
+        }
+    }
+}
+
+/// Takes the move of session `key` on, unless it's under way already.
+pub fn claim(key: &str) -> Option<Claim> {
+    underway().lock().ok()?.insert(key.to_string()).then(|| Claim(key.to_string()))
+}
+
+/// The moves on `board` that are due or to let go, by session key, with its title and place.
+fn to_make(board: &Board) -> Vec<(String, String, Place, Due)> {
+    let here = board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).filter(|s| s.visitor.is_none());
+    here.filter_map(|s| {
+        let place = s.moving_to?;
+        let due = due(s, place);
+        (due != Due::Wait).then(|| (s.key.clone(), s.title.clone(), place, due))
+    })
+    .collect()
 }
 
 /// Makes the moves that are due on `board`, and lets go those that can't be made, each on a
 /// thread of its own: the engine is asked to forget the move, which it can't answer from the
 /// board's own thread.
 pub fn tick(engine: &Handle, board: &Board) {
-    let waiting = board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).filter(|s| s.visitor.is_none());
-    for s in waiting {
-        let Some(place) = s.moving_to else { continue };
-        let due = due(s, place);
-        if due == Due::Wait || !underway().lock().is_ok_and(|mut u| u.insert(s.key.clone())) {
-            continue;
-        }
-        let (engine, key, title) = (engine.clone(), s.key.clone(), s.title.clone());
-        let done = key.clone();
+    for (key, title, place, due) in to_make(board) {
+        let Some(claim) = claim(&key) else { continue };
+        let engine = engine.clone();
         crate::throttle::background(
             "place-move",
             move || {
+                let _claim = claim;
                 let moved = match due {
                     Due::Now => crate::actions::move_place(&engine, &key, place, &crate::send::Sender::You, None).map(|_| ()).map_err(|why| format!("“{title}” didn't move: {why}")),
                     _ => Ok(()),
@@ -106,11 +130,7 @@ pub fn tick(engine: &Handle, board: &Board) {
                     engine.went(Trouble::PlaceMove, moved);
                 }
             },
-            move |_| {
-                if let Ok(mut u) = underway().lock() {
-                    u.remove(&done);
-                }
-            },
+            |_| {},
         );
     }
 }
@@ -138,6 +158,22 @@ mod tests {
         assert_eq!(due(&Session { archived: true, ..hosted.clone() }, Place::Terminal), Due::LetGo);
         assert_eq!(due(&Session { moved_to: Some("codex:codex2:t2".into()), ..hosted.clone() }, Place::Terminal), Due::LetGo);
         assert_eq!(due(&hosted, Place::Codealong), Due::LetGo);
+    }
+
+    /// Move now claims the session while it stops and moves it, and the board that shows its turn
+    /// ended, its move still waiting, starts no second move.
+    #[test]
+    fn a_move_under_way_is_made_once() {
+        let hosted = Session { hosted: true, status: Status::Idle, moving_to: Some(Place::Terminal), ..crate::fixtures::session("codex:codex:once") };
+        let board = Board { lanes: vec![crate::fixtures::lane("/w", vec![hosted.clone()])], ..Board::default() };
+        assert_eq!(to_make(&board), vec![(hosted.key.clone(), hosted.title.clone(), Place::Terminal, Due::Now)]);
+        let now = claim(&hosted.key).expect("Move now takes it");
+        assert!(claim(&hosted.key).is_none(), "the automation can't take it too");
+        drop(now);
+        assert!(claim(&hosted.key).is_some(), "once it's done, it's free again");
+        // One still busy isn't due.
+        let busy = Session { status: Status::Working, live: true, ..hosted.clone() };
+        assert!(to_make(&Board { lanes: vec![crate::fixtures::lane("/w", vec![busy])], ..Board::default() }).is_empty());
     }
 
     #[test]

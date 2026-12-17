@@ -373,6 +373,15 @@ fn check_releasable(st: &State, h: &Hosted, harness: Harness) -> Result<()> {
     if h.starting_prompt.is_some() || !h.priority_next.is_empty() || h.steering.is_some() || !h.queue.is_empty() {
         bail!("Codealong still holds queued messages for this session: open it to review or remove them first.");
     }
+    check_lasting(st, h, harness)
+}
+
+/// What `check_releasable` refuses whatever the session's turn does: its being archived, prompts
+/// to put back in its box, and a lock its agent holds while it runs.
+fn check_lasting(st: &State, h: &Hosted, harness: Harness) -> Result<()> {
+    if h.teardown.is_active() {
+        bail!("It's being archived.");
+    }
     if !h.returned.is_empty() {
         bail!("Codealong still holds unsent prompts to put back in this session's reply box: open the session first so they aren't lost.");
     }
@@ -380,6 +389,15 @@ fn check_releasable(st: &State, h: &Hosted, harness: Harness) -> Result<()> {
         bail!("{}'s Codealong agent holds this session's lock while it runs, so another terminal or its app can't write to it.", harness.word());
     }
     Ok(())
+}
+
+/// Whether session `key` could be released once its turn ends and what it asks is answered, for a
+/// move asked while it's busy (placemove.rs): what `can_release` refuses whatever the turn does.
+pub fn can_release_later(key: &str, harness: Harness) -> Result<()> {
+    check_not_handing_over()?;
+    let st = state();
+    let Some(h) = st.sessions.get(key) else { return Ok(()) };
+    check_lasting(&st, h, harness)
 }
 
 /// Checks whether session `key` can be released from Codealong right now without modifying state.
@@ -1020,7 +1038,7 @@ mod tests {
         sess_q.live = false;
         sess_q.status = crate::model::Status::Idle;
         let board_q = crate::model::Board { lanes: vec![crate::fixtures::lane(&work_s, vec![sess_q])], ..Default::default() };
-        let err = crate::start::switch_place(&board_q, &cfg, &q_key, crate::start::Place::Terminal, &crate::send::Sender::You, "", false).unwrap_err().to_string();
+        let err = crate::start::switch_place(&board_q, &cfg, &q_key, crate::start::Place::Terminal, &crate::send::Sender::You, "", None).unwrap_err().to_string();
         assert!(err.contains("queued messages"), "{err}");
         assert!(state().sessions.contains_key(&q_key), "queued session must remain hosted");
         let disk: Vec<Remembered> = store::read_or_default(&hosted_path);
@@ -1053,7 +1071,7 @@ mod tests {
         sess_r.live = true;
         sess_r.status = crate::model::Status::Idle;
         let board_r = crate::model::Board { lanes: vec![crate::fixtures::lane(&work_s, vec![sess_r])], ..Default::default() };
-        let err = crate::start::switch_place(&board_r, &cfg, &r_key, crate::start::Place::Terminal, &crate::send::Sender::You, "", false).unwrap_err().to_string();
+        let err = crate::start::switch_place(&board_r, &cfg, &r_key, crate::start::Place::Terminal, &crate::send::Sender::You, "", None).unwrap_err().to_string();
         assert!(err.contains("unsent prompts"), "{err}");
         assert!(state().sessions.contains_key(&r_key), "session with unacknowledged returned prompts must remain hosted");
 

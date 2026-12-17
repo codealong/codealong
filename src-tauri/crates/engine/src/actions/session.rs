@@ -49,7 +49,17 @@ pub(super) fn switch_place(engine: &Handle, c: &Call) -> Result<Value, String> {
         return to_value(crate::placemove::ask(engine, &cfg, key, p.place, &sender_of(c.from))?);
     }
     unarchive_to_send(engine, c, key);
-    let stopped = if p.stop { Some(crate::handoff::stop_to_move(engine, &cfg, key, &stops::who(&engine.board(), c.from))?) } else { None };
+    // The automation is kept out while this one moves it, and what it waited to do goes.
+    let _moving = crate::placemove::claim(key).ok_or_else(|| "It's moving already.".to_string())?;
+    let stopped = if p.stop {
+        let board = engine.board();
+        // What it can't get past whatever its turn does is said before the turn is stopped.
+        crate::start::check_move_later(&board, &cfg, key, p.place).map_err(words)?;
+        engine.move_when_free(key, None);
+        Some(crate::handoff::stop_to_move(engine, &cfg, key, &stops::who(&board, c.from))?)
+    } else {
+        None
+    };
     let mut sent = move_place(engine, key, p.place, &sender_of(c.from), stopped.as_ref())?;
     let also = match &stopped {
         Some(crate::handoff::Stopped::Turn) => Some("Its turn was stopped first.".to_string()),
@@ -68,7 +78,7 @@ pub(super) fn switch_place(engine: &Handle, c: &Call) -> Result<Value, String> {
 pub(crate) fn move_place(engine: &Handle, key: &str, place: crate::start::Place, sender: &send::Sender, stopped: Option<&crate::handoff::Stopped>) -> Result<api::Sent, String> {
     let board = engine.board();
     let prompt = stopped.and_then(crate::handoff::Stopped::told).map(|note| send::by_codealong(&note)).unwrap_or_default();
-    let resumed = crate::start::switch_place(&board, &*cfg()?, key, place, sender, &prompt, stopped.is_some()).map_err(words)?;
+    let resumed = crate::start::switch_place(&board, &*cfg()?, key, place, sender, &prompt, stopped).map_err(words)?;
     engine.hosted_changed();
     if let Some(copy) = resumed.key.as_deref().filter(|k| *k != key) {
         hand_over(engine, key, copy);

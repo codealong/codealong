@@ -36,6 +36,9 @@ export interface PlaceSwitch {
   busy: string | null;
   /** Where it moves once it's free, picked while it was busy (`Session.movingTo`, placemove.rs). */
   moving: StartPlace | null;
+  /** Move now can move it there at once: it stops the turn, or withdraws what a session Codealong
+   *  runs waits on you for, which a terminal's prompt can't be (start.rs `switch_place`). */
+  movesNow: boolean;
 }
 
 /** Places a running or hosted session can move between, or null when it can't switch from here or
@@ -52,7 +55,8 @@ export function switchPlacesFor(s: Session, account: StartAccount | undefined, w
   const turnRunning = s.live && ((s.status === 'working' && !waitsInBackground(s)) || (!leftRunning && stuckMidTurn(s)));
   const busy = turnRunning ? 'once its turn ends' : waitsOnYou(s) ? 'once you’ve answered it' : null;
   const moving = s.movingTo && s.movingTo !== current ? s.movingTo : null;
-  return { current, places, busy, moving };
+  const movesNow = !!moving && (!!s.hosted || busy === 'once its turn ends');
+  return { current, places, busy, moving, movesNow };
 }
 
 /** What a place option says under its name in the place switcher dropdown: picked while the
