@@ -586,22 +586,22 @@ fn shown_in_at(mut page: Page, images: &Path, files: &Path, from_start: bool) ->
                 continue;
             }
         }
-        // Opening prompt of a bot session or a schedule-started session: started without a
-        // `by_codealong` header, so collapse it into a Codealong card only at the actual opening.
-        if is_opening {
-            if let Some(g) = crate::bots::prompt::glance(&it.text).or_else(|| crate::schedules::runner::glance(&it.text)) {
-                it.glance = Some(g);
-                it.text = attachments::written_in(&it.text, images, files);
-                it.kind = "codealong";
-                out.push(it);
-                continue;
-            }
-        }
         let own = std::mem::take(&mut it.images);
         let with = if before.is_empty() { own } else { before };
         // One that isn't an image a window shows is left out, and the text keeps its mark for it.
         let kept: Vec<(Option<u32>, String)> = with.iter().filter_map(|i| Some((i.number, attachments::keep_image_in(images, &i.bytes()?)?))).collect();
+        // Opening prompt of a bot session or a schedule-started session: started without a
+        // `by_codealong` header, so collapse it into a Codealong card only at the actual opening.
+        // It keeps the images it came with too, by which what you sent a bot with them is found in
+        // it (bots/voice.rs `holds`).
+        let glance = if is_opening { crate::bots::prompt::glance(&it.text).or_else(|| crate::schedules::runner::glance(&it.text)) } else { None };
         it.text = attachments::with_images(&attachments::written_in(&it.text, images, files), &kept);
+        if let Some(g) = glance {
+            it.glance = Some(g);
+            it.kind = "codealong";
+            out.push(it);
+            continue;
+        }
         // A prompt that was only images, none of them to show, has nothing to say.
         if !it.text.is_empty() {
             out.push(it);
@@ -1250,6 +1250,39 @@ mod tests {
         );
         assert!(page.items.iter().all(|i| i.images.is_empty()));
         assert_eq!(std::fs::read_dir(&images).unwrap().count(), 2, "nothing else is kept");
+    }
+
+    /// A bot's session that starts on a harness taking images by themselves (Codex, ACP, OpenCode's
+    /// service) is sent your words without the images, and records the images apart, perhaps made
+    /// over. Its opening card keeps them, and what you sent with them, words and all or images
+    /// alone, is answered by its reply in the bot's conversation (bots/voice.rs `holds`).
+    #[test]
+    fn a_bots_opening_prompt_keeps_its_images_and_what_you_sent_with_them_is_answered() {
+        use crate::bots::voice::{closing, Kind};
+        let (dir, images, files) = kept_dirs("shown-bot-opening");
+        let sent = attachments::keep_image_in(&images, PNG).unwrap();
+        // As it's sent, and as the harness gets it: made over, as Codex does a big one.
+        let opening = |yours: &str| {
+            let prompt = crate::bots::prompt::start("Kestrel", "kestrel", "Keep the release notes.", &dir.join("notes.md"), 1, None, &[], &[yours.into()]);
+            let (words, taken) = attachments::take_images_in(&prompt, &images, &files, attachments::Style::Path);
+            assert_eq!(taken.len(), 1, "{prompt}");
+            let mut it = item(1_000, "you", words);
+            it.images = vec![Image::from_base64(None, data_encoding::BASE64.encode([PNG, b"made over"].concat()))];
+            shown_in(Page { items: vec![it, item(2_000, "agent", "Moved the footer.")], before: None, after: 0 }, &images, &files)
+        };
+        let made_over = attachments::keep_image_in(&images, &[PNG, b"made over"].concat()).unwrap();
+        for yours in [format!("The footer overlaps here\n\n![image]({sent})"), format!("![image]({sent})")] {
+            let page = opening(&yours);
+            let card = &page.items[0];
+            assert_eq!(card.kind, "codealong");
+            assert!(card.glance.is_some() && card.images.is_empty() && card.text.ends_with(&format!("\n![image]({made_over})")), "{}", card.text);
+            let got = closing(&page.items, &[(900, yours.clone())], &[], "codex:codex:k", 1, false);
+            assert_eq!((got[0].kind, got[0].heard, got[0].text.as_str()), (Kind::Reply, Some(900), "Moved the footer."), "{yours}");
+        }
+        // Words of yours it wasn't sent aren't taken by its images.
+        let page = opening(&format!("![image]({sent})"));
+        let got = closing(&page.items, &[(900, format!("Something else\n\n![image]({sent})"))], &[], "codex:codex:k", 1, false);
+        assert_eq!(got[0].kind, Kind::Turn);
     }
 
     #[test]

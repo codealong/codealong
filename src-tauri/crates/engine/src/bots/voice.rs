@@ -282,6 +282,26 @@ fn holds(prompt: &str, text: &str) -> bool {
     if let Some(bodies) = crate::acp::batched(prompt) {
         return bodies.iter().any(|body| holds(body, text));
     }
+    if paragraphs_in(prompt, text) {
+        return true;
+    }
+    // A harness that takes images by themselves (Codex, ACP, OpenCode's service) is sent the words
+    // without them, and its record has the images after the words (transcript.rs `shown_in_at`),
+    // perhaps made over: what you wrote with images is its words, and one of images alone is a
+    // prompt that came with them.
+    let pictures = crate::attachments::images_in(text);
+    if pictures == 0 {
+        return false;
+    }
+    let words = crate::attachments::without_images(text);
+    if words.is_empty() {
+        return crate::attachments::images_in(prompt) >= pictures;
+    }
+    paragraphs_in(&crate::attachments::without_images(prompt), &words)
+}
+
+/// Whether `prompt` has `text` as paragraphs of its own (`holds`).
+fn paragraphs_in(prompt: &str, text: &str) -> bool {
     !text.is_empty() && (prompt == text || prompt.starts_with(&format!("{text}\n\n")) || prompt.ends_with(&format!("\n\n{text}")) || prompt.contains(&format!("\n\n{text}\n\n")))
 }
 

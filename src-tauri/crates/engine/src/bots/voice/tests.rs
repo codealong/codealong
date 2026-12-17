@@ -238,6 +238,21 @@ fn a_session_a_schedule_started_doesnt_take_what_you_wrote() {
     assert!(holds("status", " status ") && holds("Waited.\n\nstatus", "status") && !holds("Use `codealong bot status` for it.", "status") && !holds("yes it is", "yes"));
 }
 
+/// What you sent with images is found by its words where a harness took the images apart (and
+/// put back as its record has them, under other names when it made them over), and what you sent
+/// of images alone by a prompt that came with as many; images never stand in for words.
+#[test]
+fn what_you_sent_with_images_is_found_by_its_words_or_by_images() {
+    let (shot, made_over) = ("![image](images/0123456789abcdef.png)", "![image](images/fedcba9876543210.png)");
+    assert!(holds(&format!("Sweep.\n\nThe footer overlaps\n\n{shot}"), &format!("The footer overlaps\n\n{shot}")));
+    assert!(holds(&format!("Sweep.\n\nThe footer overlaps\n{made_over}"), &format!("The footer overlaps\n\n{shot}")));
+    assert!(holds("Sweep.\n\nThe footer overlaps", &format!("The footer overlaps\n\n{shot}")));
+    assert!(holds(&format!("Sweep.\n{made_over}"), shot));
+    assert!(!holds("Sweep.", shot) && !holds(&format!("Sweep.\n{made_over}"), &format!("{shot}\n{made_over}")));
+    assert!(!holds(&format!("Sweep.\n{made_over}"), &format!("Something else\n\n{shot}")));
+    assert!(!holds("Use `codealong bot status` for it.", &format!("status\n\n{shot}")));
+}
+
 /// What you write goes in the conversation of the bot whose session it is now; one it had before
 /// isn't read into it, so what you write there isn't noted as waiting on an answer.
 #[test]
