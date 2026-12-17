@@ -489,8 +489,8 @@ compacted as it fills (a new one takes over from its notes once its context has 
 Codealong's bots: read your notes first and keep them up to date as you go, since the next session
 starts from them; hand work off to helpers by default, with `--helper --report` (*Helpers*: they report to
 whichever session of the bot's is current, and your user sees one only when it needs them), and start
-a session of your user's (no `--helper`) only for work they'll take up or steer themselves; and add follow-ups with `schedule add --to me`, which wakes the bot rather than
-this session. Your user reads the bot's conversation, not your session: your last words in a turn
+a session of your user's (no `--helper`) only for work they'll take up or steer themselves; and add follow-ups or watches with `schedule add --to me`, which wakes the bot rather than
+this session (never leave a background `until`/`while`/`sleep` polling loop running in your session — it won't survive session rotation and leaves the session stuck polling; use `codealong schedule add "<name>" --at "every 5m" --only-if "<check that prints when ready>" --once --to me --prompt "<what to do>"` when waiting on a condition, or `--watch` when waiting for a new line to appear). Your user reads the bot's conversation, not your session: your last words in a turn
 they started are your reply; any other turn (a schedule's run, a helper's report, another session's
 message) tells them nothing unless you run `codealong bot say "<what>"` (`--about <key>` for what
 it's about), kept for what finished, failed or changed the plan. Ask them what none of your helpers
@@ -519,10 +519,12 @@ bot:<slug>`); to have it do something regularly, `schedule add "<name>" --at …
 ## Schedules
 
 When your user asks for something done on a schedule or when something happens (every weekday
-at 9, every two hours, whenever a deploy goes out, check back on this tomorrow), make a
-Codealong schedule rather than a loop or cron of your harness's own: it lasts past this session,
-its runs pick an account with room each time, and your user sees it and every run in the app's
-Schedules view. `codealong schedule add "<name>" --at "weekdays 9:00" --prompt "<what to do>"`
+at 9, every two hours, whenever a deploy goes out, check back on this tomorrow) — or when you're
+waiting on a condition outside your session (DNS propagation, a deploy, a remote job; for a PR's
+checks, use `pr nudge` / `pr watch`) — make a Codealong schedule rather than a background polling
+loop (`until`/`while`/`sleep`) or cron of your harness's own: it lasts past this session (and past
+bot session rotation), avoids leaving your session stuck polling, its runs pick an account with
+room each time, and your user sees it and every run in the app's Schedules view. `codealong schedule add "<name>" --at "weekdays 9:00" --prompt "<what to do>"`
 starts a new session each time; `--thread` keeps one going (once its session is archived, by
 Mark as done or `session done`, the next run starts a new one); `--to me` sends each run to you (to your bot, when you're one's); `--to-bot <bot>` wakes a bot;
 `--command "<shell command>"` runs a shell command directly with no agent session (good for
