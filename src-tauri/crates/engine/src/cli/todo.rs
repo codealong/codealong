@@ -367,7 +367,7 @@ fn section_of(store: &TodoStore, t: &Todo, lanes: &[Lane]) -> &'static str {
 }
 
 pub(super) fn store_of(board: &Board) -> TodoStore {
-    TodoStore { todos: board.todos.clone(), labels: board.labels.clone() }
+    TodoStore { todos: board.todos.clone(), labels: board.labels.clone(), ..Default::default() }
 }
 
 pub(super) fn resolve_todo(store: &TodoStore, id: &str) -> Result<String> {
@@ -433,7 +433,7 @@ pub(super) fn todo(cmd: TodoCmd, c: &mut Client, json: bool) -> Result<()> {
             let now = now_ms();
             let waiting = a.wait_for.map(|note| Waiting { note, since: now });
             let due = a.due.as_deref().map(|w| todos::due_from_words(w, util::today_local())).transpose()?;
-            let todo = Todo { id: id.clone(), project: a.project.unwrap_or_default(), title: a.title, description, status: TodoStatus::Todo, labels, worktrees: vec![], sessions: vec![], created_at: now, updated_at: now, done_at: None, pending: vec![], depends_on, waiting, review: None, due, primary: None, archived_at: None, snoozed_until: None };
+            let todo = Todo { private_copy: false, id: id.clone(), project: a.project.unwrap_or_default(), title: a.title, description, status: TodoStatus::Todo, labels, worktrees: vec![], sessions: vec![], created_at: now, updated_at: now, done_at: None, pending: vec![], depends_on, waiting, review: None, due, primary: None, archived_at: None, snoozed_until: None };
             c.apply(TodoOp::Create { todo })?;
             link(c, &id, worktree.as_deref(), session.as_deref(), true)?;
             show_after(c, &id, json)
@@ -864,8 +864,8 @@ mod tests {
     fn ids_are_usable_and_prefixes_resolve() {
         let id = new_todo_id();
         assert!(id.starts_with("t-") && id.len() > 8 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
-        let t = |id: &str| Todo { id: id.into(), project: String::new(), title: String::new(), description: String::new(), status: TodoStatus::Todo, labels: vec![], worktrees: vec![], sessions: vec![], created_at: 0, updated_at: 0, done_at: None, pending: vec![], depends_on: vec![], waiting: None, review: None, due: None, primary: None, archived_at: None, snoozed_until: None };
-        let store = TodoStore { todos: vec![t("t-abc1"), t("t-abd2")], labels: vec![] };
+        let t = |id: &str| Todo { private_copy: false, id: id.into(), project: String::new(), title: String::new(), description: String::new(), status: TodoStatus::Todo, labels: vec![], worktrees: vec![], sessions: vec![], created_at: 0, updated_at: 0, done_at: None, pending: vec![], depends_on: vec![], waiting: None, review: None, due: None, primary: None, archived_at: None, snoozed_until: None };
+        let store = TodoStore { todos: vec![t("t-abc1"), t("t-abd2")], labels: vec![], ..Default::default() };
         assert_eq!(resolve_todo(&store, "t-abc").unwrap(), "t-abc1");
         assert!(resolve_todo(&store, "t-ab").unwrap_err().to_string().contains("2 todos"));
         assert!(resolve_todo(&store, "zz").is_err());

@@ -49,6 +49,17 @@ pairings, signature, audience and content before displaying a forwarded copy. On
 feed is a basis for delta resume, automation, authorization or a further offer. The indirect
 copy is for windows only. Different READS versions or incompatible serialized fields invalidate a copy. A phone never advertises REPLICA.
 
+## Personal todos
+
+`PERSONAL_TODOS` is a separate capability from the phone's todo list. Exchange only on a
+mutually linked desktop connection with the current serial and a subscription in both
+directions. Each participant edits and can forward its merged list. The lock and atomic
+write on todos.json cover both the portable field versions and the local items. Stable
+sync IDs distinguish identical local IDs on different computers. Only portable fields
+enter the exchange. An imported todo has no local links to check for protected work, so
+`private_copy` also excludes it from project publication. Team todo records and their
+project-scoped assignments use the team log independently.
+
 ## Linked helpers and desktop bot conversations
 
 `proto::DELEGATION` gates linked helper starts, completion, agent messages and desktop writes
@@ -109,7 +120,7 @@ repos on the local board. Its salt, project id and membership live in `project-s
 through store.rs. The new-team form sends an explicit sessions choice for this computer,
 including earlier prompt and reply text. An absent choice from an older client and automatic
 enrollment both leave publication off. Keep the Sessions index on the same presence lease,
-membership checks and offline snapshots as Shared work. A person filters the index, but
+membership checks and offline snapshots as the project feed. A person filters the index, but
 opening a discussion always uses the original project, room, publisher and session id.
 
 The `sessions team` command uses `team_session_index`, the agent-readable summary

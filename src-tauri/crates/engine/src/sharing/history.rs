@@ -16,6 +16,18 @@ fn hash(v: &impl Serialize) -> String {
     digest(&serde_json::to_vec(v).expect("project record"))
 }
 
+// Old replicas discard unknown fields before checking the signature. Keep the
+// original activity proof valid through them. A second proof binds the parent
+// links to the full snapshot, same author, admission and revision.
+fn activity_hashes(feed: &ProjectFeed) -> (String, Option<String>) {
+    if !feed.worktrees.iter().flat_map(|w| &w.sessions).any(|s| s.parent.is_some()) {
+        return (hash(feed), None);
+    }
+    let mut flat = feed.clone();
+    for s in flat.worktrees.iter_mut().flat_map(|w| &mut w.sessions) { s.parent = None; }
+    (hash(&flat), Some(hash(feed)))
+}
+
 // A writer can never choose another writer's post id, even when sending via a third member.
 fn post_id(stream: &str, n: usize, m: &TeamMessage) -> String {
     hash(&(stream, n, &m.author, m.at, &m.post))
@@ -95,8 +107,10 @@ impl History {
         let old = self.feeds.get(&who);
         if old.is_some_and(|a| a.feed == feed) { return Ok(false); }
         let revision = old.map_or(1, |a| a.proof.revision.saturating_add(1));
-        let proof = Stamp::sign(key, &scope, revision, hash(&feed));
-        self.feeds.insert(who, Activity { feed, proof });
+        let (base, full) = activity_hashes(&feed);
+        let proof = Stamp::sign(key, &scope, revision, base);
+        let helpers = full.map(|h| Stamp::sign(key, &format!("{scope}/helpers"), revision, h));
+        self.feeds.insert(who, Activity { feed, proof, helpers });
         Ok(true)
     }
 
@@ -114,11 +128,19 @@ impl History {
     pub(super) fn accept_activity(&mut self, id: &str, a: Activity) -> Result<bool> {
         let author = &a.proof.author;
         let stream = &self.grant(author)?.stream;
-        a.proof.verify(&activity_scope(id, stream))?;
-        ensure!(a.proof.revision > 0 && hash(&a.feed) == a.proof.hash && serde_json::to_vec(&a.feed)?.len() <= 384 * 1024, "Invalid activity.");
+        let scope = activity_scope(id, stream);
+        a.proof.verify(&scope)?;
+        ensure!(a.proof.revision > 0 && serde_json::to_vec(&a.feed)?.len() <= 384 * 1024, "Invalid activity.");
+        let (base, full) = activity_hashes(&a.feed);
+        ensure!(base == a.proof.hash && full.is_some() == a.helpers.is_some(), "Invalid activity.");
+        if let Some(proof) = &a.helpers {
+            proof.verify(&format!("{scope}/helpers"))?;
+            ensure!(&proof.author == author && proof.revision == a.proof.revision && Some(&proof.hash) == full.as_ref(), "Invalid helper links.");
+        }
         if let Some(old) = self.feeds.get(author) {
             ensure!(old.proof.revision != a.proof.revision || old.proof.hash == a.proof.hash, "Conflicting activity.");
-            if old.proof.revision >= a.proof.revision { return Ok(false); }
+            if old.proof.revision > a.proof.revision ||
+                old.proof.revision == a.proof.revision && (old.helpers.is_some() || a.helpers.is_none()) { return Ok(false); }
         }
         self.feeds.insert(author.clone(), a);
         Ok(true)

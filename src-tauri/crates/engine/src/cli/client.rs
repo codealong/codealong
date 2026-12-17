@@ -782,7 +782,7 @@ impl Client {
             let b = self.board()?;
             // Until its first scan ends, the app's board has no todos yet; the file has them.
             if !b.loading {
-                return Ok(TodoStore { todos: b.todos.clone(), labels: b.labels.clone() });
+                return Ok(TodoStore { todos: b.todos.clone(), labels: b.labels.clone(), ..Default::default() });
             }
         }
         Ok(todos::load()?.0)

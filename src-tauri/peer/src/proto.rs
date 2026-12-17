@@ -52,6 +52,8 @@ pub enum Msg {
     /// check out, and again whenever that changes.
     Standing { linked: bool },
     Feed(FeedMsg),
+    /// Private lists use the authenticated desktop connection in both directions.
+    PersonalTodos { update: PersonalTodos },
     Dashboards { update: Box<crate::dashboards::Update> },
     Replica { update: Box<crate::replication::Exchange> },
     Req {
@@ -202,7 +204,15 @@ pub const LEDGER_REPORT: &str = "ledger-report-1";
 /// the path the reply writes (`params::SentFile::path`): a device asks one by path only when it
 /// says so, since one from before reads only `file` and finds none.
 pub const SENT_PICTURES: &str = "sent-pictures";
-pub const KNOWS: [&str; 31] = [SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS, MAC_TERMINALS];
+pub const PERSONAL_TODOS: &str = "personal-todos-1";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum PersonalTodos {
+    Subscribe(bool),
+    Snapshot(String),
+}
+
+pub const KNOWS: [&str; 32] = [PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS, MAC_TERMINALS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

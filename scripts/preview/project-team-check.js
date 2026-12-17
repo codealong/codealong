@@ -40,14 +40,9 @@
   q('.ca-team-result').click();
   await waitFor('.ca-team-detail textarea');
   check('Threads returns to the conversation', q('.ca-team-detail').textContent.includes('Thanks!'));
-  button('Shared work').click();
-  await waitFor(function () { return button('Handle duplicate'); });
-  check('one work list for two members', !!button('Check invoice') && !!button('Handle duplicate'));
-  check('different owners stay beside their branches in a shared repo', all('.ca-team-repository').length === 1 &&
-    button('Check invoice').closest('.ca-team-branch').querySelector('.ca-team-author').textContent.includes('Alex') &&
-    button('Handle duplicate').closest('.ca-team-branch').querySelector('.ca-team-author').textContent.includes('Sam'));
-  check('one PR', all('.ca-team-row').filter(function (b) { return b.textContent.includes('#84'); }).length === 1);
-  button('Handle duplicate').click();
+  check('work lives in its main views', !button('Shared work'));
+  button('Sam').click();
+  (await waitFor(function () { return button('Follow'); })).click();
   await waitFor('.ca-team-transcript article');
   check('has session messages', q('.ca-team-messages').textContent.includes('retry case'));
   check('no DM in discussion', !q('.ca-team-messages').textContent.includes('lunch'));
@@ -181,5 +176,15 @@
   button('Members').click();
   await waitFor('.ca-team summary');
   check('linked on original computer', window.teamFixture.identity.owners.three === 'two');
+  button('Close').click();
+  (await waitFor(function () { return button('PRs'); })).click();
+  (await waitFor(function () { return all('button').find(function (b) { return b.textContent.trim() === 'Team PRs'; }); })).click();
+  await waitFor('.ca-team-picker .ca-team-row');
+  var prs = all('.ca-team-picker .ca-team-row');
+  check('one shared PR with both owners and checks in PRs', prs.length === 1 &&
+    ['#84', 'Alex', 'Sam', '4 passed'].every(function (s) { return prs[0].textContent.includes(s); }));
+  prs[0].querySelector('button').click();
+  await waitFor(function () { return q('.ca-team-head')?.textContent.includes('#84'); });
+  check('opens the right discussion', q('.ca-team-head').textContent.includes('Kestrel'));
   done();
 })().catch(stopped);

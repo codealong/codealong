@@ -28,7 +28,12 @@ pub enum TeamTodoStatus { #[default] Todo, InProgress, Done }
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TeamTodoEdit {
-    Create { title: String },
+    Create {
+        title: String,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(optional))]
+        assignee: Option<String>,
+    },
     Rename { after: String, title: String },
     Describe { after: String, description: String },
     Status { after: String, status: TeamTodoStatus },
@@ -100,11 +105,24 @@ impl Room {
     pub(super) fn edit_todo(&mut self, me: &str, key: &iroh::SecretKey, id: Option<String>,
         edit: TeamTodoEdit, mention: Vec<String>, now: i64) -> Result<String> {
         let note = match &edit {
-            TeamTodoEdit::Create { title } | TeamTodoEdit::Rename { title, .. } => Some(format!("Team todo · {title}")),
+            TeamTodoEdit::Create { title, .. } | TeamTodoEdit::Rename { title, .. } => Some(format!("Team todo · {title}")),
             TeamTodoEdit::Describe { description, .. } => Some(format!("Team todo notes · {description}")),
             _ => None,
         };
+        // Keep both operations on the same staged room. Older peers already
+        // know how to merge these two records, including edits made offline.
+        let assigned = match &edit {
+            TeamTodoEdit::Create { assignee: Some(value), .. } => {
+                ensure!(self.todo_people(me).values().any(|k| k == value), "That membership changed. Choose the assignee again.");
+                Some(value.clone())
+            }
+            _ => None,
+        };
         let id = self.change_todo(me, key, id, edit, now)?;
+        if let Some(value) = assigned {
+            let assign = TeamTodoEdit::Assign { after: id.clone(), assignee: Some(value) };
+            self.change_todo(me, key, Some(id.clone()), assign, now)?;
+        }
         if let Some(body) = note.filter(|_| !mention.is_empty()) {
             self.write(me, key, TeamPost {
                 topic: TeamTopic::Channel { name: "general".into() }, action: PostAction::Discuss,
@@ -122,7 +140,7 @@ impl Room {
             body: String::new(), anchor: None, reply: None, mention: Vec::new(), link: None,
         };
         let (field, after, marker, body) = match edit {
-            TeamTodoEdit::Create { title } => ("", None, "create".into(), format!("{TITLE}{}", valid_title(&title)?)),
+            TeamTodoEdit::Create { title, .. } => ("", None, "create".into(), format!("{TITLE}{}", valid_title(&title)?)),
             TeamTodoEdit::Rename { after, title } => ("title", Some(after), "rename".into(), format!("{RENAME}{}", valid_title(&title)?)),
             TeamTodoEdit::Describe { after, description } => {
                 ensure!(description.len() <= 8192, "Keep the description under 8 KB.");
@@ -256,13 +274,30 @@ mod tests {
 
 
     #[test]
+    fn create_assigned_keeps_one_task_and_checks_membership_before_writing() {
+        let key = SecretKey::generate();
+        let me = peerproto::key_hex(&key.public());
+        let mut room = Room::create("Work", &me, "Alex").unwrap();
+        room.issue(&key).unwrap();
+        let token = room.todo_people(&me)[&me].clone();
+        let make = |value| TeamTodoEdit::Create { title: "Review".into(), assignee: Some(value) };
+        assert!(room.edit_todo(&me, &key, None, make("expired".into()), vec![], 1).is_err());
+        let id = room.edit_todo(&me, &key, None, make(token.clone()), vec![], 2).unwrap();
+        let view = room.view(&me, &Live::default(), 3);
+        assert_eq!(view.todos.len(), 1);
+        assert_eq!(view.todos[0].id, id);
+        assert_eq!(view.todos[0].assignee.as_ref(), Some(&token));
+        assert!(view.messages.is_empty());
+    }
+
+    #[test]
     fn mentioned_todo_has_one_normal_notification_and_one_compatible_record() {
         let key = SecretKey::generate();
         let me = peerproto::key_hex(&key.public());
         let other = peerproto::key_hex(&SecretKey::generate().public());
         let mut room = Room::create("Work", &me, "Sam").unwrap();
         room.members.push(ProjectMember { name: "Alex".into(), id: other.clone(), comment: false });
-        let create = TeamTodoEdit::Create { title: "Review with @Alex".into() };
+        let create = TeamTodoEdit::Create { title: "Review with @Alex".into(), assignee: None };
         let id = room.edit_todo(&me, &key, None, create, vec![other.clone()], 1).unwrap();
         let view = room.view(&other, &Live::default(), 2);
         assert_eq!(view.todos.len(), 1);
@@ -279,7 +314,7 @@ mod tests {
         let other = peerproto::key_hex(&SecretKey::generate().public());
         let mut room = Room::create("Work", &me, "Sam").unwrap();
         room.members.push(ProjectMember { name: "Alex".into(), id: other.clone(), comment: false });
-        let create = TeamTodoEdit::Create { title: "Ship".into() };
+        let create = TeamTodoEdit::Create { title: "Ship".into(), assignee: None };
         let id = room.change_todo(&me, &key, None, create, 1).unwrap();
         let edit = TeamTodoEdit::Status { after: id.clone(), status: TeamTodoStatus::Done };
         room.change_todo(&me, &key, Some(id.clone()), edit, 2).unwrap();
@@ -309,7 +344,7 @@ mod tests {
         let guest = ProjectMember { name: "Alex".into(), id: them.clone(), comment: false };
         host.members.push(guest.clone());
         host.issue(&key).unwrap();
-        let id = host.change_todo(&me, &key, None, TeamTodoEdit::Create { title: "Check this".into() }, 1).unwrap();
+        let id = host.change_todo(&me, &key, None, TeamTodoEdit::Create { title: "Check this".into(), assignee: None }, 1).unwrap();
         let mut client = host.clone();
         let original = client.todo_people(&them)[&them].clone();
         client.change_todo(&them, &other, Some(id.clone()), TeamTodoEdit::Assign {
@@ -339,7 +374,7 @@ mod tests {
         assert!(host.change_todo(&me, &key, Some(id.clone()), TeamTodoEdit::Assign {
             after: task.versions["assignee"].clone(), assignee: Some(original)
         }, 15).is_err());
-        assert!(host.change_todo(&me, &key, None, TeamTodoEdit::Create { title: "   ".into() }, 16).is_err());
+        assert!(host.change_todo(&me, &key, None, TeamTodoEdit::Create { title: "   ".into(), assignee: None }, 16).is_err());
         host.revoked = true;
         assert!(host.change_todo(&me, &key, Some(id.clone()), TeamTodoEdit::Status {
             after: id, status: TeamTodoStatus::Done

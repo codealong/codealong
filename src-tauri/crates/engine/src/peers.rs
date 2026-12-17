@@ -43,6 +43,7 @@ use crate::tailnet;
 use crate::util::now_ms;
 
 mod answer;
+mod personal;
 mod dashboards;
 mod replication;
 mod terms;
@@ -350,6 +351,7 @@ impl Drop for ArchivedBatchGuard<'_> {
 #[derive(Default)]
 struct State {
     cfg: DevicesCfg,
+    personal: personal::Sync,
     pages: dashboards::Sync,
     /// This device's `[[projects]]`, which other devices' worktrees are put into (`project_here`).
     projects: Vec<ProjectCfg>,
@@ -516,6 +518,7 @@ impl Peers {
         let inner = &self.0;
         let mut st = inner.lock();
         let before = std::mem::replace(&mut st.cfg, cfg.clone());
+        if before.sync_todos != cfg.sync_todos || before.enabled != cfg.enabled { personal::settings(&mut st); }
         if before.sync_dashboards != cfg.sync_dashboards || before.enabled != cfg.enabled { dashboards::settings(&mut st); }
         st.view_dirty = true;
         st.boards += 1;
@@ -1124,6 +1127,7 @@ fn feed_loop(inner: Arc<Inner>) {
         st = inner.wake.wait_timeout(st, wait).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
         let now = Instant::now();
 
+        st = personal::tick(&inner, st, now);
         st = dashboards::tick(&inner, st, now);
         let due: Vec<(String, u64)> = if st.cfg.enabled { feeds_behind(&st).into_iter().filter(|(_, _, at)| at.is_none_or(|t| t <= now)).map(|(k, s, _)| (k, s)).collect() } else { Vec::new() };
         if !due.is_empty() {
@@ -1458,6 +1462,7 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Out, running: &Arc<At
         return;
     }
     match msg {
+        Msg::PersonalTodos { update } => personal::receive(inner, key, serial, update),
         Msg::Dashboards { update } => dashboards::receive(inner, key, serial, *update),
         Msg::Replica { update } => replication::receive(inner, key, serial, *update),
         Msg::Feed(f) => {
@@ -1531,21 +1536,7 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Out, running: &Arc<At
             }
             return;
         }
-        Msg::Standing { linked } => {
-            let mut st = inner.lock();
-            if let Some(c) = st.conns.get_mut(key) {
-                c.linked_there = linked;
-                c.heard = true;
-            }
-            replication::connected(&st, key);
-            dashboards::subscribe(&st, key);
-            // Its first feed was waiting for this.
-            if Inner::is_linked(&st, key) {
-                st.boards += 1;
-                st.board_at = None;
-            }
-            st.view_dirty = true;
-        }
+        Msg::Standing { linked } => replication::standing(&mut inner.lock(), key, serial, linked),
         Msg::LinkAsk { secret } => {
             let mut st = inner.lock();
             let Some(conn) = st.conns.get(key) else { return };
@@ -2620,6 +2611,41 @@ mod tests {
         st.conns.get_mut(&key).unwrap().linked_there = true;
         st.conns.get_mut(&key).unwrap().knows.retain(|k| k != peerproto::TEAM_LINK);
         assert!(!replication::team_desktop(&st, &key, None));
+    }
+
+    #[test]
+    fn personal_todos_require_two_opted_in_computers_and_both_can_edit() {
+        use crate::todos::{TodoStore, Todo};
+        let a = device("Book", vec![]);
+        let b = device("Desk", vec![]);
+        let enable = |dev: &Device, on: bool| {
+            let mut cfg = dev.peers.0.lock().cfg.clone();
+            cfg.sync_todos = on;
+            dev.peers.configure(&cfg);
+        };
+        let write = |dev: &Device, title: &str| {
+            let path = dev.dir.join("todos.json");
+            let _lock = crate::store::lock(&path).unwrap();
+            let mut s: TodoStore = crate::store::read(&path, "list").unwrap().unwrap_or_default();
+            if s.todos.is_empty() { s.todos.push(Todo { id: "test".into(), ..Default::default() }); }
+            s.todos[0].title = title.into();
+            crate::store::write(&path, serde_json::to_string(&s).unwrap()).unwrap();
+        };
+        let read = |dev: &Device| crate::store::read::<TodoStore>(&dev.dir.join("todos.json"), "list").unwrap()
+            .and_then(|s| s.todos.first().map(|t| t.title.clone()));
+        write(&a, "Plan");
+        enable(&a, true);
+        join(&a, &b);
+        link(&a, &b);
+        until("linked without a subscription", || b.peers.0.lock().personal.readers.contains_key(&key_of(&a)));
+        assert_eq!(read(&b), None);
+        enable(&b, true);
+        until("private todo", || read(&b).as_deref() == Some("Plan"));
+        write(&b, "Revised");
+        until("edit from second computer", || read(&a).as_deref() == Some("Revised"));
+        enable(&b, false);
+        until("stopped", || !a.peers.0.lock().personal.readers.contains_key(&key_of(&b)));
+        assert_eq!(read(&b).as_deref(), Some("Revised"));
     }
 
     #[test]

@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import { inboxFilters, inboxRows, mine, pending, people, person, topicLabel, type InboxFilter, type TeamList } from '../team';
 import type { TeamTopic } from '../types';
 import { Button, cx, Dialog, Icon, Row, Seg } from './primitives';
-import { Face, ProjectTag, Work, type RoomProps } from './ProjectTeam';
+import { Face, ProjectTag, type RoomProps } from './ProjectTeam';
 import { TeamTodos } from './TeamTodos';
 import { TeamRoom } from './TeamRoom';
 
@@ -53,10 +53,9 @@ export function TeamContent(props: Content) {
   </>;
 }
 
-const titles = {planning: 'Planning', todos: 'Team todos', inbox: 'Inbox', threads: 'Threads', work: 'Shared work'};
+const titles = {planning: 'Planning', todos: 'Team todos', inbox: 'Inbox', threads: 'Threads'};
 
 function OverviewPage({rooms, all, list, filter, setFilter, mask, setMask, scroll, pick}: Overview) {
-  const [workSearch, setWorkSearch] = useState('');
   const restricted = all && !!mask;
   const visible = restricted ? rooms.filter((r) => r.project === mask) : rooms;
   const first = visible[0];
@@ -82,18 +81,12 @@ function OverviewPage({rooms, all, list, filter, setFilter, mask, setMask, scrol
         {all && !restricted ? <span>{unread} unread</span> :
           <Button size="sm" disabled={first.busy || !unread} onClick={() => void first.change({kind: 'seen', ids: first.view.unread})}>Mark all read</Button>}
       </div>}
-      {list === 'work' && all && !restricted && <div className="ca-team-filters ca-team-find">
-        <input type="search" aria-label="Find work across teams" placeholder="Find work across teams" value={workSearch} onChange={(e) => setWorkSearch(e.target.value)} />
-      </div>}
       <Button className="ca-team-search ca-team-end" size="sm" variant="ghost" icon="search" title="Search messages" aria-label="Search messages" disabled={!first} onClick={() => open('search')} />
       <Button size="sm" icon="pencil" aria-label="New message" disabled={!first} onClick={() => open('compose')}>New message</Button>
       {first && (!all || restricted) && <Button size="sm" variant="ghost" icon="settings" title="Team settings" aria-label="Team settings" onClick={() => first.settings()}>{pending(first.view) || null}</Button>}
     </header>
     <div className="ca-team-inbox" ref={viewport}>
       {!first ? <p className="ca-team-empty">This team is unavailable. Choose another project above.</p> :
-        list === 'work' ? visible.map((r) => <section key={r.view.room} className="ca-team-work">
-        {all && <ProjectTag project={r.project} />}<Work {...r} search={all && !restricted ? workSearch : undefined} />
-      </section>) :
         <Results rooms={visible} filter={filter} threads={list === 'threads'} />}
     </div>
   </div>;

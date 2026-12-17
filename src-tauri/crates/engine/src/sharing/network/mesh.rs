@@ -341,7 +341,7 @@ mod tests {
         let (admin, author, old, other) = (host.key.clone(), host.id(), guest.id(), viewer.id());
         let keys = Keys::new([31;32]);
         let legacy = host.view().todo_people[&old].clone();
-        let id = host.edit().change_todo(&author, &admin, None, Create { title: "Plan".into() }, 1).unwrap();
+        let id = host.edit().change_todo(&author, &admin, None, Create { title: "Plan".into(), assignee: None }, 1).unwrap();
         let assign = |token| Assign { after: id.clone(), assignee: Some(token) };
         host.edit().change_todo(&author, &admin, Some(id.clone()), assign(legacy.clone()), 2).unwrap();
         let claim = guest.room().claim(&old, &keys).unwrap();
@@ -490,7 +490,7 @@ mod tests {
         use crate::sharing::tasks::{TeamTodoEdit::*, TeamTodoStatus::*};
         let (mut a, mut b, mut c) = team();
         let (bk, ck, b_id, c_id) = (b.key.clone(), c.key.clone(), b.id(), c.id());
-        let id = c.edit().change_todo(&c_id, &ck, None, Create { title: "Ship".into() }, 42).unwrap();
+        let id = c.edit().change_todo(&c_id, &ck, None, Create { title: "Ship".into(), assignee: None }, 42).unwrap();
         c.talk(&mut b);
         let owner = b.view().todo_people[&c_id].clone();
         let assign = || Assign { after: id.clone(), assignee: Some(owner.clone()) };

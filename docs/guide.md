@@ -3204,6 +3204,25 @@ another writer wrote says whose it replaced, and Undo puts it back. Only New das
 dashboard new` make a dashboard, so a misspelled name can't make a second one. Dashboards are kept
 on their original computer, one file each in `dashboards/`.
 
+**Sync personal todos with my computers** in Settings › Devices merges the personal lists
+of linked computers that enable it (the setting is `sync_todos = true` under `[devices]`).
+Enable it on each computer you want to participate. Each can edit offline, and an always-on
+computer can carry changes between laptops that are never online at the same time. Any
+participating computer can pass the merged list to its other opted-in linked computers.
+Only enable this on computers you trust with the whole list.
+
+Existing items from each computer are kept, even when titles or local IDs match. Titles,
+descriptions, project names, labels, dependencies, due dates, snoozes, status, archives and
+deletions sync. Session and worktree links, pending starts, manual ordering and attachment
+files stay local. Independent edits to different fields merge. Concurrent edits to one field
+resolve by logical version and then computer ID. A deletion survives an offline edit.
+An explicit undo restores the item. Turning sync off keeps the current list here.
+
+Team membership alone gives no access to personal lists. Imported items are excluded
+from this computer's optional team summaries. A todo originally published by its own
+computer still follows that computer's sharing settings. Keep personal sync on current
+builds. A list larger than 8 MB in transit needs to be reduced before it can sync.
+
 **Sync dashboards with my computers** in Settings › Devices shares read-only copies between
 linked desktops that both opt in (`sync_dashboards = true` under `[devices]`). Enable Dashboards
 in Experimental first. A copy shows its source in the name. Look in the same project name
@@ -6723,7 +6742,7 @@ names the project. Teams stay in this list even if there are no local checkouts 
 when a newer message is already read. **Mentions** and **Saved** show individual messages.
 **Direct** groups private messages by person within each team.
 
-Use the project selector beside **Inbox**, **Threads** or **Shared work** to narrow the list
+Use the project selector beside **Inbox** or **Threads** to narrow the list
 without changing the project selected elsewhere in the app. Expand a project in the
 sidebar to open its channels and direct messages. **New message** groups destinations by
 project. A conversation, its replies and saved messages always belong to one team, even
@@ -6956,7 +6975,7 @@ team todos. It needs no dashboard sync setting and shares none of your personal 
 
 Use **Everyone** in Team todos or Planning to filter by assignee. In All projects, **Me**
 covers your memberships. Codealong combines teammates across projects locally when the
-same verified computer represents them. Different computers without a common link appear
+their verified computers overlap. Different computers without a common link appear
 separately. Matching names never merge assignments.
 
 After the creator and member sync their identities, assignments follow the person through
@@ -6967,8 +6986,13 @@ Older versions and members who have yet to prove an identity use the current adm
 only. A new admission or an offline role change can invalidate those assignments. Update
 both computers and let them sync before replacing one.
 
+Open team todos are grouped by assignee across the selected projects. Choose the project
+and assignee when adding a todo, or leave it unassigned. Each project keeps its own
+membership. Linked computers represent one person. On offline teams, any member can
+edit the same todo offline. Independent field changes merge when computers reconnect.
+
 Your personal todos stay separate. Publishing **Project todo titles and completion** still
-shows read-only summaries in **Shared work**. Creating a team todo shares only what you
+shows read-only summaries under **Todo → Team → Shared personal todos**. Creating a team todo shares only what you
 enter in the team list. Assignment gives no additional access to sessions, worktrees or
 computers and starts no agent.
 
@@ -6997,11 +7021,15 @@ Use a build with team todos on each computer to plan together.
 - **Link work** attaches a shared session, pull request or channel. Opening a session or
   pull request alongside the chat keeps your message in place. On narrow windows, close
   the panel to return to the conversation.
-- In **Shared work**, search across teams or select one project to filter by person.
-  Branches are grouped by repository. If the same computer shared every branch, its
-  owner appears beside the repository. Otherwise each branch shows its owner. People
-  working on the same PR see a single PR in the list. **Follow** opens what someone
-  else is looking at in the team. Private conversations never announce their topic or typing.
+- Open **Sessions** and choose a teammate to see their sessions. Under **Team settings →
+  Sharing**, choose **Include helpers started by shared sessions** to share nested helpers.
+  Preview and approve sharing on each publishing computer. New teams that share sessions
+  include helpers. Existing settings are preserved. Each ancestor must be eligible and
+  unarchived. Forks and sessions outside the approved project stay private.
+- Open **PRs → Team PRs** to search shared pull requests, including ones without a
+  session. A single PR lists everyone who shared it. In a direct conversation **Follow**
+  opens the public topic that teammate is viewing. Private conversations never announce
+  their topic or typing.
 - Open a session or PR to discuss it. The owner can also open **Discussion** in a shared
   session's header. **Comment** on a particular turn, reply, resolve a comment, suggest a
   change, request changes or leave a handoff. Review decisions stay in Codealong. Only the

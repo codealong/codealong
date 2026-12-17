@@ -37,6 +37,11 @@
     check('both filters wrap together below the switch at ' + width + 'px', filtersFit(true));
   }
   list.style.flex = '';
+  check('one section for the same person in two projects', row('onboarding').closest('section') === row('offline').closest('section'));
+  check('shared personal summaries stay read only', q('.ca-joint-summaries').textContent.includes('Shared checklist') && !q('.ca-joint-summaries button'));
+  choose('Filter by assignee', 'free');
+  await rows(2);
+  check('unassigned excludes expired identities', !row('sign-in') && !!row('empty cart'));
   choose('Filter by assignee', 'b');
   await rows(2);
   var member = q('[aria-label="Filter by assignee"]');
@@ -80,10 +85,13 @@
   enter(q('[aria-label="New team todo"]'), 'Review the demo');
   check('no implicit cross-project destination', !q('[aria-label="Add to project"]').value && q('.ca-joint-add button').disabled);
   choose('Add to project','bird');
+  await waitFor('[aria-label="Assign new todo"]');
+  choose('Assign new todo', 'bird-sam');
   (await waitFor('.ca-joint-add button:enabled')).click();
   await rows(9);
   check('rapid entry retains the destination and focus', q('[aria-label="Add to project"]').value === 'bird' &&
     document.activeElement === q('[aria-label="New team todo"]'));
+  check('assignment on create uses the chosen room', window.todoWrites[3].change.edit.assignee === 'bird-sam');
   check('new todo belongs to one team', window.todoWrites[3].project === 'Kestrel' && !window.todoWrites[3].change.id);
   await waitFor(function () {return q('.ca-joint-details .is-title')?.textContent.includes('Review the demo');});
   all('.ca-joint-details button').find(function (b) {return b.textContent === 'Assign to me';}).click();

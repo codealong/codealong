@@ -33,6 +33,8 @@
 //! puts it once it's unarchived, a session starts from it, or it's reopened or started
 //! (`set_status`).
 
+pub(crate) mod sync;
+
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -348,6 +350,11 @@ pub struct Todo {
     /// as a snoozed session is. Its due date stays as it is. Left out when it isn't snoozed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snoozed_until: Option<i64>,
+    // An imported item has no local links to check against team sharing rules.
+    // Never re-publish it when this computer shares its own personal summaries.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub private_copy: bool,
 }
 
 /// A label, which sessions wear too, so it's defined with them in codealong-peer.
@@ -356,6 +363,9 @@ pub use crate::model::Label;
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TodoStore {
+    // Written atomically with the list, never part of a board or a team feed.
+    #[serde(default, skip_serializing_if = "sync::Ledger::empty")]
+    pub(crate) sync: sync::Ledger,
     /// In your order.
     #[serde(default)]
     pub todos: Vec<Todo>,
@@ -834,6 +844,7 @@ impl TodoStore {
                 let due = checked_due(todo.due.as_deref())?;
                 let mut seen = HashSet::new();
                 let mut t = Todo {
+                    private_copy: false,
                     id: todo.id.clone(),
                     project: one_line(&todo.project, 200),
                     title: one_line(&todo.title, MAX_TITLE),
@@ -1285,7 +1296,7 @@ mod tests {
     }
 
     fn todo(id: &str) -> Todo {
-        Todo {
+        Todo { private_copy: false,
             id: id.into(),
             project: String::new(),
             title: format!("Todo {id}"),

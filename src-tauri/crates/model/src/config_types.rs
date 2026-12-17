@@ -805,11 +805,15 @@ pub struct DevicesCfg {
     /// machines review the PRs its sessions open.
     #[serde(default)]
     pub automations: AutomationsRank,
+    // Merge personal todo lists between opted-in linked computers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub sync_todos: bool,
 }
 
 impl Default for DevicesCfg {
     fn default() -> Self {
-        DevicesCfg { enabled: false, name: String::new(), tailscale: true, iroh: true, remote_control: false, in_bar: true, sync_dashboards: false, port: default_devices_port(), automations: AutomationsRank::First }
+        DevicesCfg { enabled: false, name: String::new(), tailscale: true, iroh: true, remote_control: false, in_bar: true, sync_todos: false, sync_dashboards: false, port: default_devices_port(), automations: AutomationsRank::First }
     }
 }
 

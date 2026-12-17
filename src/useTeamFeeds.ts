@@ -100,5 +100,6 @@ export function useTeamFeeds(scope: string, names: string[], shown: boolean, cho
   const reload = async (project: string, membership: boolean) => {
     await Promise.all([refresh.current(project), membership && all && index.read()]);
   };
-  return { feeds, joined, session, watchSession, index, onType, reload, stopTyping: () => { typing.current = null; } };
+  const loading = all && !index.error && (!index.counts || joined.some((p) => !feeds.has(p)));
+  return { feeds, joined, loading, session, watchSession, index, onType, reload, stopTyping: () => { typing.current = null; } };
 }

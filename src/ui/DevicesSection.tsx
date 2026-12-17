@@ -105,6 +105,11 @@ export function DevicesPane({ cfg, disabled, onSave, now }: DevicesPaneProps) {
                 {irohWord(view)} Through iroh: devices dial each other by key and connect directly when they can; when they can't, number 0's relays pass the encrypted packets along without reading them.
               </small>
             </label>
+            <label className="ca-field ca-settings-check">
+              <CheckBox checked={!!d.sync_todos} onChange={(on) => set({ sync_todos: on })} />
+              <span>Sync personal todos with my computers</span>
+              <small>Enable on each linked computer to merge personal lists. Edits and deletions sync. Session links, worktrees and files stay here. Turning sync off keeps local copies.</small>
+            </label>
             {(cfg.experimental?.dashboards || d.sync_dashboards) && (
               <label className="ca-field ca-settings-check">
                 <CheckBox checked={!!d.sync_dashboards} onChange={(on) => set({ sync_dashboards: on })} />

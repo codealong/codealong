@@ -1295,7 +1295,7 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Sender<Msg>, msg: Msg
         }
         // This device has no feed to pick up.
         Msg::Have { .. } => return,
-        Msg::Dashboards { .. } | Msg::Replica { .. } | Msg::Pong | Msg::Hello { .. } | Msg::Proof { .. } | Msg::Unknown => return,
+        Msg::PersonalTodos { .. } | Msg::Dashboards { .. } | Msg::Replica { .. } | Msg::Pong | Msg::Hello { .. } | Msg::Proof { .. } | Msg::Unknown => return,
     }
     drop(st);
     inner.changed();
