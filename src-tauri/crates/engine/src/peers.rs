@@ -2058,7 +2058,7 @@ mod tests {
                     "side-ask" => Ok(json!({ "id": "9-1", "key": params["key"], "turns": [{ "question": params["text"], "at": 3 }], "running": true })),
                     "side-past" => Ok(json!([{ "id": "7-1", "key": params["key"], "title": "s2", "startedAt": 1, "lastAt": 2, "turns": [{ "question": "Why?", "answer": "Because it is.", "done": true, "at": 1 }] }])),
                     "session-rename" | "mark-seen" | "session-archive" | "terminal-watch" => Ok(Value::Null),
-                    "terminal-input" => Ok(json!(true)),
+                    "terminal-input" | codealong_peer::api::SESSION_RUN | codealong_peer::api::SESSION_ANSWER => Ok(json!(true)),
                     "session-emblem" => Ok(json!({ "emblem": { "emoji": params["emoji"], "name": "" }, "given": true })),
                     // As a Mac does that knows it, asked to end work under way; else as one from
                     // before it does (and a stop timeout or nested operation error reaches the
