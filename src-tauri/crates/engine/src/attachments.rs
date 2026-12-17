@@ -456,11 +456,30 @@ pub fn expand(text: &str, style: Style) -> String {
 /// image out of a prompt leaves no blank line behind.
 fn strip_images_in(text: &str, images: &Path, files: &Path, style: Style, mut take: impl FnMut(&str, &Path) -> bool) -> String {
     let short = shorten_in(text, images, files);
-    let stripped = replace(&short, |start, end, kind, rest| {
-        if kind != Kind::Image || !take(rest, Path::new(&full_path(images, rest))) {
+    let stripped = strip_images(&short, |rest| take(rest, Path::new(&full_path(images, rest))));
+    expand_in(stripped.trim_matches('\n').trim_end_matches([' ', '\t']), images, files, style)
+}
+
+/// The words of `text` as a harness that takes images by themselves is sent them
+/// (`take_images_in`, `read_images_in`), and so as its record has them: each image reference
+/// taken out, with its line when it's alone on one. Files stay as they are.
+pub fn without_images(text: &str) -> String {
+    strip_images(text, |_| true).trim_matches('\n').trim_end_matches([' ', '\t']).to_string()
+}
+
+/// How many images `text` refers to.
+pub fn images_in(text: &str) -> usize {
+    references(text).iter().filter(|(_, _, kind, _)| *kind == Kind::Image).count()
+}
+
+/// `text` (its kept files by their references) without each image reference `take` accepts, as
+/// `strip_images_in` says.
+fn strip_images(short: &str, mut take: impl FnMut(&str) -> bool) -> String {
+    replace(short, |start, end, kind, rest| {
+        if kind != Kind::Image || !take(rest) {
             return None;
         }
-        let (mut from, mut to) = markdown_span(&short, start, end).unwrap_or((start, end));
+        let (mut from, mut to) = markdown_span(short, start, end).unwrap_or((start, end));
         let line_start = short[..from].rfind('\n').map_or(0, |i| i + 1);
         let line_end = short[to..].find('\n').map_or(short.len(), |i| to + i);
         let blank = |s: &str| s.bytes().all(|b| b == b' ' || b == b'\t');
@@ -477,8 +496,7 @@ fn strip_images_in(text: &str, images: &Path, files: &Path, style: Style, mut ta
             to += 1;
         }
         Some((from, to, String::new()))
-    });
-    expand_in(stripped.trim_matches('\n').trim_end_matches([' ', '\t']), images, files, style)
+    })
 }
 
 /// Takes the kept images out of `text` as full paths (in order, without repeats) and expands any
