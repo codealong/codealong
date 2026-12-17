@@ -88,10 +88,14 @@
       if (reviewWith) check('Review with with its choices', !!reviewWith.items && reviewWith.items.length > 0, JSON.stringify(reviewWith));
       var archive = items.filter(function (it) { return /^(Un)?archive$/i.test(it.text); })[0];
       if (archive && archive.enabled !== false) {
-        var asked = calls('archive_session').length;
+        // Archive ends the session with `cleanUp` (prelude.js `archives`); Unarchive is still
+        // `archive_session`, asked to take it out of the archive.
+        var unarchive = /^unarchive$/i.test(archive.text);
+        var asks = function () { return unarchive ? sent('archive_session').filter(function (a) { return a.archived === false; }) : archives(); };
+        var asked = asks().length;
         pick(archive);
-        await until(function () { return calls('archive_session').length > asked; }, 3000, 'picking ' + archive.text + ' archived nothing').catch(function () {});
-        check('picking ' + archive.text + ' does what its button does', calls('archive_session').length > asked, JSON.stringify(calls('archive_session')));
+        await until(function () { return asks().length > asked; }, 3000, 'picking ' + archive.text + ' archived nothing').catch(function () {});
+        check('picking ' + archive.text + ' does what its button does', asks().length > asked, JSON.stringify(asks()) + ((q('.ca-toast') || {}).textContent ? ', toast: ' + q('.ca-toast').textContent : ''));
       }
       s.style.width = '';
     })

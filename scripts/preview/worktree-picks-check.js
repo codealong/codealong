@@ -114,7 +114,7 @@
       var pins = sent('set_pinned_worktrees');
       var last = pins[pins.length - 1];
       check('⌃⌘P pins all three', !!last && lanes.every(function (id) { return last.ids.indexOf(id) >= 0; }), JSON.stringify(pins));
-      check('⌃⌘A does nothing to worktrees', sent('archive_session').length === 0, JSON.stringify(sent('archive_session')));
+      check('⌃⌘A does nothing to worktrees', archives().length === 0 && sent('archive_session').length === 0, JSON.stringify(archives().concat(sent('archive_session'))));
       keyDown({ key: 'e', code: 'KeyE', metaKey: true });
       return wait(150);
     })
