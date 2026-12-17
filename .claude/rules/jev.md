@@ -51,9 +51,10 @@ and what text of a request's may go to it, is decisions.rs's (module header).
   horizontal` flips first) and resamples before it turns, so each turn is a run of its own;
   `-z` then `-p` in one run scales, then pads around the middle. An image cost about a token per 370 pixels on 1.14 (1568 × 958: 3,934 tokens;
   784 × 479: 1,022; 280 × 280: 214). A quick panel request was about 36,000 tokens before images.
-- curl takes the body on one line of its config (`-K -`), which curl 8.7 caps at 10 MiB
-  (10,485,760 bytes: longer fails as "error encountered when reading a file"), for every
-  provider (decisions.rs `post`).
+- Requests go from the engine itself over connections kept open (decisions.rs `post`, `http`),
+  not through curl, since 2026-12-17: a request on an open connection to Gemini had its first
+  byte in 30 to 40 ms, on a new one in 100 to 160. jev.rs `MAX_BODY` (8 MiB) is from when curl
+  sent them: it took the body on one line of its config (`-K -`), which curl 8.7 caps at 10 MiB.
 - It reads instructions literally and is weak at dates, counting and arithmetic, so times go in
   as words and each question asks one plain thing: `jev.rs` and `route.rs` (module headers). The
   blog post for 1.14 says every model does worse on images than on text, and to ask the simplest
@@ -95,7 +96,7 @@ and what text of a request's may go to it, is decisions.rs's (module header).
   1.00; find 0.98), in 20,112 to 20,324 tokens and 613 to 818 ms (three requests): about 1,000
   tokens more, and no slower that the time could tell.
 - How long an answer takes (2026-12-17, the same made-up quick panel request asked ten times
-  over, curl from this Mac): Gemini Decision 2 took about 200 to 300 ms longer than Jev 1.14 at
+  over, from this Mac): Gemini Decision 2 took about 200 to 300 ms longer than Jev 1.14 at
   every size, and grew less with it (2,700 tokens: p50 520 against Jev's 260; 6,400: 630 against
   310; 14,800: 710 against 600), and from one run to the next its p50 moved from 410 to 760.
   Connecting is the same to both (TLS about 60 ms). The routing log agreed: 720 of Jev's answers,

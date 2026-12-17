@@ -17,8 +17,8 @@
 //! goes to that model or to none (`allowed`).
 //!
 //! Each provider's API key lives in the login keychain (os/secrets.rs) under a service of its
-//! own, never in config.toml or on a command line: curl gets it and the request on stdin, and
-//! saving it hands it over on stdin too. It's read from the keychain once and kept in memory for
+//! own, never in config.toml or on a command line: a request carries it in a header from inside the
+//! process (`post`), and saving it hands it over on stdin. It's read from the keychain once and kept in memory for
 //! a while, since the engine asks often. The provider's usual environment variable works when
 //! the keychain has none, for the command line. A Codex or ChatGPT sign-in isn't an API key: it's
 //! never read.
@@ -27,8 +27,6 @@ mod gemini;
 mod openai;
 mod typesafe;
 
-use std::io::Write;
-use std::process::{Command, Stdio};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -58,7 +56,7 @@ pub trait Adapter: Sync {
     /// The environment variable read for a key when the keychain has none.
     fn key_env(&self) -> &'static str;
     fn endpoint(&self) -> &'static str;
-    /// The headers that carry the key, and any other a request needs (curl config lines' values):
+    /// The headers that carry the key, and any other a request needs, each as `Name: value`:
     /// one with `images` may need its own.
     fn headers(&self, key: &str, images: bool) -> Vec<String>;
     /// The provider's request for `body`, in Jev's shape with its images as assets (jev.rs
@@ -627,18 +625,46 @@ pub fn worker(done: impl Fn(String, std::result::Result<Value, String>) + Send +
 
 /* ---- The request ---- */
 
-/// The curl config for one request: the key (in a header) and the body both go on curl's stdin.
-fn curl_config(a: &dyn Adapter, key: &str, request: &Value, images: bool) -> String {
-    let mut out = format!("url = {}\nrequest = \"POST\"\n", crate::http::quoted(a.endpoint()));
-    for h in a.headers(key, images) {
-        out.push_str(&format!("header = {}\n", crate::http::quoted(&h)));
-    }
-    out.push_str(&format!(
-        "header = \"Content-Type: application/json\"\nheader = \"Accept: application/json\"\nheader = \"User-Agent: codealong/{}\"\ndata-binary = {}\n",
-        crate::APP_VERSION,
-        crate::http::quoted(&request.to_string())
-    ));
-    out
+/// Requests go from a runtime of their own over connections kept open between them, so one
+/// asked soon after another skips connecting: Gemini's first byte came 30 to 40 ms after a
+/// request on a connection already open, and 100 to 160 ms after one on a new connection, most of
+/// that TLS (2026-12-17). HTTP/1.1, so the two copies of a quick panel request (`first_of_two`)
+/// go on connections of their own, as they did when they were measured. The key and the body
+/// never leave the process.
+struct Http {
+    runtime: tokio::runtime::Runtime,
+    client: reqwest::Client,
+}
+
+/// How long a connection is kept with nothing sent on it.
+const KEEP_OPEN: Duration = Duration::from_secs(5 * 60);
+
+/// The runtime and client every request goes through, made with the first.
+fn http() -> Result<&'static Http> {
+    static HTTP: std::sync::OnceLock<std::result::Result<Http, String>> = std::sync::OnceLock::new();
+    HTTP.get_or_init(|| {
+        // reqwest's rustls comes without a crypto provider here, and iroh names its own wherever
+        // it connects: iroh's (ring, with post-quantum key exchange) is the process's, unless
+        // something installed another first.
+        let _ = std::sync::Arc::unwrap_or_clone(iroh::tls::default_provider()).install_default();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("decisions-http")
+            // What it carries is mostly what a person waits on: the quick panel's answer.
+            .on_thread_start(crate::os::system::user_initiated_thread)
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        let client = reqwest::Client::builder()
+            .http1_only()
+            .pool_idle_timeout(KEEP_OPEN)
+            .user_agent(format!("codealong/{}", crate::APP_VERSION))
+            .build()
+            .map_err(|e| e.to_string())?;
+        Ok(Http { runtime, client })
+    })
+    .as_ref()
+    .map_err(|e| anyhow!("Couldn't set up requests to decision models: {e}"))
 }
 
 /// Sends a request: the HTTP status and the reply. Images take longer to send, so they get
@@ -647,26 +673,35 @@ fn post(a: &dyn Adapter, key: &str, request: &Value, images: bool) -> Result<(St
     if key.chars().any(|c| c.is_control() || c == '"' || c == '\\') {
         bail!("The {} API key has characters a key can't have. Paste it again in Settings › Decisions.", a.word());
     }
-    let mut child = Command::new(crate::http::curl())
-        // `-q`, first, as http.rs has it: the key goes to curl as its config, and a `trace` in
-        // ~/.curlrc would write it to a file.
-        .args(["-q", "-sS", "-m", if images { "40" } else { "15" }, "-w", "\n%{http_code}", "-K", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| anyhow!("curl: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(curl_config(a, key, request, images).as_bytes())?;
+    let timeout = Duration::from_secs(if images { 40 } else { 15 });
+    send(a.endpoint(), headers_of(a, key, images), request.to_string(), timeout).map_err(|e| Busy(format!("Couldn't reach {}: {}", a.word(), e.chars().take(160).collect::<String>())).into())
+}
+
+/// The adapter's headers for a request, by name and value.
+fn headers_of(a: &dyn Adapter, key: &str, images: bool) -> Vec<(String, String)> {
+    a.headers(key, images).into_iter().filter_map(|h| h.split_once(": ").map(|(name, value)| (name.to_string(), value.to_string()))).collect()
+}
+
+/// POSTs a JSON body to `url` over a connection kept open (`http`): the status and the reply,
+/// or why there's none.
+fn send(url: &str, headers: Vec<(String, String)>, body: String, timeout: Duration) -> std::result::Result<(String, String), String> {
+    let http = http().map_err(|e| e.to_string())?;
+    let mut request = http.client.post(url).timeout(timeout).header("Content-Type", "application/json").header("Accept", "application/json").body(body);
+    for (name, value) in headers {
+        request = request.header(name, value);
     }
-    let out = child.wait_with_output().map_err(|e| anyhow!("curl: {e}"))?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let (reply, status) = text.rsplit_once('\n').unwrap_or(("", &text));
-    if matches!(status.trim(), "000" | "") {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(Busy(format!("Couldn't reach {}: {}", a.word(), err.trim().trim_start_matches("curl: ").chars().take(160).collect::<String>())).into());
-    }
-    Ok((status.trim().to_string(), reply.to_string()))
+    let (tx, rx) = channel();
+    // Waited for on a channel, not with `block_on`, so it can be asked from any thread, one of
+    // another runtime's too.
+    http.runtime.spawn(async move {
+        let reply = async {
+            let r = request.send().await?;
+            let status = r.status().as_u16().to_string();
+            Ok::<_, reqwest::Error>((status, r.text().await?))
+        };
+        let _ = tx.send(reply.await.map_err(|e| format!("{:#}", anyhow::Error::from(e))));
+    });
+    rx.recv().map_err(|_| "the request ended without a reply".to_string())?
 }
 
 /// Sends a request as two copies at once (`send`, each on a thread of its own) and gives back
@@ -1232,17 +1267,62 @@ mod tests {
     }
 
     #[test]
-    fn the_key_and_body_are_escaped_for_curl() {
-        let a = adapter("typesafe").unwrap();
-        let body = json!({ "state": "say \"hi\"\nback\\slash" });
-        let cfg = curl_config(a, "tsk_123", &body, false);
-        assert!(cfg.contains("header = \"Authorization: Bearer tsk_123\"\n"));
-        assert!(cfg.contains(r#"data-binary = "{\"state\":\"say \\\"hi\\\"\\nback\\\\slash\"}""#), "{cfg}");
-        assert!(cfg.starts_with("url = \"https://api.typesafe.ai/v1/systemone\"\n"));
-        assert!(!cfg.contains("Danger-Zone"));
-        assert!(curl_config(a, "k", &body, true).contains("header = \"TypeSafe-Danger-Zone-Images: true\"\n"));
-        let gemini = curl_config(adapter("gemini").unwrap(), "g_1", &body, true);
-        assert!(gemini.contains("header = \"x-goog-api-key: g_1\"\n") && gemini.starts_with("url = \"https://generativelanguage.googleapis.com/v1beta/decisions\"\n"), "{gemini}");
+    fn each_provider_has_its_key_in_its_own_header() {
+        let header = |p: &str, images: bool| headers_of(adapter(p).unwrap(), "k_1", images);
+        let pair = |n: &str, v: &str| (n.to_string(), v.to_string());
+        assert_eq!(header("typesafe", false), vec![pair("Authorization", "Bearer k_1")]);
+        assert_eq!(header("typesafe", true), vec![pair("Authorization", "Bearer k_1"), pair("TypeSafe-Danger-Zone-Images", "true")]);
+        assert_eq!(header("gemini", true), vec![pair("x-goog-api-key", "k_1")]);
+    }
+
+    #[test]
+    fn requests_go_over_a_connection_kept_open_between_them() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        // A stand-in for a provider: it says each connection it takes, and answers each request
+        // on it with what came: the key's header and the body.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/decisions", listener.local_addr().unwrap());
+        let (took, connections) = channel::<()>();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let _ = took.send(());
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut stream = stream;
+                    loop {
+                        let (mut length, mut key) = (0, String::new());
+                        loop {
+                            let mut line = String::new();
+                            if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                                return;
+                            }
+                            if line == "\r\n" {
+                                break;
+                            }
+                            let (name, value) = line.split_once(':').unwrap_or_default();
+                            match name.to_ascii_lowercase().as_str() {
+                                "content-length" => length = value.trim().parse().unwrap(),
+                                "x-goog-api-key" => key = value.trim().to_string(),
+                                _ => {}
+                            }
+                        }
+                        let mut body = vec![0; length];
+                        reader.read_exact(&mut body).unwrap();
+                        let reply = json!({ "key": key, "body": String::from_utf8(body).unwrap() }).to_string();
+                        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}", reply.len()).unwrap();
+                    }
+                });
+            }
+        });
+        let headers = headers_of(adapter("gemini").unwrap(), "g_1", false);
+        for n in 0..3 {
+            let body = json!({ "n": n }).to_string();
+            let (status, reply) = send(&url, headers.clone(), body.clone(), Duration::from_secs(60)).unwrap();
+            assert_eq!(status, "200");
+            assert_eq!(serde_json::from_str::<Value>(&reply).unwrap(), json!({ "key": "g_1", "body": body }));
+        }
+        assert!(connections.try_recv().is_ok(), "a connection");
+        assert!(connections.try_recv().is_err(), "and only the one: the second and third requests went on it");
     }
 
     #[test]
