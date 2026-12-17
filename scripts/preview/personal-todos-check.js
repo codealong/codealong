@@ -11,6 +11,6 @@
   var next = window.__keptConfig.devices;
   check('private sync is independent of control and dashboard sharing',
     next.remote_control === prior.remote_control && !!next.sync_dashboards === !!prior.sync_dashboards);
-  check('sync describes what stays here', label.textContent.includes('files stay here'));
+  check('sync describes what stays here', label.textContent.includes('files stay here') && label.textContent.includes('deletions made while off'));
   done();
 })().catch(stopped);

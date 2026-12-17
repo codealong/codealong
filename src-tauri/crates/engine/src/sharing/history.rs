@@ -19,6 +19,8 @@ fn hash(v: &impl Serialize) -> String {
 // Old replicas discard unknown fields before checking the signature. Keep the
 // original activity proof valid through them. A second proof binds the parent
 // links to the full snapshot, same author, admission and revision.
+// Retire the flat proof and helpers stamp once the minimum replica
+// protocol requires helper links and v0.53.0 activity has been migrated.
 fn activity_hashes(feed: &ProjectFeed) -> (String, Option<String>) {
     if !feed.worktrees.iter().flat_map(|w| &w.sessions).any(|s| s.parent.is_some()) {
         return (hash(feed), None);

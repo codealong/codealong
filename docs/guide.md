@@ -3216,7 +3216,9 @@ descriptions, project names, labels, dependencies, due dates, snoozes, status, a
 deletions sync. Session and worktree links, pending starts, manual ordering and attachment
 files stay local. Independent edits to different fields merge. Concurrent edits to one field
 resolve by logical version and then computer ID. A deletion survives an offline edit.
-An explicit undo restores the item. Turning sync off keeps the current list here.
+An explicit undo restores the item and its local links. Turning sync off keeps the
+current list here. Edits and deletions made while sync is off apply to your other
+computers when you enable it again.
 
 Team membership alone gives no access to personal lists. Imported items are excluded
 from this computer's optional team summaries. A todo originally published by its own

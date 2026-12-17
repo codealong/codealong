@@ -111,6 +111,11 @@ impl Engine {
         if self.todos.todos.iter().all(|t| t.pending.is_empty()) {
             return false;
         }
+        // The desktop exchange and CLI can both have committed since
+        // this board was composed. Never roll their list or clocks back.
+        let Ok(_lock) = self.lock_todos() else { return false };
+        self.reload_todos();
+        if self.todos_unreadable { return false; }
         let sessions: Vec<todos::SessionRef> = board
             .lanes
             .iter()
@@ -196,6 +201,19 @@ mod tests {
         e.change_todos(edit("New"), Some(todos::Expected::Version(at))).unwrap();
         assert_eq!(e.todos.todos[0].title, "New");
         assert_eq!(said(&e), None);
+        // A start expires while a newer list is waiting for its watcher
+        // event. Resolving it has to keep the other writer's changes.
+        e.todos.todos[0].pending.push(todos::PendingStart {
+            lane: "lane".into(), harness: "app".into(), account: "account".into(), at: 1,
+        });
+        e.save_todos();
+        let mut newer = e.todos.clone();
+        newer.todos[0].title = "From another computer".into();
+        todos::save(&newer).unwrap();
+        assert!(e.link_pending(&Board::default()));
+        let (saved, _) = todos::load().unwrap();
+        assert_eq!(saved.todos[0].title, "From another computer");
+        assert!(saved.todos[0].pending.is_empty());
         std::fs::write(home().join("ran"), "").unwrap();
     }
 }
