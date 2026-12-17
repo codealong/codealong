@@ -328,11 +328,11 @@ function mergedPill(deploy: PrDeploy | undefined): PrPill {
     case 'waiting':
       return merged('merged', null, 'Merged', `Merged, and not deployed to ${to} yet`);
     case 'deploying':
-      return merged('plain', 'circle-dashed', 'Deploying', `Merged, and deploying to ${to}${said}`);
+      return merged('merged', 'circle-dashed', 'Deploying', `Merged, and deploying to ${to}${said}`);
     case 'failed':
       return merged('alert', 'x', 'Deploy failed', `Merged, but the deploy to ${to} failed${said}`);
     case 'deployed':
-      return merged('pass', 'check', 'Deployed', `Merged, and deployed to ${to}${deploy.at ? ` ${absolute(deploy.at)}` : ''}`);
+      return merged('merged', 'check', 'Deployed', `Merged, and deployed to ${to}${deploy.at ? ` ${absolute(deploy.at)}` : ''}`);
   }
 }
 
@@ -370,10 +370,9 @@ export function chipWord(pr: PrFacts): string {
   return first.text;
 }
 
-/** What a PR's chip is colored by (chips.css `.ca-pr--*`): its state, or once it's merged, a
- *  deploy that went live (green) or failed (red), as its pill is (`mergedPill`). */
+/** What a PR's chip is colored by (chips.css `.ca-pr--*`): its state, staying purple once merged
+ *  and going red only when a deploy fails, as its pill does (`mergedPill`). */
 export function chipShade(pr: Pick<PrFacts, 'state' | 'deploy'>): string {
-  if (pr.state === 'merged' && pr.deploy?.state === 'deployed') return 'deployed';
   if (pr.state === 'merged' && pr.deploy?.state === 'failed') return 'deploy-failed';
   return pr.state;
 }

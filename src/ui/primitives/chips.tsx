@@ -7,7 +7,7 @@ import { deviceLabel } from '../../devices';
 import { middleTruncate } from '../../format';
 import { HARNESS_WORD, sessionPlace } from '../../harness';
 import { archivedShows, branchLabel } from '../../lanes';
-import { chipShade, chipWord, reviewMark } from '../../prStatus';
+import { chipShade, chipWord, prPills, reviewMark } from '../../prStatus';
 import { repoChipParts, worktreeChipParts } from '../../rowSignal';
 import type { GitInfo, Lane, Pr, PrItem, Session } from '../../types';
 import { ProjectIcon, ProjectPrefix, ProjectShown, useProjectAvatar } from '../ProjectSaid';
@@ -276,6 +276,7 @@ export function PrChip({ pr: given, compact = false, titled = true, onMenu, onSh
   const pr = deploy ? { ...given, deploy } : given;
   const c = pr.checks;
   const open = pr.state !== 'merged' && pr.state !== 'closed';
+  const deployed = pr.state === 'merged' && pr.deploy?.state === 'deployed';
   const word = chipWord(pr);
   const title = `#${pr.number} ${word}: ${pr.title}`;
   const twice = onShow && onOpen ? { run: onOpen, does: 'open it on GitHub' } : undefined;
@@ -317,6 +318,11 @@ export function PrChip({ pr: given, compact = false, titled = true, onMenu, onSh
         <span className="ca-checks is-pass" title={`${c.passed} passed`}>
           <Icon name="check" size={11} stroke={2.25} />
           {c.passed}
+        </span>
+      )}
+      {deployed && (
+        <span className="ca-checks" title={prPills(pr)[0].title}>
+          <Icon name="check" size={11} stroke={2.25} />
         </span>
       )}
     </Chip>

@@ -224,16 +224,20 @@ describe('the named chips', () => {
     const shows = /^<button type="button" class="ca-pr ca-pr--button ca-pr--open" title="#12 Open: Add it\. Click to show it in the main window, double-click to open it on GitHub\.">/;
     expect(prChip({ onShow: () => {}, onOpen: () => {} })).toMatch(shows);
     expect(prChip({ onShow: () => {}, onOpen: () => {}, inRow: true })).toMatch(shows);
-    // A merged one is green once deployed and red when its deploy failed, its word saying which.
+    // A merged one stays purple (with a check once deployed) and goes red only when a deploy fails.
     const merged = (deploy: PrDeploy) => renderToStaticMarkup(createElement(PrChip, { pr: { ...fx.pr({ number: 12, title: 'Add it', state: 'merged' }), deploy } }));
-    expect(merged({ state: 'deployed', environment: 'production' })).toMatch(/^<span class="ca-pr ca-pr--deployed" title="#12 Deployed: Add it">/);
+    const live = merged({ state: 'deployed', environment: 'production' });
+    expect(live).toMatch(/^<span class="ca-pr ca-pr--merged" title="#12 Deployed: Add it">/);
+    expect(live).toContain('<span class="ca-checks" title="Merged, and deployed to production">');
+    expect(merged({ state: 'waiting', environment: 'production' })).not.toContain('ca-checks');
     expect(merged({ state: 'failed', environment: 'production' })).toMatch(/^<span class="ca-pr ca-pr--deploy-failed" title="#12 Deploy failed: Add it">/);
     expect(merged({ state: 'deploying', environment: 'production' })).toMatch(/^<span class="ca-pr ca-pr--merged" title="#12 Deploying: Add it">/);
     // A worktree's own record of its PR knows nothing of its deploy: the board's PRs say it.
     const own = fx.pr({ number: 12, title: 'Add it', state: 'merged', url: 'https://github.com/Acme/App/pull/12' });
     const board = new Map([['https://github.com/acme/app/pull/12', fx.prItem({ number: 12, state: 'merged', deploy: { state: 'deployed', environment: 'production' } })]]);
     const inBoard = renderToStaticMarkup(createElement(BoardPrs.Provider, { value: board }, createElement(PrChip, { pr: own, compact: true })));
-    expect(inBoard).toMatch(/^<span class="ca-pr ca-pr--deployed" title="#12 Deployed: Add it">/);
+    expect(inBoard).toMatch(/^<span class="ca-pr ca-pr--merged" title="#12 Deployed: Add it">/);
+    expect(inBoard).toContain('<span class="ca-checks" title="Merged, and deployed to production">');
   });
 
   it('marks its review after its number, where its state isn’t in words', () => {
