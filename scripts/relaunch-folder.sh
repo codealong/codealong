@@ -23,6 +23,9 @@ commit="${2:?the commit to build}"
 [ -d "$target" ]
 dir="$target/.relaunch"
 objects="$(git rev-parse --path-format=absolute --git-common-dir)/objects"
+# What's below is the folder's git. Variables of git's (set under a hook, say) name the caller's
+# repository, and a checkout there would move its HEAD and write its index.
+unset $(git rev-parse --local-env-vars)
 fresh() {
   rm -rf "$dir"
   git init -q "$dir" >&2

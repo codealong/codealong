@@ -128,12 +128,25 @@ test('relaunch-folder.sh checks the commit out in one hidden folder, writing onl
     expect(readFileSync(join(dir, 'b.txt'), 'utf8')).toBe('b');
     expect(installs()).toHaveLength(2);
 
+    // Under a hook, git's variables name the caller's repository: the checkout is still the
+    // folder's, and the caller's HEAD and index stay as they were.
+    const gitDir = git(worktree, 'rev-parse', '--absolute-git-dir');
+    const caller = { GIT_DIR: gitDir, GIT_WORK_TREE: worktree, GIT_INDEX_FILE: join(gitDir, 'index') };
+    const hooked = spawnSync('bash', ['scripts/relaunch-folder.sh', target, second], { cwd: worktree, env: { ...runEnv, ...caller }, encoding: 'utf8' });
+    expect(hooked.status, hooked.stderr).toBe(0);
+    expect(git(dir, 'rev-parse', 'HEAD')).toBe(second);
+    expect(git(worktree, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('topic');
+    expect(git(worktree, 'status', '--porcelain')).toBe('');
+    expect(installs()).toHaveLength(3);
+    ready(third);
+    expect(installs()).toHaveLength(4);
+
     // A folder reading another repository's objects is made again.
     writeFileSync(join(dir, '.git', 'objects', 'info', 'alternates'), '/nowhere/objects\n');
     expect(ready(third)).toBe(`${dir}\n`);
     expect(git(dir, 'rev-parse', 'HEAD')).toBe(third);
     expect(readFileSync(join(dir, '.git', 'objects', 'info', 'alternates'), 'utf8')).toBe(`${join(main, '.git', 'objects')}\n`);
-    expect(installs()).toHaveLength(3);
+    expect(installs()).toHaveLength(5);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
