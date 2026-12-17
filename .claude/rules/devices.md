@@ -71,8 +71,11 @@ A Mac takes typing into its terminals, opening, sizing, reading and closing them
 them: the command is turned down by each request's `command` gate before `device-ask` or
 `elsewhere`, and `elsewhere` sends `TYPED` only for `From::Here`. A Mac from before that would
 pass on an unknown request from its command, so the gate stays on the receiving side. The viewing
-Mac keeps which session a remote terminal is under from the last listing, relays its frames to
-the windows under `@short:id` and keeps a whole screen for a second window (remote_terminals.rs).
+Mac keeps which session a remote terminal is under from the last listing (a terminal keeps its id
+as it moves to another session there), relays its frames to the windows under `@short:id` and
+keeps a whole screen for a second window (remote_terminals.rs). Its windows show the drawer only
+for a Mac with remote control on (terminals.ts `theirsShown`): watching alone is a Read there, but
+a drawer sizes and focuses what it shows, which that Mac would refuse.
 
 ## Moving a bot
 
