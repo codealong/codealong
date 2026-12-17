@@ -7,6 +7,7 @@
 
 import { mergeBox } from './api';
 import { METHOD } from './merge';
+import { boundedSet } from './ui/replyWays';
 import type { AskMerge, MergeBox } from './types';
 
 /** A commit's id as the card shows it. */
@@ -50,18 +51,21 @@ export function pickedMerge(m: Pick<AskMerge, 'option'> | null | undefined, pick
   return !!m && !!picked?.includes(m.option);
 }
 
-/** How long a box read for a card serves the next card of the same PR: the notch, the waiting
- *  window and the main window each show the ask, and GitHub needn't be asked three times. */
+/** How long a box read for a card serves the next card of the same ask: the notch, the waiting
+ *  window and the main window each show it, and GitHub needn't be asked three times. */
 const FRESH_MS = 60_000;
+/** The reads kept, the latest few: one a window shows again a minute on is read again anyway. */
+const KEPT = 32;
 const read = new Map<string, { at: number; box: Promise<MergeBox> }>();
 
-/** The PR's merge box, read once a minute at most for every card that shows it. */
-export function mergeBoxSoon(repo: string, number: number, now = Date.now()): Promise<MergeBox> {
-  const key = `${repo}#${number}`;
+/** The PR's merge box, read once a minute at most for every card of an ask that merges it at
+ *  `head`: an ask at another head is another card, read for itself. */
+export function mergeBoxSoon(repo: string, number: number, head: string, now = Date.now()): Promise<MergeBox> {
+  const key = `${repo}#${number}@${head}`;
   const kept = read.get(key);
   if (kept && now - kept.at < FRESH_MS) return kept.box;
   const box = mergeBox(repo, number);
-  read.set(key, { at: now, box });
+  boundedSet(read, key, { at: now, box }, KEPT);
   // A read that failed isn't kept: the next card asks again.
   box.catch(() => read.delete(key));
   return box;

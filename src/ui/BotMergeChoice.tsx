@@ -36,7 +36,7 @@ export function BotMergeChoice({ merge, busy, merging, note, done, compact = fal
   const [stale, setStale] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    mergeBoxSoon(merge.repo, merge.number).then(
+    mergeBoxSoon(merge.repo, merge.number, merge.head).then(
       (box) => live && setStale(staleOf(merge, box)),
       // Not reading it leaves the button: the click asks GitHub again, and says why it won't.
       () => {},

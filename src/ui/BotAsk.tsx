@@ -384,7 +384,8 @@ function PastBotAsk({ row, now }: { row: Extract<BotRow, { kind: 'ask' }>; now: 
   const age = now > 0 ? agoPhrase(ask.at, now) : '';
   const dismissed = status === 'dismissed';
   const superseded = status === 'superseded';
-  // Answered by its merge's own click: what came of it, as the engine kept it under your answer.
+  // Answered by its merge's own click: what came of it is the engine's line kept as your answer
+  // (bots/merge.rs `kept`), shown opened.
   const merged = status === 'answered' && pickedMerge(ask.merge, Object.values(answers ?? {}).flat());
   const said = dismissed ? 'Dismissed' : 'Asked you';
   return (
@@ -398,7 +399,7 @@ function PastBotAsk({ row, now }: { row: Extract<BotRow, { kind: 'ask' }>; now: 
         {merged && (
           <span className="ca-botask-past-status is-merged">
             <Icon name="merge" size={12} />
-            {row.answered || 'Merged'}
+            {ask.merge?.queue ? 'Queued' : 'Merged'}
           </span>
         )}
         {age && (
@@ -414,6 +415,7 @@ function PastBotAsk({ row, now }: { row: Extract<BotRow, { kind: 'ask' }>; now: 
           <AskAbout about={ask.about} compact={false} />
           <QuestionList questions={qs} answers={answers} />
           {dismissed && dismissReason?.trim() && <p className="ca-botask-done">{dismissReason.trim()}</p>}
+          {merged && row.answered?.trim() && <p className="ca-botask-done">{row.answered.trim()}</p>}
           {superseded && <p className="ca-botask-done">It asked again since: the newer question takes your answer.</p>}
         </div>
       )}

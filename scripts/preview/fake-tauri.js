@@ -907,7 +907,7 @@ function withBots(out, opts) {
     window.__BOT_SAID__.push(mergeAsk);
     var secBot = out.bots.filter(function (b) { return b.id === 'b-sec'; })[0];
     if (opts.merging === 'answered') {
-      window.__BOT_SAID__.push({ kind: 'you', at: now - 2 * min, replyTo: 'ask-merge', text: 'Merged #61 as 9f8e7d6.', answers: { [mergeQ]: ['Merge now'] } });
+      window.__BOT_SAID__.push({ kind: 'you', at: now - 2 * min, replyTo: 'ask-merge', text: 'Codealong merged northwind/api#61 (“Rotate the staging API keys”) at 4c1d9e2 under your user’s GitHub sign-in: merge commit 9f8e7d6.', answers: { [mergeQ]: ['Merge now'] } });
       secBot.asks = [];
     } else {
       secBot.asks = [{ id: mergeAsk.id, at: mergeAsk.at, title: mergeAsk.title, text: mergeAsk.text, about: mergeAsk.about, questions: mergeAsk.questions, merge: merge }];

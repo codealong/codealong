@@ -286,11 +286,17 @@ fn your_click_merges_once_and_the_bot_and_the_prs_session_hear_of_it() {
     // Your answer is kept, the ask closed, and nothing is left to follow.
     assert!(open(&dir).is_empty() && pending(&dir).is_empty());
     let yours = voice::read_in(&dir, "b-1").pop().unwrap();
-    assert_eq!((yours.kind, yours.reply_to.as_deref(), yours.text.as_str()), (voice::Kind::You, Some(id.as_str()), "Merged #12 as 9f8e7d6."));
+    let line = "Codealong merged northwind/web#12 (“Add teams”) at 1a2b3c4 under your user's GitHub sign-in: merge commit 9f8e7d6.";
+    assert_eq!((yours.kind, yours.reply_to.as_deref(), yours.text.as_str()), (voice::Kind::You, Some(id.as_str()), line));
     assert_eq!(yours.answers.get("Merge #12 now?"), Some(&vec!["Merge now".to_string()]));
     let to_bot = fired(&dir).pop().unwrap();
     assert!(to_bot.by_hand && !to_bot.codealong);
-    assert_eq!(to_bot.text, format!("Your user answered your question “Merge #12 now?” ({id}):\n\nMerge now\n\nCodealong merged northwind/web#12 (“Add teams”) at 1a2b3c4 under your user's GitHub sign-in: merge commit 9f8e7d6."));
+    assert_eq!(to_bot.text, format!("Your user answered your question “Merge #12 now?” ({id}):\n\nMerge now\n\n{line}"));
+    // A bot an agent made is sent it as Codealong's: its reply is still yours, found by what's kept
+    // as your answer among the paragraphs of the prompt.
+    let items = vec![crate::transcript::item(yours.at + 1_000, "codealong", &to_bot.text), crate::transcript::item(yours.at + 2_000, "agent", "Noted: #12 is in.")];
+    let turn = voice::closing(&items, &[(yours.at, yours.text.clone())], &[], BOT_SESSION, 3, false);
+    assert_eq!((turn[0].kind, turn[0].heard), (voice::Kind::Reply, Some(yours.at)), "{turn:?}");
     let told = stand.told.borrow();
     assert_eq!(told.len(), 1);
     assert_eq!(told[0].0, PRIMARY);
@@ -330,6 +336,37 @@ fn a_refusal_merges_nothing_says_why_and_leaves_the_ask_open() {
     let stand = Stand::new(vec![ready()], Err("Couldn't merge #12: Head branch was modified. Review and try the merge again.".into()));
     assert_eq!(stand.pick(&dir, &id, HEAD, PRIMARY).unwrap_err(), "GitHub refused it: Head branch was modified. Review and try the merge again. Nothing was merged.");
     assert_eq!((open(&dir).len(), stand.acted.borrow().len()), (1, 1));
+}
+
+#[test]
+fn a_merge_whose_outcome_isnt_known_yet_says_so_and_the_next_look_settles_it() {
+    let timed_out = || Err("Couldn't merge #12: gh timed out after 60s".to_string());
+    let merged = MergeBox { state: "MERGED".into(), merged_by: Some("me".into()), ..ready() };
+    // `gh` gave up waiting, and GitHub's box still says open: neither merged nor refused, so nobody
+    // is told either, the ask stays open, and the note stays for the next look.
+    let (dir, id) = asking("unknown", ready());
+    let stand = Stand::new(vec![ready(), ready()], timed_out());
+    let why = stand.pick(&dir, &id, HEAD, PRIMARY).unwrap_err();
+    assert!(why.starts_with("Couldn't tell yet whether GitHub merged #12 (gh timed out after 60s)"), "{why}");
+    assert_eq!((open(&dir).len(), pending(&dir).len(), pending(&dir)[0].answered), (1, 1, false));
+    assert!(fired(&dir).is_empty() && stand.told.borrow().is_empty());
+    // The next look finds it merged, and keeps it as yours.
+    Stand::new(vec![merged.clone()], Ok(Acted::default())).follow(&dir);
+    assert!(open(&dir).is_empty() && pending(&dir).is_empty());
+    assert!(fired(&dir).pop().unwrap().text.ends_with("northwind/web#12 has merged, by me."));
+
+    // Gave up waiting, and the box says merged: it's merged.
+    let (dir, id) = asking("unknown-merged", ready());
+    let picked = Stand::new(vec![ready(), merged.clone()], timed_out()).pick(&dir, &id, HEAD, PRIMARY).unwrap();
+    assert!(picked.merged && open(&dir).is_empty() && pending(&dir).is_empty(), "{picked:?}");
+
+    // GitHub took it without saying it merged: the box says which.
+    let (dir, id) = asking("untold", ready());
+    let picked = Stand::new(vec![ready(), merged], Ok(Acted { merged: false, commit: None, note: None })).pick(&dir, &id, HEAD, PRIMARY).unwrap();
+    assert_eq!(picked.message, "Merged #12.");
+    let (dir, id) = asking("untold-open", ready());
+    let why = Stand::new(vec![ready(), ready()], Ok(Acted::default())).pick(&dir, &id, HEAD, PRIMARY).unwrap_err();
+    assert!(why.contains("GitHub took it without saying it merged") && pending(&dir).len() == 1 && open(&dir).len() == 1, "{why}");
 }
 
 #[test]
