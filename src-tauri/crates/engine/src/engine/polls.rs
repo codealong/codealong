@@ -158,6 +158,22 @@ impl Engine {
         });
     }
 
+    /// A read of the starts' terminals is over (`read_screens`). A start whose process ended
+    /// without making its session (starting.rs `ended`) is forgotten, as Stop forgets one
+    /// (`origins::forget_start`): nothing will make its session now, and its line would say it
+    /// waits in its terminal until the day's wait for one is up (origins.rs `PROMPTED_MS`).
+    pub(super) fn on_screens(&mut self, found: Option<Vec<crate::starting::Found>>) {
+        let ended: Vec<i64> = found.iter().flatten().filter(|f| f.ended).map(|f| f.at).collect();
+        let mut changed = self.screens.on_read(found);
+        for at in ended {
+            match origins::forget_start(at) {
+                Ok(()) => changed = true,
+                Err(e) => eprintln!("Couldn't stop waiting for a start whose process ended: {e:#}"),
+            }
+        }
+        self.dirty_if(changed, "screens");
+    }
+
     /// The team files due to be read now (`TeamFiles::due`), marked under way.
     pub(super) fn team_file_asks(&mut self) -> Vec<teamfile::Ask> {
         let repos: Vec<teamfile::Repo> = self

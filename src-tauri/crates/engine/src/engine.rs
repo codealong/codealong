@@ -1310,10 +1310,7 @@ impl Engine {
                     self.mcp.reread(&name);
                     self.read_mcp();
                 }
-                Ok(Msg::Screens(found)) => {
-                    let changed = self.screens.on_read(found);
-                    self.dirty_if(changed, "screens");
-                }
+                Ok(Msg::Screens(found)) => self.on_screens(found),
                 Ok(Msg::StartAnswered(at)) => self.screens.again(at),
                 Ok(Msg::EmblemDrawn(key, drawn)) => self.on_emblem_drawn(&key, drawn),
                 Ok(Msg::BotFace(id, face)) => self.on_bot_face(&id, face),
