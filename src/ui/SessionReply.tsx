@@ -26,7 +26,7 @@ import { COMMANDS, commandWords, slashCommand, slashMatches } from '../slash';
 import { usePromptMentions } from './ProjectTeam';
 import { completed, matching, mentionsIn, sessionSkills, skillNamed, typedAt, writtenFor } from '../skills';
 import { rememberResumed, resumeChoice, resumedIn, resumeIn, withResumePlace, type ResumePicks } from '../start';
-import { switchPlacesFor } from '../switchPlace';
+import { switchPlacesFor, type PlaceSwitch } from '../switchPlace';
 import { accountOf, useDeviceStartAccounts } from '../startAccounts';
 import { useSessionSkills } from '../useSkills';
 import { mergeAttachments, splitAttachments, withAttachments } from '../todos';
@@ -154,6 +154,35 @@ interface BoxSays {
 /** Stop control shared by a session's composer and its open side conversation: tracks `stopping`
  *  (with `STOP_WAIT_MS` timeout), double-Escape arming (`STOP_AGAIN_MS`), and the window-wide `⌘.`
  *  chord. Stopping a side conversation drains and returns any queued questions to its draft box. */
+/** Moving where a running or hosted session runs, from its box's place chip (switchPlace.ts):
+ *  at once; while it's busy, once it's free, to the place picked, or with where it runs picked
+ *  again, staying there; and with Move now (`now`), to that place at once, stopped first. Which
+ *  place it's moving to while that's asked, for the box's note. */
+function usePlaceMove(s: Session, placeSwitch: PlaceSwitch | null, setNote: (n: Note | null) => void, onFailed?: (why: string) => void) {
+  const [movingPlace, setMovingPlace] = useState<string | null>(null);
+  const movePlace = (to: StartPlace, now = false) => {
+    if (movingPlace || !placeSwitch || (to === placeSwitch.current && !placeSwitch.moving)) return;
+    const key = s.key;
+    const target = placeSwitch.places.find((p) => p.place === to)?.label ?? to;
+    const later = !now && (!!placeSwitch.busy || to === placeSwitch.current);
+    setMovingPlace(target);
+    setNote(null);
+    (later ? moveSessionWhenFree(key, to) : switchSessionPlace(key, to, now))
+      .then(
+        (sent) => {
+          if (to !== placeSwitch.current) rememberResumed(s.account, to);
+          land(key, { text: sent.message, error: false });
+        },
+        (e: unknown) => {
+          const why = errorText(e);
+          if (!land(key, { text: why, error: true })) onFailed?.(why);
+        },
+      )
+      .finally(() => setMovingPlace(null));
+  };
+  return { movingPlace, movePlace };
+}
+
 function useStopControl(s: Session, aside: boolean, setNote: (n: Note | null) => void) {
   const sideRun = useSideRunning(s.key);
   const canStop = aside ? sideRun.running : stoppable(s);
@@ -282,29 +311,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
   const resumeWhere = resumeHow && { place: resumeHow.place, behind: !!resumePlace?.behind };
   const place = boxPlace(s, terminal, way, resumeHow && resumePlace ? { place: resumeHow.place, label: resumePlace.label } : null);
   const placeSwitch = !resuming ? switchPlacesFor(s, account, way) : null;
-  const [movingPlace, setMovingPlace] = useState<string | null>(null);
-  // Busy, it moves once it's free, to the place picked, or stays where it runs, picked again;
-  // Move now (`now`) moves it to that place at once, stopping it first.
-  const movePlace = (to: StartPlace, now = false) => {
-    if (movingPlace || !placeSwitch || (to === placeSwitch.current && !placeSwitch.moving)) return;
-    const key = s.key;
-    const target = placeSwitch.places.find((p) => p.place === to)?.label ?? to;
-    const later = !now && (!!placeSwitch.busy || to === placeSwitch.current);
-    setMovingPlace(target);
-    setNote(null);
-    (later ? moveSessionWhenFree(key, to) : switchSessionPlace(key, to, now))
-      .then(
-        (sent) => {
-          if (to !== placeSwitch.current) rememberResumed(s.account, to);
-          land(key, { text: sent.message, error: false });
-        },
-        (e: unknown) => {
-          const why = errorText(e);
-          if (!land(key, { text: why, error: true })) onFailed?.(why);
-        },
-      )
-      .finally(() => setMovingPlace(null));
-  };
+  const { movingPlace, movePlace } = usePlaceMove(s, placeSwitch, setNote, onFailed);
   // A running one says what model and effort it's on, beside Send, and where Codealong can switch
   // them (SessionAgent.tsx): one it runs (loaded or unloaded, since acp::switch picks it up
   // again), or one whose terminal or background job's box it types into, by its harness's
