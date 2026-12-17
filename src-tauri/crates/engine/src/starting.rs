@@ -19,7 +19,11 @@
 //! you for it (`overlay`), and its line offers what the screen offers (`choices`), picked as you'd
 //! pick it there (`answer`), shows its tab (engine/open.rs `open_with`), or stops it, closing its tab
 //! and forgetting the start (`stop`). A start no session asked for (yours), or whose session is
-//! taking a turn, has its notice (origins.rs `stuck_notices`). Codex
+//! taking a turn, has its notice (origins.rs `stuck_notices`). One whose process, found by its
+//! prompt, has ended since without making its session is forgotten as a stop forgets it
+//! (`ended`): its tab was closed, or its harness quit or was stopped, and nothing will make its
+//! session now. Codealong can't see Ghostty's tabs, and the line of a Codex helper that the agent
+//! that started it had stopped said it waited in Ghostty for 49 minutes (2026-12-16). Codex
 //! asks about a repo's untrusted hooks at every start there, and its prompt goes on once that's
 //! answered (0.162.1, 2026-11-15), so an answer from Codealong is all a stuck helper needs.
 
@@ -293,12 +297,15 @@ pub struct Ask {
     pub at: i64,
     pub lane: String,
     pub opens: Option<String>,
+    /// Its harness's process as the last read found it, where that read was sure of it
+    /// (`Found::pid`): one no longer listed running its prompt has ended (`ended`).
+    pub pid: Option<u32>,
 }
 
 impl Ask {
     /// A start waiting for its session, as its terminal is looked for (`process_of`).
     pub fn of(p: &Pending) -> Ask {
-        Ask { at: p.at, lane: p.lane.clone(), opens: p.opens.clone() }
+        Ask { at: p.at, lane: p.lane.clone(), opens: p.opens.clone(), pid: None }
     }
 }
 
@@ -317,7 +324,7 @@ impl Screens {
             let read = self.read.entry(p.at).or_insert(Read { asked: None, screen: None, pid: None });
             if read.asked.is_none_or(|asked| now - asked >= READ_EVERY_MS) {
                 read.asked = Some(now);
-                asks.push(Ask::of(p));
+                asks.push(Ask { pid: read.pid, ..Ask::of(p) });
             }
         }
         self.inflight = !asks.is_empty();
@@ -366,6 +373,8 @@ pub struct Found {
     pub at: i64,
     pub pid: Option<u32>,
     pub screen: Option<String>,
+    /// The process its last read was sure of has ended without making its session (`ended`).
+    pub ended: bool,
 }
 
 /// Reads each start's terminal, its harness's process found among those `listed`: the foot of
@@ -373,15 +382,28 @@ pub struct Found {
 /// isn't found; and the process, where it's sure to be the start's own (`process_of`), so that
 /// what's done to it is done to that start: among `waiting`, every start still waiting in a
 /// terminal, none other could claim it. A read that fails says nothing more than one that can't
-/// be made: the notice goes on guessing, as it did before reads.
+/// be made: the notice goes on guessing, as it did before reads. One whose process has ended
+/// since the last read says so (`ended`), and nothing else.
 pub fn read(asks: &[Ask], waiting: &[Ask], listed: &[PsLine]) -> Vec<Found> {
     asks.iter()
         .map(|a| {
+            if ended(a, listed) {
+                return Found { at: a.at, pid: None, screen: None, ended: true };
+            }
             let found = process_of(a, waiting, listed, crate::procs::proc_start_ms, crate::procs::cwd_of);
             let screen = found.and_then(|(pid, _)| crate::launch::screen_of(pid, Path::new(&a.lane)).ok().flatten()).and_then(|text| foot(&text));
-            Found { at: a.at, pid: found.filter(|(_, named)| *named).map(|(pid, _)| pid), screen }
+            Found { at: a.at, pid: found.filter(|(_, named)| *named).map(|(pid, _)| pid), screen, ended: false }
         })
         .collect()
+}
+
+/// Whether the process a start's last read was sure of (`Ask::pid`) has ended without making
+/// its session: `listed` has nothing by its number that still runs the start's prompt
+/// (`runs_it`). Its session would have taken the start off the list of those waiting, and so
+/// off the reads, had it made one. A start whose process was never sure to be its own says
+/// nothing, nor does a listing that fell over (none).
+fn ended(ask: &Ask, listed: &[PsLine]) -> bool {
+    !listed.is_empty() && ask.pid.is_some_and(|pid| !listed.iter().any(|l| l.pid == pid && runs_it(&l.command, ask.opens.as_deref())))
 }
 
 /// The process of the harness a start runs in its terminal, among the processes on a terminal
@@ -491,7 +513,7 @@ mod tests {
 
     /// What a read found of a start sitting on Codex's hooks review, its process 42.
     fn hooks(at: i64) -> Found {
-        Found { at, pid: Some(42), screen: foot(HOOKS) }
+        Found { at, pid: Some(42), screen: foot(HOOKS), ended: false }
     }
 
     fn pending(from: &str, at: i64) -> Pending {
@@ -522,7 +544,7 @@ mod tests {
 
     #[test]
     fn a_starts_harness_is_found_by_its_prompt_else_alone_in_its_worktree() {
-        let ask = Ask { at: AT, lane: "/r/app".into(), opens: Some("Draft the release notes for northwind from the merged PRs, with a deadline of the 24th and …".into()) };
+        let ask = Ask { at: AT, lane: "/r/app".into(), opens: Some("Draft the release notes for northwind from the merged PRs, with a deadline of the 24th and …".into()), pid: None };
         let began = |pid: u32| Some(match pid {
             1 => AT - 3_600_000,
             _ => AT + 1_500 + pid as i64,
@@ -582,7 +604,7 @@ mod tests {
         // Not in its first minute.
         assert!(screens.due(&[start.clone()], AT + 30_000).is_empty());
         let asks = screens.due(&[start.clone()], AT + READ_AFTER_MS);
-        assert_eq!(asks, [Ask { at: AT, lane: "/r/app".into(), opens: start.opens.clone() }]);
+        assert_eq!(asks, [Ask { at: AT, lane: "/r/app".into(), opens: start.opens.clone(), pid: None }]);
         // Not again while that read is on its way, nor soon after it.
         assert!(screens.due(&[start.clone()], AT + READ_AFTER_MS + 1_000).is_empty());
         assert!(screens.on_read(Some(vec![hooks(AT)])));
@@ -605,6 +627,34 @@ mod tests {
         assert!(fresh.due(&[Pending { terminal: false, ..start.clone() }, Pending { opens: None, ..start.clone() }], AT + READ_AFTER_MS).is_empty());
         assert!(screens.due(&[], AT + READ_AFTER_MS + 3 * READ_EVERY_MS).is_empty());
         assert_eq!(screens.screen(AT), None);
+    }
+
+    #[test]
+    fn a_start_whose_process_ended_without_its_session_says_so() {
+        let start = pending("claude:claude:boss", AT);
+        let mut screens = Screens::default();
+        // Its first read has no process to ask after; the next asks after the one it found.
+        assert_eq!(screens.due(&[start.clone()], AT + READ_AFTER_MS)[0].pid, None);
+        screens.on_read(Some(vec![hooks(AT)]));
+        let ask = screens.due(&[start.clone()], AT + READ_AFTER_MS + READ_EVERY_MS).remove(0);
+        assert_eq!(ask.pid, Some(42));
+        let codex = ps(42, "ttys040", "codex -c check_for_update_on_startup=false -- Draft the release notes for northwind from the merged PRs");
+        let shell = ps(41, "ttys040", "-/bin/zsh");
+        assert!(!ended(&ask, &[shell.clone(), codex]));
+        // Gone with its tab's shell left (the agent that started it stopped it, 2026-12-16), or
+        // its number another program's by now.
+        assert!(ended(&ask, &[shell.clone()]));
+        assert!(ended(&ask, &[shell.clone(), ps(42, "??", "/usr/libexec/trustd")]));
+        // A listing that fell over says nothing, nor does a start whose process was never sure to
+        // be its own.
+        assert!(!ended(&ask, &[]));
+        assert!(!ended(&Ask { pid: None, ..ask.clone() }, &[shell.clone()]));
+        // Its read says only that, and the next asks after no process.
+        let found = read(&[ask.clone()], &[ask], &[shell]);
+        assert_eq!(found, [Found { at: AT, pid: None, screen: None, ended: true }]);
+        assert!(screens.on_read(Some(found)));
+        assert_eq!(screens.pid(AT), None);
+        assert_eq!(screens.due(&[start], AT + READ_AFTER_MS + 2 * READ_EVERY_MS)[0].pid, None);
     }
 
     #[test]
