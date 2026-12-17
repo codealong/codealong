@@ -62,9 +62,16 @@ mod built_tests {
     }
 }
 
+/// The engine's build script, so the tests can check what `engine_id` hashes.
+#[cfg(test)]
+#[path = "../build.rs"]
+#[allow(dead_code)]
+mod build_script;
+
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
 
     fn extract_quoted_paths(src: &str) -> Vec<&str> {
         let mut out = Vec::new();
@@ -104,5 +111,71 @@ mod tests {
         for rel in sys_paths {
             assert!(sys_dir.join(rel).exists(), "missing rerun-if-changed path in crates/sys/build.rs: {rel}");
         }
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Metadata {
+        workspace_root: PathBuf,
+        packages: Vec<Package>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Package {
+        manifest_path: PathBuf,
+    }
+
+    /// The folder of every package of the workspace but the desktop app's own, as cargo itself
+    /// has them: a path dependency inside the workspace is a member without being listed.
+    fn headless_members(workspace: &Path) -> BTreeSet<PathBuf> {
+        let out = std::process::Command::new(env!("CARGO"))
+            .args(["metadata", "--no-deps", "--offline", "--format-version", "1", "--manifest-path"])
+            .arg(workspace.join("Cargo.toml"))
+            .output()
+            .expect("run cargo metadata");
+        assert!(out.status.success(), "cargo metadata failed: {}", String::from_utf8_lossy(&out.stderr));
+        let metadata: Metadata = serde_json::from_slice(&out.stdout).expect("cargo metadata's JSON");
+        let root = metadata.workspace_root.canonicalize().unwrap();
+        let dirs = metadata.packages.iter().map(|p| p.manifest_path.parent().unwrap().canonicalize().unwrap());
+        dirs.filter(|dir| *dir != root).collect()
+    }
+
+    /// A crate added to the workspace goes into `CODEALONG_ENGINE` without anyone naming it, or a
+    /// relaunch would keep a server built without its changes and nothing would say so; and the
+    /// desktop app's own package stays out, so a relaunch that changed only it keeps the server.
+    #[test]
+    fn engine_id_hashes_every_headless_workspace_member() {
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let manifest = std::fs::read_to_string(workspace.join("Cargo.toml")).unwrap();
+        let inputs = super::build_script::engine_inputs(&workspace, &manifest);
+        let inputs: BTreeSet<PathBuf> = inputs.iter().map(|p| p.canonicalize().unwrap()).collect();
+        let members = headless_members(&workspace);
+        assert!(members.len() > 1, "cargo metadata found no headless members: {members:?}");
+        for dir in &members {
+            let build = dir.join("build.rs");
+            for wanted in [dir.join("src"), dir.join("Cargo.toml")].into_iter().chain(build.is_file().then_some(build)) {
+                assert!(inputs.contains(&wanted), "engine_id (crates/engine/build.rs) doesn't hash {}", wanted.display());
+            }
+        }
+        let root = workspace.canonicalize().unwrap();
+        assert!(inputs.contains(&root.join("Cargo.lock")));
+        for desktop in ["src", "Cargo.toml", "build.rs"] {
+            assert!(!inputs.contains(&root.join(desktop)), "engine_id hashes the desktop app's {desktop}");
+        }
+    }
+
+    #[test]
+    fn workspace_members_reads_the_list_however_its_written() {
+        use super::build_script::workspace_members;
+        let one_line = "[package]\nname = \"app\"\n\n[workspace]\nmembers = [\".\", \"crates/sys\", 'peer']\ndefault-members = [\"crates/sys\"]\n";
+        assert_eq!(workspace_members(one_line), [".", "crates/sys", "peer"]);
+        let lines = "[workspace.metadata.x]\nmembers = [\"not-a-member\"]\n\n[workspace]\nresolver = \"2\"\nmembers = [ # the app first\n    \".\",\n    # headless\n    \"crates/engine\",\n    \"vt\", # its own crate\n]\n";
+        assert_eq!(workspace_members(lines), [".", "crates/engine", "vt"]);
+    }
+
+    #[test]
+    fn workspace_tables_leave_out_the_desktop_packages_own() {
+        let manifest = "[package]\nname = \"app\"\n[workspace]\nmembers = [\".\"]\n[dependencies]\ntauri = \"2\"\n[workspace.dependencies]\nserde = \"1\"\n[workspaces]\nx = 1\n[profile.dev]\ndebug = 1\n";
+        let tables = super::build_script::workspace_tables(manifest);
+        assert_eq!(tables, "[workspace]\nmembers = [\".\"]\n[workspace.dependencies]\nserde = \"1\"\n");
     }
 }
