@@ -1040,7 +1040,7 @@ pub fn plan_now(cfg: &Config, account: &AccountCfg, place: Place, folder: &Path,
 /// A start as it went (`launch`): what it said, whether it opened a terminal tab
 /// (`opens_terminal`), the place it went to (after a locked screen's fallback, `place_now`), and
 /// whether its session goes by the name it was asked to from its first line
-/// (`Adapter::names_at_start` there).
+/// (`Adapter::names_at_start` there, or in Codealong where its agent took it as a title).
 pub(crate) struct Launched {
     pub started: Started,
     pub in_terminal: bool,
@@ -1062,10 +1062,12 @@ pub(crate) fn launch(board: &Board, cfg: &Config, spec: &StartSpec, author: Opti
         bail!(offered.err().unwrap_or_else(|| format!("{} can't start a session there.", account.name)));
     }
     let (place, instead) = place_now(account, spec.place, offered.as_deref().unwrap_or_default(), cfg)?;
-    let name = name.filter(|_| adapter_of(account).names_at_start(place));
-    let started = start_at(board, cfg, spec, lane, account, place, author, tools, name)?;
+    // Codealong's own agent is offered it whatever its harness, and takes it where it takes a
+    // title (acp `start_as`).
+    let name = name.filter(|_| place == Place::Codealong || adapter_of(account).names_at_start(place));
+    let (started, named) = start_at(board, cfg, spec, lane, account, place, author, tools, name)?;
     let in_terminal = opens_terminal(place, adapter_of(account).runs_in_background());
-    Ok(Launched { started: Started { message: with_instead(started.message, instead), ..started }, in_terminal, place, named: name.is_some() })
+    Ok(Launched { started: Started { message: with_instead(started.message, instead), ..started }, in_terminal, place, named })
 }
 
 /// Refuses an agent's start (`spec.from.is_some()`) when the resolved account is currently at an
@@ -1092,9 +1094,9 @@ fn with_instead(message: Option<String>, instead: Option<String>) -> Option<Stri
 /// `launch` at `place`, the place it goes now.
 /// `tools`: a bot's session's own (`harness::BotTools`), for a harness that takes a server for a
 /// session; `name`, what it goes by from its first line, where its harness takes one at `place`
-/// (`Adapter::names_at_start`).
+/// (`Adapter::names_at_start`) or Codealong's agent one as a title. Returns whether it took it.
 #[allow(clippy::too_many_arguments)]
-fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account: &AccountCfg, place: Place, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, name: Option<&str>) -> Result<Started> {
+fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account: &AccountCfg, place: Place, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, name: Option<&str>) -> Result<(Started, bool)> {
     // A session in no project gets a folder of its own among Codealong's chats, made once the
     // start is known to be good.
     let chat = lane.starts_chats.then(|| chat_folder_in(Path::new(&lane.path)));
@@ -1127,6 +1129,8 @@ fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account:
     let id = new_session_id();
     let dirs = (attachments::images_dir(), attachments::files_dir());
     let ask = StartAsk { tools, name, ..asked(adapter, account, &spec.prompt, &id, model, None, effort, worktree, (&dirs.0, &dirs.1)) };
+    // A command line takes the name it's given; Codealong's agent says whether it took it.
+    let mut named = name.is_some();
     let launched = match place {
         Place::Background if adapter.runs_in_background() => adapter.start_in_background(account, folder, &adapter.background_command(account, &ask)),
         // A harness with no background service of its own starts out of sight, so you stay where
@@ -1153,14 +1157,17 @@ fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account:
         Place::ClaudeApp | Place::CodexApp => {
             adapter.app_link(folder, &ask).ok_or_else(|| anyhow!("{} can't start a session there.", account.name)).and_then(|link| adapter.start_in_app(account, callsign, folder, &ask, &link))
         }
-        Place::Codealong => crate::acp::start_as(account, folder, &hosted_prompt(&ask), ask.model, ask.effort, author, tools).map(|key| Started { key: Some(key), message: None }),
+        Place::Codealong => crate::acp::start_as(account, folder, &hosted_prompt(&ask), ask.model, ask.effort, author, tools, name).map(|(key, took)| {
+            named = took;
+            Started { key: Some(key), message: None }
+        }),
     };
     if let Err(e) = &launched {
         if !e.chain().any(|c| c.is::<crate::acp::KeepWorktree>()) {
             if let Some(made) = &created { crate::worktree::rollback(made); }
         }
     }
-    launched
+    launched.map(|started| (started, named))
 }
 
 /// Whether a start, or a resume, at `place` takes a model and an effort level: where the

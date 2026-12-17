@@ -1288,7 +1288,8 @@ impl crate::harness::Adapter for ClaudeCode {
     }
 
     /// `--name` on its command line, in a terminal or the background (`start_in_terminal`,
-    /// `background_command`). The Claude app's link and Codealong's own agent take none.
+    /// `background_command`). The Claude app's link takes none, and claude-agent-acp 0.114.0 no
+    /// title (acp/start_mode.rs `entitle`).
     fn names_at_start(&self, place: crate::start::Place) -> bool {
         matches!(place, crate::start::Place::Terminal | crate::start::Place::Background)
     }

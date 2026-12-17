@@ -519,8 +519,10 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   config.toml lists, children of the app-server in the thread's folder with none of its
   environment, which live as long as the thread stays loaded.
 - codex-acp (1.13.1, and 2.13.0 still, checked 2026-12-08) names a new session itself: after its
-  first completed turn, `TitleGenerator` starts an `ephemeral` thread in the session's folder,
-  runs one turn on it for a title and sets the session's thread name, and never unsubscribes it,
+  first completed turn (in 2.14.1, as soon as its first prompt is recorded, and only while no
+  title has been set: checked 2026-12-17 in its code), `TitleGenerator` starts an `ephemeral`
+  thread in the session's folder, runs one turn on it (`gpt-5.6-luna`, "3–7 words, sentence
+  case") for a title and sets the session's thread name, and never unsubscribes it,
   so it stays loaded, its MCP servers running, until the adapter exits. An ephemeral thread
   leaves no rollout; its id is in `logs_2.sqlite` (`logs.thread_id`, beside `process_uuid`
   `pid:<app-server pid>:…`). An adapter that ran four days held 23 such sets, ~75 MB each
@@ -540,7 +542,11 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   (`logs_2.sqlite`), so the absence of a `thread/archive` there isn't a sign nothing was asked.
 - Naming a thread (`thread/name/set`), which refuses an archived one: `codex/appserver.rs`
   (`set_name`), `codex/mod.rs` (`rename`). It works on a thread the app has loaded too; the
-  window socket has no rename, so the app shows a new name when it next reads its threads.
+  window socket has no rename, so the app shows a new name when it next reads its threads. It
+  names a thread that has had no turn yet, writing its `session_index.jsonl` line at once (0.177.3,
+  checked 2026-12-17), which is how a session Codealong runs goes by a schedule's or a bot's name
+  from its start: codex-acp's `session/set_title` comes to it, and keeps codex-acp's own title
+  from being written (`acp/start_mode.rs` `entitle`).
 - Directives in replies, which Codex's app draws and Codealong draws near enough (`src/directives.ts`,
   `src/ui/Markdown.tsx`); the model is told about them in the developer message of each turn
   (26.1007, 2026-10-13). A writing block is a finished piece of writing to use elsewhere:
