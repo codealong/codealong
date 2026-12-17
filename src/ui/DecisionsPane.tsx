@@ -22,7 +22,7 @@ const DECISION_FEATURES: { id: DecisionFeature; label: string; does: string; sen
     id: 'quick_panel',
     label: 'Quick panel suggestions',
     does: 'As you type, suggests the session to send it to or the worktree to start it in; ⏎ does the first. Warns when a running session may already be on the same work, puts the sessions it thinks you mean first in the search, starts work that needs a service (your mail, say) on an account whose MCP servers reach it, and, when Auto starts Claude Code, a smaller model for a small change.',
-    sends: 'What you type, with the images you paste into it, and the project’s session titles and latest lines, branches, pull request titles and worktree names, with the names of the services your accounts’ MCP servers reach and of their tools when the accounts differ. Once each time you pause typing. A session whose project or boundary group chose another model goes by its title and where it works alone.',
+    sends: 'What you type, with the images you paste into it, and the project’s session titles and latest lines, branches, pull request titles and worktree names, with the names of the services your accounts’ MCP servers reach and of their tools when the accounts differ. Each time you pause typing, as two copies at once to the same model, the first answer taken, so a slow one isn’t waited for; both count in its usage. Once when what you typed has images. A session whose project or boundary group chose another model goes by its title and where it works alone.',
   },
   {
     id: 'sessions',
