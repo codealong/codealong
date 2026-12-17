@@ -4,11 +4,14 @@
 // its session's header wears, which opens them (`BotChip`); and its panel while it has no session,
 // a session's panel with nothing said yet, whose box starts its session (`BotPanel`).
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
 import { editFile, readMarkdown, revealFile, showMain } from '../api';
+import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
 import { closeBotDialog } from '../botDialog';
 import { botActions, botHandle, botPicked, botPlaces, type BoxPicks, endedWords, NO_PICKS, noSessionWords, picksMade, picksSaved, picksShown, placeFor, sendToBot, setBot, triggersOf, wakeWords } from '../bots';
 import { keysIn } from '../platform';
+import { useLatest } from '../latest';
+import { mergeAttachments, withAttachments } from '../todos';
 import { enterEndsTalk } from '../talk';
 import { below } from '../contextMenu';
 import { absolute, ago, agoPhrase, resetsPhrase, tildePath } from '../format';
@@ -18,8 +21,9 @@ import { scopeWords } from '../orchestrators';
 import { OUTCOME_ICON, OUTCOME_WORD, whenIcon } from '../schedules';
 import { AUTO, isAuto } from '../start';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
-import type { Bot, BotItem, DeviceView, DashKept, Emblem, Lane, Pr, ScheduleItem, Session, SessionBot, Usage } from '../types';
+import type { Attachment, Bot, BotItem, DeviceView, DashKept, Emblem, Lane, Pr, ScheduleItem, Session, SessionBot, Usage } from '../types';
 import { AgentMenu } from './AgentMenu';
+import { AttachmentStrip } from './DescriptionEditor';
 import { BoxMenu } from './ModelMenu';
 import { BoxText, Button, Chip, headerMenu, Icon, SessionEmblem, SessionGlyph, cx } from './primitives';
 import { QueueStrip, type Hotkeys, type Queue } from './SessionPanel';
@@ -237,11 +241,32 @@ export function BotChip({
  *  written, then where its sessions run and its `bot:` handle, and at the right the account,
  *  model and effort they start on (AgentMenu.tsx), with its usage, the microphone and Send, which
  *  starts its session. Where they run and on what are the bot's own settings, which each of its
- *  sessions starts from, so a pick here is saved to it (bots.ts `setBot`), as its settings would. */
+ *  sessions starts from, so a pick here is saved to it (bots.ts `setBot`), as its settings would.
+ *  A pasted or dropped screenshot or file waits in the strip over the words, as in a session's
+ *  box, and goes with them as its reference (`images/…`), which the engine hands its session as
+ *  it hands a session's. */
 function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage[]; lanes: Lane[]; now: number; report: Report }) {
   const [text, setText] = useState('');
+  const [attached, setAttached] = useState<Attachment[]>([]);
   const [sending, setSending] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
+  const field = useRef<HTMLDivElement>(null);
+  // Files are kept before they go in, while you may go on writing: they join what's there then.
+  const attachedNow = useLatest(attached);
+  const attach = (added: Attachment[]) => {
+    setAttached(mergeAttachments(attachedNow.current, added));
+    window.requestAnimationFrame(() => box.current?.focus());
+  };
+  useFileDrop(field, attach, (why) => report.error(why), !sending);
+  const paste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = filesToAttach(e);
+    if (files.length === 0) return;
+    e.preventDefault();
+    keepFiles(files)
+      .then(attach)
+      .catch((err: unknown) => report.error(errorText(err)));
+  };
+  const message = withAttachments(text.trim(), attached);
   const accounts = useStartAccounts();
   const groups = useStartGroups();
   const autoGroup = useAutoGroupIn(bot.project ?? null);
@@ -259,12 +284,12 @@ function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage
     setPicks((p) => picksMade(p, bot, change));
   };
   const send = () => {
-    const t = text.trim();
-    if (!t || sending) return;
+    if (!message || sending) return;
     setSending(true);
-    sendToBot(bot, t).then(
+    sendToBot(bot, message).then(
       () => {
         setText('');
+        setAttached([]);
         setSending(false);
         report.info(`Sent to ${bot.name}: a session starts for it.`);
       },
@@ -276,7 +301,8 @@ function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage
   };
   return (
     <div className="ca-composer ca-botbox">
-      <div className="ca-composer-field">
+      <div ref={field} className="ca-composer-field">
+        {attached.length > 0 && <AttachmentStrip items={attached} onRemove={sending ? undefined : (a) => setAttached(attachedNow.current.filter((x) => x.path !== a.path))} />}
         <BoxText
           ref={box}
           className="ca-botbox-text"
@@ -293,6 +319,7 @@ function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage
             e.preventDefault();
             send();
           }}
+          onPaste={paste}
         />
         <div className="ca-composer-footrow">
           <div className="ca-composer-tools ca-composer-who">
@@ -332,7 +359,7 @@ function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage
               onDone={() => box.current?.focus()}
             />}
             <TalkButton box={box} onFailed={(why) => report.error(why)} />
-            <button type="button" className="ca-composer-send" aria-label="Send" title={keysIn('Send (⏎): a session starts for it, from its standing prompt and notes')} disabled={!text.trim() || sending} onClick={send}>
+            <button type="button" className="ca-composer-send" aria-label="Send" title={keysIn('Send (⏎): a session starts for it, from its standing prompt and notes')} disabled={!message || sending} onClick={send}>
               <Icon name="arrow-up" size={16} stroke={2} />
             </button>
           </div>

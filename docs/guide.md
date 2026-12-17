@@ -7673,7 +7673,8 @@ with Wake now, Pause its schedules and Edit, over its box, which starts its sess
 write. The box has what a session's has: where its sessions run (out of sight, or where its account
 starts sessions, a routing group's members, or on Auto the members of the group `[routing] auto`
 names, else any account's), the account, model and effort they start on, the
-microphone, and Send; a pick there is saved to the bot, as its settings would save it, since each of
+microphone, and Send, and a screenshot or file pasted or dropped into it goes with what you write,
+as from a session's box; a pick there is saved to the bot, as its settings would save it, since each of
 its sessions starts from them. An account picked there that can't start sessions where they run runs
 them out of sight. A bot that starts on a routing group or Auto goes on to another of its accounts
 with each new session: the next session leaves out the account the last one ran on, where another
