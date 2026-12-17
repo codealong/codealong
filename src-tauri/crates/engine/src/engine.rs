@@ -312,6 +312,9 @@ pub enum Msg {
     /// Which sessions marked done have a worktree the sweep hasn't removed yet, and why it keeps
     /// it (`worktree_sweep::Waiting`): they're Done past their days until it has.
     DoneWaiting(crate::worktree_sweep::Waiting),
+    /// A session of this harness was deleted where it keeps it (actions/done.rs `Leave::Delete`):
+    /// its reader reads its archive again, which still held it.
+    Deleted(Harness),
     /// The theme, already saved to config.toml.
     SetTheme(Theme),
     /// The board windows' zoom, already saved to config.toml.
@@ -1208,6 +1211,7 @@ impl Engine {
                 }
                 Ok(Msg::MarkDone(keys, reply)) => self.on_mark_done(&keys, reply),
                 Ok(Msg::DoneWaiting(waiting)) => self.on_done_waiting(waiting),
+                Ok(Msg::Deleted(h)) => self.on_deleted(h),
                 Ok(Msg::SetPinned(keys)) => {
                     self.seen.set_pinned(keys);
                     self.save_state();

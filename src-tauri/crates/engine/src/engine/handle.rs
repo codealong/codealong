@@ -837,6 +837,12 @@ impl Handle {
         let _ = self.tx.send(Msg::DoneWaiting(waiting));
     }
 
+    /// Tells the engine a session of `h` was deleted for good (`Msg::Deleted`), so its reader
+    /// drops it now rather than at its next full read.
+    pub fn deleted(&self, h: crate::model::Harness) {
+        let _ = self.tx.send(Msg::Deleted(h));
+    }
+
     fn archive_in_harness_unlocked(&self, key: &str, archived: bool) -> Result<Option<String>> {
         #[cfg(test)]
         if self.in_memory {

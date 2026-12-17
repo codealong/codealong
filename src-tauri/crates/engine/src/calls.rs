@@ -349,6 +349,7 @@ calls! {
     /// conversation is deleted where its harness keeps it. `stop` ends work under way too, as the
     /// window that asked has said. Returns what happened, as `session_done` does.
     fn session_delete(c, key: String, stop: bool) -> Result<DoneOutcome, String> {
+        user_only(c, "Deleting a session is its user's to do, in Codealong's windows: it can't be undone.")?;
         actions::typed(actions::run(&c.engine, &c.peers, actions::DELETE, &key, actions::params::Done { stop, ..Default::default() })?)
     }
 
