@@ -26,12 +26,16 @@ fn app_version() {
     println!("cargo:rustc-env=CODEALONG_VERSION={version}");
 }
 
-/// `CODEALONG_ENGINE`: a hash of what the headless engine is built from — `codealong-engine`,
-/// `codealong-sys`, `codealong-peer`, `codealong-vt` and the workspace lockfile — deliberately
-/// excluding the Tauri desktop shell and frontend pages. An app keeps the running `codealong serve`
-/// when this hash matches (serve.rs), so edits to the windows or Tauri shell leave hosted agents
-/// running across a relaunch. The hasher's keys are fixed, so identical sources hash identically on
-/// the same compiler.
+/// `CODEALONG_ENGINE`: a hash of what the headless engine is built from — every workspace member
+/// but the desktop app's own package (`src-tauri/` itself, `"."` among `members`), each with its
+/// `src/`, manifest and build script, the root manifest's `[workspace…]` tables the members
+/// inherit from, and the workspace lockfile — deliberately excluding the Tauri desktop shell and
+/// frontend pages. An app keeps the running `codealong serve` when this hash matches (serve.rs),
+/// so edits to the windows or Tauri shell leave hosted agents running across a relaunch. The
+/// members are read from the workspace's manifest rather than listed here, so a crate added to the
+/// workspace counts without anyone remembering to name it (build_info.rs holds this to `cargo
+/// metadata`). The hasher's keys are fixed, so identical sources hash identically on the same
+/// compiler.
 fn engine_id() {
     use std::hash::{Hash, Hasher};
     use std::path::{Path, PathBuf};
@@ -48,28 +52,19 @@ fn engine_id() {
         }
     }
 
+    let workspace = Path::new("../..");
+    let manifest = workspace.join("Cargo.toml");
+    // The members come from it, so a member added or taken away runs this again.
+    println!("cargo:rerun-if-changed={}", manifest.display());
+    let manifest = std::fs::read_to_string(&manifest).expect("read src-tauri/Cargo.toml");
     let mut files = Vec::new();
-    for dir in ["src", "../sys/src", "../model/src", "../github/src", "../terminals/src", "../../peer/src", "../../vt/src"] {
-        println!("cargo:rerun-if-changed={dir}");
-        walk(Path::new(dir), &mut files);
-    }
-    for file in [
-        "Cargo.toml",
-        "build.rs",
-        "../sys/Cargo.toml",
-        "../sys/build.rs",
-        "../model/Cargo.toml",
-        "../model/build.rs",
-        "../github/Cargo.toml",
-        "../github/build.rs",
-        "../terminals/Cargo.toml",
-        "../terminals/build.rs",
-        "../../peer/Cargo.toml",
-        "../../vt/Cargo.toml",
-        "../../Cargo.lock",
-    ] {
-        println!("cargo:rerun-if-changed={file}");
-        files.push(PathBuf::from(file));
+    for input in engine_inputs(workspace, &manifest) {
+        println!("cargo:rerun-if-changed={}", input.display());
+        if input.is_dir() {
+            walk(&input, &mut files);
+        } else {
+            files.push(input);
+        }
     }
     // Another checkout building into the shared folder is another engine (build_info::CHECKOUT).
     println!("cargo:rerun-if-env-changed=CODEALONG_CHECKOUT");
@@ -80,5 +75,81 @@ fn engine_id() {
         file.to_string_lossy().hash(&mut h);
         std::fs::read(file).unwrap_or_default().hash(&mut h);
     }
+    workspace_tables(&manifest).hash(&mut h);
     println!("cargo:rustc-env=CODEALONG_ENGINE={:016x}", h.finish());
+}
+
+/// The folders and files `engine_id` hashes, besides the root manifest's workspace tables: each
+/// headless member's `src/`, `Cargo.toml` and `build.rs` (when it has one; cargo would run this
+/// again on every build for a missing one), and `Cargo.lock`. This and the two below are
+/// `pub(crate)` for build_info.rs's tests, which compile this file as a module of theirs.
+pub(crate) fn engine_inputs(workspace: &std::path::Path, manifest: &str) -> Vec<std::path::PathBuf> {
+    let mut inputs = vec![workspace.join("Cargo.lock")];
+    for member in workspace_members(manifest) {
+        // The desktop app's own package: what's here is the windows and the Tauri shell.
+        if member == "." {
+            continue;
+        }
+        let dir = workspace.join(&member);
+        assert!(dir.join("Cargo.toml").is_file(), "workspace member {member:?} has no Cargo.toml (engine_id reads members one by one, not globs)");
+        inputs.extend([dir.join("src"), dir.join("Cargo.toml")]);
+        let build = dir.join("build.rs");
+        if build.is_file() {
+            inputs.push(build);
+        }
+    }
+    inputs
+}
+
+/// The folders `[workspace] members` lists in the root manifest, as written.
+pub(crate) fn workspace_members(manifest: &str) -> Vec<String> {
+    let mut table = "";
+    let mut list = None::<String>;
+    for line in manifest.lines() {
+        // No member's folder has a `#` in it, so one starts a comment.
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if let Some(list) = list.as_mut() {
+            list.push_str(line);
+        } else if line.starts_with('[') {
+            table = line;
+        } else if table == "[workspace]" {
+            let value = line.strip_prefix("members").and_then(|rest| rest.trim_start().strip_prefix('='));
+            list = value.map(str::to_owned);
+        }
+        if list.as_ref().is_some_and(|list| list.contains(']')) {
+            break;
+        }
+    }
+    let list = list.expect("find `members` in src-tauri/Cargo.toml's [workspace]");
+    let list = list.split(']').next().unwrap_or_default();
+    // Its strings, in either of TOML's quotes.
+    let mut members = Vec::new();
+    let mut rest = list;
+    while let Some(open) = rest.find(['"', '\'']) {
+        let quote = rest.as_bytes()[open] as char;
+        let after = &rest[open + 1..];
+        let close = after.find(quote).expect("a closed string in `members`");
+        members.push(after[..close].to_owned());
+        rest = &after[close + 1..];
+    }
+    members
+}
+
+/// The root manifest's `[workspace]` and `[workspace.…]` tables (dependencies, package fields,
+/// lints), which members inherit from, without the desktop package's own tables.
+pub(crate) fn workspace_tables(manifest: &str) -> String {
+    let mut ours = false;
+    let mut out = String::new();
+    for line in manifest.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('[') {
+            let name = trimmed.trim_start_matches('[').trim_start();
+            ours = name.strip_prefix("workspace").is_some_and(|rest| rest.trim_start().starts_with([']', '.']));
+        }
+        if ours {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
 }
