@@ -670,3 +670,57 @@ fn repeated_queued_bot_message_after_answered_turn_is_logged_and_answered() {
     );
     assert!(read_queued_in(&dir, "b-1").is_empty());
 }
+
+/// A bot turn that ended leaving background work running (`left_running`: a background shell or
+/// agents) is already over even while its session shows as Working or Stuck polling (Needs with
+/// `stalled_since`): Voice reads its reply instead of hushing and hiding it until the background
+/// command exits. A genuine mid-turn stall with nothing `left_running` still stays in-turn.
+#[test]
+fn a_bot_turn_that_left_background_work_running_is_read_without_waiting_for_it_to_exit() {
+    let mut v = Voice::default();
+    let known_at = |_: &str, _: &str, _: u32| Known::Read(1_000);
+    let last_k = |_: &str| Some(("k1".into(), 1));
+
+    // Normal active turn: hushed.
+    assert_eq!(v.due(&board(vec![bot_session("k1", 1, Status::Working, 2_000)]), known_at, last_k), vec![Job::Hush { key: "k1".into() }]);
+
+    // Turn ends leaving a background shell running (`Status::Working`, `background = Some(...)`):
+    // Voice reads the reply right away instead of staying hushed.
+    let mut bg = bot_session("k1", 1, Status::Working, 3_000);
+    bg.background = Some("until dig NS example.com; do sleep 30; done".into());
+    assert_eq!(
+        v.due(&board(vec![bg.clone()]), known_at, last_k),
+        vec![Job::Read { bot: "b-1".into(), key: "k1".into(), n: 1, from: 1_000, last: 3_000, failed: false, still_queued: HashSet::new(), board_at: 0 }]
+    );
+    v.looked("k1", Some(3_000));
+    assert!(v.due(&board(vec![bg.clone()]), known_at, last_k).is_empty(), "already read while background shell stays up");
+
+    // Once that background poll wakes a new turn (`background = None`), Voice hushes again.
+    assert_eq!(v.due(&board(vec![bot_session("k1", 1, Status::Working, 4_000)]), known_at, last_k), vec![Job::Hush { key: "k1".into() }]);
+
+    // Turn ends leaving background agents running: also read right away.
+    let mut agents = bot_session("k1", 1, Status::Working, 5_000);
+    agents.agents = vec!["check dns".into()];
+    assert_eq!(
+        v.due(&board(vec![agents]), known_at, last_k),
+        vec![Job::Read { bot: "b-1".into(), key: "k1".into(), n: 1, from: 3_000, last: 5_000, failed: false, still_queued: HashSet::new(), board_at: 0 }]
+    );
+    v.looked("k1", Some(5_000));
+
+    // A fresh Voice (e.g. after server restart) seeing a bot already flipped to `Stuck polling`
+    // (`Status::Needs`, `asks = false`, `stalled_since = Some`, `background = Some`) reads its
+    // reply immediately.
+    let mut stuck_poll = bot_session("k1", 1, Status::Needs, 3_000);
+    stuck_poll.stalled_since = Some(3_000);
+    stuck_poll.background = Some("until dig NS example.com; do sleep 30; done".into());
+    assert_eq!(
+        Voice::default().due(&board(vec![stuck_poll]), known_at, last_k),
+        vec![Job::Read { bot: "b-1".into(), key: "k1".into(), n: 1, from: 1_000, last: 3_000, failed: false, still_queued: HashSet::new(), board_at: 0 }]
+    );
+
+    // By contrast, a session stalled mid-turn with nothing `left_running` is still in its turn
+    // and must stay hushed so its unfinished turn isn't closed prematurely.
+    let mut stuck_mid = bot_session("k1", 1, Status::Needs, 3_000);
+    stuck_mid.stalled_since = Some(3_000);
+    assert_eq!(Voice::default().due(&board(vec![stuck_mid]), known_at, last_k), vec![Job::Hush { key: "k1".into() }]);
+}

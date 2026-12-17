@@ -662,7 +662,11 @@ impl Voice {
                     _ => {}
                 }
                 self.current.insert(bot.id.clone(), (s.key.clone(), bot.n));
-                let in_turn = crate::automate::in_turn(s);
+                // A turn that ended leaving background work running (`left_running`: a background
+                // shell, background agents, or a command you ran for it) shows as Working — or
+                // Needs (`Stuck polling`) once stale — even though its reply is already written.
+                // Read it into the conversation rather than hushing until the background work ends.
+                let in_turn = crate::automate::in_turn(s) && !s.left_running();
                 let queued_vanished = check_queued(&bot.id, &s.key, &s.queued, in_turn, s.last_activity, board.generated_at);
                 // Read from where its log left off; a new session from its start; and a bot whose
                 // conversation begins now from this turn, or from now if it's not in one.
