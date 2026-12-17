@@ -89,7 +89,11 @@ describe('switchPlace rules', () => {
   it('moves a busy session once it’s free, to the place picked', () => {
     const approval = fx.session({ hosted: true, live: true, status: 'needs', need: 'approval', movingTo: 'terminal' });
     const picked = switchPlacesFor(approval, claudeAccount);
-    expect([picked?.busy, picked?.moving]).toEqual(['once you’ve answered it', 'terminal']);
+    expect([picked?.busy, picked?.moving, picked?.movesNow]).toEqual(['once you’ve answered it', 'terminal', true]);
+    // A terminal's prompt can't be withdrawn: it moves once you've answered it there.
+    const inTerminal = fx.session({ live: true, surface: 'cli', pid: 42, status: 'needs', need: 'approval', movingTo: 'codealong' });
+    expect(switchPlacesFor(inTerminal, claudeAccount, { kind: 'typed', app: 'Ghostty' })?.movesNow).toBe(false);
+    expect(switchPlacesFor({ ...inTerminal, status: 'working' }, claudeAccount, { kind: 'typed', app: 'Ghostty' })?.movesNow).toBe(true);
     expect(switchPlaceNote('terminal', false, false, picked!.busy, picked!.moving)).toBe('Moves here once you’ve answered it');
     expect(switchPlaceNote('background', false, false, picked!.busy, picked!.moving)).toBe('Moves it here once you’ve answered it');
     expect(switchPlaceNote('codealong', false, true, picked!.busy, picked!.moving)).toBe('Running here now: pick it to stay');

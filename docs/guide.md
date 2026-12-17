@@ -806,10 +806,13 @@ account's sessions go on from next. It moves between turns: while a turn runs, o
 answer, a place picked is where it goes on once its turn ends (or once you've answered it). The
 chip says so (*Codealong → Ghostty*), the place picked has a clock beside it (*Moves here once
 you've answered it*), and Codealong makes the move by itself then, a notice saying why if it
-couldn't; picking where it runs now lets it stay. **Move to Ghostty now**, under the places, moves
-it at once instead: its turn is stopped first, or what it waits on you for (a call to allow, its
-questions, a link to open) is withdrawn and the session is told so where it goes on, so it asks
-again there. A session in the Claude or Codex app, one in a terminal Codealong can't
+couldn't; picking where it runs now lets it stay. What would keep it from moving whatever its
+turn does (a terminal Codealong can't close, a Codex session's lock while Codealong runs it) is
+said as you pick, not once it's free. **Move to Ghostty now**, under the places, moves it at once
+instead: its turn is stopped first, or, in a session Codealong runs, what it waits on you for (a
+call to allow, its questions, a link to open) is withdrawn and the session is told so where it
+goes on, so it asks again there; one waiting on you in its terminal moves once you've answered it
+there. A session in the Claude or Codex app, one in a terminal Codealong can't
 close or that shows another session too, and one on another Mac don't move this way. A command or
 agents it left running in the background stay behind, and what Codealong says after the move
 names them, for you to ask it to start them again.

@@ -295,7 +295,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
     (later ? moveSessionWhenFree(key, to) : switchSessionPlace(key, to, now))
       .then(
         (sent) => {
-          if (!later) rememberResumed(s.account, to);
+          if (to !== placeSwitch.current) rememberResumed(s.account, to);
           land(key, { text: sent.message, error: false });
         },
         (e: unknown) => {
@@ -990,7 +990,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
                     resuming
                       ? { places: resuming.places, value: resuming.placeNow, onPick: (p) => setResumePicks((picks) => withResumePlace(picks, p)), resuming: true }
                       : placeSwitch
-                        ? { places: placeSwitch.places, value: placeSwitch.current, onPick: movePlace, switching: true, busy: placeSwitch.busy, moving: placeSwitch.moving, onNow: () => placeSwitch.moving && movePlace(placeSwitch.moving, true), disabled: !!movingPlace }
+                        ? { places: placeSwitch.places, value: placeSwitch.current, onPick: movePlace, switching: true, busy: placeSwitch.busy, moving: placeSwitch.moving, onNow: placeSwitch.movesNow ? () => placeSwitch.moving && movePlace(placeSwitch.moving, true) : undefined, disabled: !!movingPlace }
                         : null
                   }
                   onDone={() => box.current?.focus()}

@@ -1364,10 +1364,10 @@ fn preserved_tuning(adapter: &dyn Adapter, account: &AccountCfg, place: Place, s
 /// direction: releasing a Codealong-hosted session (calling `session/close` and forgetting it
 /// from `hosted.json`) to resume in a terminal, background job or app; or closing its terminal
 /// or background job and adopting it in Codealong (or opening it in another place). Refuses
-/// mid-turn or while waiting on your answer, unless the move `stopped` it first
-/// (`handoff::stop_to_move`, whose board may not show that yet), and leaves an unclosable or
-/// shared terminal alone. `prompt` is what it goes on with there, if anything.
-pub fn switch_place(board: &Board, cfg: &Config, key: &str, to: Place, sender: &crate::send::Sender, prompt: &str, stopped: bool) -> Result<Resumed> {
+/// mid-turn or while waiting on your answer, unless the move `stopped` that turn or withdrew that
+/// request first (`handoff::stop_to_move`, whose board may not show it yet), and leaves an
+/// unclosable or shared terminal alone. `prompt` is what it goes on with there, if anything.
+pub(crate) fn switch_place(board: &Board, cfg: &Config, key: &str, to: Place, sender: &crate::send::Sender, prompt: &str, stopped: Option<&crate::handoff::Stopped>) -> Result<Resumed> {
     crate::send::ensure_not_moved(&crate::origins::current(), board, key)?;
     if let Some((_, s)) = board.session(key) {
         crate::send::ensure_not_flagged(cfg, s, sender)?;
@@ -1379,39 +1379,18 @@ pub fn switch_place(board: &Board, cfg: &Config, key: &str, to: Place, sender: &
     let (s, account, _, cwd, _) = to_fork(board, cfg, key)?;
     let title = format!("“{}”", s.title);
     let adapter = crate::harness::adapter(s.harness);
-    let offered = resume_places(account, &home());
-    if !offered.contains(&to) {
-        bail!("{title} can't go on {} from here.", place_words(to, cfg));
-    }
-    let (place, instead) = locked_place(to, &offered, adapter.runs_in_background(), launch::host_for(&cfg.apps.terminal, cfg.apps.tmux), &launch::terminal_name(&cfg.apps.terminal))?;
-    if current_place(s) == Some(place) {
-        bail!("{title} is already running {}.", place_words(place, cfg));
-    }
+    let (place, instead) = place_for(cfg, s, account, to)?;
     if s.live || s.hosted {
-        if !stopped && crate::harness::turn_running(s) {
+        use crate::handoff::Stopped;
+        if !matches!(stopped, Some(Stopped::Turn | Stopped::Withdrew(_))) && crate::harness::turn_running(s) {
             bail!("{title} is in the middle of a turn. Stop it or let it finish, then move it.");
         }
-        if !stopped && crate::send::waits_on_you(s) {
+        // Only what the move withdrew: a terminal's prompt stays open there, and closing it would
+        // leave what it asked unanswered without a word.
+        if !matches!(stopped, Some(Stopped::Withdrew(_))) && crate::send::waits_on_you(s) {
             bail!("{title} is waiting on your answer. Answer it first, then move it.");
         }
-        if s.hosted {
-            crate::acp::can_release(key, s.harness)?;
-        } else {
-            match s.runs() {
-                crate::model::Runs::Job => {}
-                crate::model::Runs::Tab(pid) => {
-                    if let Some(other) = board.lanes.iter().flat_map(|l| &l.sessions).find(|o| o.key != s.key && o.live && o.pid == Some(pid)) {
-                        bail!("Its terminal shows “{}” too, so Codealong won't close it.", other.title);
-                    }
-                    if !launch::terminal_kind(pid).is_some_and(|k| k.closes_tabs()) {
-                        bail!("{title} isn't in a terminal Codealong can close; close it there first.");
-                    }
-                }
-                crate::model::Runs::App => bail!("{title} runs in {}; close it there first.", adapter.app()),
-                crate::model::Runs::NoTab => bail!("{title} has no terminal Codealong can close; close it there first."),
-                crate::model::Runs::Hosted | crate::model::Runs::Nowhere => {}
-            }
-        }
+        closable(board, s, true)?;
     }
     let (model, effort) = preserved_tuning(adapter, account, place, s);
     let claim = crate::send::note_waking(key);
@@ -1454,6 +1433,59 @@ pub fn switch_place(board: &Board, cfg: &Config, key: &str, to: Place, sender: &
         }
     }
     Ok(Resumed { sent: crate::send::Sent { message, ..resumed.sent }, ..resumed })
+}
+
+/// Where a move to `to` goes on, by what the session's account offers here, and what it says when
+/// that's another than asked; refused when it can't go on there or runs there already.
+fn place_for(cfg: &Config, s: &crate::model::Session, account: &AccountCfg, to: Place) -> Result<(Place, Option<String>)> {
+    let title = format!("“{}”", s.title);
+    let offered = resume_places(account, &home());
+    if !offered.contains(&to) {
+        bail!("{title} can't go on {} from here.", place_words(to, cfg));
+    }
+    let adapter = crate::harness::adapter(s.harness);
+    let (place, instead) = locked_place(to, &offered, adapter.runs_in_background(), launch::host_for(&cfg.apps.terminal, cfg.apps.tmux), &launch::terminal_name(&cfg.apps.terminal))?;
+    if current_place(s) == Some(place) {
+        bail!("{title} is already running {}.", place_words(place, cfg));
+    }
+    Ok((place, instead))
+}
+
+/// Whether Codealong can close a running session where it runs, to go on elsewhere: release it
+/// from Codealong (`now`, as it is; else once its turn ends, `acp::can_release_later`), or close
+/// its terminal, one it alone shows, or its background job.
+fn closable(board: &Board, s: &crate::model::Session, now: bool) -> Result<()> {
+    let title = format!("“{}”", s.title);
+    if s.hosted {
+        return if now { crate::acp::can_release(&s.key, s.harness) } else { crate::acp::can_release_later(&s.key, s.harness) };
+    }
+    match s.runs() {
+        crate::model::Runs::Job | crate::model::Runs::Hosted | crate::model::Runs::Nowhere => Ok(()),
+        crate::model::Runs::Tab(pid) => {
+            if let Some(other) = board.lanes.iter().flat_map(|l| &l.sessions).find(|o| o.key != s.key && o.live && o.pid == Some(pid)) {
+                bail!("Its terminal shows “{}” too, so Codealong won't close it.", other.title);
+            }
+            if !launch::terminal_kind(pid).is_some_and(|k| k.closes_tabs()) {
+                bail!("{title} isn't in a terminal Codealong can close; close it there first.");
+            }
+            Ok(())
+        }
+        crate::model::Runs::App => bail!("{title} runs in {}; close it there first.", crate::harness::adapter(s.harness).app()),
+        crate::model::Runs::NoTab => bail!("{title} has no terminal Codealong can close; close it there first."),
+    }
+}
+
+/// What `switch_place` would refuse whatever the session's turn does, for a move asked while it's
+/// busy (placemove.rs), before the move waits for it or stops it: a place it can't go on in, one
+/// it runs in already, or where it runs, a lock or a terminal Codealong can't close it out of.
+pub fn check_move_later(board: &Board, cfg: &Config, key: &str, to: Place) -> Result<()> {
+    crate::send::ensure_not_moved(&crate::origins::current(), board, key)?;
+    let (s, account) = crate::harness::find(board, cfg, key)?;
+    place_for(cfg, s, &account, to)?;
+    if s.live || s.hosted {
+        closable(board, s, false)?;
+    }
+    Ok(())
 }
 
 /// What a resume goes on with: the prompt given, else `CARRY_ON` for a session whose last turn
@@ -2696,13 +2728,15 @@ mod tests {
         let shared_a = crate::model::Session { live: true, pid: Some(999_991), status: crate::model::Status::Idle, ..make("shared-a") };
         let shared_b = crate::model::Session { live: true, pid: Some(999_991), status: crate::model::Status::Idle, ..make("shared-b") };
         let job_live = crate::model::Session { live: true, attach_command: Some("claude --attach bg".into()), status: crate::model::Status::Idle, ..make("job-live") };
+        let approval_no_pid = crate::model::Session { live: true, pid: None, status: crate::model::Status::Needs, ..make("approval-no-pid") };
+        let working_no_pid = crate::model::Session { live: true, pid: None, status: crate::model::Status::Working, ..make("working-no-pid") };
         let board = Board {
-            lanes: vec![crate::fixtures::lane(&work_s, vec![hosted_idle.clone(), hosted_working, hosted_approval, hosted_asks, asks_no_pid, term_no_pid, app_live, shared_a.clone(), shared_b, job_live.clone()])],
+            lanes: vec![crate::fixtures::lane(&work_s, vec![hosted_idle.clone(), hosted_working, hosted_approval, hosted_asks, asks_no_pid, term_no_pid, app_live, shared_a.clone(), shared_b, job_live.clone(), approval_no_pid, working_no_pid])],
             ..Board::default()
         };
         let cfg = Config { accounts: vec![account("claude", "claude", &home.to_string_lossy(), Some("northwind-claude"))], ..Config::default() };
         let you = crate::send::Sender::You;
-        let refused = |key: &str, place: Place| switch_place(&board, &cfg, key, place, &you, "", false).unwrap_err().to_string();
+        let refused = |key: &str, place: Place| switch_place(&board, &cfg, key, place, &you, "", None).unwrap_err().to_string();
 
         // current_place distinguishes Codealong, Terminal, Background, and App/stopped.
         assert_eq!(current_place(&hosted_idle), Some(Place::Codealong));
@@ -2729,6 +2763,19 @@ mod tests {
         assert!(refused("shared-a", Place::Codealong).contains("shows “Title shared-b” too"));
         assert!(refused("term-no-pid", Place::Codealong).contains("no terminal Codealong can close"));
         assert!(refused("app-live", Place::Codealong).contains("close it there first"));
+
+        // Move now (`stopped`): a turn it stopped, or a request it withdrew, isn't waited for, and
+        // the move goes on to what else it checks; a terminal's prompt, which nothing withdrew
+        // (`Stopped::Nothing`), still is, rather than its terminal being closed with it open.
+        use crate::handoff::Stopped;
+        let after = |key: &str, how: Stopped| switch_place(&board, &cfg, key, Place::Codealong, &you, "", Some(&how)).unwrap_err().to_string();
+        assert!(after("approval-no-pid", Stopped::Nothing).contains("waiting on your answer"));
+        assert!(after("approval-no-pid", Stopped::Withdrew("to allow “Bash”".into())).contains("no terminal Codealong can close"));
+        assert!(after("working-no-pid", Stopped::Turn).contains("no terminal Codealong can close"));
+        assert!(refused("working-no-pid", Place::Codealong).contains("middle of a turn"));
+        // What it can't get past whatever its turn does is said before it's stopped or waited for.
+        assert!(check_move_later(&board, &cfg, "working-no-pid", Place::Codealong).unwrap_err().to_string().contains("no terminal Codealong can close"));
+        assert!(check_move_later(&board, &cfg, "hosted-working", Place::Codealong).unwrap_err().to_string().contains("already running in Codealong"));
     }
 
     #[test]

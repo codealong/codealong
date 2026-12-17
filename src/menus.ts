@@ -515,14 +515,11 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
   const runInTo = placeSwitch ? placeSwitch.places.filter((p) => p.place !== placeSwitch.current) : [];
   // Busy, it moves once it's free (placemove.rs), as Runs in in its box moves it.
   const runIn = (to: StartAccount['places'][number]) =>
-    (placeSwitch?.busy
-      ? moveSessionWhenFree(s.key, to.place)
-      : busy(`Moving ${s.title} to ${to.label}…`, switchSessionPlace(s.key, to.place)).then((sent) => {
-          rememberResumed(s.account, to.place);
-          return sent;
-        })
-    )
-      .then((sent) => report.info(sent.message))
+    (placeSwitch?.busy ? moveSessionWhenFree(s.key, to.place) : busy(`Moving ${s.title} to ${to.label}…`, switchSessionPlace(s.key, to.place)))
+      .then((sent) => {
+        rememberResumed(s.account, to.place);
+        report.info(sent.message);
+      })
       .catch((e: unknown) => report.error(errorText(e)));
   // Only a session Codealong can close and open again in a terminal moves: not an app's, nor one
   // Codealong runs itself.
