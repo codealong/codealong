@@ -521,7 +521,9 @@ print(sep.join([
 # Checks once whether Codealong's re-review of `$head` is done, without blocking or delaying the
 # landing, and prints it once through `review_said` when it is ($1: `queued` or `landed`). A
 # re-run after an earlier request-changes skips the pre-queue wait on purpose, so without this
-# a comment-only re-review reaches no one (#860, #866).
+# a comment-only re-review reaches no one (#860, #866). Sets `re_state` to what it last saw of
+# `$head` (`reviewing`, `queued`, or `other` for an older commit) so `wait_landed` only promises
+# a review will appear in the Reviews tab when one of `$head` is actually running.
 check_rereview() {
   local where="$1" out parsed kind stage rhead suggests rounds sent_to note who machine findings
   out="$(codealong pr show "$pr_url" --json 2>/dev/null)" || return 0
@@ -530,9 +532,31 @@ check_rereview() {
   IFS=$'\x1f' read -r kind stage rhead suggests rounds sent_to note who machine <<EOF
 $parsed
 EOF
-  [ "$kind" = ok ] && [ "$rhead" = "$head" ] || return 0
+  [ "$kind" = ok ] || return 0
+  if [ "$rhead" != "$head" ]; then
+    re_state=other
+    return 0
+  fi
   case "$stage" in
-    queued | reviewing | "") return 0 ;;
+    queued | reviewing)
+      re_state="$stage"
+      return 0
+      ;;
+    "") return 0 ;;
+    failed)
+      if [ "$where" = queued ]; then
+        # Codealong retries a failed round once on the same commit (Tracked::retries): report
+        # the failure once, then keep watching in case the retry finishes before it lands.
+        if [ "$re_failed" = 0 ]; then
+          review_said "$stage" "$suggests" "$who" "$note" "" "$where"
+          re_failed=1
+        fi
+        return 0
+      fi
+      [ "$re_failed" = 1 ] || review_said "$stage" "$suggests" "$who" "$note" "" "$where"
+      watch_review=0
+      return 0
+      ;;
   esac
   findings="$(printf '%s' "$out" | review_findings)"
   # A review written on another machine shows as done before its text is kept here: try a few
@@ -642,6 +666,7 @@ EOF
       fi
       if [ "$waited" -ge "$max_wait" ]; then
         echo "Agent review of pull request #$number didn't finish within ${max_wait}s; queueing anyway."
+        watch_review=1
         return 0
       fi
       pause
@@ -950,7 +975,7 @@ EOF
 # it (it still lands then, without this: the note of it is kept, and running this again takes
 # it up).
 wait_landed() {
-  local number="$1" was="" quiet=0 why said began=$SECONDS line lagged=0 unsaid=0 there="" re_unkept=0
+  local number="$1" was="" quiet=0 why said began=$SECONDS line lagged=0 unsaid=0 there="" re_unkept=0 re_failed=0 re_state=""
   while :; do
     if ! line="$(standing "$number" 2>"$log")" || [ -z "$line" ]; then
       # GitHub not answering for a moment isn't the landing's end; for five minutes it is ours.
@@ -973,10 +998,14 @@ EOF
           echo "Pull request #$number ($pr_url) merged, but as $(short "$at"), not the commit this landing pushed ($(short "$head")):" >&2
           die "its branch was pushed to meanwhile. Look at what landed (git log origin/main) before anything else."
         fi
-        if [ "$watch_review" = 1 ]; then
+        if [ "$watch_review" != 0 ]; then
           check_rereview landed
-          if [ "$watch_review" = 1 ]; then
-            echo "Pull request #$number: agent review of $(short "$head") wasn't done when it landed; it will be in the pull request's Reviews tab in Codealong."
+          if [ "$watch_review" != 0 ]; then
+            if [ "$re_state" = reviewing ]; then
+              echo "Pull request #$number: agent review of $(short "$head") wasn't done when it landed; it will be in the pull request's Reviews tab in Codealong."
+            elif [ "$re_failed" = 0 ] && { [ "$watch_review" = 1 ] || [ -n "$re_state" ]; }; then
+              echo "Pull request #$number: no agent review of $(short "$head") had started when it landed."
+            fi
           fi
         fi
         landed="$merged"
@@ -1334,6 +1363,12 @@ main() {
       if [ "$no_wait" = 1 ] && [ "$state" = OPEN ] && [ "$at" = "$head" ] && [ "$entry" != - ]; then
         echo "Queued still: pull request #$number ($pr_url) lands $(short "$head") when main's merge queue has checked it."
         exit 0
+      fi
+      # Resuming a queued landing (after --no-wait or a shell timeout) skips wait_review, so
+      # still watch for the commit's review while waiting for it to land.
+      if [ -z "$reviewed" ] && [ -z "$unreviewed" ] && [ "$no_wait" = 0 ] && [ "${CODEALONG_LAND_NO_REVIEW:-0}" = 0 ] &&
+        command -v codealong >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+        watch_review=resumed
       fi
       see_through "$number"
       exit 0
