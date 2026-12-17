@@ -150,10 +150,20 @@ impl Reach {
             let full = [&["-C", dir.as_ref(), "rev-list", "--ignore-missing"][..], args, &commits[..]].concat();
             procs::run_background("git", &full, None, TIMEOUT).ok()
         };
-        let here = git(&["--no-walk"]).map(|out| out.lines().map(String::from).collect()).unwrap_or_default();
         let since = format!("--since={}", since / 1000);
-        let parents = git(&["--parents", &since]).map(|out| parents_of(&out)).unwrap_or_default();
-        Reach { parents, here }
+        Reach::of(git(&["--no-walk"]), git(&["--parents", &since]))
+    }
+
+    /// From git's two answers: the deployments' commits it has, and what's behind them. Without
+    /// either, nothing is known, as if none of the commits were here. With only the first, every
+    /// PR that isn't itself a deployment's commit would read as waiting for a deploy, deployed or
+    /// not, and would stay so until the repo's deployments or merged PRs changed, where a
+    /// commit not here is asked about again a while on (`missing`).
+    fn of(here: Option<String>, parents: Option<String>) -> Reach {
+        match (here, parents) {
+            (Some(here), Some(parents)) => Reach { parents: parents_of(&parents), here: here.lines().map(String::from).collect() },
+            _ => Reach::default(),
+        }
     }
 
     /// Whether `deployed` has `commit`: None where git here doesn't have `deployed`.
@@ -369,6 +379,19 @@ mod tests {
         assert_eq!(reach.has("c9", "m1"), None, "not here");
         assert!(reach.missing(&[deployment("c9", Went::Deployed, DAY)]));
         assert!(!reach.missing(&[deployment("c1", Went::Deployed, DAY)]));
+    }
+
+    #[test]
+    fn a_walk_back_that_failed_knows_nothing_and_is_asked_again() {
+        let deployments = [deployment("c2", Went::Deployed, 2 * DAY)];
+        let walked = Reach::of(Some("c2\n".into()), Some("c2 m1\nm1\n".into()));
+        assert_eq!(deploy_of("m1", &deployments, |d, c| walked.has(d, c)).map(|d| d.state), Some(DeployState::Deployed));
+        // The deployment's commit was found but the walk behind it failed or ran out of time: the
+        // PR it has would read as waiting for a deploy, with nothing to ask again.
+        let unwalked = Reach::of(Some("c2\n".into()), None);
+        assert_eq!(deploy_of("m1", &deployments, |d, c| unwalked.has(d, c)), None);
+        assert!(unwalked.missing(&deployments), "asked again a while on");
+        assert!(Reach::of(None, Some("c2 m1\nm1\n".into())).missing(&deployments));
     }
 
     #[test]
