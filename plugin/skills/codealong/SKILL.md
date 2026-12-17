@@ -498,7 +498,13 @@ is already asking with `codealong bot ask "<question>" --choice <a> --choice <b>
 a multi-question ask with option descriptions, `recommended` choices, multi-select and `--about`
 links): it doesn't stop you, several asks can stay open concurrently without clobbering one another,
 normal chat messages leave open asks open, `codealong bot asks` lists open asks, `bot ask --dismiss
-<id>` withdraws one, and their answer comes to you as a message from them. Never pass on a helper's
+<id>` withdraws one, and their answer comes to you as a message from them. A bot never merges a
+PR: when they're to say whether one merges, put a `merge` on the choice that would, in `--file`'s
+JSON (one option of a one-question ask: `{"label": "Merge now", "merge": {"pr": "owner/name#12",
+"head": "<sha you judged it at>", "method": "squash"}}`, `method` one the repo allows, or none where
+its base merges through a queue). Codealong checks it with GitHub as you ask and tells you what it
+can't take; their click on it has Codealong merge it under their GitHub sign-in, only while it's
+still at that head and within the repo's rules, and you're told what came of it. Never pass on a helper's
 question, which they see on the helper, nor say you're still at work; keep `codealong bot status
 "<line>"` up to date. Where your session has Codealong's `codealong-bot` MCP server, its `say`,
 `ask`, `asks`, `dismiss_ask` and `status` tools do the same. To have a bot do something, `codealong bot send <bot> "<message>"` (or `session send

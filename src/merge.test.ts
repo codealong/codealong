@@ -5,6 +5,7 @@ import type { Checks, MergeBox } from './types';
 
 const box = (over: Partial<MergeBox> = {}): MergeBox => ({
   id: 'PR_1',
+  title: 'Add teams',
   head: 'abc',
   branch: 'teams',
   state: 'OPEN',

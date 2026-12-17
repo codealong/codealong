@@ -2500,7 +2500,9 @@ Commands:
           structured multi-question JSON); they can write their own answer too. Several
           asks can stay open concurrently, and `--dismiss <id>` withdraws one. It
           doesn't stop you: go on with what doesn't wait on it. The bot is in Needs you
-          until they answer, and their answer comes to you as a message from them
+          until they answer, and their answer comes to you as a message from them. To
+          have a PR merged once they say so, put a `merge` on one choice (`--file`):
+          their click on it has Codealong merge it, and you're told what came of it
   asks    Open asks awaiting your user's answer for a bot (defaults to your bot session
           when run inside one)
   status  From a bot's session: set the bot's one-line status, what it's at in a few
@@ -3190,7 +3192,9 @@ already asking, with choices to pick from (`--choice`, or `--file` for structure
 multi-question JSON); they can write their own answer too. Several asks can stay open
 concurrently, and `--dismiss <id>` withdraws one. It doesn't stop you: go on with what
 doesn't wait on it. The bot is in Needs you until they answer, and their answer comes to
-you as a message from them
+you as a message from them. To have a PR merged once they say so, put a `merge` on one
+choice (`--file`): their click on it has Codealong merge it, and you're told what came
+of it
 
 Usage: codealong bot ask [OPTIONS] [QUESTION]
 
@@ -3221,7 +3225,13 @@ Options:
 
       --file <FILE>
           Structured ask JSON from a file (or `-` for stdin), matching the MCP `ask`
-          schema (`title`, `text`, `questions`, `about`)
+          schema (`title`, `text`, `questions`, `about`). One option of a one-question
+          ask may carry `"merge": {"pr": "owner/name#12", "head": "<sha you judged it
+          at>", "method": "merge|squash|rebase"}`: picked, Codealong merges that PR
+          under your user's GitHub sign-in, only while it's still at that head, approved
+          (or needing no review) with its required checks passed; a base that merges
+          through a queue gets it queued instead, with no method. You never merge, and
+          nothing but their click on it does
 
       --dismiss <ASK_ID>
           Withdraw an open ask by its id (`ask-…`)

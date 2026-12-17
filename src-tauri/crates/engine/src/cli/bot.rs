@@ -65,7 +65,7 @@ pub(super) enum BotCmd {
     Notes { bot: String },
     /// From a bot's session: say something to your user in the bot's conversation, which is what they read of it rather than the session. A turn your user started is answered by your last words in it; any other turn (a schedule's run, a helper's report, another session's message) says nothing to them unless you say it here. Say what finished, failed or changed the plan, or ask what no helper of yours is already asking them; never relay a helper's question, which they see, or say that you're still working. Shows to them as news.
     Say(BotSayArgs),
-    /// From a bot's session: ask your user one or more questions none of your helpers is already asking, with choices to pick from (`--choice`, or `--file` for structured multi-question JSON); they can write their own answer too. Several asks can stay open concurrently, and `--dismiss <id>` withdraws one. It doesn't stop you: go on with what doesn't wait on it. The bot is in Needs you until they answer, and their answer comes to you as a message from them.
+    /// From a bot's session: ask your user one or more questions none of your helpers is already asking, with choices to pick from (`--choice`, or `--file` for structured multi-question JSON); they can write their own answer too. Several asks can stay open concurrently, and `--dismiss <id>` withdraws one. It doesn't stop you: go on with what doesn't wait on it. The bot is in Needs you until they answer, and their answer comes to you as a message from them. To have a PR merged once they say so, put a `merge` on one choice (`--file`): their click on it has Codealong merge it, and you're told what came of it.
     Ask(BotAskArgs),
     /// Open asks awaiting your user's answer for a bot (defaults to your bot session when run inside one).
     Asks {
@@ -115,7 +115,7 @@ pub(super) struct BotAskArgs {
     /// A session, todo, PR or schedule this ask concerns, shown as link chips. Give it more than once for more.
     #[arg(long)]
     pub(super) about: Vec<String>,
-    /// Structured ask JSON from a file (or `-` for stdin), matching the MCP `ask` schema (`title`, `text`, `questions`, `about`).
+    /// Structured ask JSON from a file (or `-` for stdin), matching the MCP `ask` schema (`title`, `text`, `questions`, `about`). One option of a one-question ask may carry `"merge": {"pr": "owner/name#12", "head": "<sha you judged it at>", "method": "merge|squash|rebase"}`: picked, Codealong merges that PR under your user's GitHub sign-in, only while it's still at that head, approved (or needing no review) with its required checks passed; a base that merges through a queue gets it queued instead, with no method. You never merge, and nothing but their click on it does.
     #[arg(long, conflicts_with_all = ["question", "dismiss"])]
     pub(super) file: Option<String>,
     /// Withdraw an open ask by its id (`ask-…`).
@@ -541,7 +541,12 @@ fn print_op_result(done: OpResult, has_server: bool, had_session: bool) {
         OpResult::Removed { .. } => println!("Removed. Its notes are still in its folder."),
         OpResult::Sent(f) if !has_server => println!("{}. Codealong's server isn't running: it goes once the server starts.", if f.fresh { "Asked" } else { "Sent" }),
         OpResult::Sent(f) => println!("{}: it goes within a few seconds. `codealong bot show` has how it went.", if f.fresh { "Asked" } else { "Sent" }),
-        OpResult::Said(e) if e.kind == bots::voice::Kind::Ask => println!("Asked ({}), in its conversation: your user answers there, and their answer comes to you.", e.id),
+        OpResult::Said(e) if e.kind == bots::voice::Kind::Ask => {
+            println!("Asked ({}), in its conversation: your user answers there, and their answer comes to you.", e.id);
+            if let Some(m) = &e.merge {
+                println!("{}", bots::merge::asked_line(m));
+            }
+        }
         OpResult::Said(e) if e.kind == bots::voice::Kind::Dismiss => println!("Dismissed {}.", e.reply_to.as_deref().unwrap_or("ask")),
         OpResult::Said(_) => println!("Said, in its conversation."),
         OpResult::Status(st) => println!("Its status: {}", st.line),
@@ -776,7 +781,7 @@ fn ask_op(a: BotAskArgs) -> Result<Op> {
         return super::mcp::parse_ask_args(&val).map_err(|e| anyhow!("{e}"));
     }
     let question = message_of(a.question, None)?;
-    Ok(Op::Ask { title: a.title.unwrap_or_default(), text: String::new(), question, choices: a.choices, questions: vec![], about: a.about })
+    Ok(Op::Ask { title: a.title.unwrap_or_default(), text: String::new(), question, choices: a.choices, questions: vec![], about: a.about, merge: None })
 }
 
 /// Lists open asks awaiting your user's answer for `bot` (or for the current bot session when

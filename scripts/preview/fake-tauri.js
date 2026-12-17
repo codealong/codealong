@@ -874,6 +874,46 @@ function withBots(out, opts) {
     ];
     Object.assign(home.session, { status: 'needs', asks: true, statusSince: ask2.at, excerpt: 'Asks you (2 asks) · ' + ask1.title });
   }
+  // With `merging`, its one open ask is whether to merge northwind/api#61, its first choice
+  // carrying the merge (bots/merge.rs `AskMerge`), squashed; `merging: 'queue'` has the repo's base
+  // merge through a queue; `merging: 'answered'` has it merged from the ask already, as its
+  // conversation keeps it (the ask answered with that choice and what came of it).
+  if (opts.merging) {
+    var queue = opts.merging === 'queue';
+    var mergeQ = 'northwind/api#61 is approved and its checks pass. Merge it now?';
+    var merge = { option: 'Merge now', repo: 'northwind/api', number: 61, title: 'Rotate the staging API keys', head: MERGE_HEAD, method: queue ? null : 'squash', queue: queue || undefined };
+    var mergeAsk = {
+      kind: 'ask',
+      id: 'ask-merge',
+      at: now - 6 * min,
+      session: key,
+      n: 14,
+      title: 'Merge the key rotation?',
+      text: 'Staging deploys pass with the new keys, and Lee approved it this morning.',
+      about: ['https://github.com/northwind/api/pull/61'],
+      questions: [
+        {
+          question: mergeQ,
+          options: [
+            { label: 'Merge now', description: queue ? 'Codealong adds northwind/api#61 “Rotate the staging API keys” at 4c1d9e2 to its merge queue under your GitHub sign-in, picked in Codealong on the bot’s machine.' : 'Codealong squash-merges northwind/api#61 “Rotate the staging API keys” at 4c1d9e2 under your GitHub sign-in, picked in Codealong on the bot’s machine.' },
+            { label: 'Wait for Friday', description: 'Hold it until the release window.' },
+            { label: 'Don’t merge' },
+          ],
+          multiSelect: false,
+        },
+      ],
+      merge: merge,
+    };
+    window.__BOT_SAID__.push(mergeAsk);
+    var secBot = out.bots.filter(function (b) { return b.id === 'b-sec'; })[0];
+    if (opts.merging === 'answered') {
+      window.__BOT_SAID__.push({ kind: 'you', at: now - 2 * min, replyTo: 'ask-merge', text: 'Merged #61 as 9f8e7d6.', answers: { [mergeQ]: ['Merge now'] } });
+      secBot.asks = [];
+    } else {
+      secBot.asks = [{ id: mergeAsk.id, at: mergeAsk.at, title: mergeAsk.title, text: mergeAsk.text, about: mergeAsk.about, questions: mergeAsk.questions, merge: merge }];
+      Object.assign(home.session, { status: 'needs', asks: true, statusSince: mergeAsk.at, excerpt: 'Asks you · ' + mergeAsk.title });
+    }
+  }
   // Its session says its status as what it's doing, as the engine marks it (bots.rs `mark_status`).
   home.session.detail = '2 at work · 1 asks you · a PR to review · next sweep 9:00';
   out.schedules = (out.schedules || []).concat([
@@ -883,6 +923,9 @@ function withBots(out, opts) {
   ]);
   return out;
 }
+// The head commit of the PR Security obligations asks to merge (`merging`), as GitHub has it.
+var MERGE_HEAD = '4c1d9e2a7b3f5c8d0e1f2a3b4c5d6e7f8091a2b3';
+
 // Security obligations' conversation (`bot_conversation`, bots/voice.rs `Entry`): a question of
 // yours that session 13 answered, session 14 taking over, a post about the helpers it started, three quiet turns, a question of yours and its
 // reply, a turn that failed, a post about a PR, and a question it's answering now.

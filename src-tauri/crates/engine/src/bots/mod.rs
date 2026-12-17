@@ -26,6 +26,7 @@
 
 pub mod cross;
 pub mod home;
+pub mod merge;
 mod transfer;
 pub mod prompt;
 pub mod tools;
@@ -436,6 +437,11 @@ pub enum Op {
         #[serde(default)]
         #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
         about: Vec<String>,
+        /// The PR one of its choices merges when you pick it (merge.rs): as the bot names it, and
+        /// once GitHub has been asked (`merge::resolved`), as GitHub has it.
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+        merge: Option<codealong_peer::bots::AskMerge>,
     },
     /// You answer an open ask of bot `id` (named by `ask_id`, or `at` for legacy asks): your picks
     /// go to it as yours, the ask quoted ahead of them.
@@ -553,14 +559,23 @@ fn matches_ask(a: &voice::OpenAsk, ask_id: Option<&str>, at: i64) -> bool {
     at > 0 && a.at == at
 }
 
-/// What the session `by` asks you for its bot (`Op::Ask`), with one or more structured questions.
-fn ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, title: &str, text: &str, question: &str, choices: Vec<String>, questions: Vec<api::Question>, about: Vec<String>, now: i64) -> Result<voice::Entry> {
+/// What the session `by` asks you for its bot (`Op::Ask`), with one or more structured questions,
+/// one of whose choices may merge a PR (`merge`, as GitHub has it once `merge::resolved`): that
+/// choice says what it does in Codealong's words.
+#[allow(clippy::too_many_arguments)]
+fn ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, title: &str, text: &str, question: &str, choices: Vec<String>, questions: Vec<api::Question>, about: Vec<String>, merge: Option<codealong_peer::bots::AskMerge>, now: i64) -> Result<voice::Entry> {
     let (s, bot) = speaking(by, board)?;
     let title = title.trim().to_string();
     let text = text.trim().to_string();
-    let questions = normalize_ask_questions(&title, question, choices, questions)?;
+    let mut questions = normalize_ask_questions(&title, question, choices, questions)?;
+    if let Some(m) = &merge {
+        merge::fits(m, &questions, &[]).map_err(anyhow::Error::msg)?;
+        for o in questions.iter_mut().flat_map(|q| q.options.iter_mut()).filter(|o| o.label == m.option) {
+            o.description = Some(merge::described(m));
+        }
+    }
     let about = about.into_iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect();
-    let asked = voice::Entry { kind: voice::Kind::Ask, at: now, id: ask_id(), title, text, session: s.key.clone(), n: bot.n, about, questions, ..voice::Entry::default() };
+    let asked = voice::Entry { kind: voice::Kind::Ask, at: now, id: ask_id(), title, text, session: s.key.clone(), n: bot.n, about, questions, merge, ..voice::Entry::default() };
     voice::append_in(support, &bot.id, std::slice::from_ref(&asked))?;
     Ok(asked)
 }
@@ -647,6 +662,9 @@ fn answer_in(support: &std::path::Path, by: Option<&str>, id: &str, ask_id: Opti
         bail!("That question of {}'s isn't open any more: it's been answered or dismissed.", bot.name)
     };
     let answers = normalize_answers(&asked, answers, text)?;
+    if let Some(why) = merge::refuses_answer(&bot.id, &asked, &answers) {
+        bail!(why);
+    }
     if cross::is_question(&asked.id) {
         return Ok(OpResult::Said(cross::answer_in(support, &bot, &asked, answers, now)?));
     }
@@ -676,6 +694,9 @@ fn dismiss_ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Bo
     let Some(asked) = voice::open_asks(&voice::read_in(support, &bot.id)).into_iter().find(|a| matches_ask(a, ask_id, at)) else {
         bail!("That ask of {}'s isn't open any more: it's already answered or dismissed.", bot.name)
     };
+    if merge::under_way(&bot.id, &asked.id) {
+        bail!("Codealong is merging a PR from that ask now: it closes once that's done.");
+    }
     // Codealong's question whether its next session may cross a boundary is yours alone, and its
     // dismissal keeps what waited on it waiting, which the bot isn't told of (cross.rs).
     if cross::is_question(&asked.id) {
@@ -728,6 +749,8 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
 }
 
 pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64) -> Result<OpResult> {
+    // A PR an ask would merge is looked up on GitHub first, outside the lock.
+    let op = merge::resolved(op)?;
     let _guard = home::bot_edit(support, &op, by, board)?;
     apply_locked(support, op, by, board, cfg, now)
 }
@@ -810,7 +833,7 @@ pub(crate) fn apply_locked(support: &std::path::Path, op: Op, by: Option<&str>, 
         Op::Send { id, text } => OpResult::Sent(send_locked(support, &found(&load_in(support)?, &id)?, &text, by, board, now)?),
         Op::Say { text, about } => OpResult::Said(say_in(support, by, board, &text, about, now)?),
         Op::Status { line } => OpResult::Status(status_in(support, by, board, &line, now)?),
-        Op::Ask { title, text, question, choices, questions, about } => OpResult::Said(ask_in(support, by, board, &title, &text, &question, choices, questions, about, now)?),
+        Op::Ask { title, text, question, choices, questions, about, merge } => OpResult::Said(ask_in(support, by, board, &title, &text, &question, choices, questions, about, merge, now)?),
         Op::Answer { id, ask_id, at, answers, text } => answer_in(support, by, &id, ask_id.as_deref(), at, answers, &text, now)?,
         Op::DismissAsk { id, ask_id, at, reason } => OpResult::Said(dismiss_ask_in(support, by, board, &id, ask_id.as_deref(), at, &reason, now)?),
     };

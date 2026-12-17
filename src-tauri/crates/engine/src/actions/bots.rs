@@ -311,7 +311,7 @@ mod tests {
         let (dir, board) = mac("dismiss", security("atlas"), Some("claude:atlas:s1"));
         let cfg = atlas();
         let ask = |question: &str, at: i64| {
-            let op = Op::Ask { title: String::new(), text: String::new(), question: question.into(), choices: vec!["Now".into(), "Later".into()], questions: vec![], about: vec![] };
+            let op = Op::Ask { title: String::new(), text: String::new(), question: question.into(), choices: vec!["Now".into(), "Later".into()], questions: vec![], about: vec![], merge: None };
             bots::apply_op_in(&dir, op, Some("claude:atlas:s1"), Some(&board), &cfg, at).unwrap();
             voice::open_asks(&voice::read_in(&dir, "b-1")).into_iter().find(|a| a.at == at).expect("asked")
         };
@@ -404,7 +404,7 @@ mod tests {
         let ask = |question: &str, at: i64| {
             bots::apply_op_in(
                 &dir,
-                Op::Ask { title: String::new(), text: String::new(), question: question.into(), choices: vec!["Upgrade now".into(), "Pin v4".into()], questions: vec![], about: vec![] },
+                Op::Ask { title: String::new(), text: String::new(), question: question.into(), choices: vec!["Upgrade now".into(), "Pin v4".into()], questions: vec![], about: vec![], merge: None },
                 Some("claude:atlas:s1"),
                 Some(&board),
                 &cfg,

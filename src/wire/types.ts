@@ -563,6 +563,36 @@ command?: string | null, };
 
 export type AsideProfile = { id: number, name: string, email: string | null, };
 
+export type AskMerge = { 
+/**
+ * The choice it rides on, by its label: the bot's words.
+ */
+option: string, 
+/**
+ * `owner/name`.
+ */
+repo: string, number: number, 
+/**
+ * The PR's title, as GitHub had it when the bot asked.
+ */
+title?: string, 
+/**
+ * The head commit the bot judged it at, whole, as GitHub had it then: only that merges.
+ */
+head: string, 
+/**
+ * How it merges; none where its base merges through a queue, which picks.
+ */
+method?: PrMethod | null, 
+/**
+ * Its base merges through a queue: picking it adds it to the queue.
+ */
+queue?: boolean, 
+/**
+ * The repo asks no review of it (GitHub's `reviewDecision` was none).
+ */
+noReview?: boolean, };
+
 export type AskView = { key: string, short: string, name: string, code: string, };
 
 export type AtLogin = "off" | "on" | "approve";
@@ -1429,7 +1459,11 @@ choices?: Array<string>,
  * The session that asked, by its key on the bot's Mac: what a boundary group keeps from a
  * reader outside it goes by it, after another session has taken over too.
  */
-session?: string, };
+session?: string, 
+/**
+ * The PR one of its choices merges when you pick it.
+ */
+merge?: AskMerge | null, };
 
 export type BotConversation = { 
 /**
@@ -1511,7 +1545,11 @@ replyTo?: string | null,
 /**
  * Structured picks on a `You` entry answering an ask (question text -> labels or own words).
  */
-answers?: { [key in string]: Array<string> }, };
+answers?: { [key in string]: Array<string> }, 
+/**
+ * The PR one choice of an `Ask` entry merges when you pick it (`AskMerge`).
+ */
+merge?: AskMerge | null, };
 
 export type BotEntryKind = "you" | "reply" | "post" | "turn" | "took-over" | "ask" | "dismiss";
 
@@ -1709,12 +1747,31 @@ start: boolean,
  */
 wake: boolean, };
 
+export type BotMerged = { 
+/**
+ * One sentence to show.
+ */
+message: string, 
+/**
+ * The PR: its repo, `owner/name`, and number.
+ */
+repo: string, number: number, merged: boolean, queued: boolean, 
+/**
+ * The commit it merged as, where GitHub said.
+ */
+commit: string | null, };
+
 export type BotOp = { "op": "save", bot: Bot, } | { "op": "remove", id: string, with_schedules?: boolean, 
 /**
  * The schedules you were shown going with it, by id: one that has begun to wake it since
  * isn't removed unasked, and nothing is.
  */
-shown?: Array<string> | null, } | { "op": "pause", id: string, paused: boolean, } | { "op": "fresh", id: string, } | { "op": "send", id: string, text: string, } | { "op": "say", text: string, about: Array<string>, } | { "op": "status", line: string, } | { "op": "ask", title?: string, text?: string, question?: string, choices?: Array<string>, questions?: Array<Question>, about?: Array<string>, } | { "op": "answer", id: string, ask_id?: string | null, at: number, answers?: { [key in string]: Array<string> }, text?: string, } | { "op": "dismiss-ask", id?: string, ask_id?: string | null, at: number, reason?: string, };
+shown?: Array<string> | null, } | { "op": "pause", id: string, paused: boolean, } | { "op": "fresh", id: string, } | { "op": "send", id: string, text: string, } | { "op": "say", text: string, about: Array<string>, } | { "op": "status", line: string, } | { "op": "ask", title?: string, text?: string, question?: string, choices?: Array<string>, questions?: Array<Question>, about?: Array<string>, 
+/**
+ * The PR one of its choices merges when you pick it (merge.rs): as the bot names it, and
+ * once GitHub has been asked (`merge::resolved`), as GitHub has it.
+ */
+merge?: AskMerge | null, } | { "op": "answer", id: string, ask_id?: string | null, at: number, answers?: { [key in string]: Array<string> }, text?: string, } | { "op": "dismiss-ask", id?: string, ask_id?: string | null, at: number, reason?: string, };
 
 export type BotOpResult = Bot | { removed: string, } | ScheduleFired | BotEntry | BotStatusLine;
 
@@ -2803,6 +2860,10 @@ export type GhMergeBox = {
  */
 id: string, 
 /**
+ * Its title, which a bot's ask to merge it shows (bots/merge.rs).
+ */
+title: string, 
+/**
  * The head commit the box was read at, which a merge or an update names.
  */
 head: string, branch: string, 
@@ -3802,6 +3863,10 @@ export type MergeBox = {
  * The PR's node id, which every act names it by.
  */
 id: string, 
+/**
+ * Its title; none from a Mac before it was asked.
+ */
+title: string, 
 /**
  * The head commit the box was read at, which a merge or an update names.
  */

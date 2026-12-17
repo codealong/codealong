@@ -650,7 +650,7 @@ fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
     let ask = |question: &str, by: &str| {
         apply_op_in(
             &dir,
-            Op::Ask { title: String::new(), text: String::new(), question: question.into(), choices: vec!["Upgrade now".into(), " ".into(), "Pin v4".into()], questions: vec![], about: vec![] },
+            Op::Ask { title: String::new(), text: String::new(), question: question.into(), choices: vec!["Upgrade now".into(), " ".into(), "Pin v4".into()], questions: vec![], about: vec![], merge: None },
             Some(by),
             Some(&board),
             &cfg,
@@ -710,12 +710,12 @@ fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
         },
     ];
     // Multi-question ask without a title is rejected.
-    assert!(apply_op_in(&dir, Op::Ask { title: "".into(), text: "".into(), question: "".into(), choices: vec![], questions: q_multi.clone(), about: vec![] }, Some("claude:claude:now"), Some(&board), &cfg, 40).is_err());
-    let ask_a = match apply_op_in(&dir, Op::Ask { title: "Low disk".into(), text: "".into(), question: "Clear Nx cache?".into(), choices: vec!["Clear".into()], questions: vec![], about: vec![] }, Some("claude:claude:now"), Some(&board), &cfg, 40).unwrap() {
+    assert!(apply_op_in(&dir, Op::Ask { title: "".into(), text: "".into(), question: "".into(), choices: vec![], questions: q_multi.clone(), about: vec![], merge: None }, Some("claude:claude:now"), Some(&board), &cfg, 40).is_err());
+    let ask_a = match apply_op_in(&dir, Op::Ask { title: "Low disk".into(), text: "".into(), question: "Clear Nx cache?".into(), choices: vec!["Clear".into()], questions: vec![], about: vec![], merge: None }, Some("claude:claude:now"), Some(&board), &cfg, 40).unwrap() {
         OpResult::Said(e) => e,
         other => panic!("{other:?}"),
     };
-    let ask_b = match apply_op_in(&dir, Op::Ask { title: "Log triage".into(), text: "From morning run.".into(), question: "".into(), choices: vec![], questions: q_multi, about: vec!["claude:claude:h1".into()] }, Some("claude:claude:now"), Some(&board), &cfg, 41).unwrap() {
+    let ask_b = match apply_op_in(&dir, Op::Ask { title: "Log triage".into(), text: "From morning run.".into(), question: "".into(), choices: vec![], questions: q_multi, about: vec!["claude:claude:h1".into()], merge: None }, Some("claude:claude:now"), Some(&board), &cfg, 41).unwrap() {
         OpResult::Said(e) => e,
         other => panic!("{other:?}"),
     };
@@ -751,7 +751,7 @@ fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
 
     // A bot can withdraw its own open ask (both unnamed and naming itself) without queueing a
     // self-wake; another session naming the bot is rejected and cannot spoof a user dismissal.
-    let ask_c = match apply_op_in(&dir, Op::Ask { title: "#alerts".into(), text: "".into(), question: "Post?".into(), choices: vec!["Post".into()], questions: vec![], about: vec![] }, Some("claude:claude:now"), Some(&board), &cfg, 60).unwrap() {
+    let ask_c = match apply_op_in(&dir, Op::Ask { title: "#alerts".into(), text: "".into(), question: "Post?".into(), choices: vec!["Post".into()], questions: vec![], about: vec![], merge: None }, Some("claude:claude:now"), Some(&board), &cfg, 60).unwrap() {
         OpResult::Said(e) => e,
         other => panic!("{other:?}"),
     };
