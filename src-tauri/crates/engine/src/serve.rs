@@ -1272,6 +1272,7 @@ fn build_supervisor(continuer: Arc<Mutex<reconnect::Continuer>>, reviewer: Arc<M
     supervisor.add(WakeAskAutomation(None));
     supervisor.add(HeldQueueAutomation(Arc::new(Mutex::new(acp::Waited::new()))));
     supervisor.add(UnreadAutomation);
+    supervisor.add(PlaceMoveAutomation);
     supervisor
 }
 
@@ -1521,6 +1522,18 @@ impl automate::Automation for AgentDoneAutomation {
             Some(state) => agentdone::end_due_on(state, engine, board, board.generated_at),
             None => agentdone::end_due(engine, board, board.generated_at),
         }
+    }
+}
+
+/// Moves a session where you picked for it once it's free (placemove.rs).
+struct PlaceMoveAutomation;
+impl automate::Automation for PlaceMoveAutomation {
+    fn name(&self) -> &'static str {
+        "placemove"
+    }
+    fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
+        crate::placemove::tick(engine, board);
+        Ok(())
     }
 }
 

@@ -329,6 +329,12 @@ pub struct Session {
     /// resumed (send.rs `ensure_not_moved`), and moves no further.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<String>,
+    /// Where it moves once its turn ends and nothing waits on you: you picked another place for it
+    /// to run while it was busy (Runs in, the engine's placemove.rs). Only its own machine moves
+    /// it, so no other device shows it. None from Macs before 2026-12-17.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub moving_to: Option<crate::api::Place>,
     /// Set when the session says it's busy but nothing has happened for a long while: it's stuck
     /// mid-turn, usually on a command waiting for input. When it went quiet.
     pub stalled_since: Option<i64>,
@@ -1007,6 +1013,7 @@ impl Session {
             continues: None,
             origin: None,
             moved_to: None,
+            moving_to: None,
             stalled_since: None,
             need: None,
             background: None,

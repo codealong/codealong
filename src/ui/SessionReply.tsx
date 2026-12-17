@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode, type RefObject } from 'react';
 import { sendAhead, sending, useAhead } from '../ahead';
 import { shortOf } from '../devices';
-import { dismissSuggestions, forkSession, runCommand, sessionAckReturned, sessionCancel, sideAsk, sideStop, sideWindow, switchSessionEffort, switchSessionMode, switchSessionModel, switchSessionPlace } from '../api';
+import { dismissSuggestions, forkSession, moveSessionWhenFree, runCommand, sessionAckReturned, sessionCancel, sideAsk, sideStop, sideWindow, switchSessionEffort, switchSessionMode, switchSessionModel, switchSessionPlace } from '../api';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
 import { addToDraft, onDraftChange, readDraft, returnQueuedLocked, sideDraft, writeDraft } from '../drafts';
 import { noteDraftTaken } from '../typingTrace';
@@ -283,16 +283,19 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
   const place = boxPlace(s, terminal, way, resumeHow && resumePlace ? { place: resumeHow.place, label: resumePlace.label } : null);
   const placeSwitch = !resuming ? switchPlacesFor(s, account, way) : null;
   const [movingPlace, setMovingPlace] = useState<string | null>(null);
-  const movePlace = (to: StartPlace) => {
-    if (movingPlace || !placeSwitch || to === placeSwitch.current) return;
+  // Busy, it moves once it's free, to the place picked, or stays where it runs, picked again;
+  // Move now (`now`) moves it to that place at once, stopping it first.
+  const movePlace = (to: StartPlace, now = false) => {
+    if (movingPlace || !placeSwitch || (to === placeSwitch.current && !placeSwitch.moving)) return;
     const key = s.key;
     const target = placeSwitch.places.find((p) => p.place === to)?.label ?? to;
+    const later = !now && (!!placeSwitch.busy || to === placeSwitch.current);
     setMovingPlace(target);
     setNote(null);
-    switchSessionPlace(key, to)
+    (later ? moveSessionWhenFree(key, to) : switchSessionPlace(key, to, now))
       .then(
         (sent) => {
-          rememberResumed(s.account, to);
+          if (!later) rememberResumed(s.account, to);
           land(key, { text: sent.message, error: false });
         },
         (e: unknown) => {
@@ -987,7 +990,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
                     resuming
                       ? { places: resuming.places, value: resuming.placeNow, onPick: (p) => setResumePicks((picks) => withResumePlace(picks, p)), resuming: true }
                       : placeSwitch
-                        ? { places: placeSwitch.places, value: placeSwitch.current, onPick: movePlace, switching: true, busy: placeSwitch.busy, disabled: !!movingPlace }
+                        ? { places: placeSwitch.places, value: placeSwitch.current, onPick: movePlace, switching: true, busy: placeSwitch.busy, moving: placeSwitch.moving, onNow: () => placeSwitch.moving && movePlace(placeSwitch.moving, true), disabled: !!movingPlace }
                         : null
                   }
                   onDone={() => box.current?.focus()}

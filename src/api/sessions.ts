@@ -227,10 +227,18 @@ export async function resumeSession(key: string, resume: ResumeIn, prompt = ''):
 }
 
 /** Moves a session to another place (start.rs `switch_place`): releasing it from Codealong or
- *  closing its terminal/background job and resuming the same session ID at `place`. */
-export async function switchSessionPlace(key: string, place: StartPlace): Promise<Sent> {
+ *  closing its terminal/background job and resuming the same session ID at `place`. With `stop`,
+ *  one that's busy is stopped first (its turn, or what it waits on you for) and moves now. */
+export async function switchSessionPlace(key: string, place: StartPlace, stop = false): Promise<Sent> {
   if (!inTauri) return { message: 'Moved.', opened: false };
-  return serverCall('switch_session_place', { key, place });
+  return serverCall('switch_session_place', stop ? { key, place, stop } : { key, place });
+}
+
+/** Moves a busy session to `place` once its turn ends and nothing waits on you (placemove.rs), or
+ *  with where it runs now, lets it stay there. Says what will happen. */
+export async function moveSessionWhenFree(key: string, place: StartPlace): Promise<Sent> {
+  if (!inTauri) return { message: 'It moves once it’s free.', opened: false };
+  return serverCall('switch_session_place', { key, place, later: true });
 }
 
 /** Switches a running session to `model`, one of its account's, for that session alone

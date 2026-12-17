@@ -1364,8 +1364,10 @@ fn preserved_tuning(adapter: &dyn Adapter, account: &AccountCfg, place: Place, s
 /// direction: releasing a Codealong-hosted session (calling `session/close` and forgetting it
 /// from `hosted.json`) to resume in a terminal, background job or app; or closing its terminal
 /// or background job and adopting it in Codealong (or opening it in another place). Refuses
-/// mid-turn or while waiting on your answer, and leaves an unclosable or shared terminal alone.
-pub fn switch_place(board: &Board, cfg: &Config, key: &str, to: Place, sender: &crate::send::Sender) -> Result<Resumed> {
+/// mid-turn or while waiting on your answer, unless the move `stopped` it first
+/// (`handoff::stop_to_move`, whose board may not show that yet), and leaves an unclosable or
+/// shared terminal alone. `prompt` is what it goes on with there, if anything.
+pub fn switch_place(board: &Board, cfg: &Config, key: &str, to: Place, sender: &crate::send::Sender, prompt: &str, stopped: bool) -> Result<Resumed> {
     crate::send::ensure_not_moved(&crate::origins::current(), board, key)?;
     if let Some((_, s)) = board.session(key) {
         crate::send::ensure_not_flagged(cfg, s, sender)?;
@@ -1386,10 +1388,10 @@ pub fn switch_place(board: &Board, cfg: &Config, key: &str, to: Place, sender: &
         bail!("{title} is already running {}.", place_words(place, cfg));
     }
     if s.live || s.hosted {
-        if crate::harness::turn_running(s) {
+        if !stopped && crate::harness::turn_running(s) {
             bail!("{title} is in the middle of a turn. Stop it or let it finish, then move it.");
         }
-        if crate::send::waits_on_you(s) {
+        if !stopped && crate::send::waits_on_you(s) {
             bail!("{title} is waiting on your answer. Answer it first, then move it.");
         }
         if s.hosted {
@@ -1432,7 +1434,7 @@ pub fn switch_place(board: &Board, cfg: &Config, key: &str, to: Place, sender: &
         false
     };
     let how = ResumeIn { place, model, effort };
-    let resumed = resume_at(board, cfg, key, &how, "", None, (s, account, &cwd)).map_err(|e| {
+    let resumed = resume_at(board, cfg, key, &how, prompt, None, (s, account, &cwd)).map_err(|e| {
         if closed_from {
             anyhow!("{title} closed where it ran, but couldn't open {}: {e:#}", place_words(place, cfg))
         } else {
@@ -2700,7 +2702,7 @@ mod tests {
         };
         let cfg = Config { accounts: vec![account("claude", "claude", &home.to_string_lossy(), Some("northwind-claude"))], ..Config::default() };
         let you = crate::send::Sender::You;
-        let refused = |key: &str, place: Place| switch_place(&board, &cfg, key, place, &you).unwrap_err().to_string();
+        let refused = |key: &str, place: Place| switch_place(&board, &cfg, key, place, &you, "", false).unwrap_err().to_string();
 
         // current_place distinguishes Codealong, Terminal, Background, and App/stopped.
         assert_eq!(current_place(&hosted_idle), Some(Place::Codealong));

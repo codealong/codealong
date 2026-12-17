@@ -876,10 +876,15 @@ async fn resume_session(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, 
 }
 
 /// Moves a session to another place (`calls.rs` `switch_session_place`), then brings forward the
-/// app it went on in.
+/// app it went on in. One that's busy and moves once it's free (`later`, placemove.rs) brings
+/// nothing forward: it goes on there later, out of your way.
 #[tauri::command]
-async fn switch_session_place(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, key: String, place: start::Place) -> Result<api::Sent, String> {
-    place_cmd::call_and_front(app, mirror.inner().clone(), key.clone(), place, move || view::call_as("switch_session_place", serde_json::json!({ "key": key, "place": place }))).await
+async fn switch_session_place(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, key: String, place: start::Place, later: Option<bool>, stop: Option<bool>) -> Result<api::Sent, String> {
+    let args = serde_json::json!({ "key": key, "place": place, "later": later, "stop": stop });
+    if later == Some(true) {
+        return blocking(move || view::call_as("switch_session_place", args)).await?;
+    }
+    place_cmd::call_and_front(app, mirror.inner().clone(), key, place, move || view::call_as("switch_session_place", args)).await
 }
 
 /// Forks a session as the server does it (calls.rs `fork_session`), then brings your terminal
@@ -1528,7 +1533,7 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(open_pr_file(ask: prdiff::Ask) -> ()),
         app_cmd!(run_command(key: String, folder: String, text: String, block: bool, fresh: Option<bool>) -> String),
         app_cmd!(resume_session(key: String, resume: start::ResumeIn, prompt: Option<String>) -> api::Sent),
-        app_cmd!(switch_session_place(key: String, place: start::Place) -> api::Sent),
+        app_cmd!(switch_session_place(key: String, place: start::Place, later: Option<bool>, stop: Option<bool>) -> api::Sent),
         app_cmd!(fork_session(key: String, background: Option<bool>, prompt: Option<String>, from: Option<u64>, side: Option<String>) -> start::Started),
         app_cmd!(sign_in(name: String) -> ()),
         app_cmd!(play_sound(name: String, volume: u32) -> ()),

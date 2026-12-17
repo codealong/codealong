@@ -139,7 +139,14 @@ describe('Reply place switcher dropdown (both directions)', () => {
     unmount();
   });
 
-  it('disables other places while a hosted session is mid-turn', async () => {
+  // Mid-turn, a place picked is where it goes on once the turn ends (placemove.rs), where it had
+  // been dimmed until then (2026-12-17); Move now then moves it at once, stopping it first.
+  it('moves a hosted session mid-turn once its turn ends, or now with Move now', async () => {
+    const asked: Array<Record<string, unknown>> = [];
+    engine.answer('switch_session_place', (args: Record<string, unknown>) => {
+      asked.push(args);
+      return { message: args.later ? 'It goes on in Ghostty once its turn ends.' : 'Moved.', opened: false };
+    });
     const s = fx.session({
       key: 'claude:claude:busy1',
       title: 'Busy',
@@ -162,10 +169,28 @@ describe('Reply place switcher dropdown (both directions)', () => {
 
     const opts = Array.from(host.querySelectorAll<HTMLButtonElement>('.ca-composer-who .ca-picker-opt'));
     const ghostty = opts.find((b) => b.textContent?.includes('Ghostty'));
-    const codealong = opts.find((b) => b.textContent?.includes('Codealong'));
-    expect(ghostty?.disabled).toBe(true);
-    expect(ghostty?.textContent).toContain('Once its turn ends');
-    expect(codealong?.disabled).toBe(false);
+    expect(ghostty?.disabled).toBe(false);
+    expect(ghostty?.textContent).toContain('Moves it here once its turn ends');
+    act(() => ghostty!.click());
+    await settle();
+    expect(asked).toEqual([{ key: s.key, place: 'terminal', later: true }]);
+    expect(host.querySelector('.ca-composer-note')?.textContent).toContain('once its turn ends');
     unmount();
+
+    // Waiting to move, the chip says where, and Move now goes there at once.
+    const waiting = renderReply({ ...s, movingTo: 'terminal' }, null);
+    await settle();
+    await settle();
+    await settle();
+    const moving = waiting.host.querySelector<HTMLButtonElement>('.ca-composer-who .ca-modemenu-chip');
+    expect(moving?.textContent).toContain('Codealong → Ghostty');
+    act(() => moving!.click());
+    await settle();
+    const now = Array.from(waiting.host.querySelectorAll<HTMLButtonElement>('.ca-composer-who .ca-picker-opt')).find((b) => b.textContent?.includes('Move to Ghostty now'));
+    expect(now?.textContent).toContain('Stops its turn, then moves it');
+    act(() => now!.click());
+    await settle();
+    expect(asked[1]).toEqual({ key: s.key, place: 'terminal', stop: true });
+    waiting.unmount();
   });
 });

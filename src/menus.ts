@@ -10,7 +10,7 @@
 // done; what happens once it's confirmed (the window going on, saying how it went, the dialog
 // back where GitHub refuses the merge) is here.
 
-import { botOp, closeSession, forkSession, getAccounts, moveSession, moveSessionTo, ownSessions, resumeSession, sessionCancel, sessionWindow, signIn, stopListening, switchSessionPlace, type MergeDone, type MoveOptions, type HelpersChosen } from './api';
+import { botOp, closeSession, forkSession, getAccounts, moveSession, moveSessionTo, moveSessionWhenFree, ownSessions, resumeSession, sessionCancel, sessionWindow, signIn, stopListening, switchSessionPlace, type MergeDone, type MoveOptions, type HelpersChosen } from './api';
 import { moveSubmenuLabel, moveTargetsFor, type MoveFollow, type MoveTarget } from './handoff';
 import { archiveAhead, asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead, sendAhead, sentWorthSaying, snoozeAhead, unreadAhead } from './ahead';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
@@ -513,12 +513,16 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
   const resume = (to: StartAccount['places'][number]) => resumeAt(to.place, true);
   const placeSwitch = here ? switchPlacesFor(s, accountOf(startAccountsNow(), s)) : null;
   const runInTo = placeSwitch ? placeSwitch.places.filter((p) => p.place !== placeSwitch.current) : [];
+  // Busy, it moves once it's free (placemove.rs), as Runs in in its box moves it.
   const runIn = (to: StartAccount['places'][number]) =>
-    busy(`Moving ${s.title} to ${to.label}…`, switchSessionPlace(s.key, to.place))
-      .then((sent) => {
-        rememberResumed(s.account, to.place);
-        report.info(sent.message);
-      })
+    (placeSwitch?.busy
+      ? moveSessionWhenFree(s.key, to.place)
+      : busy(`Moving ${s.title} to ${to.label}…`, switchSessionPlace(s.key, to.place)).then((sent) => {
+          rememberResumed(s.account, to.place);
+          return sent;
+        })
+    )
+      .then((sent) => report.info(sent.message))
       .catch((e: unknown) => report.error(errorText(e)));
   // Only a session Codealong can close and open again in a terminal moves: not an app's, nor one
   // Codealong runs itself.
@@ -584,7 +588,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     // One on another device opens on its own Mac (peerfeed.rs `shareable`): Open in main window reads it.
     open: s.openTarget ? { label: openLabel(lane, s, can.terminal), run: () => can.open(lane, s.openTarget) } : undefined,
     resume: resumeTo.length > 1 ? { label: cutOff ? 'Carry on in' : 'Resume in', items: resumeTo.map((to) => ({ label: to.label, run: () => void resume(to) })) } : undefined,
-    runIn: runInTo.length > 0 ? { label: 'Run in', items: runInTo.map((to) => ({ label: to.label, enabled: !placeSwitch?.busy, run: () => void runIn(to) })) } : undefined,
+    runIn: runInTo.length > 0 ? { label: 'Run in', items: runInTo.map((to) => ({ label: to.label, checked: placeSwitch?.moving ? to.place === placeSwitch.moving : undefined, run: () => void runIn(to) })) } : undefined,
     terminal: ownTerminal ?? (opensInEditor(lane) ? { label: `Open folder in ${can.terminal}`, run: () => can.open(lane, terminalTarget(s.key)) } : undefined),
     folder: can.editors && opensInEditor(lane) ? item(folderMenu(can.editors.apps, can.editors.icons, (id) => can.open(lane, id), { name: can.terminal, key: s.key, accelerator: can.keys && !ownTerminal ? CHORDS.terminal : undefined })) : undefined,
     ownTerminal,

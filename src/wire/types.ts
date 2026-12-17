@@ -6089,6 +6089,12 @@ origin?: SessionOrigin | null,
  */
 movedTo?: string | null, 
 /**
+ * Where it moves once its turn ends and nothing waits on you: you picked another place for it
+ * to run while it was busy (Runs in, the engine's placemove.rs). Only its own machine moves
+ * it, so no other device shows it. None from Macs before 2026-12-17.
+ */
+movingTo?: Place, 
+/**
  * Set when the session says it's busy but nothing has happened for a long while: it's stuck
  * mid-turn, usually on a command waiting for input. When it went quiet.
  */

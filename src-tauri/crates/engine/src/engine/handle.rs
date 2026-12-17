@@ -491,6 +491,15 @@ impl Handle {
         rx.recv_timeout(SHOWN_WAIT).ok().transpose()
     }
 
+    /// Moves a session to `place` once its turn ends and nothing waits on you, or with none, lets
+    /// it stay where it runs (placemove.rs, `Session::moving_to`). Returns the time of the board
+    /// that shows it, as `quiet` does.
+    pub fn move_when_free(&self, key: &str, place: Option<crate::start::Place>) -> Option<i64> {
+        let (tx, rx) = channel();
+        self.tx.send(Msg::MoveWhenFree(key.to_string(), place, tx)).ok()?;
+        rx.recv_timeout(SHOWN_WAIT).ok()
+    }
+
     /// Pins sessions at the top of the pinned ones, or unpins them (`SeenState::pin`). Returns the
     /// time of the board that shows it, as `quiet` does.
     pub fn pin(&self, keys: Vec<String>, pinned: bool) -> Option<i64> {

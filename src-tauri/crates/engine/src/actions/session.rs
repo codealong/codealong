@@ -37,18 +37,46 @@ pub(super) fn resume_with(engine: &Handle, c: &Call, support: &std::path::Path, 
 }
 
 /// Moves a session to another place (`start::switch_place`), releasing Codealong or closing its
-/// terminal first, and handing over to the copy when a background resume makes one.
+/// terminal first, and handing over to the copy when a background resume makes one. One that's
+/// busy moves once it's free with `later` (placemove.rs), or now with `stop`, its turn stopped or
+/// what it waits on you for withdrawn first, as a move to another account does
+/// (`handoff::stop_to_move`): told so where it goes on, so it asks again there.
 pub(super) fn switch_place(engine: &Handle, c: &Call) -> Result<Value, String> {
     let key = c.session()?;
     let p: params::Place = c.read()?;
+    let cfg = cfg()?;
+    if p.later {
+        return to_value(crate::placemove::ask(engine, &cfg, key, p.place, &sender_of(c.from))?);
+    }
     unarchive_to_send(engine, c, key);
+    let stopped = if p.stop { Some(crate::handoff::stop_to_move(engine, &cfg, key, &stops::who(&engine.board(), c.from))?) } else { None };
+    let mut sent = move_place(engine, key, p.place, &sender_of(c.from), stopped.as_ref())?;
+    let also = match &stopped {
+        Some(crate::handoff::Stopped::Turn) => Some("Its turn was stopped first.".to_string()),
+        Some(crate::handoff::Stopped::Withdrew(waited)) => Some(format!("It was waiting for you {waited}: that was withdrawn, and it asks again there if it still needs it.")),
+        _ => None,
+    };
+    if let Some(also) = also {
+        sent.message = format!("{} {also}", sent.message);
+    }
+    to_value(sent)
+}
+
+/// Moves a session to `place` now (`start::switch_place`), as Runs in does, and lets go of any
+/// move it waited to make once free. `stopped`: what stopping it first did, which the session is
+/// told where it goes on when that withdrew what it waited on you for.
+pub(crate) fn move_place(engine: &Handle, key: &str, place: crate::start::Place, sender: &send::Sender, stopped: Option<&crate::handoff::Stopped>) -> Result<api::Sent, String> {
     let board = engine.board();
-    let resumed = crate::start::switch_place(&board, &*cfg()?, key, p.place, &sender_of(c.from)).map_err(words)?;
+    let prompt = stopped.and_then(crate::handoff::Stopped::told).map(|note| send::by_codealong(&note)).unwrap_or_default();
+    let resumed = crate::start::switch_place(&board, &*cfg()?, key, place, sender, &prompt, stopped.is_some()).map_err(words)?;
     engine.hosted_changed();
     if let Some(copy) = resumed.key.as_deref().filter(|k| *k != key) {
         hand_over(engine, key, copy);
     }
-    to_value(resumed.sent)
+    if board.session(key).is_some_and(|(_, s)| s.moving_to.is_some()) {
+        engine.move_when_free(key, None);
+    }
+    Ok(resumed.sent)
 }
 
 /// Switches a running session's model, for it alone (`send::switch_model`). Says what happened.
