@@ -2454,6 +2454,32 @@ mod tests {
         assert_eq!((session(&reader).queued_at, session(&reader).queued.len()), (None, 0));
     }
 
+    /// A thread deleted from the archive (Delete, `thread/delete`) leaves the board as the reader
+    /// reads the archive again (`Msg::Deleted`), though its rollout was read before.
+    #[test]
+    fn a_thread_deleted_from_the_archive_leaves_the_board() {
+        use crate::harness::Reader as _;
+        let home = crate::fixtures::scratch("codex-delete");
+        let id = "01a0d54c-7f02-7623-95b3-a3110c0f9673";
+        let archived = home.join("archived_sessions");
+        std::fs::create_dir_all(&archived).unwrap();
+        let path = archived.join(format!("rollout-2026-09-01T18-00-00-{id}.jsonl"));
+        std::fs::write(&path, format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":\"/codealong-test-missing-repo\",\"thread_source\":\"user\"}}}}\n{{\"timestamp\":\"2026-09-01T18:01:00.000Z\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_complete\",\"last_agent_message\":\"Finished.\"}}}}\n")).unwrap();
+        let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let accounts = std::slice::from_ref(&account);
+        let key = Session::key_for(Harness::Codex, "studio", id);
+        let now = crate::util::now_ms();
+        let seen = crate::state::SeenState { archived: vec![crate::state::ArchivedSession { key: key.clone(), at: now, only_here: false, done: false }], ..Default::default() };
+        let look = Look { seen: &seen, since: 0, now, ps: Default::default() };
+        let mut reader = Reader::default();
+        reader.scan(accounts, &look);
+        reader.archives_changed(accounts, &look);
+        assert!(reader.sessions(&account, &look).iter().any(|s| s.key == key && s.archived), "listed, archived");
+        std::fs::remove_file(&path).unwrap();
+        reader.archives_changed(accounts, &look);
+        assert!(reader.sessions(&account, &look).iter().all(|s| s.key != key), "deleted, it's gone");
+    }
+
     /// A thread unarchived from Codealong stays on the board as Codex moves it back under
     /// `sessions`, though it's quiet since before the look and nothing on disk said so yet: a
     /// message sent as it's unarchived goes by the board.

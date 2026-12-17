@@ -560,6 +560,17 @@ impl Engine {
         let _ = reply.send(self.published_at());
     }
 
+    /// A session of harness `h` deleted for good (`Msg::Deleted`): its reader reads its archive
+    /// again, as it does when one is archived, and drops what's gone from it.
+    pub(super) fn on_deleted(&mut self, h: Harness) {
+        let look = Self::look(&self.seen, &self.processes);
+        let accounts = harness::accounts_of(&self.cfg, h);
+        for r in self.readers.iter_mut().filter(|r| r.harness() == h) {
+            r.archives_changed(&accounts, &look);
+        }
+        self.publish_for("deleted");
+    }
+
     /// What the sweep says waits of done sessions' worktrees (`Msg::DoneWaiting`).
     pub(super) fn on_done_waiting(&mut self, waiting: crate::worktree_sweep::Waiting) {
         if waiting != self.done_waiting {

@@ -1,6 +1,7 @@
 // Delete… on a session (menus.ts `SessionCan.deleteSession`): asked first, saying what goes for
 // good (sessionDelete.ts `deleteWords`). Once you say Delete, it stays until that's done or turned
-// down, which it says; done, the window says what happened.
+// down, which it says, as it says a session that's still running and so wasn't deleted; done, the
+// window says what happened.
 
 import { useState } from 'react';
 import { sessionDelete } from '../api';
@@ -17,12 +18,13 @@ export function DeleteSessionDialog({ session, onClose, onDone }: { session: Ses
   const remove = () => {
     setBusy(true);
     setError(null);
+    const refused = (why: string) => {
+      setBusy(false);
+      setError(why);
+    };
     sessionDelete(session.key).then(
-      (r) => onDone(r.message),
-      (e: unknown) => {
-        setBusy(false);
-        setError(errorText(e));
-      },
+      (r) => (r.done ? onDone(r.message) : refused(r.message)),
+      (e: unknown) => refused(errorText(e)),
     );
   };
   return (

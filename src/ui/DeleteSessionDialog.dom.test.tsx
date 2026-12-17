@@ -38,6 +38,15 @@ describe('DeleteSessionDialog', () => {
     act(() => root.unmount());
   });
 
+  it('stays open saying why when the session is still running, nothing of it deleted', async () => {
+    const { button, onDone, root } = open(session, () => ({ done: false, message: '“Fix the login flake” is still running, so nothing of it is deleted. Its terminal didn’t close.', at: null }));
+    act(() => button('Delete')?.click());
+    await settle();
+    expect(document.body.textContent).toContain('is still running, so nothing of it is deleted');
+    expect(onDone).not.toHaveBeenCalled();
+    act(() => root.unmount());
+  });
+
   it('stays open saying why when it isn’t deleted', async () => {
     const { button, onDone, root } = open({ ...session, status: 'idle', ownWorktree: null }, () => {
       throw new Error('Delete a session in Codealong on the machine it runs on.');

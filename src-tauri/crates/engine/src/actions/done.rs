@@ -53,13 +53,36 @@ impl Leave {
         }
     }
 
+    /// Delete hangs a session up rather than have its harness exit it, which might ask about its
+    /// worktree and leave it waiting: Codealong removes the worktree itself, as for a job.
+    fn hangs_up(self) -> bool {
+        self == Leave::Delete
+    }
+
+    /// Why Delete deletes nothing of `s`, which it tried to end: it's running still.
+    fn still_running(self, s: &crate::model::Session, ended: Option<&str>, note: Option<&str>) -> Option<String> {
+        (self == Leave::Delete && s.live && ended.is_none()).then(|| [Some(format!("“{}” is still running, so nothing of it is deleted.", s.title)), note.map(str::to_string)].into_iter().flatten().collect::<Vec<_>>().join(" "))
+    }
+
     /// Delete's last step, once the session has ended and been archived: its conversation goes
-    /// where its harness keeps it. What to say of it, and whether it stayed; None for the others.
-    fn delete_conversation(self, account: &config::AccountCfg, s: &crate::model::Session) -> Option<(String, bool)> {
-        (self == Leave::Delete).then(|| match harness::adapter(s.harness).delete(&harness::Ctx { account }, s) {
-            Ok(said) => (said, false),
-            Err(e) => (format!("Its conversation stays: {}", words(e)), true),
-        })
+    /// where its harness keeps it, the harness's reader reads its archive again so it's gone from
+    /// the lists at once, and Codealong's record of where it came from goes too, or a copy moved
+    /// from another account would be made up again from that one's (claude/reader.rs
+    /// `closed_copies`). One that stays is said as archived, not deleted.
+    fn delete_conversation(self, engine: &Handle, account: &config::AccountCfg, s: &crate::model::Session) -> Deleted {
+        if self != Leave::Delete {
+            return Deleted { said_as: self, ..Deleted::default() };
+        }
+        match harness::adapter(s.harness).delete(&harness::Ctx { account }, s) {
+            Ok(said) => {
+                engine.deleted(s.harness);
+                if let Err(e) = crate::origins::forget(&s.key) {
+                    eprintln!("Deleted {}, but couldn't forget where it came from: {e:#}", s.key);
+                }
+                Deleted { said_as: self, words: Some(said), stayed: false }
+            }
+            Err(e) => Deleted { said_as: Leave::Archive, words: Some(format!("Its conversation isn't deleted: {}", words(e))), stayed: true },
+        }
     }
 }
 
@@ -132,7 +155,7 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, leave: Leave, stop: b
     // Where helpers you chose to keep (or a bot handoff) may work in its worktree, though one
     // finished its turn as you chose, it's left to them.
     let ends = match crate::idle::ending_in(&board, &archived_idx, s, stop) {
-        Ok(ends) => hang_up_instead(ends, leaves || helpers.keeps_any()),
+        Ok(ends) => hang_up_instead(ends, leaves || helpers.keeps_any() || leave.hangs_up()),
         Err(busy) => return to_value(api::Done { done: false, message: busy, noted: false }),
     };
     let (exits, stops_turn) = (matches!(ends, crate::idle::Ending::Exit(_)), matches!(ends, crate::idle::Ending::Turn));
@@ -140,7 +163,10 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, leave: Leave, stop: b
     // How it stands now, before anything of it is ended (dismissed.rs): noted once it's archived.
     let leaving = crate::dismissed::leaving(&board, s, leave.what(), c.from);
     let Ended { what: ended, note, left_worktree } = end(engine, s, &account, ends, &who, Some(leave), leaving.clone());
-    let left_worktree = left_after(left_worktree, leaves, ended.is_some());
+    if let Some(why) = leave.still_running(s, ended.as_deref(), note.as_deref()) {
+        return to_value(api::Done { done: false, message: why, noted: true });
+    }
+    let left_worktree = left_after(left_worktree, leaves || leave.hangs_up(), ended.is_some());
     // Its harness asks first, something Codealong couldn't answer: it stays where you'll see the
     // question, and is archived once it has exited (`end`, `idle::finish_when_ended`). Archived
     // now, a terminal of Codealong's own would close with it (`Handle::archive`), hanging the
@@ -163,7 +189,9 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, leave: Leave, stop: b
         l.note();
         l.hint()
     });
-    let mut message = finished_words(leave, &title, ended.as_deref(), by);
+    // Archived and ended, nothing of it runs to write its record again as it goes.
+    let deleted = leave.delete_conversation(engine, &account, s);
+    let mut message = finished_words(deleted.said_as, &title, ended.as_deref(), by);
     if let Some(note) = &note {
         message = format!("{message} {note}");
     }
@@ -185,16 +213,29 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, leave: Leave, stop: b
     if let Some(hint) = hint {
         message = format!("{message} {hint}.");
     }
-    let deleted = leave.delete_conversation(&account, s);
-    if let Some((words, _)) = &deleted {
+    if let Some(words) = &deleted.words {
         message = format!("{message} {words}");
     }
     // Helpers made yours are worth saying where the session leaving its list says the rest: a
     // window that couldn't ask what becomes of them says it.
-    let noted = note.is_some() || hint.is_some() || archived.kept.is_some() || worktree.is_some_and(|(_, noted)| noted) || helped.noted || deleted.is_some_and(|(_, stayed)| stayed);
+    let noted = note.is_some() || hint.is_some() || archived.kept.is_some() || worktree.is_some_and(|(_, noted)| noted) || helped.noted || deleted.stayed;
     let mut answer = to_value(api::Done { done: true, message, noted })?;
     answer["at"] = shown_at(c, at);
     Ok(answer)
+}
+
+/// What came of Delete's last step (`Leave::delete_conversation`): what to say the session was
+/// (Archived where its conversation stayed), what to add, and whether that's worth saying.
+pub(super) struct Deleted {
+    said_as: Leave,
+    words: Option<String>,
+    stayed: bool,
+}
+
+impl Default for Deleted {
+    fn default() -> Deleted {
+        Deleted { said_as: Leave::Done, words: None, stayed: false }
+    }
 }
 
 /// What `finish` says it did with `title`: `ended` says what ended it, and `by` the session that
@@ -696,6 +737,21 @@ mod tests {
         assert!(cleans_up(&asks).is_err());
         let back = crate::model::Session { archived: false, ..idle };
         assert!(cleans_up(&back).unwrap_err().contains("taken out of the archive"));
+    }
+
+    #[test]
+    fn delete_deletes_nothing_of_a_session_that_didnt_end() {
+        let live = crate::model::Session { live: true, title: "Fix".into(), ..crate::fixtures::session("a") };
+        // Its terminal didn't close: still running, so nothing goes, and why it didn't is said.
+        let why = Leave::Delete.still_running(&live, None, Some("Its terminal didn't close: no tab.")).unwrap();
+        assert_eq!(why, "“Fix” is still running, so nothing of it is deleted. Its terminal didn't close: no tab.");
+        // Ended, or not running at all, it goes; and Archive never asks.
+        assert_eq!(Leave::Delete.still_running(&live, Some("its terminal is closed"), None), None);
+        assert_eq!(Leave::Delete.still_running(&crate::model::Session { live: false, ..live.clone() }, None, None), None);
+        assert_eq!(Leave::Archive.still_running(&live, None, None), None);
+        // Delete hangs up rather than have its harness ask about the worktree.
+        assert!(Leave::Delete.hangs_up() && !Leave::Archive.hangs_up() && !Leave::Done.hangs_up());
+        assert!(matches!(hang_up_instead(crate::idle::Ending::Exit(7), Leave::Delete.hangs_up()), crate::idle::Ending::Terminal(7)));
     }
 
     #[test]

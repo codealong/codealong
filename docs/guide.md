@@ -251,6 +251,9 @@ worktree made for it unless something in it would be lost), and deletes its conv
 harness keeps it: Claude Code's transcript, its subagents' logs and saved tool output, and what it
 keeps for `/rewind` and its shell, by the session's id; a Codex thread, through Codex, so the Codex
 app no longer lists it either. Nothing of it is left to list, search or resume, and there's no Undo.
+A session that doesn't end (a terminal that won't close) has nothing deleted, and the dialog says
+why; one whose harness won't let go of its conversation (a Codex thread the Codex app has open) is
+archived and says its conversation stays.
 It's offered for sessions of Claude Code and Codex on this Mac, not for one in the Claude app, which
 keeps its own, nor for a bot's or an orchestrator's own session; and only from a window, never from
 the `codealong` command, so an agent can't delete one.
