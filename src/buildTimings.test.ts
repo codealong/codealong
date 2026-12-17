@@ -7,8 +7,12 @@ import { buildTimings } from '../scripts/build-timings.mjs';
 const report = (units: unknown[]) => `<html><script>\nconst UNIT_DATA = ${JSON.stringify(units)};\nconst CONCURRENCY_DATA = [];\n</script></html>`;
 
 const units = [
-  { name: 'syn', target: '', start: 0, duration: 20, sections: null },
-  { name: 'tauri', target: '', start: 2, duration: 30.5, sections: null },
+  { name: 'syn', version: '2.0.1', target: '', start: 0, duration: 20, sections: null },
+  { name: 'syn', version: '1.0.9', target: '', start: 0, duration: 10, sections: null },
+  // One crate, though three of cargo's units: its build script, the script's run and its library.
+  { name: 'tauri', version: '2.13.0', target: ' build-script', start: 1, duration: 4, sections: null },
+  { name: 'tauri', version: '2.13.0', target: ' build-script (run)', start: 5, duration: 0.5, sections: null },
+  { name: 'tauri', version: '2.13.0', target: '', start: 6, duration: 30.5, sections: null },
   { name: 'codealong-sys', target: ' build-script', start: 1, duration: 0.9, sections: null },
   { name: 'codealong-sys', target: ' build-script (run)', start: 1.9, duration: 0.1, sections: null },
   { name: 'codealong-sys', target: '', start: 2, duration: 1.9, sections: [['frontend', { start: 0, end: 1.3 }], ['codegen', { start: 1.3, end: 1.9 }]] },
@@ -28,7 +32,7 @@ test("each of the workspace's crates, the longest first, with its front end wher
     '| codealong-engine | bin | 2.7 |  |  |',
     '| codealong-sys | lib | 1.9 | 1.3 | 0.6 |',
     '',
-    'Other crates: 2, 50.5 s between them.',
+    'Other crates: 3, 65.0 s between them.',
     // With nothing timing the build, it took as long as its last unit took to end.
     'The build: 1m 53s.',
     '',

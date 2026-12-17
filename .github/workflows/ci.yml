@@ -319,6 +319,9 @@ jobs:
           fi
       - name: Cargo's report of the build
         if: ${{ !cancelled() }}
+        # Keeping the report is no part of the check: an upload GitHub turns down mustn't fail a
+        # job whose tests passed, and hold the merge queue with it.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: cargo-timings-linux
@@ -389,6 +392,9 @@ jobs:
           fi
       - name: Cargo's report of the build
         if: ${{ !cancelled() }}
+        # Keeping the report is no part of the check: an upload GitHub turns down mustn't fail a
+        # job whose tests passed, and hold the merge queue with it.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: cargo-timings-macos
