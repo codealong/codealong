@@ -2406,6 +2406,64 @@ mod tests {
         older.terminal_watch(&d.short, "claude:claude:s2", "t-1", true).unwrap();
     }
 
+    /// Another of your Macs' windows can run commands (`SESSION_RUN`) and allow `Run in your
+    /// terminal` prompts (`SESSION_ANSWER` on a `run-*` id) here once it advertises `proto::MAC_RUN`
+    /// and remote control is on. An older Mac without `MAC_RUN` is told to update (while denying a
+    /// terminal prompt or allowing a normal tool call still works), and a phone is unaffected.
+    #[test]
+    fn another_macs_windows_run_commands_and_allow_terminal_prompts() {
+        let mini = device("Mini", vec![lane("/Users/sam/app", vec![session("claude:claude:s2", Status::Needs)])]);
+        let book = device("Book", vec![]);
+        join(&book, &mini);
+        link(&book, &mini);
+        let short = short_of(&key_of(&mini)).to_string();
+        until("the Mini's hello", || book.peers.knows(&short, peerproto::MAC_RUN) == Some(true));
+        assert!(book.peers.view().devices[0].runs, "the windows enable Run and ! for its sessions");
+
+        let run_req = json!({ "key": "claude:claude:s2", "text": "! make", "folder": "/Users/sam/app" });
+        let allow_run = json!({ "key": "claude:claude:s2", "id": "run-42", "answer": "allow" });
+        let deny_run = json!({ "key": "claude:claude:s2", "id": "run-42", "answer": "deny" });
+        let allow_tool = json!({ "key": "claude:claude:s2", "id": "tool-1", "answer": "allow" });
+        // Both need remote control on at the Mini.
+        assert!(book.peers.ask(&short, codealong_peer::api::SESSION_RUN, run_req.clone(), Duration::from_secs(5)).unwrap_err().contains("Remote control is off on Mini"));
+        assert!(book.peers.ask(&short, codealong_peer::api::SESSION_ANSWER, allow_run.clone(), Duration::from_secs(5)).unwrap_err().contains("Remote control is off on Mini"));
+
+        let on = DevicesCfg { remote_control: true, ..mini.peers.0.lock().cfg.clone() };
+        mini.board.lock().unwrap().devices = on.clone();
+        mini.peers.configure(&on);
+        assert_eq!(book.peers.ask(&short, codealong_peer::api::SESSION_RUN, run_req.clone(), Duration::from_secs(5)).unwrap(), json!(true));
+        assert_eq!(book.peers.ask(&short, codealong_peer::api::SESSION_ANSWER, allow_run.clone(), Duration::from_secs(5)).unwrap(), json!(true));
+
+        // An older Mac (without `MAC_RUN`) is refused for both, while denying a terminal prompt
+        // and allowing a regular tool call still go through.
+        let secret = "11223344556677889900".to_string();
+        mini.peers.0.lock().codes.push((secret.clone(), now_ms() + LINK_CODE_FOR_MS));
+        let code = Ticket { key: mini.peers.0.me.get().unwrap().key, secret }.encode();
+        let older = codealong_peer::client::Client::new(mini.dir.with_extension("older-run"), SecretKey::generate(), "Studio".into(), "0.1.0".into(), peerproto::MAC, Box::new(|| {}));
+        assert_eq!(older.link_wire(&code, reconnect(&mini)).unwrap(), "Mini");
+        let d = older.devices().remove(0);
+        until("the Mini's hello", || older.knows_terminals(&d.short));
+        let before = mini.asked.lock().unwrap().len();
+        let err = older.ask(&d.short, codealong_peer::api::SESSION_RUN, run_req.clone(), Duration::from_secs(5)).unwrap_err();
+        assert!(err.contains("Update Codealong on Studio to run commands on Mini from there."), "{err}");
+        let err = older.ask(&d.short, codealong_peer::api::SESSION_ANSWER, allow_run.clone(), Duration::from_secs(5)).unwrap_err();
+        assert!(err.contains("Update Codealong on Studio to allow commands in Mini's terminal from there."), "{err}");
+        assert_eq!(mini.asked.lock().unwrap().len(), before, "the Mini never ran either");
+        assert_eq!(older.ask(&d.short, codealong_peer::api::SESSION_ANSWER, deny_run, Duration::from_secs(5)).unwrap(), json!(true));
+        assert_eq!(older.ask(&d.short, codealong_peer::api::SESSION_ANSWER, allow_tool, Duration::from_secs(5)).unwrap(), json!(true));
+
+        // A linked phone (which does not advertise `MAC_RUN`) can still do both.
+        let secret = "22334455667788990011".to_string();
+        mini.peers.0.lock().codes.push((secret.clone(), now_ms() + LINK_CODE_FOR_MS));
+        let code = Ticket { key: mini.peers.0.me.get().unwrap().key, secret }.encode();
+        let phone = codealong_peer::client::Client::new(mini.dir.with_extension("phone-run"), SecretKey::generate(), "iPhone".into(), "0.1.0".into(), peerproto::PHONE, Box::new(|| {}));
+        assert_eq!(phone.link_wire(&code, reconnect(&mini)).unwrap(), "Mini");
+        let pd = phone.devices().remove(0);
+        until("the Mini's hello", || phone.knows_terminals(&pd.short));
+        assert_eq!(phone.ask(&pd.short, codealong_peer::api::SESSION_RUN, run_req, Duration::from_secs(5)).unwrap(), json!(true));
+        assert_eq!(phone.ask(&pd.short, codealong_peer::api::SESSION_ANSWER, allow_run, Duration::from_secs(5)).unwrap(), json!(true));
+    }
+
     #[test]
     fn a_mac_watching_a_terminal_is_sent_it_only_while_it_may_read_the_session() {
         let mut s = session("claude:personal:s3", Status::Needs);

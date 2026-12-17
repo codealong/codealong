@@ -163,6 +163,48 @@ describe('SessionPanel for a session on another Mac', () => {
     expect(engine.sent('session_terminals')).toEqual([]);
     expect(el.querySelector('.ca-termdrawer')).toBeNull();
   });
+
+  it('gives shell blocks Run when the remote Mac advertises runs and has remote control on', async () => {
+    const key = '@a1b2c3d4e5:claude:claude:mini-run';
+    const session = fx.session({ key, account: 'claude', cwd: '/Users/me/projects/northwind-app', status: 'idle', live: true });
+    const lane = fx.lane({ id: '@a1b2c3d4e5:/Users/me/projects/northwind-app', path: '/Users/me/projects/northwind-app', sessions: [session] });
+    engine.answer('session_page', () => ({ items: [{ kind: 'agent', text: 'Run this:\n\n```zsh\necho hi\n```', at: fx.NOW - 60_000 }], before: null, after: 0, key }));
+    engine.answer('run_command', 'Running');
+    const el = renderPanel([lane], {
+      lane,
+      session,
+      apps: fx.board().apps,
+      now: fx.NOW,
+      onOpen: () => {},
+      device: fx.deviceView({ short: 'a1b2c3d4e5', name: 'Mac mini', online: true, remoteControl: true, runs: true }),
+    });
+    await settle();
+    await settle();
+    const run = el.querySelector<HTMLButtonElement>('.ca-codeblock button[aria-label^="Run on Mac mini"]');
+    expect(run).not.toBeNull();
+    act(() => run!.click());
+    await settle();
+    expect(engine.sent('run_command')).toEqual([expect.objectContaining({ key, folder: '/Users/me/projects/northwind-app', text: 'echo hi', block: true })]);
+  });
+
+  it('hides Run on shell blocks when the remote Mac has not updated to advertise runs', async () => {
+    const key = '@a1b2c3d4e5:claude:claude:mini-old';
+    const session = fx.session({ key, account: 'claude', cwd: '/Users/me/projects/northwind-app', status: 'idle', live: true });
+    const lane = fx.lane({ id: '@a1b2c3d4e5:/Users/me/projects/northwind-app', path: '/Users/me/projects/northwind-app', sessions: [session] });
+    engine.answer('session_page', () => ({ items: [{ kind: 'agent', text: 'Run this:\n\n```zsh\necho hi\n```', at: fx.NOW - 60_000 }], before: null, after: 0, key }));
+    const el = renderPanel([lane], {
+      lane,
+      session,
+      apps: fx.board().apps,
+      now: fx.NOW,
+      onOpen: () => {},
+      device: fx.deviceView({ short: 'a1b2c3d4e5', name: 'Mac mini', online: true, remoteControl: true, terminals: true }),
+    });
+    await settle();
+    await settle();
+    expect(el.querySelector('.ca-codeblock')).not.toBeNull();
+    expect(el.querySelector('.ca-codeblock button[aria-label^="Run "]')).toBeNull();
+  });
 });
 
 describe('SessionPanel for a bot', () => {

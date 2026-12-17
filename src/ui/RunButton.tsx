@@ -17,13 +17,14 @@ import type { Lane, Session } from '../types';
 import { cx, Icon } from './primitives';
 import { errorText } from '../report';
 
-/** Where a session's commands run: its folder on this Mac, and the terminal that opens there. A
- *  session's thread gives it to its code blocks; a session on another device has none, and its
- *  blocks no Run. `run` runs a command for the session in `folder`, the session told what it
- *  printed once it ends (api.ts `runCommand`): a `block`'s commands without their comments, or
- *  else one led by `!` as the session's box runs it. With `reusing`, an idle persistent runner
- *  shell in Codealong's drawer takes the command (keeping `cd` and shell variables from earlier
- *  steps), and ⌥-click starts a fresh tab in `freshFolder` instead. */
+/** Where a session's commands run: its folder on its machine, and the terminal that opens there. A
+ *  session's thread gives it to its code blocks; a session on another device gets one when that
+ *  device accepts remote runs (`DeviceView.runs`). `run` runs a command for the session in
+ *  `folder`, the session told what it printed once it ends (api.ts `runCommand`): a `block`'s
+ *  commands without their comments, or else one led by `!` as the session's box runs it. With
+ *  `reusing`, an idle persistent runner shell in Codealong's drawer takes the command (keeping
+ *  `cd` and shell variables from earlier steps), and ⌥-click starts a fresh tab in `freshFolder`
+ *  instead. */
 export interface RunPlace {
   folder: string;
   /** The session's worktree folder (or a tool call's own cwd), used when opening a fresh tab. */
@@ -34,6 +35,8 @@ export interface RunPlace {
   reusing?: boolean;
   /** Always start in a fresh tab (e.g. re-running a tool call recorded in a different folder). */
   forceFresh?: boolean;
+  /** Name of the linked Mac this command runs on, when the session isn't on this Mac. */
+  machine?: string;
   terminal: string;
   run: (command: string, folder: string, block: boolean, fresh?: boolean) => Promise<string>;
 }
@@ -123,8 +126,15 @@ export function useShellCommands(wanted: boolean): ReadonlySet<string> | null {
   return known;
 }
 
-export function runButtonTitle(place: Pick<RunPlace, 'folder' | 'freshFolder' | 'own' | 'reusing' | 'terminal'>): string {
+export function runButtonTitle(place: Pick<RunPlace, 'folder' | 'freshFolder' | 'own' | 'reusing' | 'machine' | 'terminal'>): string {
   const here = tildePath(place.folder);
+  if (place.machine) {
+    if (place.reusing) {
+      const fresh = tildePath(place.freshFolder ?? place.folder);
+      return keysIn(`Run on ${place.machine} in ${here} (⌥-click for a new tab in ${fresh}), as you: the session is told what it prints once it ends`);
+    }
+    return `Run on ${place.machine} in ${here}, as you: the session is told what it prints once it ends`;
+  }
   if (place.own) {
     if (place.reusing) {
       const fresh = tildePath(place.freshFolder ?? place.folder);
@@ -145,7 +155,11 @@ export function RunButton({ text, block, place, onFailed }: { text: string; bloc
     return () => window.clearTimeout(id);
   }, [state]);
   const title = runButtonTitle(place);
-  const doneTitle = place.own ? 'Running in Codealong’s terminal: the session is told what it prints once it ends' : `Running in ${place.terminal}: the session is told what it prints once it ends`;
+  const doneTitle = place.machine
+    ? `Running on ${place.machine}: the session is told what it prints once it ends`
+    : place.own
+      ? 'Running in Codealong’s terminal: the session is told what it prints once it ends'
+      : `Running in ${place.terminal}: the session is told what it prints once it ends`;
   return (
     <button
       type="button"

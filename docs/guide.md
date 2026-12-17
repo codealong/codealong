@@ -4705,7 +4705,9 @@ opening and closing act on that Mac as you, and each is written to its devices.l
 typed). Only
 Codealong's windows ask: the `codealong` command, which an agent may type, never does, here or of
 another Mac, and a Mac takes them only from one whose build says so. A Mac from before shows no
-drawer for its sessions; Run on a command and `!` still run only on the session's own Mac.
+drawer for its sessions. Once both Macs are updated (with remote control on there), allowing an
+agent's `Run in your terminal` prompt, clicking Run on a shell block, and running `!` commands in
+the box also run on the session's Mac from here.
 
 ### Sessions in Codealong's terminal
 

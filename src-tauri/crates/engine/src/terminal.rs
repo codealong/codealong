@@ -11,9 +11,10 @@
 //! you answer. Meanwhile the session that asked waits on you for it (`overlay`), and the request is
 //! what `session-pending` gives for it and `session-answer` answers (actions.rs), so the panel, the
 //! notch and the waiting window show it with Allow and Deny. It's asked every time: there's no
-//! Always. Only you allow it, at this Mac or from your phone, never the command or another Mac,
-//! where an agent may have asked: the tab has your environment, not the agent's, so what an agent's
-//! setup keeps from it (a credential, an identity a repo's scripts won't run under) the tab has. A
+//! Always. Only you allow it, at this Mac, from your phone, or from another of your Macs' windows
+//! (`proto::MAC_RUN`), never the command, where an agent may have asked: the tab has your
+//! environment, not the agent's, so what an agent's setup keeps from it (a credential, an identity
+//! a repo's scripts won't run under) the tab has. A
 //! request lives while the command that asked waits; one whose command was stopped (an agent's tool
 //! timing out) goes from the windows. One whose server went (a relaunch with a new engine replaces
 //! it) is asked again by its command once a server answers, unless you'd allowed it as the server

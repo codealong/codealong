@@ -71,6 +71,17 @@ impl Inner {
         if crate::actions::TERMINALS_FROM_A_MAC.contains(&method) && !watching && !knows.iter().any(|k| k == peerproto::MAC_TERMINALS) {
             return Err(format!("Update Codealong on {them} to use {me}'s terminals from there."));
         }
+        // Running commands for a session (`Run` / `!`) and allowing `Run in your terminal` prompts
+        // from another Mac's windows need `proto::MAC_RUN`, which promises its command never asks
+        // for them.
+        if !watching && !knows.iter().any(|k| k == peerproto::MAC_RUN) {
+            if method == codealong_peer::api::SESSION_RUN {
+                return Err(format!("Update Codealong on {them} to run commands on {me} from there."));
+            }
+            if method == codealong_peer::api::SESSION_ANSWER && crate::actions::is_terminal_allow(&params) {
+                return Err(format!("Update Codealong on {them} to allow commands in {me}'s terminal from there."));
+            }
+        }
         let key = params.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
         // What devices.log says it was about: the session, or the bot a request about one names.
         let about = if key.is_empty() { params.get("bot").and_then(Value::as_str).map(|b| format!("bot {b}")).unwrap_or_default() } else { key.clone() };

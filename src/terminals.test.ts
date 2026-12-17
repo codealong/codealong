@@ -188,3 +188,17 @@ describe('idleRunnerOf', () => {
     expect(t.idleRunnerOf([g('r1', { runner: true, folder: '/p/a' }), g('r2', { runner: true, folder: '/p/b' }), g('r3', { runner: true, busy: true })])?.id).toBe('r2');
   });
 });
+
+describe('theirsRuns', () => {
+  it('enables remote Run / ! only for a remote session whose Mac is online, advertises runs, and has remote control on', async () => {
+    const t = await fresh();
+    const key = '@a1b2c3d4e5:claude:claude:s1';
+    const base = { key: 'a1b2c3d4e5', short: 'a1b2c3d4e5', name: 'Mac mini', color: 'blue', online: true, via: null, since: null, lastSeen: null, remoteControl: true, app: '0.1.0', linkedBack: true, loading: false, usage: [], kind: 'mac', runs: true };
+    expect(t.theirsRuns(key, base)).toBe(true);
+    expect(t.theirsRuns('claude:claude:local', base)).toBe(false);
+    expect(t.theirsRuns(key, { ...base, runs: false })).toBe(false);
+    expect(t.theirsRuns(key, { ...base, online: false })).toBe(false);
+    expect(t.theirsRuns(key, { ...base, remoteControl: false })).toBe(false);
+    expect(t.theirsRuns(key, null)).toBe(false);
+  });
+});

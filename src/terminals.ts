@@ -75,6 +75,19 @@ export function theirsShown(key: string, device: DeviceView | null | undefined):
   return !!shortOf(key) && !!device?.terminals && device.online && device.remoteControl;
 }
 
+/** Whether a session on another Mac runs commands asked from here (`DeviceView.runs`,
+ *  `proto::MAC_RUN`): `Run` on a shell block, `!` in its box, and allowing `Run in your terminal`
+ *  prompts, with remote control on there. */
+export function theirsRuns(key: string, device: DeviceView | null | undefined): boolean {
+  return !!shortOf(key) && !!device?.runs && device.online && device.remoteControl;
+}
+
+/** Re-reads another Mac's session's terminals now (when a window is showing them), so a tab
+ *  opened by `Run`, `!`, or allowing a terminal prompt shows up right away. */
+export function refreshTheirs(key: string): void {
+  if (theirs.has(key)) readTheirs(key);
+}
+
 /** Another Mac's session's terminals as last read, which the menus go by between reads. */
 export function theirTerminalsOf(key: string): TerminalGlance[] {
   return theirs.get(key)?.list ?? NO_TERMINALS;
