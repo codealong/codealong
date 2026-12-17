@@ -370,7 +370,7 @@ export function MainBoardList(p: MainBoardListProps) {
               filters={filterChips}
             />
           )}
-          {view === 'prs' && (
+          {view === 'prs' && <>
             <Tabs
               className="ca-listtabs"
               label="Whose PRs"
@@ -379,8 +379,6 @@ export function MainBoardList(p: MainBoardListProps) {
               value={prTab}
               onPick={setPrTab}
             />
-          )}
-          {view === 'prs' && (
             <ListTools label="How PRs are listed">
               <ViewMenu
                 label="How PRs are listed"
@@ -388,7 +386,8 @@ export function MainBoardList(p: MainBoardListProps) {
               />
               {filterChips}
             </ListTools>
-          )}
+            <TeamPullsButton />
+          </>}
           {view === 'todo' && (
             <ListTools label="How Todo is listed">
               <ViewMenu
@@ -419,7 +418,6 @@ export function MainBoardList(p: MainBoardListProps) {
               }}
             />
           )}
-          {view === 'prs' && <TeamPullsButton />}
           {view === 'todo' && <TodoScope />}
           {/* With a bot, the + on the bots' band makes the next one (BotsBand.tsx). */}
           {view === 'sessions' && botFaceRows.length === 0 && <NewBotButton />}
