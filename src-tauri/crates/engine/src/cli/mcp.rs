@@ -78,7 +78,7 @@ fn answer(msg: &Value, call: &dyn Fn(&str, &Value) -> Result<String, String>) ->
 fn merge_schema() -> Value {
     json!({
         "type": "object",
-        "description": "This choice merges a PR when your user picks it: Codealong merges it under their GitHub sign-in at their click, only while it's still at `head`, approved (or needing no review) with its required checks passed, and tells you what came of it. You never merge. One choice of a one-question ask, at most.",
+        "description": "This choice merges a PR when your user picks it: Codealong merges it under their GitHub sign-in at their click, only while it's still at `head`, approved (or needing no review) with its required checks passed, and tells you what came of it. Your first way to have a PR merged; otherwise merge one yourself only once they've picked merging it, at the head you judged (`gh pr merge --match-head-commit`). One choice of a one-question ask, at most.",
         "properties": {
             "pr": { "type": "string", "description": "The PR: owner/name#number or its URL." },
             "head": { "type": "string", "description": "The head commit you judged it at (its sha, 7 characters or more): if it moves, nothing merges." },

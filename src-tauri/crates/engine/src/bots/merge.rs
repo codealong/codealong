@@ -1,9 +1,10 @@
-//! A bot's ask that merges a PR when you pick it. A bot never merges (`super::refused`), and a
-//! helper won't on an answer its bot passes on, so when a bot asks "Merge #12 now?" nothing could
-//! act on your answer. So one choice of its ask can carry the merge (`AskMerge`: the PR, the head
-//! commit the bot judged it at, and how it merges), and your click on it has Codealong merge the
-//! PR under your own GitHub sign-in, as the merge box does (prmerge.rs `act`), with no agent in
-//! between.
+//! A bot's ask that merges a PR when you pick it: the first way a bot has a PR merged. One choice
+//! of its ask can carry the merge (`AskMerge`: the PR, the head commit the bot judged it at, and
+//! how it merges), and your click on it has Codealong merge the PR under your own GitHub sign-in,
+//! as the merge box does (prmerge.rs `act`), with no agent in between. Codealong has no merge for a
+//! bot to ask itself (`super::refused`); otherwise a bot merges a PR with its own `gh`, only once
+//! you've picked merging it and at the head it judged, which its standing prompt tells it and
+//! Codealong can't see (prompt.rs).
 //!
 //! - As the bot asks (`resolved`), GitHub is asked where the PR stands: it's open, not a draft,
 //!   at the head the bot judged (a prefix of it will do; it's kept whole), you can write to its

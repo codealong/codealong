@@ -1456,14 +1456,16 @@ pub fn lets_wake(was: Option<&Bot>, now: &Bot) -> bool {
 }
 
 /// Why a bot's session may not ask for a request (actions.rs, as the `codealong` command it runs
-/// asks it), past what any agent may not: merging, reviewing or approving a PR, removing a
-/// worktree and archiving sessions are never a bot's to do, since they reach other people or
-/// can't be undone; messaging and starting sessions are only where its bot lets it (`May`).
+/// asks it), past what any agent may not: reviewing or approving a PR, removing a worktree and
+/// archiving sessions are never a bot's to do, since they reach other people or can't be undone,
+/// and Codealong has no merge for it to ask: a bot merges a PR only on its user's pick, by the
+/// ask's merge choice (merge.rs) or its own `gh` at the head it judged, which Codealong can't see.
+/// Messaging and starting sessions are only where its bot lets it (`May`).
 pub fn refused(request: &str, name: &str, slug: &str, may: May) -> Option<String> {
     use codealong_peer::api;
     let let_it = |what: &str, flag: &str| format!("The bot {name} may not {what}: its user can let it in the bot's settings, or with `codealong bot edit {slug} {flag}`.");
     match request {
-        api::PR_MERGE => Some("A bot never merges a PR: that's its user's to do.".into()),
+        api::PR_MERGE => Some("A bot doesn't merge through Codealong: offer the merge on a choice of your ask (`merge`), which your user's click merges, or, once they've picked merging it, merge it yourself at the head you judged (`gh pr merge <n> --match-head-commit <sha>`).".into()),
         api::PR_REVIEW => Some("A bot never reviews or approves a PR: that's its user's to do.".into()),
         api::WORKTREE_REMOVE => Some("A bot never removes a worktree: a schedule of its user's can (`codealong schedule add`).".into()),
         api::SESSION_ARCHIVE | crate::actions::AGENT_ARCHIVE => Some("A bot never archives sessions: archiving is for its user. Mark a helper done with `codealong session done` instead.".into()),
