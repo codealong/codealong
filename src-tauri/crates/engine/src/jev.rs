@@ -103,8 +103,8 @@ const PIXELS_PER_REQUEST: u64 = 3_000_000;
 /// Images sent with one request at most, the first ones the text has. The same image twice is
 /// two: each place a key is goes to Jev as another copy.
 const MAX_IMAGES: usize = 4;
-/// The most a body with images may be: curl takes it on one line of its config, which can't be
-/// over 10 MiB (curl 8.7).
+/// The most a body with images may be, kept from when curl sent requests and took the body on one
+/// line of its config, which can't be over 10 MiB (curl 8.7).
 const MAX_BODY: usize = 8 * 1024 * 1024;
 
 /// The images attached to what a request says (`![…](images/…)`, attachments.rs), to send with
@@ -140,7 +140,7 @@ impl Images {
     /// An image Jev can't take (one not on this Mac, or that didn't convert), or whose key the
     /// body no longer has (cut off with the text around it), is left out, and its key taken out of
     /// the text: TypeSafe refuses a request with an asset it doesn't name. Images that would make
-    /// the body too big for curl are all left out.
+    /// the body too big (`MAX_BODY`) are all left out.
     fn attach_from(&self, dir: &Path, body: &mut Value) {
         if self.names.is_empty() {
             return;
