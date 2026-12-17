@@ -4110,18 +4110,14 @@ done"#
     /// fifteen hours on. A stand-in started through `connect` leads a process group of its own
     /// (`rpc::Client::spawn_grouped`), the watchdog in it, so the group the watchdog kills is
     /// always the stand-in's, never the test's or cargo's. It leaves by itself once the stand-in
-    /// has ended and been reaped, keeping the group alive half a second at most past that. The
-    /// script waits for it to have let go of the stand-in's stdin, which it's forked holding: the
-    /// `$( … )` ends once nothing holds its output, which the watchdog gives up after its stdin.
-    /// Started without that, one the Mac was slow to run still held the pipe when the script had
-    /// closed its own, so what was written to a stand-in whose stdin is closed went in. On
+    /// has ended and been reaped, keeping the group alive half a second at most past that. On
     /// Windows a stand-in's Job ends with the test, and Git Bash's `kill` doesn't know its pids.
     fn outlived_by(script: &str, test: u32) -> String {
         if crate::os::is_windows() {
             return script.to_string();
         }
         format!(
-            "_ca_wd=$( ( trap 'kill $_ca_s 2>/dev/null; exit 0' TERM; while kill -0 {test} 2>/dev/null && kill -0 $$ 2>/dev/null; do sleep 0.5 & _ca_s=$!; wait $_ca_s; done; kill -0 {test} 2>/dev/null || kill -KILL -$$ ) </dev/null >/dev/null 2>&1 & echo $! )\ntrap 'kill \"$_ca_wd\" 2>/dev/null' EXIT\n{script}"
+            "( trap 'kill $_ca_s 2>/dev/null; exit 0' TERM; while kill -0 {test} 2>/dev/null && kill -0 $$ 2>/dev/null; do sleep 0.5 & _ca_s=$!; wait $_ca_s; done; kill -0 {test} 2>/dev/null || kill -KILL -$$ ) </dev/null >/dev/null 2>&1 &\n_ca_wd=$!\ntrap 'kill \"$_ca_wd\" 2>/dev/null' EXIT\n{script}"
         )
     }
 
@@ -4175,37 +4171,38 @@ done"#
         wait_until("the watchdog to leave", 30, || !crate::os::procs::group_alive(group));
     }
 
-    /// A stand-in that closes its stdin leaves nothing holding it, its watchdog neither, so a write
-    /// to it fails from then on. Many at once, since a watchdog is slow to start on a busy machine:
-    /// 22 of these 64 writes went in while the script didn't wait for it (2026-12-16).
+    /// Waits for `ag`, whose stand-in closes its stdin and then makes the file `closed`, to take no
+    /// more. A write to it fails only once nothing holds the pipe, and other processes do for a
+    /// moment after the stand-in has closed its own: its watchdog (`outlived_by`), and whatever
+    /// another test is starting just then, each forked with it open. So it's written to until that
+    /// fails: written to once, it now and then went on being writable for good (2026-12-16).
+    pub(super) fn wait_until_unwritable(ag: &Agent, closed: &Path) {
+        wait_until("the stand-in to close its stdin", 30, || closed.exists());
+        wait_until("a write to the stand-in to fail", 30, || {
+            let _ = ag.client.notify("ping", json!({}));
+            !ag.client.is_writable()
+        });
+    }
+
+    /// A stand-in's closed stdin shows once nothing else holds it, however late that is.
     #[test]
-    fn a_stand_in_that_closes_its_stdin_takes_no_more() {
+    fn a_closed_stdin_shows_once_nothing_holds_it() {
         if crate::os::is_windows() {
             return;
         }
-        let dir = store::test_dir("acp-stand-in-closes-stdin");
-        let took = &|i: usize| {
-            let closed = dir.join(format!("closed-{i}"));
-            let mut cmd = stand_in_sh(&format!("exec 0<&-; : > '{}'; sleep 30", closed.display()));
-            crate::os::procs::own_group(&mut cmd);
-            let mut stand_in = cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
-            // Written to as soon as it has: a fifth of a second on, as `wait_until` looks, most
-            // watchdogs have got going.
-            let end = std::time::Instant::now() + Duration::from_secs(30);
-            while !closed.exists() {
-                assert!(std::time::Instant::now() < end, "timed out waiting for the stand-in to close its stdin");
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            let took = std::io::Write::write_all(stand_in.stdin.as_mut().unwrap(), b"ping\n").is_ok();
-            let _ = crate::os::procs::signal_group(stand_in.id(), crate::os::procs::Signal::Kill);
-            let _ = stand_in.wait();
-            took
-        };
-        let went_in: usize = std::thread::scope(|s| {
-            let each: Vec<_> = (0..16).map(|t| s.spawn(move || (0..4).filter(|i| took(t * 4 + i)).count())).collect();
-            each.into_iter().map(|h| h.join().unwrap()).sum()
-        });
-        assert_eq!(went_in, 0, "of 64 writes to a closed stdin");
+        let acct = "test-closed-stdin-held-elsewhere";
+        let dir = store::test_dir(acct);
+        let (closed, gate) = (dir.join("closed"), dir.join("gate"));
+        // Another process has the pipe (as 3) until the gate is there.
+        let script = format!("exec 3<&0; ( while [ ! -f '{}' ]; do sleep 0.02; done ) & exec 0<&- 3<&-; : > '{}'; sleep 30", gate.display(), closed.display());
+        let ag = stand_in(acct, &script, &dir);
+        wait_until("the stand-in to close its stdin", 30, || closed.exists());
+        let _ = ag.client.notify("ping", json!({}));
+        assert!(ag.client.is_writable(), "one write goes in while another process holds the pipe");
+        std::fs::write(&gate, "").unwrap();
+        wait_until_unwritable(&ag, &closed);
+        state().agents.remove(acct);
+        drop(ag);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
