@@ -286,10 +286,12 @@ function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage
   const send = () => {
     if (!message || sending) return;
     setSending(true);
+    const went = attached;
     sendToBot(bot, message).then(
       () => {
         setText('');
-        setAttached([]);
+        // Only what went: one kept while it was on its way waits for the next.
+        setAttached((now) => now.filter((a) => !went.some((w) => w.path === a.path)));
         setSending(false);
         report.info(`Sent to ${bot.name}: a session starts for it.`);
       },

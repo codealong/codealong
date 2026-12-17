@@ -1267,7 +1267,7 @@ mod tests {
             let (words, taken) = attachments::take_images_in(&prompt, &images, &files, attachments::Style::Path);
             assert_eq!(taken.len(), 1, "{prompt}");
             let mut it = item(1_000, "you", words);
-            it.images = vec![Image::from_base64(None, data_encoding::BASE64.encode([PNG, b"made over"].concat()))];
+            it.images = vec![Image::from_base64(None, data_encoding::BASE64.encode(&[PNG, b"made over"].concat()))];
             shown_in(Page { items: vec![it, item(2_000, "agent", "Moved the footer.")], before: None, after: 0 }, &images, &files)
         };
         let made_over = attachments::keep_image_in(&images, &[PNG, b"made over"].concat()).unwrap();
