@@ -50,6 +50,9 @@
 #      can't as it is: a check failed and the queue put it out (it says which run, and how to
 #      read it), it no longer applies on main, or someone took it out of the queue (GitHub
 #      lets nobody push to a queued pull request's branch, so what's queued is what lands).
+#      On a re-run that queued without a second pre-queue review wait, it watches for the new
+#      commit's review while it waits and prints its findings once kept (or notes when it wasn't
+#      done before landing).
 #      It's still the pull request: fix it on this branch, commit, and run this again. A
 #      landing that's with GitHub is noted, and running this again for the same commit takes
 #      it up where it got to.
@@ -422,27 +425,124 @@ handback_paused() {
 }
 
 # Says how the agent's review of `$head` came out when it doesn't stop the landing: $1 its stage,
-# $2 its verdict, $3 who reviewed, $4 its note. One that approves or only leaves comments isn't
-# handed to the session that opened the pull request, so this line is all that session hears of
-# it: without it, one whose review had left a comment said no agent had reviewed its pull request
-# (#835, 2026-12-15). So are its findings ($5, `review_findings`): over a day, 28 of 111 reviews had
-# some that reached no session (2026-12-16). With none to print, it says where they are.
+# $2 its verdict, $3 who reviewed, $4 its note, $5 its findings (`review_findings`), and $6 where
+# the pull request is (empty before queueing, `queued` while in the merge queue, `landed` once it
+# has merged). One that approves or only leaves comments isn't handed to the session that opened
+# the pull request, so this line is all that session hears of it: without it, one whose review had
+# left a comment said no agent had reviewed its pull request (#835, 2026-12-15). So are its
+# findings: over a day, 28 of 111 reviews had some that reached no session (2026-12-16). With none
+# to print, it says where they are.
 review_said() {
-  local by="${3:-an agent}" at what
+  local by="${3:-an agent}" at what where="${6:-}" why="${4:+: $4}" tail
   at="$(short "$head")"
   case "$1:$2" in
-    failed:*) echo "Pull request #$number: its agent review of $at didn't get done${4:+: $4} Queueing it without one."; return 0 ;;
-    skipped:*) echo "Pull request #$number: its agent review of $at was passed on${4:+: $4} Queueing it without one."; return 0 ;;
+    failed:*)
+      if [ -z "$where" ]; then
+        echo "Pull request #$number: its agent review of $at didn't get done$why Queueing it without one."
+      else
+        echo "Pull request #$number: its agent review of $at didn't get done${why:-.}"
+      fi
+      return 0
+      ;;
+    skipped:*)
+      if [ -z "$where" ]; then
+        echo "Pull request #$number: its agent review of $at was passed on$why Queueing it without one."
+      else
+        echo "Pull request #$number: its agent review of $at was passed on${why:-.}"
+      fi
+      return 0
+      ;;
     *:approve) what="and approved" ;;
     *:comment) what="and left comments, asking for no changes" ;;
+    *:request-changes) what="and requested changes" ;;
     *) what="without a verdict" ;;
   esac
   if [ -z "$5" ]; then
-    echo "Pull request #$number: reviewed at $at by $by, $what. The review is in the pull request's Reviews tab in Codealong. Queueing it."
+    case "$where:$2" in
+      :*) tail=" Queueing it." ;;
+      queued:approve | landed:approve) tail="" ;;
+      queued:*) tail=" It's already in the merge queue; for a real defect, commit the fix and run scripts/land.sh again, which takes it out of the queue." ;;
+      landed:*) tail=" It has already landed; for a real defect, land a follow-up fix." ;;
+    esac
+    echo "Pull request #$number: reviewed at $at by $by, $what. The review is in the pull request's Reviews tab in Codealong.$tail"
     return 0
   fi
-  echo "Pull request #$number: reviewed at $at by $by, $what. Queueing it. The review, whose findings are yours to weigh (CLAUDE.md, *Review of the pull request*; for a real defect, commit the fix and run this again):"
+  case "$where" in
+    queued)
+      echo "Pull request #$number: reviewed at $at by $by, $what. It's already in the merge queue; weigh the findings (CLAUDE.md, *Review of the pull request*), and for a real defect commit the fix and run scripts/land.sh again, which takes it out of the queue:"
+      ;;
+    landed)
+      echo "Pull request #$number: reviewed at $at by $by, $what. It has already landed; weigh the findings (CLAUDE.md, *Review of the pull request*), and for a real defect land a follow-up fix:"
+      ;;
+    *)
+      echo "Pull request #$number: reviewed at $at by $by, $what. Queueing it. The review, whose findings are yours to weigh (CLAUDE.md, *Review of the pull request*; for a real defect, commit the fix and run this again):"
+      ;;
+  esac
   echo "$5"
+}
+
+# Reads `autoReview` from `codealong pr show --json` on stdin, as `\x1f`-separated fields:
+# kind (`ok` or `none`), stage, head, suggests, rounds, sent, note, who, machine.
+parse_auto_review() {
+  python3 -I -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("none")
+    sys.exit(0)
+ar = d.get("autoReview")
+if not isinstance(ar, dict):
+    print("none")
+    sys.exit(0)
+sep = "\x1f"
+def clean(v):
+    return str(v or "").replace(sep, " ").replace("\n", " ").replace("\r", " ")
+# A reviewer is named as the settings have it, auto when they leave it to Codealong: its session,
+# where it ran on this machine, says which account it was.
+def by(p):
+    who = p.get("who")
+    who = "an agent" if who in (None, "", "auto") else who
+    return who + " in " + p["session"] if p.get("session") else who
+print(sep.join([
+    "ok",
+    clean(ar.get("stage")),
+    clean(ar.get("head")),
+    clean(ar.get("suggests")),
+    str(ar.get("rounds") or 0),
+    clean(ar.get("sent")),
+    clean(ar.get("note")),
+    clean(" and ".join(map(by, ar.get("parts") or []))),
+    clean(ar.get("machine")),
+]))
+' 2>/dev/null
+}
+
+# Checks once whether Codealong's re-review of `$head` is done, without blocking or delaying the
+# landing, and prints it once through `review_said` when it is ($1: `queued` or `landed`). A
+# re-run after an earlier request-changes skips the pre-queue wait on purpose, so without this
+# a comment-only re-review reaches no one (#860, #866).
+check_rereview() {
+  local where="$1" out parsed kind stage rhead suggests rounds sent_to note who machine findings
+  out="$(codealong pr show "$pr_url" --json 2>/dev/null)" || return 0
+  [ -n "$out" ] || return 0
+  parsed="$(printf '%s' "$out" | parse_auto_review)" || return 0
+  IFS=$'\x1f' read -r kind stage rhead suggests rounds sent_to note who machine <<EOF
+$parsed
+EOF
+  [ "$kind" = ok ] && [ "$rhead" = "$head" ] || return 0
+  case "$stage" in
+    queued | reviewing | "") return 0 ;;
+  esac
+  findings="$(printf '%s' "$out" | review_findings)"
+  # A review written on another machine shows as done before its text is kept here: try a few
+  # more queue polls while waiting, never delaying a pull request that has already landed.
+  if [ "$where" = queued ] && [ "$stage" = kept ] && [ -n "$machine" ] && [ -z "$findings" ] && [ "$re_unkept" -lt 3 ]; then
+    re_unkept=$((re_unkept + 1))
+    return 0
+  fi
+  review_said "$stage" "$suggests" "$who" "$note" "$findings" "$where"
+  watch_review=0
 }
 
 # What the agent's review of `$head` says, from `codealong pr show --json` on stdin: its text, then
@@ -477,9 +577,11 @@ wait_review() {
 
   # Already stopped on request-changes for an earlier commit on this same PR: the author pushed a
   # fix commit, so queue directly without blocking a second time even if round 2 is already running.
+  # Keep watching while queued so the re-review's findings still reach the session.
   if [ -f "$reviewed_note" ]; then
     read -r prev_num prev_head <"$reviewed_note"
     if [ "$prev_num" = "$number" ] && [ -n "$prev_head" ] && [ "$prev_head" != "$head" ]; then
+      watch_review=1
       return 0
     fi
   fi
@@ -506,38 +608,7 @@ wait_review() {
       [ "$said" = 0 ] || echo "Codealong planned no agent review of pull request #$number within ${start_wait}s; queueing it without one."
       return 0
     fi
-    parsed="$(printf '%s' "$out" | python3 -I -c '
-import json, sys
-try:
-    d = json.load(sys.stdin)
-except Exception:
-    print("none")
-    sys.exit(0)
-ar = d.get("autoReview")
-if not isinstance(ar, dict):
-    print("none")
-    sys.exit(0)
-sep = "\x1f"
-def clean(v):
-    return str(v or "").replace(sep, " ").replace("\n", " ").replace("\r", " ")
-# A reviewer is named as the settings have it, auto when they leave it to Codealong: its session,
-# where it ran on this machine, says which account it was.
-def by(p):
-    who = p.get("who")
-    who = "an agent" if who in (None, "", "auto") else who
-    return who + " in " + p["session"] if p.get("session") else who
-print(sep.join([
-    "ok",
-    clean(ar.get("stage")),
-    clean(ar.get("head")),
-    clean(ar.get("suggests")),
-    str(ar.get("rounds") or 0),
-    clean(ar.get("sent")),
-    clean(ar.get("note")),
-    clean(" and ".join(map(by, ar.get("parts") or []))),
-    clean(ar.get("machine")),
-]))
-' 2>/dev/null)" || return 0
+    parsed="$(printf '%s' "$out" | parse_auto_review)" || return 0
     IFS=$'\x1f' read -r kind stage rhead suggests rounds sent_to note who machine <<EOF
 $parsed
 EOF
@@ -557,9 +628,11 @@ EOF
       return 0
     fi
     # Already completed a review round on an earlier commit (the author pushed a follow-up fix
-    # commit): queue immediately rather than blocking a second time. Never bypass on `rounds >= 2`
-    # for the SAME head, which can occur after a failed attempt retried on the initial commit.
+    # commit): queue immediately rather than blocking a second time, and watch for the new
+    # commit's review while waiting for the queue. Never bypass on `rounds >= 2` for the SAME
+    # head, which can occur after a failed attempt retried on the initial commit.
     if [ "$rhead" != "$head" ] && [ "${rounds:-0}" -ge 1 ] && [ "$stage" != queued ] && [ "$stage" != reviewing ]; then
+      watch_review=1
       return 0
     fi
     if [ "$rhead" != "$head" ] || [ "$stage" = queued ] || [ "$stage" = reviewing ]; then
@@ -877,7 +950,7 @@ EOF
 # it (it still lands then, without this: the note of it is kept, and running this again takes
 # it up).
 wait_landed() {
-  local number="$1" was="" quiet=0 why said began=$SECONDS line lagged=0 unsaid=0 there=""
+  local number="$1" was="" quiet=0 why said began=$SECONDS line lagged=0 unsaid=0 there="" re_unkept=0
   while :; do
     if ! line="$(standing "$number" 2>"$log")" || [ -z "$line" ]; then
       # GitHub not answering for a moment isn't the landing's end; for five minutes it is ours.
@@ -899,6 +972,12 @@ EOF
           rm -f "$sent"
           echo "Pull request #$number ($pr_url) merged, but as $(short "$at"), not the commit this landing pushed ($(short "$head")):" >&2
           die "its branch was pushed to meanwhile. Look at what landed (git log origin/main) before anything else."
+        fi
+        if [ "$watch_review" = 1 ]; then
+          check_rereview landed
+          if [ "$watch_review" = 1 ]; then
+            echo "Pull request #$number: agent review of $(short "$head") wasn't done when it landed; it will be in the pull request's Reviews tab in Codealong."
+          fi
         fi
         landed="$merged"
         return 0
@@ -961,6 +1040,7 @@ EOF
       esac
       was="$entry"
     fi
+    [ "$watch_review" = 0 ] || check_rereview queued
     if [ $((SECONDS - began)) -gt "${CODEALONG_LAND_WAIT:-10800}" ]; then
       die "Still waiting after three hours. The pull request is #$number ($pr_url): the queue lands it without this; run scripts/land.sh again to see where it stands." 3
     fi
@@ -1124,6 +1204,7 @@ main() {
   reviewed=""
   unreviewed=""
   branch=""
+  watch_review=0
   local check_only=0 no_wait=0 plan_only=0 plan_paths=()
   while [ $# -gt 0 ]; do
     case "$1" in
