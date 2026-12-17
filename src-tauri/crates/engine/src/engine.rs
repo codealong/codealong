@@ -179,6 +179,8 @@ pub enum Msg {
     /// Sessions quieted, or made heard again. The reply is the time of the board that shows it,
     /// published at once.
     Quiet(Vec<String>, bool, Sender<i64>),
+    /// When a session was last seen (`SeenState::seen_at`).
+    SeenAt(String, Sender<i64>),
     /// Labels put on sessions, by name or id, and taken off. The reply is the time of the board
     /// that shows it, published at once, or why it couldn't be done.
     Label(Vec<String>, Vec<String>, Vec<String>, Sender<std::result::Result<i64, String>>),
@@ -1411,6 +1413,9 @@ impl Engine {
                         self.publish_for("quiet");
                     }
                     let _ = reply.send(self.published_at());
+                }
+                Ok(Msg::SeenAt(key, reply)) => {
+                    let _ = reply.send(self.seen.seen_at(&key));
                 }
                 Ok(Msg::Label(keys, add, remove, reply)) => {
                     let answer = self.on_label(&keys, &add, &remove);

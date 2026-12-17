@@ -113,10 +113,10 @@ impl Engine {
     /// its emoji, emblems.rs `Store::of_bot`), as their helpers have, whatever their own emblem
     /// would be.
     /// Each bot's open question to you over its session now (`board::apply_bot_ask`), once it's out
-    /// of its turn (`automate::in_turn`): while it works on, or waits on you for what its harness
-    /// holds it on (a call to allow), it's that, and its bot's conversation reads its turn as one
-    /// going on (bots/voice.rs `Voice::due`); the question shows in its conversation and over its
-    /// box meanwhile, and in Needs you once the turn is over.
+    /// of its turn (`automate::in_turn`): while it works on (including background work it left
+    /// running), or waits on you for what its harness holds it on (a call to allow), it stays that;
+    /// the question shows in its conversation and over its box meanwhile, and in Needs you once
+    /// that finishes.
     fn with_bot_asks(&self, sessions: &mut [Session]) {
         if self.bot_asks.is_empty() {
             return;

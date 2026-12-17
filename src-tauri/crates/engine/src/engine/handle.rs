@@ -471,6 +471,13 @@ impl Handle {
         rx.recv_timeout(SHOWN_WAIT).ok()
     }
 
+    /// When `key` was last seen (`SeenState::seen_at`).
+    pub fn seen_at(&self, key: &str) -> Option<i64> {
+        let (tx, rx) = channel();
+        self.tx.send(Msg::SeenAt(key.to_string(), tx)).ok()?;
+        rx.recv_timeout(SHOWN_WAIT).ok()
+    }
+
     /// Puts labels on sessions, by name or id, and takes others off (`board::apply_labels`): a
     /// name that's no label yet is made one, as `todo update --add-label` makes it. Returns the
     /// time of the board that shows it, as `quiet` does, or why it couldn't be done.
