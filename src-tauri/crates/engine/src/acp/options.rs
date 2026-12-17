@@ -3484,6 +3484,7 @@ done
                 answering: false,
                 asked_at: 1000,
                 form: None,
+                link: None,
             });
         });
 
@@ -4040,6 +4041,7 @@ done
                 answering: false,
                 asked_at: 1000,
                 form: None,
+                link: None,
             });
         });
 
@@ -4138,6 +4140,7 @@ done
                     answering: false,
                     asked_at: 1000,
                     form: None,
+                    link: None,
                 }],
                 remembered: true,
                 remembered_file: Some(hosted_path.clone()),
@@ -5322,6 +5325,7 @@ done
                     answering: false,
                     asked_at: 1000,
                     form: None,
+                    link: None,
                 }],
                 ..Default::default()
             },
@@ -6775,6 +6779,7 @@ done
                     answering: false,
                     asked_at: 1000,
                     form: None,
+                    link: None,
                 }],
                 ..Default::default()
             },
@@ -8407,6 +8412,7 @@ done
                 answering: false,
                 asked_at: 1000,
                 form: None,
+                link: None,
             };
             {
                 let mut st = state();

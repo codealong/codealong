@@ -1242,6 +1242,7 @@ mod tests {
             answering: false,
             asked_at: 1100,
             form: None,
+            link: None,
         };
         state().sessions.insert(
             perm_key.clone(),

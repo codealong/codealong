@@ -97,6 +97,20 @@ pub fn open_link(b: &Board, url: &str) -> Result<()> {
     })
 }
 
+/// Opens a web link a session on `account` asks you to open (an MCP server's sign-in,
+/// `Pending::link`) in the browser profile signed in to that account (`chrome_profile`), where
+/// signing in is signing that account in; with none, or one the browser no longer has, where any
+/// other link opens (`open_link`).
+pub fn open_link_for(b: &Board, url: &str, account: &str) -> Result<()> {
+    let cfg = config::current().unwrap_or_default();
+    let named = cfg.accounts.iter().find(|a| a.name == account).and_then(|a| a.chrome_profile.as_deref()).map(str::trim).filter(|p| !p.is_empty());
+    let Some(name) = named else { return open_link(b, url) };
+    account_profile(account, name).and_then(|p| chrome::open(url, &p)).or_else(|e| {
+        eprintln!("Opening {url} where links open: {e:#}");
+        open_link(b, url)
+    })
+}
+
 /// Where a click on a web link opens it (`open_link`), by what it's a link to.
 pub enum LinkOpens {
     /// Into a worktree's app whose preview opens in a Chrome profile: there, so the app has that
