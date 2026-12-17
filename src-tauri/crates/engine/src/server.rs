@@ -3216,6 +3216,31 @@ mod tests {
         assert!(!unverified.ok && unverified.error.as_deref().unwrap_or("").contains("Couldn't verify caller process"), "{unverified:?}");
     }
 
+    /// The merge box's acts are asked for only by Codealong's own window (calls.rs `app_only`): not
+    /// by an agent's session, a script or a schedule's shell check on this machine, nor a caller
+    /// whose process can't be told. Refused before GitHub is asked anything.
+    #[test]
+    fn the_merge_box_acts_only_for_codealongs_own_window() {
+        let mut agent = crate::fixtures::session("claude:claude:agent");
+        agent.live = true;
+        agent.pid = Some(std::process::id());
+        let ctx = |board: crate::model::Board| crate::calls::Ctx { engine: Handle::over(board), peers: crate::peers::Peers::for_tests(), reviews: Default::default(), caller: crate::calls::Caller::User };
+        let args = serde_json::json!({ "repo": "northwind/web", "number": 12, "id": "PR_12", "op": { "op": "merge", "method": "squash", "head": "1a2b3c4d" }, "done": null, "endHelpers": null, "keepHelpers": null });
+        crate::procs::stand_in::set(Some(Box::new(|program, _, _, _| panic!("{program} was run for a caller that may not merge"))));
+        let refused = |reply: &Reply, why: &str| !reply.ok && reply.error.as_deref().unwrap_or("").contains(why);
+        // This test's own process, connected as no app's view: a script on this machine.
+        let plain = ctx(crate::model::Board::default());
+        let script = dispatch_call(&plain, "merge_pr", args.clone(), None, None, Some(std::process::id()));
+        assert!(refused(&script, "only for your click in Codealong's own window"), "{script:?}");
+        // An agent's session.
+        let with_agent = ctx(crate::model::Board { lanes: vec![crate::fixtures::lane("/r/app", vec![agent])], ..Default::default() });
+        let by_agent = dispatch_call(&with_agent, "merge_pr", args.clone(), None, None, Some(std::process::id()));
+        assert!(refused(&by_agent, "only for your click in Codealong's own window"), "{by_agent:?}");
+        let unverified = dispatch_call(&plain, "merge_pr", args, None, None, None);
+        assert!(refused(&unverified, "Couldn't verify caller process"), "{unverified:?}");
+        crate::procs::stand_in::set(None);
+    }
+
     #[test]
     fn agent_done_event_includes_acting_session_key_when_known() {
         let mut parent = crate::fixtures::session("claude:a:parent");

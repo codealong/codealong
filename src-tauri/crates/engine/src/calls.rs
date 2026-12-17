@@ -52,8 +52,8 @@ fn user_only(c: &Ctx, refused: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Refuses a call that only your click in one of Codealong's own windows makes (a bot's ask's
-/// merge): from an agent's session, as `user_only` does, and from any process that isn't an app
+/// Refuses a call that only your click in one of Codealong's own windows makes (a PR's merge box,
+/// a bot's ask's merge): from an agent's session, as `user_only` does, and from any process that isn't an app
 /// connected to this server as its view (`views::list`), such as a script or a schedule's shell
 /// check, which no command of `codealong` stands for.
 fn app_only(c: &Ctx, refused: &str) -> Result<(), String> {
@@ -791,8 +791,11 @@ calls! {
     /// Does what the merge box asked to a PR as you, and returns once GitHub has done it. With
     /// `done` (Merge and done…), the session that key names is marked done once GitHub has merged
     /// the PR, here rather than by the window, which may have closed by then, its helpers as you
-    /// chose (`end_helpers`, `keep_helpers`).
+    /// chose (`end_helpers`, `keep_helpers`). Only Codealong's own window asks it (`app_only`): an
+    /// agent's session or another process here doesn't merge through Codealong, and another device
+    /// asks with `api::PR_MERGE`, which needs remote control.
     fn merge_pr(c, repo: String, number: u64, id: String, op: prmerge::Op, done: Option<String>, end_helpers: Option<Vec<String>>, keep_helpers: Option<Vec<String>>) -> Result<MergeDone, String> {
+        app_only(c, "A PR's merge box acts only for your click in Codealong's own window.")?;
         let acted = prmerge::act(number, &id, &op).map_err(words)?;
         let shown_at = if acted.merged {
             c.engine.merged(&repo, number)
