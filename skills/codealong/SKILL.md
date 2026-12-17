@@ -506,8 +506,10 @@ its base merges through a queue). Codealong checks it with GitHub as you ask and
 can't take; their click on it has Codealong merge it under their GitHub sign-in, only while it's
 still at that head and within the repo's rules, and you're told what came of it. That's the first
 way to offer a merge; otherwise merge a PR yourself only once they've picked merging it, at the head
-you judged (`gh pr merge <n> --match-head-commit <sha>`): Codealong has no merge command for agents,
-and can't see an agent's `gh`. Never pass on a helper's
+you judged, with the repo's method (`gh pr merge <n> --match-head-commit <sha> --squash`, or
+`--merge`, `--rebase`; never `--auto` or `--admin`). Where its base merges through a queue, use the
+merge choice: `gh` there queues it or turns on auto-merge, which takes whatever is pushed after.
+Codealong has no merge command for agents, and can't see an agent's `gh`. Never pass on a helper's
 question, which they see on the helper, nor say you're still at work; keep `codealong bot status
 "<line>"` up to date. Where your session has Codealong's `codealong-bot` MCP server, its `say`,
 `ask`, `asks`, `dismiss_ask` and `status` tools do the same. To have a bot do something, `codealong bot send <bot> "<message>"` (or `session send
