@@ -657,6 +657,9 @@ fn http() -> Result<&'static Http> {
             .map_err(|e| e.to_string())?;
         let client = reqwest::Client::builder()
             .http1_only()
+            // As curl without `-L`: a redirect is the provider's answer, never followed, so the
+            // key and the text go only to its endpoint.
+            .redirect(reqwest::redirect::Policy::none())
             .pool_idle_timeout(KEEP_OPEN)
             .user_agent(format!("codealong/{}", crate::APP_VERSION))
             .build()
@@ -1275,17 +1278,19 @@ mod tests {
         assert_eq!(header("gemini", true), vec![pair("x-goog-api-key", "k_1")]);
     }
 
-    #[test]
-    fn requests_go_over_a_connection_kept_open_between_them() {
+    /// A stand-in for a provider on this machine: its URL, and a channel that says each
+    /// connection it takes. It answers each request on a connection with `answer`'s response,
+    /// given the request's Gemini key header and its body.
+    fn stand_in(answer: impl Fn(&str, &str) -> String + Send + Sync + 'static) -> (String, std::sync::mpsc::Receiver<()>) {
         use std::io::{BufRead, BufReader, Read, Write};
-        // A stand-in for a provider: it says each connection it takes, and answers each request
-        // on it with what came: the key's header and the body.
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1/decisions", listener.local_addr().unwrap());
         let (took, connections) = channel::<()>();
+        let answer = std::sync::Arc::new(answer);
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let _ = took.send(());
+                let answer = answer.clone();
                 std::thread::spawn(move || {
                     let mut reader = BufReader::new(stream.try_clone().unwrap());
                     let mut stream = stream;
@@ -1308,11 +1313,19 @@ mod tests {
                         }
                         let mut body = vec![0; length];
                         reader.read_exact(&mut body).unwrap();
-                        let reply = json!({ "key": key, "body": String::from_utf8(body).unwrap() }).to_string();
-                        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}", reply.len()).unwrap();
+                        let _ = stream.write_all(answer(&key, &String::from_utf8(body).unwrap()).as_bytes());
                     }
                 });
             }
+        });
+        (url, connections)
+    }
+
+    #[test]
+    fn requests_go_over_a_connection_kept_open_between_them() {
+        let (url, connections) = stand_in(|key, body| {
+            let reply = json!({ "key": key, "body": body }).to_string();
+            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}", reply.len())
         });
         let headers = headers_of(adapter("gemini").unwrap(), "g_1", false);
         for n in 0..3 {
@@ -1323,6 +1336,15 @@ mod tests {
         }
         assert!(connections.try_recv().is_ok(), "a connection");
         assert!(connections.try_recv().is_err(), "and only the one: the second and third requests went on it");
+    }
+
+    #[test]
+    fn a_redirect_is_the_answer_and_the_key_goes_nowhere_else() {
+        let (elsewhere, reached) = stand_in(|_, _| "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".into());
+        let (url, _) = stand_in(move |_, _| format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {elsewhere}\r\nContent-Length: 0\r\n\r\n"));
+        let (status, _) = send(&url, headers_of(adapter("gemini").unwrap(), "g_1", false), "{}".into(), Duration::from_secs(60)).unwrap();
+        assert_eq!(status, "307");
+        assert!(reached.try_recv().is_err(), "the redirect wasn't followed");
     }
 
     #[test]
