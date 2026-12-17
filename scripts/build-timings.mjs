@@ -69,6 +69,8 @@ export function buildTimings(report, time = '') {
     .filter((u) => ours(u.name) && !targetOf(u).startsWith('build-script'))
     .sort((a, b) => b.duration - a.duration)
     .map((u) => `| ${u.name} | ${targetOf(u)} | ${seconds(u.duration)} | ${part(u, 'frontend')} | ${part(u, 'codegen')} |`);
+  // A crate with a build script is three of cargo's units (the script, its run, the library), and
+  // two versions of one crate are two crates.
   const others = units.filter((u) => !ours(u.name));
   const { wall, bytes } = timeOf(time);
   const took = wall ?? Math.max(0, ...units.map((u) => u.start + u.duration));
@@ -77,7 +79,7 @@ export function buildTimings(report, time = '') {
     '|---|---|---:|---:|---:|',
     ...rows,
     '',
-    `Other crates: ${others.length}, ${seconds(others.reduce((sum, u) => sum + u.duration, 0))} s between them.`,
+    `Other crates: ${new Set(others.map((u) => `${u.name} ${u.version}`)).size}, ${seconds(others.reduce((sum, u) => sum + u.duration, 0))} s between them.`,
     `The build: ${minutes(took)}${bytes ? `; its largest process held ${(bytes / 2 ** 30).toFixed(1)} GB` : ''}.`,
   ];
   return lines.join('\n') + '\n';
