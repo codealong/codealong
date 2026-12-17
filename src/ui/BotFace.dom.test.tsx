@@ -36,6 +36,7 @@ const BOT: BotItem = {
 };
 
 const SHOT = 'images/0123456789abcdef.png';
+const LATE = 'images/fedcba9876543210.png';
 
 /** A paste of `files`, with `text` beside them, as WebKit hands one to a box. */
 function paste(el: Element, files: File[], text = '') {
@@ -52,7 +53,11 @@ function write(el: HTMLTextAreaElement, text: string) {
 
 describe('the box of a bot with no session', () => {
   it('takes a pasted screenshot, shows it over the words and sends it with them', async () => {
-    engine.answer('save_attachment', { kind: 'image', path: SHOT, name: 'shot.png' });
+    // Each paste is kept under a name of its own, and the bot takes what's sent when the test says.
+    const kept = [SHOT, LATE];
+    engine.answer('save_attachment', () => ({ kind: 'image', path: kept.shift(), name: 'shot.png' }));
+    let release: (v: unknown) => void = () => {};
+    engine.answer('bot_op', () => new Promise((resolve) => (release = resolve)));
     const lane = fx.lane({ id: '/r/app', project: 'Northwind' });
     const el = document.body.appendChild(document.createElement('div'));
     const root = createRoot(el);
@@ -80,15 +85,22 @@ describe('the box of a bot with no session', () => {
     await settle();
     const sends = engine.sent('bot_op').map((a) => a.op as { op: string; id: string; text: string }).filter((o) => o.op === 'send');
     expect(sends).toEqual([{ op: 'send', id: BOT.id, text: `The footer overlaps here\n\n![image](${SHOT})` }]);
-    // Sent, the box is empty again, its strip too.
+    // One pasted while that's on its way didn't go with it, so it waits for the next.
+    act(() => void paste(box, [new File([new Uint8Array([0x89, 0x50])], 'late.png', { type: 'image/png' })]));
+    await settle();
+    await settle();
+    expect(el.querySelectorAll('.ca-botbox .ca-imgthumb')).toHaveLength(2);
+    await act(async () => release({ id: 'f-1' }));
+    await settle();
+    // Sent, the box is empty again but for that one.
     expect(box.value).toBe('');
-    expect(el.querySelector('.ca-botbox .ca-imgthumb')).toBeNull();
+    expect([...el.querySelectorAll<HTMLImageElement>('.ca-botbox .ca-imgthumb img')].map((i) => i.getAttribute('src')?.split('/').pop())).toEqual([LATE.split('/').pop()]);
 
     // A copy from an app that puts a picture beside its text pastes the text, as every box does.
     let copied!: Event;
     act(() => void (copied = paste(box, [new File([new Uint8Array([1])], 'cell.png', { type: 'image/png' })], 'Q3 total')));
     expect(copied.defaultPrevented).toBe(false);
-    expect(engine.sent('save_attachment')).toHaveLength(1);
+    expect(engine.sent('save_attachment')).toHaveLength(2);
 
     act(() => root.unmount());
     el.remove();
