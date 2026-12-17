@@ -289,6 +289,11 @@ struct Read {
     screen: Option<String>,
     /// Its harness's process, as that read found it.
     pid: Option<u32>,
+    /// The last process a read was sure was its own, kept through reads that weren't sure of one
+    /// until a read says it ended (`ended`). A read can go by the tick's listing from before the
+    /// process ended and find nothing (the live look at its start and folder finds no process),
+    /// and the next would then have nothing to ask after.
+    own: Option<u32>,
 }
 
 /// A start whose terminal is to be read.
@@ -297,8 +302,8 @@ pub struct Ask {
     pub at: i64,
     pub lane: String,
     pub opens: Option<String>,
-    /// Its harness's process as the last read found it, where that read was sure of it
-    /// (`Found::pid`): one no longer listed running its prompt has ended (`ended`).
+    /// The last process a read was sure was its harness's (`Read::own`): one no longer listed
+    /// running its prompt has ended (`ended`).
     pub pid: Option<u32>,
 }
 
@@ -321,10 +326,10 @@ impl Screens {
         }
         let mut asks = Vec::new();
         for p in waiting.iter().filter(|p| p.in_terminal(now) && now - p.at >= READ_AFTER_MS) {
-            let read = self.read.entry(p.at).or_insert(Read { asked: None, screen: None, pid: None });
+            let read = self.read.entry(p.at).or_insert(Read { asked: None, screen: None, pid: None, own: None });
             if read.asked.is_none_or(|asked| now - asked >= READ_EVERY_MS) {
                 read.asked = Some(now);
-                asks.push(Ask { pid: read.pid, ..Ask::of(p) });
+                asks.push(Ask { pid: read.own, ..Ask::of(p) });
             }
         }
         self.inflight = !asks.is_empty();
@@ -343,6 +348,7 @@ impl Screens {
             changed |= read.screen != f.screen || read.pid != f.pid;
             read.screen = f.screen;
             read.pid = f.pid;
+            read.own = if f.ended { None } else { f.pid.or(read.own) };
         }
         changed
     }
@@ -649,12 +655,18 @@ mod tests {
         // be its own.
         assert!(!ended(&ask, &[]));
         assert!(!ended(&Ask { pid: None, ..ask.clone() }, &[shell.clone()]));
-        // Its read says only that, and the next asks after no process.
+        // A read by a listing from before it ended finds nothing sure (its start and folder are
+        // asked of it live), and the next still asks after it.
+        assert!(screens.on_read(Some(vec![Found { at: AT, pid: None, screen: None, ended: false }])));
+        assert_eq!(screens.pid(AT), None);
+        let ask = screens.due(&[start.clone()], AT + READ_AFTER_MS + 2 * READ_EVERY_MS).remove(0);
+        assert_eq!(ask.pid, Some(42));
+        // Its read says only that it ended, and the next asks after no process.
         let found = read(&[ask.clone()], &[ask], &[shell]);
         assert_eq!(found, [Found { at: AT, pid: None, screen: None, ended: true }]);
-        assert!(screens.on_read(Some(found)));
-        assert_eq!(screens.pid(AT), None);
-        assert_eq!(screens.due(&[start], AT + READ_AFTER_MS + 2 * READ_EVERY_MS)[0].pid, None);
+        // Nothing it shows changed (the engine forgets the start: engine/polls.rs `on_screens`).
+        assert!(!screens.on_read(Some(found)));
+        assert_eq!(screens.due(&[start], AT + READ_AFTER_MS + 3 * READ_EVERY_MS)[0].pid, None);
     }
 
     #[test]

@@ -61,6 +61,12 @@ pub struct Store {
     /// waiting for the first new session of theirs to show up (`resolve`).
     #[serde(default)]
     pub pending: Vec<Pending>,
+    /// Starts among `pending` (by `Pending::at`) whose process ended without making their
+    /// session (starting.rs `ended`), kept only until the session that asked for one, which waits
+    /// on its report, is told (helpers.rs `News::Closed`, `told_closed`): one takes no session,
+    /// and isn't waited for (`waiting_for`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub ended: std::collections::BTreeSet<i64>,
     /// Helpers among `sessions` whose session was told they hadn't shown up (helpers.rs
     /// `News::Unseen`), so a server started since doesn't tell it again (`told_unseen`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -193,6 +199,32 @@ pub fn opening(prompt: &str) -> Option<String> {
 }
 
 impl Store {
+    /// Forgets the start made `at`, with any handover and ended mark of its. Says whether it
+    /// changed.
+    fn forget_start(&mut self, at: i64) -> bool {
+        let before = self.pending.len();
+        self.pending.retain(|p| p.at != at);
+        let removed_handover = self.handovers.remove(&at).is_some();
+        let unmarked = self.ended.remove(&at);
+        self.pending.len() != before || removed_handover || unmarked
+    }
+
+    /// The starts still waited for: `pending` less those whose process ended (`ended`).
+    pub fn waiting(&self) -> impl Iterator<Item = &Pending> {
+        self.pending.iter().filter(|p| !self.ended.contains(&p.at))
+    }
+
+    /// The start made `at` ended without making its session (`end_start`). Says whether it
+    /// changed.
+    fn end_start(&mut self, at: i64) -> bool {
+        let Some(p) = self.pending.iter().find(|p| p.at == at) else { return false };
+        if p.report && !p.from.is_empty() {
+            self.ended.insert(at)
+        } else {
+            self.forget_start(at)
+        }
+    }
+
     /// Where the session with this key came from.
     pub fn origin_of(&self, key: &str) -> Option<SessionOrigin> {
         self.sessions.get(key).map(|e| SessionOrigin { key: e.from.clone(), how: e.how })
@@ -330,6 +362,7 @@ impl Store {
         self.kept.retain(|k| sessions.contains_key(k));
         let pending_at: HashSet<i64> = self.pending.iter().map(|p| p.at).collect();
         self.handovers.retain(|at, _| pending_at.contains(at));
+        self.ended.retain(|at| pending_at.contains(at));
         let mut kept_chains = Vec::with_capacity(self.chains.len());
         for c in std::mem::take(&mut self.chains) {
             if !c.legs.is_empty() && c.legs.last().is_some_and(|l| now - l.at < KEEP_MS) {
@@ -388,7 +421,7 @@ pub fn resolve_with_handovers(store: &mut Store, sessions: &[Candidate], lanes: 
     let mut handovers = Vec::new();
     let mut taken: HashSet<String> = store.sessions.keys().cloned().collect();
     let mut waiting = Vec::new();
-    let starts: Vec<Pending> = store.pending.iter().filter(|q| now - q.at <= q.waits()).cloned().collect();
+    let starts: Vec<Pending> = store.pending.iter().filter(|q| now - q.at <= q.waits() && !store.ended.contains(&q.at)).cloned().collect();
     let opens = |q: &Pending, s: &Candidate| q.opens.is_some() && s.prompt.and_then(opening) == q.opens;
     // Its own, late: its process began as the start did; or, with no process left to say, the
     // session itself did by its harness's record, which the first half hour would have taken had
@@ -405,6 +438,11 @@ pub fn resolve_with_handovers(store: &mut Store, sessions: &[Candidate], lanes: 
         if now - p.at > p.waits() {
             store.handovers.remove(&p.at);
             changed = true;
+            continue;
+        }
+        // Its process ended without making its session: a session that shows now is another's.
+        if store.ended.contains(&p.at) {
+            waiting.push(p);
             continue;
         }
         let repo = lanes.repo_of(&p.lane);
@@ -1060,12 +1098,22 @@ pub fn forget(key: &str) -> Result<()> {
 /// Stops waiting for the session of the start made `at`: it was stopped before it made one
 /// (starting.rs `stop`), so nothing will.
 pub fn forget_start(at: i64) -> Result<()> {
-    change(|s| {
-        let before = s.pending.len();
-        s.pending.retain(|p| p.at != at);
-        let removed_handover = s.handovers.remove(&at).is_some();
-        s.pending.len() != before || removed_handover
-    })
+    change(|s| s.forget_start(at))
+}
+
+/// Stops waiting for the session of the start made `at`, whose process ended without making one
+/// (starting.rs `ended`): a helper whose session waits on its report is kept, hidden, until that
+/// session is told (`Store::end_start`, `told_closed`); any other is forgotten.
+pub fn end_start(at: i64) -> Result<()> {
+    change(|s| s.end_start(at))
+}
+
+/// Forgets the ended start made `at` once the session that asked for it was told it ended
+/// (helpers.rs `News::Closed`), so a server started since doesn't tell it again.
+pub fn told_closed(at: i64) {
+    if let Err(e) = change(|s| s.ended.contains(&at) && s.forget_start(at)) {
+        eprintln!("Couldn't note that a helper's ended start was told of: {e:#}");
+    }
 }
 
 /// Notes where a start came from: the session that asked for it (`StartSpec::from`), by the new
@@ -1163,7 +1211,7 @@ pub fn candidates<'a>(board: &'a crate::model::Board, pending: &[Pending]) -> Ve
 }
 
 /// The starts still waiting for their session as of this board: what's pending, less what its
-/// sessions settle (`resolve`, on a copy). The app writes that down as it publishes; a board
+/// sessions settle (`resolve`, on a copy) and those whose process ended (`Store::ended`). The app writes that down as it publishes; a board
 /// made without it (a snapshot with the app closed) would otherwise call a start stuck whose
 /// session it lists.
 pub fn waiting_for(board: &crate::model::Board, now: i64) -> Vec<Pending> {
@@ -1175,6 +1223,7 @@ pub fn waiting_for(board: &crate::model::Board, now: i64) -> Vec<Pending> {
     let sessions = candidates(board, &store.pending);
     resolve(&mut store, &sessions, &crate::todos::LaneIndex::of(&board.lanes), now);
     let mut pending = std::mem::take(&mut store.pending);
+    pending.retain(|p| !store.ended.contains(&p.at));
     let moves = store.move_index();
     if !moves.is_empty() {
         for p in &mut pending {
@@ -1546,6 +1595,36 @@ mod tests {
         let mut store = Store { pending: vec![pending("claude:claude:boss", "/r/app", "opencode", 0)], ..Default::default() };
         assert!(!resolve(&mut store, &[], &Repos, PENDING_MS - 1));
         assert_eq!(store.pending.len(), 1);
+    }
+
+    /// A start whose process ended without making its session (starting.rs `ended`): a reporting
+    /// helper's is kept, waited for no more and taking no session, until its session is told; any
+    /// other is forgotten (2026-12-16).
+    #[test]
+    fn a_start_whose_process_ended_is_kept_only_for_its_report() {
+        let helper = Pending { helper: true, report: true, ..pending("claude:claude:boss", "/r/app", "opencode", 1_000_000) };
+        let quiet = Pending { helper: true, ..pending("claude:claude:boss", "/r/app", "opencode", 1_000_010) };
+        let yours = Pending { report: true, ..pending("", "/r/app", "opencode", 1_000_020) };
+        let mut store = Store { pending: vec![helper.clone(), quiet, yours], ..Default::default() };
+        store.handovers.insert(1_000_010, PendingHandover { keep: true, was_pinned: false, seen_through: None });
+        assert!(store.end_start(1_000_000) && store.end_start(1_000_010) && store.end_start(1_000_020));
+        assert!(!store.end_start(1_000_000), "already ended");
+        assert!(!store.end_start(42), "no such start");
+        assert_eq!(store.pending, [helper.clone()]);
+        assert!(store.handovers.is_empty());
+        assert_eq!(store.waiting().count(), 0);
+        // It takes no session, not even one of its account that shows in its worktree right after.
+        let sessions = [Candidate { key: "opencode:opencode:new", lane: "/r/app", account: "opencode", started: 1_000_100, created: Some(1_000_100), prompt: None, launched: None }];
+        assert!(!resolve(&mut store, &sessions, &Repos, 1_000_300));
+        assert_eq!((store.pending.len(), store.origin_of("opencode:opencode:new")), (1, None));
+        // Written down, and gone with the start once that's forgotten, or once it's waited no more.
+        assert_eq!(serde_json::to_value(&store).unwrap()["ended"], serde_json::json!([1_000_000]));
+        let mut told = store.clone();
+        assert!(told.forget_start(1_000_000));
+        assert!(told.pending.is_empty() && told.ended.is_empty());
+        store.pending.clear();
+        store.prune(1_000_300);
+        assert!(store.ended.is_empty());
     }
 
     /// A Codex helper started in a terminal whose UI sat on a screen of its own for an hour
