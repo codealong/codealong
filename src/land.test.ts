@@ -1027,6 +1027,9 @@ case "$1 $2" in
         echo "$at" >"$f/at"
         if [ ! -f "$f/queued" ]; then
           echo "OPEN - - PR_$number - MERGEABLE $at"
+        elif [ -f "$f/queue_looks" ] && [ "$(cat "$f/queue_looks")" -gt 0 ]; then
+          echo $(($(cat "$f/queue_looks") - 1)) >"$f/queue_looks"
+          echo "OPEN AWAITING_CHECKS - PR_$number - MERGEABLE $at"
         else
           branch="$(cat "$f/head")"
           rm -rf "$f/queue"
@@ -1120,6 +1123,25 @@ if [ "$1" = pr ] && [ "$2" = show ]; then
       ;;
     capped)
       echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"request-changes","rounds":1,"note":"Automatic handback paused"}}'
+      ;;
+    rereview_comment)
+      # Still reviewing at the first queue look, then kept with comments on the second.
+      if [ "$n" = 1 ]; then
+        echo '{"autoReview":{"stage":"reviewing","head":"'"$head"'","rounds":2}}'
+      else
+        echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"comment","rounds":2,"parts":[{"who":"Codex, gpt","state":"done"}],"note":"It only left comments (no changes requested), so it is not sent."},
+          "agentReview":{"head":"'"$head"'","summary":"One narrow gap left.","comments":[{"path":"src/re.ts","line":2,"body":"Check the fallback branch."}],"verdict":"comment"}}'
+      fi
+      ;;
+    rereview_changes)
+      # First look (in wait_review) sees round 1 kept on an earlier commit (bypass without .reviewed);
+      # next look (while queued) sees round 2 kept with request-changes on the new commit.
+      if [ "$n" = 1 ]; then
+        echo '{"autoReview":{"stage":"kept","head":"0000000","suggests":"request-changes","rounds":1}}'
+      else
+        echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"request-changes","rounds":2,"parts":[{"who":"Codex, gpt","state":"done"}]},
+          "agentReview":{"head":"'"$head"'","summary":"Still broken on empty input.","comments":[{"path":"src/rc.ts","line":1,"body":"Guard the empty case."}],"verdict":"request-changes"}}'
+      fi
       ;;
   esac
 fi
@@ -1270,6 +1292,68 @@ echo 0 >"$tmp/show_n"
 CODEALONG_LAND_POLL=1 CODEALONG_LAND_REVIEW_START=1 scripts/land.sh >"$tmp/out" 2>&1
 echo "never listed: rc=$? landed=$(grep -c '^Landed:' "$tmp/out") said=$(grep -c 'planned no agent review' "$tmp/out")"
 
+# 2c. On a re-run that queues without a second pre-queue wait, land.sh watches for the new
+#     commit's review while waiting for the merge queue and prints it once when kept (or notes
+#     when it wasn't done before landing), without blocking or delaying the landing.
+step git worktree add -q "$tmp/recomment" -b recomment origin/main
+step cd "$tmp/recomment"
+echo "export const re = 1;" >src/re.ts
+step git add -A
+step git commit -q -m "recomment: one"
+git rev-parse HEAD >"$tmp/rev_head"
+echo changes >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+scripts/land.sh >/dev/null 2>&1
+echo "export const re = 2;" >src/re.ts
+step git commit -q -am "recomment: fix"
+git rev-parse HEAD >"$tmp/rev_head"
+echo rereview_comment >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+echo 3 >"$tmp/queue_looks"
+scripts/land.sh >"$tmp/out" 2>&1
+rc=$?
+rm -f "$tmp/queue_looks"
+echo "rereview-comment: rc=$rc landed=$(grep -c '^Landed:' "$tmp/out") said=$(grep -c "reviewed at $(git rev-parse --short "$(cat "$tmp/rev_head")") by Codex, gpt, and left comments, asking for no changes. It's already in the merge queue" "$tmp/out") dequeue_hint=$(grep -c 'takes it out of the queue' "$tmp/out") undone=$(grep -c "wasn't done" "$tmp/out") looks=$(cat "$tmp/show_n")"
+echo "rereview-comment-findings:"; grep '^    ' "$tmp/out"
+
+# Bypass via rhead != head && rounds >= 1 (no .reviewed note): a request-changes re-review is
+# printed plainly while queued without blocking the landing.
+step git worktree add -q "$tmp/rechanges" -b rechanges origin/main
+step cd "$tmp/rechanges"
+echo "export const rc = 1;" >src/rc.ts
+step git add -A
+step git commit -q -m "rechanges: fix"
+git rev-parse HEAD >"$tmp/rev_head"
+echo rereview_changes >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+echo 2 >"$tmp/queue_looks"
+scripts/land.sh >"$tmp/out" 2>&1
+rc=$?
+rm -f "$tmp/queue_looks"
+echo "rereview-changes: rc=$rc landed=$(grep -c '^Landed:' "$tmp/out") said=$(grep -c "reviewed at $(git rev-parse --short "$(cat "$tmp/rev_head")") by Codex, gpt, and requested changes. It's already in the merge queue" "$tmp/out") dequeue_hint=$(grep -c 'takes it out of the queue' "$tmp/out") looks=$(cat "$tmp/show_n")"
+echo "rereview-changes-findings:"; grep '^    ' "$tmp/out"
+
+# Landing before the re-review is done says so in one line without delaying the landing.
+step git worktree add -q "$tmp/relate" -b relate origin/main
+step cd "$tmp/relate"
+echo "export const rl = 1;" >src/rl.ts
+step git add -A
+step git commit -q -m "relate: one"
+git rev-parse HEAD >"$tmp/rev_head"
+echo changes >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+scripts/land.sh >/dev/null 2>&1
+echo "export const rl = 2;" >src/rl.ts
+step git commit -q -am "relate: fix"
+git rev-parse HEAD >"$tmp/rev_head"
+echo never_done >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+echo 1 >"$tmp/queue_looks"
+scripts/land.sh >"$tmp/out" 2>&1
+rc=$?
+rm -f "$tmp/queue_looks"
+echo "rereview-undone: rc=$rc landed=$(grep -c '^Landed:' "$tmp/out") said=$(grep -c "agent review of $(git rev-parse --short "$(cat "$tmp/rev_head")") wasn't done when it landed; it will be in the pull request's Reviews tab" "$tmp/out") looks=$(cat "$tmp/show_n")"
+
 # 3. Code PR where automatic handback was capped (note present, sent empty) does not block landing.
 step git worktree add -q "$tmp/capped" -b capped origin/main
 step cd "$tmp/capped"
@@ -1354,6 +1438,15 @@ test('land.sh waits for code PR review before queueing and stops on request-chan
     'never_kept: rc=0 landed=1 said=1 looks=4 findings=0',
     'old_findings: rc=0 landed=1 said=1 looks=1 findings=0',
     'never listed: rc=0 landed=1 said=1',
+    'rereview-comment: rc=0 landed=1 said=1 dequeue_hint=1 undone=0 looks=2',
+    'rereview-comment-findings:',
+    '    One narrow gap left.',
+    '    - src/re.ts line 2: Check the fallback branch.',
+    'rereview-changes: rc=0 landed=1 said=1 dequeue_hint=1 looks=2',
+    'rereview-changes-findings:',
+    '    Still broken on empty input.',
+    '    - src/rc.ts line 1: Guard the empty case.',
+    'rereview-undone: rc=0 landed=1 said=1 looks=2',
     'capped: rc=0 landed=1 noted=1',
     'reviewed-by: rc=0 landed=1 shows=0',
     'asleep: rc=4 delta_enqueues=0 msg=1',
