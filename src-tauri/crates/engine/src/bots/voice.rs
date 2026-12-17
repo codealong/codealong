@@ -916,8 +916,19 @@ fn take_in_seen(
     let prior = last_turn_kind(&log, key, n);
     let closed = closing_with(&items, &yours, &posts, key, n, failed, prior);
     // An earlier reply or post you haven't seen yet must survive a subsequent `Job::Hush` even if
-    // the woken turn says nothing or records no new items.
-    let unseen_earlier = seen_at.is_some_and(|seen| log.iter().any(|e| same_session(e, key, n) && e.speaks() && e.at > seen));
+    // the woken turn says nothing or records no new items. Writing to the bot or dismissing its
+    // ask (empty `session`, unlike a bot's own withdrawal) means you've dealt with what came
+    // before, so a dismissed ask doesn't keep later silent turns in Your turn.
+    let dealt_with = log
+        .iter()
+        .filter(|e| e.kind == Kind::You || (e.kind == Kind::Dismiss && e.session.is_empty()))
+        .map(|e| e.at)
+        .max()
+        .unwrap_or(i64::MIN);
+    let unseen_earlier = seen_at.is_some_and(|seen| {
+        let floor = seen.max(dealt_with);
+        log.iter().any(|e| same_session(e, key, n) && e.speaks() && e.at > floor)
+    });
     let speaks = if unseen_earlier {
         Some(true)
     } else {
