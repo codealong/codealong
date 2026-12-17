@@ -164,6 +164,14 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, leave: Leave, stop: b
     // A session Codealong runs, idle, whose agent can't close one session alone: nothing to end.
     let idle = matches!(ends, crate::idle::Ending::Nothing(None)) && s.runs() == crate::model::Runs::Hosted;
     let who = stops::who(&board, c.from);
+    // A move it waited to make goes before its turn is stopped, or the board that shows it ended
+    // would move it as it's archived (placemove.rs).
+    let Some(_moving) = crate::placemove::claim(key) else {
+        return to_value(api::Done { done: false, message: format!("“{}” is moving to another place: try again once it has.", s.title), noted: false });
+    };
+    if s.moving_to.is_some() {
+        engine.move_when_free(key, None);
+    }
     // How it stands now, before anything of it is ended (dismissed.rs): noted once it's archived.
     let leaving = crate::dismissed::leaving(&board, s, leave.what(), c.from);
     let Ended { what: ended, note, left_worktree } = end(engine, s, &account, ends, &who, Some(leave), leaving.clone());

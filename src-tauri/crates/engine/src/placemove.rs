@@ -186,5 +186,11 @@ mod tests {
         // Picking where it runs lets it stay.
         assert!(seen.move_when_free("k", None, 4));
         assert!(seen.moving_of("k").is_none() && !seen.move_when_free("k", None, 5));
+        // Archived (or marked done), it goes with it, and taken out of the archive it stays put.
+        seen.move_when_free("k", Some(Place::Terminal), 6);
+        seen.set_archived("k", true, 7, false);
+        assert!(seen.moving_of("k").is_none());
+        seen.set_archived("k", false, 8, false);
+        assert!(seen.moving_of("k").is_none());
     }
 }
