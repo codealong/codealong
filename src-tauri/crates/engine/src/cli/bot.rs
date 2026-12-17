@@ -115,7 +115,7 @@ pub(super) struct BotAskArgs {
     /// A session, todo, PR or schedule this ask concerns, shown as link chips. Give it more than once for more.
     #[arg(long)]
     pub(super) about: Vec<String>,
-    /// Structured ask JSON from a file (or `-` for stdin), matching the MCP `ask` schema (`title`, `text`, `questions`, `about`). One option of a one-question ask may carry `"merge": {"pr": "owner/name#12", "head": "<sha you judged it at>", "method": "merge|squash|rebase"}`: picked, Codealong merges that PR under your user's GitHub sign-in, only while it's still at that head, approved (or needing no review) with its required checks passed; a base that merges through a queue gets it queued instead, with no method. You never merge, and nothing but their click on it does.
+    /// Structured ask JSON from a file (or `-` for stdin), matching the MCP `ask` schema (`title`, `text`, `questions`, `about`). One option of a one-question ask may carry `"merge": {"pr": "owner/name#12", "head": "<sha you judged it at>", "method": "merge|squash|rebase"}`: picked, Codealong merges that PR under your user's GitHub sign-in, only while it's still at that head, approved (or needing no review) with its required checks passed; a base that merges through a queue gets it queued instead, with no method. Nothing but their click on it merges it through Codealong.
     #[arg(long, conflicts_with_all = ["question", "dismiss"])]
     pub(super) file: Option<String>,
     /// Withdraw an open ask by its id (`ask-…`).

@@ -3240,8 +3240,8 @@ Options:
           at>", "method": "merge|squash|rebase"}`: picked, Codealong merges that PR
           under your user's GitHub sign-in, only while it's still at that head, approved
           (or needing no review) with its required checks passed; a base that merges
-          through a queue gets it queued instead, with no method. You never merge, and
-          nothing but their click on it does
+          through a queue gets it queued instead, with no method. Nothing but their
+          click on it merges it through Codealong
 
       --dismiss <ASK_ID>
           Withdraw an open ask by its id (`ask-…`)
