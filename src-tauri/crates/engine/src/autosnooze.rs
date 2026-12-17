@@ -212,7 +212,7 @@ pub fn for_session(s: &Session, pr: Option<&Pr>, now: i64, zone: &dyn Zone) -> A
             wake: None,
             short: compact_until(until, now, zone),
             label: format!("Until {when}"),
-            why: "as Jev read its reply".into(),
+            why: "as its reply says".into(),
             tier: 2,
         };
     }

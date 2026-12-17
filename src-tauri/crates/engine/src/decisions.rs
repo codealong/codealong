@@ -506,11 +506,30 @@ fn first_answer(decider: &Decider, ok: &dyn Fn() -> bool, ask: impl Fn(&Decision
     Err(busy.unwrap_or_else(|| anyhow!("There's no decision model to ask.")))
 }
 
+/// Features a person waits on as they type: each request goes as two copies at once and the first
+/// answer is taken. One request's time varies at every provider, and the slow ones are the waits
+/// you notice: Gemini Decision 2, asked the same 6,400-token quick panel request one at a time,
+/// answered in 520 to 1,480 ms (p50 760, p90 1,090); the first of two copies sent together in
+/// 380 to 1,020 (p50 710, p90 900), 2026-12-17. The second copy is paid for too, so its tokens go
+/// in the ledger as it answers. Not with images, which take longer to send.
+const SENT_TWICE: [Feature; 1] = [Feature::QuickPanel];
+
 fn ask_one(feature: Feature, m: &DecisionModelCfg, body: &Value, ok: &dyn Fn() -> bool) -> Result<Value> {
     let a = adapter(&m.provider).ok_or_else(|| anyhow!("Decision model {} names a provider Codealong doesn't know, {:?}.", m.name, m.provider))?;
     let key = api_key(a).ok_or_else(|| anyhow!("There's no {} API key yet. Add it in Settings › Decisions.", a.word()))?;
     let images = crate::jev::has_images(body);
-    let (mut status, mut reply) = post(a, &key, &a.request(&m.model, body), images)?;
+    let request = a.request(&m.model, body);
+    let (mut status, mut reply) = if SENT_TWICE.contains(&feature) && !images {
+        let (key, model) = (key.clone(), m.model.clone());
+        first_of_two(move || post(a, &key, &request, false), move |late| {
+            // A reply that doesn't read is left out of the ledger, as the taken one's would be.
+            if let Ok(response) = reply_of(a, &model, "200", &late) {
+                crate::ledger::note_jev(used(feature, a, &model, &response, crate::util::now_ms()));
+            }
+        })?
+    } else {
+        post(a, &key, &request, images)?
+    };
     // Images fail a whole request a provider won't take them in (400, or 413 for size): asked
     // again without them, the question is answered from the words.
     if images && matches!(status.as_str(), "400" | "413") && ok() {
@@ -648,6 +667,49 @@ fn post(a: &dyn Adapter, key: &str, request: &Value, images: bool) -> Result<(St
         return Err(Busy(format!("Couldn't reach {}: {}", a.word(), err.trim().trim_start_matches("curl: ").chars().take(160).collect::<String>())).into());
     }
     Ok((status.trim().to_string(), reply.to_string()))
+}
+
+/// Sends a request as two copies at once (`send`, each from a thread of its own) and gives back
+/// the first that answered 200, or when neither did, the first answer or failure. A copy that
+/// answers 200 after the other was taken goes to `late`.
+fn first_of_two<S, L>(send: S, late: L) -> Result<(String, String)>
+where
+    S: Fn() -> Result<(String, String)> + Send + Sync + 'static,
+    L: Fn(String) + Send + Sync + 'static,
+{
+    let (send, late) = (std::sync::Arc::new(send), std::sync::Arc::new(late));
+    let taken = std::sync::Arc::new(Mutex::new(false));
+    let (tx, rx) = channel();
+    for _ in 0..2 {
+        let (send, late, taken, tx) = (send.clone(), late.clone(), taken.clone(), tx.clone());
+        std::thread::Builder::new()
+            .name("decisions-copy".into())
+            .spawn(move || {
+                let sent = send();
+                let answered = matches!(&sent, Ok((status, _)) if status == "200");
+                let mut taken = taken.lock().unwrap_or_else(|e| e.into_inner());
+                if answered && *taken {
+                    drop(taken);
+                    if let Ok((_, reply)) = sent {
+                        late(reply);
+                    }
+                    return;
+                }
+                *taken |= answered;
+                // Gone once an answer was taken: a failure after it has nothing to say.
+                let _ = tx.send(sent);
+            })
+            .map_err(|e| anyhow!("Couldn't start a thread to ask: {e}"))?;
+    }
+    drop(tx);
+    let first = rx.recv().map_err(|_| anyhow!("Neither copy of the request came back."))?;
+    if matches!(&first, Ok((status, _)) if status == "200") {
+        return first;
+    }
+    match rx.recv() {
+        Ok(second) if matches!(&second, Ok((status, _)) if status == "200") => second,
+        _ => first,
+    }
 }
 
 /// What a reply says: the answer in Jev's shape, or why there's none. Every provider's error
@@ -901,6 +963,57 @@ mod tests {
         assert!(!default.carries(Some(&jev)), "harbor's text may go to Jev alone, and this may fall back to Sol");
         assert!(jev.carries(Some(&default)), "the default's text may go to Jev");
         assert!(!jev.carries(None), "none's text goes nowhere");
+    }
+
+    /// What a copy of a request answers: its status and reply.
+    fn said(status: &str, reply: &str) -> Result<(String, String)> {
+        Ok((status.into(), reply.into()))
+    }
+
+    #[test]
+    fn of_two_copies_the_first_answer_is_taken_and_the_later_one_is_noted() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        // Whichever copy goes first waits until the other's answer has been taken.
+        let (go, gate) = channel::<()>();
+        let gate = Mutex::new(gate);
+        let copies = AtomicUsize::new(0);
+        let (noted, late) = channel::<String>();
+        let noted = Mutex::new(noted);
+        let got = first_of_two(
+            move || {
+                if copies.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let _ = gate.lock().unwrap().recv();
+                    return said("200", "slow");
+                }
+                said("200", "fast")
+            },
+            move |reply| noted.lock().unwrap().send(reply).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(got, ("200".to_string(), "fast".to_string()));
+        go.send(()).unwrap();
+        // A guard against hanging, not a measure: it's paid for, so it goes in the ledger.
+        assert_eq!(late.recv_timeout(Duration::from_secs(60)).unwrap(), "slow");
+    }
+
+    #[test]
+    fn of_two_copies_an_answer_is_taken_over_a_failure_whichever_comes_first() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        for answered_first in [true, false] {
+            let copies = AtomicUsize::new(0);
+            let got = first_of_two(
+                move || {
+                    let first = copies.fetch_add(1, Ordering::SeqCst) == 0;
+                    if first == answered_first { said("200", "answer") } else { said("529", "overloaded") }
+                },
+                |_| {},
+            )
+            .unwrap();
+            assert_eq!(got.0, "200", "the answer first: {answered_first}");
+        }
+        // Neither answered: a failure, for a fallback to be tried after.
+        assert_eq!(first_of_two(|| said("429", "slow down"), |_| {}).unwrap().0, "429");
+        assert!(first_of_two(|| Err(anyhow!("unreachable")), |_| {}).is_err());
     }
 
     #[test]

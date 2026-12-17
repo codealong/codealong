@@ -340,7 +340,7 @@ fn print_reuse(out: &ReuseOut, lane: Option<&Lane>) {
             println!("{at} is reusable{why} and {}.", reuse_words(state))
         }
         None if out.marked == Some(true) => println!("{at} is marked reusable, but only a repo's worktree in one of your projects can be."),
-        None => println!("{at} is kept for its own piece of work: Jev doesn't suggest new work there."),
+        None => println!("{at} is kept for its own piece of work: the quick panel doesn't suggest new work there."),
     }
     if out.looks_reusable {
         println!("Its branch has carried several merged PRs, as a reused worktree's does: `codealong reuse on` makes it reusable.");
@@ -370,9 +370,9 @@ pub(super) fn reuse_set(c: &mut Client, worktree: &str, on: bool, json: bool) ->
     }
     let at = tilde(Path::new(&id));
     match (on, changed) {
-        (true, true) => println!("{at} is reusable now: new work can start there once its work lands, and Jev suggests it."),
+        (true, true) => println!("{at} is reusable now: new work can start there once its work lands, and the quick panel suggests it."),
         (true, false) => println!("{at} was reusable already."),
-        (false, true) => println!("{at} is kept for its own piece of work now: Jev stops suggesting new work there."),
+        (false, true) => println!("{at} is kept for its own piece of work now: the quick panel stops suggesting new work there."),
         (false, false) => println!("{at} was kept for its own piece of work already."),
     }
     Ok(())

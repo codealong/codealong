@@ -163,7 +163,7 @@ pub(super) fn analytics(c: &mut Client, days: u32, account: Option<&str>, json: 
     let m = &part.marks;
     println!("\n{} sent while the agent worked, {} after you stopped its turn. Answers to its questions: {} its first choice, {} another, {} your own words. From Codealong: {} calls allowed, {} denied, {} suggested replies sent as written.", m.mid, m.after_stop, m.picked_first, m.picked_offered, m.own_words, m.allowed, m.denied, m.suggested);
     if part.unread > 0 {
-        println!("{} of your prompts wait on a read{}", part.unread, if part.reading { ": Jev reads a few each minute." } else { ": turn on Have Jev read what your prompts did in Settings › Experimental, or have an agent read them (`codealong analytics prompts`)." });
+        println!("{} of your prompts wait on a read{}", part.unread, if part.reading { ": a few are read each minute." } else { ": turn on Have a decision model read what your prompts did in Settings › Experimental, or have an agent read them (`codealong analytics prompts`)." });
     }
     let o = &r.outcomes;
     let began: u64 = o.began.iter().map(|b| b.n).sum();

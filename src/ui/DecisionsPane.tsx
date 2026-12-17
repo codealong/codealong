@@ -221,7 +221,7 @@ export function DecisionsPane({ cfg, disabled, onSave }: { cfg: Config; disabled
       <div className="ca-settings-intro">
         <h3>Decisions</h3>
         <p>
-          A decision model answers narrow questions in a fraction of a second: which session a prompt is for, whether a reply asks you something, which todo a session is for. TypeSafe’s Jev is the first; OpenAI’s and Google’s are others. Which one reads a project is where its sessions’ words go, so you choose it per project (Settings › Projects) and per boundary group (Settings › Routing); the default reads the rest. Each feature is off until you turn it on, and each says what it sends.
+          A decision model answers narrow questions in a fraction of a second: which session a prompt is for, whether a reply asks you something, which todo a session is for. TypeSafe, OpenAI and Google each offer one. Which one reads a project is where its sessions’ words go, so you choose it per project (Settings › Projects) and per boundary group (Settings › Routing); the default reads the rest. Each feature is off until you turn it on, and each says what it sends.
         </p>
       </div>
       <fieldset className="ca-settings-fields" disabled={disabled}>

@@ -229,7 +229,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: PreviewCmd,
     },
-    /// Whether a worktree is reusable: it takes one piece of work after another, where others are kept for one piece of work each. New work in a repo starts in its reusable worktrees, from the quick panel and Jev's suggestions alike. A main checkout is reusable unless marked otherwise; other worktrees are reusable when marked. The app's worktree menu has the same switch (Reuse for new work).
+    /// Whether a worktree is reusable: it takes one piece of work after another, where others are kept for one piece of work each. New work in a repo starts in its reusable worktrees, from the quick panel and its suggestions alike. A main checkout is reusable unless marked otherwise; other worktrees are reusable when marked. The app's worktree menu has the same switch (Reuse for new work).
     Reuse {
         #[command(subcommand)]
         cmd: ReuseCmd,
@@ -399,7 +399,7 @@ enum SessionCmd {
     },
     /// Archive one or more idle or stopped sessions on this machine (or bring them back with --unarchive), as Archive in Codealong does: each ends (its terminal closes, or its background job stops), the worktree made for it is removed at once unless something in it would be lost (said with why), and its job's record goes at the next cleanup, so it's Archived rather than Done (`session done` keeps the worktree a few days, for a session that may come back). Conversations stay on disk, so --unarchive brings one back (a removed worktree is made again from its branch when it resumes), and Codealong's main window shows one Undo for the batch. Refuses sessions that are working, waiting on their user, have an unread reply, are running a background command or Codealong terminal, are listening to a meeting, or have unfinished helpers; use `session done me --archive` for your own session.
     Archive(ArchiveArgs),
-    /// Mark the turn this session is taking seen, from inside it, when its user needs to do nothing about it: a loop's tick or a check that found nothing new, a watch with nothing to report. Once the turn ends it's idle rather than Your turn: in no queue, off the floating bar and the mark, and shown as its agent's call (Seen by agent, with --note). Run it as the turn's last step, just before the final reply. It holds only for the turn it's run in, and only if that turn ends as Your turn: one whose reply Jev reads as asking its user something, a call to allow, a question, an error or a turn cut short (a lost connection, a usage limit) still wait on them. A prompt sent after it, or a turn that starts after it (a scheduled wakeup, another session's message), makes it void, and its user's Mark as unread brings it back. Never for a turn that changed code, finished what its user asked for, or says anything they'd want to read. Only `me`: another session's turn is its user's to see.
+    /// Mark the turn this session is taking seen, from inside it, when its user needs to do nothing about it: a loop's tick or a check that found nothing new, a watch with nothing to report. Once the turn ends it's idle rather than Your turn: in no queue, off the floating bar and the mark, and shown as its agent's call (Seen by agent, with --note). Run it as the turn's last step, just before the final reply. It holds only for the turn it's run in, and only if that turn ends as Your turn: one whose reply reads as asking its user something, a call to allow, a question, an error or a turn cut short (a lost connection, a usage limit) still wait on them. A prompt sent after it, or a turn that starts after it (a scheduled wakeup, another session's message), makes it void, and its user's Mark as unread brings it back. Never for a turn that changed code, finished what its user asked for, or says anything they'd want to read. Only `me`: another session's turn is its user's to see.
     Seen {
         /// The session: `me`.
         key: String,
@@ -614,7 +614,7 @@ struct TagArgs {
     /// What the command its turn left running in the background does: polling (checks again and again for something outside), job (one long piece of work that ends by itself), server (keeps running until stopped; its turn is over) or stalled (stuck, or waiting on its user).
     #[arg(long, value_name = "KIND", value_parser = clap::builder::PossibleValuesParser::new(insights::BACKGROUND.map(|(k, _)| k)))]
     background: Option<String>,
-    /// When its last reply says the work goes on, with nothing for it or its user to do before then, as `session snooze` reads a time: a day (thu, tomorrow, next week, 2026-11-16: that morning at 9), a day and a time (thu 2pm, thu 15:00 utc), a time (5pm) or a span (3h). Give the hour where the reply names one, UTC's as it is (`utc` after it, the day UTC's too). Its words count from when the reply was written, as the reply means them and as Jev reads them: "tomorrow" in a reply from last night is this morning. Where the session takes a turn by itself before then (a check-in, a scheduled wakeup) whose report its user should see, give the time of that: such a turn ends a snooze only when it leaves the session waiting on them, and only a Claude Code session's. A time that has passed is turned down: its work is due, so leave it out and say --finished no. Codealong then offers its user a snooze until then, in the session's Snooze menu and above its box, saying you read it so, and the session isn't Finished. Say it with how the reply ends (--ending): an ending given without it says the reply waits for no time, which takes away a time Jev read. Not with an ending that asks its user something (question, blocked), which waits on them now. Only where the reply says so ("nothing to do until Thursday's cutover", "the freeze lifts Monday"): not a deadline it's working to, nor a day it merely names.
+    /// When its last reply says the work goes on, with nothing for it or its user to do before then, as `session snooze` reads a time: a day (thu, tomorrow, next week, 2026-11-16: that morning at 9), a day and a time (thu 2pm, thu 15:00 utc), a time (5pm) or a span (3h). Give the hour where the reply names one, UTC's as it is (`utc` after it, the day UTC's too). Its words count from when the reply was written, as the reply means them and as a decision model reads them: "tomorrow" in a reply from last night is this morning. Where the session takes a turn by itself before then (a check-in, a scheduled wakeup) whose report its user should see, give the time of that: such a turn ends a snooze only when it leaves the session waiting on them, and only a Claude Code session's. A time that has passed is turned down: its work is due, so leave it out and say --finished no. Codealong then offers its user a snooze until then, in the session's Snooze menu and above its box, saying you read it so, and the session isn't Finished. Say it with how the reply ends (--ending): an ending given without it says the reply waits for no time, which takes away a time a decision model read. Not with an ending that asks its user something (question, blocked), which waits on them now. Only where the reply says so ("nothing to do until Thursday's cutover", "the freeze lifts Monday"): not a deadline it's working to, nor a day it merely names.
     #[arg(long, value_name = "WHEN")]
     waits_until: Option<String>,
     /// Why, in a sentence or two; shown with the tag.
@@ -733,7 +733,7 @@ enum AnalyticsCmd {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
-    /// Says what a prompt did with what its agent had last said, by its id as `analytics prompts` lists it: `sets-out` (asks for new work, unrelated to the reply before it), `agrees` (goes along with what the agent said or proposed, adding nothing), `steers` (keeps the agent's direction and adjusts it), `redirects` (rejects it and replaces it), `asks` (only asks for information) or `command` (a slash command). It stands over Jev's read of the same prompt.
+    /// Says what a prompt did with what its agent had last said, by its id as `analytics prompts` lists it: `sets-out` (asks for new work, unrelated to the reply before it), `agrees` (goes along with what the agent said or proposed, adding nothing), `steers` (keeps the agent's direction and adjusts it), `redirects` (rejects it and replaces it), `asks` (only asks for information) or `command` (a slash command). It stands over a decision model's read of the same prompt.
     Tag {
         id: String,
         stance: String,
@@ -856,7 +856,7 @@ enum ReuseCmd {
     Show(ReuseAt),
     /// Make a worktree reusable: new work can start there once its work lands, and agents can join the work under way.
     On(ReuseAt),
-    /// Keep a worktree for its own piece of work: Jev stops suggesting new work there.
+    /// Keep a worktree for its own piece of work: the quick panel stops suggesting new work there.
     Off(ReuseAt),
 }
 

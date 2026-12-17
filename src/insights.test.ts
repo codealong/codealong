@@ -9,8 +9,8 @@ describe('landingLabel', () => {
     expect(landingLabel(undefined)).toBeNull();
   });
 
-  it('says who read it: Jev, or the agent that tagged it, with its note', () => {
-    expect(landingLabel({ landing: 'pushed' })?.title).toBe('Jev’s read of the last reply: the change is pushed to a branch that isn’t merged yet.');
+  it('says who read it: the agent that tagged it, with its note, and no decision model by name', () => {
+    expect(landingLabel({ landing: 'pushed' })?.title).toBe('From the last reply: the change is pushed to a branch that isn’t merged yet.');
     const tagged = landingLabel({ landing: 'landed', by: 'claude:claude:boss', byTitle: 'Orchestrator', note: 'PR #12 merged' });
     expect(tagged?.title).toBe('Tagged by Orchestrator of the last reply: the change is merged or on the main branch. PR #12 merged.');
     expect(readBy({ by: 'claude:claude:boss' })).toBe('Tagged by an agent');

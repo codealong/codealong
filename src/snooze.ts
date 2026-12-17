@@ -80,19 +80,19 @@ export interface SuggestedSnooze {
    *  stopped it lifts (`limit`), or its account has room again (`room`: out of credits, or a limit
    *  that doesn't say when it lifts), `until` being the latest. */
   why: 'reply' | 'limit' | 'room';
-  /** Who read the reply that way, by name: Jev, or the agent that tagged it (insights.ts
-   *  `readerOf`), said with the time wherever it's offered (`suggestedWhy`). None for a limit,
-   *  which its harness said. */
+  /** Who read the reply that way, by name: the agent that tagged it (insights.ts `readerOf`),
+   *  said with the time wherever it's offered (`suggestedWhy`). None for a decision model's read,
+   *  which goes unnamed, and for a limit, which its harness said. */
   reader?: string;
   /** That read, for a tooltip (insights.ts `readBy`), with the agent's note. */
   by?: string;
 }
 
 /** What ends a suggested time's line wherever it's offered, by why it's suggested: who read the
- *  reply that way, as two readers can (Jev, or the agent that tagged it), or the limit that
+ *  reply that way, as two readers can (a decision model, unnamed, or the agent that tagged it), or the limit that
  *  lifts then. A snooze until room says no time (`suggestedLabel`). */
 export function suggestedWhy(s: Pick<SuggestedSnooze, 'why' | 'reader'>): string {
-  return s.why === 'reply' ? `as ${s.reader ?? 'Jev'} read its reply` : 'when its limit lifts';
+  return s.why !== 'reply' ? 'when its limit lifts' : s.reader ? `as ${s.reader} read its reply` : 'as its reply says';
 }
 
 /** What a snooze until room runs to, in place of its time. */
@@ -130,7 +130,7 @@ export function suggestedSnooze(s: Pick<Session, 'insight' | 'snoozedUntil' | 'a
   if (s.bot) return null;
   const until = s.insight?.waitsUntil;
   if (!until || until - now < WORTH) return null;
-  // Who read the day: Jev's, under a tag that read something else, is said as Jev's.
+  // Who read the day: a decision model's, under a tag that read something else, is said as the model's.
   const read = s.insight?.waitsByJev ? undefined : s.insight;
   const note = read?.by && read.note ? `: ${read.note}` : '';
   return { until, why: 'reply', reader: readerOf(read), by: `${readBy(read)}${note}` };
@@ -267,7 +267,7 @@ export function autoSnooze(
   // Tier 2A: Decision model explicit future day (waitsUntil).
   if (s.insight?.waitsUntil && s.insight.waitsUntil - now >= WORTH) {
     const until = s.insight.waitsUntil;
-    return { until, short: compactUntil(until, now), label: `Until ${untilWords(until, now)}`, why: 'as Jev read its reply', tier: 2 };
+    return { until, short: compactUntil(until, now), label: `Until ${untilWords(until, now)}`, why: 'as its reply says', tier: 2 };
   }
 
   // Tier 2B: Decision model snoozeFor bucket.

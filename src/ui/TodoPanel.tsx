@@ -460,7 +460,7 @@ export function TodoPanel({ item, todos, onShowTodo, labels, lanes, now, onRun, 
           {(todo.doneAt || changedApart) && <span aria-hidden="true">·</span>}
           {todo.doneAt ? <span title={absolute(todo.doneAt)}>done {ago(todo.doneAt, now)} ago</span> : changedApart ? <span title={absolute(todo.updatedAt)}>changed {ago(todo.updatedAt, now)} ago</span> : null}
           {offer?.project && (
-            <button type="button" className="ca-tag ca-suggestchip" title="Suggested by Jev. Click to move it there." onClick={() => update({ project: offer.project ?? undefined })}>
+            <button type="button" className="ca-tag ca-suggestchip" title="Suggested. Click to move it there." onClick={() => update({ project: offer.project ?? undefined })}>
               <Icon name="sparkles" size={11} />
               {todo.project ? `Move to ${offer.project}?` : `In ${offer.project}?`}
             </button>
@@ -503,7 +503,7 @@ export function TodoPanel({ item, todos, onShowTodo, labels, lanes, now, onRun, 
           <Icon name="check" size={14} />
           <span className="ca-todohint-text">
             <b>Looks done</b>
-            <span title={`Jev is ${Math.round(hint.p * 100)}% sure`}>{hint.why}</span>
+            <span title={`${Math.round(hint.p * 100)}% sure`}>{hint.why}</span>
           </span>
           <Button size="sm" onClick={() => update({ status: 'done' })}>
             Mark done
@@ -535,7 +535,7 @@ export function TodoPanel({ item, todos, onShowTodo, labels, lanes, now, onRun, 
             <LabelChip key={l.id} label={l} remove={() => toggleLabel(l.id)} />
           ))}
           {offer?.labels.map((l) => (
-            <LabelChip key={l.id} label={l} suggested title={`Suggested by Jev. Click to add “${l.name}”.`} onClick={() => toggleLabel(l.id)} />
+            <LabelChip key={l.id} label={l} suggested title={`Suggested. Click to add “${l.name}”.`} onClick={() => toggleLabel(l.id)} />
           ))}
           {addLabel}
         </div>
@@ -568,7 +568,7 @@ export function TodoPanel({ item, todos, onShowTodo, labels, lanes, now, onRun, 
             </Chip>
           )}
           {offer?.dependsOn.map((t) => (
-            <Chip key={t.id} kind="label" className="ca-suggestchip" title={`Suggested by Jev: it may need “${t.title || 'Untitled'}” done first. Click to wait on it.`} act={() => setDeps([...depsOf(todo), t.id])}>
+            <Chip key={t.id} kind="label" className="ca-suggestchip" title={`Suggested: it may need “${t.title || 'Untitled'}” done first. Click to wait on it.`} act={() => setDeps([...depsOf(todo), t.id])}>
               <Icon name="sparkles" size={11} />
               <span className="ca-waitnote-text">{middleTruncate(t.title || 'Untitled', 40)}?</span>
             </Chip>

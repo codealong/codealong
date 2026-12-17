@@ -1107,7 +1107,7 @@ export function Quick() {
           </div>
           {listen && <ListenRow problem={listenProblem} title={listenRow.title} why={listenProblem ?? [macSays(hearing?.status, listenAsk), listenRow.why, attached.length > 0 && 'Files attached aren’t passed on.'].filter(Boolean).join(' ')} onClick={listenToIt} />}
           {!inSendTo && !listen && (
-            <StartRow active={active === COMPOSE} ready={ready} title={startTitle(forTodos.length, lane ? startTitleWords(lane, inNewWorktree) : null)} where={lane ? startWhereWords(lane) : null} suggested={startRowSuggested} from={route?.model ?? 'Jev'} onClick={(e) => clickRow(COMPOSE, e)}>
+            <StartRow active={active === COMPOSE} ready={ready} title={startTitle(forTodos.length, lane ? startTitleWords(lane, inNewWorktree) : null)} where={lane ? startWhereWords(lane) : null} suggested={startRowSuggested} from={route?.model} onClick={(e) => clickRow(COMPOSE, e)}>
               {primaryRunningWords(held, forTodos.length)}
               {skillNow && (skillNow.lane ? `Runs /${skillNow.skill.name} from ${skillNow.lane.repo}. ` : `Runs /${skillNow.skill.name}. `)}
               {happens}

@@ -270,7 +270,7 @@ const EMBLEM_KINDS: { id: EmblemKind; label: string; says: string }[] = [
   {
     id: 'emoji',
     label: 'Emoji',
-    says: 'A decision model picks an emoji for what each session works on, from its title and first prompt, and one the sessions beside it don’t show where another fits nearly as well: the one that may read the session’s project, Jev unless you chose another in Settings › Decisions. It needs that model’s API key, and costs a fraction of a cent a session.',
+    says: 'A decision model picks an emoji for what each session works on, from its title and first prompt, and one the sessions beside it don’t show where another fits nearly as well: the one that may read the session’s project (Settings › Decisions). It needs that model’s API key, and costs a fraction of a cent a session.',
   },
   {
     id: 'drawn',

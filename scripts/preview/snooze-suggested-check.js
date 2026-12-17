@@ -1,7 +1,7 @@
 // Checks the snooze offered for a session whose last reply says its work goes on at a later time
 // (snooze.ts `suggestedSnooze`, ui/SnoozeSuggestion.tsx): a line above its box says the time, in
-// suggestions' card, its sparkle and its pointer saying who read the reply that way (Jev or the
-// agent that tagged it), and its key shows once keys do; the session's Snooze menu has the time
+// suggestions' card, its sparkle and its pointer saying who read the reply that way (the agent
+// that tagged it; a decision model goes unnamed), and its key shows once keys do; the session's Snooze menu has the time
 // first, apart from the rest, saying who read it; ⌃⌘8 snoozes it until then from the list, and a click on the line
 // does; a session whose reply names no time has no line, and ⌃⌘8 does nothing for it; and once
 // snoozed, the offer is gone.
@@ -9,7 +9,7 @@
 (function () {
   // This runs before the app's script: the board it gets has three turns that ended, made from
   // real sessions on this device that aren't pinned (which list apart). Two wait for a later
-  // time, one read by Jev and one tagged by an agent, and one names none.
+  // time, one read by a decision model and one tagged by an agent, and one names none.
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');
   localStorage.removeItem('codealong.sessionPanelMax');
@@ -83,10 +83,10 @@
     .then(function () {
       var l = line();
       check('a session whose reply waits for a later time is offered a snooze until then, above its box', !!l && /^Snooze until \S/.test(l.textContent) && !!l.closest('.ca-composer'), l ? l.textContent : 'no line');
-      check('which says who read the reply that way, under the pointer', !!l && /, as Jev read its reply: /.test(l.title), l ? l.title : '');
+      check('which says it’s from its reply, under the pointer, naming no model', !!l && /, as its reply says: /.test(l.title), l ? l.title : '');
       var card = l && l.closest('.ca-suggest');
       var mark = card && card.querySelector('.ca-suggest-mark');
-      check('in suggestions’ card, its sparkle saying whose read it is', !!mark && mark.title === 'Jev’s read' && !/read its reply/.test(card.textContent), mark ? mark.title : 'no mark');
+      check('in suggestions’ card, its sparkle saying whose read it is', !!mark && mark.title === 'Read from its reply' && !/read its reply|its reply says/.test(card.textContent), mark ? mark.title : 'no mark');
       var keys = l && l.querySelector('.ca-kbds');
       // Keys show as Settings has them by default (keysShown.ts), and with the setting off, only
       // while ⌘ is held.
@@ -100,7 +100,7 @@
     .then(function () {
       var group = lastMenu().filter(function (i) { return i.text === 'Snooze' && i.items; })[0];
       var items = texts(group && group.items);
-      check('its Snooze menu has the time first, apart from the rest, saying who read it', /^Auto · Until .+, as Jev read its reply$/.test(items[0] || '') && items[1] === '-' && items[2] === 'For 15 minutes', items.join(' | '));
+      check('its Snooze menu has the time first, apart from the rest, saying who read it', /^Auto · Until .+, as its reply says$/.test(items[0] || '') && items[1] === '-' && items[2] === 'For 15 minutes', items.join(' | '));
       return show(1);
     })
     .then(function () {
