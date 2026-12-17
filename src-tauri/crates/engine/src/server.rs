@@ -3194,6 +3194,28 @@ mod tests {
         assert!(handle.board().bots[0].attached.is_empty());
     }
 
+    /// A bot's ask's merge is asked for only by Codealong's own window (calls.rs `app_only`): not
+    /// by an agent's session, a script or a schedule's shell check on this machine, nor a caller
+    /// whose process can't be told.
+    #[test]
+    fn a_bots_merge_is_asked_for_only_by_codealongs_own_window() {
+        let mut agent = crate::fixtures::session("claude:claude:bot-session");
+        agent.live = true;
+        agent.pid = Some(std::process::id());
+        let ctx = |board: crate::model::Board| crate::calls::Ctx { engine: Handle::over(board), peers: crate::peers::Peers::for_tests(), reviews: Default::default(), caller: crate::calls::Caller::User };
+        let args = serde_json::json!({ "bot": "release", "ask": "ask-1", "head": "1a2b3c4d" });
+        // This test's own process, connected as no app's view: a script on this machine.
+        let plain = ctx(crate::model::Board::default());
+        let script = dispatch_call(&plain, "bot_merge", args.clone(), None, None, Some(std::process::id()));
+        assert!(!script.ok && script.error.as_deref().unwrap_or("").contains("merged only by your click"), "{script:?}");
+        // An agent's session.
+        let with_agent = ctx(crate::model::Board { lanes: vec![crate::fixtures::lane("/r/app", vec![agent])], ..Default::default() });
+        let by_agent = dispatch_call(&with_agent, "bot_merge", args.clone(), None, None, Some(std::process::id()));
+        assert!(!by_agent.ok && by_agent.error.as_deref().unwrap_or("").contains("merged only by your click"), "{by_agent:?}");
+        let unverified = dispatch_call(&plain, "bot_merge", args, None, None, None);
+        assert!(!unverified.ok && unverified.error.as_deref().unwrap_or("").contains("Couldn't verify caller process"), "{unverified:?}");
+    }
+
     #[test]
     fn agent_done_event_includes_acting_session_key_when_known() {
         let mut parent = crate::fixtures::session("claude:a:parent");

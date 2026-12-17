@@ -52,6 +52,18 @@ fn user_only(c: &Ctx, refused: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Refuses a call that only your click in one of Codealong's own windows makes (a bot's ask's
+/// merge): from an agent's session, as `user_only` does, and from any process that isn't an app
+/// connected to this server as its view (`views::list`), such as a script or a schedule's shell
+/// check, which no command of `codealong` stands for.
+fn app_only(c: &Ctx, refused: &str) -> Result<(), String> {
+    user_only(c, refused)?;
+    match c.caller {
+        Caller::Pid(pid) if !crate::views::list().iter().any(|v| v.pid == pid) => Err(refused.into()),
+        _ => Ok(()),
+    }
+}
+
 fn caller_session(c: &Ctx) -> Result<Option<String>, String> {
     match &c.caller {
         Caller::User => Ok(None),
@@ -1563,6 +1575,29 @@ calls! {
             c.engine.bot_face(&bot.id, face);
         }
         crate::bots::apply_op(op, None, Some(&board), &cfg, util::now_ms()).map_err(words)
+    }
+
+    /// Your click on the choice of a bot's ask that merges a PR (bots/merge.rs `pick_in`), the ask
+    /// as shown at `head`: Codealong merges it, or puts it in its queue, under your GitHub sign-in
+    /// when GitHub says it may, and says what came of it; a refusal is the error. Refused to an
+    /// agent's session, which never merges, and to a bot on another machine.
+    fn bot_merge(c, bot: String, ask: String, head: String) -> Result<crate::bots::merge::Picked, String> {
+        app_only(c, "A PR a bot's ask merges is merged only by your click on the ask in Codealong.")?;
+        if crate::peerfeed::split_remote(&bot).is_some() {
+            return Err("That bot runs on another machine: pick its merge in Codealong there.".into());
+        }
+        let board = c.engine.board();
+        let engine = c.engine.clone();
+        let tell = |key: &str, text: &str| crate::send::tell(&engine, key, text).map(|_| ()).map_err(words);
+        let hands = crate::bots::merge::Hands { read: &prmerge::merge_box, act: &prmerge::act, tell: &tell };
+        let picked = crate::bots::merge::pick_in(&config::support_dir(), &board, &hands, &bot, &ask, &head, util::now_ms());
+        match &picked {
+            Ok(p) if p.merged => {
+                c.engine.merged(&p.repo, p.number);
+            }
+            _ => c.engine.pr_changed(),
+        }
+        picked
     }
 
     /// A page of a bot's conversation (bots/voice.rs): its last `limit` entries, or those before

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api;
 use crate::model::Emblem;
+use crate::pr;
 
 fn is_zero(n: &u32) -> bool {
     *n == 0
@@ -122,6 +123,51 @@ pub struct BotEntry {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub answers: BTreeMap<String, Vec<String>>,
+    /// The PR one choice of an `Ask` entry merges when you pick it (`AskMerge`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge: Option<AskMerge>,
+}
+
+/// A PR that one choice of a bot's ask merges when you pick it (`codealong bot ask`, a choice's
+/// `merge`): Codealong merges it under your GitHub sign-in at your click, never the bot. What it
+/// says of the PR is GitHub's, read as the bot asked, and checked with GitHub again at the click
+/// (the engine's bots/merge.rs). Only its own click merges: picking its label as a plain answer
+/// (`BotAnswer`, an older device) is refused, so a device that doesn't know it shows the choice
+/// with what it does in Codealong's words (its `description`) and can't merge from there.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(default, rename_all = "camelCase")]
+pub struct AskMerge {
+    /// The choice it rides on, by its label: the bot's words.
+    pub option: String,
+    /// `owner/name`.
+    pub repo: String,
+    pub number: u64,
+    /// The PR's title, as GitHub had it when the bot asked.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub title: String,
+    /// The head commit the bot judged it at, whole, as GitHub had it then: only that merges.
+    pub head: String,
+    /// How it merges; none where its base merges through a queue, which picks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub method: Option<pr::Method>,
+    /// Its base merges through a queue: picking it adds it to the queue.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub queue: bool,
+    /// The repo asks no review of it (GitHub's `reviewDecision` was none).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub no_review: bool,
+}
+
+impl AskMerge {
+    /// `owner/name#number`, as Codealong names a PR.
+    pub fn key(&self) -> String {
+        format!("{}#{}", self.repo, self.number)
+    }
 }
 
 impl BotEntry {
@@ -188,6 +234,10 @@ pub struct BotAsk {
     #[serde(skip_serializing_if = "String::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub session: String,
+    /// The PR one of its choices merges when you pick it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub merge: Option<AskMerge>,
 }
 
 /// Synthetic `reply_to` key for a legacy ask that has no `id`.
@@ -226,6 +276,7 @@ impl BotAsk {
             question,
             choices,
             session: e.session.clone(),
+            merge: e.merge.clone(),
         })
     }
 
@@ -569,6 +620,36 @@ mod tests {
         // own in `KNOWS`), and a page with nothing in it reads as empty.
         assert!(serde_json::from_value::<BotEntry>(json!({ "kind": "hologram", "at": 1 })).is_err());
         assert_eq!(serde_json::from_value::<BotConversation>(json!({})).unwrap(), BotConversation::default());
+    }
+
+    #[test]
+    fn an_ask_that_merges_says_which_pr_and_reads_as_a_plain_choice_to_an_older_build() {
+        let merge = AskMerge { option: "Merge now".into(), repo: "northwind/web".into(), number: 12, title: "Add teams".into(), head: "1a2b3c4d5e".into(), method: Some(pr::Method::Squash), ..AskMerge::default() };
+        let options = ["Merge now", "Wait"].map(|l| api::Choice { label: l.into(), description: None, recommended: false, preview: None }).to_vec();
+        let entry = BotEntry {
+            kind: BotEntryKind::Ask,
+            at: 8,
+            id: "ask-1".into(),
+            questions: vec![api::Question { question: "Merge #12?".into(), header: None, options, multi_select: false, form: None }],
+            merge: Some(merge.clone()),
+            ..BotEntry::default()
+        };
+        let v = serde_json::to_value(&entry).unwrap();
+        assert_eq!(v["merge"], json!({ "option": "Merge now", "repo": "northwind/web", "number": 12, "title": "Add teams", "head": "1a2b3c4d5e", "method": "squash" }));
+        assert_eq!(serde_json::from_value::<BotEntry>(v.clone()).unwrap(), entry);
+        let ask = BotAsk::from_entry(&entry).unwrap();
+        assert_eq!((ask.merge.as_ref(), merge.key().as_str()), (Some(&merge), "northwind/web#12"));
+        // A build from before it reads the merge's choice as one more choice, by its label, and
+        // the rest of the entry as it was.
+        assert_eq!(ask.choices, ["Merge now", "Wait"]);
+        let mut older = v;
+        older.as_object_mut().unwrap().remove("merge");
+        assert_eq!(serde_json::from_value::<BotEntry>(older).unwrap(), BotEntry { merge: None, ..entry });
+        // One through a queue names no method, and says so.
+        let queued = AskMerge { method: None, queue: true, no_review: true, ..merge };
+        let v = serde_json::to_value(&queued).unwrap();
+        assert_eq!((v.get("method"), &v["queue"], &v["noReview"]), (None, &json!(true), &json!(true)));
+        assert_eq!(serde_json::from_value::<AskMerge>(v).unwrap(), queued);
     }
 
     #[test]

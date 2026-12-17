@@ -535,6 +535,9 @@ pub struct Queued {
 pub struct MergeBox {
     /// The PR's node id, which every act names it by.
     pub id: String,
+    /// Its title; none from a Mac before it was asked.
+    #[serde(default)]
+    pub title: String,
     /// The head commit the box was read at, which a merge or an update names.
     pub head: String,
     pub branch: String,

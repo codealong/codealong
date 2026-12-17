@@ -28,7 +28,7 @@ query($owner: String!, $name: String!, $number: Int!) {
     viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed deleteBranchOnMerge
     viewerDefaultMergeMethod viewerDefaultCommitEmail viewerPossibleCommitEmails
     pullRequest(number: $number) {
-      id state isDraft mergeable mergeStateStatus reviewDecision headRefOid headRefName
+      id title state isDraft mergeable mergeStateStatus reviewDecision headRefOid headRefName
       headRef { id } headRepository { viewerPermission }
       viewerCanUpdate viewerCanMergeAsAdmin viewerCanEnableAutoMerge viewerCanDisableAutoMerge viewerCanUpdateBranch
       isMergeQueueEnabled isInMergeQueue mergeQueueEntry { position state }
@@ -114,6 +114,8 @@ pub struct Queued {
 pub struct MergeBox {
     /// The PR's node id, which every act names it by.
     pub id: String,
+    /// Its title, which a bot's ask to merge it shows (bots/merge.rs).
+    pub title: String,
     /// The head commit the box was read at, which a merge or an update names.
     pub head: String,
     pub branch: String,
@@ -190,6 +192,7 @@ pub fn parse_box(json: &str) -> Result<MergeBox> {
     let pushes = writes(pr.pointer("/headRepository/viewerPermission").and_then(Value::as_str));
     Ok(MergeBox {
         id: s(pr, "id").ok_or_else(|| anyhow!("GitHub didn't say the PR's id"))?,
+        title: s(pr, "title").unwrap_or_default(),
         head: s(pr, "headRefOid").unwrap_or_default(),
         branch: s(pr, "headRefName").unwrap_or_default(),
         state: s(pr, "state").unwrap_or_else(|| "OPEN".into()),
@@ -282,7 +285,7 @@ impl Op {
     }
 }
 
-const MERGE: &str = "mutation($pr: ID!, $method: PullRequestMergeMethod!, $title: String, $body: String, $email: String, $head: GitObjectID!) { mergePullRequest(input: {pullRequestId: $pr, mergeMethod: $method, commitHeadline: $title, commitBody: $body, authorEmail: $email, expectedHeadOid: $head}) { pullRequest { state } } }";
+const MERGE: &str = "mutation($pr: ID!, $method: PullRequestMergeMethod!, $title: String, $body: String, $email: String, $head: GitObjectID!) { mergePullRequest(input: {pullRequestId: $pr, mergeMethod: $method, commitHeadline: $title, commitBody: $body, authorEmail: $email, expectedHeadOid: $head}) { pullRequest { state mergeCommit { oid } } } }";
 const AUTO: &str = "mutation($pr: ID!, $method: PullRequestMergeMethod!, $title: String, $body: String, $email: String, $head: GitObjectID!) { enablePullRequestAutoMerge(input: {pullRequestId: $pr, mergeMethod: $method, commitHeadline: $title, commitBody: $body, authorEmail: $email, expectedHeadOid: $head}) { pullRequest { id } } }";
 const STOP_AUTO: &str = "mutation($pr: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $pr}) { pullRequest { id } } }";
 const ENQUEUE: &str = "mutation($pr: ID!, $head: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $pr, expectedHeadOid: $head}) { mergeQueueEntry { id } } }";
@@ -333,11 +336,12 @@ pub fn op_args(id: &str, op: &Op) -> Vec<Vec<String>> {
     }
 }
 
-/// What an act did: whether GitHub says the PR is merged now, and what went wrong after (a
-/// branch that stayed).
+/// What an act did: whether GitHub says the PR is merged now, the commit it merged as where it
+/// said, and what went wrong after (a branch that stayed).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Acted {
     pub merged: bool,
+    pub commit: Option<String>,
     pub note: Option<String>,
 }
 
@@ -352,7 +356,8 @@ pub fn act(number: u64, id: &str, op: &Op) -> Result<Acted> {
     };
     let first = steps.next().ok_or_else(|| anyhow!("Nothing to do"))?;
     let out = run(first).map_err(|e| anyhow!("Couldn't {} #{number}: {}", op.verb(), plain(&e)))?;
-    let mut acted = Acted { merged: matches!(op, Op::Merge { .. }) && says_merged(&out), note: None };
+    let merged = matches!(op, Op::Merge { .. }) && says_merged(&out);
+    let mut acted = Acted { merged, commit: merged.then(|| merge_commit(&out)).flatten(), note: None };
     for step in steps {
         if let Err(e) = run(step) {
             acted.note = Some(format!("Merged #{number}, but couldn't delete its branch: {}", plain(&e)));
@@ -365,6 +370,11 @@ pub fn act(number: u64, id: &str, op: &Op) -> Result<Acted> {
 /// Whether `mergePullRequest`'s answer has the PR merged.
 fn says_merged(out: &str) -> bool {
     serde_json::from_str::<Value>(out).ok().and_then(|v| v.pointer("/data/mergePullRequest/pullRequest/state").and_then(Value::as_str).map(|s| s == "MERGED")).unwrap_or(false)
+}
+
+/// The commit `mergePullRequest`'s answer says the PR merged as.
+fn merge_commit(out: &str) -> Option<String> {
+    serde_json::from_str::<Value>(out).ok()?.pointer("/data/mergePullRequest/pullRequest/mergeCommit/oid").and_then(Value::as_str).map(String::from)
 }
 
 /// What GitHub said, without `gh`'s name before it.
@@ -380,7 +390,7 @@ mod tests {
 
     const BOX: &str = r#"{"data":{"repository":{"viewerPermission":"ADMIN","mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":false,"deleteBranchOnMerge":false,
       "viewerDefaultMergeMethod":"REBASE","viewerDefaultCommitEmail":"ana@example.com","viewerPossibleCommitEmails":["ana@work.example","ana@example.com"],
-      "pullRequest":{"id":"PR_1","state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","reviewDecision":"REVIEW_REQUIRED",
+      "pullRequest":{"id":"PR_1","title":"Add teams","state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","reviewDecision":"REVIEW_REQUIRED",
         "headRefOid":"abc123","headRefName":"teams","headRef":{"id":"REF_1"},"headRepository":{"viewerPermission":"WRITE"},
         "viewerCanUpdate":true,"viewerCanMergeAsAdmin":true,"viewerCanEnableAutoMerge":true,"viewerCanDisableAutoMerge":false,"viewerCanUpdateBranch":false,
         "isMergeQueueEnabled":false,"isInMergeQueue":false,"mergeQueueEntry":null,"autoMergeRequest":null,
@@ -390,7 +400,7 @@ mod tests {
     #[test]
     fn reads_what_the_box_offers() {
         let b = parse_box(BOX).unwrap();
-        assert_eq!((b.id.as_str(), b.head.as_str(), b.branch.as_str()), ("PR_1", "abc123", "teams"));
+        assert_eq!((b.id.as_str(), b.title.as_str(), b.head.as_str(), b.branch.as_str()), ("PR_1", "Add teams", "abc123", "teams"));
         assert_eq!(b.methods, vec![Method::Merge, Method::Squash]);
         // GitHub's pick for you is one the repo no longer allows: the first it does.
         assert_eq!(b.default_method, Some(Method::Merge));
@@ -538,7 +548,7 @@ mod tests {
         let log = sent.clone();
         // As `procs::run` says what `gh` printed when GitHub refused a mutation.
         let refused = |why: &str| Err(anyhow!("gh gh: {why}"));
-        let merged = || Ok(r#"{"data":{"mergePullRequest":{"pullRequest":{"state":"MERGED"}}}}"#.to_string());
+        let merged = || Ok(r#"{"data":{"mergePullRequest":{"pullRequest":{"state":"MERGED","mergeCommit":{"oid":"9f8e7d6"}}}}}"#.to_string());
         let mut answers = vec![refused("Head branch was modified. Review and try the merge again."), merged(), Ok(String::new()), merged(), refused("Reference does not exist")].into_iter();
         procs::stand_in::set(Some(Box::new(move |program, args, _, _| {
             log.borrow_mut().push((program.to_string(), args.iter().any(|a| a.contains("deleteRef"))));
@@ -549,9 +559,9 @@ mod tests {
         assert_eq!(act(7, "PR_1", &o).unwrap_err().to_string(), "Couldn't merge #7: Head branch was modified. Review and try the merge again.");
         assert_eq!(sent.borrow().len(), 1);
         // Merged and deleted.
-        assert_eq!(act(7, "PR_1", &o).unwrap(), Acted { merged: true, note: None });
+        assert_eq!(act(7, "PR_1", &o).unwrap(), Acted { merged: true, commit: Some("9f8e7d6".into()), note: None });
         // Merged, the branch stayed.
-        assert_eq!(act(7, "PR_1", &o).unwrap(), Acted { merged: true, note: Some("Merged #7, but couldn't delete its branch: Reference does not exist".into()) });
+        assert_eq!(act(7, "PR_1", &o).unwrap(), Acted { merged: true, commit: Some("9f8e7d6".into()), note: Some("Merged #7, but couldn't delete its branch: Reference does not exist".into()) });
         procs::stand_in::set(None);
         assert_eq!(sent.borrow().iter().filter(|(p, _)| p == "gh").count(), 5);
     }

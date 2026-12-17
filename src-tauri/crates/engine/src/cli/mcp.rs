@@ -74,6 +74,20 @@ fn answer(msg: &Value, call: &dyn Fn(&str, &Value) -> Result<String, String>) ->
 /// Its tools, as `tools/list` lists them: what the bot's prompt says of `codealong bot say`,
 /// `bot ask`, `bot asks`, `bot ask --dismiss`, and `bot status` (bots/prompt.rs), for an agent
 /// that reads only this.
+/// A choice's `merge` in the `ask` tool's schema (bots/merge.rs `wanted`).
+fn merge_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "This choice merges a PR when your user picks it: Codealong merges it under their GitHub sign-in at their click, only while it's still at `head`, approved (or needing no review) with its required checks passed, and tells you what came of it. You never merge. One choice of a one-question ask, at most.",
+        "properties": {
+            "pr": { "type": "string", "description": "The PR: owner/name#number or its URL." },
+            "head": { "type": "string", "description": "The head commit you judged it at (its sha, 7 characters or more): if it moves, nothing merges." },
+            "method": { "type": "string", "enum": ["merge", "squash", "rebase"], "description": "How it merges: one the repo allows. Left out where its base merges through a queue, which picks." },
+        },
+        "required": ["pr", "head"],
+    })
+}
+
 fn tools() -> Value {
     json!([
         {
@@ -115,6 +129,7 @@ fn tools() -> Value {
                                             "label": { "type": "string", "description": "Option label, a few words." },
                                             "description": { "type": "string", "description": "What picking this option does." },
                                             "recommended": { "type": "boolean", "description": "Mark as your recommended choice (prefer this over putting '(Recommended)' in the label)." },
+                                            "merge": merge_schema(),
                                         },
                                         "required": ["label"],
                                     },
@@ -170,7 +185,7 @@ fn call(tools: &BotTools, tool: &str, args: &Value) -> Result<String, String> {
     let op = op_of(tool, args)?;
     let (key, board, cfg, _reader) = speaker(tools)?;
     match bots::apply_op(op, Some(&key), Some(&board), &cfg, now_ms()).map_err(crate::util::words)? {
-        OpResult::Said(e) if e.kind == bots::voice::Kind::Ask => Ok(format!("Asked ({}) in your conversation with your user: their answer comes to you as a message.", e.id)),
+        OpResult::Said(e) if e.kind == bots::voice::Kind::Ask => Ok(format!("Asked ({}) in your conversation with your user: their answer comes to you as a message.{}", e.id, e.merge.as_ref().map(|m| format!(" {}", bots::merge::asked_line(m))).unwrap_or_default())),
         OpResult::Said(e) if e.kind == bots::voice::Kind::Dismiss => Ok(format!("Dismissed {}.", e.reply_to.as_deref().unwrap_or("ask"))),
         OpResult::Said(_) => Ok("Said, in your conversation with your user.".into()),
         OpResult::Status(s) => Ok(format!("Your status: {}", s.line)),
@@ -233,7 +248,31 @@ pub(super) fn parse_ask_args(args: &Value) -> Result<Op, String> {
     if questions.len() > 1 && title.is_empty() {
         return Err("Give a multi-question ask a short `title`.".into());
     }
-    Ok(Op::Ask { title, text, question, choices, questions, about })
+    let merge = merge_of(args)?;
+    Ok(Op::Ask { title, text, question, choices, questions, about, merge })
+}
+
+/// The merge one choice of an ask carries (bots/merge.rs): `merge` on one of `questions[].options`,
+/// or beside `question` and `choices`, naming its choice by `option`.
+fn merge_of(args: &Value) -> Result<Option<codealong_peer::bots::AskMerge>, String> {
+    let options = args.get("questions").and_then(Value::as_array).into_iter().flatten().flat_map(|q| q.get("options").and_then(Value::as_array).into_iter().flatten());
+    let mut found: Vec<codealong_peer::bots::AskMerge> = Vec::new();
+    for o in options {
+        if let (Some(m), Some(label)) = (o.get("merge").filter(|m| !m.is_null()), o.get("label").and_then(Value::as_str)) {
+            found.push(bots::merge::wanted(label, m)?);
+        }
+    }
+    if let Some(m) = args.get("merge").filter(|m| !m.is_null()) {
+        let label = m.get("option").and_then(Value::as_str).unwrap_or_default();
+        if label.trim().is_empty() {
+            return Err("A `merge` beside `choices` names the choice it goes on as `option`.".into());
+        }
+        found.push(bots::merge::wanted(label, m)?);
+    }
+    if found.len() > 1 {
+        return Err("Only one choice of an ask merges a PR.".into());
+    }
+    Ok(found.pop())
 }
 
 /// What tool `tool` does with `args`.
@@ -337,7 +376,7 @@ mod tests {
         assert!(op_of("status", &json!({})).is_err());
         assert_eq!(
             op_of("ask", &json!({ "question": "Upgrade now?", "choices": ["Upgrade", "Wait"] })).unwrap(),
-            Op::Ask { title: String::new(), text: String::new(), question: "Upgrade now?".into(), choices: vec!["Upgrade".into(), "Wait".into()], questions: vec![], about: vec![] }
+            Op::Ask { title: String::new(), text: String::new(), question: "Upgrade now?".into(), choices: vec!["Upgrade".into(), "Wait".into()], questions: vec![], about: vec![], merge: None }
         );
         let multi = op_of(
             "ask",

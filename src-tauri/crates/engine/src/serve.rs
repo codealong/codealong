@@ -416,7 +416,27 @@ pub fn start() -> Result<Ctx, String> {
         board.read(|b| crate::decisions::session_projects(&cfg, &b.lanes, key))
     });
     std::thread::spawn(acp::refresh_adapters);
+    follow_bot_merges(ctx.engine.clone());
     Ok(ctx)
+}
+
+/// Looks again, a minute after the server starts and every two after that, at the merges bots'
+/// asks were making (bots/merge.rs `follow_up_in`): one a stopped server left halfway, and one in
+/// its merge queue. GitHub is asked only while there's one.
+fn follow_bot_merges(engine: engine::Handle) {
+    let spawned = std::thread::Builder::new().name("codealong-bot-merges".into()).spawn(move || {
+        std::thread::sleep(Duration::from_secs(60));
+        loop {
+            let tell = |key: &str, text: &str| send::tell(&engine, key, text).map(|_| ()).map_err(util::words);
+            let hands = crate::bots::merge::Hands { read: &crate::prmerge::merge_box, act: &crate::prmerge::act, tell: &tell };
+            crate::bots::merge::follow_up_in(&config::support_dir(), &engine.board(), &hands, util::now_ms());
+            std::thread::sleep(Duration::from_secs(120));
+        }
+    });
+    // Without it, a queued merge isn't told of until the next start, which looks again.
+    if let Err(e) = spawned {
+        eprintln!("codealong: couldn't start following bots' merges: {e}");
+    }
 }
 
 /// Hands this server's terminals to the build now at its binary's path by becoming it, for an app

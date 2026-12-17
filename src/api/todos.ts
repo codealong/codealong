@@ -3,7 +3,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { TodoOp } from '../todos';
-import type { Attachment, Bot, BotHomeChoice, BotHomePlan, PendingMove, Schedule, BotConversation, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
+import type { Attachment, Bot, BotHomeChoice, BotHomePlan, PendingMove, Schedule, BotConversation, BotMerged, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
 import { appCall, serverCall, inPreview, inTauri } from './core';
 
 /** A change to a todo or the labels. Resolves with the time of the first board that shows it. */
@@ -60,6 +60,14 @@ export function botSettings(bot: string, save: Bot | null = null): Promise<Bot> 
 export async function botOp(op: BotOp, face: DrawnFace | null = null): Promise<BotOpResult | null> {
   if (!inTauri) return null;
   return serverCall('bot_op', { op, face });
+}
+
+/** Your click on the choice of a bot's ask that merges a PR (calls.rs `bot_merge`), the ask as
+ *  shown at `head`: Codealong merges it, or puts it in its queue, under your GitHub sign-in when
+ *  GitHub says it may. A refusal is the error, which says why; the ask stays open. */
+export async function botMerge(bot: string, ask: string, head: string): Promise<BotMerged> {
+  if (!inTauri) throw new Error('Merging needs the app.');
+  return serverCall('bot_merge', { bot, ask, head });
 }
 
 /** Puts an existing local session under a bot as its helper (calls.rs `attach_bot_session`),

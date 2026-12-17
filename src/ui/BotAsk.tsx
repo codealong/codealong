@@ -11,7 +11,9 @@
 //   agent sessions).
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { botOp } from '../api';
+import { botMerge, botOp } from '../api';
+import { pickedMerge } from '../botMerge';
+import { shortOf } from '../devices';
 import { aboutLinks, askHeadlineOf, askKeyOf, botAskDraftKey, draftedQuestions, foldBotAsk, selectBotAsk, useBotAskDrafts, useBotAskUi, type BotRow } from '../botConversation';
 import { readAnswers, readDraft, writeDraft } from '../drafts';
 import { absolute, ago, agoPhrase, count } from '../format';
@@ -23,6 +25,7 @@ import type { Answers, BotAsk as Asked, BotItem, Question, Session } from '../ty
 import { dialogUp } from './focusTrap';
 import { Markdown, MarkdownLine } from './Markdown';
 import { Button, Chip, cx, Icon } from './primitives';
+import { BotMergeChoice, type MergeNote } from './BotMergeChoice';
 import { editingText, FoldQuestions, QuestionList, QuestionSteps, stillOffered, useQuestionDraftSync, useQuestionPicks } from './QuestionList';
 import { takesReply } from './replyWays';
 
@@ -108,9 +111,12 @@ function FoldedBotAsk({ ask, at, moreCount, onOpen }: { ask: Asked; at: number; 
   );
 }
 
-function trayNoteText(botName: string, compact: boolean, busy: 'answer' | 'dismiss' | null, failed: string | null, unseen: boolean): string {
+type Busy = 'answer' | 'dismiss' | 'merge' | null;
+
+function trayNoteText(botName: string, compact: boolean, busy: Busy, failed: string | null, unseen: boolean): string {
   if (busy === 'answer') return 'Answering…';
   if (busy === 'dismiss') return 'Dismissing…';
+  if (busy === 'merge') return 'Asking GitHub…';
   if (failed) return failed;
   if (unseen) return 'Your own words are in its conversation: answer there';
   return compact ? 'Keeps working until you answer' : `${botName} keeps working until you answer`;
@@ -120,7 +126,10 @@ function trayNoteText(botName: string, compact: boolean, busy: 'answer' | 'dismi
 function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded, onFold, onClosed, choicesOnly, onWrite }: ActiveAskBodyProps) {
   const draft = botAskDraftKey(bot.id, askKey);
   const [kept] = useState(() => readAnswers(readDraft(draft), askKey));
-  const questions = ask.questions;
+  // The choice that merges a PR is its own card with its own button (BotMergeChoice.tsx), never a
+  // pick that Answer sends: the engine refuses that.
+  const merge = ask.merge && ask.questions.length === 1 ? ask.merge : null;
+  const questions = useMemo(() => (merge ? ask.questions.map((q) => ({ ...q, options: q.options.filter((o) => o.label !== merge.option) })) : ask.questions), [ask.questions, merge]);
   const p = useQuestionPicks(questions, () => (kept ? { picks: stillOffered(questions, kept.picks), own: kept.own, at: kept.at } : { picks: {}, own: {}, at: 0 }));
   useQuestionDraftSync(draft, askKey, questions, p);
   const { at, answers, answered, next, go } = p;
@@ -129,8 +138,30 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
   // window shares, and a tray that takes only clicks doesn't show them: it neither sends them nor
   // answers around them, and leaves them there.
   const unseen = choicesOnly && questions.some((q) => !!p.own[q.question]?.trim());
-  const [busy, setBusy] = useState<'answer' | 'dismiss' | null>(null);
+  const [busy, setBusy] = useState<Busy>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [merged, setMerged] = useState<{ note: MergeNote; done: boolean } | null>(null);
+
+  // Your click on the merge's own button: the engine asks GitHub, merges when it may, and keeps
+  // your answer; the ask stays shown, saying what came of it, until the board drops it. A refusal
+  // says why on the card, the ask open to try again or answer otherwise.
+  const runMerge = () => {
+    if (!merge || busy || merged?.done) return;
+    setBusy('merge');
+    setFailed(null);
+    setMerged(null);
+    botMerge(bot.id, ask.id || askKey, merge.head).then(
+      (r) => {
+        writeDraft(draft, '');
+        setBusy(null);
+        setMerged({ note: { text: r.message, error: false }, done: true });
+      },
+      (e: unknown) => {
+        setBusy(null);
+        setMerged({ note: { text: errorText(e), error: true }, done: false });
+      },
+    );
+  };
 
   const runOp = (kind: 'answer' | 'dismiss', op: Parameters<typeof botOp>[0]) => {
     setBusy(kind);
@@ -148,14 +179,15 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
     );
   };
 
+  const settled = !!merged?.done;
   const submit = () => {
-    if (!allAnswered || busy || unseen) return;
+    if (!allAnswered || busy || unseen || settled) return;
     const payload = wireAnswers(answers);
     if (Object.keys(payload).length) runOp('answer', { op: 'answer', id: bot.id, ask_id: ask.id || null, at: ask.at, answers: payload });
   };
 
   const dismiss = () => {
-    if (!busy) runOp('dismiss', { op: 'dismiss-ask', id: bot.id, ask_id: ask.id || null, at: ask.at });
+    if (!busy && !settled) runOp('dismiss', { op: 'dismiss-ask', id: bot.id, ask_id: ask.id || null, at: ask.at });
   };
 
   const actRef = useRef(() => {});
@@ -194,10 +226,18 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
       </div>
       {ask.text?.trim() && <Markdown text={ask.text} className="ca-botask-context" />}
       <AskAbout about={ask.about} compact={compact} />
-      <QuestionSteps questions={questions} picks={p} busy={busy !== null} choicesOnly={choicesOnly} hideSingleHeader={questions.length === 1 && !!ask.title?.trim()} onAnswer={() => actRef.current()} />
+      <QuestionSteps
+        questions={questions}
+        picks={p}
+        busy={busy !== null || settled}
+        choicesOnly={choicesOnly}
+        hideSingleHeader={questions.length === 1 && !!ask.title?.trim()}
+        lead={merge && <BotMergeChoice merge={merge} busy={busy !== null} merging={busy === 'merge'} note={merged?.note ?? null} done={settled} compact={compact} elsewhere={shortOf(bot.id) !== null} onMerge={runMerge} />}
+        onAnswer={() => actRef.current()}
+      />
       <div className="ca-composer-foot">
         <span className={cx('ca-composer-note', failed && 'is-error')}>{trayNoteText(bot.name, compact, busy, failed, unseen)}</span>
-        <Button size="sm" disabled={busy !== null} onClick={dismiss} title="Dismiss this ask and tell the bot you're dropping it">
+        <Button size="sm" disabled={busy !== null || settled} onClick={dismiss} title="Dismiss this ask and tell the bot you're dropping it">
           Dismiss
         </Button>
         {onWrite && (
@@ -210,7 +250,7 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
             Next
           </Button>
         ) : (
-          <Button variant="primary" size="sm" icon="check" kbd={keys ? ['⌘', '⏎'] : undefined} disabled={busy !== null || !allAnswered || unseen} title={unseen ? 'You wrote words of your own in its conversation: answer there, where they show (Write…)' : !allAnswered ? 'Answer every question first' : undefined} onClick={submit}>
+          <Button variant={merge ? 'secondary' : 'primary'} size="sm" icon="check" kbd={keys ? ['⌘', '⏎'] : undefined} disabled={busy !== null || !allAnswered || unseen || settled} title={unseen ? 'You wrote words of your own in its conversation: answer there, where they show (Write…)' : !allAnswered ? 'Answer every question first' : undefined} onClick={submit}>
             Answer
           </Button>
         )}
@@ -344,6 +384,8 @@ function PastBotAsk({ row, now }: { row: Extract<BotRow, { kind: 'ask' }>; now: 
   const age = now > 0 ? agoPhrase(ask.at, now) : '';
   const dismissed = status === 'dismissed';
   const superseded = status === 'superseded';
+  // Answered by its merge's own click: what came of it, as the engine kept it under your answer.
+  const merged = status === 'answered' && pickedMerge(ask.merge, Object.values(answers ?? {}).flat());
   const said = dismissed ? 'Dismissed' : 'Asked you';
   return (
     <div className={cx('ca-thread-tool ca-botask-past', dismissed && 'is-dismissed')}>
@@ -353,6 +395,12 @@ function PastBotAsk({ row, now }: { row: Extract<BotRow, { kind: 'ask' }>; now: 
           {said} · <MarkdownLine text={title} />
         </span>
         {superseded && <span className="ca-botask-past-status">Superseded</span>}
+        {merged && (
+          <span className="ca-botask-past-status is-merged">
+            <Icon name="merge" size={12} />
+            {row.answered || 'Merged'}
+          </span>
+        )}
         {age && (
           <span className="ca-meta" title={absolute(ask.at)}>
             {age}

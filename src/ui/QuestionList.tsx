@@ -299,6 +299,9 @@ interface QuestionStepsProps {
   tools?: ReactNode;
   /** Hides the single-question header chip when an enclosing head (like a bot ask's title) already names it. */
   hideSingleHeader?: boolean;
+  /** A choice that isn't a pick, set before the question's choices: one a bot's ask carries that
+   *  merges a PR at its own click (BotMergeChoice.tsx). */
+  lead?: ReactNode;
   /** ⌘⏎ in the box for your own answer. */
   onAnswer: () => void;
 }
@@ -308,7 +311,7 @@ interface QuestionStepsProps {
  *  their headers to go between them: all at once, a few long ones ran off the bottom of the
  *  panel. Enter in your own answer goes on to the next question; it never answers, so a
  *  half-typed answer isn't sent. */
-export function QuestionSteps({ questions, picks: p, busy, choicesOnly = false, suggested, tools, hideSingleHeader = false, onAnswer }: QuestionStepsProps) {
+export function QuestionSteps({ questions, picks: p, busy, choicesOnly = false, suggested, tools, hideSingleHeader = false, lead, onAnswer }: QuestionStepsProps) {
   // The answer box to take the keyboard once Enter there went on to the next question.
   const ownRef = useRef<HTMLInputElement>(null);
   const typing = useRef(false);
@@ -347,6 +350,7 @@ export function QuestionSteps({ questions, picks: p, busy, choicesOnly = false, 
           <div className="ca-approval-label">
             <Markdown text={q.question} className="ca-question-text" />
           </div>
+          {lead}
           {/* Its choices as Claude Code's own prompt lists them, each with what it says about it.
               As buttons, a picked one looked like Answer and the strip's question, and the words
               that say what a choice means were hidden in a tooltip. */}

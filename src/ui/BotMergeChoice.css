@@ -1,0 +1,95 @@
+/* The choice of a bot's ask that merges a PR (BotMergeChoice.tsx): among the ask's choices, set
+   apart by the merge's mark and a rule in merged PRs' purple, with its own button. */
+
+.ca-botmerge {
+  display: grid;
+  gap: 3px;
+  padding: 7px 10px 8px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--pr-merged-solid);
+  border-radius: var(--radius-sm);
+  background: var(--pr-merged-tint);
+  color: var(--ink);
+  font: var(--type-meta);
+}
+.ca-botmerge.is-stale {
+  border-left-color: var(--line-strong);
+  background: var(--surface);
+}
+.ca-botmerge-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ca-botmerge-mark {
+  flex: none;
+  color: var(--pr-merged-solid);
+}
+.ca-botmerge.is-stale .ca-botmerge-mark {
+  color: var(--ink-3);
+}
+.ca-botmerge-option {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font: var(--type-meta-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-botmerge-tag {
+  flex: none;
+  margin-left: auto;
+  color: var(--pr-merged);
+  font: var(--type-caption-strong);
+}
+.ca-botmerge-pr {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.ca-botmerge-title {
+  overflow: hidden;
+  color: var(--ink);
+  font: var(--type-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-botmerge-what {
+  color: var(--ink-2);
+  font: var(--type-caption);
+  overflow-wrap: anywhere;
+}
+.ca-botmerge-terms {
+  margin: 0;
+  color: var(--ink-3);
+  font: var(--type-caption);
+}
+.ca-botmerge-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  min-height: 24px;
+  margin-top: 2px;
+}
+.ca-botmerge-note {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--ink-2);
+  font: var(--type-caption);
+}
+.ca-botmerge-note .ca-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--pr-merged-solid);
+}
+.ca-botmerge-note.is-error {
+  color: var(--alert);
+}
+.ca-botmerge-go {
+  flex: none;
+}

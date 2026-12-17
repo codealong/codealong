@@ -2427,6 +2427,9 @@ window and its box says what was done. If GitHub refuses it, the PR is back as i
 dialog comes back, saying why, with the commit as you wrote it to send again; a box that has gone
 by then (another PR shown, a card put away) has its window say why instead.
 
+A bot's ask can offer a merge too, which your click on it does under your sign-in and within the
+repo's rules (see *Bots*).
+
 A PR's primary session (see [PRs](#prs)) can merge it and be done with in one go, once GitHub says
 the PR is ready to merge, unless it took the PR over from a helper it started, whose own work isn't
 the PR's (the PR waits on you by itself then: *What waits on you, and in what order*): Merge and
@@ -7723,6 +7726,38 @@ settled asks folded on the left like tool-line rows (the same unified card style
 regular chat message to the bot (such as a clarifying question) never closes open asks; your answer
 to an ask goes to it as a message from you with the ask and picks quoted, and dismissing closes it
 with a quiet note to the bot.
+
+A bot never merges a PR, and a helper won't merge on an answer its bot passes on; so when a bot
+asks whether a PR should merge, one choice of its ask can carry the merge (`merge` on an option in
+`bot ask --file` or the MCP `ask` tool: the PR, the head commit it judged it at, and the method), and
+your click on that choice has Codealong merge it under your own GitHub sign-in, as a PR's merge box
+does, with no agent in between. As the bot asks, Codealong asks GitHub where the PR stands: it must
+be open, not a draft, at that head, in a repo you can write to, and the method one the repo allows;
+otherwise the bot is told why and nothing is asked of you. A repo whose base merges through a queue
+picks the method itself, and the choice adds the PR to the queue. Only one choice of a one-question
+ask can merge. In the ask's tray (the main window, the notch, the waiting window, the peek and a
+bot's face on the desktop) that choice is a card of its own, set apart from the others with the
+merge's mark and merged PRs' purple: the bot's label for it, then in Codealong's words what it
+does, from what GitHub said (the PR's title, repo and number, the commit, *Squash and merge* or
+*Through its merge queue*, and *no review needed here* where the repo asks none), and its own
+button (*Squash and merge #12*, *Add #12 to the merge queue*), so a merge never hides behind a label
+like *Continue*. The card reads the PR's merge box as it shows, and where the PR has merged, closed
+or moved on since the bot asked, it says so in place of the button. At your click Codealong asks
+GitHub again, not what the board kept, and merges only while the PR is open, not a draft, at that
+head, with no changes requested and no review still required, and its required checks passed
+(GitHub's merge state clean, or unstable where only checks that aren't required failed): never past
+the repo's rules, even where your sign-in could go past them. A refusal merges nothing, says why on
+the card, and leaves the ask open to try again or answer otherwise. A merge answers the ask with
+that choice, and the card says what came of it (*Merged #12 as 9f8e7d6*) until the ask closes; the
+answered ask in the conversation shows it beside its title. What came of it, merged or refused and
+why, goes to the bot as a message, and to the PR's primary session when that isn't the bot's own.
+A PR put in its queue is followed: the bot is told once it merges, closes or is put out of the
+queue. Nothing else picks that choice: an answer that names it from the command, an agent, another
+machine or a phone that doesn't know a merge is refused, and those show the choice with what it does
+in Codealong's words as its description. A double click, a second window or another device merges
+once, and a server that stopped between GitHub's merge and keeping your answer finds the PR merged
+the next time it looks (as it starts, and every two minutes while a merge is under way) rather than
+merging again.
 
 A bot's session is handed Codealong's own MCP server as it starts or resumes, where its harness
 takes one for a single session: Claude Code (out of sight or in a terminal, by `--mcp-config` on its
