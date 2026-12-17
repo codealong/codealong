@@ -5,10 +5,13 @@
 # its own beside the Codealong installed in Applications, the same settings and todos, and the
 # last of the two opened wins (view.rs take_over). Codealong's server, which runs the agents
 # Codealong runs itself, carries on through a relaunch unless the build changed its engine. One bundle build at a time on this Mac; a build
-# started from another worktree waits. The running app is matched by its own path, anchored, so a
-# shell whose command line mentions that path (another session's build, say) is never killed. The
-# app stays up during the build. One whose commit the running app already has (another session's
-# relaunch built a later origin/main while this one waited) builds nothing and leaves the app be.
+# started from another worktree waits. A clean checkout's commit is built in one folder every
+# relaunch builds in, checked out at that commit (scripts/relaunch-folder.sh), where the last
+# build's incremental caches are; uncommitted changes are built where they are. The running app is
+# matched by its own path, anchored, so a shell whose command line mentions that path (another
+# session's build, say) is never killed. The app stays up during the build. One whose commit the
+# running app already has (another session's relaunch built a later origin/main while this one
+# waited) builds nothing and leaves the app be.
 #
 # With `[updates] hold` on (Settings › General, Hold new builds) and an app open, the new build is
 # kept aside instead, in the shared build folder's held/, and the app offers to switch to it
@@ -126,10 +129,17 @@ built=""
 clean && built="$from"
 # Builds the app into the bundle folder, with its hearing, and signs it.
 build() {
+  # A clean checkout's commit is built in the one folder every relaunch builds in, where the last
+  # build's incremental caches are (scripts/relaunch-folder.sh); uncommitted changes, here.
+  local dir="$PWD"
+  if [ -n "$built" ] && ! dir="$(scripts/relaunch-folder.sh "$target" "$built")"; then
+    dir="$PWD"
+    echo "Couldn't make ready the folder relaunches build in (above), so this builds in $dir."
+  fi
   # The UI is built with vite alone, in a few seconds: checking its types is npm run typecheck's job,
   # and the tsc in npm run build took half a minute of every relaunch. The commit goes into the app,
   # which looks at origin/main for commits it hasn't (updates.rs `built_commit`).
-  CODEALONG_COMMIT="$built" npx tauri build --config src-tauri/tauri.dev.conf.json --config '{"build": {"beforeBuildCommand": "npx vite build"}}'
+  (cd "$dir" && CODEALONG_COMMIT="$built" npx tauri build --config src-tauri/tauri.dev.conf.json --config '{"build": {"beforeBuildCommand": "npx vite build"}}')
   # macOS remembers what the app was allowed (controlling Ghostty, reading Documents or an external
   # drive) by its signature. The linker's ad-hoc one changes with every build, so macOS takes each
   # build for a new app and asks again; one signed with an Apple Development certificate is the same
@@ -143,7 +153,7 @@ build() {
   # Its hearing goes in beside the engine before the app is signed, so the signature covers it. It's
   # signed first, as the app is: what's inside a bundle is signed before the bundle. A Mac that can't
   # build it (no Xcode 26) gets an app that says it can't hear.
-  if ear="$(scripts/ear.sh)"; then
+  if ear="$(cd "$dir" && scripts/ear.sh)"; then
     cp "$ear" "$app/Contents/MacOS/codealong-ear"
     [ -z "$identity" ] || codesign --force --timestamp=none --sign "$identity" "$app/Contents/MacOS/codealong-ear" 2>/dev/null ||
       codesign --force --sign - "$app/Contents/MacOS/codealong-ear"
