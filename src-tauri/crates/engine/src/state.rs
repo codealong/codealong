@@ -648,6 +648,8 @@ impl SeenState {
         if archived {
             self.archived.push(ArchivedSession { key: key.to_string(), at, only_here, done: false });
             self.pinned.retain(|k| k != key);
+            // A move it waited to make goes with it: taken out of the archive, it stays put.
+            self.moving.remove(key);
         }
     }
 
