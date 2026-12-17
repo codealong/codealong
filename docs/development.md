@@ -178,6 +178,8 @@ minutes on a quiet Mac, forty with twenty agents building. Now they run on GitHu
   the job's summary have each of the workspace's crates with its seconds and the most memory
   one compiler held (`scripts/build-timings.mjs`, which reads any `cargo --timings` report),
   and the run keeps cargo's own report for a week (`cargo-timings-linux`, `cargo-timings-macos`).
+  On macOS the build is two goes, the engine's library and then its tests: its runner hasn't the
+  memory to build the two side by side.
 - **The browser checks run on `main`, after what lands** (`.github/workflows/checks.yml`:
   `scripts/checks.sh --fixture`, the list dealt into four sets across Ubuntu runners over
   persistent headless Chrome workers in `scripts/preview/runner.mjs`, against a Linux debug engine

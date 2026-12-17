@@ -374,19 +374,33 @@ jobs:
         with:
           workspaces: "src-tauri -> ../../target"
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Built apart from the run and timed, as on Linux.
+      # Built apart from the run and timed, as on Linux, but in two goes: the app's tests first,
+      # which builds the engine's library, and then everything, which leaves the engine's own
+      # tests to build with the library done. Those two are the workspace's largest builds by
+      # far, and each wants more memory than this runner has to spare for both: built side by
+      # side here they took 463 and 818 seconds, where Linux's runner, with twice the memory, took
+      # 67 and 117 (2026-12-17, the first run that said). `-p codealong` takes in every crate, so
+      # cargo turns on the same features in each as for the whole workspace, and the second go
+      # builds none of them again.
       - name: cargo test
         working-directory: src-tauri
         env:
           ONLY_WARM: ${{ needs.plan.outputs.engine != 'true' && '1' || '' }}
         run: |
-          timed=()
-          if [ -x /usr/bin/time ]; then timed=(/usr/bin/time -l -o "$RUNNER_TEMP/build-time"); fi
-          "${timed[@]}" cargo test --no-run --locked --lib --timings
-          # None of what follows the build may fail the job: it only says what the build took.
           rm -rf "$RUNNER_TEMP/cargo-timings"
-          mv "$CARGO_TARGET_DIR/cargo-timings" "$RUNNER_TEMP/cargo-timings" || true
-          node ../scripts/build-timings.mjs "$RUNNER_TEMP/cargo-timings/cargo-timing.html" --time "$RUNNER_TEMP/build-time" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          mkdir -p "$RUNNER_TEMP/cargo-timings"
+          build() { # a name for the go's report, then which of the workspace it builds
+            local name="$1" timed=()
+            shift
+            if [ -x /usr/bin/time ]; then timed=(/usr/bin/time -l -o "$RUNNER_TEMP/build-time"); fi
+            "${timed[@]}" cargo test --no-run --locked --lib --timings "$@"
+            # None of what follows the build may fail the job: it only says what the build took.
+            mv "$CARGO_TARGET_DIR/cargo-timings/cargo-timing.html" "$RUNNER_TEMP/cargo-timings/$name.html" || true
+            rm -rf "$CARGO_TARGET_DIR/cargo-timings"
+            node ../scripts/build-timings.mjs "$RUNNER_TEMP/cargo-timings/$name.html" --time "$RUNNER_TEMP/build-time" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          }
+          build the-app -p codealong
+          build the-rest
           if [ -z "$ONLY_WARM" ]; then
             cargo test --locked --lib
           fi
@@ -398,7 +412,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: cargo-timings-macos
-          path: ${{ runner.temp }}/cargo-timings/cargo-timing.html
+          path: ${{ runner.temp }}/cargo-timings/
           if-no-files-found: ignore
           overwrite: true
           retention-days: 7
