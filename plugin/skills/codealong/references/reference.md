@@ -103,8 +103,11 @@ Commands:
                 is told of the one before. Its earlier sessions are archived, listed
                 under it in the app; helpers an earlier one started report to the one it
                 has now. A session of a bot's may start helpers and message sessions
-                where its bot lets it, and never merges, reviews, archives or removes
-                worktrees. `session send bot:<slug>` writes to one, as `bot send` does
+                where its bot lets it, never reviews, archives or removes worktrees, and
+                merges a PR only on its user's pick: their click on its ask's merge
+                choice, or its own `gh pr merge --match-head-commit <sha>` once they've
+                picked merging it. `session send bot:<slug>` writes to one, as `bot
+                send` does
   orchestrator  Orchestrators: a bot that keeps watch over your sessions for you
                 (`bot:orchestrator` or `bot:<project>-orchestrator` when that name is
                 free; `orchestrator list` gives each one's), one for a project and one
@@ -2436,8 +2439,10 @@ past 300k tokens or it's started afresh (or after `--fresh-after`, when set), th
 message starts another, which goes on from its notes and is told of the one before. Its
 earlier sessions are archived, listed under it in the app; helpers an earlier one
 started report to the one it has now. A session of a bot's may start helpers and message
-sessions where its bot lets it, and never merges, reviews, archives or removes
-worktrees. `session send bot:<slug>` writes to one, as `bot send` does
+sessions where its bot lets it, never reviews, archives or removes worktrees, and merges
+a PR only on its user's pick: their click on its ask's merge choice, or its own `gh pr
+merge --match-head-commit <sha>` once they've picked merging it. `session send
+bot:<slug>` writes to one, as `bot send` does
 
 Usage: codealong bot [OPTIONS] <COMMAND>
 
@@ -2752,8 +2757,8 @@ Options:
 
       --may-send[=<YES|NO>]
           Let it message other sessions (a new bot may) or not (`=no`). Whatever it's
-          let do, a bot never merges, reviews or approves a PR, removes a worktree or
-          archives a session
+          let do, a bot never reviews or approves a PR, removes a worktree or archives a
+          session, and merges a PR only on its user's pick
 
       --may-start[=<YES|NO>]
           Let it start sessions, helpers among them (a new bot may), or not (`=no`)
@@ -2904,8 +2909,8 @@ Options:
 
       --may-send[=<YES|NO>]
           Let it message other sessions (a new bot may) or not (`=no`). Whatever it's
-          let do, a bot never merges, reviews or approves a PR, removes a worktree or
-          archives a session
+          let do, a bot never reviews or approves a PR, removes a worktree or archives a
+          session, and merges a PR only on its user's pick
 
       --may-start[=<YES|NO>]
           Let it start sessions, helpers among them (a new bot may), or not (`=no`)

@@ -7516,7 +7516,8 @@ its session done too.)
 
 It never messages or starts a session for you unless its bot may (May message sessions and May
 start sessions in its settings, or `--may-send`, `--may-start`), as for any bot: Codealong turns down what it asks for
-until then, and a merge, a PR review or approval, or removing a worktree always, whoever told it to.
+until then, and a merge asked of Codealong, a PR review or approval, or removing a worktree always,
+whoever told it to (an agent's own `gh` it can't see: *Bots* says when a bot may merge).
 Its messages resume a stopped session, or reach one that skips permission prompts without asking you,
 only as any agent's do, unless you let it wake sessions (May wake sessions in its bot's settings, *Bots*).
 Where Codealong itself gets in its way (a command that misleads, output it has to filter, a session
@@ -7749,8 +7750,8 @@ regular chat message to the bot (such as a clarifying question) never closes ope
 to an ask goes to it as a message from you with the ask and picks quoted, and dismissing closes it
 with a quiet note to the bot.
 
-A bot never merges a PR, and a helper won't merge on an answer its bot passes on; so when a bot
-asks whether a PR should merge, one choice of its ask can carry the merge (`merge` on an option in
+When a bot asks whether a PR should merge, the first way is for one choice of its ask to carry
+the merge (`merge` on an option in
 `bot ask --file` or the MCP `ask` tool: the PR, the head commit it judged it at, and the method), and
 your click on that choice has Codealong merge it under your own GitHub sign-in, as a PR's merge box
 does, with no agent in between. As the bot asks, Codealong asks GitHub where the PR stands: it must
@@ -7780,6 +7781,12 @@ in Codealong's words as its description. A double click, a second window or anot
 once, and a server that stopped between GitHub's merge and keeping your answer finds the PR merged
 the next time it looks (as it starts, and every two minutes while a merge is under way) rather than
 merging again.
+
+Otherwise a bot merges a PR itself only once you've picked merging it, at the head it judged
+(`gh pr merge <n> --match-head-commit <sha>`), as its standing prompt and the skill tell it.
+Codealong has no merge command for agents and can't see an agent's own `gh`, so that one is the
+bot's to keep to: what Codealong turns down from a bot's session is a merge asked of Codealong, a
+PR review or approval, removing a worktree and archiving sessions.
 
 A bot's session is handed Codealong's own MCP server as it starts or resumes, where its harness
 takes one for a single session: Claude Code (out of sight or in a terminal, by `--mcp-config` on its

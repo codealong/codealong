@@ -198,7 +198,7 @@ pub(super) struct BotOptions {
     /// Its sessions are quiet (a new bot's are): a turn they end isn't Your turn, so it shows only when it asks your user something.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) quiet: Option<bool>,
-    /// Let it message other sessions (a new bot may) or not (`=no`). Whatever it's let do, a bot never merges, reviews or approves a PR, removes a worktree or archives a session.
+    /// Let it message other sessions (a new bot may) or not (`=no`). Whatever it's let do, a bot never reviews or approves a PR, removes a worktree or archives a session, and merges a PR only on its user's pick.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) may_send: Option<bool>,
     /// Let it start sessions, helpers among them (a new bot may), or not (`=no`).
@@ -716,7 +716,7 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
     }
     println!("{starts}");
     let may: Vec<&str> = [(b.may.start, "start sessions"), (b.may.send, "message sessions"), (b.wakes(), "resume stopped sessions and message ones that skip permission prompts as you")].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).collect();
-    println!("May: {}never merge, review, archive or remove worktrees", if may.is_empty() { String::new() } else { format!("{}; ", may.join(", ")) });
+    println!("May: {}never review, archive or remove worktrees; merge only on your pick", if may.is_empty() { String::new() } else { format!("{}; ", may.join(", ")) });
     if let Some(p) = &item.problem {
         println!("Can't start a session: {p}");
     }
