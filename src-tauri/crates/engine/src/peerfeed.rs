@@ -371,7 +371,13 @@ pub fn pr_cards(board: &Board) -> Vec<PrCard> {
         .prs
         .iter()
         .filter(|p| p.state.is_open() || p.merged_at.or(p.closed_at).is_some_and(|t| t >= since))
-        .map(|p| PrCard {
+        .map(|p| {
+            // Non-primary `via_helper` parents go apart from `sessions`, so an older Mac's
+            // `working_elsewhere` doesn't take a busy parent or bot as at work on its helper's PR.
+            let (worked, parents): (Vec<_>, Vec<_>) = p.sessions.iter().partition(|s| !s.via_helper || p.primary.as_deref() == Some(s.key.as_str()));
+            (p, worked, parents)
+        })
+        .map(|(p, worked, parents)| PrCard {
             key: p.key.clone(),
             repo: p.repo_slug.clone(),
             project: p.project.clone(),
@@ -399,10 +405,10 @@ pub fn pr_cards(board: &Board) -> Vec<PrCard> {
             updated_at: p.updated_at,
             merged_at: p.merged_at,
             closed_at: p.closed_at,
-            // Non-primary `via_helper` parents stay local so older Macs' `working_elsewhere`
-            // doesn't treat a busy parent/bot as actively working on its helper's PR.
-            sessions: p.sessions.iter().filter(|s| !s.via_helper || p.primary.as_deref() == Some(s.key.as_str())).map(|s| s.key.clone()).collect(),
-            session_lanes: p.sessions.iter().filter(|s| !s.via_helper || p.primary.as_deref() == Some(s.key.as_str())).map(|s| s.lane.clone()).collect(),
+            sessions: worked.iter().map(|s| s.key.clone()).collect(),
+            session_lanes: worked.iter().map(|s| s.lane.clone()).collect(),
+            helper_parents: parents.iter().map(|s| s.key.clone()).collect(),
+            helper_parent_lanes: parents.iter().map(|s| s.lane.clone()).collect(),
             primary: p.primary.clone(),
             primary_by: p.primary_by,
             labels: p.labels.clone(),
@@ -1127,19 +1133,27 @@ pub fn for_windows(short: &str, tag: &DeviceTag, replica: &Replica) -> Vec<Lane>
 /// `prRowOf`), and the device's primary session of it where this one has none. One its worktrees
 /// no longer list is left out unless the peer serves archived sessions on demand
 /// (`replica.archived_on_demand`), in which case archived sessions stay off `replica.lanes` while
-/// their lane remains listed.
+/// their lane remains listed. The sessions listed only through a helper of theirs
+/// (`PrCard::helper_parents`) come after, marked `via_helper` as that device's own board has them,
+/// so the PR shows with a bot whose helper opened it without the bot's work counting as the PR's.
 pub fn pr_sessions_for_windows(short: &str, replica: &Replica) -> Vec<(String, PrSession)> {
     let lists = |l: &&Lane, k: &str| l.sessions.iter().any(|s| s.key == k);
-    let lane_of = |p: &PrCard, i: usize, k: &str| {
-        let said = p.session_lanes.get(i).and_then(|id| {
-            replica.lanes.iter().find(|l| &l.id == id && (replica.archived_on_demand || lists(l, k)))
-        });
+    let lane_of = move |said: Option<&String>, k: &str| {
+        let said = said.and_then(|id| replica.lanes.iter().find(|l| &l.id == id && (replica.archived_on_demand || lists(l, k))));
         said.or_else(|| crate::board::home(&replica.lanes, k).map(|(l, _)| l))
     };
     // The engine says the two together (board.rs `pr_primary`); a Mac from before says neither.
     let primary = |p: &PrCard, k: &str| p.primary_by.filter(|_| p.primary.as_deref() == Some(k));
-    let listed = move |p: &PrCard, i: usize, k: &String| lane_of(p, i, k).map(|lane| (p.key.to_lowercase(), PrSession { key: remote_key(short, k), lane: remote_key(short, &lane.id), pushes: 0, primary: primary(p, k), via_helper: false }));
-    replica.prs.iter().flat_map(|p| p.sessions.iter().enumerate().filter_map(move |(i, k)| listed(p, i, k))).collect()
+    let listed = move |p: &PrCard, k: &String, said: Option<&String>, via_helper: bool| lane_of(said, k).map(|lane| (p.key.to_lowercase(), PrSession { key: remote_key(short, k), lane: remote_key(short, &lane.id), pushes: 0, primary: primary(p, k), via_helper }));
+    replica
+        .prs
+        .iter()
+        .flat_map(|p| {
+            let worked = p.sessions.iter().enumerate().filter_map(move |(i, k)| listed(p, k, p.session_lanes.get(i), false));
+            let parents = p.helper_parents.iter().enumerate().filter_map(move |(i, k)| listed(p, k, p.helper_parent_lanes.get(i), true));
+            worked.chain(parents)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1733,9 +1747,9 @@ mod tests {
     fn windows_get_the_sessions_another_mac_says_worked_on_its_prs() {
         // s1 opened o/R#1 from /a, and is its primary session there; v made /a on the PR's branch,
         // and is a visitor there, from /b, its own; gone is listed on the PR but no longer in any
-        // worktree.
+        // worktree. bot, at work in /b, is listed on it only through a helper of its own.
         let visitor = Session { visitor: Some("made this worktree".into()), ..session("claude:claude:v", Status::Working) };
-        let lanes = vec![lane("/a", vec![session("claude:claude:s1", Status::Idle), visitor]), lane("/b", vec![session("claude:claude:v", Status::Working)])];
+        let lanes = vec![lane("/a", vec![session("claude:claude:s1", Status::Idle), visitor]), lane("/b", vec![session("claude:claude:v", Status::Working), session("claude:claude:bot", Status::Working)])];
         let mut p = pr(1, crate::model::PrState::Open, false, None);
         p.key = "o/R#1".into();
         p.primary = Some("claude:claude:s1".into());
@@ -1743,24 +1757,35 @@ mod tests {
         for k in ["claude:claude:v", "claude:claude:gone"] {
             p.sessions.push(PrSession { key: k.into(), lane: "/a".into(), pushes: 0, primary: None, via_helper: false });
         }
-        // A non-primary via_helper parent is omitted from peer PrCard.sessions so older Macs don't
-        // count it as actively working on the PR.
-        p.sessions.push(PrSession { key: "claude:claude:parent".into(), lane: "/b".into(), pushes: 0, primary: None, via_helper: true });
+        p.sessions.push(PrSession { key: "claude:claude:bot".into(), lane: "/b".into(), pushes: 0, primary: None, via_helper: true });
         let b = Board { generated_at: 10, prs: vec![p], ..board(lanes.clone()) };
+        let cards = pr_cards(&b);
+        // The bot goes apart from the sessions that worked on it, which a Mac from before takes as
+        // at work on the PR whenever one works.
+        assert_eq!(cards[0].sessions, ["claude:claude:s1", "claude:claude:v", "claude:claude:gone"]);
+        assert_eq!((cards[0].helper_parents.as_slice(), cards[0].helper_parent_lanes.as_slice()), (["claude:claude:bot".to_string()].as_slice(), ["/b".to_string()].as_slice()));
         let mut replica = Replica::default();
-        replica.apply(FeedMsg { rev: 1, full: true, lanes, prs: Some(pr_cards(&b)), ..Default::default() });
+        replica.apply(FeedMsg { rev: 1, full: true, lanes, prs: Some(cards), ..Default::default() });
         let at = |key: &str, lane: &str| ("o/r#1".to_string(), PrSession { key: format!("@a1b2c3d4e5:{key}"), lane: format!("@a1b2c3d4e5:{lane}"), pushes: 0, primary: None, via_helper: false });
         let primary = |key: &str, lane: &str| {
             let (pr, s) = at(key, lane);
             (pr, PrSession { primary: Some(crate::model::PrimaryBy::Opened), ..s })
         };
+        let through_helper = |key: &str, lane: &str| {
+            let (pr, s) = at(key, lane);
+            (pr, PrSession { via_helper: true, ..s })
+        };
         // Each under the worktree that Mac lists it in on the PR: v as the visitor it is in /a,
-        // which lends the PR none of its status. s1 is the PR's primary there, and says why.
-        assert_eq!(pr_sessions_for_windows("a1b2c3d4e5", &replica), [primary("claude:claude:s1", "/a"), at("claude:claude:v", "/a")], "the gone one left out");
-        // A Mac from before says no worktrees: each goes under its own; nor which is the primary.
+        // which lends the PR none of its status. s1 is the PR's primary there, and says why. The
+        // bot comes too, marked as there, so its header shows the PR here as it does there.
+        assert_eq!(pr_sessions_for_windows("a1b2c3d4e5", &replica), [primary("claude:claude:s1", "/a"), at("claude:claude:v", "/a"), through_helper("claude:claude:bot", "/b")], "the gone one left out");
+        // A Mac from before says no worktrees: each goes under its own; nor which is the primary,
+        // nor whose helpers worked on it.
         replica.prs[0].session_lanes.clear();
         replica.prs[0].primary = None;
         replica.prs[0].primary_by = None;
+        replica.prs[0].helper_parents.clear();
+        replica.prs[0].helper_parent_lanes.clear();
         assert_eq!(pr_sessions_for_windows("a1b2c3d4e5", &replica), [at("claude:claude:s1", "/a"), at("claude:claude:v", "/b")]);
     }
 

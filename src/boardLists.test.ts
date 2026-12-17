@@ -1486,6 +1486,15 @@ describe('the PRs view’s lists', () => {
     const r = prRowOf({ ...pr, sessions: [] }, new Map(all.map((l) => [l.id, l])), sessionIndexOf(all), fromThere);
     expect(r.sessions).toEqual([{ lane: made, session: visiting }]);
     expect(prIn(r, 'working')).toBe(false);
+    // A bot that Mac lists only through a helper of its own is listed with the PR, and its work
+    // isn't the PR's, as that Mac's own PRs view has it.
+    const bot = { ...session('@9f8e7d6c5b:claude:claude:bot'), status: 'working' as const };
+    const botLane = lane('@9f8e7d6c5b:/r/main', [bot]);
+    const withBot = [holder, botLane];
+    const helped = { 'acme/app#7': [{ lane: botLane.id, key: bot.key, pushes: 0, viaHelper: true }] };
+    const b = prRowOf({ ...pr, sessions: [] }, new Map(withBot.map((l) => [l.id, l])), sessionIndexOf(withBot), helped);
+    expect(b.sessions).toEqual([{ lane: botLane, session: bot, viaHelper: true }]);
+    expect(prIn(b, 'working')).toBe(false);
   });
 
   it('takes this Mac’s primary session of a PR, else the one another machine says is its primary there', () => {

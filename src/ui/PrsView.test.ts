@@ -239,7 +239,7 @@ describe('Fixing and Working', () => {
       lane: lane('/w'),
       sessions: [
         { lane: lane('/w'), session: helper },
-        { lane: lane('/main'), session: bot },
+        { lane: lane('/main'), session: bot, viaHelper: true },
       ],
       places: [],
       primary: null,
@@ -251,7 +251,7 @@ describe('Fixing and Working', () => {
       pr: { ...r.pr, primary: 'bot', takenOver: true },
       sessions: [
         { lane: lane('/w'), session: { ...helper, archived: true } },
-        { lane: lane('/main'), session: bot },
+        { lane: lane('/main'), session: bot, viaHelper: true },
       ],
     };
     expect(prAgentWork(taken)).toBe('fixing');

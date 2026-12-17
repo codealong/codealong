@@ -83,6 +83,16 @@ pub struct PrCard {
     /// the PR none of its status. Missing from Macs before 2026-10-29.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub session_lanes: Vec<String>,
+    /// The sessions listed on it only through a helper of theirs while it's open (the engine's
+    /// `PrSession::via_helper`): the conversation or bot a helper that worked on it reports to, by
+    /// key on the sending device, so it shows the PR here as it does there. Kept out of `sessions`,
+    /// which a Mac from before takes as at work on the PR whenever the session works. Missing from
+    /// Macs before 2026-12-17.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub helper_parents: Vec<String>,
+    /// The worktree each of `helper_parents` is listed under on the sending device, in their order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub helper_parent_lanes: Vec<String>,
     /// Its primary session on the sending device, of `sessions`: the one that device's nudges tell
     /// (the engine's board.rs `pr_primary`). Missing from machines before 2026-10-29.
     #[serde(default, skip_serializing_if = "Option::is_none")]
