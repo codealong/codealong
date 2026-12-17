@@ -66,6 +66,18 @@ from the app: no build, the held bundle quit-moved-opened as any relaunch's, `la
 A relaunch whose commit the held build already has prints `Held already` and builds nothing; one
 that goes ahead removes the held build.
 
+relaunch.sh builds a clean checkout's commit in `<target>/.relaunch`, one folder every relaunch
+builds in, checked out at that commit with node_modules of its own (`scripts/relaunch-folder.sh`);
+a checkout with uncommitted changes is built where it is. rustc throws a crate's incremental cache
+away when it's compiled in another folder than the last time, so while each relaunch built in the
+worktree it ran from, every workspace crate compiled from nothing. On 2026-12-17, at loads of 34 to
+41, cargo took 4 min 9 s that way, and 59 and 69 s at the next two commits in the one folder,
+which compiled only the engine and the app again. Any release build of the workspace from another
+folder throws the cache away for the next relaunch too. The folder is a repository that reads this
+one's objects, not a worktree of it, and it's hidden, so Codealong's scan never shows it as a lane,
+and nobody works in it. The app built there names it as its checkout (`--snapshot --checkout`),
+which only `scripts/engine.sh` asks, of its own debug engine.
+
 Builds go to `codealong-target` next to the main checkout, one directory shared by every
 checkout and worktree (`.cargo/config.toml`); `scripts/target-dir.sh` prints it and has
 worktrees inside the checkout build there too. The workspace's own crates (`codealong`, `codealong-sys`, `codealong-model`, `codealong-github`, `codealong-terminals`, `codealong-engine`, `codealong-peer`,
