@@ -536,4 +536,31 @@ describe('Reply approval box on another device', () => {
     expect(host.querySelector('.ca-approval-plan')?.textContent).toContain('Second message body');
     unmount();
   });
+
+  it('names the remote Mac on a Run in your terminal approval card and sends allow with its key', async () => {
+    const termPending: Pending = {
+      id: 'run-42',
+      label: 'Run in your terminal · `make deploy`',
+      input: 'make deploy',
+      cannot: null,
+      terminal: { app: 'Ghostty', cwd: '~/app' },
+    };
+    engine.answer('session_pending', () => termPending);
+    engine.answer('session_way', () => ({ kind: 'typed', app: 'Ghostty' }));
+    engine.answer('session_answer', () => 'Allowed.');
+    const { host, unmount } = renderReply(waiting({ key: '@mini:codex:codex:01a2097b' }), 'Mac mini');
+    await settle();
+    await settle();
+
+    const box = host.querySelector('.ca-composer.is-approval');
+    expect(box?.querySelector('.ca-approval-head')?.textContent).toContain('Run in Mac mini’s terminal');
+    expect(box?.querySelector('.ca-composer-note')?.textContent).toBe('On Mac mini, in a new Ghostty tab in ~/app, as you, outside any sandbox');
+    const allowBtn = [...(box?.querySelectorAll('.ca-composer-foot button') ?? [])].find((b) => b.textContent?.includes('Allow')) as HTMLButtonElement;
+    expect(allowBtn).toBeDefined();
+    act(() => allowBtn.click());
+    await settle();
+    const call = engine.calls.filter((c) => c.cmd === 'session_answer').at(-1);
+    expect(call?.args).toMatchObject({ key: '@mini:codex:codex:01a2097b', id: 'run-42', answer: 'allow' });
+    unmount();
+  });
 });

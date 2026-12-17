@@ -94,6 +94,9 @@ describe('bangSays', () => {
     // The button's title says the rest.
     expect(bangTitle(session(), 'Ghostty', true, { kind: 'background' })).toBe('Run it in a terminal under the session, as you (⏎): claude is told what it prints once it ends. ⌥-click or ⌥⏎ runs it in claude’s own shell instead, as Claude Code’s ! does');
     expect(bangTitle(session({ harness: 'cursor', account: 'cursor' }), 'Ghostty', false, null)).toBe('Run it in a new Ghostty tab, as you (⏎): cursor is told what it prints once it ends');
+    // For a remote session on a linked Mac, name that Mac instead of guessing its local terminal app.
+    expect(bangSays(session(), 'Ghostty', false, null, 'Mac mini')).toBe('⏎ runs it on Mac mini, as you; claude is told what it prints once it ends.');
+    expect(bangTitle(session(), 'Ghostty', false, null, 'Mac mini')).toBe('Run it on Mac mini, as you (⏎): claude is told what it prints once it ends');
   });
 
   it('says the keys as Linux has them', () => {

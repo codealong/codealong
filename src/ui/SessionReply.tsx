@@ -113,11 +113,11 @@ interface ComposerProps {
   /** What it waits on is questions it asks, which a send declines rather than denies: for the
    *  box's words. */
   asked?: boolean;
-  /** Where a command led by `!` written in the box runs: the folder the session works in, on this
+  /** Where a command led by `!` written in the box runs: the folder the session works in, on its
    *  Mac (RunButton.tsx `runFolder`). It runs in a terminal of yours and the session is told what
    *  it printed (api.ts `runCommand`), or with ⌥⏎ in the session's own shell where its harness
-   *  takes it (`useShellWay`). None for a session on another device, where it goes as any message
-   *  does. */
+   *  takes it (`useShellWay`). None for a session on an older device that doesn't accept remote
+   *  runs, where `!` goes as any message does. */
   runIn?: string;
   /** That terminal is one of Codealong's own under the session, not a new tab of your terminal
    *  app (`[apps] run_in`). */
