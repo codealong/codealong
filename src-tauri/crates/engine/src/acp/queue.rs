@@ -2568,9 +2568,7 @@ done
         let stdin_closed_marker = dir.join("stdin_closed");
         let dead_script = format!("exec 0<&-; : > '{}'; sleep 30", stdin_closed_marker.display());
         let dead_ag = super::super::tests::stand_in(acct, &dead_script, &dir);
-        super::super::tests::wait_until("adapter closed stdin", 5, || stdin_closed_marker.exists());
-        let _ = dead_ag.client.notify("ping", serde_json::json!({}));
-        assert!(!dead_ag.client.is_writable(), "adapter stdin must be marked closed");
+        super::super::tests::wait_until_unwritable(&dead_ag, &stdin_closed_marker);
         assert!(!dead_ag.client.is_closed(), "adapter stdout is still open");
 
         // Replacement adapter spawned by `agent(a)` via `a.acp` handles `initialize`, `session/resume`, and `session/prompt`.
@@ -2850,11 +2848,8 @@ done
             exit_gate.display()
         );
         let dead_ag = super::super::tests::stand_in(acct, &dead_script, &dir);
-        super::super::tests::wait_until("dead adapter closed stdin", 5, || stdin_closed.exists());
-        let _ = dead_ag.client.notify("ping", serde_json::json!({}));
-        super::super::tests::wait_until("dead adapter marked unwritable while stdout open", 5, || {
-            !dead_ag.client.is_writable() && !dead_ag.client.is_closed()
-        });
+        super::super::tests::wait_until_unwritable(&dead_ag, &stdin_closed);
+        assert!(!dead_ag.client.is_closed(), "dead adapter's stdout is still open");
 
         let repl_log = dir.join("repl-exit.log");
         let repl_script = dir.join("repl-acp.sh");
@@ -3136,9 +3131,7 @@ done
         let stdin_closed = dir.join("stdin_closed");
         let dead_script = format!(r#"exec 0<&-; : > '{}'; sleep 30"#, stdin_closed.display());
         let dead_ag = super::super::tests::stand_in(acct, &dead_script, &dir);
-        super::super::tests::wait_until("dead adapter closed stdin", 5, || stdin_closed.exists());
-        let _ = dead_ag.client.notify("ping", serde_json::json!({}));
-        super::super::tests::wait_until("dead adapter marked unwritable", 5, || !dead_ag.client.is_writable());
+        super::super::tests::wait_until_unwritable(&dead_ag, &stdin_closed);
 
         let repl_log = dir.join("after-init.log");
         let repl_script = dir.join("repl-acp.sh");
@@ -3393,9 +3386,7 @@ done
         let old_cmd = super::super::tests::stand_in_sh(&format!("exec 0<&-; : > '{}'; sleep 30", old_closed.display()));
         let old_log = std::fs::OpenOptions::new().write(true).open("/dev/null").unwrap();
         let old_ag = super::super::connect(acct, old_cmd, old_log).unwrap();
-        super::super::tests::wait_until("old adapter closed stdin", 5, || old_closed.exists());
-        let _ = old_ag.client.notify("ping", serde_json::json!({}));
-        super::super::tests::wait_until("old adapter marked unwritable", 5, || !old_ag.client.is_writable());
+        super::super::tests::wait_until_unwritable(&old_ag, &old_closed);
 
         // Replacement adapter is live, writable, and already holds the loaded session.
         let log = dir.join("repl-direct.log");
@@ -3455,9 +3446,7 @@ done
             &format!("exec 0<&-; : > '{}'; while [ ! -f '{}' ]; do sleep 0.02; done", stdin_closed.display(), eof_gate.display()),
             &dir,
         );
-        super::super::tests::wait_until("dead adapter closed stdin", 5, || stdin_closed.exists());
-        let _ = dead_ag.client.notify("ping", serde_json::json!({}));
-        super::super::tests::wait_until("dead adapter marked unwritable", 5, || !dead_ag.client.is_writable());
+        super::super::tests::wait_until_unwritable(&dead_ag, &stdin_closed);
 
         let repl_log = dir.join("repl-after-eof.log");
         let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
