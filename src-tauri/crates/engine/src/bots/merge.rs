@@ -18,7 +18,9 @@
 //! - Nothing else picks it: answering the ask with the merge's choice any other way (the command,
 //!   an agent, another device, a phone that doesn't know a merge) is refused (`refuses_answer`).
 //! - A refusal merges nothing, leaves the ask open and is said in it; it goes to the bot and the
-//!   PR's primary session, as a merge does. One click at a time goes on an ask (`MERGING`), and a
+//!   PR's primary session, as a merge does. An answer from GitHub that isn't sure (`gh` giving up
+//!   waiting, a merge it took without saying the PR merged) is checked against its box again
+//!   (`settled_by`), and what still can't be told is said as that, the note kept for the next look. One click at a time goes on an ask (`MERGING`), and a
 //!   note in the bot's folder (`merging.json`, `Pending`) says one was under way, so a server that
 //!   stopped between GitHub's merge and the answer being kept finds it merged next time
 //!   (`follow_up_in`) rather than trying again; a PR put in a queue is followed the same way until
@@ -401,7 +403,7 @@ impl Came {
         }
     }
 
-    /// What the window that asked says, and the conversation under your answer.
+    /// What the window that asked says.
     fn said(&self, m: &AskMerge) -> String {
         let n = m.number;
         match self {
@@ -448,13 +450,12 @@ pub fn pick_in(support: &Path, board: &Board, hands: &Hands, name: &str, ask: &s
         Decision::Merged { by } => Came::Already { by },
         Decision::Queued => Came::Queued { already: true },
         Decision::Refused(why) => return refused(support, board, hands, &bot, &asked, &m, &why, now),
-        Decision::Go(op) => match (hands.act)(m.number, &b.id, &op) {
-            Ok(_) if m.queue => Came::Queued { already: false },
-            Ok(acted) => Came::Merged { commit: acted.commit },
-            Err(e) => {
-                let why = e.to_string();
-                let why = why.strip_prefix(&format!("Couldn't merge #{}: ", m.number)).or_else(|| why.strip_prefix(&format!("Couldn't queue #{}: ", m.number))).unwrap_or(&why).to_string();
-                return refused(support, board, hands, &bot, &asked, &m, &format!("GitHub refused it: {why}"), now);
+        Decision::Go(op) => match settled_by(hands, &m, (hands.act)(m.number, &b.id, &op)) {
+            Settled::Came(came) => came,
+            Settled::Refused(why) => return refused(support, board, hands, &bot, &asked, &m, &format!("GitHub refused it: {why}"), now),
+            Settled::Unknown(why) => {
+                // The note stays, for the next look to find what GitHub did (`follow_up_in`).
+                return Err(format!("Couldn't tell yet whether GitHub merged #{} ({why}). Codealong looks again within two minutes and tells {} what came of it; the ask stays open meanwhile.", m.number, bot.name));
             }
         },
     };
@@ -471,6 +472,38 @@ pub fn pick_in(support: &Path, board: &Board, hands: &Hands, name: &str, ask: &s
         _ => None,
     };
     Ok(Picked { message: came.said(&m), repo: m.repo.clone(), number: m.number, merged: !queued, queued, commit })
+}
+
+/// What GitHub's answer to the act came to, once it's sure.
+enum Settled {
+    Came(Came),
+    /// GitHub turned it down, in its words: nothing merged.
+    Refused(String),
+    /// What GitHub did can't be told yet: `gh` gave up waiting on it, or it took the merge without
+    /// saying the PR merged, and the box doesn't say either.
+    Unknown(String),
+}
+
+/// What an act's answer (`acted`) came to. A merge GitHub took and said merged is merged, and one
+/// put in the queue is queued. Anything less sure is asked of GitHub's box again: a PR that shows
+/// merged (or queued) is so, whatever came back; one that shows open after GitHub turned it down
+/// is refused; and one that shows open after `gh` gave up waiting, which can be after GitHub took
+/// it, or that couldn't be read, isn't known yet.
+fn settled_by(hands: &Hands, m: &AskMerge, acted: Result<Acted>) -> Settled {
+    let (commit, why) = match acted {
+        Ok(_) if m.queue => return Settled::Came(Came::Queued { already: false }),
+        Ok(a) if a.merged => return Settled::Came(Came::Merged { commit: a.commit }),
+        Ok(a) => (a.commit, None),
+        Err(e) => (None, Some(e.to_string())),
+    };
+    let why = why.map(|w| w.strip_prefix(&format!("Couldn't merge #{}: ", m.number)).or_else(|| w.strip_prefix(&format!("Couldn't queue #{}: ", m.number))).unwrap_or(&w).to_string());
+    match ((hands.read)(&m.repo, m.number), why) {
+        (Ok(b), _) if b.state == "MERGED" => Settled::Came(Came::Merged { commit }),
+        (Ok(b), _) if m.queue && b.queued.is_some() => Settled::Came(Came::Queued { already: false }),
+        // `procs::run`'s words for one it gave up waiting on.
+        (Ok(_), Some(why)) if !why.contains("timed out") => Settled::Refused(why),
+        (_, why) => Settled::Unknown(why.unwrap_or_else(|| "GitHub took it without saying it merged".into())),
+    }
 }
 
 /// A refusal: nothing merged, the ask stays open, and the bot and the PR's primary session are
@@ -503,7 +536,10 @@ fn kept(support: &Path, board: &Board, hands: &Hands, bot: &super::Bot, asked: O
             let _held = super::home::lock(support).map_err(crate::util::words)?;
             let fired = Fired { id: schedules::fired_id(), schedule: bot.id.clone(), at: now, title: "From you".into(), text: prompt, by_hand: true, codealong: false, ..Fired::default() };
             super::post_locked(support, fired).map_err(crate::util::words)?;
-            voice::answered_in(support, &bot.id, a.target_key(), &came.said(m), BTreeMap::from([(question, vec![m.option.clone()])]), now).map_err(crate::util::words)?;
+            // What's kept as yours is a paragraph of what the bot is sent, as `answer_in` keeps its
+            // picks: a bot an agent made is sent it as Codealong's, and its reply is told for yours
+            // by finding it there (voice.rs `holds`).
+            voice::answered_in(support, &bot.id, a.target_key(), &line, BTreeMap::from([(question, vec![m.option.clone()])]), now).map_err(crate::util::words)?;
         }
         None => tell_bot(support, bot, "Merge", &line, true, now),
     }

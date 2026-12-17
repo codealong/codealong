@@ -134,6 +134,22 @@ describe('a bot’s ask that merges a PR', () => {
     expect(button(host)).toBeNull();
   });
 
+  it('reads the box again for an ask about the PR at another head', async () => {
+    engine.answer('merge_box', box('OPEN'));
+    let host = show(asking(19));
+    await settle();
+    expect(button(host)).not.toBeNull();
+    act(() => root?.unmount());
+    // The bot asks again within the minute, at the commit pushed since.
+    const later = '9f8e7d6c5b4a39281706f5e4d3c2b1a098765432';
+    engine.answer('merge_box', box('OPEN', later));
+    host = show(asking(19, { head: later }));
+    await settle();
+    expect(host.querySelector('.ca-botmerge-note')).toBeNull();
+    expect(button(host)?.textContent).toBe('Squash and merge #19');
+    expect(engine.sent('merge_box')).toHaveLength(2);
+  });
+
   it('offers the queue where the base merges through one', async () => {
     engine.answer('merge_box', box('OPEN'));
     const host = show(asking(17, { method: null, queue: true }));
