@@ -35,7 +35,7 @@ export function JoinTeam({ project, change, busy }: Pick<Props, 'project' | 'cha
     <label>Your name<input autoComplete="off" required value={name} onChange={(e) => setName(e.target.value)} /></label>
     <div>
       <label><CheckBox checked={sessions} disabled={busy} onChange={setSessions} />Share project sessions from this Mac</label>
-      <p>Teammates and their agents can see activity and session titles in the current repositories. While you’re online, teammates can also open earlier and future prompts and replies. Text may contain secrets. Members can keep copies. Tool output and personal todos stay private.</p>
+      <p>Teammates and their agents can see activity and session titles in the current repositories. While you’re online, teammates can also open earlier and future prompts and replies, including helpers of shared sessions. Text may contain secrets. Members can keep copies. Tool output and personal todos stay private.</p>
     </div>
     <IncludeComputers checked={include} disabled={busy} onChange={setInclude} />
     {mode === 'join' ? <>
@@ -62,16 +62,17 @@ function Publish({ project, view: v, change, busy }: Props) {
       setOpts({ ...opts, [field]: on });
     }} />{label}</label>;
   }
-  const off = { activity: false, titles: false, todos: false, conversations: false, agentLinks: false };
+  const off = { activity: false, titles: false, todos: false, conversations: false, helpers: false, agentLinks: false };
   return <div className="ca-team-group">
     <h2>Share from this Mac · {v.options.activity ? 'On' : 'Off'}</h2>
     <p>Everyone on this team can see shared work, including future activity in the repositories you approve. Their agents can read shared session activity and any titles you share.</p>
-    {(!opts.activity || !opts.titles || !opts.conversations) && <Button size="sm" disabled={checking || busy}
-      onClick={() => { setPreview(undefined); setOpts({...opts, activity: true, titles: true, conversations: true}); }}>Select all session sharing options</Button>}
+    {(!opts.activity || !opts.titles || !opts.conversations || !opts.helpers) && <Button size="sm" disabled={checking || busy}
+      onClick={() => { setPreview(undefined); setOpts({...opts, activity: true, titles: true, conversations: true, helpers: true}); }}>Select all session sharing options</Button>}
     {option('activity', 'Repositories, branches, PR checks and session status')}
     {opts.activity && <>
       {option('titles', 'Session titles')}
       {option('conversations', 'Prompt and agent text, including earlier turns')}
+      {option('helpers', 'Include helpers started by shared sessions')}
       {option('todos', 'Project todo titles and completion, including unlinked todos')}
       {option('agentLinks', 'Let agents on this Mac send links to shared sessions')}
       {opts.agentLinks && <p>Agents can send a direct message with a link to an existing session on this team. They can’t change access or include files.</p>}

@@ -23,6 +23,7 @@
   }
   add('Kestrel','laptop','sam','Sam','kestrel/mobile','onboarding','Review account setup','working',1);
   add('Northwind','maya','maya','Maya','northwind/shop','billing','Verify invoice totals','idle',9);
+  feeds[0].worktrees[0].sessions.push({id:'helper', parent:'s', title:'Check sign-in on mobile', status:'working', at:now, conversation:true});
   var real = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {
     var value = real(cmd, args, options);

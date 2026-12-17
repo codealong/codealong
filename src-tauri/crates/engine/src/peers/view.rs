@@ -271,7 +271,7 @@ impl Inner {
             address: st.listening.clone(),
             iroh: st.iroh.clone(),
             remote_control: st.cfg.remote_control,
-            error: st.error.clone().or_else(|| st.tailnet_error.clone()),
+            error: st.error.clone().or_else(|| st.personal.error.clone()).or_else(|| st.tailnet_error.clone()),
             load: None,
         };
         let view_of = |l: &Linked| {

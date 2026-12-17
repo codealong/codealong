@@ -43,6 +43,7 @@
   view.messages.at(-1).post.reply = 'question';
   message('update', 'one', general, 'The invoice change is ready to review.', null);
   view.unread = ['private', 'answer'];
+  view.active[1].presence.looking = topic;
   window.teamFixture = view;
   mockInvoke({
     team_preview: function () { return {scope: 'approved', feed: view.active[0].feed}; },

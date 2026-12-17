@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ago } from '../format';
 import type { useTeamSessions } from '../useTeamSessions';
 import { useOpenTeamSession } from './ProjectTeam';
-import { Button, Icon, Row, SectionHeader, STATUS_WORD, StatusGlyph } from './primitives';
+import { Button, cx, Icon, Row, SectionHeader, STATUS_WORD, StatusGlyph } from './primitives';
 
 type Team = ReturnType<typeof useTeamSessions>;
 
@@ -29,20 +29,22 @@ export function TeammateRows({team, now}: {team: Team; now: number}) {
   const [more, setMore] = useState(false);
   const [folded, setFolded] = useState(false);
   const {rows, mine} = team;
-  const limit = 5;
+  let limit = 5;
+  while (rows[limit]?.depth) limit++;
   if (!rows.length || !open) return null;
   return <>
     <SectionHeader icon="users" label="Teammates" count={rows.length} folded={folded} onToggle={() => setFolded(!folded)} />
-    {!folded && (mine && !more ? rows.slice(0, limit) : rows).map(({key, publisher, lane, session}) => {
+    {!folded && (mine && !more ? rows.slice(0, limit) : rows).map(({key, publisher, lane, session, depth}) => {
       const {room, owner, name, project, offline} = publisher;
       const title = session.title || 'Shared session';
-      return <Row className="ca-lane ca-shared-row" key={key} label={name + ' · ' + title}>
+      return <Row className={cx("ca-lane ca-shared-row", depth > 0 && "is-helper", depth > 1 && "is-grandchild")} key={key} label={name + ' · ' + title}>
         <button type="button" title="Open read-only session and discussion"
           onClick={() => open({project, room, to: {kind: 'session', owner, id: session.id}})}>
+          {session.parent && <Icon name="subtask" size={14} />}
           <StatusGlyph status={session.status} size={15} title={STATUS_WORD[session.status]} />
           <span className="ca-shared-text">
             <span className="ca-lane-line1"><strong>{name}</strong> · {title}</span>
-            <span className="ca-lane-sub">{[project, lane.repo, lane.branch].filter(Boolean).join(' · ')}</span>
+            <span className="ca-lane-sub">{[session.parent && 'Helper', project, lane.repo, lane.branch].filter(Boolean).join(' · ')}</span>
           </span>
           <span>{offline ? 'Offline' : STATUS_WORD[session.status]} · {ago(session.at, now)}</span>
           <Icon name="chevron-right" size={14} />

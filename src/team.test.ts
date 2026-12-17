@@ -13,6 +13,24 @@ function checkout(member: string, repo = 'example/web'): TeamActivity {
 }
 
 describe('project identity', () => {
+  it('does not collapse separate assignments because another project linked the two computers', () => {
+    const a = view(), b = view();
+    a.room = 'a'; b.room = 'b';
+    a.identity = {owners: {c: 'b'}, requests: [], requesting: null, verified: {b: 'one', c: 'one'}};
+    b.identity = {owners: {}, requests: [], requesting: null, verified: {b: 'two', c: 'three'}};
+    a.todoPeople = {b: 'one'}; b.todoPeople = {b: 'two', c: 'three'};
+    const groups = planningPeople([{view: a, project: 'A'}, {view: b, project: 'B'}]);
+    expect([...groups.values()].map((g) => g.assignees.get('b'))).toEqual(['two', 'three']);
+  });
+  it('keeps the assignee when different verified computers represent one person', () => {
+    const a = view(), b = view();
+    a.room = 'a'; b.room = 'b';
+    a.identity = {owners: {c: 'b'}, requests: [], requesting: null, verified: {b: 'one', c: 'one'}};
+    b.identity = {owners: {b: 'c'}, requests: [], requesting: null, verified: {b: 'two', c: 'two'}};
+    a.todoPeople = {b: 'one'}; b.todoPeople = {c: 'two'};
+    const groups = planningPeople([{view: a, project: 'A'}, {view: b, project: 'B'}]);
+    expect([...groups.values()].map((g) => [...g.assignees])).toEqual([[['a', 'one'], ['b', 'two']]]);
+  });
   it('follows returning members for mentions and old posts but pins each new private audience', () => {
     const v = view();
     v.identity = {owners: {c: 'b'}, requesting: null, requests: [], former: {gone: 'Former'},
@@ -54,7 +72,7 @@ function view(): TeamView {
     members: ['a', 'b', 'c'].map((id) => ({id, name: id.toUpperCase(), comment: id === 'b'})),
     channels: ['general'], active: [checkout('b'), checkout('a'), checkout('c', 'example/api')],
     messages: [], queued: [], unread: [], localKeys: { session: 'local' },
-    options: {activity: true, titles: true, conversations: false, todos: false, agentLinks: false}, error: null,
+    options: {activity: true, titles: true, conversations: false, todos: false, helpers: false, agentLinks: false}, error: null,
   };
 }
 

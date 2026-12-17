@@ -9,6 +9,18 @@ function feed(room: string, owner: string, person: string, at: number): TeamSess
 }
 const feeds = [feed('A', 'sam', 'sam', 3), feed('A', 'mini', 'sam', 4), feed('B', 'sam', 'sam', 8), feed('A', 'pat', 'pat', 6)];
 describe('people on Sessions', () => {
+  it('nests a recent chain only under its publisher and keeps isolated matches and cycles visible', () => {
+    const a = feed('A', 'laptop', 'sam', 1);
+    const lane = a.worktrees[0];
+    const base = lane.sessions[0];
+    lane.sessions.push({...base, id: 'child', parent: 's', at: 2}, {...base, id: 'leaf', parent: 'child', title: 'Deep', at: 9},
+      {...base, id: 'cycle', parent: 'cycle', at: 5});
+    const list = (query = '') => teamSessionList([feeds[1], a], [], query, 0, [], false).rows;
+    expect(list().map((r) => [r.publisher.owner, r.session.id, r.depth])).toEqual([
+      ['laptop', 's', 0], ['laptop', 'child', 1], ['laptop', 'leaf', 2], ['mini', 's', 0], ['laptop', 'cycle', 0],
+    ]);
+    expect(list('deep').map((r) => [r.session.id, r.depth])).toEqual([['leaf', 0]]);
+  });
   it('defaults to all people and prefers a recent session once per publisher and room', () => {
     const all = teamSessionList(feeds, [], '', 0, [], false);
     expect(all.mine).toBe(true);

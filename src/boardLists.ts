@@ -996,6 +996,7 @@ export function deviceCountsOf(lanes: Lane[], devices: { short: string }[], coun
 // Retain the publishing endpoint, even when several belong to one person.
 export interface TeammateSession {
   key: string;
+  depth: number;
   publisher: TeamSessions;
   lane: SharedWorktree;
   session: SharedSession;
@@ -1006,6 +1007,42 @@ function sharedFilter({ session, lane: {pr} }: TeammateSession, f: Filter) {
   if (f === 'merged') return pr?.state === 'merged';
   if (f === 'work') return !!pr && pr.state !== 'closed' && pr.state !== 'merged' && (pr.failed > 0 || pr.state === 'changes');
   return (AGENT_BAY[session.status] ?? 'idle') === f;
+}
+
+// A parent id is meaningful only inside one publisher's feed. Decide which
+// rows match first. Search must still find a helper whose parent is hidden.
+// Walk iteratively so a malformed cycle cannot hang the list.
+function nestSessions(found: Map<string, TeammateSession>) {
+  const newest = [...found.values()].sort((a, b) => b.session.at - a.session.at || a.key.localeCompare(b.key));
+  const children = new Map<string, TeammateSession[]>();
+  const roots: TeammateSession[] = [];
+  const linked = new Set<string>();
+  for (const row of newest) {
+    let current = row;
+    while (!linked.has(current.key)) {
+      linked.add(current.key);
+      const {publisher, session} = current;
+      const parent = session.parent && found.get(JSON.stringify([publisher.room, publisher.owner, session.parent]));
+      if (!parent) { roots.push(current); break; }
+      if (!children.has(parent.key)) children.set(parent.key, []);
+      children.get(parent.key)!.push(current);
+      current = parent;
+    }
+  }
+  const rows: TeammateSession[] = [];
+  const seen = new Set<string>();
+  // Unreachable cycles fall back to individual rows.
+  const stack = roots.reverse();
+  while (stack.length) {
+    const row = stack.pop()!;
+    rows.push(row);
+    seen.add(row.key);
+    for (const child of children.get(row.key)?.reverse() ?? []) {
+      child.depth = row.depth + 1;
+      stack.push(child);
+    }
+  }
+  return rows.concat(newest.filter((row) => !seen.has(row.key)));
 }
 
 export function teamSessionList(feeds: TeamSessions[], chosen: string[], query: string, cutoff: number, filters: readonly Filter[], personalOnly: boolean) {
@@ -1020,14 +1057,14 @@ export function teamSessionList(feeds: TeamSessions[], chosen: string[], query: 
       for (const session of lane.sessions) {
         if (session.at < cutoff) continue;
         const key = JSON.stringify([room, owner, session.id]);
-        const row = {key, publisher, lane, session};
+        const row = {key, publisher, lane, session, depth: 0};
         if (filters.length && !filters.some((f) => sharedFilter(row, f))) continue;
         if (query && !described([name, project, lane.repo, lane.branch ?? '', lane.pr ? '#' + lane.pr.number : '', session.title ?? ''], query)) continue;
         if (!found.has(key)) found.set(key, row);
       }
     }
   }
-  return {mine, picked, people, rows: [...found.values()].sort((a, b) => b.session.at - a.session.at || a.key.localeCompare(b.key))};
+  return {mine, picked, people, rows: nestSessions(found)};
 }
 
 export function toggleSessionPerson(picked: string[], id: string) {

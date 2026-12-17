@@ -2401,7 +2401,7 @@ port: number,
  * a first choice is strained; `never` never runs them locally while still letting linked
  * machines review the PRs its sessions open.
  */
-automations: Rank, };
+automations: Rank, sync_todos?: boolean, };
 
 export type DevicesView = { enabled: boolean, me: MeView, 
 /**
@@ -4827,7 +4827,7 @@ icon?: string | null, };
 
 export type ProjectThere = { name: string, repos: Array<string>, };
 
-export type PublishOptions = { activity: boolean, titles: boolean, conversations: boolean, todos: boolean, agentLinks: boolean, };
+export type PublishOptions = { activity: boolean, titles: boolean, conversations: boolean, helpers: boolean, todos: boolean, agentLinks: boolean, };
 
 export type PullRequestsCfg = { 
 /**
@@ -6690,7 +6690,7 @@ export type SharedPage = { turns: Array<SharedTurn>, before: number | null, };
 
 export type SharedPull = { number: number, state: PrState, passed: number, failed: number, pending: number, };
 
-export type SharedSession = { id: string, title: string | null, status: Status, at: number, conversation: boolean, };
+export type SharedSession = { id: string, title: string | null, status: Status, at: number, parent?: string, conversation: boolean, };
 
 export type SharedTask = { id: string, title: string, done: boolean, };
 
@@ -7496,7 +7496,7 @@ export type TeamSessions = { project: string, room: string, owner: string, perso
 
 export type TeamTodo = { id: string, title: string, description: string, status: TeamTodoStatus, assignee: string | null, author: string, at: number, versions: { [key in string]: string }, activity: Array<TeamTodoEvent>, };
 
-export type TeamTodoEdit = { "kind": "create", title: string, } | { "kind": "rename", after: string, title: string, } | { "kind": "describe", after: string, description: string, } | { "kind": "status", after: string, status: TeamTodoStatus, } | { "kind": "assign", after: string, assignee: string | null, };
+export type TeamTodoEdit = { "kind": "create", title: string, assignee?: string, } | { "kind": "rename", after: string, title: string, } | { "kind": "describe", after: string, description: string, } | { "kind": "status", after: string, status: TeamTodoStatus, } | { "kind": "assign", after: string, assignee: string | null, };
 
 export type TeamTodoEvent = { author: string, at: number, action: string, };
 
@@ -7719,7 +7719,7 @@ archivedAt?: number | null,
  * Out of what waits on you (the notch's queue, barfeed.rs) until then, epoch milliseconds,
  * as a snoozed session is. Its due date stays as it is. Left out when it isn't snoozed.
  */
-snoozedUntil?: number | null, };
+snoozedUntil?: number | null, privateCopy?: boolean, };
 
 export type TodoHint = { p: number, why: string, };
 

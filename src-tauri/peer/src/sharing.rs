@@ -40,6 +40,10 @@ pub struct SharedSession {
     pub title: Option<String>,
     pub status: Status,
     pub at: i64,
+    // Both ids belong to the same publisher. Never a local session key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub parent: Option<String>,
     pub conversation: bool,
 }
 

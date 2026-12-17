@@ -14,6 +14,7 @@ pub(super) fn on_links(st: &mut State, linked: Vec<Linked>) {
         st.boards += 1;
     }
     st.linked = linked;
+    personal::links(st);
     dashboards::invalidate(st);
 }
 
@@ -111,7 +112,19 @@ fn available<'a>(st: &'a State, source: &str, to: &str) -> Option<(&'a Checkpoin
     Some((p, &c.replica))
 }
 
-pub(super) fn connected(st: &State, key: &str) {
+// Re-evaluate every subscription when the other side reports its link
+// state. A final packet on an old connection cannot subscribe its successor.
+pub(super) fn standing(st: &mut State, key: &str, serial: u64, linked: bool) {
+    let Some(c) = st.conns.get_mut(key).filter(|c| c.serial == serial) else { return };
+    c.linked_there = linked;
+    c.heard = true;
+    personal::subscribe(st, key);
+    dashboards::subscribe(st, key);
+    if Inner::is_linked(st, key) {
+        st.boards += 1;
+        st.board_at = None;
+    }
+    st.view_dirty = true;
     if !capable(st, key) { return; }
     for origin in st.replicas.keys() {
         offer(st, origin, key);

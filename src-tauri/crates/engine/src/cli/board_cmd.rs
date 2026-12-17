@@ -1178,7 +1178,7 @@ mod tests {
 
     #[test]
     fn a_rule_from_json_has_only_a_rules_parts_and_names_labels_either_way() {
-        let store = TodoStore { todos: vec![], labels: vec![Label { id: "l-1".into(), name: "Release".into(), color: "blue".into() }] };
+        let store = TodoStore { todos: vec![], labels: vec![Label { id: "l-1".into(), name: "Release".into(), color: "blue".into() }], ..Default::default() };
         let rule = spec_rule(&store, &json!({ "labels": ["release", "l-1"], "stages": ["done"] })).unwrap();
         assert_eq!(rule.labels, ["l-1", "l-1"]);
         assert_eq!(rule.stages, [boards::Stage::Done]);

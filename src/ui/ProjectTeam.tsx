@@ -11,8 +11,8 @@ import { useLatest } from '../latest';
 import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { ALL_PROJECTS } from '../quick';
 import type { TeamChange, TeamTopic, TeamView } from '../types';
-import { canPost, mine, online, people, person, personId, pending, topicKey, topicLabel, unreadFor, workOf, type TeamList, type InboxFilter, type OpenTeam } from '../team';
-import { Button, Dialog, Icon, NavItem, Row, Seg, STATUS_WORD } from './primitives';
+import { canPost, mine, online, people, person, personId, pending, topicKey, unreadFor, workOf, type TeamList, type InboxFilter, type OpenTeam } from '../team';
+import { Button, Dialog, Icon, NavItem, Row, Seg } from './primitives';
 import { JoinTeam, TeamMembers } from './TeamMembers';
 import { TeamContent, TeamPicker, type Picker } from './TeamInbox';
 import { useTeamFeeds, type Place } from '../useTeamFeeds';
@@ -47,6 +47,7 @@ interface Context {
   watch: (p?: string) => void;
   browse: (list: TeamList) => void;
   manage: (p: string, tab?: Tab) => void;
+  pulls: () => void;
   setup: () => void;
   available: boolean;
 }
@@ -67,6 +68,12 @@ export function TodoScope({shared = false}: {shared?: boolean}) {
   };
   return <Seg className="ca-todo-scope" label="Todo list" options={[{id: 'personal', label: 'Personal'}, {id: 'team', label: 'Team'}]}
     value={shared ? 'team' : 'personal'} onPick={switchTodos} />;
+}
+
+export function TeamPullsButton() {
+  const ctx = useContext(Team);
+  if (!ctx || !(ctx.all ? ctx.joined : ctx.rooms.length)) return null;
+  return <Button size="sm" variant="ghost" icon="users" onClick={ctx.pulls}>Team PRs</Button>;
 }
 
 export function TeamSettingsButton({project}: {project: string}) {
@@ -167,6 +174,7 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   const names = projects.map((p) => p.name).filter((n) => n && n !== ALL_PROJECTS && n !== 'Elsewhere');
   const [overlay, setOverlay] = useState<Overlay>();
   const [settings, setSettings] = useState<Settings>();
+  const [pulls, setPulls] = useState(false);
   const [adding, setAdding] = useState(false);
   const [list, setList] = useState<TeamList>('inbox');
   // undefined opens the default channel in a single project. null is an explicit return to the list.
@@ -176,14 +184,16 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   const [saved, setSaved] = useState(new Map<string, string[]>());
   const [drafts] = useState(() => new TeamDrafts());
   const scroll = useRef(0);
-  const covered = !!settings || !!overlay || adding;
-  const feeds = useTeamFeeds(scope, names, shown, chosen, settings?.project, covered);
+  const covered = !!settings || !!overlay || adding || pulls;
+  const readTeams = shown || pulls;
+  const feeds = useTeamFeeds(scope, names, readTeams, chosen, settings?.project, covered);
   const selected = all ? feeds.joined : names.filter((p) => p === scope);
   const [errors, setErrors] = useState(new Map<string, string>());
   const clear = () => {
     setErrors((m) => m.size ? new Map() : m);
     setOverlay(undefined);
     setSettings(undefined);
+    setPulls(false);
     setAdding(false);
   };
   useEffect(() => {
@@ -241,7 +251,7 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   }
 
   const rooms = selected.flatMap((p) => {
-    if (all && !shown && p !== feeds.session) return [];
+    if (all && !readTeams && p !== feeds.session) return [];
     const v = feeds.feeds.get(p)?.view;
     return v && !v.waiting ? [roomFor(p, v)] : [];
   });
@@ -262,17 +272,18 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
     if (view === null) return <JoinTeam key={project} {...{project, busy, change}} />;
     return entry?.error ? null : <p>Loading…</p>;
   }
-  const page = <TeamContent {...{all, rooms, current, list, filter, setFilter, mask, setMask, scroll}}
-    loading={all && !feeds.index.error && (!feeds.index.counts || selected.some((p) => !feeds.feeds.has(p)))}
-    errors={[feeds.index.error, ...selected.map((p) => error(p) && p + ' · ' + error(p))].filter(Boolean)}
+  const loading = feeds.loading;
+  const problems = [feeds.index.error, ...selected.map((p) => error(p) && p + ' · ' + error(p))].filter(Boolean);
+  const page = <TeamContent {...{all, rooms, current, list, filter, setFilter, mask, setMask, scroll, loading}} errors={problems}
     waiting={selected.filter((p) => feeds.feeds.get(p)?.view?.waiting)} manage={manage}
     setup={all ? null : setup(scope)} pick={pick} add={() => setAdding(true)} available={available.length > 0} />;
   const picked = rooms.filter((r) => overlay?.rooms.includes(r.view.room));
   return <Team.Provider value={{all, rooms, current, list, badge, page, watch: feeds.watchSession, browse, manage,
-    joined: selected.length, show, personal,
+    joined: selected.length, show, personal, pulls: () => setPulls(true),
     openSession: (place) => { clear(); feeds.stopTyping(); setPlace(place); show(); },
     available: available.length > 0, setup: () => setAdding(true)}}>
     {children}
+    {pulls && <TeamPulls rooms={rooms} loading={loading} error={problems.join(' · ')} close={clear} />}
     {shown && overlay && picked.length > 0 && <TeamPicker {...overlay} rooms={picked} error={error(picked[0].project)} close={clear} />}
     {adding && <Dialog lifted foot={null} title="Start or join a team" onClose={clear} className="ca-team ca-team-picker">
       <p>Choose a project.</p>
@@ -342,7 +353,6 @@ export function TeamNav() {
     {item('threads', 'Threads', 'message')}
     {item('todos', 'Todos', 'list-check')}
     {item('planning', 'Planning', 'chart-bar')}
-    {item('work', 'Shared work', 'stack')}
     {all && <div className="ca-label ca-side-label ca-team-label">Project teams
       {ctx.available && <Button variant="ghost" size="sm" icon="plus" title="Start or join a team" aria-label="Start or join a team" onClick={ctx.setup} />}
     </div>}
@@ -381,54 +391,27 @@ function TeamGroup({room, active, all, first}: {room: RoomProps; active: boolean
   </>;
 }
 
-export function Work({view: v, open, settings, search}: Pick<RoomProps, 'view' | 'open' | 'settings'> & { search?: string }) {
-  const [selection, setOwner] = useState('');
-  const owner = search === undefined && v.members.some((m) => m.id === selection) ? personId(v, selection) : '';
-  const [local, setQuery] = useState('');
-  const query = search ?? local;
-  const { repositories, pulls, tasks } = workOf(v, owner, query);
-  const by = (id: string) => person(v, id) + (v.cached?.some((a) => a.member === id) ? ' · Offline' : '');
-  const count = unreadFor(v);
-  return <section className="ca-team-page">
-    {search === undefined && <div className="ca-team-line">
-      <select aria-label="Filter by member" value={owner} onChange={(e) => setOwner(e.target.value)}>
-        <option value="">Everyone</option>
-        {people(v).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-      </select>
-      <input type="search" placeholder="Find work" value={query} onChange={(e) => setQuery(e.target.value)} />
-    </div>}
-    {v.active.filter((a) => !mine(v, a.member) && a.presence.looking && a.presence.looking.kind !== 'direct').map((a) =>
-      <div key={a.member} className="ca-team-line">{person(v, a.member)} is viewing {topicLabel(v, a.presence.looking!)}
-        <Button size="sm" onClick={() => open(a.presence.looking!)}>Follow</Button></div>)}
-    {!v.options.activity && <div className="ca-team-callout">Your activity is private. <Button size="sm" onClick={() => settings('sharing')}>Choose what to share</Button></div>}
-    {!repositories.size && !tasks.length && <p>{query ? 'No matches.' : v.replicated ? 'No shared work yet.' : 'No work shared by online members yet.'}</p>}
-    {Array.from(repositories, ([repo, rows]) => {
-      const first = rows[0].owner;
-      const sameOwner = rows.every((r) => r.owner === first);
-      const author = (id: string) => <span className="ca-team-author"><Face view={v} id={id} />{by(id)}</span>;
-      return <section key={repo} className="ca-team-repository">
-        <header><Icon name="folder" size={16} /><h3>{repo}</h3>{sameOwner && author(first)}</header>
-        {rows.map(({owner, tree: w}) => <div className="ca-team-branch" key={owner + ':' + w.id}>
-          <div className="ca-team-branch-name"><Icon name="branch" size={14} />
-            <span>{w.branch || 'Detached'}</span>{!sameOwner && author(owner)}
-          </div>
-          {!!w.sessions.length && <div>{w.sessions.map((s) => {
-            const t: TeamTopic = { kind: 'session', owner, id: s.id };
-            return <Row className="ca-team-row" key={s.id}>
-              <Button variant="ghost" size="sm" icon="message-circle" onClick={() => open(t)}>{s.title || 'Session ' + s.id.slice(0, 6)}</Button>
-              {count(t) > 0 && <strong>{count(t)} new</strong>}<span>{STATUS_WORD[s.status]}</span>
-            </Row>;
-          })}</div>}
-        </div>)}
-      </section>;
-    })}
-    {pulls.size > 0 && <h3>Pull requests</h3>}
-    {Array.from(pulls, ([key, { repo, pr, owners }]) =>
-      <Row key={key} className="ca-team-row"><Button size="sm" variant="ghost" onClick={() => open({ kind: 'pull', repo, number: pr.number })}>
-        {repo} #{pr.number} · {pr.state}</Button><span>{pr.passed} passed · {pr.failed} failed · {pr.pending} pending</span>
-        {owners.map((o) => person(v, o) + (online(v, o) ? '' : ' · Offline')).join(', ')}</Row>)}
-    {tasks.length > 0 && <h3>Personal todos · Read only</h3>}
-    {tasks.map(({ owner, task }) => <Row className="ca-team-row" key={owner + task.id}>
-      {task.done ? 'Done' : 'Open'} · {task.title}<span>{by(owner)}</span></Row>)}
-  </section>;
+// Some shared PRs have no corresponding session or local checkout.
+function TeamPulls({rooms, loading, error, close}: {rooms: RoomProps[]; loading: boolean; error: string; close: () => void}) {
+  const [query, setQuery] = useState('');
+  const groups = rooms.flatMap(({project, view, open}) => {
+    const match = project.toLowerCase().includes(query.trim().toLowerCase());
+    const {pulls} = workOf(view, '', match ? '' : query);
+    return pulls.size ? [<section key={view.room}>
+      <ProjectTag project={project} />
+      {Array.from(pulls, ([key, {repo, pr, owners}]) =>
+        <Row key={key} className="ca-team-row">
+          <Button size="sm" variant="ghost" onClick={() => open({kind: 'pull', repo, number: pr.number})}>
+            {repo} #{pr.number} · {pr.state}</Button>
+          <span>{pr.passed} passed · {pr.failed} failed · {pr.pending} pending</span>
+          {owners.map((o) => person(view, o) + (online(view, o) ? '' : ' · Offline')).join(', ')}
+        </Row>)}
+    </section>] : [];
+  });
+  return <Dialog lifted foot={null} title="Team PRs" onClose={close} className="ca-team ca-team-picker">
+    <input autoFocus type="search" aria-label="Find team PRs" placeholder="Find by project, repo, PR or person" value={query} onChange={(e) => setQuery(e.target.value)} />
+    {error && <p role="alert">{error}</p>}
+    {groups}
+    {loading ? <p>Loading…</p> : !groups.length && <p>{query ? 'No matching PRs.' : 'No shared PRs yet.'}</p>}
+  </Dialog>;
 }

@@ -31,6 +31,8 @@ pub struct PublishOptions {
     pub activity: bool,
     pub titles: bool,
     pub conversations: bool,
+    #[serde(default)]
+    pub helpers: bool,
     pub todos: bool,
     // Local permission only. Never inherited by a newly linked computer.
     #[serde(default, rename = "agentLinks")]
@@ -80,7 +82,7 @@ impl Publication {
     }
 
     fn sessions(&self, cfg: &Config, board: &Board) -> Result<Self> {
-        self.preview(cfg, board, PublishOptions { activity: true, titles: true, conversations: true, ..Default::default() })
+        self.preview(cfg, board, PublishOptions { activity: true, titles: true, conversations: true, helpers: true, ..Default::default() })
     }
 
     pub fn preview(&self, cfg: &Config, board: &Board, options: PublishOptions) -> Result<Self> {
@@ -121,16 +123,18 @@ impl Publication {
                 outside.extend(lane.sessions.iter().map(|s| &s.key));
             }
         }
+        let allowed = self.shared_sessions(cfg, board, &outside);
         for lane in board.lanes.iter().filter(|l| inside.contains(&l.id)) {
             let mut sessions = Vec::new();
             for s in &lane.sessions {
-                if outside.contains(&s.key) || !self.share_session(cfg, board, s) {
+                if !allowed.contains(s.key.as_str()) {
                     continue;
                 }
                 let id = self.id("session", &s.key);
                 out.keys.insert(id.clone(), s.key.clone());
                 sessions.push(SharedSession {
                     id, status: s.status, at: s.last_activity, title: self.options.titles.then(|| crate::util::clip(&s.title, 180)),
+                    parent: s.helper.as_ref().and_then(|h| h.parent.as_ref()).map(|k| self.id("session", k)),
                     conversation: self.options.conversations,
                 });
             }
@@ -147,15 +151,37 @@ impl Publication {
         if self.options.todos {
             let visible: BTreeSet<_> = out.keys.values().collect();
             out.feed.todos = board.todos.iter().filter(|t| {
-                t.project == self.project && t.archived_at.is_none() && t.worktrees.iter().all(|id| inside.contains(id))
+                !t.private_copy && t.project == self.project && t.archived_at.is_none() && t.worktrees.iter().all(|id| inside.contains(id))
                     && t.sessions.iter().all(|k| visible.contains(k)) && t.primary.as_ref().is_none_or(|p| visible.contains(&p.session))
             }).map(|t| SharedTask { id: self.id("todo", &t.id), title: crate::util::clip(&t.title, 180), done: t.done_at.is_some() }).collect();
         }
         out
     }
 
+    // Only a helper explicitly started by a published session may join it.
+    // Walk outwards from eligible roots so a hidden ancestor, orphan or cycle
+    // cannot confer access, regardless of lane order.
+    fn shared_sessions<'a>(&self, cfg: &Config, board: &'a Board, outside: &BTreeSet<&String>) -> BTreeSet<&'a str> {
+        let mut children = BTreeMap::<&str, Vec<&str>>::new();
+        let mut ready = Vec::new();
+        for s in board.lanes.iter().filter(|l| self.includes(l)).flat_map(|l| &l.sessions) {
+            if outside.contains(&s.key) || !self.share_session(cfg, board, s) { continue; }
+            match (&s.origin, s.helper.as_ref().and_then(|h| h.parent.as_deref())) {
+                (None, None) => ready.push(s.key.as_str()),
+                (Some(origin), Some(parent)) if self.options.helpers && origin.how == crate::model::OriginHow::Started && origin.key == parent =>
+                    children.entry(parent).or_default().push(&s.key),
+                _ => {}
+            }
+        }
+        let mut allowed = BTreeSet::new();
+        while let Some(key) = ready.pop() {
+            if allowed.insert(key) { ready.extend(children.remove(key).unwrap_or_default()); }
+        }
+        allowed
+    }
+
     fn share_session(&self, cfg: &Config, board: &Board, s: &Session) -> bool {
-        if s.archived || s.origin.is_some() || s.visitor.is_some() || s.bot.is_some() || s.orchestrator.is_some()
+        if s.archived || s.visitor.is_some() || s.bot.is_some() || s.orchestrator.is_some()
             || !s.watched.is_empty() || boundary::group_of(cfg, &s.account).is_some() || crate::board::started_as_orchestrator(s) {
             return false;
         }
@@ -205,6 +231,66 @@ mod tests {
         let b = Board { project_rules: cfg.projects.clone(), lanes: vec![l], ..Board::default() };
         let p = Publication::new("P").preview(&cfg, &b, PublishOptions { activity: true, ..Default::default() }).unwrap();
         (cfg, b, p)
+    }
+
+    #[test]
+    fn private_copies_never_turn_into_unlinked_team_summaries() {
+        let (cfg, mut b, mut p) = example();
+        p.options.todos = true;
+        let mut t = Todo { id: "t1".into(), title: "Private".into(), project: "P".into(), ..Default::default() };
+        b.todos.push(t.clone());
+        t.private_copy = true;
+        t.id = "t2".into();
+        b.todos.push(t);
+        assert_eq!(p.project_view(&cfg, &b).feed.todos.len(), 1);
+    }
+
+    #[test]
+    fn helpers_require_consent_and_a_complete_chain_of_eligible_parents() {
+        use crate::model::{Helper, SessionOrigin, OriginHow};
+        let (cfg, mut b, mut p) = example();
+        let child = |id: &str, parent: &str| {
+            let mut s = session(id);
+            s.origin = Some(SessionOrigin { key: parent.into(), how: OriginHow::Started });
+            s.helper = Some(Helper { parent: Some(parent.into()), ..Default::default() });
+            s
+        };
+        let mut fork = child("fork", "private-key");
+        fork.origin.as_mut().unwrap().how = OriginHow::Fork;
+        let mut moved = child("moved", "private-key");
+        moved.cwd = "/other".into();
+        b.lanes[0].sessions.extend([child("grandchild", "child"), child("child", "private-key"),
+            child("orphan", "gone"), child("loop", "loop"), fork, moved, child("nested", "moved")]);
+        assert_eq!(p.project_view(&cfg, &b).keys.len(), 1);
+        p.options.helpers = true;
+        let feed = p.project_view(&cfg, &b).feed;
+        let sessions = &feed.worktrees[0].sessions;
+        assert_eq!(sessions.len(), 3);
+        assert_eq!(sessions[1].parent.as_ref(), Some(&sessions[2].id));
+        assert_eq!(sessions[2].parent.as_ref(), Some(&sessions[0].id));
+        assert!(!serde_json::to_string(&feed).unwrap().contains("private-key"));
+        let secret = iroh::SecretKey::generate();
+        let me = peerproto::key_hex(&secret.public());
+        let mut room = team::Room::create("P", &me, "Alex").unwrap();
+        room.history = Some(Default::default());
+        room.issue(&secret).unwrap();
+        let mut history = room.history.unwrap();
+        let mut peer = history.clone();
+        history.publish(&room.id, &secret, feed.clone()).unwrap();
+        let signed = history.feeds[&me].clone();
+        let mut bad = signed.clone();
+        bad.feed.worktrees[0].sessions[1].parent = Some("wrong".into());
+        assert!(peer.accept_activity(&room.id, bad).is_err());
+        let mut flat = signed.clone();
+        flat.helpers = None;
+        assert!(peer.accept_activity(&room.id, flat.clone()).is_err());
+        for s in &mut flat.feed.worktrees[0].sessions { s.parent = None; }
+        assert!(peer.accept_activity(&room.id, flat.clone()).unwrap());
+        assert!(peer.accept_activity(&room.id, signed).unwrap());
+        assert!(!peer.accept_activity(&room.id, flat).unwrap());
+        b.lanes[0].sessions[0].archived = true;
+        assert!(p.project_view(&cfg, &b).keys.is_empty());
+        assert!(p.conversation(&cfg, &b, &sessions[1].id, None).is_err());
     }
 
     #[test]

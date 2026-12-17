@@ -30,6 +30,7 @@
       item('seven','Test the sign-in screen','todo','old-grant',48)
     ]),
   };
+  rooms.Kestrel.active.push({member:'b', presence:{looking:null,typing:false}, feed:{worktrees:[], todos:[{id:'summary',title:'Shared checklist',done:false}]}});
   var first = rooms.Northwind.todos[0];
   first.description = 'Close one laptop, post a message, then reconnect. Check that the other person sees it exactly once.';
   first.activity.unshift({author:'b', action:'started work', at: now - 180000});
@@ -43,7 +44,7 @@
       writes.push(args);
       if (edit.kind === 'create') {
         var id = 'new-' + writes.length;
-        room.todos.push(item(id, edit.title, 'todo', null, 0));
+        room.todos.push(item(id, edit.title, 'todo', edit.assignee || null, 0));
         return id;
       }
       var task = room.todos.find(function (t) {return t.id === change.id;});

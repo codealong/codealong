@@ -1,6 +1,6 @@
 // A linked session or thread keeps its own composer beside the conversation.
 // Team administration is a dialog, independent of both panes.
-import { locationOf, online, people, pending, threadsOf, topicKey, topicLabel } from '../team';
+import { locationOf, online, people, pending, personId, threadsOf, topicKey, topicLabel } from '../team';
 import type { TeamMessage } from '../types';
 import { Button, Icon } from './primitives';
 import { Face, ProjectTag, type RoomProps } from './ProjectTeam';
@@ -48,7 +48,7 @@ export function TeamRoom(props: RoomProps) {
   </div>;
 }
 
-function Heading({view: v, project, place: { to }, pick, settings, back}: Room) {
+function Heading({view: v, project, place: { to }, pick, settings, back, open}: Room) {
   if (typeof to === 'string') return null;
   const members = people(v);
   const dm = to.kind === 'direct' && to.to;
@@ -60,6 +60,9 @@ function Heading({view: v, project, place: { to }, pick, settings, back}: Room) 
     {dm && <Face view={v} id={dm} presence />}
     <h2>{topicLabel(v, to)}</h2>
     {status && <span>{status}</span>}
+    {dm && v.active.map(({member, presence: {looking}}) =>
+      personId(v, member) === dm && looking && looking.kind !== 'direct' &&
+      <Button key={member} size="sm" title={'Follow to ' + topicLabel(v, looking)} onClick={() => open(looking)}>Follow</Button>)}
     {dm ? <Icon name="lock" size={14} /> : <button type="button" className="ca-team-faces" aria-label="Show members" onClick={() => settings()}>
       {members.slice(0, 3).map((m) => <Face key={m.id} view={v} id={m.id} />)}<strong>{members.length}</strong>
     </button>}
