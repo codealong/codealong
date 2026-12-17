@@ -81,7 +81,11 @@ A Mac takes typing into its terminals, opening, sizing, reading and closing them
 `proto::MAC_TERMINALS` (peers.rs `answer`), which promises its `codealong` command never asks
 them: the command is turned down by each request's `command` gate before `device-ask` or
 `elsewhere`, and `elsewhere` sends `TYPED` only for `From::Here`. A Mac from before that would
-pass on an unknown request from its command, so the gate stays on the receiving side. The viewing
+pass on an unknown request from its command, so the gate stays on the receiving side. Running
+commands for a session (`api::SESSION_RUN`) and allowing `Run in your terminal` prompts
+(`api::SESSION_ANSWER` with `actions::is_terminal_allow`) from another Mac's windows follow the
+same pattern behind `proto::MAC_RUN` (`DeviceView.runs`), gated in `peers/answer.rs`, `elsewhere`,
+`run_is_yours` and `deny_only`. The viewing
 Mac keeps which session a remote terminal is under from the last listing (a terminal keeps its id
 as it moves to another session there), relays its frames to the windows under `@short:id` and
 keeps a whole screen for a second window (remote_terminals.rs). Its windows show the drawer only

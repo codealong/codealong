@@ -33,6 +33,7 @@ mod session;
 mod terminals;
 mod todos;
 
+pub(crate) use prompts::is_terminal_allow;
 pub(crate) use terminals::FROM_A_MAC as TERMINALS_FROM_A_MAC;
 use device::*;
 use done::*;
@@ -325,7 +326,7 @@ const REQUESTS: &[Request] = &[
     Request { name: api::SESSION_WAY, here: way, ..ANY },
     Request { name: api::SESSION_STREAM, here: stream, ..ANY },
     // What a session's told carries the images it refers to, as what's sent it or started does.
-    Request { name: api::SESSION_ANSWER, here: answer_call, command: deny_only, prompt: Some("/message"), ..ANY },
+    Request { name: api::SESSION_ANSWER, here: answer_call, command: deny_only, prompt: Some("/message"), knows: answer_knows, ..ANY },
     Request { name: api::SESSION_SEND, here: send_prompt, prompt: Some("/text"), ..ANY },
     Request { name: api::SESSION_CANCEL, here: cancel, ..ANY },
     Request { name: api::SESSION_STEER, here: steer, ..ANY },
@@ -444,9 +445,9 @@ const REQUESTS: &[Request] = &[
     Request { name: REUSABLE, only_here: Some("That worktree is on another device; mark it there."), here: set_reusable, ..ANY },
     // A command you ran for a session (led by `!`, or Run on a block in its conversation) runs in a
     // tab of yours on its Mac, as you, and the session is told what it printed. Not the command's:
-    // its agent asks with `codealong terminal run`, which you allow. Nor another Mac's, where an
-    // agent may have asked (`elsewhere`, `run_command`); a phone's is yours, as a window's is.
-    Request { name: api::SESSION_RUN, here: run_command, command: run_is_yours, ..ANY },
+    // its agent asks with `codealong terminal run`, which you allow. Another Mac's windows may ask
+    // once both say `proto::MAC_RUN` (`elsewhere`, `run_command`); a phone's is yours too.
+    Request { name: api::SESSION_RUN, here: run_command, command: run_is_yours, knows: mac_run, ..ANY },
     // A session's terminals of Codealong's own, for your phone and your other Macs' windows
     // (actions/terminals.rs, remote_terminals.rs): listed, watched and read as its conversation is,
     // and typed into, opened, sized and closed only by you. Another Mac does those, and reads one's
@@ -570,6 +571,18 @@ fn in_windows(_: &Value) -> Result<(), String> {
 /// their text): one from before takes them only from a phone.
 fn from_a_mac(_: &Value) -> Option<(&'static str, &'static str)> {
     Some((codealong_peer::proto::MAC_TERMINALS, "to use its terminals from here."))
+}
+
+/// What a Mac must say to run commands for its sessions from here (`SESSION_RUN`): one from before
+/// runs them only at its own windows or from a phone.
+fn mac_run(_: &Value) -> Option<(&'static str, &'static str)> {
+    Some((codealong_peer::proto::MAC_RUN, "to run commands there from here."))
+}
+
+/// Allowing a `Run in your terminal` prompt on another Mac needs `proto::MAC_RUN`; denying one and
+/// answering tool prompts work on older Macs too.
+fn answer_knows(params: &Value) -> Option<(&'static str, &'static str)> {
+    prompts::is_terminal_allow(params).then_some((codealong_peer::proto::MAC_RUN, "to allow commands in its terminal from here."))
 }
 
 fn run_is_yours(_: &Value) -> Result<(), String> {
@@ -819,9 +832,10 @@ fn elsewhere(req: &Request, from: &From) -> Result<(), String> {
     if req.name == api::SESSION_SEND && matches!(from, From::Command(_)) {
         return Err("That session is on another device, where a message from the command would arrive as its user's own, so nothing was sent.".into());
     }
-    // The other Mac runs a command only for you at its windows or your phone (`run_command`).
-    if req.name == api::SESSION_RUN {
-        return Err("Run it on the machine the session runs on.".into());
+    // The other Mac runs a command only for this Mac's windows: you (`run_command`, `MAC_RUN`).
+    // The command is turned down before this (`run_is_yours`).
+    if req.name == api::SESSION_RUN && !matches!(from, From::Here) {
+        return Err("Run it in Codealong, or on the machine the session runs on.".into());
     }
     // It types into a terminal of its, opens, sizes or closes one only for this Mac's windows: you
     // (actions/terminals.rs). The command is turned down before this (`terminal_is_yours`).
@@ -1542,13 +1556,30 @@ mod tests {
         assert!(err.contains("update it here"), "{err}");
         let err = answer(&engine, api::SESSION_PAGE, json!({}), false).unwrap_err();
         assert_eq!(err, "The request names no session.");
-        // A command runs for a session as you ask from your phone, which gets as far as the
-        // session, and never as another Mac asks, where an agent may have.
+        // A command runs for a session as you ask from your phone or another Mac's window
+        // (gated by `proto::MAC_RUN` in peers/answer.rs), getting as far as the session; the
+        // command itself is still refused.
         let run = json!({ "key": "claude:claude:abc", "text": "! make" });
-        let err = answer(&engine, api::SESSION_RUN, run.clone(), true).unwrap_err();
-        assert_eq!(err, "Codealong doesn't list that session.");
-        let err = answer(&engine, api::SESSION_RUN, run, false).unwrap_err();
-        assert!(err.contains("from your phone"), "{err}");
+        for watching in [true, false] {
+            let err = answer(&engine, api::SESSION_RUN, run.clone(), watching).unwrap_err();
+            assert_eq!(err, "Codealong doesn't list that session.");
+        }
+        // Allowing a `Run in your terminal` prompt also passes the caller check for both phone and
+        // linked Mac (`From::Device`), reaching the pending-ask check rather than refusing the Mac;
+        // `From::Command` is refused.
+        let allow_run = json!({ "key": "claude:claude:abc", "id": "run-123", "answer": "allow" });
+        for watching in [true, false] {
+            let err = answer(&engine, api::SESSION_ANSWER, allow_run.clone(), watching).unwrap_err();
+            assert!(err.contains("isn't waiting on that any more"), "{watching}: {err}");
+        }
+        let err = prompts::answer_run(&engine, &Call { key: "claude:claude:abc", params: &allow_run, from: &From::Command(None) }, "claude:claude:abc", "run-123", api::Answer::Allow, None).unwrap_err();
+        assert!(err.contains("only when you allow it in Codealong or from your phone"), "{err}");
+        // `knows` requires `MAC_RUN` for `SESSION_RUN` and terminal-run `allow`, not for `deny` or
+        // normal tool approvals.
+        assert_eq!((find(api::SESSION_RUN).unwrap().knows)(&run).map(|(k, _)| k), Some(codealong_peer::proto::MAC_RUN));
+        assert_eq!((find(api::SESSION_ANSWER).unwrap().knows)(&allow_run).map(|(k, _)| k), Some(codealong_peer::proto::MAC_RUN));
+        assert_eq!((find(api::SESSION_ANSWER).unwrap().knows)(&json!({ "id": "run-123", "answer": "deny" })), None);
+        assert_eq!((find(api::SESSION_ANSWER).unwrap().knows)(&json!({ "id": "tool-1", "answer": "allow" })), None);
 
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }
@@ -1565,10 +1596,13 @@ mod tests {
         let engine = Handle::for_tests();
         // A worktree's targets open, and its preview and reuse mark are set, on its own Mac.
         let lane = "@a1b2c3d4e5:/Users/sam/app";
-        for (name, words) in [(OPEN, "it opens there"), (PREVIEW, "set its preview there"), (REUSABLE, "mark it there"), (api::SESSION_RUN, "on the machine the session runs on")] {
+        for (name, words) in [(OPEN, "it opens there"), (PREVIEW, "set its preview there"), (REUSABLE, "mark it there")] {
             let err = run(&engine, &peers, name, lane, json!({ "target": "editor", "on": true })).unwrap_err();
             assert!(err.contains(words), "{name}: {err}");
         }
+        // Running a command from a window forwards to the session's Mac (not from the command).
+        assert!(run(&engine, &peers, api::SESSION_RUN, "@a1b2c3d4e5:claude:claude:abc", json!({ "text": "! make", "folder": "/tmp" })).unwrap_err().contains("isn't linked"));
+        assert!(elsewhere(find(api::SESSION_RUN).unwrap(), &From::Command(None)).unwrap_err().contains("in Codealong, or on the machine"));
         // What another device can do is asked of it: this one has none linked, so the asking fails.
         let spec = json!({ "spec": { "laneId": lane, "account": "claude", "place": "terminal", "prompt": "", "worktree": false, "todos": [] } });
         assert!(run(&engine, &peers, api::START, lane, spec).unwrap_err().contains("isn't linked"));

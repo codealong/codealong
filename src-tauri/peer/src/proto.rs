@@ -190,6 +190,13 @@ pub const TERMINALS: &str = "terminals";
 /// may have typed it. So a Mac takes them only from a Mac that says it too, and asks them only of
 /// one that does. A phone doesn't say it: what it asks is its user's own.
 pub const MAC_TERMINALS: &str = "mac-terminals";
+/// A Mac's word that another of your Macs' windows may run commands for its sessions
+/// (`api::SESSION_RUN`) and allow its `Run in your terminal` prompts (`api::SESSION_ANSWER` for a
+/// terminal run id with `allow`), with remote control on there; and that its own `codealong`
+/// command never asks those of another device, where an agent may have typed it. So a Mac takes
+/// them only from a Mac that says it too, and asks them only of one that does. A phone doesn't
+/// say it: what it asks is its user's own.
+pub const MAC_RUN: &str = "mac-run";
 pub const DELEGATION: &str = "delegation";
 pub const BOT_HOME: &str = "bot-home";
 /// A Mac's word that its `api::BOT_HOME` answers a linked window's read and guarded edit of a
@@ -212,7 +219,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 32] = [PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS, MAC_TERMINALS];
+pub const KNOWS: [&str; 33] = [PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

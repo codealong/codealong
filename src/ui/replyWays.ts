@@ -174,9 +174,10 @@ export function useShellWay(s: Pick<Session, 'key' | 'live' | 'hosted' | 'pid' |
   return way;
 }
 
-/** Where ⏎ runs a command led by `!` for the session: a terminal of Codealong's own under it, or a
- *  new tab of your terminal app (`[apps] run_in`). */
-export function runsWhere(terminal: string, runsUnder: boolean): string {
+/** Where ⏎ runs a command led by `!` for the session: on its linked Mac, in a terminal of
+ *  Codealong's own under it, or in a new tab of your terminal app (`[apps] run_in`). */
+export function runsWhere(terminal: string, runsUnder: boolean, machine?: string): string {
+  if (machine) return `on ${machine}`;
   return runsUnder ? 'in a terminal under the session' : `in a new ${terminal} tab`;
 }
 
@@ -184,15 +185,15 @@ export function runsWhere(terminal: string, runsUnder: boolean): string {
  *  session told what it printed once it ends; or, where its harness takes one from here (`shell`,
  *  `useShellWay`), that and that ⌥⏎ hands it to the session's own shell instead, in fewer words so
  *  both fit the foot (the button's title says the rest, `bangTitle`). */
-export function bangSays(s: Pick<Session, 'account'>, terminal: string, runsUnder: boolean, shell: Way | null): string {
-  const where = runsWhere(terminal, runsUnder);
+export function bangSays(s: Pick<Session, 'account'>, terminal: string, runsUnder: boolean, shell: Way | null, machine?: string): string {
+  const where = runsWhere(terminal, runsUnder, machine);
   return keysIn(shell ? `⏎ runs it ${where} · ⌥⏎ in ${s.account}’s own shell` : `⏎ runs it ${where}, as you; ${s.account} is told what it prints once it ends.`);
 }
 
 /** The box's button's title for a command led by `!`: what ⏎ does, and ⌥-click or ⌥⏎ where its
  *  harness takes one in the session's own shell (`bangSays`). */
-export function bangTitle(s: Pick<Session, 'account' | 'harness'>, terminal: string, runsUnder: boolean, shell: Way | null): string {
-  const yours = `Run it ${runsWhere(terminal, runsUnder)}, as you (⏎): ${s.account} is told what it prints once it ends`;
+export function bangTitle(s: Pick<Session, 'account' | 'harness'>, terminal: string, runsUnder: boolean, shell: Way | null, machine?: string): string {
+  const yours = `Run it ${runsWhere(terminal, runsUnder, machine)}, as you (⏎): ${s.account} is told what it prints once it ends`;
   return keysIn(shell ? `${yours}. ⌥-click or ⌥⏎ runs it in ${s.account}’s own shell instead, as ${HARNESS_WORD[s.harness]}’s ! does` : yours);
 }
 

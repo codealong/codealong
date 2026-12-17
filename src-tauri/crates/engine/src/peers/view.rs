@@ -105,6 +105,11 @@ pub struct DeviceView {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub terminals: bool,
+    /// Its sessions run commands asked from here (`Run` on a shell block, `!` in the box, and
+    /// allowing `Run in your terminal` prompts: `proto::MAC_RUN`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub runs: bool,
     pub loading: bool,
     pub usage: Vec<Usage>,
     /// `mac`, `phone` or `tablet` (`peerproto::MAC`…).
@@ -290,6 +295,7 @@ impl Inner {
                 app: conn.map(|c| c.app.clone()).or_else(|| cached.map(|c| c.replica.device.app.clone())).unwrap_or_default(),
                 delegation: conn.is_some_and(|c| c.knows.iter().any(|k| k == peerproto::DELEGATION)),
                 terminals: conn.is_some_and(|c| c.knows.iter().any(|k| k == peerproto::MAC_TERMINALS)),
+                runs: conn.is_some_and(|c| c.knows.iter().any(|k| k == peerproto::MAC_RUN)),
                 linked_back: conn.is_none_or(|c| c.linked_there),
                 loading: cached.is_some_and(|c| c.replica.device.loading),
                 usage: cached.map(|c| c.display().usage.clone()).unwrap_or_default(),

@@ -567,12 +567,20 @@ pub(super) fn answer_call(engine: &Handle, c: &Call) -> Result<Value, String> {
 
 /// Runs a command you ran for the session (led by `!` in its box, or Run on a shell block in its
 /// conversation) in a new tab of your terminal, as you, and has the session told what it printed
+/// Whether `SESSION_ANSWER`'s params are allowing a `Run in your terminal` prompt (`terminal::is_id`),
+/// which a Mac takes from another Mac only when it says `proto::MAC_RUN` (peers/answer.rs).
+pub(crate) fn is_terminal_allow(params: &Value) -> bool {
+    params.get("id").and_then(Value::as_str).is_some_and(crate::terminal::is_id)
+        && params.get("answer").and_then(Value::as_str) == Some("allow")
+}
+
 /// once it ends (terminal.rs `report_ended`): an agent that writes a command for you to run wants
-/// what it prints, whatever its harness.
+/// what it prints, whatever its harness. Only you ask for it: here, from your phone, or from
+/// another of your Macs' windows (`proto::MAC_RUN`, gated in peers/answer.rs), never the command.
 pub(super) fn run_command(engine: &Handle, c: &Call) -> Result<Value, String> {
     let key = c.session()?;
-    if !matches!(c.from, From::Here | From::Phone) {
-        return Err("A command runs for a session only when you ask on the machine it runs on or from your phone.".into());
+    if matches!(c.from, From::Command(_)) {
+        return Err("A command runs for a session only when you ask in Codealong or from your phone.".into());
     }
     let p: params::RunCommand = c.read()?;
     let command = command_to_run(&p)?;
@@ -604,15 +612,16 @@ pub(super) fn command_to_run(p: &params::RunCommand) -> Result<String, String> {
 }
 
 /// Answers a command the session's agent asks to run in your terminal (terminal.rs): Deny refuses
-/// it, with your words when you wrote some, and Allow opens its tab. Only you allow it, from a
-/// window here or your phone: the command may only deny (`deny_only`), and another Mac's request
-/// may come from an agent there. It's asked every time, so there's no Always.
+/// it, with your words when you wrote some, and Allow opens its tab. Only you allow it: from a
+/// window here, your phone, or another of your Macs' windows (`proto::MAC_RUN`, gated in
+/// peers/answer.rs); the command may only deny (`deny_only`). It's asked every time, so there's no
+/// Always.
 pub(super) fn answer_run(engine: &Handle, c: &Call, key: &str, id: &str, answer: api::Answer, saying: Option<&str>) -> Result<Value, String> {
     let gone = || "It isn't waiting on that any more: its agent stopped asking.".to_string();
     match answer {
         api::Answer::Deny => crate::terminal::deny(key, id, saying).map(Value::String).ok_or_else(gone),
         api::Answer::Always => Err("A command for your terminal is asked about every time: allow it once, or deny it.".into()),
-        api::Answer::Allow if !matches!(c.from, From::Here | From::Phone) => Err("A command runs in your terminal only when you allow it on its machine or from your phone.".into()),
+        api::Answer::Allow if matches!(c.from, From::Command(_)) => Err("A command runs in your terminal only when you allow it in Codealong or from your phone.".into()),
         api::Answer::Allow => {
             let open = |a: &crate::terminal::Asked| {
                 let (apps, lanes, title) = engine.read(|b| (b.apps.clone(), b.lanes.clone(), b.session(&a.ask.session).map(|(_, s)| s.title.clone()).unwrap_or_default()));

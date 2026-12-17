@@ -7,6 +7,9 @@ describe('runButtonTitle', () => {
     expect(runButtonTitle({ folder: '/p/main', freshFolder: '/p/wt', own: true, reusing: true, terminal: 'Ghostty' })).toContain('for a new tab in /p/wt');
     expect(runButtonTitle({ folder: '/p/wt', own: true, reusing: false, terminal: 'Ghostty' })).toBe('Run in Codealong’s terminal in /p/wt, as you: the session is told what it prints once it ends');
     expect(runButtonTitle({ folder: '/p/wt', own: false, terminal: 'Ghostty' })).toBe('Run in a new Ghostty tab in /p/wt, as you: the session is told what it prints once it ends');
+    expect(runButtonTitle({ folder: '/p/wt', own: false, machine: 'Mac mini', terminal: 'Ghostty' })).toBe('Run on Mac mini in /p/wt, as you: the session is told what it prints once it ends');
+    expect(runButtonTitle({ folder: '/p/main', freshFolder: '/p/wt', own: false, reusing: true, machine: 'Mac mini', terminal: 'Ghostty' })).toContain('Run on Mac mini in /p/main');
+    expect(runButtonTitle({ folder: '/p/main', freshFolder: '/p/wt', own: false, reusing: true, machine: 'Mac mini', terminal: 'Ghostty' })).toContain('for a new tab in /p/wt');
   });
 });
 

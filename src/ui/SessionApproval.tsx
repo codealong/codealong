@@ -12,6 +12,7 @@ import { chordPressed, held } from '../platform';
 import { askedOf, calledOf, foldQuestions, showCall, useQuestionsFolded } from '../questionsBox';
 import { errorText } from '../report';
 import { readStored, strings, writeStored } from '../stored';
+import { refreshTheirs } from '../terminals';
 import { plainOf } from '../threadFind';
 import type { AnswerResult, Answers, HeldMessage, Pending, Question, Session, Suggestions } from '../types';
 import { CodeBlock } from './CopyButton';
@@ -253,7 +254,17 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
     // A link to open is opened before it's allowed, and the box stays for Continue.
     if (a === 'allow' && link.asks && !link.opened) return link.open();
     const onMoveResult = startMoveFollow(followRef.current, pending, a, !!(then && nextRef.current), s.key);
-    return runAnswer((id) => answerAhead(s, id, a, answers, message), then, answers, onMoveResult);
+    const remoteTerminalAllow = a === 'allow' && !!pending?.terminal && !!shortOf(s.key);
+    return runAnswer(
+      (id) =>
+        answerAhead(s, id, a, answers, message).then((res) => {
+          if (remoteTerminalAllow) refreshTheirs(s.key);
+          return res;
+        }),
+      then,
+      answers,
+      onMoveResult,
+    );
   };
 
   const answerWithHeld = (heldId: string) => {

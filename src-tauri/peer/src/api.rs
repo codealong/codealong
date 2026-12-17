@@ -115,9 +115,9 @@ pub const SESSION_TASK_STOP: &str = "session-task-stop";
 /// Runs a command for a session (`key`), as `!` in its box or Run on a shell block in its
 /// conversation does on its machine (`params::RunCommand`): in a terminal under the session or a
 /// tab of your terminal app there, as you, and the session is told what it printed once it ends;
-/// answering a sentence. Only you ask for it, at that machine or from your phone, never another
-/// machine, where an agent may have asked. Machines before 2026-11-15 refuse it as a request they
-/// don't know.
+/// answering a sentence. Only you ask for it: at that machine, from your phone, or from another
+/// of your Macs' windows when both say `proto::MAC_RUN`; never the command, where an agent may
+/// have asked. Machines before 2026-11-15 refuse it as a request they don't know.
 pub const SESSION_RUN: &str = "session-run-command";
 /// The terminals of Codealong's own under a session (`params::Session`), each as a
 /// `terminal::Tab`, the one whose question the session waits on you for marked `waits`. Macs

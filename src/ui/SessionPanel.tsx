@@ -47,7 +47,7 @@ import { WaitingRuns } from './WaitingRuns';
 import { openBotDialog } from '../botDialog';
 import { TerminalDrawer } from './terminal/TerminalDrawer';
 import { FileTerminalSession } from './fileActions';
-import { besideOf, homeTerminalOf, idleRunnerOf, setDrawer, useSessionTerminals, useSessionView } from '../terminals';
+import { besideOf, homeTerminalOf, idleRunnerOf, refreshTheirs, setDrawer, theirsRuns, useSessionTerminals, useSessionView } from '../terminals';
 import { useSideAnswering } from '../side';
 import { SessionTerminal, SessionViewSwitch, showView } from './terminal/SessionTerminal';
 import { useBotPanel } from './BotConversation';
@@ -519,6 +519,26 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
   );
 }
 
+/** Where a session's shell blocks and `!` commands run: locally in its worktree folder, or on
+ *  another Mac that accepts remote runs (`DeviceView.runs`). */
+function runTargetFor(
+  s: Session,
+  lane: Pick<SessionPanelProps['lane'], 'path'>,
+  device: SessionPanelProps['device'],
+  apps: SessionPanelProps['apps'],
+  shownTerminals: TerminalGlance[] | undefined,
+  localTerminals: TerminalGlance[] | undefined,
+): { localFolder: string | null; folder: string | null; runsOwn: boolean; runFolderNow: string | null; reusing: boolean; remoteMachine: string | undefined } {
+  const remote = !!shortOf(s.key);
+  const localFolder = remote ? null : runFolder(lane, s);
+  const remoteRuns = theirsRuns(s.key, device);
+  const folder = localFolder ?? (remoteRuns ? runFolder(lane, s) : null);
+  const runsOwn = !remote && apps.runIn !== 'terminal';
+  const idleRunner = remote ? idleRunnerOf(shownTerminals) : runsOwn ? idleRunnerOf(localTerminals) : null;
+  const runFolderNow = folder === null ? null : (idleRunner?.folder || folder);
+  return { localFolder, folder, runsOwn, runFolderNow, reusing: !!idleRunner, remoteMachine: remoteRuns ? device?.name : undefined };
+}
+
 export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, accountLimit, waiting, botAsk, report, ...header }: SessionPanelProps) {
   const { lane, session: s, apps, now, onOpen, onMenu, device, renaming } = header;
   const listening = useListening(s.key);
@@ -528,22 +548,15 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const openIt = () => onOpen(s.openTarget);
   // Sending and marking seen go on to the next only from a session that waits on you itself.
   const goesOn = queue?.waiting !== false && queue?.next;
-  // Its shell blocks run in a terminal of yours here, as `!` in its box does, so not for a session
-  // on another device, and the session is told what they printed. In Codealong's own terminal an
-  // idle runner tab is reused so `cd` and shell variables carry across steps.
-  const folder = shortOf(s.key) ? null : runFolder(lane, s);
-  const runsOwn = apps.runIn !== 'terminal';
-  const idleRunner = runsOwn ? idleRunnerOf(terminals) : null;
-  const reusing = !!idleRunner;
-  const runFolderNow = folder === null ? null : (idleRunner?.folder || folder);
-  // The box goes under the conversation unless the session's device can't be reached from here.
-  const unavailable = replyUnavailable(device, false);
-  const replies = !unavailable;
   const key = s.key;
   // The terminals its drawer lists: this Mac's, or another Mac's, read from it while shown.
   const shownTerminals = useSessionTerminals(key, terminals, device);
+  const { localFolder, folder, runsOwn, runFolderNow, reusing, remoteMachine } = runTargetFor(s, lane, device, apps, shownTerminals, terminals);
+  // The box goes under the conversation unless the session's device can't be reached from here.
+  const unavailable = replyUnavailable(device, false);
+  const replies = !unavailable;
   // Where the drawer opens a new one: the session's folder here; there, the folder it works in.
-  const drawerFolder = folder ?? (shownTerminals ? '' : null);
+  const drawerFolder = localFolder ?? (shownTerminals ? '' : null);
   const run = useMemo(
     () =>
       folder === null || runFolderNow === null
@@ -553,10 +566,15 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
             freshFolder: folder,
             own: runsOwn,
             reusing,
+            machine: remoteMachine,
             terminal,
-            run: (command: string, at: string, block: boolean, fresh = false) => runCommand(key, at, command, block, fresh),
+            run: (command: string, at: string, block: boolean, fresh = false) =>
+              runCommand(key, at, command, block, fresh).then((said) => {
+                if (remoteMachine !== undefined) refreshTheirs(key);
+                return said;
+              }),
           },
-    [folder, runFolderNow, runsOwn, reusing, terminal, key],
+    [folder, runFolderNow, runsOwn, reusing, remoteMachine, terminal, key],
   );
   // Moving or handing off to another account asks first in a quick confirmation modal
   // (MoveAccount.tsx), from the account/model selector or from Move… on a turn-blocker card.
@@ -588,7 +606,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const poppedOut = useKeptSessions(variant === 'panel').has(key);
   const popOut = variant === 'panel' ? header.actions?.window?.run : undefined;
   const body = (
-    <FileTerminalSession.Provider value={folder !== null && terminals ? key : null}>
+    <FileTerminalSession.Provider value={localFolder !== null && terminals ? key : null}>
           {/* The way back goes on the strip where there's one, else over the header. */}
           <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} session={s} actions={header.actions} onSeen={header.onSeen} back={hotkeys ? header.back : undefined} />
           <SessionHeader {...header} onBot={header.bot && variant === 'panel' ? () => header.bot && openBotDialog(header.bot) : undefined} back={hotkeys ? undefined : header.back} seenAbove={!!hotkeys} compact={variant === 'card'} accountBelow={replies} inMain={variant === 'panel'} onPopOut={popOut} poppedOut={poppedOut} besideOpen={botPart.button} />

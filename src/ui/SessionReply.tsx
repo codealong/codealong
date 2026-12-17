@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode, type RefObject } from 'react';
 import { sendAhead, sending, useAhead } from '../ahead';
 import { shortOf } from '../devices';
+import { refreshTheirs } from '../terminals';
 import { dismissSuggestions, forkSession, moveSessionWhenFree, runCommand, sessionAckReturned, sessionCancel, sideAsk, sideStop, sideWindow, switchSessionEffort, switchSessionMode, switchSessionModel, switchSessionPlace } from '../api';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
 import { addToDraft, onDraftChange, readDraft, returnQueuedLocked, sideDraft, writeDraft } from '../drafts';
@@ -561,7 +562,10 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
     setStarting(true);
     runCommand(key, runIn, t)
       .then(
-        (said) => land(key, { text: said, error: false }),
+        (said) => {
+          if (shortOf(key)) refreshTheirs(key);
+          land(key, { text: said, error: false });
+        },
         (e: unknown) => {
           const why = errorText(e);
           writeDraft(key, [t, readDraft(key)].filter((x) => x.trim()).join('\n\n'));
@@ -579,7 +583,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
   // does), so the board says when it's working.
   const shellWay = useShellWay(s, runs);
   const handOver = (): boolean => {
-    const yours = `⏎ runs it ${runsWhere(terminal, runsUnder)}, as you.`;
+    const yours = `⏎ runs it ${runsWhere(terminal, runsUnder, machine?.name)}, as you.`;
     // Before the engine has said, it goes and the engine turns it down where it must; a session
     // Codealong runs has no shell of its own to hand it to (send.rs `deliver`).
     if (shellWay === null || s.hosted) {
@@ -809,7 +813,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
           : starting
           ? said('Starting it in your terminal…')
           : runs
-          ? said(bangSays(s, terminal, runsUnder, shellWay ?? null))
+          ? said(bangSays(s, terminal, runsUnder, shellWay ?? null, machine?.name))
           : listing
           ? said(keysIn('↑ ↓ choose · ⇥ finishes the name · esc puts the list away'), true)
           : commands.length > 0
@@ -1046,7 +1050,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
                 type="button"
                 className="ca-composer-send"
                 aria-label={runs ? 'Run in your terminal' : command ? `Run /${command.command.name}` : aside ? 'Ask on the side' : 'Send'}
-                title={runs ? bangTitle(s, terminal, runsUnder, shellWay ?? null) : keysIn(command ? `Run /${command.command.name} (⏎)` : aside ? asideTitle(canSendNow) : waiting ? (denies === 'question' ? 'Decline it, and send this instead (⏎)' : denies ? 'Deny it, and send this instead (⏎)' : 'Send this once it isn’t waiting on you') : sendTitle(canSendNow))}
+                title={runs ? bangTitle(s, terminal, runsUnder, shellWay ?? null, machine?.name) : keysIn(command ? `Run /${command.command.name} (⏎)` : aside ? asideTitle(canSendNow) : waiting ? (denies === 'question' ? 'Decline it, and send this instead (⏎)' : denies ? 'Deny it, and send this instead (⏎)' : 'Send this once it isn’t waiting on you') : sendTitle(canSendNow))}
                 disabled={empty || (waiting && !command && !runs && !aside && !onDenySaying) || ((!!command || aside) && (forking || asking)) || (runs && starting)}
                 // ⌥-click hands a command led by `!` to its own shell, as ⌥⏎ does.
                 onClick={(e) => (runs && e.altKey ? handOver() : submit())}

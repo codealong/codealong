@@ -2383,7 +2383,12 @@ linkedBack: boolean, delegation?: boolean,
  * Its sessions' terminals of Codealong's own show and take typing here, as on your phone
  * (`proto::MAC_TERMINALS`, remote_terminals.rs).
  */
-terminals?: boolean, loading: boolean, usage: Array<Usage>, 
+terminals?: boolean, 
+/**
+ * Its sessions run commands asked from here (`Run` on a shell block, `!` in the box, and
+ * allowing `Run in your terminal` prompts: `proto::MAC_RUN`).
+ */
+runs?: boolean, loading: boolean, usage: Array<Usage>, 
 /**
  * `mac`, `phone` or `tablet` (`peerproto::MAC`…).
  */
