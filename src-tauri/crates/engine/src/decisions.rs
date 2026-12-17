@@ -669,9 +669,10 @@ fn post(a: &dyn Adapter, key: &str, request: &Value, images: bool) -> Result<(St
     Ok((status.trim().to_string(), reply.to_string()))
 }
 
-/// Sends a request as two copies at once (`send`, each from a thread of its own) and gives back
+/// Sends a request as two copies at once (`send`, each on a thread of its own) and gives back
 /// the first that answered 200, or when neither did, the first answer or failure. A copy that
-/// answers 200 after the other was taken goes to `late`.
+/// answers 200 after the other was taken goes to `late`. A copy whose thread panicked or couldn't
+/// start says so as a failure, so the other can still answer.
 fn first_of_two<S, L>(send: S, late: L) -> Result<(String, String)>
 where
     S: Fn() -> Result<(String, String)> + Send + Sync + 'static,
@@ -682,24 +683,21 @@ where
     let (tx, rx) = channel();
     for _ in 0..2 {
         let (send, late, taken, tx) = (send.clone(), late.clone(), taken.clone(), tx.clone());
-        std::thread::Builder::new()
-            .name("decisions-copy".into())
-            .spawn(move || {
-                let sent = send();
-                let answered = matches!(&sent, Ok((status, _)) if status == "200");
-                let mut taken = taken.lock().unwrap_or_else(|e| e.into_inner());
-                if answered && *taken {
-                    drop(taken);
-                    if let Ok((_, reply)) = sent {
-                        late(reply);
-                    }
-                    return;
+        crate::throttle::background("decisions-copy", move || send(), move |sent| {
+            let sent = sent.unwrap_or_else(|| Err(anyhow!("A copy of the request ended without an answer.")));
+            let answered = matches!(&sent, Ok((status, _)) if status == "200");
+            let mut taken = taken.lock().unwrap_or_else(|e| e.into_inner());
+            if answered && *taken {
+                drop(taken);
+                if let Ok((_, reply)) = sent {
+                    late(reply);
                 }
-                *taken |= answered;
-                // Gone once an answer was taken: a failure after it has nothing to say.
-                let _ = tx.send(sent);
-            })
-            .map_err(|e| anyhow!("Couldn't start a thread to ask: {e}"))?;
+                return;
+            }
+            *taken |= answered;
+            // Gone once an answer was taken: a failure after it has nothing to say.
+            let _ = tx.send(sent);
+        });
     }
     drop(tx);
     let first = rx.recv().map_err(|_| anyhow!("Neither copy of the request came back."))?;
@@ -1011,6 +1009,10 @@ mod tests {
             .unwrap();
             assert_eq!(got.0, "200", "the answer first: {answered_first}");
         }
+        // A copy that panics says so, and the other still answers.
+        let copies = AtomicUsize::new(0);
+        let got = first_of_two(move || if copies.fetch_add(1, Ordering::SeqCst) == 0 { panic!("a copy that panics") } else { said("200", "answer") }, |_| {});
+        assert_eq!(got.unwrap().1, "answer");
         // Neither answered: a failure, for a fallback to be tried after.
         assert_eq!(first_of_two(|| said("429", "slow down"), |_| {}).unwrap().0, "429");
         assert!(first_of_two(|| Err(anyhow!("unreachable")), |_| {}).is_err());
