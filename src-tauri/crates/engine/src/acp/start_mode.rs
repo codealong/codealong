@@ -6,7 +6,8 @@
 //! `session/new` passes over and `session/resume` puts back to `default`), and the model, where
 //! its agent picks every session up on a default of its own whatever it ran on
 //! (`Acp::resumed_model`: Antigravity's level, which `agy acp`'s `session/resume` puts back to
-//! its default).
+//! its default). And the title a new session goes by from its start, where its agent takes one
+//! (`entitle`).
 
 use std::sync::Arc;
 
@@ -77,6 +78,34 @@ pub(super) fn start_mode_for(ag: &Agent, key: &str, id: &str, mut answer: Value,
 /// from `session/new` or a pick-up) with the options it lists after.
 pub(super) fn start_mode(ag: &Agent, id: &str, answer: Value) -> Result<Value> {
     start_mode_for(ag, "", id, answer, &SwitchGate::None).map(|(v, _)| v)
+}
+
+/// How long a new session's start waits on its agent to take its title: it goes on without one,
+/// named later (`entitle`), rather than hold the first prompt.
+const TITLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Gives session `id`, just opened and not yet prompted, `name` as its title, where its agent
+/// says it takes one (`sessionCapabilities.title`, ACP's `session/set_title`): a schedule's or a
+/// bot's session goes by its name from its start. codex-acp 2.14.1 titles a session itself as its
+/// first prompt is recorded (`TitleGenerator`, on the first prompt only, and only while it has no
+/// title set), so without this a bot's new Codex session showed a title made up from its standing
+/// prompt until it was named half a minute in. Codex 0.177.3's `thread/name/set`, which codex-acp's
+/// `session/set_title` comes to, names a thread with no turn yet and writes its thread index line at
+/// once (checked 2026-12-17). claude-agent-acp 0.114.0 doesn't offer it. Whether it took: one that
+/// didn't is named once it's had a prompt (schedules/runner.rs `Launched::named`).
+pub(super) fn entitle(ag: &Agent, id: &str, name: Option<&str>) -> bool {
+    let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) else { return false };
+    if !ag.can("title") {
+        return false;
+    }
+    match ag.request("session/set_title", serde_json::json!({ "sessionId": id, "title": name }), Some(TITLE_TIMEOUT)) {
+        Ok(_) => true,
+        // Named later, as where its agent takes no title.
+        Err(e) => {
+            eprintln!("codealong: couldn't title {id} {name:?} as it started: {e:#}");
+            false
+        }
+    }
 }
 
 /// Puts session `key` (`id`), just picked up (`answer`) and its options published, in its start

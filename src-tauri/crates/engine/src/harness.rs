@@ -1147,8 +1147,9 @@ pub trait Adapter: Sync {
     }
 
     /// Whether a session it starts at `place` goes by the name it's asked to (`StartAsk::name`)
-    /// from its first line. One that doesn't is named half a minute after its first prompt
-    /// (schedules/runner.rs `run_name`).
+    /// from its first line, on its command line or in its app. In Codealong it's its agent's to
+    /// take as a title, whatever this says (acp/start_mode.rs `entitle`). One that doesn't is named
+    /// half a minute after its first prompt (schedules/runner.rs `run_name`).
     fn names_at_start(&self, _place: crate::start::Place) -> bool {
         false
     }

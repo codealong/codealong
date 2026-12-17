@@ -2736,9 +2736,10 @@ so its runs read as one thing and a schedule that runs daily costs one question 
 rather than one a day. A session of a schedule your machines share shows the same emblem on each
 of them. A session its run started is also named after the schedule (a bot's after the bot), in
 place of the title its harness makes up from the same prompt each time: from its start where its
-harness takes a name then (Claude Code, in a terminal or the background), else half a minute after
-its first prompt, where its harness can be renamed (Codex, OpenCode, Antigravity, and Claude Code
-in the Claude app or in Codealong), showing its harness's own title until then; with a new session each time and one thing it's
+harness takes a name then (Claude Code, in a terminal or the background, and Codex in Codealong),
+else half a minute after its first prompt, where its harness can be renamed (Codex, OpenCode,
+Antigravity, and Claude Code in the Claude app or in Codealong), showing its harness's own title
+until then; with a new session each time and one thing it's
 for (the PR that merged, the todo that's ready, the watch's new line), that comes after the name:
 `Fix failed checks: #12 Dark mode`. It's named once, so a name you give it later stays, and
 sessions from before this was added keep theirs. A schedule that sends to a session that's already

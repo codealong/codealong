@@ -17,7 +17,11 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   `sessionCapabilities.fork`, `session/set_config_option`, the `session/update`s it reads and
   `session/request_permission` with its answers: `acp.rs` (header, `Agent::initialize`,
   `start`, `adopt`, `fork`, `load`, `run_turn`, `cancel`, `on_update`) and `acp/permissions.rs`
-  (`on_permission`, `answer`). Other
+  (`on_permission`, `answer`). A new session that's to go by a name (a schedule's or a bot's) is
+  given it with `session/set_title {sessionId, title}` before its first prompt, where the agent
+  offers `sessionCapabilities.title`: codex-acp 2.14.1 does, without the `_session/rename`
+  (JetBrains AIR's, behind the `sessionIndex` client capability) it also has; claude-agent-acp
+  0.114.0 has neither for Codealong (`acp/start_mode.rs` `entitle`). Other
   updates it passes over include `usage_update` and `session_info_update`. ACP has no word for
   where a fork ends; both adapters take JetBrains AIR's `_meta` for it (`acp.rs` `fork_point`).
 - `@agentclientprotocol/claude-agent-acp` 0.114.0 (`@anthropic-ai/claude-agent-sdk` 0.3.333,

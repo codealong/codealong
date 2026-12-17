@@ -776,14 +776,14 @@ fn prompt_blocks_in(text: &str, can_image: bool, images: &Path, files: &Path) ->
 /// Starts a session in `cwd` on `prompt` and returns its key. The turn runs on; the board shows it.
 #[cfg(test)]
 pub fn start(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>) -> Result<String> {
-    start_as(a, cwd, prompt, model, effort, None, None)
+    start_as(a, cwd, prompt, model, effort, None, None, None).map(|(key, _)| key)
 }
 
 /// Like `start`, recording the initial prompt's known `QueueAuthor` so automated starts (reviews,
 /// schedules, handoffs) don't leak into the user's reply box and user prompts keep user authorship.
-/// `tools`: a bot's session's own (bots/tools.rs).
-pub fn start_as(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>) -> Result<String> {
-    start_inner_with_timeout(a, cwd, prompt, model, effort, author, tools, REQUEST_TIMEOUT, #[cfg(test)] None)
+/// `tools`: a bot's session's own (bots/tools.rs); `name`, its title from its start where its agent takes one (`start_mode::entitle`), which the answer says it took.
+pub fn start_as(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, name: Option<&str>) -> Result<(String, bool)> {
+    start_inner_with_timeout(a, cwd, prompt, model, effort, author, tools, name, REQUEST_TIMEOUT, #[cfg(test)] None)
 }
 
 /// Sends `session/new` under a single deadline (`keep_worktree == false` only on zero-byte write or refusal).
@@ -811,14 +811,14 @@ fn start_inner(
     a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>,
     #[cfg(test)] remembered_file: Option<PathBuf>,
 ) -> Result<String> {
-    start_inner_with_timeout(a, cwd, prompt, model, effort, author, None, REQUEST_TIMEOUT, #[cfg(test)] remembered_file)
+    start_inner_with_timeout(a, cwd, prompt, model, effort, author, None, None, REQUEST_TIMEOUT, #[cfg(test)] remembered_file).map(|(key, _)| key)
 }
 
 fn start_inner_with_timeout(
-    a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>,
+    a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, name: Option<&str>,
     reply_timeout: Duration,
     #[cfg(test)] remembered_file: Option<PathBuf>,
-) -> Result<String> {
+) -> Result<(String, bool)> {
     in_app()?;
     let harness = Harness::from_config(&a.harness);
     let ag = agent(a)?;
@@ -833,7 +833,7 @@ fn start_inner_with_timeout(
         retire_if_stale(&a.name);
         return Err(KeepWorktree::retained(anyhow!("Session {key} is already tracked."), &key, &cwd_s));
     }
-    let options = match start_mode(&ag, &id, r).and_then(|r| tune(&ag, &id, &r, model, effort)) {
+    let (options, named) = match start_mode(&ag, &id, r).and_then(|r| tune(&ag, &id, &r, model, effort)).map(|o| (o, start_mode::entitle(&ag, &id, name))) {
         Ok(v) => v,
         Err(e) => {
             let torn = release::teardown_fresh(&ag, harness, &a.name, &id, &cwd_s, Value::Null, model, &e, true, #[cfg(test)] remembered_file);
@@ -883,7 +883,7 @@ fn start_inner_with_timeout(
         retire_if_stale(&a.name);
     }
     notify(Change::Board);
-    Ok(key)
+    Ok((key, named))
 }
 
 /// Takes on session `id`, which its harness's command line or app ran, and runs it from now on as
@@ -7231,6 +7231,53 @@ done
         let _ = std::fs::remove_dir_all(&dir2);
     }
 
+    /// A new session is given the name it's to go by as its title before its first prompt, where
+    /// its agent takes titles (codex-acp's `session/set_title`, which keeps it from making one up
+    /// from that prompt), and the start says it took it. Where the agent takes none or refuses it,
+    /// or there's no name, the session starts all the same and is said not to have it, to be named
+    /// once it's had a prompt (schedules/runner.rs).
+    #[test]
+    fn a_new_session_is_titled_before_its_first_prompt_where_its_agent_takes_titles() {
+        init(|_| {});
+        let ok = r#"echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}""#;
+        let refused = r#"echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}""#;
+        let titles = json!({ "sessionCapabilities": { "title": {}, "close": {} } });
+        let none = json!({ "sessionCapabilities": { "close": {} } });
+        for (label, caps, answer, name, named) in [
+            ("taken", &titles, ok, Some("Kestrel"), true),
+            ("refused", &titles, refused, Some("Kestrel"), false),
+            ("untitled", &none, ok, Some("Kestrel"), false),
+            ("unnamed", &titles, ok, None, false),
+        ] {
+            let dir = store::test_dir(&format!("acp-start-title-{label}"));
+            let script = format!(
+                r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/new"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"sessionId\":\"s-title\"}}}}";; *'"method":"session/set_title"'*) {answer};; *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#
+            );
+            let account = format!("test-start-title-{label}");
+            stand_in(&account, &script, &dir);
+            *state().agents[&account].caps.lock().unwrap() = caps.clone();
+            let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "codex", "home": dir.to_string_lossy() })).unwrap();
+
+            let (key, took) = start_inner_with_timeout(&a, &dir, "Watch the deploys.", None, None, Some(QueueAuthor::Codealong), None, name, REQUEST_TIMEOUT, Some(dir.join("hosted.json"))).unwrap();
+            assert_eq!(took, named, "{label}");
+            wait_until("its first prompt", 10, || heard(&dir).iter().any(|l| l.contains(r#""method":"session/prompt""#)));
+            let lines = heard(&dir);
+            let at = |method: &str| lines.iter().position(|l| l.contains(&format!(r#""method":"{method}""#)));
+            match at("session/set_title") {
+                Some(i) => {
+                    assert!(name.is_some() && caps == &titles, "{label}: titled only with a name, by an agent that takes titles");
+                    assert!(lines[i].contains(r#""sessionId":"s-title""#) && lines[i].contains(r#""title":"Kestrel""#), "{label}: {}", lines[i]);
+                    assert!(i < at("session/prompt").unwrap(), "{label}: titled before its first prompt");
+                }
+                None => assert!(name.is_none() || caps == &none, "{label}: an agent that takes titles is given the name"),
+            }
+            wait_until("its turn to end", 10, || state().sessions.get(&key).is_some_and(|h| !h.running));
+            state().sessions.remove(&key);
+            state().agents.remove(&account);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
     /// When `session/new` succeeds and `tune` (`session/set_config_option`) subsequently fails,
     /// `start_inner` must close the new session in the adapter and allow worktree rollback (not
     /// `KeepWorktree`), leaving nothing hosted.
@@ -7546,7 +7593,7 @@ done
         let script1 = format!(r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; : > '{}'; sleep 30; done"#, saw_new.display());
         stand_in(acct1, &script1, &dir1);
         let a1: AccountCfg = serde_json::from_value(json!({ "name": acct1, "harness": "antigravity", "home": "/h" })).unwrap();
-        let err1 = start_inner_with_timeout(&a1, &dir1, "hi", None, None, None, None, Duration::from_millis(150), None).unwrap_err();
+        let err1 = start_inner_with_timeout(&a1, &dir1, "hi", None, None, None, None, None, Duration::from_millis(150), None).unwrap_err();
         assert!(err1.chain().any(|c| c.is::<KeepWorktree>()), "timeout after session/new write must KeepWorktree: {err1:#}");
         wait_until("adapter reads session/new", 10, || saw_new.exists());
         assert!(heard(&dir1).iter().any(|l| l.contains(r#""method":"session/new""#)), "request must have reached adapter pipe");
@@ -7559,7 +7606,7 @@ done
         let script2 = r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p'); echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32000,\"message\":\"denied\"}}"; done"#;
         stand_in(acct2, script2, &dir2);
         let a2: AccountCfg = serde_json::from_value(json!({ "name": acct2, "harness": "antigravity", "home": "/h" })).unwrap();
-        let err2 = start_inner_with_timeout(&a2, &dir2, "hi", None, None, None, None, Duration::from_secs(5), None).unwrap_err();
+        let err2 = start_inner_with_timeout(&a2, &dir2, "hi", None, None, None, None, None, Duration::from_secs(5), None).unwrap_err();
         assert!(!err2.chain().any(|c| c.is::<KeepWorktree>()), "explicit refusal must allow worktree rollback: {err2:#}");
         state().agents.remove(acct2);
         let _ = std::fs::remove_dir_all(&dir2);
@@ -7582,7 +7629,7 @@ done
         let script4 = format!(r#"read -r line; : > '{}'; exit 1"#, created_marker.display());
         stand_in(acct4, &script4, &dir4);
         let a4: AccountCfg = serde_json::from_value(json!({ "name": acct4, "harness": "antigravity", "home": "/h" })).unwrap();
-        let err4 = start_inner_with_timeout(&a4, &dir4, "hi", None, None, None, None, Duration::from_secs(5), None).unwrap_err();
+        let err4 = start_inner_with_timeout(&a4, &dir4, "hi", None, None, None, None, None, Duration::from_secs(5), None).unwrap_err();
         assert!(created_marker.exists(), "adapter received session/new before exiting");
         assert!(err4.chain().any(|c| c.is::<KeepWorktree>()), "exit after receiving session/new must KeepWorktree: {err4:#}");
         state().agents.remove(acct4);
@@ -7594,7 +7641,7 @@ done
         let script5 = r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p'); echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}"; done"#;
         let ag5 = stand_in(acct5, script5, &dir5);
         let a5: AccountCfg = serde_json::from_value(json!({ "name": acct5, "harness": "antigravity", "home": "/h" })).unwrap();
-        let err5 = start_inner_with_timeout(&a5, &dir5, "hi", None, None, None, None, Duration::from_secs(5), None).unwrap_err();
+        let err5 = start_inner_with_timeout(&a5, &dir5, "hi", None, None, None, None, None, Duration::from_secs(5), None).unwrap_err();
         assert!(err5.chain().any(|c| c.is::<KeepWorktree>()), "reply missing sessionId must KeepWorktree: {err5:#}");
 
         // Case 6: deterministic check that write and reply phases share ONE absolute deadline
