@@ -59,9 +59,11 @@ impl Leave {
         self == Leave::Delete
     }
 
-    /// Why Delete deletes nothing of `s`, which it tried to end: it's running still.
-    fn still_running(self, s: &crate::model::Session, ended: Option<&str>, note: Option<&str>) -> Option<String> {
-        (self == Leave::Delete && s.live && ended.is_none()).then(|| [Some(format!("“{}” is still running, so nothing of it is deleted.", s.title)), note.map(str::to_string)].into_iter().flatten().collect::<Vec<_>>().join(" "))
+    /// Why Delete deletes nothing of `s`, which it tried to end: it's running still. Not where
+    /// there was nothing to end (`idle`): a session Codealong runs whose agent holds on to it while
+    /// it's idle (Codex's), which its harness's delete lets go of itself, refusing one at work.
+    fn still_running(self, s: &crate::model::Session, ended: Option<&str>, note: Option<&str>, idle: bool) -> Option<String> {
+        (self == Leave::Delete && s.live && ended.is_none() && !idle).then(|| [Some(format!("“{}” is still running, so nothing of it is deleted.", s.title)), note.map(str::to_string)].into_iter().flatten().collect::<Vec<_>>().join(" "))
     }
 
     /// Delete's last step, once the session has ended and been archived: its conversation goes
@@ -159,11 +161,13 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, leave: Leave, stop: b
         Err(busy) => return to_value(api::Done { done: false, message: busy, noted: false }),
     };
     let (exits, stops_turn) = (matches!(ends, crate::idle::Ending::Exit(_)), matches!(ends, crate::idle::Ending::Turn));
+    // A session Codealong runs, idle, whose agent can't close one session alone: nothing to end.
+    let idle = matches!(ends, crate::idle::Ending::Nothing(None)) && s.runs() == crate::model::Runs::Hosted;
     let who = stops::who(&board, c.from);
     // How it stands now, before anything of it is ended (dismissed.rs): noted once it's archived.
     let leaving = crate::dismissed::leaving(&board, s, leave.what(), c.from);
     let Ended { what: ended, note, left_worktree } = end(engine, s, &account, ends, &who, Some(leave), leaving.clone());
-    if let Some(why) = leave.still_running(s, ended.as_deref(), note.as_deref()) {
+    if let Some(why) = leave.still_running(s, ended.as_deref(), note.as_deref(), idle) {
         return to_value(api::Done { done: false, message: why, noted: true });
     }
     let left_worktree = left_after(left_worktree, leaves || leave.hangs_up(), ended.is_some());
@@ -743,12 +747,17 @@ mod tests {
     fn delete_deletes_nothing_of_a_session_that_didnt_end() {
         let live = crate::model::Session { live: true, title: "Fix".into(), ..crate::fixtures::session("a") };
         // Its terminal didn't close: still running, so nothing goes, and why it didn't is said.
-        let why = Leave::Delete.still_running(&live, None, Some("Its terminal didn't close: no tab.")).unwrap();
+        let why = Leave::Delete.still_running(&live, None, Some("Its terminal didn't close: no tab."), false).unwrap();
         assert_eq!(why, "“Fix” is still running, so nothing of it is deleted. Its terminal didn't close: no tab.");
         // Ended, or not running at all, it goes; and Archive never asks.
-        assert_eq!(Leave::Delete.still_running(&live, Some("its terminal is closed"), None), None);
-        assert_eq!(Leave::Delete.still_running(&crate::model::Session { live: false, ..live.clone() }, None, None), None);
-        assert_eq!(Leave::Archive.still_running(&live, None, None), None);
+        assert_eq!(Leave::Delete.still_running(&live, Some("its terminal is closed"), None, false), None);
+        assert_eq!(Leave::Delete.still_running(&crate::model::Session { live: false, ..live.clone() }, None, None, false), None);
+        assert_eq!(Leave::Archive.still_running(&live, None, None, false), None);
+        // Codex's, idle, that Codealong runs: its agent holds it with nothing to end, and Codex's
+        // delete lets go of it, so it goes.
+        let hosted = crate::model::Session { hosted: true, harness: crate::model::Harness::Codex, ..live.clone() };
+        assert_eq!(hosted.runs(), crate::model::Runs::Hosted);
+        assert_eq!(Leave::Delete.still_running(&hosted, None, None, true), None);
         // Delete hangs up rather than have its harness ask about the worktree.
         assert!(Leave::Delete.hangs_up() && !Leave::Archive.hangs_up() && !Leave::Done.hangs_up());
         assert!(matches!(hang_up_instead(crate::idle::Ending::Exit(7), Leave::Delete.hangs_up()), crate::idle::Ending::Terminal(7)));
