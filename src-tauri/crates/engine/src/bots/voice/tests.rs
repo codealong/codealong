@@ -808,4 +808,20 @@ fn a_woken_background_turn_with_no_prompt_logs_its_reply_and_unseen_replies_surv
     assert_eq!(log2[3].kind, Kind::Turn);
     assert_eq!(log2[3].posts, 1);
     assert!(log2[3].speaks());
+
+    // A scheduled turn asks and you dismiss it from the tray (without advancing `seen_at`):
+    // neither the quiet dismissal turn nor a later silent sweep should return `Some(true)`.
+    let dir3 = crate::fixtures::scratch("bot-voice-dismissed-ask-silent");
+    let key3 = "claude:claude:bot-bg-3";
+    append_in(&dir3, "b-3", &[Entry { kind: Kind::Ask, id: "ask-1".into(), at: 1_500, text: "Deploy now?".into(), choices: vec!["Yes".into(), "No".into()], session: key3.into(), n: 1, ..Entry::default() }]).unwrap();
+    let ask_turn = vec![item(1_000, "codealong", sched), item(2_000, "agent", "Asked.")];
+    let (_, s_ask) = take_in_seen(&dir3, "b-3", key3, 1, 0, 2_000, false, &HashSet::new(), 2_000, Some(0), |_| Ok(crate::transcript::Page { items: ask_turn.clone(), before: None, after: 2 })).unwrap();
+    assert_eq!(s_ask, Some(true));
+    dismissed_in(&dir3, "b-3", "", 0, "ask-1".into(), "", 5_000).unwrap();
+    let drop_turn = vec![item(5_100, "codealong", "Your user dismissed your ask."), item(5_200, "agent", "Dropped.")];
+    let (_, s_drop) = take_in_seen(&dir3, "b-3", key3, 1, 2_000, 5_200, false, &HashSet::new(), 5_200, Some(0), |_| Ok(crate::transcript::Page { items: drop_turn.clone(), before: None, after: 2 })).unwrap();
+    assert_eq!(s_drop, Some(false), "dismissing an ask deals with it, so the dismissal turn stays quiet");
+    let sweep = vec![item(8_000, "codealong", sched), item(8_100, "agent", "-")];
+    let (_, s_sweep) = take_in_seen(&dir3, "b-3", key3, 1, 5_200, 8_100, false, &HashSet::new(), 8_100, Some(0), |_| Ok(crate::transcript::Page { items: sweep.clone(), before: None, after: 2 })).unwrap();
+    assert_eq!(s_sweep, Some(false), "later silent sweep stays quiet after a dismissed ask");
 }
