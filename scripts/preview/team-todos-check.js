@@ -124,6 +124,9 @@
   await rows(6);
   check('a dashboard item opens the same editable todo', q('.ca-joint-details .is-title').textContent.includes('Plan the next release') &&
     q('[aria-label="Filter team todos by project"]').value === 'Northwind');
+  choose('Filter by assignee', 'b');
+  await waitFor(function () {return q('[aria-label="Assign new todo"]')?.value === 'north-sam';});
+  check('the next title follows the new filter after saving', !q('[aria-label="New team todo"]').value);
   q('[aria-label="Todo list"] button:first-child').click();
   await waitFor('.ca-todonew');
   check('personal todos untouched', !q('.ca-joint') && !document.body.textContent.includes('Review the preview'));

@@ -22,7 +22,21 @@ type Snapshot = BTreeMap<String, Row>;
 #[derive(Default, Clone, Serialize, Deserialize, PartialEq, Debug)]
 struct Item {
     local: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    removed: Option<LocalLinks>,
     seen: BTreeMap<Field, (Clock, String)>,
+}
+
+// A remote undo restores what only this computer knows. Keep these
+// alongside the deletion, never in a snapshot or a board's portable fields.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+struct LocalLinks {
+    index: usize,
+    sessions: Vec<String>,
+    worktrees: Vec<String>,
+    primary: Option<Primary>,
+    pending: Vec<PendingStart>,
+    private_copy: bool,
 }
 
 #[derive(Default, Clone, Serialize, Deserialize, PartialEq, Debug)]
@@ -129,8 +143,9 @@ fn merge(rows: &mut Snapshot, remote: Snapshot) -> Result<()> {
         for (field, (clock, value)) in parts {
             ensure!(clock.0 > 0 && clock.0 < i64::MAX as u64 && clock.1.len() <= 64, "Invalid personal todo version");
             if let Some((old, prior)) = row.get(&field) {
-                ensure!(*old != clock || *prior == value, "Conflicting personal todo version");
-                if *old >= clock { continue; }
+                // Restoring an old file can reuse the same writer's clock.
+                // Both recipients must pick the same winner and keep syncing.
+                if *old > clock || (*old == clock && (*prior == value || hash(prior) >= hash(&value))) { continue; }
             }
             row.insert(field, (clock, value));
         }
@@ -141,11 +156,13 @@ fn merge(rows: &mut Snapshot, remote: Snapshot) -> Result<()> {
 
 fn apply(store: &mut TodoStore, rows: &Snapshot, changed: &HashSet<String>) -> Result<()> {
     use Field::*;
+    let mut restore = BTreeMap::new();
     let mut tasks: HashMap<_, _> = store.todos.iter().enumerate().map(|(n, t)| (t.id.clone(), n)).collect();
     let mut labels: HashMap<_, _> = store.labels.iter().enumerate().map(|(n, l)| (l.id.clone(), n)).collect();
     for (uid, row) in rows {
         if !changed.contains(uid) { continue; }
-        let id = &store.sync.items[uid].local;
+        let item = store.sync.items.get_mut(uid).context("Missing local todo identity")?;
+        let id = &item.local;
         let get = |field| row.get(&field).map(|v| &v.1).context("Incomplete personal todo");
         let live: bool = serde_json::from_value(get(Present)?.clone())?;
         if uid.starts_with("l-") {
@@ -157,7 +174,16 @@ fn apply(store: &mut TodoStore, rows: &Snapshot, changed: &HashSet<String>) -> R
             else { labels.insert(id.clone(), store.labels.len()); store.labels.push(label); }
             continue;
         }
-        if !live { tasks.remove(id); continue; }
+        if !live {
+            if let Some(index) = tasks.remove(id) {
+                let t = &store.todos[index];
+                item.removed = Some(LocalLinks {
+                    index, sessions: t.sessions.clone(), worktrees: t.worktrees.clone(), primary: t.primary.clone(),
+                    pending: t.pending.clone(), private_copy: t.private_copy,
+                });
+            }
+            continue;
+        }
         ensure!(row.len() == 12, "Invalid personal todo fields");
         let status: Todo = serde_json::from_value(get(Status)?.clone())?;
         let n = *tasks.entry(id.clone()).or_insert_with(|| {
@@ -165,6 +191,14 @@ fn apply(store: &mut TodoStore, rows: &Snapshot, changed: &HashSet<String>) -> R
             store.todos.len() - 1
         });
         let t = &mut store.todos[n];
+        if let Some(local) = item.removed.take() {
+            t.sessions = local.sessions;
+            t.worktrees = local.worktrees;
+            t.primary = local.primary;
+            t.pending = local.pending;
+            t.private_copy = local.private_copy;
+            restore.insert((local.index, t.id.clone()), ());
+        }
         t.title = serde_json::from_value(get(Title)?.clone())?;
         t.description = serde_json::from_value(get(Notes)?.clone())?;
         t.project = serde_json::from_value(get(Project)?.clone())?;
@@ -181,6 +215,12 @@ fn apply(store: &mut TodoStore, rows: &Snapshot, changed: &HashSet<String>) -> R
         t.depends_on = store.sync.local_ids(get(Depends)?, "t-")?;
     }
     store.todos.retain(|t| tasks.contains_key(&t.id));
+    for ((index, id), ()) in restore {
+        if let Some(from) = store.todos.iter().position(|t| t.id == id) {
+            let t = store.todos.remove(from);
+            store.todos.insert(index.min(store.todos.len()), t);
+        }
+    }
     store.labels.retain(|l| labels.contains_key(&l.id));
     Ok(())
 }
@@ -289,6 +329,42 @@ mod tests {
         a.edit(|s| s.todos.push(undo.clone()));
         b.send(&[a.send(&[])]);
         assert_eq!(b.read().todos[0].title, undo.title);
+    }
+
+    #[test]
+    fn an_old_file_reusing_a_clock_converges_and_accepts_later_edits() {
+        let (a, b) = (Computer::new("old"), Computer::new("current"));
+        a.edit(|s| s.todos.push(task("one", "Original")));
+        b.send(&[a.send(&[])]);
+        let backup = a.read();
+        a.edit(|s| s.todos[0].title = "Already sent".into());
+        let newer = b.send(&[a.send(&[])]);
+        a.edit(|s| { *s = backup; s.todos[0].title = "After restore".into(); });
+        let reused = a.send(&[]);
+        assert_eq!(a.send(&[newer]), b.send(&[reused]));
+        a.edit(|s| s.todos[0].title = "Next edit".into());
+        b.send(&[a.send(&[])]);
+        assert_eq!(b.read().todos[0].title, "Next edit");
+    }
+
+    #[test]
+    fn undo_on_another_computer_restores_local_links_position_and_publication_eligibility() {
+        let (a, b) = (Computer::new("owner"), Computer::new("other"));
+        let mut t = task("original", "Linked");
+        t.sessions.push("local".into());
+        t.worktrees.push("path".into());
+        t.primary = Some(Primary { session: "local".into(), since: 5 });
+        t.pending.push(PendingStart { lane: "path".into(), harness: "app".into(), account: "private".into(), at: 2 });
+        a.edit(|s| s.todos.extend([t.clone(), task("other", "Second")]));
+        b.send(&[a.send(&[])]);
+        let original = b.read();
+        b.edit(|s| s.todos.retain(|task| task.title != "Linked"));
+        let gone = a.send(&[b.send(&[])]);
+        assert_eq!(a.read().todos.len(), 1);
+        assert!(!gone.contains("private") && !gone.contains("local"));
+        b.edit(|s| s.todos = original.todos);
+        a.send(&[b.send(&[])]);
+        assert_eq!(a.read().todos[0], t);
     }
 
     #[test]

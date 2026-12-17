@@ -89,7 +89,7 @@ function AddTodo({rooms, single, suggested, pick}: {
     // preserves focus through the save and prevents losing a second edit.
     input.current?.focus();
     const id = await room.change({kind: 'todo', id: null, mention: mentions.ids, edit: {kind: 'create', title: title.trim(), assignee: assignee || undefined}});
-    if (id) { setTitle(''); pick(keyOf(room, id), suggested ? assignee === suggestion : !assignee); }
+    if (id) { setTitle(''); setAssigned(undefined); pick(keyOf(room, id), suggested ? assignee === suggestion : !assignee); }
   }}>
     <Icon name="plus" size={15} />
     <input ref={input} onSelect={mentions.onSelect} onKeyDown={mentions.onKeyDown} onBlur={mentions.close} aria-label="New team todo" placeholder="New team todo" maxLength={240} value={title} readOnly={room?.busy}

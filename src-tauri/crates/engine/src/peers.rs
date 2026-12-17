@@ -43,8 +43,8 @@ use crate::tailnet;
 use crate::util::now_ms;
 
 mod answer;
-mod personal;
 mod dashboards;
+mod personal;
 mod replication;
 mod terms;
 mod view;

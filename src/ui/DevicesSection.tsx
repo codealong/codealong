@@ -108,7 +108,7 @@ export function DevicesPane({ cfg, disabled, onSave, now }: DevicesPaneProps) {
             <label className="ca-field ca-settings-check">
               <CheckBox checked={!!d.sync_todos} onChange={(on) => set({ sync_todos: on })} />
               <span>Sync personal todos with my computers</span>
-              <small>Enable on each linked computer to merge personal lists. Edits and deletions sync. Session links, worktrees and files stay here. Turning sync off keeps local copies.</small>
+              <small>Enable on each linked computer to merge personal lists. Session links, worktrees and files stay here. Turning sync off keeps copies. Edits and deletions made while off sync when you turn it back on.</small>
             </label>
             {(cfg.experimental?.dashboards || d.sync_dashboards) && (
               <label className="ca-field ca-settings-check">
