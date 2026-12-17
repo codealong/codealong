@@ -6238,7 +6238,8 @@ Copy prompt; where Codealong couldn't find its tab, Open in Rex opens a new tab 
 its place, and Mark as done is the main button. Its row's right-click menu has Show in Rex and Mark
 as done. Where Codealong found the program with its prompt in its command line (in any terminal,
 Ghostty too), it stops waiting for it by itself once that program ends without making its session:
-its tab was closed, or its agent quit or was stopped. On your other devices the
+its tab was closed, or its agent quit or was stopped. An agent that started it with `--report` is
+told so, once. On your other devices the
 session shows *Helper waits* too, to answer on the Mac it runs on. A helper started with `--report` is told of to its session once, so its
 agent can tell you. One you started yourself has a notice instead (*Codex hasn't started in …*),
 with what its terminal shows, until its session shows, and so does an agent's while its session is

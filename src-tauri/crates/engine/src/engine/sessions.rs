@@ -57,12 +57,11 @@ impl Engine {
         }
         let moves = store.move_index();
         let pending: Vec<origins::Pending> = if moves.is_empty() {
-            store.pending.clone()
+            store.waiting().cloned().collect()
         } else {
             let keys: HashSet<&str> = sessions.iter().map(|s| s.key.as_str()).collect();
             store
-                .pending
-                .iter()
+                .waiting()
                 .map(|p| {
                     if p.from.is_empty() {
                         p.clone()
@@ -689,8 +688,7 @@ impl Engine {
             let moves = store.move_index();
             let keys: HashSet<&str> = sessions.iter().map(|s| s.key.as_str()).collect();
             store
-                .pending
-                .iter()
+                .waiting()
                 .filter(|p| p.helper && p.report && !p.from.is_empty() && p.active(now))
                 .map(|p| {
                     let moved = if moves.is_empty() { p.from.clone() } else { moves.follow(&p.from, |k| keys.contains(k)) };

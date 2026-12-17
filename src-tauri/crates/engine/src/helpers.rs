@@ -39,7 +39,9 @@
 //! that screen shows goes with it where its tab could be read (`Board.starting`, starting.rs).
 //! So is one whose start knew its session's key (a background job's, say) and whose session
 //! hasn't shown `UNSEEN_MS` on (`News::Unseen`): its start likely failed before it made one, and
-//! its session would wait on it for nothing. One that has shown (live on the board or already in
+//! its session would wait on it for nothing. So is one whose start's process ended without making
+//! its session (`News::Closed`, origins.rs `Store::ended`): its tab was closed, or its harness quit
+//! or was stopped, and its start is forgotten once that's told (`origins::told_closed`). One that has shown (live on the board or already in
 //! the archive) is never told of — and is noted in origins.json (`Store::seen`) so a server
 //! started since doesn't report it after it's archived or removed — nor is one that shows before
 //! the news goes, and one told of is noted in origins.json (`Store::unseen`), so a server started
@@ -123,6 +125,9 @@ pub enum News {
     /// Started with its session's key known some minutes ago, that session hasn't shown up
     /// (`UNSEEN_MS`): its start likely failed.
     Unseen { account: String, minutes: i64 },
+    /// Started in a terminal some minutes ago (`at`, its `Pending::at`), its process ended
+    /// without making its session (origins.rs `Store::ended`).
+    Closed { at: i64, account: String, place: String, terminal: String, minutes: i64 },
 }
 
 /// News of one helper.
@@ -168,15 +173,15 @@ pub struct Job {
 
 /// Whether `news` is worth resuming a stopped parent `parent` out of sight for:
 /// - its turn ended (`Ended`): the parent is waiting to read the reply and carry on;
-/// - its start never showed up (`Unseen`): nothing else tells anyone, and the parent can retry or
-///   tell its user;
+/// - its start never showed up (`Unseen`) or ended before it made its session (`Closed`):
+///   nothing else tells anyone, and the parent can retry or tell its user;
 /// - its helper stopped at another account's usage limit (`Limited`): the parent can switch
 ///   accounts or tell its user, whereas one on the same account would hit that limit too.
 /// A helper waiting on its user (`OnUser`, `Unstarted`) already shows in Needs you for them to
 /// answer, and the parent can't answer for them.
 fn wakes_stopped(news: &News, parent: &Session) -> bool {
     match news {
-        News::Ended | News::Unseen { .. } => true,
+        News::Ended | News::Unseen { .. } | News::Closed { .. } => true,
         News::Limited { account, .. } => parent.account != *account,
         News::OnUser(_) | News::Unstarted { .. } => false,
     }
@@ -198,6 +203,8 @@ pub struct Reporter {
     shown: HashMap<String, i64>,
     /// The stuck starts told of, by the session that asked and when it did.
     told_stuck: HashSet<(String, i64)>,
+    /// The ended starts owed or told of (`News::Closed`), the same way.
+    told_closed: HashSet<(String, i64)>,
     /// When each stuck start was first found stuck here, by the session that asked and when it
     /// did, for the wait for its screen.
     stuck_seen: HashMap<(String, i64), i64>,
@@ -458,7 +465,7 @@ impl Reporter {
         // its session was waiting on you, say, while the helper started and ran. One still stuck
         // says what its terminal shows now.
         for (from, o) in self.owed.iter_mut() {
-            o.notes.retain(|_, n| !matches!(n.news, News::Unstarted { .. }) || pending.iter().any(|p| parent_of(&p.from) == *from && n.helper == format!("start@{}", p.at) && p.stuck(now)));
+            o.notes.retain(|_, n| !matches!(n.news, News::Unstarted { .. }) || pending.iter().any(|p| parent_of(&p.from) == *from && n.helper == format!("start@{}", p.at) && p.stuck(now) && !starts.ended.contains(&p.at)));
             for n in o.notes.values_mut() {
                 let Some(p) = pending.iter().find(|p| parent_of(&p.from) == *from && n.helper == format!("start@{}", p.at)) else { continue };
                 if let (News::Unstarted { screen, .. }, Some(read)) = (&mut n.news, screen_of(&moved_of(&p.from), p.at)) {
@@ -466,7 +473,7 @@ impl Reporter {
                 }
             }
         }
-        for p in pending.iter().filter(|p| p.report && p.stuck(now)) {
+        for p in pending.iter().filter(|p| p.report && p.stuck(now) && !starts.ended.contains(&p.at)) {
             let board_from = moved_of(&p.from);
             let from = goes_to(&board_from);
             if !matches!(route_of(&from), Route::Runs | Route::Copy | Route::Bot(_)) {
@@ -482,6 +489,7 @@ impl Reporter {
             let news = News::Unstarted { account: p.account.clone(), place, terminal: board.apps.terminal.clone(), minutes: p.minutes(now), screen };
             self.owed.entry(from).or_default().owe(Note { helper: format!("start@{}", p.at), title: String::new(), news }, now);
         }
+        owe_closed(&mut self.told_closed, &mut self.owed, starts, board, now, |from| goes_to(&moved_of(from)), &can_owe);
         let has_shown = |k: &str| board.session(k).is_some() || archived.contains(k);
         let unseen_due = check_unseen_starts(
             &mut self.settled_starts,
@@ -778,6 +786,21 @@ fn check_unseen_starts(
     unseen_due
 }
 
+/// Owes the session that asked for each reporting helper whose start ended without making its
+/// session (origins.rs `Store::ended`) news of it (`News::Closed`), once (`told`): nothing else
+/// will tell that session, which waits on its report. `parent_of` is where its news goes now, and
+/// `can_owe` whether it can go there.
+fn owe_closed(told: &mut HashSet<(String, i64)>, owed: &mut HashMap<String, Owed>, starts: &Store, board: &Board, now: i64, parent_of: impl Fn(&str) -> String, can_owe: impl Fn(&str, &News) -> bool) {
+    told.retain(|(_, at)| starts.ended.contains(at));
+    for p in starts.pending.iter().filter(|p| p.report && starts.ended.contains(&p.at)) {
+        let from = parent_of(&p.from);
+        let news = News::Closed { at: p.at, account: p.account.clone(), place: crate::origins::place_of(board, &p.lane), terminal: board.apps.terminal.clone(), minutes: p.minutes(now) };
+        if can_owe(&from, &news) && told.insert((from.clone(), p.at)) {
+            owed.entry(from).or_default().owe(Note { helper: format!("start@{}", p.at), title: String::new(), news }, now);
+        }
+    }
+}
+
 /// One helper's news, as the message has it: what it's called, then what happened. What a session
 /// does with it (`session wait <key>` for its reply, `session done <key>` once it has what it
 /// needs, telling its user of what a helper waits on them for, not retrying at a usage limit) is
@@ -807,6 +830,9 @@ fn line(n: &Note) -> String {
             "you started on {account} in {terminal} {minutes} minutes ago, in {place}, hasn't made its session yet: its terminal waits on your user to answer what it shows:\n\n{}\n\nYour session shows them it waits on it, and its line under your session's title answers it, shows its tab or stops it: tell them what it asks.",
             screen.lines().map(|l| if l.is_empty() { String::new() } else { format!("    {l}") }).collect::<Vec<_>>().join("\n")
         ),
+        News::Closed { account, place, terminal, minutes, .. } => format!(
+            "you started on {account} in {terminal} {minutes} minutes ago, in {place}, ended before it made its session: its tab was closed, or it quit or was stopped. Start that part again if it's still needed, or tell your user."
+        ),
         News::Unseen { account, minutes } => format!(
             "{key}, which you started on {account} {minutes} minutes ago, hasn't shown up in Codealong: its start likely failed (a worktree that couldn't be made, say), or its terminal waits on a screen of its own. Start the part again, or tell your user if it fails again."
         ),
@@ -816,7 +842,7 @@ fn line(n: &Note) -> String {
 /// The message for a session's helpers' news.
 pub fn words(notes: &[Note]) -> String {
     let named = |n: &Note| match n.news {
-        News::Unstarted { .. } | News::Unseen { .. } => format!("The helper {}", line(n)),
+        News::Unstarted { .. } | News::Unseen { .. } | News::Closed { .. } => format!("The helper {}", line(n)),
         _ => line(n),
     };
     match notes {
@@ -957,7 +983,7 @@ fn still_news(board: &Board, archived: &crate::archived::ArchivedIndex, origins:
             News::Ended => !h.archived && h.helps_an_agent() && matches!(stand(h), Stand::Still(_)),
             News::OnUser(_) | News::Limited { .. } => !h.archived && h.helps_an_agent() && matches!(stand(h), Stand::OnUser(_)),
             News::Unseen { .. } => false,
-            News::Unstarted { .. } => true,
+            News::Unstarted { .. } | News::Closed { .. } => true,
         },
         None => !matches!(n.news, News::Unseen { .. }) || (!board.loading && !archived.contains(&n.helper) && !origins.seen.contains(&n.helper)),
     }
@@ -1061,7 +1087,17 @@ pub(crate) fn deliver_remote(engine: &Handle, job: &Job) -> Result<bool, String>
 /// of sight when allowed), hands over to any copy that resume made, tells `reporter` how each
 /// went, and tells the engine, which says so in a notice when one didn't.
 pub fn send_now(engine: &Handle, reporter: &Mutex<Reporter>, jobs: Vec<Job>) {
-    send_all_with(engine, reporter, jobs, |job| deliver(engine, job), crate::origins::told_unseen, crate::util::now_ms);
+    send_all_with(engine, reporter, jobs, |job| deliver(engine, job), noted_told, crate::util::now_ms);
+}
+
+/// Notes for good that a session was told of a helper that nothing will tell it of again: one
+/// that hadn't shown up (`origins::told_unseen`), or whose start ended (`origins::told_closed`).
+fn noted_told(n: &Note) {
+    match n.news {
+        News::Unseen { .. } => crate::origins::told_unseen(&n.helper),
+        News::Closed { at, .. } => crate::origins::told_closed(at),
+        _ => {}
+    }
 }
 
 fn send_all_with(
@@ -1069,7 +1105,7 @@ fn send_all_with(
     reporter: &Mutex<Reporter>,
     jobs: Vec<Job>,
     mut send_one: impl FnMut(&Job) -> Result<Delivered, String>,
-    mut mark_unseen: impl FnMut(&str),
+    mut mark_told: impl FnMut(&Note),
     now: impl Fn() -> i64,
 ) {
     let mut failed = Vec::new();
@@ -1102,10 +1138,11 @@ fn send_all_with(
         if let Some((from, copy)) = copy {
             crate::actions::hand_over(engine, &from, &copy);
         }
-        // Told that a helper hadn't shown up, for good: a server started since doesn't again.
+        // Told that a helper hadn't shown up, or that its start ended, for good: a server started
+        // since doesn't again.
         if matches!(went, Ok(Delivered::Sent(_))) {
-            for n in job.notes.iter().filter(|n| matches!(n.news, News::Unseen { .. })) {
-                mark_unseen(&n.helper);
+            for n in job.notes.iter().filter(|n| matches!(n.news, News::Unseen { .. } | News::Closed { .. })) {
+                mark_told(n);
             }
         }
         if let Err(e) = went {
@@ -1431,6 +1468,56 @@ mod tests {
         r.due(&starts(&[]), &remote, NOW);
         remote.lanes[1].sessions[0] = rev(Status::Idle, 10, 40);
         assert!(r.due(&starts(&[]), &remote, NOW).is_empty());
+    }
+
+    /// A reporting helper whose start's process ended before it made its session, its tab closed
+    /// two minutes in, before it was stuck: its session, which waits on its report, is told so
+    /// once, and its start is forgotten once that's sent (2026-12-16).
+    #[test]
+    fn a_reporting_helper_whose_start_ended_is_told_of_once() {
+        let start = Pending {
+            from: BOSS.into(),
+            how: crate::model::OriginHow::Started,
+            lane: "/r/app".into(),
+            account: "codex".into(),
+            at: NOW - 2 * 60_000,
+            helper: true,
+            report: true,
+            opens: Some("Review the branch".into()),
+            terminal: true,
+        };
+        let mut ended = starts(&[start.clone()]);
+        ended.ended.insert(start.at);
+        let mut b = board(vec![boss(Status::Idle)]);
+        b.apps.terminal = "Ghostty".into();
+        let place = b.lanes[0].callsign.clone();
+        let mut r = Reporter::default();
+        let jobs = r.due(&ended, &b, NOW);
+        assert_eq!(news(&jobs), [(BOSS.to_string(), News::Closed { at: start.at, account: "codex".into(), place: place.clone(), terminal: "Ghostty".into(), minutes: 2 })]);
+        let text = words(&jobs[0].notes);
+        assert!(text.starts_with(&format!("Your helper you started on codex in Ghostty 2 minutes ago, in {place}, ended before it made its session")), "{text}");
+        assert!(r.due(&ended, &b, NOW + 60_000).is_empty(), "once");
+        // Past the time it would be stuck, it's still that, and not that it waits on your user.
+        assert!(matches!(&news(&Reporter::default().due(&ended, &b, NOW + 5 * 60_000))[..], [(_, News::Closed { .. })]));
+        // Sent, it's noted as told, which forgets the start (`noted_told`).
+        let (engine, _) = Handle::for_tests_archiving(b.clone());
+        let reporter = Mutex::new(Reporter::default());
+        let jobs = reporter.lock().unwrap().due(&ended, &b, NOW);
+        let mut marked = Vec::new();
+        send_all_with(&engine, &reporter, jobs, |_| Ok(Delivered::Sent(None)), |n: &Note| marked.push(n.news.clone()), || NOW);
+        assert!(matches!(&marked[..], [News::Closed { at, .. }] if *at == start.at), "{marked:?}");
+        // Its session stopped, it's resumed out of sight to be told, as of one that never showed up
+        // (`wakes_stopped`), where that's allowed; else there's nobody to tell. Nor is there for
+        // one started without --report.
+        let mut stopped = board(vec![Session { live: false, ..boss(Status::Idle) }]);
+        let woken = Reporter::default().due(&ended, &stopped, NOW);
+        assert!(matches!(&woken[..], [j] if j.stopped && matches!(j.notes[..], [Note { news: News::Closed { .. }, .. }])), "{woken:?}");
+        stopped.sessions.resume_for_sessions_it_started = false;
+        stopped.sessions.resume_for_any_session = false;
+        assert!(Reporter::default().due(&ended, &stopped, NOW).is_empty());
+        let mut quiet = starts(&[Pending { report: false, ..start.clone() }]);
+        quiet.ended.insert(start.at);
+        assert!(Reporter::default().due(&quiet, &b, NOW).is_empty());
     }
 
     /// A Codex helper started in a terminal sat an hour on a screen of its own before it made its
@@ -1806,7 +1893,7 @@ mod tests {
             &reporter,
             jobs,
             |_| Ok(Delivered::Sent(Some((BOSS.into(), COPY.into())))),
-            |k| marked.push(k.to_string()),
+            |n: &Note| marked.push(n.helper.clone()),
             || NOW + GATHER_MS + 2_000,
         );
         assert_eq!(*archived.lock().unwrap(), vec![(BOSS.to_string(), true)]);
@@ -1835,7 +1922,7 @@ mod tests {
         let jobs = reporter.lock().unwrap().due(&store, &board(vec![skipped_parent.clone()]), NOW + UNSEEN_MS);
         let (engine, _) = Handle::for_tests_archiving(board(vec![skipped_parent]));
         let mut marked = Vec::new();
-        send_all_with(&engine, &reporter, jobs, |_| Ok(Delivered::Skipped), |k| marked.push(k.to_string()), || NOW + UNSEEN_MS);
+        send_all_with(&engine, &reporter, jobs, |_| Ok(Delivered::Skipped), |n: &Note| marked.push(n.helper.clone()), || NOW + UNSEEN_MS);
         assert!(marked.is_empty());
         let reopened = reporter.lock().unwrap().due(&store, &board(vec![boss(Status::Idle)]), NOW + UNSEEN_MS + 60_000);
         assert_eq!(news(&reopened), [(BOSS.to_string(), News::Unseen { account: "northwind".into(), minutes: 11 })]);
@@ -2042,7 +2129,7 @@ mod tests {
                 DeliveryPlan::Defer(dest) => Ok(Delivered::Deferred(dest)),
                 _ => panic!("expected deferral"),
             },
-            |k| marked.push(k.to_string()),
+            |n: &Note| marked.push(n.helper.clone()),
             || NOW + 2_000,
         );
         assert!(archived.lock().unwrap().is_empty(), "external handover already happened");

@@ -435,7 +435,8 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   choices, picked with the arrows and Return (starting.rs `answer`), Show and Stop; one of yours
   is said in a notice with what the tab shows; and a reporting helper's session is told
   (origins.rs `Pending::stuck`, helpers.rs). Once the process found by its prompt has ended
-  without making its session, the start is forgotten (starting.rs `ended`): an agent stopped
+  without making its session, the start is forgotten (starting.rs `ended`), a reporting helper's
+  once its session is told (origins.rs `Store::ended`, helpers.rs `News::Closed`): an agent stopped
   the Codex helper it had started, which sat on the hooks review in Ghostty, after five minutes,
   and its line said it waited there for 49 minutes more (2026-12-16). A Codex review started in
   a terminal sat on one for 66 minutes (2026-10-14).

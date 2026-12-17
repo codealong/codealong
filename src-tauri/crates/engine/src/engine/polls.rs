@@ -159,14 +159,16 @@ impl Engine {
     }
 
     /// A read of the starts' terminals is over (`read_screens`). A start whose process ended
-    /// without making its session (starting.rs `ended`) is forgotten, as Stop forgets one
-    /// (`origins::forget_start`): nothing will make its session now, and its line would say it
-    /// waits in its terminal until the day's wait for one is up (origins.rs `PROMPTED_MS`).
+    /// without making its session (starting.rs `ended`) isn't waited for any more
+    /// (`origins::end_start`): nothing will make its session now, and its line would say it waits
+    /// in its terminal until the day's wait for one is up (origins.rs `PROMPTED_MS`). A helper's
+    /// whose session waits on its report is kept until that session is told (helpers.rs
+    /// `News::Closed`); any other is forgotten, as Stop forgets one.
     pub(super) fn on_screens(&mut self, found: Option<Vec<crate::starting::Found>>) {
         let ended: Vec<i64> = found.iter().flatten().filter(|f| f.ended).map(|f| f.at).collect();
         let mut changed = self.screens.on_read(found);
         for at in ended {
-            match origins::forget_start(at) {
+            match origins::end_start(at) {
                 Ok(()) => changed = true,
                 Err(e) => eprintln!("Couldn't stop waiting for a start whose process ended: {e:#}"),
             }
