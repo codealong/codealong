@@ -177,7 +177,7 @@ export interface ServerCommands {
   switch_session_effort: { args: { key: string; effort: string }; result: string };
   switch_session_mode: { args: { key: string; mode: string }; result: ModeSwitched };
   switch_session_model: { args: { key: string; model: string }; result: string };
-  switch_session_place: { args: { key: string; place: Place }; result: Sent };
+  switch_session_place: { args: { key: string; place: Place; later?: boolean | null; stop?: boolean | null }; result: Sent };
   take_team_settings: { args: { repo: string; branch: string }; result: void };
   team_change: { args: { project: string; room?: string | null; change: TeamChange }; result: string | null };
   team_counts: { args: Record<string, never>; result: { [key in string]: number } };
@@ -300,7 +300,7 @@ export interface AppCommands {
   start_server_fresh: { args: Record<string, never>; result: void };
   start_session: { args: { spec: StartSpec }; result: Started };
   switch_build: { args: Record<string, never>; result: void };
-  switch_session_place: { args: { key: string; place: Place }; result: Sent };
+  switch_session_place: { args: { key: string; place: Place; later?: boolean | null; stop?: boolean | null }; result: Sent };
   take_opened_link: { args: Record<string, never>; result: string | null };
   talk: { args: { on: boolean; drop?: number | null }; result: number | null };
   terminal_awake: { args: { terminal: string }; result: boolean | null };

@@ -655,9 +655,11 @@ calls! {
     }
 
     /// Moves a session to another place (`start::switch_place`): releasing Codealong or closing
-    /// its terminal/background job and resuming it at `place`.
-    fn switch_session_place(c, key: String, place: start::Place) -> Result<api::Sent, String> {
-        actions::typed(actions::run(&c.engine, &c.peers, actions::SWITCH_PLACE, &key, actions::params::Place { place })?)
+    /// its terminal/background job and resuming it at `place`. One that's busy moves once it's
+    /// free with `later` (placemove.rs), or with `stop`, now, its turn stopped first.
+    fn switch_session_place(c, key: String, place: start::Place, later: Option<bool>, stop: Option<bool>) -> Result<api::Sent, String> {
+        let p = actions::params::Place { place, later: later.unwrap_or(false), stop: stop.unwrap_or(false) };
+        actions::typed(actions::run(&c.engine, &c.peers, actions::SWITCH_PLACE, &key, p)?)
     }
 
     /// Switches a running session to another of its account's models, for that session alone.

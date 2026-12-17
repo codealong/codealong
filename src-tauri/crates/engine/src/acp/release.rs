@@ -1020,7 +1020,7 @@ mod tests {
         sess_q.live = false;
         sess_q.status = crate::model::Status::Idle;
         let board_q = crate::model::Board { lanes: vec![crate::fixtures::lane(&work_s, vec![sess_q])], ..Default::default() };
-        let err = crate::start::switch_place(&board_q, &cfg, &q_key, crate::start::Place::Terminal, &crate::send::Sender::You).unwrap_err().to_string();
+        let err = crate::start::switch_place(&board_q, &cfg, &q_key, crate::start::Place::Terminal, &crate::send::Sender::You, "", false).unwrap_err().to_string();
         assert!(err.contains("queued messages"), "{err}");
         assert!(state().sessions.contains_key(&q_key), "queued session must remain hosted");
         let disk: Vec<Remembered> = store::read_or_default(&hosted_path);
@@ -1053,7 +1053,7 @@ mod tests {
         sess_r.live = true;
         sess_r.status = crate::model::Status::Idle;
         let board_r = crate::model::Board { lanes: vec![crate::fixtures::lane(&work_s, vec![sess_r])], ..Default::default() };
-        let err = crate::start::switch_place(&board_r, &cfg, &r_key, crate::start::Place::Terminal, &crate::send::Sender::You).unwrap_err().to_string();
+        let err = crate::start::switch_place(&board_r, &cfg, &r_key, crate::start::Place::Terminal, &crate::send::Sender::You, "", false).unwrap_err().to_string();
         assert!(err.contains("unsent prompts"), "{err}");
         assert!(state().sessions.contains_key(&r_key), "session with unacknowledged returned prompts must remain hosted");
 

@@ -31,9 +31,11 @@ export interface PlaceSwitch {
   current: StartPlace;
   /** Every place its account can resume a session in, including `current`. */
   places: StartAccount['places'];
-  /** Why switching is blocked right now, as a sentence ends (`once its turn ends`), or null when
-   *  it can move immediately. */
+  /** What a move waits for right now, as a sentence ends (`once its turn ends`), or null when it
+   *  can move immediately. A place picked meanwhile is where it moves then (`moving`). */
   busy: string | null;
+  /** Where it moves once it's free, picked while it was busy (`Session.movingTo`, placemove.rs). */
+  moving: StartPlace | null;
 }
 
 /** Places a running or hosted session can move between, or null when it can't switch from here or
@@ -49,13 +51,16 @@ export function switchPlacesFor(s: Session, account: StartAccount | undefined, w
   const leftRunning = s.background != null || (s.agents?.length ?? 0) > 0 || s.running?.yours === true;
   const turnRunning = s.live && ((s.status === 'working' && !waitsInBackground(s)) || (!leftRunning && stuckMidTurn(s)));
   const busy = turnRunning ? 'once its turn ends' : waitsOnYou(s) ? 'once you’ve answered it' : null;
-  return { current, places, busy };
+  const moving = s.movingTo && s.movingTo !== current ? s.movingTo : null;
+  return { current, places, busy, moving };
 }
 
-/** What a place option says under its name in the place switcher dropdown. */
-export function switchPlaceNote(place: StartPlace, behind: boolean, isCurrent: boolean, busy: string | null): string {
-  if (isCurrent) return 'Running here now';
-  if (busy) return busy.charAt(0).toUpperCase() + busy.slice(1);
+/** What a place option says under its name in the place switcher dropdown: picked while the
+ *  session is `busy`, a place is where it moves once it's free, and `moving` is the one picked. */
+export function switchPlaceNote(place: StartPlace, behind: boolean, isCurrent: boolean, busy: string | null, moving: StartPlace | null = null): string {
+  if (isCurrent) return moving ? 'Running here now: pick it to stay' : 'Running here now';
+  if (place === moving) return `Moves here ${busy ?? 'once it’s free'}`;
+  if (busy) return `Moves it here ${busy}`;
   switch (place) {
     case 'codealong':
       return 'Closes it there and runs it in Codealong';
@@ -68,4 +73,10 @@ export function switchPlaceNote(place: StartPlace, behind: boolean, isCurrent: b
     case 'codex-app':
       return 'Moves it to the Codex app';
   }
+}
+
+/** What Move now says it does to a busy session first: stops its turn, or withdraws what it waits
+ *  on you for (start.rs `switch_place`'s `stopped`, handoff.rs `stop_to_move`). */
+export function moveNowNote(busy: string | null): string {
+  return busy === 'once its turn ends' ? 'Stops its turn, then moves it' : 'Withdraws what it asks you, then moves it';
 }

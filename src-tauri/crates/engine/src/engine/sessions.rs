@@ -502,11 +502,11 @@ impl Engine {
     /// (board::apply_quiet, board::apply_helper, board::apply_round_to_come,
     /// board::apply_headless, board::apply_agent_seen,
     /// board::apply_side_answer, board::apply_aside, board::apply_unread, board::apply_snooze,
-    /// board::apply_raise, board::apply_labels). A snooze's time coming changes nothing on disk: the 30-second
+    /// board::apply_raise, board::apply_labels, and where it moves once free). A snooze's time coming changes nothing on disk: the 30-second
     /// heartbeat's publish brings it back.
     pub(super) fn with_snoozes(&self, mut sessions: Vec<Session>, sides: &std::collections::BTreeMap<String, Vec<crate::side::Glance>>, listenings: &std::collections::BTreeMap<String, crate::listen::Glance>, now: i64) -> Vec<Session> {
         let unattended = sessions.iter().any(|s| s.helper.is_some() || s.headless) || !listenings.is_empty();
-        if self.seen.snoozed.is_empty() && self.seen.unread.is_empty() && self.seen.quiet.is_empty() && self.seen.raised.is_empty() && self.seen.agent_seen.is_empty() && self.seen.labels.is_empty() && sides.is_empty() && !unattended {
+        if self.seen.snoozed.is_empty() && self.seen.unread.is_empty() && self.seen.quiet.is_empty() && self.seen.raised.is_empty() && self.seen.agent_seen.is_empty() && self.seen.labels.is_empty() && self.seen.moving.is_empty() && sides.is_empty() && !unattended {
             return sessions;
         }
         // The commits of the PRs whose next round here is of newer commits than their last
@@ -533,6 +533,8 @@ impl Engine {
             board::apply_raise(s, self.seen.raise_of(&s.key));
             board::settle_agent_seen(s);
             board::apply_labels(s, self.seen.labels_of(&s.key), &self.todos.labels);
+            // Where it moves once it's free, which placemove.rs makes.
+            s.moving_to = self.seen.moving_of(&s.key).map(|m| m.place);
         }
         sessions
     }
@@ -547,6 +549,16 @@ impl Engine {
             board::apply_done(s, self.seen.done_at(&s.key), wait_ms, self.done_waiting.get(&s.key).map(Option::as_deref));
         }
         sessions
+    }
+
+    /// A session to move once it's free, or to stay where it runs (`Msg::MoveWhenFree`,
+    /// placemove.rs): kept, and shown at once; the reply is the time of the board that shows it.
+    pub(super) fn on_move_when_free(&mut self, key: &str, place: Option<crate::start::Place>, reply: std::sync::mpsc::Sender<i64>) {
+        if self.seen.move_when_free(key, place, now_ms()) {
+            self.save_state();
+            self.publish_for("moving");
+        }
+        let _ = reply.send(self.published_at());
     }
 
     /// Sessions just archived by Mark as done (`Msg::MarkDone`): noted so with their archive, and

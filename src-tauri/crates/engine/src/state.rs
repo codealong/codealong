@@ -9,8 +9,9 @@
 //! A session moved to the top of what waits on you is first in every queue until you take it up
 //! (`board::apply_raise`), and a turn a session's own agent marked seen is idle rather than Your
 //! turn (`board::apply_agent_seen`). A session that needs you, set aside while its side
-//! conversation answers, waits on that first (`board::apply_aside`). Stored in `state.json` next
-//! to the config.
+//! conversation answers, waits on that first (`board::apply_aside`). One you picked another place
+//! to run for while it was busy moves there once it's free (`Session::moving_to`, placemove.rs).
+//! Stored in `state.json` next to the config.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -73,6 +74,10 @@ pub struct SeenState {
     /// each, until a prompt or a seen takes it up.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub raised: Vec<Raise>,
+    /// Sessions to move to another place once their turn ends and nothing waits on you
+    /// (placemove.rs), by key: the latest place picked for each.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub moving: HashMap<String, Moving>,
     /// Sessions you marked unread, and when: the latest mark of each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unread: Vec<UnreadMark>,
@@ -184,6 +189,14 @@ pub struct AsideMark {
 pub struct AgentSeenMark {
     pub key: String,
     pub seen: AgentSeen,
+}
+
+/// Where a session moves once it's free, and when you asked (placemove.rs).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Moving {
+    pub place: crate::start::Place,
+    pub at: i64,
 }
 
 /// A session moved to the top of what waits on you (`board::apply_raise`).
@@ -303,6 +316,7 @@ impl SeenState {
         self.agent_seen.retain(|m| m.seen.at >= cutoff);
         self.aside.retain(|m| m.at >= cutoff);
         self.raised.retain(|r| r.lowered.unwrap_or(r.raised.at) >= cutoff);
+        self.moving.retain(|_, m| m.at >= cutoff);
         // Through a temporary file: Settings reads this while the engine writes it.
         store::save(path, self)
     }
@@ -369,6 +383,23 @@ impl SeenState {
 
     pub fn raise_of(&self, key: &str) -> Option<&Raise> {
         self.raised.iter().find(|r| r.key == key)
+    }
+
+    /// Moves a session to `place` once it's free, in place of any move it waited to make; with
+    /// none, it stays where it runs. True when that changed what it waits to do.
+    pub fn move_when_free(&mut self, key: &str, place: Option<crate::start::Place>, at: i64) -> bool {
+        match place {
+            Some(place) if self.moving.get(key).is_some_and(|m| m.place == place) => false,
+            Some(place) => {
+                self.moving.insert(key.to_string(), Moving { place, at });
+                true
+            }
+            None => self.moving.remove(key).is_some(),
+        }
+    }
+
+    pub fn moving_of(&self, key: &str) -> Option<&Moving> {
+        self.moving.get(key)
     }
 
     /// Marks a session unread at `at`, in place of any mark it had: it's Your turn again until

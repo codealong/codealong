@@ -106,6 +106,7 @@ mod opencode;
 mod orgavatars;
 mod origins;
 mod outbox;
+pub mod placemove;
 pub mod peerfeed;
 pub mod sharing;
 pub mod peers;

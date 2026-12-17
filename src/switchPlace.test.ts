@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as fx from './testing/fixtures';
 import type { StartAccount } from './types';
-import { canSwitchPlace, currentPlace, switchPlaceNote, switchPlacesFor } from './switchPlace';
+import { canSwitchPlace, currentPlace, moveNowNote, switchPlaceNote, switchPlacesFor } from './switchPlace';
 
 const claudeAccount: StartAccount = {
   name: 'claude',
@@ -84,9 +84,24 @@ describe('switchPlace rules', () => {
     expect(switchPlacesFor(asks, singlePlace)).toBeNull();
   });
 
+  // A place picked while the session is busy is where it goes on once it's free (placemove.rs),
+  // where it had said only when it could move and offered nothing (2026-12-17).
+  it('moves a busy session once it’s free, to the place picked', () => {
+    const approval = fx.session({ hosted: true, live: true, status: 'needs', need: 'approval', movingTo: 'terminal' });
+    const picked = switchPlacesFor(approval, claudeAccount);
+    expect([picked?.busy, picked?.moving]).toEqual(['once you’ve answered it', 'terminal']);
+    expect(switchPlaceNote('terminal', false, false, picked!.busy, picked!.moving)).toBe('Moves here once you’ve answered it');
+    expect(switchPlaceNote('background', false, false, picked!.busy, picked!.moving)).toBe('Moves it here once you’ve answered it');
+    expect(switchPlaceNote('codealong', false, true, picked!.busy, picked!.moving)).toBe('Running here now: pick it to stay');
+    expect(moveNowNote(picked!.busy)).toBe('Withdraws what it asks you, then moves it');
+    expect(moveNowNote('once its turn ends')).toBe('Stops its turn, then moves it');
+    // Where it runs already, it's moving nowhere.
+    expect(switchPlacesFor(fx.session({ hosted: true, live: true, status: 'working', movingTo: 'codealong' }), claudeAccount)?.moving).toBeNull();
+  });
+
   it('describes current, busy, and target places clearly', () => {
     expect(switchPlaceNote('codealong', false, true, null)).toBe('Running here now');
-    expect(switchPlaceNote('terminal', false, false, 'once its turn ends')).toBe('Once its turn ends');
+    expect(switchPlaceNote('terminal', false, false, 'once its turn ends')).toBe('Moves it here once its turn ends');
     expect(switchPlaceNote('terminal', false, false, null)).toBe('Moves it to a new terminal tab');
     expect(switchPlaceNote('codealong', false, false, null)).toBe('Closes it there and runs it in Codealong');
     expect(switchPlaceNote('background', false, false, null)).toBe('Moves it to the background; attach any time');

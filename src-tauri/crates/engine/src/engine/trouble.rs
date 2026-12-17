@@ -37,6 +37,8 @@ pub enum Trouble {
     Limits,
     /// Why an agent-requested self-move didn't work once its turn ended (agentmove.rs).
     AgentMove,
+    /// Why a session didn't move where you picked for it once it was free (placemove.rs).
+    PlaceMove,
     /// Pushover couldn't be asked to stop an outstanding page early.
     Paging,
     /// Why a session wasn't told its PR was approved, when Codealong sends that itself
@@ -77,9 +79,9 @@ pub enum Trouble {
 
 impl Trouble {
     #[cfg(test)]
-    const ALL: [Trouble; 24] = {
+    const ALL: [Trouble; 25] = {
         use Trouble::*;
-        [Engine, Config, Watch, Repos, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, Paging, Nudges, TerminalRuns, Reconnect, Rerequests, Unlocked, Helpers, HeldMessages, HeldQueue, Emblems, Sweep, ChromeAllow]
+        [Engine, Config, Watch, Repos, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, PlaceMove, Paging, Nudges, TerminalRuns, Reconnect, Rerequests, Unlocked, Helpers, HeldMessages, HeldQueue, Emblems, Sweep, ChromeAllow]
     };
 
     /// Its notice's key, which the windows know a notice by, and its title.
@@ -97,6 +99,7 @@ impl Trouble {
             Trouble::Reusable => ("reusable", "Reusable worktrees weren't read"),
             Trouble::Limits => ("limits", "A session didn't move"),
             Trouble::AgentMove => ("agent-move", "A session didn't move"),
+            Trouble::PlaceMove => ("place-move", "A session didn't move"),
             Trouble::Paging => ("paging", "Couldn't stop a Pushover page"),
             Trouble::Nudges => ("nudges", "A session wasn't told its PR was approved"),
             Trouble::TerminalRuns => ("terminal-runs", "A session wasn't told what a command printed"),
@@ -195,6 +198,7 @@ impl Engine {
             said("held", "Waiting to open a folder", held.as_ref()),
             trouble(Trouble::Limits),
             trouble(Trouble::AgentMove),
+            trouble(Trouble::PlaceMove),
             trouble(Trouble::Paging),
             trouble(Trouble::Nudges),
             trouble(Trouble::TerminalRuns),
@@ -300,7 +304,7 @@ mod tests {
         }
         assert_eq!(
             keys(&engine),
-            ["engine", "config", "watch", "repos", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "paging", "nudges", "terminal-runs", "reconnect", "rerequests", "unlocked", "helpers", "held-messages", "held-queue", "emblems", "worktree-sweep", "chrome-allow"]
+            ["engine", "config", "watch", "repos", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "place-move", "paging", "nudges", "terminal-runs", "reconnect", "rerequests", "unlocked", "helpers", "held-messages", "held-queue", "emblems", "worktree-sweep", "chrome-allow"]
         );
     }
 

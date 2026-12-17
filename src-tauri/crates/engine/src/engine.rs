@@ -186,6 +186,9 @@ pub enum Msg {
     /// time is the engine's). The reply is the time of the board that shows it, published at
     /// once, or why an agent's move was turned down.
     Raise(Vec<String>, bool, Raised, Sender<Result<i64, String>>),
+    /// A session to move to another place once it's free, or to stay where it runs with none
+    /// (placemove.rs). The reply is the time of the board that shows it.
+    MoveWhenFree(String, Option<crate::start::Place>, Sender<i64>),
     Pin(Vec<String>, bool, Sender<i64>),
     /// Helpers made sessions of your own. The reply is the time of the board that shows it,
     /// published at once.
@@ -1425,6 +1428,7 @@ impl Engine {
                     }
                     let _ = reply.send(answer.map(|_| self.published_at()));
                 }
+                Ok(Msg::MoveWhenFree(key, place, reply)) => self.on_move_when_free(&key, place, reply),
                 Ok(Msg::Pin(keys, pinned, reply)) => {
                     let keys: Vec<String> = self.published.read().map(|p| board::pinnable(&p.board.lanes, &keys, pinned).into_iter().cloned().collect()).unwrap_or_default();
                     let mut changed = false;

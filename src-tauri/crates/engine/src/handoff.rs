@@ -983,6 +983,15 @@ pub(crate) enum Stopped {
 }
 
 impl Stopped {
+    /// What the session is told where it goes on: that the move withdrew what it waited on you
+    /// for, when it did.
+    pub(crate) fn told(&self) -> Option<String> {
+        match self {
+            Stopped::Withdrew(waited) => Some(withdrew_note(waited)),
+            _ => None,
+        }
+    }
+
     /// What the move's answer adds about it.
     fn said(&self) -> Option<String> {
         match self {
