@@ -194,12 +194,13 @@ function movedSince(s: { status: Status; statusSince: number | null }, a: Ahead)
 }
 
 /** A message that shows its session working while the board doesn't yet: one that starts a turn,
- *  sent while it wasn't working, that hasn't lapsed. Whatever else says it arrived (its record has
- *  the prompt, the board its time) doesn't end it, as they can come before the board's status
- *  does: a row back in Needs you meanwhile would only jump to Working after (2026-12-04). */
+ *  sent while it wasn't working, that isn't queued behind an open turn and hasn't lapsed. Whatever
+ *  else says it arrived (its record has the prompt, the board its time) doesn't end it, as they
+ *  can come before the board's status does: a row back in Needs you meanwhile would only jump to
+ *  Working after (2026-12-04). */
 function holdsWorking(a: Ahead, s: { status: Status; statusSince: number | null }): boolean {
   const c = a.change;
-  return c.kind === 'send' && c.starts && !c.working && !a.lapsed && !movedSince(s, a);
+  return c.kind === 'send' && c.starts && !c.working && !a.queued && a.queuedAs == null && !a.lapsed && !movedSince(s, a);
 }
 
 /** A message its session's record has: taken, as the board showing the prompt makes it. */
