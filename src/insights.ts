@@ -23,18 +23,24 @@ const LANDING: Record<string, { label: string; tone: Tone; says: string }> = {
   blocked: { label: 'Blocked', tone: 'bad', says: 'the agent couldn’t finish' },
 };
 
-/** Who read the session, by name: the agent that tagged it, else Jev. */
-export function readerOf(i: SessionInsight | undefined): string {
-  return i?.by ? i.byTitle || 'an agent' : 'Jev';
+/** Who read the session, by name: the agent that tagged it. None for a decision model's read,
+ *  which goes unnamed: which model read it is the settings', not the session's. */
+export function readerOf(i: SessionInsight | undefined): string | undefined {
+  return i?.by ? i.byTitle || 'an agent' : undefined;
 }
 
-/** Who read the session, for a tooltip: the agent that tagged it, else Jev. */
+/** Who read the session, for a tooltip: the agent that tagged it, else its reply. */
 export function readBy(i: SessionInsight | undefined): string {
-  if (!i?.by) return 'Jev’s read';
+  if (!i?.by) return 'Read from its reply';
   return `Tagged by ${readerOf(i)}`;
 }
 
-/** What the agent that tagged it said, for the end of a tooltip; nothing for Jev's read. */
+/** What a tooltip says a read of `what` is from: the agent that tagged it, or `what` itself. */
+function readOf(i: SessionInsight | undefined, what: string): string {
+  return i?.by ? `${readBy(i)} of ${what}` : `From ${what}`;
+}
+
+/** What the agent that tagged it said, for the end of a tooltip; nothing for a decision model's read. */
 function noteWords(i: SessionInsight | undefined): string {
   return i?.by && i.note ? ` ${i.note.replace(/[.!?]?$/, '.')}` : '';
 }
@@ -43,7 +49,7 @@ function noteWords(i: SessionInsight | undefined): string {
 export function landingLabel(i: SessionInsight | undefined): InsightLabel | null {
   const l = i?.landing && LANDING[i.landing];
   if (!l) return null;
-  return { label: l.label, tone: l.tone, title: `${readBy(i)} of the last reply: ${l.says}.${noteWords(i)}` };
+  return { label: l.label, tone: l.tone, title: `${readOf(i, 'the last reply')}: ${l.says}.${noteWords(i)}` };
 }
 
 const RISK: { label: string; tone: Tone; says: string }[] = [
@@ -58,7 +64,7 @@ export function riskLabel(s: Pick<Session, 'status' | 'insight'>): InsightLabel 
   const r = s.insight?.risk;
   if (s.status !== 'needs' || r == null) return null;
   const level = RISK[Math.max(0, Math.min(3, Math.round(r)))];
-  return { label: level.label, tone: level.tone, title: `${readBy(s.insight)} of the command waiting for your approval: it ${level.says}. Check it before you approve.${noteWords(s.insight)}` };
+  return { label: level.label, tone: level.tone, title: `${readOf(s.insight, 'the command waiting for your approval')}: it ${level.says}. Check it before you approve.${noteWords(s.insight)}` };
 }
 
 /**
@@ -92,5 +98,5 @@ const ENDING: Partial<Record<Ending, { label: string; tone: Tone; says: string }
 export function endingLabel(s: Pick<Session, 'status' | 'insight' | 'finished'>): InsightLabel | null {
   const l = s.insight?.ending && ENDING[s.insight.ending as Ending];
   if (!l || s.status !== 'unread' || s.finished) return null;
-  return { label: l.label, tone: l.tone, title: `${readBy(s.insight)} of the last reply: ${l.says}.${noteWords(s.insight)}` };
+  return { label: l.label, tone: l.tone, title: `${readOf(s.insight, 'the last reply')}: ${l.says}.${noteWords(s.insight)}` };
 }

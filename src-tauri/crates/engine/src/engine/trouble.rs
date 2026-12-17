@@ -215,7 +215,7 @@ impl Engine {
             said("team-files", "A repo's team settings aren't used", team_files.as_ref()),
             said("clones", "A repo wasn't cloned for its review", clones.as_ref()),
             said("ledger", "Usage is missing some sessions", ledger.as_ref()),
-            said("jev-usage", "Jev's usage is missing requests", jev_usage.as_ref()),
+            said("jev-usage", "Decision models' usage is missing requests", jev_usage.as_ref()),
 
         ]
         .into_iter()

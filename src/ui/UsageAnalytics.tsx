@@ -351,13 +351,13 @@ export function YourPart(props: Props) {
       <div className="ca-usage-notes">
         {part.unread > 0 &&
           (part.reading ? (
-            <p>Jev hasn’t read {count(part.unread)} of your prompts yet; it reads a few each minute.</p>
+            <p>{count(part.unread)} of your prompts haven’t been read yet; a few are read each minute.</p>
           ) : (
             <p>
-              {count(part.unread)} of your prompts haven’t been read for what they did. Jev can read them (Settings › Experimental), or an agent can: <code>codealong analytics prompts</code>.
+              {count(part.unread)} of your prompts haven’t been read for what they did. A decision model can read them (Settings › Experimental), or an agent can: <code>codealong analytics prompts</code>.
             </p>
           ))}
-        <p>What each prompt did is Jev’s or an agent’s reading of it beside the reply before it. Everything else here comes from your harnesses’ own records.</p>
+        <p>What each prompt did is a decision model’s or an agent’s reading of it beside the reply before it. Everything else here comes from your harnesses’ own records.</p>
         {part.since && <p>Nothing is known of what came in before {new Date(part.since).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}.</p>}
       </div>
     </>

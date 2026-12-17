@@ -145,15 +145,15 @@ export function SuggestedStandIn({ last: lastSuggested, describe, now, routing, 
         <Icon name={routeProblem ? 'alert' : 'sparkles'} size={13} stroke={2} />
       </span>
       <span className="ca-quick-row-main">
-        <span className="ca-quick-row-title">{routing ? 'Working out where this goes…' : routeProblem ? 'Couldn’t suggest where this goes' : startRowSuggested ? 'Jev suggests the start below' : asSearch ? 'This looks like a search' : 'No suggestion for this'}</span>
-        <span className="ca-quick-row-why">{routing ? 'Jev is reading what you’ve typed.' : (routeProblem ?? (startRowSuggested ? keysIn(`It’s just what the new session’s row starts.${startLeads ? ' ⏎ starts it.' : ''}`) : asSearch ? 'None of the sessions Jev read fits it. What the search finds is below.' : 'Start it below, or keep typing.'))}</span>
+        <span className="ca-quick-row-title">{routing ? 'Working out where this goes…' : routeProblem ? 'Couldn’t suggest where this goes' : startRowSuggested ? 'This looks like new work' : asSearch ? 'This looks like a search' : 'No suggestion for this'}</span>
+        <span className="ca-quick-row-why">{routing ? 'Reading what you’ve typed.' : (routeProblem ?? (startRowSuggested ? (startLeads ? keysIn('⏎ starts it below.') : 'Start it below.') : asSearch ? 'No session fits it. What the search finds is below.' : 'Start it below, or keep typing.'))}</span>
       </span>
     </div>
   );
 }
 
 /** A group's heading: its name, how many there are of it, and for sessions the box that lists
- *  archived ones too. `working`: Jev is working out the next answer while the last one's
+ *  archived ones too. `working`: the next answer is being worked out while the last one's
  *  suggestions stand in. */
 export function GroupLabel({ s, count, working, withArchived, archivedFound, onArchived }: { s: RowSection; count: number; working: boolean; withArchived: boolean; archivedFound: number; onArchived: () => void }) {
   return (
@@ -211,7 +211,7 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
         role="option"
         aria-selected={active === r.key}
         className={cx('ca-quick-row', 'is-suggest', active === r.key && 'is-active', held.extraClass)}
-        title={keysIn(`${said.title}\n${said.why}\n${Math.round(r.s.p * 100)}% likely, from ${route?.model ?? 'Jev'} in ${route?.ms ?? 0} ms · ⏎ does it${r.s.kind === 'send' ? ' · ⌥⏎ shows the session in the main window' : r.s.kind === 'open' && !r.s.lane.device ? ' · ⌥⏎ opens the session where it lives' : ''}`)}
+        title={keysIn(`${said.title}\n${said.why}\n${Math.round(r.s.p * 100)}% likely${route?.model ? `, from ${route.model} in ${route.ms} ms` : ''} · ⏎ does it${r.s.kind === 'send' ? ' · ⌥⏎ shows the session in the main window' : r.s.kind === 'open' && !r.s.lane.device ? ' · ⌥⏎ opens the session where it lives' : ''}`)}
         {...handlers}
       >
         <SuggestionFace sg={r.s} describe={describe} now={now} />
@@ -296,7 +296,7 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
         role="option"
         aria-selected={active === r.key}
         className={cx('ca-quick-row', 'is-more', active === r.key && 'is-active', held.extraClass)}
-        title={keysIn('Lists every session this prompt could go to, Jev’s picks first, and finds one by its title, its worktree or what was said in it (⌘F)')}
+        title={keysIn('Lists every session this prompt could go to, the suggested ones first, and finds one by its title, its worktree or what was said in it (⌘F)')}
         {...handlers}
       >
         <span className="ca-quick-plus">
@@ -353,7 +353,7 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
       className={cx('ca-quick-row', active === r.key && 'is-active', held.extraClass, `is-${s2.status}`)}
       title={keysIn(
         sendsTo && sendWords
-          ? `${sendWords.title}\n${sendWords.why}\n${sendWords.where}${r.p != null ? ` · ${Math.round(r.p * 100)}% likely, from ${(route ?? lastRoute)?.model ?? 'Jev'}` : ''}\n${sendsTo.kind === 'send' ? '⏎ sends it · ⌥⏎ shows the session in the main window' : '⏎ shows it in the main window · ⌥⏎ opens it where it lives'} · ⇥ answers it in Waiting on you`
+          ? `${sendWords.title}\n${sendWords.why}\n${sendWords.where}${r.p != null ? ` · ${Math.round(r.p * 100)}% likely${(route ?? lastRoute)?.model ? `, from ${(route ?? lastRoute)?.model}` : ''}` : ''}\n${sendsTo.kind === 'send' ? '⏎ sends it · ⌥⏎ shows the session in the main window' : '⏎ shows it in the main window · ⌥⏎ opens it where it lives'} · ⇥ answers it in Waiting on you`
           : there
             ? `${s2.title}\n${s2.account} · ${r.lane.callsign} · on ${there.name}\n⏎ shows it in the main window${answers ? ' · ⇥ answers it in Waiting on you' : ''}`
             : `${s2.title}\n${s2.account} · ${r.lane.callsign}\n⏎ shows it in the main window · ⇥ answers it in Waiting on you · ⌥⏎ opens it where it lives`,

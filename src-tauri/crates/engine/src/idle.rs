@@ -141,8 +141,8 @@ pub fn verdict(s: &Session, now: i64, after_ms: i64) -> Result<String, String> {
     match read {
         Some(Some("blocked")) => return Err("says it's blocked".into()),
         Some(landing) => why.push(match landing.filter(|l| *l != "none") {
-            Some(l) => format!("Jev: asks nothing, work {l}"),
-            None => "Jev: asks nothing".into(),
+            Some(l) => format!("reads as asking nothing, work {l}"),
+            None => "reads as asking nothing".into(),
         }),
         None => why.push("last reply asks nothing".into()),
     }
@@ -911,7 +911,7 @@ mod tests {
         assert_eq!(verdict(&asks, NOW, day), Err("last reply asks a question".into()));
         // Jev's read wins over the question mark, both ways.
         asks.insight = Some(SessionInsight { asks_you: Some(0.1), landing: Some("landed".into()), ..Default::default() });
-        assert_eq!(verdict(&asks, NOW, day).unwrap(), "idle 2 days · last reply unread · Jev: asks nothing, work landed");
+        assert_eq!(verdict(&asks, NOW, day).unwrap(), "idle 2 days · last reply unread · reads as asking nothing, work landed");
         let mut maybe = session("a", 1, Status::Idle, 2 * day);
         maybe.insight = Some(SessionInsight { asks_you: Some(0.4), ..Default::default() });
         assert!(verdict(&maybe, NOW, day).is_err());

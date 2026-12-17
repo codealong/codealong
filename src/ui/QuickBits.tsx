@@ -63,7 +63,7 @@ export function ListenRow({ problem, title, why, onClick }: { problem: string | 
 /** The new session's row, under the list: where it starts (`title`, `where`), what starting does
  *  (its children, on the line under the title), and how likely Jev thinks this start is when it
  *  suggested just this one (`suggested`, by the model `from`). */
-export function StartRow({ active, ready, title, where, suggested, from, onClick, children }: { active: boolean; ready: boolean; title: string; where: string | null; suggested: { p: number } | null; from: string; onClick: (e: React.MouseEvent) => void; children: ReactNode }) {
+export function StartRow({ active, ready, title, where, suggested, from, onClick, children }: { active: boolean; ready: boolean; title: string; where: string | null; suggested: { p: number } | null; from?: string; onClick: (e: React.MouseEvent) => void; children: ReactNode }) {
   return (
     <div
       role="option"
@@ -81,10 +81,10 @@ export function StartRow({ active, ready, title, where, suggested, from, onClick
         <span className="ca-quick-row-why">{children}</span>
       </span>
       {where !== null && <span className="ca-quick-row-where">{where}</span>}
-      {/* Where a suggestion says how likely it is, so the columns line up with theirs: Jev's,
-          when it suggested just this start. */}
+      {/* Where a suggestion says how likely it is, so the columns line up with theirs,
+          when just this start was suggested. */}
       {suggested ? (
-        <span className={`ca-quick-sure is-${sureness(suggested.p)}`} title={`Jev suggests this start: ${Math.round(suggested.p * 100)}% likely, from ${from}`}>
+        <span className={`ca-quick-sure is-${sureness(suggested.p)}`} title={`Suggested: ${Math.round(suggested.p * 100)}% likely${from ? `, from ${from}` : ''}`}>
           {Math.round(suggested.p * 100)}%
         </span>
       ) : (

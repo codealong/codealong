@@ -94,6 +94,15 @@ and what text of a request's may go to it, is decisions.rs's (module header).
   twelve of the mini's by title and where they work, both went to the mini's session (send 1.00,
   1.00; find 0.98), in 20,112 to 20,324 tokens and 613 to 818 ms (three requests): about 1,000
   tokens more, and no slower that the time could tell.
+- How long an answer takes (2026-12-17, the same made-up quick panel request asked ten times
+  over, curl from this Mac): Gemini Decision 2 took about 200 to 300 ms longer than Jev 1.14 at
+  every size, and grew less with it (2,700 tokens: p50 520 against Jev's 260; 6,400: 630 against
+  310; 14,800: 710 against 600), and from one run to the next its p50 moved from 410 to 760.
+  Connecting is the same to both (TLS about 60 ms). The routing log agreed: 720 of Jev's answers,
+  p50 380 ms; 19 of Gemini's, p50 635. Two copies at once, the first taken, cut Gemini's slow
+  ones, not its usual time (p50 760 to 710, p90 1,090 to 900, worst 1,480 to 1,020): the quick
+  panel sends two (decisions.rs `SENT_TWICE`). Google's docs offer no faster tier, caching or
+  priority for decision models; the free tier allows 200 requests a minute.
 - Which todo a new session is for (todojev.rs `link_request`, 1.14, 2026-11-09): with the session's
   worktree and each todo's in the question, a todo noted in the worktree a session ran in was taken
   for its work when the session said little of its own ("Carry on with this branch": 0.79, a link;

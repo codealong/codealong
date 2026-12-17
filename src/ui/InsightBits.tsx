@@ -54,5 +54,5 @@ export function FinishedChip({ session }: { session: Session }) {
 
 export function LooksFinished({ lane }: { lane: Lane }) {
   if (!lane.looksFinished) return null;
-  return <Insight l={{ label: 'Looks finished', tone: 'quiet', title: 'Every session here reads as done (by Jev, or the agent that tagged it), and nothing is running. It may be ready to clean up.' }} />;
+  return <Insight l={{ label: 'Looks finished', tone: 'quiet', title: 'Every session here reads as done, and nothing is running. It may be ready to clean up.' }} />;
 }

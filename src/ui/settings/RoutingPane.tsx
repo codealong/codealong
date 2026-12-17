@@ -441,7 +441,7 @@ export function RoutingPane({ cfg, disabled, onSave, usage, now, signIns, saveEr
           </div>
         </div>
         <label className="ca-field">
-          <span>Jev routing instructions</span>
+          <span>Routing instructions</span>
           <textarea
             rows={3}
             value={promptDraft}
@@ -452,7 +452,7 @@ export function RoutingPane({ cfg, disabled, onSave, usage, now, signIns, saveEr
               if (promptDraft.trim() !== (routing.prompt ?? '').trim()) saveRouting({ ...routing, prompt: promptDraft.trim() });
             }}
           />
-          <small>When Quick panel suggestions are on in Jev, Jev suggests which agent, model or routing group to start new work on in the quick panel based on what you type and these instructions.</small>
+          <small>With quick panel suggestions on (Settings › Decisions), the decision model suggests which agent, model or routing group new work starts on, from what you type and these instructions.</small>
         </label>
       </fieldset>
       {draft && (

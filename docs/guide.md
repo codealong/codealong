@@ -3862,7 +3862,7 @@ Suggested is there from the moment what you type goes to Jev (a few words, not a
 search), saying it's working until Jev answers. At the next key the last answer's suggestions stay
 where they were, dimmed and without keys, doing nothing until Jev answers again, and the group only
 grows while you type, so the rows under it hold still. With `[routing] prompt` (Settings › Routing,
-Jev routing instructions) or a project's own (Routing instructions in its Edit form in Settings ›
+Routing instructions) or a project's own (Routing instructions in its Edit form in Settings ›
 Projects, `routing_prompt`: added after Routing's, and first where both apply, for new work in that
 project only) set, Jev also suggests an agent,
 model or routing group for a new session when a rule matches—keeping Auto's rule when none
@@ -4890,9 +4890,10 @@ so it's snoozed there too.
 When a session's last reply says its work goes on at a later time, with nothing for you or it to
 do before then ("nothing more to do here until Thursday's cutover", "the freeze lifts
 Monday"), Codealong offers a snooze until then: **Snooze until Thu 9 AM** on a line above its box,
-in suggestions' card, the first line of its Snooze menu (**Auto · Until Thu 9 AM, as Jev read its
-reply**), and ⇧⌘H (or ⌃⌘8), in every window. It's only offered: nothing snoozes by itself. Who read the
-reply that way is under the line's sparkle, as for suggested replies, and in its menu's words.
+in suggestions' card, the first line of its Snooze menu (**Auto · Until Thu 9 AM, as its reply
+says**), and ⇧⌘H (or ⌃⌘8), in every window. It's only offered: nothing snoozes by itself. An agent
+that tagged the reply so is named under the line's sparkle and in its menu's words; a decision model
+isn't.
 Jev reads the day ([Session status from Jev](#session-status-from-jev)): tomorrow, a weekday, a
 date, in so many days or next week, up to a week ahead, and the snooze runs to 9 that morning.
 An agent that read the session, such as an orchestrator, can say any time, an hour the reply

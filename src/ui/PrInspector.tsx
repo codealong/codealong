@@ -341,7 +341,7 @@ export function PrDetails({ item, now, onMenu, onShowSession, onOpenSession, onS
         clearNotice('jev-pr-comments');
         if (live) setAsks({ key: cacheKey, asks: a });
       })
-      .catch((e: unknown) => reportNotice(failedNotice('jev-pr-comments', 'Jev can’t read PR comments', `Jev couldn’t say which comments on “${pr.title}” ask for something`, e)));
+      .catch((e: unknown) => reportNotice(failedNotice('jev-pr-comments', 'Can’t read PR comments', `Couldn’t say which comments on “${pr.title}” ask for something`, e)));
     return () => {
       live = false;
     };

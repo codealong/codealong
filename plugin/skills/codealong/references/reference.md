@@ -155,7 +155,7 @@ Commands:
                 worktree's row in the app links to it and shows whether it's running
   reuse         Whether a worktree is reusable: it takes one piece of work after
                 another, where others are kept for one piece of work each. New work in a
-                repo starts in its reusable worktrees, from the quick panel and Jev's
+                repo starts in its reusable worktrees, from the quick panel and its
                 suggestions alike. A main checkout is reusable unless marked otherwise;
                 other worktrees are reusable when marked. The app's worktree menu has
                 the same switch (Reuse for new work)
@@ -618,7 +618,8 @@ Commands:
            reply before it), `agrees` (goes along with what the agent said or proposed,
            adding nothing), `steers` (keeps the agent's direction and adjusts it),
            `redirects` (rejects it and replaces it), `asks` (only asks for information)
-           or `command` (a slash command). It stands over Jev's read of the same prompt
+           or `command` (a slash command). It stands over a decision model's read of the
+           same prompt
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -678,8 +679,8 @@ Says what a prompt did with what its agent had last said, by its id as `analytic
 prompts` lists it: `sets-out` (asks for new work, unrelated to the reply before it),
 `agrees` (goes along with what the agent said or proposed, adding nothing), `steers`
 (keeps the agent's direction and adjusts it), `redirects` (rejects it and replaces it),
-`asks` (only asks for information) or `command` (a slash command). It stands over Jev's
-read of the same prompt
+`asks` (only asks for information) or `command` (a slash command). It stands over a
+decision model's read of the same prompt
 
 Usage: codealong analytics tag [OPTIONS] <ID> <STANCE>
 
@@ -3939,14 +3940,14 @@ Commands:
               than Your turn: in no queue, off the floating bar and the mark, and shown
               as its agent's call (Seen by agent, with --note). Run it as the turn's
               last step, just before the final reply. It holds only for the turn it's
-              run in, and only if that turn ends as Your turn: one whose reply Jev reads
-              as asking its user something, a call to allow, a question, an error or a
-              turn cut short (a lost connection, a usage limit) still wait on them. A
-              prompt sent after it, or a turn that starts after it (a scheduled wakeup,
-              another session's message), makes it void, and its user's Mark as unread
-              brings it back. Never for a turn that changed code, finished what its user
-              asked for, or says anything they'd want to read. Only `me`: another
-              session's turn is its user's to see
+              run in, and only if that turn ends as Your turn: one whose reply reads as
+              asking its user something, a call to allow, a question, an error or a turn
+              cut short (a lost connection, a usage limit) still wait on them. A prompt
+              sent after it, or a turn that starts after it (a scheduled wakeup, another
+              session's message), makes it void, and its user's Mark as unread brings it
+              back. Never for a turn that changed code, finished what its user asked
+              for, or says anything they'd want to read. Only `me`: another session's
+              turn is its user's to see
   transcript  A session's conversation as its own record has it, for reading what
               another agent did and where it stands: the newest part (about 60 items),
               or the part before `--before`. Each item is a prompt (`you`), a reply
@@ -4468,13 +4469,13 @@ nothing about it: a loop's tick or a check that found nothing new, a watch with 
 to report. Once the turn ends it's idle rather than Your turn: in no queue, off the
 floating bar and the mark, and shown as its agent's call (Seen by agent, with --note).
 Run it as the turn's last step, just before the final reply. It holds only for the turn
-it's run in, and only if that turn ends as Your turn: one whose reply Jev reads as
-asking its user something, a call to allow, a question, an error or a turn cut short (a
-lost connection, a usage limit) still wait on them. A prompt sent after it, or a turn
-that starts after it (a scheduled wakeup, another session's message), makes it void, and
-its user's Mark as unread brings it back. Never for a turn that changed code, finished
-what its user asked for, or says anything they'd want to read. Only `me`: another
-session's turn is its user's to see
+it's run in, and only if that turn ends as Your turn: one whose reply reads as asking
+its user something, a call to allow, a question, an error or a turn cut short (a lost
+connection, a usage limit) still wait on them. A prompt sent after it, or a turn that
+starts after it (a scheduled wakeup, another session's message), makes it void, and its
+user's Mark as unread brings it back. Never for a turn that changed code, finished what
+its user asked for, or says anything they'd want to read. Only `me`: another session's
+turn is its user's to see
 
 Usage: codealong session seen [OPTIONS] <KEY>
 
@@ -4749,20 +4750,20 @@ Options:
           week, 2026-11-16: that morning at 9), a day and a time (thu 2pm, thu 15:00
           utc), a time (5pm) or a span (3h). Give the hour where the reply names one,
           UTC's as it is (`utc` after it, the day UTC's too). Its words count from when
-          the reply was written, as the reply means them and as Jev reads them:
-          "tomorrow" in a reply from last night is this morning. Where the session takes
-          a turn by itself before then (a check-in, a scheduled wakeup) whose report its
-          user should see, give the time of that: such a turn ends a snooze only when it
-          leaves the session waiting on them, and only a Claude Code session's. A time
-          that has passed is turned down: its work is due, so leave it out and say
-          --finished no. Codealong then offers its user a snooze until then, in the
-          session's Snooze menu and above its box, saying you read it so, and the
+          the reply was written, as the reply means them and as a decision model reads
+          them: "tomorrow" in a reply from last night is this morning. Where the session
+          takes a turn by itself before then (a check-in, a scheduled wakeup) whose
+          report its user should see, give the time of that: such a turn ends a snooze
+          only when it leaves the session waiting on them, and only a Claude Code
+          session's. A time that has passed is turned down: its work is due, so leave it
+          out and say --finished no. Codealong then offers its user a snooze until then,
+          in the session's Snooze menu and above its box, saying you read it so, and the
           session isn't Finished. Say it with how the reply ends (--ending): an ending
-          given without it says the reply waits for no time, which takes away a time Jev
-          read. Not with an ending that asks its user something (question, blocked),
-          which waits on them now. Only where the reply says so ("nothing to do until
-          Thursday's cutover", "the freeze lifts Monday"): not a deadline it's working
-          to, nor a day it merely names
+          given without it says the reply waits for no time, which takes away a time a
+          decision model read. Not with an ending that asks its user something
+          (question, blocked), which waits on them now. Only where the reply says so
+          ("nothing to do until Thursday's cutover", "the freeze lifts Monday"): not a
+          deadline it's working to, nor a day it merely names
 
       --note <NOTE>
           Why, in a sentence or two; shown with the tag
@@ -5758,7 +5759,7 @@ Options:
 ```
 Whether a worktree is reusable: it takes one piece of work after another, where others
 are kept for one piece of work each. New work in a repo starts in its reusable
-worktrees, from the quick panel and Jev's suggestions alike. A main checkout is reusable
+worktrees, from the quick panel and its suggestions alike. A main checkout is reusable
 unless marked otherwise; other worktrees are reusable when marked. The app's worktree
 menu has the same switch (Reuse for new work)
 
@@ -5771,7 +5772,8 @@ Commands:
         it's back on the default branch)
   on    Make a worktree reusable: new work can start there once its work lands, and
         agents can join the work under way
-  off   Keep a worktree for its own piece of work: Jev stops suggesting new work there
+  off   Keep a worktree for its own piece of work: the quick panel stops suggesting new
+        work there
   help  Print this message or the help of the given subcommand(s)
 
 Options:
@@ -5847,7 +5849,8 @@ Options:
 ## codealong reuse off
 
 ```
-Keep a worktree for its own piece of work: Jev stops suggesting new work there
+Keep a worktree for its own piece of work: the quick panel stops suggesting new work
+there
 
 Usage: codealong reuse off [OPTIONS]
 

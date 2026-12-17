@@ -80,7 +80,7 @@ impl Memory {
     }
 
     fn load_from(path: &Path) -> Memory {
-        crate::store::load_whole(path, "Jev's answers about todos")
+        crate::store::load_whole(path, "the decision model's answers about todos")
     }
 
     fn save_to(&self, path: &Path) {
@@ -615,7 +615,7 @@ mod tests {
         next.save_to(&path);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
         let problems = crate::store::problems(&dir);
-        assert!(problems.iter().any(|(f, why)| f == "jev-todos.json" && why.starts_with("jev-todos.json doesn't read as Jev's answers about todos")), "{problems:?}");
+        assert!(problems.iter().any(|(f, why)| f == "jev-todos.json" && why.starts_with("jev-todos.json doesn't read as the decision model's answers about todos")), "{problems:?}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

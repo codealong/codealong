@@ -1113,7 +1113,7 @@ pub(super) fn tag(engine: &Handle, c: &Call) -> Result<Value, String> {
         return Ok(json!(at));
     }
     Ok(json!(match (tagging, changed) {
-        (true, _) => "Tagged. It shows on the session in Codealong, over Jev's read of it, until something is sent to the session or a turn of its starts.".to_string(),
+        (true, _) => "Tagged. It shows on the session in Codealong, over the decision model's read of it, until something is sent to the session or a turn of its starts.".to_string(),
         (false, true) => "Took its tag away.".to_string(),
         (false, false) => "It had no tag.".to_string(),
     }))

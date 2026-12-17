@@ -125,7 +125,7 @@ impl Engine {
     fn draw_emblem(&mut self, board: &Board, key: String) {
         let Some(subject) = crate::emblems::subject(board, &key) else { return };
         let Some(account) = crate::harness::drawing_account(&self.cfg).cloned() else {
-            self.set_trouble(Trouble::Emblems, Some("No account can draw emblems: add a Codex account in Settings › Accounts, or have Jev pick emoji in Settings › Appearance.".into()));
+            self.set_trouble(Trouble::Emblems, Some("No account can draw emblems: add a Codex account in Settings › Accounts, or have a decision model pick emoji in Settings › Appearance.".into()));
             return;
         };
         let prompt = crate::emblems::draw_prompt(subject, &self.emblems.taken(&key, config::EmblemKind::Drawn), &self.cfg.emblems.prompt);
