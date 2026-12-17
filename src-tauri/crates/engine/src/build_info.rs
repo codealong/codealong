@@ -13,16 +13,53 @@ pub const LINK_SCHEME: &str = "codealong";
 /// built them last. It's `None` in a build that didn't go through that config.
 pub const CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 
+/// What the binary running was built as, which its `main` says first thing (`set_built`): only
+/// the binaries' entry points (src-tauri/src/main.rs, bin/codealong-engine.rs) read
+/// `CODEALONG_RELEASE` and `CODEALONG_COMMIT` at compile time. Read in this library, every
+/// relaunch at a new commit compiled all of it, and the desktop library after it, again; read
+/// there, only the binaries are. src/conventions.test.ts holds every other file to that. Unset,
+/// as in tests, a build is no release and has no commit.
+static BUILT: std::sync::OnceLock<(bool, Option<&'static str>)> = std::sync::OnceLock::new();
+
+/// Says what this build is, from the entry point before anything asks: whether `CODEALONG_RELEASE`
+/// was set, and `CODEALONG_COMMIT`. Only the first call counts.
+pub fn set_built(release: bool, commit: Option<&'static str>) {
+    let _ = BUILT.set((release, commit_of(commit)));
+}
+
+/// A commit as relaunch.sh hands it over: empty when the checkout had uncommitted changes.
+fn commit_of(commit: Option<&'static str>) -> Option<&'static str> {
+    commit.map(str::trim).filter(|c| !c.is_empty())
+}
+
 /// Whether this build is a signed release that updates itself (`CODEALONG_RELEASE` set by
 /// `scripts/release.sh` / `scripts/installers.sh`).
 pub fn is_release_build() -> bool {
-    option_env!("CODEALONG_RELEASE").is_some()
+    BUILT.get().is_some_and(|b| b.0)
 }
 
 /// The commit a development build was built from: `scripts/relaunch.sh` sets `CODEALONG_COMMIT`
 /// when the checkout is clean.
 pub fn built_commit() -> Option<&'static str> {
-    option_env!("CODEALONG_COMMIT").map(str::trim).filter(|c| !c.is_empty())
+    BUILT.get().and_then(|b| b.1)
+}
+
+#[cfg(test)]
+mod built_tests {
+    #[test]
+    fn a_commit_is_none_when_relaunch_hands_over_an_empty_one() {
+        assert_eq!(super::commit_of(Some("1a2b3c4\n")), Some("1a2b3c4"));
+        assert_eq!(super::commit_of(Some("")), None);
+        assert_eq!(super::commit_of(Some("  ")), None);
+        assert_eq!(super::commit_of(None), None);
+    }
+
+    #[test]
+    fn a_build_nothing_has_described_is_no_release_with_no_commit() {
+        // No test sets it: the engine's tests, and a library user that never does, get this.
+        assert!(!super::is_release_build());
+        assert_eq!(super::built_commit(), None);
+    }
 }
 
 #[cfg(test)]

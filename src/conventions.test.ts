@@ -27,6 +27,7 @@ import { describe, expect, it } from 'vitest';
 
 const windows = import.meta.glob<string>(['./**/*.{ts,tsx}', '!./**/*.test.{ts,tsx}', '!./testing/**', '!./wire/**'], { query: '?raw', import: 'default', eager: true });
 const rust = import.meta.glob<string>(['../src-tauri/src/**/*.rs', '../src-tauri/peer/src/**/*.rs', '../src-tauri/vt/src/**/*.rs', '../src-tauri/crates/*/src/**/*.rs'], { query: '?raw', import: 'default', eager: true });
+const buildScripts = import.meta.glob<string>(['../src-tauri/build.rs', '../src-tauri/peer/build.rs', '../src-tauri/vt/build.rs', '../src-tauri/crates/*/build.rs'], { query: '?raw', import: 'default', eager: true });
 
 /** A file's name as the lists write it: from the repo's root. */
 const named = (path: string) => (path.startsWith('../') ? path.slice(3) : `src/${path.slice(2)}`);
@@ -1093,6 +1094,30 @@ describe('the engine', { timeout: 300_000 }, () => {
     // / `os::is_windows()`, leaving compile-time OS selection exclusively under `os/`.
     const found = inEngine(/(?:#\[\s*cfg\s*\(|cfg!\s*\()[^)]*\b(?:unix|windows|target_os|target_family)\b/g, (file) => /\/os\//.test(file));
     expect(drift(found, {}, 'Move platform-specific code into `os/` or branch on `crate::os::current()` so every OS path compiles and tests everywhere.')).toEqual([]);
+  });
+
+  it('reads what a build is only in the binaries’ entry points, first thing', () => {
+    // relaunch.sh builds with each new commit in `CODEALONG_COMMIT`, and cargo compiles again
+    // whatever read it: read in a library, a relaunch after a change to the windows alone compiled
+    // the whole engine and the desktop library again. The entry points hand both to the engine
+    // (build_info.rs `set_built`) before anything asks; a build script that names one would make
+    // its package's library depend on it all the same.
+    const READ = /\b(?:option_)?env!\s*\(\s*"CODEALONG_(?:COMMIT|RELEASE)"/g;
+    const entries = ['src-tauri/src/main.rs', 'src-tauri/crates/engine/src/bin/codealong-engine.rs'];
+    const found = inEngine((text) => rustRead(untested(text), true).match(READ)?.length ?? 0, within(...entries));
+    for (const [path, text] of Object.entries(buildScripts)) {
+      const hits = rustRead(text, true).match(/CODEALONG_(?:COMMIT|RELEASE)\b/g)?.length ?? 0;
+      if (hits) found[named(path)] = hits;
+    }
+    expect(drift(found, {}, 'Only the binaries’ entry points read `CODEALONG_COMMIT` and `CODEALONG_RELEASE` at compile time: ask `build_info::built_commit()` or `build_info::is_release_build()`.')).toEqual([]);
+    // Each entry point hands both over in the first statement of its `main`, so nothing can ask
+    // before (a release build that didn't would never update itself).
+    for (const file of entries) {
+      const text = rustRead(untested(engineFiles[file]), true);
+      const body = text.indexOf('fn main() {');
+      const first = text.slice(body, text.indexOf(';', body));
+      expect([file, body >= 0 && /env!\s*\(\s*"CODEALONG_RELEASE"/.test(first) && /env!\s*\(\s*"CODEALONG_COMMIT"/.test(first) && /build_info::set_built\(/.test(first)]).toEqual([file, true]);
+    }
   });
 
   it('keeps crate::<harness>:: references inside harness modules', () => {
