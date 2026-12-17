@@ -105,9 +105,11 @@ Commands:
                 has now. A session of a bot's may start helpers and message sessions
                 where its bot lets it, never reviews, archives or removes worktrees, and
                 merges a PR only on its user's pick: their click on its ask's merge
-                choice, or its own `gh pr merge --match-head-commit <sha>` once they've
-                picked merging it. `session send bot:<slug>` writes to one, as `bot
-                send` does
+                choice, or, once they've picked merging it, its own `gh pr merge
+                --match-head-commit <sha>` with the repo's method (never `--auto`),
+                except where the base merges through a queue, where only the merge
+                choice keeps to that head. `session send bot:<slug>` writes to one, as
+                `bot send` does
   orchestrator  Orchestrators: a bot that keeps watch over your sessions for you
                 (`bot:orchestrator` or `bot:<project>-orchestrator` when that name is
                 free; `orchestrator list` gives each one's), one for a project and one
@@ -2440,9 +2442,11 @@ message starts another, which goes on from its notes and is told of the one befo
 earlier sessions are archived, listed under it in the app; helpers an earlier one
 started report to the one it has now. A session of a bot's may start helpers and message
 sessions where its bot lets it, never reviews, archives or removes worktrees, and merges
-a PR only on its user's pick: their click on its ask's merge choice, or its own `gh pr
-merge --match-head-commit <sha>` once they've picked merging it. `session send
-bot:<slug>` writes to one, as `bot send` does
+a PR only on its user's pick: their click on its ask's merge choice, or, once they've
+picked merging it, its own `gh pr merge --match-head-commit <sha>` with the repo's
+method (never `--auto`), except where the base merges through a queue, where only the
+merge choice keeps to that head. `session send bot:<slug>` writes to one, as `bot send`
+does
 
 Usage: codealong bot [OPTIONS] <COMMAND>
 

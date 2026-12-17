@@ -357,7 +357,7 @@ fn a_bot_never_merges_and_starts_or_sends_only_where_it_may() {
     use codealong_peer::api;
     let all = May { send: true, start: true, wake: false };
     // A merge is the user's pick: offered on an ask's choice, or the bot's own `gh` once picked.
-    assert!(refused(api::PR_MERGE, "Security", "security", all).is_some_and(|w| w.contains("doesn't merge through Codealong") && w.contains("--match-head-commit")));
+    assert!(refused(api::PR_MERGE, "Security", "security", all).is_some_and(|w| w.contains("doesn't merge through Codealong") && w.contains("--match-head-commit <sha> --squash") && w.contains("through a queue, only the merge choice")));
     assert!(refused(api::PR_REVIEW, "Security", "security", all).is_some());
     assert!(refused(api::WORKTREE_REMOVE, "Security", "security", all).is_some());
     assert!(refused(api::SESSION_ARCHIVE, "Security", "security", all).is_some());

@@ -7782,8 +7782,11 @@ once, and a server that stopped between GitHub's merge and keeping your answer f
 the next time it looks (as it starts, and every two minutes while a merge is under way) rather than
 merging again.
 
-Otherwise a bot merges a PR itself only once you've picked merging it, at the head it judged
-(`gh pr merge <n> --match-head-commit <sha>`), as its standing prompt and the skill tell it.
+Otherwise a bot merges a PR itself only once you've picked merging it, at the head it judged and
+with the repo's method (`gh pr merge <n> --match-head-commit <sha> --squash`, or `--merge`,
+`--rebase`; never `--auto` or `--admin`), as its standing prompt and the skill tell it. Where the
+PR's base merges through a queue it offers the merge choice instead, since `gh` there queues the PR or
+turns on auto-merge, which goes on to whatever is pushed after.
 Codealong has no merge command for agents and can't see an agent's own `gh`, so that one is the
 bot's to keep to: what Codealong turns down from a bot's session is a merge asked of Codealong, a
 PR review or approval, removing a worktree and archiving sessions.

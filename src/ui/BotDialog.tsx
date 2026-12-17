@@ -43,7 +43,7 @@ const FRESH: { id: string; label: string }[] = [
 ];
 
 /** What a bot never does, whatever it may: said with what it may. */
-const NEVER = 'Whatever it may do, a bot never merges, reviews or approves a PR, removes a worktree or archives a session.';
+const NEVER = 'Whatever it may do, a bot never reviews or approves a PR, removes a worktree or archives a session, and merges a PR only on your pick.';
 
 /** What keeping watch is, said where it's picked. */
 const WATCH = "What it keeps watch over for you, as an orchestrator: it's woken when something there needs a look (a session newly waiting on you, a PR of yours waiting with no session told of it, two agents in one worktree), at most every 15 minutes, and tags and suggests replies for what waits on you. One bot keeps watch over a project: one another bot keeps watch over now is taken from it.";
