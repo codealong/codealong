@@ -368,7 +368,8 @@ const REQUESTS: &[Request] = &[
     Request { name: api::PR_DETAIL, here: pr_detail, ..ANY },
     Request { name: api::PR_MERGE_BOX, here: pr_merge_box, ..ANY },
     Request { name: api::PR_REVIEW, here: pr_review, ..ANY },
-    Request { name: api::PR_MERGE, here: pr_merge, ..ANY },
+    // The command never merges (`merge_is_the_windows`): another device's merge box still asks it.
+    Request { name: api::PR_MERGE, here: pr_merge, command: merge_is_the_windows, ..ANY },
     // A review's snooze is kept here, as a session's is.
     Request { name: api::PR_SNOOZE, here: pr_snooze, ..ANY },
     // An image is megabytes, which a connection through a relay takes a while over.
@@ -587,6 +588,14 @@ fn held_is_its_users(_: &Value) -> Result<(), String> {
 
 /// Deleting a session throws its conversation away for good, so it's its user's alone, asked in
 /// a window: never an agent's, from the command.
+/// Codealong merges a PR as you only at your click in its windows (calls.rs `merge_pr` and
+/// `bot_merge`, which only the app's own process may ask) or in another device's merge box: never
+/// for the `codealong` command, run here (`Request::Run`) or asking another device
+/// (`Request::DeviceAsk`), whoever runs it.
+fn merge_is_the_windows(_: &Value) -> Result<(), String> {
+    Err("Codealong merges a PR only at your click in its windows (a PR's merge box, a bot's ask): the `codealong` command doesn't merge.".into())
+}
+
 fn delete_is_its_users(_: &Value) -> Result<(), String> {
     Err("Deleting a session is its user's to do, in Codealong's windows: it can't be undone. Archive it (`codealong session archive`) if it's finished with.".into())
 }
@@ -1089,6 +1098,21 @@ fn to_value<T: serde::Serialize>(v: T) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The command merges nothing, run here or asked of another device, by an agent or by hand;
+    /// a window and another device's merge box still may.
+    #[test]
+    fn the_command_never_merges_a_pr() {
+        let merge = serde_json::json!({ "repo": "northwind/web", "number": 12, "id": "PR_12", "op": { "op": "merge", "method": "squash", "head": "1a2b3c4d" } });
+        assert!(command_may_ask(api::PR_MERGE, &merge).unwrap_err().contains("the `codealong` command doesn't merge"));
+        let engine = Handle::for_tests();
+        crate::procs::stand_in::set(Some(Box::new(|program, _, _, _| panic!("{program} was run for the command"))));
+        for from in [From::Command(None), From::Command(Some("claude:claude:agent".into()))] {
+            assert!(local(&engine, &from, api::PR_MERGE, "", merge.clone()).unwrap_err().contains("the `codealong` command doesn't merge"), "{from:?}");
+        }
+        crate::procs::stand_in::set(None);
+        assert!(asked(&From::Here, api::PR_MERGE, &merge).is_ok() && asked(&From::Device, api::PR_MERGE, &merge).is_ok() && asked(&From::Phone, api::PR_MERGE, &merge).is_ok());
+    }
 
     /// Only the command names the session that asked for a start, and only as the one that ran
     /// it: another device's start can't make a helper of a session here.
