@@ -1143,6 +1143,19 @@ if [ "$1" = pr ] && [ "$2" = show ]; then
           "agentReview":{"head":"'"$head"'","summary":"Still broken on empty input.","comments":[{"path":"src/rc.ts","line":1,"body":"Guard the empty case."}],"verdict":"request-changes"}}'
       fi
       ;;
+    rereview_capped)
+      # Capped at max_rounds: autoReview stays on an earlier commit and no review of head starts.
+      echo '{"autoReview":{"stage":"kept","head":"0000000","suggests":"request-changes","rounds":3}}'
+      ;;
+    rereview_retry)
+      # First queue look sees a failed round, second sees the automatic retry kept with comments.
+      if [ "$n" = 1 ]; then
+        echo '{"autoReview":{"stage":"failed","head":"'"$head"'","rounds":2,"note":"The reviewer exited early."}}'
+      else
+        echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"comment","rounds":2,"parts":[{"who":"Codex, gpt","state":"done"}]},
+          "agentReview":{"head":"'"$head"'","summary":"Retry found one issue.","comments":[{"path":"src/rt.ts","line":1,"body":"Handle timeout."}],"verdict":"comment"}}'
+      fi
+      ;;
   esac
 fi
 CA
@@ -1354,6 +1367,71 @@ rc=$?
 rm -f "$tmp/queue_looks"
 echo "rereview-undone: rc=$rc landed=$(grep -c '^Landed:' "$tmp/out") said=$(grep -c "agent review of $(git rev-parse --short "$(cat "$tmp/rev_head")") wasn't done when it landed; it will be in the pull request's Reviews tab" "$tmp/out") looks=$(cat "$tmp/show_n")"
 
+# Capped / older head when it landed: says no review of the commit had started instead of
+# promising one will appear in the Reviews tab.
+step git worktree add -q "$tmp/recapped" -b recapped origin/main
+step cd "$tmp/recapped"
+echo "export const cp = 1;" >src/cp.ts
+step git add -A
+step git commit -q -m "recapped: one"
+git rev-parse HEAD >"$tmp/rev_head"
+echo changes >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+scripts/land.sh >/dev/null 2>&1
+echo "export const cp = 2;" >src/cp.ts
+step git commit -q -am "recapped: fix"
+git rev-parse HEAD >"$tmp/rev_head"
+echo rereview_capped >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+echo 1 >"$tmp/queue_looks"
+scripts/land.sh >"$tmp/out" 2>&1
+rc=$?
+rm -f "$tmp/queue_looks"
+echo "rereview-capped: rc=$rc landed=$(grep -c '^Landed:' "$tmp/out") said=$(grep -c "no agent review of $(git rev-parse --short "$(cat "$tmp/rev_head")") had started when it landed." "$tmp/out") promised=$(grep -c 'Reviews tab' "$tmp/out")"
+
+# Resumed landing (--no-wait or after a shell timeout) still watches and prints the re-review.
+step git worktree add -q "$tmp/reresumed" -b reresumed origin/main
+step cd "$tmp/reresumed"
+echo "export const rs = 1;" >src/rs.ts
+step git add -A
+step git commit -q -m "reresumed: one"
+git rev-parse HEAD >"$tmp/rev_head"
+echo changes >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+scripts/land.sh >/dev/null 2>&1
+echo "export const rs = 2;" >src/rs.ts
+step git commit -q -am "reresumed: fix"
+git rev-parse HEAD >"$tmp/rev_head"
+echo rereview_comment >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+echo 3 >"$tmp/queue_looks"
+scripts/land.sh --no-wait >/dev/null 2>&1
+scripts/land.sh >"$tmp/out" 2>&1
+rc=$?
+rm -f "$tmp/queue_looks"
+echo "rereview-resumed: rc=$rc landed=$(grep -c '^Landed:' "$tmp/out") said=$(grep -c "reviewed at $(git rev-parse --short "$(cat "$tmp/rev_head")") by Codex, gpt, and left comments" "$tmp/out") findings=$(grep -c '^    One narrow gap left.' "$tmp/out")"
+
+# A failed re-review while queued is reported once and still watched in case Codealong retries it.
+step git worktree add -q "$tmp/reretry" -b reretry origin/main
+step cd "$tmp/reretry"
+echo "export const rt = 1;" >src/rt.ts
+step git add -A
+step git commit -q -m "reretry: one"
+git rev-parse HEAD >"$tmp/rev_head"
+echo changes >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+scripts/land.sh >/dev/null 2>&1
+echo "export const rt = 2;" >src/rt.ts
+step git commit -q -am "reretry: fix"
+git rev-parse HEAD >"$tmp/rev_head"
+echo rereview_retry >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+echo 3 >"$tmp/queue_looks"
+scripts/land.sh >"$tmp/out" 2>&1
+rc=$?
+rm -f "$tmp/queue_looks"
+echo "rereview-retry: rc=$rc landed=$(grep -c '^Landed:' "$tmp/out") failed=$(grep -c "didn't get done: The reviewer exited early." "$tmp/out") retried=$(grep -c "reviewed at $(git rev-parse --short "$(cat "$tmp/rev_head")") by Codex, gpt, and left comments" "$tmp/out") findings=$(grep -c '^    Retry found one issue.' "$tmp/out") looks=$(cat "$tmp/show_n")"
+
 # 3. Code PR where automatic handback was capped (note present, sent empty) does not block landing.
 step git worktree add -q "$tmp/capped" -b capped origin/main
 step cd "$tmp/capped"
@@ -1413,7 +1491,7 @@ echo never_done >"$tmp/mode"
 echo 0 >"$tmp/show_n"
 echo 0 >"$tmp/nap"
 CODEALONG_LAND_POLL=20 CODEALONG_LAND_REVIEW_WAIT=60 scripts/land.sh >"$tmp/out" 2>&1
-echo "stuck: rc=$? landed=$(grep -c '^Landed:' "$tmp/out") looks=$(cat "$tmp/show_n") msg=$(grep -c 'finish within 60s; queueing anyway' "$tmp/out")"
+echo "stuck: rc=$? landed=$(grep -c '^Landed:' "$tmp/out") looks=$(cat "$tmp/show_n") msg=$(grep -c 'finish within 60s; queueing anyway' "$tmp/out") undone=$(grep -c "wasn't done when it landed" "$tmp/out")"
 `;
 
 test('land.sh waits for code PR review before queueing and stops on request-changes', { timeout: LANDING_WAIT }, async () => {
@@ -1447,9 +1525,12 @@ test('land.sh waits for code PR review before queueing and stops on request-chan
     '    Still broken on empty input.',
     '    - src/rc.ts line 1: Guard the empty case.',
     'rereview-undone: rc=0 landed=1 said=1 looks=2',
+    'rereview-capped: rc=0 landed=1 said=1 promised=0',
+    'rereview-resumed: rc=0 landed=1 said=1 findings=1',
+    'rereview-retry: rc=0 landed=1 failed=1 retried=1 findings=1 looks=2',
     'capped: rc=0 landed=1 noted=1',
     'reviewed-by: rc=0 landed=1 shows=0',
     'asleep: rc=4 delta_enqueues=0 msg=1',
-    'stuck: rc=0 landed=1 looks=4 msg=1',
+    'stuck: rc=0 landed=1 looks=5 msg=1 undone=1',
   ]);
 });
