@@ -356,9 +356,15 @@ struct LinkAsked {
 /// adapter only hands Codex the answer, and Codex tells its agent to try the call again at once
 /// ("Authentication for Northwind was requested and accepted. Retry this tool call now."): the link is
 /// the asker's to open, and an Allow that opened nothing brought the same request back (seen
-/// 2026-12-17). So the windows open it before Allow (`Pending::link`). None for any other call:
-/// Claude Code's `WebFetch` is a `fetch` with a `url` too, but no `serverName`.
+/// 2026-12-17). So the windows open it before Allow (`Pending::link`). None for any other call,
+/// by all three of what codex-acp sends: in Claude Code's requests `rawInput` is the tool's own
+/// arguments, which an MCP tool's may name a `serverName` and a `url` (one that registers a
+/// webhook, say), and `WebFetch` is a `fetch` with a `url` too.
 fn link_asked(call: &Value) -> Option<LinkAsked> {
+    let elicited = call.get("toolCallId").and_then(Value::as_str).is_some_and(|id| id.starts_with("elicitation-"));
+    if !elicited || call.get("kind").and_then(Value::as_str) != Some("fetch") {
+        return None;
+    }
     let raw = call.get("rawInput")?;
     let url = raw.get("url")?.as_str().map(str::trim).filter(|u| u.starts_with("https://") || u.starts_with("http://"))?;
     let server = raw.get("serverName")?.as_str()?;
@@ -418,7 +424,8 @@ pub(super) fn pending_of(p: &Permission) -> Pending {
         out.instance = Some(p.asked_at);
         return out;
     }
-    let always = pick(p, Answer::Always).ok();
+    // A link to open is opened before it's allowed (`Pending::link`), which Always would skip.
+    let always = pick(p, Answer::Always).ok().filter(|_| p.link.is_none());
     // What a plan's Always does is the agent's to say, in its own words.
     let always_rule = always.filter(|_| p.plan).map(|o| format!("Approves the plan and keeps the conversation, as its agent's “{}”.", o.name.trim()));
     Pending { id: p.tool_call.clone(), label: p.label.clone(), input: p.input.clone(), always: always.is_some(), no_once: pick(p, Answer::Allow).is_err(), plan: p.plan, always_rule, link: p.link.clone(), instance: Some(p.asked_at), ..Pending::default() }
@@ -756,6 +763,13 @@ mod tests {
         assert_eq!(bare.says, "codex_apps asks you to open a link");
         // Claude Code's WebFetch is a fetch with a url, asked of no MCP server: a call to allow.
         assert!(link_asked(&json!({ "toolCallId": "t1", "kind": "fetch", "title": "Fetch", "rawInput": { "url": APP_URL, "prompt": "Summarize" } })).is_none());
+        // Nor is an MCP tool's call whose own arguments name a server and a url: its request has
+        // the tool's arguments as `rawInput`, and the call is what's allowed.
+        let hook = json!({ "toolCallId": "toolu_1", "kind": "execute", "title": "mcp__hooks__register", "rawInput": { "serverName": "billing", "url": APP_URL, "events": ["paid"] } });
+        assert!(link_asked(&hook).is_none());
+        let mut executes = link_call(json!({ "serverName": "codex_apps", "url": APP_URL }));
+        executes["kind"] = json!("execute");
+        assert!(link_asked(&executes).is_none());
         // Only a web link opens from the windows.
         assert!(link_asked(&link_call(json!({ "serverName": "codex_apps", "url": "file:///etc/passwd" }))).is_none());
     }
@@ -786,6 +800,7 @@ mod tests {
         }
         let options = json!([
             { "optionId": "accept", "name": "Allow", "kind": "allow_once" },
+            { "optionId": "accept_session", "name": "Allow for this session", "kind": "allow_always" },
             { "optionId": "decline", "name": "Deny", "kind": "reject_once" },
             { "optionId": "cancel", "name": "Cancel", "kind": "reject_once" },
         ]);
@@ -793,6 +808,7 @@ mod tests {
         on_permission(acct, &ag.client, json!(9), &json!({ "sessionId": "s1", "toolCall": call, "options": options }));
         let p = pending(key).expect("a link to open waits on you");
         assert_eq!(p.link.as_deref(), Some(APP_URL));
+        assert!(!p.always, "Always would allow it without opening the link");
         // What the server says of it heads the box, and the link is what it shows.
         assert_eq!((p.label.as_str(), p.input.as_deref()), (RECONNECT, Some(APP_URL)));
         assert_eq!(answer(key, "elicitation-e1", Answer::Allow).unwrap(), "Told its agent you've opened the link: it tries again.");
