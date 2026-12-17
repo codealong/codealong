@@ -580,6 +580,17 @@ describe('sessionPrs', () => {
     expect(sessionPrs([listedHere], onBranch('fix', null), s, elsewhere)).toEqual([]);
   });
 
+  it('lists the open PR of a helper of a bot on another Mac, which that Mac links to the bot', () => {
+    // A bot on its own Mac's default branch has a helper open Northwind/App#14 from a worktree of
+    // its own: that Mac lists the bot on it only through the helper (`viaHelper`, peerfeed.rs
+    // `PrCard::helper_parents`), as its own header shows it, while it's open.
+    const bot = { ...session('@mini:bot', 'working', NOW), branch: 'main' };
+    const elsewhere = { 'northwind/app#14': [{ key: '@mini:h', lane: '@mini:/w', primary: 'opened' as const }, { key: '@mini:bot', lane: '@mini:/r', viaHelper: true }] };
+    const open = fx.prItem({ repoSlug: 'Northwind/App', number: 14, state: 'open', sessions: [] });
+    expect(sessionPrs([open], onBranch('main', null), bot, elsewhere).map((p) => p.number)).toEqual([14]);
+    expect(sessionPrs([{ ...open, state: 'merged' }], onBranch('main', null), bot, elsewhere)).toEqual([]);
+  });
+
   it('keeps the worktree’s PR of a session on another Mac when this Mac doesn’t list it', () => {
     // That Mac links it to merged #11, which this Mac lists, and its worktree there has open #12,
     // which this Mac hasn't read.

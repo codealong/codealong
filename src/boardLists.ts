@@ -874,7 +874,7 @@ export function prRowOf(
     const arch = archivedByKey?.get(x.key);
     return arch ? [{ lane: laneById.get(x.lane) ?? arch.lane, session: arch.session, x }] : [];
   });
-  const sessions = found.map(({ lane, session }) => ({ lane, session }));
+  const sessions = found.map(({ lane, session, x }) => (x.viaHelper ? { lane, session, viaHelper: true } : { lane, session }));
   const there = found.find(({ x }) => x.primary);
   const primary = primaryHere(pr) ?? (there ? { key: there.x.key, by: there.x.primary, pushes: 0, machine: there.lane.device?.name } : null);
   return { kind: 'pr', key: `pr:${pr.key}`, pr, lane: holding[0] ?? null, sessions, places: prPlaces(holding, sessions), primary };

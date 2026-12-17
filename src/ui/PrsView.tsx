@@ -41,8 +41,10 @@ export interface PrRowItem {
   pr: PrItem;
   /** The first worktree that holds the PR, if one does. */
   lane: Lane | null;
-  /** The sessions that worked on the PR, with the worktrees they're listed under. */
-  sessions: { lane: Lane; session: Session }[];
+  /** The sessions that worked on the PR, with the worktrees they're listed under; `viaHelper`
+   *  for one listed only through a helper of its own (`PrSession.viaHelper`), here or on the
+   *  machine it's on. */
+  sessions: { lane: Lane; session: Session; viaHelper?: boolean }[];
   /** The same, as the PR panel shows them: each worktree with its sessions. */
   places: PrPlace[];
   /** Its primary session, the one a nudge tells: this Mac's, else another machine's
@@ -131,11 +133,10 @@ export const PR_NONE = 'No worktree here';
  *  as on the board, not one from another worktree, since one agent that made many worktrees would
  *  otherwise put all of their PRs in Working, nor an archived one. */
 export function prSessionsNow(r: Pick<PrRowItem, 'pr' | 'sessions'>): Session[] {
-  return r.sessions.flatMap(({ session }) => {
+  return r.sessions.flatMap(({ session, viaHelper }) => {
     if (session.visitor || session.archived) return [];
     // A parent/bot listed only via a helper isn't working on this PR unless it took over as primary.
-    const entry = r.pr.sessions.find((x) => x.key === session.key);
-    if (entry?.viaHelper && !(r.pr.takenOver && r.pr.primary === session.key)) return [];
+    if (viaHelper && !(r.pr.takenOver && r.pr.primary === session.key)) return [];
     return [session];
   });
 }

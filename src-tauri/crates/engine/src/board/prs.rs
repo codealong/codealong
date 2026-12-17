@@ -1814,6 +1814,9 @@ mod tests {
             ("SpruceHQ/Spark#10".to_string(), vec![PrSession { key: "@abc:lead".into(), lane: "@abc:/w/lead".into(), pushes: 0, primary: None, via_helper: false }]),
             ("sprucehq/spark#99".to_string(), vec![PrSession { key: "@def:off".into(), lane: "@def:/w/off".into(), pushes: 0, primary: None, via_helper: false }]),
             ("sprucehq/spark#77".to_string(), vec![PrSession { key: "@abc:rev".into(), lane: "@abc:/w/skip".into(), pushes: 0, primary: None, via_helper: false }]),
+            // A busy bot listed only through its helper (peerfeed.rs `PrCard::helper_parents`)
+            // isn't at work on the helper's PR: ignored.
+            ("sprucehq/spark#55".to_string(), vec![PrSession { key: "@abc:lead".into(), lane: "@abc:/w/lead".into(), pushes: 0, primary: None, via_helper: true }]),
         ]);
         assert_eq!(working_elsewhere(&lanes, &pr_sessions), BTreeSet::from(["sprucehq/spark#10".to_string(), "sprucehq/spark#42".to_string(), "sprucehq/spark-new#42".to_string()]));
     }
