@@ -6,7 +6,8 @@
 // HTML, so nothing in a transcript can put markup on the page. Web links, written as links or bare,
 // open in the browser; a file or an image Codealong keeps (`[name](files/…)`, `![image](images/…)`,
 // as a message sent with attachments refers to them) shows as a chip that opens it, or the image
-// in place, on lines of its own (`paragraph`); any other link shows as its text. A full path written as code
+// in place, on lines of its own (`paragraph`); any other image as a photo and its link, since the
+// window doesn't fetch web images; any other link shows as its text. A full path written as code
 // opens its file on a click once the engine has said it's there (`PathCode`, filePaths.ts), and a
 // right-click on it, or on any file shown, offers your editor and the Finder too. A link to a GitHub PR is the PR's
 // (PrLink.tsx): a bare one reads `name#123`, hovering it shows the PR and its sessions, and a
@@ -430,8 +431,10 @@ export function inline(text: string, links = true): ReactNode[] {
     else if (m[13] != null) out.push(<span key={n++} className="ca-md-mark">{annotationWords(attrsOf(m[13]))}</span>);
     else if (m[14] != null) out.push(<em key={n++}>{inline(m[14], links)}</em>);
     else {
-      // Kept images, local image paths (`![alt](/abs/path.png)` or `file:///…`), and anything else
-      // as before: its `!`, then its link.
+      // Kept images and local image paths (`![alt](/abs/path.png)` or `file:///…`) show in place.
+      // Any other is a photo, then its link: the window doesn't fetch a web image (its CSP lets in
+      // only Codealong's own and GitHub's), so a click opens it in the browser. With no words, it
+      // still has some to click.
       const kept = keptImageOf(m[16]);
       const local = kept ? null : localImagePath(m[16]);
       out.push(
@@ -440,7 +443,10 @@ export function inline(text: string, links = true): ReactNode[] {
         ) : local ? (
           <LocalImage key={n++} path={local} alt={m[15]} />
         ) : (
-          <Fragment key={n++}>!{inline(m[0].slice(1), links)}</Fragment>
+          <span key={n++} className="ca-md-imglink">
+            <Icon name="photo" size={12} />
+            {inline(`[${m[15] || 'image'}](${m[16]})`, links)}
+          </span>
         ),
       );
     }
