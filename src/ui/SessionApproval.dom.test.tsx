@@ -57,8 +57,35 @@ describe('a link an MCP server asks you to open', () => {
     expect(engine.sent('session_answer')).toEqual([expect.objectContaining({ key: codex.key, id: pending.id, answer: 'allow' })]);
   });
 
+  // Opening it brings the browser forward, which hides the peek and closes the notch: the box
+  // that shows again for the same request goes on from Continue, and a new request starts over.
+  it('stays opened for the request it opened, when its box shows again', async () => {
+    const asked = { ...pending, id: 'elicitation-e2', instance: 11 } as Pending;
+    engine.answer('session_pending', () => asked);
+    let el = mount(<Approval session={codex} terminal="Ghostty" onOpen={() => {}} />);
+    await settle();
+    await settle();
+    act(() => button(el, 'Open link')!.click());
+    await settle();
+    act(() => root?.unmount());
+    host?.remove();
+    el = mount(<Approval session={codex} terminal="Ghostty" onOpen={() => {}} />);
+    await settle();
+    await settle();
+    expect([button(el, 'Continue'), button(el, 'Open link')].map(Boolean)).toEqual([true, false]);
+    // Asked again, it's a request of its own.
+    engine.answer('session_pending', () => ({ ...asked, instance: 12 }));
+    act(() => root?.unmount());
+    host?.remove();
+    el = mount(<Approval session={codex} terminal="Ghostty" onOpen={() => {}} />);
+    await settle();
+    await settle();
+    expect([button(el, 'Continue'), button(el, 'Open link')].map(Boolean)).toEqual([false, true]);
+  });
+
   it('stays to be opened when the link didn’t open, saying why', async () => {
-    engine.answer('session_pending', () => pending);
+    const failing = { ...pending, id: 'elicitation-e3' } as Pending;
+    engine.answer('session_pending', () => failing);
     engine.answer('open_url', () => {
       throw new Error('Couldn’t open it.');
     });
@@ -73,14 +100,14 @@ describe('a link an MCP server asks you to open', () => {
   });
 
   it('is denied as any call is', async () => {
-    engine.answer('session_pending', () => pending);
+    engine.answer('session_pending', () => ({ ...pending, id: 'elicitation-e4' }));
     engine.answer('session_answer', () => 'Denied.');
     const el = mount(<Approval session={codex} terminal="Ghostty" onOpen={() => {}} />);
     await settle();
     await settle();
     act(() => button(el, 'Deny')!.click());
     await settle();
-    expect(engine.sent('session_answer')).toEqual([expect.objectContaining({ id: pending.id, answer: 'deny' })]);
+    expect(engine.sent('session_answer')).toEqual([expect.objectContaining({ id: 'elicitation-e4', answer: 'deny' })]);
     expect(engine.sent('open_url')).toHaveLength(0);
   });
 });

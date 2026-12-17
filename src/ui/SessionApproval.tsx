@@ -11,6 +11,7 @@ import { REPLY_CHORDS } from '../menus';
 import { chordPressed, held } from '../platform';
 import { askedOf, calledOf, foldQuestions, showCall, useQuestionsFolded } from '../questionsBox';
 import { errorText } from '../report';
+import { readStored, strings, writeStored } from '../stored';
 import { plainOf } from '../threadFind';
 import type { AnswerResult, Answers, HeldMessage, Pending, Question, Session, Suggestions } from '../types';
 import { CodeBlock } from './CopyButton';
@@ -126,20 +127,30 @@ function startMoveFollow(
   return (res) => resolve(res ? moveFollowOf(res, fromKey) : null);
 }
 
+/** The links to open that a box opened (`useLinkAsk`), by session, request and instance, the
+ *  latest last. Kept in storage, not in the box: the browser coming forward hides the peek and
+ *  closes the notch, and the box that shows again, there or in another window, offers Continue. */
+const LINKS_OPENED = 'codealong.linksOpened';
+const LINKS_KEPT = 50;
+const NONE_OPENED: string[] = [];
+
 /** A link an MCP server asks you to open (`Pending.link`: Codex's ChatGPT apps asking you to sign
  *  in to one, or reconnect it). Opening it is the box's to do, not its agent's, and the agent tries
  *  again as soon as it's allowed, so the box's Allow opens it first, in the browser profile signed
  *  in to the session's account, and only once it's open tells its agent you've been there
- *  (Continue). Which request it opened, by its id and instance. */
+ *  (Continue). */
 function useLinkAsk(s: Session, pending: Pending | null | undefined, onError: (why: string) => void) {
-  const [opened, setOpened] = useState<string | null>(null);
+  const [, heard] = useState(0);
   const link = pending?.link && !pending.cannot ? pending.link : null;
-  const asked = link && pending ? `${pending.id}:${pending.instance ?? ''}` : null;
+  const asked = link && pending ? `${s.key}|${pending.id}|${pending.instance ?? ''}` : null;
+  const opened = !!asked && readStored(LINKS_OPENED, strings, NONE_OPENED).includes(asked);
   const open = (): Promise<string | null> => {
-    if (!link) return Promise.resolve(null);
+    if (!link || !asked) return Promise.resolve(null);
     return openUrl(link, s.account).then(
       () => {
-        setOpened(asked);
+        const kept = readStored(LINKS_OPENED, strings, NONE_OPENED).filter((a) => a !== asked);
+        writeStored(LINKS_OPENED, strings, [...kept, asked].slice(-LINKS_KEPT));
+        heard((n) => n + 1);
         return null;
       },
       (e: unknown) => {
@@ -149,7 +160,7 @@ function useLinkAsk(s: Session, pending: Pending | null | undefined, onError: (w
       },
     );
   };
-  return { asks: !!link, opened: !!asked && opened === asked, open };
+  return { asks: !!link, opened, open };
 }
 
 /** A session waiting on you: what it wants to do, with Allow and Deny when it can be answered here. */
