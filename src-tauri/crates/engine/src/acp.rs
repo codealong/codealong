@@ -4110,14 +4110,18 @@ done"#
     /// fifteen hours on. A stand-in started through `connect` leads a process group of its own
     /// (`rpc::Client::spawn_grouped`), the watchdog in it, so the group the watchdog kills is
     /// always the stand-in's, never the test's or cargo's. It leaves by itself once the stand-in
-    /// has ended and been reaped, keeping the group alive half a second at most past that. On
+    /// has ended and been reaped, keeping the group alive half a second at most past that. The
+    /// script waits for it to have let go of the stand-in's stdin, which it's forked holding: the
+    /// `$( … )` ends once nothing holds its output, which the watchdog gives up after its stdin.
+    /// Started without that, one the Mac was slow to run still held the pipe when the script had
+    /// closed its own, so what was written to a stand-in whose stdin is closed went in. On
     /// Windows a stand-in's Job ends with the test, and Git Bash's `kill` doesn't know its pids.
     fn outlived_by(script: &str, test: u32) -> String {
         if crate::os::is_windows() {
             return script.to_string();
         }
         format!(
-            "( trap 'kill $_ca_s 2>/dev/null; exit 0' TERM; while kill -0 {test} 2>/dev/null && kill -0 $$ 2>/dev/null; do sleep 0.5 & _ca_s=$!; wait $_ca_s; done; kill -0 {test} 2>/dev/null || kill -KILL -$$ ) </dev/null >/dev/null 2>&1 &\n_ca_wd=$!\ntrap 'kill \"$_ca_wd\" 2>/dev/null' EXIT\n{script}"
+            "_ca_wd=$( ( trap 'kill $_ca_s 2>/dev/null; exit 0' TERM; while kill -0 {test} 2>/dev/null && kill -0 $$ 2>/dev/null; do sleep 0.5 & _ca_s=$!; wait $_ca_s; done; kill -0 {test} 2>/dev/null || kill -KILL -$$ ) </dev/null >/dev/null 2>&1 & echo $! )\ntrap 'kill \"$_ca_wd\" 2>/dev/null' EXIT\n{script}"
         )
     }
 
@@ -4169,6 +4173,40 @@ done"#
         drop(stand_in.stdin.take());
         stand_in.wait().unwrap();
         wait_until("the watchdog to leave", 30, || !crate::os::procs::group_alive(group));
+    }
+
+    /// A stand-in that closes its stdin leaves nothing holding it, its watchdog neither, so a write
+    /// to it fails from then on. Many at once, since a watchdog is slow to start on a busy machine:
+    /// 22 of these 64 writes went in while the script didn't wait for it (2026-12-16).
+    #[test]
+    fn a_stand_in_that_closes_its_stdin_takes_no_more() {
+        if crate::os::is_windows() {
+            return;
+        }
+        let dir = store::test_dir("acp-stand-in-closes-stdin");
+        let took = &|i: usize| {
+            let closed = dir.join(format!("closed-{i}"));
+            let mut cmd = stand_in_sh(&format!("exec 0<&-; : > '{}'; sleep 30", closed.display()));
+            crate::os::procs::own_group(&mut cmd);
+            let mut stand_in = cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+            // Written to as soon as it has: a fifth of a second on, as `wait_until` looks, most
+            // watchdogs have got going.
+            let end = std::time::Instant::now() + Duration::from_secs(30);
+            while !closed.exists() {
+                assert!(std::time::Instant::now() < end, "timed out waiting for the stand-in to close its stdin");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let took = std::io::Write::write_all(stand_in.stdin.as_mut().unwrap(), b"ping\n").is_ok();
+            let _ = crate::os::procs::signal_group(stand_in.id(), crate::os::procs::Signal::Kill);
+            let _ = stand_in.wait();
+            took
+        };
+        let went_in: usize = std::thread::scope(|s| {
+            let each: Vec<_> = (0..16).map(|t| s.spawn(move || (0..4).filter(|i| took(t * 4 + i)).count())).collect();
+            each.into_iter().map(|h| h.join().unwrap()).sum()
+        });
+        assert_eq!(went_in, 0, "of 64 writes to a closed stdin");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The lines a stand-in has read.
