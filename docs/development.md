@@ -161,7 +161,11 @@ minutes on a quiet Mac, forty with twenty agents building. Now they run on GitHu
   the files it changes (`scripts/land.sh --plan <path…>` says which; `src/land.test.ts` pins
   it), and `gate` is the one check `main` requires: it passes when everything called for
   passed. `scripts/land.sh --check` runs all of it on your branch without landing. The
-  repository is public, so the runners' minutes cost nothing, macOS's too.
+  repository is public, so the runners' minutes cost nothing, macOS's too. Each engine job
+  builds before it runs the tests and says what the build took: its `cargo test` step's log and
+  the job's summary have each of the workspace's crates with its seconds and the most memory
+  one compiler held (`scripts/build-timings.mjs`, which reads any `cargo --timings` report),
+  and the run keeps cargo's own report for a week (`cargo-timings-linux`, `cargo-timings-macos`).
 - **The browser checks run on `main`, after what lands** (`.github/workflows/checks.yml`:
   `scripts/checks.sh --fixture`, the list dealt into four sets across Ubuntu runners over
   persistent headless Chrome workers in `scripts/preview/runner.mjs`, against a Linux debug engine

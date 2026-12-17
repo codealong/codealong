@@ -295,16 +295,37 @@ jobs:
       # --lib tests codealong_lib and codealong-peer without compiling src/main.rs's empty test
       # binary (which would compile codealong_lib a second time without cfg(test)); neither crate
       # has integration tests.
+      # The build apart from the run, and timed: it's most of this job. What each of our crates
+      # took of it, and the most memory one compiler held, go into the log and the job's summary
+      # (scripts/build-timings.mjs), so a change to how the workspace is split into crates can be
+      # judged against the runs before it; cargo's own report, which also draws what waited on
+      # what, is kept with the run for a week. The report leaves the build folder before the
+      # cache is saved, where every run's would pile up. `time` says the most memory any one
+      # process held: GNU's with -v here, BSD's with -l on macOS.
       - name: cargo test
         working-directory: src-tauri
         env:
           ONLY_WARM: ${{ needs.plan.outputs.engine != 'true' && '1' || '' }}
         run: |
-          if [ -n "$ONLY_WARM" ]; then
-            cargo test --no-run --locked --lib
-          else
+          timed=()
+          if [ -x /usr/bin/time ]; then timed=(/usr/bin/time -v -o "$RUNNER_TEMP/build-time"); fi
+          "${timed[@]}" cargo test --no-run --locked --lib --timings
+          # None of what follows the build may fail the job: it only says what the build took.
+          rm -rf "$RUNNER_TEMP/cargo-timings"
+          mv "$CARGO_TARGET_DIR/cargo-timings" "$RUNNER_TEMP/cargo-timings" || true
+          node ../scripts/build-timings.mjs "$RUNNER_TEMP/cargo-timings/cargo-timing.html" --time "$RUNNER_TEMP/build-time" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          if [ -z "$ONLY_WARM" ]; then
             cargo test --locked --lib
           fi
+      - name: Cargo's report of the build
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: cargo-timings-linux
+          path: ${{ runner.temp }}/cargo-timings/cargo-timing.html
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
 
   # The engine on macOS, where most of what it does is: the same macOS as the app is built on.
   # Waits on `ui` so failing UI/convention checks never consume scarce macOS runner slots.
@@ -350,16 +371,31 @@ jobs:
         with:
           workspaces: "src-tauri -> ../../target"
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Built apart from the run and timed, as on Linux.
       - name: cargo test
         working-directory: src-tauri
         env:
           ONLY_WARM: ${{ needs.plan.outputs.engine != 'true' && '1' || '' }}
         run: |
-          if [ -n "$ONLY_WARM" ]; then
-            cargo test --no-run --locked --lib
-          else
+          timed=()
+          if [ -x /usr/bin/time ]; then timed=(/usr/bin/time -l -o "$RUNNER_TEMP/build-time"); fi
+          "${timed[@]}" cargo test --no-run --locked --lib --timings
+          # None of what follows the build may fail the job: it only says what the build took.
+          rm -rf "$RUNNER_TEMP/cargo-timings"
+          mv "$CARGO_TARGET_DIR/cargo-timings" "$RUNNER_TEMP/cargo-timings" || true
+          node ../scripts/build-timings.mjs "$RUNNER_TEMP/cargo-timings/cargo-timing.html" --time "$RUNNER_TEMP/build-time" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          if [ -z "$ONLY_WARM" ]; then
             cargo test --locked --lib
           fi
+      - name: Cargo's report of the build
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: cargo-timings-macos
+          path: ${{ runner.temp }}/cargo-timings/cargo-timing.html
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
 
   # The one check main's rules name. It passes when the plan was made and every check it
   # called for passed: one that was called for and didn't run is as much a failure as one that
