@@ -729,7 +729,7 @@ mod tests {
                     account: "test-rel-acct".into(),
                     id: "perm-1".into(),
                     cwd: "/w".into(),
-                    permissions: vec![Permission { rpc: json!(1), tool_call: "t1".into(), label: "Bash".into(), input: None, options: vec![], plan: false, answering: false, asked_at: 1, form: None }],
+                    permissions: vec![Permission { rpc: json!(1), tool_call: "t1".into(), label: "Bash".into(), input: None, options: vec![], plan: false, answering: false, asked_at: 1, form: None, link: None }],
                     ..Default::default()
                 },
             );

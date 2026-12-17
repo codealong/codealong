@@ -766,13 +766,19 @@ async fn review_in_codex(url: String) -> Result<(), String> {
 
 /// Opens a web link (in a conversation, a PR's description) in the browser: one into a
 /// worktree's app in the Chrome profile its preview opens in, a page a session made in the one
-/// its account names (`engine::open_link`).
+/// its account names (`engine::open_link`). With `account`, a link a session on that account asks
+/// you to open (`Pending::link`) goes to the profile signed in to it (`engine::open_link_for`).
 #[tauri::command]
-async fn open_url(mirror: State<'_, view::Mirror>, url: String) -> Result<(), String> {
+async fn open_url(mirror: State<'_, view::Mirror>, url: String, account: Option<String>) -> Result<(), String> {
     let mirror = mirror.inner().clone();
     blocking(move || {
         web_link(&url)?;
-        mirror.read(|b| engine::open_link(b, &url)).map_err(words)
+        mirror
+            .read(|b| match account.as_deref() {
+                Some(account) => engine::open_link_for(b, &url, account),
+                None => engine::open_link(b, &url),
+            })
+            .map_err(words)
     })
     .await?
 }
@@ -1515,7 +1521,7 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(notch_keys(on: bool) -> ()),
         app_cmd!(keep_notch_session(key: String, x: f64, y: f64, w: f64, h: f64) -> ()),
         app_cmd!(review_in_codex(url: String) -> ()),
-        app_cmd!(open_url(url: String) -> ()),
+        app_cmd!(open_url(url: String, account: Option<String>) -> ()),
         app_cmd!(chrome_profiles() -> Vec<chrome::Profile>),
         app_cmd!(open_in_chrome(url: String, dir: String, browser: Option<chrome::Browser>) -> ()),
         app_cmd!(open_harness_link(harness: model::Harness, url: String) -> ()),

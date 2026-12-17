@@ -1536,10 +1536,15 @@ answer. What a form says it's for shows above its questions, where it says more 
 field the form can't go without keeps Answer back until it has an answer, and the button says
 which; an answer a field doesn't take (a word for a number, say) is refused with why, and the box
 keeps what you gave. Decline tells the agent you didn't answer, and it goes on; Stop calls the
-form off. A link an MCP server asks you to open (a sign-in) isn't shown here: it's called off, and
-so is a form with a field Codealong has no way to ask for. In its Default mode Codex asks without
-waiting on the answer: it goes on, ends its turn, or waits in it, and the session asks you until a
-message of yours comes. In a session Codealong runs the same box answers those questions, in the
+form off. A link an MCP server asks a Codex session to open (a sign-in, or Codex's ChatGPT apps
+asking you to reconnect one, such as "Reconnect Northwind on ChatGPT to restore access for this
+request") shows what the server says of it and the link: **Open link** (⌘⏎) opens it in the
+browser profile signed in to the session's account (its **Browser profile**, else your browser),
+and once you've signed in there, **Continue** (⌘⏎) tells the agent, which tries again; **Open
+again** opens it once more, and Deny declines. Other harnesses' links to open aren't shown here,
+and a form with a field Codealong has no way to ask for is called off. In its Default mode Codex
+asks without waiting on the answer: it goes on, ends its turn, or waits in it, and the session asks
+you until a message of yours comes. In a session Codealong runs the same box answers those questions, in the
 words Codex's own apps send, into the turn it's taking while it's still at it, else as your next
 message; Decline answers each with nothing, which lets an agent waiting on you go on, and words
 you write instead are your answer. Elsewhere they show for you to read, and are answered in

@@ -374,6 +374,7 @@ pub fn pending(ctx: &Ctx, s: &Session) -> Option<Pending> {
         wake: None,
         read: None,
         leaves: None,
+        link: None,
         instance: None,
         no_message_answer: false,
         held: Vec::new(),

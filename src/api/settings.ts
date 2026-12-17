@@ -322,13 +322,14 @@ export async function openInChrome(url: string, profile: ChromeProfile): Promise
   await appCall('open_in_chrome', { url, dir: profile.dir, browser: profile.browser ?? 'chrome' });
 }
 
-/** Opens a web link in the browser. */
-export async function openUrl(url: string): Promise<void> {
+/** Opens a web link in the browser: with `account`, one a session on that account asks you to
+ *  open (`Pending.link`), in the browser profile signed in to it. */
+export async function openUrl(url: string, account?: string): Promise<void> {
   if (!inTauri) {
     window.open(url, '_blank', 'noopener');
     return;
   }
-  await appCall('open_url', { url });
+  await appCall('open_url', account ? { url, account } : { url });
 }
 
 /** View › Analytics… (⇧⌘U), sent to the front board window (lib.rs `add_usage_menu`). */

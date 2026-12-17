@@ -2335,7 +2335,7 @@ cat >/dev/null
         let pid = ag.client.pid();
         let (req_id, _rx) = ag.client.start_request_if("session/prompt", json!({ "sessionId": "s-withdraw", "prompt": [] }), None, || true).unwrap().unwrap();
         let began = 1_796_150_000_000_i64;
-        let perm = Permission { rpc: json!(77), tool_call: "call-77".into(), label: "Run".into(), input: None, options: Vec::new(), plan: false, answering: false, asked_at: began + 1, form: None };
+        let perm = Permission { rpc: json!(77), tool_call: "call-77".into(), label: "Run".into(), input: None, options: Vec::new(), plan: false, answering: false, asked_at: began + 1, form: None, link: None };
         state().sessions.insert(
             key.clone(),
             Hosted { account: account.into(), id: "s-withdraw".into(), cwd: "/w".into(), loaded: true, held: true, running: true, turn: Some(Claim::already_sent()), prompt_id: Some(req_id), since: began, permissions: vec![perm], remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
@@ -2578,6 +2578,7 @@ done
             answering: false,
             asked_at: 1_000,
             form: None,
+            link: None,
         };
         state().sessions.insert(
             key.clone(),
@@ -2675,6 +2676,7 @@ done
             answering: false,
             asked_at: 1_000,
             form: Some(form),
+            link: None,
         };
         state().sessions.insert(
             key.clone(),
@@ -3994,6 +3996,7 @@ done
             answering: false,
             asked_at: 1100,
             form: None,
+            link: None,
         };
         let sess_c = HandedSession {
             key: key_c.clone(),
@@ -10298,6 +10301,7 @@ done
                             answering: false,
                             asked_at: 2000,
                             form: None,
+                            link: None,
                         });
                     });
                 })),
@@ -11339,6 +11343,7 @@ done
             answering: false,
             asked_at: 1000,
             form: None,
+            link: None,
         });
         h.permission_owners.insert(1000, None);
         state().sessions.insert(key.clone(), h);
@@ -12832,6 +12837,7 @@ done
                 answering: false,
                 asked_at: 1000,
                 form: None,
+                link: None,
             }],
             ..Default::default()
         };
@@ -12894,6 +12900,7 @@ done
                     answering: false,
                     asked_at: 1000,
                     form: None,
+                    link: None,
                 }],
                 ..Default::default()
             },
@@ -13067,6 +13074,7 @@ done
             answering: false,
             asked_at: 1000,
             form: None,
+            link: None,
         });
         h.permission_owners.insert(1000, None);
         state().sessions.insert(key.clone(), h);
@@ -13172,6 +13180,7 @@ done
                     answering: false,
                     asked_at: 1000,
                     form: None,
+                    link: None,
                 }],
                 ..Default::default()
             },
@@ -13195,6 +13204,7 @@ done
                 answering: false,
                 asked_at: 1000,
                 form: None,
+                link: None,
             }],
             ..Default::default()
         };
@@ -13395,6 +13405,7 @@ done
                 answering: false,
                 asked_at: 1000,
                 form: None,
+                link: None,
             };
             let turn = Claim::default();
             turn.set_blocked(true);
@@ -13495,6 +13506,7 @@ done
             answering: false,
             asked_at: 1000,
             form: None,
+            link: None,
         };
         let msg = queue::make_as(crate::send::by_codealong("Prompt after handed session takeover"), Some(super::super::QueueAuthor::Codealong));
         state().sessions.insert(

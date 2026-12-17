@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { answerAhead, answerHeldAhead } from '../ahead';
-import { dismissSuggestions, sessionPending } from '../api';
+import { dismissSuggestions, openUrl, sessionPending } from '../api';
 import { shortOf } from '../devices';
 import { answersDraft, readAnswers, readDraft, writeDraft } from '../drafts';
 import type { MoveFollow } from '../handoff';
@@ -126,6 +126,32 @@ function startMoveFollow(
   return (res) => resolve(res ? moveFollowOf(res, fromKey) : null);
 }
 
+/** A link an MCP server asks you to open (`Pending.link`: Codex's ChatGPT apps asking you to sign
+ *  in to one, or reconnect it). Opening it is the box's to do, not its agent's, and the agent tries
+ *  again as soon as it's allowed, so the box's Allow opens it first, in the browser profile signed
+ *  in to the session's account, and only once it's open tells its agent you've been there
+ *  (Continue). Which request it opened, by its id and instance. */
+function useLinkAsk(s: Session, pending: Pending | null | undefined, onError: (why: string) => void) {
+  const [opened, setOpened] = useState<string | null>(null);
+  const link = pending?.link && !pending.cannot ? pending.link : null;
+  const asked = link && pending ? `${pending.id}:${pending.instance ?? ''}` : null;
+  const open = (): Promise<string | null> => {
+    if (!link) return Promise.resolve(null);
+    return openUrl(link, s.account).then(
+      () => {
+        setOpened(asked);
+        return null;
+      },
+      (e: unknown) => {
+        const why = errorText(e);
+        onError(why);
+        return why;
+      },
+    );
+  };
+  return { asks: !!link, opened: !!asked && opened === asked, open };
+}
+
 /** A session waiting on you: what it wants to do, with Allow and Deny when it can be answered here. */
 export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered, keys, onKeys, onNext, onFollowMove }: ApprovalProps) {
   const [pending, setPending] = useState<Pending | null | undefined>(undefined);
@@ -158,6 +184,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   }, [s.key, s.statusSince, s.excerpt, s.lastActivity, s.heldStamp, refresh]);
 
   const { list: heldList, discard: discardHeld } = heldMessages;
+  const link = useLinkAsk(s, pending, (text) => setNote({ text, error: true }));
 
   /** Shared delivery wrapper for answering a pending request (with choices, Allow/Deny, or a held
    *  message): clears the saved question draft, marks the call answered, or records why it failed.
@@ -212,6 +239,8 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
    *  `message` tells it what to do instead. One that lets it go on shows it working at once, so
    *  this box may be gone before it's in; the window goes on once it is. */
   const answer = (a: 'allow' | 'deny' | 'always', then?: (said: string) => void, answers?: Answers, message?: string): Promise<string | null> => {
+    // A link to open is opened before it's allowed, and the box stays for Continue.
+    if (a === 'allow' && link.asks && !link.opened) return link.open();
     const onMoveResult = startMoveFollow(followRef.current, pending, a, !!(then && nextRef.current), s.key);
     return runAnswer((id) => answerAhead(s, id, a, answers, message), then, answers, onMoveResult);
   };
@@ -375,7 +404,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
       />
     );
   }
-  const copy = approvalCopy(pending, s);
+  const copy = approvalCopy(pending, s, link.opened);
   return (
     <div className="ca-composer is-approval">
       <ApprovalRequest key={pending.id} pending={pending} session={s} icon={copy.icon} head={copy.head} prose={copy.prose} />
@@ -390,6 +419,11 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
             {copy.alwaysLabel}
           </Button>
         )}
+        {link.opened && (
+          <Button size="sm" disabled={busy} title="Open the link again" onClick={() => void link.open()}>
+            Open again
+          </Button>
+        )}
         {!pending.noOnce && (
           <Button variant="primary" size="sm" icon={copy.allowIcon} kbd={['⌘', '⏎']} disabled={busy} title={copy.allows} onClick={() => answer('allow')}>
             {copy.allowLabel}
@@ -400,9 +434,10 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   );
 }
 
-/** Head icon/title, footer note, warning state, and button copy for an approval card. */
-function approvalCopy(pending: Pending, s: Session): {
-  icon: 'terminal' | 'alert' | 'arrow-up-right' | 'message-circle' | 'list-check' | 'lock';
+/** Head icon/title, footer note, warning state, and button copy for an approval card; `opened`,
+ *  whether the box opened the link it asks you to open (`useLinkAsk`). */
+function approvalCopy(pending: Pending, s: Session, opened: boolean): {
+  icon: 'terminal' | 'alert' | 'arrow-up-right' | 'message-circle' | 'list-check' | 'lock' | 'link';
   head: string | null;
   prose: boolean;
   says: string | null;
@@ -411,9 +446,24 @@ function approvalCopy(pending: Pending, s: Session): {
   allows: string;
   allowLabel: string;
   alwaysLabel: string;
-  allowIcon: 'check' | 'send';
+  allowIcon: 'check' | 'send' | 'external';
   busy: string;
 } {
+  if (pending.link) {
+    return {
+      icon: 'link',
+      head: null,
+      prose: false,
+      says: opened ? 'Continue once you’re done there: its agent tries again' : 'Open it to sign in there, then continue here',
+      warn: false,
+      denies: 'Tell it no, and it carries on without it',
+      allows: opened ? 'Tell its agent you’ve been to the link, so it tries again' : 'Open the link in your browser',
+      allowLabel: opened ? 'Continue' : 'Open link',
+      alwaysLabel: 'Always',
+      allowIcon: opened ? 'check' : 'external',
+      busy: 'Answering…',
+    };
+  }
   if (pending.terminal) {
     const run = pending.terminal;
     return {

@@ -4720,6 +4720,7 @@ done
                 answering: false,
                 asked_at: 1000,
                 form: None,
+                link: None,
             });
             (prep, msg)
         };
@@ -5086,6 +5087,7 @@ done
                 answering: false,
                 asked_at: 1000,
                 form: None,
+                link: None,
             });
             (qa, qb)
         };

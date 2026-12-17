@@ -2742,6 +2742,7 @@ done
             answering: false,
             asked_at: 2_000,
             form: None,
+            link: None,
         };
         let dir = crate::store::test_dir("acp-enqueue-rollback");
         let hosted_path = dir.join("hosted.json");
@@ -3661,6 +3662,7 @@ done
                     answering: false,
                     asked_at: 1000,
                     form: None,
+                    link: None,
                 }],
                 queue: vec![msg],
                 ..Default::default()
@@ -3805,6 +3807,7 @@ done
                     answering: false,
                     asked_at: 1000,
                     form: None,
+                    link: None,
                 }],
                 queue: vec![msg1.clone()],
                 ..Default::default()
@@ -3863,6 +3866,7 @@ done
                 answering: false,
                 asked_at: 2000,
                 form: None,
+                link: None,
             });
             h.queue.push(msg1b);
         });
@@ -3958,6 +3962,7 @@ done
                 answering: false,
                 asked_at: 2000,
                 form: None,
+                link: None,
             });
             h.sync_prompt_blocked();
         });
@@ -4133,6 +4138,7 @@ done
                 answering: false,
                 asked_at: 1000,
                 form: None,
+                link: None,
             });
         });
         let _ = release_tx.send(());
@@ -4219,6 +4225,7 @@ done
                     answering: false,
                     asked_at: 1000,
                     form: None,
+                    link: None,
                 }],
                 ..Default::default()
             },
@@ -4299,6 +4306,7 @@ done
                         answering: false,
                         asked_at: 1000,
                         form: None,
+                        link: None,
                     }],
                     ..Default::default()
                 },
@@ -4368,6 +4376,7 @@ done
                         answering: false,
                         asked_at: 1000,
                         form: None,
+                        link: None,
                     }],
                     ..Default::default()
                 },
@@ -4440,6 +4449,7 @@ done
                     answering: false,
                     asked_at: 1000,
                     form: None,
+                    link: None,
                 }],
                 ..Default::default()
             },
@@ -4524,6 +4534,7 @@ done
             answering: false,
             asked_at: 1000,
             form: None,
+            link: None,
         });
         h.sync_prompt_blocked();
         assert!(!turn.try_send(true));

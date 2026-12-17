@@ -724,6 +724,14 @@ pub struct Pending {
     /// know it show it as a call to allow, which comes to the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leaves: Option<Crossing>,
+    /// It's an MCP server asking you to open a link (Codex's ChatGPT apps asking you to sign in to
+    /// one, or to reconnect it), which is this: `label` is what the server says of it and `input`
+    /// the link again. Opening it is the asker's to do, not its agent's: the windows open it in
+    /// the session's account's browser profile, and Allow then tells its agent you've been there,
+    /// so it tries again; Deny declines. Devices that don't know it show a call to allow with the
+    /// link to read, which Allow answers without opening it. None from Macs before 2026-12-17.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
     /// Monotonic instance stamp for hosted ACP permissions/forms (`Permission::asked_at`), so
     /// answering a question card or side reply rejects a replacement form that reused the same
     /// connection-local JSON-RPC id (`form-1`).

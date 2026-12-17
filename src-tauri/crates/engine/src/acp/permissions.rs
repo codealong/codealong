@@ -75,6 +75,10 @@ pub(super) struct Permission {
     /// your answers to its questions, or declined. `tool_call` is its id (`forms::id_of`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) form: Option<forms::Form>,
+    /// It's an MCP server asking you to open this link (`link_asked`): `input` is the link and
+    /// `label` what the server says of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) link: Option<String>,
 }
 
 impl Permission {
@@ -201,7 +205,9 @@ pub(super) fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params:
     let tool_call = call.get("toolCallId").and_then(Value::as_str).unwrap_or("").to_string();
     // A plan reads as itself, all of it, as a terminal session's does: it's what you approve.
     let plan = is_plan(call);
-    if !plan {
+    // A link to open is never allowed for you: an Allow nobody saw opens nothing.
+    let to_open = link_asked(call);
+    if !plan && to_open.is_none() {
         if let Some(opt) = options.iter().find(|o| o.kind == "allow_once") {
             let check = {
                 let st = state();
@@ -228,14 +234,18 @@ pub(super) fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params:
     let (label, input) = match raw.and_then(|v| v.get("plan")).and_then(Value::as_str).filter(|p| plan && !p.trim().is_empty()) {
         Some(text) => (PLAN.to_string(), Some(text.to_string())),
         None if plan => (PLAN.to_string(), input.map(|i| crate::transcript::clip_input(&i))),
-        None => (label, input.map(|i| crate::transcript::clip_input(&i))),
+        None => match &to_open {
+            Some(asked) => (asked.says.clone(), Some(asked.url.clone())),
+            None => (label, input.map(|i| crate::transcript::clip_input(&i))),
+        },
     };
+    let opens = to_open.map(|asked| asked.url);
     let began = {
         let mut st = state();
         let Some(h) = st.sessions.get_mut(&key) else { return };
         // After the one before it, in the same millisecond and across reconnections too.
         let asked_at = next_asked_at(h.permissions.last().map_or(0, |p| p.asked_at + 1));
-        h.permissions.push(Permission { rpc, tool_call, label, input, options, plan, answering: false, asked_at, form: None });
+        h.permissions.push(Permission { rpc, tool_call, label, input, options, plan, answering: false, asked_at, form: None, link: opens });
         // Linearize against any held `Claim::try_send(true)` BEFORE reading `in_prompt_turn()` so
         // the permission either blocks the waiting prompt (owner = None) or sees SENT (owner = turn).
         h.sync_prompt_blocked();
@@ -277,7 +287,7 @@ pub(super) fn on_form(account: &str, link: &rpc::Link, rpc: Value, params: &Valu
         let Some(h) = st.sessions.get_mut(&key) else { return };
         let asked_at = next_asked_at(h.permissions.last().map_or(0, |p| p.asked_at + 1));
         let (tool_call, label, input) = (forms::id_of(&rpc), form.label(), form.says());
-        h.permissions.push(Permission { rpc, tool_call, label, input, options: Vec::new(), plan: false, answering: false, asked_at, form: Some(form) });
+        h.permissions.push(Permission { rpc, tool_call, label, input, options: Vec::new(), plan: false, answering: false, asked_at, form: Some(form), link: None });
         h.sync_prompt_blocked();
         record_owner(h, asked_at);
         h.in_prompt_turn().then_some(h.since)
@@ -330,6 +340,31 @@ pub(super) fn on_withdrawn(account: &str, link: &rpc::Link, rpc: &Value) {
 pub(super) fn offered(params: &Value) -> Vec<Offered> {
     let Some(os) = params.get("options").and_then(Value::as_array) else { return Vec::new() };
     os.iter().filter_map(|o| Some(Offered { id: o.get("optionId")?.as_str()?.to_string(), kind: o.get("kind")?.as_str()?.to_string(), name: o.get("name").and_then(Value::as_str).unwrap_or("").to_string() })).collect()
+}
+
+/// A link an MCP server asks you to open, and what it says of it (`link_asked`).
+struct LinkAsked {
+    says: String,
+    url: String,
+}
+
+/// A link an MCP server asks you to open, as codex-acp 2.14.1 passes on MCP's URL elicitation (a
+/// permission request, `ElicitationReporter.permission`: kind `fetch`, title "MCP server requests
+/// to open a URL", `rawInput` `{serverName, description, url}`, answered with its `accept`,
+/// `decline` or `cancel`). Codex's ChatGPT apps (`codex_apps`) ask so for you to sign in to an
+/// app or reconnect it ("Reconnect Northwind on ChatGPT to restore access for this request."). The
+/// adapter only hands Codex the answer, and Codex tells its agent to try the call again at once
+/// ("Authentication for Northwind was requested and accepted. Retry this tool call now."): the link is
+/// the asker's to open, and an Allow that opened nothing brought the same request back (seen
+/// 2026-12-17). So the windows open it before Allow (`Pending::link`). None for any other call:
+/// Claude Code's `WebFetch` is a `fetch` with a `url` too, but no `serverName`.
+fn link_asked(call: &Value) -> Option<LinkAsked> {
+    let raw = call.get("rawInput")?;
+    let url = raw.get("url")?.as_str().map(str::trim).filter(|u| u.starts_with("https://") || u.starts_with("http://"))?;
+    let server = raw.get("serverName")?.as_str()?;
+    let says = raw.get("description").and_then(Value::as_str).map(one_line).filter(|d| !d.trim().is_empty());
+    let says = says.unwrap_or_else(|| format!("{server} asks you to open a link"));
+    Some(LinkAsked { says: truncate(&says, 200), url: url.to_string() })
 }
 
 /// Whether a permission request is a plan to approve: a call that switches the session's mode
@@ -386,18 +421,19 @@ pub(super) fn pending_of(p: &Permission) -> Pending {
     let always = pick(p, Answer::Always).ok();
     // What a plan's Always does is the agent's to say, in its own words.
     let always_rule = always.filter(|_| p.plan).map(|o| format!("Approves the plan and keeps the conversation, as its agent's “{}”.", o.name.trim()));
-    Pending { id: p.tool_call.clone(), label: p.label.clone(), input: p.input.clone(), always: always.is_some(), no_once: pick(p, Answer::Allow).is_err(), plan: p.plan, always_rule, instance: Some(p.asked_at), ..Pending::default() }
+    Pending { id: p.tool_call.clone(), label: p.label.clone(), input: p.input.clone(), always: always.is_some(), no_once: pick(p, Answer::Allow).is_err(), plan: p.plan, always_rule, link: p.link.clone(), instance: Some(p.asked_at), ..Pending::default() }
 }
 
 /// Answers the permission request for tool call `id` with the option its agent offered for that
 /// answer (`pick`), and no other; or, for a form, declines it, or sends one that asks nothing.
 pub fn answer(key: &str, id: &str, answer: Answer) -> Result<String> {
-    let mut plan = None;
+    let (mut plan, mut link) = (None, false);
     let form = reply_to(key, id, |p| match &p.form {
         Some(form) => form.reply(answer).map_err(|e| anyhow!(e)),
         None => {
             let picked = pick(p, answer).map_err(|e| anyhow!(e))?;
             plan = p.plan.then(|| picked.name.trim().to_string());
+            link = p.link.is_some();
             Ok(json!({ "outcome": { "outcome": "selected", "optionId": picked.id } }))
         }
     })?;
@@ -405,6 +441,7 @@ pub fn answer(key: &str, id: &str, answer: Answer) -> Result<String> {
     Ok(match (answer, plan) {
         (Answer::Deny, _) if form => "Declined: its agent is told you didn't answer, and goes on.".into(),
         _ if form => "Sent.".into(),
+        (Answer::Allow | Answer::Always, None) if link => "Told its agent you've opened the link: it tries again.".into(),
         (Answer::Allow | Answer::Always, Some(name)) => format!("Approved the plan: “{name}”."),
         (Answer::Deny, Some(name)) => format!("Denied the plan: “{name}”."),
         (Answer::Allow, None) => "Allowed.".into(),
@@ -535,6 +572,7 @@ mod tests {
             answering,
             asked_at,
             form: None,
+            link: None,
         }
     }
 
@@ -692,6 +730,82 @@ mod tests {
         assert_eq!(reply["id"], json!(77));
         assert_eq!(reply.pointer("/error/code"), Some(&json!(-32601)));
         assert!(reply.get("result").is_none(), "must refuse with JSON-RPC error, not action=cancel: {reply}");
+        {
+            let mut st = state();
+            st.sessions.remove(key);
+            st.agents.remove(acct);
+        }
+        drop(ag);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// codex-acp 2.14.1's request to open a link an MCP server sent (`ElicitationReporter.permission`).
+    fn link_call(raw: Value) -> Value {
+        json!({ "toolCallId": "elicitation-e1", "kind": "fetch", "status": "pending", "title": "MCP server requests to open a URL", "rawInput": raw })
+    }
+
+    const RECONNECT: &str = "Reconnect Northwind on ChatGPT to restore access for this request.";
+    const APP_URL: &str = "https://chatgpt.com/apps/northwind/asdk_app_1";
+
+    #[test]
+    fn a_link_an_mcp_server_asks_you_to_open_is_told_from_other_fetches() {
+        let asked = link_asked(&link_call(json!({ "serverName": "codex_apps", "description": RECONNECT, "url": APP_URL }))).unwrap();
+        assert_eq!((asked.says.as_str(), asked.url.as_str()), (RECONNECT, APP_URL));
+        // Saying nothing of it, the server names itself.
+        let bare = link_asked(&link_call(json!({ "serverName": "codex_apps", "url": APP_URL }))).unwrap();
+        assert_eq!(bare.says, "codex_apps asks you to open a link");
+        // Claude Code's WebFetch is a fetch with a url, asked of no MCP server: a call to allow.
+        assert!(link_asked(&json!({ "toolCallId": "t1", "kind": "fetch", "title": "Fetch", "rawInput": { "url": APP_URL, "prompt": "Summarize" } })).is_none());
+        // Only a web link opens from the windows.
+        assert!(link_asked(&link_call(json!({ "serverName": "codex_apps", "url": "file:///etc/passwd" }))).is_none());
+    }
+
+    #[test]
+    fn a_link_to_open_waits_for_you_and_allow_accepts_it() {
+        init(|_| {});
+        let dir = store::test_dir("acp-link-ask");
+        let log = dir.join("heard.jsonl");
+        let mut cmd = std::process::Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", "while IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$1\"; done", "_", &log.to_string_lossy()]);
+        let acct = "test-perm-link-ask";
+        let key = "codex:test-perm-link-ask:s1";
+        let client = rpc::Client::spawn(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+        let ag = Arc::new(Agent {
+            account: acct.into(),
+            who: None,
+            packages: None,
+            told: Some(crate::acp::client_capabilities()),
+            client,
+            caps: Mutex::new(Value::Null),
+            leases: std::sync::atomic::AtomicUsize::new(0),
+        });
+        {
+            let mut st = state();
+            st.agents.insert(acct.into(), ag.clone());
+            st.sessions.insert(key.into(), Hosted { account: acct.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, ..Default::default() });
+        }
+        let options = json!([
+            { "optionId": "accept", "name": "Allow", "kind": "allow_once" },
+            { "optionId": "decline", "name": "Deny", "kind": "reject_once" },
+            { "optionId": "cancel", "name": "Cancel", "kind": "reject_once" },
+        ]);
+        let call = link_call(json!({ "serverName": "codex_apps", "description": RECONNECT, "url": APP_URL }));
+        on_permission(acct, &ag.client, json!(9), &json!({ "sessionId": "s1", "toolCall": call, "options": options }));
+        let p = pending(key).expect("a link to open waits on you");
+        assert_eq!(p.link.as_deref(), Some(APP_URL));
+        // What the server says of it heads the box, and the link is what it shows.
+        assert_eq!((p.label.as_str(), p.input.as_deref()), (RECONNECT, Some(APP_URL)));
+        assert_eq!(answer(key, "elicitation-e1", Answer::Allow).unwrap(), "Told its agent you've opened the link: it tries again.");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let reply = loop {
+            if let Some(line) = std::fs::read_to_string(&log).ok().and_then(|t| t.lines().next().map(str::to_string)) {
+                break serde_json::from_str::<Value>(&line).unwrap();
+            }
+            assert!(std::time::Instant::now() < deadline, "timed out waiting for the answer");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert_eq!((&reply["id"], reply.pointer("/result/outcome/optionId")), (&json!(9), Some(&json!("accept"))));
+        assert!(pending(key).is_none(), "answered, it no longer waits");
         {
             let mut st = state();
             st.sessions.remove(key);

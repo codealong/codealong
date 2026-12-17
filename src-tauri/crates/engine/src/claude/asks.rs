@@ -481,6 +481,7 @@ pub(super) fn asked_pending(a: &Asked) -> crate::harness::Pending {
         wake: None,
         read: None,
         leaves: None,
+        link: None,
         instance: None,
         no_message_answer: false,
         held: Vec::new(),

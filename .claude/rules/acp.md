@@ -61,7 +61,8 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   (claude-agent-acp answers `AskUserQuestion` with no answers; cancel aborts the call). What each
   writes in a form, and how Codealong shows one as questions and answers it: `acp/forms.rs`. A
   form waits as a permission request does (`Permission::form`), so a Stop or `$/cancel_request`
-  cancels it. `url` mode (a link to open) isn't offered, and one that comes anyway is cancelled.
+  cancels it. `url` mode (a link to open) isn't offered, and one that comes anyway is cancelled
+  (codex-acp sends its URL requests as permissions instead, below).
 - claude-agent-acp's `claude` is the adapter's child, started with `--permission-mode <mode>`
   and `--setting-sources=user,project,local`, so it runs the account's hooks, the Codealong
   plugin's `PermissionRequest` hook among them; its `sessions/<pid>.json` (2.1.280) lets that
@@ -207,7 +208,15 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   with only the call's id (`toolCall: {toolCallId, kind: "execute", status: "pending"}`; its title
   `<server>: <tool>` and `rawInput` `{server, tool, arguments}` only in the `tool_call` that
   announced it, "Run MCP tool?" only in a v2 client's `_meta.permission_prompt`), so Codealong
-  fills it in from the announced call (`acp/permissions.rs` `Calls`).
+  fills it in from the announced call (`acp/permissions.rs` `Calls`). An MCP server's URL
+  elicitation (Codex's `codex_apps` asking you to sign in to a ChatGPT app or reconnect one,
+  `codex-mcp/src/auth_elicitation.rs`) comes as a `session/request_permission` too, never as
+  `elicitation/create`: toolCallId `elicitation-<id>`, kind `fetch`, title "MCP server requests to
+  open a URL", `rawInput {serverName, description, url}`, options `accept` (allow_once),
+  `decline` and `cancel` (reject_once). Nothing opens the link but the client, and Codex answers
+  the call it held as soon as it's accepted ("Authentication for Northwind was requested and accepted.
+  Retry this tool call now."), its agent retrying at once (2026-12-17): so the windows open it
+  before they allow it (`acp/permissions.rs` `link_asked`, `Pending::link`).
 - `opencode acp` (built in) is a client of OpenCode's service; its ids are the `ses_…` rows.
   Where it's installed and the PATH it gets: `acp.rs` (`adapter_path`).
 - `agy acp` (built in, checked on `agy` 1.5.14–1.5.15, 2026-11-22/23; `antigravity/mod.rs`

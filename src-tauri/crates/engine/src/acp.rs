@@ -2123,7 +2123,7 @@ done"#,
     #[test]
     fn a_hosted_session_needs_you_from_when_the_call_was_asked() {
         let key = key_of(Harness::Codex, "test-needs-since", "s1");
-        let asked = |at: i64| Permission { rpc: json!(1), tool_call: "t".into(), label: "Run ls".into(), input: None, options: Vec::new(), plan: false, answering: false, asked_at: at, form: None };
+        let asked = |at: i64| Permission { rpc: json!(1), tool_call: "t".into(), label: "Run ls".into(), input: None, options: Vec::new(), plan: false, answering: false, asked_at: at, form: None, link: None };
         state().sessions.insert(key.clone(), Hosted { account: "test-needs-since".into(), id: "s1".into(), cwd: "/w".into(), running: true, since: 1_000, permissions: vec![asked(5_000)], ..Default::default() });
         let mut s = crate::fixtures::session(&key);
         overlay(&mut s, 0);
@@ -2473,7 +2473,7 @@ done"#,
         let key = key_of(Harness::Claude, account, "s1");
         let sent = Claim::default();
         assert!(sent.send());
-        let perm = Permission { rpc: json!("f1"), tool_call: "call-1".into(), label: "Asks you · Consolidate".into(), input: None, options: Vec::new(), plan: false, answering: false, asked_at: 1_500, form: None };
+        let perm = Permission { rpc: json!("f1"), tool_call: "call-1".into(), label: "Asks you · Consolidate".into(), input: None, options: Vec::new(), plan: false, answering: false, asked_at: 1_500, form: None, link: None };
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, since: 1_000, turn: Some(sent), permissions: vec![perm], ..Default::default() });
         let_go(&mut state(), account);
         assert_eq!(state().sessions.remove(&key).unwrap().cut_off, None);
@@ -3346,7 +3346,7 @@ case "$line" in
 esac
 done"#;
         let key = key_of(Harness::Claude, account, "s-wait");
-        let perm = Permission { rpc: json!("f-wait"), tool_call: "t1".into(), label: crate::board::asks_you("Pick"), input: None, options: Vec::new(), plan: false, answering: false, asked_at: 2_500, form: None };
+        let perm = Permission { rpc: json!("f-wait"), tool_call: "t1".into(), label: crate::board::asks_you("Pick"), input: None, options: Vec::new(), plan: false, answering: false, asked_at: 2_500, form: None, link: None };
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s-wait".into(), cwd: "/w".into(), loaded: true, running: false, since: 1_000, permissions: vec![perm], ..Default::default() });
         stand_in(account, script, &dir);
 
@@ -3405,7 +3405,7 @@ done"#;
     fn cancel_rejects_under_state_lock_when_handover_begins_without_draining_permissions() {
         let key = key_of(Harness::Claude, "test-cancel-handover-race", "s1");
         let claim = Claim::already_sent();
-        let perm = Permission { rpc: json!(1), tool_call: "t1".into(), label: "Run".into(), input: None, options: Vec::new(), plan: false, answering: false, asked_at: 100, form: None };
+        let perm = Permission { rpc: json!(1), tool_call: "t1".into(), label: "Run".into(), input: None, options: Vec::new(), plan: false, answering: false, asked_at: 100, form: None, link: None };
         let mut st = State::default();
         st.sessions.insert(
             key.clone(),
@@ -3777,7 +3777,7 @@ done"#
         remember_in(&path, Remembered::new(Harness::Claude, account.into(), "s1".into(), "/w".into())).unwrap();
         let disk = || store::read_or_default::<Vec<Remembered>>(&path).into_iter().find(|r| r.account == account && r.id == "s1").map(|r| (r.turn, r.paused_turn));
         let began = 1_796_150_000_000_i64;
-        let perm = |id: &str| Permission { rpc: json!(id), tool_call: id.into(), label: "Run".into(), input: None, options: Vec::new(), plan: false, answering: false, asked_at: began + 1, form: None };
+        let perm = |id: &str| Permission { rpc: json!(id), tool_call: id.into(), label: "Run".into(), input: None, options: Vec::new(), plan: false, answering: false, asked_at: began + 1, form: None, link: None };
         let claim = Claim::already_sent();
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, turn: Some(claim.clone()), since: began, remembered: true, remembered_file: Some(path.clone()), ..Default::default() });
 
@@ -4477,7 +4477,7 @@ done"#
     /// the conversation, and Deny keeps it planning.
     #[test]
     fn a_plans_answers_keep_its_conversation() {
-        let permission = |plan: bool, options: &str| Permission { rpc: json!(1), tool_call: "t".into(), label: PLAN.into(), input: None, options: offered(&json!({ "options": serde_json::from_str::<Value>(options).unwrap() })), plan, answering: false, asked_at: 0, form: None };
+        let permission = |plan: bool, options: &str| Permission { rpc: json!(1), tool_call: "t".into(), label: PLAN.into(), input: None, options: offered(&json!({ "options": serde_json::from_str::<Value>(options).unwrap() })), plan, answering: false, asked_at: 0, form: None, link: None };
         let picks = |p: &Permission| [Answer::Allow, Answer::Always, Answer::Deny].map(|a| pick(p, a).map(|o| o.id.clone()).map_err(String::from));
         let ok = |a: &str, b: &str, c: &str| [Ok(a.to_string()), Ok(b.to_string()), Ok(c.to_string())];
         assert_eq!(picks(&permission(true, PLAN_OPTIONS)), ok("exit-plan-default", "exit-plan-auto", "reject"));
@@ -4545,7 +4545,7 @@ done"#
         let dir = store::test_dir("acp-move-withdraws");
         let account = "test-adapter-move-withdraws";
         let key = key_of(Harness::Claude, account, "s1");
-        let asked = Permission { rpc: json!("w1"), tool_call: "call-w1".into(), label: "Bash · `make deploy`".into(), input: None, options: vec![Offered { id: "ok".into(), kind: "allow_once".into(), name: "Yes".into() }], plan: false, answering: false, asked_at: 0, form: None };
+        let asked = Permission { rpc: json!("w1"), tool_call: "call-w1".into(), label: "Bash · `make deploy`".into(), input: None, options: vec![Offered { id: "ok".into(), kind: "allow_once".into(), name: "Yes".into() }], plan: false, answering: false, asked_at: 0, form: None, link: None };
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, permissions: vec![asked], ..Default::default() });
         stand_in(account, r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; done"#, &dir);
         assert!(in_turn(&key));
@@ -4582,7 +4582,7 @@ done"#
         let keeps = r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; done"#;
         let account = "test-adapter-let-go";
         let key = key_of(Harness::Codex, account, "s1");
-        let asked = Permission { rpc: json!("w1"), tool_call: "call-w1".into(), label: "Run ls".into(), input: None, options: vec![Offered { id: "ok".into(), kind: "allow_once".into(), name: "Yes".into() }], plan: false, answering: false, asked_at: 0, form: None };
+        let asked = Permission { rpc: json!("w1"), tool_call: "call-w1".into(), label: "Run ls".into(), input: None, options: vec![Offered { id: "ok".into(), kind: "allow_once".into(), name: "Yes".into() }], plan: false, answering: false, asked_at: 0, form: None, link: None };
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, permissions: vec![asked], queue: vec![queue::make("And then?".into())], text: "Working".into(), ..Default::default() });
         let ag = stand_in(account, keeps, &stayed);
         let mut cmd = stand_in_sh(keeps);
@@ -5641,6 +5641,7 @@ done"#
             answering: false,
             asked_at: 1,
             form: None,
+            link: None,
         });
         let make_board = |status: Status| {
             let mut s = Session { title: "Fix the build".into(), account: account.into(), harness: Harness::Claude, hosted: true, live: true, status, ..crate::fixtures::session(&key) };
@@ -6677,7 +6678,7 @@ done
         assert!(crate::claude::session::claude_session(&acct, Some(&reg), None, 0, 3_000, &crate::claude::session::Quiet { hosted_turn: has_turn(&key), ..Default::default() }).is_none());
 
         // A pending permission before the harness writes a turn surfaces as Needs.
-        let perm = Permission { rpc: json!("p1"), tool_call: "t1".into(), label: "Run · `ls`".into(), input: None, options: Vec::new(), plan: false, answering: false, asked_at: 2_500, form: None };
+        let perm = Permission { rpc: json!("p1"), tool_call: "t1".into(), label: "Run · `ls`".into(), input: None, options: Vec::new(), plan: false, answering: false, asked_at: 2_500, form: None, link: None };
         state().sessions.get_mut(&key).unwrap().permissions.push(perm);
         assert!(has_turn(&key));
         let mut s = crate::claude::session::claude_session(&acct, Some(&reg), None, 0, 3_000, &crate::claude::session::Quiet { hosted_turn: has_turn(&key), ..Default::default() }).unwrap();
@@ -8594,6 +8595,7 @@ done"#,
             form: None,
             answering: false,
             asked_at: 5_000,
+            link: None,
         };
         let mut st = State::default();
         st.sessions.insert(key.clone(), Hosted { account: account.into(), id: "s-perm".into(), cwd: "/w".into(), loaded: true, running: true, since: 1_000, permissions: vec![perm], ..Default::default() });

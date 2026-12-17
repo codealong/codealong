@@ -253,7 +253,7 @@ export interface AppCommands {
   open_project_window: { args: { project: string; another?: boolean | null }; result: void };
   open_target: { args: { laneId: string; targetId: string }; result: void };
   open_team_file: { args: { repo: string }; result: void };
-  open_url: { args: { url: string }; result: void };
+  open_url: { args: { url: string; account?: string | null }; result: void };
   page_unfocused: { args: Record<string, never>; result: void };
   path_kinds: { args: { paths: Array<string> }; result: Array<PathKind | null> };
   pause_quick_shortcut: { args: { paused: boolean }; result: void };
