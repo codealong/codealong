@@ -38,7 +38,7 @@ import { useSyncExternalStore } from 'react';
 import { archiveSession, asideSessions, emitAhead, labelSessions, markSeen, markUnread, mergePr, onAhead, quietSessions, raiseSessions, renameSession, resumeSession, reviewPr, sendToSession, sessionAnswer, sessionDone, sessionSteer, sessionUnqueue, sessionUseHeld, snoozeReviews, snoozeSessions, windowLabel, type Done, type HelpersChosen, type MergeDone } from './api';
 import { readDraft, restoreDraft } from './drafts';
 import { nameShown } from './harness';
-import { stuckMidTurn } from './lanes';
+import { stuckMidTurn, waitsOnYou } from './lanes';
 import type { AnswerResult, Answers, Label, MergeOp, PrItem, QueuedMessage, ResumeIn, Reviewed, Sent, Session, SnoozeWake, Verdict } from './types';
 import { recorded, settled, startsTurn, type Ahead, type Change, type View } from './aheadModel';
 
@@ -555,7 +555,7 @@ export function sentWorthSaying(sent: Sent): boolean {
  */
 export function sendAhead(s: Session, text: string, { toDraft = true, now = false, resume, starts = startsTurn(s) }: { toDraft?: boolean; now?: boolean; resume?: ResumeIn; starts?: boolean } = {}): Promise<Sent> {
   const key = s.key;
-  const a = made({ kind: 'send', key, text, working: s.status === 'working' || stuckMidTurn(s), starts });
+  const a = made({ kind: 'send', key, text, working: s.status === 'working' || stuckMidTurn(s) || waitsOnYou(s), starts });
   put(a, true);
   const mine = { id: a.id, text, toDraft, failed: undefined as unknown };
   queued.set(key, [...(queued.get(key) ?? []), mine]);

@@ -158,6 +158,16 @@ describe('lanesAhead', () => {
     expect(lanesAhead(lanes, [send('a', {}, true), change({ kind: 'send', key: 'b', text: 'x', working: false, starts: false })])).toBe(lanes);
   });
 
+  it('does not move a session waiting on an approval to working when a follow-up is queued behind its open turn', () => {
+    const approval = session('a', 'needs', { hosted: true, need: 'approval', excerpt: 'MCP server requests to open a URL' });
+    const lanes = [lane([approval])];
+    // Even if the send started with working: false (e.g. an approval arrived just before the send),
+    // once the engine queues it (`queuedAs`) or the board lists it held (`queued`), it must not mask `needs`.
+    expect(lanesAhead(lanes, [send('a', { doneAt: NOW + 100, queuedAs: 'acp-q-1' })])).toBe(lanes);
+    expect(lanesAhead(lanes, [send('a', { doneAt: NOW + 100, queued: true })])).toBe(lanes);
+    expect(lanesAhead(lanes, [send('a', {}, true)])).toBe(lanes);
+  });
+
   it('snoozes a session without moving its lane, and wakes one as Your turn', () => {
     const lanes = [lane([session('a', 'needs'), session('b', 'idle', { snoozedUntil: NOW + 60_000 })])];
     const [l] = lanesAhead(lanes, [change({ kind: 'snooze', keys: ['a'], until: NOW + 900_000 })]);
@@ -571,6 +581,10 @@ describe('barAhead', () => {
     ]);
     expect(f.recent).toEqual([]);
     expect(f.logoStatus).toBe('working');
+    // A send queued behind an open turn does not move a needs pill into Working.
+    const held = feed([item('p', 'needs', NOW - 10)]);
+    expect(barAhead(held, [send('p', { doneAt: NOW + 100, queuedAs: 'acp-q-1' })])).toBe(held);
+    expect(barAhead(held, [send('p', { doneAt: NOW + 100, queued: true })])).toBe(held);
     // Taken, it stays on Working until the feed shows it at a status it came to since.
     const taken = send('n', { doneAt: NOW + 100, takenAt: NOW + 300 });
     expect(barAhead(feed([item('n', 'needs', NOW - 50, { asks: true })]), [taken]).items.map((i) => i.group)).toEqual(['working']);
@@ -809,6 +823,19 @@ describe('sendAhead', () => {
     const s = session('s', 'idle');
     await Promise.all([sendAhead(s, 'One'), sendAhead(s, 'Two')]);
     expect(order).toEqual(['One', 'Two']);
+  });
+
+  it('marks a send to a session waiting on approval as working so the approval stays visible', async () => {
+    api.emitAhead.mockClear();
+    api.sendToSession.mockResolvedValueOnce({ message: 'Queued.', opened: false, queued: 'acp-q-1' });
+    await sendAhead(session('p', 'needs', { hosted: true, need: 'approval' }), 'Skip looking at ramp');
+    api.sendToSession.mockResolvedValueOnce({ message: 'Sent.', opened: false });
+    await sendAhead(session('q', 'needs', { hosted: true, asks: true, need: 'reply' }), 'Use option A');
+    const puts = api.emitAhead.mock.calls.map(([e]) => (e as { put?: Ahead }).put).filter((p): p is Ahead => p?.change.kind === 'send');
+    const approvalSend = puts.find((p) => p.change.kind === 'send' && p.change.key === 'p');
+    const replySend = puts.find((p) => p.change.kind === 'send' && p.change.key === 'q');
+    expect(approvalSend?.change.kind === 'send' && approvalSend.change.working).toBe(true);
+    expect(replySend?.change.kind === 'send' && replySend.change.working).toBe(false);
   });
 });
 
