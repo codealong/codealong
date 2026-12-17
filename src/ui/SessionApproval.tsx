@@ -254,11 +254,11 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
     // A link to open is opened before it's allowed, and the box stays for Continue.
     if (a === 'allow' && link.asks && !link.opened) return link.open();
     const onMoveResult = startMoveFollow(followRef.current, pending, a, !!(then && nextRef.current), s.key);
-    const remoteTerminalAllow = a === 'allow' && !!pending?.terminal && !!shortOf(s.key);
+    const term = pending?.terminal;
     return runAnswer(
       (id) =>
         answerAhead(s, id, a, answers, message).then((res) => {
-          if (remoteTerminalAllow) refreshTheirs(s.key);
+          refreshRemoteRun(s.key, a, term);
           return res;
         }),
       then,
@@ -426,7 +426,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
       />
     );
   }
-  const copy = approvalCopy(pending, s, link.opened);
+  const copy = approvalCopy(pending, s, link.opened, deviceName);
   return (
     <div className="ca-composer is-approval">
       <ApprovalRequest key={pending.id} pending={pending} session={s} icon={copy.icon} head={copy.head} prose={copy.prose} />
@@ -456,9 +456,15 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   );
 }
 
+/** Re-reads a remote Mac's session terminals right after allowing a `Run in your terminal` prompt. */
+function refreshRemoteRun(key: string, answer: 'allow' | 'deny' | 'always', terminal: Pending['terminal']): void {
+  if (answer === 'allow' && terminal && shortOf(key)) refreshTheirs(key);
+}
+
 /** Head icon/title, footer note, warning state, and button copy for an approval card; `opened`,
- *  whether the box opened the link it asks you to open (`useLinkAsk`). */
-function approvalCopy(pending: Pending, s: Session, opened: boolean): {
+ *  whether the box opened the link it asks you to open (`useLinkAsk`); `deviceName`, the linked
+ *  Mac's name when the session isn't on this Mac. */
+function approvalCopy(pending: Pending, s: Session, opened: boolean, deviceName?: string): {
   icon: 'terminal' | 'alert' | 'arrow-up-right' | 'message-circle' | 'list-check' | 'lock' | 'link';
   head: string | null;
   prose: boolean;
@@ -488,11 +494,14 @@ function approvalCopy(pending: Pending, s: Session, opened: boolean): {
   }
   if (pending.terminal) {
     const run = pending.terminal;
+    const onDevice = shortOf(s.key) ? (deviceName ?? 'its device') : undefined;
     return {
       icon: 'terminal',
-      head: 'Run in your terminal',
+      head: onDevice ? `Run in ${onDevice}’s terminal` : 'Run in your terminal',
       prose: false,
-      says: `In a new ${run.app} tab in ${run.cwd}, as you, outside any sandbox`,
+      says: onDevice
+        ? `On ${onDevice}, in a new ${run.app} tab in ${run.cwd}, as you, outside any sandbox`
+        : `In a new ${run.app} tab in ${run.cwd}, as you, outside any sandbox`,
       warn: false,
       denies: 'Tell it no, or write below what to do instead',
       allows: 'Run it: what it prints goes back to its agent',

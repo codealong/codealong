@@ -571,7 +571,8 @@ calls! {
 
     /// How a command of yours led by `!` would reach a session to run in its own shell, for what
     /// ⌥⏎ does in its box (send.rs `shell_way_in`); null where it can't. Only this Mac's
-    /// sessions are asked: the box sends `!` to another device's as any message.
+    /// sessions are asked: a remote session runs `!` on its Mac on ⏎ when that Mac takes runs,
+    /// or takes `!` as a message otherwise.
     fn session_shell_way(c, key: String) -> Result<Option<api::Way>, String> {
         let cfg = config::current().map_err(words)?;
         send::shell_way_in(&c.engine.board(), &cfg, &key).map_err(words)

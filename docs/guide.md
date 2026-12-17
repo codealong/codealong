@@ -1243,6 +1243,7 @@ Code's agent takes a turn on them, while Codex and OpenCode start none. Elsewher
 Codealong runs, a Claude app, Codex app, Cursor or Antigravity session, one that isn't running, one
 that waits on you) ⌥⏎ says it can't. What the box says (*What the box says*) says what ⏎ does, and
 ⌥⏎ where the harness takes it, as you type it, and its button shows a terminal. A session on another
+Mac that takes runs from here runs `!` on that Mac on ⏎ (with remote control on there); an older
 device takes a `!` as a message, going only the ways ⌥⏎ would. A message that opens with an image
 isn't a command, its `!` being the image's.
 
@@ -4759,8 +4760,9 @@ in config.toml's `[apps]`, in minutes, 0 to keep it open), so tabs of finished c
 up. A tab you took a shell in is yours and stays. What it prints goes back to the agent, colors and
 progress lines drawn over themselves resolved; what you type isn't kept, so a password typed at a
 prompt that hides it isn't either. Deny tells the agent no, with what you write in the box when you write something. It's asked
-every time: there's no Always, and only you allow it, on this Mac or from your phone, never the
-agent's command or another Mac. The request goes away if the agent stops waiting for your answer.
+every time: there's no Always, and only you allow it—on this Mac, from your phone, or from another
+of your Macs' windows once both builds are updated and remote control is on here—never the agent's
+command. The request goes away if the agent stops waiting for your answer.
 Codealong's server going meanwhile doesn't end it (an app relaunched with a new build replaces
 its server): the agent's command asks again once a server answers, for up to three minutes, so
 the request comes back where you'd answer it, unless you'd allowed it just as the server went
@@ -4770,8 +4772,9 @@ it, with where it runs and the command ("Running in Ghostty · `npm run deploy`"
 goes without printing anything, rather than as stuck.
 You run commands this way yourself too, with `!` in a session's box (*Replying*) or Run on a block
 in its conversation (*Copy and Run*): no Allow, since you asked for it, and the session is told
-what it printed once it ends. The iPhone app runs them too, on the session's Mac where it has
-remote control on; another Mac doesn't, since an agent there may have asked. Meanwhile a session whose turn was over, waiting on your next message
+what it printed once it ends. The iPhone app and your other linked Macs' windows run them too, on
+the session's Mac where remote control is on (once both Macs are updated; the `codealong` command
+still cannot). Meanwhile a session whose turn was over, waiting on your next message
 or on your answer to its reply, shows as working on it, drawn with a clock as one waiting on a
 command in the background is ("Waiting on your command · `npm test`"), out of Your turn and the
 notch's count, its conversation ending with the command and where what it prints goes; once it's

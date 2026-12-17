@@ -565,8 +565,6 @@ pub(super) fn answer_call(engine: &Handle, c: &Call) -> Result<Value, String> {
     Ok(said)
 }
 
-/// Runs a command you ran for the session (led by `!` in its box, or Run on a shell block in its
-/// conversation) in a new tab of your terminal, as you, and has the session told what it printed
 /// Whether `SESSION_ANSWER`'s params are allowing a `Run in your terminal` prompt (`terminal::is_id`),
 /// which a Mac takes from another Mac only when it says `proto::MAC_RUN` (peers/answer.rs).
 pub(crate) fn is_terminal_allow(params: &Value) -> bool {
@@ -574,6 +572,8 @@ pub(crate) fn is_terminal_allow(params: &Value) -> bool {
         && params.get("answer").and_then(Value::as_str) == Some("allow")
 }
 
+/// Runs a command you ran for the session (led by `!` in its box, or Run on a shell block in its
+/// conversation) in a new tab of your terminal, as you, and has the session told what it printed
 /// once it ends (terminal.rs `report_ended`): an agent that writes a command for you to run wants
 /// what it prints, whatever its harness. Only you ask for it: here, from your phone, or from
 /// another of your Macs' windows (`proto::MAC_RUN`, gated in peers/answer.rs), never the command.

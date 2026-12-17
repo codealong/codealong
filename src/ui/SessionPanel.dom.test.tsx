@@ -205,6 +205,58 @@ describe('SessionPanel for a session on another Mac', () => {
     expect(el.querySelector('.ca-codeblock')).not.toBeNull();
     expect(el.querySelector('.ca-codeblock button[aria-label^="Run "]')).toBeNull();
   });
+
+  it('runs a ! command on the remote Mac when it advertises runs, and sends it as a message when it does not', async () => {
+    const keyRuns = '@a1b2c3d4e5:claude:claude:mini-bang-run';
+    const sessionRuns = fx.session({ key: keyRuns, account: 'claude', cwd: '/Users/me/projects/northwind-app', status: 'idle', live: true });
+    const laneRuns = fx.lane({ id: '@a1b2c3d4e5:/Users/me/projects/northwind-app', path: '/Users/me/projects/northwind-app', sessions: [sessionRuns] });
+    engine.answer('run_command', 'Running');
+    engine.answer('send_to_session', () => ({ sent: true, message: 'Sent.', opened: false }));
+    const setValue = (input: HTMLTextAreaElement, value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    const elRuns = renderPanel([laneRuns], {
+      lane: laneRuns,
+      session: sessionRuns,
+      apps: fx.board().apps,
+      now: fx.NOW,
+      onOpen: () => {},
+      device: fx.deviceView({ short: 'a1b2c3d4e5', name: 'Mac mini', online: true, remoteControl: true, runs: true }),
+    });
+    await settle();
+    const boxRuns = elRuns.querySelector<HTMLTextAreaElement>('.ca-composer-field textarea')!;
+    act(() => setValue(boxRuns, '! echo hi'));
+    await settle();
+    act(() => {
+      boxRuns.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(engine.sent('run_command')).toEqual([expect.objectContaining({ key: keyRuns, folder: '/Users/me/projects/northwind-app', text: '! echo hi', block: false })]);
+    expect(engine.sent('send_to_session')).toEqual([]);
+
+    const keyOld = '@a1b2c3d4e5:claude:claude:mini-bang-old';
+    const sessionOld = fx.session({ key: keyOld, account: 'claude', cwd: '/Users/me/projects/northwind-app', status: 'idle', live: true });
+    const laneOld = fx.lane({ id: '@a1b2c3d4e5:/Users/me/projects/northwind-app', path: '/Users/me/projects/northwind-app', sessions: [sessionOld] });
+    const elOld = renderPanel([laneOld], {
+      lane: laneOld,
+      session: sessionOld,
+      apps: fx.board().apps,
+      now: fx.NOW,
+      onOpen: () => {},
+      device: fx.deviceView({ short: 'a1b2c3d4e5', name: 'Mac mini', online: true, remoteControl: true, terminals: true }),
+    });
+    await settle();
+    const boxOld = elOld.querySelector<HTMLTextAreaElement>('.ca-composer-field textarea')!;
+    act(() => setValue(boxOld, '! echo hi'));
+    await settle();
+    act(() => {
+      boxOld.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(engine.sent('send_to_session')).toEqual([expect.objectContaining({ key: keyOld, text: '! echo hi' })]);
+  });
 });
 
 describe('SessionPanel for a bot', () => {
