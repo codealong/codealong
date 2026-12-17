@@ -213,36 +213,66 @@ pub fn set_status_in(support: &Path, id: &str, status: &StatusLine) -> Result<()
 /// closed by its reply; any other is closed by a note of what woke it. `failed` says the last of
 /// them ended in an error.
 pub fn closing(items: &[Item], yours: &[(i64, String)], posts: &[i64], session: &str, n: u32, failed: bool) -> Vec<Entry> {
-    let turns = turns(items);
+    closing_with(items, yours, posts, session, n, failed, None)
+}
+
+/// Like `closing`, also handling a promptless continuation at the start of `items` (a background
+/// shell or agent waking Claude Code via `<task-notification>`, which makes no prompt item) when
+/// `prior` names the kind of the last turn already logged for this session (`Kind::Reply` or
+/// `Kind::Turn`).
+fn closing_with(items: &[Item], yours: &[(i64, String)], posts: &[i64], session: &str, n: u32, failed: bool, prior: Option<Kind>) -> Vec<Entry> {
+    let first_prompt = items.iter().position(is_prompt).unwrap_or(items.len());
+    let turns = turns(&items[first_prompt..]);
+    let mut out = Vec::new();
+    if let Some(entry) = prior.and_then(|kind| continuation(&items[..first_prompt], posts, session, n, failed && turns.is_empty(), kind)) {
+        out.push(entry);
+    }
     let mut unheard = yours.iter().peekable();
     let last = turns.len().saturating_sub(1);
-    turns
-        .iter()
-        .enumerate()
-        .map(|(i, t)| {
-            let began = t.prompts[0].at;
-            let asked = t.prompts.iter().map(|p| p.at).max().unwrap_or(began);
-            let ended = t.done.last().map_or(asked, |d| d.at.max(asked));
-            let mut heard = None;
-            let claimed_later = |y: i64, text: &str| {
-                !t.prompts.iter().any(|p| y <= p.at + SLACK_MS && holds(&p.text, text))
-                    && turns[i + 1..].iter().any(|later| later.prompts.iter().any(|p| y <= p.at + SLACK_MS && holds(&p.text, text)))
-            };
-            while let Some((y, _)) = unheard.next_if(|(y, text)| takes(t, *y, text) && !claimed_later(*y, text)) {
-                heard = Some(*y);
-            }
-            let words = t.done.iter().rev().find(|d| d.kind == "agent").map(|d| d.text.trim().to_string()).unwrap_or_default();
-            let made = posts.iter().filter(|&&p| p + SLACK_MS >= began && p <= ended + SLACK_MS).count() as u32;
-            let base = Entry { at: ended, session: session.to_string(), n, from: Some(began), to: Some(ended), failed: failed && i == last, posts: made, ..Entry::default() };
-            match heard {
-                Some(_) => Entry { kind: Kind::Reply, text: words, heard, ..base },
-                // A dash in a turn you didn't start says nothing (an orchestrator's run with nothing
-                // new answered with one, as it was once asked to: listen.rs `says_nothing`); your
-                // reply is what it said, whatever it was.
-                None => Entry { kind: Kind::Turn, text: if crate::listen::says_nothing(&words) { String::new() } else { brief(&words) }, cause: woke_by(&t.prompts), ..base },
-            }
-        })
-        .collect()
+    out.extend(turns.iter().enumerate().map(|(i, t)| {
+        let began = t.prompts[0].at;
+        let asked = t.prompts.iter().map(|p| p.at).max().unwrap_or(began);
+        let ended = t.done.last().map_or(asked, |d| d.at.max(asked));
+        let mut heard = None;
+        let claimed_later = |y: i64, text: &str| {
+            !t.prompts.iter().any(|p| y <= p.at + SLACK_MS && holds(&p.text, text))
+                && turns[i + 1..].iter().any(|later| later.prompts.iter().any(|p| y <= p.at + SLACK_MS && holds(&p.text, text)))
+        };
+        while let Some((y, _)) = unheard.next_if(|(y, text)| takes(t, *y, text) && !claimed_later(*y, text)) {
+            heard = Some(*y);
+        }
+        let words = t.done.iter().rev().find(|d| d.kind == "agent").map(|d| d.text.trim().to_string()).unwrap_or_default();
+        let made = posts.iter().filter(|&&p| p + SLACK_MS >= began && p <= ended + SLACK_MS).count() as u32;
+        let base = Entry { at: ended, session: session.to_string(), n, from: Some(began), to: Some(ended), failed: failed && i == last, posts: made, ..Entry::default() };
+        match heard {
+            Some(_) => Entry { kind: Kind::Reply, text: words, heard, ..base },
+            // A dash in a turn you didn't start says nothing (an orchestrator's run with nothing
+            // new answered with one, as it was once asked to: listen.rs `says_nothing`); your
+            // reply is what it said, whatever it was.
+            None => Entry { kind: Kind::Turn, text: if crate::listen::says_nothing(&words) { String::new() } else { brief(&words) }, cause: woke_by(&t.prompts), ..base },
+        }
+    }));
+    out
+}
+
+/// Closes leading non-prompt items (`leading`) as a continuation of `prior` when they contain
+/// real agent work (`agent`, `tool`, or `result`) rather than notes alone (such as `Compacted`).
+fn continuation(leading: &[Item], posts: &[i64], session: &str, n: u32, failed: bool, prior: Kind) -> Option<Entry> {
+    let first_work = leading.iter().find(|it| matches!(it.kind, "agent" | "tool" | "result"))?;
+    let began = first_work.at;
+    let ended = leading.last().map_or(began, |d| d.at.max(began));
+    let words = leading.iter().rev().find(|d| d.kind == "agent").map(|d| d.text.trim().to_string()).unwrap_or_default();
+    let made = posts.iter().filter(|&&p| p + SLACK_MS >= began && p <= ended + SLACK_MS).count() as u32;
+    let base = Entry { at: ended, session: session.to_string(), n, from: Some(began), to: Some(ended), failed, posts: made, ..Entry::default() };
+    Some(match prior {
+        Kind::Reply => Entry { kind: Kind::Reply, text: words, ..base },
+        _ => Entry { kind: Kind::Turn, text: if crate::listen::says_nothing(&words) { String::new() } else { brief(&words) }, cause: "Background task".to_string(), ..base },
+    })
+}
+
+/// Kind of the last turn (`Reply` or `Turn`) recorded in `log` for session `(key, n)`.
+fn last_turn_kind(log: &[Entry], key: &str, n: u32) -> Option<Kind> {
+    log.iter().rev().find(|e| same_session(e, key, n) && matches!(e.kind, Kind::Reply | Kind::Turn)).map(|e| e.kind)
 }
 
 /// One turn of a session's record: the prompts that began it, and what the agent did.
@@ -777,7 +807,8 @@ pub(super) fn before_move(engine: &crate::engine::Handle, support: &Path, board:
 fn look(engine: &crate::engine::Handle, support: &Path, bot: &str, key: &str, n: u32, from: i64, last: i64, failed: bool, still_queued: &HashSet<String>, board_at: i64) -> Option<i64> {
     let cfg = crate::config::current().ok()?;
     let archived = engine.archived();
-    let (to, speaks) = take_in_with(support, bot, key, n, from, last, failed, still_queued, board_at, pages(|f| engine.read(f), &archived, &cfg, key))?;
+    let seen_at = engine.seen_at(key);
+    let (to, speaks) = take_in_seen(support, bot, key, n, from, last, failed, still_queued, board_at, seen_at, pages(|f| engine.read(f), &archived, &cfg, key))?;
     if let Some(speaks) = speaks {
         engine.quiet(vec![key.to_string()], !speaks);
     }
@@ -814,6 +845,7 @@ fn take_in(support: &Path, bot: &str, key: &str, n: u32, from: i64, failed: bool
     take_in_with(support, bot, key, n, from, from, failed, &HashSet::new(), from, read)
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn take_in_with(
     support: &Path,
@@ -825,6 +857,23 @@ fn take_in_with(
     failed: bool,
     still_queued: &HashSet<String>,
     board_at: i64,
+    read: impl FnMut(Option<u64>) -> Result<crate::transcript::Page>,
+) -> Option<(i64, Option<bool>)> {
+    take_in_seen(support, bot, key, n, from, last, failed, still_queued, board_at, None, read)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn take_in_seen(
+    support: &Path,
+    bot: &str,
+    key: &str,
+    n: u32,
+    from: i64,
+    last: i64,
+    failed: bool,
+    still_queued: &HashSet<String>,
+    board_at: i64,
+    seen_at: Option<i64>,
     read: impl FnMut(Option<u64>) -> Result<crate::transcript::Page>,
 ) -> Option<(i64, Option<bool>)> {
     let items = match since(read, from) {
@@ -844,8 +893,16 @@ fn take_in_with(
     yours.extend(confirmed.iter().map(|e| (e.at, e.text.clone())));
     yours.sort_by_key(|(at, _)| *at);
     let posts: Vec<i64> = log.iter().filter(|e| matches!(e.kind, Kind::Post | Kind::Ask) && same_session(e, key, n)).map(|e| e.at).collect();
-    let closed = closing(&items, &yours, &posts, key, n, failed);
-    let speaks = (!closed.is_empty()).then(|| closed.iter().any(Entry::speaks));
+    let prior = last_turn_kind(&log, key, n);
+    let closed = closing_with(&items, &yours, &posts, key, n, failed, prior);
+    // An earlier reply or post you haven't seen yet must survive a subsequent `Job::Hush` even if
+    // the woken turn says nothing or records no new items.
+    let unseen_earlier = seen_at.is_some_and(|seen| log.iter().any(|e| same_session(e, key, n) && e.speaks() && e.at > seen));
+    let speaks = if unseen_earlier {
+        Some(true)
+    } else {
+        (!closed.is_empty()).then(|| closed.iter().any(Entry::speaks))
+    };
     let mut entries = confirmed;
     entries.extend(closed);
     entries.sort_by_key(|e| (e.at, e.kind != Kind::You));

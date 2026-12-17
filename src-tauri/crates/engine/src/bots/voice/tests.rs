@@ -709,3 +709,103 @@ fn a_bot_turn_that_left_background_work_running_is_read_without_waiting_for_it_t
     stuck_mid.stalled_since = Some(3_000);
     assert_eq!(Voice::default().due(&board(vec![stuck_mid]), known_at, last_k), vec![Job::Hush { key: "k1".into() }]);
 }
+
+/// End-to-end continuation after an early read on `left_running()`:
+/// 1. User prompt -> bot replies `"Waiting on it."` leaving a background shell -> early read logs
+///    the reply and advances the cursor past the prompt.
+/// 2. Background shell exits -> `Job::Hush` -> woken turn has NO prompt item (Claude Code's
+///    `<task-notification>` produces none) -> second read logs `"DNS is live."` as `Kind::Reply`
+///    and marks it speaking (`Some(true)`) so the session becomes Your turn.
+/// 3. If a woken turn says nothing (or records no items), an earlier reply not yet seen
+///    (`seen_at < reply.at`) still returns `Some(true)` so it survives `Job::Hush`, while an
+///    already-seen earlier reply stays quiet (`Some(false)`).
+/// 4. A promptless continuation after a quiet `Kind::Turn` stays quiet unless it posted or failed,
+///    and a trailing `note` (`Compacted`) alone logs nothing.
+#[test]
+fn a_woken_background_turn_with_no_prompt_logs_its_reply_and_unseen_replies_survive_hush() {
+    let dir = crate::fixtures::scratch("bot-voice-bg-continuation");
+    let key = "claude:claude:bot-bg-1";
+    heard_in(&dir, "b-1", key, 1, "Check the DNS and tell me", 900).unwrap();
+
+    let mut v = Voice::default();
+    let from_log = |_: &str, k: &str, n: u32| known(&read_in(&dir, "b-1"), k, n);
+    let last_in = |_: &str| last_session(&read_in(&dir, "b-1"));
+
+    // Turn 1 ends leaving a background shell running.
+    let mut bg = bot_session(key, 1, Status::Working, 2_000);
+    bg.background = Some("until dig NS example.com; do sleep 30; done".into());
+    let jobs = v.due(&board(vec![bg]), from_log, last_in);
+    let [Job::Read { bot, key: jkey, n, from, last, failed, still_queued, board_at }] = &jobs[..] else { panic!("{jobs:?}") };
+    let turn1 = vec![
+        item(1_000, "you", "Check the DNS and tell me"),
+        item(1_500, "tool", "Bash · `until dig NS example.com; do sleep 30; done`"),
+        item(2_000, "agent", "Waiting on it."),
+    ];
+    let (to1, speaks1) = take_in_seen(&dir, bot, jkey, *n, *from, *last, *failed, still_queued, *board_at, Some(0), |_| Ok(crate::transcript::Page { items: turn1.clone(), before: None, after: 3 })).unwrap();
+    assert_eq!((to1, speaks1), (2_000, Some(true)));
+    v.looked(key, Some(to1));
+
+    // Background shell exits and wakes the bot: Voice hushes while it runs.
+    assert_eq!(v.due(&board(vec![bot_session(key, 1, Status::Working, 7_000)]), from_log, last_in), vec![Job::Hush { key: key.into() }]);
+
+    // Woken turn ends with NO prompt item (`<task-notification>` makes none).
+    let jobs2 = v.due(&board(vec![bot_session(key, 1, Status::Unread, 8_000)]), from_log, last_in);
+    let [Job::Read { bot, key: jkey, n, from, last, failed, still_queued, board_at }] = &jobs2[..] else { panic!("{jobs2:?}") };
+    assert_eq!(*from, 2_000);
+    let turn2 = vec![
+        item(1_000, "you", "Check the DNS and tell me"),
+        item(2_000, "agent", "Waiting on it."),
+        item(6_500, "note", "Compacted"),
+        item(7_000, "tool", "Bash · `curl -I https://example.com`"),
+        item(8_000, "agent", "DNS is live."),
+    ];
+    let (to2, speaks2) = take_in_seen(&dir, bot, jkey, *n, *from, *last, *failed, still_queued, *board_at, Some(3_000), |_| Ok(crate::transcript::Page { items: turn2.clone(), before: None, after: 5 })).unwrap();
+    assert_eq!((to2, speaks2), (8_000, Some(true)), "woken reply must speak even if Turn 1 was already seen");
+    v.looked(key, Some(to2));
+
+    let log = read_in(&dir, "b-1");
+    assert_eq!(
+        log.iter().map(|e| (e.kind, e.text.as_str(), e.heard, e.from, e.to)).collect::<Vec<_>>(),
+        vec![
+            (Kind::You, "Check the DNS and tell me", None, None, None),
+            (Kind::Reply, "Waiting on it.", Some(900), Some(1_000), Some(2_000)),
+            (Kind::Reply, "DNS is live.", None, Some(7_000), Some(8_000)),
+        ],
+        "promptless continuation must be logged as a Reply starting at first work item: {log:?}",
+    );
+
+    // A trailing `note` (`Compacted`) alone creates no entry, and when Turn 2's reply hasn't been
+    // seen yet (`seen_at = 3_000 < 8_000`), `speaks` stays `Some(true)` so it survives a `Hush`.
+    let note_only = vec![item(9_000, "note", "Compacted")];
+    let (_, speaks_unseen) = take_in_seen(&dir, "b-1", key, 1, 8_000, 9_000, false, &HashSet::new(), 9_000, Some(3_000), |_| Ok(crate::transcript::Page { items: note_only.clone(), before: None, after: 1 })).unwrap();
+    assert_eq!(speaks_unseen, Some(true), "unseen reply at 8_000 must survive Hush when woken turn adds nothing");
+    assert_eq!(read_in(&dir, "b-1").len(), 3, "Compacted note alone must not append a bogus entry");
+
+    // A silent woken turn (tool only, no agent words): survives Hush while reply is unseen, stays
+    // quiet once the earlier reply has been seen (`seen_at = 8_500 >= 8_000`).
+    let silent = vec![item(9_500, "tool", "Bash · `true`")];
+    let (_, speaks_quiet) = take_in_seen(&dir, "b-1", key, 1, 9_000, 9_500, false, &HashSet::new(), 9_500, Some(8_500), |_| Ok(crate::transcript::Page { items: silent.clone(), before: None, after: 1 })).unwrap();
+    assert_eq!(speaks_quiet, Some(false), "already-seen reply + silent woken turn stays quiet");
+
+    // After a quiet schedule `Kind::Turn`, a promptless woken turn stays a quiet `Kind::Turn`
+    // unless it posted (`Kind::Post`) or failed.
+    let dir2 = crate::fixtures::scratch("bot-voice-bg-quiet-turn");
+    let key2 = "claude:claude:bot-bg-2";
+    let sched = "Sweep.\n\nThis comes from the schedule “Weekday sweep”: its 9:00 run.";
+    let t1 = vec![item(1_000, "codealong", sched), item(2_000, "agent", "Started poll.")];
+    let (_, s1) = take_in_seen(&dir2, "b-2", key2, 1, 0, 2_000, false, &HashSet::new(), 2_000, Some(0), |_| Ok(crate::transcript::Page { items: t1.clone(), before: None, after: 2 })).unwrap();
+    assert_eq!(s1, Some(false));
+    let t2 = vec![item(5_000, "agent", "Nothing new.")];
+    let (_, s2) = take_in_seen(&dir2, "b-2", key2, 1, 2_000, 5_000, false, &HashSet::new(), 5_000, Some(0), |_| Ok(crate::transcript::Page { items: t2.clone(), before: None, after: 1 })).unwrap();
+    assert_eq!(s2, Some(false));
+    append_in(&dir2, "b-2", &[Entry { kind: Kind::Post, at: 7_500, text: "Deployed.".into(), session: key2.into(), n: 1, ..Entry::default() }]).unwrap();
+    let t3 = vec![item(7_000, "tool", "Bash · `codealong bot say Deployed.`"), item(8_000, "agent", "Posted.")];
+    let (_, s3) = take_in_seen(&dir2, "b-2", key2, 1, 5_000, 8_000, false, &HashSet::new(), 8_000, Some(7_600), |_| Ok(crate::transcript::Page { items: t3.clone(), before: None, after: 2 })).unwrap();
+    assert_eq!(s3, Some(true), "woken background turn that ran bot say must speak");
+    let log2 = read_in(&dir2, "b-2");
+    assert_eq!(log2[1].kind, Kind::Turn);
+    assert_eq!(log2[1].cause, "Background task");
+    assert_eq!(log2[3].kind, Kind::Turn);
+    assert_eq!(log2[3].posts, 1);
+    assert!(log2[3].speaks());
+}
