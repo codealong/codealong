@@ -10,7 +10,10 @@
 # With --if-over the folder is too big when it's over its cap, or when its volume is short of free
 # space and it holds more than one checkout's builds need. It then goes by 2 days, 1 day and on
 # down to an hour, stopping at the first that brings it under, so the further over it is the
-# shorter the age. relaunch.sh, land.sh and engine.sh (when it has built) each start one in the
+# shorter the age. Only a volume that's nearly out of space takes it past the hour, to 20 minutes,
+# 10 and 5, and only until the volume has that much free again: what a build read ten minutes ago
+# it compiles again, where a volume with nothing free fails every build on the Mac and whatever
+# else is writing to it. relaunch.sh, land.sh and engine.sh (when it has built) each start one in the
 # background. It looks at most once every ten minutes, whoever asks, which takes a couple of
 # seconds of reading sizes, and a line of prune.log in the folder says what each prune did. In GB,
 # from the environment:
@@ -18,6 +21,7 @@
 #   CODEALONG_TARGET_CAP_GB    the cap
 #   CODEALONG_TARGET_FREE_GB   the free space under which its volume is short
 #   CODEALONG_TARGET_KEEP_GB   what it may hold however short of space its volume is
+#   CODEALONG_TARGET_LAST_GB   the free space under which its volume is nearly out
 #
 # Their defaults, and what they were measured from, are with AGES below. A build by hand starts no
 # check: over four days in December 2026 the next script that does came 4 minutes after one at the
@@ -62,6 +66,8 @@ GB = 2**30
 BATCH = 2000
 # The days --if-over goes by, each only if the one before left the folder too big.
 AGES = [2, 1, 1 / 2, 1 / 4, 1 / 12, 1 / 24]
+# And the ones after them on a volume nearly out of space: 20 minutes, 10 and 5.
+LAST_AGES = [1 / 72, 1 / 144, 1 / 288]
 
 
 def setting(name, default):
@@ -73,6 +79,11 @@ def setting(name, default):
 # binaries), and a release build is put at 2 more. KEEP comes down to those 12, so a checkout
 # building by itself keeps what it's using, and CAP holds them and two or three others' caches.
 CAP, FREE, KEEP = setting("CAP", 25), setting("FREE", 50), setting("KEEP", 15)
+# On 2026-12-17 five sessions building at once put 7 GB into the folder in ten minutes, every file
+# of it read within the hour: three prunes in 25 minutes freed 0.5 GB between them and the volume
+# ran out, which failed a build and left a session unable to start a command. Under 5 GB free the
+# hour no longer holds.
+LAST = setting("LAST", 5)
 
 
 def goal(size, free):
@@ -264,8 +275,15 @@ def prune_if_over():
         held, free = stands()
         if held <= down_to:
             break
+    else:
+        for last in LAST_AGES:
+            if held <= down_to or free >= LAST:
+                break
+            days = last
+            prune(days)
+            held, free = stands()
     hours = round(days * 24)
-    age = f"{days} days" if days > 1 else "an hour" if hours == 1 else f"{hours} hours"
+    age = f"{days} days" if days > 1 else "an hour" if hours == 1 else f"{hours} hours" if hours else f"{round(days * 1440)} minutes"
     print(f"{said}: pruned what went unused for {age}, to {held:.1f} GB, with {free:.0f} GB free.")
 
 

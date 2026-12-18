@@ -40,13 +40,13 @@ beforeEach(() => {
 afterEach(() => rmSync(checkout, { recursive: true, force: true }));
 
 // Runs it with limits in MB, which it takes in GB: by itself a cap and a floor nothing here
-// reaches, and a volume that's never short.
-type Limits = { cap?: number; free?: number; keep?: number };
-function prune(arg: string, { cap = 1000, free = 0, keep = 0 }: Limits = {}): string {
+// reaches, and a volume that's never short, nor nearly out.
+type Limits = { cap?: number; free?: number; keep?: number; last?: number };
+function prune(arg: string, { cap = 1000, free = 0, keep = 0, last = 0 }: Limits = {}): string {
   const gb = (mb: number) => String(mb / 1024);
   const run = spawnSync('bash', [join(checkout, 'scripts', 'prune-target.sh'), arg], {
     encoding: 'utf8',
-    env: { ...env, CODEALONG_TARGET_CAP_GB: gb(cap), CODEALONG_TARGET_FREE_GB: gb(free), CODEALONG_TARGET_KEEP_GB: gb(keep) },
+    env: { ...env, CODEALONG_TARGET_CAP_GB: gb(cap), CODEALONG_TARGET_FREE_GB: gb(free), CODEALONG_TARGET_KEEP_GB: gb(keep), CODEALONG_TARGET_LAST_GB: gb(last) },
   });
   expect(run.stderr).toBe('');
   expect(run.status).toBe(0);
@@ -166,6 +166,39 @@ test('what a build read within the hour stays, however far over the folder is', 
   expect(existsSync(hourAgo)).toBe(false);
   expect(existsSync(now)).toBe(true);
   expect(log()).toContain(': pruned what went unused for an hour, to ');
+});
+
+// The Mac's volume ran out on 2026-12-17 with 38 GB in the folder, all of it read within the hour.
+test('a volume nearly out of space loses what a build read within the hour too, down to five minutes', () => {
+  const out = 1024 ** 3;
+  const halfHour = library('a', 30 * 60);
+  const quarter = library('b', 15 * 60);
+  const now = library('c', 2 * 60);
+
+  // Down to 12 of the 15 MB it may hold: the half hour's goes at 20 minutes and leaves 20, the
+  // quarter's at 10 and leaves 10.
+  prune('--if-over', { cap: 15, last: out });
+
+  expect(existsSync(halfHour)).toBe(false);
+  expect(existsSync(quarter)).toBe(false);
+  expect(existsSync(now)).toBe(true);
+  expect(log()).toContain(': pruned what went unused for 10 minutes, to ');
+});
+
+test('the hour holds on a volume with room, and past it the prune stops once the folder is under', () => {
+  const halfHour = library('a', 30 * 60);
+  const quarter = library('b', 15 * 60);
+
+  // Nearly out by a measure no volume is under: the hour is as far as it goes.
+  prune('--if-over', { cap: 1, last: 0 });
+  expect(existsSync(halfHour)).toBe(true);
+
+  // And by one every volume is under, with a cap the first of them brings it under.
+  rmSync(join(target, 'prune-checked'));
+  prune('--if-over', { cap: 15, last: 1024 ** 3 });
+  expect(existsSync(halfHour)).toBe(false);
+  expect(existsSync(quarter)).toBe(true);
+  expect(log()).toContain(': pruned what went unused for 20 minutes, to ');
 });
 
 test('a volume short of space has a folder under its cap pruned, but not below what it keeps', () => {
