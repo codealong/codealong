@@ -73,7 +73,7 @@ use names::name_transcript;
 use registry::{read_registry, registry_of, session_entry, Forks, INPUT_NEEDED, PERMISSION_PROMPT};
 use routes::claude_routes;
 use side::{pr_lookups_allowed, pr_lookups_said, side_mode, SideCopy};
-use start::{background_args, claude_resume_input, default_effort, default_model, disable_account_dialog_env, fork_args, fork_as, fork_command, move_name, name_arg, resume_job_command, start_background, start_background_env, stop_command, tools_args, with_bg_account_dialog_disabled, DISABLE_ACCOUNT_DIALOG_VAR, EFFORTS, MODELS};
+use start::{background_args, bg_env, claude_resume_input, default_effort, default_model, disable_account_dialog_env, fork_args, fork_as, fork_command, move_name, name_arg, resume_job_command, settings_arg, start_background, start_background_env, stop_command, tools_args, DISABLE_ACCOUNT_DIALOG_VAR, EFFORTS, MODELS};
 use transcript::{parse_transcript, reply_text, tool_request, transcript_cwd, transcript_files, typed_text, PLAN, Parsed};
 use trust::{state_file, trust_folder};
 
@@ -576,11 +576,8 @@ impl crate::harness::Adapter for ClaudeCode {
     /// A background job under the account's service, whichever way the session runs: Claude
     /// Code copies the conversation from its transcript (`fork_command`).
     fn fork_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
-        let mut command = fork_command(ctx.account, &shell_word(&resume_from(ctx.account, s)), prompt, name, None, None, ctx.env);
         let moved = moved_across_accounts(ctx.account, s, home_of_account);
-        if moved {
-            command = with_bg_account_dialog_disabled(ctx.account, command);
-        }
+        let command = fork_command(ctx.account, &shell_word(&resume_from(ctx.account, s)), prompt, name, None, None, &bg_env(ctx.env, moved));
         let extra = moved.then_some((DISABLE_ACCOUNT_DIALOG_VAR, "1"));
         let (_, id) = start_background_env(ctx.account, cwd, &command, extra.as_slice())?;
         Ok(id.map(|id| Session::key_for(Harness::Claude, &ctx.account.name, &id)))
@@ -660,10 +657,9 @@ impl crate::harness::Adapter for ClaudeCode {
     /// under the other account starts a job there that goes on from it (checked on 2.1.287,
     /// 2026-10-02), its session ID the service's choice, as any `--bg` start's is.
     fn move_to_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, to: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>) -> anyhow::Result<Option<String>> {
-        let command = fork_command(to, &crate::util::sh_quote(&self.newest_record(ctx, s)?.to_string_lossy()), prompt, move_name(s), model, effort, ctx.env);
+        let command = fork_command(to, &crate::util::sh_quote(&self.newest_record(ctx, s)?.to_string_lossy()), prompt, move_name(s), model, effort, &bg_env(ctx.env, true));
         // A bot's session moved goes on as the bot's, with its tools.
         let command = command.replacen(" --resume ", &format!("{} --resume ", tools_args(crate::bots::tools::BotTools::of(s).as_ref())), 1);
-        let command = with_bg_account_dialog_disabled(to, command);
         let (_, id) = start_background_env(to, cwd, &command, &[(DISABLE_ACCOUNT_DIALOG_VAR, "1")])?;
         Ok(id.map(|id| Session::key_for(Harness::Claude, &to.name, &id)))
     }
@@ -711,11 +707,8 @@ impl crate::harness::Adapter for ClaudeCode {
     /// As itself, unless a background job has had it (`resume_job_command`); the roster says which.
     fn move_folder_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, keep: Option<&Path>, prompt: &str) -> anyhow::Result<Option<String>> {
         let (from, name) = resume_job_from(ctx.account, s, home_of_account);
-        let mut command = resume_job_command(ctx.account, &from, name, keep, prompt, None, None, crate::bots::tools::BotTools::of(s).as_ref(), ctx.env);
         let moved = moved_across_accounts(ctx.account, s, home_of_account);
-        if moved {
-            command = with_bg_account_dialog_disabled(ctx.account, command);
-        }
+        let command = resume_job_command(ctx.account, &from, name, keep, prompt, None, None, crate::bots::tools::BotTools::of(s).as_ref(), &bg_env(ctx.env, moved));
         let extra = moved.then_some((DISABLE_ACCOUNT_DIALOG_VAR, "1"));
         let (_, id) = start_background_env(ctx.account, cwd, &command, extra.as_slice())?;
         Ok(id.map(|id| Session::key_for(Harness::Claude, &ctx.account.name, &id)))
@@ -1083,11 +1076,8 @@ impl crate::harness::Adapter for ClaudeCode {
     /// As itself, unless a background job has had it (`resume_job_command`); the roster says which.
     fn resume_in_background(&self, ctx: &crate::harness::Ctx, s: &Session, cwd: &Path, ask: &crate::harness::StartAsk) -> anyhow::Result<Option<String>> {
         let (from, name) = resume_job_from(ctx.account, s, home_of_account);
-        let mut command = resume_job_command(ctx.account, &from, name, None, ask.prompt, ask.model, ask.effort, ask.tools, ctx.env);
         let moved = moved_across_accounts(ctx.account, s, home_of_account);
-        if moved {
-            command = with_bg_account_dialog_disabled(ctx.account, command);
-        }
+        let command = resume_job_command(ctx.account, &from, name, None, ask.prompt, ask.model, ask.effort, ask.tools, &bg_env(ctx.env, moved));
         let extra = moved.then_some((DISABLE_ACCOUNT_DIALOG_VAR, "1"));
         let (_, id) = start_background_env(ctx.account, cwd, &command, extra.as_slice())?;
         Ok(id.map(|id| Session::key_for(Harness::Claude, &ctx.account.name, &id)))
@@ -1450,7 +1440,7 @@ impl crate::harness::Adapter for ClaudeCode {
     }
 
     fn background_command(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> String {
-        format!("{}{}{}{}", account.command(), name_arg(ask.name), tools_args(ask.tools), background_args(ask.prompt, ask.model, ask.effort, ask.worktree, (ask.images_dir, ask.files_dir), ask.env))
+        format!("{}{}{}{}{}", account.command(), name_arg(ask.name), tools_args(ask.tools), settings_arg(account, ask.env), background_args(ask.prompt, ask.model, ask.effort, ask.worktree, (ask.images_dir, ask.files_dir)))
     }
 
     fn start_in_background(&self, account: &AccountCfg, cwd: &Path, command: &str) -> anyhow::Result<crate::start::Started> {
