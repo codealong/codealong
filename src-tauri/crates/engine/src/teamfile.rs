@@ -23,9 +23,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::config::{NudgeAbout, OwnReviewsPatch, PullRequestsPatch, RepoCfg, ReviewPost};
-use crate::model::PrItem;
-use crate::github::Verdict;
+use crate::config::{OwnReviewsPatch, PullRequestsPatch, RepoCfg, ReviewPost};
 pub use codealong_model::teamfile::{RepoSettings, TeamCfg, TeamFile};
 
 /// Where the team's settings are in a repo.
@@ -457,6 +455,9 @@ pub fn bases<'a>(prs: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) -> H
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::NudgeAbout;
+    use crate::github::Verdict;
+    use crate::model::PrItem;
 
     fn none(_: &str) -> Result<Option<String>, String> {
         Ok(None)
