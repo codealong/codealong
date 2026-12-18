@@ -1203,8 +1203,6 @@ describe('the engine', { timeout: 300_000 }, () => {
       'model -> bots': 1,
       'model -> schedules': 1,
       'model -> shared': 1,
-      'model -> teamfile': 2,
-      'model -> todos': 1,
     };
     expect(drift(found, allowed, 'model.rs names the type where codealong-model has it (`codealong_model::<area>::…`): move a feature’s wire types down into src-tauri/crates/model rather than naming its engine module.')).toEqual([]);
   });

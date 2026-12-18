@@ -131,7 +131,7 @@ pub struct Board {
     /// True while `[debug] perf_log` is on, so windows report their timings too.
     pub perf_log: bool,
     /// Every todo, in your order.
-    pub todos: Vec<crate::todos::Todo>,
+    pub todos: Vec<codealong_model::todos::Todo>,
     /// todos.json didn't read the last time it was read: `todos` is what it held before, or
     /// none since the app started. Until the first scan ends (`loading`) there are none either.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -240,11 +240,11 @@ pub struct Board {
     /// branch, each with what it offers you.
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub team_files: Vec<crate::teamfile::TeamFile>,
+    pub team_files: Vec<codealong_model::teamfile::TeamFile>,
     /// Each repo's settings where they differ from yours everywhere, for what acts on its pull
     /// requests (autoreview.rs, nudges.rs). Not sent: the windows have `repos` and `team_files`.
     #[serde(skip)]
-    pub repo_settings: crate::teamfile::RepoSettings,
+    pub repo_settings: codealong_model::teamfile::RepoSettings,
     /// The schedules (schedules.rs), with what happened to each, for the Schedules view. This
     /// machine's own: not sent to other devices, which have their own copies of the ones they share
     /// (`shared_schedules`).
