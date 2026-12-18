@@ -186,10 +186,10 @@ fn review_pr_key(entry: &HeldPrompt) -> Option<String> {
         return None;
     }
     let body = crate::send::from_codealong(&entry.text)?;
-    if parse_batch_items(body).is_some() || crate::autoreview::is_held_notice(body) {
+    if parse_batch_items(body).is_some() || super::slot::above().is_held_notice(body) {
         return None;
     }
-    let g = crate::glance::of_single(body);
+    let g = super::slot::above().glance(body);
     if g.about != crate::glance::About::Review {
         return None;
     }
@@ -207,7 +207,7 @@ fn helper_news_key(entry: &HeldPrompt) -> Option<String> {
     if parse_batch_items(body).is_some() {
         return None;
     }
-    let g = crate::glance::of_single(body);
+    let g = super::slot::above().glance(body);
     match g.parts.as_slice() {
         [one] if g.about == crate::glance::About::Helper => one.session.as_ref().map(|s| s.key.clone()),
         _ => None,
@@ -238,13 +238,13 @@ pub(super) fn review_pr_head(entry: &HeldPrompt) -> Option<(String, String)> {
     let body = crate::send::from_codealong(&entry.text)?;
     let body = body.trim();
     let body = body.strip_prefix(crate::send::RESUMED_TO_TELL).map_or(body, str::trim_start);
-    if parse_batch_items(body).is_some() || crate::autoreview::is_held_notice(body) {
+    if parse_batch_items(body).is_some() || super::slot::above().is_held_notice(body) {
         return None;
     }
-    if crate::glance::of_single(body).about != crate::glance::About::Review {
+    if super::slot::above().glance(body).about != crate::glance::About::Review {
         return None;
     }
-    crate::autoreview::review_ref(body)
+    super::slot::above().review_ref(body)
 }
 
 /// Builds a new queued prompt with a unique id across turns and restarts (`author: None`).
@@ -705,7 +705,7 @@ pub(crate) fn format_batch(bodies: &[&str]) -> String {
             }
         }
     }
-    crate::send::by_codealong(&out)
+    super::slot::above().by_codealong(&out)
 }
 
 /// Parses a `format_batch` body (past `FROM_CODEALONG_ITSELF`) back into its `n` unindented item
@@ -1317,7 +1317,7 @@ fn compat_batch_line(pr: Option<&crate::glance::Pr>, schedule: Option<&crate::gl
 pub fn glance(text: &str) -> Option<crate::glance::Glance> {
     let items = parse_batch_items(text)?;
     let n = items.len();
-    let parsed: Vec<crate::glance::Glance> = items.iter().map(|body| crate::glance::of_single(body)).collect();
+    let parsed: Vec<crate::glance::Glance> = items.iter().map(|body| super::slot::above().glance(body)).collect();
     let first_about = parsed[0].about;
     let about = if parsed.iter().all(|g| g.about == first_about) { first_about } else { crate::glance::About::Other };
     let all_prs: Vec<crate::glance::Pr> = parsed.iter().flat_map(|g| g.pr.iter().chain(g.parts.iter().filter_map(|p| p.pr.as_ref()))).cloned().collect();

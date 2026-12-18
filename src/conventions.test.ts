@@ -1393,11 +1393,7 @@ describe('the engine', { timeout: 300_000 }, () => {
       for (const [edge, n] of Object.entries(own)) found[edge] = (found[edge] ?? 0) + n;
       for (const [edge, n] of Object.entries(all)) if (n > (own[edge] ?? 0)) inTests[edge] = (inTests[edge] ?? 0) + n - (own[edge] ?? 0);
     }
-    const allowed: Record<string, number> = {
-      'acp -> autoreview': 3,
-      'acp -> glance': 4,
-      'acp -> send': 1,
-    };
+    const allowed: Record<string, number> = {};
     const allowedInTests: Record<string, number> = {
       'acp -> actions': 2,
       'acp -> antigravity': 2,

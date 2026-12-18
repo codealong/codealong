@@ -1,9 +1,10 @@
 //! What acp asks of the engine above it (`Above`), and the one place it's looked up (`above`).
 //!
 //! acp is to go down into a crate of its own below the engine, which can't name the engine's
-//! modules: what it needs of the harnesses' adapters and of a bot is asked here instead, and
-//! answered only in `&'static dyn Acp` (harness/acp.rs, acp's own) and plain data, never an
-//! `Adapter`. The engine answers in acp_answers.rs, outside acp.
+//! modules: what it needs of the harnesses' adapters, of a bot, and of the readers of Codealong's
+//! own messages is asked here instead, and answered only in `&'static dyn Acp` (harness/acp.rs,
+//! acp's own) and plain data, never an `Adapter`. The engine answers in acp_answers.rs, outside
+//! acp.
 //!
 //! The answers come in at link time, not at startup: the engine defines one function,
 //! `codealong_acp_engine_slot`, with `fill_acp_slot!`, and `above` calls it through an `extern`
@@ -28,12 +29,14 @@
 use std::path::Path;
 
 use crate::config::{AccountCfg, Config};
+use crate::glance::Glance;
 use crate::harness::Acp;
 use crate::model::{Harness, SessionMode};
 use crate::start::Place;
 use codealong_model::bots::BotTools;
 
-/// What acp asks of the engine: about a harness's adapter, an account and a bot's session.
+/// What acp asks of the engine: about a harness's adapter, an account, a bot's session and what
+/// one of Codealong's own messages says.
 pub trait Above: Sync {
     /// A harness's ACP adapter, and what's particular to it (`Adapter::acp`); None where it has
     /// none.
@@ -63,6 +66,22 @@ pub trait Above: Sync {
 
     /// The tools a bot's session is given, by the session's key (bots/tools.rs `tools_for`).
     fn bot_tools(&self, key: &str) -> Option<BotTools>;
+
+    /// What a message from Codealong is about, past the line that says so, as its card reads it:
+    /// one message, not a batch of them (glance.rs `of_single`).
+    fn glance(&self, text: &str) -> Glance;
+
+    /// Whether a message from Codealong is its notice that a review of your pull request is held
+    /// back (autoreview's `is_held_notice`), which doesn't take a queued review's place.
+    fn is_held_notice(&self, text: &str) -> bool;
+
+    /// The pull request's URL and the short head an own-PR review handed back is of (autoreview's
+    /// `review_ref`); None for a held notice, any other message, or one without them.
+    fn review_ref(&self, text: &str) -> Option<(String, String)>;
+
+    /// Text Codealong sends by itself, after the line that says so, which names what the text is
+    /// about as its card reads it (glance.rs `by_codealong`).
+    fn by_codealong(&self, text: &str) -> String;
 }
 
 unsafe extern "Rust" {
