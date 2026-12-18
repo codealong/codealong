@@ -1567,7 +1567,6 @@ describe('no function outgrows what one reading can hold', { timeout: 300_000 },
 
   it('in the engine: cognitive complexity 50', () => {
     const allowed: Record<string, number> = {
-      'src-tauri/crates/engine/src/acp.rs::run_turn_loop': 100,
       'src-tauri/crates/engine/src/acp/handover.rs::hand_over_matching': 70,
       'src-tauri/crates/engine/src/acp/handover.rs::restore_unreused_sessions_with': 130,
       'src-tauri/crates/engine/src/acp/handover.rs::take_over_with_grace': 230,
@@ -1579,6 +1578,7 @@ describe('no function outgrows what one reading can hold', { timeout: 300_000 },
       'src-tauri/crates/engine/src/acp/steer/prompt.rs::finish_prompt_steer_after_write': 80,
       'src-tauri/crates/engine/src/acp/steer/prompt.rs::finish_prompt_steer_as': 180,
       'src-tauri/crates/engine/src/acp/steer/prompt.rs::rollback_prompt_steer_locked': 120,
+      'src-tauri/crates/engine/src/acp/turn.rs::run_turn_loop': 100,
       'src-tauri/crates/engine/src/agentmove.rs::pick_mcp_account': 70,
       'src-tauri/crates/engine/src/antigravity/records.rs::shell_commands': 200,
       'src-tauri/crates/engine/src/archived.rs::ArchivedIndex::query_for_reader': 110,
