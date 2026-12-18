@@ -17,7 +17,10 @@
   check('filtering reads no transcripts', window.teamReads.length === 0);
   q('.ca-shared-row.is-helper button').click();
   await waitFor('.ca-team-transcript');
-  check('opens from the publishing computer in the right team', window.teamReads[0].project === 'Kestrel' && window.teamReads[0].member === 'laptop');
+  // The transcript is drawn before its effect asks for the page, and a slow runner's poll
+  // lands between the two: wait for the read itself.
+  var read = await waitFor(function () { return window.teamReads[0]; }, null, 'the transcript asked for its page');
+  check('opens from the publishing computer in the right team', read.project === 'Kestrel' && read.member === 'laptop');
   var box = await waitFor('.ca-team-compose textarea');
   box.focus();
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(box,'Can you review @sa');
