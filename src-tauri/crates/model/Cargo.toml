@@ -14,6 +14,7 @@ doctest = false
 ts-bindings = ["dep:ts-rs", "codealong-peer/ts-bindings"]
 
 [dependencies]
+anyhow = "1"
 codealong-peer = { path = "../../peer" }
 codealong-sys = { path = "../sys" }
 serde = { version = "1", features = ["derive"] }
