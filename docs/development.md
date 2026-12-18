@@ -100,12 +100,12 @@ a landing or an engine build for the checks,
 `scripts/prune-target.sh --if-over` looks at it in the background, at most once every ten minutes.
 Over 25 GB, or over 15 GB while its volume has less than 50 GB free, it deletes what no build has
 used for 2 days, then for 1 day, and so on down to an hour, until the folder is a fifth under what
-it may hold. With under 5 GB free on the volume it goes past the hour, to 20 minutes, 10 and 5, only
-until the volume has 5 GB again: builds then compile again what they read minutes ago, which a full
+it may hold. With under 10 GB free on the volume it goes past the hour, to 20 minutes, 10 and 5, only
+until the volume has 10 GB again: builds then compile again what they read minutes ago, which a full
 volume would have failed. It deletes under cargo's lock, a batch at a time, so a prune waits for
 the build that's running and the next build waits only for a batch. `<target>/prune.log` has a line
 for each prune. `CODEALONG_TARGET_CAP_GB`, `CODEALONG_TARGET_FREE_GB`, `CODEALONG_TARGET_KEEP_GB`
-and `CODEALONG_TARGET_LAST_GB` change the 25, 50, 15 and 5; `scripts/prune-target.sh <days>` prunes
+and `CODEALONG_TARGET_LAST_GB` change the 25, 50, 15 and 10; `scripts/prune-target.sh <days>` prunes
 by hand, whatever the size. The script's header says what counts as used, and where the numbers
 come from.
 
