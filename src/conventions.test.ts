@@ -28,6 +28,7 @@ import { describe, expect, it } from 'vitest';
 const windows = import.meta.glob<string>(['./**/*.{ts,tsx}', '!./**/*.test.{ts,tsx}', '!./testing/**', '!./wire/**'], { query: '?raw', import: 'default', eager: true });
 const rust = import.meta.glob<string>(['../src-tauri/src/**/*.rs', '../src-tauri/peer/src/**/*.rs', '../src-tauri/vt/src/**/*.rs', '../src-tauri/crates/*/src/**/*.rs'], { query: '?raw', import: 'default', eager: true });
 const buildScripts = import.meta.glob<string>(['../src-tauri/build.rs', '../src-tauri/peer/build.rs', '../src-tauri/vt/build.rs', '../src-tauri/crates/*/build.rs'], { query: '?raw', import: 'default', eager: true });
+const manifests = import.meta.glob<string>(['../src-tauri/Cargo.toml', '../src-tauri/peer/Cargo.toml', '../src-tauri/vt/Cargo.toml', '../src-tauri/crates/*/Cargo.toml'], { query: '?raw', import: 'default', eager: true });
 
 /** A file's name as the lists write it: from the repo's root. */
 const named = (path: string) => (path.startsWith('../') ? path.slice(3) : `src/${path.slice(2)}`);
@@ -909,6 +910,46 @@ function slotFillings(files: Record<string, string>, tests: Set<string>): string
   return said;
 }
 
+/** Where the workspace's manifests give a crate's version more than once. A crate two of them use
+ *  has its version in the workspace's table (`[workspace.dependencies]` in src-tauri/Cargo.toml),
+ *  and each names it with `workspace = true`. codealong-peer's manifest is built by itself for
+ *  other devices' apps, so it keeps its versions, held to the table's. An entry is read from its
+ *  first line, which is where a version is written; one with a path or a git revision has none. */
+function versionsSaidTwice(files: Record<string, string>): string[] {
+  const root = 'src-tauri/Cargo.toml';
+  const alone = 'src-tauri/peer/Cargo.toml';
+  const table = new Map<string, string>();
+  const given = new Map<string, [file: string, version: string][]>();
+  const said: string[] = [];
+  for (const [file, text] of Object.entries(files)) {
+    let section = '';
+    for (const line of text.split('\n')) {
+      const header = /^\[([^\]]+)\]\s*$/.exec(line);
+      if (header) section = header[1];
+      const entry = /^([A-Za-z0-9_-]+)\s*=\s*(.*)$/.exec(line);
+      if (!entry || header || !/(^|\.|-)dependencies$/.test(section)) continue;
+      const [, name, spec] = entry;
+      const version = /^"([^"]+)"/.exec(spec)?.[1] ?? /\bversion\s*=\s*"([^"]+)"/.exec(spec)?.[1];
+      if (section === 'workspace.dependencies') {
+        if (file === root && version) table.set(name, version);
+      } else if (version) given.set(name, [...(given.get(name) ?? []), [file, version]]);
+    }
+  }
+  for (const [name, places] of given) {
+    const files = [...new Set(places.map(([file]) => file))];
+    const ours = table.get(name);
+    if (ours === undefined) {
+      if (files.length > 1) said.push(`${name} has its version in ${files.join(' and ')}: write it once, in [workspace.dependencies] in ${root}, and name it with \`workspace = true\`.`);
+      continue;
+    }
+    for (const [file, version] of places) {
+      if (file !== alone) said.push(`${file} gives ${name} a version: the workspace's table has it, so write \`${name} = { workspace = true }\`, with the features this crate adds.`);
+      else if (version !== ours) said.push(`${file} has ${name} at "${version}" and the workspace's table at "${ours}": codealong-peer keeps its own versions, the same as the table's.`);
+    }
+  }
+  return said;
+}
+
 const within = (...homes: string[]) => (file: string) => homes.some((h) => (h.endsWith('/') ? file.startsWith(h) : file === h));
 
 // The parsing is the slow part on a busy Mac; this is against a hang, not a limit on a run.
@@ -1043,6 +1084,21 @@ describe('what the rules are read from', { timeout: 300_000 }, () => {
     expect(fromBelow('send').has('Sender') && fromBelow('send').has('sent') && !fromBelow('send').has('by_codealong')).toBe(true);
     // What harness.rs re-exports from acp's own harness/acp.rs, and not what it has of its own.
     expect(acpsInHarness().has('Acp') && !acpsInHarness().has('Adapter') && !acpsInHarness().has('caps')).toBe(true);
+  });
+
+  it('is where a crate’s version is given once for the workspace', () => {
+    const root = 'src-tauri/Cargo.toml';
+    const sys = 'src-tauri/crates/sys/Cargo.toml';
+    const peer = 'src-tauri/peer/Cargo.toml';
+    const table = '[workspace.dependencies]\nserde = { version = "1", features = ["derive"] }\nsha2 = "0.11"\n\n[lib]\nname = "x"\n';
+    const inherits = '[package]\nversion = "0.1.0"\n\n[dependencies]\nserde = { workspace = true }\nsha2 = { workspace = true, optional = true }\nmine = { path = "../mine" }\n';
+    expect(versionsSaidTwice({ [root]: table + '\n[dependencies]\ntauri = "2"\n\n[dev-dependencies]\ntauri = { version = "2", features = ["test"] }\n', [sys]: inherits, [peer]: '[dependencies]\nsha2 = "0.11"\n' })).toEqual([]);
+    // A version beside the table's, under a target too; one two manifests each give and the table
+    // doesn't have; and codealong-peer's own, apart from the table's.
+    expect(versionsSaidTwice({ [root]: table, [sys]: '[dependencies]\nsha2 = "0.11"\n' })).toHaveLength(1);
+    expect(versionsSaidTwice({ [root]: table, [sys]: '[target.\'cfg(target_os = "macos")\'.dependencies]\nserde = { version = "1", features = ["derive"] }\n' })).toHaveLength(1);
+    expect(versionsSaidTwice({ [root]: table + '\n[dependencies]\nlibc = "0.2"\n', [sys]: '[build-dependencies]\nlibc = "0.2"\n' })).toHaveLength(1);
+    expect(versionsSaidTwice({ [root]: table, [peer]: '[dependencies]\nsha2 = "0.10"\n' })).toHaveLength(1);
   });
 
   it('is where acp’s slot is filled: once outside tests, in the engine, and nowhere by hand', () => {
@@ -1415,6 +1471,12 @@ describe('the engine', { timeout: 300_000 }, () => {
     };
     expect(drift(found, allowed, 'acp names only what’s below it: take data down into codealong-core, move delivery up into the engine, or ask through what the engine hands acp, rather than naming an engine module.')).toEqual([]);
     expect(drift(inTests, allowedInTests, 'acp’s tests name only what’s below it: a test that needs the engine around acp goes beside the engine module it composes with.')).toEqual([]);
+  });
+
+  it('gives a crate’s version once for the workspace', () => {
+    // Nine manifests each wrote the version of serde, ts-rs and a dozen more. They agreed, and
+    // nothing held them to: two that part are two builds of the crate, in every build after.
+    expect(versionsSaidTwice(Object.fromEntries(Object.entries(manifests).map(([path, text]) => [named(path), text])))).toEqual([]);
   });
 
   it('fills acp’s slot once, in the engine', () => {
