@@ -13,19 +13,18 @@
 //! writes it, and the command does when the app isn't running, under the file's lock; the engine
 //! reads it again when it changes (`current`).
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::board::MovedOn;
+use crate::bysession::{File, Kept, Stamped};
 use crate::config::support_dir;
 use crate::insights::{BACKGROUND, ENDINGS, LANDING};
 use crate::model::{Session, SessionInsight};
 use crate::schedules::rule::Zone;
-use crate::store;
 use crate::util::DAY_MS;
 
 /// What the file holds, for the error when it doesn't read as that.
@@ -47,16 +46,17 @@ pub struct Tag {
     pub prompt_at: i64,
 }
 
-#[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
-pub struct Store {
-    /// By the key of the session they're on.
-    #[serde(default)]
-    pub sessions: BTreeMap<String, Tag>,
-    /// What moved on the sessions whose tags the engine took away (`forget`), by their keys,
-    /// until they're tagged again, and a week at most.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub gone: BTreeMap<String, MovedOn>,
+impl Stamped for Tag {
+    fn at(&self) -> i64 {
+        self.at
+    }
 }
+
+/// `tags.json`: the tags by the key of the session they're on, and what moved on the sessions
+/// whose tags the engine took away (`forget`), until they're tagged again, and a week at most.
+pub type Store = Kept<Tag>;
+
+static FILE: File<Tag> = File::new(WHAT, KEEP_MS);
 
 pub fn path() -> PathBuf {
     support_dir().join("tags.json")
@@ -161,76 +161,20 @@ pub fn read(p: &crate::actions::params::Tag, now: i64) -> Result<Option<SessionI
 /// Puts this tag on the session `key`, in place of any it had, or with none takes its away, and
 /// forgets what moved it on before. Says whether that changed anything.
 pub fn set(key: &str, tag: Option<Tag>) -> Result<bool> {
-    set_in(&path(), key, tag, crate::util::now_ms())
-}
-
-fn set_in(path: &Path, key: &str, tag: Option<Tag>, now: i64) -> Result<bool> {
-    let mut changed = false;
-    change_in(path, now, |s| {
-        let moved = s.gone.remove(key).is_some();
-        changed = match tag {
-            Some(t) => s.sessions.insert(key.to_string(), t.clone()).is_none_or(|old| old != t),
-            None => s.sessions.remove(key).is_some(),
-        };
-        changed || moved
-    })?;
-    Ok(changed)
+    FILE.set(&path(), key, tag, crate::util::now_ms())
 }
 
 /// Takes away the tags of these sessions, when they were put on at the time given with each, so
 /// that ones put on again since stay, keeping what moved each session on in its place. Says
 /// whether that changed anything.
 pub fn forget(stale: &[(String, i64, MovedOn)]) -> Result<bool> {
-    forget_in(&path(), stale, crate::util::now_ms())
+    FILE.forget(&path(), stale, crate::util::now_ms())
 }
-
-fn forget_in(path: &Path, stale: &[(String, i64, MovedOn)], now: i64) -> Result<bool> {
-    let mut changed = false;
-    change_in(path, now, |s| {
-        for (key, at, moved) in stale {
-            if s.sessions.get(key).is_some_and(|t| t.at == *at) {
-                s.sessions.remove(key);
-                s.gone.insert(key.clone(), *moved);
-                changed = true;
-            }
-        }
-        changed
-    })?;
-    Ok(changed)
-}
-
-/// Reads the file, changes it and writes it back in one step under its lock, leaving out what's
-/// older than a week, unless `f` says nothing changed. A file that doesn't parse is an error and
-/// is left as it is. The cache is dropped, so the board shows the change at once.
-fn change_in(path: &Path, now: i64, f: impl FnOnce(&mut Store) -> bool) -> Result<()> {
-    let done = store::change(path, WHAT, |s: &mut Store| {
-        let changed = f(s);
-        if changed {
-            s.sessions.retain(|_, t| now - t.at < KEEP_MS);
-            s.gone.retain(|_, m| now - m.at() < KEEP_MS);
-        }
-        changed
-    });
-    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    store::noted(path, done).map(|_| ())
-}
-
-static CACHE: Mutex<Option<((i64, u64), Arc<Store>)>> = Mutex::new(None);
 
 /// The file as last read, read again when it changed on disk. One that doesn't parse shows as
 /// no tags.
 pub fn current() -> Arc<Store> {
-    let p = path();
-    let stamp = std::fs::metadata(&p).ok().map(|m| (crate::util::mtime_ms(&p).unwrap_or(0), m.len())).unwrap_or((0, 0));
-    let mut slot = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, store)) = slot.as_ref() {
-        if *at == stamp {
-            return store.clone();
-        }
-    }
-    let store = Arc::new(if stamp == (0, 0) { Store::default() } else { store::read_or_default(&p) });
-    *slot = Some((stamp, store.clone()));
-    store
+    FILE.current(&path())
 }
 
 #[cfg(test)]
@@ -238,6 +182,7 @@ mod tests {
     use super::*;
     use crate::actions::params;
     use crate::model::{Harness, Status};
+    use crate::store;
 
     fn tag(at: i64) -> Tag {
         Tag { insight: SessionInsight { finished: Some(1.0), by: Some("claude:claude:boss".into()), ..Default::default() }, at, prompt_at: at - 1000 }
@@ -320,31 +265,31 @@ mod tests {
         let dir = store::test_dir("tags");
         let p = dir.join("tags.json");
         let now = 10 * DAY_MS;
-        assert!(set_in(&p, "claude:claude:a", Some(tag(now)), now).unwrap());
-        assert!(!set_in(&p, "claude:claude:a", Some(tag(now)), now).unwrap(), "the same again changes nothing");
-        assert!(set_in(&p, "codex:codex:b", Some(tag(now - 1)), now).unwrap());
+        assert!(FILE.set(&p, "claude:claude:a", Some(tag(now)), now).unwrap());
+        assert!(!FILE.set(&p, "claude:claude:a", Some(tag(now)), now).unwrap(), "the same again changes nothing");
+        assert!(FILE.set(&p, "codex:codex:b", Some(tag(now - 1)), now).unwrap());
         let read: Store = store::read(&p, WHAT).unwrap().unwrap();
         assert_eq!(read.sessions.keys().collect::<Vec<_>>(), vec!["claude:claude:a", "codex:codex:b"]);
         // Forgetting what was tagged then leaves what's been tagged since, and keeps what moved
         // the session on until it's tagged again.
         let turn = MovedOn::Turn { at: now + 5 };
-        assert!(!forget_in(&p, &[("claude:claude:a".into(), now - 5, turn)], now).unwrap());
-        assert!(forget_in(&p, &[("claude:claude:a".into(), now, turn)], now).unwrap());
+        assert!(!FILE.forget(&p, &[("claude:claude:a".into(), now - 5, turn)], now).unwrap());
+        assert!(FILE.forget(&p, &[("claude:claude:a".into(), now, turn)], now).unwrap());
         let read: Store = store::read(&p, WHAT).unwrap().unwrap();
         assert_eq!((read.sessions.contains_key("claude:claude:a"), read.gone.get("claude:claude:a")), (false, Some(&turn)));
-        assert!(!set_in(&p, "claude:claude:a", None, now).unwrap(), "it has no tag to take away, and what moved it on goes");
+        assert!(!FILE.set(&p, "claude:claude:a", None, now).unwrap(), "it has no tag to take away, and what moved it on goes");
         let read: Store = store::read(&p, WHAT).unwrap().unwrap();
         assert!(read.gone.is_empty());
         // None takes it away; a week on, the rest go with the next change.
-        assert!(set_in(&p, "codex:codex:b", None, now).unwrap());
-        assert!(!set_in(&p, "codex:codex:b", None, now).unwrap());
-        set_in(&p, "claude:claude:old", Some(tag(now - 8 * DAY_MS)), now - 8 * DAY_MS).unwrap();
-        set_in(&p, "claude:claude:new", Some(tag(now)), now).unwrap();
+        assert!(FILE.set(&p, "codex:codex:b", None, now).unwrap());
+        assert!(!FILE.set(&p, "codex:codex:b", None, now).unwrap());
+        FILE.set(&p, "claude:claude:old", Some(tag(now - 8 * DAY_MS)), now - 8 * DAY_MS).unwrap();
+        FILE.set(&p, "claude:claude:new", Some(tag(now)), now).unwrap();
         let read: Store = store::read(&p, WHAT).unwrap().unwrap();
         assert_eq!(read.sessions.keys().collect::<Vec<_>>(), vec!["claude:claude:new"]);
         // A file that doesn't read is left as it is.
         std::fs::write(&p, "not json").unwrap();
-        assert!(set_in(&p, "claude:claude:a", Some(tag(now)), now).is_err());
+        assert!(FILE.set(&p, "claude:claude:a", Some(tag(now)), now).is_err());
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "not json");
     }
 }
