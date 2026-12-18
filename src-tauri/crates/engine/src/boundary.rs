@@ -122,7 +122,7 @@ pub fn same_side(cfg: &Config, from: &str, to: &str, to_qualifies: bool) -> bool
 
 /// What `config check` says of the boundary groups' members, given how each one's sign-in
 /// stands: a member whose sign-in doesn't qualify is outside its group until it does.
-pub fn warnings(cfg: &Config, sign_in: impl Fn(&crate::config::AccountCfg) -> crate::signin::SignIn) -> Vec<String> {
+pub fn warnings(cfg: &Config, sign_in: impl Fn(&crate::config::AccountCfg) -> codealong_model::signin::SignIn) -> Vec<String> {
     let mut out = Vec::new();
     for g in cfg.routing.groups.iter().filter(|g| g.boundary) {
         for m in &g.members {
@@ -445,8 +445,8 @@ mod tests {
         let account = |name: &str| crate::config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         cfg.accounts = vec![account("claude-work"), account("codex-work")];
         let said = |a: &crate::config::AccountCfg| match a.name.as_str() {
-            "claude-work" => crate::signin::SignIn { account: a.name.clone(), plan: Some("team".into()), commercial: true, verified: true, ..Default::default() },
-            _ => crate::signin::SignIn { account: a.name.clone(), plan: Some("pro".into()), commercial: false, verified: true, ..Default::default() },
+            "claude-work" => codealong_model::signin::SignIn { account: a.name.clone(), plan: Some("team".into()), commercial: true, verified: true, ..Default::default() },
+            _ => codealong_model::signin::SignIn { account: a.name.clone(), plan: Some("pro".into()), commercial: false, verified: true, ..Default::default() },
         };
         let w = warnings(&cfg, said);
         assert_eq!(w.len(), 1);

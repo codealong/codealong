@@ -195,6 +195,17 @@ pub fn background<T: Send + 'static>(name: &str, work: impl FnOnce() -> T + Send
     }
 }
 
+/// Runs a fire-and-forget automation worker on a named thread via `background`, logging
+/// if the thread couldn't start or panicked.
+pub fn spawn_worker(name: &'static str, work: impl FnOnce() + Send + 'static) {
+    background(name, work, move |went| {
+        if went.is_none() {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "codealong: {name} stopped unexpectedly");
+        }
+    });
+}
+
 /// What `background` work came to, said when this is dropped: at the end of the work, as a
 /// panic unwinds through it, or with a closure that never ran.
 struct Report<T, F: FnOnce(Option<T>)> {

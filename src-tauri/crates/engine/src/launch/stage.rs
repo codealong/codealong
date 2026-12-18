@@ -377,7 +377,7 @@ mod tests {
     const ITERM_TABS: &str = "/dev/ttys201\t/r/app\t✳ Fix the login\n/dev/ttys202\t/r/other\tcodex\n";
 
     fn window() -> Placement<'static> {
-        Placement { new_terminal: NewTerminal::Window, near: &crate::board::ALONE, behind: false, label: None }
+        Placement { new_terminal: NewTerminal::Window, near: &codealong_model::neighbours::ALONE, behind: false, label: None }
     }
 
     fn err<T>(r: anyhow::Result<T>) -> String {
@@ -396,7 +396,7 @@ mod tests {
         assert_eq!(p.log, [r#"GHOSTTY_NEW ["window", "", "/r/my app", "claude2 --session-id x \"$CODEALONG_PROMPT\"\n", "front", "", "CODEALONG_PROMPT=Fix the 'flaky' test", "CODEALONG_FILES=/tmp/files"]"#]);
         assert!(p.launchers.is_empty(), "Ghostty takes the folder and environment itself");
 
-        let tab = Placement { new_terminal: NewTerminal::Tab, near: &crate::board::ALONE, behind: false, label: None };
+        let tab = Placement { new_terminal: NewTerminal::Tab, near: &codealong_model::neighbours::ALONE, behind: false, label: None };
         let p = played(|_| Ok("ok\n".into()), move || terminal_run("ghostty", tab, Path::new("/r/app"), "ls\n", &[]));
         p.got.unwrap();
         assert_eq!(p.log, [r#"GHOSTTY_NEW ["front", "", "/r/app", "ls\n", "front", ""]"#]);
@@ -408,7 +408,7 @@ mod tests {
 
         // Beside the tabs of the nearest folders that have any: Ghostty is asked what it has. The
         // tab's name goes as it is, for the script to give the tab.
-        let near = crate::board::Neighbours { folders: vec![vec!["/r/app-pins".to_string()], vec!["/r/app".to_string(), "/r/else".to_string()]], project: None };
+        let near = codealong_model::neighbours::Neighbours { folders: vec![vec!["/r/app-pins".to_string()], vec!["/r/app".to_string(), "/r/else".to_string()]], project: None };
         let answer = |s: &Sent| Ok(if s.what == "GHOSTTY_LIST" { GHOSTTY_TABS.to_string() } else { "ok\n".into() });
         let named = Placement { new_terminal: NewTerminal::Project, near: &near, behind: false, label: Some("app · Fix the \"login\": now") };
         let p = played(answer, || terminal_run("ghostty", named, Path::new("/r/app"), "ls\n", &[]));
@@ -419,13 +419,13 @@ mod tests {
         let p = played(answer, || terminal_run("ghostty", Placement { new_terminal: NewTerminal::Tab, ..named }, Path::new("/r/app"), "ls\n", &[]));
         p.got.unwrap();
         assert_eq!(p.log, ["GHOSTTY_LIST []", r#"GHOSTTY_NEW ["front", "T1\nT3", "/r/app", "ls\n", "front", "app · Fix the \"login\": now"]"#]);
-        let far = crate::board::Neighbours { folders: vec![vec!["/r/none".to_string()]], project: None };
+        let far = codealong_model::neighbours::Neighbours { folders: vec![vec!["/r/none".to_string()]], project: None };
         let p = played(|_| Err("boom".into()), || terminal_run("ghostty", Placement { new_terminal: NewTerminal::Tab, near: &far, behind: false, label: None }, Path::new("/r/app"), "ls\n", &[]));
         assert_eq!(p.log[0], "GHOSTTY_LIST []");
         assert_eq!(p.log[1], r#"GHOSTTY_NEW ["front", "", "/r/app", "ls\n", "front", ""]"#);
 
         // No tab near, or Ghostty not saying: a window.
-        let far = crate::board::Neighbours { folders: vec![vec!["/r/none".to_string()]], project: None };
+        let far = codealong_model::neighbours::Neighbours { folders: vec![vec!["/r/none".to_string()]], project: None };
         let p = played(answer, || terminal_run("ghostty", Placement { new_terminal: NewTerminal::Project, near: &far, behind: false, label: None }, Path::new("/r/app"), "ls\n", &[]));
         p.got.unwrap();
         assert_eq!(p.log, ["GHOSTTY_LIST []", r#"GHOSTTY_NEW ["window", "", "/r/app", "ls\n", "front", ""]"#]);
@@ -462,7 +462,7 @@ mod tests {
         let p = played(|_| Err("boom".into()), || terminal_open("ghostty", window(), Path::new("/r/app"), Some("claude --resume x\n")));
         assert_eq!(err(p.got), "Ghostty didn't respond: boom");
         assert_eq!(p.log, [r#"GHOSTTY_NEW ["window", "", "/r/app", "claude --resume x\n", "front", ""]"#]);
-        let p = played(|_| Ok("ok\n".into()), || terminal_open("ghostty", Placement { new_terminal: NewTerminal::Tab, near: &crate::board::ALONE, behind: false, label: None }, Path::new("/r/app"), Some("claude --resume x\n")));
+        let p = played(|_| Ok("ok\n".into()), || terminal_open("ghostty", Placement { new_terminal: NewTerminal::Tab, near: &codealong_model::neighbours::ALONE, behind: false, label: None }, Path::new("/r/app"), Some("claude --resume x\n")));
         p.got.unwrap();
         assert_eq!(p.log, [r#"GHOSTTY_NEW ["front", "", "/r/app", "claude --resume x\n", "front", ""]"#]);
     }
@@ -470,7 +470,7 @@ mod tests {
     #[test]
     fn iterm_is_sent_a_launcher_then_the_line_once_its_shell_is_ready() {
         let env = [("CODEALONG_PROMPT".to_string(), "Fix the 'flaky' test".to_string())];
-        let near = crate::board::Neighbours { folders: vec![vec!["/r/other".to_string()]], project: None };
+        let near = codealong_model::neighbours::Neighbours { folders: vec![vec!["/r/other".to_string()]], project: None };
         let answer = |s: &Sent| {
             Ok(match s.what.as_str() {
                 "ITERM_LIST" => ITERM_TABS.to_string(),
@@ -495,7 +495,7 @@ mod tests {
         p.got.unwrap();
         assert_eq!(p.log[0], r#"ITERM_NEW ["window", "", "/bin/sh 'LAUNCHER'", "front"]"#);
         assert_eq!(p.log.len(), 3);
-        let p = played(answer, || terminal_open("iterm2", Placement { new_terminal: NewTerminal::Tab, near: &crate::board::ALONE, behind: false, label: None }, Path::new("/r/app"), Some("ls\n")));
+        let p = played(answer, || terminal_open("iterm2", Placement { new_terminal: NewTerminal::Tab, near: &codealong_model::neighbours::ALONE, behind: false, label: None }, Path::new("/r/app"), Some("ls\n")));
         p.got.unwrap();
         assert_eq!(p.log, [r#"ITERM_NEW ["front", "", "/bin/sh 'LAUNCHER'", "front"]"#, "wait for shell /dev/ttys210 after LAUNCHER", r#"ITERM_TYPE_LINE+SESSION_ON ["/dev/ttys210", "\u{15}ls"]"#]);
         let p = played(answer, || terminal_open("iterm2", window(), Path::new("/r/app"), None));
@@ -521,7 +521,7 @@ mod tests {
     #[test]
     fn terminal_is_sent_a_window_then_the_launcher_and_the_line_as_typing() {
         let env = [("CODEALONG_PROMPT".to_string(), "Fix it".to_string())];
-        let near = crate::board::Neighbours { folders: vec![vec!["/r/app".to_string()]], project: None };
+        let near = codealong_model::neighbours::Neighbours { folders: vec![vec!["/r/app".to_string()]], project: None };
         let answer = |_: &Sent| Ok("/dev/ttys310\n".to_string());
         // Terminal can't open a tab from a script: wherever it's meant to go, a window.
         let p = played(answer, || terminal_run("terminal", Placement { new_terminal: NewTerminal::Project, near: &near, behind: false, label: None }, Path::new("/r/my app"), "codex -- \"$CODEALONG_PROMPT\"\n", &env));
@@ -544,7 +544,7 @@ mod tests {
         let p = played(answer, || terminal_open("terminal", window(), Path::new("/r/app"), None));
         p.got.unwrap();
         assert_eq!(p.log, [r#"TERMINAL_NEW ["front"]"#, "wait for shell /dev/ttys310", r#"TERMINAL_TYPE+TAB_ON ["/dev/ttys310", "\u{15} exec /bin/sh 'LAUNCHER'"]"#, "wait for shell /dev/ttys310 after LAUNCHER"]);
-        let p = played(answer, || terminal_open("terminal", Placement { new_terminal: NewTerminal::Tab, near: &crate::board::ALONE, behind: false, label: None }, Path::new("/r/app"), Some("ls\n")));
+        let p = played(answer, || terminal_open("terminal", Placement { new_terminal: NewTerminal::Tab, near: &codealong_model::neighbours::ALONE, behind: false, label: None }, Path::new("/r/app"), Some("ls\n")));
         p.got.unwrap();
         assert_eq!(p.log.len(), 5);
         assert_eq!(p.log[4], r#"TERMINAL_TYPE+TAB_ON ["/dev/ttys310", "\u{15}ls"]"#);
@@ -1619,7 +1619,7 @@ mod tests {
         // In the session named for its project, whatever its case, after the tabs there of the
         // nearest folders that have one, with the launcher as its program for the environment,
         // and then shown.
-        let near = crate::board::Neighbours { folders: vec![vec!["/r/app-pins".to_string()], vec!["/r/app".to_string(), "/r/other".to_string()]], project: Some("Spruce".to_string()) };
+        let near = codealong_model::neighbours::Neighbours { folders: vec![vec!["/r/app-pins".to_string()], vec!["/r/app".to_string(), "/r/other".to_string()]], project: Some("Spruce".to_string()) };
         let env = [("CODEALONG_PROMPT".to_string(), "Fix the 'flaky' test".to_string())];
         let place = Placement { new_terminal: NewTerminal::Project, near: &near, behind: false, label: Some("app · Fix it") };
         let p = played(rex_answers(REX_SHOWN), || terminal_run("rex", place, Path::new("/r/my app"), "claude2 --session-id x \"$CODEALONG_PROMPT\"\n", &env));
@@ -1638,7 +1638,7 @@ mod tests {
         // made with it, as when the server doesn't say. Terminals of the project in other sessions
         // are left where they are.
         let new_of = |project: &str, server: bool| {
-            let near = crate::board::Neighbours { folders: vec![vec!["/r/other".to_string()]], project: Some(project.to_string()) };
+            let near = codealong_model::neighbours::Neighbours { folders: vec![vec!["/r/other".to_string()]], project: Some(project.to_string()) };
             let place = Placement { new_terminal: NewTerminal::Project, near: &near, behind: false, label: None };
             let p = played(move |s| if !server && s.args.get(3).is_some_and(|a| a == "REX_LIST") { Err("/rex/rex Error: rex server is not running".into()) } else { rex_answers(REX_SHOWN)(s) }, move || terminal_run("rex", place, Path::new("/r/app"), "ls\n", &[]));
             p.got.unwrap();
@@ -1652,7 +1652,7 @@ mod tests {
         assert_eq!(new_of(" Spruce ", true), rex("REX_NEW", r#"{"after":[],"cwd":"/r/app","focus":true,"input":"ls\n","session":"session:s1","session_label":"Spruce"}"#, true));
         let made = format!("{}…", "y".repeat(127));
         let listing = REX_BLOCKS.replace(r#""label":"Elsewhere""#, &format!(r#""label":"{made}""#));
-        let long = crate::board::Neighbours { folders: vec![vec!["/r/other".to_string()]], project: Some("y".repeat(200)) };
+        let long = codealong_model::neighbours::Neighbours { folders: vec![vec!["/r/other".to_string()]], project: Some("y".repeat(200)) };
         let place = Placement { new_terminal: NewTerminal::Project, near: &long, behind: false, label: None };
         let p = played(move |s| if s.args.get(3).is_some_and(|a| a == "REX_LIST") { Ok(listing.clone()) } else { rex_answers(REX_SHOWN)(s) }, move || terminal_run("rex", place, Path::new("/r/app"), "ls\n", &[]));
         p.got.unwrap();
@@ -1660,7 +1660,7 @@ mod tests {
 
         // In no project, beside the nearest folders that have a terminal, in that terminal's
         // session.
-        let elsewhere = crate::board::Neighbours { folders: vec![vec!["/r/elsewhere".to_string()], vec!["/r/other".to_string()]], project: None };
+        let elsewhere = codealong_model::neighbours::Neighbours { folders: vec![vec!["/r/elsewhere".to_string()], vec!["/r/other".to_string()]], project: None };
         let place = Placement { new_terminal: NewTerminal::Project, near: &elsewhere, behind: false, label: Some("app · Fix it") };
         let p = played(rex_answers(REX_SHOWN), || terminal_run("rex", place, Path::new("/r/my app"), "ls\n", &[]));
         p.got.unwrap();
@@ -1678,13 +1678,13 @@ mod tests {
         let p = played(unnoted, || terminal_run("rex", tab, Path::new("/r/my app"), "ls\n", &[]));
         p.got.unwrap();
         assert!(p.log[2].contains(r#"\"session\":\"session:s1\""#), "{}", p.log[2]);
-        let p = played(move |s| if s.what == "/usr/bin/defaults" { Err("no such domain".into()) } else { rex_answers(REX_SHOWN)(s) }, || terminal_run("rex", Placement { new_terminal: NewTerminal::Tab, near: &crate::board::ALONE, behind: false, label: None }, Path::new("/r/app"), "ls\n", &[]));
+        let p = played(move |s| if s.what == "/usr/bin/defaults" { Err("no such domain".into()) } else { rex_answers(REX_SHOWN)(s) }, || terminal_run("rex", Placement { new_terminal: NewTerminal::Tab, near: &codealong_model::neighbours::ALONE, behind: false, label: None }, Path::new("/r/app"), "ls\n", &[]));
         p.got.unwrap();
         assert_eq!(p.log[1], rex("REX_NEW", r#"{"after":[],"cwd":"/r/app","focus":true,"input":"ls\n","session":"","session_label":"app"}"#, true));
 
         // A window, a project with no terminal near, or the server not saying: a session of its
         // own, named for its folder. A Background start is neither focused nor shown.
-        let far = crate::board::Neighbours { folders: vec![vec!["/r/none".to_string()]], project: None };
+        let far = codealong_model::neighbours::Neighbours { folders: vec![vec!["/r/none".to_string()]], project: None };
         for place in [window(), Placement { new_terminal: NewTerminal::Project, near: &far, behind: false, label: None }, Placement { new_terminal: NewTerminal::Project, near: &far, behind: true, label: None }] {
             let p = played(rex_answers(REX_SHOWN), move || terminal_run("rex", place, Path::new("/r/app"), "ls\n", &[]));
             p.got.unwrap();
@@ -1698,7 +1698,7 @@ mod tests {
 
         // Rex takes labels of up to 128 characters: longer ones are cut.
         let long = "x".repeat(200);
-        let place = Placement { new_terminal: NewTerminal::Window, near: &crate::board::ALONE, behind: true, label: Some(&long) };
+        let place = Placement { new_terminal: NewTerminal::Window, near: &codealong_model::neighbours::ALONE, behind: true, label: Some(&long) };
         let p = played(rex_answers(REX_SHOWN), move || terminal_run("rex", place, &Path::new("/r").join("y".repeat(200)), "ls\n", &[]));
         p.got.unwrap();
         let cut = |c: &str| format!("{}…", c.repeat(127));

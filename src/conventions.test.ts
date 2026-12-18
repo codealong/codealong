@@ -803,6 +803,19 @@ function drift(found: Record<string, number>, allowed: Record<string, number>, i
   return said;
 }
 
+/** The names the engine's lib.rs re-exports from a crate below it (`pub use codealong_…`): a
+ *  module of theirs, which the engine names as its own. */
+function belowTheEngine(): Set<string> {
+  const below = new Set<string>();
+  for (const [, rest] of code(engineFiles['src-tauri/crates/engine/src/lib.rs']).matchAll(/\bpub use codealong_\w+([^;]*);/g)) {
+    for (const entry of /\{([^}]*)\}/.exec(rest)?.[1].split(',') ?? [rest]) {
+      const name = /\bas\s+(\w+)\s*$/.exec(entry)?.[1] ?? /(\w+)\s*$/.exec(entry)?.[1];
+      if (name) below.add(name);
+    }
+  }
+  return below;
+}
+
 const within = (...homes: string[]) => (file: string) => homes.some((h) => (h.endsWith('/') ? file.startsWith(h) : file === h));
 
 // The parsing is the slow part on a busy Mac; this is against a hang, not a limit on a run.
@@ -1187,13 +1200,7 @@ describe('the engine', { timeout: 300_000 }, () => {
     // they were. This keeps the engine's model.rs, which re-exports Board, from growing one that
     // does. A name lib.rs re-exports from a crate below the engine (`pub use codealong_…`) is
     // below already, and the core layers are the rule above's.
-    const below = new Set<string>();
-    for (const [, rest] of code(engineFiles['src-tauri/crates/engine/src/lib.rs']).matchAll(/\bpub use codealong_\w+([^;]*);/g)) {
-      for (const entry of /\{([^}]*)\}/.exec(rest)?.[1].split(',') ?? [rest]) {
-        const name = /\bas\s+(\w+)\s*$/.exec(entry)?.[1] ?? /(\w+)\s*$/.exec(entry)?.[1];
-        if (name) below.add(name);
-      }
-    }
+    const below = belowTheEngine();
     expect([...below].filter((m) => ['config_types', 'terminals', 'irohnet', 'util'].includes(m)).sort()).toEqual(['config_types', 'irohnet', 'terminals', 'util']);
     const core = new Set(['model', 'config', 'board', 'harness']);
     const found: Record<string, number> = {};
@@ -1202,6 +1209,37 @@ describe('the engine', { timeout: 300_000 }, () => {
     }
     const allowed: Record<string, number> = {};
     expect(drift(found, allowed, 'model.rs names the type where codealong-model has it (`codealong_model::<area>::…`): move a feature’s wire types down into src-tauri/crates/model rather than naming its engine module.')).toEqual([]);
+  });
+
+  it('keeps the modules bound for codealong-core from naming the engine above them', () => {
+    // config and launch, with the modules they need that need nothing above them (prices, perf,
+    // shortcut, editors, attachments, boundary), go down into a crate of their own,
+    // codealong-core, between codealong-model and the engine. A module there can't name the
+    // engine's, so each reference upward is cut first, inside the engine: its data down into
+    // codealong-model, code over the settings up into the engine, or a function the engine hands
+    // in. This counts what's left, module by module, and keeps a new one from coming. model.rs
+    // only re-exports codealong-model, so it's below too.
+    const bound = ['config', 'launch', 'prices', 'perf', 'shortcut', 'editors', 'attachments', 'boundary'];
+    const below = new Set([...belowTheEngine(), 'model']);
+    const found: Record<string, number> = {};
+    for (const [file, text] of Object.entries(engineFiles)) {
+      const from = /^src-tauri\/crates\/engine\/src\/(\w+)(?:\.rs$|\/)/.exec(file)?.[1];
+      if (!from || !bound.includes(from)) continue;
+      for (const to of crateModules(text)) {
+        if (!below.has(to) && !bound.includes(to)) found[`${from} -> ${to}`] = (found[`${from} -> ${to}`] ?? 0) + 1;
+      }
+    }
+    const allowed: Record<string, number> = {
+      'config -> aside': 2,
+      'config -> autoreview': 1,
+      'config -> chrome': 5,
+      'config -> decisions': 1,
+      'config -> experiments': 1,
+      'config -> sounds': 2,
+      'config -> start': 12,
+      'launch -> views': 1,
+    };
+    expect(drift(found, allowed, 'A module bound for codealong-core names only what’s below it or bound there too: take its data down into codealong-model, move code that needs the engine up out of it, or have the engine hand it a function.')).toEqual([]);
   });
 });
 

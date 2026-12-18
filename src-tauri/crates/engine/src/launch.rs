@@ -409,7 +409,7 @@ fn sweep_launchers(tmp: &Path) {
 #[derive(Debug, Clone, Copy)]
 pub struct Placement<'a> {
     pub new_terminal: NewTerminal,
-    pub near: &'a crate::board::Neighbours,
+    pub near: &'a codealong_model::neighbours::Neighbours,
     pub behind: bool,
     pub label: Option<&'a str>,
 }
@@ -670,7 +670,7 @@ pub fn show_unlocked(profile: &str, new_terminal: NewTerminal, lanes: &[crate::m
                 looked.deferred = true;
                 break;
             }
-            let near = crate::board::terminal_neighbours(lanes, &w.dir);
+            let near = codealong_model::neighbours::terminal_neighbours(lanes, &w.dir);
             let place = Placement { new_terminal, near: &near, behind: w.behind, label: Some(w.label.as_str()) };
             let opened = w.hosted.attach_line(true).ok_or_else(|| anyhow!("tmux isn't installed where Codealong looks for it.")).and_then(|line| opens_in(profile)?.run(place, &w.dir, &format!("exec {line}\n"), &[]));
             // Locked as it opened, Ghostty's window can have come with no terminal in it and
@@ -1825,7 +1825,7 @@ mod tests {
         let _ = std::fs::remove_file(&out);
         let prompt = "Fix the \"flaky\" test\n\tthen run `npm test` and $(say nope) 'quoted' -v";
         let input = format!("printenv CODEALONG_PROMPT > '{}'; exit\n", out.display());
-        terminal_run("ghostty", Placement { new_terminal: NewTerminal::Window, near: &crate::board::ALONE, behind: false, label: None }, &std::env::temp_dir(), &input, &[("CODEALONG_PROMPT".to_string(), prompt.to_string())]).unwrap();
+        terminal_run("ghostty", Placement { new_terminal: NewTerminal::Window, near: &codealong_model::neighbours::ALONE, behind: false, label: None }, &std::env::temp_dir(), &input, &[("CODEALONG_PROMPT".to_string(), prompt.to_string())]).unwrap();
         for _ in 0..100 {
             if std::fs::metadata(&out).map(|m| m.len() > 0).unwrap_or(false) {
                 break;
@@ -1853,14 +1853,14 @@ mod tests {
         std::fs::create_dir_all(&beta).unwrap();
         let ids = || ghostty_terminals().unwrap().into_iter().map(|t| t.id).collect::<Vec<_>>();
         let before = ids();
-        terminal_run("ghostty", Placement { new_terminal: NewTerminal::Window, near: &crate::board::ALONE, behind: false, label: Some("alpha") }, &alpha, "", &[]).unwrap();
+        terminal_run("ghostty", Placement { new_terminal: NewTerminal::Window, near: &codealong_model::neighbours::ALONE, behind: false, label: Some("alpha") }, &alpha, "", &[]).unwrap();
         let retitles = "printf '\\033]0;its own title\\007'\n";
-        terminal_run("ghostty", Placement { new_terminal: NewTerminal::Tab, near: &crate::board::ALONE, behind: false, label: Some("beta") }, &beta, retitles, &[]).unwrap();
+        terminal_run("ghostty", Placement { new_terminal: NewTerminal::Tab, near: &codealong_model::neighbours::ALONE, behind: false, label: Some("beta") }, &beta, retitles, &[]).unwrap();
         std::thread::sleep(Duration::from_secs(1));
-        let near = crate::board::Neighbours { folders: vec![vec![alpha.to_string_lossy().into_owned()]], project: None };
+        let near = codealong_model::neighbours::Neighbours { folders: vec![vec![alpha.to_string_lossy().into_owned()]], project: None };
         terminal_run("ghostty", Placement { new_terminal: NewTerminal::Project, near: &near, behind: false, label: Some("alpha · two") }, &alpha, "", &[]).unwrap();
         // The third is selected now, so Ghostty puts the fourth before the second's tab.
-        let near = crate::board::Neighbours { folders: vec![vec![beta.to_string_lossy().into_owned()]], project: None };
+        let near = codealong_model::neighbours::Neighbours { folders: vec![vec![beta.to_string_lossy().into_owned()]], project: None };
         terminal_run("ghostty", Placement { new_terminal: NewTerminal::Tab, near: &near, behind: false, label: Some("beta · two") }, &beta, "", &[]).unwrap();
         std::thread::sleep(Duration::from_millis(1500));
         let opened: Vec<String> = ids().into_iter().filter(|t| !before.contains(t)).collect();
@@ -1913,7 +1913,7 @@ end run
         for (profile, ttys, close) in apps {
             let out = dir.join(format!("{profile}.txt"));
             let input = format!("pwd > '{0}'; printenv CODEALONG_PROMPT >> '{0}'\n", out.display());
-            let place = Placement { new_terminal: NewTerminal::Window, near: &crate::board::ALONE, behind: false, label: None };
+            let place = Placement { new_terminal: NewTerminal::Window, near: &codealong_model::neighbours::ALONE, behind: false, label: None };
             let before = ttys().unwrap();
             terminal_run(profile, place, &dir, &input, &[("CODEALONG_PROMPT".to_string(), prompt.to_string())]).unwrap();
             let got = written(&out);
@@ -1939,7 +1939,7 @@ end run
             let _ = std::fs::remove_file(&ready);
             let want: &[u8] = if profile == "iterm2" { b"\x1b[200~ab\ncd\x1b[201~\r1\x1b" } else { b"\x1b[200~ab\ncd\x1b[201~\r" };
             let input = format!("stty raw -echo; printf '\\033[?2004h'; echo $$ > '{}'; dd bs=1 count={} of='{}' 2>/dev/null; stty sane\n", ready.display(), want.len(), out.display());
-            terminal_run(profile, Placement { new_terminal: NewTerminal::Window, near: &crate::board::ALONE, behind: false, label: None }, &dir, &input, &[]).unwrap();
+            terminal_run(profile, Placement { new_terminal: NewTerminal::Window, near: &codealong_model::neighbours::ALONE, behind: false, label: None }, &dir, &input, &[]).unwrap();
             let pid: u32 = written(&ready).and_then(|p| p.trim().parse().ok()).unwrap_or_else(|| panic!("{profile}'s shell never started"));
             let kind = terminal_kind(pid);
             let typed = terminal_type_session(pid, &dir, "ab\ncd", false, Submit::Return, false).unwrap();
@@ -1978,7 +1978,7 @@ end run
         let dir = std::env::temp_dir();
         let apps: [(&str, fn() -> Result<Vec<String>>, fn(&[&str]) -> Result<()>); 2] = [("iterm2", iterm::ttys, iterm::close), ("terminal", terminal_app::ttys, terminal_app::close)];
         for (profile, ttys, close) in apps {
-            let place = Placement { new_terminal: NewTerminal::Window, near: &crate::board::ALONE, behind: false, label: None };
+            let place = Placement { new_terminal: NewTerminal::Window, near: &codealong_model::neighbours::ALONE, behind: false, label: None };
             let secs = 7000 + std::process::id() % 1000 + if profile == "terminal" { 1 } else { 0 };
             terminal_open(profile, place, &dir, Some(&format!("sleep {secs}\n"))).unwrap();
             let mut pid = None;
@@ -2017,7 +2017,7 @@ end run
         let apps: [(&str, fn() -> Result<Vec<String>>, fn(&[&str]) -> Result<()>, fn(&str) -> Result<bool>, &str); 2] =
             [("iterm2", iterm::ttys, iterm::close, iterm::focus, ITERM_FRONT), ("terminal", terminal_app::ttys, terminal_app::close, terminal_app::focus, TERMINAL_FRONT)];
         for (profile, ttys, close, focus, front) in apps {
-            let place = Placement { new_terminal: NewTerminal::Window, near: &crate::board::ALONE, behind: false, label: None };
+            let place = Placement { new_terminal: NewTerminal::Window, near: &codealong_model::neighbours::ALONE, behind: false, label: None };
             let mut opened = Vec::new();
             for _ in 0..3 {
                 let before = ttys().unwrap();
@@ -2316,7 +2316,7 @@ end run
         // names that, which says it isn't installed, rather than Codealong's.
         let windows = os::as_if(Os::Windows, || (terminal_app("codealong").unwrap().installed(), terminal_name(default_terminal())));
         assert_eq!(windows, (false, "Windows Terminal".to_string()));
-        assert!(terminal_open("kitty", Placement { new_terminal: NewTerminal::Window, near: &crate::board::ALONE, behind: false, label: None }, Path::new("/"), None).unwrap_err().to_string().contains("\"iterm2\""));
+        assert!(terminal_open("kitty", Placement { new_terminal: NewTerminal::Window, near: &codealong_model::neighbours::ALONE, behind: false, label: None }, Path::new("/"), None).unwrap_err().to_string().contains("\"iterm2\""));
     }
 
     #[test]
