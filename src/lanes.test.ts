@@ -769,6 +769,13 @@ describe('folding what’s listed in full under a session', () => {
     const asking = { key: 'asking', title: 'Asks you', helper: { parent: 'held', yours: false } };
     const holding = { ...counts, helpers: (k: string) => (k === 'boss' ? { count: 1, each: [{ key: 'held', status: 'working' as const }] } : k === 'held' ? { count: 1, each: [{ key: 'asking', status: 'needs' as const }] } : undefined) };
     expect(foldsOf([bot, held, asking] as Parameters<typeof foldsOf>[0], new Set(['boss']), holding)).toEqual([]);
+    // Nor one at work that the panel shows, which stays listed while it's open (asked 2026-12-17),
+    // unless a search is on.
+    const open = { ...counts, helpers: (k: string) => (k === 'boss' ? { count: 1, each: [{ key: 'held', status: 'working' as const }] } : undefined) };
+    const opened = (heldKey: string | null, searching = false) => foldsOf([bot, held] as Parameters<typeof foldsOf>[0], new Set(['boss']), open, searching, heldKey).map((f) => [f.key, f.hides]);
+    expect(opened('held')).toEqual([]);
+    expect(opened(null)).toEqual([['boss', 1]]);
+    expect(opened('held', true)).toEqual([['boss', 1]]);
     // While a search lists them all, the way back says what it keeps.
     const wanted = { ...counts, helpers: (k: string) => (k === 'boss' ? count(0, 'needs') : undefined) };
     expect(foldsOf([bot], new Set(['boss']), wanted, true).map((f) => foldWords(f, true))).toEqual(['List only the helpers waiting on you']);
