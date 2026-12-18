@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import shlex
 import shutil
 import stat
@@ -280,11 +281,21 @@ def custom_env(env):
             return key
 
 
+def preview_inputs():
+    return runpy.run_path(str(Path(__file__).with_name('engine-state.py')))
+
+
 def plain_reason(root, target):
     # Cargo merges configuration from the working directory's ancestors and CARGO_HOME.
     # Never install our runner over someone's sccache or custom test runner.
     if key := custom_env(os.environ):
         return f'{key} is set'
+    # The preview hashes even ignored inputs. Don't omit one from its build or copy
+    # private files into the shared tree. Ordinary Cargo can read them in place.
+    if 'CODEALONG_PREVIEW_STATE' in os.environ and subprocess.check_output(
+            ['git', 'ls-files', '-z', '--others', '--ignored', '--exclude-standard',
+             '--', *preview_inputs()['INPUTS']], cwd=root):
+        return 'the preview has Git-ignored engine inputs'
     if ' ' in sys.executable:
         return 'the Python interpreter path has spaces'
     try:

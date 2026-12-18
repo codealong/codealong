@@ -20,8 +20,10 @@ test('the preview accepts only the engine built for these inputs, even after a s
       mkdirSync(dirname(at), { recursive: true });
       writeFileSync(at, content, { mode: 0o755 });
     };
-    const script = fileURLToPath(new URL('../scripts/engine.sh', import.meta.url));
-    file('scripts/engine.sh', readFileSync(script, 'utf8'));
+    for (const name of ['engine.sh', 'engine-state.py']) {
+      const script = fileURLToPath(new URL('../scripts/' + name, import.meta.url));
+      file('scripts/' + name, readFileSync(script, 'utf8'));
+    }
     file('scripts/target-dir.sh', '#!/bin/sh\necho "$PWD/target"\n');
     file('scripts/prune-target.sh', '#!/bin/sh\nexit 0\n');
     file('scripts/ear.sh', '#!/bin/sh\nexit 1\n');

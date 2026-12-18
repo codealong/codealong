@@ -57,6 +57,30 @@ class Mirror(unittest.TestCase):
         self.assertGreater((tree / p).stat().st_mtime, 1)
         self.assertFalse((tree / q).exists())
 
+    def test_ignored_preview_inputs_stay_in_the_checkout_and_force_plain_cargo(self):
+        preview = folder['preview_inputs']()
+        for name in preview['INPUTS']:
+            path = Path(name)
+            if path.suffix:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'config')
+            else:
+                path.mkdir()
+                (path / 'lib.rs').write_bytes(b'code')
+        stamp = preview['engine_state']
+        root = Path.cwd()
+        before = stamp(root)
+        ignored = self.package / 'crates/private.log'
+        ignored.write_bytes(b'local')
+        self.assertNotEqual(before, stamp(root))
+        self.assertNotIn(ignored, folder['scan']())
+        with patch.dict(os.environ, {'CODEALONG_PREVIEW_STATE': before}, clear=True):
+            self.assertIn('Git-ignored', folder['plain_reason'](root, self.home.resolve()))
+        # An ignore rule doesn't exclude a tracked file. Hash its actual, unstaged bytes.
+        subprocess.run(['git', 'add', '-f', str(ignored)], check=True)
+        ignored.write_bytes(b'edited')
+        self.assertEqual(stamp(root), stamp(folder['sync'](self.home)))
+
     def test_partial_sync_is_reconciled_and_links_are_rejected(self):
         tree = folder['sync'](self.home)
         (self.home / 'syncing').touch()

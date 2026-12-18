@@ -37,41 +37,8 @@ while ! mkdir "$lock" 2>/dev/null; do
 done
 echo $$ >"$lock/pid"
 trap 'rm -rf "$lock" "$own/codealong.new"' EXIT
-engine_paths=(
-  src-tauri/Cargo.toml
-  src-tauri/Cargo.lock
-  src-tauri/tauri.conf.json
-  src-tauri/crates
-  src-tauri/peer
-  src-tauri/vt
-  design/tokens.json
-)
-# Hash the actual files, including staged, unstaged and untracked inputs. A Git diff can hide
-# differences (clean filters, ignored files, or assume-unchanged). Frame both names and bytes.
 engine_state() {
-  python3 -I - "${engine_paths[@]}" <<'PYTHON'
-import hashlib, os, sys
-
-digest = hashlib.sha256()
-def add(data):
-    digest.update(len(data).to_bytes(8, 'big'))
-    digest.update(data)
-
-def visit(path):
-    if os.path.isdir(path):
-        for name in sorted(os.listdir(path)):
-            visit(os.path.join(path, name))
-    elif os.path.isfile(path):
-        add(os.fsencode(path))
-        with open(path, 'rb') as f:
-            add(f.read())
-    else:
-        raise SystemExit(f"Cannot read engine input: {path}")
-
-for path in sys.argv[1:]:
-    visit(path)
-print(digest.hexdigest())
-PYTHON
+  python3 -I scripts/engine-state.py
 }
 state="$(engine_state)"
 if [ -x "$own/codealong" ] && [ "$(cat "$own/state" 2>/dev/null)" = "$state" ]; then
