@@ -1,7 +1,7 @@
 // Checks a bot's conversation (BotConversation.tsx, botConversation.ts) in its session's panel:
 // it shows in place of the session's record, with the bot's status beside its name; what its
 // session said to you shows whole, with what a post is about as links; turns that said nothing to
-// you fold into a line that opens to a line each; a turn that failed shows; your last question is
+// you fold into a line that opens to a line each; a turn that failed shows; a command you ran for its session shows as the command and what it printed; your last question is
 // answered as it's written; a reply's own button shows the session's record, finding the reply's
 // words there, the header's toggle goes back, and shows the record again; a
 // turn of an earlier session, which the
@@ -63,6 +63,12 @@
       check('turns that said nothing fold into a line each run of them', quiet.length === 2 && /3 quiet turns/.test(quiet[0].textContent) && /1 quiet turn(?!s)/.test(quiet[1].textContent), quiet.map(function (x) { return x.textContent; }).join(' | '));
       check('folded, none shows its words', !/not in any lockfile/.test(log.textContent));
       check('your messages show as yours', all('.ca-thread-said.is-you', log).some(function (y) { return /What’s left before Friday/.test(y.textContent); }));
+      var ran = all('.ca-thread-said.is-you', log).filter(function (y) { return !!q('.ca-thread-ran', y); })[0];
+      check(
+        'a command you ran for its session shows as the command and what it printed, marked failed, not the words that told it',
+        !!ran && /! npm audit --omit=dev/.test(ran.textContent) && /1 high severity vulnerability/.test(ran.textContent) && !!q('.ca-thread-ranmeta.is-failed', ran) && !/user ran in terminal/.test(log.textContent),
+        ran ? ran.textContent : log.textContent.slice(0, 300),
+      );
       check('your last question is answered as it’s written', /Two things, and neither needs you yet/.test((q('.ca-botconv-said.is-writing', log) || {}).textContent || ''));
       var held = all('.ca-thread-said.is-you.is-ahead', log);
       check(

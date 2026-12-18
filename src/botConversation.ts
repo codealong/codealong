@@ -168,6 +168,19 @@ export function botRows(entries: readonly BotEntry[]): BotRow[] {
   return rows;
 }
 
+/** What you wrote, as a conversation's row draws it (ThreadRows.tsx `Said`): a command you ran in
+ *  a terminal for its session (`ran`, voice.rs `page_of`) as the command and what it printed, as
+ *  the session's record shows it (transcript.rs `ran_items`), and anything else as you wrote it. */
+export function yoursOf(e: BotEntry): { item: TranscriptItem; result?: TranscriptItem } {
+  const item: TranscriptItem = { at: e.at, kind: 'you', text: e.text ?? '', failed: false, cursor: 0, n: 0 };
+  const ran = e.ran;
+  if (!ran) return { item };
+  const failed = !!ran.failed;
+  const ranItem: TranscriptItem = { ...item, input: ran.command, shell: !!ran.shell, cwd: ran.cwd ?? null, failed };
+  if (!ran.output && !ran.note) return { item: ranItem };
+  return { item: ranItem, result: { at: e.at, kind: 'result', text: ran.note ?? '', output: ran.output ?? null, failed, cursor: 0, n: 0 } };
+}
+
 /** The replies a bot's conversation has of its session's record, by their words as the record has
  *  them (voice.rs `closing` takes a reply's from the turn's last words), each with when its turn
  *  ran: the record marks what it says only where it said it then (SessionThread.tsx `toYou`). */

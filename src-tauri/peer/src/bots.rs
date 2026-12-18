@@ -126,6 +126,40 @@ pub struct BotEntry {
     /// The PR one choice of an `Ask` entry merges when you pick it (`AskMerge`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merge: Option<AskMerge>,
+    /// The command a `You` entry tells its session you ran in a terminal, read back from its
+    /// words as a page is cut (the engine's voice.rs `page_of`), never kept in the log. A device
+    /// without it shows the words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ran: Option<BotRan>,
+}
+
+/// A command you ran in a terminal for a bot's session, as its conversation shows it: the command
+/// and what it printed, as the session's own record shows them (the engine's transcript.rs
+/// `ran_shown`), rather than the words that told the session (its terminal.rs `report_text`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields = nullable))]
+#[serde(default, rename_all = "camelCase")]
+pub struct BotRan {
+    /// The command, clipped as a conversation shows one.
+    pub command: String,
+    /// It's whole, so it can run again (`cwd`, where it ran).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub shell: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// What it printed, when it printed anything.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    /// How it ended, when that's news: an exit status other than 0, printing nothing, output cut.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub note: String,
+    /// It ended with a status other than 0, or none.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub failed: bool,
 }
 
 /// A PR that one choice of a bot's ask merges when you pick it (`codealong bot ask`, a choice's
