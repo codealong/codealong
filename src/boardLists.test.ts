@@ -873,6 +873,21 @@ describe('the Sessions view’s lists', () => {
       expect(listed([], new Set(['bot']))).toEqual(['asks', 'busy']);
     });
 
+    // Asked 2026-12-17: a helper you replied to went to work, and left its row and the panel.
+    it('keeps the helper the panel shows listed while it works, till another is picked', () => {
+      const family = botTops([head], rest, unlisted, 'apart').under.get('bot') ?? [];
+      const listed = (held: string | null, found: Set<string> | null = null) => keysOf(botFamilyListed('bot', family, new Set(), 'apart', found, held));
+      // A helper at work, of one that asks you, stays under it while it's the one you see.
+      expect(listed('its-own')).toEqual(['asks', 'its-own', 'busy', 'busy-failed']);
+      expect(listed(null)).toEqual(['asks', 'busy', 'busy-failed']);
+      // The bot's own, the one you just replied to.
+      const replied = item(lane('/r/a'), session('replied', { status: 'working', helper: { parent: 'bot', report: true } }));
+      expect(keysOf(botFamilyListed('bot', [replied], new Set(), 'apart', null, 'replied'))).toEqual(['replied']);
+      expect(keysOf(botFamilyListed('bot', [replied], new Set(), 'apart', null, 'asks'))).toEqual([]);
+      // While a search is on, only what it found, as nowhere else in Sessions.
+      expect(listed('its-own', new Set())).toEqual([]);
+    });
+
     it('says which of its helpers its rows leave out, so showing one lists it', () => {
       const all = [...items, head];
       const of = (s: Session) => all.find((r) => r.session.key === s.key)!;

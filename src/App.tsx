@@ -250,7 +250,7 @@ export function App() {
     neededOriginKeys: neededArchived.originKeys,
     onError: onArchivedError,
   });
-
+  const [, selectedSessionKey] = selectedKey?.split('::') ?? [];
   // What each view lists, from the board, the filters and the search (boardLists.ts).
   const lists = useBoardLists({
     sessionsOpen: view === 'sessions' && !loading,
@@ -268,6 +268,7 @@ export function App() {
     filter: bayFilter,
     sessionPins,
     helpersShown: prefs.helpersShown,
+    heldSession: view === 'sessions' ? selectedSessionKey : null,
     lanePins,
     prPins,
     sessionSort: prefs.sessionSort,
@@ -348,7 +349,6 @@ export function App() {
   // PR that leaves it stays the same way: one you merge moves under Merged & closed, folded,
   // as you confirm it (ahead.ts `mergeAhead`), and its panel says how the merge went. A session
   // you're moving stays in Sessions' panel as it was until its copy takes its place (`moving`).
-  const [, selectedSessionKey] = selectedKey?.split('::') ?? [];
   const held = view === 'sessions' && moving && moving.from.session.key === selectedSessionKey ? moving.from : undefined;
   // In Sessions, a worktree selected by its id is selected whether the list has its heading or not
   // (one shown from elsewhere, `focusLane`, in a list not grouped by worktree or with no session of

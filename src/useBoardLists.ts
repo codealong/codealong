@@ -97,6 +97,8 @@ export interface ListsInput {
   sessionPins: Pins;
   /** The sessions whose every helper Sessions lists under them (`placeHelpers`). */
   helpersShown: ReadonlySet<string>;
+  /** The session Sessions' panel shows, by key, which its bot's rows keep (`botFamilyListed`). */
+  heldSession?: string | null;
   lanePins: Pins;
   prPins: Pins;
   sessionSort: SessionSort;
@@ -140,7 +142,7 @@ export interface ListsInput {
 
 /** The lists, each kept while what it's made from stays the same. */
 export function useBoardLists(input: ListsInput) {
-  const { board, deviceLanes, devices, deviceFilter, project, loading, cutoff, since, now, query, said, filter, sessionPins, helpersShown, lanePins, prPins, sessionSort, sessionStarted, sessionGroup, groupOrders, botListing, groupCollapsed, openGroups, prGroup, openPrGroups, todoGroup, openTodoGroups, prSort, prTab, todoSort, showArchived, sectionFolded, showDonePrs, todos, labels, facets, showDoneTodos, showArchivedTodos, shownBoard, columnOpen, archived } = input;
+  const { board, deviceLanes, devices, deviceFilter, project, loading, cutoff, since, now, query, said, filter, sessionPins, helpersShown, heldSession = null, lanePins, prPins, sessionSort, sessionStarted, sessionGroup, groupOrders, botListing, groupCollapsed, openGroups, prGroup, openPrGroups, todoGroup, openTodoGroups, prSort, prTab, todoSort, showArchived, sectionFolded, showDonePrs, todos, labels, facets, showDoneTodos, showArchivedTodos, shownBoard, columnOpen, archived } = input;
 
   const projects = useMemo(() => projectsOf(board?.projects ?? [], deviceLanes), [board?.projects, deviceLanes]);
   const current = currentProject(project, projects, loading);
@@ -220,17 +222,17 @@ export function useBoardLists(input: ListsInput) {
   // under their session, the sessions it started, leaving the rest (boardLists.ts `botTops`): its
   // helpers at work, or all of them where you asked, and its runs where you asked, from those
   // Sessions lists nowhere else (`unlistedHelpers`).
-  // Of a bot's family, its rows list a helper only while it wants you, the rest riding on its
-  // helpers chip (`botFamilyListed`); its face and whether its row is listed go by all of them
-  // (`families`).
+  // Of a bot's family, its rows list a helper only while it wants you or the panel shows it, the
+  // rest riding on its helpers chip (`botFamilyListed`); its face and whether its row is listed go
+  // by all of them (`families`).
   const botParts = useMemo(() => {
     if (botHeads.length === 0) return { under: tops.under, families: tops.under, rest: tops.rest, botKeys: [] };
     const listed = new Set(shownSessions.map((r) => r.session.key));
     const bots = botTops(botHeads, tops.rest, unlistedHelpers(sessionItemsOf(lanes), listed, helpersShown), sessionStarted);
-    const rows = [...bots.under].map(([k, family]): [string, SessionItem[]] => [k, botFamilyListed(k, family, helpersShown, sessionStarted, query ? listed : null)]);
+    const rows = [...bots.under].map(([k, family]): [string, SessionItem[]] => [k, botFamilyListed(k, family, helpersShown, sessionStarted, query ? listed : null, heldSession)]);
     const botKeys = [...botHeads, ...[...bots.under.values()].flat()].map((r) => r.session.key);
     return { under: new Map([...tops.under, ...rows.filter(([, r]) => r.length > 0)]), families: new Map([...tops.under, ...bots.under]), rest: bots.rest, botKeys };
-  }, [botHeads, tops.under, tops.rest, shownSessions, lanes, helpersShown, sessionStarted, query]);
+  }, [botHeads, tops.under, tops.rest, shownSessions, lanes, helpersShown, sessionStarted, query, heldSession]);
   const { under: topHelpers, families: botFamilies, rest: restRows } = botParts;
   // Each session's helpers, a bot's family's from every project, as its rows come (`withBotCounts`).
   const helpers = useMemo(() => {

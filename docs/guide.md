@@ -7648,7 +7648,8 @@ new bot going after the rest. A bot's row is its session's, saying what it's
 doing and where it works, listing under it only the helpers that want you (asking you something —
 kept there, not in Needs you, though Next and the count of what waits still take it — stopped with
 an error, or with a turn for you to read; busy helpers ride on the bot's helpers chip, and a
-double-click on the chip lists them all) and,
+double-click on the chip lists them all; the one you have open stays listed while it works, so a
+reply doesn't take its row and the panel away, until you pick another) and,
 with Started sessions set to Under their session, the sessions it started as yours (`codealong
 start` without `--helper`), whatever they wait on, as under a pinned session (listed on their own,
 each wears a "Started by" chip with the bot's face, double-click to open the bot); a bot with no session has a row of its own all the same, its glyph a dashed ring,

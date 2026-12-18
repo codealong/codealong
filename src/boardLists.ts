@@ -789,8 +789,11 @@ export function botTops(heads: readonly SessionItem[], rest: readonly SessionIte
  *  still count for its face and whether its row is listed (bots.ts `botsListedRows`), which go by
  *  the whole `family`. While a search is on, `found` has what it found, and those of its helpers
  *  are listed in place of the ones that want you: `botTops` brings the bot's helpers whatever the
- *  search, and one it didn't find isn't listed, as nowhere else in Sessions. */
-export function botFamilyListed(head: string, family: readonly SessionItem[], shown: ReadonlySet<string>, started: StartedPlace, found: ReadonlySet<string> | null = null): SessionItem[] {
+ *  search, and one it didn't find isn't listed, as nowhere else in Sessions. The session the panel
+ *  shows (`held`) stays listed as one that wants you does, so a helper you reply to doesn't leave
+ *  its row, and the panel with it, as it goes to work (asked 2026-12-17: sessions should stay put);
+ *  it rides on the chip again once you pick another. */
+export function botFamilyListed(head: string, family: readonly SessionItem[], shown: ReadonlySet<string>, started: StartedPlace, found: ReadonlySet<string> | null = null, held: string | null = null): SessionItem[] {
   const byKey = new Map(family.map((r) => [r.session.key, r]));
   const parentOf = (s: Session) => listedUnder(s, started === 'under');
   // The bot's own helpers and theirs, in the tree's order, a session before the ones under it.
@@ -802,7 +805,7 @@ export function botFamilyListed(head: string, family: readonly SessionItem[], sh
   const keep = new Set<string>();
   for (const r of family) {
     const s = r.session;
-    const stays = found ? found.has(s.key) : botHelperListed(s);
+    const stays = found ? found.has(s.key) : botHelperListed(s) || s.key === held;
     if (workers.has(s.key) && !stays && !listedAll(s, shown) && !shown.has(selfShownKey(s.key))) continue;
     for (let at: SessionItem | undefined = r; at && !keep.has(at.session.key); at = byKey.get(parentOf(at.session) ?? '')) keep.add(at.session.key);
   }
