@@ -28,7 +28,7 @@
 //! engine's tests compile too.
 
 // The engine's checkout: reading it has cargo rebuild this crate whenever another checkout built
-// it into the shared build directory last (the engine's `CHECKOUT` says why). Other apps that
+// it into the shared build directory last (see .cargo/config.toml). Other apps that
 // build on the crate don't set it.
 const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 

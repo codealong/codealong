@@ -3,7 +3,7 @@
 //! and `cargo test -p codealong-vt` iterates on terminal emulation in under a second.
 
 // The engine's checkout: reading it has cargo rebuild this crate whenever another checkout built
-// it into the shared build directory last (the engine's `CHECKOUT` says why).
+// it into the shared build directory last (see .cargo/config.toml).
 const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 
 /// A terminal's size: in cells, and the cell's size in pixels, which programs that draw pictures

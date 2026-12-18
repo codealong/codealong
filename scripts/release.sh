@@ -176,7 +176,7 @@ fi
 # The tests come last of these checks: the ones above take a moment and these a few minutes,
 # still nothing beside the build and Apple's notary, which a failure here saves. The engine's
 # build where tests always do, in the shared folder (CODEALONG_CHECKOUT has cargo build this
-# checkout's own crates there, not link another checkout's: lib.rs CHECKOUT), and after the UI,
+# checkout's own crates there, not link another checkout's: .cargo/config.toml), and after the UI,
 # which Tauri reads from dist/ as the engine compiles.
 shared="$(scripts/target-dir.sh)"
 echo "Running the tests before anything is built."

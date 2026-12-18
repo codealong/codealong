@@ -113,7 +113,8 @@ const MODES: &[Mode] = &[
         if rest.first().is_some_and(|s| s == "state") {
             return Ok(crate::build_info::preview_state().unwrap_or_default().to_owned());
         }
-        Ok(crate::install::checkout().unwrap_or_default().display().to_string())
+        // Older engine.sh checks the origin of a copy it just made in its own folder.
+        Ok(crate::build_info::development_checkout().unwrap_or_default().display().to_string())
     } },
     Mode { flag: "--improve", takes: "", run: |_, _| Ok(pretty(&board_now().read(|b| b.improve.clone()))) },
     Mode { flag: "--tab-picture", takes: "<session key> <file>", run: tab_picture },
@@ -1268,6 +1269,16 @@ mod tests {
 
     fn line(words: &[&str]) -> Vec<String> {
         std::iter::once("codealong").chain(words.iter().copied()).map(String::from).collect()
+    }
+
+    #[test]
+    fn checkout_reports_only_the_build_origin() {
+        // This test has a runtime checkout but no build note. A copy must never vouch
+        // for the folder it was copied to, even when the caller runs from that folder.
+        let l = line(&["--snapshot", "--checkout"]);
+        let args = Args(&l);
+        let mode = mode_of(&args).ok().flatten().unwrap();
+        assert_eq!((mode.run)(&args, &[]).ok().as_deref(), Some(""));
     }
 
     #[test]

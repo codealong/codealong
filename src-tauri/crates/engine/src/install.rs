@@ -54,26 +54,21 @@ fn source_checkout(exe: Option<&Path>, test_manifest: Option<&Path>) -> Option<P
     crate::build_info::development_checkout()
 }
 
-/// The source location for the installer and the diagnostic `--snapshot --checkout`.
-pub(crate) fn checkout() -> Option<PathBuf> {
-    if crate::os::in_tests() {
-        let dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR")?);
-        return source_checkout(None, Some(&dir));
-    }
-    source_checkout(this_binary().ok().as_deref(), None)
-}
-
 /// The bundle ships both the skill and the marketplace in Contents/Resources. For a build
 /// from source they live in different places in the checkout.
 fn shipped(resource: &str, in_repo: &str, there: impl Fn(&Path) -> bool) -> Option<PathBuf> {
-    if !crate::os::in_tests() {
+    let repo = if crate::os::in_tests() {
+        let dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR")?);
+        source_checkout(None, Some(&dir))
+    } else {
         let exe = this_binary().ok();
         let bundled = exe.as_deref().and_then(Path::parent).and_then(Path::parent).map(|p| p.join("Resources").join(resource));
         if let Some(path) = bundled.filter(|p| there(p)) {
             return dunce::canonicalize(path).ok();
         }
-    }
-    let path = checkout()?.join(in_repo);
+        source_checkout(exe.as_deref(), None)
+    };
+    let path = repo?.join(in_repo);
     if !there(&path) {
         return None;
     }
