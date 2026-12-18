@@ -90,18 +90,21 @@ export function useQuickSkills(args: QuickSkillsArgs) {
   // The session goes where new work in the skill's repo goes; what was chosen before comes back
   // when the skill's gone from the input. The worktree menu still changes it after.
   const skillNowKey = skillNow?.key ?? null;
-  const beforeSkill = useRef<{ laneId: string | null; newWorktree: boolean; put: string } | null>(null);
+  const beforeSkill = useRef<{ laneId: string | null; newWorktree: boolean; put: string; on: string | null } | null>(null);
   const lanesNow = useLatest(lanes);
   const laneIdNow = useLatest(laneId);
   const newWorktreeNow = useLatest(newWorktree);
   const skillLaneNow = useLatest(skillNow?.lane ?? null);
   const setLaneIdNow = useLatest(setLaneId);
+  const deviceNowNow = useLatest(deviceNow);
   useEffect(() => {
     const repo = skillLaneNow.current;
     if (!skillNowKey || !repo) {
-      // Only while the worktree is still the one the skill put there: an open that asks for a
-      // worktree, or one or a project you picked since (`pickProject`), stays.
-      if (beforeSkill.current && laneIdNow.current === beforeSkill.current.put) {
+      // Only while the worktree is still the one the skill put there, on the machine it put it
+      // on: an open that asks for a worktree, or one or a project you picked since
+      // (`pickProject`), stays, and so does the repo a move to another machine kept, whose key
+      // is the same there (machineLoad.ts `repoOnMachine`).
+      if (beforeSkill.current && laneIdNow.current === beforeSkill.current.put && deviceNowNow.current === beforeSkill.current.on) {
         setLaneIdNow.current(beforeSkill.current.laneId);
         setNewWorktree(beforeSkill.current.newWorktree);
       }
@@ -113,10 +116,10 @@ export function useQuickSkills(args: QuickSkillsArgs) {
     // picked in its menu does.
     const ofRepo = lanesNow.current.filter((l) => repoKey(l) === repoKey(to.lane));
     const put = !to.newWorktree && startLaneIn(ofRepo, false)?.id === to.lane.id ? `${REPO}${repoKey(to.lane)}` : to.lane.id;
-    beforeSkill.current = { laneId: laneIdNow.current, newWorktree: newWorktreeNow.current, ...beforeSkill.current, put };
+    beforeSkill.current = { laneId: laneIdNow.current, newWorktree: newWorktreeNow.current, on: deviceNowNow.current, ...beforeSkill.current, put };
     setLaneIdNow.current(put);
     setNewWorktree(to.newWorktree);
-  }, [skillNowKey, skillLaneNow, lanesNow, laneIdNow, newWorktreeNow, setLaneIdNow, setNewWorktree]);
+  }, [skillNowKey, skillLaneNow, lanesNow, laneIdNow, newWorktreeNow, setLaneIdNow, setNewWorktree, deviceNowNow]);
   // Only accounts whose agent reads the skill are offered (asked 2026-10-04), and for an
   // account's own skill, only the accounts that have it.
   const optionsForStart = useMemo(

@@ -1,4 +1,4 @@
-// Checks the quick panel keeping its repo as you move the start to another machine (quick.ts
+// Checks the quick panel keeping its repo as you move the start to another machine (machineLoad.ts
 // `repoOnMachine`), opened to improve Codealong, which starts in no repo but the one it was on:
 // ⌘D to the Mac mini, which has copies of this machine's worktrees, keeps the repo, and so does
 // coming back. The box has the keyboard after each move, and a picture pasted into it is attached.
@@ -45,8 +45,9 @@
     var opt = all('.ca-picker .ca-picker-opt').filter(function (o) { return named.test(o.textContent); })[0];
     if (!opt) throw new Error('no ' + named + ' in the machine menu: ' + all('.ca-picker .ca-picker-opt').map(function (o) { return o.textContent; }).join(' | '));
     opt.click();
-    await until(function () { return !q('.ca-picker'); }, 3000, 'the machine menu closing');
-    await wait(300);
+    await until(function () { return !q('.ca-picker') && named.test(machine()); }, 3000, 'the machine menu closing on ' + named);
+    // The box gets the keyboard back a frame after the menu closes; the checks say if it doesn't.
+    await until(function () { return document.activeElement === input(); }, 2000).catch(function () {});
   };
   // A picture pasted as a screenshot comes: a file on the clipboard and no text.
   var pastePicture = function () {
