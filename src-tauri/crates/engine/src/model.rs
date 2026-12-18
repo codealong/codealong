@@ -46,21 +46,21 @@ pub struct Board {
     /// accounts read so far, in config order. This Mac's own: not sent to other devices.
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub training: Vec<crate::training::Training>,
+    pub training: Vec<codealong_model::training::Training>,
     /// The limit resets each account holds (resets.rs), for the accounts read so far, in config
     /// order. This Mac's own: not sent to other devices.
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub resets: Vec<crate::resets::Resets>,
+    pub resets: Vec<codealong_model::resets::Resets>,
     /// Where each boundary group member's sign-in stands (signin.rs), for the accounts read so
     /// far, in config order. This Mac's own: not sent to other devices.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sign_ins: Vec<crate::signin::SignIn>,
+    pub sign_ins: Vec<codealong_model::signin::SignIn>,
     /// The MCP servers each account's agents have (mcp.rs), for the accounts read so far, in
     /// config order. This Mac's own: not sent to other devices.
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub mcp: Vec<crate::mcp::Mcp>,
+    pub mcp: Vec<codealong_model::mcp::Mcp>,
     /// The side conversations asked here (side.rs `glances`), kept and open, by the key of the
     /// session or PR they're about, the latest started first. This Mac's own: not sent to other
     /// devices.

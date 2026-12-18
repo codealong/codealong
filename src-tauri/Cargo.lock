@@ -713,6 +713,7 @@ dependencies = [
 name = "codealong-model"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "codealong-peer",
  "codealong-sys",
  "serde",

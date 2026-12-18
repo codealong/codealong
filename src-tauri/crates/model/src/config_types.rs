@@ -4,6 +4,10 @@
 //! file I/O, TOML editing, validation, or harnesses. `config` re-exports everything from here so
 //! callers continue to write `config::*`.
 
+use std::path::PathBuf;
+
+use anyhow::{anyhow, Result};
+use codealong_sys::util::expand;
 use serde::{Deserialize, Serialize};
 
 /// Where this machine stands for the automations your machines share (PR reviews, `RunsOn::One`
@@ -1160,3 +1164,80 @@ pub struct Profile {
     pub name: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct AccountCfg {
+    /// What you type, and what chips show: claude, claude-work, codex, opencode, antigravity, cursor.
+    pub name: String,
+    /// `claude`, `codex`, `opencode`, `antigravity` or `cursor`.
+    #[cfg_attr(feature = "ts-bindings", ts(as = "crate::core::Harness"))]
+    pub harness: String,
+    pub home: String,
+    /// The command that starts this account, used for `<command> --resume <id>`.
+    #[serde(default)]
+    pub command: Option<String>,
+    /// Where a new session on this account starts unless you pick another: `terminal`,
+    /// `background`, `claude-app`, `codex-app` or `codealong`. None leaves it to the usual place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub start: Option<String>,
+    /// The command that runs this account's Agent Client Protocol adapter, for sessions
+    /// Codealong runs itself (acp.rs). None uses the one `codealong install` adds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp: Option<String>,
+    /// What its plan costs you a month, in dollars: what the Analytics window counts as paid for it,
+    /// a day's share at a time, against what its work would have cost at API prices (ledger.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly: Option<f64>,
+    /// It pays for each token at API prices (an API key), so what its work cost at those prices
+    /// is what was paid.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub per_token: bool,
+    /// Turned off: Codealong starts nothing on it (a session, a resume, fork or move, a review,
+    /// a helper, a side question), offers it nowhere, and neither reads its usage nor shows it
+    /// in the usage bar. Its sessions still show on the board, and running ones still take
+    /// what you send them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
+    /// Where Auto and routing groups pass over this account for one with more room (1 to 100
+    /// percent); None is 90%.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_cap: Option<u8>,
+    /// The Chrome profile signed in to this account's provider, by its name, the account signed
+    /// in to it or its folder (chrome.rs `find`): a page its sessions made (`Session.artifacts`,
+    /// a Claude artifact) opens there, wherever its link is clicked (`engine::open_link`). None
+    /// opens them in the default browser.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chrome_profile: Option<String>,
+    /// Default effort level for sessions started on this account, overriding
+    /// `[harnesses.<harness>] effort` and the harness's own config. None inherits the harness
+    /// default, else the harness's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub effort: Option<String>,
+}
+
+impl AccountCfg {
+    pub fn home_path(&self) -> PathBuf {
+        expand(&self.home)
+    }
+    pub fn command(&self) -> &str {
+        self.command.as_deref().unwrap_or(&self.name)
+    }
+    /// Canonical wire value for `start` (`Place::word`), trimming valid whitespace-padded words
+    /// like `" terminal "` while preserving unrecognized values so unrelated Settings or Accounts
+    /// saves surface a validation error instead of silently erasing the user's `start` line.
+    pub fn canonical_start(&self) -> Option<String> {
+        self.start.as_deref().map(|s| {
+            codealong_peer::api::Place::from_word(s)
+                .map_or_else(|| s.to_string(), |p| p.word().to_string())
+        })
+    }
+    /// Refuses an account that's turned off (`disabled`): asked by whatever starts something on
+    /// one.
+    pub fn ensure_on(&self) -> Result<()> {
+        if self.disabled {
+            return Err(anyhow!("{} is turned off in Settings › Accounts.", self.name));
+        }
+        Ok(())
+    }
+}

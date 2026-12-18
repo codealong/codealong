@@ -1164,6 +1164,44 @@ describe('the engine', { timeout: 300_000 }, () => {
     };
     expect(drift(found, allowed, 'Core engine layers flow downward only (`model` <- `config` <- `board` <- `harness`): move shared types down or pass callbacks/traits instead of adding an upward edge.')).toEqual([]);
   });
+
+  it('keeps the model from naming feature modules, whose wire types go down into codealong-model', () => {
+    // Nearly every module uses `model`, and its Board names types of the feature modules (todos,
+    // schedules, bots…), so it depends on all of them. Their plain wire types move down into
+    // codealong-model (src-tauri/crates/model), an area at a time, the engine's module
+    // re-exporting them where they were: each move takes its line out, and nothing adds one. A
+    // name lib.rs re-exports from a crate below the engine (`pub use codealong_…`) is below
+    // already, and the core layers are the rule above's.
+    const below = new Set<string>();
+    for (const [, rest] of code(engineFiles['src-tauri/crates/engine/src/lib.rs']).matchAll(/\bpub use codealong_\w+([^;]*);/g)) {
+      for (const entry of /\{([^}]*)\}/.exec(rest)?.[1].split(',') ?? [rest]) {
+        const name = /\bas\s+(\w+)\s*$/.exec(entry)?.[1] ?? /(\w+)\s*$/.exec(entry)?.[1];
+        if (name) below.add(name);
+      }
+    }
+    expect([...below].filter((m) => ['config_types', 'terminals', 'irohnet', 'util'].includes(m)).sort()).toEqual(['config_types', 'irohnet', 'terminals', 'util']);
+    const core = new Set(['model', 'config', 'board', 'harness']);
+    const found: Record<string, number> = {};
+    for (const to of crateModules(engineFiles['src-tauri/crates/engine/src/model.rs'])) {
+      if (!below.has(to) && !core.has(to)) found[`model -> ${to}`] = (found[`model -> ${to}`] ?? 0) + 1;
+    }
+    const allowed: Record<string, number> = {
+      'model -> barfeed': 1,
+      'model -> bots': 1,
+      'model -> ear': 1,
+      'model -> improve_model': 1,
+      'model -> listen': 1,
+      'model -> meetings': 1,
+      'model -> nudges': 1,
+      'model -> schedules': 1,
+      'model -> shared': 1,
+      'model -> side': 1,
+      'model -> starting': 1,
+      'model -> teamfile': 2,
+      'model -> todos': 2,
+    };
+    expect(drift(found, allowed, 'model.rs names the type where codealong-model has it (`codealong_model::<area>::…`): move a feature’s wire types down into src-tauri/crates/model rather than naming its engine module.')).toEqual([]);
+  });
 });
 
 describe('no source file outgrows what one reading can hold', { timeout: 300_000 }, () => {

@@ -22,9 +22,8 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use serde::{Deserialize, Serialize};
-
 use crate::config::AccountCfg;
+pub use codealong_model::signin::SignIn;
 
 /// How long a provider's answer stands while the account's files say the same sign-in.
 pub const FRESH_MS: i64 = 10 * 60 * 1000;
@@ -81,55 +80,24 @@ impl NotSaid {
     }
 }
 
-/// Where an account's sign-in stands, for `account check`, boundary groups and Settings.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct SignIn {
-    pub account: String,
-    pub email: Option<String>,
-    pub organization: Option<String>,
-    pub organization_name: Option<String>,
-    pub plan: Option<String>,
-    pub commercial: bool,
-    /// Read from the provider with the account's own sign-in; false when only its files answered.
-    pub verified: bool,
-    /// When the provider said it, or when the files were read.
-    pub as_of: Option<i64>,
-    /// Why it isn't verified, or why an older answer is kept, in words.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
+/// What an account's files or its provider said, as its sign-in.
+fn signed_in(account: &AccountCfg, said: &Said, verified: bool, as_of: i64, note: Option<String>) -> SignIn {
+    SignIn {
+        account: account.name.clone(),
+        email: said.email.clone(),
+        organization: said.organization.clone(),
+        organization_name: said.organization_name.clone(),
+        plan: said.plan.clone(),
+        commercial: said.commercial,
+        verified,
+        as_of: Some(as_of),
+        note,
+    }
 }
 
-impl SignIn {
-    /// Who it says, for your other devices; none when it says no one.
-    pub fn signed_in_as(&self) -> Option<crate::model::SignedInAs> {
-        let who = crate::model::SignedInAs { email: self.email.clone(), organization: self.organization.clone(), organization_name: self.organization_name.clone() };
-        (who != crate::model::SignedInAs::default()).then_some(who)
-    }
-
-    fn of(account: &AccountCfg, said: &Said, verified: bool, as_of: i64, note: Option<String>) -> SignIn {
-        SignIn {
-            account: account.name.clone(),
-            email: said.email.clone(),
-            organization: said.organization.clone(),
-            organization_name: said.organization_name.clone(),
-            plan: said.plan.clone(),
-            commercial: said.commercial,
-            verified,
-            as_of: Some(as_of),
-            note,
-        }
-    }
-
-    fn unknown(account: &AccountCfg, note: String) -> SignIn {
-        SignIn { account: account.name.clone(), note: Some(note), ..SignIn::default() }
-    }
-
-    /// The sign-in may be let into a boundary group: its provider says it's commercial.
-    pub fn qualifies(&self) -> bool {
-        self.commercial && self.verified
-    }
+/// An account whose sign-in can't be read, and why.
+fn not_known(account: &AccountCfg, note: String) -> SignIn {
+    SignIn { account: account.name.clone(), note: Some(note), ..SignIn::default() }
 }
 
 /// Whether `current` may ask the provider.
@@ -169,10 +137,10 @@ fn keep(account: &AccountCfg, k: Kept) {
 /// asked again when it's older than `FRESH_MS` and `ask` lets it, else the files alone.
 pub fn current(account: &AccountCfg, now: i64, ask: Ask) -> SignIn {
     let Some(adapter) = crate::harness::of(account) else {
-        return SignIn::unknown(account, "Codealong doesn't know this account's harness.".into());
+        return not_known(account, "Codealong doesn't know this account's harness.".into());
     };
     let Some(local) = adapter.local_sign_in(account) else {
-        return SignIn::unknown(account, format!("Codealong can't read who {} is signed in as.", account.name));
+        return not_known(account, format!("Codealong can't read who {} is signed in as.", account.name));
     };
     let same = kept(account).filter(|k| k.identity == local.identity);
     current_from(account, &local, same, now, ask, || adapter.verify_sign_in(account))
@@ -216,25 +184,25 @@ static ASKING: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(Non
 fn current_from(account: &AccountCfg, local: &Local, same: Option<Kept>, now: i64, ask: Ask, verify: impl FnOnce() -> Result<Said, NotSaid>) -> SignIn {
     let fresh = if ask == Ask::Warm { FRESH_MS / 2 } else { FRESH_MS };
     if let Some(k) = same.as_ref().filter(|k| now - k.at < fresh) {
-        return SignIn::of(account, &k.said, true, k.at, None);
+        return signed_in(account, &k.said, true, k.at, None);
     }
     let why = match ask {
         Ask::Never => "not asked of its provider yet".to_string(),
         Ask::IfStale | Ask::Warm => match verify() {
             Ok(said) => {
                 keep(account, Kept { identity: local.identity.clone(), said: said.clone(), at: now });
-                return SignIn::of(account, &said, true, now, None);
+                return signed_in(account, &said, true, now, None);
             }
             Err(NotSaid::Refused(why)) => {
                 forget_kept(account);
-                return SignIn::of(account, &local.said, false, now, Some(format!("Its provider turned the sign-in down: {why}.")));
+                return signed_in(account, &local.said, false, now, Some(format!("Its provider turned the sign-in down: {why}.")));
             }
             Err(e) => e.why().to_string(),
         },
     };
     match same.filter(|k| now - k.at < KEEP_MS) {
-        Some(k) => SignIn::of(account, &k.said, true, k.at, Some(format!("Its provider's answer from before: asking again failed ({why})."))),
-        None => SignIn::of(account, &local.said, false, now, Some(format!("From its files only: {why}."))),
+        Some(k) => signed_in(account, &k.said, true, k.at, Some(format!("Its provider's answer from before: asking again failed ({why})."))),
+        None => signed_in(account, &local.said, false, now, Some(format!("From its files only: {why}."))),
     }
 }
 
