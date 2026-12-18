@@ -715,7 +715,7 @@ export function SessionsView(props: SessionsViewProps) {
    *  after the last row under it; joined by the thread that draws (treeLines.ts). `held` is how
    *  each row is dragged. */
   const family = (head: SessionItem, kids: SessionItem[], index: number | null, held: (r: SessionItem, index: number | null) => DragProps | undefined, inWorktree = false, inRepo = false) => {
-    const folds = foldsOf([head, ...kids].map((r) => r.session), shown, { helpers: (k) => helpersOf?.(k), runs: (k) => runsOf?.(k), sides: (k) => sidesOf?.(k) }, searching);
+    const folds = foldsOf([head, ...kids].map((r) => r.session), shown, { helpers: (k) => helpersOf?.(k), runs: (k) => runsOf?.(k), sides: (k) => sidesOf?.(k) }, searching, kids.find((r) => r.key === selectedKey)?.session.key ?? null);
     const lines: { depth: number; draw: (tree: TreeLine) => ReactNode }[] = [];
     // The sessions whose rows are still being listed, the deepest last: each one's folds go once
     // a row no deeper than it comes, or the family ends.

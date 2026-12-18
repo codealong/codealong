@@ -223,13 +223,15 @@ function staysListed(kind: KidKind, g: KidCount['each'][number], bots: boolean):
  *  offered (asked 2026-12-09): listing in full stays asked for, and its fold comes back once one
  *  of them would leave. While a search is on (`searching`) it's offered all the same: what a
  *  search lists isn't what `staysListed` says (boardLists.ts `placeHelpers`), and a helper at work
- *  the search didn't find leaves with it. */
-export function foldsOf(members: readonly (Pick<Session, 'key' | 'title'> & Partial<Pick<Session, 'bot' | 'helper'>>)[], shown: ReadonlySet<string>, counts: Record<KidKind, (key: string) => KidCount | undefined>, searching = false): Fold[] {
+ *  the search didn't find leaves with it. The session the panel shows (`held`, by key) stays under
+ *  a bot as one that wants you does (boardLists.ts `botFamilyListed`), so no fold counts it. */
+export function foldsOf(members: readonly (Pick<Session, 'key' | 'title'> & Partial<Pick<Session, 'bot' | 'helper'>>)[], shown: ReadonlySet<string>, counts: Record<KidKind, (key: string) => KidCount | undefined>, searching = false, held: string | null = null): Fold[] {
   if (shown.size === 0) return [];
   const bot = !!members[0]?.bot?.current;
   // In a bot's family, a helper with a row listed under it stays for that row (boardLists.ts
-  // `botFamilyListed`), whatever its own fold: what's under it doesn't go by that.
-  const holds = bot ? holdersOf(members) : NO_KEYS;
+  // `botFamilyListed`), whatever its own fold: what's under it doesn't go by that. So does the one
+  // the panel shows, unless a search is on, which lists only what it found.
+  const holds = bot ? new Set([...holdersOf(members), ...(held && !searching ? [held] : [])]) : NO_KEYS;
   const out: Fold[] = [];
   members.forEach((m, i) => {
     const bots = bot && (i === 0 || helpsAnAgent({ helper: m.helper ?? null }));
