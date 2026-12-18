@@ -3,7 +3,7 @@
 //! `SessionsCfg`, `ProjectCfg`). A terminal or tmux start gets it in the shell it types into
 //! (start.rs `in_terminal`), before what its harness and Codealong set for the start themselves.
 //! Claude Code's background service runs each job in a process it started earlier, with its own
-//! environment, so a job takes it as `--settings`' `env` (claude/start.rs `background_args`),
+//! environment, so a job takes it as `--settings`' `env` (claude/start.rs `settings_arg`),
 //! which Claude Code puts over its settings files' `env` name by name (checked on 2.1.352). An
 //! app's sessions keep the app's environment, and Codealong's own run in one agent process per
 //! account, whatever their project, so they keep theirs too.

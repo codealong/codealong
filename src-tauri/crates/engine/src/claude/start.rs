@@ -141,31 +141,6 @@ pub(super) fn disable_account_dialog_env() -> (String, String) {
     (DISABLE_ACCOUNT_DIALOG_VAR.to_string(), "1".to_string())
 }
 
-/// `--settings=<json>` argument setting `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` for a `--bg`
-/// background job: `claude --bg` forwards only a fixed allowlist of shell env vars to its daemon
-/// worker, so the env var alone does not reach the worker, while `--settings` travels in
-/// `dispatch.launch.flagArgs` (checked on 2.1.345). Omitted when `account.command()` already
-/// passes `--settings`, since a second `--settings` replaces the first.
-pub(super) fn disable_account_dialog_bg_arg(account: &AccountCfg) -> String {
-    let has_settings = super::mode::words(account.command()).iter().any(|w| *w == "--settings" || w.starts_with("--settings="));
-    if has_settings {
-        String::new()
-    } else {
-        format!(" --settings={}", crate::util::sh_quote(r#"{"env":{"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG":"1"}}"#))
-    }
-}
-
-/// Inserts `disable_account_dialog_bg_arg(account)` right before `" --resume "` on a `--bg`
-/// command when moving or resuming a cross-account session.
-pub(super) fn with_bg_account_dialog_disabled(account: &AccountCfg, command: String) -> String {
-    let flag = disable_account_dialog_bg_arg(account);
-    if flag.is_empty() {
-        command
-    } else {
-        command.replacen(" --resume ", &format!("{flag} --resume "), 1)
-    }
-}
-
 /// Codealong's own tools for a bot's session (`harness::BotTools`), on its command line, quoted for
 /// the shell: its server, for this session alone (`--mcp-config` takes the JSON as a string), and
 /// its tools let through without asking, whatever the session's permission mode
@@ -184,9 +159,8 @@ pub fn tools_args(tools: Option<&crate::bots::tools::BotTools>) -> String {
 /// `--` the prompt would follow whatever came before `--bg`: `--add-dir`, which takes several
 /// folders, took it as one more and the job started with no prompt, and `--worktree`, which
 /// takes an optional name, named the worktree after it. `--bg` picks the session's ID itself
-/// and ignores `--session-id`. The environment the session's settings give it goes as
-/// `--settings`' `env` (`settings_arg`).
-pub(super) fn background_args(prompt: &str, model: Option<&str>, effort: Option<&str>, worktree: bool, (images_dir, files_dir): (&Path, &Path), env: &[(String, String)]) -> String {
+/// and ignores `--session-id`.
+pub(super) fn background_args(prompt: &str, model: Option<&str>, effort: Option<&str>, worktree: bool, (images_dir, files_dir): (&Path, &Path)) -> String {
     let (has_images, _) = crate::attachments::kinds(prompt);
     let has_files = crate::attachments::uses_files_dir(prompt, files_dir);
     let prompt = crate::attachments::expand_in(prompt, images_dir, files_dir, crate::attachments::Style::Mention);
@@ -200,7 +174,6 @@ pub(super) fn background_args(prompt: &str, model: Option<&str>, effort: Option<
             args.push_str(&format!(" --add-dir {}", crate::util::sh_quote(&dir.to_string_lossy())));
         }
     }
-    args.push_str(&settings_arg(env));
     args.push_str(" --bg");
     if let Some(m) = model.filter(|m| crate::start::valid_model(m)) {
         args.push_str(&format!(" --model '{m}'"));
@@ -214,16 +187,31 @@ pub(super) fn background_args(prompt: &str, model: Option<&str>, effort: Option<
     args
 }
 
-/// ` --settings '{"env":{…}}'` for a background job with an environment from the settings
-/// (session_env.rs), else nothing. The service runs the job in a process it started earlier,
-/// whose environment it keeps, so the shell that asks for the job can't hand it one; Claude Code
-/// puts this `env` over its settings files', name by name (checked on 2.1.352).
-pub(super) fn settings_arg(env: &[(String, String)]) -> String {
-    if env.is_empty() {
+/// ` --settings=<json>` with `env` as its `env`, for a background job: the session's environment
+/// from the settings (session_env.rs), with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` for one moved
+/// across accounts (`bg_env`). The service runs a job in a process it started earlier, with the
+/// service's own environment, and `claude --bg` hands it only a few of the shell's variables,
+/// while `--settings` travels with the job (`dispatch.launch.flagArgs`, checked on 2.1.345).
+/// Claude Code puts its `env` over its settings files' name by name (2.1.352), but a second
+/// `--settings` replaces the first, so everything goes in one, and none goes on an account whose
+/// own command passes `--settings`.
+pub(super) fn settings_arg(account: &AccountCfg, env: &[(String, String)]) -> String {
+    let own = super::mode::words(account.command()).iter().any(|w| *w == "--settings" || w.starts_with("--settings="));
+    if env.is_empty() || own {
         return String::new();
     }
     let vars: serde_json::Map<String, serde_json::Value> = env.iter().map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone()))).collect();
-    format!(" --settings {}", crate::util::sh_quote(&serde_json::json!({ "env": vars }).to_string()))
+    format!(" --settings={}", crate::util::sh_quote(&serde_json::json!({ "env": vars }).to_string()))
+}
+
+/// The environment a background job of a session takes: `env`, the settings' (session_env.rs),
+/// with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` where it was `moved` across accounts.
+pub(super) fn bg_env(env: &[(String, String)], moved: bool) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = env.iter().filter(|(k, _)| !(moved && k == DISABLE_ACCOUNT_DIALOG_VAR)).cloned().collect();
+    if moved {
+        out.push(disable_account_dialog_env());
+    }
+    out
 }
 
 /// The session's title to carry onto a moved copy or a resumed background job (`--name`), so
@@ -263,7 +251,7 @@ pub fn fork_command(account: &AccountCfg, id: &str, prompt: &str, name: Option<&
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fork_command_in(account: &AccountCfg, id: &str, prompt: &str, name: Option<&str>, model: Option<&str>, effort: Option<&str>, dirs: (&Path, &Path), env: &[(String, String)]) -> String {
-    format!("{} --resume {id} --fork-session{}{}", account.command(), name_arg(name), background_args(prompt, model, effort, false, dirs, env))
+    format!("{} --resume {id} --fork-session{}{}{}", account.command(), name_arg(name), settings_arg(account, env), background_args(prompt, model, effort, false, dirs))
 }
 
 /// The job ID `--bg` prints (`backgrounded · 34b864ad`), which is also where the session's own
@@ -492,7 +480,7 @@ pub fn claude_resume_input(account: &AccountCfg, from: &str, text: &str, model: 
 pub(super) fn resume_job_command(account: &AccountCfg, from: &str, name: Option<&str>, keep: Option<&Path>, prompt: &str, model: Option<&str>, effort: Option<&str>, tools: Option<&crate::bots::tools::BotTools>, env: &[(String, String)]) -> String {
     let keep = keep.map(|d| format!(" --add-dir={}", crate::util::sh_quote(&d.to_string_lossy()))).unwrap_or_default();
     let dirs = (attachments::images_dir(), attachments::files_dir());
-    format!("{} --resume {from}{}{keep}{}{}", account.command(), name_arg(name), tools_args(tools), background_args(prompt, model, effort, false, (&dirs.0, &dirs.1), env))
+    format!("{} --resume {from}{}{keep}{}{}{}", account.command(), name_arg(name), tools_args(tools), settings_arg(account, env), background_args(prompt, model, effort, false, (&dirs.0, &dirs.1)))
 }
 
 #[cfg(test)]
@@ -548,16 +536,16 @@ mod tests {
         use crate::harness::{Adapter, StartAsk};
         let a = AccountCfg { name: "claude".into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let env = vec![("GOMAXPROCS".to_string(), "2".to_string()), ("NOTE".to_string(), "it's \"quoted\"".to_string())];
-        let flag = " --settings '{\"env\":{\"GOMAXPROCS\":\"2\",\"NOTE\":\"it'\\''s \\\"quoted\\\"\"}}'";
-        assert_eq!(settings_arg(&env), flag);
-        assert_eq!(settings_arg(&[]), "");
+        let flag = " --settings='{\"env\":{\"GOMAXPROCS\":\"2\",\"NOTE\":\"it'\\''s \\\"quoted\\\"\"}}'";
+        assert_eq!(settings_arg(&a, &env), flag);
+        assert_eq!(settings_arg(&a, &[]), "");
         let ask = StartAsk { prompt: "Build it", session_id: "s1", model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &env };
         assert_eq!(crate::claude::ClaudeCode.background_command(&a, &ask), format!("claude{flag} --bg -- 'Build it'"));
         assert_eq!(resume_job_command(&a, "c0", None, None, "go on", None, None, None, &env), format!("claude --resume c0{flag} --bg -- 'go on'"));
         let dirs = (Path::new("/i"), Path::new("/f"));
         assert_eq!(fork_command_in(&a, "c0", "go on", None, None, None, dirs, &env), format!("claude --resume c0 --fork-session{flag} --bg -- 'go on'"));
         // The shell that asks for the job reads the flag back as the JSON it was.
-        let out = std::process::Command::new(crate::procs::posix_tool("sh")).args(["-c", &format!("printf %s{}", flag.trim_start_matches(" --settings"))]).output().unwrap();
+        let out = std::process::Command::new(crate::procs::posix_tool("sh")).args(["-c", &format!("printf %s {}", flag.trim_start_matches(" --settings="))]).output().unwrap();
         let read: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(read["env"]["NOTE"], "it's \"quoted\"");
     }
@@ -780,17 +768,22 @@ mod tests {
             fork_command_in(&a, id, "go on", Some("northwind 3d model ui mocks"), Some("sonnet"), Some("high"), dirs, &[]),
             format!("claude2 --resume {id} --fork-session --name 'northwind 3d model ui mocks' --bg --model 'sonnet' --effort high -- 'go on'")
         );
-        // Background moves inject --settings before --resume (since --bg drops shell env vars),
-        // unless the account's own command already specifies --settings.
-        let bg = with_bg_account_dialog_disabled(&a, fork_command_in(&a, id, "go on", None, None, None, dirs, &[]));
+        // A job of a session moved across accounts takes the dialog's variable in `--settings`
+        // (`claude --bg` drops the shell's), one flag with the settings' env, since a second
+        // replaces the first; none where the account's own command passes `--settings`.
+        let moved = bg_env(&[("GOMAXPROCS".to_string(), "2".to_string())], true);
         assert_eq!(
-            bg,
-            format!("claude2 --settings='{}' --resume {id} --fork-session --bg -- 'go on'", r#"{"env":{"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG":"1"}}"#)
+            fork_command_in(&a, id, "go on", None, None, None, dirs, &moved),
+            format!("claude2 --resume {id} --fork-session --settings='{}' --bg -- 'go on'", r#"{"env":{"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG":"1","GOMAXPROCS":"2"}}"#)
         );
+        assert_eq!(bg_env(&[], true), vec![disable_account_dialog_env()]);
+        assert_eq!(bg_env(&[(DISABLE_ACCOUNT_DIALOG_VAR.to_string(), "0".to_string())], true), vec![disable_account_dialog_env()]);
+        assert!(bg_env(&[], false).is_empty());
         let with_custom = AccountCfg { command: Some("claude2 --settings /tmp/custom.json".into()), ..a.clone() };
-        assert_eq!(disable_account_dialog_bg_arg(&with_custom), "");
+        assert_eq!(settings_arg(&with_custom, &moved), "");
+        assert_eq!(fork_command_in(&with_custom, id, "go on", None, None, None, dirs, &moved), format!("claude2 --settings /tmp/custom.json --resume {id} --fork-session --bg -- 'go on'"));
         let with_custom_eq = AccountCfg { command: Some("claude2 --settings=/tmp/custom.json".into()), ..a };
-        assert_eq!(disable_account_dialog_bg_arg(&with_custom_eq), "");
+        assert_eq!(settings_arg(&with_custom_eq, &moved), "");
     }
 
     #[test]

@@ -4181,7 +4181,9 @@ A start or resume in a terminal or tmux has them in the shell it types into, wit
 and Codealong set for the start over them. Claude Code's background service runs each job in a
 process it started earlier, which keeps its own environment, so a job (a fork, a move or a resume
 that goes on in the background too) gets them on its command line instead, as
-`--settings '{"env":{…}}'`, which Claude Code puts over its settings files' `env` name by name. A
+`--settings '{"env":{…}}'`, which Claude Code puts over its settings files' `env` name by name
+(an account whose own command passes `--settings` keeps that, and its jobs go without them, since
+a second `--settings` would replace it). A
 session in an app keeps the app's environment, and one Codealong runs itself keeps its agent's, which
 runs for every project the account has. Names are shell variable names, and Codealong's own
 (`CODEALONG_…`) can't be set: `codealong config check` says so of one that can't, and a session is
