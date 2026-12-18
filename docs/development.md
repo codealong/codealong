@@ -174,10 +174,13 @@ and Windows VMs use ordinary Cargo. Release builds go through their own scripts,
 
 `scripts/preview.sh` and `scripts/checks.sh` still ask `scripts/engine.sh` for the checkout's
 private binary. When that copy needs rebuilding, `engine.sh` uses `scripts/cargo.sh`.
+On a Mac, previews share compiled crates with `scripts/cargo.sh test`. Switching between
+shared builds and plain `cargo test` makes Cargo recompile the workspace crates each time.
 If Git ignores any of the files the preview hashes, it builds with plain Cargo in the
-checkout so those files stay there. A shared build stamps the binary from the synced
-files. In both cases the script checks the copy against the checkout after Cargo returns,
-retrying if the sources changed or a competing build replaced the binary.
+checkout so those files stay there. A shared build stamps the binary from the synced files.
+If an edit interrupts the sync, run the preview again. After a successful build,
+`engine.sh` checks the copy against the checkout and retries automatically if the sources
+changed or a competing build replaced the binary.
 
 ### Tests on a busy Mac
 
