@@ -98,7 +98,7 @@ mod tests {
 
     #[test]
     fn build_script_rerun_paths_all_exist() {
-        let engine_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let engine_dir = crate::fixtures::manifest_dir();
         let engine_paths = extract_quoted_paths(include_str!("../build.rs"));
         assert!(!engine_paths.is_empty(), "expected rerun paths in crates/engine/build.rs");
         for rel in engine_paths {
@@ -144,7 +144,7 @@ mod tests {
     /// desktop app's own package stays out, so a relaunch that changed only it keeps the server.
     #[test]
     fn engine_id_hashes_every_headless_workspace_member() {
-        let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let workspace = crate::fixtures::manifest_dir().join("../..");
         let manifest = std::fs::read_to_string(workspace.join("Cargo.toml")).unwrap();
         let inputs = super::build_script::engine_inputs(&workspace, &manifest);
         let inputs: BTreeSet<PathBuf> = inputs.iter().map(|p| dunce::canonicalize(p).unwrap()).collect();

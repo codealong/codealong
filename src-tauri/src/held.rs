@@ -163,7 +163,7 @@ mod tests {
     /// The field names are relaunch.sh's: a test there's the other half (cli/setup.rs reads it).
     #[test]
     fn relaunch_writes_the_fields_this_reads() {
-        let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/relaunch.sh")).unwrap();
+        let script = std::fs::read_to_string(crate::fixtures::manifest_dir().join("../scripts/relaunch.sh")).unwrap();
         for field in ["\"bundle\"", "\"commit\"", "\"clean\"", "\"script\"", "\"heldAt\""] {
             assert!(script.contains(field), "relaunch.sh doesn't write {field}");
         }

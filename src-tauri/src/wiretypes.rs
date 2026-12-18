@@ -439,7 +439,7 @@ fn generate_harness() -> String {
 /// Keeps `src/wire/harness.ts` current with `harness::ADAPTERS`.
 #[test]
 fn the_harness_caps_are_current() {
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = crate::fixtures::manifest_dir();
     let path = manifest.join(HARNESS_FILE);
     let made = generate_harness();
     if std::env::var_os("CODEALONG_WRITE_FIXTURES").is_some() {
@@ -458,7 +458,7 @@ fn the_harness_caps_are_current() {
 /// Keeps `src/wire/types.ts` and `src/wire/commands.ts` current.
 #[test]
 fn the_wire_types_and_model_fields_are_current() {
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = crate::fixtures::manifest_dir();
     let wire_path = manifest.join(WIRE_FILE);
     let commands_path = manifest.join(COMMANDS_FILE);
     let (wire_made, commands_made) = generate();
@@ -569,7 +569,7 @@ fn quoted_after(mut s: &str, quote: char) -> Option<&str> {
 /// holding `app_events` complete and free of dead entries.
 #[test]
 fn every_emitted_event_is_registered() {
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = crate::fixtures::manifest_dir();
     let cfg = ts_config();
     let mut collector = Collector::new(&cfg);
     let registered_vec = app_events(&mut collector);

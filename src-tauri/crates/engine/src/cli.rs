@@ -1403,7 +1403,6 @@ fn table_text(head: &[&str], rows: Vec<Vec<String>>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
     use crate::config::Config;
     use crate::model::Session;
     use crate::todos::{self, Todo, TodoStatus};
@@ -1839,7 +1838,7 @@ mod tests {
 
     #[test]
     fn the_skill_reference_is_current() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../skills/codealong/references/reference.md");
+        let path = crate::fixtures::manifest_dir().join("../../../skills/codealong/references/reference.md");
         let on_disk = std::fs::read_to_string(&path).unwrap_or_default();
         assert!(on_disk == reference_text(), "skills/codealong/references/reference.md is out of date: run scripts/skill-reference.sh");
     }
