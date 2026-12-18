@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Optional native Mac debug build and test path. Plain cargo keeps using the live checkout.
+# How debug builds and tests are run (CLAUDE.md, Commands): on a Mac from one folder every worktree
+# shares, anywhere else and in CI as plain cargo in src-tauri, which keeps using the live checkout.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"

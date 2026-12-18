@@ -71,7 +71,7 @@ its facts go in. Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/c
   `perform action "text:…"`, a Zig string literal): `launch/ghostty.rs` (`press`,
   `text_action`). Not said there: `send key "<name>"` takes the Swift names of Ghostty's keys
   (`digit1`, `escape`, `enter`; `digit_1` and `1` error with "Unknown key name"). Checked on
-  1.3.1 (2026-09-27); `cargo test ghostty_presses_keys -- --ignored` repeats it.
+  1.3.1 (2026-09-27); `scripts/cargo.sh test ghostty_presses_keys -- --ignored` repeats it.
 - While the screen is locked Ghostty doesn't start new terminals: `new window` answers a window
   whose terminal never started (`ghostty_surface_new` returned NULL; this Mac's log has
   `[embedded_window] error initializing surface err=error.OutOfMemory` at 2026-10-12 12:55:44,
@@ -89,8 +89,8 @@ its facts go in. Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/c
   tab in window id <w>` answers the tab, whose `id` and `index` can be read and which `tab id
   <id> of window id <w>` finds again; `move_tab:<n>` moves it `n` places (negative is back,
   wrapping at the ends); `set_tab_title:` with nothing clears the name, its docs say (`ghostty
-  +list-actions --docs`). Checked on 1.3.1 (2026-10-05); `cargo test
-  ghostty_groups_and_names_tabs -- --ignored` repeats it.
+  +list-actions --docs`). Checked on 1.3.1 (2026-10-05);
+  `scripts/cargo.sh test ghostty_groups_and_names_tabs -- --ignored` repeats it.
 - Each tab is a window of its own to the window server (`CGWindowListCopyWindowInfo`), titled
   with the tab's name as the script's `name of tab` gives it (Codealong's `set_tab_title` label,
   else the program's title, Claude Code's led by ✳ or its spinner); the tabs not selected are
@@ -232,8 +232,9 @@ its facts go in. Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/c
   looked for in Codealong's server and then yours (`launch/tmux.rs` `Server::of`, `pane_of`).
 - `paste-buffer` without `-r` turns each newline into a Return, as terminals do with a paste; a
   program that asked for bracketed pastes gets the text whole (left so).
-- `cargo test a_session_runs_in_codealongs_own_tmux_server -- --ignored` starts a real session in a
-  scratch server of its own, types into it, attaches and hangs up a client, with nothing on screen.
+- `scripts/cargo.sh test a_session_runs_in_codealongs_own_tmux_server -- --ignored` starts a real
+  session in a scratch server of its own, types into it, attaches and hangs up a client, with
+  nothing on screen.
 
 ## Starting a session in iTerm2 or Terminal
 
@@ -303,16 +304,17 @@ its facts go in. Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/c
   process it may not look at counts as there, not gone (`Noted::Unknown`). The app takes from its
   socket only ids that name a run's own folder (`run_folder`), so a sandboxed agent can't have it
   signal from files of its own making.
-- `cargo test a_command_runs_in_a_tab_under_script -- --ignored` runs a command in a tmux session
-  nobody sees, with your login shell: kept output, Ctrl-C, and closing a tab or not.
+- `scripts/cargo.sh test a_command_runs_in_a_tab_under_script -- --ignored` runs a command in a
+  tmux session nobody sees, with your login shell: kept output, Ctrl-C, and closing a tab or not.
 
 ## Testing
 
-- `cargo test ghostty_hands_over -- --ignored` opens a real Ghostty window that echoes a tricky
-  prompt back through its environment, then closes. `cargo test tty_apps -- --ignored
-  --test-threads=1` does the same in iTerm2 and Terminal, and types, presses keys, focuses and
-  closes there, on windows of its own; don't type on the Mac while it runs. `cargo test
-  ghostty_closes_a_stale_tab -- --ignored` opens two Ghostty windows and closes the one behind
+- `scripts/cargo.sh test ghostty_hands_over -- --ignored` opens a real Ghostty window that echoes
+  a tricky prompt back through its environment, then closes. `scripts/cargo.sh test tty_apps --
+  --ignored --test-threads=1` does the same in iTerm2 and Terminal, and types, presses keys,
+  focuses and closes there, on windows of its own; don't type on the Mac while it runs.
+  `scripts/cargo.sh test ghostty_closes_a_stale_tab -- --ignored` opens two Ghostty windows and
+  closes the one behind
   as Close stale terminals does (stale.rs), hanging up the `sleep` in front of its shell.
 
 ## Unchecked

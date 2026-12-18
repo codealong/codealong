@@ -19,6 +19,12 @@ function trackedFiles(): string[] {
   return out.trim().split('\n').filter(Boolean);
 }
 
+/** How many commands in a note run `cargo test` or `cargo build` themselves: one that opens a
+ *  code span, follows `&&` or follows a variable set for it. Words about cargo aren't commands. */
+function plainCargo(text: string): number {
+  return text.match(/(?:`|&& |\b[A-Z_]+=\S+ )cargo\s+(?:test|build)\b/g)?.length ?? 0;
+}
+
 /** Frontmatter `paths:` entries declared at the top of a `.claude/rules/*.md` file. */
 function ruleGlobs(text: string): string[] {
   const match = text.match(/^---\npaths:\n([\s\S]*?)\n---/);
@@ -73,6 +79,25 @@ describe('the notes every session reads and the files the bundle copies', () => 
       uncoveredClaude,
       `files under claude/ not matched by any .claude/rules/*.md paths (add each to its subject's rules file per claude-code.md):\n${uncoveredClaude.join('\n')}`,
     ).toEqual([]);
+  });
+
+  it('sends debug builds and tests through scripts/cargo.sh, not plain cargo', () => {
+    // Every worktree builds into one folder, and rustc starts a crate over when it's compiled
+    // from another folder than the last time. scripts/cargo.sh compiles them all from one, so a
+    // build picks up where the last one left off; a plain `cargo test` from a worktree makes the
+    // next build compile the workspace's crates again. A note that has a session run plain cargo
+    // costs the others that, so the ones left here say what plain cargo is, not to run it: CI's
+    // step, a release build not to make, what was run in the Linux VM. The list only goes down.
+    const allowed: Record<string, number> = { 'CLAUDE.md': 1, 'docs/development.md': 4, '.claude/rules/linux.md': 1 };
+    expect(plainCargo('`cargo test peers`, `(cd src-tauri && cargo build)`, `CODEALONG_WRITE_FIXTURES=1 cargo test`, `cargo\n  test x`')).toBe(4);
+    expect(plainCargo('`scripts/cargo.sh test --lib`, a cargo test fails, `cargo metadata`, # cargo test in it')).toBe(0);
+    const rules: string[] = readdirSync(resolve(repo, '.claude/rules')).filter((name: string) => name.endsWith('.md')).map((name: string) => `.claude/rules/${name}`);
+    const found: Record<string, number> = {};
+    for (const file of ['CLAUDE.md', 'docs/development.md', ...rules]) {
+      const hits = plainCargo(readFileSync(resolve(repo, file), 'utf8'));
+      if (hits) found[file] = hits;
+    }
+    expect(found, 'A note tells sessions to run plain cargo: write `scripts/cargo.sh test …` or `scripts/cargo.sh build …`, from the repo root (docs/development.md, *Sharing debug builds between Mac worktrees*). If you took one out, lower its count.').toEqual(allowed);
   });
 
   it('has every file tauri.conf.json lists under bundle.resources and THIRD_PARTY_NOTICES.md', () => {

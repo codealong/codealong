@@ -32,10 +32,11 @@ net.rs use them, and how devices are tested, moved from CLAUDE.md. Paths are und
   (`os::system::more_open_files`).
 - A stream from `open_bi` reaches the other side's `accept_bi` only once something is written
   on it.
-- Two devices in one process over loopback: `cargo test peers` (linking, feeds, requests and
-  remote control's refusal). By hand, `cargo test iroh_connects -- --ignored` connects two
-  iroh endpoints on this device through the relays (it needs the internet), and `cargo test
-  tailnet_here -- --ignored --nocapture` reads this device's tailnet and listens on it.
+- Two devices in one process over loopback: `scripts/cargo.sh test peers` (linking, feeds,
+  requests and remote control's refusal). By hand, `scripts/cargo.sh test iroh_connects --
+  --ignored` connects two iroh endpoints on this device through the relays (it needs the
+  internet), and `scripts/cargo.sh test tailnet_here -- --ignored --nocapture` reads this
+  device's tailnet and listens on it.
 - Sends from another device to real sessions are fine to test, with remote control on.
   `CODEALONG_DEVICE_KEY=<hex>` gives a second copy of the app a device key of its own
   (`crates/engine/src/devicekey.rs`).

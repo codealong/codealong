@@ -121,7 +121,8 @@ one came to cost over 20 GB in two hours. `prune-target.sh` prunes the shared fo
 private one stays until someone deletes it. What to do about a long queue instead:
 
 - run the build in the background and go on with something that needs none;
-- ask cargo for less: `cargo test -p <crate> <name>` builds one crate's tests, not the workspace's;
+- ask cargo for less: `scripts/cargo.sh test -p <crate> --lib <name>` builds one crate's tests, not
+  the workspace's;
 - commit, and have GitHub run every check with `scripts/land.sh --check`, which builds nothing here.
 
 A build that does need a folder of its own (two versions of the engine side by side, say) starts
@@ -134,10 +135,13 @@ working*).
 
 ### Sharing debug builds between Mac worktrees
 
-On a Mac with Python 3.11 or newer, you can opt in to `scripts/cargo.sh` from the repo root.
-It's for sessions taking turns building the same workspace. A one-line change in the engine
-then gets to use the last build's incremental cache even when that build ran for a different
-checkout. Prepare the checkout as usual, including `npm run build` for the desktop tests.
+Debug builds and tests are run with `scripts/cargo.sh`, from the repo root, with cargo's own
+arguments. Sessions take turns building the same workspace, each from a worktree of its own, and
+rustc starts a crate over when it's compiled from another folder than the last time. So on a Mac
+with Python 3.11 or newer the script compiles them all from one folder, and a one-line change in
+the engine gets to use the last build's incremental cache even when that build ran for a
+different checkout. Anywhere else, and in CI, it runs plain Cargo in `src-tauri`. Prepare the
+checkout as usual, including `npm run build` for the desktop tests.
 
 ```bash
 scripts/cargo.sh test --locked --lib
@@ -192,7 +196,8 @@ nobody spends an hour proving a failure isn't theirs:
 
 - A landing's checks run on GitHub, on machines with nothing else to do, so a test that only
   fails here under load doesn't hold a landing up. It still fails for you: run a cargo test
-  that failed again by itself (`cargo test <its name> -- --exact`) before taking it for yours,
+  that failed again by itself (`scripts/cargo.sh test --lib <its name> -- --exact`) before taking
+  it for yours,
   and fix one that keeps turning up (it waits on the clock, or on another process) rather than
   leaving it to be rerun.
 - The ones seen so far: `a_watching_device_links_with_a_code_and_reads` (peers),
@@ -327,15 +332,15 @@ minutes on a quiet Mac, forty with twenty agents building. Now they run on GitHu
 npm run typecheck                        # tsc
 npm run lint                             # oxlint
 npm test                                 # vitest
-(cd src-tauri && cargo test)             # workspace tests: sys, model, github, terminals, engine, peer, vt, and desktop app
+scripts/cargo.sh test --lib              # every crate's Rust tests; -p <crate> --lib <name> runs one crate's, or a few
 scripts/engine.sh                        # build this checkout's engine when it changed; print its path
 scripts/preview.sh [view] [project]      # render the UI in headless Chrome against your real data
 scripts/checks.sh --fixture              # the browser checks that pass on a made-up board: the gate
 scripts/checks.sh [--base] [names…]      # every browser check in scripts/preview/, or some, on your real data
 ```
 
-`cargo test` covers the model's rules, the harnesses' parsers, git and GitHub parsing, usage,
-config writes, deep links and terminal scripts. It passes on Linux too, less the tests of what
+The Rust tests cover the model's rules, the harnesses' parsers, git and GitHub parsing, usage,
+config writes, deep links and terminal scripts. They pass on Linux too, less the tests of what
 only macOS has (`#[cfg(target_os = "macos")]`); see Linux below. `scripts/preview.sh` renders the UI with Tauri's
 IPC stubbed, for screenshots and scripted checks; its header lists the views and options.
 `codealong --snapshot` checks the engine's behavior without a window (`.claude/rules/snapshot.md` lists its modes).
@@ -500,9 +505,9 @@ the Rust crate has no release on it yet, so it's pinned to a git revision in `sr
 That revision fixes the Ghostty commit and so the Zig it needs (its `build.zig.zon`'s
 `minimum_zig_version`): 0.17 today, which CI installs too (`.github/workflows/`,
 `scripts/linux/lima.yaml`). Taking a newer one is a change of its own: move the revision, match
-the Zig version everywhere it's named, and run `cargo test -p codealong-vt` (whose tests feed the
-emulator escape sequences and check the screens, keys, mouse and pastes that come of them) and
-`cargo test -p codealong-terminals` (for PTY and hand-over tests).
+the Zig version everywhere it's named, and run `scripts/cargo.sh test -p codealong-vt` (whose
+tests feed the emulator escape sequences and check the screens, keys, mouse and pastes that come
+of them) and `scripts/cargo.sh test -p codealong-terminals` (for PTY and hand-over tests).
 `.claude/rules/libghostty.md` has what the library does and doesn't do that the code relies on.
 
 The snapshot format isn't among 1.0's promises: it's versioned apart from the library, and its
@@ -511,8 +516,9 @@ version 1 has no binary-compatibility guarantee yet. So a newer revision may wri
 a server handing its terminals to a new build (`serve.rs` `hand_over`) writes them with the old
 library and the new build reads them with its own. One it can't read leaves its program to draw
 the screen again (`crates/terminals/src/lib.rs` `run`), its scrollback lost, so a revision that changes the
-format is worth a word in the release notes. `cargo test -p codealong-vt` and `cargo test -p codealong-terminals`
-check a snapshot round trip within one build; across two builds, a server in a home of its own
+format is worth a word in the release notes. `scripts/cargo.sh test -p codealong-vt` and
+`scripts/cargo.sh test -p codealong-terminals` check a snapshot round trip within one build;
+across two builds, a server in a home of its own
 handed over to the next is the check (`.claude/rules/terminals.md`, *Codealong's own terminals*).
 
 ## Icons and the mark
@@ -555,7 +561,7 @@ board's canvas, is packaged the same way, as `/codealong:visualize`, and so is
 `scripts/sync-plugin-skills.sh` (then run the script to write `plugin/skills/<name>/SKILL.md`),
 its line in tauri.conf.json, and its name in skills.rs's tests. So any edit under
 `skills/codealong/`, or to `src-tauri/icons/icon.png`, is followed by
-`scripts/sync-plugin-skills.sh` (`scripts/skill-reference.sh` runs it), or `cargo test` fails on
+`scripts/sync-plugin-skills.sh` (`scripts/skill-reference.sh` runs it), or a cargo test fails on
 the drift.
 
 `plugin/` wraps the same skill as a Claude Code plugin (`.claude-plugin/plugin.json`, a
@@ -764,7 +770,7 @@ Rust files in the headless engine live under `src-tauri/crates/engine/src/`, sha
 | `src-tauri/crates/engine/src/peers.rs`, `peerfeed.rs` | Your other devices: links, connections, and the feed of worktrees and sessions sent a change at a time; `design/plans/devices.md` has the reasoning |
 | `src-tauri/crates/model/src/shared.rs` (the engine's `shared.rs` re-exports it) | The automations your machines share, so one of them runs each: where each stands (`[devices] automations`) and whether it's around; `autoreview.rs` `reviewer_of` picks which reviews a PR, `schedules/machines.rs` `line` which runs a schedule |
 | `src-tauri/peer/` | codealong-peer, what goes between devices: the protocol (each side proves its device key), link codes and iroh, feeds, the requests and their typed params (`api.rs`, `api/params.rs`), the worktree and session model (`model.rs`), plan usage (`usage.rs`), a machine's load and disk (`load.rs`), shared bots (`bots.rs`), side conversations (`side.rs`), conversation message glances (`glance.rs`), the schedules your machines share, and a device that only watches. The iPhone app ([codealong-ios](https://github.com/codealong/codealong-ios)) builds on it; `design/plans/ios.md` has the plan |
-| `src-tauri/src/wiretypes.rs`, `src/wire/{types,commands,harness}.ts`, `src/testing/wireCompat.ts` | Generates single-source TypeScript wire definitions (`types.ts`, re-exported by `src/types.ts`), the `calls!`/`APP_COMMANDS` command manifest (`commands.ts`, imported directly by `src/api/{core,settings}.ts` and `src/testing/tauri.ts`), and `HARNESS_CAPS` (`harness.ts`, consumed by `src/harness.ts`) directly from Rust via `ts-rs` (`CODEALONG_WRITE_FIXTURES=1 cargo test -p codealong --lib wiretypes`) |
+| `src-tauri/src/wiretypes.rs`, `src/wire/{types,commands,harness}.ts`, `src/testing/wireCompat.ts` | Generates single-source TypeScript wire definitions (`types.ts`, re-exported by `src/types.ts`), the `calls!`/`APP_COMMANDS` command manifest (`commands.ts`, imported directly by `src/api/{core,settings}.ts` and `src/testing/tauri.ts`), and `HARNESS_CAPS` (`harness.ts`, consumed by `src/harness.ts`) directly from Rust via `ts-rs` (`CODEALONG_WRITE_FIXTURES=1 scripts/cargo.sh test -p codealong --lib wiretypes`) |
 | `src-tauri/src/app_commands.rs` | Desktop shell's own Tauri commands (windows, menus, dialogs, native opens) and the `APP_COMMANDS` manifest checked by `appCall` |
 | `src/api.ts`, `src/api/` | The only place the windows talk to Rust, split by domain (`core.ts`, `board.ts`, `sessions.ts`, `side.ts`, `prs.ts`, `settings.ts`, `todos.ts`, `devices.ts`, `terminals.ts`, `voice.ts`, `windows.ts`) and re-exported from `src/api.ts`; uses typed `serverCall` (against `calls.rs`) and `appCall` (against `app_commands.rs`) |
 | `src/testing/` | What only the tests import: `fixtures.ts` builds whole sessions, worktrees, PRs and boards from what a test says of them; `dom.ts` mounts a hook on a jsdom page and presses keys on it, for the test files that ask for one, `tauri.ts` stands in for the engine under `src/api.ts` there, and `menus.ts` reads the native menus the page asked for and picks from one |
