@@ -118,6 +118,27 @@ printf %s "$CODEALONG_PREVIEW_STATE" > "$CALLER/stamp"
         with self.assertRaises(SystemExit):
             folder['sync'](self.home)
 
+    def test_cargo_sh_starts_the_size_check_after_building_even_if_tests_fail(self):
+        root = Path.cwd()
+        Path('scripts').mkdir()
+        Path('scripts/cargo.sh').write_bytes((HERE / 'cargo.sh').read_bytes())
+        for name, code in [('uname', 'echo Darwin'), ('python3', 'echo built >&"$EVENTS"; exit "$STATUS"'),
+                           ('scripts/prune-target.sh', 'echo "prune $*" >&"$EVENTS"')]:
+            Path(name).write_text('#!/bin/bash\n' + code + '\n')
+            Path(name).chmod(0o755)
+        for args, status, preview in [(['build'], 0, False), (['test'], 101, False), (['build'], 0, True)]:
+            # The background check inherits the pipe. EOF says it has finished, without a sleep.
+            read, write = os.pipe()
+            with os.fdopen(read) as events:
+                with os.fdopen(write, 'w'):
+                    env = dict(HOME=str(root), PATH=str(root) + os.pathsep + os.environ['PATH'],
+                               EVENTS=str(write), STATUS=str(status))
+                    if preview:
+                        env['CODEALONG_PREVIEW_STATE'] = 'engine.sh prunes after copying'
+                    run = subprocess.run(['bash', 'scripts/cargo.sh', *args], env=env, pass_fds=(write,))
+                self.assertEqual(run.returncode, status)
+                self.assertEqual(events.read().splitlines(), ['built'] if preview else ['built', 'prune --if-over'])
+
     def test_another_build_cannot_supply_the_copy(self):
         exe = Path('test-exe')
         exe.write_bytes(b'expected')
