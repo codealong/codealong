@@ -906,6 +906,11 @@ fn env_value(env: &BTreeMap<String, String>) -> toml_edit::Value {
     toml_edit::Value::InlineTable(t)
 }
 
+/// `env = {…}` as a line of a table, or nothing for an environment with no variables.
+fn env_line(env: &BTreeMap<String, String>) -> String {
+    if env.is_empty() { String::new() } else { format!("env = {}\n", env_value(env)) }
+}
+
 /// Sets the `[[projects]]` tables to `projects`.
 fn set_projects(doc: &mut toml_edit::DocumentMut, projects: &[ProjectCfg]) {
     use toml_edit::{Array, Item, Table, Value};
@@ -1479,9 +1484,7 @@ pub fn render(cfg: &Config) -> String {
         if cfg.sessions.agent_move != AgentMove::default() {
             s.push_str(&format!("agent_move = {}\n", q(cfg.sessions.agent_move.as_str())));
         }
-        if !cfg.sessions.env.is_empty() {
-            s.push_str(&format!("env = {}\n", env_value(&cfg.sessions.env)));
-        }
+        s.push_str(&env_line(&cfg.sessions.env));
     }
     if cfg.reviews != ReviewsCfg::default() {
         s.push('\n');
@@ -1650,9 +1653,7 @@ pub fn render(cfg: &Config) -> String {
         if let Some(rp) = p.routing_prompt.as_deref().map(str::trim).filter(|rp| !rp.is_empty()) {
             s.push_str(&format!("routing_prompt = {}\n", q(rp)));
         }
-        if !p.env.is_empty() {
-            s.push_str(&format!("env = {}\n", env_value(&p.env)));
-        }
+        s.push_str(&env_line(&p.env));
     }
     if !cfg.repos.is_empty() {
         let mut repos = toml_edit::DocumentMut::new();

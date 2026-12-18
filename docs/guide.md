@@ -4187,7 +4187,8 @@ a second `--settings` would replace it). A
 session in an app keeps the app's environment, and one Codealong runs itself keeps its agent's, which
 runs for every project the account has. Names are shell variable names, and Codealong's own
 (`CODEALONG_…`) can't be set: `codealong config check` says so of one that can't, and a session is
-given the rest. `codealong start --dry-run` shows them in what a start would do. Editing a project in
+given the rest. Claude Code's own variables, such as `CLAUDE_BG_ISOLATION`, belong in its settings files, where
+Codealong reads them too. `codealong start --dry-run` shows them in what a start would do. Editing a project in
 Settings › Projects keeps its `env`.
 
 #### In tmux, and while the screen is locked
