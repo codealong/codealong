@@ -1102,8 +1102,7 @@ describe('the engine', { timeout: 300_000 }, () => {
       const hits = rustRead(text, true).match(/\b(?:option_)?env\s*!\s*[(\[{]\s*(?:r#*)?"CARGO_MANIFEST_(?:DIR|PATH)"/g)?.length ?? 0;
       if (hits) found[named(path)] = hits;
     }
-    // The unbundled installer's skill and plugin lookups still use the build folder, including in its tests.
-    expect(drift(found, { 'src-tauri/crates/engine/src/install.rs': 2 }, 'Read CARGO_MANIFEST_DIR at run time (crate::fixtures::manifest_dir() in engine and desktop tests). A compiled path can send reads and writes to another worktree.')).toEqual([]);
+    expect(drift(found, {}, 'Read CARGO_MANIFEST_DIR at run time (crate::fixtures::manifest_dir() in engine and desktop tests). A compiled path can send reads and writes to another worktree.')).toEqual([]);
   });
 
   it('reads what a build is only in the binaries’ entry points, first thing', () => {

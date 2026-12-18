@@ -41,17 +41,43 @@ fn this_binary() -> std::io::Result<PathBuf> {
     std::env::current_exe().and_then(dunce::canonicalize)
 }
 
+/// A preview belongs to the checkout it's been copied into, even if Cargo built it elsewhere.
+/// A test can be the desktop's or the engine's. Only trust Cargo's runtime environment there:
+/// a command invoked from someone else's repo must never install that repo's hooks.
+fn source_checkout(exe: Option<&Path>, test_manifest: Option<&Path>) -> Option<PathBuf> {
+    if let Some(dir) = test_manifest {
+        return dir.ancestors().find(|p| p.ends_with("src-tauri"))?.parent().map(Path::to_owned);
+    }
+    if let Some(engine) = exe.and_then(Path::parent).filter(|p| p.ends_with(".preview/engine")) {
+        return Some(engine.parent()?.parent()?.to_owned());
+    }
+    crate::build_info::CHECKOUT.map(PathBuf::from).filter(|p| p.is_absolute())
+}
+
+/// The bundle ships both the skill and the marketplace in Contents/Resources. For a build
+/// from source they live in different places in the checkout.
+fn shipped(resource: &str, in_repo: &str, there: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    let repo = if crate::os::in_tests() {
+        let dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR")?);
+        source_checkout(None, Some(&dir))
+    } else {
+        let exe = this_binary().ok();
+        let bundled = exe.as_deref().and_then(Path::parent).and_then(Path::parent).map(|p| p.join("Resources").join(resource));
+        if let Some(path) = bundled.filter(|p| there(p)) {
+            return dunce::canonicalize(path).ok();
+        }
+        source_checkout(exe.as_deref(), None)
+    };
+    let path = repo?.join(in_repo);
+    if !there(&path) {
+        return None;
+    }
+    dunce::canonicalize(path).ok()
+}
+
 /// The skill folder shipped with this binary, when it can be found.
 pub fn skill_source() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Ok(exe) = this_binary() {
-        // Codealong.app/Contents/MacOS/codealong → Codealong.app/Contents/Resources/skills/codealong
-        if let Some(contents) = exe.parent().and_then(Path::parent) {
-            candidates.push(contents.join("Resources/skills/codealong"));
-        }
-    }
-    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../skills/codealong"));
-    candidates.into_iter().find(|p| p.join("SKILL.md").is_file()).and_then(|p| dunce::canonicalize(p).ok())
+    shipped("skills/codealong", "skills/codealong", |p| p.join("SKILL.md").is_file())
 }
 
 /// Where the account's harness reads personal skills, or None when Codealong doesn't know.
@@ -467,17 +493,7 @@ pub const MARKETPLACE: &str = "codealong";
 /// the plugin in `plugin/`. The bundle has it in `Resources/plugin-marketplace`; a build from
 /// the repo uses the repo, which is one.
 pub fn plugin_source() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Ok(exe) = this_binary() {
-        if let Some(contents) = exe.parent().and_then(Path::parent) {
-            candidates.push(contents.join("Resources/plugin-marketplace"));
-        }
-    }
-    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
-    candidates
-        .into_iter()
-        .find(|p| p.join(".claude-plugin/marketplace.json").is_file() && p.join("plugin/.claude-plugin/plugin.json").is_file())
-        .and_then(|p| dunce::canonicalize(p).ok())
+    shipped("plugin-marketplace", "", |p| p.join(".claude-plugin/marketplace.json").is_file() && p.join("plugin/.claude-plugin/plugin.json").is_file())
 }
 
 /// The plugin's version in a marketplace folder: what Claude Code compares to update it.
@@ -1208,6 +1224,19 @@ mod tests {
         assert_eq!(server["command"], "${CLAUDE_PLUGIN_ROOT}/bin/codealong", "the plugin's own shim");
         assert_eq!(server["args"], serde_json::json!(DEVTOOLS_ARGS));
         assert_eq!(file.as_object().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_preview_uses_its_own_checkout_and_a_test_the_running_package() {
+        let preview = Some(Path::new("a/.preview/engine/codealong"));
+        assert_eq!(source_checkout(preview, None), Some(PathBuf::from("a")));
+        for dir in ["b/src-tauri", "b/src-tauri/crates/engine"] {
+            assert_eq!(source_checkout(preview, Some(Path::new(dir))), Some(PathBuf::from("b")));
+        }
+        assert_eq!(source_checkout(preview, Some(Path::new("elsewhere"))), None);
+        let repo = dunce::canonicalize(crate::fixtures::manifest_dir().join("../../..")).unwrap();
+        assert_eq!(plugin_source(), Some(repo.clone()));
+        assert_eq!(skill_source(), Some(repo.join("skills/codealong")));
     }
 
     #[test]
