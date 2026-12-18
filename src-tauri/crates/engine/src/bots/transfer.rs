@@ -241,7 +241,13 @@ fn history(runs: &mut Runs, bot: &str, paused: bool, from: &str, to: &str, now: 
     t.was.drain(..extra);
     t.confirmed_start = None;
     t.started = None;
-    for t in runs.of.values_mut() {
+    for (of, t) in runs.of.iter_mut() {
+        // A wake runs in its bot's session. One it kept going itself before it was its bot's
+        // stays with this machine: the new home would take it for a session still running and
+        // refuse the bot (`check`, 2026-12-18).
+        if of != bot {
+            (t.thread, t.thread_since) = (None, None);
+        }
         for p in &mut t.was { p.key = relative(&p.key, from, to); }
         for r in &mut t.runs {
             r.session = r.session.as_deref().map(|k| relative(k, from, to));

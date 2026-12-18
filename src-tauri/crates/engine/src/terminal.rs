@@ -1494,7 +1494,14 @@ fn parse_ran_it_legacy(text: &str) -> Option<RanReport> {
 /// the sessions: after a relaunch, its first scan may not have them yet. It says whether they
 /// went; a session they didn't reach stops waiting on the run. `tellable` says whether a session
 /// can be told, by its key, for the runs from before, whose sessions wait on them only once it has.
-pub fn report_ended(ready: impl Fn() -> bool + Send + 'static, tellable: impl Fn(&str) -> bool + Send + 'static, tell: impl Fn(&RunStatus, String) -> bool + Send + 'static) {
+/// `held` says, by its key, that a session can't be told yet but will be: its bot is moving to
+/// another machine, and is told here if it stays.
+pub fn report_ended(
+    ready: impl Fn() -> bool + Send + 'static,
+    tellable: impl Fn(&str) -> bool + Send + 'static,
+    held: impl Fn(&str) -> bool + Send + 'static,
+    tell: impl Fn(&RunStatus, String) -> bool + Send + 'static,
+) {
     let left = list(None).into_iter().filter(|s| s.run.reports && !dir(&s.run.id).join(REPORTED).exists());
     to_report().extend(left.map(|s| Reporting { run: s.run, shown: None, telling_since: None, dropped: false }));
     let _ = std::thread::Builder::new().name("terminal-reports".into()).spawn(move || loop {
@@ -1505,25 +1512,36 @@ pub fn report_ended(ready: impl Fn() -> bool + Send + 'static, tellable: impl Fn
         settle_shown(&tellable);
         let ids: Vec<String> = to_report().iter().filter(|r| r.telling_since.is_none() && !r.dropped).map(|r| r.run.id.clone()).collect();
         for id in ids {
-            let ended = match status(&id) {
-                Ok(s) if matches!(s.state, State::Exited | State::Ended) => Some(s),
-                Ok(_) => continue,
-                // Its folder is gone.
-                Err(_) => None,
-            };
-            let since = now_ms();
-            // Noted first, so a relaunch while it's told doesn't tell it twice.
-            let Some(s) = ended.filter(|_| std::fs::write(dir(&id).join(REPORTED), "").is_ok()) else {
-                mark(&id, |r| r.dropped = true);
-                continue;
-            };
-            mark(&id, |r| r.telling_since = Some(since));
-            let printed = output(&id, REPORT_LINES, 0, None).unwrap_or_default();
-            if !tell(&s, report_text(&s, &printed)) {
-                mark(&id, |r| r.dropped = true);
-            }
+            tell_if_ended(&id, &held, &tell);
         }
     });
+}
+
+/// Tells a run's session what it printed, once the run has ended (`report_ended`). One whose
+/// session is `held` is left for a later look with nothing noted, so a relaunch meanwhile still
+/// has it to tell: the command that moves a bot ends as its move begins, and what it printed
+/// would otherwise be refused and lost (2026-12-18).
+fn tell_if_ended(id: &str, held: &dyn Fn(&str) -> bool, tell: &dyn Fn(&RunStatus, String) -> bool) {
+    let ended = match status(id) {
+        Ok(s) if matches!(s.state, State::Exited | State::Ended) => Some(s),
+        Ok(_) => return,
+        // Its folder is gone.
+        Err(_) => None,
+    };
+    if ended.as_ref().is_some_and(|s| held(&s.run.session)) {
+        return;
+    }
+    let since = now_ms();
+    // Noted first, so a relaunch while it's told doesn't tell it twice.
+    let Some(s) = ended.filter(|_| std::fs::write(dir(id).join(REPORTED), "").is_ok()) else {
+        mark(id, |r| r.dropped = true);
+        return;
+    };
+    mark(id, |r| r.telling_since = Some(since));
+    let printed = output(id, REPORT_LINES, 0, None).unwrap_or_default();
+    if !tell(&s, report_text(&s, &printed)) {
+        mark(id, |r| r.dropped = true);
+    }
 }
 
 /// What a session is told of a run you ran for it: a `[Codealong · user ran in terminal · …]`
@@ -2000,6 +2018,40 @@ mod tests {
             mark(id, |r| r.dropped = true);
         }
         forget_told(12_000);
+    }
+
+    /// The command that moves a bot ends as the move begins, and the bot's session takes nothing
+    /// while it moves: what the command printed waits, with nothing noted, so a relaunch still
+    /// tells it, and goes to the session once the move has ended with the bot still here. The
+    /// runs to report are the process's: this one's key is its own, and it takes out what it put.
+    #[test]
+    fn what_a_run_printed_waits_while_its_sessions_bot_moves() {
+        let scratch = crate::fixtures::scratch("terminal-held-report");
+        TEST_RUNS.with(|r| *r.borrow_mut() = Some(scratch.join("runs")));
+        let key = "claude:claude:terminal-held-test";
+        let run = Run { id: "run-test-held".into(), session: key.into(), command: "codealong bot move patrol --device mini".into(), cwd: scratch.to_path_buf(), terminal: OWN.into(), allowed_at: 1_000, reports: true, ..Default::default() };
+        write_folder(&dir(&run.id), &run, Duration::ZERO).unwrap();
+        std::fs::write(dir(&run.id).join(EXIT), "0\n").unwrap();
+        report(&run, true);
+        let told = std::cell::RefCell::new(Vec::new());
+        let tell = |s: &RunStatus, text: String| {
+            told.borrow_mut().push((s.run.session.clone(), text));
+            true
+        };
+        tell_if_ended(&run.id, &|k: &str| k == key, &tell);
+        assert!(told.borrow().is_empty(), "not while its bot moves");
+        assert!(!dir(&run.id).join(REPORTED).exists(), "nothing noted");
+        let mut s = Session { status: Status::Unread, last_prompt_at: 400, ..crate::fixtures::session(key) };
+        overlay_yours(&mut s, 2_000);
+        assert_eq!(s.status, Status::Working, "its session waits on it still");
+        tell_if_ended(&run.id, &|_: &str| false, &tell);
+        let told = told.into_inner();
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].0, key);
+        assert!(told[0].1.contains("exit 0"), "{}", told[0].1);
+        assert!(dir(&run.id).join(REPORTED).exists());
+        to_report().retain(|r| r.run.session != key);
+        TEST_RUNS.with(|r| *r.borrow_mut() = None);
     }
 
     /// A run that stops at a question in Codealong's terminal has its session need you, for the
