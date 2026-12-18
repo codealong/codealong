@@ -229,6 +229,11 @@ impl KeptModels {
 /// for the next launch (`kept_models_path`), which starts with the last list while it asks again.
 /// The reader asks as the app starts, so the list is fresh by the time a panel wants it.
 pub(super) fn models(command: &str, home: &Path) -> Vec<crate::start::ModelOption> {
+    // A test lists what it was given (`list_models_in_tests`), never this Mac's kept list, nor
+    // an `agy` run, which writes over that list.
+    if crate::os::in_tests() {
+        return TEST_MODELS.with(|m| m.borrow().clone());
+    }
     static KEPT: std::sync::Mutex<Option<KeptModels>> = std::sync::Mutex::new(None);
     let mut lock = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     let kept = lock.get_or_insert_with(|| KeptModels { list: crate::store::read_or_default(&kept_models_path()), ask_at: None });
@@ -249,6 +254,17 @@ pub(super) fn models(command: &str, home: &Path) -> Vec<crate::start::ModelOptio
         });
     }
     kept.list.clone()
+}
+
+thread_local! {
+    /// What `models` lists in a test, on the test's own thread.
+    static TEST_MODELS: std::cell::RefCell<Vec<crate::start::ModelOption>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Has `models` list `list` for the rest of the calling test.
+#[cfg(test)]
+pub(super) fn list_models_in_tests(list: Vec<crate::start::ModelOption>) {
+    TEST_MODELS.with(|m| *m.borrow_mut() = list);
 }
 
 /// `agy models` prints a line a model: what `--model` takes, a tab, and its name.

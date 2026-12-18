@@ -241,7 +241,9 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   `session/close`, `additionalDirectories` and `promptCapabilities.image`, and no `session/fork`;
   `session/resume` resets `configOptions` to the default model and level, so Codealong puts a
   session it picks up back on what its latest turn ran on (`Acp::resumed_model`; claude-agent-acp
-  and codex-acp go on with the session's own). Rather than `_session/steering`,
+  and codex-acp go on with the session's own). `session/new` starts on that default too, not the
+  model `/model` saved in `settings.json`, so a session started with none asked for is put on the
+  saved one (`Acp::start_model`). Rather than `_session/steering`,
   `agy acp` (since 1.5.0, checked on 1.5.22, 2026-12-02) steers a running turn when sent a
   concurrent `session/prompt`: `promptTurn` acquires a steer lease (`Lease.Steer`), injects the
   user message, and on success (`FinishSteer`) supersedes the prior `session/prompt` (which

@@ -4117,7 +4117,10 @@ Codealong isn't offered for it, so it falls back to the next place (your termina
 for `~/.codex`), and a start from your phone, which goes In Codealong first, goes to Background
 instead. Without Node (`brew install node`), it stays that way: its panel shows the reply as it's
 written, takes the next prompt (queued while a turn runs), answers what it asks to run with Allow
-and Deny, and Stop ends a turn, as it does for sessions running elsewhere. The agent keeps the
+and Deny, and Stop ends a turn, as it does for sessions running elsewhere. A start on an
+Antigravity account's Default goes on the model `/model` saved for its command line (`model` in
+`~/.gemini/antigravity-cli/settings.json`), as its terminal does: `agy acp` would start it on a
+default of its own, so Codealong puts it on the saved one. The agent keeps the
 session in its usual records, so it can be resumed in a terminal too, and after Codealong restarts,
 sending to it picks it up again. A Codex account's adapter keeps every thread it has loaded, each
 with the MCP servers your Codex settings list, until it stops: Codealong stops it once none of its
@@ -4205,7 +4208,10 @@ the one with the most room. It starts on that default model, or the next best
 model at an effort, added with *Add account* from the same menu the quick panel starts with (an
 account can be in a group more than once, on different models). A member with no model starts on
 Auto's (its account's default, or the next best as above), wherever the group starts it: the quick
-panel, `codealong start` and reviews; one with no effort, at its account's own. The strategies are
+panel, `codealong start` and reviews; one with no effort, at its account's own. Its room is judged
+by the limits that model spends alone: an Antigravity member's by its Gemini week or its Claude &
+GPT week, whichever its default (the model `/model` saved) is in, and by both only while the
+default isn't known. The strategies are
 `"usage"` (most room / soonest reset), `"pace"` (balances starts by the burn rate needed to spend
 each member's remaining room before its reset, factoring in short-window headroom and active or
 recently started sessions), `"alternate-harness"` (rotates across the group's harnesses),
