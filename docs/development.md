@@ -170,8 +170,14 @@ the next build of those crates. Use it for other targets, profiles, doc tests an
 script doesn't support. A custom compiler wrapper (including sccache) or test runner doesn't
 combine with this one. The script says when it falls back to plain Cargo. CI and the Linux
 and Windows VMs use ordinary Cargo. Release builds go through their own scripts, and
-`scripts/relaunch.sh` already uses its own `.relaunch` folder. For a preview, keep using
-`scripts/engine.sh`.
+`scripts/relaunch.sh` already uses its own `.relaunch` folder.
+
+`scripts/preview.sh` and `scripts/checks.sh` still ask `scripts/engine.sh` for the checkout's
+private binary. When that copy needs rebuilding, `engine.sh` uses `scripts/cargo.sh`.
+If Git ignores any of the files the preview hashes, it builds with plain Cargo in the
+checkout so those files stay there. A shared build stamps the binary from the synced
+files. In both cases the script checks the copy against the checkout after Cargo returns,
+retrying if the sources changed or a competing build replaced the binary.
 
 ### Tests on a busy Mac
 
