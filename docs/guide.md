@@ -4050,10 +4050,11 @@ panel and `codealong start` without `--in` go by. Another place picked runs that
 the next opens where the account says; *Make default* beside the places keeps the one picked as
 the account's `start` (with Auto or a routing group, of every account it picks among). With other Macs linked, ⌘D picks
 the Mac too: its worktrees and accounts are listed, and the session starts there (it needs remote
-control on over there). The repo you were in comes along where that Mac has it, found by its
-GitHub repo or its name (Codealong's own source by being Codealong's, so Improve Codealong keeps
-it), and so it does coming back; where that Mac hasn't got it, the start goes to that Mac's
-first repo in the project (Improve Codealong to none).
+control on over there). The repo you were in comes along where that Mac has it, as ⇧⌘D's calmer
+machine finds it: a checkout of the same GitHub repo, whatever that Mac calls it, or for a repo
+without one a folder of its name in the project (Codealong's own source is found among worktrees
+that are Codealong's, so Improve Codealong keeps it). So it does coming back. Where that Mac
+hasn't got it, the start goes to that Mac's first repo in the project (Improve Codealong to none).
 
 #### Each place
 

@@ -3,7 +3,8 @@
 // goes to is strained. A
 // strained machine starts a session as slowly as it does everything else, so a calm one that has
 // the same repo is offered, on one key, never switched to by itself: the worktree you picked, its
-// changes and its terminal are where they are.
+// changes and its terminal are where they are. A start moved to another machine (that one, or one
+// picked in the machine menu) finds its repo there by the same rule (`sameRepo`).
 
 import { shortOf } from './devices';
 import { repoKey } from './quick';
@@ -194,4 +195,19 @@ export function calmerMachine(
   const perCpu = (c: Calmer) => c.load.perCpu ?? 0.5;
   found.sort((a, b) => perCpu(a) - perCpu(b));
   return found[0] ?? null;
+}
+
+/** The quick panel's pick once you move its start to another machine (`onto`, null for this one),
+ *  as a repo's key after `repoPrefix`: the repo of `shown`, the worktree it was going to start in,
+ *  as that machine has it (`sameRepo`), in the same project before another. For Codealong's own
+ *  source only a worktree that is Codealong's counts, a fork of it too. Null, for that machine's own
+ *  default, from a chat or nothing, or a repo it hasn't got: Improve Codealong then starts nowhere,
+ *  as it would here without the source. `here` are this machine's worktrees and `there` your other
+ *  machines' (each id `@<short>:…`). */
+export function repoOnMachine(shown: Lane | null, onto: string | null, here: readonly Lane[], there: readonly Lane[], repoPrefix: string): string | null {
+  if (!shown || shown.startsChats) return null;
+  const lanes = (onto ? there.filter((l) => shortOf(l.id) === onto) : here).filter((l) => !l.startsChats && (!shown.codealong || l.codealong));
+  const same = lanes.filter((l) => sameRepo(l, shown));
+  const to = same.find((l) => l.project === shown.project) ?? same[0] ?? (shown.codealong ? lanes[0] : undefined);
+  return to ? `${repoPrefix}${repoKey(to)}` : null;
 }
