@@ -1,0 +1,188 @@
+"""Exercise the shared source folder without building or touching the real target."""
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+folder = runpy.run_path(str(HERE / 'cargo-folder.py'))
+
+
+class Mirror(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(tmp.name)
+        self.home = Path('mirror')
+        self.home.mkdir()
+        self.package = Path('src-tauri')
+        self.package.mkdir()
+        (self.package / 'build.rs').write_bytes(b'build')
+        Path('.gitignore').write_text('dist/\n*.log\n')
+        subprocess.run(['git', 'init', '-q'], check=True)
+        subprocess.run(['git', 'add', '.gitignore', 'src-tauri'], check=True)
+
+    def test_only_changed_bytes_get_new_times(self):
+        p = self.package / 'build.rs'
+        p.write_bytes(b'staged')
+        subprocess.run(['git', 'add', str(p)], check=True)
+        p.write_bytes(b'actual')
+        q = self.package / 'untracked.rs'
+        q.write_bytes(b'new')
+        q.chmod(0o755)
+        (self.package / 'ignored.log').touch()
+        Path('dist').mkdir()
+        Path('dist/index.html').write_bytes(b'ui')
+        tree = folder['sync'](self.home)
+        self.assertEqual((tree / p).read_bytes(), b'actual')
+        self.assertFalse((tree / self.package / 'ignored.log').exists())
+        self.assertEqual((tree / 'dist/index.html').read_bytes(), b'ui')
+        self.assertTrue((tree / q).stat().st_mode & 0o111)
+        os.utime(tree / p, (1, 1))
+        folder['sync'](self.home)
+        self.assertEqual((tree / p).stat().st_mtime, 1)
+        p.write_bytes(b'older')
+        os.utime(p, (1, 1))
+        q.unlink()
+        folder['sync'](self.home)
+        self.assertEqual((tree / p).read_bytes(), b'older')
+        self.assertGreater((tree / p).stat().st_mtime, 1)
+        self.assertFalse((tree / q).exists())
+
+    def test_partial_sync_is_reconciled_and_links_are_rejected(self):
+        tree = folder['sync'](self.home)
+        (self.home / 'syncing').touch()
+        (tree / 'stray').write_text('partial')
+        (tree / self.package / 'build.rs').write_bytes(b'partial')
+        folder['sync'](self.home)
+        self.assertEqual(folder['existing'](tree), folder['scan']())
+        (self.package / 'link').symlink_to('build.rs')
+        with self.assertRaises(SystemExit):
+            folder['sync'](self.home)
+
+    def test_another_build_cannot_supply_the_copy(self):
+        exe = Path('test-exe')
+        exe.write_bytes(b'expected')
+        (self.home / 'test-exe').write_text(folder['digest'](exe))
+        exe.write_bytes(b'another checkout')
+        Path('run').mkdir()
+        with patch.dict(os.environ, CODEALONG_STAGE='run', CODEALONG_RECEIPTS=str(self.home)):
+            with self.assertRaisesRegex(SystemExit, 'replaced'):
+                folder['stage']([str(exe)])
+        self.assertFalse(Path('run/tests').exists())
+
+    def test_an_active_owner_keeps_its_copies_and_abandoned_copies_go(self):
+        runs = self.home / 'runs'
+        active = runs / 'run-one'
+        active.mkdir(parents=True)
+        (active / 'test').write_bytes(b'private')
+        dead = runs / 'run-two'
+        dead.mkdir()
+        (dead / 'test').write_bytes(b'obsolete')
+        other = runs / 'unrelated'
+        other.mkdir()
+        with folder['own'](active):
+            folder['sweep'](runs)
+            self.assertTrue((active / 'test').exists())
+            self.assertFalse(dead.exists())
+        folder['sweep'](runs)
+        self.assertFalse(active.exists())
+        self.assertTrue(other.exists())
+
+    def test_unsupported_options_explain_the_alternative_and_test_flags_pass_through(self):
+        for arg in ['--profile=dev', '--profile', '--target', '--target-dir=here', '--doc',
+                    '-rv', '-j2', '--manifest-path', '--config', '-melsewhere']:
+            with self.subTest(arg=arg), self.assertRaisesRegex(SystemExit, 'cd src-tauri && cargo'):
+                folder['check_args'](['test', arg])
+        for arg in ['--release', '-r']:
+            with self.assertRaisesRegex(SystemExit, 'scripts/relaunch.sh'):
+                folder['check_args'](['build', arg])
+        self.assertFalse(folder['check_args'](['test', '--lib', '-p', 'codealong-sys', 'filter',
+                                              '--', '--no-fail-fast', '--exact', '--doc']))
+        self.assertTrue(folder['check_args'](['test', '--locked', '--no-fail-fast', '--', '--nocapture']))
+
+    def test_configured_wrappers_and_runners_get_plain_cargo_in_the_caller(self):
+        # Exercise the actual exec, including argument boundaries. No cargo or rustc needed.
+        tmp = Path.cwd()
+        cargo = tmp / 'cargo'
+        cargo.write_text('#!/bin/sh\npwd\nprintf "%s\\n" "$@"\n')
+        cargo.chmod(0o755)
+        config = tmp / 'user'
+        config.mkdir()
+        env = dict(PATH=str(tmp) + os.pathsep + os.environ['PATH'], CARGO_HOME=str(config),
+                   CARGO_TARGET_DIR=str(tmp / 'target'))
+        for key, value in [('RUSTC_WRAPPER', 'sccache'), ('CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER', 'a'),
+                           ('CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER', 'runner'),
+                           ('user/config.toml', '[build]\nrustc-wrapper = "sccache"'),
+                           ('user/config', '[target."cfg(unix)"]\nrunner = ["a", "b"]'),
+                           ('src-tauri/.cargo/config.toml', 'target.x86_64-apple-darwin.runner = "a"')]:
+            with self.subTest(key=key):
+                run_env = env.copy()
+                if '/' in key:
+                    Path(key).parent.mkdir(exist_ok=True)
+                    Path(key).write_text(value)
+                else:
+                    run_env[key] = value
+                result = subprocess.run([sys.executable, '-I', str(HERE / 'cargo-folder.py'),
+                                         'test', '--lib', '--', 'two words'], env=run_env,
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('Using plain cargo', result.stderr)
+                self.assertEqual(result.stdout.splitlines(), [str(tmp / 'src-tauri'), 'test', '--lib', '--', 'two words'])
+                self.assertFalse((tmp / 'target/.cargo-debug').exists())
+                if '/' in key:
+                    Path(key).unlink()
+
+    def test_the_private_test_gets_its_caller_and_original_arguments(self):
+        tree = self.home.resolve() / 'tree'
+        run = self.home.resolve() / 'run'
+        run.mkdir()
+        package = Path('src-tauri/crates/sys')
+        package.mkdir(parents=True)
+        (tree / package).mkdir(parents=True)
+        exe = self.home.resolve() / 'exe'
+        exe.write_text('#!/bin/sh\npwd > result\nprintf "%s\\n" "$CARGO_MANIFEST_DIR" "$CARGO_MANIFEST_PATH" "$CARGO_PKG_NAME" "$@" >> result\n')
+        exe.chmod(0o755)
+        receipts = self.home.resolve() / 'receipts'
+        receipts.mkdir()
+        (receipts / exe.name).write_text(folder['digest'](exe))
+        caller = Path.cwd()
+        run_tests = runpy.run_path(str(HERE / 'cargo-folder.py'))['tests']
+        os.chdir(tree / package)
+        with patch.dict(os.environ, CODEALONG_CHECKOUT=str(tree), CODEALONG_STAGE=str(run),
+                        CODEALONG_RECEIPTS=str(receipts), CARGO_PKG_NAME='codealong-sys',
+                        CARGO_MANIFEST_DIR=str(Path.cwd()), CARGO_REGISTRIES_EXAMPLE_TOKEN='private-token'):
+            runpy.run_path(str(HERE / 'cargo-folder.py'))['stage']([str(exe), 'two words', '--exact'])
+        os.chdir(caller)
+        self.assertNotIn('private-token', (run / 'tests').read_text())
+        exe.write_text('#!/bin/sh\nexit 1\n')
+        with folder['own'](run) as owner:
+            self.assertEqual(run_tests(run, False, owner), 0)
+        expected = str(caller / package)
+        self.assertEqual((package / 'result').read_text().splitlines(),
+                         [expected, expected, expected + '/Cargo.toml', 'codealong-sys', 'two words', '--exact'])
+        self.assertFalse((tree / package / 'result').exists())
+
+    def test_external_inputs_are_mirrored(self):
+        os.chdir(REPO)
+        names = set(folder['scan']())
+        for p in names:
+            if p.suffix == '.rs':
+                for path in re.findall(r'(?:\binclude(?:_str|_bytes)?\s*!\s*\(|#\s*\[\s*path\s*=)\s*"([^"]+)"', p.read_text()):
+                    self.assertIn((p.parent / path).resolve().relative_to(REPO), names, str(p))
+        for config in self.package.glob('tauri*.conf.json'):
+            for path in json.loads(config.read_bytes()).get('bundle', {}).get('resources', {}):
+                src = (self.package / path).resolve().relative_to(REPO)
+                self.assertTrue(any(p == src or src in p.parents for p in names), path)
+
+
+if __name__ == '__main__':
+    unittest.main()
