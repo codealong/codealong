@@ -1181,11 +1181,12 @@ describe('the engine', { timeout: 300_000 }, () => {
 
   it('keeps the model from naming feature modules, whose wire types go down into codealong-model', () => {
     // Nearly every module uses `model`, so a Board that named types of the feature modules (todos,
-    // schedules, bots…) made it depend on all of them. Their plain wire types are in
-    // codealong-model (src-tauri/crates/model), a module an area, the engine's module re-exporting
-    // them where they were, and a new one goes there too. A name lib.rs re-exports from a crate
-    // below the engine (`pub use codealong_…`) is below already, and the core layers are the rule
-    // above's.
+    // schedules, bots…) made it depend on all of them. Board is codealong-model's now
+    // (src-tauri/crates/model/src/board.rs), which can't name the engine's modules at all, with
+    // their wire types beside it, a module an area, which the engine's modules re-export where
+    // they were. This keeps the engine's model.rs, which re-exports Board, from growing one that
+    // does. A name lib.rs re-exports from a crate below the engine (`pub use codealong_…`) is
+    // below already, and the core layers are the rule above's.
     const below = new Set<string>();
     for (const [, rest] of code(engineFiles['src-tauri/crates/engine/src/lib.rs']).matchAll(/\bpub use codealong_\w+([^;]*);/g)) {
       for (const entry of /\{([^}]*)\}/.exec(rest)?.[1].split(',') ?? [rest]) {

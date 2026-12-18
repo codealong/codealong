@@ -28,7 +28,7 @@ const FILES: [(&str, &str); 7] = [
     ("peer/src/bots.rs", include_str!("../peer/src/bots.rs")),
     ("peer/src/side.rs", include_str!("../peer/src/side.rs")),
     ("crates/model/src/core.rs", include_str!("../crates/model/src/core.rs")),
-    ("crates/engine/src/model.rs", include_str!("../crates/engine/src/model.rs")),
+    ("crates/model/src/board.rs", include_str!("../crates/model/src/board.rs")),
 ];
 
 /// Generated TypeScript definitions for every Rust wire type and its transitive dependencies.
