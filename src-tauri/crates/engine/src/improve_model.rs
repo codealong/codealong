@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::model::Board;
+pub use codealong_model::improve_model::{Improve, Source};
 
 /// The app's identifier in `src-tauri/tauri.conf.json`. The dev build's (`….dev`) is in
 /// `tauri.dev.conf.json`, laid over this file from the same checkout, so this one is in every
@@ -30,43 +31,6 @@ pub fn is_source(root: &Path) -> bool {
 
 fn is_source_conf(text: &str) -> bool {
     serde_json::from_str::<Value>(text).ok().and_then(|v| v.get("identifier")?.as_str().map(|id| id == IDENTIFIER)).unwrap_or(false)
-}
-
-/// Where a session that improves Codealong goes, on the board.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct Improve {
-    /// The project Codealong's source is in, when it's in one of yours.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project: Option<String>,
-    /// The worktree the session starts in: the source's main checkout, or another of its
-    /// worktrees when the main checkout isn't on the board.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lane_id: Option<String>,
-    /// Codealong's source, found in a folder Codealong searches but in none of your projects: a
-    /// project can be made for it. None when the source is in a project, or isn't on this Mac.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<Source>,
-    /// This app is the Codealong people install (a release, `updates::enabled`), not a build of
-    /// the source: a change made to the source never shows in it, so the panel suggests setting
-    /// up Codealong Dev first, which an agent can do (agentTasks.ts `devSetupTask`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub installed: bool,
-}
-
-/// A checkout of Codealong's source in none of your projects.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(rename = "ImproveSource"))]
-#[serde(rename_all = "camelCase")]
-pub struct Source {
-    /// Its main checkout's folder.
-    pub root: String,
-    /// `github.com/owner/name`, as `[[projects]] repos` name repos, when it has a remote; a
-    /// project for a checkout with none lists its folder instead.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repo: Option<String>,
 }
 
 /// Marks the lanes that are worktrees of Codealong's source: `checkout_of` is each lane's main

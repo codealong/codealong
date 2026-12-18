@@ -56,6 +56,7 @@ use crate::ear::{self, Calendar, Meeting};
 use crate::engine::Handle;
 use crate::listen::{self, Listening, Role};
 use crate::{config, store, util};
+pub use codealong_model::meetings::Offer;
 
 /// How far into a meeting its offer stays; how long before it starts is `[voice] meeting_lead`.
 const LATE_MS: i64 = 10 * 60 * 1000;
@@ -111,19 +112,6 @@ const SHOWS_STARTED_WITHIN: Duration = Duration::from_secs(90);
 
 /// How long an answer to an offer is remembered: past any meeting's being on offer.
 const ANSWERS_KEPT_MS: i64 = 2 * AHEAD_MS;
-
-/// The meeting on offer, as the windows show it.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(rename = "MeetingOffer"))]
-#[serde(rename_all = "camelCase")]
-pub struct Offer {
-    #[serde(flatten)]
-    pub meeting: Meeting,
-    /// You took it, and its session is being started: nothing's hearing yet.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub taking: bool,
-}
 
 /// Where the calendar stands, for Settings and `codealong listen status`: whether it's read at
 /// all, whether Codealong may, the accounts it has calendars from, and how many meetings are
