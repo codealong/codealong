@@ -882,6 +882,33 @@ function fromBelow(module: string): Set<string> {
   return names;
 }
 
+/** What harness.rs re-exports from harness/acp.rs (`pub use acp::…`): acp's own, which goes down
+ *  with it, so `crate::harness::Acp` names acp's trait rather than the engine above it. */
+function acpsInHarness(): Set<string> {
+  const text = code(engineFiles['src-tauri/crates/engine/src/harness.rs'] ?? '');
+  return new Set([...text.matchAll(/\bpub use acp::(?:\{([^}]*)\}|(\w+))\s*;/g)].flatMap((m) => (m[1] ?? m[2]).split(',').map((s) => s.trim()).filter(Boolean)));
+}
+
+/** What's wrong with where acp's slot is filled (acp/slot.rs `fill_acp_slot!`) among `files`, each
+ *  by its name from the repo's root, `tests` the ones only tests build: a filling outside tests
+ *  other than the engine's one, and a file but slot.rs whose code names the function it defines. */
+function slotFillings(files: Record<string, string>, tests: Set<string>): string[] {
+  const slot = 'src-tauri/crates/engine/src/acp/slot.rs';
+  const acp = /^src-tauri\/crates\/engine\/src\/(?:acp(?:\.rs$|\/)|harness\/acp\.rs$)/;
+  const said: string[] = [];
+  const filled: string[] = [];
+  for (const [file, text] of Object.entries(files)) {
+    if (file !== slot && /\bcodealong_acp_engine_slot\b/.test(rustRead(text, false))) said.push(`${file} names codealong_acp_engine_slot, which only acp/slot.rs does: the engine defines it with fill_acp_slot!.`);
+    if (tests.has(file)) continue;
+    for (const _ of rustRead(untested(text), false).matchAll(/\bfill_acp_slot\s*!/g)) filled.push(file);
+  }
+  const elsewhere = 'A stand-in goes inside a #[cfg(test)] module, never behind a feature, where the linker would take either definition without a word (acp/slot.rs).';
+  if (!filled.length) said.push(`Nothing fills acp's slot outside tests: the engine does, once, with fill_acp_slot! (acp_answers.rs).`);
+  else if (filled.length > 1) said.push(`acp's slot is filled ${filled.length} times outside tests (${filled.join(', ')}): once, in the engine. ${elsewhere}`);
+  else if (!filled[0].startsWith('src-tauri/crates/engine/src/') || acp.test(filled[0])) said.push(`${filled[0]} fills acp's slot: the engine does, outside acp. ${elsewhere}`);
+  return said;
+}
+
 const within = (...homes: string[]) => (file: string) => homes.some((h) => (h.endsWith('/') ? file.startsWith(h) : file === h));
 
 // The parsing is the slow part on a busy Mac; this is against a hang, not a limit on a run.
@@ -1014,6 +1041,24 @@ describe('what the rules are read from', { timeout: 300_000 }, () => {
     expect([...fromBelow('glance')].sort()).toEqual(expect.arrayContaining(['About', 'Glance', 'from_codealong', 'header']));
     expect(fromBelow('glance').has('by_codealong')).toBe(false);
     expect(fromBelow('send').has('Sender') && fromBelow('send').has('sent') && !fromBelow('send').has('by_codealong')).toBe(true);
+    // What harness.rs re-exports from acp's own harness/acp.rs, and not what it has of its own.
+    expect(acpsInHarness().has('Acp') && !acpsInHarness().has('Adapter') && !acpsInHarness().has('caps')).toBe(true);
+  });
+
+  it('is where acp’s slot is filled: once outside tests, in the engine, and nowhere by hand', () => {
+    const engine = 'src-tauri/crates/engine/src/acp_answers.rs';
+    const fills = 'struct A;\ncrate::fill_acp_slot!(A);\n';
+    const none = new Set<string>();
+    expect(slotFillings({ [engine]: fills }, none)).toEqual([]);
+    // A stand-in in a crate's own tests, or in a file only tests build, is the tests'.
+    const standIn = 'fn f() {}\n#[cfg(test)]\nmod tests {\n    crate::fill_acp_slot!(StandIn);\n}\n';
+    expect(slotFillings({ [engine]: fills, 'src-tauri/crates/acp/src/queue.rs': standIn, 'src-tauri/crates/acp/src/stand_in.rs': fills }, new Set(['src-tauri/crates/acp/src/stand_in.rs']))).toEqual([]);
+    // None (a comment or a string isn't one), a second (behind a feature it's outside tests), one in
+    // acp, and the function written by hand.
+    expect(slotFillings({ [engine]: '// crate::fill_acp_slot!(A);\nlet s = "fill_acp_slot!(A)";\n' }, none)).toHaveLength(1);
+    expect(slotFillings({ [engine]: fills, 'src-tauri/crates/acp/src/lib.rs': '#[cfg(feature = "in-tests")]\nmod stand_in {\n    crate::fill_acp_slot!(StandIn);\n}\n' }, none)).toHaveLength(1);
+    expect(slotFillings({ 'src-tauri/crates/engine/src/acp/queue.rs': fills }, none)).toHaveLength(1);
+    expect(slotFillings({ [engine]: fills, 'src-tauri/crates/engine/src/serve.rs': "#[unsafe(no_mangle)]\nfn codealong_acp_engine_slot() -> &'static dyn Above { &A }\n" }, none)).toHaveLength(1);
   });
 
   it('measures cognitive complexity accurately: flat matches stay low, nested branches compound', () => {
@@ -1323,8 +1368,10 @@ describe('the engine', { timeout: 300_000 }, () => {
     // ask of the harnesses and of a message's reader through a way the engine hands it. This counts
     // what's left, in acp's code and in its tests apart, module by module, and keeps a new one from
     // coming. A name a module only re-exports from a crate below (`pub use codealong_…`) is named
-    // where it is, below: `crate::glance::About` is codealong-peer's.
+    // where it is, below: `crate::glance::About` is codealong-peer's. What acp asks the harnesses'
+    // adapters it asks through acp/slot.rs, in `harness::Acp` (harness/acp.rs, acp's own) and plain data.
     const below = new Set([...belowTheEngine(), 'model', 'acp']);
+    const acps = acpsInHarness();
     const engineModule = (m: string) => [`${m}.rs`, `${m}/mod.rs`].some((f) => `src-tauri/crates/engine/src/${f}` in engineFiles);
     const reexported = new Map<string, Set<string>>();
     const tally = (src: string) => {
@@ -1333,6 +1380,7 @@ describe('the engine', { timeout: 300_000 }, () => {
         if (below.has(m) || !engineModule(m)) continue;
         if (!reexported.has(m)) reexported.set(m, fromBelow(m));
         if (item && reexported.get(m)?.has(item)) continue;
+        if (m === 'harness' && item && acps.has(item)) continue;
         counts[`acp -> ${m}`] = (counts[`acp -> ${m}`] ?? 0) + 1;
       }
       return counts;
@@ -1347,9 +1395,7 @@ describe('the engine', { timeout: 300_000 }, () => {
     }
     const allowed: Record<string, number> = {
       'acp -> autoreview': 3,
-      'acp -> bots': 1,
       'acp -> glance': 4,
-      'acp -> harness': 18,
       'acp -> send': 1,
     };
     const allowedInTests: Record<string, number> = {
@@ -1373,6 +1419,14 @@ describe('the engine', { timeout: 300_000 }, () => {
     };
     expect(drift(found, allowed, 'acp names only what’s below it: take data down into codealong-core, move delivery up into the engine, or ask through what the engine hands acp, rather than naming an engine module.')).toEqual([]);
     expect(drift(inTests, allowedInTests, 'acp’s tests name only what’s below it: a test that needs the engine around acp goes beside the engine module it composes with.')).toEqual([]);
+  });
+
+  it('fills acp’s slot once, in the engine', () => {
+    // acp asks the engine through a function the engine defines (acp/slot.rs). The linker fails
+    // a binary that can reach it without one, but takes either of two without a word, so this
+    // holds it to one definition outside tests, the engine's, and its name to slot.rs.
+    const files = Object.fromEntries(Object.entries(rust).map(([path, text]) => [named(path), text]));
+    expect(slotFillings(files, new Set([...tests].map(named)))).toEqual([]);
   });
 });
 

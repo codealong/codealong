@@ -369,7 +369,7 @@ pub(super) fn can_set_model(options: &Value, model: &str) -> bool {
 /// separate effort picker (like Antigravity's `gemini-4-neon-high`).
 pub(super) fn active_model(options: &Value, harness: Harness) -> Option<String> {
     let model = current_option(options, "model")?;
-    if crate::harness::adapter(harness).efforts().is_empty() {
+    if !super::slot::above().picks_effort(harness) {
         let effort = current_option(options, "thought_level").filter(|e| e != "default");
         Some(match effort {
             Some(e) if !model.ends_with(&format!("-{e}")) => format!("{model}-{e}"),
@@ -1758,11 +1758,10 @@ pub(super) fn offered_option(options: &Value, category: &str, value: &str) -> Op
 /// know it, and with its id for a switch.
 pub(super) fn modes_offered(options: &Value, harness: Harness) -> Vec<SessionMode> {
     let Some(o) = options.as_array().and_then(|os| os.iter().find(|o| o.get("category").and_then(Value::as_str) == Some("mode"))) else { return Vec::new() };
-    let adapter = crate::harness::adapter(harness);
     let said = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     select_options(o).into_iter().filter_map(|v| {
         let id = v.get("value")?.as_str()?;
-        let named = adapter.mode(id).unwrap_or_else(|| SessionMode::new(ModeKind::Other, &said(v, "name"), &said(v, "description")));
+        let named = super::slot::above().mode(harness, id).unwrap_or_else(|| SessionMode::new(ModeKind::Other, &said(v, "name"), &said(v, "description")));
         Some(named.with_id(id))
     }).collect()
 }
@@ -1788,7 +1787,7 @@ pub(super) fn overlay(h: &super::Hosted, s: &mut crate::model::Session) {
     if let Some(m) = h.pending_model.as_deref().or(h.inherited_switch.0.as_deref()).map(str::to_string).or_else(|| active_model(&h.options, s.harness)) {
         s.model = Some(m);
     }
-    if !crate::harness::adapter(s.harness).efforts().is_empty() {
+    if super::slot::above().picks_effort(s.harness) {
         let effort = h
             .pending_effort
             .as_deref()

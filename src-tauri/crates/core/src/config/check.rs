@@ -8,6 +8,12 @@ use super::{AccountCfg, Config, HarnessCfg, ProjectCfg, QueueCfg, ALWAYS_WAITS, 
 
 pub const HARNESSES: [&str; 6] = ["claude", "codex", "opencode", "antigravity", "cursor", "aside"];
 
+/// The harness config.toml names `name` (`claude`, `codex`…); None for a name Codealong doesn't
+/// know, which `check_accounts` keeps out of a saved file.
+pub fn harness_named(name: &str) -> Option<crate::model::Harness> {
+    HARNESSES.contains(&name).then(|| crate::model::Harness::from_config(name))
+}
+
 /// A model name safe to type into the shell inside single quotes: letters, digits and `-._:[]`.
 /// The quotes matter: zsh would read `fable[1m]` as a file pattern.
 pub fn valid_model(m: &str) -> bool {

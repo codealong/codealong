@@ -1519,7 +1519,7 @@ pub(in crate::acp) fn on_close_finished(key: &str) {
 fn default_account_lookup(key: &str, acct: &str) -> anyhow::Result<crate::config::AccountCfg> {
     let harness = crate::acp::release::harness_of(key).ok_or_else(|| anyhow::anyhow!("unknown harness for `{key}`"))?;
     let cfg = crate::config::current()?;
-    crate::harness::accounts_of(&cfg, harness)
+    crate::acp::slot::above().accounts_of(&cfg, harness)
         .into_iter()
         .find(|a| a.name == acct)
         .ok_or_else(|| anyhow::anyhow!("account `{acct}` is not configured"))

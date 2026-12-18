@@ -62,7 +62,7 @@ fn send_close(ag: &Agent, id: &str) -> Result<()> {
 
 /// The harness named at the front of a session key (`<harness>:<account>:<id>`).
 pub(super) fn harness_of(key: &str) -> Option<Harness> {
-    key.split(':').next().and_then(crate::harness::named).map(|a| a.harness())
+    key.split(':').next().and_then(crate::config::harness_named)
 }
 
 /// Whether the hosted session `key` currently has a live, loaded, writable adapter process (rather
@@ -103,7 +103,7 @@ pub fn send_live_if(
 /// Whether a session `harness`'s ACP adapter picked up still holds its on-disk lock after
 /// `session/close` (`Acp::holds_lock_after_close`).
 fn holds_lock_after_close(harness: Harness) -> bool {
-    crate::harness::adapter(harness).acp().is_some_and(|a| a.holds_lock_after_close())
+    super::slot::above().acp(harness).is_some_and(|a| a.holds_lock_after_close())
 }
 
 pub fn can_close(key: &str, harness: Harness) -> bool {

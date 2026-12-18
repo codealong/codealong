@@ -26,7 +26,7 @@ use crate::model::Harness;
 /// again as this build opens them.
 pub(super) fn told_for(harness: Option<Harness>) -> Value {
     let caps = client_capabilities();
-    match harness.and_then(|h| crate::harness::adapter(h).acp().and_then(|a| a.session_meta())) {
+    match harness.and_then(|h| super::slot::above().acp(h).and_then(|a| a.session_meta())) {
         Some(sessions) => serde_json::json!({ "clientCapabilities": caps, "sessions": sessions }),
         None => caps,
     }
@@ -35,7 +35,7 @@ pub(super) fn told_for(harness: Option<Harness>) -> Value {
 /// `params` for a session `ag` opens, with the `_meta` its harness opens every session with
 /// (`Acp::session_meta`).
 pub(super) fn with_session_meta(ag: &Agent, mut params: Value) -> Value {
-    if let Some(meta) = ag.who.as_ref().and_then(|(h, _)| crate::harness::adapter(*h).acp().and_then(|a| a.session_meta())) {
+    if let Some(meta) = ag.who.as_ref().and_then(|(h, _)| super::slot::above().acp(*h).and_then(|a| a.session_meta())) {
         add_meta(&mut params, meta);
     }
     params
@@ -56,7 +56,7 @@ pub(super) fn add_meta(params: &mut Value, more: Value) {
 /// or `(answer, None)` when already in mode, not offered, or superseded by a newer mode switch.
 pub(super) fn start_mode_for(ag: &Agent, key: &str, id: &str, mut answer: Value, gate: &SwitchGate<'_>) -> Result<(Value, Option<u64>)> {
     let Some((harness, home)) = &ag.who else { return Ok((answer, None)) };
-    let Some(mode) = crate::harness::adapter(*harness).acp().and_then(|a| a.start_mode(home)) else { return Ok((answer, None)) };
+    let Some(mode) = super::slot::above().acp(*harness).and_then(|a| a.start_mode(home)) else { return Ok((answer, None)) };
     let options = answer.get("configOptions").cloned().unwrap_or(Value::Null);
     if current_option(&options, "mode").as_deref() == Some(mode.as_str()) {
         return Ok((answer, None));
@@ -127,7 +127,7 @@ pub(super) fn picked_up(ag: &Agent, key: &str, id: &str, answer: Value, gate: &S
 /// harness's agent picks every session up on a default of its own (`Acp::resumed_model`).
 fn resumed_model(ag: &Agent, id: &str) -> Option<String> {
     let (harness, home) = ag.who.as_ref()?;
-    crate::harness::adapter(*harness).acp()?.resumed_model(home, id)
+    super::slot::above().acp(*harness)?.resumed_model(home, id)
 }
 
 /// Puts session `key` (`id`) back on `model` where the options its agent picked it up with say

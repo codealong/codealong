@@ -1865,7 +1865,7 @@ pub fn legacy_claude_lists(accounts: &[AccountCfg]) -> (Vec<codealong_peer::api:
 /// The adapter for a harness as config.toml names it (`claude`, `codex`…); None for a name
 /// Codealong doesn't know, which `config::check_accounts` keeps out of a saved file.
 pub fn named(name: &str) -> Option<&'static dyn Adapter> {
-    crate::config::HARNESSES.contains(&name).then(|| adapter(Harness::from_config(name)))
+    crate::config::harness_named(name).map(adapter)
 }
 
 /// The adapter for an account's harness (`named`).

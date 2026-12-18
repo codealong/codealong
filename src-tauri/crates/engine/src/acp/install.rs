@@ -71,8 +71,8 @@ pub fn adapter_command(a: &AccountCfg) -> std::result::Result<(String, Vec<(Stri
     if let Some(cmd) = a.acp.as_deref().filter(|c| !c.trim().is_empty()) {
         return Ok((cmd.to_string(), Vec::new()));
     }
-    let adapter = crate::harness::of(a).ok_or_else(|| format!("{} has no Agent Client Protocol adapter.", a.harness))?;
-    adapter.acp().ok_or_else(|| format!("{} has no Agent Client Protocol adapter.", adapter.harness().word()))?.launch(a)
+    let harness = config::harness_named(&a.harness).ok_or_else(|| format!("{} has no Agent Client Protocol adapter.", a.harness))?;
+    super::slot::above().acp(harness).ok_or_else(|| format!("{} has no Agent Client Protocol adapter.", harness.word()))?.launch(a)
 }
 
 /// An adapter package's program, quoted for the shell, or what to run to install it.
@@ -137,7 +137,7 @@ pub(super) fn installed_package_stamp(dir: &Path) -> String {
 /// not: it has no `acp` of its own, its harness offers Codealong as a place, and the command
 /// it would run is one `install_dir` holds, or can't be made until it does.
 pub(super) fn runs_a_package(a: &AccountCfg) -> bool {
-    let offers = crate::harness::of(a).and_then(|h| h.places(a, &crate::util::home()).ok()).is_some_and(|ps| ps.contains(&crate::start::Place::Codealong));
+    let offers = super::slot::above().places(a, &crate::util::home()).is_some_and(|ps| ps.contains(&crate::start::Place::Codealong));
     let dir = install_dir().to_string_lossy().into_owned();
     a.acp.is_none() && offers && adapter_command(a).map_or(true, |(command, _)| command.contains(&dir))
 }

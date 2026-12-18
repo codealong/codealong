@@ -39,6 +39,7 @@ mod options;
 mod permissions;
 mod queue;
 mod release;
+pub(crate) mod slot;
 mod remember;
 mod start_mode;
 mod steer;
@@ -1361,7 +1362,7 @@ fn load_with_meta(ag: &Agent, key: &str, id: &str, cwd: &str, asked_model: Optio
         (Arc::clone(&h.config_owner.0), h.config_owner.0.next_write_seq(), h.config_owner.0.mode_gen())
     });
     let _loading = Loading::new(key);
-    let params = session_params(ag, Path::new(cwd), Some(id), crate::bots::tools::tools_for(key).as_ref());
+    let params = session_params(ag, Path::new(cwd), Some(id), slot::above().bot_tools(key).as_ref());
     let missing_cwd = |e: anyhow::Error| {
         let missing = std::fs::metadata(cwd).map_or_else(|err| is_missing_dir_err(&err), |m| !m.is_dir());
         if missing && e.to_string().contains("cwd") {
@@ -1983,7 +1984,7 @@ fn apply_hosted_overlay(s: &mut Session, h: &Hosted, alive: bool, clear_adapter_
             s,
             crate::board::HostedStatus {
                 permission: h.permissions.first().map(|p| (p.asked_at, p.label.as_str())),
-                asks_aside: crate::harness::adapter(s.harness).asks_aside(),
+                asks_aside: slot::above().asks_aside(s.harness),
                 running: h.running,
                 since: h.since,
                 tool: h.tool.as_deref(),
