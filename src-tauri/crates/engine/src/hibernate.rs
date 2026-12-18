@@ -325,7 +325,7 @@ fn stop_job(engine: &Handle, board: &Board, archived: &crate::archived::Archived
     let cfg = crate::config::current().map_err(crate::util::words)?;
     let (board, archived) = engine.snapshot();
     let (s, account) = crate::harness::find_with(&board, &archived, &cfg, &c.key).map_err(crate::util::words)?;
-    crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account: &account }, s).map_err(crate::util::words)?;
+    crate::harness::adapter(s.harness).stop(&crate::harness::Ctx::of(&account), s).map_err(crate::util::words)?;
     Ok("its job stopped")
 }
 

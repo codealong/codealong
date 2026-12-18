@@ -1713,7 +1713,7 @@ mod tests {
         let key = key_of(Harness::Codex, &acct.name, id);
         let s = crate::model::Session { hosted: true, live: true, ..crate::model::Session::new(Harness::Codex, &acct.name, id) };
         let adapter = crate::harness::adapter(Harness::Codex);
-        let ctx = crate::harness::Ctx { account: &acct };
+        let ctx = crate::harness::Ctx::of(&acct);
         let asked = || adapter.asked_aside_checked(&ctx, &s).unwrap().map(|p| p.id);
         let reply = || adapter.aside_reply(&ctx, &s, "aside-call_1", Some(&json!({ "Which version?": "Table only" }))).unwrap();
         let turn = |running: bool, since: i64| {

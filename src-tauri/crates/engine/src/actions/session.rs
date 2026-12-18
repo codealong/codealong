@@ -128,7 +128,7 @@ pub(super) fn cancel(engine: &Handle, c: &Call) -> Result<Value, String> {
     if !harness::turn_running(s) {
         return Err("Its turn has already ended.".into());
     }
-    stops::noted(Stop::Stop, key, &s.title, &who, || harness::adapter(s.harness).interrupt(&harness::Ctx { account: &account }, s)).map(Value::String).map_err(words)
+    stops::noted(Stop::Stop, key, &s.title, &who, || harness::adapter(s.harness).interrupt(&harness::Ctx::of(&account), s)).map(Value::String).map_err(words)
 }
 
 /// Sends a message its harness or Codealong holds until the turn ends into the turn it's taking
@@ -156,7 +156,7 @@ pub(super) fn steer(engine: &Handle, c: &Call) -> Result<Value, String> {
         if !harness::turn_running(s) {
             return Err("Its turn has already ended, so it takes what's held next.".into());
         }
-        let steer = || adapter.steer_queued(&harness::Ctx { account: &account }, s, &p.id);
+        let steer = || adapter.steer_queued(&harness::Ctx::of(&account), s, &p.id);
         let said = if adapter.steer_queued_stops() { stops::noted(Stop::SendNow, &s.key, &s.title, &stops::who(&board, c.from), steer) } else { steer() };
         let msg = said.map_err(words)?;
         if let Some(bot) = s.bot.as_ref().filter(|b| b.current) {
@@ -179,7 +179,7 @@ pub(super) fn unqueue(engine: &Handle, c: &Call) -> Result<Value, String> {
         }
         let (cfg, board) = (cfg()?, engine.board());
         let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
-        let removed = harness::adapter(s.harness).remove_queued(&harness::Ctx { account: &account }, s, &p.id).map_err(words)?;
+        let removed = harness::adapter(s.harness).remove_queued(&harness::Ctx::of(&account), s, &p.id).map_err(words)?;
         if let Some(bot) = s.bot.as_ref().filter(|b| b.current) {
             crate::bots::voice::drop_queued_in(&crate::config::support_dir(), &bot.id, key, &p.id, &removed.requeued);
         }
@@ -202,7 +202,7 @@ pub(super) fn with_task<T>(engine: &Handle, key: &str, id: &str, act: impl FnOnc
     let (cfg, board) = (cfg()?, engine.board());
     let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
     let task = s.tasks.iter().find(|t| t.id == id).ok_or("That command isn't on the session's list any more.")?;
-    act(harness::adapter(s.harness), &harness::Ctx { account: &account }, s, task).map_err(words)
+    act(harness::adapter(s.harness), &harness::Ctx::of(&account), s, task).map_err(words)
 }
 
 /// The last of what a command a session left running in the background printed

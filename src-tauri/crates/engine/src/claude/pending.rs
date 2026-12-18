@@ -633,7 +633,7 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&cwd).unwrap();
         let acct = test_account(&home);
-        let ctx = crate::harness::Ctx { account: &acct };
+        let ctx = crate::harness::Ctx::of(&acct);
         let mut s = Session::new(Harness::Claude, "claude-work2", "s1");
         s.cwd = cwd.to_string_lossy().into_owned();
         let hold = WaitingHold::Transcript(Held { id: "u1".into(), from: "“Windows”".into(), preview: "Findings".into(), more: None, count: 1, at: 1 });
@@ -656,7 +656,7 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&cwd).unwrap();
         let acct = test_account(&home);
-        let ctx = crate::harness::Ctx { account: &acct };
+        let ctx = crate::harness::Ctx::of(&acct);
         let mut s = Session::new(Harness::Claude, "claude-work2", "s1");
         s.cwd = cwd.to_string_lossy().into_owned();
         let hold = WaitingHold::Screen {

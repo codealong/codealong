@@ -1181,6 +1181,7 @@ pub fn suggest_projects(owners: &BTreeMap<String, usize>, display_name: impl Fn(
             default: None,
             decisions: None,
             routing_prompt: None,
+            env: BTreeMap::new(),
         })
         .collect()
 }
@@ -1200,8 +1201,8 @@ pub fn full() -> Config {
         ],
         harnesses: BTreeMap::new(),
         projects: vec![
-            ProjectCfg { name: "Spruce".into(), repos: vec!["github.com/sprucehq/*".into()], folders: vec!["~/projects/sparkhq/vault".into()], chrome_profile: None, default: None, decisions: None, routing_prompt: None },
-            ProjectCfg { name: "Spur".into(), repos: vec!["github.com/spurhq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None },
+            ProjectCfg { name: "Spruce".into(), repos: vec!["github.com/sprucehq/*".into()], folders: vec!["~/projects/sparkhq/vault".into()], chrome_profile: None, default: None, decisions: None, routing_prompt: None, env: Default::default() },
+            ProjectCfg { name: "Spur".into(), repos: vec!["github.com/spurhq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, env: Default::default() },
         ],
         decisions: DecisionsCfg::default(),
         jev: None,
@@ -1266,6 +1267,7 @@ mod tests {
                 default: Some("authorized".into()),
                 decisions: Some("luna".into()),
                 routing_prompt: Some("Use authorized for production.".into()),
+                env: BTreeMap::from([("NX_PARALLEL".into(), "2".into()), ("VITEST_MAX_WORKERS".into(), "2".into())]),
             }],
             decisions: DecisionsCfg {
                 default: "jev".into(),
@@ -1304,7 +1306,7 @@ mod tests {
                 }],
             },
             paging: Some(PagingCfg { enabled: true, provider: PagingProvider::Bark, allow: vec!["bot:nightly".into()], include_note: false, session_link: true }),
-            sessions: SessionsCfg { block_flagged_sessions: false, continue_after_network_error: false, continue_after_sign_in: false, continue_after_restart: false, resume_for_sessions_it_started: false, resume_for_any_session: false, resume_for_pr_news: false, live_replies: true, hibernate_after: 0, keep_done_worktrees: 7, show_started: false, agent_move: AgentMove::Move },
+            sessions: SessionsCfg { block_flagged_sessions: false, continue_after_network_error: false, continue_after_sign_in: false, continue_after_restart: false, resume_for_sessions_it_started: false, resume_for_any_session: false, resume_for_pr_news: false, live_replies: true, hibernate_after: 0, keep_done_worktrees: 7, show_started: false, agent_move: AgentMove::Move, env: BTreeMap::from([("GOMAXPROCS".into(), "2".into())]) },
             reviews: ReviewsCfg { auto: true, account: "claude".into(), model: "opus".into(), effort: String::new(), other_harness: true, drafts: true, prompt: "Start two subagents.\nThen combine their findings.".into(), start: ReviewStart::Codealong, post: ReviewPost::None, submit: ReviewSubmit::Approve, auto_approve: false, reviewers: Vec::new(), verify: true, verify_account: String::new(), verify_model: String::new(), own: OwnReviewsCfg::default(), team_instructions: String::new(), never_submit: Vec::new() },
             pull_requests: PullRequestsCfg { nudge_by_default: true, nudge_about: NudgeAbout::FeedbackAndChecks, triage_nudges: true, nudge_bots: Vec::new(), rerequest_after_fixes: false, reviews_first: true },
             repos: BTreeMap::from([("github.com/sprucehq/web".to_string(), RepoCfg { reviews: ReviewsPatch { auto: Some(true), account: Some("codex".into()), post: Some(ReviewPost::Draft), own: OwnReviewsPatch { send: Some(false), ..OwnReviewsPatch::default() }, ..ReviewsPatch::default() }, pull_requests: PullRequestsPatch { nudge_about: Some(NudgeAbout::Feedback), reviews_first: Some(false), ..PullRequestsPatch::default() } })]),
@@ -1323,11 +1325,31 @@ mod tests {
         assert_eq!(parsed, cfg);
     }
 
+    /// The environment `[sessions]` and a project give their sessions stays through a save from
+    /// Settings, which writes each project afresh, whether the file had it inline or as a table of
+    /// its own; and goes when the settings have none.
+    #[test]
+    fn saving_the_settings_keeps_the_sessions_env() {
+        let text = "scan = [\"~/code\"]\n\n[sessions]\nlive_replies = true\n\n[sessions.env]\nGOMAXPROCS = \"2\"\n\n[[projects]]\nname = \"Northwind\"\nrepos = [\"github.com/northwind/*\"]\nfolders = []\nenv = { NX_PARALLEL = \"2\", VITEST_MAX_WORKERS = \"2\" }\n";
+        let cfg = from_text(text).unwrap();
+        assert_eq!(cfg.sessions.env, BTreeMap::from([("GOMAXPROCS".to_string(), "2".to_string())]));
+        assert_eq!(cfg.projects[0].env.get("VITEST_MAX_WORKERS").map(String::as_str), Some("2"));
+        let saved = with_config(text, &cfg).unwrap();
+        assert_eq!(from_text(&saved).unwrap(), cfg, "{saved}");
+        assert!(saved.contains("env = { NX_PARALLEL = \"2\", VITEST_MAX_WORKERS = \"2\" }"), "{saved}");
+        let mut none = cfg.clone();
+        none.sessions.env.clear();
+        none.projects[0].env.clear();
+        let saved = with_config(&saved, &none).unwrap();
+        assert!(!saved.contains("env"), "{saved}");
+        assert_eq!(from_text(&saved).unwrap(), none);
+    }
+
     #[test]
     fn saving_accounts_keeps_the_rest_of_the_file() {
         let text = render(&Config {
             accounts: vec![AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: Some("claude".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }],
-            projects: vec![ProjectCfg { name: "Spruce".into(), repos: vec!["github.com/sprucehq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None }],
+            projects: vec![ProjectCfg { name: "Spruce".into(), repos: vec!["github.com/sprucehq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, env: Default::default() }],
             ..Config::default()
         });
         let text = text.replace("[apps]\n", "[apps]\n# my editor of choice\n");
@@ -1446,7 +1468,7 @@ mod tests {
         // A file written before there was a theme: no [appearance] table.
         let text = render(&Config {
             accounts: vec![AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: Some("claude".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }],
-            projects: vec![ProjectCfg { name: "Spruce".into(), repos: vec!["github.com/sprucehq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None }],
+            projects: vec![ProjectCfg { name: "Spruce".into(), repos: vec!["github.com/sprucehq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, env: Default::default() }],
             ..Config::default()
         });
         let start = text.find(APPEARANCE_COMMENT).unwrap();
@@ -1839,7 +1861,7 @@ mod tests {
         next.accounts.pop();
         next.projects[1].folders.push("~/extra".into());
         next.projects[0].chrome_profile = Some("Work".into());
-        next.projects.push(ProjectCfg { name: "Codealong".into(), repos: vec!["github.com/codealong/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None });
+        next.projects.push(ProjectCfg { name: "Codealong".into(), repos: vec!["github.com/codealong/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, env: Default::default() });
         let out = with_config(&text, &next).unwrap();
         assert_eq!(toml::from_str::<Config>(&out).unwrap(), next);
         for kept in ["# my editor of choice", "# roots", "# Harness accounts.", "# Projects group repos", APPS_COMMENT, &debug_comment()] {

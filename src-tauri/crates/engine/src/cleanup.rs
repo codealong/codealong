@@ -251,7 +251,7 @@ pub fn plan(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Conf
     let mut after: Vec<AccountCommand> = Vec::new();
     for account in &cfg.accounts {
         let Some(jobs) = harness::of(account).and_then(|h| h.background_jobs()) else { continue };
-        for command in jobs.forget_worktree(&Ctx { account }, &path) {
+        for command in jobs.forget_worktree(&Ctx::of(account), &path) {
             if !after.contains(&command) {
                 after.push(command);
             }
@@ -666,7 +666,7 @@ fn teardown(cfg: &Config, main: &Path, path: &Path) -> (Vec<Hook>, Option<String
     let mut skipped = None;
     for account in &cfg.accounts {
         let Some(adapter) = harness::of(account) else { continue };
-        match adapter.teardown(&Ctx { account }, main, path) {
+        match adapter.teardown(&Ctx::of(account), main, path) {
             Ok(hooks) if !hooks.is_empty() => return (hooks, None),
             Ok(_) => {}
             Err(why) => skipped = skipped.or(Some(why)),

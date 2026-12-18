@@ -4898,7 +4898,13 @@ decisions?: string | null,
  * Extra routing instructions for the decision model in the quick panel when starting new
  * work in this project (route.rs): combined with `[routing] prompt`, or used on its own.
  */
-routing_prompt?: string | null, };
+routing_prompt?: string | null, 
+/**
+ * Environment variables for the sessions Codealong starts or resumes in this project, over
+ * `[sessions.env]` name by name (session_env.rs), such as caps on the build tools' threads
+ * for a Mac that runs many agents at once.
+ */
+env?: { [key in string]: string }, };
 
 export type ProjectFeed = { worktrees: Array<SharedWorktree>, todos: Array<SharedTask>, };
 
@@ -6715,7 +6721,16 @@ show_started: boolean,
 /**
  * What Codealong does when an agent asks to move its own session (`config/sessions.rs`).
  */
-agent_move: AgentMove, };
+agent_move: AgentMove, 
+/**
+ * Environment variables for every session Codealong starts or resumes on a command line,
+ * `[sessions.env]`: in the shell a terminal or tmux start types into, and, for Claude Code's
+ * background service (whose jobs keep the service's own environment), as `--settings`'
+ * `env`. A project's `env` goes over it, name by name (session_env.rs). Sessions in an app,
+ * or run by Codealong itself, keep their own. Names are shell variable names; Codealong's own
+ * (`CODEALONG_…`) can't be set.
+ */
+env?: { [key in string]: string }, };
 
 export type SetupAccount = { 
 /**

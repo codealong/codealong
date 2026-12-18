@@ -52,7 +52,7 @@ fn pending_of_for(engine: &Handle, key: &str, intended_aside: Option<&str>) -> R
     } else {
         let (cfg, board) = (cfg()?, engine.board());
         let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
-        harness::adapter(s.harness).pending(&harness::Ctx { account: &account }, s)
+        harness::adapter(s.harness).pending(&harness::Ctx::of(&account), s)
     };
     let board = engine.board();
     if pending.is_none() {
@@ -343,7 +343,7 @@ fn answer_question_with_message(
     }
     let (cfg, board) = (cfg()?, engine.board());
     let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
-    let ctx = harness::Ctx { account: &account };
+    let ctx = harness::Ctx::of(&account);
     let adapter = harness::adapter(s.harness);
     match send::at_the_box(key, || {
         check_exact()?;
@@ -663,7 +663,7 @@ pub(super) fn answer_here(engine: &Handle, c: &Call) -> Result<Value, String> {
     }
     let (cfg, board) = (cfg()?, engine.board());
     let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
-    let ctx = harness::Ctx { account: &account };
+    let ctx = harness::Ctx::of(&account);
     let adapter = harness::adapter(s.harness);
     let stops_it = answer == api::Answer::Deny && adapter.deny_stops(&id);
     if let Some(m) = saying {

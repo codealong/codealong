@@ -4,6 +4,7 @@
 //! file I/O, TOML editing, validation, or harnesses. `config` re-exports everything from here so
 //! callers continue to write `config::*`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::{anyhow, Result};
@@ -916,6 +917,14 @@ pub struct SessionsCfg {
     /// What Codealong does when an agent asks to move its own session (`config/sessions.rs`).
     #[serde(default)]
     pub agent_move: AgentMove,
+    /// Environment variables for every session Codealong starts or resumes on a command line,
+    /// `[sessions.env]`: in the shell a terminal or tmux start types into, and, for Claude Code's
+    /// background service (whose jobs keep the service's own environment), as `--settings`'
+    /// `env`. A project's `env` goes over it, name by name (session_env.rs). Sessions in an app,
+    /// or run by Codealong itself, keep their own. Names are shell variable names; Codealong's own
+    /// (`CODEALONG_…`) can't be set.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
 }
 
 /// What Codealong does when an agent asks to move its own session to another account
@@ -948,7 +957,7 @@ impl SessionsCfg {
 
 impl Default for SessionsCfg {
     fn default() -> Self {
-        SessionsCfg { block_flagged_sessions: true, continue_after_network_error: true, continue_after_sign_in: true, continue_after_restart: true, resume_for_sessions_it_started: true, resume_for_any_session: true, resume_for_pr_news: true, live_replies: false, hibernate_after: 0, keep_done_worktrees: keep_done_worktrees(), show_started: false, agent_move: AgentMove::default() }
+        SessionsCfg { block_flagged_sessions: true, continue_after_network_error: true, continue_after_sign_in: true, continue_after_restart: true, resume_for_sessions_it_started: true, resume_for_any_session: true, resume_for_pr_news: true, live_replies: false, hibernate_after: 0, keep_done_worktrees: keep_done_worktrees(), show_started: false, agent_move: AgentMove::default(), env: BTreeMap::new() }
     }
 }
 
@@ -1154,6 +1163,11 @@ pub struct ProjectCfg {
     /// work in this project (route.rs): combined with `[routing] prompt`, or used on its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routing_prompt: Option<String>,
+    /// Environment variables for the sessions Codealong starts or resumes in this project, over
+    /// `[sessions.env]` name by name (session_env.rs), such as caps on the build tools' threads
+    /// for a Mac that runs many agents at once.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
 }
 
 

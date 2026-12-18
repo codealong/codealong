@@ -343,7 +343,7 @@ impl<'a> Message<'a> {
                 Sender::Agent(from) | Sender::AgentFyi(from) => from
                     .as_deref()
                     .and_then(|k| crate::harness::find(board, cfg, k).ok())
-                    .is_some_and(|(s, account)| s.live && crate::harness::adapter(s.harness).skips_permission_prompts(&crate::harness::Ctx { account: &account }, s)),
+                    .is_some_and(|(s, account)| s.live && crate::harness::adapter(s.harness).skips_permission_prompts(&crate::harness::Ctx::of(&account), s)),
                 Sender::Side(_) | Sender::Codealong | Sender::You => true,
                 Sender::LinkedHelper { .. } | Sender::Elsewhere => false,
             };
@@ -1102,7 +1102,7 @@ fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Con
     // For a stopped session without a pending terminal/move ask, check `wakes` before
     // `ensure_not_waiting` so a second agent message while a held wake is up also goes to `wakeask`.
     if !session.live && msg.from_agent() && crate::wakeask::allows_before_wait(&session.key) {
-        let ctx = crate::harness::Ctx { account: &account };
+        let ctx = crate::harness::Ctx::of(&account);
         let holds = || adapter.would_hold_messages(&ctx, session);
         let out_of_sight = || crate::start::resume_out_of_sight(&account, &crate::util::home());
         if let Some(woken) = wakes(cfg, &starts, |k| board.session(k).is_some(), &msg, session, &routes, holds, out_of_sight)? {

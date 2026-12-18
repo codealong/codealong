@@ -18,7 +18,7 @@ import { ListField, type PaneProps } from './shared';
 /** Settings' `focus` in Projects that opens a new project's form. */
 export const NEW_PROJECT = 'new';
 
-interface ProjectDraft {
+export interface ProjectDraft {
   /** The project being edited, or null when adding one. */
   original: string | null;
   name: string;
@@ -35,6 +35,21 @@ interface ProjectDraft {
 }
 
 const NO_DRAFT: ProjectDraft = { original: null, name: '', repos: [], folders: [], chromeProfile: '', group: '', routingPrompt: '', decisions: '' };
+
+/** The project the form saves: what it edits, and what it doesn't show kept from the project it
+ * edits (`was`), such as the environment its sessions take (`env`, set in config.toml). */
+export function projectOf(draft: ProjectDraft, was: ProjectCfg | undefined): ProjectCfg {
+  return {
+    name: draft.name.trim(),
+    repos: draft.repos,
+    folders: draft.folders,
+    ...(draft.chromeProfile.trim() ? { chrome_profile: draft.chromeProfile.trim() } : {}),
+    ...(draft.group ? { default: draft.group } : {}),
+    ...(draft.routingPrompt.trim() ? { routing_prompt: draft.routingPrompt.trim() } : {}),
+    ...(draft.decisions ? { decisions: draft.decisions } : {}),
+    ...(was?.env && Object.keys(was.env).length > 0 ? { env: was.env } : {}),
+  };
+}
 
 /** The groups a project's Auto can start from, after Routing's own (''), which says what that is. */
 function projectGroupProfiles(groups: RoutingGroupCfg[], auto: string): Profile[] {
@@ -56,15 +71,7 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
 
   const submit = async () => {
     if (!draft) return;
-    const entry: ProjectCfg = {
-      name: draft.name.trim(),
-      repos: draft.repos,
-      folders: draft.folders,
-      ...(draft.chromeProfile.trim() ? { chrome_profile: draft.chromeProfile.trim() } : {}),
-      ...(draft.group ? { default: draft.group } : {}),
-      ...(draft.routingPrompt.trim() ? { routing_prompt: draft.routingPrompt.trim() } : {}),
-      ...(draft.decisions ? { decisions: draft.decisions } : {}),
-    };
+    const entry = projectOf(draft, cfg.projects.find((p) => p.name === draft.original));
     const next = draft.original ? cfg.projects.map((p) => (p.name === draft.original ? entry : p)) : [...cfg.projects, entry];
     if (await commit(next)) setDraft(null);
   };

@@ -39,9 +39,19 @@ use crate::transcript::Page;
 pub use codealong_peer::api::{Answer, Link, Pending, Question, Requeued, SentFiles, Unqueued};
 use codealong_peer::api::{ModelOption, Started};
 
-/// What an adapter gets to work with besides the session: the account it's on.
+/// What an adapter gets to work with besides the session: the account it's on, and the
+/// environment a session it starts in its background service takes (session_env.rs), which the
+/// service's own environment wouldn't give it.
 pub struct Ctx<'a> {
     pub account: &'a AccountCfg,
+    pub env: &'a [(String, String)],
+}
+
+impl<'a> Ctx<'a> {
+    /// The account alone, for whatever starts no session.
+    pub fn of(account: &'a AccountCfg) -> Self {
+        Ctx { account, env: &[] }
+    }
 }
 
 /// A picture an account drew (`Adapter::draw`).
@@ -1687,7 +1697,7 @@ pub fn turn_running(s: &Session) -> bool {
 /// Whether Codealong can stop the turn a session is taking: one it runs itself, or one its
 /// harness can reach.
 pub fn stoppable(s: &Session, account: Option<&AccountCfg>) -> bool {
-    turn_running(s) && (s.hosted || account.is_some_and(|account| adapter(s.harness).interrupts(&Ctx { account }, s)))
+    turn_running(s) && (s.hosted || account.is_some_and(|account| adapter(s.harness).interrupts(&Ctx::of(account), s)))
 }
 
 /// Whether what you send to a session can reach the agent in the turn it's taking at once
@@ -1704,7 +1714,7 @@ pub fn steerable(s: &Session, account: Option<&AccountCfg>) -> bool {
         // into, though the board shows its reply asking you (`acp::steer_into`).
         return s.live && (s.status == crate::model::Status::Working || s.stalled_since.is_some() || !s.agents.is_empty()) && crate::acp::can_steer(&s.key);
     }
-    s.live && s.status == crate::model::Status::Working && !s.left_running() && account.is_some_and(|account| adapter(s.harness).steers(&Ctx { account }, s))
+    s.live && s.status == crate::model::Status::Working && !s.left_running() && account.is_some_and(|account| adapter(s.harness).steers(&Ctx::of(account), s))
 }
 
 /// `program`, a harness's command line, when `command` (an account's, as config.toml gives it)
@@ -1840,6 +1850,10 @@ pub struct StartAsk<'a> {
     /// command line takes one. Any other gets it from the schedule half a minute after its first
     /// prompt (schedules/runner.rs `run_name`), going by the title its harness gave it until then.
     pub name: Option<&'a str>,
+    /// The environment the session takes from `[sessions.env]` and its project's `env`
+    /// (session_env.rs), for a start in the harness's background service, whose sessions keep the
+    /// service's own: a terminal start gets it in its shell (start.rs `in_terminal`).
+    pub env: &'a [(String, String)],
 }
 
 static ADAPTERS: [&dyn Adapter; 6] = [&crate::claude::ClaudeCode, &crate::codex::Codex, &crate::opencode::OpenCode, &crate::antigravity::Antigravity, &crate::cursor::Cursor, &crate::aside::Aside];
@@ -1975,7 +1989,7 @@ mod tests {
         let account: AccountCfg = serde_json::from_value(serde_json::json!({ "name": "claude", "harness": "claude", "home": dir.to_string_lossy() })).unwrap();
         let session = Session::new(Harness::Claude, "claude", "s1");
         let task = BackgroundTask { id: "b1".into(), command: "npm run dev".into(), output: Some(path.to_string_lossy().into_owned()), ..BackgroundTask::default() };
-        let read = || adapter(Harness::Claude).task_output(&Ctx { account: &account }, &session, &task);
+        let read = || adapter(Harness::Claude).task_output(&Ctx::of(&account), &session, &task);
         // A progress bar redrawn on one line, with no newline after it yet.
         std::fs::write(&path, "\u{1b}[32mready\u{1b}[0m\n 10%\r 60%").unwrap();
         assert_eq!(read().unwrap(), "ready\n 60%");
@@ -2223,7 +2237,7 @@ mod tests {
 
     #[test]
     fn resumes_with_the_prompt_in_the_environment() {
-        let ask = |prompt: &'static str, model: Option<&'static str>, effort: Option<&'static str>| StartAsk { prompt, session_id: "abc", model, effort, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None };
+        let ask = |prompt: &'static str, model: Option<&'static str>, effort: Option<&'static str>| StartAsk { prompt, session_id: "abc", model, effort, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
         let account = AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let claude = Session::new(Harness::Claude, "claude2", "abc");
         let (input, env) = adapter(Harness::Claude).resume(&account, &claude, &ask("-v please", None, None)).unwrap();

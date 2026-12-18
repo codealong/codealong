@@ -912,6 +912,7 @@ hibernate_after = 0            # minutes a session in a terminal, a Claude Code 
 keep_done_worktrees = 3        # days the worktree made for a session stays after you mark it done (it's Done meanwhile, and Archived once that's gone; Archive removes it at once), before Codealong removes it where nothing in it would be lost, and how long a Claude Code background job's record and scratch files stay once it has finished and its session is done (its conversation stays); 0 removes a worktree as its session is done (Settings › Automation)
 show_started = false           # a session the quick panel starts in the background or in Codealong comes up in the main window as it starts, rather than only joining the list (the quick panel's agent menu, Settings › General)
 agent_move = "ask"             # an agent moving its own session to another account (`codealong session handoff me`): "ask" asks you in the session first; "move" moves it once its turn ends, still asking when that account skips permission prompts where this one doesn't (Settings › Automation)
+env = {}                       # environment variables for every session Codealong starts or resumes in a terminal, tmux or Claude Code's background service (as its --settings' env there), such as { GOMAXPROCS = "2" }; a project's env goes over them; not for sessions in an app or run by Codealong; not CODEALONG_… (config.toml only)
 
 [routing]                      # Settings › Routing
 auto = ""                      # the routing group Auto uses for new sessions and reviews, where a project's `default` names none; "" picks among accounts of the first harness with room
@@ -1077,6 +1078,7 @@ chrome_profile = "Work"        # its worktrees' previews, and links into them, o
 default = "authorized"         # the routing group a start here on Auto goes on (sessions, schedules, reviews, meetings), in place of [routing] auto; without it, [routing] auto's
 routing_prompt = ""            # instructions for the decision model in the quick panel to suggest an agent, model or routing group for new work in this project (combined with [routing] prompt)
 decisions = "luna"             # the one decision model its sessions' words may go to, or "none"; without it, [decisions] default
+env = { NX_PARALLEL = "2" }    # environment variables for the sessions Codealong starts or resumes in its worktrees, over [sessions] env name by name (config.toml only)
 ```
 
 </details>

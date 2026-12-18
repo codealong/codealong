@@ -184,8 +184,9 @@ pub fn tools_args(tools: Option<&crate::bots::tools::BotTools>) -> String {
 /// `--` the prompt would follow whatever came before `--bg`: `--add-dir`, which takes several
 /// folders, took it as one more and the job started with no prompt, and `--worktree`, which
 /// takes an optional name, named the worktree after it. `--bg` picks the session's ID itself
-/// and ignores `--session-id`.
-pub(super) fn background_args(prompt: &str, model: Option<&str>, effort: Option<&str>, worktree: bool, (images_dir, files_dir): (&Path, &Path)) -> String {
+/// and ignores `--session-id`. The environment the session's settings give it goes as
+/// `--settings`' `env` (`settings_arg`).
+pub(super) fn background_args(prompt: &str, model: Option<&str>, effort: Option<&str>, worktree: bool, (images_dir, files_dir): (&Path, &Path), env: &[(String, String)]) -> String {
     let (has_images, _) = crate::attachments::kinds(prompt);
     let has_files = crate::attachments::uses_files_dir(prompt, files_dir);
     let prompt = crate::attachments::expand_in(prompt, images_dir, files_dir, crate::attachments::Style::Mention);
@@ -199,6 +200,7 @@ pub(super) fn background_args(prompt: &str, model: Option<&str>, effort: Option<
             args.push_str(&format!(" --add-dir {}", crate::util::sh_quote(&dir.to_string_lossy())));
         }
     }
+    args.push_str(&settings_arg(env));
     args.push_str(" --bg");
     if let Some(m) = model.filter(|m| crate::start::valid_model(m)) {
         args.push_str(&format!(" --model '{m}'"));
@@ -210,6 +212,18 @@ pub(super) fn background_args(prompt: &str, model: Option<&str>, effort: Option<
         args.push_str(&format!(" -- {}", crate::util::sh_quote(&crate::start::as_argument(prompt))));
     }
     args
+}
+
+/// ` --settings '{"env":{…}}'` for a background job with an environment from the settings
+/// (session_env.rs), else nothing. The service runs the job in a process it started earlier,
+/// whose environment it keeps, so the shell that asks for the job can't hand it one; Claude Code
+/// puts this `env` over its settings files', name by name (checked on 2.1.352).
+pub(super) fn settings_arg(env: &[(String, String)]) -> String {
+    if env.is_empty() {
+        return String::new();
+    }
+    let vars: serde_json::Map<String, serde_json::Value> = env.iter().map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone()))).collect();
+    format!(" --settings {}", crate::util::sh_quote(&serde_json::json!({ "env": vars }).to_string()))
 }
 
 /// The session's title to carry onto a moved copy or a resumed background job (`--name`), so
@@ -243,12 +257,13 @@ pub(super) fn name_arg(name: Option<&str>) -> String {
 /// job waits for one, and writes its transcript, the conversation so far included, with it.
 /// With `name`, `--name` carries the session's title onto the copy so Claude Code keeps it
 /// (checked on 2.1.329: sets `nameSource: "user"` in the job record).
-pub fn fork_command(account: &AccountCfg, id: &str, prompt: &str, name: Option<&str>, model: Option<&str>, effort: Option<&str>) -> String {
-    fork_command_in(account, id, prompt, name, model, effort, (&crate::attachments::images_dir(), &crate::attachments::files_dir()))
+pub fn fork_command(account: &AccountCfg, id: &str, prompt: &str, name: Option<&str>, model: Option<&str>, effort: Option<&str>, env: &[(String, String)]) -> String {
+    fork_command_in(account, id, prompt, name, model, effort, (&crate::attachments::images_dir(), &crate::attachments::files_dir()), env)
 }
 
-pub(crate) fn fork_command_in(account: &AccountCfg, id: &str, prompt: &str, name: Option<&str>, model: Option<&str>, effort: Option<&str>, dirs: (&Path, &Path)) -> String {
-    format!("{} --resume {id} --fork-session{}{}", account.command(), name_arg(name), background_args(prompt, model, effort, false, dirs))
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fork_command_in(account: &AccountCfg, id: &str, prompt: &str, name: Option<&str>, model: Option<&str>, effort: Option<&str>, dirs: (&Path, &Path), env: &[(String, String)]) -> String {
+    format!("{} --resume {id} --fork-session{}{}", account.command(), name_arg(name), background_args(prompt, model, effort, false, dirs, env))
 }
 
 /// The job ID `--bg` prints (`backgrounded · 34b864ad`), which is also where the session's own
@@ -474,10 +489,10 @@ pub fn claude_resume_input(account: &AccountCfg, from: &str, text: &str, model: 
 /// session it goes on as itself; one that has is copied into a job under a new ID (`fork: true`
 /// in the roster; checked on 2.1.289, 2026-10-05).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn resume_job_command(account: &AccountCfg, from: &str, name: Option<&str>, keep: Option<&Path>, prompt: &str, model: Option<&str>, effort: Option<&str>, tools: Option<&crate::bots::tools::BotTools>) -> String {
+pub(super) fn resume_job_command(account: &AccountCfg, from: &str, name: Option<&str>, keep: Option<&Path>, prompt: &str, model: Option<&str>, effort: Option<&str>, tools: Option<&crate::bots::tools::BotTools>, env: &[(String, String)]) -> String {
     let keep = keep.map(|d| format!(" --add-dir={}", crate::util::sh_quote(&d.to_string_lossy()))).unwrap_or_default();
     let dirs = (attachments::images_dir(), attachments::files_dir());
-    format!("{} --resume {from}{}{keep}{}{}", account.command(), name_arg(name), tools_args(tools), background_args(prompt, model, effort, false, (&dirs.0, &dirs.1)))
+    format!("{} --resume {from}{}{keep}{}{}", account.command(), name_arg(name), tools_args(tools), background_args(prompt, model, effort, false, (&dirs.0, &dirs.1), env))
 }
 
 #[cfg(test)]
@@ -492,7 +507,7 @@ mod tests {
         use crate::harness::{Adapter, StartAsk};
         let a = AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: Some("claude2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let id = "0b7c2a4e-1d2f-4e3a-9b8c-7d6e5f4a3b2c";
-        let ask = StartAsk { prompt: "Watch the deploys", session_id: id, model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: Some("Kestrel's watch") };
+        let ask = StartAsk { prompt: "Watch the deploys", session_id: id, model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: Some("Kestrel's watch"), env: &[] };
         let claude = crate::claude::ClaudeCode;
         assert_eq!(claude.background_command(&a, &ask), "claude2 --name 'Kestrel'\\''s watch' --bg -- 'Watch the deploys'");
         assert_eq!(claude.start_in_terminal(&a, &ask).input, format!("claude2 --name 'Kestrel'\\''s watch' --session-id {id} \"${}\"\n", crate::start::PROMPT_VAR));
@@ -517,12 +532,34 @@ mod tests {
         assert!(args.ends_with(" --allowedTools='mcp__codealong-bot__say,mcp__codealong-bot__ask,mcp__codealong-bot__asks,mcp__codealong-bot__dismiss_ask,mcp__codealong-bot__status'"), "{args}");
         assert_eq!(tools_args(None), "");
         let a = AccountCfg { name: "claude".into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        let job = resume_job_command(&a, "c0", None, None, "go on", None, None, Some(&tools));
+        let job = resume_job_command(&a, "c0", None, None, "go on", None, None, Some(&tools), &[]);
         let (at_tools, at_bg) = (job.find("--mcp-config=").unwrap(), job.find(" --bg").unwrap());
         assert!(at_tools < at_bg && job.ends_with("--bg -- 'go on'"), "{job}");
         let (input, _) = claude_resume_input(&a, "c0", "go on", None, None, Some(&tools));
         assert!(input.find("--allowedTools=").unwrap() < input.find(" --resume c0").unwrap(), "{input}");
-        assert_eq!(resume_job_command(&a, "c0", None, None, "go on", None, None, None), "claude --resume c0 --bg -- 'go on'");
+        assert_eq!(resume_job_command(&a, "c0", None, None, "go on", None, None, None, &[]), "claude --resume c0 --bg -- 'go on'");
+    }
+
+    /// A background job runs in a process the service started earlier, so the environment the
+    /// settings give a session (session_env.rs) goes on its command line as `--settings`' `env`,
+    /// ahead of `--bg`, on a start, a resume and a fork alike; a session with none gets no flag.
+    #[test]
+    fn a_background_job_takes_its_settings_env_as_settings() {
+        use crate::harness::{Adapter, StartAsk};
+        let a = AccountCfg { name: "claude".into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let env = vec![("GOMAXPROCS".to_string(), "2".to_string()), ("NOTE".to_string(), "it's \"quoted\"".to_string())];
+        let flag = " --settings '{\"env\":{\"GOMAXPROCS\":\"2\",\"NOTE\":\"it'\\''s \\\"quoted\\\"\"}}'";
+        assert_eq!(settings_arg(&env), flag);
+        assert_eq!(settings_arg(&[]), "");
+        let ask = StartAsk { prompt: "Build it", session_id: "s1", model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &env };
+        assert_eq!(crate::claude::ClaudeCode.background_command(&a, &ask), format!("claude{flag} --bg -- 'Build it'"));
+        assert_eq!(resume_job_command(&a, "c0", None, None, "go on", None, None, None, &env), format!("claude --resume c0{flag} --bg -- 'go on'"));
+        let dirs = (Path::new("/i"), Path::new("/f"));
+        assert_eq!(fork_command_in(&a, "c0", "go on", None, None, None, dirs, &env), format!("claude --resume c0 --fork-session{flag} --bg -- 'go on'"));
+        // The shell that asks for the job reads the flag back as the JSON it was.
+        let out = std::process::Command::new(crate::procs::posix_tool("sh")).args(["-c", &format!("printf %s{}", flag.trim_start_matches(" --settings"))]).output().unwrap();
+        let read: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(read["env"]["NOTE"], "it's \"quoted\"");
     }
 
     #[test]
@@ -613,7 +650,7 @@ mod tests {
         let id = "4f1c2a9e-0b7d-4e21-9c55-1a2b3c4d5e6f";
         let home = crate::fixtures::scratch("move-folder");
         let a = crate::config::AccountCfg { name: "claude2".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        let ctx = crate::harness::Ctx { account: &a };
+        let ctx = crate::harness::Ctx::of(&a);
         let s = Session::new(Harness::Claude, "claude2", id);
         // It resumes by its own ID wherever the terminal opens, so its key stays.
         let moved = super::super::ClaudeCode.move_folder(&ctx, &s, None, "You moved").unwrap();
@@ -641,7 +678,7 @@ mod tests {
         std::fs::File::options().write(true).open(old.join(format!("{id}.jsonl"))).unwrap().set_modified(earlier).unwrap();
         let from = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let to = crate::config::AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        let ctx = crate::harness::Ctx { account: &from };
+        let ctx = crate::harness::Ctx::of(&from);
         let moved = super::super::ClaudeCode.move_to(&ctx, &Session::new(Harness::Claude, "claude", id), &to, "", None, None).unwrap();
         let path = new.join(format!("{id}.jsonl")).to_string_lossy().replace('\'', "'\\''");
         let key = moved.key.clone().unwrap();
@@ -733,19 +770,19 @@ mod tests {
         let a = AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: Some("claude2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let dirs = (Path::new("/i"), Path::new("/f"));
         let id = "3628c9e6-0309-4a30-aed9-3e68d0e66b7e";
-        assert_eq!(fork_command_in(&a, id, "", None, None, None, dirs), format!("claude2 --resume {id} --fork-session --bg"));
-        assert_eq!(fork_command_in(&a, id, "  try it the other way's round  ", None, None, None, dirs), format!("claude2 --resume {id} --fork-session --bg -- 'try it the other way'\\''s round'"));
+        assert_eq!(fork_command_in(&a, id, "", None, None, None, dirs, &[]), format!("claude2 --resume {id} --fork-session --bg"));
+        assert_eq!(fork_command_in(&a, id, "  try it the other way's round  ", None, None, None, dirs, &[]), format!("claude2 --resume {id} --fork-session --bg -- 'try it the other way'\\''s round'"));
         assert_eq!(
-            fork_command_in(&a, id, "look\n![image](images/0123456789abcdef.png)", None, None, None, dirs),
+            fork_command_in(&a, id, "look\n![image](images/0123456789abcdef.png)", None, None, None, dirs, &[]),
             format!("claude2 --resume {id} --fork-session --add-dir '/i' --bg -- 'look\n@\"/i/0123456789abcdef.png\"'")
         );
         assert_eq!(
-            fork_command_in(&a, id, "go on", Some("northwind 3d model ui mocks"), Some("sonnet"), Some("high"), dirs),
+            fork_command_in(&a, id, "go on", Some("northwind 3d model ui mocks"), Some("sonnet"), Some("high"), dirs, &[]),
             format!("claude2 --resume {id} --fork-session --name 'northwind 3d model ui mocks' --bg --model 'sonnet' --effort high -- 'go on'")
         );
         // Background moves inject --settings before --resume (since --bg drops shell env vars),
         // unless the account's own command already specifies --settings.
-        let bg = with_bg_account_dialog_disabled(&a, fork_command_in(&a, id, "go on", None, None, None, dirs));
+        let bg = with_bg_account_dialog_disabled(&a, fork_command_in(&a, id, "go on", None, None, None, dirs, &[]));
         assert_eq!(
             bg,
             format!("claude2 --settings='{}' --resume {id} --fork-session --bg -- 'go on'", r#"{"env":{"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG":"1"}}"#)
@@ -762,9 +799,9 @@ mod tests {
         use crate::model::{OriginHow, SessionOrigin};
         let home = crate::fixtures::scratch("moved-resume-env");
         let a = AccountCfg { name: "claude-work2".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        let ctx = crate::harness::Ctx { account: &a };
+        let ctx = crate::harness::Ctx::of(&a);
         let id = "4f1c2a9e-0b7d-4e21-9c55-1a2b3c4d5e6f";
-        let ask = StartAsk { prompt: "carry on", session_id: id, model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None };
+        let ask = StartAsk { prompt: "carry on", session_id: id, model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
 
         // A normal session on claude-work2 gets no account-dialog override.
         let plain = Session::new(Harness::Claude, "claude-work2", id);
@@ -794,11 +831,11 @@ mod tests {
         let a = AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: Some("claude2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let id = "5a8b7c6d-1234-4e56-9abc-def012345678";
         assert_eq!(
-            resume_job_command(&a, id, Some("northwind release pipeline"), None, "check build", None, None, None),
+            resume_job_command(&a, id, Some("northwind release pipeline"), None, "check build", None, None, None, &[]),
             format!("claude2 --resume {id} --name 'northwind release pipeline' --bg -- 'check build'")
         );
         assert_eq!(
-            resume_job_command(&a, id, None, Some(Path::new("/c/chats/old")), "go on", Some("sonnet"), Some("high"), None),
+            resume_job_command(&a, id, None, Some(Path::new("/c/chats/old")), "go on", Some("sonnet"), Some("high"), None, &[]),
             format!("claude2 --resume {id} --add-dir='/c/chats/old' --bg --model 'sonnet' --effort high -- 'go on'")
         );
         // An orchestrator's board title is shortened to "Orchestrator" while its transcript keeps
@@ -879,7 +916,7 @@ esac
             let started = start_background_env(&a, &home, &format!("{command} --bg"), &[("EXTRA", "kept")]).map_err(|e| e.to_string());
             assert_eq!(started, Ok(("34b864ad".into(), Some("34b864ad-kept".into()))), "started on {folder}");
             let s = Session { attach_command: Some(format!("{command} attach 34b864ad")), ..Session::new(Harness::Claude, &a.name, "34b864ad-kept") };
-            crate::harness::of(&a).unwrap().stop(&crate::harness::Ctx { account: &a }, &s).unwrap();
+            crate::harness::of(&a).unwrap().stop(&crate::harness::Ctx::of(&a), &s).unwrap();
             assert!(!home.join(folder).join("daemon/roster.json").exists(), "stopped on {folder}");
         }
         std::fs::write(home.join("ran"), "").unwrap();

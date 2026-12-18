@@ -404,6 +404,7 @@ mod tests {
             default: None,
             decisions: None,
             routing_prompt: None,
+            env: Default::default(),
         });
         engine.seeds.push(LaneSeed {
             path: PathBuf::from("/work/northwind-app"),

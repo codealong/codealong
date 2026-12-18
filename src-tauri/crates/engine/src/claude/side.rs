@@ -214,7 +214,7 @@ mod tests {
         let account = |home: &str| crate::config::AccountCfg { name: "c".into(), harness: "claude".into(), home: home.into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let mut s = Session { live: true, title: "t".into(), cwd: "/w".into(), ..Session::new(Harness::Claude, "c", "abc") };
         let usual = account("~/.claude");
-        let r = ClaudeCode.side(&crate::harness::Ctx { account: &usual }, &s, Path::new("/w")).unwrap();
+        let r = ClaudeCode.side(&crate::harness::Ctx::of(&usual), &s, Path::new("/w")).unwrap();
         assert_eq!(r.program, PathBuf::from("claude"));
         // A session whose mode isn't written anywhere gets the usual one, where what would ask is refused.
         assert_eq!(r.args.join(" "), "-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --resume abc --fork-session --no-session-persistence --permission-mode default --allowedTools=Bash(codealong session send claude:c:abc *)");
@@ -225,7 +225,7 @@ mod tests {
         // Another account's folder is named, and a job with no transcript yet copies the one it goes on from.
         s.continues = Some("before".into());
         let other = account("/Users/me/.claude2");
-        let r = ClaudeCode.side(&crate::harness::Ctx { account: &other }, &s, Path::new("/w")).unwrap();
+        let r = ClaudeCode.side(&crate::harness::Ctx::of(&other), &s, Path::new("/w")).unwrap();
         assert_eq!(r.env, [("CLAUDE_CONFIG_DIR".to_string(), "/Users/me/.claude2".to_string())]);
         assert!(!r.unset.contains(&"CLAUDE_CONFIG_DIR") && r.unset.contains(&"CODEALONG_SESSION"));
         assert!(r.args.join(" ").contains("--resume before --fork-session"));
@@ -237,7 +237,7 @@ mod tests {
     fn a_conversation_of_its_own_resumes_nothing() {
         use crate::harness::Adapter;
         let other = crate::config::AccountCfg { name: "c2".into(), harness: "claude".into(), home: "/Users/me/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        let mut r = ClaudeCode.fresh_side(&crate::harness::Ctx { account: &other }, Path::new("/w"), "About PR #7.", Path::new("/support/pr/7"), crate::side::RunsOn::default()).unwrap();
+        let mut r = ClaudeCode.fresh_side(&crate::harness::Ctx::of(&other), Path::new("/w"), "About PR #7.", Path::new("/support/pr/7"), crate::side::RunsOn::default()).unwrap();
         let looks = pr_lookups_allowed();
         assert_eq!(r.args.join(" "), format!("-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --no-session-persistence --permission-mode default --add-dir=/support/pr/7 {looks}"));
         // The rules have spaces in them, so they go as one argument, which Claude Code splits at the commas.
@@ -247,7 +247,7 @@ mod tests {
         assert_eq!(first[0].pointer("/message/content").and_then(Value::as_str), Some(format!("<system-reminder>\nAbout PR #7. {}\n</system-reminder>\n\nWhy?", pr_lookups_said()).as_str()));
         // On the model and effort picked with the account, where they were.
         let on = crate::side::RunsOn { model: Some("opus[1m]"), effort: Some("xhigh") };
-        let r = ClaudeCode.fresh_side(&crate::harness::Ctx { account: &other }, Path::new("/w"), "About PR #7.", Path::new("/support/pr/7"), on).unwrap();
+        let r = ClaudeCode.fresh_side(&crate::harness::Ctx::of(&other), Path::new("/w"), "About PR #7.", Path::new("/support/pr/7"), on).unwrap();
         assert!(r.args.join(" ").ends_with(&format!("--add-dir=/support/pr/7 {looks} --model opus[1m] --effort xhigh")), "{:?}", r.args);
     }
 

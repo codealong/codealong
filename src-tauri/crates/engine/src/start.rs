@@ -850,7 +850,7 @@ pub fn lane_for_path<'a>(board: &'a Board, dir: &Path) -> Option<&'a Lane> {
 /// so the board knows the session the moment it appears.
 #[allow(clippy::too_many_arguments)]
 pub fn plan(account: &AccountCfg, place: Place, folder: &Path, prompt: &str, session_id: &str, model: Option<&str>, effort: Option<&str>, worktree: bool) -> Plan {
-    plan_in(account, place, folder, prompt, session_id, model, effort, worktree, (&attachments::images_dir(), &attachments::files_dir()))
+    plan_in(account, place, folder, prompt, session_id, model, effort, worktree, (&attachments::images_dir(), &attachments::files_dir()), &[])
 }
 
 /// What a start asks of an account's harness: only what the harness offers gets through, and
@@ -869,19 +869,20 @@ fn asked<'a>(adapter: &dyn Adapter, account: &AccountCfg, prompt: &'a str, sessi
         files_dir,
         tools: None,
         name: None,
+        env: &[],
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn plan_in(account: &AccountCfg, place: Place, folder: &Path, prompt: &str, session_id: &str, model: Option<&str>, effort: Option<&str>, worktree: bool, dirs: (&Path, &Path)) -> Plan {
+fn plan_in(account: &AccountCfg, place: Place, folder: &Path, prompt: &str, session_id: &str, model: Option<&str>, effort: Option<&str>, worktree: bool, dirs: (&Path, &Path), env: &[(String, String)]) -> Plan {
     let adapter = adapter_of(account);
-    let ask = asked(adapter, account, prompt, session_id, model, None, effort, worktree, dirs);
+    let ask = StartAsk { env, ..asked(adapter, account, prompt, session_id, model, None, effort, worktree, dirs) };
     let cwd = folder.to_path_buf();
     match place {
         Place::Background if adapter.runs_in_background() => Plan::Background { cwd, command: adapter.background_command(account, &ask) },
         Place::Terminal | Place::Background => {
             let typed = adapter.start_in_terminal(account, &ask);
-            Plan::Terminal { cwd, input: typed.input, env: typed.env, behind: place == Place::Background }
+            Plan::Terminal { cwd, input: typed.input, env: crate::session_env::under(env.to_vec(), &typed.env), behind: place == Place::Background }
         }
         Place::ClaudeApp => Plan::ClaudeApp { url: adapter.app_link(folder, &ask).unwrap_or_default() },
         Place::CodexApp => {
@@ -961,10 +962,13 @@ fn make_chat_folder(folder: &Path) -> Result<()> {
 
 /// Opens a new terminal in `cwd` for a start, a resume, a fork or a move, where `[apps]` says
 /// (`launch::session_run`: a tab of the terminal, or tmux shown in it), beside the terminals of
-/// the worktrees near it and named `label`; out of sight for a Background start (`behind`).
+/// the worktrees near it and named `label`; out of sight for a Background start (`behind`). Its
+/// shell has the environment the settings give a session there (session_env.rs), with what the
+/// start sets itself (`env`) over it.
 fn in_terminal(board: &Board, cfg: &Config, cwd: &Path, label: Option<&str>, behind: bool, input: &str, env: &[(String, String)]) -> Result<launch::Ran> {
     let near = crate::board::terminal_neighbours(&board.lanes, cwd);
-    launch::session_run(&cfg.apps.terminal, cfg.apps.tmux, launch::Placement { new_terminal: cfg.apps.new_terminal, near: &near, behind, label }, cwd, input, env)
+    let env = crate::session_env::under(crate::session_env::at(board, cfg, cwd), env);
+    launch::session_run(&cfg.apps.terminal, cfg.apps.tmux, launch::Placement { new_terminal: cfg.apps.new_terminal, near: &near, behind, label }, cwd, input, &env)
 }
 
 /// What a start in a terminal says: `said`, with where it runs added when that isn't a tab of
@@ -1011,12 +1015,14 @@ fn place_now(account: &AccountCfg, place: Place, offered: &[Place], cfg: &Config
 
 /// What a start would run (`plan`) at the place it would go now (`place_now`): with `host`, where
 /// a terminal start runs (`tmux`, or the terminal's name), and `instead`, why it went elsewhere.
-/// `--snapshot --start-plan` and `codealong start --dry-run` print it.
+/// `--snapshot --start-plan` and `codealong start --dry-run` print it. `env` is what the settings
+/// give a session in `folder` (session_env.rs `at`).
 #[allow(clippy::too_many_arguments)]
-pub fn plan_now(cfg: &Config, account: &AccountCfg, place: Place, folder: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, worktree: bool) -> Result<serde_json::Value> {
+pub fn plan_now(cfg: &Config, account: &AccountCfg, place: Place, folder: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, worktree: bool, env: &[(String, String)]) -> Result<serde_json::Value> {
     let (place, instead) = place_now(account, place, &ordered_places(account, &home()).unwrap_or_default(), cfg)?;
     let codealong_tree = worktree && codealong_makes_worktree(adapter_of(account), place);
-    let planned = plan(account, place, folder, prompt, &new_session_id(), model, effort.or_else(|| cfg.default_effort_for(account)), worktree && !codealong_tree);
+    let dirs = (attachments::images_dir(), attachments::files_dir());
+    let planned = plan_in(account, place, folder, prompt, &new_session_id(), model, effort.or_else(|| cfg.default_effort_for(account)), worktree && !codealong_tree, (&dirs.0, &dirs.1), env);
     let mut out = serde_json::to_value(&planned)?;
     if codealong_tree {
         out["createWorktree"] = serde_json::to_value(crate::worktree::plan(cfg, folder)?)?;
@@ -1125,7 +1131,8 @@ fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account:
     }
     let id = new_session_id();
     let dirs = (attachments::images_dir(), attachments::files_dir());
-    let ask = StartAsk { tools, name, ..asked(adapter, account, &spec.prompt, &id, model, None, effort, worktree, (&dirs.0, &dirs.1)) };
+    let settings_env = crate::session_env::at(board, cfg, folder);
+    let ask = StartAsk { tools, name, env: &settings_env, ..asked(adapter, account, &spec.prompt, &id, model, None, effort, worktree, (&dirs.0, &dirs.1)) };
     // A command line takes the name it's given; Codealong's agent says whether it took it.
     let mut named = name.is_some();
     let launched = match place {
@@ -1272,8 +1279,9 @@ fn resume_at(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &st
     let runs_on = if how.place == Place::Codealong { s.model.as_deref() } else { None };
     // A bot's session now goes on with its own tools; an ACP agent finds them as it loads it.
     let tools = crate::bots::tools::BotTools::of(s);
-    let ask = StartAsk { tools: tools.as_ref(), ..asked(adapter, account, prompt, &s.id, model, runs_on, effort, false, (&dirs.0, &dirs.1)) };
-    let ctx = crate::harness::Ctx { account };
+    let settings_env = crate::session_env::at(board, cfg, &cwd);
+    let ask = StartAsk { tools: tools.as_ref(), env: &settings_env, ..asked(adapter, account, prompt, &s.id, model, runs_on, effort, false, (&dirs.0, &dirs.1)) };
+    let ctx = crate::harness::Ctx { account, env: &settings_env };
     let prompted = !prompt.trim().is_empty();
     let on = model.map(|m| format!(" on {}", model_label(adapter, account, m))).unwrap_or_default();
     let (goes_on, message) = match how.place {
@@ -1615,7 +1623,7 @@ fn to_fork<'a>(board: &'a Board, cfg: &'a Config, key: &str) -> Result<(&'a crat
 pub fn fork(board: &Board, cfg: &Config, key: &str) -> Result<Started> {
     let (s, account, lane, cwd, folder) = to_fork(board, cfg, key)?;
     let name = crate::board::fork_title(s, board);
-    let fork = crate::harness::adapter(s.harness).fork(&crate::harness::Ctx { account }, s, name.as_deref())?;
+    let fork = crate::harness::adapter(s.harness).fork(&crate::harness::Ctx::of(account), s, name.as_deref())?;
     let label = crate::board::tab_label(&board.lanes, &cwd, &s.title);
     let ran = in_terminal(board, cfg, &cwd, label.as_deref(), false, &fork.input, &fork.env)?;
     // One whose harness names the copy shows on the board once it's written.
@@ -1634,7 +1642,8 @@ pub fn fork(board: &Board, cfg: &Config, key: &str) -> Result<Started> {
 pub fn fork_background(board: &Board, cfg: &Config, key: &str, prompt: &str) -> Result<Started> {
     let (s, account, _, cwd, folder) = to_fork(board, cfg, key)?;
     let name = crate::board::fork_title(s, board);
-    let copy = crate::harness::adapter(s.harness).fork_background(&crate::harness::Ctx { account }, s, &cwd, prompt, name.as_deref())?;
+    let settings_env = crate::session_env::at(board, cfg, &cwd);
+    let copy = crate::harness::adapter(s.harness).fork_background(&crate::harness::Ctx { account, env: &settings_env }, s, &cwd, prompt, name.as_deref())?;
     let message = if prompt.trim().is_empty() {
         format!("Forked in the background: the copy of “{}” waits for its first message.", s.title)
     } else {
@@ -1656,7 +1665,7 @@ pub fn fork_from(board: &Board, cfg: &Config, key: &str, cursor: u64, prompt: &s
     }
     let (s, account, _, cwd, folder) = to_fork(board, cfg, key)?;
     let name = crate::board::fork_title(s, board);
-    let copy = crate::harness::adapter(s.harness).fork_from(&crate::harness::Ctx { account }, s, &cwd, cursor, prompt, name.as_deref())?;
+    let copy = crate::harness::adapter(s.harness).fork_from(&crate::harness::Ctx::of(account), s, &cwd, cursor, prompt, name.as_deref())?;
     if let Some(copy) = &copy {
         crate::origins::record(copy, key, crate::model::OriginHow::Fork);
     }
@@ -1681,7 +1690,8 @@ pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Pla
         bail!("“{}” is in the middle of a turn. Stop it or let it finish, then move it.", s.title);
     }
     let adapter = crate::harness::adapter(s.harness);
-    let ctx = crate::harness::Ctx { account };
+    let settings_env = crate::session_env::at(board, cfg, &cwd);
+    let ctx = crate::harness::Ctx { account, env: &settings_env };
     // The move is noted as a fork from another account, which is how the windows tell a move
     // (lineage.ts), so the shared model needs no word for it that older devices wouldn't read.
     // Until the copy's first message the note is all there is of it, and it keeps the copy on the
@@ -1813,7 +1823,8 @@ pub fn move_to_folder(board: &Board, cfg: &Config, key: &str, lane_id: &str, als
         prompt = format!("{prompt} {also}");
     }
     let adapter = crate::harness::adapter(s.harness);
-    let ctx = crate::harness::Ctx { account: &account };
+    let settings_env = crate::session_env::at(board, cfg, &folder);
+    let ctx = crate::harness::Ctx { account: &account, env: &settings_env };
     // Asked before anything is closed, as it says whether the harness can move a session at all.
     let typed = adapter.move_folder(&ctx, s, keep, &prompt)?;
     if to.starts_chats {
@@ -2863,7 +2874,7 @@ mod tests {
         let mut cfg = Config { accounts: vec![account("claude", "claude", "/Users/me/.claude", Some("claude")), account("claude2", "claude", "/Users/me/.claude2", Some("claude2"))], ..Config::default() };
         cfg.routing.groups = vec![RoutingGroupCfg { name: "personal".into(), members: vec![member("claude")], ..RoutingGroupCfg::default() }, RoutingGroupCfg { name: "work".into(), members: vec![member("claude2")], ..RoutingGroupCfg::default() }];
         cfg.routing.auto = "personal".into();
-        cfg.projects = vec![ProjectCfg { name: "Northwind".into(), repos: vec!["github.com/northwind/*".into()], folders: Vec::new(), chrome_profile: None, default: Some("work".into()), decisions: None, routing_prompt: None }];
+        cfg.projects = vec![ProjectCfg { name: "Northwind".into(), repos: vec!["github.com/northwind/*".into()], folders: Vec::new(), chrome_profile: None, default: Some("work".into()), decisions: None, routing_prompt: None, env: Default::default() }];
         let board = Board::default();
         // No place asked for: a group's members are offered places by this machine's home, and
         // on one without `claude` (Linux CI) the terminal isn't one of them.
@@ -3303,6 +3314,25 @@ mod tests {
         assert!(matches!(plan(&claude, Place::Background, Path::new("/r/x"), "Fix it", id, None, None, false), Plan::Background { .. }));
     }
 
+    /// A start takes the environment its settings give it (session_env.rs): in the shell a
+    /// terminal start types into, before what the harness sets itself, and on Claude Code's
+    /// background command line as `--settings`, where its job would never see the shell's.
+    #[test]
+    fn a_start_takes_its_settings_env_in_its_shell_or_on_its_background_command_line() {
+        let id = "0b7c2a4e-1d2f-4e3a-9b8c-7d6e5f4a3b2c";
+        let dirs = (Path::new("/i"), Path::new("/f"));
+        let env = vec![("GOMAXPROCS".to_string(), "2".to_string())];
+        let cx = account("codex2", "codex", "~/.codex2", Some("codex2"));
+        let Plan::Terminal { env: shell, .. } = plan_in(&cx, Place::Terminal, Path::new("/r/x"), "Fix it", id, None, None, false, dirs, &env) else { panic!() };
+        let Plan::Terminal { env: alone, .. } = plan_in(&cx, Place::Terminal, Path::new("/r/x"), "Fix it", id, None, None, false, dirs, &[]) else { panic!() };
+        assert_eq!(shell, [env.clone(), alone].concat(), "the settings' first, what the harness sets itself after (and over) them");
+        let claude = account("claude2", "claude", "~/.claude2", Some("claude2"));
+        let Plan::Background { command, .. } = plan_in(&claude, Place::Background, Path::new("/r/x"), "Fix it", id, None, None, false, dirs, &env) else { panic!() };
+        assert_eq!(command, "claude2 --settings '{\"env\":{\"GOMAXPROCS\":\"2\"}}' --bg -- 'Fix it'");
+        let Plan::Terminal { input, env: shell, .. } = plan_in(&claude, Place::Terminal, Path::new("/r/x"), "Fix it", id, None, None, false, dirs, &env) else { panic!() };
+        assert!(!input.contains("--settings") && shell.contains(&("GOMAXPROCS".to_string(), "2".to_string())), "a terminal's Claude Code has it from its shell: {input}");
+    }
+
     #[test]
     fn reads_the_todos_a_start_is_for_old_and_new() {
         let read = |json: &str| serde_json::from_str::<StartSpec>(json).unwrap().todos;
@@ -3413,7 +3443,7 @@ mod tests {
         assert_eq!(p2.effort.as_deref(), Some("max"));
         let p_explicit = super::pick(&cfg, None, "claude2", None, Some(Place::Terminal), None, Some("low"), false, 0, &home).unwrap();
         assert_eq!(p_explicit.effort.as_deref(), Some("low"));
-        let planned = plan_now(&cfg, &a1, Place::Codealong, Path::new("/r/x"), "Hi", None, None, false).unwrap();
+        let planned = plan_now(&cfg, &a1, Place::Codealong, Path::new("/r/x"), "Hi", None, None, false, &[]).unwrap();
         assert_eq!(planned["effort"].as_str(), Some("high"));
 
         // Clearing the harness default falls back to settings.json's effortLevel in options_for.
@@ -3448,7 +3478,7 @@ mod tests {
         let id = "0b7c2a4e-1d2f-4e3a-9b8c-7d6e5f4a3b2c";
         let (images, files) = (Path::new("/Users/me/Library/Application Support/Codealong/images"), Path::new("/f"));
         let prompt = "Don't break $HOME or `this`\n![image](images/0123456789abcdef.png)";
-        let Plan::Background { cwd, command } = plan_in(&a, Place::Background, Path::new("/r/x"), prompt, id, Some("fable[1m]"), None, true, (images, files)) else { panic!() };
+        let Plan::Background { cwd, command } = plan_in(&a, Place::Background, Path::new("/r/x"), prompt, id, Some("fable[1m]"), None, true, (images, files), &[]) else { panic!() };
         assert_eq!(cwd, PathBuf::from("/r/x"));
         // The prompt after `--`, which neither --worktree (it takes an optional name) nor
         // --add-dir (it takes several folders) reads as theirs once --bg takes itself out, and no
@@ -3458,7 +3488,7 @@ mod tests {
             format!("claude2 --worktree --add-dir '{}' --bg --model 'fable[1m]' -- 'Don'\\''t break $HOME or `this`\n@\"{}/0123456789abcdef.png\"'", images.display(), images.display())
         );
         // As the jobs that went wrong had it: nothing between --bg and the prompt.
-        let Plan::Background { command, .. } = plan_in(&a, Place::Background, Path::new("/r/x"), "Fix it\n![image](images/0123456789abcdef.png)", id, None, None, true, (images, files)) else { panic!() };
+        let Plan::Background { command, .. } = plan_in(&a, Place::Background, Path::new("/r/x"), "Fix it\n![image](images/0123456789abcdef.png)", id, None, None, true, (images, files), &[]) else { panic!() };
         assert_eq!(command, format!("claude2 --worktree --add-dir '{}' --bg -- 'Fix it\n@\"{}/0123456789abcdef.png\"'", images.display(), images.display()));
         let Plan::Background { command, .. } = plan(&a, Place::Background, Path::new("/r/x"), "  ", id, None, None, false) else { panic!() };
         assert_eq!(command, "claude2 --bg");
@@ -3485,7 +3515,7 @@ mod tests {
         let id = "0b7c2a4e-1d2f-4e3a-9b8c-7d6e5f4a3b2c";
         let dir = Path::new("/Users/me/Library/Application Support/Codealong/images");
         let prompt = "Match this:\n![image](images/0123456789abcdef.png)";
-        let Plan::Terminal { input, env, .. } = plan_in(&a, Place::Terminal, Path::new("/r/x"), prompt, id, Some("opus"), None, false, (dir, Path::new("/f"))) else { panic!() };
+        let Plan::Terminal { input, env, .. } = plan_in(&a, Place::Terminal, Path::new("/r/x"), prompt, id, Some("opus"), None, false, (dir, Path::new("/f")), &[]) else { panic!() };
         assert_eq!(input, format!("claude2 --add-dir \"$CODEALONG_IMAGES\" --session-id {id} --model 'opus' \"$CODEALONG_PROMPT\"\n"));
         assert_eq!(
             env,
@@ -3496,24 +3526,24 @@ mod tests {
             ]
         );
         // Without images, nothing changes.
-        let Plan::Terminal { input, .. } = plan_in(&a, Place::Terminal, Path::new("/r/x"), "Fix it", id, None, None, false, (dir, Path::new("/f"))) else { panic!() };
+        let Plan::Terminal { input, .. } = plan_in(&a, Place::Terminal, Path::new("/r/x"), "Fix it", id, None, None, false, (dir, Path::new("/f")), &[]) else { panic!() };
         assert_eq!(input, format!("claude2 --session-id {id} \"$CODEALONG_PROMPT\"\n"));
         // The Codex CLI gets the image with -i and taken out of the prompt, `--` before the prompt.
         let cx2 = account("codex2", "codex", "~/.codex2", Some("CODEX_HOME=~/.codex2 codex"));
-        let Plan::Terminal { input, env, .. } = plan_in(&cx2, Place::Terminal, Path::new("/r/x"), prompt, id, Some("gpt-6-sol"), None, true, (dir, Path::new("/f"))) else { panic!() };
+        let Plan::Terminal { input, env, .. } = plan_in(&cx2, Place::Terminal, Path::new("/r/x"), prompt, id, Some("gpt-6-sol"), None, true, (dir, Path::new("/f")), &[]) else { panic!() };
         assert_eq!(input, format!("CODEX_HOME=~/.codex2 codex -c check_for_update_on_startup=false -m 'gpt-6-sol' -i '{}/0123456789abcdef.png' -- \"$CODEALONG_PROMPT\"\n", dir.display()));
         assert_eq!(env, vec![(PROMPT_VAR.to_string(), "Match this:".to_string())]);
-        let Plan::Terminal { input, env, .. } = plan_in(&cx2, Place::Terminal, Path::new("/r/x"), "", id, None, None, false, (dir, Path::new("/f"))) else { panic!() };
+        let Plan::Terminal { input, env, .. } = plan_in(&cx2, Place::Terminal, Path::new("/r/x"), "", id, None, None, false, (dir, Path::new("/f")), &[]) else { panic!() };
         assert_eq!((input.as_str(), env.len()), ("CODEX_HOME=~/.codex2 codex -c check_for_update_on_startup=false\n", 0));
         // Codex opens the path; the Claude app gets the same mention the terminal does.
         let codex = account("codex", "codex", "~/.codex", None);
-        let Plan::CodexApp { url, .. } = plan_in(&codex, Place::CodexApp, Path::new("/r/x"), prompt, id, None, None, false, (dir, Path::new("/f"))) else { panic!() };
+        let Plan::CodexApp { url, .. } = plan_in(&codex, Place::CodexApp, Path::new("/r/x"), prompt, id, None, None, false, (dir, Path::new("/f")), &[]) else { panic!() };
         assert!(url.ends_with(&urlencoding::encode(&format!("Match this:\n![image]({}/0123456789abcdef.png)", dir.display())).to_string()));
         let claude = account("claude", "claude", "~/.claude", Some("claude"));
-        let Plan::ClaudeApp { url } = plan_in(&claude, Place::ClaudeApp, Path::new("/r/x"), prompt, id, None, None, false, (dir, Path::new("/f"))) else { panic!() };
+        let Plan::ClaudeApp { url } = plan_in(&claude, Place::ClaudeApp, Path::new("/r/x"), prompt, id, None, None, false, (dir, Path::new("/f")), &[]) else { panic!() };
         assert!(url.contains(&urlencoding::encode("@\"/Users/me/Library").to_string()));
         // In a new worktree, the images folder comes after --worktree, which takes an optional name.
-        let Plan::Terminal { input, .. } = plan_in(&a, Place::Terminal, Path::new("/r/x"), prompt, id, None, None, true, (dir, Path::new("/f"))) else { panic!() };
+        let Plan::Terminal { input, .. } = plan_in(&a, Place::Terminal, Path::new("/r/x"), prompt, id, None, None, true, (dir, Path::new("/f")), &[]) else { panic!() };
         assert_eq!(input, format!("claude2 --worktree --add-dir \"$CODEALONG_IMAGES\" --session-id {id} \"$CODEALONG_PROMPT\"\n"));
     }
 
@@ -3523,17 +3553,17 @@ mod tests {
         let id = "0b7c2a4e-1d2f-4e3a-9b8c-7d6e5f4a3b2c";
         let (images, files) = (Path::new("/i"), Path::new("/Users/me/Library/Application Support/Codealong/files"));
         let prompt = "Why does this fail?\n[crash.log](files/0123456789abcdef/crash.log)";
-        let Plan::Terminal { input, env, .. } = plan_in(&a, Place::Terminal, Path::new("/r/x"), prompt, id, None, None, false, (images, files)) else { panic!() };
+        let Plan::Terminal { input, env, .. } = plan_in(&a, Place::Terminal, Path::new("/r/x"), prompt, id, None, None, false, (images, files), &[]) else { panic!() };
         assert_eq!(input, format!("claude2 --add-dir \"$CODEALONG_FILES\" --session-id {id} \"$CODEALONG_PROMPT\"\n"));
         assert_eq!(env[0], (FILES_VAR.to_string(), files.to_string_lossy().to_string()));
         assert_eq!(env[2].1, format!("Why does this fail?\n@\"{}/0123456789abcdef/crash.log\"", files.display()));
         // With an image too, both folders, each its own --add-dir.
         let both = format!("{prompt}\n![image](images/fedcba9876543210.png)");
-        let Plan::Terminal { input, .. } = plan_in(&a, Place::Terminal, Path::new("/r/x"), &both, id, None, None, false, (images, files)) else { panic!() };
+        let Plan::Terminal { input, .. } = plan_in(&a, Place::Terminal, Path::new("/r/x"), &both, id, None, None, false, (images, files), &[]) else { panic!() };
         assert_eq!(input, format!("claude2 --add-dir \"$CODEALONG_IMAGES\" --add-dir \"$CODEALONG_FILES\" --session-id {id} \"$CODEALONG_PROMPT\"\n"));
         // OpenCode gets the path, and no folders it has no option for.
         let o = account("opencode", "opencode", "~/.local/share/opencode", Some("opencode"));
-        let Plan::Terminal { input, env, .. } = plan_in(&o, Place::Terminal, Path::new("/r/x"), prompt, id, None, None, false, (images, files)) else { panic!() };
+        let Plan::Terminal { input, env, .. } = plan_in(&o, Place::Terminal, Path::new("/r/x"), prompt, id, None, None, false, (images, files), &[]) else { panic!() };
         assert_eq!(input, "opencode --prompt \"$CODEALONG_PROMPT\"\n");
         assert_eq!(env[0].1, format!("Why does this fail?\n[crash.log]({}/0123456789abcdef/crash.log)", files.display()));
     }

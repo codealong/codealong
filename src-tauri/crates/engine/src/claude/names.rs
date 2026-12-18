@@ -60,7 +60,7 @@ mod tests {
         std::fs::write(dir.join(format!("{job}.jsonl")), format!("{{\"type\":\"ai-title\",\"aiTitle\":\"Photo tools\",\"sessionId\":\"{job}\"}}\n")).unwrap();
         let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let session = |id: &str, continues: Option<&str>| Session { live: true, title: "Photo tools".into(), cwd: "/x".into(), continues: continues.map(String::from), ..Session::new(Harness::Claude, "claude", id) };
-        let ctx = crate::harness::Ctx { account: &account };
+        let ctx = crate::harness::Ctx::of(&account);
         let name = r#"Photo tools, "v2""#;
         let changed = ClaudeCode.rename(&ctx, &session(job, Some(from)), name).unwrap();
         assert_eq!(changed, vec![dir.join(format!("{job}.jsonl")), dir.join(format!("{from}.jsonl"))]);
