@@ -66,13 +66,13 @@ pub struct Board {
     /// devices.
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub sides: std::collections::BTreeMap<String, Vec<crate::side::Glance>>,
+    pub sides: std::collections::BTreeMap<String, Vec<codealong_model::side::Glance>>,
     /// The starts a session's agent asked for whose sessions aren't here yet (starting.rs
     /// `by_session`), by the key of the session that asked, the latest first. This Mac's own: not
     /// sent to other devices.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub starting: std::collections::BTreeMap<String, Vec<crate::starting::Starting>>,
+    pub starting: std::collections::BTreeMap<String, Vec<codealong_model::starting::Starting>>,
     /// Codealong's own terminals (terminals.rs), by the key of the session each is for, in the
     /// order they were opened. This Mac's own: not sent to other devices.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -82,15 +82,15 @@ pub struct Board {
     /// sent to other devices.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub listenings: std::collections::BTreeMap<String, crate::listen::Glance>,
+    pub listenings: std::collections::BTreeMap<String, codealong_model::listen::Glance>,
     /// The meeting in your calendar that's about to start or just has, on offer to take its notes
     /// (meetings.rs `on_offer`). This Mac's own: not sent to other devices.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub meeting: Option<crate::meetings::Offer>,
+    pub meeting: Option<codealong_model::meetings::Offer>,
     /// The meeting the windows count down to before it's offered (meetings.rs
     /// `counting_down`). This Mac's own: not sent to other devices.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub meeting_soon: Option<crate::ear::Meeting>,
+    pub meeting_soon: Option<codealong_model::ear::Meeting>,
     /// Pinned session keys, in order.
     pub pinned: Vec<String>,
     /// Pinned worktrees (lane ids), in order.
@@ -146,7 +146,7 @@ pub struct Board {
     /// through them. None from an engine that didn't say.
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub todo_queue: crate::barfeed::TodoQueue,
+    pub todo_queue: codealong_model::barfeed::TodoQueue,
     /// The next time, epoch milliseconds, a todo's standing in what waits on you changes by the
     /// clock alone: a snooze ending (todos.rs `todo_clock`). It changes as that time passes, so
     /// the board does, and a quiet board still brings the change to the bar. None with nothing
@@ -154,7 +154,7 @@ pub struct Board {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub todo_clock: Option<i64>,
     /// Todo labels, in your order.
-    pub labels: Vec<crate::todos::Label>,
+    pub labels: Vec<Label>,
     /// The quick panel's shortcut, from config.toml; empty when it's off.
     pub quick_shortcut: String,
     /// The shortcut that opens the quick panel set to a chat in no project, from config.toml;
@@ -183,7 +183,7 @@ pub struct Board {
     /// Where a session that improves Codealong goes: its project and worktree, or its source in
     /// no project yet (improve.rs).
     #[serde(default)]
-    pub improve: crate::improve_model::Improve,
+    pub improve: codealong_model::improve_model::Improve,
     /// What Codealong asks decision models, from `[decisions]` in config.toml. Missing from an
     /// engine from before it (which sent `jev`): all off.
     #[serde(default)]
@@ -230,7 +230,7 @@ pub struct Board {
     /// by the PR's key (nudges.rs `stopped_primaries`): what the nudger goes by, and the PR's card
     /// says.
     #[serde(default)]
-    pub pr_stopped: std::collections::BTreeMap<String, crate::nudges::Stopped>,
+    pub pr_stopped: std::collections::BTreeMap<String, codealong_model::nudges::Stopped>,
     /// Your `[repos."github.com/…"]` tables from config.toml, by key: your settings for particular
     /// repos' pull requests.
     #[serde(default)]

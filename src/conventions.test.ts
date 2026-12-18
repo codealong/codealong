@@ -1195,19 +1195,11 @@ describe('the engine', { timeout: 300_000 }, () => {
       if (!below.has(to) && !core.has(to)) found[`model -> ${to}`] = (found[`model -> ${to}`] ?? 0) + 1;
     }
     const allowed: Record<string, number> = {
-      'model -> barfeed': 1,
       'model -> bots': 1,
-      'model -> ear': 1,
-      'model -> improve_model': 1,
-      'model -> listen': 1,
-      'model -> meetings': 1,
-      'model -> nudges': 1,
       'model -> schedules': 1,
       'model -> shared': 1,
-      'model -> side': 1,
-      'model -> starting': 1,
       'model -> teamfile': 2,
-      'model -> todos': 2,
+      'model -> todos': 1,
     };
     expect(drift(found, allowed, 'model.rs names the type where codealong-model has it (`codealong_model::<area>::…`): move a feature’s wire types down into src-tauri/crates/model rather than naming its engine module.')).toEqual([]);
   });
