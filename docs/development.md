@@ -129,6 +129,40 @@ them; the engine the checks run is a debug build of your checkout, with its depe
 (`scripts/engine.sh`, which builds the headless `codealong-engine` binary, `crates/engine/src/bin/codealong-engine.rs`, with no Tauri, WebKit or `dist/`). A landing builds nothing here: its checks run on GitHub (*Keeping main
 working*).
 
+### Sharing debug builds between Mac worktrees
+
+On a Mac with Python 3.11 or newer, you can opt in to `scripts/cargo.sh` from the repo root.
+It's for sessions taking turns building the same workspace. A one-line change in the engine
+then gets to use the last build's incremental cache even when that build ran for a different
+checkout. Prepare the checkout as usual, including `npm run build` for the desktop tests.
+
+```bash
+scripts/cargo.sh test --locked --lib
+scripts/cargo.sh test -p codealong-sys --lib <name>
+scripts/cargo.sh build -p codealong-engine --bin codealong-engine
+```
+
+The script keeps one source folder under the shared target, `.cargo-debug/tree`. It copies
+changed files with fresh timestamps, including staged and unstaged edits, new non-ignored
+files and the built `dist/`, and removes files the caller no longer has. Dev and test share
+Cargo's debug directory and this folder's lock. An edit after the copy goes into the next
+build. Diagnostics name files relative to `src-tauri` as before. If a tool prints an absolute
+path into the shared folder, edit that file in your checkout.
+
+Cargo's runner collects the tests and their arguments. The script checks private copies
+against the digests recorded when they linked, releases the folder lock, then runs each in
+the caller's package with its own `CARGO_MANIFEST_DIR`. Fixture writes go to your checkout.
+A later build can replace Cargo's executables while the tests run. Even a test that starts
+itself again uses its private copy. The next run cleans up copies left by a killed run.
+
+Plain Cargo in `src-tauri` still works. It resets the shared folder's incremental caches for
+the next build of those crates. Use it for other targets, profiles, doc tests and options the
+script doesn't support. A custom compiler wrapper (including sccache) or test runner doesn't
+combine with this one. The script says when it falls back to plain Cargo. CI and the Linux
+and Windows VMs use ordinary Cargo. Release builds go through their own scripts, and
+`scripts/relaunch.sh` already uses its own `.relaunch` folder. For a preview, keep using
+`scripts/engine.sh`.
+
 ### Tests on a busy Mac
 
 This Mac often runs twenty agents' builds at once (a load average in the hundreds on ten cores),
