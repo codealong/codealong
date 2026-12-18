@@ -31,6 +31,8 @@ use crate::os::{self, open::App, Os};
 use crate::procs;
 use crate::util::{home, sh_quote};
 
+pub use codealong::show_own_terminals_by;
+
 /// A terminal Codealong drives: an app it opens sessions in, finds their tabs in, types into and
 /// closes (Ghostty, iTerm2 and Terminal, each through AppleScript, and Rex through its command),
 /// or tmux, which runs inside one of those and takes typing through its own command. Each has a module under `launch/` that
