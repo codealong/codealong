@@ -226,6 +226,38 @@ printf %s "$CODEALONG_PREVIEW_STATE" > "$CALLER/stamp"
                 if '/' in key:
                     Path(key).unlink()
 
+    @unittest.skipIf(sys.version_info < (3, 11) or ' ' in sys.executable,
+                     'the shared build needs Python 3.11 and an interpreter path without spaces')
+    def test_configuring_sccache_switches_the_preview_back_to_the_caller(self):
+        stamp = self.preview_package()
+        root = Path.cwd()
+        # Report what Cargo gets before and after configuring sccache without requiring
+        # either tool. The shared path is the one install.rs must reject.
+        cargo = root / 'cargo'
+        cargo.write_text('#!/bin/sh\npwd\nprintf "%s\\n" "$CODEALONG_PREVIEW_STATE" "$@"\n')
+        cargo.chmod(0o755)
+        home = root / 'user'
+        home.mkdir()
+        target = root / 'target'
+        env = dict(PATH=str(root) + os.pathsep + os.environ['PATH'], CARGO_HOME=str(home),
+                   CARGO_TARGET_DIR=str(target), CODEALONG_PREVIEW_STATE='caller')
+        args = ['build', '--quiet', '-p', 'codealong-engine', '--bin', 'codealong-engine']
+
+        def build():
+            result = subprocess.run([sys.executable, '-I', str(HERE / 'cargo-folder.py'), *args],
+                                    env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result
+
+        shared = build()
+        self.assertEqual(shared.stdout.splitlines(), [str(target / '.cargo-debug/tree/src-tauri'),
+                                                      stamp(root), 'build', '--locked', *args[1:]], shared.stderr)
+        (home / 'config.toml').write_text('[build]\nrustc-wrapper = "sccache"\n')
+        plain = build()
+        self.assertIn('Using plain cargo', plain.stderr)
+        self.assertIn(str(home / 'config.toml'), plain.stderr)
+        self.assertEqual(plain.stdout.splitlines(), [str(root / self.package), 'caller', *args])
+
     def test_the_private_test_gets_its_caller_and_original_arguments(self):
         tree = self.home.resolve() / 'tree'
         run = self.home.resolve() / 'run'
