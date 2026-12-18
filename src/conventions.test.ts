@@ -1180,12 +1180,12 @@ describe('the engine', { timeout: 300_000 }, () => {
   });
 
   it('keeps the model from naming feature modules, whose wire types go down into codealong-model', () => {
-    // Nearly every module uses `model`, and its Board names types of the feature modules (todos,
-    // schedules, bots…), so it depends on all of them. Their plain wire types move down into
-    // codealong-model (src-tauri/crates/model), an area at a time, the engine's module
-    // re-exporting them where they were: each move takes its line out, and nothing adds one. A
-    // name lib.rs re-exports from a crate below the engine (`pub use codealong_…`) is below
-    // already, and the core layers are the rule above's.
+    // Nearly every module uses `model`, so a Board that named types of the feature modules (todos,
+    // schedules, bots…) made it depend on all of them. Their plain wire types are in
+    // codealong-model (src-tauri/crates/model), a module an area, the engine's module re-exporting
+    // them where they were, and a new one goes there too. A name lib.rs re-exports from a crate
+    // below the engine (`pub use codealong_…`) is below already, and the core layers are the rule
+    // above's.
     const below = new Set<string>();
     for (const [, rest] of code(engineFiles['src-tauri/crates/engine/src/lib.rs']).matchAll(/\bpub use codealong_\w+([^;]*);/g)) {
       for (const entry of /\{([^}]*)\}/.exec(rest)?.[1].split(',') ?? [rest]) {
@@ -1199,11 +1199,7 @@ describe('the engine', { timeout: 300_000 }, () => {
     for (const to of crateModules(engineFiles['src-tauri/crates/engine/src/model.rs'])) {
       if (!below.has(to) && !core.has(to)) found[`model -> ${to}`] = (found[`model -> ${to}`] ?? 0) + 1;
     }
-    const allowed: Record<string, number> = {
-      'model -> bots': 1,
-      'model -> schedules': 1,
-      'model -> shared': 1,
-    };
+    const allowed: Record<string, number> = {};
     expect(drift(found, allowed, 'model.rs names the type where codealong-model has it (`codealong_model::<area>::…`): move a feature’s wire types down into src-tauri/crates/model rather than naming its engine module.')).toEqual([]);
   });
 });

@@ -1,0 +1,216 @@
+//! A bot as the board and bots.json have it: the engine's bots/ keeps them and runs their
+//! sessions.
+
+use codealong_peer::api::Place;
+use codealong_peer::bots::{BotAsk, BotStatusLine};
+use serde::{Deserialize, Serialize};
+
+use crate::schedules::{PastSession, Queued, RunRecord};
+
+/// How long a new bot's session goes on before the next message starts another: for good, its
+/// harness compacting its conversation as it fills, until its context outgrows `CONTEXT_CAP`. A
+/// bot is set to start afresh after a while only when asked.
+pub const FRESH_AFTER: &str = "";
+
+/// A bot, as bots.json has it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields = nullable))]
+#[serde(default, rename_all = "camelCase")]
+pub struct Bot {
+    pub id: String,
+    /// What it's named by in a command or a message: `security`, written `bot:security`.
+    pub slug: String,
+    pub name: String,
+    /// The emoji its sessions show beside their titles, which tells them apart at a glance.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub emoji: String,
+    /// Its face is a picture, which the account that draws emblems (`[emblems]`, emblems.rs) draws
+    /// from its name and standing prompt, asked for at this time: a later one asks for another
+    /// (Draw again). Its emoji shows until the picture is there. None for its emoji alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drawn: Option<i64>,
+    /// The words its picture was last drawn as (Bot settings' Draw, `bot edit --draw`), which one
+    /// drawn again without new words is drawn as, in place of its name and standing prompt. Read
+    /// as its standing prompt is: it says what the bot is for. Gone with its picture (`tidied`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drawn_as: Option<String>,
+    /// Who it is and how it goes about things: what each of its sessions starts from, before what
+    /// it's sent. What a schedule that wakes it says is only what that schedule wants of it now.
+    pub prompt: String,
+    /// Where its sessions start: a worktree, or a repo's checkout; empty for a chat of its own.
+    pub folder: String,
+    /// An account, a routing group, or empty for Auto: picked again at each start.
+    pub account: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// Where its sessions run; none for out of sight, as a helper starts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+    /// Once its session started this long ago (`1d`, `12h`), the next message starts another, from
+    /// its notes; empty for never.
+    pub fresh_after: String,
+    /// Helper placement. Empty keeps starts here, "auto" considers linked machines, and a
+    /// device key restricts portable starts to that one machine.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub helper_device: String,
+    /// Its sessions are quiet as they start: a turn they end is idle rather than Your turn. Each
+    /// turn's end then decides it (voice.rs): idle for one that said nothing to you, Your turn for
+    /// a reply, a post or a failure.
+    pub quiet: bool,
+    /// Nothing wakes it: the schedules that would are skipped. You and other sessions can still
+    /// write to it.
+    pub paused: bool,
+    /// What its sessions may do past what every agent may.
+    pub may: May,
+    pub created_at: i64,
+    pub updated_at: i64,
+    /// The session whose agent made it with `codealong bot add`; none when you did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+}
+
+impl Default for Bot {
+    fn default() -> Bot {
+        Bot {
+            id: String::new(),
+            slug: String::new(),
+            name: String::new(),
+            emoji: String::new(),
+            drawn: None,
+            drawn_as: None,
+            prompt: String::new(),
+            folder: String::new(),
+            account: String::new(),
+            model: None,
+            effort: None,
+            place: None,
+            fresh_after: FRESH_AFTER.to_string(),
+            helper_device: String::new(),
+            quiet: true,
+            paused: false,
+            may: May { send: true, start: true, wake: false },
+            created_at: 0,
+            updated_at: 0,
+            created_by: None,
+        }
+    }
+}
+
+/// What a bot's sessions may do past what every agent may (`refused`).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BotMay"))]
+#[serde(default)]
+pub struct May {
+    /// Message other sessions (`session send`).
+    pub send: bool,
+    /// Start sessions: helpers, forks, `codealong start`.
+    pub start: bool,
+    /// With `send`, its messages go as yours would (`wakes`): a session that has stopped is
+    /// resumed for one whatever `[sessions] resume_for_any_session` says, and one that skips
+    /// permission prompts takes one without holding it for you. Off for a new bot, and only you
+    /// turn it on (cli/bot.rs), since what the bot reads (a PR's comments, a page) can steer what
+    /// it sends.
+    pub wake: bool,
+}
+
+/// A bot as the windows show it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BotItem"))]
+#[serde(default, rename_all = "camelCase")]
+pub struct Item {
+    #[serde(flatten)]
+    pub bot: Bot,
+    /// Its session, as the next message would find it (`runner::target`): none before its first,
+    /// once it's archived, or while one that takes over is starting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// The session its runs have it keeping going (`Track::thread`): its session, or once that's
+    /// marked done or gone (off the board, which keeps no archived sessions), its last, until
+    /// another takes over. What's sent to that one goes to the bot (`had`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept: Option<String>,
+    /// What it and its sessions show beside their names: its picture (`Bot::drawn`) once there
+    /// is one, else its emoji (emblems.rs `Store::of_bot`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face: Option<crate::core::Emblem>,
+    /// Its session's number among its sessions, the first being 1; 0 before its first.
+    pub n: u32,
+    /// When its session took over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
+    /// A session starting for it hasn't shown yet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub starting: bool,
+    /// Messages waiting for its session's turn to end, or to go.
+    pub waiting: usize,
+    /// What waits for its session's turn to end, which shows under its box (`Op::SendWaiting`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queued: Option<Queued>,
+    /// The schedules that wake it, by their ids.
+    pub triggers: Vec<String>,
+    /// The dashboards it keeps, which it's asked to write again as they go out of date
+    /// (dashboards/keepers.rs): the engine's, from the dashboards folder (publish.rs).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub dashboards: Vec<crate::dashboards::Kept>,
+    /// When the first of them runs next, for one at times or a watch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_at: Option<i64>,
+    /// Its earlier sessions, the latest first.
+    pub past: Vec<PastSession>,
+    /// What came of what was sent to it, the latest first.
+    pub runs: Vec<RunRecord>,
+    /// The project of the worktree it starts in, which lists it there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// The worktree it starts in, by its id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
+    /// Why it can't start a session as it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    /// Its notes file, and when it was last written.
+    pub notes: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes_at: Option<i64>,
+    /// Its one-line status, as its session last set it (`codealong bot status`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<BotStatusLine>,
+    /// When its conversation was last added to (voice.rs), which a window showing it reads again
+    /// on: the server watches it (engine/watch.rs), whoever writes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub said: Option<i64>,
+    /// Its questions to you still open, oldest first (voice.rs `open_asks`): the engine's, as it
+    /// last read its conversation (publish.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub asks: Vec<BotAsk>,
+    /// Sessions your user explicitly put under this bot (`SeenState::bot_helpers`), by key: the
+    /// engine's (publish.rs), so `send.rs` treats them as known helpers and the windows know which
+    /// bot a session is attached to.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub attached: Vec<String>,
+    /// Reporting helpers carried by a move, displayed under the bot without granting local
+    /// session permissions. Their original machine still owns the sessions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub carried: Vec<String>,
+}
+
+impl Bot {
+    /// Its messages go as yours would (`May::wake`, with `May::send`): send.rs resumes a stopped
+    /// session for one, and claims the permission class of the session it's for.
+    pub fn wakes(&self) -> bool {
+        self.may.send && self.may.wake
+    }
+}

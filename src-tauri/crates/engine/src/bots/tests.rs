@@ -5,7 +5,7 @@ use crate::fixtures::{lane, session};
 use crate::model::{Session, Status};
 use crate::schedules::rule::tests::{ms, Fake};
 use crate::schedules::runner::{self, Job, Note, Step};
-use crate::schedules::{took_over, Ended, PastSession, Queued, Track};
+use crate::schedules::{took_over, Ended, PastSession, Queued, RunRecord, Track};
 use crate::util::DAY_MS;
 
 /// A folder of its own for a test's bots.json and schedule-runs.json.
