@@ -97,8 +97,8 @@ mod tests {
             .expect("run cargo metadata");
         assert!(out.status.success(), "cargo metadata failed: {}", String::from_utf8_lossy(&out.stderr));
         let metadata: Metadata = serde_json::from_slice(&out.stdout).expect("cargo metadata's JSON");
-        let root = metadata.workspace_root.canonicalize().unwrap();
-        let dirs = metadata.packages.iter().map(|p| p.manifest_path.parent().unwrap().canonicalize().unwrap());
+        let root = dunce::canonicalize(&metadata.workspace_root).unwrap();
+        let dirs = metadata.packages.iter().map(|p| dunce::canonicalize(p.manifest_path.parent().unwrap()).unwrap());
         dirs.filter(|dir| *dir != root).collect()
     }
 
@@ -110,7 +110,7 @@ mod tests {
         let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let manifest = std::fs::read_to_string(workspace.join("Cargo.toml")).unwrap();
         let inputs = super::build_script::engine_inputs(&workspace, &manifest);
-        let inputs: BTreeSet<PathBuf> = inputs.iter().map(|p| p.canonicalize().unwrap()).collect();
+        let inputs: BTreeSet<PathBuf> = inputs.iter().map(|p| dunce::canonicalize(p).unwrap()).collect();
         let members = headless_members(&workspace);
         assert!(members.len() > 1, "cargo metadata found no headless members: {members:?}");
         for dir in &members {
@@ -119,7 +119,7 @@ mod tests {
                 assert!(inputs.contains(&wanted), "engine_id (crates/engine/build.rs) doesn't hash {}", wanted.display());
             }
         }
-        let root = workspace.canonicalize().unwrap();
+        let root = dunce::canonicalize(&workspace).unwrap();
         assert!(inputs.contains(&root.join("Cargo.lock")));
         for desktop in ["src", "Cargo.toml", "build.rs"] {
             assert!(!inputs.contains(&root.join(desktop)), "engine_id hashes the desktop app's {desktop}");
