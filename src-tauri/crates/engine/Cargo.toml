@@ -20,14 +20,14 @@ ts-bindings = ["dep:ts-rs", "codealong-core/ts-bindings", "codealong-model/ts-bi
 
 [dependencies]
 aho-corasick = "1"
-anyhow = "1"
+anyhow = { workspace = true }
 blake3 = "1"
 ring = "0.17"
 # Decision models' requests, over connections kept open between them (decisions.rs `post`):
 # iroh builds all three with these features already.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["std"] }
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 uuid = "1"
 clap = { version = "4", features = ["derive", "wrap_help"] }
 codealong-core = { path = "../core" }
@@ -38,32 +38,32 @@ codealong-sys = { path = "../sys" }
 codealong-terminals = { path = "../terminals" }
 codealong-vt = { path = "../../vt" }
 console = { version = "0.16", default-features = false, features = ["std"] }
-data-encoding = "2"
-dirs = "7"
-dunce = "1"
+data-encoding = { workspace = true }
+dirs = { workspace = true }
+dunce = { workspace = true }
 ignore = "0.4"
-iroh = "1"
-libc = "0.2"
-memchr = "2"
+iroh = { workspace = true }
+libc = { workspace = true }
+memchr = { workspace = true }
 notify = "9"
-plist = "1"
-png = "0.18"
+plist = { workspace = true }
+png = { workspace = true }
 # The search index kept between servers (search/saved.rs); iroh-relay builds it with these
 # features already.
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
-sha2 = "0.11"
-toml = "1"
-toml_edit = "0.25"
-ts-rs = { version = "12.0.1", optional = true, features = ["serde-json-impl", "no-serde-warnings"] }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2 = { workspace = true }
+toml = { workspace = true }
+toml_edit = { workspace = true }
+ts-rs = { workspace = true, optional = true }
 url = "2"
-urlencoding = "2"
+urlencoding = { workspace = true }
 
 [build-dependencies]
-dunce = "1"
-sha2 = "0.11"
+dunce = { workspace = true }
+sha2 = { workspace = true }
 
 [dev-dependencies]
 codealong-core = { path = "../core", features = ["in-tests"] }

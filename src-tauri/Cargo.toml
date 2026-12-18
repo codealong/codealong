@@ -18,6 +18,34 @@ publish = false
 members = [".", "crates/sys", "crates/model", "crates/core", "crates/github", "crates/terminals", "crates/engine", "peer", "vt"]
 default-members = [".", "crates/sys", "crates/model", "crates/core", "crates/github", "crates/terminals", "crates/engine", "peer", "vt"]
 
+# A crate two of these manifests use has its version here, once, and each names it with
+# `workspace = true`: a version written in each drifts apart, and two versions of a crate
+# are built twice. Features stay with the crate that needs them, except the ones every
+# user of a crate asks for. codealong-peer keeps its own (other devices' apps build on it
+# by itself); src/conventions.test.ts holds its versions to these.
+[workspace.dependencies]
+anyhow = "1"
+data-encoding = "2"
+dirs = "7"
+dunce = "1"
+iroh = "1"
+libc = "0.2"
+memchr = "2"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false }
+objc2-foundation = { version = "0.3", default-features = false }
+plist = "1"
+png = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = "1"
+toml = "1"
+toml_edit = "0.25"
+ts-rs = { version = "12.0.1", features = ["serde-json-impl", "no-serde-warnings"] }
+urlencoding = "2"
+windows-sys = "0.61"
+
 [lib]
 name = "codealong_lib"
 # Only the engine binary links the library. Tauri's template also makes a static and a dynamic
@@ -36,13 +64,13 @@ tauri-build = { version = "2", features = [] }
 # (`with_inner_tray_icon`, tray-icon below), which a later minor can change, so one is taken on
 # purpose, with tray-icon's requirement beside it.
 tauri = { version = "~2.13", features = ["macos-private-api", "tray-icon"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
-dirs = "7"
-anyhow = "1"
-libc = "0.2"
-sha2 = "0.11"
-urlencoding = "2"
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
+dirs = { workspace = true }
+anyhow = { workspace = true }
+libc = { workspace = true }
+sha2 = { workspace = true }
+urlencoding = { workspace = true }
 # The quick panel's shortcut, which works in every app (Carbon hot keys: no permission needed).
 tauri-plugin-global-shortcut = "2"
 # Automatic updates (updates.rs), on Tauri 2.13: a later updater can need a later Tauri,
@@ -52,11 +80,11 @@ tauri-plugin-updater = "~2.14"
 codealong-engine = { path = "crates/engine" }
 codealong-sys = { path = "crates/sys" }
 codealong-peer = { path = "peer" }
-iroh = "1"
+iroh = { workspace = true }
 # Pictures drawn for session emblems and window captures; tauri builds it already.
-png = "0.18"
+png = { workspace = true }
 # A path's real form, without Windows' `\\?\` prefix; tauri builds it already.
-dunce = "1"
+dunce = { workspace = true }
 # The menu bar item's mark at its pixels per point (menubar.rs), which Tauri's tray doesn't pass
 # on: the version the Tauri above builds, with its features.
 tray-icon = { version = "0.27", default-features = false }
@@ -66,9 +94,9 @@ qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 # The floating bar, the quick panel and the focus outline (flash.rs): panels, window occlusion, placement and Spaces, which
 # Tauri doesn't expose; and the sounds for what comes to wait on you (sounds.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "block2", "objc2-core-foundation", "NSApplication", "NSBitmapImageRep", "NSBox", "NSColor", "NSEvent", "NSGlassEffectView", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSOpenPanel", "NSPanel", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSSound", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSProcessInfo", "NSString", "NSURL"] }
+objc2 = { workspace = true }
+objc2-app-kit = { workspace = true, features = ["std", "libc", "block2", "objc2-core-foundation", "NSApplication", "NSBitmapImageRep", "NSBox", "NSColor", "NSEvent", "NSGlassEffectView", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSOpenPanel", "NSPanel", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSSound", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace"] }
+objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSProcessInfo", "NSString", "NSURL"] }
 # Improve Codealong's pictures of the windows (improve.rs): WKWebView draws its own page, so no screen-recording permission is asked, and says what sessions it shows.
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKSnapshotConfiguration"] }
 block2 = "0.6"
@@ -82,7 +110,7 @@ gtk = "0.19"
 
 # Win32 for what Codealong asks of Windows (os/*/windows.rs), the version Tauri builds already.
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Credentials", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_StationsAndDesktops", "Win32_System_Power", "Win32_Storage_FileSystem", "Win32_Media_Audio", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Credentials", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_StationsAndDesktops", "Win32_System_Power", "Win32_Storage_FileSystem", "Win32_Media_Audio", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
 # Native folder picker on Windows (os/dialog/windows.rs): wraps IFileOpenDialog on windows-sys.
 rfd = { version = "0.18", default-features = false }
 
@@ -94,7 +122,7 @@ codealong-engine = { path = "crates/engine", features = ["in-tests", "ts-binding
 codealong-peer = { path = "peer", features = ["ts-bindings"] }
 codealong-sys = { path = "crates/sys", features = ["in-tests", "ts-bindings"] }
 tauri = { version = "~2.13", features = ["test"] }
-ts-rs = { version = "12.0.1", features = ["serde-json-impl", "no-serde-warnings"] }
+ts-rs = { workspace = true }
 
 # No debug information in development and test builds (the test profile inherits this one): a
 # panic still names its file and line. On macOS line tables stay in each build's object files,

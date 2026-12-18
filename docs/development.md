@@ -867,7 +867,10 @@ found moving config and launch there, besides the `git mv`:
   under" lines, this code map and CLAUDE.md.
 - Core's lib.rs declares it `pub mod`; the engine's re-exports it with the visibility its `mod`
   line had (`pub use codealong_core::{…}`, or `use` for a private one), so `crate::<module>` in
-  the engine stays as it was. The external crates it uses go in core's `Cargo.toml`.
+  the engine stays as it was. The external crates it uses go in core's `Cargo.toml`, as
+  `name = { workspace = true }` for one another crate here uses too: its version is written
+  once, in `[workspace.dependencies]` in `src-tauri/Cargo.toml` (`src/conventions.test.ts` holds
+  the manifests to that, and codealong-peer's own versions to the table's).
 - A crate of its own instead goes in `[workspace] members` and `default-members` (the engine's
   id hashes every member, build.rs `engine_id`, and CI's `cargo test --lib` runs the default
   ones), with the `CODEALONG_CHECKOUT` line in its lib.rs and `in-tests` and `ts-bindings`
