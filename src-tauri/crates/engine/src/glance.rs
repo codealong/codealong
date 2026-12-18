@@ -11,55 +11,16 @@
 // The line goes to other devices on a conversation's items, so its types are codealong-peer's.
 pub use codealong_peer::glance::{About, Glance, Named, Part, Pr};
 
-/// How the line what Codealong sends by itself starts with (`Sender::Codealong`, `header`) begins
-/// and ends, as the session reads it and as its conversation is told apart from yours. Brief, as a
-/// sender's note is in other agent apps (t3code's `[T3 Code: … sent this, not the user.]`): what
-/// it means and what to do with such a message is said once a session, in the codealong skill's
-/// *Messages from Codealong* and in what `whoami --context` hands a Claude Code session as it
-/// starts, rather than in each message. "Reply here" keeps the answer in the session's reply, as
-/// yours does (claude/peer.rs `FROM_YOU`), as send.rs says of `Sender::Codealong`: no session sent it.
-const HEADER_OPENS: &str = "[Codealong · ";
-const HEADER_ENDS: &str = "not from your user; reply here]";
-
-/// The line a message of Codealong's own starts with, naming what it's about as its card in the
-/// conversation reads it (`of`): `[Codealong · PR news · not from your user; reply here]`.
-pub fn header(about: About) -> String {
-    let what = match about {
-        About::Pr => "PR news · ",
-        About::Helper => "helper news · ",
-        About::Schedule => "schedule · ",
-        About::Review => "review · ",
-        About::CarryOn => "carry on · ",
-        About::Other => "",
-    };
-    format!("{HEADER_OPENS}{what}{HEADER_ENDS}")
-}
-
-/// How the first line was worded before the header (2026-10-14 to 2026-12-05), and before that,
-/// which older records start with. The later starts with the earlier, so it's looked for first.
-pub(crate) const FROM_CODEALONG_ITSELF_BEFORE: [&str; 2] = [
-    "Codealong sent this by itself, as your user set it up to; it isn't something your user wrote. No session sent it either: anything you'd say about it goes in your reply here, where your user reads it.",
-    "Codealong sent this by itself, as your user set it up to; it isn't something your user wrote.",
-];
+/// The line itself, and reading what it led (`from_codealong`), are codealong-core's (marks.rs),
+/// beside the other lines that say who a message is from; what the line says the message is about
+/// is read here (`of`), from the modules that wrote it.
+pub use codealong_core::marks::{from_codealong, header};
 
 /// Text Codealong sends by itself as a session gets it: after the line that says so (`header`),
 /// which names what the text is about as the text's own card reads it, so the two agree. For what
 /// goes in some other way than a send (a resume's or a start's prompt).
 pub fn by_codealong(text: &str) -> String {
     format!("{}\n{}", header(of(text).about), text.trim())
-}
-
-/// Text that `by_codealong` led, without its line: what Codealong said. A line as it was worded
-/// before (`FROM_CODEALONG_ITSELF_BEFORE`) is read too, which conversations keep. The line ends
-/// where its header does: a record that keeps a message on one line has what was said after a
-/// space (Claude Code's `last-prompt`, whose line breaks are spaces).
-pub fn from_codealong(text: &str) -> Option<&str> {
-    let t = text.trim_start();
-    if let Some(rest) = t.strip_prefix(HEADER_OPENS) {
-        let (line, said) = rest.split_once(HEADER_ENDS)?;
-        return (!line.contains('\n') && (said.is_empty() || said.starts_with(char::is_whitespace))).then(|| said.trim());
-    }
-    FROM_CODEALONG_ITSELF_BEFORE.iter().find_map(|first| t.strip_prefix(first)).map(str::trim)
 }
 
 /// Says of a message its session holds (`Session::queued`) that it's Codealong's own, with what its
@@ -224,6 +185,7 @@ pub fn item(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use codealong_core::marks::FROM_CODEALONG_ITSELF_BEFORE;
 
     #[test]
     fn any_other_message_is_its_first_sentence_on_one_line() {
