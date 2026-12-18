@@ -101,7 +101,7 @@ pub struct Config {
     pub prices: BTreeMap<String, crate::prices::Price>,
     /// Named experiment presets, `[experiments."<name>"]` (experiments/mod.rs `PresetCfg`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub experiments: BTreeMap<String, crate::experiments::PresetCfg>,
+    pub experiments: BTreeMap<String, codealong_model::experiments::PresetCfg>,
 }
 
 /// A single provider for this machine. Existing paging configurations use Pushover.

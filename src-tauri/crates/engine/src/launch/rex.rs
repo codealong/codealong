@@ -704,7 +704,7 @@ mod tests {
         // As its processes have it: /var is /private/var.
         let dir = dunce::canonicalize(&dir).unwrap();
         let out = dir.join("out");
-        let place = Placement { new_terminal: NewTerminal::Window, near: &crate::board::ALONE, behind: true, label: Some("codealong check") };
+        let place = Placement { new_terminal: NewTerminal::Window, near: &codealong_model::neighbours::ALONE, behind: true, label: Some("codealong check") };
         let env = [("CODEALONG_CHECK".to_string(), "it's here".to_string())];
         open_in(place, &dir, "echo \"$CODEALONG_CHECK\" > out\n", &env).unwrap();
         assert!(holds(&out, "it's here\n"), "the environment and the line reached its shell");
@@ -723,7 +723,7 @@ mod tests {
         std::fs::create_dir_all(&other).unwrap();
         let second = script(NEW, json!({ "cwd": other.to_string_lossy(), "input": "", "session": block.session, "focus": false, "after": [] }), false).unwrap();
         let named = dir.file_name().unwrap().to_string_lossy().to_uppercase();
-        let near = crate::board::Neighbours { folders: vec![vec![dir.to_string_lossy().into_owned()]], project: Some(named) };
+        let near = codealong_model::neighbours::Neighbours { folders: vec![vec![dir.to_string_lossy().into_owned()]], project: Some(named) };
         let to = destination(Placement { new_terminal: NewTerminal::Project, near: &near, behind: true, label: None }, &dir);
         assert_eq!((to.session.as_str(), to.after.as_slice()), (block.session.as_str(), std::slice::from_ref(&block.window)));
         let third = script(NEW, json!({ "cwd": dir.to_string_lossy(), "input": "", "session": to.session, "focus": false, "after": to.after }), false).unwrap();

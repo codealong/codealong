@@ -270,7 +270,7 @@ pub fn sample_handover(pid: u32, why: String) {
     // It's asked from the app's loop that follows its server (view.rs `follow`), which mustn't
     // end because the system wouldn't start a thread for a diagnosis: `spawn_worker` says so in
     // the log and goes on.
-    crate::automate::spawn_worker("handover sample", move || {
+    crate::throttle::spawn_worker("handover sample", move || {
         let dir = stalls_dir();
         let read = |program: &str, args: &[&str]| crate::procs::run(program, args, None, HANDOVER_READ_WAIT);
         let line = match handover_report(pid, &why, &dir, (&stamp(), &file_stamp()), &read) {

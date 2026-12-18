@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use crate::model::{Session, Status};
+pub use codealong_sys::throttle::spawn_worker;
 
 /// How long news for a session resumed as a copy (Claude Code background jobs) follows the copy
 /// while the board and origin records catch up.
@@ -160,17 +161,6 @@ impl CopyTracker {
 /// sitting at its prompt (`rerequest`, `agentdone`).
 pub fn in_turn(s: &Session) -> bool {
     s.status == Status::Working || (s.status == Status::Needs && !s.asks)
-}
-
-/// Runs a fire-and-forget automation worker on a named thread via `throttle::background`, logging
-/// if the thread couldn't start or panicked.
-pub fn spawn_worker(name: &'static str, work: impl FnOnce() + Send + 'static) {
-    crate::throttle::background(name, work, move |went| {
-        if went.is_none() {
-            use std::io::Write;
-            let _ = writeln!(std::io::stderr(), "codealong: {name} stopped unexpectedly");
-        }
-    });
 }
 
 /// Runs a named background wake loop through `throttle::background`: sleeps until `first_at`,

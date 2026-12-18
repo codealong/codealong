@@ -78,7 +78,7 @@ pub(super) struct ExpRunArgs {
     pub no_judge: bool,
     /// How judges compare surviving arms: `auto` (all-at-once ranking for 3+, pairwise for 2), `rank`, or `pairwise`.
     #[arg(long, value_enum)]
-    pub judge_mode: Option<JudgeMode>,
+    pub judge_mode: Option<JudgeModeFlag>,
     /// Extra evaluation criteria appended to the blind judge's prompt (overrides preset rubric).
     #[arg(long)]
     pub rubric: Option<String>,
@@ -118,6 +118,28 @@ pub(super) struct ExpRunArgs {
     /// Validate arms, boundaries, and base commit and print the plan without starting anything.
     #[arg(long)]
     pub dry_run: bool,
+}
+
+/// `--judge-mode`, the command line's own type for `JudgeMode` (which codealong-model keeps without
+/// clap), with its variants and their help as `JudgeMode` has them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub(super) enum JudgeModeFlag {
+    /// All-at-once ranking for 3+ survivors; pairwise (both orders) for 2 survivors.
+    Auto,
+    /// All surviving diffs evaluated together with cyclic label rotation across judges.
+    Rank,
+    /// Every unordered pair evaluated in both A/B and B/A order.
+    Pairwise,
+}
+
+impl From<JudgeModeFlag> for JudgeMode {
+    fn from(flag: JudgeModeFlag) -> Self {
+        match flag {
+            JudgeModeFlag::Auto => JudgeMode::Auto,
+            JudgeModeFlag::Rank => JudgeMode::Rank,
+            JudgeModeFlag::Pairwise => JudgeMode::Pairwise,
+        }
+    }
 }
 
 pub(super) fn exp(cmd: ExpCmd, c: &mut Client, json_out: bool) -> Result<()> {
@@ -208,7 +230,7 @@ fn resolve_run_args(a: &ExpRunArgs, cfg: &crate::config::Config) -> Result<Resol
     } else {
         Vec::new()
     };
-    let judge_mode = a.judge_mode.or_else(|| preset.and_then(|p| p.judge_mode)).unwrap_or(JudgeMode::Auto);
+    let judge_mode = a.judge_mode.map(JudgeMode::from).or_else(|| preset.and_then(|p| p.judge_mode)).unwrap_or(JudgeMode::Auto);
     let cli_rubric = a.rubric.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     if cli_rubric.is_some() && judges.is_empty() {
         bail!("--rubric requires a --judge (or a preset with `judge` / `judges`).");
@@ -548,6 +570,22 @@ fn fmt_dur(ms: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_judge_mode_flag_has_every_judge_mode() {
+        // Matched both ways, so a mode added to JudgeMode doesn't compile until the flag has it
+        // too; reference.md's test holds the help they say.
+        for mode in [JudgeMode::Auto, JudgeMode::Rank, JudgeMode::Pairwise, JudgeMode::Unknown] {
+            let flag = match mode {
+                JudgeMode::Auto => JudgeModeFlag::Auto,
+                JudgeMode::Rank => JudgeModeFlag::Rank,
+                JudgeMode::Pairwise => JudgeModeFlag::Pairwise,
+                // What a later build wrote, read by this one: not a mode to ask for.
+                JudgeMode::Unknown => continue,
+            };
+            assert_eq!(JudgeMode::from(flag), mode);
+        }
+    }
 
     #[test]
     fn exp_cli_parses_arms_judge_eval_and_subcommands() {
