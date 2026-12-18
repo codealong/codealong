@@ -3,9 +3,12 @@
 //! for a start, a send or a key (`launch`), and what those need that needs nothing above them:
 //! API prices (`prices`), the timing log (`perf`), the global shortcut (`shortcut`), the editors a
 //! folder opens in (`editors`), files handed to agents (`attachments`) and boundary groups'
-//! routing (`boundary`). Nothing here names the engine: what a save's check or a terminal's show
-//! needs of it, the engine hands in (`config::parse_with`, `launch::show_own_terminals_by`). The
-//! engine's lib.rs re-exports each module under its own name, so its `crate::config` is this one.
+//! routing (`boundary`). With them, the words a session is sent in: the lines that say who a
+//! message is from, written and read (`marks`), and what a send comes to (`sent`). Nothing here
+//! names the engine: what a save's check or a terminal's show needs of it, the engine hands in
+//! (`config::parse_with`, `launch::show_own_terminals_by`). The engine's lib.rs re-exports each
+//! settings module under its own name, so its `crate::config` is this one, and its send.rs and
+//! glance.rs re-export what they had of `marks` and `sent`.
 
 const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 
@@ -29,6 +32,8 @@ pub mod boundary;
 pub mod config;
 pub mod editors;
 pub mod launch;
+pub mod marks;
 pub mod perf;
 pub mod prices;
+pub mod sent;
 pub mod shortcut;

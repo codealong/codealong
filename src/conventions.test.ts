@@ -436,6 +436,58 @@ function crateModules(rustFile: string): string[] {
   return out;
 }
 
+/** Each reference through `crate::` in `src` (as `rustRead` leaves it), as its module and the
+ *  name after the module: `crate::send::Sender::You` is `send` and `Sender`, `use
+ *  crate::harness::{Answer, Switch}` is `harness` twice, and `use crate::{send::sent, glance}` is
+ *  `send` with `sent` and `glance` with none, as is any module named alone. */
+function crateItems(src: string): [string, string | null][] {
+  const out: [string, string | null][] = [];
+  /** A group's entries at its own level: `{a, b::{c, d}}` is `a` and `b::{c, d}`. */
+  const entries = (group: string): string[] => {
+    const list: string[] = [];
+    let [depth, from] = [0, 1];
+    for (let i = 0; i < group.length; i++) {
+      if (group[i] === '{') depth++;
+      else if (group[i] === '}') depth--;
+      if ((group[i] === ',' && depth === 1) || (group[i] === '}' && depth === 0)) {
+        list.push(group.slice(from, i).trim());
+        from = i + 1;
+      }
+    }
+    return list.filter(Boolean);
+  };
+  const name = (text: string) => {
+    const id = /^(?:r#)?(\w+)/.exec(text.trim())?.[1];
+    return id === undefined || id === 'self' ? null : id;
+  };
+  /** What a path names, from its module on. */
+  const path = (text: string): [string, string | null][] => {
+    if (text.startsWith('{')) return entries(text).flatMap(path);
+    const m = /^(?:r#)?(\w+)\s*(?:::\s*([\s\S]*))?$/.exec(text);
+    if (!m || m[1] === 'self') return [];
+    const rest = m[2]?.trim() ?? '';
+    return rest.startsWith('{') ? entries(rest).map((entry): [string, string | null] => [m[1], name(entry)]) : [[m[1], rest ? name(rest) : null]];
+  };
+  /** Where the group whose `{` is at `open` ends, past its `}`. */
+  const close = (open: number) => {
+    for (let i = open, depth = 0; i < src.length; i++) {
+      if (src[i] === '{') depth++;
+      else if (src[i] === '}' && --depth === 0) return i + 1;
+    }
+    return src.length;
+  };
+  const root = /\bcrate\s*::\s*/g;
+  for (let hit = root.exec(src); hit; hit = root.exec(src)) {
+    const at = hit.index + hit[0].length;
+    // A path reaches as far as its names and `::`s go, and a group after the last.
+    const reach = /^(?:(?:r#)?\w+\s*::\s*)*(?:(?:r#)?\w+|\{)/.exec(src.slice(at, at + 400))?.[0] ?? '';
+    const end = reach.endsWith('{') ? close(at + reach.length - 1) : at + reach.length;
+    out.push(...path(src.slice(at, end)));
+    root.lastIndex = Math.max(end, at);
+  }
+  return out;
+}
+
 const RUST_CLOSURE_PREV_KW = new Set(['move', 'async', 'static', 'return', 'break', 'yield', 'else', 'if', 'while', 'match', 'in']);
 const CFG_TEST_ATTR = new RegExp(`^${CFG_TEST}$`);
 const CLOSE_DELIM: Record<string, string> = { '{': '}', '(': ')', '[': ']' };
@@ -816,6 +868,20 @@ function belowTheEngine(): Set<string> {
   return below;
 }
 
+/** The names an engine module's own file re-exports from a crate below the engine (`pub use
+ *  codealong_…`, or `pub(crate) use`), which a reference through the module names where they are. */
+function fromBelow(module: string): Set<string> {
+  const names = new Set<string>();
+  const text = engineFiles[`src-tauri/crates/engine/src/${module}.rs`] ?? engineFiles[`src-tauri/crates/engine/src/${module}/mod.rs`] ?? '';
+  for (const [statement] of code(text).matchAll(/\bpub(?:\([^)]*\))? use codealong_\w+[^;]*;/g)) {
+    for (const piece of statement.slice(0, -1).split(/[{},]/)) {
+      const id = /\bas\s+(\w+)\s*$/.exec(piece)?.[1] ?? /(?:^|::|\s)(\w+)\s*$/.exec(piece)?.[1];
+      if (id && !/::\s*$/.test(piece)) names.add(id);
+    }
+  }
+  return names;
+}
+
 const within = (...homes: string[]) => (file: string) => homes.some((h) => (h.endsWith('/') ? file.startsWith(h) : file === h));
 
 // The parsing is the slow part on a busy Mac; this is against a hang, not a limit on a run.
@@ -928,6 +994,26 @@ describe('what the rules are read from', { timeout: 300_000 }, () => {
     expect(crateModules('use crate::{foo::{board, codex}, {aside, opencode}};')).toEqual(['foo', 'aside', 'opencode']);
     // Comments, strings and test modules are ignored.
     expect(crateModules('let s = "use crate::{codex, harness};"; // use crate::{board};\n#[cfg(test)]\nmod tests {\n    use crate::{codex, harness};\n}\n')).toEqual([]);
+  });
+
+  it('is the name each crate:: reference reaches past its module, and what a module re-exports from below', () => {
+    const read = (text: string) => crateItems(rustRead(text, false));
+    expect(read('let a = crate::send::Sender::You; crate::send::sent(x); use crate::glance;')).toEqual([['send', 'Sender'], ['send', 'sent'], ['glance', null]]);
+    expect(read('use crate::harness::{Answer, Switch};\nuse crate::{send::sent, glance, model::{self, Board}};')).toEqual([
+      ['harness', 'Answer'],
+      ['harness', 'Switch'],
+      ['send', 'sent'],
+      ['glance', null],
+      ['model', null],
+      ['model', 'Board'],
+    ]);
+    // Across lines, past a raw name, and not in a comment or a string.
+    expect(read('fn f(t: Option<&crate::bots::tools::BotTools>) {} // crate::harness::adapter\nlet s = "crate::outbox::Outbox"; crate::r#board::asks_you(q);')).toEqual([['bots', 'tools'], ['board', 'asks_you']]);
+    // A module's own re-exports from a crate below, by the names they go by; not one from another
+    // engine module, nor one in its tests.
+    expect([...fromBelow('glance')].sort()).toEqual(expect.arrayContaining(['About', 'Glance', 'from_codealong', 'header']));
+    expect(fromBelow('glance').has('by_codealong')).toBe(false);
+    expect(fromBelow('send').has('Sender') && fromBelow('send').has('sent') && !fromBelow('send').has('by_codealong')).toBe(true);
   });
 
   it('measures cognitive complexity accurately: flat matches stay low, nested branches compound', () => {
@@ -1226,6 +1312,77 @@ describe('the engine', { timeout: 300_000 }, () => {
       if (hooks) found[file] = hooks;
     }
     expect(found, 'Gate it #[cfg(any(test, feature = "in-tests"))], as the others are.').toEqual({});
+  });
+
+  it('keeps acp from naming the engine above it', () => {
+    // acp (acp.rs and acp/, with harness/acp.rs, the trait it asks a harness's adapter through) is
+    // to go down into a crate of its own between codealong-core and the engine, which calls it as
+    // now. A crate there can't name the engine's modules, so each reference up is cut first, inside
+    // the engine: data down into codealong-core, delivery up into the engine, and what acp has to
+    // ask of the harnesses and of a message's reader through a way the engine hands it. This counts
+    // what's left, in acp's code and in its tests apart, module by module, and keeps a new one from
+    // coming. A name a module only re-exports from a crate below (`pub use codealong_…`) is named
+    // where it is, below: `crate::glance::About` is codealong-peer's.
+    const below = new Set([...belowTheEngine(), 'model', 'acp']);
+    const engineModule = (m: string) => [`${m}.rs`, `${m}/mod.rs`].some((f) => `src-tauri/crates/engine/src/${f}` in engineFiles);
+    const reexported = new Map<string, Set<string>>();
+    const tally = (src: string) => {
+      const counts: Record<string, number> = {};
+      for (const [m, item] of crateItems(src)) {
+        if (below.has(m) || !engineModule(m)) continue;
+        if (!reexported.has(m)) reexported.set(m, fromBelow(m));
+        if (item && reexported.get(m)?.has(item)) continue;
+        counts[`acp -> ${m}`] = (counts[`acp -> ${m}`] ?? 0) + 1;
+      }
+      return counts;
+    };
+    const found: Record<string, number> = {};
+    const inTests: Record<string, number> = {};
+    for (const [file, text] of Object.entries(engineFiles)) {
+      if (!/^src-tauri\/crates\/engine\/src\/(?:acp(?:\.rs$|\/)|harness\/acp\.rs$)/.test(file)) continue;
+      const [own, all] = [tally(rustRead(untested(text), false)), tally(rustRead(text, false))];
+      for (const [edge, n] of Object.entries(own)) found[edge] = (found[edge] ?? 0) + n;
+      for (const [edge, n] of Object.entries(all)) if (n > (own[edge] ?? 0)) inTests[edge] = (inTests[edge] ?? 0) + n - (own[edge] ?? 0);
+    }
+    const allowed: Record<string, number> = {
+      'acp -> automate': 2,
+      'acp -> autoreview': 3,
+      'acp -> board': 4,
+      'acp -> bots': 7,
+      'acp -> engine': 2,
+      'acp -> glance': 8,
+      'acp -> harness': 20,
+      'acp -> origins': 1,
+      'acp -> outbox': 1,
+      'acp -> send': 1,
+      'acp -> setup': 1,
+      'acp -> transcript': 2,
+      'acp -> wakeask': 1,
+    };
+    const allowedInTests: Record<string, number> = {
+      'acp -> actions': 2,
+      'acp -> antigravity': 2,
+      'acp -> autoreview': 9,
+      'acp -> board': 2,
+      'acp -> bots': 1,
+      'acp -> claude': 11,
+      'acp -> codex': 15,
+      'acp -> engine': 7,
+      'acp -> glance': 7,
+      'acp -> handoff': 2,
+      'acp -> harness': 17,
+      'acp -> helpers': 6,
+      'acp -> idle': 10,
+      'acp -> origins': 1,
+      'acp -> outbox': 5,
+      'acp -> reconnect': 26,
+      'acp -> send': 263,
+      'acp -> start': 32,
+      'acp -> transcript': 1,
+      'acp -> wakeask': 1,
+    };
+    expect(drift(found, allowed, 'acp names only what’s below it: take data down into codealong-core, move delivery up into the engine, or ask through what the engine hands acp, rather than naming an engine module.')).toEqual([]);
+    expect(drift(inTests, allowedInTests, 'acp’s tests name only what’s below it: a test that needs the engine around acp goes beside the engine module it composes with.')).toEqual([]);
   });
 });
 

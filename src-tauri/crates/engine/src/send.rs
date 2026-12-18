@@ -76,64 +76,19 @@ use wake::{resume_once, wake, wakes, Link, Starts};
 /// codealong-peer.
 pub use codealong_peer::api::{ModeSwitched, Sent, Way};
 
-/// Who a message is from: how the session is told, and which ways in it may take.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Sender {
-    /// You, in one of Codealong's windows on this Mac, or on your phone, which runs no agents.
-    You,
-    /// Another of your Macs, or the engine's `--snapshot --send`, where an agent may have
-    /// written it.
-    Elsewhere,
-    /// An agent, through `codealong session send`: the key of the session that ran the command,
-    /// when the command found one.
-    Agent(Option<String>),
-    /// An agent sending a one-way notice (`codealong session send --fyi`): tells the receiver not
-    /// to reply unless blocked.
-    AgentFyi(Option<String>),
-    /// A verified remote helper replying to the session whose launch receipt matches.
-    LinkedHelper { from: String, parent: String, fyi: bool },
-    /// Codealong itself, by a setting of yours: a PR's news, a review handed back, a helper's
-    /// news, carrying on after a lost connection (`tell`).
-    Codealong,
-    /// The session's own side conversation (side.rs): its copy ran `codealong session send`, told
-    /// there by you to tell the session something, with its secret (actions.rs `sender_for`),
-    /// carrying the side conversation's record id (`Side::id`) where known so the thread can link
-    /// back to it. The copy wrote the words, so it goes as an agent's message does, but it runs in
-    /// the session's own permission mode and sends only when asked to (`side::rules`), so its
-    /// message claims the session's class, as yours does, rather than being held for you.
-    Side(Option<String>),
-}
-
-impl Sender {
-    /// An agent wrote it: another session's, or the copy in a side conversation. It never runs as
-    /// a command in the session's shell, never resumes a session, and never answers a prompt.
-    fn agent(&self) -> bool {
-        matches!(self, Sender::Agent(_) | Sender::AgentFyi(_) | Sender::LinkedHelper { .. } | Sender::Side(_))
-    }
-
-    /// The sending agent session's key, when an agent sent it from a known session.
-    pub(crate) fn agent_key(&self) -> Option<&str> {
-        match self {
-            Sender::Agent(Some(k)) | Sender::AgentFyi(Some(k)) | Sender::LinkedHelper { from: k, .. } => Some(k.as_str()),
-            _ => None,
-        }
-    }
-
-    /// Whether this is a one-way FYI message (`--fyi`).
-    pub(crate) fn is_fyi(&self) -> bool {
-        matches!(self, Sender::AgentFyi(_) | Sender::LinkedHelper { fyi: true, .. })
-    }
-}
-
-/// The line what Codealong sends by itself starts with (`Sender::Codealong`), and reading it:
-/// glance.rs, since it names what the message's card reads it as.
-pub use crate::glance::{by_codealong, from_codealong, header};
-
-/// The line a message starts with where it resumed the session it's for (`wake`), ahead of the
-/// agent's byline: the session had stopped and goes on for another session's message, which isn't
-/// its user's. A resume's prompt reads as typed, so the line says so where a message's way in
-/// would (claude/peer.rs). Recognized ahead of a byline (`past_resumed`).
-pub const RESUMED_FOR_A_MESSAGE: &str = "You had stopped, and Codealong resumed you for this message from another session, as your user set it up to; your user didn't write it.";
+/// Who a message is from, and the lines that say so as its session gets it, each worded beside
+/// its reading in codealong-core's marks.rs: Codealong's own, an agent's, a side conversation's,
+/// and the one that says a message resumed its session. Which line a message gets is said here
+/// (`attributed_text`, `byline`, `tell_waking`) and in glance.rs (`by_codealong`), where it takes
+/// the board, the origins or what a message of Codealong's is about.
+pub use codealong_core::marks::{from_an_agent, from_codealong, header, is_fyi, past_sender_lines, sender_key_of, sender_of, sender_side_of, without_byline, Sender, RESUMED_FOR_A_MESSAGE, RESUMED_TO_TELL};
+pub(crate) use codealong_core::marks::quoted;
+use codealong_core::marks::{agent_byline, past_resumed, side_byline, SIDE_NAME};
+pub use crate::glance::by_codealong;
+/// What a send comes to, and the errors it ends on that its callers tell apart (codealong-core's
+/// sent.rs).
+pub use codealong_core::sent::{opened, sent, to_bot};
+pub(crate) use codealong_core::sent::{DeliveryUncertain, WaitsOnItsUser};
 
 /// Sends a session what Codealong has to tell it by itself (`Sender::Codealong`), the way its
 /// harness takes a message from outside. Every one of Codealong's own messages goes this way.
@@ -193,10 +148,6 @@ pub fn carry_on_hosted(board: &Board, cfg: &Config, key: &str) -> Result<Option<
         crate::acp::CarriedOn::AlreadyGoing => bail!("{title} is running already; send it a message instead."),
     }
 }
-
-/// The line past Codealong's own (`by_codealong`) that what it tells a session by itself starts
-/// with where it resumed the session to tell it (`tell_waking`).
-pub const RESUMED_TO_TELL: &str = "You had stopped, and Codealong resumed you to tell you this.";
 
 /// Tells a session what Codealong has to tell it by itself, as `tell` does, whether or not it's
 /// running: one that isn't, whose harness goes on by a resume (`Route::Resume`), is resumed out of
@@ -296,10 +247,8 @@ fn byline(board: &Board, from: Option<&str>, fyi: bool) -> Byline {
 }
 
 fn byline_with_origins(board: &Board, origins: Option<&crate::origins::Store>, from: Option<&str>, fyi: bool) -> Byline {
-    let opens = if fyi { FYI_FROM } else { FROM_AN_AGENT };
     let Some(key) = from else {
-        let tail = if fyi { "; no reply unless blocked" } else { "" };
-        return Byline { intro: format!("{opens}a command line, not a session Codealong knows: maybe an agent's, not your user's{tail}]"), name: "codealong".into() };
+        return Byline { intro: agent_byline(None, fyi), name: "codealong".into() };
     };
     let reply_key = origins.map(|o| o.follow_move(key, |k| board.session(k).is_some())).unwrap_or_else(|| key.to_string());
     // Keep attribution strictly on the original sender record (or bare original key when archived
@@ -311,23 +260,7 @@ fn byline_with_origins(board: &Board, origins: Option<&crate::origins::Store>, f
         Some(s) => format!("{} ({} on {})", quoted(&s.title.split_whitespace().collect::<Vec<_>>().join(" ")), s.harness.word(), s.account),
         None => "another session".into(),
     };
-    // The answer's command comes last: `sender_key_of` reads the key from the last `codealong
-    // session send` in the line, and a title can name one. It's the only place the key is: the
-    // skill says to name the session to your user as a link with it (*Naming a session*).
-    let answer = if fyi { "no reply unless blocked" } else { "answer only what it asks" };
-    let intro = format!("{opens}{who}, not your user · {answer}: `codealong session send {reply_key} \"<answer>\"`]");
-    Byline { intro, name: orig_author.or(reply_author).map(|s| s.title.clone()).unwrap_or_else(|| key.to_string()) }
-}
-
-/// What an agent's byline said of a message sent with `--fyi` before 2026-12-05 (`FYI_FROM` now):
-/// it waits on no answer. `is_fyi` reads it back.
-const FYI_SAYS: &str = "This is an FYI; do not reply unless something is blocked";
-
-/// Whether an agent's message was sent as an FYI (`--fyi`), as its byline says: a window marks it
-/// as one that waits on no answer.
-pub fn is_fyi(text: &str) -> bool {
-    let intro = past_resumed(text).split("\n\n").next().unwrap_or_default();
-    intro.starts_with(FYI_FROM) || (BYLINES_BEFORE[..2].iter().any(|s| intro.starts_with(s)) && intro.contains(FYI_SAYS))
+    Byline { intro: agent_byline(Some((&who, &reply_key)), fyi), name: orig_author.or(reply_author).map(|s| s.title.clone()).unwrap_or_else(|| key.to_string()) }
 }
 
 /// Says of a message its session holds (`Session::queued`) whether it's another session's, and
@@ -352,115 +285,6 @@ pub fn mark_queued(m: &mut crate::model::QueuedMessage) {
 /// device from before still gets (peerfeed.rs `peer_items_as_notes`); a Mac since sends the
 /// message whole, as a `peer` item.
 pub const FROM_ANOTHER_SESSION: &str = "From another session";
-
-/// How an agent's message begins (`byline`): a bracketed line, as Codealong's own begin
-/// (glance.rs `header`), saying whose it is and the command that answers it. What to do with one
-/// (answer only a question or a decision, no acknowledgements, name its session to your user as a
-/// link) is the skill's to say once, not each message's (2026-12-05).
-const FROM_AN_AGENT: &str = "[Codealong · message from ";
-const FYI_FROM: &str = "[Codealong · FYI from ";
-
-/// How a message from a session's side conversation begins (`Sender::Side`): what it is, that
-/// the copy wrote it, and that an answer goes in the session's reply, there being no session to
-/// send one to.
-const FROM_ITS_SIDE: &str = "[Codealong · from your side conversation";
-const SIDE_SAYS: &str = ": a copy of this conversation your user asked questions in, which wrote these words when they asked it to tell you; not your user's own · reply here]";
-
-/// How those began before 2026-12-05, which records keep: an agent's from a session, one from a
-/// command line, and a side conversation's (each read as the line now is).
-const BYLINES_BEFORE: [&str; 3] = ["This message is from another agent, ", "This message was sent with `codealong session send`", "This message is from your side conversation: "];
-
-/// The name a side conversation's message goes by (`Sender::Side`).
-const SIDE_NAME: &str = "Side conversation";
-
-/// How an agent's message begins, for each way `byline` words it now and did before, and a side
-/// conversation's.
-const AGENT_BYLINES: [&str; 6] = [FROM_AN_AGENT, FYI_FROM, FROM_ITS_SIDE, BYLINES_BEFORE[0], BYLINES_BEFORE[1], BYLINES_BEFORE[2]];
-
-/// The rest of an agent's byline past where it begins, for one from a session (`byline` with a
-/// key), as worded now or before.
-fn past_agent_opening(text: &str) -> Option<&str> {
-    let t = past_resumed(text);
-    [FROM_AN_AGENT, FYI_FROM, BYLINES_BEFORE[0]].iter().find_map(|p| t.strip_prefix(p))
-}
-
-/// Whether a message is a side conversation's (`Sender::Side`), as worded now or before.
-fn from_its_side(text: &str) -> bool {
-    let t = past_resumed(text);
-    t.starts_with(FROM_ITS_SIDE) || t.starts_with(BYLINES_BEFORE[2])
-}
-
-/// An agent's message without the byline it starts with, as the conversation shows it
-/// (claude/conversation.rs `peer_item`, transcript.rs `shown`): the byline says whose it is,
-/// which the conversation says already.
-pub fn without_byline(text: &str) -> &str {
-    let t = text.trim();
-    if let Some(said) = from_codealong(t) {
-        return said;
-    }
-    match t.split_once("\n\n") {
-        Some((intro, rest)) if AGENT_BYLINES.iter().any(|s| intro.starts_with(s)) => rest.trim(),
-        _ => t,
-    }
-}
-
-/// Text an agent sent with `codealong session send`, as a session that takes it typed in records
-/// it, or that was resumed on it, without its byline: what the agent said. None for anything else.
-pub fn from_an_agent(text: &str) -> Option<&str> {
-    let t = past_resumed(text);
-    AGENT_BYLINES.iter().any(|s| t.starts_with(s)).then(|| without_byline(t))
-}
-
-/// What a message asks, past the lines Codealong leads it with where Codealong sent it by itself
-/// (`by_codealong`, `RESUMED_TO_TELL`) or another session sent it (`byline`,
-/// `RESUMED_FOR_A_MESSAGE`); other text as it is. For a harness that records such messages as
-/// prompts (Codex's are user messages): a session's title, excerpt and latest prompt say what was
-/// asked, where those lines would say only who asked it.
-pub fn past_sender_lines(text: &str) -> &str {
-    match from_codealong(text) {
-        Some(said) => said.strip_prefix(RESUMED_TO_TELL).map_or(said, str::trim_start),
-        None => from_an_agent(text).unwrap_or(text),
-    }
-}
-
-/// Text past the line that says a message resumed its session (`RESUMED_FOR_A_MESSAGE`), or the
-/// text as it is.
-fn past_resumed(text: &str) -> &str {
-    let t = text.trim_start();
-    t.strip_prefix(RESUMED_FOR_A_MESSAGE).map_or(t, str::trim_start)
-}
-
-/// The session an agent's message is from, by the title its byline quotes; None where the byline
-/// names no session the board knew.
-pub fn sender_of(text: &str) -> Option<&str> {
-    if from_its_side(text) {
-        return Some(SIDE_NAME);
-    }
-    let who = past_agent_opening(text)?.strip_prefix('“')?;
-    who.split_once('”').map(|(title, _)| title.trim()).filter(|t| !t.is_empty())
-}
-
-/// The key of the session an agent's message is from, as its byline says where an answer goes;
-/// None where the byline gives none (a command line's, a side conversation's).
-pub fn sender_key_of(text: &str) -> Option<&str> {
-    let intro = past_agent_opening(text)?.split("\n\n").next()?;
-    let (_, answer) = intro.rsplit_once("`codealong session send ")?;
-    answer.split(' ').next().filter(|key| !key.is_empty())
-}
-
-/// The id of the side conversation a message is from, where its byline gave it; None for messages
-/// sent before it did, or any other message.
-pub fn sender_side_of(text: &str) -> Option<&str> {
-    let intro = past_resumed(text).split("\n\n").next()?;
-    if !from_its_side(intro) {
-        return None;
-    }
-    let id = match intro.strip_prefix(FROM_ITS_SIDE) {
-        Some(rest) => rest.strip_prefix(" (side ")?.split_once(')')?.0,
-        None => intro.strip_suffix(')')?.rsplit_once(" (side ")?.1,
-    };
-    (!id.is_empty() && !id.chars().any(char::is_whitespace)).then_some(id)
-}
 
 /// What goes to the session: the text as it gets it, before its attachments are written out for
 /// the way in, who it's from, and whether it's to go in now.
@@ -494,11 +318,7 @@ fn attributed_text<'a>(board: &Board, origins: Option<&crate::origins::Store>, t
             (Cow::Owned(format!("{}\n\n{}", b.intro, text.trim())), Some(b))
         }
         Sender::Side(side) => {
-            let intro = match side.as_deref().filter(|id| !id.is_empty()) {
-                Some(id) => format!("{FROM_ITS_SIDE} (side {id}){SIDE_SAYS}"),
-                None => format!("{FROM_ITS_SIDE}{SIDE_SAYS}"),
-            };
-            let b = Byline { intro, name: SIDE_NAME.into() };
+            let b = Byline { intro: side_byline(side.as_deref()), name: SIDE_NAME.into() };
             (Cow::Owned(format!("{}\n\n{}", b.intro, text.trim())), Some(b))
         }
         Sender::Codealong => {
@@ -757,21 +577,6 @@ fn mid_turn(session: &Session) -> bool {
 /// agents it left running, which takes it at once (`acp::steer_into`).
 pub(crate) fn waits_for_its_turn(session: &Session) -> bool {
     session.hosted && mid_turn(session)
-}
-
-/// The prompt went, where it lives.
-pub fn sent(message: String) -> Sent {
-    Sent { message, opened: false, fell_back: false, uncertain: false, queued: None, to_bot: false }
-}
-
-/// The prompt went to the session's bot instead, which takes it in the session it keeps going.
-pub fn to_bot(message: String) -> Sent {
-    Sent { to_bot: true, ..sent(message) }
-}
-
-/// The prompt is in a window that came forward, for someone to send from there.
-pub fn opened(message: String) -> Sent {
-    Sent { message, opened: true, fell_back: false, uncertain: false, queued: None, to_bot: false }
 }
 
 /// Sends `text` to the session with this key; `now` sends it into the turn the session is
@@ -1405,44 +1210,6 @@ pub(crate) fn ensure_not_waiting(session: &Session, sender: &Sender) -> Result<(
     Ok(())
 }
 
-/// Why nothing was sent to a session: it waits on its user to answer a prompt (`waits_on_you`).
-/// `to` is the resolved recipient session key (after any move forwarding) so the outbox stores
-/// the message under the live copy's key; `agent` says the message was an agent's or a side
-/// conversation's, which is told it's the session's user who answers; you're told to answer it
-/// yourself.
-#[derive(Debug, Clone)]
-pub(crate) struct WaitsOnItsUser {
-    pub(crate) to: String,
-    pub(crate) title: String,
-    pub(crate) agent: bool,
-}
-
-impl std::fmt::Display for WaitsOnItsUser {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.agent {
-            true => write!(f, "{} is waiting on its user to answer a prompt, so nothing was sent. Try again once they have.", quoted(&self.title)),
-            false => write!(f, "{} is waiting on you; open it to answer.", quoted(&self.title)),
-        }
-    }
-}
-
-impl std::error::Error for WaitsOnItsUser {}
-
-/// Typed error signaling that ownership of an outbound message became uncertain across persistent
-/// stores (e.g., `acp/queue.rs` wrote a tentative entry to `hosted.json` and failed to roll it
-/// back when a prompt opened). Both callers and `outbox.rs` suppress retries and duplicates so
-/// at most one store can recover the message.
-#[derive(Debug, Clone)]
-pub(crate) struct DeliveryUncertain(pub(crate) String);
-
-impl std::fmt::Display for DeliveryUncertain {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for DeliveryUncertain {}
-
 /// Delivers an approved held wake (`wakeask.rs`) with `bypasses = true`: resumes or delivers live.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn send_approved_wake(engine: &crate::engine::Handle, board: &Board, cfg: &Config, origins: &crate::origins::Store, session: &Session, account: &AccountCfg, text: &str, sender: &Sender, resume_place: Option<Place>) -> Result<Sent> {
@@ -1795,10 +1562,6 @@ fn ends_in_mention(text: &str) -> bool {
     text.rsplit(char::is_whitespace).next().is_some_and(|word| word.starts_with('@'))
 }
 
-pub(crate) fn quoted(title: &str) -> String {
-    format!("“{}”", title.trim())
-}
-
 /// Puts a prompt on the clipboard, for a way in that leaves it to someone to paste.
 pub(crate) fn copy(text: &str) -> Result<()> {
     crate::os::system::copy_clipboard(text)
@@ -1807,6 +1570,7 @@ pub(crate) fn copy(text: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use codealong_core::marks::{FROM_ITS_SIDE, FYI_SAYS, SIDE_SAYS};
     use crate::model::{Harness, Session, Status, Surface};
     use serde_json::json;
     use std::time::Instant;
@@ -2370,7 +2134,7 @@ mod tests {
         assert_eq!(from_codealong(&msg.text), Some("On your PR #7: ken approved it."));
         assert_eq!(from_codealong("On your PR #7"), None);
         // As it was worded before, both ways, too.
-        for line in crate::glance::FROM_CODEALONG_ITSELF_BEFORE {
+        for line in codealong_core::marks::FROM_CODEALONG_ITSELF_BEFORE {
             let before = format!("{line}\n\nOn your PR #7: ken approved it.");
             assert_eq!((from_codealong(&before), without_byline(&before)), (Some("On your PR #7: ken approved it."), "On your PR #7: ken approved it."));
         }
@@ -2505,7 +2269,7 @@ mod tests {
     fn what_a_message_asks_is_past_the_lines_that_say_who_sent_it() {
         let news = "On your PR #7: ken approved it.";
         assert_eq!(past_sender_lines(&by_codealong(news)), news);
-        assert_eq!(past_sender_lines(&format!("{}\n\n{news}", crate::glance::FROM_CODEALONG_ITSELF_BEFORE[0])), news);
+        assert_eq!(past_sender_lines(&format!("{}\n\n{news}", codealong_core::marks::FROM_CODEALONG_ITSELF_BEFORE[0])), news);
         assert_eq!(past_sender_lines(&by_codealong(&format!("{RESUMED_TO_TELL}\n\n{news}"))), news);
         let intro = byline(&Board::default(), Some("claude:claude2:boss"), false).intro;
         assert_eq!(past_sender_lines(&format!("{intro}\n\nPR #1199 is open.")), "PR #1199 is open.");

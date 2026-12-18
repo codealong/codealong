@@ -748,11 +748,11 @@ describe('inRecord', () => {
   });
 
   it('words Codealong’s line as the engine does', () => {
-    const send = readFileSync(fileURLToPath(new URL('../src-tauri/crates/engine/src/glance.rs', import.meta.url)), 'utf8');
-    expect(send).toContain(`const HEADER_OPENS: &str = "${CODEALONG_HEADER_OPENS}";`);
-    expect(send).toContain(`const HEADER_ENDS: &str = "${CODEALONG_HEADER_ENDS}";`);
-    expect(send).toContain(`"${BY_CODEALONG} No session sent it either`);
-    expect(send).toContain(`"${BY_CODEALONG}",`);
+    const marks = readFileSync(fileURLToPath(new URL('../src-tauri/crates/core/src/marks.rs', import.meta.url)), 'utf8');
+    expect(marks).toContain(`const HEADER_OPENS: &str = "${CODEALONG_HEADER_OPENS}";`);
+    expect(marks).toContain(`const HEADER_ENDS: &str = "${CODEALONG_HEADER_ENDS}";`);
+    expect(marks).toContain(`"${BY_CODEALONG} No session sent it either`);
+    expect(marks).toContain(`"${BY_CODEALONG}",`);
   });
 });
 

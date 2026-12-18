@@ -681,11 +681,11 @@ export function settled(a: Ahead, v: View, now: number): Ahead | null {
 }
 
 /** How the line Codealong's own messages start with begins and ends, as the engine words it
- *  (glance.rs `header`: `[Codealong · PR news · not from your user; reply here]`). */
+ *  (codealong-core's marks.rs `header`: `[Codealong · PR news · not from your user; reply here]`). */
 export const CODEALONG_HEADER_OPENS = '[Codealong · ';
 export const CODEALONG_HEADER_ENDS = 'not from your user; reply here]';
 
-/** How that line was worded before 2026-12-05 (glance.rs `FROM_CODEALONG_ITSELF_BEFORE`, which
+/** How that line was worded before 2026-12-05 (marks.rs `FROM_CODEALONG_ITSELF_BEFORE`, which
  *  both its wordings start with), which a message held from before may still start with. */
 export const BY_CODEALONG = "Codealong sent this by itself, as your user set it up to; it isn't something your user wrote.";
 
