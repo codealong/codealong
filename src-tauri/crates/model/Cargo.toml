@@ -17,6 +17,7 @@ ts-bindings = ["dep:ts-rs", "codealong-peer/ts-bindings"]
 anyhow = { workspace = true }
 codealong-peer = { path = "../../peer" }
 codealong-sys = { path = "../sys" }
+codealong-unify = { path = "../unify" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 ts-rs = { workspace = true, optional = true }

@@ -19,16 +19,16 @@ in-tests = ["codealong-core/in-tests", "codealong-sys/in-tests", "codealong-gith
 ts-bindings = ["dep:ts-rs", "codealong-core/ts-bindings", "codealong-model/ts-bindings", "codealong-github/ts-bindings", "codealong-peer/ts-bindings", "codealong-sys/ts-bindings", "codealong-terminals/ts-bindings", "codealong-vt/ts-bindings"]
 
 [dependencies]
-aho-corasick = "1"
+aho-corasick = { workspace = true }
 anyhow = { workspace = true }
 blake3 = "1"
 ring = "0.17"
 # Decision models' requests, over connections kept open between them (decisions.rs `post`):
 # iroh builds all three with these features already.
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+reqwest = { workspace = true, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["std"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
-uuid = "1"
+uuid = { workspace = true }
 clap = { version = "4", features = ["derive", "wrap_help"] }
 codealong-core = { path = "../core" }
 codealong-github = { path = "../github" }

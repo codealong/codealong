@@ -1,0 +1,87 @@
+[package]
+name = "codealong-unify"
+version = "0.1.0"
+description = "No code: the features Codealong's dependencies are built with, asked for in one place."
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.96"
+publish = false
+
+[lib]
+doctest = false
+
+# Cargo compiles a crate once for each set of features it's asked for with, and it works the
+# features out again from whichever packages it's told to build. Told to build the engine by
+# itself (a preview's engine, `-p codealong-engine` tests) it left out what only the desktop app's
+# dependencies turn on, in 21 crates, proc-macro2 among them, which every derive is built on. So
+# 178 of the engine's 480 dependency builds were made twice, once for the engine alone and once
+# for the whole workspace: tokio, iroh, rustls, SQLite and Ghostty's terminal library among them,
+# each copy kept in the shared build folder.
+#
+# A line below names a crate that some part of the workspace would build with fewer features than
+# the whole workspace does, and gives it the whole workspace's. codealong-model depends on this
+# crate, so core, github, terminals and the engine do through it, and each of them built by itself
+# gets its dependencies as the whole workspace builds them. A crate built for the machine doing
+# the build (for a build script or a proc macro) is a build dependency, and cargo reads those only
+# for a package with a build script, which is all build.rs is for.
+#
+# A line only repeats what another crate here already asks for, so the whole workspace, and the
+# app built from it, compile exactly what they did without this crate: don't turn on anything
+# new here. The tests in src/lib.rs fail when a part builds a crate apart again (after a
+# dependency moves, say), naming it and the features to give it, and when a line's crate is one
+# nothing else depends on any more, which is a line to take out. They can't see a feature that
+# only this crate still asks for: when a dependency drops one, take it out here too.
+#
+# codealong-sys and codealong-vt don't carry it (they build little, and would build all this),
+# nor codealong-peer, which other devices' apps build by itself.
+
+[dependencies]
+aho-corasick = { workspace = true }
+hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "client-proxy-system", "http1", "http2", "tokio"] }
+icu_properties = "2"
+once_cell = "1"
+regex-automata = { version = "0.4", default-features = false, features = ["dfa-onepass", "hybrid", "meta", "nfa", "perf", "std", "unicode"] }
+regex-syntax = "0.8"
+reqwest = { workspace = true, features = ["http2", "json", "rustls-no-provider", "stream", "system-proxy"] }
+serde_json = { workspace = true, features = ["alloc", "float_roundtrip", "raw_value"] }
+time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
+uuid = { workspace = true, features = ["serde"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+bitflags = { version = "2", default-features = false, features = ["serde", "std"] }
+fastrand = "2"
+futures-executor = "0.3"
+linux-raw-sys = { version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "system", "xdp"] }
+mio = { version = "1", features = ["net", "os-ext"] }
+rustix = { version = "1", features = ["event", "fs", "net", "system", "termios"] }
+smallvec = { version = "1", default-features = false, features = ["const_new", "union"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+bitflags = { version = "2", default-features = false, features = ["serde", "std"] }
+block2 = { workspace = true }
+dispatch2 = "0.3"
+fastrand = "2"
+objc2 = { workspace = true, features = ["disable-encoding-assertions", "exception"] }
+objc2-app-kit = { workspace = true, features = ["NSAccessibilityProtocols", "NSAnimation", "NSAppearance", "NSApplication", "NSAttributedString", "NSBezierPath", "NSBitmapImageRep", "NSBox", "NSButton", "NSCell", "NSColor", "NSColorPanel", "NSControl", "NSController", "NSCursor", "NSDockTile", "NSDragging", "NSEvent", "NSGlassEffectView", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSImageView", "NSInputManager", "NSKeyValueBinding", "NSLayoutManager", "NSMenu", "NSMenuItem", "NSOpenGLView", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSPopover", "NSPrintInfo", "NSPrintOperation", "NSProgressIndicator", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSSound", "NSSpellProtocol", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSText", "NSTextContainer", "NSTextContent", "NSTextFinder", "NSTextInputClient", "NSTextInputContext", "NSTextView", "NSTrackingArea", "NSUserActivity", "NSUserInterfaceItemIdentification", "NSUserInterfaceValidation", "NSView", "NSVisualEffectView", "NSWindow", "NSWindowScripting", "NSWorkspace", "block2", "libc", "objc2-core-foundation", "objc2-quartz-core", "std"] }
+objc2-foundation = { workspace = true, features = ["default"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["CADisplayLink", "CALayer", "CAMediaTiming", "CAMediaTimingFunction", "CAOpenGLLayer", "objc2-core-foundation", "std"] }
+rustix = { version = "1", features = ["fs", "termios"] }
+
+[target.'cfg(windows)'.dependencies]
+bitflags = { version = "2", default-features = false, features = ["serde"] }
+constant_time_eq = "0.6"
+windows = { version = "0.62", features = ["Win32_Devices_HumanInterfaceDevice", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_System_Com_StructuredStorage", "Win32_System_DataExchange", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_Rpc", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Variant", "Win32_System_WinRT", "Win32_System_WindowsProgramming", "Win32_System_Wmi", "Win32_UI_Accessibility", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Pointer", "Win32_UI_Input_Touch", "Win32_UI_Shell", "Win32_UI_TextServices", "Win32_UI_WindowsAndMessaging"] }
+windows-sys-0_101 = { package = "windows-sys", version = "0.101", features = ["Win32_Globalization", "Win32_System_Com", "Win32_System_Console", "Win32_UI_Shell"] }
+windows-sys = { workspace = true, features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_IO", "Wdk_System_SystemServices", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_Accessibility", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+base64 = "0.23"
+cc = { version = "1", default-features = false, features = ["parallel"] }
+crc32fast = "1"
+http = "1"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+semver = { version = "1", features = ["serde"] }
+serde_core = { version = "1", features = ["alloc"] }
+simd-adler32 = "0.3"
+toml_datetime = { version = "1", features = ["serde"] }
+typenum = { version = "1", default-features = false, features = ["const-generics"] }

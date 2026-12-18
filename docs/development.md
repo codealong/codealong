@@ -188,6 +188,27 @@ If an edit interrupts the sync, run the preview again. After a successful build,
 `engine.sh` checks the copy against the checkout and retries automatically if the sources
 changed or a competing build replaced the binary.
 
+### One build of each dependency
+
+Cargo compiles a crate once for each set of features it's asked for with, and it works the
+features out from the packages it's told to build. The desktop app's dependencies turn on
+features in crates the engine uses too, so the engine built by itself (a preview's, or
+`-p codealong-engine` tests) used to get 178 of its 480 dependency builds apart from the whole
+workspace's, with Ghostty's terminal library, SQLite, tokio and iroh among them: compiled twice,
+and kept twice in the shared folder.
+
+`codealong-unify` (`src-tauri/crates/unify/`) has no code, only a `Cargo.toml` that asks for
+those crates with the whole workspace's features. `codealong-model` depends on it, so model,
+core, github, terminals and the engine get the same builds of their dependencies whether cargo
+is asked for one of them or for everything. The whole workspace, and so the app, compiles
+exactly what it did without it. `codealong-sys`, `codealong-vt` and `codealong-peer` don't
+depend on it, and each asked for by itself still builds its dependencies its own way.
+
+Its tests ask cargo what it would build (`cargo tree`, which builds nothing) and fail when a
+part of the workspace would build a crate apart again, as a dependency's update can make it:
+the failure names the crate and the features it lacks, and the manifest's header says where
+the line goes. A line whose crate nothing else depends on any more fails them too.
+
 ### Tests on a busy Mac
 
 This Mac often runs twenty agents' builds at once (a load average in the hundreds on ten cores),
@@ -691,6 +712,7 @@ Rust files in the headless engine live under `src-tauri/crates/engine/src/`, sha
 | --- | --- |
 | `src-tauri/crates/sys/src/` | `codealong-sys`: OS abstraction (`os/`, the only place `cfg(target_os)`/`cfg(unix)`/`cfg(windows)` and `os::in_tests()` live), HTTP/curl helpers (`http.rs`), atomic JSON storage (`store.rs`), `throttle::background` and an automation's retries and wakes (`throttle.rs`), process/shell utilities (`procs.rs`, `util.rs`), JSON-lines child processes (`rpc.rs`), whole-line JSONL tailing (`tailer.rs`), one-entry edits of another program's JSON (`jsonedit.rs`), carrying a loop on through a panic (`carryon.rs`), and a lifeline that ends an adapter's process group when the server goes without letting go of it (`os/procs/lifeline.rs`) |
 | `src-tauri/crates/model/src/` | `codealong-model`: shared config schema types (`config_types.rs`, `AccountCfg` among them, and how `[reviews]` and `[pull_requests]` go for one repo with its team's file), zoom scaling (`zoom_scale.rs`), core board/PR/notice/account types (`core.rs`, re-exporting `codealong-peer::model`), the `Board` itself (`board.rs`; the engine's `model.rs` re-exports it with `core.rs`), and the wire types of engine features it carries, a file an area (`training.rs`, `schedules.rs`, `terminals.rs`…), which the engine's module of the same name re-exports (`terminals.rs`: codealong-terminals), and what config and launching name of the engine's features, so they can go down into a crate below it: `experiments.rs` (`[experiments]` presets, re-exported by `experiments/mod.rs`) and `neighbours.rs` (where a new terminal goes, re-exported by `board.rs`) |
+| `src-tauri/crates/unify/` | `codealong-unify`: no code, only the features the workspace's dependencies are built with, so cargo compiles each once whichever crate it's asked for (`Cargo.toml`'s header; *One build of each dependency*, above), and the tests that hold its lines to what cargo would build |
 | `src-tauri/crates/core/src/` | `codealong-core`: `config.toml` as it's read, written and checked on its own (`config.rs`, `config/`), the terminals and what each is sent (`launch.rs`, `launch/`), and what they need that needs nothing above them (`prices.rs`, `perf.rs`, `shortcut.rs`, `editors.rs`, `attachments.rs`, `boundary.rs`), with the lines that say who a message is from, each worded beside its reading (`marks.rs`), what a send comes to (`sent.rs`), how much of a long text a conversation shows (`clip.rs`), what a running session is switched to (`switch.rs`) and the board's rules that need nothing above them (`board.rs`), which the engine's modules that had them re-export, between `codealong-model` and the engine, whose lib.rs re-exports each module under its own name; it names nothing of the engine's, which hands in what a save's check and a terminal's show need of it (`config::parse_with`, `launch::show_own_terminals_by`); *Moving a module into codealong-core*, below, says what one needs |
 | `src-tauri/crates/github/src/` | `codealong-github`: GitHub GraphQL/CLI PR polling (`poll.rs`), PR detail fetching (`detail.rs`), review drafts/submissions (`reviews.rs`), merge box (`prmerge.rs`), and pure PR parsing helpers (`lib.rs`) |
 | `src-tauri/crates/terminals/src/` | `codealong-terminals`: embedded pseudo-terminals (`lib.rs`) and persistent command runner (`runner.rs`), built on `codealong-sys` and `codealong-vt`, with `codealong-model` for the board's `Glance` of a terminal (which brings `codealong-peer` and iroh with it until peer's types are split from its networking) |
