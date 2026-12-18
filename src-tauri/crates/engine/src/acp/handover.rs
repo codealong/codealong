@@ -3186,6 +3186,7 @@ done
     #[cfg(unix)]
     #[test]
     fn hand_over_skips_while_steering_is_in_flight_and_preserves_priority_next() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
         let dir = crate::store::test_dir("acp-handover-steer");
         let heard = dir.join("heard.log");
         let script = format!(
@@ -8519,6 +8520,7 @@ done
 
     #[test]
     fn cleanup_settling_before_init_installs_callback_is_reconciled_by_flush_deferred() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
         let acct = "test-cleanup-settled-before-init-callback";
         let dir = crate::store::test_dir(acct);
         let hosted_path = dir.join("hosted.json");
