@@ -44,14 +44,16 @@ fn this_binary() -> std::io::Result<PathBuf> {
 /// A preview belongs to the checkout it's been copied into, even if Cargo built it elsewhere.
 /// A test can be the desktop's or the engine's. Only trust Cargo's runtime environment there:
 /// a command invoked from someone else's repo must never install that repo's hooks.
-fn source_checkout(exe: Option<&Path>, test_manifest: Option<&Path>) -> Option<PathBuf> {
+fn source_checkout(exe: Option<&Path>, test_manifest: Option<&Path>, built: Option<PathBuf>) -> Option<PathBuf> {
     if let Some(dir) = test_manifest {
         return dir.ancestors().find(|p| p.ends_with("src-tauri"))?.parent().map(Path::to_owned);
     }
     if let Some(engine) = exe.and_then(Path::parent).filter(|p| p.ends_with(".preview/engine")) {
         return Some(engine.parent()?.parent()?.to_owned());
     }
-    crate::build_info::development_checkout()
+    // Keep the build note for --snapshot --checkout. The wrapper's build folder
+    // still names the origin, but its hooks can already be another checkout's.
+    built.filter(|dir| !dir.ends_with(".cargo-debug/tree"))
 }
 
 /// The bundle ships both the skill and the marketplace in Contents/Resources. For a build
@@ -59,14 +61,14 @@ fn source_checkout(exe: Option<&Path>, test_manifest: Option<&Path>) -> Option<P
 fn shipped(resource: &str, in_repo: &str, there: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let repo = if crate::os::in_tests() {
         let dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR")?);
-        source_checkout(None, Some(&dir))
+        source_checkout(None, Some(&dir), None)
     } else {
         let exe = this_binary().ok();
         let bundled = exe.as_deref().and_then(Path::parent).and_then(Path::parent).map(|p| p.join("Resources").join(resource));
         if let Some(path) = bundled.filter(|p| there(p)) {
             return dunce::canonicalize(path).ok();
         }
-        source_checkout(exe.as_deref(), None)
+        source_checkout(exe.as_deref(), None, crate::build_info::development_checkout())
     };
     let path = repo?.join(in_repo);
     if !there(&path) {
@@ -1227,13 +1229,24 @@ mod tests {
     }
 
     #[test]
+    fn a_bare_binary_never_installs_from_the_next_builds_sources() {
+        let exe = Some(Path::new("target/debug/codealong-engine"));
+        let shared = PathBuf::from("target/.cargo-debug/tree");
+        assert_eq!(source_checkout(exe, None, Some(shared.clone())), None);
+        let plain = PathBuf::from("worktrees/tree");
+        assert_eq!(source_checkout(exe, None, Some(plain.clone())), Some(plain));
+        let preview = Some(Path::new("a/.preview/engine/codealong"));
+        assert_eq!(source_checkout(preview, None, Some(shared)), Some(PathBuf::from("a")));
+    }
+
+    #[test]
     fn a_preview_uses_its_own_checkout_and_a_test_the_running_package() {
         let preview = Some(Path::new("a/.preview/engine/codealong"));
-        assert_eq!(source_checkout(preview, None), Some(PathBuf::from("a")));
+        assert_eq!(source_checkout(preview, None, None), Some(PathBuf::from("a")));
         for dir in ["b/src-tauri", "b/src-tauri/crates/engine"] {
-            assert_eq!(source_checkout(preview, Some(Path::new(dir))), Some(PathBuf::from("b")));
+            assert_eq!(source_checkout(preview, Some(Path::new(dir)), None), Some(PathBuf::from("b")));
         }
-        assert_eq!(source_checkout(preview, Some(Path::new("elsewhere"))), None);
+        assert_eq!(source_checkout(preview, Some(Path::new("elsewhere")), None), None);
         let repo = dunce::canonicalize(crate::fixtures::manifest_dir().join("../../..")).unwrap();
         assert_eq!(plugin_source(), Some(repo.clone()));
         assert_eq!(skill_source(), Some(repo.join("skills/codealong")));

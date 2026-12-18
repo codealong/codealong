@@ -153,6 +153,11 @@ Cargo's debug directory and this folder's lock. An edit after the copy goes into
 build. Diagnostics name files relative to `src-tauri` as before. If a tool prints an absolute
 path into the shared folder, edit that file in your checkout.
 
+A bare debug binary built this way still reports its build folder with `--snapshot --checkout`.
+It won't install skills or hooks from there. The next sync can already have changed them.
+Use `scripts/engine.sh` for a preview with your checkout's resources, or build with plain
+Cargo to give a bare binary its own checkout.
+
 Cargo's runner collects the tests and their arguments. The script checks private copies
 against the digests recorded when they linked, releases the folder lock, then runs each in
 the caller's package with its own `CARGO_MANIFEST_DIR`. Fixture writes go to your checkout.
