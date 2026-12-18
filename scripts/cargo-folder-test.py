@@ -57,7 +57,7 @@ class Mirror(unittest.TestCase):
         self.assertGreater((tree / p).stat().st_mtime, 1)
         self.assertFalse((tree / q).exists())
 
-    def test_ignored_preview_inputs_stay_in_the_checkout_and_force_plain_cargo(self):
+    def preview_package(self):
         preview = folder['preview_inputs']()
         for name in preview['INPUTS']:
             path = Path(name)
@@ -67,7 +67,10 @@ class Mirror(unittest.TestCase):
             else:
                 path.mkdir()
                 (path / 'lib.rs').write_bytes(b'code')
-        stamp = preview['engine_state']
+        return preview['engine_state']
+
+    def test_ignored_preview_inputs_stay_in_the_checkout_and_force_plain_cargo(self):
+        stamp = self.preview_package()
         root = Path.cwd()
         before = stamp(root)
         ignored = self.package / 'crates/private.log'
@@ -80,6 +83,29 @@ class Mirror(unittest.TestCase):
         subprocess.run(['git', 'add', '-f', str(ignored)], check=True)
         ignored.write_bytes(b'edited')
         self.assertEqual(stamp(root), stamp(folder['sync'](self.home)))
+
+    def test_preview_stamps_the_sync_even_if_the_caller_changes_back(self):
+        stamp = self.preview_package()
+        root = Path.cwd()
+        requested = stamp(root)
+        src = self.package / 'crates/lib.rs'
+        src.write_bytes(b'changed while waiting')
+        expected = stamp(root)
+        cargo = root / 'cargo'
+        cargo.write_text('''#!/bin/sh
+set -eu
+printf code > "$CALLER/src-tauri/crates/lib.rs"
+printf %s "$CODEALONG_PREVIEW_STATE" > "$CALLER/stamp"
+''')
+        cargo.chmod(0o755)
+        with patch.dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
+                        CALLER=str(root), CODEALONG_PREVIEW_STATE=requested):
+            with (self.home / 'lock').open('a') as lock, folder['own'](self.home) as owner:
+                self.assertEqual(folder['run_cargo'](['build'], self.home.resolve(), None, lock, owner), 0)
+        self.assertEqual(stamp(root), requested)
+        self.assertEqual(Path('stamp').read_text(), expected)
+        self.assertNotEqual(expected, requested)
+        self.assertEqual((self.home / 'tree' / src).read_bytes(), b'changed while waiting')
 
     def test_partial_sync_is_reconciled_and_links_are_rejected(self):
         tree = folder['sync'](self.home)
