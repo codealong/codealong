@@ -403,10 +403,13 @@ pub fn start() -> Result<Ctx, String> {
     {
         let (board, asked, bots) = (engine.clone(), engine.clone(), engine.clone());
         let tellable = move |key: &str| config::current().is_ok_and(|cfg| send::takes_unattended(&asked.board(), &cfg, key));
-        // A bot's session takes nothing while its bot moves (bots/home.rs `stationary`): what it
-        // printed waits, and goes to it here if the move fails.
-        let held = move |key: &str| bots.read(|b| crate::bots::keeping(b, key).map(|bot| bot.id.clone())).is_some_and(|bot| crate::bots::home::moving(&config::support_dir(), &bot));
-        terminal::report_ended(move || board.read(|b| !b.loading), tellable, held, move |run, text| {
+        // A bot's session takes nothing while its bot moves: what it printed waits for the move
+        // to end (bots/home.rs `report_hold`).
+        let hold = move |key: &str, waited: Option<&str>| {
+            let kept_by = bots.read(|b| crate::bots::keeping(b, key).map(|bot| bot.id.clone()));
+            crate::bots::home::report_hold(&config::support_dir(), kept_by, waited)
+        };
+        terminal::report_ended(move || board.read(|b| !b.loading), tellable, hold, move |run, text| {
             let command = util::one_line(&run.run.command, 60);
             let told = tell_run(&engine, &peers, &run.run, text).map_err(|why| format!("What `{command}` printed didn't reach “{}”: {why} `codealong terminal read {}` has it.", run.run.session_title, run.run.id));
             let went = told.is_ok();
