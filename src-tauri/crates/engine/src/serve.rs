@@ -1578,14 +1578,14 @@ impl automate::Automation for WakeAskAutomation {
 }
 
 /// Other agents' messages a session Codealong runs dropped unread, as its turn was stopped or
-/// ended, are told to the agents that sent them (acp/queue/unread.rs).
+/// ended, are told to the agents that sent them (unread.rs, of what acp/queue/unread.rs notes).
 struct UnreadAutomation;
 impl automate::Automation for UnreadAutomation {
     fn name(&self) -> &'static str {
         "unread"
     }
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
-        acp::unread::on_board(engine, board);
+        crate::unread::on_board(engine, board);
         Ok(())
     }
 }

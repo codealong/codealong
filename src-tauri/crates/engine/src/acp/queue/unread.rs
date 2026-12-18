@@ -18,8 +18,9 @@
 //! crashed finds in its records as it starts (remember.rs `into_hosted`), which a hand-over's
 //! reads too while the queue it hands over goes on.
 //!
-//! The server tells its senders on the next board that has finished its first scan (`on_board`,
-//! serve.rs), as Codealong tells a sender why its held wake didn't go (wakeask.rs `live_sender`):
+//! The server tells its senders on the next board that has finished its first scan (the engine's
+//! unread.rs, which takes what's noted here and asks `words` what each is told), as Codealong
+//! tells a sender why its held wake didn't go (wakeask.rs `live_sender`):
 //! only where the sender, or the copy it moved to, still runs on this Mac, unarchived, since
 //! Codealong's word never starts or loads a session again (one stopped, or put away as Codealong
 //! puts away a session it runs, would spend a turn on it), and as Codealong's own message, held
@@ -177,8 +178,9 @@ fn note_to<'a>(to: &To, dropped: impl IntoIterator<Item = &'a HeldPrompt>, ended
     }
 }
 
-/// What was dropped since it was last taken.
-fn take() -> Vec<Unread> {
+/// What was dropped since it was last taken, for the server to tell its senders (the engine's
+/// unread.rs).
+pub fn take() -> Vec<Unread> {
     std::mem::take(&mut *DROPPED.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
@@ -188,62 +190,16 @@ pub fn hand_over() -> Vec<Unread> {
     take()
 }
 
+/// Whether this server hands over (acp.rs `HANDING_OVER`, never cleared in it): what's noted then
+/// goes to the next build (`hand_over`), not to its senders.
+pub fn handing_over() -> bool {
+    super::super::HANDING_OVER.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// What the last build noted and hadn't told (`hand_over`), told as this one's own are, or put
 /// back where the hand-over didn't happen after all.
 pub fn take_over(unread: Vec<Unread>) {
     DROPPED.lock().unwrap_or_else(|e| e.into_inner()).extend(unread);
-}
-
-/// Whether a board is one to tell senders on: not while the first scan is under way (a new
-/// server's, which a hand-over's drops come before), when none would show as running yet, nor
-/// while this server hands over (`handing_over`, never cleared in it), when sessions it runs take
-/// no message and what it noted goes to the next build (`hand_over`) rather than a thread the
-/// exec ends.
-fn tells_on(board: &crate::model::Board, handing_over: bool) -> bool {
-    board.rev > 0 && !board.loading && !handing_over
-}
-
-/// Tells the senders of what was dropped since the last board, where `tells_on` it. Board-driven
-/// (serve.rs).
-pub fn on_board(engine: &crate::engine::Handle, board: &crate::model::Board) {
-    if !tells_on(board, super::super::HANDING_OVER.load(std::sync::atomic::Ordering::SeqCst)) {
-        return;
-    }
-    let dropped = take();
-    if dropped.is_empty() {
-        return;
-    }
-    let engine = engine.clone();
-    // A send can wait on a session's queue locks, which whatever dropped these may still hold.
-    std::thread::spawn(move || tell(&engine, dropped));
-}
-
-/// Tells each sender of `dropped` what became of its messages (`words`), naming each session they
-/// were for as the board or the archive has it.
-fn tell(engine: &crate::engine::Handle, dropped: Vec<Unread>) {
-    let (board, archived) = engine.snapshot();
-    let cfg = crate::config::current().ok();
-    let origins = crate::origins::current();
-    let reaches = |from: &str| crate::wakeask::live_sender(&board, &origins, from);
-    let named = |to: &To| {
-        let (account, id) = match to {
-            To::Key(key) => return (key.clone(), board.session(key).or_else(|| archived.get(key)).map(|(_, s)| s.title.clone()).unwrap_or_default()),
-            To::Hosted { account, id } => (account, id),
-        };
-        let shown = board.lanes.iter().flat_map(|l| &l.sessions).find(|s| s.hosted && s.account == *account && s.id == *id);
-        if let Some(s) = shown {
-            return (s.key.clone(), s.title.clone());
-        }
-        let harness = cfg.as_ref().and_then(|c| c.accounts.iter().find(|a| a.name == *account)).map(|a| crate::model::Harness::from_config(&a.harness));
-        let key = harness.map_or_else(|| id.to_string(), |h| crate::model::Session::key_for(h, account, id));
-        let title = archived.get(&key).map(|(_, s)| s.title.clone()).unwrap_or_default();
-        (key, title)
-    };
-    for (to, text) in words(&dropped, named, reaches, crate::util::now_ms()) {
-        if let Err(e) = crate::outbox::send_or_hold_codealong_outcome(engine, &to, &text) {
-            eprintln!("codealong: couldn't tell {to} its message wasn't taken in: {e:#}");
-        }
-    }
 }
 
 /// What each sender in `dropped` is told, one message a sender, each in the order first dropped:
@@ -323,7 +279,7 @@ fn part(para: &str) -> Option<crate::glance::Part> {
 /// Takes out what was noted for the session `id` (a queue's `Hosted` id, or its key) only, for a
 /// test that runs beside others noting their own.
 #[cfg(test)]
-fn take_for(id: &str) -> Vec<Unread> {
+pub(crate) fn take_for(id: &str) -> Vec<Unread> {
     let mut all = DROPPED.lock().unwrap_or_else(|e| e.into_inner());
     let (mine, rest) = std::mem::take(&mut *all).into_iter().partition(|u| match &u.to {
         To::Key(key) => key == id,
@@ -431,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn what_one_build_noted_goes_to_the_next_and_waits_for_a_board_that_says_who_runs() {
+    fn what_one_build_noted_goes_to_the_next() {
         let mut h = hosted("unread-handed");
         enqueue(&mut h, from_agent("claude:work:helper", "Approve the atlas plan?"), Some(QueueAuthor::Agent));
         return_all(&mut h, Ended::Stopped);
@@ -441,15 +397,8 @@ mod tests {
         // The next build reads what this one wrote into the hand-over (serve.rs `Handover`).
         let carried: Vec<Unread> = serde_json::from_str(&serde_json::to_string(&noted).unwrap()).unwrap();
         take_over(carried);
-        // Before the first scan, a board can't say which senders run: nothing is taken.
-        let engine = crate::engine::Handle::for_tests();
-        on_board(&engine, &crate::model::Board::default());
-        on_board(&engine, &crate::model::Board { rev: 1, loading: true, ..crate::model::Board::default() });
+        // It waits there for a board that says which senders run (the engine's unread.rs).
         assert_eq!([take_for("unread-handed"), take_for("claude:work:unread-handed-key")].concat(), noted);
-        // Nor does a board a server publishes as it hands over, whose notes go to the next build.
-        let scanned = crate::model::Board { rev: 2, ..crate::model::Board::default() };
-        assert!(tells_on(&scanned, false));
-        assert!(!tells_on(&scanned, true));
     }
 
     #[test]
