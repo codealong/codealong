@@ -135,6 +135,7 @@ mod send;
 pub mod sentfile;
 pub mod serve;
 pub mod server;
+pub mod settings;
 mod setup;
 mod shared;
 pub mod shortcut;

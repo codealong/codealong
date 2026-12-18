@@ -1153,12 +1153,12 @@ describe('the engine', { timeout: 300_000 }, () => {
     const allowed: Record<string, number> = {
       'src-tauri/crates/engine/src/chrome.rs': 2,
       'src-tauri/crates/engine/src/cli.rs': 11,
-      'src-tauri/crates/engine/src/config.rs': 2,
       'src-tauri/crates/engine/src/detect.rs': 1,
       'src-tauri/crates/engine/src/engine/records.rs': 4,
       'src-tauri/crates/engine/src/engine/sessions.rs': 2,
       'src-tauri/crates/engine/src/install.rs': 1,
       'src-tauri/crates/engine/src/server.rs': 8,
+      'src-tauri/crates/engine/src/settings.rs': 2,
       'src-tauri/src/quick.rs': 2,
     };
     const harnessMods = new Set(['claude', 'codex', 'cursor', 'antigravity', 'opencode', 'aside']);
@@ -1230,12 +1230,10 @@ describe('the engine', { timeout: 300_000 }, () => {
       }
     }
     const allowed: Record<string, number> = {
-      'config -> aside': 2,
-      'config -> autoreview': 1,
-      'config -> chrome': 5,
+      'config -> chrome': 1,
       'config -> decisions': 1,
       'config -> experiments': 1,
-      'config -> sounds': 2,
+      'config -> sounds': 1,
       'config -> start': 12,
       'launch -> views': 1,
     };

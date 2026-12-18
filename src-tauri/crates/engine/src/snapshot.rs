@@ -91,7 +91,7 @@ const MODES: &[Mode] = &[
     Mode { flag: "--route", takes: "<text> [--project <name>] [--decider <name>]", run: route_text },
     Mode { flag: "--routes", takes: "[days] [--decider <name>] [--most <n>]", run: routes },
     Mode { flag: "--auto-snooze", takes: "[how many] [--decider <name>]", run: auto_snooze },
-    Mode { flag: "--config", takes: "", run: |_, _| Ok(pretty(&config::view())) },
+    Mode { flag: "--config", takes: "", run: |_, _| Ok(pretty(&crate::settings::view())) },
     Mode { flag: "--setup", takes: "", run: |_, _| Ok(pretty(&crate::setup::view().map_err(|e| Stop::Failed(format!("{e:#}")))?)) },
     Mode { flag: "--found", takes: "", run: |_, _| Ok(pretty(&detect::unlisted().map_err(|e| Stop::Failed(format!("{e:#}")))?)) },
     Mode { flag: "--accounts", takes: "", run: accounts },

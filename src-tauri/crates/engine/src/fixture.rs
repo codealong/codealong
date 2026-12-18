@@ -34,7 +34,8 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 
 use crate::board::{self, Inputs, LaneSeed, PrLinks, Previews};
-use crate::config::{self, Config, ConfigView, Profile};
+use crate::config::{self, Config, Profile};
+use crate::settings::ConfigView;
 use crate::github::{ChangesAsked, PrRaw};
 use crate::harness::{Pending, Question};
 use crate::model::*;
@@ -909,7 +910,7 @@ pub fn start_options(board: &Board) -> StartOptions {
     StartOptions { claude_models: claude.map(|a| a.models.clone()).unwrap_or_default(), claude_efforts: claude.map(|a| a.efforts.clone()).unwrap_or_default(), accounts, ..Default::default() }
 }
 
-/// The settings as Settings gets them (`config::view`), on a Mac with these terminals, editors
+/// The settings as Settings gets them (`settings::view`), on a Mac with these terminals, editors
 /// and Chrome profiles.
 pub fn config_view() -> ConfigView {
     let profile = |id: &str, name: &str| Profile { id: id.into(), name: name.into() };
