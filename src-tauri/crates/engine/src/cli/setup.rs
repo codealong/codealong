@@ -211,7 +211,7 @@ fn plugin_words(p: &crate::install::PluginState, shipped: Option<&str>, old_copy
 #[serde(rename_all = "camelCase")]
 struct ConfigOut {
     #[serde(flatten)]
-    view: config::ConfigView,
+    view: crate::settings::ConfigView,
     /// Accounts found on this Mac that config.toml doesn't have yet.
     discovered: Vec<crate::detect::Found>,
 }
@@ -219,7 +219,7 @@ struct ConfigOut {
 fn config_view() -> ConfigOut {
     // The view says what's wrong with a config.toml that doesn't parse; nothing is offered
     // against it meanwhile.
-    ConfigOut { view: config::view(), discovered: crate::detect::unlisted().unwrap_or_default() }
+    ConfigOut { view: crate::settings::view(), discovered: crate::detect::unlisted().unwrap_or_default() }
 }
 
 fn paging_terminal() -> Result<console::Term> {

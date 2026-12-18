@@ -909,8 +909,8 @@ calls! {
     }
 
     /// The settings as parsed and config.toml as written, for Settings.
-    fn get_config(c) -> Result<config::ConfigView, String> {
-        Ok(config::view())
+    fn get_config(c) -> Result<crate::settings::ConfigView, String> {
+        Ok(crate::settings::view())
     }
 
     /// Saves every setting from the Settings form, in place in config.toml.
