@@ -142,6 +142,10 @@ scripts/cargo.sh test -p codealong-sys --lib <name>
 scripts/cargo.sh build -p codealong-engine --bin codealong-engine
 ```
 
+The shared build always uses `--locked`. After changing dependencies, update the lockfile
+in your checkout with `(cd src-tauri && cargo metadata --format-version 1 >/dev/null)`.
+To compile tests without running them use `scripts/cargo.sh test --no-run`.
+
 The script keeps one source folder under the shared target, `.cargo-debug/tree`. It copies
 changed files with fresh timestamps, including staged and unstaged edits, new non-ignored
 files and the built `dist/`, and removes files the caller no longer has. Dev and test share
