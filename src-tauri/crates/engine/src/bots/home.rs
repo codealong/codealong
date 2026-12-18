@@ -328,10 +328,19 @@ pub(crate) fn stationary(dir: &Path, id: &str) -> Result<()> {
     allowed(&read(dir)?, id)
 }
 
-/// Whether the bot `id` is leaving this machine or arriving on it: what's sent to it is refused
-/// until the move ends, here if it stays (`stationary`).
-pub(crate) fn moving(dir: &Path, id: &str) -> bool {
-    read(dir).is_ok_and(|j| moving_in(&j, id))
+/// Whether what a command printed for a session goes to it now (terminal.rs `report_ended`),
+/// the bot keeping that session being `kept_by`, and the one it waited on before `waited`. Not
+/// while that bot moves, which refuses what's sent to it (`stationary`): it waits, on that bot,
+/// and is told here if the bot stays. Never once the bot has gone: its session here is retired,
+/// and would take it as a turn of its own after its bot has left (2026-12-18).
+pub(crate) fn report_hold(dir: &Path, kept_by: Option<String>, waited: Option<&str>) -> crate::terminal::Hold {
+    use crate::terminal::Hold;
+    let Some(bot) = waited.map(String::from).or(kept_by) else { return Hold::Tell };
+    match read(dir) {
+        Ok(j) if moving_in(&j, &bot) => Hold::Wait(bot),
+        Ok(j) if j.gone.contains(&bot) => Hold::Drop,
+        _ => Hold::Tell,
+    }
 }
 
 pub(super) fn can_post(dir: &Path, id: &str) -> Result<()> {
@@ -784,6 +793,28 @@ mod tests {
         assert!(bots::load_in(&a).unwrap().bots.is_empty());
         assert_eq!(bots::load_in(&b).unwrap().bots.len(), 1);
         assert!(!a.join(PAYLOAD).exists());
+    }
+
+    /// What a command printed for a bot's session waits while the bot moves, on that bot even
+    /// once the board no longer has it; it goes to the session if the move is cancelled, and
+    /// never once the bot has moved away. A session no bot keeps is told as ever.
+    #[test]
+    fn what_a_command_printed_for_a_moving_bots_session_waits_for_the_move_to_end() {
+        use crate::terminal::Hold;
+        let dir = scratch("move-report-hold");
+        let cfg = bots::tests::atlas();
+        let (_, bundle) = example(&dir, &cfg);
+        assert_eq!(report_hold(&dir, Some("b-1".into()), None), Hold::Tell, "not moving");
+        assert_eq!(report_hold(&dir, None, None), Hold::Tell, "no bot's");
+        let (out, _) = draining(&dir, &bundle);
+        assert_eq!(report_hold(&dir, Some("b-1".into()), None), Hold::Wait("b-1".into()));
+        assert_eq!(report_hold(&dir, None, Some("b-1")), Hold::Wait("b-1".into()), "the board no longer says");
+        cancel(&dir, "b-1", None).unwrap();
+        assert_eq!(report_hold(&dir, Some("b-1".into()), Some("b-1")), Hold::Tell, "it stayed");
+        let mut j = read(&dir).unwrap();
+        j.out = Some(out.clone());
+        finish(&dir, &mut j, &out).unwrap();
+        assert_eq!(report_hold(&dir, None, Some("b-1")), Hold::Drop, "it moved away");
     }
 
     /// A wake that kept a session going itself before it was its bot's can have that session

@@ -1201,6 +1201,9 @@ struct Reporting {
     telling_since: Option<i64>,
     /// Telling its session failed, or there was nothing to tell it: forgotten (`forget_told`).
     dropped: bool,
+    /// Ended, and its session can't be told yet (`Hold::Wait`): not laid over the session
+    /// meanwhile, whose own turn is what a bot's move waits to end (bots/home.rs `freeze`).
+    held: bool,
 }
 
 static TO_REPORT: Mutex<Vec<Reporting>> = Mutex::new(Vec::new());
@@ -1217,7 +1220,7 @@ const TOLD_LAPSE_MS: i64 = 60_000;
 /// Has a run you ran for its session (`Run::reports`) told to the session once it ends
 /// (`report_ended`), and the session shown waiting on it meanwhile when `shown`.
 pub fn report(run: &Run, shown: bool) {
-    to_report().push(Reporting { run: run.clone(), shown: Some(shown), telling_since: None, dropped: false });
+    to_report().push(Reporting { run: run.clone(), shown: Some(shown), telling_since: None, dropped: false, held: false });
 }
 
 fn mark(id: &str, f: impl FnOnce(&mut Reporting)) {
@@ -1236,7 +1239,7 @@ fn yours_going(key: &str, last_prompt_at: i64, now: i64) -> Option<Run> {
 fn yours_runs(key: &str, last_prompt_at: i64, now: i64) -> Vec<Run> {
     to_report()
         .iter()
-        .filter(|r| r.shown == Some(true) && !r.dropped && r.run.session == key && r.telling_since.is_none_or(|t| last_prompt_at < t && now - t < TOLD_LAPSE_MS))
+        .filter(|r| r.shown == Some(true) && !r.dropped && !r.held && r.run.session == key && r.telling_since.is_none_or(|t| last_prompt_at < t && now - t < TOLD_LAPSE_MS))
         .map(|r| r.run.clone())
         .collect()
 }
@@ -1274,6 +1277,8 @@ pub fn forget_told(now: i64) -> bool {
 
 /// In a run's folder once its session was told what it printed, or telling it was tried.
 const REPORTED: &str = "reported";
+/// In a run's folder while telling its session waits: on what (`Hold::Wait`).
+const WAITS: &str = "waits";
 /// How many of its last lines a session is told, and how much of each.
 const REPORT_LINES: usize = 60;
 const REPORT_LINE_CHARS: usize = 400;
@@ -1494,16 +1499,15 @@ fn parse_ran_it_legacy(text: &str) -> Option<RanReport> {
 /// the sessions: after a relaunch, its first scan may not have them yet. It says whether they
 /// went; a session they didn't reach stops waiting on the run. `tellable` says whether a session
 /// can be told, by its key, for the runs from before, whose sessions wait on them only once it has.
-/// `held` says, by its key, that a session can't be told yet but will be: its bot is moving to
-/// another machine, and is told here if it stays.
+/// `hold` says whether a session, by its key, is told now (`Hold`), given what it waited on before.
 pub fn report_ended(
     ready: impl Fn() -> bool + Send + 'static,
     tellable: impl Fn(&str) -> bool + Send + 'static,
-    held: impl Fn(&str) -> bool + Send + 'static,
+    hold: impl Fn(&str, Option<&str>) -> Hold + Send + 'static,
     tell: impl Fn(&RunStatus, String) -> bool + Send + 'static,
 ) {
     let left = list(None).into_iter().filter(|s| s.run.reports && !dir(&s.run.id).join(REPORTED).exists());
-    to_report().extend(left.map(|s| Reporting { run: s.run, shown: None, telling_since: None, dropped: false }));
+    to_report().extend(left.map(|s| Reporting { run: s.run, shown: None, telling_since: None, dropped: false, held: false }));
     let _ = std::thread::Builder::new().name("terminal-reports".into()).spawn(move || loop {
         std::thread::sleep(Duration::from_secs(2));
         if !ready() {
@@ -1512,24 +1516,52 @@ pub fn report_ended(
         settle_shown(&tellable);
         let ids: Vec<String> = to_report().iter().filter(|r| r.telling_since.is_none() && !r.dropped).map(|r| r.run.id.clone()).collect();
         for id in ids {
-            tell_if_ended(&id, &held, &tell);
+            tell_if_ended(&id, &hold, &tell);
         }
     });
 }
 
-/// Tells a run's session what it printed, once the run has ended (`report_ended`). One whose
-/// session is `held` is left for a later look with nothing noted, so a relaunch meanwhile still
-/// has it to tell: the command that moves a bot ends as its move begins, and what it printed
-/// would otherwise be refused and lost (2026-12-18).
-fn tell_if_ended(id: &str, held: &dyn Fn(&str) -> bool, tell: &dyn Fn(&RunStatus, String) -> bool) {
+/// Whether what a run printed goes to its session now (`report_ended`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hold {
+    Tell,
+    /// Not yet: on what, in the hold's own words, given back to it on each later look, a
+    /// relaunch's too. A bot's session takes nothing while the bot moves (bots/home.rs
+    /// `report_hold`), and the command that moves it ends as the move begins (2026-12-18).
+    Wait(String),
+    /// Never: its session is no longer anyone's to tell, as a bot's isn't once the bot has moved
+    /// to another machine. What it printed stays readable (`codealong terminal read`).
+    Drop,
+}
+
+/// Tells a run's session what it printed, once the run has ended (`report_ended`), unless `hold`
+/// says it waits, which is noted in its folder for the next look, or that it never will be.
+fn tell_if_ended(id: &str, hold: &dyn Fn(&str, Option<&str>) -> Hold, tell: &dyn Fn(&RunStatus, String) -> bool) {
     let ended = match status(id) {
         Ok(s) if matches!(s.state, State::Exited | State::Ended) => Some(s),
         Ok(_) => return,
         // Its folder is gone.
         Err(_) => None,
     };
-    if ended.as_ref().is_some_and(|s| held(&s.run.session)) {
-        return;
+    if let Some(s) = &ended {
+        let waited = std::fs::read_to_string(dir(id).join(WAITS)).ok();
+        match hold(&s.run.session, waited.as_deref()) {
+            Hold::Tell => {}
+            Hold::Wait(on) => {
+                // Unwritten, a relaunch asks the board again what it waits on, as the first look did.
+                if waited.as_deref() != Some(on.as_str()) {
+                    let _ = std::fs::write(dir(id).join(WAITS), on);
+                }
+                mark(id, |r| r.held = true);
+                return;
+            }
+            Hold::Drop => {
+                // Unwritten, a relaunch asks again and is told the same.
+                let _ = std::fs::write(dir(id).join(REPORTED), "");
+                mark(id, |r| r.dropped = true);
+                return;
+            }
+        }
     }
     let since = now_ms();
     // Noted first, so a relaunch while it's told doesn't tell it twice.
@@ -1537,7 +1569,7 @@ fn tell_if_ended(id: &str, held: &dyn Fn(&str) -> bool, tell: &dyn Fn(&RunStatus
         mark(id, |r| r.dropped = true);
         return;
     };
-    mark(id, |r| r.telling_since = Some(since));
+    mark(id, |r| (r.telling_since, r.held) = (Some(since), false));
     let printed = output(id, REPORT_LINES, 0, None).unwrap_or_default();
     if !tell(&s, report_text(&s, &printed)) {
         mark(id, |r| r.dropped = true);
@@ -2002,7 +2034,7 @@ mod tests {
         // can be told, and not before.
         let kept = Run { id: "run-test-yours-kept".into(), allowed_at: 11_000, ..run.clone() };
         let elsewhere = Run { id: "run-test-yours-kept-pasted".into(), session: "cursor:cursor:terminal-yours-test".into(), allowed_at: 11_000, ..run.clone() };
-        to_report().extend([kept.clone(), elsewhere.clone()].map(|run| Reporting { run, shown: None, telling_since: None, dropped: false }));
+        to_report().extend([kept.clone(), elsewhere.clone()].map(|run| Reporting { run, shown: None, telling_since: None, dropped: false, held: false }));
         let mut s = yours.clone();
         overlay_yours(&mut s, 12_000);
         assert_eq!(shown(&s), shown(&yours), "not asked yet");
@@ -2021,35 +2053,59 @@ mod tests {
     }
 
     /// The command that moves a bot ends as the move begins, and the bot's session takes nothing
-    /// while it moves: what the command printed waits, with nothing noted, so a relaunch still
-    /// tells it, and goes to the session once the move has ended with the bot still here. The
-    /// runs to report are the process's: this one's key is its own, and it takes out what it put.
+    /// while it moves: what the command printed waits, its session showing its own state
+    /// meanwhile, as the move waits for that session's turn to end; noted, so a relaunch waits
+    /// on the same; told once the move ends with the bot still here, and never once it has gone.
+    /// The runs to report are the process's: this one's keys are its own, and it takes out what
+    /// it put.
     #[test]
     fn what_a_run_printed_waits_while_its_sessions_bot_moves() {
         let scratch = crate::fixtures::scratch("terminal-held-report");
         TEST_RUNS.with(|r| *r.borrow_mut() = Some(scratch.join("runs")));
         let key = "claude:claude:terminal-held-test";
-        let run = Run { id: "run-test-held".into(), session: key.into(), command: "codealong bot move patrol --device mini".into(), cwd: scratch.to_path_buf(), terminal: OWN.into(), allowed_at: 1_000, reports: true, ..Default::default() };
-        write_folder(&dir(&run.id), &run, Duration::ZERO).unwrap();
-        std::fs::write(dir(&run.id).join(EXIT), "0\n").unwrap();
-        report(&run, true);
+        let ended = |id: &str| {
+            let run = Run { id: id.into(), session: key.into(), command: "codealong bot move patrol --device mini".into(), cwd: scratch.to_path_buf(), terminal: OWN.into(), allowed_at: 1_000, reports: true, ..Default::default() };
+            write_folder(&dir(id), &run, Duration::ZERO).unwrap();
+            std::fs::write(dir(id).join(EXIT), "0\n").unwrap();
+            report(&run, true);
+        };
         let told = std::cell::RefCell::new(Vec::new());
         let tell = |s: &RunStatus, text: String| {
-            told.borrow_mut().push((s.run.session.clone(), text));
+            told.borrow_mut().push((s.run.id.clone(), text));
             true
         };
-        tell_if_ended(&run.id, &|k: &str| k == key, &tell);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let moving = |k: &str, waited: Option<&str>| {
+            asked.borrow_mut().push((k.to_string(), waited.map(String::from)));
+            Hold::Wait("b-1".into())
+        };
+
+        ended("run-test-held");
+        tell_if_ended("run-test-held", &moving, &tell);
         assert!(told.borrow().is_empty(), "not while its bot moves");
-        assert!(!dir(&run.id).join(REPORTED).exists(), "nothing noted");
-        let mut s = Session { status: Status::Unread, last_prompt_at: 400, ..crate::fixtures::session(key) };
+        assert!(!dir("run-test-held").join(REPORTED).exists(), "nothing noted as told");
+        let yours = Session { status: Status::Unread, last_prompt_at: 400, ..crate::fixtures::session(key) };
+        let mut s = yours.clone();
         overlay_yours(&mut s, 2_000);
-        assert_eq!(s.status, Status::Working, "its session waits on it still");
-        tell_if_ended(&run.id, &|_: &str| false, &tell);
-        let told = told.into_inner();
-        assert_eq!(told.len(), 1);
-        assert_eq!(told[0].0, key);
-        assert!(told[0].1.contains("exit 0"), "{}", told[0].1);
-        assert!(dir(&run.id).join(REPORTED).exists());
+        assert_eq!(s.status, Status::Unread, "its session shows its own state");
+        assert!(!crate::automate::in_turn(&s), "so the move can end its session's turn");
+        tell_if_ended("run-test-held", &moving, &tell);
+        assert_eq!(asked.borrow()[1], (key.to_string(), Some("b-1".to_string())), "it's asked about what it waited on");
+
+        tell_if_ended("run-test-held", &|_: &str, _: Option<&str>| Hold::Tell, &tell);
+        assert_eq!(told.borrow().len(), 1, "the bot stayed");
+        assert!(told.borrow()[0].1.contains("exit 0"), "{}", told.borrow()[0].1);
+        assert!(dir("run-test-held").join(REPORTED).exists());
+        let mut s = yours.clone();
+        overlay_yours(&mut s, 2_000);
+        assert_eq!(s.status, Status::Working, "until its prompt comes");
+
+        ended("run-test-held-moved");
+        tell_if_ended("run-test-held-moved", &moving, &tell);
+        tell_if_ended("run-test-held-moved", &|_: &str, _: Option<&str>| Hold::Drop, &tell);
+        assert_eq!(told.borrow().len(), 1, "the bot moved away: its session here isn't told");
+        assert!(dir("run-test-held-moved").join(REPORTED).exists(), "nor asked again");
+        assert!(to_report().iter().any(|r| r.run.id == "run-test-held-moved" && r.dropped));
         to_report().retain(|r| r.run.session != key);
         TEST_RUNS.with(|r| *r.borrow_mut() = None);
     }
