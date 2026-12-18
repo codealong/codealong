@@ -1743,11 +1743,11 @@ mod tests {
         assert!(!toml::from_str::<Config>(&back).unwrap().updates.hold);
     }
 
-    fn team() -> crate::teamfile::TeamCfg {
-        crate::teamfile::TeamCfg {
+    fn team() -> codealong_model::teamfile::TeamCfg {
+        codealong_model::teamfile::TeamCfg {
             review_instructions: "Check migrations.".into(),
             own_review_instructions: "Mind the tests.".into(),
-            never_submit: vec![crate::github::Verdict::Approve],
+            never_submit: vec![Verdict::Approve],
             nudge_about: Some(NudgeAbout::Feedback),
             reviews_first: Some(true),
             suggests: RepoCfg {
@@ -1768,7 +1768,7 @@ mod tests {
         let r = reviews_for(&global, Some(&team()), None);
         assert_eq!((r.auto, r.post, r.own.auto), (false, ReviewPost::Draft, false), "suggestions aren't taken by themselves");
         assert_eq!((r.team_instructions.as_str(), r.own.team_instructions.as_str()), ("Check migrations.", "Mind the tests."));
-        assert_eq!(r.never_submit, vec![crate::github::Verdict::Approve]);
+        assert_eq!(r.never_submit, vec![Verdict::Approve]);
         assert_eq!((r.submit, r.account.as_str()), (ReviewSubmit::ApproveOrComment, "claude"), "what's submitted as you and where reviews run stay yours");
         let p = pull_requests_for(&prs, Some(&team()), None);
         assert_eq!((p.nudge_by_default, p.nudge_about, p.reviews_first), (false, NudgeAbout::Feedback, true));

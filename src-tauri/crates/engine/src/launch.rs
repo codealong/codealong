@@ -13,8 +13,11 @@ mod ghostty;
 mod iterm;
 mod linux;
 mod rex;
-#[cfg(test)]
-pub(crate) mod stage;
+// The stand-in for the Mac that tests play on, and the hooks below that ask it, are there for
+// the tests of every crate that starts terminals through this one (`in-tests`), not only its own:
+// without them a test elsewhere would run the programs it means to answer for.
+#[cfg(any(test, feature = "in-tests"))]
+pub mod stage;
 mod terminal_app;
 mod tmux;
 mod windows;
@@ -190,7 +193,7 @@ pub trait Terminal: Sync {
 
 /// Whether an app is where apps get installed, by its bundle's name.
 fn app_installed(app: &str) -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(there) = stage::app_installed() {
         return there;
     }
@@ -305,7 +308,7 @@ fn typed_line(input: &str) -> &str {
 /// `text` as a bracketed paste, with any Escape in it taken out, for an app whose script types
 /// exactly what it's given (iTerm2, Terminal): a program that takes bracketed pastes (Claude Code,
 /// Codex) gets it whole.
-pub(crate) fn pasted(text: &str) -> String {
+pub fn pasted(text: &str) -> String {
     format!("\x1b[200~{}\x1b[201~", text.replace('\x1b', ""))
 }
 
@@ -317,13 +320,13 @@ fn fresh_line(line: &str) -> String {
 }
 
 /// The login shell, as the user database has it: what a terminal app starts in a new tab.
-pub(crate) fn login_shell() -> String {
+pub fn login_shell() -> String {
     os::tty::resolved_login_shell()
 }
 
 /// The shell a command line of yours runs in with no terminal (a schedule's, an account's): your
 /// login shell, or on Windows, which has none, Git Bash (`procs::sh`).
-pub(crate) fn command_shell() -> std::result::Result<String, String> {
+pub fn command_shell() -> std::result::Result<String, String> {
     if os::is_windows() {
         crate::procs::sh().map_err(crate::util::words)
     } else {
@@ -340,7 +343,7 @@ const STALE_LAUNCHER: Duration = Duration::from_secs(600);
 /// Where `command` is on the user's PATH (with Windows' `PATHEXT` extensions on Windows), or
 /// what a test staged (`stage::on_path`).
 pub(super) fn on_path(command: &str) -> Option<PathBuf> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(staged) = stage::on_path(command) {
         return staged;
     }
@@ -529,7 +532,7 @@ pub fn tmux_installed() -> bool {
 
 /// Whether the screen is locked (os/system `screen_locked`).
 pub fn screen_locked() -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(staged) = stage::screen_locked() {
         return staged;
     }
@@ -838,7 +841,7 @@ const SHELL_READY_WAIT: Duration = Duration::from_secs(15);
 /// in Terminal it's how Codealong knows its setup line ran before typing a command after it.
 /// False when the wait ran out.
 fn wait_for_shell(tty: &str, launcher: Option<&Path>) -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(ready) = stage::shell_ready(tty, launcher) {
         return ready;
     }
@@ -953,7 +956,7 @@ fn follow(ticket: u64, app: &'static str, raised: TerminalHost) {
 
 /// Whether an app is the active one, by its bundle ID.
 fn app_active(app: &str) -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(active) = stage::app_active(app) {
         return active;
     }
@@ -1212,7 +1215,7 @@ fn hang_up_tabs(tabs: &[&Closing]) -> Vec<Option<u32>> {
 /// continued too, as the kernel does a stopped job it hangs up: a job stopped with ^Z takes the
 /// hangup only once it runs.
 fn hang_up(pids: &[u32]) -> Vec<bool> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(exited) = stage::hang_up(pids) {
         return exited;
     }
@@ -1287,7 +1290,7 @@ pub fn tab_window(pid: u32, cwd: &Path, within: Duration) -> Result<Option<TabWi
 
 /// A process's parent and name, as the kernel has them.
 fn parent_and_name(pid: u32) -> Option<(u32, String)> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(staged) = stage::parent_and_name(pid) {
         return staged;
     }
@@ -1473,7 +1476,7 @@ pub fn press_all(pid: u32, cwd: &Path, keys: &[Press]) -> Result<()> {
 
 /// The terminal device a process writes to, or None for a background process.
 fn tty_of(pid: u32) -> Option<std::path::PathBuf> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(staged) = stage::tty(pid) {
         return staged;
     }
@@ -1498,7 +1501,7 @@ fn shell_of(pid: u32) -> Option<u32> {
 
 /// Reports `dir` as the terminal's folder. Never blocks: a full or stuck terminal just misses it.
 fn write_osc7(tty: &Path, dir: &str) -> std::io::Result<()> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if stage::osc7(tty, dir).is_some() {
         return Ok(());
     }

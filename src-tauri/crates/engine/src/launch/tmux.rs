@@ -145,7 +145,7 @@ impl Terminal for Tmux {
 }
 
 pub(super) fn bin() -> Option<PathBuf> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(staged) = super::stage::tmux_bin() {
         return Some(staged);
     }
@@ -171,7 +171,7 @@ impl Server {
     /// be read: macOS shows no other process the environment of its own programs (a pane's
     /// `/bin/zsh` read empty, 2026-10-18), where an agent's is there to read.
     fn of(pid: u32) -> Option<Server> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "in-tests"))]
         if let Some(staged) = super::stage::tmux_var(pid) {
             return match staged.as_deref() {
                 None => Some(Server::Yours),
@@ -358,7 +358,7 @@ fn send_codes(server: &Server, pane: &str, keys: &str) -> Result<()> {
 /// that allows keeps it in a folder of Codealong's own in `/tmp` instead (`start` makes it, for
 /// you alone).
 pub(super) fn hosted() -> Server {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(staged) = super::stage::hosted_socket() {
         return Server::Socket(staged);
     }
@@ -373,7 +373,7 @@ pub(super) fn hosted() -> Server {
 /// Makes the folder Codealong's server's socket goes in, readable by you alone where it's one
 /// of its own in `/tmp`.
 fn socket_folder(server: &Server) -> Result<()> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if super::stage::hosted_socket().is_some() {
         return Ok(());
     }
@@ -430,7 +430,7 @@ fn support_dir() -> PathBuf {
 /// The settings' file, written as `CONFIG` says where it says something else. tmux reads it only
 /// as the server starts.
 fn config_file() -> Result<PathBuf> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(staged) = super::stage::hosted_config() {
         return Ok(staged);
     }
@@ -580,7 +580,7 @@ fn with_locale(env: &[(String, String)], has_locale: bool) -> Vec<(String, Strin
 
 /// Whether Codealong's own environment names a locale.
 fn has_locale() -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if super::stage::tmux_bin().is_some() {
         return true;
     }

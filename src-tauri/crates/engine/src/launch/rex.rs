@@ -425,7 +425,7 @@ impl Block {
 /// The `rex` that goes with this Mac's server: the server's own, which Rex keeps current, else
 /// the one in the app.
 fn cli() -> Option<PathBuf> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(bin) = super::stage::rex_bin() {
         return bin;
     }
@@ -622,7 +622,7 @@ fn ask(ids: &Value, still: impl Fn() -> bool) -> Result<Option<Shown>> {
 /// Runs `work` on a thread of its own; on the stage, at once on the test's, so what it sends is
 /// played too.
 fn later(work: impl FnOnce() + Send + 'static) {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if super::stage::playing() {
         return work();
     }
