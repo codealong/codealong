@@ -316,12 +316,22 @@ pub(crate) fn lock(dir: &Path) -> Result<store::Lock> {
 
 fn allowed(j: &Journal, id: &str) -> Result<()> {
     ensure!(!j.gone.contains(id), "This moved to another machine. Reopen the bot there.");
-    ensure!(!j.out.as_ref().is_some_and(|o| o.offer.ids().contains(id)) && !j.installing.as_ref().is_some_and(|(_, ids, _)| ids.contains(id)), "This bot is moving. Try again on its new home.");
+    ensure!(!moving_in(j, id), "This bot is moving. Try again on its new home.");
     Ok(())
+}
+
+fn moving_in(j: &Journal, id: &str) -> bool {
+    j.out.as_ref().is_some_and(|o| o.offer.ids().contains(id)) || j.installing.as_ref().is_some_and(|(_, ids, _)| ids.contains(id))
 }
 
 pub(crate) fn stationary(dir: &Path, id: &str) -> Result<()> {
     allowed(&read(dir)?, id)
+}
+
+/// Whether the bot `id` is leaving this machine or arriving on it: what's sent to it is refused
+/// until the move ends, here if it stays (`stationary`).
+pub(crate) fn moving(dir: &Path, id: &str) -> bool {
+    read(dir).is_ok_and(|j| moving_in(&j, id))
 }
 
 pub(super) fn can_post(dir: &Path, id: &str) -> Result<()> {
@@ -774,6 +784,29 @@ mod tests {
         assert!(bots::load_in(&a).unwrap().bots.is_empty());
         assert_eq!(bots::load_in(&b).unwrap().bots.len(), 1);
         assert!(!a.join(PAYLOAD).exists());
+    }
+
+    /// A wake that kept a session going itself before it was its bot's can have that session
+    /// noted still: it stays here, and the new home takes the bot rather than refusing it as one
+    /// with a session running (2026-12-18).
+    #[test]
+    fn a_wakes_own_old_session_stays_behind_when_its_bot_moves() {
+        let (a, b) = (scratch("move-wake-thread"), scratch("move-wake-thread-to"));
+        let cfg = bots::tests::atlas();
+        let (board, _) = example(&a, &cfg);
+        schedules::change_runs_in(&a, |r| {
+            let t = r.of.entry("s-1".into()).or_default();
+            (t.thread, t.thread_since) = (Some("claude:atlas:its-own".into()), Some(5));
+        }).unwrap();
+        let item = &board.bots[0];
+        let bundle = Bundle::pack(&a, Offer::source(&a, &board, item, &cfg).unwrap(), item, &cfg, "book", "mini", BTreeMap::new()).unwrap();
+        assert_eq!(bundle.runs.of["s-1"].thread, None);
+        assert_eq!(bundle.runs.of["s-1"].last_due, Some(77), "what it ran goes with it");
+        match accept(&b, &Board::default(), &cfg, "book", "move", &bundle, |_,_| {}).unwrap() {
+            Receipt::Installed => {}
+            Receipt::Refused(why) => panic!("the new home refused it: {why}"),
+            Receipt::Installing => panic!("the new home is still installing it"),
+        }
     }
 
     #[test]
