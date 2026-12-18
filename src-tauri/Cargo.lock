@@ -762,6 +762,7 @@ name = "codealong-terminals"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "codealong-model",
  "codealong-sys",
  "codealong-vt",
  "dunce",

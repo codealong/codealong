@@ -12,10 +12,11 @@ doctest = false
 
 [features]
 in-tests = ["codealong-sys/in-tests"]
-ts-bindings = ["dep:ts-rs", "codealong-vt/ts-bindings"]
+ts-bindings = ["dep:ts-rs", "codealong-model/ts-bindings", "codealong-vt/ts-bindings"]
 
 [dependencies]
 anyhow = "1"
+codealong-model = { path = "../model" }
 codealong-sys = { path = "../sys" }
 codealong-vt = { path = "../../vt" }
 serde = { version = "1", features = ["derive"] }
