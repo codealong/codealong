@@ -308,8 +308,13 @@ impl Client {
     /// Live or PID-owning archived sessions fetched from the server (`active_pid: true`) for
     /// caller identification (`find_me`, `account_check_here`) before boundary veiling runs.
     /// Follows `next_cursor` across every local page so an older server ignoring `activePid`
-    /// cannot drop a live archived orchestrator or caller past page 1, and verifies `(rev,
-    /// archived_rev)` stayed unchanged across paging (retrying boundedly if it drifted).
+    /// cannot drop a live archived orchestrator or caller past page 1, and verifies `archived_rev`
+    /// stayed unchanged across paging (retrying boundedly if it drifted). Not `rev`: that moves
+    /// with every publish, several a second on a busy Mac, so no read of a few pages ever saw it
+    /// hold and the command failed. `archived_rev` moves whenever a session goes into or out of
+    /// the archive or an archived one changes, and the server swaps the board and the archive
+    /// together (publish.rs), so the board read first and the pages read at its `archived_rev`
+    /// are one moment's.
     pub(super) fn active_archived_sessions(&mut self) -> Result<&[crate::archived::ArchivedEntry]> {
         self.raw_board()?;
         if self.active_archived.is_none() {
@@ -317,11 +322,11 @@ impl Client {
             if self.from_app {
                 let mut consistent = false;
                 for _attempt in 0..3 {
-                    let (loading, before_rev, before_archived_rev, has_archived) = self
+                    let (loading, before_archived_rev, has_archived) = self
                         .board
                         .as_ref()
-                        .map(|b| (b.loading, b.rev, b.archived_rev, !b.archived_counts.is_empty()))
-                        .unwrap_or((false, 0, 0, false));
+                        .map(|b| (b.loading, b.archived_rev, !b.archived_counts.is_empty()))
+                        .unwrap_or((false, 0, false));
                     if loading {
                         bail!("Codealong is still loading its board; try again in a moment.");
                     }
@@ -365,7 +370,7 @@ impl Client {
                                 bail!("Codealong restarted and is still loading its board; try again in a moment.");
                             }
                             after.repo_settings = crate::teamfile::RepoSettings::sent(&after.repos, &after.team_files);
-                            if after.rev == before_rev && after.archived_rev == before_archived_rev {
+                            if after.archived_rev == before_archived_rev {
                                 entries = attempt_entries;
                                 consistent = true;
                                 break;
@@ -1365,6 +1370,54 @@ mod tests {
                         a2.query(&crate::archived::ArchivedQuery { limit: Some(1), ..q })
                     };
                     Some(Ok(serde_json::to_value(page).unwrap()))
+                }
+                _ => None,
+            })),
+        };
+        let (found, _) = find_me_for(&mut c, my_pid, &[], None, 1_000).unwrap();
+        assert_eq!(found.as_deref(), Some("claude:claude:orch-arch"));
+    }
+
+    /// On a busy Mac the board is published several times a second, so its `rev` moves between
+    /// any two reads of it; while the archive holds (`archived_rev`), what was read of it stands.
+    /// Comparing `rev` too refused every command that asked who ran it, under load.
+    #[test]
+    fn active_archived_sessions_takes_pages_read_while_only_the_live_board_moved() {
+        let my_pid = std::process::id();
+        let chain = chain_of(my_pid);
+        let my_name = chain[0].1.as_str();
+        let parent_pid = chain.iter().skip(1).find(|(_, n)| n != my_name).expect("ancestor process").0;
+        let mut orch = crate::fixtures::session("claude:claude:orch-arch");
+        orch.archived = true;
+        orch.live = true;
+        orch.pid = Some(parent_pid);
+        let busy = crate::fixtures::session("claude:claude:busy");
+        let mut b = Board { rev: 1, archived_rev: 7, lanes: vec![crate::fixtures::lane("/w", vec![busy, orch])], ..Board::default() };
+        let index = crate::archived::ArchivedIndex::extract(&mut b);
+
+        let reads = std::cell::Cell::new(0u64);
+        let mut c = Client {
+            app: Some(server::Status { pid: 1, version: "test".into(), ..Default::default() }),
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(Config::default())),
+            board: None,
+            unlisted_running: Default::default(),
+            from_app: false,
+            started: false,
+            said: false,
+            me: None,
+            veiled: None,
+            elsewhere: None,
+            active_archived: None,
+            mock_ask: Some(Box::new(move |req| match req {
+                // A live session's every step publishes the board again: a new `rev` each read.
+                Request::Board => {
+                    reads.set(reads.get() + 1);
+                    Some(Ok(serde_json::to_value(Board { rev: reads.get(), ..b.clone() }).unwrap()))
+                }
+                Request::Call { name, args, .. } if name == "archived_sessions" => {
+                    let q: crate::archived::ArchivedQuery = serde_json::from_value(args["query"].clone()).unwrap();
+                    Some(Ok(serde_json::to_value(index.query(&q)).unwrap()))
                 }
                 _ => None,
             })),
