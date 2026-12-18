@@ -95,7 +95,8 @@ non-incremental dependency crates (registry/git rlibs, C/C++ and assembly; not i
 workspace crates, proc-macros, or build scripts such as `libghostty-vt-sys`'s Zig build) on disk
 across `cargo clean`, `prune-target.sh`, and branch switches on the shared target folder.
 
-That folder is pruned by its size. After a relaunch, a landing or an engine build for the checks,
+That folder is pruned by its size. After a build with `scripts/cargo.sh` on a Mac, a relaunch,
+a landing or an engine build for the checks,
 `scripts/prune-target.sh --if-over` looks at it in the background, at most once every ten minutes.
 Over 25 GB, or over 15 GB while its volume has less than 50 GB free, it deletes what no build has
 used for 2 days, then for 1 day, and so on down to an hour, until the folder is a fifth under what

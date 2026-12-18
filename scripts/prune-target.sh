@@ -13,7 +13,7 @@
 # shorter the age. Only a volume that's nearly out of space takes it past the hour, to 20 minutes,
 # 10 and 5, and only until the volume has that much free again: what a build read ten minutes ago
 # it compiles again, where a volume with nothing free fails every build on the Mac and whatever
-# else is writing to it. relaunch.sh, land.sh and engine.sh (when it has built) each start one in the
+# else is writing to it. cargo.sh, relaunch.sh, land.sh and engine.sh (when it has built) start one in the
 # background. It looks at most once every ten minutes, whoever asks, which takes a couple of
 # seconds of reading sizes, and a line of prune.log in the folder says what each prune did. In GB,
 # from the environment:
