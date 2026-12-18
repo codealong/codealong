@@ -1246,7 +1246,7 @@ mod tests {
             let cfg = as_if(os, config);
             assert_eq!((cfg.accounts.len(), cfg.projects.len(), cfg.apps.terminal.as_str()), (6, 3, "ghostty"), "{os:?}");
             // And they're ones a config.toml can hold, by the checks that go by the settings alone.
-            assert_eq!((config::check_accounts(&cfg.accounts), crate::harness::check_routing(&cfg), config::check_projects(&cfg.projects), config::check_repos(&cfg)), (Ok(()), Ok(()), Ok(()), Ok(())), "{os:?}");
+            assert_eq!((crate::settings::check_accounts(&cfg.accounts), crate::harness::check_routing(&cfg), config::check_projects(&cfg.projects), crate::settings::check_repos(&cfg)), (Ok(()), Ok(()), Ok(()), Ok(())), "{os:?}");
         }
     }
 

@@ -1764,12 +1764,12 @@ pub fn check_routing(cfg: &Config) -> std::result::Result<(), String> {
 
 /// Validates the whole config using each account's harness adapter for routing effort levels.
 pub fn check_config(cfg: &Config) -> std::result::Result<(), String> {
-    crate::config::check_with(cfg, efforts_of)
+    crate::settings::check_with(cfg, efforts_of)
 }
 
 /// Parses and validates `config.toml` text using the harness adapters for routing effort levels.
 pub fn parse_config(text: &str) -> Result<Config> {
-    crate::config::parse_with(text, efforts_of)
+    crate::config::parse_with(text, check_config)
 }
 
 /// Harness callbacks supplied to `board::compose_with` so it avoids direct `crate::harness` calls.

@@ -426,7 +426,7 @@ mod tests {
         let inner = RoutingGroupCfg { name: "northwind-atlas".into(), members: vec![member("atlas-team")], boundary: true, decisions: Some("none".into()), ..RoutingGroupCfg::default() };
         let text = "[[accounts]]\nname = \"atlas-team\"\nharness = \"claude\"\nhome = \"~/.atlas-team\"\n\n[[accounts]]\nname = \"orbit-team\"\nharness = \"claude\"\nhome = \"~/.orbit-team\"\n\n[[routing.groups]]\nname = \"northwind-atlas\"\nboundary = true\ndecisions = \"none\"\nmembers = [{ account = \"atlas-team\" }]\n\n[[routing.groups]]\nname = \"northwind\"\nboundary = true\nmembers = [{ account = \"atlas-team\" }, { account = \"orbit-team\" }]\n";
         let loaded = crate::config::load_text(text).unwrap();
-        assert!(crate::harness::check_config(&loaded).unwrap_err().starts_with("Routing group northwind-atlas is inside the boundary group northwind"), "check turns it down");
+        assert!(crate::config::check_routing_with(&loaded, |_| &[]).unwrap_err().starts_with("Routing group northwind-atlas is inside the boundary group northwind"), "check turns it down");
         assert_eq!((decisions(&loaded, "atlas-team"), decisions(&loaded, "orbit-team")), (Some("none"), Some("jev")), "the engine runs on it");
         for groups in [vec![outer.clone(), inner.clone()], vec![inner.clone(), outer.clone()]] {
             let mut cfg = Config::default();
