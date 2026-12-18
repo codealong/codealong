@@ -180,7 +180,7 @@ pub(super) fn start_cmd(c: &mut Client, a: &StartArgs, json: bool) -> Result<()>
     let spec = StartSpec { lane_id, account: picked.account, place: picked.place, prompt, model: picked.model, effort: picked.effort, worktree: a.new_worktree, todos: todo_ids, from, helper: a.helper, report: a.report };
     if a.dry_run {
         let account = cfg.accounts.iter().find(|x| x.name == spec.account).ok_or_else(|| anyhow!("There's no account named {}.", spec.account))?;
-        let plan = start::plan_now(&cfg, account, spec.place, Path::new(&spec.lane_id), &spec.prompt, spec.model.as_deref(), spec.effort.as_deref(), spec.worktree)?;
+        let plan = start::plan_now(&cfg, account, spec.place, Path::new(&spec.lane_id), &spec.prompt, spec.model.as_deref(), spec.effort.as_deref(), spec.worktree, &crate::session_env::at(c.raw_board()?, &cfg, Path::new(&spec.lane_id)))?;
         if json {
             return print_json(&serde_json::json!({ "spec": spec, "plan": plan }));
         }

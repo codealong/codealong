@@ -246,7 +246,7 @@ pub type Parse = fn(&Value, i64) -> Vec<Item>;
 /// Up to about `limit` items of a session's conversation before `before` (from the newest when none).
 pub fn page(board: &Board, cfg: &Config, key: &str, before: Option<u64>, limit: usize) -> Result<Page> {
     let (s, account) = find(board, cfg, key)?;
-    let ctx = Ctx { account: &account };
+    let ctx = Ctx::of(&account);
     let a = adapter(s.harness);
     let mut page = a.conversation(&ctx, s, before, limit)?;
     let from_start = page.before.is_none() && a.copies().and_then(|c| c.copy_starts(&ctx, s)).is_none();
@@ -282,7 +282,7 @@ pub fn page_with(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: 
 pub fn sent_at(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, key: &str, (cursor, n): (u64, u32), may_read: impl Fn(&str) -> Result<(), String>) -> Result<Vec<String>> {
     let copied = |s: &Session| copy_of(s, |k| crate::origins::current().origin_of(k));
     let (s, account) = copies_back(&|k: &str| found(board, archived, cfg, key, &may_read, k), &copied, key, cursor / EARLIER)?;
-    let items = adapter(s.harness).conversation_at(&Ctx { account: &account }, &s, cursor % EARLIER)?;
+    let items = adapter(s.harness).conversation_at(&Ctx::of(&account), &s, cursor % EARLIER)?;
     Ok(items.into_iter().find(|i| i.n == n).map(|it| handed(&it)).unwrap_or_default())
 }
 
@@ -318,7 +318,7 @@ pub fn tool_output_with(
     let copied = |s: &Session| copy_of(s, |k| crate::origins::current().origin_of(k));
     let (s, account) = copies_back(&|k: &str| found(board, archived, cfg, key, &may_read, k), &copied, key, cursor / EARLIER)?;
     adapter(s.harness)
-        .tool_output(&Ctx { account: &account }, &s, cursor % EARLIER, n)?
+        .tool_output(&Ctx::of(&account), &s, cursor % EARLIER, n)?
         .ok_or_else(|| anyhow::anyhow!("That tool output is no longer in the session's record."))
 }
 
@@ -363,7 +363,7 @@ type Found<'a> = Result<(Cow<'a, Session>, Cow<'a, AccountCfg>)>;
 fn page_back<'a>(find: impl Fn(&str) -> Found<'a>, copied: impl Fn(&Session) -> Option<String>, key: &str, before: Option<u64>, limit: usize) -> Result<Page> {
     let back = before.map_or(0, |b| b / EARLIER);
     let (s, account) = copies_back(&find, &copied, key, back)?;
-    let ctx = Ctx { account: &account };
+    let ctx = Ctx::of(&account);
     let a = adapter(s.harness);
     let mut page = a.conversation(&ctx, &s, before.map(|b| b % EARLIER), limit)?;
     files_from(&mut page, &s.cwd);
@@ -422,7 +422,7 @@ pub(crate) fn shows(s: &Session) -> Option<String> {
 fn copy_starts_in<'a>(find: &impl Fn(&str) -> Found<'a>, copied: &impl Fn(&Session) -> Option<String>, s: &Session, ctx: &Ctx) -> Option<u64> {
     let mark = adapter(s.harness).copies()?.copy_starts(ctx, s)?;
     let (from, account) = find(&copied_before(find, copied, s)?).ok()?;
-    adapter(from.harness).copies()?.before_copy(&Ctx { account: &account }, &from, &mark).filter(|&at| at > 0 && at < EARLIER)
+    adapter(from.harness).copies()?.before_copy(&Ctx::of(&account), &from, &mark).filter(|&at| at > 0 && at < EARLIER)
 }
 
 /// Whether a raw `you` prompt (not already led by Codealong or another agent) looks like a bot or
@@ -465,7 +465,7 @@ fn at_opening_for_newer(a: &dyn crate::harness::Adapter, ctx: &Ctx, s: &Session,
 /// What came after `after`, oldest first, falling back to the on-demand archived session index.
 pub fn newer_with(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, key: &str, after: u64) -> Result<Page> {
     let (s, account) = find_with(board, archived, cfg, key)?;
-    let ctx = Ctx { account: &account };
+    let ctx = Ctx::of(&account);
     let a = adapter(s.harness);
     let mut page = a.conversation_after(&ctx, s, after)?;
     let from_start = at_opening_for_newer(a, &ctx, s, after, &page);

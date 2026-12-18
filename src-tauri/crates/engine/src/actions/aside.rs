@@ -38,7 +38,7 @@ pub(crate) fn hosted_pending_checked(
     let Some(account) = harness::account_of(cfg, s) else {
         return Ok(None);
     };
-    let ctx = harness::Ctx { account: &account };
+    let ctx = harness::Ctx::of(&account);
     let adapter = harness::adapter(s.harness);
     match adapter.asked_aside_checked(&ctx, s) {
         Ok(pending) => Ok(pending),
@@ -61,7 +61,7 @@ pub(super) fn answer(engine: &Handle, c: &Call, key: &str, id: &str, answer: api
     }
     let (cfg, board) = (cfg()?, engine.board());
     let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
-    let Some(text) = harness::adapter(s.harness).aside_reply(&harness::Ctx { account: &account }, s, id, answers) else { return Ok(None) };
+    let Some(text) = harness::adapter(s.harness).aside_reply(&harness::Ctx::of(&account), s, id, answers) else { return Ok(None) };
     let text = match saying {
         Some(yours) => yours.to_string(),
         None => text.map_err(words)?,
@@ -170,12 +170,12 @@ pub(super) fn answer_saying(
     let resolve_record_path = || {
         let b = engine.board();
         let Ok((s, acct)) = harness::find(&b, &cfg, key) else { return None };
-        harness::adapter(s.harness).aside_record_path(&harness::Ctx { account: &acct }, s)
+        harness::adapter(s.harness).aside_record_path(&harness::Ctx::of(&acct), s)
     };
     let check_aside = || {
         let b = engine.board();
         let Ok((s, acct)) = harness::find(&b, &cfg, key) else { return Some(Err(anyhow::anyhow!("That session isn't on the board any more."))) };
-        harness::adapter(s.harness).aside_reply(&harness::Ctx { account: &acct }, s, id, None)
+        harness::adapter(s.harness).aside_reply(&harness::Ctx::of(&acct), s, id, None)
     };
     let has_blocking = || acp::pending(key).is_some();
     let is_live = || acp::is_live(key);
@@ -433,7 +433,7 @@ mod tests {
         };
         let sess = crate::fixtures::session("codex:cx:missing-thread");
         let codex_err = harness::adapter(crate::model::Harness::Codex)
-            .aside_reply(&harness::Ctx { account: &acct }, &sess, "aside-call_1", None)
+            .aside_reply(&harness::Ctx::of(&acct), &sess, "aside-call_1", None)
             .expect("aside id should be recognized")
             .unwrap_err();
         assert!(codex_err.is::<crate::harness::AsideRecordUnavailable>(), "missing rollout must return AsideRecordUnavailable: {codex_err:#}");

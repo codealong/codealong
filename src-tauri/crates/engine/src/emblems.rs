@@ -723,7 +723,7 @@ fn ranked_for_bot(ranking: &[(String, f64)], taken: &[String]) -> Vec<String> {
 pub fn draw(account: &AccountCfg, cwd: &Path, prompt: &str, side: usize) -> Result<(String, String)> {
     let adapter = crate::harness::of(account).ok_or_else(|| anyhow!("{} isn't an account Codealong knows how to run.", account.name))?;
     std::fs::create_dir_all(cwd).with_context(|| format!("making {}", cwd.display()))?;
-    let drawn = adapter.draw(&crate::harness::Ctx { account }, cwd, prompt)?;
+    let drawn = adapter.draw(&crate::harness::Ctx::of(account), cwd, prompt)?;
     let picture = keep(&shrink(&drawn.image, side)?).with_context(|| format!("Codealong couldn't keep the picture {} drew", account.name))?;
     Ok((picture, name_of(&drawn.said)))
 }
@@ -2097,7 +2097,7 @@ mod tests {
         let cwd = std::env::temp_dir().join("codealong-emblem-drawing");
         std::fs::create_dir_all(&cwd).unwrap();
         let started = std::time::Instant::now();
-        let drawn = crate::harness::of(&account).unwrap().draw(&crate::harness::Ctx { account: &account }, &cwd, &draw_prompt(&s, &["dinosaur".into()], "")).unwrap();
+        let drawn = crate::harness::of(&account).unwrap().draw(&crate::harness::Ctx::of(&account), &cwd, &draw_prompt(&s, &["dinosaur".into()], "")).unwrap();
         let out = cwd.join("emblem.png");
         std::fs::write(&out, shrink(&drawn.image, PICTURE_PX).unwrap()).unwrap();
         println!("Drew “{}” in {:?}: {}", name_of(&drawn.said), started.elapsed(), out.display());

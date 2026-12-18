@@ -1135,7 +1135,10 @@ fn start_plan(args: &Args, rest: &[String]) -> Done {
         return Err(Stop::Failed(format!("There's no account named {name}.")));
     };
     let prompt = more.first().filter(|p| !p.starts_with("--")).cloned().unwrap_or_default();
-    let plan = start::plan_now(&cfg, account, place, &util::expand(folder), &prompt, args.option("--model"), args.option("--effort"), args.has("--worktree")).map_err(|e| Stop::Failed(format!("{e:#}")))?;
+    let folder = util::expand(folder);
+    // The environment the settings give a session there, by the project of the worktree it's in.
+    let env = crate::session_env::at(&crate::engine::light_snapshot(), &cfg, &folder);
+    let plan = start::plan_now(&cfg, account, place, &folder, &prompt, args.option("--model"), args.option("--effort"), args.has("--worktree"), &env).map_err(|e| Stop::Failed(format!("{e:#}")))?;
     Ok(pretty(&plan))
 }
 

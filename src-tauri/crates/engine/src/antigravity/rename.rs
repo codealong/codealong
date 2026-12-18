@@ -692,7 +692,7 @@ mod tests {
         reader.scan(accounts, &look);
         assert_eq!(reader.sessions(&account, &look)[0].title, "Original");
 
-        let changed = Antigravity.rename(&Ctx { account: &account }, &session, "Custom Title").unwrap();
+        let changed = Antigravity.rename(&Ctx::of(&account), &session, "Custom Title").unwrap();
         reader.apply(&account, &changed, &look);
         assert!(reader.finish(accounts, &look).dirty);
         assert_eq!(reader.sessions(&account, &look)[0].title, "Custom Title");

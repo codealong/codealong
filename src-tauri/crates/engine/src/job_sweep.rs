@@ -209,7 +209,7 @@ fn plan(board: &Board, archived: &ArchivedIndex, cfg: &Config, store: &Store, no
         let Some(adapter) = harness::of(account) else { continue };
         let Some(jobs) = adapter.background_jobs() else { continue };
         let read = has_read(board, archived, &account.name);
-        for job in jobs.finished_jobs(&Ctx { account }) {
+        for job in jobs.finished_jobs(&Ctx::of(account)) {
             if only.is_some_and(|f| f != job.folder) {
                 continue;
             }

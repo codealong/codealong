@@ -1340,7 +1340,7 @@ fn recipe(board: &Board, cfg: &Config, key: &str) -> Result<(Recipe, PathBuf, St
         Some(l) if Path::new(&l.path).is_dir() => PathBuf::from(&l.path),
         _ => bail!("Its folder is gone, so a copy of it has nowhere to run."),
     };
-    let recipe = crate::harness::adapter(s.harness).side(&crate::harness::Ctx { account: &account }, s, &cwd)?;
+    let recipe = crate::harness::adapter(s.harness).side(&crate::harness::Ctx::of(&account), s, &cwd)?;
     Ok((recipe, cwd, s.title.clone()))
 }
 
@@ -1362,7 +1362,7 @@ fn pr_recipe(board: &Board, cfg: &Config, key: &str, account: &str, on: RunsOn) 
     let (folder, holds) = pr_folder(board, pr);
     let rules = pr_rules(pr, folder.as_deref(), holds, &reads);
     let cwd = folder.unwrap_or_else(|| reads.clone());
-    let recipe = adapter.fresh_side(&crate::harness::Ctx { account: a }, &cwd, &rules, &reads, on)?;
+    let recipe = adapter.fresh_side(&crate::harness::Ctx::of(a), &cwd, &rules, &reads, on)?;
     Ok((recipe, cwd, format!("#{} {}", pr.number, pr.title)))
 }
 
@@ -1814,7 +1814,7 @@ pub fn run_recipe_once(mut recipe: Recipe, cwd: &Path, prompt: &str, timeout: Du
 pub fn run_fresh_once(account: &crate::config::AccountCfg, cwd: &Path, rules: &str, reads: &Path, on: RunsOn, prompt: &str, timeout: Duration) -> Result<String> {
     account.ensure_on()?;
     let Some(adapter) = crate::harness::of(account) else { bail!("Codealong doesn't know {}'s harness, {}.", account.name, account.harness) };
-    let recipe = adapter.fresh_side(&crate::harness::Ctx { account }, cwd, rules, reads, on)?;
+    let recipe = adapter.fresh_side(&crate::harness::Ctx::of(account), cwd, rules, reads, on)?;
     run_recipe_once(recipe, cwd, prompt, timeout).map(|(answer, _)| answer)
 }
 

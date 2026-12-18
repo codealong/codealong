@@ -149,7 +149,7 @@ pub(crate) fn paging_caller<'a>(board: &'a Board, extra: impl IntoIterator<Item 
     }, |s| {
         let Some(account) = cfg.accounts.iter().find(|a| a.name == s.account) else { return false };
         // A harness may still be writing its call when the command first gets here.
-        let calls = || crate::harness::adapter(s.harness).open_calls(&crate::harness::Ctx { account }, s);
+        let calls = || crate::harness::adapter(s.harness).open_calls(&crate::harness::Ctx::of(account), s);
         let found = || calls().iter().any(|call| runs_command(call, &args) && call.contains("session page me") && call.contains("--check") == check);
         if found() { return true; }
         std::thread::sleep(std::time::Duration::from_millis(250));
@@ -322,7 +322,7 @@ fn the_one_calling<'a>(
         .filter(|s| may_run_this(s, now))
         .filter(|s| {
             let Some(account) = cfg.accounts.iter().find(|a| a.name == s.account) else { return false };
-            calls(crate::harness::adapter(s.harness), &crate::harness::Ctx { account }, s).iter().any(|call| hit(call))
+            calls(crate::harness::adapter(s.harness), &crate::harness::Ctx::of(account), s).iter().any(|call| hit(call))
         })
         .map(|s| s.key.clone())
         .collect();

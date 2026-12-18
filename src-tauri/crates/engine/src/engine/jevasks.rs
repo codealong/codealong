@@ -240,7 +240,7 @@ fn waiting_call(s: &Session, account: Option<&config::AccountCfg>) -> Option<Str
     if let Some(asked) = crate::terminal::of_session(&s.key) {
         return crate::insights::waiting_words(&crate::terminal::pending(&asked, "your terminal"));
     }
-    let pending = if crate::acp::hosts(&s.key) { crate::acp::pending(&s.key) } else { crate::harness::adapter(s.harness).pending(&crate::harness::Ctx { account: account? }, s) };
+    let pending = if crate::acp::hosts(&s.key) { crate::acp::pending(&s.key) } else { crate::harness::adapter(s.harness).pending(&crate::harness::Ctx::of(account?), s) };
     crate::insights::waiting_words(&pending?)
 }
 }

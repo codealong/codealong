@@ -4153,6 +4153,34 @@ what you went on to. A start that fails says why there, with what you wrote in t
 again. ⌥⌘⏎, or ⌥⏎ on the start row, does the other for one start. It's `[sessions] show_started` in
 config.toml, off until you turn it on.
 
+#### Environment variables
+
+*config.toml: `[sessions.env]`, and `env` in a project's `[[projects]]` table*
+
+A session Codealong starts or resumes on a command line can be given environment variables: those
+in `[sessions.env]` go to every one, and a project's `env` to those in its worktrees, over
+`[sessions.env]` name by name. A Mac that runs many agents at once can cap the threads each one's
+builds take this way (`GOMAXPROCS`, `VITEST_MAX_WORKERS`, `NX_PARALLEL`), for one project's tools
+or for all:
+
+```toml
+[[projects]]
+name = "Northwind"
+repos = ["github.com/northwind/*"]
+env = { GOMAXPROCS = "2", NX_PARALLEL = "2" }
+```
+
+A start or resume in a terminal or tmux has them in the shell it types into, with what its harness
+and Codealong set for the start over them. Claude Code's background service runs each job in a
+process it started earlier, which keeps its own environment, so a job (a fork, a move or a resume
+that goes on in the background too) gets them on its command line instead, as
+`--settings '{"env":{…}}'`, which Claude Code puts over its settings files' `env` name by name. A
+session in an app keeps the app's environment, and one Codealong runs itself keeps its agent's, which
+runs for every project the account has. Names are shell variable names, and Codealong's own
+(`CODEALONG_…`) can't be set: `codealong config check` says so of one that can't, and a session is
+given the rest. `codealong start --dry-run` shows them in what a start would do. Editing a project in
+Settings › Projects keeps its `env`.
+
 #### In tmux, and while the screen is locked
 
 *Settings › General › Run sessions in tmux*

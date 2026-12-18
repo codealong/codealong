@@ -576,7 +576,7 @@ impl crate::harness::Adapter for ClaudeCode {
     /// A background job under the account's service, whichever way the session runs: Claude
     /// Code copies the conversation from its transcript (`fork_command`).
     fn fork_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
-        let mut command = fork_command(ctx.account, &shell_word(&resume_from(ctx.account, s)), prompt, name, None, None);
+        let mut command = fork_command(ctx.account, &shell_word(&resume_from(ctx.account, s)), prompt, name, None, None, ctx.env);
         let moved = moved_across_accounts(ctx.account, s, home_of_account);
         if moved {
             command = with_bg_account_dialog_disabled(ctx.account, command);
@@ -660,7 +660,7 @@ impl crate::harness::Adapter for ClaudeCode {
     /// under the other account starts a job there that goes on from it (checked on 2.1.287,
     /// 2026-10-02), its session ID the service's choice, as any `--bg` start's is.
     fn move_to_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, to: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>) -> anyhow::Result<Option<String>> {
-        let command = fork_command(to, &crate::util::sh_quote(&self.newest_record(ctx, s)?.to_string_lossy()), prompt, move_name(s), model, effort);
+        let command = fork_command(to, &crate::util::sh_quote(&self.newest_record(ctx, s)?.to_string_lossy()), prompt, move_name(s), model, effort, ctx.env);
         // A bot's session moved goes on as the bot's, with its tools.
         let command = command.replacen(" --resume ", &format!("{} --resume ", tools_args(crate::bots::tools::BotTools::of(s).as_ref())), 1);
         let command = with_bg_account_dialog_disabled(to, command);
@@ -711,7 +711,7 @@ impl crate::harness::Adapter for ClaudeCode {
     /// As itself, unless a background job has had it (`resume_job_command`); the roster says which.
     fn move_folder_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, keep: Option<&Path>, prompt: &str) -> anyhow::Result<Option<String>> {
         let (from, name) = resume_job_from(ctx.account, s, home_of_account);
-        let mut command = resume_job_command(ctx.account, &from, name, keep, prompt, None, None, crate::bots::tools::BotTools::of(s).as_ref());
+        let mut command = resume_job_command(ctx.account, &from, name, keep, prompt, None, None, crate::bots::tools::BotTools::of(s).as_ref(), ctx.env);
         let moved = moved_across_accounts(ctx.account, s, home_of_account);
         if moved {
             command = with_bg_account_dialog_disabled(ctx.account, command);
@@ -1083,7 +1083,7 @@ impl crate::harness::Adapter for ClaudeCode {
     /// As itself, unless a background job has had it (`resume_job_command`); the roster says which.
     fn resume_in_background(&self, ctx: &crate::harness::Ctx, s: &Session, cwd: &Path, ask: &crate::harness::StartAsk) -> anyhow::Result<Option<String>> {
         let (from, name) = resume_job_from(ctx.account, s, home_of_account);
-        let mut command = resume_job_command(ctx.account, &from, name, None, ask.prompt, ask.model, ask.effort, ask.tools);
+        let mut command = resume_job_command(ctx.account, &from, name, None, ask.prompt, ask.model, ask.effort, ask.tools, ctx.env);
         let moved = moved_across_accounts(ctx.account, s, home_of_account);
         if moved {
             command = with_bg_account_dialog_disabled(ctx.account, command);
@@ -1450,7 +1450,7 @@ impl crate::harness::Adapter for ClaudeCode {
     }
 
     fn background_command(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> String {
-        format!("{}{}{}{}", account.command(), name_arg(ask.name), tools_args(ask.tools), background_args(ask.prompt, ask.model, ask.effort, ask.worktree, (ask.images_dir, ask.files_dir)))
+        format!("{}{}{}{}", account.command(), name_arg(ask.name), tools_args(ask.tools), background_args(ask.prompt, ask.model, ask.effort, ask.worktree, (ask.images_dir, ask.files_dir), ask.env))
     }
 
     fn start_in_background(&self, account: &AccountCfg, cwd: &Path, command: &str) -> anyhow::Result<crate::start::Started> {
@@ -1936,7 +1936,7 @@ mod tests {
             std::fs::write(dir.join("state.json"), serde_json::json!({ "worktreePath": wt }).to_string()).unwrap();
         }
         let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        let ctx = crate::harness::Ctx { account: &account };
+        let ctx = crate::harness::Ctx::of(&account);
         let jobs = |c: Vec<crate::cleanup::AccountCommand>| { let mut j: Vec<String> = c.into_iter().map(|c| c.command.rsplit(' ').next().unwrap_or_default().to_string()).collect(); j.sort(); j };
         assert_eq!(jobs(ClaudeCode.forget_worktree(&ctx, &wt)), ["1df9ebbd", "2ab8c7de"]);
         // One made a repository in its scratch folder, with a file in it that's nowhere else.
@@ -2158,7 +2158,7 @@ mod tests {
         let answered = r#"{"type":"user","timestamp":"2026-09-30T20:40:10Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_q","content":"Your questions have been answered"}]},"toolUseResult":{"questions":[],"answers":{"Which limit?":"100 days (Recommended)","Which days?":["Mon","Tue"],"Blank":" "},"annotations":{}}}"#;
         std::fs::write(dir.join(format!("{id}.jsonl")), format!("{ask}\n")).unwrap();
         let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        let ctx = crate::harness::Ctx { account: &account };
+        let ctx = crate::harness::Ctx::of(&account);
         let session = Session { status: crate::model::Status::Needs, live: true, pid: Some(4242), title: "Limits".into(), cwd: "/x".into(), ..Session::new(Harness::Claude, "claude", id) };
         let registry = |waiting_for: &str| std::fs::write(home.join("sessions/4242.json"), serde_json::json!({ "pid": 4242, "sessionId": id, "cwd": "/x", "status": "waiting", "waitingFor": waiting_for }).to_string()).unwrap();
 
@@ -2227,7 +2227,7 @@ mod tests {
         let fruit = r#"{"question":"Which fruit?","options":[{"label":"Apple","description":"A red fruit"},{"label":"Pear","description":"A green fruit"}]}"#;
         blocked(fruit);
         let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        let ctx = crate::harness::Ctx { account: &account };
+        let ctx = crate::harness::Ctx::of(&account);
         let session = Session { status: crate::model::Status::Needs, live: true, pid: Some(4242), title: "Fruit".into(), cwd: "/x".into(), ..Session::new(Harness::Claude, "claude", id) };
 
         // Its transcript has nothing of it yet (Opus 5.5 holds the message back): the record's
@@ -2523,7 +2523,7 @@ mod tests {
         let (titled_input, _) = claude_resume_input(&to, &resume_args(&to, &titled, home_of), "Go on", None, None, None);
         assert_eq!(titled_input, format!("claude2 --resume {path} --fork-session --session-id c0 --name 'Northwind build fix' \"${}\"\n", crate::start::PROMPT_VAR));
         let (bg_from, bg_name) = resume_job_from(&to, &titled, home_of);
-        assert_eq!(resume_job_command(&to, &bg_from, bg_name, None, "Go on", None, None, None), format!("claude2 --resume {path} --fork-session --session-id c0 --name 'Northwind build fix' --bg -- 'Go on'"));
+        assert_eq!(resume_job_command(&to, &bg_from, bg_name, None, "Go on", None, None, None, &[]), format!("claude2 --resume {path} --fork-session --session-id c0 --name 'Northwind build fix' --bg -- 'Go on'"));
 
         // While its process runs the registry has it, and the reader shows it from there.
         assert!(reader.closed_copies(&to, &HashSet::from(["c0"]), &origins, &look).is_empty());
@@ -2542,10 +2542,10 @@ mod tests {
         let own_untitled = Session { continues: None, ..copy.clone() };
         assert_eq!(resume_args(&to, &own_untitled, home_of), "c0");
         let (bg_from, bg_name) = resume_job_from(&to, &own_untitled, home_of);
-        assert_eq!(resume_job_command(&to, &bg_from, bg_name, None, "Go on", None, None, None), "claude2 --resume c0 --bg -- 'Go on'");
+        assert_eq!(resume_job_command(&to, &bg_from, bg_name, None, "Go on", None, None, None, &[]), "claude2 --resume c0 --bg -- 'Go on'");
         let own_titled = Session { title: "Northwind build fix".into(), ..own_untitled };
         let (bg_from, bg_name) = resume_job_from(&to, &own_titled, home_of);
-        assert_eq!(resume_job_command(&to, &bg_from, bg_name, None, "Go on", None, None, None), "claude2 --resume c0 --name 'Northwind build fix' --bg -- 'Go on'");
+        assert_eq!(resume_job_command(&to, &bg_from, bg_name, None, "Go on", None, None, None, &[]), "claude2 --resume c0 --name 'Northwind build fix' --bg -- 'Go on'");
 
         // A conversation whose last turn an API error ended moves without it: the copy hasn't
         // taken a turn, so it has nothing to try again.
@@ -2768,7 +2768,7 @@ mod tests {
         let mut s = crate::fixtures::session("claude:claude-move-from:src-1");
         s.id = "src-1".into();
         s.cwd = work_dir.to_string_lossy().into_owned();
-        let ctx = crate::harness::Ctx { account: &from };
+        let ctx = crate::harness::Ctx::of(&from);
         let list_dests = || -> Vec<PathBuf> {
             let p = to_home.join("projects").join(slug);
             std::fs::read_dir(&p).ok().into_iter().flatten().filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|e| e == "jsonl")).collect()
@@ -2826,7 +2826,7 @@ done
         let to_bg = to_stop.clone();
         let work_bg = work_dir.clone();
         let mover = std::thread::spawn(move || {
-            let ctx = crate::harness::Ctx { account: &from_bg };
+            let ctx = crate::harness::Ctx::of(&from_bg);
             ClaudeCode.move_to_codealong(&ctx, &s_bg, &to_bg, &work_bg, "Initial prompt", None, None, Some(crate::acp::QueueAuthor::User))
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -2982,7 +2982,7 @@ done
         let mut fork_s = s;
         fork_s.continues = Some("parent-1111".into());
         fork_s.origin = Some(SessionOrigin { key: "claude:claude-work:parent-1111".into(), how: OriginHow::Fork });
-        let err = ClaudeCode.rename(&crate::harness::Ctx { account: &local }, &fork_s, "New fork name").unwrap_err();
+        let err = ClaudeCode.rename(&crate::harness::Ctx::of(&local), &fork_s, "New fork name").unwrap_err();
         assert!(err.to_string().contains("has no transcript yet"), "{err}");
         assert_eq!(std::fs::read_to_string(&parent_path).unwrap(), before, "parent transcript stays untouched");
 

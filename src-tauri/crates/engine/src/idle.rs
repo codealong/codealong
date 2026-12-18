@@ -299,7 +299,7 @@ pub fn close_in(board: &Board, archived_idx: &crate::archived::ArchivedIndex, cf
     }
     for c in chosen.iter().filter(|c| c.ends == Ends::Job) {
         let stopped = crate::harness::find_with(board, archived_idx, cfg, &c.key)
-            .and_then(|(s, account)| crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account: &account }, s));
+            .and_then(|(s, account)| crate::harness::adapter(s.harness).stop(&crate::harness::Ctx::of(&account), s));
         ended.insert(&c.key, stopped.map(|_| ()).map_err(words));
     }
     for c in chosen.iter().filter(|c| c.ends == Ends::Hosted) {
@@ -396,7 +396,7 @@ pub fn close_one_in(board: &Board, archived: &crate::archived::ArchivedIndex, cf
     let (s, account) = crate::harness::find_with(board, archived, cfg, key)?;
     let pid = match s.runs() {
         Runs::Nowhere => bail!("It isn't running."),
-        Runs::Job => return crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account: &account }, s),
+        Runs::Job => return crate::harness::adapter(s.harness).stop(&crate::harness::Ctx::of(&account), s),
         Runs::Tab(pid) => pid,
         Runs::Hosted => {
             if !crate::acp::can_close(key, s.harness) {
@@ -743,7 +743,7 @@ pub fn exit(s: &Session, account: &crate::config::AccountCfg, pid: u32) -> Resul
 /// question still asks, yours to answer, as does one whose key couldn't be pressed: it's up as
 /// it would be had Codealong not looked.
 fn keep_worktree(s: &Session, account: &crate::config::AccountCfg, pid: u32, host: Option<u32>) -> Exited {
-    match crate::harness::adapter(s.harness).exit_keep(&crate::harness::Ctx { account }, s) {
+    match crate::harness::adapter(s.harness).exit_keep(&crate::harness::Ctx::of(account), s) {
         Ok(()) => match await_end(s, pid, host, None, true) {
             Exited::Ended { removed: false, closed } => Exited::Kept { closed },
             Exited::Removing => Exited::Keeping,

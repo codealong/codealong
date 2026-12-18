@@ -141,7 +141,7 @@ pub fn switch(account: &AccountCfg, s: &Session, to: &SessionMode) -> Result<Mod
         bail!("{title} is waiting on you, and what Codealong pressed in its terminal would go to what it asks: answer it first.");
     }
     let adapter = crate::harness::adapter(s.harness);
-    let ctx = Ctx { account };
+    let ctx = Ctx::of(account);
     let keys = if s.attach_command.is_some() {
         Keys::Job(&ctx, s)
     } else {

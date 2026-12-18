@@ -171,6 +171,7 @@ pub fn check_with(cfg: &Config, efforts_of: impl Fn(&AccountCfg) -> &'static [(&
     check_harnesses_with(&cfg.harnesses, &efforts_of)?;
     check_routing_with(cfg, &efforts_of)?;
     check_projects(&cfg.projects)?;
+    crate::session_env::check(cfg)?;
     check_repos(cfg)?;
     if cfg.scan.iter().any(|s| s.trim().is_empty()) {
         return Err("A scan folder is empty.".into());

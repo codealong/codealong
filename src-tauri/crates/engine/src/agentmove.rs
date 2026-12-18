@@ -69,7 +69,7 @@ pub fn needs_confirmation(mode: AgentMove, escalates: bool) -> bool {
 /// behavior cannot be established).
 pub fn escalates_to(s: &Session, source_acct: &AccountCfg, target_acct: &AccountCfg, cwd: &Path, place: Place) -> bool {
     let source_skips = s.mode.as_ref().is_some_and(|m| m.kind == ModeKind::Skips)
-        || adapter(s.harness).skips_permission_prompts(&Ctx { account: source_acct }, s);
+        || adapter(s.harness).skips_permission_prompts(&Ctx::of(source_acct), s);
     if source_skips {
         return false;
     }

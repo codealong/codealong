@@ -75,7 +75,7 @@ impl Leave {
         if self != Leave::Delete {
             return Deleted { said_as: self, ..Deleted::default() };
         }
-        match harness::adapter(s.harness).delete(&harness::Ctx { account }, s) {
+        match harness::adapter(s.harness).delete(&harness::Ctx::of(account), s) {
             Ok(said) => {
                 engine.deleted(s.harness);
                 if let Err(e) = crate::origins::forget(&s.key) {
@@ -468,7 +468,7 @@ impl Ended {
 /// ended (`idle::finish_when_ended`), noting then how it stood when it was asked (`leaving`).
 pub(super) fn end(engine: &Handle, s: &crate::model::Session, account: &config::AccountCfg, ends: crate::idle::Ending, who: &str, archive: Option<Leave>, leaving: Option<crate::dismissed::Leaving>) -> Ended {
     use crate::idle::{Ending, Exited};
-    let ctx = harness::Ctx { account };
+    let ctx = harness::Ctx::of(account);
     let adapter = harness::adapter(s.harness);
     let codealong_tree = s.own_worktree.as_deref().is_some_and(crate::worktree::is_tracked);
     match ends {

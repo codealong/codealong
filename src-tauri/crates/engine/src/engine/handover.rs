@@ -45,7 +45,7 @@ impl Escalation {
 fn session_effective_skips(cfg: &Config, s: &Session) -> Option<bool> {
     let adapter = harness::adapter(s.harness);
     if let Some(acct) = cfg.accounts.iter().find(|a| a.name == s.account) {
-        adapter.effective_skips_permissions(&harness::Ctx { account: acct }, s)
+        adapter.effective_skips_permissions(&harness::Ctx::of(acct), s)
     } else {
         // Account removed from `config.toml`: never synthesize a relative/empty home path that
         // could walk the server's working directory; use only session-local evidence.

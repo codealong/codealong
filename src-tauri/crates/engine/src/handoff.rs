@@ -453,7 +453,7 @@ pub fn preview(board: &Board, cfg: &Config, key: &str, ask: &Ask) -> Result<Plan
     let budget = budget_for(place);
     let input = packet_input(board, s, lane, &cwd, &ask.prompt, Some(&preview_path), budget, read_capped);
     let packet = build_packet(&input, &items);
-    let launch = start::plan_now(cfg, target, place, &cwd, &packet.prompt, ask.model.as_deref(), ask.effort.as_deref(), false)?;
+    let launch = start::plan_now(cfg, target, place, &cwd, &packet.prompt, ask.model.as_deref(), ask.effort.as_deref(), false, &crate::session_env::at(board, cfg, &cwd))?;
 
     Ok(PlanPreview {
         source_key: s.key.clone(),
@@ -1030,7 +1030,7 @@ pub(crate) fn stop_to_move(engine: &crate::engine::Handle, cfg: &Config, key: &s
     if !crate::harness::stoppable(s, Some(&account)) {
         return Err(format!("“{}” is in the middle of a turn Codealong can't stop. Stop it where it runs, then move it.", s.title));
     }
-    crate::stops::noted(crate::stops::Stop::Move, key, &s.title, who, || if crate::acp::hosts(key) { crate::acp::cancel(key) } else { adapter(s.harness).interrupt(&crate::harness::Ctx { account: &account }, s).map(|_| ()) }).map_err(words)?;
+    crate::stops::noted(crate::stops::Stop::Move, key, &s.title, who, || if crate::acp::hosts(key) { crate::acp::cancel(key) } else { adapter(s.harness).interrupt(&crate::harness::Ctx::of(&account), s).map(|_| ()) }).map_err(words)?;
     wait_for_end(running, &s.title)?;
     Ok(Stopped::Turn)
 }

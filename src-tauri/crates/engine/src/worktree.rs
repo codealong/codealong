@@ -334,7 +334,7 @@ fn setup_hooks(cfg: &Config, main: &Path, name: &str) -> (Vec<Hook>, Option<Stri
     let mut skipped = None;
     for account in &cfg.accounts {
         let Some(adapter) = harness::of(account) else { continue };
-        match adapter.setup_worktree(&Ctx { account }, main, name) {
+        match adapter.setup_worktree(&Ctx::of(account), main, name) {
             Ok(hooks) if !hooks.is_empty() => return (hooks, None),
             Ok(_) => {}
             Err(why) => skipped = skipped.or(Some(why)),

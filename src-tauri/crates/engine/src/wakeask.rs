@@ -171,7 +171,7 @@ fn deliver_approved(engine: &Handle, board: &Board, cfg: &Config, session_key: &
     if !session.live && routes.iter().any(|r| matches!(r, Route::Resume)) {
         return send::send_approved_wake(engine, board, cfg, &origins, session, &account, text, sender, Some(wake_place(&account)));
     }
-    let ctx = crate::harness::Ctx { account: &account };
+    let ctx = crate::harness::Ctx::of(&account);
     if adapter.pending(&ctx, session).is_some() {
         return Err(WaitsOnItsUser { to: session.key.clone(), title: session.title.clone(), agent: true }.into());
     }

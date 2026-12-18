@@ -124,7 +124,7 @@ mod tests {
 
         // Settings the repos, git or GitHub go by read those again, off the engine's thread.
         assert_eq!(reload(|c| c.scan.push("~/code".into())), Reload::Repos);
-        assert_eq!(reload(|c| c.projects.push(config::ProjectCfg { name: "northwind".into(), repos: vec!["github.com/northwind/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None })), Reload::Repos);
+        assert_eq!(reload(|c| c.projects.push(config::ProjectCfg { name: "northwind".into(), repos: vec!["github.com/northwind/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None, env: Default::default() })), Reload::Repos);
         assert_eq!(reload(|c| c.search.days = 3), Reload::Repos);
 
         // An account's own settings: its usage is read again, its sessions aren't.

@@ -896,7 +896,7 @@ impl Handle {
         let cfg = config::current()?;
         let (board, archived) = self.snapshot();
         let (session, account) = harness::find_with(&board, &archived, &cfg, key).map(|(s, a)| (s.clone(), a.into_owned()))?;
-        let changed = harness::adapter(session.harness).rename(&harness::Ctx { account: &account }, &session, &name)?;
+        let changed = harness::adapter(session.harness).rename(&harness::Ctx::of(&account), &session, &name)?;
         let (tx, rx) = channel();
         if self.tx.send(Msg::Reread(changed, tx)).is_err() {
             bail!("Codealong's engine stopped.");

@@ -2344,7 +2344,7 @@ mod tests {
         // What it was first asked, and when, come from its record; the title from its row.
         let began = parse_rfc3339_ms("2026-10-01T16:55:10Z");
         assert_eq!((session.first_prompt.as_deref(), session.started_at, session.title.as_str()), (Some("Count the lines, then fix notes.txt"), began, "Fix Notes File"));
-        let ctx = Ctx { account: &account };
+        let ctx = Ctx::of(&account);
         use crate::harness::Adapter as _;
         let page = Antigravity.conversation(&ctx, &session, None, 50).unwrap();
         assert_eq!(page.items.iter().map(|i| i.kind).collect::<Vec<_>>(), ["you", "agent", "tool", "result", "result", "tool", "tool"]);
@@ -3050,7 +3050,7 @@ mod tests {
     fn starts_and_resumes_in_its_terminal_ui() {
         use crate::harness::Adapter as _;
         let a = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        let ask = |prompt: &'static str, model: Option<&'static str>| crate::harness::StartAsk { prompt, session_id: "unused", model, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None };
+        let ask = |prompt: &'static str, model: Option<&'static str>| crate::harness::StartAsk { prompt, session_id: "unused", model, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
         // With nothing to say it only opens; it names the conversation itself.
         let bare = Antigravity.start_in_terminal(&a, &ask("", None));
         assert_eq!((bare.input.as_str(), bare.env.len(), bare.key), ("agy\n", 0, None));
@@ -3295,7 +3295,7 @@ mod tests {
         assert_eq!((done.status, done.live), (Status::Unread, false));
         assert!(done.excerpt.as_deref().is_some_and(|e| e.contains("DONE")), "{:?}", done.excerpt);
         // Its panel reads the whole of it.
-        let page = Antigravity.conversation(&Ctx { account: &account }, &done, None, 50).unwrap();
+        let page = Antigravity.conversation(&Ctx::of(&account), &done, None, 50).unwrap();
         let kinds: Vec<&str> = page.items.iter().map(|i| i.kind).collect();
         println!("{kinds:?}");
         assert!(kinds.first() == Some(&"you") && kinds.contains(&"tool") && kinds.contains(&"result") && kinds.last() == Some(&"agent"));
@@ -3441,7 +3441,7 @@ mod tests {
         let steps = Connection::open(dir.join("conversations/c1.db")).unwrap();
         steps.execute_batch("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0); INSERT INTO steps VALUES (0, 14, 3), (5, 15, 3), (6, 132, 9);").unwrap();
         let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: root.join("antigravity").to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
-        let ctx = Ctx { account: &account };
+        let ctx = Ctx::of(&account);
         let session = Session { surface: Surface::Cli, pid: Some(999_999), cwd: "/r/app".into(), ..Session::new(Harness::Antigravity, "antigravity", "c1") };
         use crate::harness::{Adapter as _, Answer};
         let waits = Antigravity.pending(&ctx, &session).unwrap();
@@ -3854,7 +3854,7 @@ mod tests {
             chrome_profile: None,
             effort: None,
         };
-        let ctx = Ctx { account: &acct };
+        let ctx = Ctx::of(&acct);
         let perm_req = serde_json::json!({
             "jsonrpc": "2.0",
             "id": "p1",

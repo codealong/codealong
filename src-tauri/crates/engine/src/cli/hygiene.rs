@@ -152,7 +152,7 @@ pub(super) fn hygiene(c: &mut Client, a: &HygieneArgs, json: bool) -> Result<()>
         let linked = |dir: &str| Path::new(dir).join(".git").is_file();
         let wakes = |s: &Session, since: i64, now: i64| {
             let account = cfg.accounts.iter().find(|a| a.name == s.account)?;
-            crate::harness::adapter(s.harness).wakes_at(&crate::harness::Ctx { account }, s, since, now)
+            crate::harness::adapter(s.harness).wakes_at(&crate::harness::Ctx::of(account), s, since, now)
         };
         let Some(board) = fetch_hygiene_board(Some(c.board()?)) else {
             out.notes.push("Codealong didn't answer with archived sessions' processes, so nothing was judged or ended.".into());

@@ -326,6 +326,7 @@ mod tests {
             default: None,
             decisions: None,
             routing_prompt: None,
+            env: Default::default(),
         }
     }
 
