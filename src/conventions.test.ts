@@ -1348,13 +1348,9 @@ describe('the engine', { timeout: 300_000 }, () => {
     const allowed: Record<string, number> = {
       'acp -> autoreview': 3,
       'acp -> bots': 1,
-      'acp -> engine': 2,
       'acp -> glance': 4,
       'acp -> harness': 18,
-      'acp -> origins': 1,
-      'acp -> outbox': 1,
       'acp -> send': 1,
-      'acp -> wakeask': 1,
     };
     const allowedInTests: Record<string, number> = {
       'acp -> actions': 2,
@@ -1362,7 +1358,7 @@ describe('the engine', { timeout: 300_000 }, () => {
       'acp -> autoreview': 9,
       'acp -> claude': 11,
       'acp -> codex': 15,
-      'acp -> engine': 7,
+      'acp -> engine': 6,
       'acp -> glance': 7,
       'acp -> handoff': 2,
       'acp -> harness': 10,
