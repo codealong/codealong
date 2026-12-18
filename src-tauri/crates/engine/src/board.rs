@@ -5,7 +5,7 @@
 //!
 //! - `board/sessions.rs`: neutral session status resolution (`StatusFacts`, `resolve_status`),
 //!   shared finalization (`finalize_session` for status, title, and `open_target`), and shared
-//!   excerpt helpers (`asks_you`, `waiting_on_agents`, `waiting_on_background`,
+//!   excerpt helpers (`waiting_on_agents`, `waiting_on_background`,
 //!   `left_running_excerpt`, `stalled_excerpt`); each harness's own builder lives in
 //!   `<harness>/session.rs` so `board` never imports harness modules.
 //! - `board/overlays.rs`: what Codealong lays over that status afterwards (`apply_*`): Jev's
@@ -22,6 +22,9 @@
 //!   whole board (its orchestrator, the sessions a pin takes, the logo, where a new terminal
 //!   goes); and what several parts share.
 //! - `board/fixtures.rs`: what the tests of several of these start from (test-only).
+//! - codealong-core's board.rs: the rules acp.rs lays on its sessions, which need nothing above
+//!   them, re-exported here: the excerpt of a session asking you (`asks_you`), and a hosted
+//!   session's live state over its status (`apply_hosted_status`, `went_on_by_itself`).
 //!
 //! A new rule goes in the part of its kind, with its test in that file's `tests`, and needs no
 //! line here: a part starts with `use super::*`, so the imports below serve them all, and what
@@ -57,6 +60,9 @@ pub use prs::*;
 pub use sessions::*;
 pub use standing::*;
 pub use worktrees::*;
+/// The rules acp.rs lays on the sessions it runs, which need nothing above them: codealong-core's
+/// board.rs.
+pub use codealong_core::board::{apply_hosted_status, asks_you, went_on_by_itself, HostedStatus};
 // What `crate::model` has a name for too, meaning something else. The rule's hid that one
 // while this was one file; named on a line of its own it still does, here and in every part
 // (a name that a `*` brings in gives way to one that's named).

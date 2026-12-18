@@ -32,10 +32,10 @@ use crate::attachments;
 use crate::config::{AccountCfg, Config};
 use crate::harness::{adapter, find, find_with, Ctx};
 use crate::model::{Board, OriginHow, Session, SessionOrigin};
-use crate::util::{parse_rfc3339_ms, truncate, whole_end};
+use crate::util::{parse_rfc3339_ms, whole_end};
 
-/// What a tool's input and output keep in a conversation page: enough to read, not a build log.
-const INPUT_MAX: usize = 4000;
+/// What a tool's input (codealong-core's clip.rs `INPUT_MAX`) and output keep in a conversation
+/// page: enough to read, not a build log.
 pub const OUTPUT_MAX: usize = 6000;
 /// What a tool's output keeps when loaded on demand on expand: enough for transcripts and test
 /// logs without choking the webview on a multi-megabyte dump.
@@ -865,14 +865,9 @@ pub fn clip_output_to(s: &str, max: usize) -> (String, bool) {
     (clipped, true)
 }
 
-pub fn clip_input(s: &str) -> String {
-    truncate(s.trim(), INPUT_MAX)
-}
-
-/// Whether `clip_input` keeps all of `s`: a command cut short isn't one to run.
-pub fn kept_whole(s: &str) -> bool {
-    s.trim().chars().count() <= INPUT_MAX
-}
+/// What a page keeps of a tool's input, which every harness's reader clips the same way:
+/// codealong-core's clip.rs.
+pub use codealong_core::clip::{clip_input, kept_whole};
 
 /// The text of a content value: a string, or text blocks joined.
 pub fn text_of(v: &Value) -> String {
@@ -886,6 +881,7 @@ pub fn text_of(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use codealong_core::clip::INPUT_MAX;
 
     #[test]
     fn what_codealong_typed_in_by_itself_shows_as_its_own() {

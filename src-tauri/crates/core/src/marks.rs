@@ -2,7 +2,8 @@
 //! back: Codealong's own (`header`, `from_codealong`), another agent's (`agent_byline`,
 //! `sender_of`, `sender_key_of`, `is_fyi`), a side conversation's (`side_byline`,
 //! `sender_side_of`), and the line that says a message resumed its session (`RESUMED_TO_TELL`,
-//! `RESUMED_FOR_A_MESSAGE`), with what a message says past them all (`past_sender_lines`). Who a
+//! `RESUMED_FOR_A_MESSAGE`), with what a message says past them all (`past_sender_lines`). With
+//! them, what a session whose turn was cut off is told as it's resumed (`CARRY_ON`). Who a
 //! message is from is `Sender`. Each line's wording is here beside its reading, so the two can't
 //! drift. Which line a message gets is the engine's to say where that takes the board, the origins
 //! or a message's reader: send.rs (`attributed_text`, `byline`, `tell_waking`), send/wake.rs and
@@ -118,6 +119,20 @@ pub const RESUMED_FOR_A_MESSAGE: &str = "You had stopped, and Codealong resumed 
 /// `tell_waking` writes it as it resumes the session, which takes the engine, so only the line is
 /// here.
 pub const RESUMED_TO_TELL: &str = "You had stopped, and Codealong resumed you to tell you this.";
+
+/// What a session whose last turn was cut off (`Session::cut_off`) is told as it's resumed with
+/// nothing else to say, or by Codealong itself after a relaunch (reconnect.rs). A command its last
+/// step ran may have been stopped partway, and Claude Code records the call the cut ended as one
+/// its user rejected ("The user doesn't want to proceed with this tool use", then "[Request
+/// interrupted by user for tool use]", seen in a session Codealong ran, cut off by a relaunch on
+/// 2026-10-15), which the agent, and whoever reads the transcript, takes for a no. Codealong's own
+/// line leads it (`header`, `About::CarryOn`). The engine's start.rs `resume_prompt`, send.rs,
+/// reconnect.rs and autoreview send it, and reconnect.rs `glance` reads it back with the other
+/// ways it tells a session to carry on, which take the engine, so only the words are here.
+pub const CARRY_ON: &str = "Your last turn was cut off: what ran you ended (a closed terminal or a restart). A call then marked as rejected or interrupted by your user was the cut, not them. Check what your last step did (a command it ran may have stopped partway), then carry on where you left off.";
+
+/// How `CARRY_ON` was worded before 2026-12-05, which conversations keep (reconnect.rs `glance`).
+pub const CARRY_ON_BEFORE: &str = "Your last turn was cut off partway: what was running you ended (its terminal closed, Codealong or the machine restarted, or it was killed). If the call you were making then says your user rejected it or interrupted you, that was the cut, not them. Check what your last step did, since a command it ran may have been stopped, then carry on where you left off.";
 
 /// An agent's byline (`Sender::Agent`, `AgentFyi`, `LinkedHelper`): that the message is another
 /// agent's and not the user's, whose, and how to answer it, or that it's an FYI, which waits on no

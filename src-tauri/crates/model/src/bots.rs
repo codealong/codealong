@@ -1,10 +1,12 @@
-//! A bot as the board and bots.json have it: the engine's bots/ keeps them and runs their
-//! sessions.
+//! A bot as the board and bots.json have it, and its session's own tools as the session's harness
+//! is handed them (`BotTools`): the engine's bots/ keeps them and runs their sessions.
 
 use codealong_peer::api::Place;
 use codealong_peer::bots::{BotAsk, BotStatusLine};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
+use crate::core::Session;
 use crate::schedules::{PastSession, Queued, RunRecord};
 
 /// How long a new bot's session goes on before the next message starts another: for good, its
@@ -212,5 +214,37 @@ impl Bot {
     /// session for one, and claims the permission class of the session it's for.
     pub fn wakes(&self) -> bool {
         self.may.send && self.may.wake
+    }
+}
+
+/// A bot's session's tools: the bot's, by its id, and the session's number among the bot's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BotTools {
+    pub bot: String,
+    pub n: u32,
+}
+
+impl BotTools {
+    /// The server's name, which its tools go by (`mcp__codealong-bot__say` in Claude Code).
+    pub const SERVER: &'static str = "codealong-bot";
+    /// Its tools.
+    pub const TOOLS: [&'static str; 5] = ["say", "ask", "asks", "dismiss_ask", "status"];
+
+    /// The tools of a bot's session now (`Session::bot`), as it resumes; none for any other.
+    pub fn of(s: &Session) -> Option<BotTools> {
+        s.bot.as_ref().filter(|b| b.current).map(|b| BotTools { bot: b.id.clone(), n: b.n.max(1) })
+    }
+
+    /// The command that runs the server: this binary, as its path reads once links are followed,
+    /// which a relaunched Codealong keeps.
+    pub fn command(&self) -> (String, Vec<String>) {
+        let exe = codealong_sys::procs::this_binary().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "codealong".into());
+        (exe, vec!["bot".into(), "mcp".into(), self.bot.clone(), "--n".into(), self.n.to_string()])
+    }
+
+    /// The server as MCP's clients name one run over stdio (an ACP agent's `mcpServers` entry).
+    pub fn stdio_server(&self) -> Value {
+        let (command, args) = self.command();
+        json!({ "name": Self::SERVER, "command": command, "args": args, "env": [] })
     }
 }

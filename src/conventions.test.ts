@@ -1161,7 +1161,8 @@ describe('the engine', { timeout: 300_000 }, () => {
     // An assignment to a `status` whose value names a `Status`, however it's worked out
     // (`s.status = if … { Status::Unread } else { … }`).
     const allowed: Record<string, number> = {};
-    const found = inEngine(STATUS, (file) => moduleOf(file) === 'src-tauri/crates/engine/src/board');
+    // The board's rules below the engine (codealong-core's board.rs) are its rules too.
+    const found = inEngine(STATUS, (file) => ['src-tauri/crates/engine/src/board', 'src-tauri/crates/core/src/board'].includes(moduleOf(file)));
     expect(drift(found, allowed, "A session's status is one of the model's rules, which board.rs and board/ hold as pure functions with tests: give the rule what it needs to decide, rather than setting the status after it.")).toEqual([]);
   });
 
@@ -1345,40 +1346,33 @@ describe('the engine', { timeout: 300_000 }, () => {
       for (const [edge, n] of Object.entries(all)) if (n > (own[edge] ?? 0)) inTests[edge] = (inTests[edge] ?? 0) + n - (own[edge] ?? 0);
     }
     const allowed: Record<string, number> = {
-      'acp -> automate': 2,
       'acp -> autoreview': 3,
-      'acp -> board': 4,
-      'acp -> bots': 7,
+      'acp -> bots': 1,
       'acp -> engine': 2,
-      'acp -> glance': 8,
-      'acp -> harness': 20,
+      'acp -> glance': 4,
+      'acp -> harness': 18,
       'acp -> origins': 1,
       'acp -> outbox': 1,
       'acp -> send': 1,
-      'acp -> setup': 1,
-      'acp -> transcript': 2,
       'acp -> wakeask': 1,
     };
     const allowedInTests: Record<string, number> = {
       'acp -> actions': 2,
       'acp -> antigravity': 2,
       'acp -> autoreview': 9,
-      'acp -> board': 2,
-      'acp -> bots': 1,
       'acp -> claude': 11,
       'acp -> codex': 15,
       'acp -> engine': 7,
       'acp -> glance': 7,
       'acp -> handoff': 2,
-      'acp -> harness': 17,
+      'acp -> harness': 10,
       'acp -> helpers': 6,
       'acp -> idle': 10,
       'acp -> origins': 1,
       'acp -> outbox': 5,
       'acp -> reconnect': 26,
       'acp -> send': 263,
-      'acp -> start': 32,
-      'acp -> transcript': 1,
+      'acp -> start': 4,
       'acp -> wakeask': 1,
     };
     expect(drift(found, allowed, 'acp names only what’s below it: take data down into codealong-core, move delivery up into the engine, or ask through what the engine hands acp, rather than naming an engine module.')).toEqual([]);

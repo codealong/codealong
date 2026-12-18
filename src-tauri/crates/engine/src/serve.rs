@@ -951,14 +951,12 @@ fn running_within(wait: Duration) -> Option<Status> {
     }
 }
 
+/// This process's binary (codealong-sys's procs.rs), which a server is told apart by and runs.
+pub use codealong_sys::procs::this_binary;
+
 /// Whether a status is a server's, not an app's from before there were servers.
 pub fn is_server(s: &Status) -> bool {
     s.role.as_deref() == Some(ROLE)
-}
-
-/// This process's binary, as its path reads once links are followed.
-pub fn this_binary() -> Option<PathBuf> {
-    std::env::current_exe().and_then(dunce::canonicalize).ok()
 }
 
 /// Whether a server is this build's own: the same binary, built with the same engine. Codealong
@@ -1056,7 +1054,6 @@ struct Forced {
 fn forced_path(support: &std::path::Path) -> PathBuf {
     support.join("handover").join("forced.json")
 }
-
 
 /// Ends the server `pid`, in its exec, for a fresh one to start beside it. A kill waits for the
 /// exec to be through (launchd's did too), and then ends it before the new build runs an

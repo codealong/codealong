@@ -175,7 +175,7 @@ pub(super) static REAL_ADAPTERS: AtomicBool = AtomicBool::new(false);
 pub fn refresh_adapters() {
     // A first run's accounts are found after launch: until then there are none.
     let start = std::time::Instant::now();
-    while !config::read_by_the_app() && start.elapsed() < crate::setup::FIRST_RUN_WAIT {
+    while !config::read_by_the_app() && start.elapsed() < config::FIRST_RUN_WAIT {
         std::thread::sleep(Duration::from_millis(100));
     }
     let Ok(cfg) = config::current() else { return };

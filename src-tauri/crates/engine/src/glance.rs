@@ -36,9 +36,6 @@ pub fn mark_held(m: &mut crate::model::QueuedMessage) {
     }
 }
 
-/// The longest a part gets, in characters: the card shows one line, cut short where it's narrow.
-const MOST: usize = 200;
-
 /// A glance of `about` with one part, `line`, about no session.
 pub fn line(about: About, line: &str) -> Glance {
     Glance { about, parts: vec![Part { line: cut(line), ..Part::default() }], ..Glance::default() }
@@ -169,10 +166,9 @@ pub(crate) fn schedule(text: &str) -> Option<Glance> {
     Some(Glance { about: About::Schedule, schedule: Some(Named { key: id, title }), parts, ..Glance::default() })
 }
 
-/// `s` on one line, cut short past `MOST` characters.
-pub fn cut(s: &str) -> String {
-    crate::util::truncate(&s.split_whitespace().collect::<Vec<_>>().join(" "), MOST)
-}
+/// A part's line, which every module that reads its messages back cuts the same way:
+/// codealong-core's clip.rs.
+pub use codealong_core::clip::cut;
 
 /// `text` as an item of a message's list: "- " and `text`, its further lines indented under it
 /// (blank ones left blank), so that only an item starts a line with "- ", whatever a comment or
@@ -185,6 +181,7 @@ pub fn item(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use codealong_core::clip::MOST;
     use codealong_core::marks::FROM_CODEALONG_ITSELF_BEFORE;
 
     #[test]
