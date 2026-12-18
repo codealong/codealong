@@ -102,14 +102,20 @@ pub(super) fn start_mode(home: &Path) -> Option<String> {
 /// on it, print runs too (their logs say `selected model override to backend: label="…"`).
 /// `agy acp` starts a session on a default of its own whatever they say (1.6.0, 2026-12-18:
 /// "Setting default model override: Gemini Neon (High)", `current=gemini-4-neon-high`, with
-/// XHigh in the settings). None when they name no model, or one `models` doesn't list, which
-/// is asked only when they name one.
+/// XHigh in the settings). A name `agy` has renamed since it was saved goes by the id its words
+/// make: 1.6.0 lists `gemini-4-neon-xhigh` as "Gemini Neon (XHigh)" and takes a saved "Gemini 4
+/// Neon (XHigh)" as an alias of it (its log: `model alias "Gemini 4 Neon (XHigh)" resolved to
+/// "Gemini Neon (XHigh)"`). None when they name no model, or one `models` doesn't list, which is
+/// asked only when they name one.
 pub(super) fn settings_model(home: &Path, models: impl FnOnce() -> Vec<crate::start::ModelOption>) -> Option<String> {
     let saved = settings(home)?.get("model")?.as_str()?.trim().to_string();
     if saved.is_empty() {
         return None;
     }
-    models().into_iter().find(|m| m.label.trim().eq_ignore_ascii_case(&saved) || m.id.eq_ignore_ascii_case(&saved)).map(|m| m.id)
+    let listed = models();
+    let words = saved.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("-");
+    let named = listed.iter().find(|m| m.label.trim().eq_ignore_ascii_case(&saved) || m.id.eq_ignore_ascii_case(&saved));
+    named.or_else(|| listed.iter().find(|m| m.id == words)).map(|m| m.id.clone())
 }
 
 /// The model session `id` goes back on as Codealong picks it up again (`Acp::resumed_model`):
@@ -289,6 +295,8 @@ mod tests {
         std::fs::create_dir_all(&cli_home).unwrap();
         let settings = cli_home.join("settings.json");
         let listed = || vec![ModelOption::new("gemini-4-neon-high", "Gemini 4 Neon (High)"), ModelOption::new("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"), ModelOption::new("claude-opus-5-5-low", "Claude Opus 5.5 (Low)")];
+        // As 1.6.0 lists them: the same ids, the 4 gone from their names.
+        let renamed = || vec![ModelOption::new("gemini-4-neon-high", "Gemini Neon (High)"), ModelOption::new("gemini-4-neon-xhigh", "Gemini Neon (XHigh)"), ModelOption::new("gemini-pro-orchestrator-neon", "Orchestrator (Neon)")];
         let unasked = || -> Vec<ModelOption> { panic!("the models are asked for only when the settings name one") };
         assert_eq!(settings_model(&app_home, unasked), None, "no settings");
         for saved in [serde_json::json!({}), serde_json::json!({ "model": "" }), serde_json::json!({ "model": 4 })] {
@@ -299,6 +307,12 @@ mod tests {
             std::fs::write(&settings, serde_json::json!({ "model": saved, "toolPermission": "strict" }).to_string()).unwrap();
             assert_eq!(settings_model(&app_home, listed).as_deref(), model, "{saved}");
             assert_eq!(settings_model(&cli_home, listed).as_deref(), model, "{saved}");
+        }
+        // A name saved before agy renamed it goes by the id its words make; one whose words make
+        // no listed id isn't known.
+        for (saved, model) in [("Gemini 4 Neon (XHigh)", Some("gemini-4-neon-xhigh")), ("Gemini Neon (High)", Some("gemini-4-neon-high")), ("Orchestrator (Carbon)", None)] {
+            std::fs::write(&settings, serde_json::json!({ "model": saved }).to_string()).unwrap();
+            assert_eq!(settings_model(&cli_home, renamed).as_deref(), model, "{saved}");
         }
         // Before the list is read, which model it is isn't known.
         std::fs::write(&settings, serde_json::json!({ "model": "Gemini 4 Neon (XHigh)" }).to_string()).unwrap();
