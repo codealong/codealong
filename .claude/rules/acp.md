@@ -95,10 +95,10 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   answers has ended); before, such a session showed as
   your turn while it worked (2026-10-29, a Haiku session woken by its `sleep 20` in the
   background). Such a turn puts the error Codealong's last turn ended on behind the session
-  (board/overlays.rs `went_on_by_itself`): when Claude Code gave up on a turn after 45 minutes
-  without a connection, the task notifications that had queued meanwhile carried the work on at
-  once, with no `idle` between, and the session showed that turn's error again once it had landed
-  the work an hour later (2026-12-14). That `claude` never says `shell`: between turns, while
+  (codealong-core's board.rs `went_on_by_itself`): when Claude Code gave up on a turn after
+  45 minutes without a connection, the task notifications that had queued meanwhile carried the
+  work on at once, with no `idle` between, and the session showed that turn's error again once it
+  had landed the work an hour later (2026-12-14). That `claude` never says `shell`: between turns, while
   what it left running in the background goes on, it says `idle`, so the transcript says which shells it started and
   the process table whether one runs (board/sessions.rs `untold_shell`, `claude-code.md`), and `overlay`
   leaves a session waiting on one waiting. The adapter publishes background tasks
@@ -284,4 +284,4 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   this tool use. The tool use was rejected…" and then "[Request interrupted by user for tool
   use]", as if you had said no (2026-10-15: three relaunches cut one session off, each about 5 s
   before the next app's perf log began). Codealong tells such a session to carry on as it comes
-  back, saying the rejection was the cut (reconnect.rs, `start::CARRY_ON`).
+  back, saying the rejection was the cut (reconnect.rs, `CARRY_ON` in codealong-core's marks.rs).

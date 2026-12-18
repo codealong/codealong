@@ -4,11 +4,14 @@
 //! API prices (`prices`), the timing log (`perf`), the global shortcut (`shortcut`), the editors a
 //! folder opens in (`editors`), files handed to agents (`attachments`) and boundary groups'
 //! routing (`boundary`). With them, the words a session is sent in: the lines that say who a
-//! message is from, written and read (`marks`), and what a send comes to (`sent`). Nothing here
-//! names the engine: what a save's check or a terminal's show needs of it, the engine hands in
-//! (`config::parse_with`, `launch::show_own_terminals_by`). The engine's lib.rs re-exports each
-//! settings module under its own name, so its `crate::config` is this one, and its send.rs and
-//! glance.rs re-export what they had of `marks` and `sent`.
+//! message is from, written and read (`marks`), and what a send comes to (`sent`); how much of a
+//! long text its conversation shows (`clip`), what a running session is switched to (`switch`),
+//! and the board's rules that need nothing above them (`board`). Nothing here names the engine:
+//! what a save's check or a terminal's show needs of it, the engine hands in (`config::parse_with`,
+//! `launch::show_own_terminals_by`). The engine's lib.rs re-exports each
+//! settings module under its own name, so its `crate::config` is this one, and the engine's
+//! modules that had what the others hold re-export it where it was (send.rs, glance.rs,
+//! transcript.rs, harness.rs, start.rs, board.rs).
 
 const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 
@@ -28,7 +31,9 @@ mod model {
 mod fixtures;
 
 pub mod attachments;
+pub mod board;
 pub mod boundary;
+pub mod clip;
 pub mod config;
 pub mod editors;
 pub mod launch;
@@ -37,3 +42,4 @@ pub mod perf;
 pub mod prices;
 pub mod sent;
 pub mod shortcut;
+pub mod switch;

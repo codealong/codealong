@@ -17,6 +17,11 @@ use crate::util::{home, now_ms, program_and_rest, program_name};
 use crate::os::procs::listed;
 pub use crate::os::procs::{cwd_of, environment, listeners, open_files, open_kinds, parent_pid, proc_start_ms, refresh_snapshot, sockets_on, tree, tty, Socket, Tree};
 
+/// This process's binary, as its path reads once links are followed.
+pub fn this_binary() -> Option<PathBuf> {
+    std::env::current_exe().and_then(dunce::canonicalize).ok()
+}
+
 pub fn pid_alive(pid: u32) -> bool {
     crate::os::procs::alive(pid)
 }

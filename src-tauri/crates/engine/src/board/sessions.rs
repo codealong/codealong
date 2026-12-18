@@ -160,12 +160,6 @@ pub fn finalize_session(mut session: Session, facts: StatusFacts, title: &str, a
     session
 }
 
-/// A session's excerpt while it waits on your answers to its questions: the first of them, as
-/// the windows know it (`lanes.ts` reads the start).
-pub fn asks_you(question: &str) -> String {
-    format!("Asks you · {}", one_line(question, 160))
-}
-
 /// A session's excerpt while it waits on the agents its turn left running.
 pub fn waiting_on_agents(agents: &[String]) -> String {
     match agents {
@@ -217,7 +211,6 @@ mod tests {
 
     #[test]
     fn shared_excerpt_helpers_format_consistently() {
-        assert_eq!(asks_you("Keep settings?\n(extra)"), "Asks you · Keep settings?");
         assert_eq!(waiting_on_agents(&["Draft corrections".into()]), "Waiting on a background agent · Draft corrections");
         assert_eq!(waiting_on_agents(&["".into()]), "Waiting on a background agent");
         assert_eq!(waiting_on_agents(&["a".into(), "b".into()]), "Waiting on 2 background agents");

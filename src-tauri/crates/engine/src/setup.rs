@@ -24,9 +24,6 @@ const WORKED_DAYS: i64 = 30;
 /// privacy prompt shows without a count rather than keep the wizard waiting.
 const COUNT_WAIT: Duration = Duration::from_secs(5);
 
-/// How long the wizard waits for a first run to write config.toml (`view_once_read`).
-pub(crate) const FIRST_RUN_WAIT: Duration = Duration::from_secs(120);
-
 /// Folders people keep code in, right in their home folder, matched whatever their case. None
 /// that macOS guards with a privacy prompt (Documents, Desktop): looking in one would ask.
 const USUAL: &[&str] = &["projects", "code", "src", "dev", "developer", "work", "git", "github", "repos", "workspace"];
@@ -83,7 +80,7 @@ pub struct Folder {
 /// looking meanwhile, and after a couple of minutes goes on with what there is.
 pub fn view_once_read() -> anyhow::Result<View> {
     let start = Instant::now();
-    while !config::read_by_the_app() && start.elapsed() < FIRST_RUN_WAIT {
+    while !config::read_by_the_app() && start.elapsed() < config::FIRST_RUN_WAIT {
         std::thread::sleep(Duration::from_millis(100));
     }
     view()

@@ -1817,30 +1817,8 @@ pub enum Switched {
     Unsaid,
 }
 
-/// What a running session is switched to, for it alone (`send::switch_model`,
-/// `send::switch_effort`): another of its account's models, or effort levels.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Switch<'a> {
-    Model(&'a str),
-    Effort(&'a str),
-}
-
-impl Switch<'_> {
-    /// The model or the level, as its harness takes it.
-    pub fn value(&self) -> &str {
-        match self {
-            Switch::Model(v) | Switch::Effort(v) => v,
-        }
-    }
-
-    /// What's switched, as a sentence names it.
-    pub fn what(&self) -> &'static str {
-        match self {
-            Switch::Model(_) => "model",
-            Switch::Effort(_) => "effort",
-        }
-    }
-}
+/// What a running session is switched to, which needs nothing above it: codealong-core's switch.rs.
+pub use codealong_core::switch::Switch;
 
 /// What a start asks for (start.rs), for the adapter to put the way its harness takes it.
 pub struct StartAsk<'a> {

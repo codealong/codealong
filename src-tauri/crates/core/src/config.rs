@@ -1132,6 +1132,10 @@ pub fn with_prices<T>(f: impl FnOnce(&BTreeMap<String, crate::prices::Price>) ->
     f(READ.get_or_init(|| current().map(|c| c.prices.clone()).unwrap_or_default()))
 }
 
+/// How long what waits on a first run waits for it to write config.toml (`read_by_the_app`): the
+/// wizard (setup.rs `view_once_read`), and the adapters' install at launch (acp/install.rs).
+pub const FIRST_RUN_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Whether the app's engine has read config.toml, or written a first run's: until then the
 /// settings are the defaults, which a first run is about to replace.
 pub fn read_by_the_app() -> bool {

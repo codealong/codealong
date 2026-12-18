@@ -743,8 +743,8 @@ fn one_line(s: &str) -> String {
 /// `additionalDirectories` (claude-agent-acp offers `sessionCapabilities.additionalDirectories`),
 /// Codealong's attachments folders go with the session so the agent can read attached files
 /// without asking.
-fn session_params(ag: &Agent, cwd: &Path, id: Option<&str>, tools: Option<&crate::bots::tools::BotTools>) -> Value {
-    let servers: Vec<Value> = tools.map(crate::bots::tools::BotTools::stdio_server).into_iter().collect();
+fn session_params(ag: &Agent, cwd: &Path, id: Option<&str>, tools: Option<&codealong_model::bots::BotTools>) -> Value {
+    let servers: Vec<Value> = tools.map(codealong_model::bots::BotTools::stdio_server).into_iter().collect();
     let mut params = match id {
         Some(id) => json!({ "sessionId": id, "cwd": cwd, "mcpServers": servers }),
         None => json!({ "cwd": cwd, "mcpServers": servers }),
@@ -782,16 +782,16 @@ pub fn start(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effo
 /// Like `start`, recording the initial prompt's known `QueueAuthor` so automated starts (reviews,
 /// schedules, handoffs) don't leak into the user's reply box and user prompts keep user authorship.
 /// `tools`: a bot's session's own (bots/tools.rs); `name`, its title from its start where its agent takes one (`start_mode::entitle`), which the answer says it took.
-pub fn start_as(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, name: Option<&str>) -> Result<(String, bool)> {
+pub fn start_as(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>, tools: Option<&codealong_model::bots::BotTools>, name: Option<&str>) -> Result<(String, bool)> {
     start_inner_with_timeout(a, cwd, prompt, model, effort, author, tools, name, REQUEST_TIMEOUT, #[cfg(test)] None)
 }
 
 /// Sends `session/new` under a single deadline (`keep_worktree == false` only on zero-byte write or refusal).
-fn request_new_session_with(ag: &Agent, account: &str, cwd: &Path, tools: Option<&crate::bots::tools::BotTools>, timeout: Duration) -> std::result::Result<(String, Value), (anyhow::Error, bool)> {
+fn request_new_session_with(ag: &Agent, account: &str, cwd: &Path, tools: Option<&codealong_model::bots::BotTools>, timeout: Duration) -> std::result::Result<(String, Value), (anyhow::Error, bool)> {
     request_new_session_via(ag, account, cwd, tools, timeout, |m, p, d| ag.client.try_start_request_if(m, p, Some(d), || true).unwrap(), |id, rx, d| ag.client.finish_request(id, rx, Some(d)))
 }
 fn request_new_session_via(
-    ag: &Agent, account: &str, cwd: &Path, tools: Option<&crate::bots::tools::BotTools>, timeout: Duration,
+    ag: &Agent, account: &str, cwd: &Path, tools: Option<&codealong_model::bots::BotTools>, timeout: Duration,
     start: impl FnOnce(&str, Value, std::time::Instant) -> std::result::Result<(u64, Receiver<rpc::Answer>), (Failure, bool)>,
     finish: impl FnOnce(u64, Receiver<rpc::Answer>, std::time::Instant) -> rpc::Answer,
 ) -> std::result::Result<(String, Value), (anyhow::Error, bool)> {
@@ -815,7 +815,7 @@ fn start_inner(
 }
 
 fn start_inner_with_timeout(
-    a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, name: Option<&str>,
+    a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>, tools: Option<&codealong_model::bots::BotTools>, name: Option<&str>,
     reply_timeout: Duration,
     #[cfg(test)] remembered_file: Option<PathBuf>,
 ) -> Result<(String, bool)> {
@@ -2053,7 +2053,7 @@ done"#,
         cmd.args(["-c", "cat >/dev/null"]);
         let client = rpc::Client::spawn(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
         let ag = Agent { account: "a".into(), who: None, packages: None, told: Some(client_capabilities()), client, caps: Mutex::new(Value::Null), leases: AtomicUsize::new(0) };
-        let tools = crate::bots::tools::BotTools { bot: "b-sec".into(), n: 14 };
+        let tools = codealong_model::bots::BotTools { bot: "b-sec".into(), n: 14 };
         let params = session_params(&ag, Path::new("/w"), None, Some(&tools));
         let server = &params["mcpServers"][0];
         assert_eq!((server["name"].clone(), server["args"].clone(), server["env"].clone()), (json!("codealong-bot"), json!(["bot", "mcp", "b-sec", "--n", "14"]), json!([])));
