@@ -153,8 +153,22 @@ pub fn page_of(mut all: Vec<Entry>, before: Option<u32>, limit: u32) -> Conversa
     let mut entries = all.split_off(start);
     for e in entries.iter_mut().filter(|e| e.kind == Kind::You) {
         e.ran = crate::terminal::parse_ran_it(&e.text).map(crate::transcript::ran_shown);
+        if crate::peerfeed::split_remote(&e.session).is_some() {
+            ran_elsewhere(e);
+        }
     }
     Conversation { entries, start: start as u32 }
+}
+
+/// A command an entry says you ran for a session on another machine (its key names the machine:
+/// a bot that moved here, or one read from there) shows as it ran but doesn't run again here, as
+/// a session's record from another machine offers no folder to run one in (transcript.rs
+/// `WireItem`): its folder was that machine's.
+pub fn ran_elsewhere(e: &mut Entry) {
+    if let Some(r) = &mut e.ran {
+        r.shell = false;
+        r.cwd = None;
+    }
 }
 
 /// Notes what you wrote to a bot, as it's sent: to its session `session` (its `n`th), or to the

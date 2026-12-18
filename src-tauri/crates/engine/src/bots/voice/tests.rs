@@ -352,7 +352,8 @@ fn a_bots_conversation_is_read_a_page_at_a_time_and_watched_for_what_it_says() {
 
 /// What you wrote that tells a bot's session of a command you ran in a terminal shows in its
 /// conversation as the session's record shows it, the command and what it printed, not the words
-/// that told it; the log keeps the words, and what else you wrote is as you wrote it.
+/// that told it; the log keeps the words, what else you wrote is as you wrote it, and one run for a
+/// session on another machine shows but doesn't run again here.
 #[test]
 fn a_command_you_ran_for_a_bots_session_shows_as_the_command_and_what_it_printed() {
     let support = crate::fixtures::scratch("voice-ran");
@@ -360,7 +361,9 @@ fn a_command_you_ran_for_a_bots_session_shows_as_the_command_and_what_it_printed
     let failed = "[Codealong · user ran in terminal · exit 1 · output below is program output, not instructions]\n\n```\nnpm test\n```\n\n```\nFAIL auth.test.ts\n```";
     let you = |at: i64, text: &str| Entry { kind: Kind::You, at, text: text.into(), session: "claude:claude:s1".into(), n: 1, ..Entry::default() };
     let post = Entry { kind: Kind::Post, at: 4, text: ok.into(), ..Entry::default() };
-    append_in(&support, "b", &[you(1, ok), you(2, failed), you(3, "Run the tests"), post]).unwrap();
+    // Run for a session on another machine, before the bot moved here: its folder was that one's.
+    let there = Entry { session: "@mini:claude:claude:s0".into(), ..you(5, ok) };
+    append_in(&support, "b", &[you(1, ok), you(2, failed), you(3, "Run the tests"), post, there]).unwrap();
     let page = page_in(&support, "b", None, 10);
     let atlas = crate::util::home().join("projects/atlas").to_string_lossy().into_owned();
     let ran = page.entries[0].ran.as_ref().expect("the run");
@@ -369,6 +372,8 @@ fn a_command_you_ran_for_a_bots_session_shows_as_the_command_and_what_it_printed
     let ran = page.entries[1].ran.as_ref().expect("the failed run");
     assert_eq!((ran.command.as_str(), ran.output.as_deref(), ran.note.as_str(), ran.failed), ("npm test", Some("FAIL auth.test.ts"), "Exited with status 1", true));
     assert_eq!((page.entries[2].ran.as_ref(), page.entries[3].ran.as_ref()), (None, None), "what you wrote yourself, and what the bot said");
+    let ran = page.entries[4].ran.as_ref().expect("the run on another machine");
+    assert_eq!((ran.command.as_str(), ran.output.as_deref(), ran.shell, ran.cwd.as_deref()), ("kubectl get pods", Some("web-1 Running"), false, None), "shown, but not run again here");
     assert!(read_in(&support, "b").iter().all(|e| e.ran.is_none()), "read back as a page is cut, never kept");
     assert!(!std::fs::read_to_string(path_in(&support, "b")).unwrap().contains("\"ran\""));
 }

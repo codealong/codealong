@@ -1555,7 +1555,7 @@ merge?: AskMerge | null,
  * words as a page is cut (the engine's voice.rs `page_of`), never kept in the log. A device
  * without it shows the words.
  */
-ran?: BotRan | null, };
+ran?: Ran | null, };
 
 export type BotEntryKind = "you" | "reply" | "post" | "turn" | "took-over" | "ask" | "dismiss";
 
@@ -1780,28 +1780,6 @@ shown?: Array<string> | null, } | { "op": "pause", id: string, paused: boolean, 
 merge?: AskMerge | null, } | { "op": "answer", id: string, ask_id?: string | null, at: number, answers?: { [key in string]: Array<string> }, text?: string, } | { "op": "dismiss-ask", id?: string, ask_id?: string | null, at: number, reason?: string, };
 
 export type BotOpResult = Bot | { removed: string, } | ScheduleFired | BotEntry | BotStatusLine;
-
-export type BotRan = { 
-/**
- * The command, clipped as a conversation shows one.
- */
-command: string, 
-/**
- * It's whole, so it can run again (`cwd`, where it ran).
- */
-shell?: boolean, cwd?: string | null, 
-/**
- * What it printed, when it printed anything.
- */
-output?: string | null, 
-/**
- * How it ended, when that's news: an exit status other than 0, printing nothing, output cut.
- */
-note?: string, 
-/**
- * It ended with a status other than 0, or none.
- */
-failed?: boolean, };
 
 export type BotStatusLine = { line: string, at: number, 
 /**
@@ -5165,6 +5143,28 @@ byTitle?: string | null,
  * Why, in a sentence, when the agent said.
  */
 note?: string | null, };
+
+export type Ran = { 
+/**
+ * The command, clipped as a conversation shows one.
+ */
+command: string, 
+/**
+ * It's whole, so it can run again (`cwd`, where it ran).
+ */
+shell?: boolean, cwd?: string | null, 
+/**
+ * What it printed, when it printed anything.
+ */
+output?: string | null, 
+/**
+ * How it ended, when that's news: an exit status other than 0, printing nothing, output cut.
+ */
+note?: string, 
+/**
+ * It ended with a status other than 0, or none.
+ */
+failed?: boolean, };
 
 export type Rank = "first" | "backup" | "never";
 
