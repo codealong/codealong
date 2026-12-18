@@ -1340,6 +1340,29 @@ pub fn screen_tail(text: &str) -> String {
     }
 }
 
+/// A screen's lines as a terminal UI's dialog is read from them: a box's left side (`│`) taken
+/// for a space, so columns still count from the screen's edge, and its right side and the spaces
+/// at the end left off. Claude Code's dialogs (claude/dialog.rs) and Codex's approvals
+/// (codex/screen.rs) are read so.
+pub fn screen_lines(screen: &str) -> Vec<String> {
+    screen
+        .lines()
+        .map(|l| {
+            let l = l.trim_end_matches(|c: char| c.is_whitespace() || c == '│');
+            if l.trim_start().starts_with('│') {
+                l.replacen('│', " ", 1)
+            } else {
+                l.to_string()
+            }
+        })
+        .collect()
+}
+
+/// How many characters start a screen's line before its text.
+pub fn indent(line: &str) -> usize {
+    line.chars().take_while(|c| c.is_whitespace()).count()
+}
+
 /// The tab a session's process runs in, found (for Ghostty, marked) now, to press keys in.
 /// An error for Terminal, which can't press one key alone.
 pub fn terminal_host(pid: u32, cwd: &Path) -> Result<Option<TerminalHost>> {
@@ -1664,6 +1687,14 @@ mod tests {
     use super::ghostty::GHOSTTY_FOCUS;
     use super::tmux::{client_for as tmux_client_for, pane_for as tmux_pane_for, socket_in as tmux_socket_in, waiting_in as tmux_waiting_in, Client as TmuxClient, Pane as TmuxPane, Server as TmuxServer};
     use super::*;
+
+    #[test]
+    fn a_screens_lines_keep_their_columns_inside_a_box() {
+        let screen = "╭──────────╮\n│ Allow?   │\n│   1. Yes │  \nplain  \n";
+        assert_eq!(screen_lines(screen), ["╭──────────╮", "  Allow?", "    1. Yes", "plain"]);
+        assert_eq!(indent("    1. Yes"), 4);
+        assert_eq!(indent("\t x"), 2);
+    }
 
     /// A send waits its turn only as long as it has; a key press, or a send once the turn is
     /// free, gets it.

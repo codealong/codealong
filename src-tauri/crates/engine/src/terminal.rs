@@ -64,7 +64,7 @@ use crate::model::{AppNames, Lane, RunningIn, Session, TERMINAL_ASKS};
 use crate::os::sock::UnixStream;
 use crate::os::{self, Os};
 use crate::procs;
-use crate::util::{code, now_ms, one_line, sh_quote, tilde, truncate, without_cd, words, DAY_MS};
+use crate::util::{base36, code, now_ms, one_line, sh_quote, tilde, truncate, without_cd, words, DAY_MS};
 
 /// How a run's id starts, and the id of the request it comes from.
 const PREFIX: &str = "run-";
@@ -518,20 +518,6 @@ pub fn new_id() -> (String, i64) {
             return (id, at as i64);
         }
     }
-}
-
-fn base36(mut n: u64) -> String {
-    const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-    let mut out = Vec::new();
-    loop {
-        out.push(DIGITS[(n % 36) as usize]);
-        n /= 36;
-        if n == 0 {
-            break;
-        }
-    }
-    out.reverse();
-    String::from_utf8(out).unwrap_or_default()
 }
 
 // Starting a run.
