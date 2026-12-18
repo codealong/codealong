@@ -605,7 +605,15 @@ impl crate::harness::Adapter for ClaudeCode {
         let through = conversation::fork_point_before(&path, cursor)?.ok_or_else(|| crate::harness::nothing_before(Harness::Claude))?;
         let cwd = transcript_cwd(&path).map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(|| cwd.to_path_buf());
         let id = path.file_stem().and_then(|n| n.to_str()).unwrap_or(&s.id);
-        let (key, named) = match crate::acp::fork(ctx.account, id, &cwd, &conversation::resent(&path, cursor, prompt), Some(&through), name) {
+        let dir = path.parent();
+        let title = name.map(str::trim).filter(|t| !t.is_empty());
+        let key = match crate::acp::fork(ctx.account, id, &cwd, &conversation::resent(&path, cursor, prompt), Some(&through), title, |copy_id| {
+            // Fallback when session/set_title is refused or times out: stamp custom-title onto the
+            // forked transcript before the first prompt is sent.
+            if let (Some(dir), Some(title)) = (dir, title) {
+                name_fork_transcript(dir, copy_id, title);
+            }
+        }) {
             // claude-agent-acp 0.81.2 answers "Invalid params: Fork point message <id> was not
             // found in session <id>" (checked 2026-10-20).
             Err(e) if e.to_string().contains(&format!("{through} was not found")) => Err(anyhow::anyhow!(
@@ -613,17 +621,6 @@ impl crate::harness::Adapter for ClaudeCode {
             )),
             got => got,
         }?;
-        // claude-agent-acp doesn't offer session/set_title, so stamp custom-title onto the
-        // forked transcript it wrote beside `path`.
-        if !named {
-            if let Some(title) = name.map(str::trim).filter(|t| !t.is_empty()) {
-                if let Some(copy_path) = path.parent().and_then(|dir| key.rsplit(':').next().map(|cid| dir.join(format!("{cid}.jsonl")))).filter(|p| p.is_file()) {
-                    if let Err(e) = name_transcript(&copy_path, title) {
-                        eprintln!("codealong: couldn't name forked transcript {}: {e:#}", copy_path.display());
-                    }
-                }
-            }
-        }
         Ok(Some(key))
     }
 
@@ -794,7 +791,10 @@ impl crate::harness::Adapter for ClaudeCode {
     /// the transcript it goes on from as well, which the board reads for it until then.
     fn rename(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, name: &str) -> anyhow::Result<Vec<PathBuf>> {
         let dirs: Vec<PathBuf> = std::fs::read_dir(ctx.account.home_path().join("projects")).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
-        let ids = std::iter::once(s.id.as_str()).chain(s.continues.as_deref());
+        // A fork that hasn't written its own transcript borrows its parent's via `continues`;
+        // writing to `continues` would rename the original session instead of the fork.
+        let is_fork = s.origin.as_ref().is_some_and(|o| o.how == crate::model::OriginHow::Fork);
+        let ids = std::iter::once(s.id.as_str()).chain(s.continues.as_deref().filter(|_| !is_fork));
         let paths: Vec<PathBuf> = ids.flat_map(|id| dirs.iter().map(move |d| d.join(format!("{id}.jsonl")))).filter(|p| p.is_file()).collect();
         if paths.is_empty() {
             anyhow::bail!("“{}” has no transcript yet to keep a name in: Claude Code writes one at its first prompt.", s.title);
@@ -1844,6 +1844,17 @@ fn moved_across_accounts(account: &AccountCfg, s: &Session, home_of: impl Fn(&st
 /// copy's ID (`fork_args`; `Reader::closed_copies`).
 fn resume_args(account: &AccountCfg, s: &Session, home_of: impl Fn(&str) -> Option<PathBuf>) -> String {
     resume_job_from(account, s, home_of).0
+}
+
+/// Stamps `title` onto a forked transcript `<dir>/<copy_id>.jsonl` before its first prompt when
+/// ACP's `session/set_title` wasn't taken.
+fn name_fork_transcript(dir: &Path, copy_id: &str, title: &str) {
+    let copy_path = dir.join(format!("{copy_id}.jsonl"));
+    if copy_path.is_file() {
+        if let Err(e) = name_transcript(&copy_path, title) {
+            eprintln!("codealong: couldn't name forked transcript {}: {e:#}", copy_path.display());
+        }
+    }
 }
 
 /// `resume_args` paired with the title to pass as `--name` when resuming as a background job
@@ -2921,6 +2932,7 @@ done
     /// with only a derived name keeps inheriting the parent's title.
     #[test]
     fn forked_job_with_own_name_keeps_it_while_borrowing_parent_transcript() {
+        use crate::harness::Adapter as _;
         let acct = AccountCfg { name: "claude-work".into(), harness: "claude".into(), home: "~/.claude-work".into(), command: Some("claude-work".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let parent_tr = TranscriptInfo {
             session_id: "parent-1111".into(),
@@ -2958,5 +2970,28 @@ done
         assert!(reader::borrowed_transcript_info(&parent_tr, Some(&fork_reg)).is_none());
         let inherited = session::claude_session(&acct, Some(&fork_reg), Some(&parent_tr), 0, 1_790_200_000_000, &session::Quiet::default()).unwrap();
         assert_eq!(inherited.title, "Qdrant image 1.20.4 on Debian");
+
+        // Renaming an unprompted fork must refuse rather than writing into the parent's transcript.
+        let home = crate::fixtures::scratch("fork-rename-guard");
+        let dir = home.join("projects/-r-app");
+        std::fs::create_dir_all(&dir).unwrap();
+        let parent_path = dir.join("parent-1111.jsonl");
+        let before = "{\"type\":\"custom-title\",\"customTitle\":\"Qdrant image 1.20.4 on Debian\",\"sessionId\":\"parent-1111\"}\n";
+        std::fs::write(&parent_path, before).unwrap();
+        let local = AccountCfg { home: home.to_string_lossy().into(), ..acct };
+        let mut fork_s = s;
+        fork_s.continues = Some("parent-1111".into());
+        fork_s.origin = Some(SessionOrigin { key: "claude:claude-work:parent-1111".into(), how: OriginHow::Fork });
+        let err = ClaudeCode.rename(&crate::harness::Ctx { account: &local }, &fork_s, "New fork name").unwrap_err();
+        assert!(err.to_string().contains("has no transcript yet"), "{err}");
+        assert_eq!(std::fs::read_to_string(&parent_path).unwrap(), before, "parent transcript stays untouched");
+
+        // Fallback naming stamps custom-title onto a forked transcript beside the original's.
+        let copy_path = dir.join("copy-3333.jsonl");
+        std::fs::write(&copy_path, "{\"type\":\"user\",\"sessionId\":\"copy-3333\"}\n").unwrap();
+        name_fork_transcript(&dir, "copy-3333", "Qdrant image 1.20.4 on Debian (fork)");
+        let stamped = std::fs::read_to_string(&copy_path).unwrap();
+        assert!(stamped.contains(r#""customTitle":"Qdrant image 1.20.4 on Debian (fork)""#), "{stamped}");
+        assert_eq!(names::kept_name(&copy_path).as_deref(), Some("Qdrant image 1.20.4 on Debian (fork)"));
     }
 }

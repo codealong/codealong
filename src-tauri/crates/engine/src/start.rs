@@ -1626,7 +1626,7 @@ pub fn fork(board: &Board, cfg: &Config, key: &str) -> Result<Started> {
     let (s, account, lane, cwd, folder) = to_fork(board, cfg, key)?;
     let name = crate::board::fork_title(s, board);
     let fork = crate::harness::adapter(s.harness).fork(&crate::harness::Ctx { account }, s, name.as_deref())?;
-    let label = crate::board::tab_label(&board.lanes, &cwd, name.as_deref().unwrap_or(&s.title));
+    let label = crate::board::tab_label(&board.lanes, &cwd, &s.title);
     let ran = in_terminal(board, cfg, &cwd, label.as_deref(), false, &fork.input, &fork.env)?;
     // One whose harness names the copy shows on the board once it's written.
     let said = fork.key.is_none().then(|| format!("{} is opening a fork of {} in {}.", s.harness.word(), s.title, lane.callsign));
