@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 // @ts-expect-error no @types/node
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 // @ts-expect-error no @types/node
-import { tmpdir } from 'node:os';
+import { platform, tmpdir } from 'node:os';
 // @ts-expect-error no @types/node
 import { dirname, join } from 'node:path';
 // @ts-expect-error no @types/node
@@ -20,25 +20,32 @@ test('the preview accepts only the engine built for these inputs, even after a s
       mkdirSync(dirname(at), { recursive: true });
       writeFileSync(at, content, { mode: 0o755 });
     };
-    for (const name of ['engine.sh', 'engine-state.py']) {
+    for (const name of ['engine.sh', 'engine-state.py', 'cargo.sh', 'cargo-folder.py']) {
       const script = fileURLToPath(new URL('../scripts/' + name, import.meta.url));
       file('scripts/' + name, readFileSync(script, 'utf8'));
     }
     file('scripts/target-dir.sh', '#!/bin/sh\necho "$PWD/target"\n');
     file('scripts/prune-target.sh', '#!/bin/sh\nexit 0\n');
     file('scripts/ear.sh', '#!/bin/sh\nexit 1\n');
-    for (const p of ['Cargo.toml', 'Cargo.lock', 'tauri.conf.json', 'crates/engine/src/lib.rs', 'peer/src/lib.rs', 'vt/src/lib.rs']) file('src-tauri/' + p, 'one');
+    for (const p of ['Cargo.toml', 'Cargo.lock', 'build.rs', 'tauri.conf.json', 'crates/engine/src/lib.rs', 'peer/src/lib.rs', 'vt/src/lib.rs']) file('src-tauri/' + p, 'one');
     file('design/tokens.json', '{}');
+    // Exercise the Mac wrapper on Linux CI too. Windows has no fcntl.
+    const shared = platform() !== 'win32' &&
+      spawnSync('python3', ['-I', '-c', 'import sys, tomllib; sys.exit(" " in sys.executable)']).status === 0;
+    if (shared) file('.cargo/bin/uname', '#!/bin/sh\necho Darwin\n');
+    expect(spawnSync('git', ['init', '-q'], { cwd: root }).status).toBe(0);
+    file('.gitignore', '*.log\n');
     file('.cargo/bin/cargo', `#!/bin/sh
 set -eu
 mkdir -p "$CARGO_TARGET_DIR"
+pwd >> "$CARGO_TARGET_DIR/folders"
 cd "$CARGO_TARGET_DIR"
 mkdir -p debug
 echo "\${CODEALONG_PREVIEW_STATE-plain}" >> calls
 state="\${CODEALONG_PREVIEW_STATE-}"
 if [ ! -f debug/codealong-engine ] || [ "$FOREIGN" = yes ]; then state=another; fi
 if [ "$FOREIGN" = edit ] && [ ! -f edited ]; then
-  echo changed >> "$OLDPWD/crates/engine/src/lib.rs"
+  echo changed >> "$HOME/src-tauri/crates/engine/src/lib.rs"
   touch edited
 fi
 printf '#!/bin/sh\\n[ "$*" = "--snapshot --checkout state" ] || exit 1\\necho "%s"\\n' "$state" > debug/codealong-engine
@@ -85,6 +92,15 @@ exec /bin/cp "$@"
     expect(state()).not.toBe(retried);
     expect(calls().slice(-3)).toEqual([state(), 'plain', state()]);
     expect(readFileSync(raced.stdout.trim(), 'utf8')).toContain(state());
+    if (shared) {
+      const lastFolder = () => readFileSync(join(root, 'target/folders'), 'utf8').trim().split('\n').pop();
+      expect(lastFolder()).toBe(join(root, 'target/.cargo-debug/tree/src-tauri'));
+      file('src-tauri/crates/engine/local.log', 'ignored');
+      const ignored = run();
+      expect(ignored.status, ignored.stderr).toBe(0);
+      expect(ignored.stderr).toContain('Git-ignored');
+      expect(lastFolder()).toBe(join(root, 'src-tauri'));
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -5,10 +5,9 @@
 #
 #   "$(scripts/engine.sh)" --snapshot --table
 #
-# It's a debug build. `cargo test` has already compiled the library it links, so after a test run
-# it's a link away, and it never waits behind the release builds that relaunch.sh makes for the
-# app. Dependencies are optimized in debug builds (src-tauri/Cargo.toml), which keeps a snapshot
-# within about twice release's time.
+# It's a debug build. On a Mac, scripts/cargo.sh shares the compiler's incremental cache
+# across checkouts. Dependencies are optimized in debug builds (src-tauri/Cargo.toml),
+# which keeps a snapshot within about twice release's time.
 #
 # Every checkout builds into one directory (scripts/target-dir.sh), so the binary there is whoever
 # built last. The build is copied out of it, to .preview/engine/codealong, beside a note of what it
@@ -50,7 +49,9 @@ target="$(scripts/target-dir.sh)"
 export CARGO_TARGET_DIR="$target"
 built="$target/debug/codealong-engine"
 for _ in 1 2 3; do
-  (cd src-tauri && CODEALONG_PREVIEW_STATE="$state" cargo build --quiet -p codealong-engine --bin codealong-engine) >&2
+  # Plain Cargo takes the caller's stamp. The shared build replaces it with the
+  # digest of its own copy, which may have changed while we waited for the lock.
+  CODEALONG_PREVIEW_STATE="$state" scripts/cargo.sh build --quiet -p codealong-engine --bin codealong-engine >&2
   rm -f "$own/codealong.new"
   cp -c "$built" "$own/codealong.new" 2>/dev/null || cp "$built" "$own/codealong.new"
   # Once cargo lets go of its lock another checkout's build can replace the binary, even with an
