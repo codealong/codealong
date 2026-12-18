@@ -215,6 +215,15 @@ function staysListed(kind: KidKind, g: KidCount['each'][number], bots: boolean):
   return kind === 'helpers' ? (bots ? botHelperListed(g) : helperAtWork(g)) : kind === 'runs' ? g.status === 'needs' || g.status === 'error' : g.status === 'working';
 }
 
+/** Whether a helper is at rest, idle or stopped as Sessions lists it: one that Sessions lists
+ *  nowhere is then left out of its bot's rows too, unless you asked to see all of its session's
+ *  helpers (boardLists.ts `unlistedHelpers`). A helper's glance (`HelperGlance`) has its listed
+ *  status already. */
+export function atRest(s: Pick<Session, 'status'> & Partial<Pick<Session, 'aside' | 'reading' | 'waitingHelpers' | 'snoozedUntil'>>): boolean {
+  const status = listedStatus(s);
+  return status === 'idle' || status === 'stopped';
+}
+
 /** The folds for the sessions of one family Sessions lists (`members`: the session at its head,
  *  then the ones under it), each kind listed in full for one of them that has any, with how many
  *  of them would leave the list (`staysListed`); in a bot's family, the helpers of the bot and of
@@ -230,15 +239,17 @@ export function foldsOf(members: readonly (Pick<Session, 'key' | 'title'> & Part
   const bot = !!members[0]?.bot?.current;
   // In a bot's family, a helper with a row listed under it stays for that row (boardLists.ts
   // `botFamilyListed`), whatever its own fold: what's under it doesn't go by that. So does the one
-  // the panel shows, unless a search is on, which lists only what it found.
-  const holds = bot ? new Set([...holdersOf(members), ...(held && !searching ? [held] : [])]) : NO_KEYS;
+  // the panel shows, unless a search is on, which lists only what it found, or it's at rest, which
+  // its bot's rows no longer have to keep once its helpers aren't all listed (`atRest`).
+  const holds = bot ? holdersOf(members) : NO_KEYS;
+  const keeps = (g: KidCount['each'][number]) => holds.has(g.key ?? '') || (!searching && g.key === held && !atRest(g));
   const out: Fold[] = [];
   members.forEach((m, i) => {
     const bots = bot && (i === 0 || helpsAnAgent({ helper: m.helper ?? null }));
     for (const kind of ['helpers', 'runs', 'sides'] as const) {
       const c = counts[kind](m.key);
       if (!c || c.count === 0 || !shown.has(shownKeyOf(kind, m.key))) continue;
-      const away = c.each.filter((g) => !staysListed(kind, g, bots) && !(kind === 'helpers' && bots && holds.has(g.key ?? '')));
+      const away = c.each.filter((g) => !staysListed(kind, g, bots) && !(kind === 'helpers' && bots && keeps(g)));
       if (away.length === 0 && !searching) continue;
       out.push({ kind, key: m.key, title: m.title, hides: away.length, ...(kind === 'helpers' && { ...awayCounts(away, bots), ...(bots && { bot: true }) }) });
     }

@@ -776,6 +776,11 @@ describe('folding what’s listed in full under a session', () => {
     expect(opened('held')).toEqual([]);
     expect(opened(null)).toEqual([['boss', 1]]);
     expect(opened('held', true)).toEqual([['boss', 1]]);
+    // Nor one open at rest, which its bot's rows leave out once they don't list all its helpers.
+    for (const status of ['idle', 'stopped'] as const) {
+      const resting = { ...counts, helpers: (k: string) => (k === 'boss' ? { count: 1, each: [{ key: 'held', status }] } : undefined) };
+      expect(foldsOf([bot, held] as Parameters<typeof foldsOf>[0], new Set(['boss']), resting, false, 'held').map((f) => [f.key, f.hides])).toEqual([['boss', 1]]);
+    }
     // While a search lists them all, the way back says what it keeps.
     const wanted = { ...counts, helpers: (k: string) => (k === 'boss' ? count(0, 'needs') : undefined) };
     expect(foldsOf([bot], new Set(['boss']), wanted, true).map((f) => foldWords(f, true))).toEqual(['List only the helpers waiting on you']);

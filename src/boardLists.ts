@@ -4,7 +4,7 @@
 // React hook that wires them lives in useBoardLists.ts; these rules are pure functions with
 // tests (boardLists.test.ts).
 
-import { AGENT_BAY, botHelperListed, bySession, filterByAge, heldBack, helperAtWork, helpsAnAgent, homeOf, type HelperGlance, inboxCounts, keptCopy, listedStatus, listedUnder, prNeedsWork, runsShownKey, selfShownKey, sideTitle, snoozedApart, unattended, waitingSince, workingFor, worktreeName, type BoardRow, type Filter, type LaneCopies, type Placed } from './lanes';
+import { AGENT_BAY, atRest, botHelperListed, bySession, filterByAge, heldBack, helperAtWork, helpsAnAgent, homeOf, type HelperGlance, inboxCounts, keptCopy, listedStatus, listedUnder, prNeedsWork, runsShownKey, selfShownKey, sideTitle, snoozedApart, unattended, waitingSince, workingFor, worktreeName, type BoardRow, type Filter, type LaneCopies, type Placed } from './lanes';
 import type { Pins } from './pins';
 import type { RefKind } from './canvas/model';
 import type { BoardDoc } from './boards/model';
@@ -759,7 +759,7 @@ export function unlistedHelpers(all: readonly SessionItem[], listed: ReadonlySet
   return all.filter(({ session: s }) => {
     if (listed.has(s.key)) return false;
     if (s.headless) return listedAll(s, shown);
-    return !!s.helper?.parent && (!['idle', 'stopped'].includes(listedStatus(s)) || shown.has(s.helper.parent));
+    return !!s.helper?.parent && (!atRest(s) || shown.has(s.helper.parent));
   });
 }
 
