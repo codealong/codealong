@@ -310,6 +310,15 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`, o
   conversation's `executor_metadata`, the command line's and the app's alike: `antigravity/mod.rs`
   (`turn_model`, `TURN_MODEL`). Not in the steps. A conversation that went from
   `gemini-3.8-flash-high` to `-low` between turns had a row for each (2026-10-15).
+- The model a start with none named goes on (1.6.0, 2026-12-18): the one `/model` saved,
+  `settings.json`'s `model`, kept by its name in `agy models` (`"Gemini 4 Neon (XHigh)"`). Every
+  `agy` run but `agy acp` logs it as `selected model override to backend: label="…"`, print runs
+  too. `agy acp` starts each session on a default of its own whatever the settings say (its
+  worker's log: `Setting default model override: Gemini Neon (High)`, then `Advertising available
+  models to client: current=gemini-4-neon-high`). Routing holds a member that names no model to
+  the limits of the saved one (`Antigravity::default_model`, `antigravity/acp.rs`
+  `settings_model`): before, with no default known, it counted the Claude & GPT pool against a
+  Gemini start.
 - What each call used, for the token ledger: `antigravity/transcript.rs` (`token_files_for`, `token_use`,
   `token_model_for`). Since 2026-10-08 `agy` writes `input_tokens` (uncached: each step's
   `cache_read_tokens` equals the previous step's `input_tokens + cache_read_tokens`),

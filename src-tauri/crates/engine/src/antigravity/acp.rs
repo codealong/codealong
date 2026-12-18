@@ -96,6 +96,22 @@ pub(super) fn start_mode(home: &Path) -> Option<String> {
     (!mode.is_empty() && mode != "default").then_some(mode)
 }
 
+/// The model a start with none named goes on (`Antigravity::default_model`): the one `/model`
+/// saved in the command line's settings (`model`, by its name in `agy models`, "Gemini 4 Neon
+/// (XHigh)"), as `--model` takes it (`gemini-4-neon-xhigh`). Every `agy` run but `agy acp` goes
+/// on it, print runs too (their logs say `selected model override to backend: label="…"`).
+/// `agy acp` starts a session on a default of its own whatever they say (1.6.0, 2026-12-18:
+/// "Setting default model override: Gemini Neon (High)", `current=gemini-4-neon-high`, with
+/// XHigh in the settings). None when they name no model, or one `models` doesn't list, which
+/// is asked only when they name one.
+pub(super) fn settings_model(home: &Path, models: impl FnOnce() -> Vec<crate::start::ModelOption>) -> Option<String> {
+    let saved = settings(home)?.get("model")?.as_str()?.trim().to_string();
+    if saved.is_empty() {
+        return None;
+    }
+    models().into_iter().find(|m| m.label.trim().eq_ignore_ascii_case(&saved) || m.id.eq_ignore_ascii_case(&saved)).map(|m| m.id)
+}
+
 /// The model session `id` goes back on as Codealong picks it up again (`Acp::resumed_model`):
 /// `agy acp`'s `session/resume` puts a session on the default model and level whatever it ran
 /// on (1.5.30, 2026-12-13: a conversation that had run on `gemini-4-neon-xhigh` for five days
@@ -157,6 +173,7 @@ pub(super) fn starts_skipping_permissions(account: &AccountCfg) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::{Antigravity, APP_DIR, CLI_DIR};
+    use super::settings_model;
     use crate::harness::Acp;
 
     /// Each session's worker leaves a log beside the front's; those a week old go as `agy acp`
@@ -257,5 +274,34 @@ mod tests {
             assert_eq!(Antigravity.start_mode(&app_home).as_deref(), mode, "{saved}");
             assert_eq!(Antigravity.start_mode(&cli_home).as_deref(), mode, "{saved}");
         }
+    }
+
+    /// A start with no model named goes on the one `/model` saved, which the settings keep by its
+    /// name in `agy models`: the id `--model` takes is looked up there, whichever of the two
+    /// folders is the account's, and the list is asked for only when the settings name one.
+    #[test]
+    fn the_default_model_is_the_one_saved_in_the_settings_by_its_name() {
+        use crate::start::ModelOption;
+        let root = crate::fixtures::scratch("agy-default-model");
+        let app_home = root.join(APP_DIR);
+        let cli_home = root.join(CLI_DIR);
+        std::fs::create_dir_all(&app_home).unwrap();
+        std::fs::create_dir_all(&cli_home).unwrap();
+        let settings = cli_home.join("settings.json");
+        let listed = || vec![ModelOption::new("gemini-4-neon-high", "Gemini 4 Neon (High)"), ModelOption::new("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"), ModelOption::new("claude-opus-5-5-low", "Claude Opus 5.5 (Low)")];
+        let unasked = || -> Vec<ModelOption> { panic!("the models are asked for only when the settings name one") };
+        assert_eq!(settings_model(&app_home, unasked), None, "no settings");
+        for saved in [serde_json::json!({}), serde_json::json!({ "model": "" }), serde_json::json!({ "model": 4 })] {
+            std::fs::write(&settings, saved.to_string()).unwrap();
+            assert_eq!(settings_model(&app_home, unasked), None, "{saved}");
+        }
+        for (saved, model) in [("Gemini 4 Neon (XHigh)", Some("gemini-4-neon-xhigh")), (" claude opus 5.5 (low) ", Some("claude-opus-5-5-low")), ("gemini-4-neon-high", Some("gemini-4-neon-high")), ("Gemini 9 Argon (High)", None)] {
+            std::fs::write(&settings, serde_json::json!({ "model": saved, "toolPermission": "strict" }).to_string()).unwrap();
+            assert_eq!(settings_model(&app_home, listed).as_deref(), model, "{saved}");
+            assert_eq!(settings_model(&cli_home, listed).as_deref(), model, "{saved}");
+        }
+        // Before the list is read, which model it is isn't known.
+        std::fs::write(&settings, serde_json::json!({ "model": "Gemini 4 Neon (XHigh)" }).to_string()).unwrap();
+        assert_eq!(settings_model(&cli_home, Vec::new), None);
     }
 }
