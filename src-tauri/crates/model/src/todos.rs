@@ -114,7 +114,7 @@ pub struct PendingStart {
     pub at: i64,
 }
 
-/// A todo's primary session (see the top of the engine's todos.rs).
+/// A todo's primary session (see the top of this file).
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "TodoPrimary"))]
@@ -181,7 +181,7 @@ pub struct Todo {
     /// when it has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary: Option<Primary>,
-    /// When it was archived (see the top of the engine's todos.rs). Left out when it isn't, so a build from
+    /// When it was archived (see the top of this file). Left out when it isn't, so a build from
     /// before reads the file as it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archived_at: Option<i64>,
