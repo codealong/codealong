@@ -75,8 +75,10 @@ worktree it ran from, every workspace crate compiled from nothing. On 2026-12-17
 which compiled only the engine and the app again. Any release build of the workspace from another
 folder throws the cache away for the next relaunch too. The folder is a repository that reads this
 one's objects, not a worktree of it, and it's hidden, so Codealong's scan never shows it as a lane,
-and nobody works in it. The app built there names it as its checkout (`--snapshot --checkout`),
-which only `scripts/engine.sh` asks, of its own debug engine.
+and nobody works in it. A bare development binary finds its checkout through a note in Cargo's
+output folder (`crates/engine/build.rs`), and a preview finds its own from its location in
+`.preview/engine`. The bundle ships its own skill and plugin. Tests use the package directory
+Cargo gives them when they run, including when writing files back to the checkout.
 
 Builds go to `codealong-target` next to the main checkout, one directory shared by every
 checkout and worktree (`.cargo/config.toml`); `scripts/target-dir.sh` prints it and has
@@ -84,7 +86,10 @@ worktrees inside the checkout build there too. The workspace's own crates (`code
 `codealong-vt`) build to the same files from every checkout, which cargo would take for fresh by
 their times alone and link another checkout's copy; so `.cargo/config.toml` names the checkout
 (`CODEALONG_CHECKOUT`) and every workspace crate reads it, and cargo rebuilds them whenever
-another checkout built them last (lib.rs `CHECKOUT`). Installing [`sccache`](https://github.com/mozilla/sccache) (`brew install sccache`) and setting
+another checkout built them last (lib.rs `_CHECKOUT`). After Cargo releases its lock, a different
+build can replace the headless binary before `scripts/engine.sh` copies it. The script stamps
+the binary with the digest of its inputs and checks the copy with `--snapshot --checkout state`
+before keeping it. Installing [`sccache`](https://github.com/mozilla/sccache) (`brew install sccache`) and setting
 `rustc-wrapper = "sccache"` in `~/.cargo/config.toml` (not the repo's) caches compiled
 non-incremental dependency crates (registry/git rlibs, C/C++ and assembly; not incremental
 workspace crates, proc-macros, or build scripts such as `libghostty-vt-sys`'s Zig build) on disk

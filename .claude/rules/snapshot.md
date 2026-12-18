@@ -35,7 +35,8 @@ changed argument is written here in the same change.
 - `--snapshot [--table] [--no-github] [--usage]`: one pass over everything, printed as JSON, or
   as a table with `--table`. GitHub is asked unless `--no-github` says not to.
 - `--snapshot --bar [--no-github]`: the floating bar's feed.
-- `--snapshot --checkout`: the checkout the binary was built from.
+- `--snapshot --checkout [state]`: the development checkout when available. With `state`, the
+  source digest scripts/engine.sh gave this preview binary at build time, empty for other builds.
 - `--snapshot --improve`: where Improve Codealong starts (improve.rs), without the pictures.
 - `--snapshot --fixture [name | bar | accounts | found | setup | config | start-options | skills [folder…] | editor-icons | shell-commands | transcript <session key> [--before <cursor>] | pending <session key>]`:
   a made-up Mac's board in place of this one's (fixture.rs: three projects under `/Users/me`,

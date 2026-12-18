@@ -1,0 +1,64 @@
+// Run scripts/engine.sh against a tiny checkout. Cargo's stand-in leaves another build in
+// the shared folder on the first try, just as another checkout can after Cargo drops its lock.
+// @ts-expect-error no @types/node
+import { spawnSync } from 'node:child_process';
+// @ts-expect-error no @types/node
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+// @ts-expect-error no @types/node
+import { tmpdir } from 'node:os';
+// @ts-expect-error no @types/node
+import { dirname, join } from 'node:path';
+// @ts-expect-error no @types/node
+import { fileURLToPath } from 'node:url';
+import { expect, test } from 'vitest';
+
+test('the preview accepts only the engine built for these inputs, even after a successful cargo build', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'ca-engine-')));
+  try {
+    const file = (path: string, content: string) => {
+      const at = join(root, path);
+      mkdirSync(dirname(at), { recursive: true });
+      writeFileSync(at, content, { mode: 0o755 });
+    };
+    const script = fileURLToPath(new URL('../scripts/engine.sh', import.meta.url));
+    file('scripts/engine.sh', readFileSync(script, 'utf8'));
+    file('scripts/target-dir.sh', '#!/bin/sh\necho "$PWD/target"\n');
+    file('scripts/prune-target.sh', '#!/bin/sh\nexit 0\n');
+    file('scripts/ear.sh', '#!/bin/sh\nexit 1\n');
+    for (const p of ['Cargo.toml', 'Cargo.lock', 'tauri.conf.json', 'crates/engine/src/lib.rs', 'peer/src/lib.rs', 'vt/src/lib.rs']) file('src-tauri/' + p, 'one');
+    file('design/tokens.json', '{}');
+    file('.cargo/bin/cargo', `#!/bin/sh
+set -eu
+mkdir -p "$CARGO_TARGET_DIR"
+cd "$CARGO_TARGET_DIR"
+mkdir -p debug
+echo "$CODEALONG_PREVIEW_STATE" >> calls
+state="$CODEALONG_PREVIEW_STATE"
+if [ ! -f debug/codealong-engine ] || [ "$FOREIGN" = yes ]; then state=another; fi
+printf '#!/bin/sh\\n[ "$*" = "--snapshot --checkout state" ] || exit 1\\necho "%s"\\n' "$state" > debug/codealong-engine
+chmod +x debug/codealong-engine
+`);
+    const run = (foreign = 'no') => spawnSync('bash', ['scripts/engine.sh'], {
+      cwd: root, encoding: 'utf8',
+      // @ts-expect-error no @types/node
+      env: { HOME: root, PATH: process.env.PATH, FOREIGN: foreign },
+    });
+    const first = run();
+    expect(first.status, first.stderr).toBe(0);
+    const calls = () => readFileSync(join(root, 'target/calls'), 'utf8').trim().split('\n');
+    const state = () => readFileSync(join(root, '.preview/engine/state'), 'utf8').trim();
+    const before = state();
+    expect(before).toMatch(/^[0-9a-f]{64}$/);
+    expect(calls()).toEqual([before, before]);
+    expect(run().status).toBe(0);
+    expect(calls()).toHaveLength(2);
+    file('src-tauri/crates/engine/src/new.rs', 'two');
+    expect(run('yes').status).toBe(1);
+    expect(state()).toBe(before);
+    expect(readFileSync(first.stdout.trim(), 'utf8')).toContain(before);
+    expect(run().status).toBe(0);
+    expect(state()).not.toBe(before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

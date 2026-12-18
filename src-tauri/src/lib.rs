@@ -77,15 +77,9 @@ pub(crate) use app_commands::{blocking, APP_COMMANDS};
 use app_commands::{another_window_label, answer_from, find_moved_copy, is_conversation_window, link_qr_svg, project_window_label};
 use app_commands::MENU_LOOP;
 
-/// The checkout this engine was built from: `.cargo/config.toml` sets `CODEALONG_CHECKOUT` to
-/// the folder it's in. Every checkout builds into one shared directory, and the workspace's crates
-/// to the same files from each, which cargo would take for fresh by their times alone. Cargo also
-/// rebuilds a crate when an environment variable it read has changed, so reading this one here
-/// (and in codealong-peer and codealong-vt) rebuilds all three whenever another checkout built them
-/// last. It's `None`
-/// in a build that didn't go through that config. `--snapshot --checkout` prints it, which is how
-/// scripts/engine.sh knows whose binary it copied.
-pub use build_info::CHECKOUT;
+// Each workspace crate reads the checkout guard so Cargo can't link another worktree's
+// build from the shared target directory. The unused constant keeps the path out of the app.
+const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 
 /// What the windows that float are cut from beside each board: your other Macs' worktrees
 /// (shown.rs `Elsewhere`), and the sound that goes with the bar's feed (sounds.rs). A board and

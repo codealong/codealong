@@ -9,7 +9,7 @@ target-dir = "../codealong-target"
 # The checkout's own folder, wherever cargo runs in it: the engine, codealong-peer and
 # codealong-vt read it, so cargo rebuilds them when another checkout built them into the shared
 # directory last, rather than going by file times and linking that checkout's copy
-# (src-tauri/src/lib.rs, CHECKOUT).
+# (src-tauri/src/lib.rs, _CHECKOUT).
 [env]
 CODEALONG_CHECKOUT = { value = ".", relative = true }
 

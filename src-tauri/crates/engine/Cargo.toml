@@ -60,5 +60,9 @@ ts-rs = { version = "12.0.1", optional = true, features = ["serde-json-impl", "n
 url = "2"
 urlencoding = "2"
 
+[build-dependencies]
+dunce = "1"
+sha2 = "0.11"
+
 [dev-dependencies]
 codealong-sys = { path = "../sys", features = ["in-tests"] }
