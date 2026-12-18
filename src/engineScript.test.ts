@@ -34,8 +34,8 @@ set -eu
 mkdir -p "$CARGO_TARGET_DIR"
 cd "$CARGO_TARGET_DIR"
 mkdir -p debug
-echo "$CODEALONG_PREVIEW_STATE" >> calls
-state="$CODEALONG_PREVIEW_STATE"
+echo "\${CODEALONG_PREVIEW_STATE-plain}" >> calls
+state="\${CODEALONG_PREVIEW_STATE-}"
 if [ ! -f debug/codealong-engine ] || [ "$FOREIGN" = yes ]; then state=another; fi
 if [ "$FOREIGN" = edit ] && [ ! -f edited ]; then
   echo changed >> "$OLDPWD/crates/engine/src/lib.rs"
@@ -69,6 +69,22 @@ chmod +x debug/codealong-engine
     expect(retried).not.toBe(requested);
     expect(state()).toBe(retried);
     expect(state()).not.toBe(before);
+    // A plain build can win Cargo's lock as soon as the preview build returns.
+    // Put that whole build between Cargo and the first copy, with no timing bets.
+    file('.cargo/bin/cp', `#!/bin/sh
+set -eu
+if [ ! -e "$CARGO_TARGET_DIR/replaced" ]; then
+  touch "$CARGO_TARGET_DIR/replaced"
+  (cd src-tauri && cargo build -p codealong-engine --bin codealong-engine)
+fi
+exec /bin/cp "$@"
+`);
+    file('src-tauri/peer/src/lib.rs', 'next');
+    const raced = run();
+    expect(raced.status, raced.stderr).toBe(0);
+    expect(state()).not.toBe(retried);
+    expect(calls().slice(-3)).toEqual([state(), 'plain', state()]);
+    expect(readFileSync(raced.stdout.trim(), 'utf8')).toContain(state());
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
