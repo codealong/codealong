@@ -311,7 +311,10 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`, o
   (`turn_model`, `TURN_MODEL`). Not in the steps. A conversation that went from
   `gemini-3.8-flash-high` to `-low` between turns had a row for each (2026-10-15).
 - The model a start with none named goes on (1.6.0, 2026-12-18): the one `/model` saved,
-  `settings.json`'s `model`, kept by its name in `agy models` (`"Gemini 4 Neon (XHigh)"`). Every
+  `settings.json`'s `model`, kept by its name in `agy models` (`"Gemini 4 Neon (XHigh)"`), which
+  stays as it was saved when `agy` renames the model: 1.6.0 lists `gemini-4-neon-xhigh` as "Gemini
+  Neon (XHigh)" and takes the old name as an alias (`model alias "Gemini 4 Neon (XHigh)" resolved
+  to "Gemini Neon (XHigh)"`), so Codealong goes by the listed id the name's words make. Every
   `agy` run but `agy acp` logs it as `selected model override to backend: label="…"`, print runs
   too. `agy acp` starts each session on a default of its own whatever the settings say (its
   worker's log: `Setting default model override: Gemini Neon (High)`, then `Advertising available
