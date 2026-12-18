@@ -104,6 +104,6 @@ mod tests {
                 }
             }
         }
-        assert!(found.is_empty(), "internal crates must use APP_VERSION (or env!(\"CODEALONG_VERSION\")), not CARGO_PKG_VERSION: {found:?}");
+        assert!(found.is_empty(), "internal crates must use codealong-sys's APP_VERSION (tauri.conf.json's), not CARGO_PKG_VERSION: {found:?}");
     }
 }

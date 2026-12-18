@@ -246,7 +246,9 @@ const CLOUD_CODE: &str = "https://daily-cloudcode-pa.googleapis.com/v1internal";
 /// Google turns away a call whose User-Agent doesn't say Antigravity (403, "The caller does not
 /// have permission"), whatever its sign-in; one that names Codealong and says Antigravity is
 /// let through (2026-10-13).
-const TELEMETRY_AGENT: &str = concat!("User-Agent: codealong/", env!("CODEALONG_VERSION"), " (antigravity)");
+fn telemetry_agent() -> String {
+    format!("User-Agent: codealong/{} (antigravity)", crate::APP_VERSION)
+}
 
 /// The access token in the keychain's sign-in, which `agy` refreshes as it runs (Codealong
 /// never does, and never writes the item): go-keyring's `go-keyring-base64:` (or `-encoded:`,
@@ -260,7 +262,7 @@ pub(super) fn access_token() -> Option<Result<String, &'static str>> {
 }
 
 pub(super) fn cloud_code(token: &str, method: &str, body: &Value) -> Result<Value, String> {
-    let headers = [format!("Authorization: Bearer {token}"), TELEMETRY_AGENT.to_string()];
+    let headers = [format!("Authorization: Bearer {token}"), telemetry_agent()];
     let reply = crate::http::call("POST", &format!("{CLOUD_CODE}:{method}"), &headers, Some(body), Duration::from_secs(15))?;
     match reply.status {
         200..=299 => reply.json().ok_or_else(|| "unexpected response".to_string()),
@@ -314,6 +316,15 @@ mod tests {
     use super::*;
     use crate::harness::Adapter as _;
     use serde_json::json;
+
+    /// What Google let through (2026-10-13), with the app's version as tauri.conf.json gives it,
+    /// not this crate's own.
+    #[test]
+    fn telemetry_agent_names_the_apps_version() {
+        let conf: Value = serde_json::from_str(include_str!("../../../../tauri.conf.json")).unwrap();
+        let version = conf["version"].as_str().unwrap();
+        assert_eq!(telemetry_agent(), format!("User-Agent: codealong/{version} (antigravity)"));
+    }
 
     fn fake_jwt(payload: &Value) -> String {
         let head = data_encoding::BASE64URL_NOPAD.encode(br#"{"alg":"RS256"}"#);
