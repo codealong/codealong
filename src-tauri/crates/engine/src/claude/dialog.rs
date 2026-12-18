@@ -47,7 +47,7 @@ use codealong_peer::api::Choice;
 use serde_json::Value;
 
 use crate::harness::{Ctx, Pending, Question};
-use crate::launch::{Key, Press};
+use crate::launch::{indent, screen_lines, Key, Press};
 use crate::model::Session;
 
 use super::registry::{entry_of, registry_of, Entry, RegistryEntry, DIALOG_OPEN};
@@ -78,7 +78,7 @@ pub struct Dialog {
 /// The dialog at the foot of a terminal's text, when one is up there: the lines under the last
 /// rule drawn across the screen, the first of them its title.
 pub fn read(screen: &str) -> Option<Dialog> {
-    let lines = lines_of(screen);
+    let lines = screen_lines(screen);
     let rule = lines.iter().rposition(|l| is_rule(l))?;
     let rest = &lines[rule + 1..];
     let title = rest.iter().position(|l| !l.trim().is_empty())?;
@@ -89,29 +89,12 @@ pub fn read(screen: &str) -> Option<Dialog> {
 /// drawn under the title is another panel's top: the title is an old dialog's, in the scrollback
 /// above the one that's up.
 pub fn titled(screen: &str, title: &str) -> Option<Dialog> {
-    let lines = lines_of(screen);
+    let lines = screen_lines(screen);
     let at = lines.iter().rposition(|l| l.trim() == title)?;
     if lines[at + 1..].iter().any(|l| is_rule(l)) {
         return None;
     }
     under(title, &lines[at + 1..])
-}
-
-/// A screen's lines as a dialog is read from them: a box's left side (`│`) taken for a space, so
-/// columns still count from the screen's edge, and its right side and the spaces at the end left
-/// off.
-fn lines_of(screen: &str) -> Vec<String> {
-    screen
-        .lines()
-        .map(|l| {
-            let l = l.trim_end_matches(|c: char| c.is_whitespace() || c == '│');
-            if l.trim_start().starts_with('│') {
-                l.replacen('│', " ", 1)
-            } else {
-                l.to_string()
-            }
-        })
-        .collect()
 }
 
 /// A rule drawn across the screen above a panel: nothing but a line's characters.
@@ -124,11 +107,6 @@ fn is_rule(line: &str) -> bool {
 fn says_keys(line: &str) -> bool {
     let line = line.to_lowercase();
     line.contains("esc to ") || line.contains("enter to ")
-}
-
-/// How many characters start a line before its text.
-fn indent(line: &str) -> usize {
-    line.chars().take_while(|c| c.is_whitespace()).count()
 }
 
 /// The dialog titled `title`, from the lines under its title to the screen's foot: what it says,

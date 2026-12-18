@@ -21,6 +21,7 @@ use serde_json::{Map, Value};
 
 use crate::config::support_dir;
 use crate::store;
+use crate::util::base36;
 
 pub fn path() -> PathBuf {
     support_dir().join("boards.json")
@@ -563,20 +564,6 @@ fn new_id(now: i64) -> String {
     let mut b = [0u8; 4];
     crate::os::system::random_bytes(&mut b);
     format!("b-{}{}", base36(now as u64), base36(u32::from_le_bytes(b) as u64 % 36u64.pow(4)))
-}
-
-fn base36(mut n: u64) -> String {
-    const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-    let mut out = Vec::new();
-    loop {
-        out.push(DIGITS[(n % 36) as usize]);
-        n /= 36;
-        if n == 0 {
-            break;
-        }
-    }
-    out.reverse();
-    String::from_utf8(out).unwrap_or_default()
 }
 
 fn board_mut<'a>(file: &'a mut BoardsFile, id: &str) -> Result<&'a mut BoardDoc> {

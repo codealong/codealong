@@ -500,10 +500,6 @@ pub fn unescape_html(s: &str) -> String {
     s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
 }
 
-/// First non-empty line, whitespace collapsed, markdown links reduced to their text, cut to
-/// `max` characters with an ellipsis. A line that only opens or closes a block a directive wraps
-/// (`:::writing{variant="email" id="83147"}`, `:::`, as Codex wraps a piece of writing) isn't
-/// one: the window draws it as a card's edge, not as words.
 /// A number in base 36, for short ids.
 pub fn base36(mut n: u64) -> String {
     const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
@@ -519,6 +515,10 @@ pub fn base36(mut n: u64) -> String {
     String::from_utf8(s).unwrap_or_default()
 }
 
+/// First non-empty line, whitespace collapsed, markdown links reduced to their text, cut to
+/// `max` characters with an ellipsis. A line that only opens or closes a block a directive wraps
+/// (`:::writing{variant="email" id="83147"}`, `:::`, as Codex wraps a piece of writing) isn't
+/// one: the window draws it as a card's edge, not as words.
 pub fn one_line(s: &str, max: usize) -> String {
     let fence = |l: &str| l.strip_prefix(":::").is_some_and(|r| r.is_empty() || r.starts_with(|c: char| c.is_ascii_alphabetic()));
     let line = s.lines().map(str::trim).find(|l| !l.is_empty() && !fence(l)).unwrap_or("");
@@ -1049,6 +1049,15 @@ pub fn write_whole(file: &Path, text: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every id it makes counts from here: the engine's copies it replaced wrote the same digits.
+    #[test]
+    fn base36_counts_from_zero_to_the_largest_u64() {
+        assert_eq!(base36(0), "0");
+        assert_eq!(base36(35), "z");
+        assert_eq!(base36(36), "10");
+        assert_eq!(base36(u64::MAX), "3w5e11264sgsf");
+    }
 
     #[test]
     fn a_file_name_names_nothing_outside_its_folder() {

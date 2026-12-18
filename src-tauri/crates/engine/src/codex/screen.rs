@@ -40,7 +40,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Result};
 
 use crate::harness::{Answer, Pending};
-use crate::launch::{Key, Press};
+use crate::launch::{indent, screen_lines, Key, Press};
 use crate::model::{Session, Surface};
 use crate::util::one_line;
 
@@ -156,7 +156,7 @@ fn is_once_yes(choice: &str) -> bool {
 /// Parses a Codex TUI approval overlay at the foot of `screen`, or `None` if no approval prompt
 /// is active there.
 pub fn read(screen: &str) -> Option<Prompt> {
-    let lines = lines_of(screen);
+    let lines = screen_lines(screen);
     let mut end = lines.len();
     trim_blank(&lines, &mut end);
 
@@ -214,26 +214,6 @@ fn trim_blank(lines: &[String], end: &mut usize) {
     while *end > 0 && lines[*end - 1].trim().is_empty() {
         *end -= 1;
     }
-}
-
-/// Strips outer box borders (`│`) and trailing whitespace, keeping leading column alignment so
-/// wrapped choice labels can be recognized.
-fn lines_of(screen: &str) -> Vec<String> {
-    screen
-        .lines()
-        .map(|l| {
-            let l = l.trim_end_matches(|c: char| c.is_whitespace() || c == '│');
-            if l.trim_start().starts_with('│') {
-                l.replacen('│', " ", 1)
-            } else {
-                l.to_string()
-            }
-        })
-        .collect()
-}
-
-fn indent(line: &str) -> usize {
-    line.chars().take_while(|c| c.is_whitespace()).count()
 }
 
 fn is_key_hint(line: &str) -> bool {
