@@ -333,9 +333,7 @@ impl crate::harness::Adapter for Codex {
     /// Codex has no background of its own: Codealong runs the copy over the account's ACP
     /// adapter, which forks the thread through its app-server (`acp::fork`).
     fn fork_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
-        let (key, named) = crate::acp::fork(ctx.account, &s.id, cwd, prompt, None, name)?;
-        name_fork(ctx.account, &key, named, name);
-        Ok(Some(key))
+        crate::acp::fork(ctx.account, &s.id, cwd, prompt, None, name, |copy_id| name_fork(ctx.account, copy_id, name)).map(Some)
     }
 
     /// The copy goes through the turn before your prompt's, so through the last of its items the
@@ -343,9 +341,7 @@ impl crate::harness::Adapter for Codex {
     /// background fork. A prompt sent into a turn already running goes back to that turn's start.
     fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, cursor: u64, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
         let through = rollout::item_before_turn(&record(self, ctx, s)?, cursor)?.ok_or_else(|| crate::harness::nothing_before(Harness::Codex))?;
-        let (key, named) = crate::acp::fork(ctx.account, &s.id, cwd, prompt, Some(&through), name)?;
-        name_fork(ctx.account, &key, named, name);
-        Ok(Some(key))
+        crate::acp::fork(ctx.account, &s.id, cwd, prompt, Some(&through), name, |copy_id| name_fork(ctx.account, copy_id, name)).map(Some)
     }
 
     /// An ephemeral fork of the thread on an app-server of Codealong's own, as Codex's `/side`
@@ -1676,16 +1672,15 @@ fn fork_of(account: &crate::config::AccountCfg, id: &str) -> crate::harness::Typ
     crate::harness::Typed { input: format!("{} fork {id}\n", terminal_ui(account)), env: Vec::new(), key: None }
 }
 
-/// Names a Codex thread forked over ACP when `session/set_title` wasn't taken (e.g. an older
-/// `codex-acp` that drops the thread right after `session/fork`).
-fn name_fork(account: &crate::config::AccountCfg, key: &str, named: bool, name: Option<&str>) {
-    if named {
-        return;
-    }
-    let Some((title, id)) = name.map(str::trim).filter(|t| !t.is_empty()).zip(key.rsplit(':').next()) else {
-        return;
-    };
-    if let Err(e) = appserver::set_name(&account.home_path(), id, title) {
+/// Names a Codex thread forked over ACP before its first prompt when `session/set_title` wasn't
+/// taken (e.g. an older `codex-acp` that drops the thread right after `session/fork`).
+fn name_fork(account: &crate::config::AccountCfg, id: &str, name: Option<&str>) {
+    name_fork_with(id, name, |id, title| appserver::set_name(&account.home_path(), id, title));
+}
+
+fn name_fork_with(id: &str, name: Option<&str>, set: impl FnOnce(&str, &str) -> anyhow::Result<()>) {
+    let Some(title) = name.map(str::trim).filter(|t| !t.is_empty()) else { return };
+    if let Err(e) = set(id, title) {
         eprintln!("codealong: couldn't name forked Codex thread {id}: {e:#}");
     }
 }
@@ -2604,5 +2599,29 @@ mod tests {
         std::fs::remove_file(home.join("auth.json")).unwrap();
         assert!(reader.glance(accounts, &look).dirty);
         assert!(reader.usage(&account, now).unwrap().needs_sign_in);
+    }
+
+    #[test]
+    fn fork_fallback_names_codex_thread_via_appserver() {
+        let dir = crate::store::test_dir("codex-fork-fallback-name");
+        let heard = dir.join("heard");
+        let ok = r#"echo "{\"id\":$id,\"result\":{}}""#;
+        name_fork_with("thr-copy-1", Some("  Qdrant (fork)  "), |id, title| appserver::set_name_through(appserver::stand_in(&heard, ok), id, title));
+        let wrote = std::fs::read_to_string(&heard).unwrap();
+        assert!(wrote.contains(r#""method":"thread/name/set""#), "{wrote}");
+        assert!(wrote.contains(r#""threadId":"thr-copy-1""#) && wrote.contains(r#""name":"Qdrant (fork)""#), "{wrote}");
+
+        // Blank or None names skip calling app-server.
+        let mut called = false;
+        name_fork_with("thr-copy-1", Some("   "), |_, _| {
+            called = true;
+            Ok(())
+        });
+        name_fork_with("thr-copy-1", None, |_, _| {
+            called = true;
+            Ok(())
+        });
+        assert!(!called);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -994,11 +994,10 @@ fn rollback_adopt(key: &str, had_prior: bool, turn: Option<&Claim>, was: (i64, O
     keep
 }
 
-/// Forks session `id` into a new one Codealong runs (`session/fork`): a copy of its
-/// conversation that goes on in `cwd`, on `prompt` when there's one. Returns the copy's key and
-/// whether its agent took `name` as its title (`start_mode::entitle`). With `through`, the copy
-/// goes only as far as that message of the agent's, and everything after it is left out (`fork_point`).
-pub fn fork(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, through: Option<&str>, name: Option<&str>) -> Result<(String, bool)> {
+/// Forks session `id` into a new one Codealong runs (`session/fork`), on `prompt` when non-empty.
+/// With `through`, leaves out everything after that message (`fork_point`). When `name` is set and
+/// the agent lacks or refuses `session/set_title`, `on_unnamed` runs with the copy's ID before `send`.
+pub fn fork(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, through: Option<&str>, name: Option<&str>, on_unnamed: impl FnOnce(&str)) -> Result<String> {
     in_app()?;
     let harness = Harness::from_config(&a.harness);
     let ag = agent(a)?;
@@ -1021,7 +1020,7 @@ pub fn fork(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, through: Option<
             return Err(e);
         }
     };
-    let named = start_mode::entitle(&ag, &copy, name);
+    if name.is_some_and(|n| !n.trim().is_empty()) && !start_mode::entitle(&ag, &copy, name) { on_unnamed(&copy); }
     let (key, cwd_s) = (key_of(harness, &a.name, &copy), cwd.to_string_lossy().into_owned());
     remember(Remembered::new(harness, a.name.clone(), copy.clone(), cwd_s.clone()));
     // codex-acp lets go of the thread once it's copied (1.13.1), so the first prompt picks it up
@@ -1036,7 +1035,7 @@ pub fn fork(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, through: Option<
         retire_if_stale(&a.name);
     }
     notify(Change::Board);
-    Ok((key, named))
+    Ok(key)
 }
 
 /// The `_meta` that has a `session/fork` copy only as far as `message`. ACP has no word for where
@@ -3894,7 +3893,7 @@ done"#
         let a = cfg.accounts.iter().find(|x| x.name == account).expect("an account by that name").clone();
         init(|_| {});
         let through = std::env::var("CODEALONG_TEST_ACP_THROUGH").ok();
-        let (copy, _) = fork(&a, id, Path::new(&dir), "Which word did I ask you to remember? Answer with the word alone, in lowercase.", through.as_deref(), None).unwrap();
+        let copy = fork(&a, id, Path::new(&dir), "Which word did I ask you to remember? Answer with the word alone, in lowercase.", through.as_deref(), None, |_| {}).unwrap();
         println!("{copy}");
         wait_until("the copy's turn to end", 240, || !state().sessions[&copy].running);
         assert!(state().sessions[&copy].error.is_none(), "{:?}", state().sessions[&copy].error);
@@ -7280,33 +7279,43 @@ done
     }
 
     /// A forked ACP session is titled via `session/set_title` right after `session/fork` when its
-    /// agent advertises `title` capability, returning `named = true` only when accepted so callers
-    /// know whether to fall back to harness-level renaming.
+    /// agent advertises `title` capability. When `name` is set and `session/set_title` is
+    /// unavailable or refused, `on_unnamed` runs with the copy's ID before `session/prompt` is sent.
     #[test]
     fn a_forked_session_is_titled_when_its_agent_takes_titles() {
         init(|_| {});
         let ok = r#"echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}""#;
         let refused = r#"echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"Session not found\"}}""#;
-        let with_title = json!({ "sessionCapabilities": { "fork": {}, "title": {} } });
+        let with_title = json!({ "loadSession": true, "sessionCapabilities": { "fork": {}, "title": {} } });
         let fork_only = json!({ "sessionCapabilities": { "fork": {} } });
-        for (label, caps, answer, name, named) in [
-            ("taken", &with_title, ok, Some("Qdrant (fork)"), true),
-            ("refused", &with_title, refused, Some("Qdrant (fork)"), false),
-            ("untitled", &fork_only, ok, Some("Qdrant (fork)"), false),
-            ("unnamed", &with_title, ok, None, false),
+        for (label, caps, answer, name, prompt, expect_fallback) in [
+            ("taken", &with_title, ok, Some("Qdrant (fork)"), "", false),
+            ("refused", &with_title, refused, Some("Qdrant (fork)"), "Go on", true),
+            ("untitled", &fork_only, ok, Some("Qdrant (fork)"), "", true),
+            ("unnamed", &with_title, ok, None, "", false),
         ] {
             let dir = store::test_dir(&format!("acp-fork-title-{label}"));
             let script = format!(
-                r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/fork"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"sessionId\":\"s-fork\"}}}}";; *'"method":"session/set_title"'*) {answer};; esac; done"#
+                r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/fork"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"sessionId\":\"s-fork\"}}}}";; *'"method":"session/set_title"'*) {answer};; *'"method":"session/load"'*|*'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}";; *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#
             );
             let account = format!("test-fork-title-{label}");
             stand_in(&account, &script, &dir);
             *state().agents[&account].caps.lock().unwrap() = caps.clone();
             let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "codex", "home": dir.to_string_lossy() })).unwrap();
 
-            let (key, took) = fork(&a, "s-orig", &dir, "", None, name).unwrap();
+            let mut fallback_id = None;
+            let mut prompt_already_sent = false;
+            let key = fork(&a, "s-orig", &dir, prompt, None, name, |cid| {
+                fallback_id = Some(cid.to_string());
+                prompt_already_sent = heard(&dir).iter().any(|l| l.contains(r#""method":"session/prompt""#));
+            })
+            .unwrap();
             assert_eq!(key, format!("codex:{account}:s-fork"), "{label}");
-            assert_eq!(took, named, "{label}");
+            assert_eq!(fallback_id.as_deref(), expect_fallback.then_some("s-fork"), "{label}");
+            assert!(!prompt_already_sent, "{label}: fallback must run before session/prompt is sent");
+            if !prompt.is_empty() {
+                wait_until("its turn to end", 10, || state().sessions.get(&key).is_some_and(|h| !h.running));
+            }
             let lines = heard(&dir);
             let set_title = lines.iter().find(|l| l.contains(r#""method":"session/set_title""#));
             match set_title {

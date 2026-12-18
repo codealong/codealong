@@ -446,6 +446,11 @@ pub fn set_name(codex_home: &Path, thread_id: &str, name: &str) -> Result<()> {
     call(codex_home, "thread/name/set", json!({ "threadId": thread_id, "name": name })).map(|_| ())
 }
 
+#[cfg(test)]
+pub(super) fn set_name_through(cmd: Command, thread_id: &str, name: &str) -> Result<()> {
+    serve(cmd, |s| s.request("thread/name/set", json!({ "threadId": thread_id, "name": name })).map(|_| ()))
+}
+
 /// A stand-in for the app-server: keeps each line it's written in the file named by its first
 /// argument, and answers every request as `answer` has it (`$id` is the request's, `$line` the
 /// request).
