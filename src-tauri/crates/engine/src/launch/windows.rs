@@ -23,7 +23,7 @@ fn wt() -> Option<PathBuf> {
 
 /// Git Bash's bash (`procs::git_bash`), or in a test the one it stages.
 fn bash() -> Option<PathBuf> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(staged) = super::stage::on_path("bash") {
         return staged;
     }

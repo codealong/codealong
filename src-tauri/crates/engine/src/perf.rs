@@ -567,7 +567,7 @@ fn clock() -> String {
 }
 
 /// The local date and time, for other logs.
-pub(crate) fn stamp() -> String {
+pub fn stamp() -> String {
     format!("{} {}", date(), clock())
 }
 
@@ -847,7 +847,7 @@ Total number in stack (recursive counted multiple, when >=5):
         let mut counters = Counters::default();
         let mut board = Board::default();
         let _ = counters.publish_line(&board, Duration::ZERO, Duration::ZERO, Duration::ZERO, None, 0);
-        board.bots.push(crate::bots::Item::default());
+        board.bots.push(codealong_model::bots::Item::default());
         let line = counters.publish_line(&board, Duration::ZERO, Duration::ZERO, Duration::ZERO, Some(Duration::from_millis(10)), 0);
         assert!(line.contains("0 of 0 prs, bots;"), "{line}");
         let unchanged = counters.publish_line(&board, Duration::ZERO, Duration::ZERO, Duration::ZERO, Some(Duration::from_millis(10)), 0);

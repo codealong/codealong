@@ -436,7 +436,7 @@ pub(super) const FIND_WAIT: Duration = Duration::from_secs(15);
 /// an awake Ghostty answered within a second or two (macOS 26.6, Ghostty 1.3.1, a load average
 /// near 100, 2026-10-12).
 fn naps() -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(naps) = super::stage::ghostty_naps() {
         return naps;
     }

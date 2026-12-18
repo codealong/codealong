@@ -771,6 +771,30 @@ mod tests {
         assert_eq!(profile_phrase("Personal", Some(&all)), "Aside's Personal profile");
     }
 
+    /// A page opens in a Chrome or Aside profile through macOS's `open`, with the browser's own
+    /// arguments, and a failure says where it was going.
+    #[test]
+    fn a_page_opens_in_a_chrome_or_aside_profile_through_macos_open() {
+        use crate::launch::stage::{play, Sent, Setup};
+        let ok = |_: &Sent| Ok(String::new());
+        let no = |s: &Sent| if s.what == "/usr/bin/open" { Err("/usr/bin/open no such app".to_string()) } else { Ok(String::new()) };
+        let profile = Profile { id: "Work".into(), name: "Work".into(), dir: "Profile 12".into(), email: None, browser: Browser::Chrome };
+        let aside_profile = Profile { id: "aside:Work".into(), name: "Work".into(), dir: "Default".into(), email: None, browser: Browser::Aside };
+        let other = profile.clone();
+        let p = play(Setup::default(), ok, move || (open("http://localhost:3000", &profile), open("http://localhost:3000", &aside_profile)));
+        p.got.0.unwrap();
+        p.got.1.unwrap();
+        assert_eq!(
+            p.log,
+            [
+                r#"/usr/bin/open ["-n", "-b", "com.google.Chrome", "--args", "--profile-directory=Profile 12", "http://localhost:3000"] (10s)"#,
+                r#"/usr/bin/open ["-n", "-b", "at.studio.AsideBrowser", "--args", "--profile-directory=Default", "http://localhost:3000"] (10s)"#,
+            ]
+        );
+        let p = play(Setup::default(), no, move || open("http://localhost:3000", &other));
+        assert_eq!(p.got.unwrap_err().to_string(), "Couldn't open http://localhost:3000 in Chrome's Work profile: /usr/bin/open no such app");
+    }
+
     #[test]
     fn linux_refuses_aside_browser_instead_of_running_the_aside_cli() {
         let aside_profile = Profile { id: "aside:Work".into(), name: "Work".into(), dir: "Default".into(), email: None, browser: Browser::Aside };

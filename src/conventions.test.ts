@@ -1232,6 +1232,23 @@ describe('the engine', { timeout: 300_000 }, () => {
     const allowed: Record<string, number> = {};
     expect(drift(found, allowed, 'A module bound for codealong-core names only what’s below it or bound there too: take its data down into codealong-model, move code that needs the engine up out of it, or have the engine hand it a function.')).toEqual([]);
   });
+
+  it('keeps launch’s stage, and the hooks that ask it, there for every crate’s tests', () => {
+    // The tests of a crate above launch's (the engine's, once launch is codealong-core's) start
+    // terminals through it on its stage (launch/stage.rs), which answers for the Mac. `cfg(test)`
+    // is only for the tests of launch's own crate: a hook gated on it alone would be gone from
+    // theirs, and a test there would run the program it meant to answer for (hang up a made-up
+    // pid, say). So each is gated on `in-tests` too, which those crates' tests turn on.
+    const found: Record<string, number> = {};
+    for (const [path, text] of Object.entries(rust)) {
+      const file = named(path);
+      if (!/^src-tauri\/crates\/\w+\/src\/launch(?:\.rs$|\/)/.test(file)) continue;
+      const lines = text.split('\n');
+      const hooks = lines.filter((line, i) => line.trim() === '#[cfg(test)]' && /\bstage\b/.test(lines[i + 1] ?? '')).length;
+      if (hooks) found[file] = hooks;
+    }
+    expect(found, 'Gate it #[cfg(any(test, feature = "in-tests"))], as the others are.').toEqual({});
+  });
 });
 
 describe('no source file outgrows what one reading can hold', { timeout: 300_000 }, () => {
