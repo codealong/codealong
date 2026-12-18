@@ -51,6 +51,15 @@ pub trait Acp: Sync {
         None
     }
 
+    /// The model, as `--model` takes it, that a new session Codealong runs goes on when none is
+    /// asked for (acp.rs `start`), where the adapter starts every session on a default of its own
+    /// whatever the account's settings start the terminal UI on: that one (`Adapter::default_model`),
+    /// so Default means the same model in both places. None leaves it on what the agent starts it
+    /// on, as claude-agent-acp and codex-acp start on the settings' own.
+    fn start_model(&self, _account: &AccountCfg) -> Option<String> {
+        None
+    }
+
     /// The model, as `--model` takes it, that session `id` is put back on as it's picked up
     /// again without one asked for (`acp/start_mode.rs` `picked_up`), where the adapter's
     /// pick-up puts every session on its own default whatever the session ran on: the one the

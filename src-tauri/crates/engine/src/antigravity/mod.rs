@@ -1729,6 +1729,10 @@ impl crate::harness::Acp for Antigravity {
         acp::start_mode(home)
     }
 
+    fn start_model(&self, account: &AccountCfg) -> Option<String> {
+        crate::harness::Adapter::default_model(self, account)
+    }
+
     fn resumed_model(&self, home: &Path, id: &str) -> Option<String> {
         acp::resumed_model(home, id)
     }

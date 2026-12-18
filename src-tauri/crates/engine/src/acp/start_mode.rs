@@ -4,10 +4,11 @@
 //! agent starts every session in a default of its own whatever the account's settings start its
 //! terminal UI in (`Acp::start_mode`: Antigravity's `agentMode`, which `agy acp`'s
 //! `session/new` passes over and `session/resume` puts back to `default`), and the model, where
-//! its agent picks every session up on a default of its own whatever it ran on
-//! (`Acp::resumed_model`: Antigravity's level, which `agy acp`'s `session/resume` puts back to
-//! its default). And the title a new session goes by from its start, where its agent takes one
-//! (`entitle`).
+//! its agent starts every session on a default of its own whatever the settings start the terminal
+//! UI on (`Acp::start_model`: Antigravity's saved `/model`) or picks every session up on one
+//! whatever it ran on (`Acp::resumed_model`: Antigravity's level, which `agy acp`'s
+//! `session/resume` puts back to its default). And the title a new session goes by from its start,
+//! where its agent takes one (`entitle`).
 
 use std::sync::Arc;
 
@@ -121,6 +122,16 @@ pub(super) fn picked_up(ag: &Agent, key: &str, id: &str, answer: Value, gate: &S
         o.insert("configOptions".into(), options);
     }
     Ok((answer, mode_seq))
+}
+
+/// The model a new session of `a`'s starts on: `asked`, else the one its account's settings
+/// start the terminal UI on, where its harness's agent starts every session on a default of its
+/// own (`Acp::start_model`: Antigravity's saved `/model`, which `agy acp` passes over).
+pub(super) fn start_model(a: &crate::config::AccountCfg, asked: Option<&str>) -> Option<String> {
+    match asked {
+        Some(m) => Some(m.to_string()),
+        None => super::slot::above().acp(Harness::from_config(&a.harness))?.start_model(a),
+    }
 }
 
 /// The model `ag` puts session `id` back on as it picks it up with none asked for, where its

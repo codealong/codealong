@@ -826,6 +826,8 @@ fn start_inner_with_timeout(
 ) -> Result<(String, bool)> {
     in_app()?;
     let harness = Harness::from_config(&a.harness);
+    let own = start_mode::start_model(a, model);
+    let model = own.as_deref();
     let ag = agent(a)?;
     let cwd_s = cwd.to_string_lossy().into_owned();
     let (id, r) = match request_new_session_with(&ag, &a.name, cwd, tools, reply_timeout) {
@@ -3754,6 +3756,27 @@ done"#
         handover::clear_active_idle_dispatch(key);
         remember::clear_unflushed_queue(key);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// What a stand-in agent hears as a session of `a`'s starts with `model` asked for and no
+    /// prompt, for a harness's own test of what its sessions start on (`Acp::start_model`). It
+    /// answers `session/new` with `options` and each `session/set_config_option` with `after`.
+    /// `dir`, which it keeps what it hears in, is gone after.
+    pub(crate) fn heard_as_it_starts(a: &AccountCfg, model: Option<&str>, options: &Value, after: &Value, dir: &Path) -> Vec<String> {
+        init(|_| {});
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("options"), options.to_string()).unwrap();
+        std::fs::write(dir.join("after"), after.to_string()).unwrap();
+        let script = format!(
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/new"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"sessionId\":\"s-start\",\"configOptions\":$(cat '{}')}}}}";; *'"method":"session/set_config_option"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":$(cat '{}')}}}}";; esac; done"#,
+            dir.join("options").display(),
+            dir.join("after").display(),
+        );
+        stand_in(&a.name, &script, dir);
+        let key = start_inner(a, dir, "", model, None, None, Some(dir.join("hosted.json"))).unwrap();
+        let said = heard(dir);
+        cleanup_session(&a.name, &key, dir);
+        said
     }
 
     /// A stand-in adapter, made `account`'s process: `script` runs in sh with the file to keep

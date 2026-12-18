@@ -304,4 +304,44 @@ mod tests {
         std::fs::write(&settings, serde_json::json!({ "model": "Gemini 4 Neon (XHigh)" }).to_string()).unwrap();
         assert_eq!(settings_model(&cli_home, Vec::new), None);
     }
+
+    /// `agy acp` starts every session on a default of its own (Gemini 4 Neon at high, say), whatever
+    /// `/model` saved for the terminal UI. A session Codealong starts with no model asked for goes
+    /// on the saved one, so Default is one model in both places; with none saved it's left as its
+    /// agent starts it, and a model asked for is the one it goes on.
+    #[test]
+    fn a_hosted_session_with_no_model_asked_for_starts_on_the_saved_one() {
+        use crate::start::ModelOption;
+        use serde_json::json;
+        let root = crate::fixtures::scratch("agy-acp-start-model");
+        let app_home = root.join(APP_DIR);
+        let cli_home = root.join(CLI_DIR);
+        std::fs::create_dir_all(&app_home).unwrap();
+        std::fs::create_dir_all(&cli_home).unwrap();
+        let settings = cli_home.join("settings.json");
+        super::super::tui::list_models_in_tests(vec![ModelOption::new("gemini-4-neon-high", "Gemini 4 Neon (High)"), ModelOption::new("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)")]);
+        let a: crate::config::AccountCfg = serde_json::from_value(json!({ "name": "test-ag-start-model", "harness": "antigravity", "home": app_home.to_string_lossy() })).unwrap();
+        let on = |level: &str| {
+            json!([
+                { "id": "model", "category": "model", "currentValue": "gemini-4-neon", "options": [{ "value": "gemini-4-neon" }] },
+                { "id": "thought_level", "category": "thought_level", "currentValue": level, "options": [{ "value": "high" }, { "value": "xhigh" }] },
+            ])
+        };
+        let sets = |model: Option<&str>, after: &str, dir: &str| -> Vec<String> {
+            let heard = crate::acp::tests::heard_as_it_starts(&a, model, &on("high"), &on(after), &root.join(dir));
+            heard.into_iter().filter(|l| l.contains(r#""method":"session/set_config_option""#)).collect()
+        };
+
+        std::fs::write(&settings, json!({ "toolPermission": "strict" }).to_string()).unwrap();
+        assert_eq!(sets(None, "high", "none-saved"), Vec::<String>::new(), "none saved: its agent's own");
+
+        std::fs::write(&settings, json!({ "model": "Gemini 4 Neon (XHigh)" }).to_string()).unwrap();
+        let saved = sets(None, "xhigh", "saved");
+        assert_eq!(saved.len(), 1, "{saved:?}");
+        assert!(saved[0].contains(r#""configId":"thought_level""#) && saved[0].contains(r#""value":"xhigh""#), "{saved:?}");
+
+        let asked = sets(Some("gemini-4-neon-high"), "high", "asked");
+        assert!(asked.iter().all(|l| !l.contains(r#""value":"xhigh""#)) && asked.iter().any(|l| l.contains(r#""value":"high""#)), "the one asked for, not the saved one: {asked:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

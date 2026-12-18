@@ -315,8 +315,10 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`, o
   `agy` run but `agy acp` logs it as `selected model override to backend: label="…"`, print runs
   too. `agy acp` starts each session on a default of its own whatever the settings say (its
   worker's log: `Setting default model override: Gemini Neon (High)`, then `Advertising available
-  models to client: current=gemini-4-neon-high`). Routing holds a member that names no model to
-  the limits of the saved one (`Antigravity::default_model`, `antigravity/acp.rs`
+  models to client: current=gemini-4-neon-high`), so Codealong puts a session it starts with no
+  model asked for on the saved one (`Acp::start_model`, `acp/start_mode.rs` `start_model`), and
+  Default means one model in both places (asked 2026-12-18). Routing holds a member that names no
+  model to the limits of the saved one (`Antigravity::default_model`, `antigravity/acp.rs`
   `settings_model`): before, with no default known, it counted the Claude & GPT pool against a
   Gemini start.
 - What each call used, for the token ledger: `antigravity/transcript.rs` (`token_files_for`, `token_use`,
