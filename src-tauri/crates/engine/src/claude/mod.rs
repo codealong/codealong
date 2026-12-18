@@ -565,8 +565,8 @@ impl crate::harness::Adapter for ClaudeCode {
         Some("CLAUDE_CODE_SESSION_ID")
     }
 
-    fn fork(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<crate::harness::Typed> {
-        let mut typed = fork_as(ctx.account, &shell_word(&resume_from(ctx.account, s)), &crate::start::new_session_id(), "", None, None, None);
+    fn fork(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, name: Option<&str>) -> anyhow::Result<crate::harness::Typed> {
+        let mut typed = fork_as(ctx.account, &shell_word(&resume_from(ctx.account, s)), &crate::start::new_session_id(), "", name, None, None);
         if moved_across_accounts(ctx.account, s, home_of_account) {
             typed.env.push(disable_account_dialog_env());
         }
@@ -575,8 +575,8 @@ impl crate::harness::Adapter for ClaudeCode {
 
     /// A background job under the account's service, whichever way the session runs: Claude
     /// Code copies the conversation from its transcript (`fork_command`).
-    fn fork_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, prompt: &str) -> anyhow::Result<Option<String>> {
-        let mut command = fork_command(ctx.account, &shell_word(&resume_from(ctx.account, s)), prompt, None, None, None);
+    fn fork_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
+        let mut command = fork_command(ctx.account, &shell_word(&resume_from(ctx.account, s)), prompt, name, None, None);
         let moved = moved_across_accounts(ctx.account, s, home_of_account);
         if moved {
             command = with_bg_account_dialog_disabled(ctx.account, command);
@@ -600,20 +600,31 @@ impl crate::harness::Adapter for ClaudeCode {
     /// A point the adapter doesn't find is refused before anything is copied, and said in words
     /// of what it was: a cut anywhere else would leave out what came between, a call's result or
     /// a prompt of yours, with nothing to say so.
-    fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, cursor: u64, prompt: &str) -> anyhow::Result<Option<String>> {
+    fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, cursor: u64, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
         let path = record(self, ctx, s)?;
         let through = conversation::fork_point_before(&path, cursor)?.ok_or_else(|| crate::harness::nothing_before(Harness::Claude))?;
         let cwd = transcript_cwd(&path).map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(|| cwd.to_path_buf());
         let id = path.file_stem().and_then(|n| n.to_str()).unwrap_or(&s.id);
-        match crate::acp::fork(ctx.account, id, &cwd, &conversation::resent(&path, cursor, prompt), Some(&through)) {
+        let (key, named) = match crate::acp::fork(ctx.account, id, &cwd, &conversation::resent(&path, cursor, prompt), Some(&through), name) {
             // claude-agent-acp 0.81.2 answers "Invalid params: Fork point message <id> was not
             // found in session <id>" (checked 2026-10-20).
             Err(e) if e.to_string().contains(&format!("{through} was not found")) => Err(anyhow::anyhow!(
                 "Claude Code can't go back to just before that message: what comes before it isn't in the conversation as the session has it now. It's on a part the session went back from, or comes after a message sent while the agent worked that it hasn't answered yet. Edit another message instead."
             )),
             got => got,
+        }?;
+        // claude-agent-acp doesn't offer session/set_title, so stamp custom-title onto the
+        // forked transcript it wrote beside `path`.
+        if !named {
+            if let Some(title) = name.map(str::trim).filter(|t| !t.is_empty()) {
+                if let Some(copy_path) = path.parent().and_then(|dir| key.rsplit(':').next().map(|cid| dir.join(format!("{cid}.jsonl")))).filter(|p| p.is_file()) {
+                    if let Err(e) = name_transcript(&copy_path, title) {
+                        eprintln!("codealong: couldn't name forked transcript {}: {e:#}", copy_path.display());
+                    }
+                }
+            }
         }
-        .map(Some)
+        Ok(Some(key))
     }
 
     /// `--resume` takes a transcript's path as well as a session's ID (2.1.287), from any
@@ -2902,5 +2913,50 @@ done
         crate::procs::stand_in::set(None);
         assert_eq!(win_missing.state, ChromeState::NeedsSetup);
         assert_eq!(win_missing.label, "Native host missing");
+    }
+
+    /// A background fork started with `--name` (`nameSource: "user"`) hasn't written its own
+    /// transcript yet until its first prompt, so it borrows the parent transcript. Its own user
+    /// name must win over the parent's `custom-title` / `agent-name` right away, while a job
+    /// with only a derived name keeps inheriting the parent's title.
+    #[test]
+    fn forked_job_with_own_name_keeps_it_while_borrowing_parent_transcript() {
+        let acct = AccountCfg { name: "claude-work".into(), harness: "claude".into(), home: "~/.claude-work".into(), command: Some("claude-work".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let parent_tr = TranscriptInfo {
+            session_id: "parent-1111".into(),
+            cwd: "/r/app".into(),
+            title: Some("Qdrant image 1.20.4 on Debian".into()),
+            agent_name: Some("Qdrant image 1.20.4 on Debian".into()),
+            first_prompt: Some("Upgrade Qdrant".into()),
+            last_ts: 1_790_200_000_000,
+            ..Default::default()
+        };
+        let mut fork_reg = RegistryEntry {
+            pid: 1,
+            session_id: "fork-2222".into(),
+            cwd: "/r/app".into(),
+            status: "idle".into(),
+            kind: Some("bg".into()),
+            job_id: Some("fork2222".into()),
+            entrypoint: Some("cli".into()),
+            name: Some("Qdrant image 1.20.4 on Debian (fork)".into()),
+            name_source: Some("user".into()),
+            resumes: Some("parent-1111".into()),
+            started_at: Some(1_790_200_000_000),
+            status_updated_at: Some(1_790_200_000_000),
+            ..Default::default()
+        };
+        let borrowed = reader::borrowed_transcript_info(&parent_tr, Some(&fork_reg)).expect("clears parent title");
+        assert_eq!(borrowed.title, None);
+        assert_eq!(borrowed.agent_name, None);
+        let s = session::claude_session(&acct, Some(&fork_reg), Some(&borrowed), 0, 1_790_200_000_000, &session::Quiet::default()).unwrap();
+        assert_eq!(s.title, "Qdrant image 1.20.4 on Debian (fork)");
+
+        // Without a user/peer name, the borrowed parent title stays intact.
+        fork_reg.name = Some("derived-slug".into());
+        fork_reg.name_source = Some("derived".into());
+        assert!(reader::borrowed_transcript_info(&parent_tr, Some(&fork_reg)).is_none());
+        let inherited = session::claude_session(&acct, Some(&fork_reg), Some(&parent_tr), 0, 1_790_200_000_000, &session::Quiet::default()).unwrap();
+        assert_eq!(inherited.title, "Qdrant image 1.20.4 on Debian");
     }
 }

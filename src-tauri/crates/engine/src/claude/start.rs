@@ -771,7 +771,9 @@ mod tests {
         let (_, plain_resume_env) = super::super::ClaudeCode.resume(&a, &plain, &ask).unwrap();
         assert!(!plain_resume_env.iter().any(|(k, _)| k == DISABLE_ACCOUNT_DIALOG_VAR));
         assert!(super::super::ClaudeCode.resume_env(&a, &plain).is_empty());
-        assert!(!super::super::ClaudeCode.fork(&ctx, &plain).unwrap().env.iter().any(|(k, _)| k == DISABLE_ACCOUNT_DIALOG_VAR));
+        assert!(!super::super::ClaudeCode.fork(&ctx, &plain, None).unwrap().env.iter().any(|(k, _)| k == DISABLE_ACCOUNT_DIALOG_VAR));
+        let named_fork = super::super::ClaudeCode.fork(&ctx, &plain, Some("Qdrant image 1.20.4 on Debian (fork)")).unwrap();
+        assert!(named_fork.input.contains("--name 'Qdrant image 1.20.4 on Debian (fork)'"), "{}", named_fork.input);
         assert!(!super::super::ClaudeCode.move_folder(&ctx, &plain, None, "moved").unwrap().env.iter().any(|(k, _)| k == DISABLE_ACCOUNT_DIALOG_VAR));
 
         // A session moved from claude-work gets CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 on resume,
@@ -783,7 +785,7 @@ mod tests {
         let (_, moved_resume_env) = super::super::ClaudeCode.resume(&a, &moved, &ask).unwrap();
         assert!(moved_resume_env.contains(&disable_account_dialog_env()));
         assert_eq!(super::super::ClaudeCode.resume_env(&a, &moved), vec![disable_account_dialog_env()]);
-        assert!(super::super::ClaudeCode.fork(&ctx, &moved).unwrap().env.contains(&disable_account_dialog_env()));
+        assert!(super::super::ClaudeCode.fork(&ctx, &moved, None).unwrap().env.contains(&disable_account_dialog_env()));
         assert!(super::super::ClaudeCode.move_folder(&ctx, &moved, None, "moved").unwrap().env.contains(&disable_account_dialog_env()));
     }
 

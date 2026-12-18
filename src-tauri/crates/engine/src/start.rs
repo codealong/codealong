@@ -1624,8 +1624,9 @@ fn to_fork<'a>(board: &'a Board, cfg: &'a Config, key: &str) -> Result<(&'a crat
 /// what the session had written, and the session itself carries on as it was.
 pub fn fork(board: &Board, cfg: &Config, key: &str) -> Result<Started> {
     let (s, account, lane, cwd, folder) = to_fork(board, cfg, key)?;
-    let fork = crate::harness::adapter(s.harness).fork(&crate::harness::Ctx { account }, s)?;
-    let label = crate::board::tab_label(&board.lanes, &cwd, &s.title);
+    let name = crate::board::fork_title(s, board);
+    let fork = crate::harness::adapter(s.harness).fork(&crate::harness::Ctx { account }, s, name.as_deref())?;
+    let label = crate::board::tab_label(&board.lanes, &cwd, name.as_deref().unwrap_or(&s.title));
     let ran = in_terminal(board, cfg, &cwd, label.as_deref(), false, &fork.input, &fork.env)?;
     // One whose harness names the copy shows on the board once it's written.
     let said = fork.key.is_none().then(|| format!("{} is opening a fork of {} in {}.", s.harness.word(), s.title, lane.callsign));
@@ -1642,7 +1643,8 @@ pub fn fork(board: &Board, cfg: &Config, key: &str) -> Result<Started> {
 /// where you are; the copy shows on the board beside the session.
 pub fn fork_background(board: &Board, cfg: &Config, key: &str, prompt: &str) -> Result<Started> {
     let (s, account, _, cwd, folder) = to_fork(board, cfg, key)?;
-    let copy = crate::harness::adapter(s.harness).fork_background(&crate::harness::Ctx { account }, s, &cwd, prompt)?;
+    let name = crate::board::fork_title(s, board);
+    let copy = crate::harness::adapter(s.harness).fork_background(&crate::harness::Ctx { account }, s, &cwd, prompt, name.as_deref())?;
     let message = if prompt.trim().is_empty() {
         format!("Forked in the background: the copy of “{}” waits for its first message.", s.title)
     } else {
@@ -1663,7 +1665,8 @@ pub fn fork_from(board: &Board, cfg: &Config, key: &str, cursor: u64, prompt: &s
         bail!("Write what the copy should start on.");
     }
     let (s, account, _, cwd, folder) = to_fork(board, cfg, key)?;
-    let copy = crate::harness::adapter(s.harness).fork_from(&crate::harness::Ctx { account }, s, &cwd, cursor, prompt)?;
+    let name = crate::board::fork_title(s, board);
+    let copy = crate::harness::adapter(s.harness).fork_from(&crate::harness::Ctx { account }, s, &cwd, cursor, prompt, name.as_deref())?;
     if let Some(copy) = &copy {
         crate::origins::record(copy, key, crate::model::OriginHow::Fork);
     }

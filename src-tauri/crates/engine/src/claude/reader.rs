@@ -326,14 +326,8 @@ impl crate::harness::Reader for Reader {
             let reg = moved.as_ref().or(reg);
             let seen_at = from.as_ref().map(|f| look.seen.seen_at(&f.key)).unwrap_or(0).max(look.seen.seen_at(&key));
             let info = tr.map(|(_, t)| t);
-            // A limit, an API error or a sign-in in the conversation it goes on from stopped that
-            // session's turn, maybe on another account; this one hasn't taken a turn yet.
-            let unlimited = from
-                .as_ref()
-                .and(info)
-                .filter(|t| t.limit.is_some() || t.connection_lost.is_some() || t.api_error.is_some() || t.signed_out.is_some())
-                .map(|t| TranscriptInfo { limit: None, connection_lost: None, api_error: None, signed_out: None, ..t.clone() });
-            let info = unlimited.as_ref().or(info);
+            let borrowed = from.as_ref().and(info).and_then(|t| borrowed_transcript_info(t, reg));
+            let info = borrowed.as_ref().or(info);
             // Only a busy session that's gone quiet costs a look outside its transcript,
             // and one whose turn left a command running in the background (read once
             // per status change). One whose registry doesn't say so is looked for in each
@@ -458,6 +452,28 @@ pub(super) fn subagent_logs_under(projects: &Path) -> Vec<(String, PathBuf)> {
 pub(super) fn subagent_activity(transcript: &Path, session_id: &str) -> Option<i64> {
     let dir = transcript.parent()?.join(session_id).join("subagents");
     std::fs::read_dir(dir).ok()?.flatten().filter_map(|e| mtime_ms(&e.path())).max()
+}
+
+/// Adjusts a parent transcript borrowed by a job that hasn't written its own yet: a limit, API
+/// error or sign-in in the original stopped that session's turn (this one hasn't taken one yet),
+/// and a job given a user/peer name of its own (e.g. a fork's `--name`) goes by that instead of
+/// the parent transcript's `custom-title` / `agent-name`.
+pub(super) fn borrowed_transcript_info(t: &TranscriptInfo, reg: Option<&RegistryEntry>) -> Option<TranscriptInfo> {
+    let own_name = reg.is_some_and(|r| matches!(r.name_source.as_deref(), Some("user") | Some("peer")) && r.name.is_some());
+    let clear_error = t.limit.is_some() || t.connection_lost.is_some() || t.api_error.is_some() || t.signed_out.is_some();
+    let clear_title = own_name && (t.title.is_some() || t.agent_name.is_some());
+    if !clear_error && !clear_title {
+        return None;
+    }
+    Some(TranscriptInfo {
+        limit: None,
+        connection_lost: None,
+        api_error: None,
+        signed_out: None,
+        title: if own_name { None } else { t.title.clone() },
+        agent_name: if own_name { None } else { t.agent_name.clone() },
+        ..t.clone()
+    })
 }
 
 /// A session's subagent logs.

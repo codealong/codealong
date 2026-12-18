@@ -68,9 +68,82 @@ pub fn resolve_status(f: StatusFacts) -> Status {
     }
 }
 
+/// The board's 90-character cap on a session's title (`session_title`).
+pub const SESSION_TITLE_MAX: usize = 90;
+
 /// Formats a session title into plain text truncated to the board's 90-character limit.
 pub fn session_title(raw: &str) -> String {
-    truncate(&plain(raw), 90)
+    truncate(&plain(raw), SESSION_TITLE_MAX)
+}
+
+/// Strips any trailing ` (fork)`, ` (fork N)`, or ` (fork #N)` marker (case-insensitively) so
+/// forking a fork (or numbering a second fork) builds from the underlying title instead of
+/// stacking `(fork) (fork)`.
+fn strip_fork_suffix(raw: &str) -> &str {
+    let mut s = raw.trim();
+    loop {
+        if s.eq_ignore_ascii_case("(fork)") {
+            return "";
+        }
+        if let Some(at) = s.len().checked_sub(" (fork)".len()).filter(|&i| s.is_char_boundary(i) && s[i..].eq_ignore_ascii_case(" (fork)")) {
+            s = s[..at].trim_end();
+            continue;
+        }
+        let Some(inner) = s.strip_suffix(')') else { break };
+        let Some((before, paren)) = inner.rsplit_once(" (") else { break };
+        let Some(tail) = paren.get(.."fork ".len()).filter(|p| p.eq_ignore_ascii_case("fork ")).map(|_| &paren["fork ".len()..]) else {
+            break;
+        };
+        let digits = tail.strip_prefix('#').unwrap_or(tail);
+        if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+            s = before.trim_end();
+            continue;
+        }
+        break;
+    }
+    s
+}
+
+/// Appends `suffix` to `base`, truncating `base` first when needed so the result stays within
+/// `SESSION_TITLE_MAX` and `session_title` never chops off the suffix.
+fn with_fork_suffix(base: &str, suffix: &str) -> String {
+    let keep = SESSION_TITLE_MAX.saturating_sub(suffix.chars().count());
+    format!("{}{suffix}", truncate(base, keep))
+}
+
+/// The title for a fork of a session whose title is `title` and short ID is `short_id`, avoiding
+/// collisions with active titles in `existing`: `<base> (fork)`, then `<base> (fork 2)`,
+/// `<base> (fork 3)`, … Returns `None` when the session has no real title yet (empty or the
+/// untitled `Session <short_id>` fallback).
+pub fn fork_title_among<'a>(title: &str, short_id: &str, existing: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let trimmed = title.trim();
+    if trimmed.is_empty() || trimmed == format!("Session {short_id}") {
+        return None;
+    }
+    let base = strip_fork_suffix(trimmed);
+    if base.is_empty() {
+        return None;
+    }
+    let taken: Vec<&str> = existing.into_iter().map(str::trim).filter(|t| !t.is_empty()).collect();
+    let is_taken = |cand: &str| taken.iter().any(|t| t.eq_ignore_ascii_case(cand));
+    let first = with_fork_suffix(base, " (fork)");
+    if !is_taken(&first) {
+        return Some(first);
+    }
+    for n in 2.. {
+        let cand = with_fork_suffix(base, &format!(" (fork {n})"));
+        if !is_taken(&cand) {
+            return Some(cand);
+        }
+    }
+    unreachable!()
+}
+
+/// The title for a fork of `session` on `board`, adding `(fork)` (or `(fork 2)`, … when an active
+/// session already has that title) so the copy stands apart from the original.
+pub fn fork_title(session: &Session, board: &Board) -> Option<String> {
+    let active = board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| !s.archived).map(|s| s.title.as_str());
+    fork_title_among(&session.title, &session.short_id, active)
 }
 
 /// Formats a session's `open_target` token (`s|<key>|<action>`).
@@ -166,5 +239,50 @@ mod tests {
         assert!(!holds_only_a_message(&s("Asks you · Which color?", Some(5))));
         assert!(!holds_only_a_message(&Session { status: Status::Working, ..s("Held message from “Review 12”", Some(5)) }));
         assert!(!holds_only_a_message(&Session { stalled_since: Some(1), ..s("Held message from “Review 12”", Some(5)) }));
+    }
+
+    #[test]
+    fn fork_title_adds_suffix_avoids_collisions_and_keeps_length_within_cap() {
+        let sess = |id: &str, title: &str, archived: bool| Session {
+            title: title.into(),
+            archived,
+            ..Session::new(Harness::Claude, "claude", id)
+        };
+        let board_of = |sessions: Vec<Session>| Board { lanes: vec![crate::fixtures::lane("/x", sessions)], ..Default::default() };
+
+        // Normal title gets " (fork)".
+        let orig = sess("aaaa1111", "Qdrant image 1.20.4 on Debian", false);
+        assert_eq!(fork_title(&orig, &board_of(vec![orig.clone()])).as_deref(), Some("Qdrant image 1.20.4 on Debian (fork)"));
+
+        // Second fork of the same session numbers past an active "(fork)" (case-insensitively).
+        let first = sess("bbbb2222", "Qdrant image 1.20.4 on Debian (FORK)", false);
+        assert_eq!(fork_title(&orig, &board_of(vec![orig.clone(), first.clone()])).as_deref(), Some("Qdrant image 1.20.4 on Debian (fork 2)"));
+
+        // Forking a fork strips the existing "(fork)" / "(fork N)" / "(fork #N)" instead of stacking.
+        let second = sess("cccc3333", "Qdrant image 1.20.4 on Debian (fork 2)", false);
+        assert_eq!(fork_title(&first, &board_of(vec![orig.clone(), first.clone(), second.clone()])).as_deref(), Some("Qdrant image 1.20.4 on Debian (fork 3)"));
+        assert_eq!(fork_title_among("Alpha (fork #1)", "aaaa1111", ["Alpha (fork #1)"]).as_deref(), Some("Alpha (fork)"));
+        assert_eq!(fork_title_among("Alpha (fork) (fork)", "aaaa1111", ["Alpha (fork)"]).as_deref(), Some("Alpha (fork 2)"));
+
+        // An archived fork does not block reusing "(fork)".
+        let archived = sess("dddd4444", "Qdrant image 1.20.4 on Debian (fork)", true);
+        assert_eq!(fork_title(&orig, &board_of(vec![orig.clone(), archived])).as_deref(), Some("Qdrant image 1.20.4 on Debian (fork)"));
+
+        // "(fork)" in the middle of a title is left alone.
+        assert_eq!(fork_title_among("Add (fork) support", "aaaa1111", []).as_deref(), Some("Add (fork) support (fork)"));
+
+        // Untitled fallbacks and empty/marker-only titles return None.
+        assert_eq!(fork_title_among("", "aaaa1111", []), None);
+        assert_eq!(fork_title_among("   ", "aaaa1111", []), None);
+        assert_eq!(fork_title_among("Session aaaa1111", "aaaa1111", []), None);
+        assert_eq!(fork_title_among("(fork)", "aaaa1111", []), None);
+
+        // Long titles are truncated so the "(fork)" suffix stays inside SESSION_TITLE_MAX and
+        // survives session_title() intact.
+        let long = "x".repeat(SESSION_TITLE_MAX);
+        let forked = fork_title_among(&long, "aaaa1111", []).unwrap();
+        assert_eq!(forked.chars().count(), SESSION_TITLE_MAX);
+        assert!(forked.ends_with("… (fork)"), "{forked}");
+        assert_eq!(session_title(&forked), forked);
     }
 }
