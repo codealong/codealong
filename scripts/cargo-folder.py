@@ -215,6 +215,10 @@ def locked_args(args):
 def run_cargo(args, home, run, lock, owner):
     tree = sync(home)
     env = dict(os.environ, CODEALONG_CHECKOUT=str(tree), PWD=str(tree / 'src-tauri'))
+    # The caller may have changed while waiting for this lock, then changed back
+    # by the time engine.sh checks the copy. Stamp only the bytes Cargo will see.
+    if 'CODEALONG_PREVIEW_STATE' in env:
+        env['CODEALONG_PREVIEW_STATE'] = preview_inputs()['engine_state'](tree)
     if args[0] == 'test':
         test_tools(home, tree, run, env)
     try:
