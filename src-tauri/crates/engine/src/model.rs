@@ -250,7 +250,7 @@ pub struct Board {
     /// (`shared_schedules`).
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub schedules: Vec<crate::schedules::Item>,
+    pub schedules: Vec<codealong_model::schedules::Item>,
     /// schedules.json or schedule-runs.json doesn't read: why, for the Schedules view, which shows
     /// what they held before. Nothing writes over them meanwhile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -259,11 +259,11 @@ pub struct Board {
     /// Schedules and the quick panel. This machine's own: a bot runs on the machine it's on.
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub bots: Vec<crate::bots::Item>,
+    pub bots: Vec<codealong_model::bots::Item>,
     /// Your machines that share automations, as their feeds said (shared.rs), for the scheduler:
     /// which of them runs a schedule they share (schedules/machines.rs). Not the windows'.
     #[serde(skip)]
-    pub machines: std::sync::Arc<crate::shared::Machines>,
+    pub machines: std::sync::Arc<codealong_model::shared::Machines>,
     /// The schedules this machine shares with your others, as its feed tells them (peerfeed.rs).
     #[serde(skip)]
     pub shared_schedules: codealong_peer::schedules::Shared,

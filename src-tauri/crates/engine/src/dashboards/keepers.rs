@@ -25,6 +25,7 @@ use super::{Dashboard, Keeper, Scan, Section, StaleSection};
 use crate::bots::{self, Bot};
 use crate::schedules::{self, Fired};
 use crate::store;
+pub use codealong_model::dashboards::Kept;
 
 /// What each keeper bot was asked, next to the config.
 pub const FILE: &str = "dashboard-asks.json";
@@ -36,17 +37,6 @@ const LOOK_EVERY: Duration = Duration::from_secs(60);
 /// How long a section just out of date counts as being asked for before an ask of it is written
 /// down: the next look's, and a little more.
 const PENDING_MS: i64 = 2 * 60_000;
-
-/// A dashboard a bot keeps, as its settings list it.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(rename = "DashKept"))]
-pub struct Kept {
-    pub id: String,
-    pub name: String,
-    /// The project it's in, as the app names it, or All projects.
-    pub project: String,
-}
 
 /// The dashboards each bot keeps, by the bot's id, as they were made.
 pub fn kept_by(all: &[Dashboard]) -> HashMap<String, Vec<Kept>> {

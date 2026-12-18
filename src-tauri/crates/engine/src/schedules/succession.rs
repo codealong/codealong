@@ -3,55 +3,8 @@
 //! schedule's list with why it was taken over from (`PastSession`, `Ended`), and what was for an
 //! earlier one goes to the one it keeps now (`successor`).
 
-use serde::{Deserialize, Serialize};
-
 use super::{orchestrate, Runs, Track};
-
-/// A session a schedule kept going (a bot's) before another took over from it.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(rename = "SchedulePastSession"))]
-#[serde(default, rename_all = "camelCase")]
-pub struct PastSession {
-    pub key: String,
-    /// Its number among them, the first being 1.
-    pub n: u32,
-    /// When it took over, and when another took over from it.
-    pub from: i64,
-    pub to: i64,
-    pub ended: Ended,
-    /// Taken over from because its context had grown past what a bot's session goes on with
-    /// (`bots::CONTEXT_CAP`), `ended` saying Stale: a reason beside `ended` rather than one of its
-    /// own, which a build from before it would fail to read the runs over, a bot's tools among them
-    /// that a session started then still runs (cli/mcp.rs `speaker`).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub full: bool,
-    /// What it kept watch over (`Track::watched`).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub watched: Vec<Option<String>>,
-}
-
-/// Why a session a schedule kept going was taken over from.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleEnded"))]
-#[serde(rename_all = "kebab-case")]
-pub enum Ended {
-    /// It had gone on as long as its schedule lets one (`Run::fresh_after`), or its context had
-    /// grown past the cap (`PastSession::full`).
-    Stale,
-    /// It was started afresh (`Op::Fresh`).
-    Fresh,
-    /// It was marked done, or archived.
-    Done,
-    /// It left the board; and a reason a later build gives that this one doesn't know, so the
-    /// runs it's kept with still read.
-    #[default]
-    #[serde(other)]
-    Gone,
-}
+pub use codealong_model::schedules::{Ended, PastSession};
 
 /// The session a schedule keeps going now in place of `key`, one it kept going before (`Track::was`):
 /// a bot's, an orchestrator's or a thread's. Where what was for that one goes: its helpers' reports,
@@ -111,6 +64,8 @@ pub fn watched(runs: &mut Runs, bot: &str, scope: &orchestrate::Orchestrates) {
 
 #[cfg(test)]
 mod tests {
+    use serde::Deserialize;
+
     use super::*;
     use crate::schedules::RunRecord;
 

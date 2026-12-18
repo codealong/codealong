@@ -20,56 +20,10 @@
 //! What it does each run is the codealong skill's references/orchestrate.md: what its session is
 //! told is a pointer to that, with what it found and its notes (runner.rs `prompt_of`).
 
-use serde::{Deserialize, Serialize};
-
 use super::*;
 use crate::model::{Lane, Session, Status};
+pub use codealong_model::schedules::{Orchestrates, ALL};
 
-/// What an orchestrator keeps watch over.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
-#[serde(default, rename_all = "camelCase")]
-pub struct Orchestrates {
-    /// The project, by its name in config.toml; none for All projects: every project without an
-    /// orchestrator of its own, and the sessions in none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project: Option<String>,
-    /// From before orchestrators woke a bot: it may message sessions (`session send`, a steer, a
-    /// resume with a prompt). What a bot that keeps watch may do is its bot's (`Bot::may`), which
-    /// this became (`adopt_in`); a session of an orchestrator from then still goes by it (`refused`).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub send: bool,
-    /// From before orchestrators woke a bot: it may start sessions (`codealong start`, a helper,
-    /// a fork), as `send` is.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub start: bool,
-}
-
-impl Orchestrates {
-    pub fn of(project: Option<&str>) -> Orchestrates {
-        Orchestrates { project: project.map(str::trim).filter(|p| !p.is_empty()).map(str::to_string), ..Orchestrates::default() }
-    }
-
-    /// Whether it's the same as another, the project's name whatever its case.
-    pub fn same(&self, other: &Orchestrates) -> bool {
-        match (&self.project, &other.project) {
-            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
-            (None, None) => true,
-            _ => false,
-        }
-    }
-
-    /// What it keeps watch over, in a word or two: the project's name, or All projects.
-    pub fn words(&self) -> String {
-        self.project.clone().unwrap_or_else(|| ALL.to_string())
-    }
-}
-
-/// All projects, as the project switcher says it.
-pub const ALL: &str = "All projects";
 /// An orchestrator runs at most this often for what it finds: what comes meanwhile waits for its
 /// next run, which takes it all at once, so a burst of sessions waiting on you is one run rather
 /// than one each (`resting`). Most runs, one for each event, found nothing to tell you.
