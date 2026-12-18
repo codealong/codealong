@@ -606,11 +606,8 @@ pub fn pick_account_where(cfg: &Config, project: Option<&str>, usages: &[Usage],
     pick_from_group(group, cfg, usages, &[], &[], places, model, None, now, keep).map(|p| p.account)
 }
 
-/// A model name safe to type into the shell inside single quotes: letters, digits and `-._:[]`.
-/// The quotes matter: zsh would read `fable[1m]` as a file pattern.
-pub fn valid_model(m: &str) -> bool {
-    !m.is_empty() && m.len() <= 80 && m.chars().all(|c| c.is_ascii_alphanumeric() || "-._:[]".contains(c))
-}
+/// What model names may be typed into the shell is config's to say: it checks them too.
+pub use crate::config::valid_model;
 
 /// The effort levels the harnesses' command lines take between them, lowest first.
 pub fn effort_levels() -> Vec<&'static str> {

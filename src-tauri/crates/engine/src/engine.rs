@@ -1542,7 +1542,7 @@ impl Engine {
                 // A sound that isn't there reads fine and would only be silent, and a queue that
                 // names what isn't a kind is gone by without it, so they're said here, as Settings
                 // says them when it saves.
-                self.set_trouble(Trouble::Config, config::check_sounds(&cfg.sounds).and_then(|()| config::check_queue(&cfg.queue)).err());
+                self.set_trouble(Trouble::Config, crate::settings::check_sounds(&cfg.sounds).and_then(|()| config::check_queue(&cfg.queue)).err());
                 self.cfg = cfg;
             }
             Ok(None) => {

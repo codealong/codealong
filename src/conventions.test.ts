@@ -1230,11 +1230,6 @@ describe('the engine', { timeout: 300_000 }, () => {
       }
     }
     const allowed: Record<string, number> = {
-      'config -> chrome': 1,
-      'config -> decisions': 1,
-      'config -> experiments': 1,
-      'config -> sounds': 1,
-      'config -> start': 12,
       'launch -> views': 1,
     };
     expect(drift(found, allowed, 'A module bound for codealong-core names only what’s below it or bound there too: take its data down into codealong-model, move code that needs the engine up out of it, or have the engine hand it a function.')).toEqual([]);
