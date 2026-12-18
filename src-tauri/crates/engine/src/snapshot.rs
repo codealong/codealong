@@ -1354,7 +1354,7 @@ mod tests {
         let mode = mode_of(&args).ok().flatten().expect("--fixture is a mode");
         let name = (mode.run)(&args, args.after(mode.flag)).ok().expect("the made-up Mac has a name");
         assert_eq!(name, crate::fixture::NAME);
-        let script = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/preview.sh")).expect("scripts/preview.sh");
+        let script = std::fs::read_to_string(crate::fixtures::manifest_dir().join("../../../scripts/preview.sh")).expect("scripts/preview.sh");
         assert!(script.contains(&format!("of=\"{name}\"")), "scripts/preview.sh doesn't ask for {name:?}");
         // Even when `os::current()` is Linux or Windows, `--snapshot --fixture` no longer refuses
         // the run and instead overrides to `Os::MacOs` internally (restoring the caller's OS on

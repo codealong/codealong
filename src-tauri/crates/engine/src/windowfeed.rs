@@ -782,7 +782,7 @@ mod tests {
     fn pushes_fixture_is_current() {
         let boards = boards();
         let made = Value::Array(pushes(&boards).iter().zip(&boards).map(|(p, b)| json!({ "push": value(p), "board": serde_json::to_value(b).unwrap() })).collect());
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/testing/boardPushes.json");
+        let path = crate::fixtures::manifest_dir().join("../../../src/testing/boardPushes.json");
         if std::env::var_os("CODEALONG_WRITE_FIXTURES").is_some() {
             std::fs::write(&path, serde_json::to_string_pretty(&made).unwrap() + "\n").unwrap();
         }
@@ -807,7 +807,7 @@ mod tests {
 
     #[test]
     fn apply_push_reconstructs_every_step_of_board_pushes_fixture() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/testing/boardPushes.json");
+        let path = crate::fixtures::manifest_dir().join("../../../src/testing/boardPushes.json");
         let steps: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(&path).expect("boardPushes.json")).expect("JSON");
         let mut current: Option<Board> = None;
         for (i, step) in steps.iter().enumerate() {

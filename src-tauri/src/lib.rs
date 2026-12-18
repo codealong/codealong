@@ -909,7 +909,7 @@ mod tests {
             }
         }
         let mut files = Vec::new();
-        rust_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        rust_files(&crate::fixtures::manifest_dir().join("src"), &mut files);
         for file in files {
             let text = std::fs::read_to_string(&file).unwrap();
             for held in ["engine::Handle>()", "peers::Peers>()"] {

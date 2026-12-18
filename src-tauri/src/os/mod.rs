@@ -12,12 +12,12 @@ pub mod windows;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     /// Every Rust source file in this crate and under `crates/*/src`, skipping any `os/` folder
     /// when `skip_os` is true, keyed by path relative to `src-tauri/`.
     fn sources(skip_os: bool) -> Vec<(String, String)> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = crate::fixtures::manifest_dir();
         let mut src_roots: Vec<PathBuf> = vec![root.join("src")];
         if let Ok(entries) = std::fs::read_dir(root.join("crates")) {
             let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
@@ -40,7 +40,7 @@ mod tests {
                     continue;
                 }
                 if at.extension().is_some_and(|e| e == "rs") {
-                    out.push((at.strip_prefix(root).unwrap().display().to_string(), std::fs::read_to_string(&at).unwrap()));
+                    out.push((at.strip_prefix(&root).unwrap().display().to_string(), std::fs::read_to_string(&at).unwrap()));
                 }
             }
         }
