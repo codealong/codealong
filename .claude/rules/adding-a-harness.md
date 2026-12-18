@@ -22,7 +22,7 @@ lists, a subject each). Adding one:
 
 1. A variant of `model::Harness` with its name in `Harness::word` and its config string in
    `Harness::config` and `from_config` (codealong-peer's `model.rs`), in `config::HARNESSES`,
-   and regenerate `src/wire/` via `CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes`
+   and regenerate `src/wire/` via `CODEALONG_WRITE_FIXTURES=1 scripts/cargo.sh test --lib wiretypes`
    (which exports `Harness` and `HARNESS_CAPS` from `harness::caps()` into `src/wire/harness.ts`,
    from which `src/harness.ts` derives its names, apps and capability lists).
 2. A module with a struct implementing `harness::Adapter`, listed in `harness::ADAPTERS`. It must
@@ -145,8 +145,8 @@ lists, a subject each). Adding one:
    `src/lanes.ts`; and the UI bits that aren't in `HARNESS_CAPS` (`HARNESS_WORD`, `HARNESS_APP`,
    `ACCOUNT_HARNESSES`, `MOVES_ACCOUNTS`, `MOVES_FOLDERS`, `FRESH_SIDES`, `EDITS`,
    `TAKES_BETWEEN_STEPS`, `NAME_KEPT`, `renames`, and `draws` in `src/harness.ts` are all derived
-   from `src/wire/harness.ts` via `CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes`, with
-   expectations pinned in `src/harness.test.ts`): any
+   from `src/wire/harness.ts` via `CODEALONG_WRITE_FIXTURES=1 scripts/cargo.sh test --lib
+   wiretypes`, with expectations pinned in `src/harness.test.ts`): any
    special held-message tooltips (`SENDS_HELD_NOW`, `TAKES_ALL_OUT`) in `src/harness.ts`, which
    sessions take `/fork` and `/side` in `src/slash.ts`, a new account's defaults and help in
    `src/ui/AccountsSection.tsx`, and the reply box's words in `src/ui/SessionReply.tsx`.

@@ -154,7 +154,7 @@ wait).
 npm run typecheck                       # tsc
 npm run lint                            # oxlint: only the rules of hooks and their dependency lists
 npm test                                # vitest
-(cd src-tauri && cargo test)            # workspace tests: sys, model, github, terminals, engine, peer, vt, and desktop app
+scripts/cargo.sh test --lib             # every crate's Rust tests; -p <crate> --lib <name> runs one crate's, or a few
 scripts/engine.sh                       # builds this checkout's engine binary when src-tauri changed; prints its path
 scripts/checks.sh                       # every browser check (scripts/preview/*-check.js) on your real data; names run a few
 scripts/land.sh                         # lands your branch through main's merge queue; CI checks it (--check: only that)
@@ -166,7 +166,11 @@ scripts/{linux,windows}-vm.sh [test|build|run]  # a VM (Lima, QEMU) to build, te
 
 Every checkout and worktree builds into one directory, `codealong-target` next to the main
 checkout, so dependencies compile once and builds queue on cargo's lock (`scripts/target-dir.sh`,
-`docs/development.md` *Build and run*). Don't build in a target directory of your own, nor in a
+`docs/development.md` *Build and run*). Build and test through `scripts/cargo.sh` (`build` or
+`test`, with cargo's own arguments), not `cargo` in `src-tauri`: on a Mac it compiles every
+worktree's code from one folder, so a build picks up where the last one left off, whoever's it
+was, and a plain `cargo` build makes the next one compile the workspace's crates again. It says
+when a build has to be plain cargo's. Don't build in a target directory of your own, nor in a
 clone of the shared one: each grows to tens of gigabytes, and nothing cleans it up while your
 session lives. Cargo's `Blocking waiting for file lock` is builds taking turns: wait it out in
 the background, or commit and have GitHub run the checks (`scripts/land.sh --check`). Release

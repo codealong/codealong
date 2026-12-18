@@ -96,8 +96,8 @@ say the rest.
   session moved (else 409).
 - `session.new_split` with a block as `anchor_id` puts a new terminal beside it in the same tab
   (`direction` `vertical` is one above the other), from the server, with Rex behind.
-- `cargo test rex_round_trip -- --ignored` opens a terminal in a session of its own behind your
-  windows, checks its environment and typing, presses a key and closes it;
+- `scripts/cargo.sh test rex_round_trip -- --ignored` opens a terminal in a session of its own
+  behind your windows, checks its environment and typing, presses a key and closes it;
   `rex_notes_the_session_it_shows` checks the app's note names one of the server's sessions.
 
 ## Unchecked
