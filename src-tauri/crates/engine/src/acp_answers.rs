@@ -1,11 +1,13 @@
 //! The engine's answers to what acp asks of it (acp/slot.rs `Above`), from the harnesses'
-//! adapters and the bots, which acp can't name. They're filled into acp's slot here, the one
-//! place outside tests that does (src/conventions.test.ts holds it so).
+//! adapters, the bots, and the readers of Codealong's own messages, which acp can't name. They're
+//! filled into acp's slot here, the one place outside tests that does (src/conventions.test.ts
+//! holds it so).
 
 use std::path::Path;
 
 use crate::acp::slot::Above;
 use crate::config::{AccountCfg, Config};
+use crate::glance::Glance;
 use crate::harness::{self, Acp};
 use crate::model::{Harness, SessionMode};
 use crate::start::Place;
@@ -46,5 +48,21 @@ impl Above for Answers {
 
     fn bot_tools(&self, key: &str) -> Option<BotTools> {
         crate::bots::tools::tools_for(key)
+    }
+
+    fn glance(&self, text: &str) -> Glance {
+        crate::glance::of_single(text)
+    }
+
+    fn is_held_notice(&self, text: &str) -> bool {
+        crate::autoreview::is_held_notice(text)
+    }
+
+    fn review_ref(&self, text: &str) -> Option<(String, String)> {
+        crate::autoreview::review_ref(text)
+    }
+
+    fn by_codealong(&self, text: &str) -> String {
+        crate::glance::by_codealong(text)
     }
 }
