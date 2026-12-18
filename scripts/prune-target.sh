@@ -81,9 +81,11 @@ def setting(name, default):
 CAP, FREE, KEEP = setting("CAP", 25), setting("FREE", 50), setting("KEEP", 15)
 # On 2026-12-17 five sessions building at once put 7 GB into the folder in ten minutes, every file
 # of it read within the hour: three prunes in 25 minutes freed 0.5 GB between them and the volume
-# ran out, which failed a build and left a session unable to start a command. Under 5 GB free the
-# hour no longer holds.
-LAST = setting("LAST", 5)
+# ran out, which failed a build and left a session unable to start a command. So under this much
+# free the hour no longer holds. It was 5 at first, and twice in the next hour and a half the
+# volume was down to 7 GB with nothing pruned (10 GB written in 22 minutes, and sessions that
+# stop building at 8 GB stopped): 10 has the prune act before they do.
+LAST = setting("LAST", 10)
 
 
 def goal(size, free):
