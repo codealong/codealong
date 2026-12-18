@@ -202,14 +202,26 @@ sys.exit(folder['stage'](sys.argv[2:]) if stage else folder['linked'](sys.argv[1
     env[runner] = 'codealong-test stage'
 
 
+def locked_args(args):
+    # Cargo would update only the mirror's lockfile. Keep dependency resolution in the
+    # caller's checkout, including when a test filter happens to be named --locked.
+    before = args[:args.index('--')] if '--' in args else args
+    if '--locked' in before or '--frozen' in before:
+        return args
+    return [args[0], '--locked', *args[1:]]
+
+
 def run_cargo(args, home, run, lock, owner):
     tree = sync(home)
     env = dict(os.environ, CODEALONG_CHECKOUT=str(tree), PWD=str(tree / 'src-tauri'))
     if args[0] == 'test':
         test_tools(home, tree, run, env)
     try:
-        return subprocess.run(['cargo', *args], cwd=tree / 'src-tauri', env=env,
-                              pass_fds=(lock.fileno(), owner)).returncode
+        result = subprocess.run(['cargo', *locked_args(args)], cwd=tree / 'src-tauri', env=env,
+                                pass_fds=(lock.fileno(), owner))
+        if result.returncode:
+            print('If Cargo.lock needs updating, run (cd src-tauri && cargo metadata --format-version 1 >/dev/null) and retry.', file=sys.stderr)
+        return result.returncode
     finally:
         (home / 'finished').touch()
 
@@ -241,6 +253,10 @@ def check_args(args):
     before = args[:args.index('--')] if '--' in args else args
     if '--release' in before or '-r' in before:
         raise SystemExit('For a release build run scripts/relaunch.sh or scripts/release.sh.')
+    # Only test links executables under our receipt-writing rustc wrapper. A later test
+    # could otherwise pick up a fresh binary for which there is no digest to verify.
+    if before[:1] == ['build'] and any(a.split('=')[0] in ('--tests', '--test', '--all-targets') for a in before):
+        raise SystemExit('To compile tests use scripts/cargo.sh test --no-run with the same target selection.')
     flags = {'-v', '-q', '--verbose', '--quiet', '--locked', '--offline', '--frozen', '--lib',
              '--workspace', '--bins', '--tests', '--all-targets', '--all-features',
              '--no-default-features', '--no-run', '--no-fail-fast', '--timings'}

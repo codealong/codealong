@@ -109,6 +109,20 @@ class Mirror(unittest.TestCase):
                                               '--', '--no-fail-fast', '--exact', '--doc']))
         self.assertTrue(folder['check_args'](['test', '--locked', '--no-fail-fast', '--', '--nocapture']))
 
+    def test_only_test_may_link_the_binaries_that_need_receipts(self):
+        for option in ['--tests', '--test', '--test=one', '--all-targets']:
+            with self.assertRaisesRegex(SystemExit, 'test --no-run'):
+                folder['check_args'](['build', option])
+            self.assertFalse(folder['check_args'](['test', '--no-run', option]))
+
+    def test_the_mirror_cannot_update_the_callers_lockfile_for_itself(self):
+        for command in ['build', 'test']:
+            self.assertEqual(folder['locked_args']([command, '--lib']), [command, '--locked', '--lib'])
+            for lock in ['--locked', '--frozen']:
+                args = [command, lock, '--lib']
+                self.assertEqual(folder['locked_args'](args), args)
+        self.assertEqual(folder['locked_args'](['test', '--', '--locked']), ['test', '--locked', '--', '--locked'])
+
     def test_configured_wrappers_and_runners_get_plain_cargo_in_the_caller(self):
         # Exercise the actual exec, including argument boundaries. No cargo or rustc needed.
         tmp = Path.cwd()
