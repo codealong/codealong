@@ -2,28 +2,7 @@
 const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 
 fn main() {
-    app_version();
     engine_id();
-}
-
-/// Expose Codealong's app version (from `src-tauri/tauri.conf.json`, updated by `scripts/version.sh`)
-/// so compile-time `concat!` strings match the app version rather than this internal crate's version.
-fn app_version() {
-    let conf = std::path::Path::new("../../tauri.conf.json");
-    println!("cargo:rerun-if-changed={}", conf.display());
-    let text = std::fs::read_to_string(conf).expect("read src-tauri/tauri.conf.json");
-    let version = text
-        .lines()
-        .find_map(|line| {
-            let trimmed = line.trim();
-            let rest = trimmed.strip_prefix("\"version\"")?;
-            let after_colon = rest.trim_start().strip_prefix(':')?.trim_start();
-            let start = after_colon.strip_prefix('"')?;
-            let end = start.find('"')?;
-            Some(&start[..end])
-        })
-        .expect("find \"version\" in src-tauri/tauri.conf.json");
-    println!("cargo:rustc-env=CODEALONG_VERSION={version}");
 }
 
 /// `CODEALONG_ENGINE`: a hash of what the headless engine is built from — every workspace member
