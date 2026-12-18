@@ -22,6 +22,8 @@ pub mod resets;
 pub mod side;
 pub mod signin;
 pub mod starting;
+pub mod teamfile;
+pub mod todos;
 pub mod training;
 pub mod zoom_scale;
 

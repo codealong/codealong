@@ -717,6 +717,7 @@ dependencies = [
  "codealong-peer",
  "codealong-sys",
  "serde",
+ "serde_json",
  "ts-rs",
 ]
 
