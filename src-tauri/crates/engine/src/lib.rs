@@ -39,6 +39,7 @@ pub mod dashboards;
 pub mod bots;
 mod boundary;
 pub mod build_info;
+mod bysession;
 pub mod calls;
 mod changes;
 mod chatter;
