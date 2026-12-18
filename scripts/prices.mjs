@@ -1,5 +1,5 @@
-// Writes src-tauri/crates/engine/src/prices.json, the API prices Codealong works out what sessions
-// would have cost from (src-tauri/crates/engine/src/prices.rs), from LiteLLM's list of model
+// Writes src-tauri/crates/core/src/prices.json, the API prices Codealong works out what sessions
+// would have cost from (src-tauri/crates/core/src/prices.rs), from LiteLLM's list of model
 // prices: the Anthropic, OpenAI and Google Gemini chat models under their own names, in dollars
 // per million tokens. Run it when a new model comes out or prices change; `[prices]` in
 // config.toml covers a model in the meantime.
@@ -89,6 +89,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   // A model to a line, so a change in prices reads as one in a diff.
   const lines = Object.entries(out.models).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`);
   const head = ['source', 'as_of', 'per'].map((k) => ` ${JSON.stringify(k)}: ${JSON.stringify(out[k])},`);
-  writeFileSync(resolve(root, 'src-tauri/crates/engine/src/prices.json'), `{\n${head.join('\n')}\n "models": {\n${lines.join(',\n')}\n }\n}\n`);
-  console.log(`${Object.keys(out.models).length} models written to src-tauri/crates/engine/src/prices.json`);
+  writeFileSync(resolve(root, 'src-tauri/crates/core/src/prices.json'), `{\n${head.join('\n')}\n "models": {\n${lines.join(',\n')}\n }\n}\n`);
+  console.log(`${Object.keys(out.models).length} models written to src-tauri/crates/core/src/prices.json`);
 }

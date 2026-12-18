@@ -14,9 +14,9 @@ doctest = false
 [features]
 # Enabled in dependent workspace crates' [dev-dependencies] so test isolation guards stay active
 # when those crates run `cargo test`.
-in-tests = ["codealong-sys/in-tests", "codealong-github/in-tests", "codealong-terminals/in-tests"]
+in-tests = ["codealong-core/in-tests", "codealong-sys/in-tests", "codealong-github/in-tests", "codealong-terminals/in-tests"]
 # Derives `ts_rs::TS` on wire types for the desktop app's generated TypeScript checks.
-ts-bindings = ["dep:ts-rs", "codealong-model/ts-bindings", "codealong-github/ts-bindings", "codealong-peer/ts-bindings", "codealong-sys/ts-bindings", "codealong-terminals/ts-bindings", "codealong-vt/ts-bindings"]
+ts-bindings = ["dep:ts-rs", "codealong-core/ts-bindings", "codealong-model/ts-bindings", "codealong-github/ts-bindings", "codealong-peer/ts-bindings", "codealong-sys/ts-bindings", "codealong-terminals/ts-bindings", "codealong-vt/ts-bindings"]
 
 [dependencies]
 aho-corasick = "1"
@@ -30,6 +30,7 @@ rustls = { version = "0.23", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 uuid = "1"
 clap = { version = "4", features = ["derive", "wrap_help"] }
+codealong-core = { path = "../core" }
 codealong-github = { path = "../github" }
 codealong-model = { path = "../model" }
 codealong-peer = { path = "../../peer" }
@@ -65,4 +66,5 @@ dunce = "1"
 sha2 = "0.11"
 
 [dev-dependencies]
+codealong-core = { path = "../core", features = ["in-tests"] }
 codealong-sys = { path = "../sys", features = ["in-tests"] }

@@ -1,14 +1,14 @@
 ---
 paths:
-  - "src-tauri/crates/engine/src/launch.rs"
-  - "src-tauri/crates/engine/src/launch/ghostty.rs"
-  - "src-tauri/crates/engine/src/launch/iterm.rs"
-  - "src-tauri/crates/engine/src/launch/terminal_app.rs"
-  - "src-tauri/crates/engine/src/launch/tmux.rs"
-  - "src-tauri/crates/engine/src/launch/codealong.rs"
-  - "src-tauri/crates/engine/src/launch/linux.rs"
-  - "src-tauri/crates/engine/src/launch/windows.rs"
-  - "src-tauri/crates/engine/src/launch/stage.rs"
+  - "src-tauri/crates/core/src/launch.rs"
+  - "src-tauri/crates/core/src/launch/ghostty.rs"
+  - "src-tauri/crates/core/src/launch/iterm.rs"
+  - "src-tauri/crates/core/src/launch/terminal_app.rs"
+  - "src-tauri/crates/core/src/launch/tmux.rs"
+  - "src-tauri/crates/core/src/launch/codealong.rs"
+  - "src-tauri/crates/core/src/launch/linux.rs"
+  - "src-tauri/crates/core/src/launch/windows.rs"
+  - "src-tauri/crates/core/src/launch/stage.rs"
   - "src-tauri/crates/engine/src/runcode.rs"
 ---
 
@@ -19,7 +19,7 @@ them, moved from CLAUDE.md's Harness facts: Ghostty 1.3 (its AppleScript diction
 source), iTerm2 3.7.3 and Terminal 2.15 on macOS 26.6 (their dictionaries and a program
 recording its input, 2026-09-29), and launch.rs's starts in iTerm2 and Terminal (checked
 2026-09-29). Rex is in `rex.md`, and a new terminal's module is added to the `paths` of the file
-its facts go in. Paths are under `src-tauri/crates/engine/src/`.
+its facts go in. Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launch`, `config`, `perf`, `prices`, `editors`, `attachments`, `shortcut` and `boundary` (codealong-core's).
 
 ## Ghostty
 

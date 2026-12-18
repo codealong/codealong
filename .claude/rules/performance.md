@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src-tauri/crates/engine/src/perf.rs"
+  - "src-tauri/crates/core/src/perf.rs"
   - "src-tauri/crates/sys/src/throttle.rs"
   - "src/perf.ts"
   - "src/reuse.ts"
