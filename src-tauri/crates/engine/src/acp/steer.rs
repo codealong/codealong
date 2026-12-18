@@ -83,8 +83,10 @@ pub(super) fn init_steering_caps(init: &Value, caps: &mut Value) {
     let agent_name = init.pointer("/agentInfo/name").and_then(Value::as_str);
     let agent_version = init.pointer("/agentInfo/version").and_then(Value::as_str);
     let version_verified = agent_name.zip(agent_version).is_some_and(|(name, ver)| {
-        crate::harness::all()
-            .filter_map(|h| h.acp()?.steer_prompt_required())
+        super::slot::above()
+            .acps()
+            .into_iter()
+            .filter_map(|a| a.steer_prompt_required())
             .any(|(pkg, min)| pkg == name && semver_at_least(ver, min))
     });
     let steers_prompt_required = steers && (version_verified || init.pointer("/_meta/steering/promptRequired").and_then(Value::as_bool) == Some(true));
@@ -123,10 +125,8 @@ pub(super) fn migrate_handed_caps(caps: &mut Value, packages: Option<&str>, harn
     if caps.get(STEERS).and_then(Value::as_bool) != Some(true) {
         return;
     }
-    let adapter = harness
-        .map(crate::harness::adapter)
-        .or_else(|| session_keys.iter().find_map(|k| crate::harness::named(k.split(':').next()?)));
-    let Some((pkg_name, min_ver)) = adapter.and_then(|a| a.acp()?.steer_prompt_required()) else {
+    let harness = harness.or_else(|| session_keys.iter().find_map(|k| crate::config::harness_named(k.split(':').next()?)));
+    let Some((pkg_name, min_ver)) = harness.and_then(|h| super::slot::above().acp(h)?.steer_prompt_required()) else {
         return;
     };
     let prefix = format!("{pkg_name}@");

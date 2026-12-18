@@ -32,7 +32,7 @@ pub(super) fn note_used(account: &str) {
 /// since it was last leased or let go of, and since the running turn of each of its sessions
 /// began or its last one ended (`Hosted::since`).
 fn idle_past_locked(st: &State, account: &str, ag: &Agent, now: i64) -> bool {
-    let Some(after) = ag.who.as_ref().and_then(|(h, _)| crate::harness::adapter(*h).acp().and_then(|a| a.retire_idle_after())) else { return false };
+    let Some(after) = ag.who.as_ref().and_then(|(h, _)| super::super::slot::above().acp(*h).and_then(|a| a.retire_idle_after())) else { return false };
     let used = USED.lock().unwrap_or_else(|e| e.into_inner()).get(account).copied().unwrap_or(0);
     let last = st.sessions.values().filter(|h| h.account == account).map(|h| h.since).fold(used, i64::max);
     now.saturating_sub(last) >= i64::try_from(after.as_millis()).unwrap_or(i64::MAX)

@@ -219,7 +219,7 @@ pub(super) fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params:
                 }
             };
             if let Some((harness, home, mode)) = check {
-                if crate::harness::adapter(harness).acp().is_some_and(|a| a.auto_allows(&home, mode.as_deref(), call)) {
+                if super::slot::above().acp(harness).is_some_and(|a| a.auto_allows(&home, mode.as_deref(), call)) {
                     set(&key, |h| {
                         if !h.in_prompt_turn() {
                             mark_autonomous(h);
