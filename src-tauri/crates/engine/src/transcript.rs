@@ -502,9 +502,9 @@ fn shown_in(page: Page, images: &Path, files: &Path) -> Page {
 /// runnable again where it ran when it's whole, and how it ended when that's news. A session's
 /// record shows it as a `you` + `result` pair (`ran_items`), a bot's conversation on its `You`
 /// entry (bots/voice.rs `page_of`).
-pub fn ran_shown(ran: crate::terminal::RanReport) -> codealong_peer::bots::BotRan {
+pub fn ran_shown(ran: crate::terminal::RanReport) -> codealong_peer::api::Ran {
     let shell = kept_whole(&ran.command);
-    codealong_peer::bots::BotRan {
+    codealong_peer::api::Ran {
         note: ran.status_note(),
         command: clip_input(&ran.command),
         shell,

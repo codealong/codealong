@@ -500,6 +500,36 @@ pub struct Stream {
     pub tool: Option<String>,
 }
 
+/// A command you ran in a terminal for a session, as a conversation shows it (the engine's
+/// transcript.rs `ran_shown`): the command and what it printed, rather than the words that told
+/// the session (its terminal.rs `report_text`). A session's record carries it as a `you` item and
+/// its `result`, a bot's conversation on the entry of yours that told it (`bots::BotEntry::ran`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields = nullable))]
+#[serde(default, rename_all = "camelCase")]
+pub struct Ran {
+    /// The command, clipped as a conversation shows one.
+    pub command: String,
+    /// It's whole, so it can run again (`cwd`, where it ran).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub shell: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// What it printed, when it printed anything.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    /// How it ended, when that's news: an exit status other than 0, printing nothing, output cut.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub note: String,
+    /// It ended with a status other than 0, or none.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub failed: bool,
+}
+
 /// One thing said or done in a session, as a conversation page carries it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]

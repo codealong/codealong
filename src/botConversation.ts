@@ -169,16 +169,18 @@ export function botRows(entries: readonly BotEntry[]): BotRow[] {
 }
 
 /** What you wrote, as a conversation's row draws it (ThreadRows.tsx `Said`): a command you ran in
- *  a terminal for its session (`ran`, voice.rs `page_of`) as the command and what it printed, as
- *  the session's record shows it (transcript.rs `ran_items`), and anything else as you wrote it. */
+ *  a terminal for its session (`ran`, voice.rs `page_of`, shaped by transcript.rs `ran_shown` as a
+ *  session's record shapes it) as the same `you` item and `result` that record's page carries, and
+ *  anything else as you wrote it. Its result goes whatever it holds: the row draws what's there. */
 export function yoursOf(e: BotEntry): { item: TranscriptItem; result?: TranscriptItem } {
   const item: TranscriptItem = { at: e.at, kind: 'you', text: e.text ?? '', failed: false, cursor: 0, n: 0 };
   const ran = e.ran;
   if (!ran) return { item };
   const failed = !!ran.failed;
-  const ranItem: TranscriptItem = { ...item, input: ran.command, shell: !!ran.shell, cwd: ran.cwd ?? null, failed };
-  if (!ran.output && !ran.note) return { item: ranItem };
-  return { item: ranItem, result: { at: e.at, kind: 'result', text: ran.note ?? '', output: ran.output ?? null, failed, cursor: 0, n: 0 } };
+  return {
+    item: { ...item, input: ran.command, shell: !!ran.shell, cwd: ran.cwd ?? null, failed },
+    result: { at: e.at, kind: 'result', text: ran.note ?? '', output: ran.output ?? null, failed, cursor: 0, n: 0 },
+  };
 }
 
 /** The replies a bot's conversation has of its session's record, by their words as the record has

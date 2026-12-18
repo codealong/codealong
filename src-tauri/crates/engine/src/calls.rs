@@ -1616,6 +1616,7 @@ calls! {
             for entry in &mut page.entries {
                 entry.session = crate::bots::home::relative(&entry.session, device, &me);
                 crate::peerfeed::qualify_about(device, &me, &mut entry.about);
+                crate::bots::voice::ran_elsewhere(entry);
             }
             return Ok(page);
         }

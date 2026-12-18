@@ -28,7 +28,7 @@ describe('a bot’s conversation', () => {
     // One that went well, with nothing to say of how it ended, has only what it printed under it.
     const ok = yoursOf(entry('you', 5, { text: report, ran: { command: 'git status', output: 'clean' } }));
     expect([ok.item.input, ok.item.shell, ok.result?.output, ok.result?.text]).toEqual(['git status', false, 'clean', '']);
-    expect(yoursOf(entry('you', 6, { text: report, ran: { command: 'true' } })).result).toBeUndefined();
+    expect(yoursOf(entry('you', 6, { text: report, ran: { command: 'true' } })).result).toMatchObject({ output: null, text: '' });
     const typed = yoursOf(entry('you', 7, { text: 'Anything due?' }));
     expect([typed.item.text, typed.item.input, typed.result]).toEqual(['Anything due?', undefined, undefined]);
   });
