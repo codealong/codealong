@@ -5,13 +5,21 @@
 /// the app's Info.plist claims.
 pub const LINK_SCHEME: &str = "codealong";
 
-/// The checkout this engine was built from: `.cargo/config.toml` sets `CODEALONG_CHECKOUT` to
-/// the folder it's in. Every checkout builds into one shared directory, and the workspace's crates
-/// to the same files from each, which cargo would take for fresh by their times alone. Cargo also
-/// rebuilds a crate when an environment variable it read has changed, so reading this one here
-/// (and in codealong-sys, codealong-peer and codealong-vt) rebuilds them whenever another checkout
-/// built them last. It's `None` in a build that didn't go through that config.
-pub const CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
+/// Only a bare development binary needs the build script's note. Check the name against
+/// the contents before following it to a folder with hooks to install.
+pub(crate) fn development_checkout() -> Option<std::path::PathBuf> {
+    if is_release_build() || crate::os::in_tests() {
+        return None;
+    }
+    read_checkout(std::path::Path::new(env!("CODEALONG_CHECKOUT_NOTE")))
+}
+
+fn read_checkout(note: &std::path::Path) -> Option<std::path::PathBuf> {
+    use sha2::{Digest, Sha256};
+    let folder = std::fs::read_to_string(note).ok()?;
+    let name = format!("checkout-{}", data_encoding::HEXLOWER.encode(&Sha256::digest(&folder)));
+    (note.file_name()? == name.as_str()).then(|| folder.into())
+}
 
 /// What the binary running was built as, which its `main` says first thing (`set_built`): only
 /// the binaries' entry points (src-tauri/src/main.rs, bin/codealong-engine.rs) read
@@ -19,12 +27,23 @@ pub const CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 /// relaunch at a new commit compiled all of it, and the desktop library after it, again; read
 /// there, only the binaries are. src/conventions.test.ts holds every other file to that. Unset,
 /// as in tests, a build is no release and has no commit.
-static BUILT: std::sync::OnceLock<(bool, Option<&'static str>)> = std::sync::OnceLock::new();
+static BUILT: std::sync::OnceLock<Built> = std::sync::OnceLock::new();
+
+struct Built {
+    release: bool,
+    commit: Option<&'static str>,
+    preview: Option<&'static str>,
+}
 
 /// Says what this build is, from the entry point before anything asks: whether `CODEALONG_RELEASE`
-/// was set, and `CODEALONG_COMMIT`. Only the first call counts.
-pub fn set_built(release: bool, commit: Option<&'static str>) {
-    let _ = BUILT.set((release, commit_of(commit)));
+/// was set, `CODEALONG_COMMIT` and the preview's source digest. Only the first call counts.
+pub fn set_built(release: bool, commit: Option<&'static str>, preview: Option<&'static str>) {
+    let _ = BUILT.set(Built { release, commit: commit_of(commit), preview });
+}
+
+/// scripts/engine.sh checks the copy it got after Cargo released its lock.
+pub(crate) fn preview_state() -> Option<&'static str> {
+    BUILT.get().and_then(|b| b.preview)
 }
 
 /// A commit as relaunch.sh hands it over: empty when the checkout had uncommitted changes.
@@ -35,17 +54,29 @@ fn commit_of(commit: Option<&'static str>) -> Option<&'static str> {
 /// Whether this build is a signed release that updates itself (`CODEALONG_RELEASE` set by
 /// `scripts/release.sh` / `scripts/installers.sh`).
 pub fn is_release_build() -> bool {
-    BUILT.get().is_some_and(|b| b.0)
+    BUILT.get().is_some_and(|b| b.release)
 }
 
 /// The commit a development build was built from: `scripts/relaunch.sh` sets `CODEALONG_COMMIT`
 /// when the checkout is clean.
 pub fn built_commit() -> Option<&'static str> {
-    BUILT.get().and_then(|b| b.1)
+    BUILT.get().and_then(|b| b.commit)
 }
 
 #[cfg(test)]
 mod built_tests {
+    #[test]
+    fn another_build_cannot_redirect_an_earlier_binary_to_its_checkout() {
+        use super::build_script::write_checkout;
+        let dir = crate::fixtures::scratch("checkout-notes");
+        let a = write_checkout(&dir, "first checkout");
+        let b = write_checkout(&dir, "second checkout");
+        assert_eq!(super::read_checkout(&a), Some("first checkout".into()));
+        assert_eq!(super::read_checkout(&b), Some("second checkout".into()));
+        std::fs::copy(b, &a).unwrap();
+        assert_eq!(super::read_checkout(&a), None);
+    }
+
     #[test]
     fn a_commit_is_none_when_relaunch_hands_over_an_empty_one() {
         assert_eq!(super::commit_of(Some("1a2b3c4\n")), Some("1a2b3c4"));
@@ -59,6 +90,7 @@ mod built_tests {
         // No test sets it: the engine's tests, and a library user that never does, get this.
         assert!(!super::is_release_build());
         assert_eq!(super::built_commit(), None);
+        assert_eq!(super::preview_state(), None);
     }
 }
 

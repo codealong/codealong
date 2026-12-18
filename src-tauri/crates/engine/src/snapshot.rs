@@ -109,7 +109,12 @@ const MODES: &[Mode] = &[
     Mode { flag: "--review-plan", takes: "<owner/name> <number> [--usage]", run: review_plan },
     Mode { flag: "--open", takes: "<lane id> <target id>", run: open },
     Mode { flag: "--link", takes: "<url>", run: link },
-    Mode { flag: "--checkout", takes: "", run: |_, _| Ok(crate::build_info::CHECKOUT.unwrap_or_default().to_string()) },
+    Mode { flag: "--checkout", takes: "[state]", run: |_, rest| {
+        if rest.first().is_some_and(|s| s == "state") {
+            return Ok(crate::build_info::preview_state().unwrap_or_default().to_owned());
+        }
+        Ok(crate::install::checkout().unwrap_or_default().display().to_string())
+    } },
     Mode { flag: "--improve", takes: "", run: |_, _| Ok(pretty(&board_now().read(|b| b.improve.clone()))) },
     Mode { flag: "--tab-picture", takes: "<session key> <file>", run: tab_picture },
     Mode { flag: "--tokens", takes: "[days] [--account <name>] [--session <key>] [--into <ledger file>]", run: tokens },

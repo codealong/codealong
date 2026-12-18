@@ -7,7 +7,7 @@ const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 fn main() {
     // What this build is, read here and not in the libraries, so a relaunch at a new commit
     // compiles only the binary again (build_info.rs `set_built`). First, before anything asks.
-    codealong_engine::build_info::set_built(option_env!("CODEALONG_RELEASE").is_some(), option_env!("CODEALONG_COMMIT"));
+    codealong_engine::build_info::set_built(option_env!("CODEALONG_RELEASE").is_some(), option_env!("CODEALONG_COMMIT"), option_env!("CODEALONG_PREVIEW_STATE"));
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--snapshot") {
         std::process::exit(codealong_engine::snapshot::cli(&args));

@@ -2,7 +2,36 @@
 const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 
 fn main() {
+    checkout_note();
     engine_id();
+}
+
+/// A development binary run straight from the target directory has no Cargo environment and
+/// may be started anywhere. Leave its source location outside the binary. A different checkout
+/// gets a separate note even under the same OUT_DIR, so it can't redirect an earlier build.
+fn checkout_note() {
+    let checkout = std::env::var("CODEALONG_CHECKOUT").unwrap_or_else(|_| {
+        // Cargo invoked from outside the repo with --manifest-path misses .cargo/config.toml.
+        std::env::current_dir().unwrap().ancestors().nth(3).unwrap().display().to_string()
+    });
+    if !std::path::Path::new(&checkout).is_absolute() {
+        println!("cargo:rustc-env=CODEALONG_CHECKOUT_NOTE=");
+        return;
+    }
+    // OUT_DIR itself can go through a worktree (…/worktree/../codealong-target, or a link).
+    let out = dunce::canonicalize(std::env::var_os("OUT_DIR").unwrap()).expect("resolve cargo's output folder");
+    let note = write_checkout(&out, &checkout);
+    println!("cargo:rustc-env=CODEALONG_CHECKOUT_NOTE={}", note.display());
+}
+
+pub(crate) fn write_checkout(out: &std::path::Path, checkout: &str) -> std::path::PathBuf {
+    use sha2::{Digest, Sha256};
+    let hash: String = Sha256::digest(checkout).iter().map(|b| format!("{b:02x}")).collect();
+    let path = out.join(format!("checkout-{hash}"));
+    if std::fs::read(&path).as_deref().ok() != Some(checkout.as_bytes()) {
+        std::fs::write(&path, checkout).expect("write checkout note");
+    }
+    path
 }
 
 /// `CODEALONG_ENGINE`: a hash of what the headless engine is built from — every workspace member

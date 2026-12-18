@@ -12,8 +12,8 @@
 #
 # Every checkout builds into one directory (scripts/target-dir.sh), so the binary there is whoever
 # built last. The build is copied out of it, to .preview/engine/codealong, beside a note of what it
-# was built from: the headless engine crates and lockfile as committed, uncommitted changes, and
-# new files. While those are the same the copy is printed and nothing is built.
+# was built from, including uncommitted and new files. While those inputs are the same the
+# copy is printed and nothing is built.
 #
 # Builds the headless `codealong-engine` binary (`crates/engine`), never the Tauri desktop shell,
 # so snapshot checks and CI runners need no GTK, WebKitGTK, or frontend `dist/`.
@@ -46,11 +46,34 @@ engine_paths=(
   src-tauri/vt
   design/tokens.json
 )
-state="$({
-  for p in "${engine_paths[@]}"; do git rev-parse "HEAD:$p"; done
-  git diff HEAD --binary -- "${engine_paths[@]}"
-  git ls-files -o --exclude-standard -z -- "${engine_paths[@]}" | xargs -0 shasum 2>/dev/null
-} | shasum | cut -d' ' -f1)"
+# Hash the actual files, including staged, unstaged and untracked inputs. A Git diff can hide
+# differences (clean filters, ignored files, or assume-unchanged). Frame both names and bytes.
+engine_state() {
+  python3 -I - "${engine_paths[@]}" <<'PYTHON'
+import hashlib, os, sys
+
+digest = hashlib.sha256()
+def add(data):
+    digest.update(len(data).to_bytes(8, 'big'))
+    digest.update(data)
+
+def visit(path):
+    if os.path.isdir(path):
+        for name in sorted(os.listdir(path)):
+            visit(os.path.join(path, name))
+    elif os.path.isfile(path):
+        add(os.fsencode(path))
+        with open(path, 'rb') as f:
+            add(f.read())
+    else:
+        raise SystemExit(f"Cannot read engine input: {path}")
+
+for path in sys.argv[1:]:
+    visit(path)
+print(digest.hexdigest())
+PYTHON
+}
+state="$(engine_state)"
 if [ -x "$own/codealong" ] && [ "$(cat "$own/state" 2>/dev/null)" = "$state" ]; then
   echo "$PWD/$own/codealong"
   exit 0
@@ -60,13 +83,17 @@ target="$(scripts/target-dir.sh)"
 export CARGO_TARGET_DIR="$target"
 built="$target/debug/codealong-engine"
 for _ in 1 2 3; do
-  (cd src-tauri && cargo build --quiet -p codealong-engine --bin codealong-engine) >&2
+  (cd src-tauri && CODEALONG_PREVIEW_STATE="$state" cargo build --quiet -p codealong-engine --bin codealong-engine) >&2
   rm -f "$own/codealong.new"
   cp -c "$built" "$own/codealong.new" 2>/dev/null || cp "$built" "$own/codealong.new"
   # Once cargo lets go of its lock another checkout's build can replace the binary, even with an
-  # older one of its own it only links again. The copy says which checkout built it
-  # (lib.rs CHECKOUT); one that isn't this one is built again.
-  if [ "$("$own/codealong.new" --snapshot --checkout 2>/dev/null)" -ef . ]; then
+  # older one of its own it only links again. Check what went into the copy before keeping it.
+  current="$(engine_state)"
+  if [ "$current" != "$state" ]; then
+    state="$current"
+    continue
+  fi
+  if copied="$("$own/codealong.new" --snapshot --checkout state 2>/dev/null)" && [ "$copied" = "$state" ]; then
     mv "$own/codealong.new" "$own/codealong"
     # Its hearing goes beside it, where the engine looks for it (ear.rs `binary`). A Mac that
     # can't build it (no Xcode 26, or Linux) has an engine that says it can't hear.
@@ -82,5 +109,5 @@ for _ in 1 2 3; do
     exit 0
   fi
 done
-echo "Another checkout's build kept replacing $built before it could be copied; try again." >&2
+echo "The sources or $built kept changing before the copy could be verified; try again." >&2
 exit 1

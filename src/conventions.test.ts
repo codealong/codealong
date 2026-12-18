@@ -1099,7 +1099,10 @@ describe('the engine', { timeout: 300_000 }, () => {
   it('finds the checkout at run time, including in tests that write fixtures', () => {
     const found: Record<string, number> = {};
     for (const [path, text] of Object.entries({ ...rust, ...buildScripts })) {
-      const hits = rustRead(text, true).match(/\b(?:option_)?env\s*!\s*[(\[{]\s*(?:r#*)?"CARGO_MANIFEST_(?:DIR|PATH)"/g)?.length ?? 0;
+      // The unused constant asks Cargo to rebuild on a checkout change. Nothing gets to read
+      // the folder from it (including through a public constant re-exported from a dependency).
+      const code = rustRead(text, true).replace(/const _CHECKOUT: Option<&str> = option_env!\("CODEALONG_CHECKOUT"\);/g, '');
+      const hits = code.match(/\b_CHECKOUT\b|\b(?:option_)?env\s*!\s*[(\[{]\s*(?:r#*)?"(?:CARGO_MANIFEST_(?:DIR|PATH)|CODEALONG_CHECKOUT)"/g)?.length ?? 0;
       if (hits) found[named(path)] = hits;
     }
     expect(drift(found, {}, 'Read CARGO_MANIFEST_DIR at run time (crate::fixtures::manifest_dir() in engine and desktop tests). A compiled path can send reads and writes to another worktree.')).toEqual([]);
@@ -1113,6 +1116,8 @@ describe('the engine', { timeout: 300_000 }, () => {
     // its package's library depend on it all the same.
     const READ = /\b(?:option_)?env!\s*\(\s*"CODEALONG_(?:COMMIT|RELEASE)"/g;
     const entries = ['src-tauri/src/main.rs', 'src-tauri/crates/engine/src/bin/codealong-engine.rs'];
+    const preview = Object.entries(engineFiles).filter(([, text]) => /env!\s*\(\s*"CODEALONG_PREVIEW_STATE"/.test(rustRead(text, true)));
+    expect(preview.map(([path]) => path)).toEqual([entries[1]]);
     const found = inEngine((text) => rustRead(untested(text), true).match(READ)?.length ?? 0, within(...entries));
     for (const [path, text] of Object.entries(buildScripts)) {
       const hits = rustRead(text, true).match(/CODEALONG_(?:COMMIT|RELEASE)\b/g)?.length ?? 0;
