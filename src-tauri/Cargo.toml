@@ -13,10 +13,11 @@ publish = false
 # codealong-sys (crates/sys/: headless OS, processes, store, HTTP/RPC and geometry),
 # codealong-peer (peer/: what other devices' apps build on), and codealong-vt (vt/: the
 # ~2,000-line libghostty-vt wrapper and its unit tests, kept in its own crate so edits to
-# codealong_lib don't recompile or re-run it).
+# codealong_lib don't recompile or re-run it). codealong-unify (crates/unify/) has no code: its
+# manifest says what it's for.
 [workspace]
-members = [".", "crates/sys", "crates/model", "crates/core", "crates/github", "crates/terminals", "crates/engine", "peer", "vt"]
-default-members = [".", "crates/sys", "crates/model", "crates/core", "crates/github", "crates/terminals", "crates/engine", "peer", "vt"]
+members = [".", "crates/sys", "crates/unify", "crates/model", "crates/core", "crates/github", "crates/terminals", "crates/engine", "peer", "vt"]
+default-members = [".", "crates/sys", "crates/unify", "crates/model", "crates/core", "crates/github", "crates/terminals", "crates/engine", "peer", "vt"]
 
 # A crate two of these manifests use has its version here, once, and each names it with
 # `workspace = true`: a version written in each drifts apart, and two versions of a crate
@@ -24,7 +25,9 @@ default-members = [".", "crates/sys", "crates/model", "crates/core", "crates/git
 # user of a crate asks for. codealong-peer keeps its own (other devices' apps build on it
 # by itself); src/conventions.test.ts holds its versions to these.
 [workspace.dependencies]
+aho-corasick = "1"
 anyhow = "1"
+block2 = "0.6"
 data-encoding = "2"
 dirs = "7"
 dunce = "1"
@@ -36,6 +39,7 @@ objc2-app-kit = { version = "0.3", default-features = false }
 objc2-foundation = { version = "0.3", default-features = false }
 plist = "1"
 png = "0.18"
+reqwest = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
@@ -44,6 +48,7 @@ toml = "1"
 toml_edit = "0.25"
 ts-rs = { version = "12.0.1", features = ["serde-json-impl", "no-serde-warnings"] }
 urlencoding = "2"
+uuid = "1"
 windows-sys = "0.61"
 
 [lib]
@@ -99,7 +104,7 @@ objc2-app-kit = { workspace = true, features = ["std", "libc", "block2", "objc2-
 objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSProcessInfo", "NSString", "NSURL"] }
 # Improve Codealong's pictures of the windows (improve.rs): WKWebView draws its own page, so no screen-recording permission is asked, and says what sessions it shows.
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKSnapshotConfiguration"] }
-block2 = "0.6"
+block2 = { workspace = true }
 # Open at login (os/login/macos.rs): the app as a login item, which System Settings › General › Login Items lists.
 objc2-service-management = { version = "0.3", default-features = false, features = ["std", "objc2", "objc2-foundation", "SMAppService"] }
 

@@ -739,6 +739,7 @@ dependencies = [
  "anyhow",
  "codealong-peer",
  "codealong-sys",
+ "codealong-unify",
  "serde",
  "serde_json",
  "ts-rs",
@@ -793,6 +794,49 @@ dependencies = [
  "serde_json",
  "ts-rs",
  "urlencoding",
+]
+
+[[package]]
+name = "codealong-unify"
+version = "0.1.0"
+dependencies = [
+ "aho-corasick",
+ "base64 0.23.1",
+ "bitflags",
+ "block2",
+ "cc",
+ "constant_time_eq",
+ "crc32fast",
+ "dispatch2",
+ "fastrand",
+ "futures-executor",
+ "http",
+ "hyper-util",
+ "icu_properties",
+ "linux-raw-sys",
+ "mio",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-quartz-core",
+ "once_cell",
+ "proc-macro2",
+ "regex-automata",
+ "regex-syntax",
+ "reqwest",
+ "rustix",
+ "semver",
+ "serde_core",
+ "serde_json",
+ "simd-adler32",
+ "smallvec",
+ "time",
+ "toml_datetime",
+ "typenum",
+ "uuid",
+ "windows",
+ "windows-sys 0.101.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
