@@ -498,6 +498,22 @@ fn shown_in(page: Page, images: &Path, files: &Path) -> Page {
     shown_in_at(page, images, files, from_start)
 }
 
+/// A command you ran in a terminal for a session, as a conversation shows it: the command clipped,
+/// runnable again where it ran when it's whole, and how it ended when that's news. A session's
+/// record shows it as a `you` + `result` pair (`ran_items`), a bot's conversation on its `You`
+/// entry (bots/voice.rs `page_of`).
+pub fn ran_shown(ran: crate::terminal::RanReport) -> codealong_peer::bots::BotRan {
+    let shell = kept_whole(&ran.command);
+    codealong_peer::bots::BotRan {
+        note: ran.status_note(),
+        command: clip_input(&ran.command),
+        shell,
+        cwd: shell.then_some(ran.cwd).flatten(),
+        output: ran.output,
+        failed: ran.failed,
+    }
+}
+
 /// Turns a `you` prompt written by `terminal::report_text` into the same `you` + `result` pair
 /// that native `!` shell commands use (`claude/conversation.rs`, `codex/conversation.rs`,
 /// `opencode/mod.rs`), so every user-executed command renders consistently. Preserves the original
@@ -506,21 +522,20 @@ fn shown_in(page: Page, images: &Path, files: &Path) -> Page {
 /// `report_text` already bounds it.
 fn ran_items(mut it: Item, ran: crate::terminal::RanReport) -> Vec<Item> {
     let id = format!("ran:{}:{}:{}", it.at, it.cursor, it.n);
-    let whole = kept_whole(&ran.command);
-    let note = ran.status_note();
-    let result = (ran.output.is_some() || !note.is_empty()).then(|| Item {
+    let ran = ran_shown(ran);
+    let result = (ran.output.is_some() || !ran.note.is_empty()).then(|| Item {
         id: Some(id.clone()),
         output: ran.output,
         failed: ran.failed,
         earlier: it.earlier,
         cursor: it.cursor,
         n: it.n.saturating_add(1),
-        ..item(it.at, "result", note)
+        ..item(it.at, "result", ran.note)
     });
     it.id = Some(id);
-    it.input = Some(clip_input(&ran.command));
-    it.shell = whole;
-    it.cwd = whole.then_some(ran.cwd).flatten();
+    it.input = Some(ran.command);
+    it.shell = ran.shell;
+    it.cwd = ran.cwd;
     it.failed = ran.failed;
     it.images.clear();
     let mut out = vec![it];

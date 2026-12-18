@@ -1237,7 +1237,7 @@ terminal under the session, or a new tab of your terminal app (Settings › Gene
 session), in the folder the session works in, as you (*Commands in your terminal*), and once it ends
 the session gets a message from you with the command, how it ended and the last of what it printed,
 rendered in the conversation as a ran command (`! command`, with its output under it and marked when
-it failed), so its agent reads it as Claude Code's own `!` has it read what a command printed. It runs whatever
+it failed), a bot's conversation as well as a session's, so its agent reads it as Claude Code's own `!` has it read what a command printed. It runs whatever
 the session is doing, as it doesn't reach the session until it ends. ⌥⏎ (or ⌥-click on the button)
 hands it to the session's harness instead, to run in the session's own shell as its own `!` does:
 typed into a Claude Code or Codex terminal or a Claude Code background job's box, or run by

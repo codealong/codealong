@@ -143,12 +143,18 @@ pub fn page_in(support: &Path, id: &str, before: Option<u32>, limit: u32) -> Con
 }
 
 /// `page_in` of a conversation read already (`read_in`), for a reader that looks at all of it
-/// first: the page is cut from what it looked at, not from the log read again.
+/// first: the page is cut from what it looked at, not from the log read again. What you wrote that
+/// tells its session of a command you ran in a terminal (terminal.rs `report_text`) carries the
+/// command and what it printed (`Entry::ran`), which a window shows as the session's record does.
 pub fn page_of(mut all: Vec<Entry>, before: Option<u32>, limit: u32) -> Conversation {
     let end = before.map_or(all.len(), |b| (b as usize).min(all.len()));
     let start = end.saturating_sub(limit as usize);
     all.truncate(end);
-    Conversation { entries: all.split_off(start), start: start as u32 }
+    let mut entries = all.split_off(start);
+    for e in entries.iter_mut().filter(|e| e.kind == Kind::You) {
+        e.ran = crate::terminal::parse_ran_it(&e.text).map(crate::transcript::ran_shown);
+    }
+    Conversation { entries, start: start as u32 }
 }
 
 /// Notes what you wrote to a bot, as it's sent: to its session `session` (its `n`th), or to the

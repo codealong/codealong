@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { delivered } from '../ahead';
 import { botConversation, onHostedStream, sessionPage, sessionStream, showMain } from '../api';
-import { aboutText, answersYou, BOT_PAGE, botRows, inBotConversation, landingWords, toYouIn, type ToYou, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, type BotRow, type BotShown } from '../botConversation';
+import { aboutText, answersYou, BOT_PAGE, botRows, inBotConversation, landingWords, toYouIn, type ToYou, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, yoursOf, type BotRow, type BotShown } from '../botConversation';
 import { sessionNamed } from '../codealongLinks';
 import { below, showContextMenu } from '../contextMenu';
 import { absolute, agoPhrase, count, duration } from '../format';
@@ -156,17 +156,13 @@ function Row({ row, bot, now, inSession }: { row: BotRow; bot: BotItem; now: num
       const answered: TranscriptItem = { at: row.entry.at, kind: 'result', text: '', answers: row.entry.answers, failed: false, cursor: 0, n: 0 };
       return <Said item={answered} asked={row.asked} now={now} who="You" foot={row.entry.at} />;
     }
-    return <Said item={said(row.entry, 'you')} now={now} who="You" foot={row.entry.at} />;
+    const { item, result } = yoursOf(row.entry);
+    return <Said item={item} result={result} now={now} who="You" foot={row.entry.at} />;
   }
   if (row.kind === 'took-over') return <TookOver entry={row.entry} now={now} />;
   if (row.kind === 'quiet') return <Quiet entries={row.entries} now={now} inSession={inSession} />;
   if (row.kind === 'ask') return <BotAskInline bot={bot} row={row} now={now} />;
   return <BotSaid entry={row.entry} now={now} onShow={row.entry.kind === 'post' ? undefined : inSession(row.entry)} />;
-}
-
-/** An entry as a conversation's row draws it. */
-function said(e: BotEntry, kind: 'you' | 'agent'): TranscriptItem {
-  return { at: e.at, kind, text: e.text ?? '', failed: !!e.failed, cursor: 0, n: 0 };
 }
 
 /** A reply, a post, or a turn that failed, as a session's reply shows in its record: its words,
