@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { agoPhrase } from './format';
-import { windowRows, WINDOW_READS, ALL_PROJECTS, CHATS, GENERAL_CHAT, attachmentsNote, attentionRows, draftCodec, queueReads, folderChoices, foldedWords, holdsPrompt, folderStart, isFolderPath, macUnavailable, nextDraft, primaryRunningWords, queueRows, recallList, startTitle, todosStayNote, withPrompt, findPrs, findSessions, findTodos, heldSaid, laneGroups, projectCounts, pickInProject, repoChoices, repoForProject, repoKey, repoWorktrees, startLaneIn, worktreeName, readyTodos, recentRows, sendTargets, shortcutFromKey, shortcutKeys, shortcutLabel, stillSaid, TAKEN, takenFor, titleMarks, worktreeCount, deviceHits, inProject, projectLabel, projectShownIn } from './quick';
+import { windowRows, WINDOW_READS, ALL_PROJECTS, CHATS, GENERAL_CHAT, attachmentsNote, attentionRows, draftCodec, queueReads, folderChoices, foldedWords, holdsPrompt, folderStart, isFolderPath, macUnavailable, nextDraft, primaryRunningWords, queueRows, recallList, startTitle, todosStayNote, withPrompt, findPrs, findSessions, findTodos, heldSaid, laneGroups, projectCounts, pickInProject, repoChoices, repoForProject, repoKey, repoOnMachine, repoWorktrees, startLaneIn, worktreeName, readyTodos, recentRows, sendTargets, shortcutFromKey, shortcutKeys, shortcutLabel, stillSaid, TAKEN, takenFor, titleMarks, worktreeCount, deviceHits, inProject, projectLabel, projectShownIn } from './quick';
 import { setPlatform } from './platform';
 import * as fx from './testing/fixtures';
 import { inQueueOrder } from './queue';
@@ -712,6 +712,54 @@ describe('repoForProject', () => {
     expect(pickInProject(null, acme, on, ALL_PROJECTS, [], R)).toBe(`${R}${repoKey(acme)}`);
     expect(pickInProject(null, acme, on, 'Globex', [], R)).toBe(`${R}${repoKey(tools)}`);
     expect(pickInProject(null, null, on, 'Globex', [], R)).toBeNull();
+  });
+});
+
+describe('repoOnMachine', () => {
+  const R = 'repo:';
+  const on = (short: string, l: Lane) => ({ ...l, id: `@${short}:${l.id}`, device: { name: short, short, color: 'teal', online: true, lastSeen: null } });
+  const site = lane('/me/site', [], { repo: 'site', repoSlug: 'acme/site', origin: 'main' });
+  const api = lane('/me/api', [], { repo: 'api', repoSlug: 'acme/api', origin: 'main' });
+  const chats = lane('/me/chats', [], { startsChats: true, project: '' });
+  const here = [site, api, chats];
+
+  it('keeps the repo on the machine the start moves to, and back', () => {
+    const mini = [on('mini', site), on('mini', api), on('mini', chats)];
+    expect(repoOnMachine(api, 'mini', here, mini, R)).toBe(`${R}${repoKey(api)}`);
+    // A worktree of the repo there, not only its main checkout.
+    expect(repoOnMachine(lane('/me/api-task', [], { repo: 'api', repoSlug: 'acme/api' }), 'mini', here, [on('mini', site), on('mini', lane('/m/api-2', [], { repo: 'api', repoSlug: 'acme/api' }))], R)).toBe(`${R}${repoKey(api)}`);
+    // Back to this machine (null), from the mini's.
+    expect(repoOnMachine(mini[1], null, here, mini, R)).toBe(`${R}${repoKey(api)}`);
+    // Only the machine moved to is looked at.
+    expect(repoOnMachine(api, 'mini', here, [on('studio', api)], R)).toBeNull();
+  });
+
+  it('finds the repo by its GitHub repo, else its name, in the same project first', () => {
+    // Cloned into a folder of another name, in a project named otherwise there.
+    const renamed = on('mini', lane('/m/acme-api', [], { repo: 'acme-api', repoSlug: 'acme/api', project: 'Work' }));
+    expect(repoOnMachine(api, 'mini', here, [on('mini', site), renamed], R)).toBe(`${R}${repoKey(renamed)}`);
+    // The same name but another GitHub repo isn't it.
+    expect(repoOnMachine(api, 'mini', here, [on('mini', lane('/m/api', [], { repo: 'api', repoSlug: 'globex/api' }))], R)).toBeNull();
+    // Without a GitHub repo, by its name.
+    const plain = lane('/me/notes', [], { repo: 'notes', repoSlug: null });
+    const notesThere = on('mini', lane('/m/notes', [], { repo: 'notes', repoSlug: null }));
+    expect(repoOnMachine(plain, 'mini', here, [notesThere], R)).toBe(`${R}${repoKey(notesThere)}`);
+    // In two projects there, the one in the same project.
+    const inOther = on('mini', lane('/m/api-o', [], { repo: 'api', repoSlug: 'acme/api', project: 'Other' }));
+    expect(repoOnMachine(api, 'mini', here, [inOther, on('mini', api)], R)).toBe(`${R}${repoKey(api)}`);
+  });
+
+  it('finds Codealong’s source by being Codealong’s, a fork of it too', () => {
+    const source = lane('/me/codealong', [], { repo: 'codealong', repoSlug: 'me/codealong', codealong: true });
+    const fork = on('mini', lane('/m/codealong', [], { repo: 'codealong', repoSlug: 'codealong/codealong', codealong: true }));
+    expect(repoOnMachine(source, 'mini', here, [on('mini', site), fork], R)).toBe(`${R}${repoKey(fork)}`);
+  });
+
+  it('leaves the machine its own default from a chat, nothing, or a repo it hasn’t got', () => {
+    const mini = [on('mini', site), on('mini', chats)];
+    expect(repoOnMachine(chats, 'mini', here, mini, R)).toBeNull();
+    expect(repoOnMachine(null, 'mini', here, mini, R)).toBeNull();
+    expect(repoOnMachine(api, 'mini', here, mini, R)).toBeNull();
   });
 });
 
