@@ -995,10 +995,10 @@ fn rollback_adopt(key: &str, had_prior: bool, turn: Option<&Claim>, was: (i64, O
 }
 
 /// Forks session `id` into a new one Codealong runs (`session/fork`): a copy of its
-/// conversation that goes on in `cwd`, on `prompt` when there's one. Returns the copy's key.
-/// With `through`, the copy goes only as far as that message of the agent's, and everything after
-/// it is left out (`fork_point`).
-pub fn fork(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, through: Option<&str>) -> Result<String> {
+/// conversation that goes on in `cwd`, on `prompt` when there's one. Returns the copy's key and
+/// whether its agent took `name` as its title (`start_mode::entitle`). With `through`, the copy
+/// goes only as far as that message of the agent's, and everything after it is left out (`fork_point`).
+pub fn fork(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, through: Option<&str>, name: Option<&str>) -> Result<(String, bool)> {
     in_app()?;
     let harness = Harness::from_config(&a.harness);
     let ag = agent(a)?;
@@ -1021,8 +1021,8 @@ pub fn fork(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, through: Option<
             return Err(e);
         }
     };
-    let key = key_of(harness, &a.name, &copy);
-    let cwd_s = cwd.to_string_lossy().into_owned();
+    let named = start_mode::entitle(&ag, &copy, name);
+    let (key, cwd_s) = (key_of(harness, &a.name, &copy), cwd.to_string_lossy().into_owned());
     remember(Remembered::new(harness, a.name.clone(), copy.clone(), cwd_s.clone()));
     // codex-acp lets go of the thread once it's copied (1.13.1), so the first prompt picks it up
     // again as it would a session from before the process started.
@@ -1036,7 +1036,7 @@ pub fn fork(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, through: Option<
         retire_if_stale(&a.name);
     }
     notify(Change::Board);
-    Ok(key)
+    Ok((key, named))
 }
 
 /// The `_meta` that has a `session/fork` copy only as far as `message`. ACP has no word for where
@@ -3894,7 +3894,7 @@ done"#
         let a = cfg.accounts.iter().find(|x| x.name == account).expect("an account by that name").clone();
         init(|_| {});
         let through = std::env::var("CODEALONG_TEST_ACP_THROUGH").ok();
-        let copy = fork(&a, id, Path::new(&dir), "Which word did I ask you to remember? Answer with the word alone, in lowercase.", through.as_deref()).unwrap();
+        let (copy, _) = fork(&a, id, Path::new(&dir), "Which word did I ask you to remember? Answer with the word alone, in lowercase.", through.as_deref(), None).unwrap();
         println!("{copy}");
         wait_until("the copy's turn to end", 240, || !state().sessions[&copy].running);
         assert!(state().sessions[&copy].error.is_none(), "{:?}", state().sessions[&copy].error);
@@ -3918,7 +3918,7 @@ done"#
         init(|_| {});
         let s = crate::model::Session::new(harness, account, id);
         let prompt = std::env::var("CODEALONG_TEST_EDIT_PROMPT").unwrap_or_else(|_| "What was the last thing I asked you before this? Answer in one short sentence.".into());
-        let copy = crate::harness::adapter(harness).fork_from(&crate::harness::Ctx { account: &a }, &s, Path::new(&dir), cursor.parse().unwrap(), &prompt).unwrap().expect("the copy's key");
+        let copy = crate::harness::adapter(harness).fork_from(&crate::harness::Ctx { account: &a }, &s, Path::new(&dir), cursor.parse().unwrap(), &prompt, None).unwrap().expect("the copy's key");
         println!("{copy}");
         if hosts(&copy) {
             wait_until("the copy's turn to end", 240, || !state().sessions[&copy].running);
@@ -7273,6 +7273,49 @@ done
                 None => assert!(name.is_none() || caps == &none, "{label}: an agent that takes titles is given the name"),
             }
             wait_until("its turn to end", 10, || state().sessions.get(&key).is_some_and(|h| !h.running));
+            state().sessions.remove(&key);
+            state().agents.remove(&account);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// A forked ACP session is titled via `session/set_title` right after `session/fork` when its
+    /// agent advertises `title` capability, returning `named = true` only when accepted so callers
+    /// know whether to fall back to harness-level renaming.
+    #[test]
+    fn a_forked_session_is_titled_when_its_agent_takes_titles() {
+        init(|_| {});
+        let ok = r#"echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}""#;
+        let refused = r#"echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"Session not found\"}}""#;
+        let with_title = json!({ "sessionCapabilities": { "fork": {}, "title": {} } });
+        let fork_only = json!({ "sessionCapabilities": { "fork": {} } });
+        for (label, caps, answer, name, named) in [
+            ("taken", &with_title, ok, Some("Qdrant (fork)"), true),
+            ("refused", &with_title, refused, Some("Qdrant (fork)"), false),
+            ("untitled", &fork_only, ok, Some("Qdrant (fork)"), false),
+            ("unnamed", &with_title, ok, None, false),
+        ] {
+            let dir = store::test_dir(&format!("acp-fork-title-{label}"));
+            let script = format!(
+                r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/fork"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"sessionId\":\"s-fork\"}}}}";; *'"method":"session/set_title"'*) {answer};; esac; done"#
+            );
+            let account = format!("test-fork-title-{label}");
+            stand_in(&account, &script, &dir);
+            *state().agents[&account].caps.lock().unwrap() = caps.clone();
+            let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "codex", "home": dir.to_string_lossy() })).unwrap();
+
+            let (key, took) = fork(&a, "s-orig", &dir, "", None, name).unwrap();
+            assert_eq!(key, format!("codex:{account}:s-fork"), "{label}");
+            assert_eq!(took, named, "{label}");
+            let lines = heard(&dir);
+            let set_title = lines.iter().find(|l| l.contains(r#""method":"session/set_title""#));
+            match set_title {
+                Some(line) => {
+                    assert!(name.is_some() && caps == &with_title, "{label}: titled only with a name, by an agent that takes titles");
+                    assert!(line.contains(r#""sessionId":"s-fork""#) && line.contains(r#""title":"Qdrant (fork)""#), "{label}: {line}");
+                }
+                None => assert!(name.is_none() || caps == &fork_only, "{label}: an agent that takes titles is given the name"),
+            }
             state().sessions.remove(&key);
             state().agents.remove(&account);
             let _ = std::fs::remove_dir_all(&dir);

@@ -493,7 +493,9 @@ its conversation in a new terminal while it carries on (OpenCode's copy is made 
 it needs OpenCode running). `/fork` in the box at the bottom of its panel forks it without a window
 coming forward, and you stay on the session: a Claude Code copy is a background job, an OpenCode
 copy runs in its service, and a Codex copy runs In Codealong (over its ACP adapter). Whatever
-follows `/fork` is the copy's first prompt; with nothing, the copy waits for one. Typed in a side
+follows `/fork` is the copy's first prompt; with nothing, the copy waits for one. Codealong titles
+the copy with `(fork)` (or `(fork 2)`, … when one is already active) so it stands apart from the
+original, while OpenCode uses its own `(fork #1)` numbering. Typed in a side
 conversation's box, `/fork` and what to do hands the copy what was said on the side too
 ([Side conversations](#side-conversations)). `/login` there signs the session's account in again
 ([Signed out](#signed-out)).

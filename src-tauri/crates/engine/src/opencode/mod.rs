@@ -1531,14 +1531,14 @@ impl crate::harness::Adapter for OpenCode {
 
     /// Its command line can't fork, but its service can: the copy is a session of its own
     /// (no parent), named "<title> (fork #1)", which the terminal UI then opens.
-    fn fork(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<crate::harness::Typed> {
+    fn fork(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _name: Option<&str>) -> anyhow::Result<crate::harness::Typed> {
         let (_, id) = fork_in_service(ctx.account, s, None)?;
         Ok(fork_into(ctx.account, &id))
     }
 
     /// The service makes the copy and runs it, as it runs every session: the prompt goes to it
     /// as a message sent to a session does, and a terminal can open it later.
-    fn fork_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _cwd: &Path, prompt: &str) -> anyhow::Result<Option<String>> {
+    fn fork_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _cwd: &Path, prompt: &str, _name: Option<&str>) -> anyhow::Result<Option<String>> {
         let (svc, id) = fork_in_service(ctx.account, s, None)?;
         prompt_fork(&svc, s, &id, prompt)?;
         Ok(Some(Session::key_for(Harness::Opencode, &ctx.account.name, &id)))
@@ -1551,7 +1551,7 @@ impl crate::harness::Adapter for OpenCode {
 
     /// The service copies what came before your prompt's message (`fork` with `before`), and the
     /// copy goes on as a background fork does.
-    fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _cwd: &Path, cursor: u64, prompt: &str) -> anyhow::Result<Option<String>> {
+    fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _cwd: &Path, cursor: u64, prompt: &str, _name: Option<&str>) -> anyhow::Result<Option<String>> {
         let db = open(&ctx.account.home_path().join("opencode.db")).ok_or_else(|| anyhow::anyhow!("Codealong couldn't read OpenCode's database."))?;
         let before = message_before(&db, &s.id, cursor)?.ok_or_else(|| crate::harness::nothing_before(Harness::Opencode))?;
         let (svc, id) = fork_in_service(ctx.account, s, Some(&before))?;

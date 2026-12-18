@@ -326,22 +326,26 @@ impl crate::harness::Adapter for Codex {
 
     /// `codex fork <id>` opens its terminal UI on a copy of the thread, an app's thread too.
     /// Codex picks the copy's id, so it shows on the board once it's written.
-    fn fork(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<crate::harness::Typed> {
+    fn fork(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _name: Option<&str>) -> anyhow::Result<crate::harness::Typed> {
         Ok(fork_of(ctx.account, &s.id))
     }
 
     /// Codex has no background of its own: Codealong runs the copy over the account's ACP
     /// adapter, which forks the thread through its app-server (`acp::fork`).
-    fn fork_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, prompt: &str) -> anyhow::Result<Option<String>> {
-        crate::acp::fork(ctx.account, &s.id, cwd, prompt, None).map(Some)
+    fn fork_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
+        let (key, named) = crate::acp::fork(ctx.account, &s.id, cwd, prompt, None, name)?;
+        name_fork(ctx.account, &key, named, name);
+        Ok(Some(key))
     }
 
     /// The copy goes through the turn before your prompt's, so through the last of its items the
     /// rollout recorded (`rollout::item_before_turn`), and Codealong runs it as it runs a
     /// background fork. A prompt sent into a turn already running goes back to that turn's start.
-    fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, cursor: u64, prompt: &str) -> anyhow::Result<Option<String>> {
+    fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, cursor: u64, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
         let through = rollout::item_before_turn(&record(self, ctx, s)?, cursor)?.ok_or_else(|| crate::harness::nothing_before(Harness::Codex))?;
-        crate::acp::fork(ctx.account, &s.id, cwd, prompt, Some(&through)).map(Some)
+        let (key, named) = crate::acp::fork(ctx.account, &s.id, cwd, prompt, Some(&through), name)?;
+        name_fork(ctx.account, &key, named, name);
+        Ok(Some(key))
     }
 
     /// An ephemeral fork of the thread on an app-server of Codealong's own, as Codex's `/side`
@@ -1670,6 +1674,20 @@ fn let_go<V>(open: &[(&Path, u64)], held: &HashMap<OsString, V>, len_now: impl F
 
 fn fork_of(account: &crate::config::AccountCfg, id: &str) -> crate::harness::Typed {
     crate::harness::Typed { input: format!("{} fork {id}\n", terminal_ui(account)), env: Vec::new(), key: None }
+}
+
+/// Names a Codex thread forked over ACP when `session/set_title` wasn't taken (e.g. an older
+/// `codex-acp` that drops the thread right after `session/fork`).
+fn name_fork(account: &crate::config::AccountCfg, key: &str, named: bool, name: Option<&str>) {
+    if named {
+        return;
+    }
+    let Some((title, id)) = name.map(str::trim).filter(|t| !t.is_empty()).zip(key.rsplit(':').next()) else {
+        return;
+    };
+    if let Err(e) = appserver::set_name(&account.home_path(), id, title) {
+        eprintln!("codealong: couldn't name forked Codex thread {id}: {e:#}");
+    }
 }
 
 /// The account's command as Codealong types it to open Codex's terminal UI (a start, a resume, a
