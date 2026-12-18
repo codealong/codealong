@@ -19,10 +19,11 @@ function trackedFiles(): string[] {
   return out.trim().split('\n').filter(Boolean);
 }
 
-/** How many commands in a note run `cargo test` or `cargo build` themselves: one that opens a
- *  code span, follows `&&` or follows a variable set for it. Words about cargo aren't commands. */
+/** How many commands in a note run `cargo test` or `cargo build` themselves: one that starts a
+ *  line, as in a fenced block, opens a code span, follows `&&` or follows a variable set for it.
+ *  Words about cargo aren't commands. */
 function plainCargo(text: string): number {
-  return text.match(/(?:`|&& |\b[A-Z_]+=\S+ )cargo\s+(?:test|build)\b/g)?.length ?? 0;
+  return text.match(/(?:^[ \t]*(?:\$ )?|`|&& |\b[A-Z_]+=\S+ )cargo\s+(?:test|build)\b/gm)?.length ?? 0;
 }
 
 /** Frontmatter `paths:` entries declared at the top of a `.claude/rules/*.md` file. */
@@ -90,7 +91,8 @@ describe('the notes every session reads and the files the bundle copies', () => 
     // step, a release build not to make, what was run in the Linux VM. The list only goes down.
     const allowed: Record<string, number> = { 'CLAUDE.md': 1, 'docs/development.md': 4, '.claude/rules/linux.md': 1 };
     expect(plainCargo('`cargo test peers`, `(cd src-tauri && cargo build)`, `CODEALONG_WRITE_FIXTURES=1 cargo test`, `cargo\n  test x`')).toBe(4);
-    expect(plainCargo('`scripts/cargo.sh test --lib`, a cargo test fails, `cargo metadata`, # cargo test in it')).toBe(0);
+    expect(plainCargo('```bash\ncargo test --lib\n  cargo build -p codealong-sys\n$ cargo test\n```')).toBe(3);
+    expect(plainCargo('`scripts/cargo.sh test --lib`, a cargo test fails, `cargo metadata`, # cargo test in it\nscripts/cargo.sh test\ncargo metadata')).toBe(0);
     const rules: string[] = readdirSync(resolve(repo, '.claude/rules')).filter((name: string) => name.endsWith('.md')).map((name: string) => `.claude/rules/${name}`);
     const found: Record<string, number> = {};
     for (const file of ['CLAUDE.md', 'docs/development.md', ...rules]) {
