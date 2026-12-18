@@ -1304,6 +1304,37 @@ describe('usageCap and routing groups', () => {
     expect(autoOptionWords(codexPick, accounts, [u('codex', 0, 3, 144), u('claude', 0, 5, 146)], [], NOW).detail).toContain('paced · resets');
   });
 
+  // start.rs's a_member_with_no_model_counts_its_default_models_limits tests the same cases.
+  it('a member with no model counts its default model’s limits', () => {
+    // Antigravity's Gemini week, barely used and ending tomorrow, isn't held to its Claude & GPT week,
+    // which a start on a Gemini default never spends. With no default known, every pool counts.
+    const agy = (defaultModel: string | null) => fx.startAccount({ name: 'agy', harness: 'antigravity', places: [ghostty], defaultModel });
+    const accounts = (defaultModel: string | null) => [agy(defaultModel), fx.startAccount({ name: 'claude', places: [ghostty] })];
+    const pools = (gemini: number, claudeGpt: number) =>
+      fx.usage({
+        account: 'agy',
+        harness: 'antigravity',
+        meters: [
+          { ...meter('model:Gemini', gemini, NOW + 26 * HOUR), model: 'Gemini' },
+          { ...meter('model:Claude & GPT', claudeGpt, NOW + 75 * HOUR), model: 'Claude & GPT' },
+        ],
+      });
+    const group = (strategy: RoutingGroup['strategy']): RoutingGroup => ({ name: 'personal', strategy, members: [{ account: 'agy' }, { account: 'claude' }] });
+    const used = [pools(18, 40), usage('claude', 0, 30, 72)];
+    // Gemini's (90 - 18) / 26h leads Claude's (90 - 30) / 72h, and the pick names Gemini's reset.
+    expect(pickFromGroup(group('pace'), accounts('gemini-4-neon-xhigh'), used, NOW)).toMatchObject({ account: 'agy', reason: 'pace', resetsAt: NOW + 26 * HOUR, model: null });
+    // Unknown, the tightest pool rules: Claude & GPT's (90 - 40) / 75h trails Claude's.
+    expect(pickFromGroup(group('pace'), accounts(null), used, NOW)?.account).toBe('claude');
+
+    // The usage strategy, and whether a member has room, go by the same limits: a full Claude & GPT
+    // week leaves a Gemini default room.
+    const full = [pools(18, 92), usage('claude', 0, 30, 72)];
+    expect(pickFromGroup(group('usage'), accounts('gemini-4-neon-xhigh'), full, NOW)?.account).toBe('agy');
+    expect(pickFromGroup(group('usage'), accounts(null), full, NOW)?.account).toBe('claude');
+    expect(pickFromGroup(group('fallback'), accounts('gemini-4-neon-xhigh'), full, NOW)?.account).toBe('agy');
+    expect(pickFromGroup(group('fallback'), accounts(null), full, NOW)?.account).toBe('claude');
+  });
+
   it('resolves a routing group member’s effort to the nearest level its model supports while keeping Default distinct', () => {
     const codexEfforts = [
       { id: 'low', label: 'Low' },

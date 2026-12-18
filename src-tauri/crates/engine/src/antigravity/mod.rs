@@ -1397,6 +1397,12 @@ impl crate::harness::Adapter for Antigravity {
         true
     }
 
+    /// The one `/model` saved in the command line's settings (`acp::settings_model`), which
+    /// says which of its limits a start with no model named spends.
+    fn default_model(&self, account: &AccountCfg) -> Option<String> {
+        acp::settings_model(&account.home_path(), || self.models(account))
+    }
+
     fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
         let home = account.home_path();
         cli_settings(&home)

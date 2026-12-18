@@ -2647,6 +2647,47 @@ mod tests {
         assert_eq!(picked(&group, &expiring, &[], &[], Some(Harness::Claude)).as_deref(), Some("codex"));
     }
 
+    /// A member that names no model is held to the limits of the model its account starts on
+    /// (`Adapter::default_model`), not to every pool its account has: Antigravity's Gemini week,
+    /// barely used and ending tomorrow, was scored by its Claude & GPT week, which a start on a
+    /// Gemini default never spends, so its room went unused while other members took the starts
+    /// (2026-12-18). With no default known, every pool still counts. start.test.ts's "a member
+    /// with no model counts its default model's limits" tests the same cases.
+    #[test]
+    fn a_member_with_no_model_counts_its_default_models_limits() {
+        let pools = |gemini: f64, claude_gpt: f64| Usage {
+            account: "agy".into(),
+            harness: Harness::Antigravity,
+            meters: vec![
+                Meter { model: Some("Gemini".into()), ..meter("model:Gemini", gemini, Some(NOW + 26 * HOUR)) },
+                Meter { model: Some("Claude & GPT".into()), ..meter("model:Claude & GPT", claude_gpt, Some(NOW + 75 * HOUR)) },
+            ],
+            ..usage("agy", 0.0, 0.0, None)
+        };
+        let usages = [pools(18.0, 40.0), usage("claude", 0.0, 30.0, Some(72))];
+        let cs = |default: Option<&'static str>| {
+            [
+                PaceCandidate { name: "agy", model: default, usage_cap: None, buffer: None, active: 0, last_started: 0 },
+                PaceCandidate { name: "claude", model: None, usage_cap: None, buffer: None, active: 0, last_started: 0 },
+            ]
+        };
+        let paced = |default| pace_pick_indexed(&cs(default), &usages, NOW).map(|(_, p)| p);
+        // Gemini's (90 - 18) / 26h leads Claude's (90 - 30) / 72h, and the pick names Gemini's reset.
+        assert_eq!(paced(Some("gemini-4-neon-xhigh")), Some(AutoPick { account: "agy".into(), reason: AutoReason::Pace, resets_at: Some(NOW + 26 * HOUR) }));
+        // Unknown, the tightest pool rules: Claude & GPT's (90 - 40) / 75h trails Claude's.
+        assert_eq!(paced(None).map(|p| p.account).as_deref(), Some("claude"));
+
+        // The usage strategy, and whether a member has room or is within its buffer, go by the
+        // same limits: a full Claude & GPT week leaves a Gemini default room.
+        let full_other = pools(18.0, 92.0);
+        assert!(!near_limit(&full_other, Some("gemini-4-neon-xhigh"), None) && !in_buffer(&full_other, Some("gemini-4-neon-xhigh"), None, None));
+        assert!(near_limit(&full_other, None, None));
+        let usage_cs = |default: Option<&'static str>| [Candidate { name: "agy", preferred: true, model: default, usage_cap: None, buffer: None }, Candidate { name: "claude", preferred: true, model: None, usage_cap: None, buffer: None }];
+        let by_usage = |default| auto_pick(&usage_cs(default), &[full_other.clone(), usage("claude", 0.0, 30.0, Some(72))], NOW).map(|p| p.account);
+        assert_eq!(by_usage(Some("gemini-4-neon-xhigh")).as_deref(), Some("agy"));
+        assert_eq!(by_usage(None).as_deref(), Some("claude"));
+    }
+
     #[test]
     fn prefers_the_first_accounts_agent() {
         let a = |name: &str, harness: &str| account(name, harness, &format!("~/.{name}"), None);
