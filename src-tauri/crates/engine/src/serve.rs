@@ -373,6 +373,10 @@ pub fn start() -> Result<Ctx, String> {
         };
         terminals::init(frames, move || engine.terminals_changed(), living);
     }
+    // One a session starts in, or one brought forward, shows in the main window (launch/codealong.rs).
+    crate::launch::show_own_terminals_by(|reveal| {
+        views::show(reveal);
+    });
     // The terminals the server handed over as it became this build, before the socket answers, so
     // the first board a window gets has them.
     if let Some(mut taken) = handed_terminals {

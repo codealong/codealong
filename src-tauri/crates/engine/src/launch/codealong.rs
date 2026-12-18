@@ -11,14 +11,16 @@
 //! (`terminals::adopt`), which the windows show in the session's panel.
 //!
 //! Showing one is the main window's: the server asks it to show the terminal (`views::show`, a
-//! reveal of kind `terminal`), which shows the session it's for, or for one that's no session's
-//! (a folder opened in a terminal, a background job attached to), a window of its own.
+//! reveal of kind `terminal`, which the server hands in as it starts: `show_own_terminals_by`),
+//! which shows the session it's for, or for one that's no session's (a folder opened in a
+//! terminal, a background job attached to), a window of its own.
 
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::{fresh_line, tty_of, Closing, HostKind, Key, Placement, Submit, Tab, Terminal, TerminalHost, Typed, CLEAR_WAIT};
 use crate::terminals;
@@ -31,6 +33,17 @@ const NAME: &str = "Codealong";
 const PASTE_WAIT: Duration = Duration::from_millis(300);
 
 pub struct Own;
+
+/// What asks the windows to show a terminal, given the reveal (`show_own_terminals_by`).
+static SHOWS: OnceLock<fn(Value)> = OnceLock::new();
+
+/// Has a terminal shown by `show`, which is given what the windows are sent (a reveal of kind
+/// `terminal`). The server hands in its views' (serve.rs `start`), since what connects the
+/// windows to it is the engine's. A process that isn't the server (a command or a check that
+/// found none running) has no windows to show one in, and hands in nothing.
+pub fn show_own_terminals_by(show: fn(Value)) {
+    let _ = SHOWS.set(show);
+}
 
 /// The terminal a live session's process runs in, by the process's terminal device. None when
 /// there's no terminal of Codealong's at all, without asking the kernel.
@@ -49,7 +62,9 @@ fn show(id: &str, wait: bool) -> bool {
     if !terminals::list().iter().any(|g| g.id == id) {
         return false;
     }
-    crate::views::show(json!({ "kind": "terminal", "id": id, "wait": wait }));
+    if let Some(show) = SHOWS.get() {
+        show(json!({ "kind": "terminal", "id": id, "wait": wait }));
+    }
     true
 }
 
@@ -216,5 +231,22 @@ mod tests {
         assert!(closed[0].is_ok(), "{closed:?}");
         assert!(!terminals::list().iter().any(|t| t.id == g.id), "closed");
         assert_ne!(Own.type_session(pid, Path::new("/"), "again", false, Submit::Return, false).unwrap(), Typed::Into("Codealong"));
+    }
+
+    /// A terminal that's there is shown through what the server hands in, as the reveal the
+    /// windows read (`src/terminals.ts`); one that isn't is said not to be, and nothing's sent.
+    #[test]
+    #[cfg_attr(windows, ignore = "Codealong's own terminals aren't on Windows yet")]
+    fn a_terminal_is_shown_through_what_the_server_hands_in() {
+        static SHOWN: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
+        show_own_terminals_by(|reveal| SHOWN.lock().unwrap().push(reveal));
+        let g = terminals::open(terminals::Open { folder: std::env::temp_dir(), command: Some("read line".into()), size: Some(terminals::DEFAULT_SIZE), close_on_exit: true, ..Default::default() }).unwrap();
+        assert!(show(&g.id, true));
+        assert!(!show("no-such-terminal", false));
+        let shown = SHOWN.lock().unwrap().clone();
+        assert!(shown.contains(&json!({ "kind": "terminal", "id": g.id, "wait": true })), "{shown:?}");
+        assert!(!shown.iter().any(|reveal| reveal["id"] == "no-such-terminal"), "{shown:?}");
+        terminals::write_to(&g.id, b"\n".to_vec()).unwrap();
+        assert!(wait_for(|| !terminals::list().iter().any(|t| t.id == g.id)), "its command ended and closed it");
     }
 }

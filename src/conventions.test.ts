@@ -1229,9 +1229,7 @@ describe('the engine', { timeout: 300_000 }, () => {
         if (!below.has(to) && !bound.includes(to)) found[`${from} -> ${to}`] = (found[`${from} -> ${to}`] ?? 0) + 1;
       }
     }
-    const allowed: Record<string, number> = {
-      'launch -> views': 1,
-    };
+    const allowed: Record<string, number> = {};
     expect(drift(found, allowed, 'A module bound for codealong-core names only what’s below it or bound there too: take its data down into codealong-model, move code that needs the engine up out of it, or have the engine hand it a function.')).toEqual([]);
   });
 });
