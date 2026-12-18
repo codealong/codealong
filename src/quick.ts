@@ -692,6 +692,21 @@ export function pickInProject(laneId: string | null, shown: Lane | null, lanes: 
   return to === undefined ? laneId : to === null ? null : `${repoPrefix}${to}`;
 }
 
+/** The quick panel's pick once you move the start to another machine (`onto`, null for this one),
+ *  as a repo's key after `repoPrefix`: the repo of `shown`, the worktree it was going to start in,
+ *  as that machine has it. A repo is the same one there by its GitHub repo, else by its name, in
+ *  the same project before another; Codealong's own source, a fork of it too, by being Codealong's.
+ *  Null, for that machine's own default, from a chat or nothing, or a repo it hasn't got: Improve
+ *  Codealong then starts nowhere, as it would here without the source. `here` are this machine's
+ *  worktrees and `there` your other machines' (each id `@<short>:…`). */
+export function repoOnMachine(shown: Lane | null, onto: string | null, here: Lane[], there: Lane[], repoPrefix: string): string | null {
+  if (!shown || shown.startsChats) return null;
+  const lanes = (onto ? there.filter((l) => shortOf(l.id) === onto) : here).filter((l) => !l.startsChats);
+  const sameRepo = lanes.filter((l) => (shown.repoSlug && l.repoSlug ? l.repoSlug === shown.repoSlug : l.repo === shown.repo));
+  const to = sameRepo.find((l) => l.project === shown.project) ?? sameRepo[0] ?? (shown.codealong ? lanes.find((l) => l.codealong) : undefined);
+  return to ? `${repoPrefix}${repoKey(to)}` : null;
+}
+
 /** A repo's worktrees as its worktree menu lists them. First the main checkout, the one you
  *  know the repo by (asked 2026-11-13), then where else a new session starts on new work: a new
  *  worktree made from `from`, the reusable worktrees ready for it (free before landed), and the

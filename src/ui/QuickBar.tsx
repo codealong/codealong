@@ -7,7 +7,7 @@ import { addFolder } from '../api';
 import { deviceLabel } from '../devices';
 import { tildePath } from '../format';
 import { keysIn } from '../platform';
-import { GENERAL_CHAT, folderChoices, folderStart, repoKey, repoWorktrees, startLaneIn, worktreeName, type RepoChoice } from '../quick';
+import { GENERAL_CHAT, folderChoices, folderStart, repoKey, repoOnMachine, repoWorktrees, startLaneIn, worktreeName, type RepoChoice } from '../quick';
 import type { PickerKind } from '../quickKeys';
 import { errorText } from '../report';
 import { REUSE_STATE } from '../reusable';
@@ -313,7 +313,12 @@ export function QuickBar(props: QuickBarProps) {
   );
 
   const deviceSections: PickerSection[] = useMemo(() => (devices ? machineMenu(devices, macs, board?.lanes ?? [], board?.load, current, now) : []), [devices, macs, board?.lanes, board?.load, current, now]);
-  const pickDevice = (id: string) => toDevice(id === HERE ? null : id);
+  // The start keeps its repo on the machine it moves to, where that machine has it: Improve
+  // Codealong has no other to start in.
+  const pickDevice = (id: string) => {
+    const to = id === HERE ? null : id;
+    toDevice(to, repoOnMachine(lane, to, board?.lanes ?? [], devices?.lanes ?? [], REPO));
+  };
 
   return (
     <div className="ca-quick-bar">
