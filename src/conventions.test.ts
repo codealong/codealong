@@ -1211,31 +1211,9 @@ describe('the engine', { timeout: 300_000 }, () => {
     expect(drift(found, allowed, 'model.rs names the type where codealong-model has it (`codealong_model::<area>::…`): move a feature’s wire types down into src-tauri/crates/model rather than naming its engine module.')).toEqual([]);
   });
 
-  it('keeps the modules bound for codealong-core from naming the engine above them', () => {
-    // config and launch, with the modules they need that need nothing above them (prices, perf,
-    // shortcut, editors, attachments, boundary), go down into a crate of their own,
-    // codealong-core, between codealong-model and the engine. A module there can't name the
-    // engine's, so each reference upward is cut first, inside the engine: its data down into
-    // codealong-model, code over the settings up into the engine, or a function the engine hands
-    // in. This counts what's left, module by module, and keeps a new one from coming. model.rs
-    // only re-exports codealong-model, so it's below too.
-    const bound = ['config', 'launch', 'prices', 'perf', 'shortcut', 'editors', 'attachments', 'boundary'];
-    const below = new Set([...belowTheEngine(), 'model']);
-    const found: Record<string, number> = {};
-    for (const [file, text] of Object.entries(engineFiles)) {
-      const from = /^src-tauri\/crates\/engine\/src\/(\w+)(?:\.rs$|\/)/.exec(file)?.[1];
-      if (!from || !bound.includes(from)) continue;
-      for (const to of crateModules(text)) {
-        if (!below.has(to) && !bound.includes(to)) found[`${from} -> ${to}`] = (found[`${from} -> ${to}`] ?? 0) + 1;
-      }
-    }
-    const allowed: Record<string, number> = {};
-    expect(drift(found, allowed, 'A module bound for codealong-core names only what’s below it or bound there too: take its data down into codealong-model, move code that needs the engine up out of it, or have the engine hand it a function.')).toEqual([]);
-  });
-
   it('keeps launch’s stage, and the hooks that ask it, there for every crate’s tests', () => {
-    // The tests of a crate above launch's (the engine's, once launch is codealong-core's) start
-    // terminals through it on its stage (launch/stage.rs), which answers for the Mac. `cfg(test)`
+    // The tests of a crate above launch's (codealong-core's), the engine's, start terminals
+    // through it on its stage (launch/stage.rs), which answers for the Mac. `cfg(test)`
     // is only for the tests of launch's own crate: a hook gated on it alone would be gone from
     // theirs, and a test there would run the program it meant to answer for (hang up a made-up
     // pid, say). So each is gated on `in-tests` too, which those crates' tests turn on.
@@ -1425,9 +1403,9 @@ describe('no function outgrows what one reading can hold', { timeout: 300_000 },
       'src-tauri/crates/engine/src/cli/schedule.rs::with_options_in': 120,
       'src-tauri/crates/engine/src/cli/start_cmd.rs::start_cmd': 60,
       'src-tauri/crates/engine/src/cli/todo.rs::todo': 90,
-      'src-tauri/crates/engine/src/config/check.rs::check_routing_with': 60,
-      'src-tauri/crates/engine/src/config/edit.rs::render': 130,
-      'src-tauri/crates/engine/src/config/edit.rs::with_config': 200,
+      'src-tauri/crates/core/src/config/check.rs::check_routing_with': 60,
+      'src-tauri/crates/core/src/config/edit.rs::render': 130,
+      'src-tauri/crates/core/src/config/edit.rs::with_config': 200,
       'src-tauri/crates/engine/src/engine.rs::Engine::run': 170,
       'src-tauri/crates/engine/src/engine/watch.rs::Engine::apply_fs': 60,
       'src-tauri/crates/engine/src/experiments/report.rs::accumulate_leaderboard': 80,

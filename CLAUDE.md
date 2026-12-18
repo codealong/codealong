@@ -256,7 +256,8 @@ outside `os/`, file length, cognitive complexity), in their plain form: its list
 
 - The Rust workspace splits into `codealong-sys` (`src-tauri/crates/sys/`, OS/http/store/util/
   throttle), `codealong-model` (`src-tauri/crates/model/`, shared config/core board types),
-  `codealong-github` (`src-tauri/crates/github/`, PR polling/detail/reviews/merge),
+  `codealong-core` (`src-tauri/crates/core/`, config and launch, which name nothing above them;
+  docs/development.md *Moving a module into codealong-core*), `codealong-github` (`src-tauri/crates/github/`, PR polling/detail/reviews/merge),
   `codealong-terminals` (`src-tauri/crates/terminals/`, embedded PTY terminals and command
   runner), `codealong-engine` (`src-tauri/crates/engine/`, headless engine/server/CLI/adapters;
   no Tauri/GUI imports), `codealong-peer` (`src-tauri/peer/`), `codealong-vt` (`src-tauri/vt/`),
@@ -310,7 +311,7 @@ outside `os/`, file length, cognitive complexity), in their plain form: its list
 - Nothing outside a harness's module branches on which harness it is (ask
   `harness::adapter(session.harness)` or `harness::of(account)`), and nothing outside a
   terminal's module on which terminal it is (`launch::terminal_app`, `launch::terminal_kind`).
-  A terminal is a module under `crates/engine/src/launch/`, a variant of `HostKind` and a line in
+  A terminal is a module under `crates/core/src/launch/`, a variant of `HostKind` and a line in
   `launch::terminals()`; `launch/stage.rs` pins what each is sent. send.rs, usage.rs,
   transcript.rs and search.rs keep what every harness shares and ask the adapter for the rest.
   `.claude/rules/adding-a-harness.md` says how to add a harness.

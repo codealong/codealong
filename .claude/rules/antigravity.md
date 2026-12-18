@@ -7,7 +7,7 @@ paths:
 
 What Antigravity's hub app 2.17.0 and its command line, `agy` 1.2.14, record and accept, moved
 from CLAUDE.md's Harness facts, which came from the app bundle, the command line's binary and
-runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`.
+runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launch`, `config`, `perf`, `prices`, `editors`, `attachments`, `shortcut` and `boundary` (codealong-core's).
 
 - Two programs on one sign-in: `antigravity/mod.rs` (header, `APP_BUNDLE_ID`, `processes.rs` `is_app_agent`,
   `cli_installed`). The hub app is Electron (`/Applications/Antigravity.app`), not the earlier

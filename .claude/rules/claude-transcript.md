@@ -15,7 +15,7 @@ What Claude Code writes in a session's transcript, line by line, and what its re
 which lines are prompts you typed, what began each turn and how it ended, the errors and limits
 a turn stops at, what a call used, compaction, names and wakeups. Found by reading its code and
 this Mac's transcripts; read it before changing how a transcript is read (`claude/transcript.rs`,
-`claude/turns.rs`, `claude/names.rs`, `claude/wakeups.rs`). Paths are under `src-tauri/crates/engine/src/`.
+`claude/turns.rs`, `claude/names.rs`, `claude/wakeups.rs`). Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launch`, `config`, `perf`, `prices`, `editors`, `attachments`, `shortcut` and `boundary` (codealong-core's).
 
 - What's kept of one session by its id, which Delete deletes (`claude/delete.rs`): its
   transcripts, `<session>/` beside them, `file-history/<session>` (what `/rewind` restores) and

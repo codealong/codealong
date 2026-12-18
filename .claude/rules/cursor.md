@@ -8,7 +8,7 @@ paths:
 What the Cursor app 3.22.7 and its command line, `cursor-agent` 2026.08.11, record and accept,
 from the app's bundle (`Contents/Resources/app/out/vs/workbench/workbench.desktop.main.js` and
 `workbench.glass.main.js`, the Agents window's), the command line's bundle (its `*.index.js`
-chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/crates/engine/src/`.
+chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launch`, `config`, `perf`, `prices`, `editors`, `attachments`, `shortcut` and `boundary` (codealong-core's).
 
 - One account, `~/.cursor`, read as the app's chats and the command line's: `cursor/mod.rs`
   (header, `app_db`). The app's data folder is `~/Library/Application Support/Cursor`; the

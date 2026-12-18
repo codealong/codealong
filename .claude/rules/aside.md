@@ -6,7 +6,7 @@ paths:
 # Aside
 
 What Aside Browser (`1.0.1125.1` / Aside CLI `1.26.1126.1735`) records and accepts on macOS and
-Windows. Paths are under `src-tauri/crates/engine/src/`.
+Windows. Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launch`, `config`, `perf`, `prices`, `editors`, `attachments`, `shortcut` and `boundary` (codealong-core's).
 
 - **App and bundle:** Chromium-based browser (`Aside.app`, bundle ID `at.studio.AsideBrowser`),
   with Chromium's `scripting.sdef` (`NSAppleScriptEnabled = true`). `CFBundleURLTypes` only

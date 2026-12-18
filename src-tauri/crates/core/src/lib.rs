@@ -1,0 +1,34 @@
+//! Codealong's settings and the terminals it starts sessions in, below the engine: `config.toml`
+//! as it's read, written and checked on its own (`config`), the terminals and what each is sent
+//! for a start, a send or a key (`launch`), and what those need that needs nothing above them:
+//! API prices (`prices`), the timing log (`perf`), the global shortcut (`shortcut`), the editors a
+//! folder opens in (`editors`), files handed to agents (`attachments`) and boundary groups'
+//! routing (`boundary`). Nothing here names the engine: what a save's check or a terminal's show
+//! needs of it, the engine hands in (`config::parse_with`, `launch::show_own_terminals_by`). The
+//! engine's lib.rs re-exports each module under its own name, so its `crate::config` is this one.
+
+const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
+
+// What the modules here name as `crate::…`, as the engine's lib.rs and model.rs have them.
+use codealong_model::{config_types, zoom_scale};
+use codealong_sys::{os, procs, store, throttle, util, APP_VERSION};
+use codealong_terminals as terminals;
+mod model {
+    pub use codealong_model::board::*;
+    pub use codealong_model::core::*;
+}
+
+// The tests' sessions, lanes and scratch folders are codealong-peer's, compiled here too: one
+// crate's tests can't see another's test-only code.
+#[cfg(test)]
+#[path = "../../../peer/src/fixtures.rs"]
+mod fixtures;
+
+pub mod attachments;
+pub mod boundary;
+pub mod config;
+pub mod editors;
+pub mod launch;
+pub mod perf;
+pub mod prices;
+pub mod shortcut;

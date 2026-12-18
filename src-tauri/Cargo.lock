@@ -654,6 +654,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "codealong-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codealong-model",
+ "codealong-sys",
+ "codealong-terminals",
+ "data-encoding",
+ "dunce",
+ "libc",
+ "plist",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "toml",
+ "toml_edit",
+ "ts-rs",
+ "urlencoding",
+]
+
+[[package]]
 name = "codealong-engine"
 version = "0.1.0"
 dependencies = [
@@ -661,6 +682,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "clap",
+ "codealong-core",
  "codealong-github",
  "codealong-model",
  "codealong-peer",
