@@ -74,7 +74,7 @@ fn engine_id() {
             files.push(input);
         }
     }
-    // Another checkout building into the shared folder is another engine (build_info::CHECKOUT).
+    // Another checkout building into the shared folder is another engine (see .cargo/config.toml).
     println!("cargo:rerun-if-env-changed=CODEALONG_CHECKOUT");
     files.sort();
     #[allow(deprecated)]

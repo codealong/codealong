@@ -35,6 +35,10 @@ mkdir -p debug
 echo "$CODEALONG_PREVIEW_STATE" >> calls
 state="$CODEALONG_PREVIEW_STATE"
 if [ ! -f debug/codealong-engine ] || [ "$FOREIGN" = yes ]; then state=another; fi
+if [ "$FOREIGN" = edit ] && [ ! -f edited ]; then
+  echo changed >> "$OLDPWD/crates/engine/src/lib.rs"
+  touch edited
+fi
 printf '#!/bin/sh\\n[ "$*" = "--snapshot --checkout state" ] || exit 1\\necho "%s"\\n' "$state" > debug/codealong-engine
 chmod +x debug/codealong-engine
 `);
@@ -56,7 +60,12 @@ chmod +x debug/codealong-engine
     expect(run('yes').status).toBe(1);
     expect(state()).toBe(before);
     expect(readFileSync(first.stdout.trim(), 'utf8')).toContain(before);
-    expect(run().status).toBe(0);
+    const edit = run('edit');
+    expect(edit.status, edit.stderr).toBe(0);
+    // The first copy had the requested stamp, but the source changed while Cargo was building.
+    const [requested, retried] = calls().slice(-2);
+    expect(retried).not.toBe(requested);
+    expect(state()).toBe(retried);
     expect(state()).not.toBe(before);
   } finally {
     rmSync(root, { recursive: true, force: true });

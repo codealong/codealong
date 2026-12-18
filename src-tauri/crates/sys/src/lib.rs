@@ -3,7 +3,7 @@
 //! SQLite or iroh dependencies so it compiles once and tests fast in isolation.
 
 // The engine's checkout: reading it has cargo rebuild this crate whenever another checkout built
-// it into the shared build directory last (the engine's `CHECKOUT` says why).
+// it into the shared build directory last (see .cargo/config.toml).
 const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 
 /// Codealong's app version (read from `src-tauri/tauri.conf.json` by `build.rs` so HTTP User-Agent
