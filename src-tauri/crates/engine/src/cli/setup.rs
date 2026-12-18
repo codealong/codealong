@@ -419,7 +419,7 @@ mod tests {
     }
 
     fn scripts_relaunch() -> String {
-        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/relaunch.sh");
+        let script = crate::fixtures::manifest_dir().join("../../../scripts/relaunch.sh");
         std::fs::read_to_string(&script).unwrap_or_else(|e| panic!("{}: {e}", script.display()))
     }
 

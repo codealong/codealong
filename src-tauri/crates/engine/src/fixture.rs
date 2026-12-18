@@ -1309,7 +1309,7 @@ mod tests {
     /// hand-run line (`<key>`), or be duplicated.
     #[test]
     fn every_run_the_gate_lists_is_a_line_of_its_checks_header() {
-        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let repo = crate::fixtures::manifest_dir().join("../../..");
         let preview = repo.join("scripts/preview");
         let mut runs = Vec::new();
         for entry in std::fs::read_dir(&preview).expect("scripts/preview") {

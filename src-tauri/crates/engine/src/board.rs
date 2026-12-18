@@ -2004,7 +2004,7 @@ mod tests {
             }
         }
         let made = serde_json::json!({ "lanes": lanes, "says": says, "without": without });
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/testing/ruleCases.json");
+        let path = crate::fixtures::manifest_dir().join("../../../src/testing/ruleCases.json");
         if std::env::var_os("CODEALONG_WRITE_FIXTURES").is_some() {
             // A worktree to a line, and a session left out to a line, so a rule that changes
             // shows as the lines it changed.

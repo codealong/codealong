@@ -1096,6 +1096,15 @@ describe('the engine', { timeout: 300_000 }, () => {
     expect(drift(found, {}, 'Move platform-specific code into `os/` or branch on `crate::os::current()` so every OS path compiles and tests everywhere.')).toEqual([]);
   });
 
+  it('finds the checkout at run time, including in tests that write fixtures', () => {
+    const found: Record<string, number> = {};
+    for (const [path, text] of Object.entries({ ...rust, ...buildScripts })) {
+      const hits = rustRead(text, true).match(/\b(?:option_)?env\s*!\s*[(\[{]\s*(?:r#*)?"CARGO_MANIFEST_(?:DIR|PATH)"/g)?.length ?? 0;
+      if (hits) found[named(path)] = hits;
+    }
+    expect(drift(found, { 'src-tauri/crates/engine/src/install.rs': 2 }, 'Use crate::fixtures::manifest_dir() in tests. Compiling in a path can send reads and writes to another worktree.')).toEqual([]);
+  });
+
   it('reads what a build is only in the binaries’ entry points, first thing', () => {
     // relaunch.sh builds with each new commit in `CODEALONG_COMMIT`, and cargo compiles again
     // whatever read it: read in a library, a relaunch after a change to the windows alone compiled

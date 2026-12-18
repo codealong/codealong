@@ -18,6 +18,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::model::{Harness, Lane, Origin, Session};
 
+/// Cargo sets this for the package whose tests it's running. A reused test binary may have
+/// been compiled in another worktree, and some tests write generated files into this one.
+pub fn manifest_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo test sets CARGO_MANIFEST_DIR"))
+}
+
 /// A Claude Code session of the account `claude`, open in a terminal in `/r` and idle. Its key
 /// is taken as it's given, so a test can call its sessions `a` and `b`, and its id is the key
 /// too; its title and the target that opens it follow from the key. A session that should have

@@ -64,8 +64,6 @@ mod built_tests {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     fn extract_quoted_paths(src: &str) -> Vec<&str> {
         let mut out = Vec::new();
         // Check `Path::new("...")` and every string literal inside `for dir in [...]` / `for file in [...]`.
@@ -91,7 +89,7 @@ mod tests {
 
     #[test]
     fn build_script_rerun_paths_all_exist() {
-        let engine_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let engine_dir = crate::fixtures::manifest_dir();
         let engine_paths = extract_quoted_paths(include_str!("../build.rs"));
         assert!(!engine_paths.is_empty(), "expected rerun paths in crates/engine/build.rs");
         for rel in engine_paths {
