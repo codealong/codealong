@@ -4,7 +4,7 @@ import { act, engine, settle } from './testing/dom';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { board as makeBoard, devicesView, lane as makeLane, session as makeSession } from './testing/fixtures';
+import { board as makeBoard, bot as makeBot, devicesView, lane as makeLane, session as makeSession } from './testing/fixtures';
 import type { ShortcutKeys } from './types';
 import type { AppCommands, CommandName, ServerCommands } from './wire/commands';
 
@@ -171,6 +171,35 @@ describe('the row selected, across a relaunch', () => {
     stubEngine(board);
     await withApp(() => {
       expect(read()).toContain(top.key);
+    });
+  });
+});
+
+describe('a bot’s helper the panel shows', () => {
+  // Asked 2026-12-17: replied to, a bot's helper went to work, left the bot's rows (which list its
+  // helpers only while they want you) and took the panel to another session of its worktree.
+  it('stays listed, and in the panel, while it works', async () => {
+    const now = Date.now();
+    const at = (key: string, title: string, status: 'idle' | 'working' | 'unread', over: Partial<ReturnType<typeof makeSession>> = {}) =>
+      makeSession({ key, id: key.split(':').pop()!, title, status, live: true, lastActivity: now - 10_000, statusSince: now - 10_000, ...over });
+    const head = at('claude:claude:kestrel-bot', 'Kestrel watch', 'idle', { bot: { id: 'b-kestrel', slug: 'kestrel', name: 'Kestrel', n: 1, current: true } });
+    const helper = at('claude:claude:kestrel-helper', 'Bump the image', 'working', { helper: { parent: head.key, report: true } });
+    const other = at('claude:claude:kestrel-other', 'Something else here', 'unread');
+    const board = makeBoard({
+      generatedAt: now,
+      rev: 1,
+      loading: false,
+      lanes: [makeLane({ id: '/r/kestrel', path: '/r/kestrel', project: 'Kestrel', repo: 'kestrel', callsign: 'kestrel', sessions: [head, helper, other] })],
+      projects: [{ name: 'Kestrel', lanes: 1, repos: [{ name: 'kestrel', lanes: 1, folder: false }] }],
+      bots: [makeBot({ id: 'b-kestrel', slug: 'kestrel', name: 'Kestrel', n: 1, project: 'Kestrel' })],
+    });
+    window.localStorage.setItem('codealong.view', 'sessions');
+    window.localStorage.setItem('codealong.selected', JSON.stringify({ sessions: `/r/kestrel::${helper.key}` }));
+    stubEngine(board);
+    await withApp(() => {
+      const read = engine.sent('session_page').map((a) => a.key);
+      expect(read).toContain(helper.key);
+      expect(read).not.toContain(other.key);
     });
   });
 });
