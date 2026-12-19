@@ -11,6 +11,7 @@
     q('.ca-notice-open').click();
     return until(function () { return q('.ca-notice-card'); }, 3000);
   };
+  mockInvoke({ flush_dns: 'DNS cache flushed.' });
   window.localStorage.removeItem('codealong.dismissedNotices');
 
   until(function () { return q('.ca-notice-open'); }, 20000)
@@ -57,6 +58,17 @@
     })
     .then(function () {
       check('the chip dismisses what is left', kept().length === 3, JSON.stringify(kept()));
+      window.__emit('window-notice', { notice: { key: 'dns', title: 'DNS lookups disagree', text: 'A direct DNS lookup worked.' } });
+      return until(function () { return label() === 'DNS lookups disagree'; }, 3000);
+    })
+    .then(openCard)
+    .then(function () {
+      check('showing the DNS notice never flushes anything', calls('flush_dns').length === 0);
+      button('Flush DNS…').click();
+      return until(function () { return /DNS cache flushed/.test(document.body.textContent); }, 3000);
+    })
+    .then(function () {
+      check('one click asks the local app once and closes the card', calls('flush_dns').length === 1 && !q('.ca-notice-card'));
     })
     .then(done)
     .catch(function (e) { stopped(e.message + ' at: ' + (label() || 'no chip')); });

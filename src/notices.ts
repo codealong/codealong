@@ -47,11 +47,12 @@ export function untilPhrase(n: Notice, now: number): string | null {
 }
 
 /** What a notice offers: a file to open, a review that didn't start or wasn't posted to try
- *  again, an account to sign in, or a server too busy to answer to end for a fresh one. */
-export type NoticeAction = { label: string; opens: 'settings-file' } | { label: string; reviews: { key: string; number: number } } | { label: string; signsIn: string } | { label: string; startsFresh: true };
+ *  again, an account to sign in, a busy server to replace, or the Mac's DNS cache to flush. */
+export type NoticeAction = { label: string; opens: 'settings-file' } | { label: string; reviews: { key: string; number: number } } | { label: string; signsIn: string } | { label: string; startsFresh: true } | { label: string; flushesDns: true };
 
 /** What a notice offers, by what it's about. */
 export function noticeAction(n: Notice): NoticeAction | null {
+  if (n.key === 'dns') return { label: 'Flush DNS…', flushesDns: true };
   if (n.key === 'config') return { label: 'Open config.toml', opens: 'settings-file' };
   // Its text says what this ends, so the card is the question the loading screen asks.
   if (n.key === BUSY_FRESH_NOTICE) return { label: 'End them and start fresh', startsFresh: true };

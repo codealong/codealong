@@ -694,6 +694,14 @@ off. Any other error that ends an Antigravity or a Codex turn shows as one (Erro
 its own words, until you've seen it; a Codex turn's error shows in its conversation where the reply
 would be.
 
+On macOS, while Codealong waits to reconnect, it checks for a possible stale DNS cache.
+If the Mac can’t find the API host twice at least 30 seconds apart, Codealong asks the
+configured DNS server directly. If it returns an address, **DNS lookups disagree** appears
+in the accounts bar. A VPN can also cause this. Open the notice and choose **Flush DNS…**
+to check again and, if the lookups still disagree, clear the Mac’s cache for all apps.
+macOS may ask for an administrator password. **Dismiss** leaves the cache alone. Either
+way, Codealong keeps checking the connection and resumes sessions when the API answers.
+
 Any API error that ended a turn, a lost connection's included, shows in its card above the box in its
 harness's words ("529 Overloaded…", "No response from API…"), with **Try again** beside it, and a
 Claude Code session whose turn ended on one that isn't a lost connection says API error in the

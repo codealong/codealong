@@ -3,7 +3,10 @@
 // dismissed, which stay dismissed across launches while they still stand.
 
 import { useEffect, useMemo } from 'react';
-import { keptDismissals, shownNotices, useReportedNotices } from './notices';
+import { flushDns, startServerFresh } from './api';
+import { keptDismissals, shownNotices, useReportedNotices, type NoticeAction } from './notices';
+import { errorText, type Report } from './report';
+import { tryAgain } from './review';
 import { strings, useStored } from './stored';
 import type { Board } from './types';
 
@@ -25,4 +28,14 @@ export function useShownNotices(board: Board | null) {
   const notices = useMemo(() => shownNotices(allNotices, dismissed), [allNotices, dismissed]);
   /** The notices to show, and the dismissed ones' ids to add one to. */
   return { notices, setDismissed };
+}
+
+/** Notice actions that run a command here. The window handles opening Settings and signing in. */
+export function runNoticeAction(action: Exclude<NoticeAction, { opens: string } | { signsIn: string }>, report: Report) {
+  if ('reviews' in action) return tryAgain(action.reviews, report);
+  if ('startsFresh' in action) return void startServerFresh().catch((e: unknown) => report.error(errorText(e)));
+  if ('flushesDns' in action) {
+    const work = flushDns();
+    void (report.busy ? report.busy('Checking DNS…', work) : work).then(report.info).catch((e: unknown) => report.error(errorText(e)));
+  }
 }

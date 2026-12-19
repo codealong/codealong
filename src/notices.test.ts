@@ -35,6 +35,12 @@ describe('notices', () => {
     expect(untilPhrase(config, NOW)).toBeNull();
   });
 
+  it('offers a flush only for the DNS notice, never for an ordinary reconnect failure', () => {
+    const dns = { key: 'dns', title: 'DNS lookups disagree', text: 'The cache may be stale.' };
+    expect(noticeAction(dns)).toEqual({ label: 'Flush DNS…', flushesDns: true });
+    expect(noticeAction({ ...dns, key: 'reconnect' })).toBeNull();
+  });
+
   it('offers the settings file for a problem with it', () => {
     expect(noticeAction(config)).toEqual({ label: 'Open config.toml', opens: 'settings-file' });
     expect(noticeAction(limit)).toBeNull();

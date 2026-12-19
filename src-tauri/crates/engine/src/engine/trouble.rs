@@ -52,6 +52,8 @@ pub enum Trouble {
     /// Why a session wasn't told to carry on after a lost connection, a usage limit or a sign-in
     /// (reconnect.rs).
     Reconnect,
+    /// The Mac repeatedly failed to resolve an API that a direct DNS query found.
+    Dns,
     /// Why a reviewer wasn't asked to look again at a PR of yours after its fixes
     /// (rerequest.rs).
     Rerequests,
@@ -81,9 +83,9 @@ pub enum Trouble {
 
 impl Trouble {
     #[cfg(test)]
-    const ALL: [Trouble; 26] = {
+    const ALL: [Trouble; 27] = {
         use Trouble::*;
-        [Engine, Config, Watch, Repos, Scan, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, PlaceMove, Paging, Nudges, TerminalRuns, Reconnect, Rerequests, Unlocked, Helpers, HeldMessages, HeldQueue, Emblems, Sweep, ChromeAllow]
+        [Engine, Config, Watch, Repos, Scan, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, PlaceMove, Paging, Nudges, TerminalRuns, Reconnect, Dns, Rerequests, Unlocked, Helpers, HeldMessages, HeldQueue, Emblems, Sweep, ChromeAllow]
     };
 
     /// Its notice's key, which the windows know a notice by, and its title.
@@ -107,6 +109,7 @@ impl Trouble {
             Trouble::Nudges => ("nudges", "A session wasn't told its PR was approved"),
             Trouble::TerminalRuns => ("terminal-runs", "A session wasn't told what a command printed"),
             Trouble::Reconnect => ("reconnect", "A session wasn't told to carry on"),
+            Trouble::Dns => ("dns", "DNS lookups disagree"),
             Trouble::Rerequests => ("rerequests", "A reviewer wasn't asked to look again"),
             Trouble::Unlocked => ("unlocked", "A session didn't open in your terminal"),
             Trouble::Helpers => ("helpers", "A session wasn't told what its helper did"),
@@ -207,6 +210,7 @@ impl Engine {
             trouble(Trouble::Nudges),
             trouble(Trouble::TerminalRuns),
             trouble(Trouble::Reconnect),
+            trouble(Trouble::Dns),
             trouble(Trouble::Rerequests),
             trouble(Trouble::Unlocked),
             trouble(Trouble::Helpers),
@@ -308,7 +312,7 @@ mod tests {
         }
         assert_eq!(
             keys(&engine),
-            ["engine", "config", "watch", "repos", "scan", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "place-move", "paging", "nudges", "terminal-runs", "reconnect", "rerequests", "unlocked", "helpers", "held-messages", "held-queue", "emblems", "worktree-sweep", "chrome-allow"]
+            ["engine", "config", "watch", "repos", "scan", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "place-move", "paging", "nudges", "terminal-runs", "reconnect", "dns", "rerequests", "unlocked", "helpers", "held-messages", "held-queue", "emblems", "worktree-sweep", "chrome-allow"]
         );
     }
 

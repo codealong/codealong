@@ -28,6 +28,7 @@ pub mod accessibility;
 pub mod app_info;
 pub mod background;
 pub mod dirs;
+pub mod dns;
 pub mod exits;
 pub mod files;
 pub mod naps;

@@ -15,12 +15,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction } from 'react';
 import { showContextMenu } from './contextMenu';
 import type { BoardRow, Filter } from './lanes';
-import { openUrl, orderAccounts, refreshUsage, setPinned, setPinnedPrs, setPinnedWorktrees, showQuick, startServerFresh, windowLabel, type Reveal } from './api';
+import { openUrl, orderAccounts, refreshUsage, setPinned, setPinnedPrs, setPinnedWorktrees, showQuick, windowLabel, type Reveal } from './api';
 import * as menus from './menus';
 import { prRefOf } from './prLinks';
 import { seenAhead } from './ahead';
 import { usePins } from './pins';
-import { tryAgain } from './review';
 import { statusSection, useTodoStore, type TodoItem } from './todos';
 import type { ScheduleItem, Session } from './types';
 import { useKeptSessions } from './kept';
@@ -78,7 +77,7 @@ import { useRevealAsks } from './useRevealAsks';
 import { useRevealFind } from './useRevealFind';
 import { useSavedViews } from './useSavedViews';
 import { useSchedulesView } from './useSchedulesView';
-import { useShownNotices } from './useShownNotices';
+import { runNoticeAction, useShownNotices } from './useShownNotices';
 import { useShownTerminal } from './useShownTerminal';
 import { useTodoView } from './useTodoView';
 import { MainBar } from './ui/MainBar';
@@ -1168,7 +1167,7 @@ export function App() {
               now={now}
               onDismiss={(n) => setDismissed((d) => [...d, noticeId(n)])}
               onAction={(a) =>
-                'opens' in a ? openSettings('file') : 'signsIn' in a ? startSignIn(a.signsIn) : 'startsFresh' in a ? void startServerFresh().catch((e: unknown) => setToast(errorText(e))) : tryAgain(a.reviews, { error: setToast, info: setToast, busy: track })
+                'opens' in a ? openSettings('file') : 'signsIn' in a ? startSignIn(a.signsIn) : runNoticeAction(a, report)
               }
             />
           </>
