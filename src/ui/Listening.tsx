@@ -3,8 +3,10 @@
 // - `Told`: what Codealong told it, in its conversation. What was heard is drawn as the meeting
 //   (the time, who, the words), so the conversation reads as what was said and what its agent made
 //   of it, in turn; that its listening began and ended are a line each.
-// - `LiveStrip`: over its box while it hears: that it's listening and to what, what's heard as
-//   captions (the latest lines and the words being said right now), its notes, and Stop.
+// - `LiveStrip`: over its box while it hears, drawn as a call is: who listens (its face, a bot's
+//   among them, and its name), that it's listening and to what, for how long; what's heard as
+//   captions over a dotted wave that swells while words are being said (the latest lines and the
+//   words being said right now, without who said them); its notes, and Stop.
 // - `ListeningChip`: on its row.
 // - `ListenHost`: the dialog a session's Listen… opens, which the board's windows show; any other
 //   window hands the asking to the main window, which has the room for it.
@@ -17,17 +19,17 @@ import { ASK, askProblem, captionsHearing, clock, heardLine, hears, macSays, NO_
 import { errorText } from '../report';
 import { below, showContextMenu } from '../contextMenu';
 import { hearingNamed, hearingSays } from '../said';
-import type { BarListening, HearingStatus, ListenAsk, ListeningGlance } from '../types';
+import type { BarListening, HearingStatus, ListenAsk, ListeningGlance, Session } from '../types';
 import { Markdown } from './Markdown';
-import { Button, CheckBox, Chip, cx, Dialog, Icon, Seg } from './primitives';
+import { Button, CheckBox, Chip, cx, Dialog, Icon, Seg, SessionEmblem } from './primitives';
 import { useNow } from './useNow';
 
 /** One line of a meeting: when, who, the words. One with nobody's name is Codealong's own, about
  *  the transcript (its hearing stopped and started again). */
-function Line({ line, live }: { line: HeardLine; live?: boolean }) {
+function Line({ line }: { line: HeardLine }) {
   if (line.who === null) return <li className="ca-heard-aside">{line.text}</li>;
   return (
-    <li className={cx('ca-heard-line', line.who === 'You' && 'is-you', live && 'is-live')}>
+    <li className={cx('ca-heard-line', line.who === 'You' && 'is-you')}>
       <span className="ca-heard-at">{line.at.slice(0, 5)}</span>
       <span className="ca-heard-who">{line.who}</span>
       <span className="ca-heard-text">{line.text}</span>
@@ -130,11 +132,46 @@ function useHeard(key: string, id: string) {
 
 /** Over a listening session's box while it hears: one of its own for each session and listening,
  *  so nothing of one is shown for another. */
-export function LiveStrip({ sessionKey, listening }: { sessionKey: string; listening: ListeningGlance }) {
-  return <Strip key={`${sessionKey}\n${listening.id}`} sessionKey={sessionKey} listening={listening} />;
+export function LiveStrip({ session, listening }: { session: Session; listening: ListeningGlance }) {
+  return <Strip key={`${session.key}\n${listening.id}`} session={session} listening={listening} />;
 }
 
-function Strip({ sessionKey, listening }: { sessionKey: string; listening: ListeningGlance }) {
+/** One line of the strip's captions: the words alone, whoever said them. */
+function Caption({ line, live }: { line: HeardLine; live?: boolean }) {
+  return <li className={cx('ca-live-line', line.who === null && 'is-aside', live && 'is-live')}>{line.text}</li>;
+}
+
+/** Who listens, as a call shows who's on it: a bot's face, or the session's emblem, or a
+ *  microphone where it has neither. */
+function LiveFace({ session }: { session: Session }) {
+  const drawn = !!(session.emblem?.picture || session.emblem?.emoji);
+  return (
+    <span className={cx('ca-live-face', !drawn && 'is-plain')} aria-hidden="true">
+      {drawn ? <SessionEmblem emblem={session.emblem} of={session.key} size={26} /> : <Icon name={session.bot ? 'robot' : 'microphone'} size={18} />}
+    </span>
+  );
+}
+
+/** The dotted wave under the captions: two swells drifting across a fixed field of dots, and the
+ *  line along the front one's crest. It's drawn by the window system alone (Listening.css), so a
+ *  busy page doesn't make it stutter and draws nothing for it; what moves it is whether words are
+ *  being said (`is-heard` on the strip), since the engine sends the words and not the sound. */
+function Wave() {
+  return (
+    <div className="ca-live-wave" aria-hidden="true">
+      <div className="ca-live-swell">
+        <div className="ca-live-dots">
+          <span className="ca-live-crest is-back" />
+          <span className="ca-live-crest is-front" />
+        </div>
+        <span className="ca-live-crestline" />
+      </div>
+    </div>
+  );
+}
+
+function Strip({ session, listening }: { session: Session; listening: ListeningGlance }) {
+  const sessionKey = session.key;
   // How long it's been listening goes on by the second, as a recording's clock does: on a clock
   // of the strip's own, since the panel's is for words like "5 minutes ago" and ticks far slower.
   const now = useNow(1000);
@@ -153,21 +190,18 @@ function Strip({ sessionKey, listening }: { sessionKey: string; listening: Liste
   };
   const quiet = captions.lines.length === 0 && captions.saying.size === 0;
   return (
-    <section className="ca-live" aria-label="Listening">
+    <section className={cx('ca-live', captions.saying.size > 0 && 'is-heard')} aria-label="Listening">
       <header className="ca-live-head">
-        <span className="ca-live-dot" aria-hidden="true" />
-        <span className="ca-live-title">Listening</span>
-        <span className="ca-live-meta">
-          {clock(now - listening.startedAt)} · {hears(listening)}
-        </span>
-        {notes !== null && (
-          <Button variant="ghost" size="sm" icon="notes" aria-pressed={showNotes} onClick={() => setShowNotes(!showNotes)}>
-            Notes
-          </Button>
-        )}
-        <Button variant="secondary" size="sm" icon="player-stop" disabled={stopping} onClick={stop}>
-          Stop
-        </Button>
+        <LiveFace session={session} />
+        <div className="ca-live-who">
+          <span className="ca-live-name">{session.bot?.name ?? session.title}</span>
+          <span className="ca-live-state">
+            <span className="ca-live-on" aria-hidden="true" />
+            <span className="ca-live-title">Listening</span>
+            <span className="ca-live-hears">{hears(listening)}</span>
+          </span>
+        </div>
+        <span className="ca-live-clock">{clock(now - listening.startedAt)}</span>
       </header>
       {(error ?? listening.problem) && (
         <p className="ca-live-problem" role="status">
@@ -183,15 +217,28 @@ function Strip({ sessionKey, listening }: { sessionKey: string; listening: Liste
       {/* A window of its own height whatever comes, so nothing around the strip moves as words
           come in: the latest at the bottom, the older going up out of it. */}
       <div className="ca-live-window">
-        <ol className="ca-heard-lines ca-live-lines" aria-live="off">
-          {quiet && <li className="ca-heard-aside">What’s said shows here as it’s heard.</li>}
+        <ol className="ca-live-lines" aria-live="off">
+          {quiet && <li className="ca-live-line is-aside">What’s said shows here as it’s heard.</li>}
           {captions.lines.map((l) => (
-            <Line key={l.n} line={heardLine(l.said)} />
+            <Caption key={l.n} line={heardLine(l.said)} />
           ))}
           {[...captions.saying].map(([who, words]) => (
-            <Line key={`saying:${who}`} line={{ at: '', who, text: words.text }} live />
+            <Caption key={`saying:${who}`} line={{ at: '', who, text: words.text }} live />
           ))}
         </ol>
+      </div>
+      <div className="ca-live-stage">
+        <Wave />
+        <div className="ca-live-controls">
+          {notes !== null && (
+            <button type="button" className="ca-live-btn" aria-label="Notes" title={showNotes ? 'Hide its notes' : 'Show the notes it keeps'} aria-pressed={showNotes} onClick={() => setShowNotes(!showNotes)}>
+              <Icon name="notes" size={16} />
+            </button>
+          )}
+          <button type="button" className="ca-live-btn is-stop" aria-label="Stop" title="Stop listening" disabled={stopping} onClick={stop}>
+            <Icon name="player-stop" size={16} />
+          </button>
+        </div>
       </div>
     </section>
   );

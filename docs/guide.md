@@ -5471,12 +5471,15 @@ the middle of a turn is told everything at once when the turn is over.
 So the session's conversation is the meeting and what its agent made of it, in turn, and that's
 how it's drawn: what was heard as the meeting's lines, the agent's answers between them, and an
 answer that says there's nothing to say (a dash, as it's asked to give most of the time) not at
-all. Over its box a strip says it's listening, for how long (a clock that goes on by the second)
-and to what, with its notes, Stop, and what's heard as captions: the latest lines, whether or not
-the session has been told of them yet, and under them the words each speaker is saying right now,
-yours and the others' apart when you talk at once. The captions are four lines high from the
-start, the latest at the bottom and the older going up out of sight, so neither the strip nor the
-conversation above it moves as words come in. Its row wears a Listening chip, and its status is a recording light
+all. Over its box a card, drawn as a call is, says who listens (the session's emblem, or for a
+bot's session the bot's face and name), that it's listening and to what, and for how long (a clock
+that goes on by the second). Under that is what's heard as captions, without who said each line: the
+latest lines, whether or not the session has been told of them yet, and under them the words being
+said right now, a line for each speaker when you talk at once. The captions are three lines high from the
+start, the latest at the bottom and the older going up out of sight, so neither the card nor the
+conversation above it moves as words come in. Below them a wave of green dots rises while words are
+being said and lies low when the room is quiet. On it are Notes, which shows the notes the session
+keeps, and the red Stop. Its row wears a Listening chip, and its status is a recording light
 wherever the session shows (its row, its card, its panel's header), in place of the working and
 idle glyphs it would change between every few seconds; one that needs you, or failed, still says
 that. A coach's latest answer, or a call's requests as they're filed, opens
@@ -5504,7 +5507,7 @@ whatever might need your say-so (writing its notes, running `codealong todo`): w
 at the keyboard. Once hearing has ended its turns are yours again, the one that sums the meeting
 up first.
 
-A listening ends when you stop it (the strip's Stop, *Stop listening* in the session's menu, or
+A listening ends when you stop it (the card's Stop, *Stop listening* in the session's menu, or
 `codealong listen stop`), when its session is gone, when nothing has been said for half an hour,
 after eight hours, or when voice is turned off, which ends every one and starts none again. Codealong's server runs them, so one goes on with the app closed or
 relaunched; a server that restarts takes it up again, and the transcript has a line where some of

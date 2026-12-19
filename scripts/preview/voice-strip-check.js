@@ -1,0 +1,76 @@
+// Checks a listening session's strip over its box (ui/Listening.tsx `LiveStrip`), drawn as a call
+// is, here for a bot's session: who listens (the bot's face and name), that it's listening and to
+// what, and for how long on a clock that goes on by the second; what's heard as captions, with
+// neither when nor who said it, the words still being said in a line of their own while the wave
+// stands up (`is-heard`), lying down again once they settle; a height that stays whatever comes in;
+// Notes, which shows the notes it keeps; and Stop, which asks the engine to stop its listening.
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/voice-strip-check.js
+(function () {
+  // The made-up Mac's session that Security obligations, a bot, works in (fake-tauri.js `withBots`).
+  var key = 'claude:claude:api-openapi';
+  window.__PREVIEW_VOICE__ = true;
+  window.__BOTS__ = {};
+  window.__LISTENS__ = key;
+  localStorage.setItem('codealong.project', 'All projects');
+  localStorage.setItem('codealong.botsShown', 'all');
+  var strip = function () { return q('.ca-sessinsp .ca-live'); };
+  var text = function (sel) { var el = q(sel, strip()); return el ? el.textContent.trim() : ''; };
+  var captions = function () { return all('.ca-live-line:not(.is-live):not(.is-aside)', strip()).map(function (l) { return l.textContent; }); };
+  var saying = function () { return all('.ca-live-line.is-live', strip()).map(function (l) { return l.textContent; }).join(' | '); };
+  var heard = function () { return strip().classList.contains('is-heard'); };
+  var hearing = function (h) { window.__emit('hearing', Object.assign({ session: key }, h)); return wait(80); };
+  var height = 0;
+
+  until(function () { return q('[id$="::' + key + '"]'); }, 20000, 'the bot’s row')
+    .then(function (row) {
+      row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+      return until(function () { return strip() && captions().length === 2; }, 5000, 'its strip, with what its session hasn’t been told yet');
+    })
+    .then(function () {
+      var face = q('.ca-live-face', strip());
+      check('it says who listens: the bot, by its name and its face', text('.ca-live-name') === 'Security obligations' && !!q('.ca-emblem', face) && !face.classList.contains('is-plain'), text('.ca-live-name') + ' / ' + face.outerHTML.slice(0, 120));
+      check('that it’s listening, and to what', text('.ca-live-title') === 'Listening' && text('.ca-live-hears') === 'You and this Mac’s audio', text('.ca-live-state'));
+      check('and for how long', /^4:\d\d$/.test(text('.ca-live-clock')), text('.ca-live-clock'));
+      check('what’s heard shows as captions, without when or who said it', captions().join(' / ') === 'Could Dana join us Thursday? / I’ll ask her today.' && !q('.ca-heard-who, .ca-heard-at', strip()), captions().join(' / '));
+      check('with nothing being said, the wave lies low', !heard());
+      check('its notes and Stop are on the wave', !!q('.ca-live-wave', strip()) && !!q('.ca-live-controls .ca-live-btn[aria-label="Notes"]', strip()) && !!q('.ca-live-controls .ca-live-btn.is-stop', strip()));
+      height = strip().getBoundingClientRect().height;
+      var was = text('.ca-live-clock');
+      return until(function () { return text('.ca-live-clock') !== was; }, 2500, 'the strip’s clock to tick within two seconds');
+    })
+    .then(function () {
+      check('how long it’s listened goes on by the second', true);
+      return hearing({ who: 'Them', text: 'and one more' });
+    })
+    .then(function () {
+      check('words being said are a line of their own, and the wave stands up', saying() === 'and one more' && heard(), saying() + ' / ' + heard());
+      return hearing({ line: 9, said: '[14:05:00] Them: And one more thing.' });
+    })
+    .then(function () {
+      check('settled, they’re a caption, and the wave lies down again', saying() === '' && captions().pop() === 'And one more thing.' && !heard(), captions().join(' / ') + ' / ' + heard());
+      var more = Promise.resolve();
+      for (var n = 10; n < 20; n++) {
+        (function (n) { more = more.then(function () { return hearing({ line: n, said: '[14:05:' + n + '] You: Line ' + n + ' of what was said, long enough that it goes onto a second line in a strip as narrow as this one.' }); }); })(n);
+      }
+      return more;
+    })
+    .then(function () {
+      var w = q('.ca-live-window', strip()).getBoundingClientRect();
+      var lines = all('.ca-live-line', strip());
+      var lastLine = lines[lines.length - 1].getBoundingClientRect();
+      check('many lines later, the latest is at the bottom of its window and the older go up out of it', Math.abs(lastLine.bottom - w.bottom) < 2 && lines[0].getBoundingClientRect().bottom < w.top, lastLine.bottom + ' vs ' + w.bottom);
+      check('and the strip is as tall as it was', Math.abs(strip().getBoundingClientRect().height - height) < 1, strip().getBoundingClientRect().height + ' vs ' + height);
+      q('.ca-live-btn[aria-label="Notes"]', strip()).click();
+      return until(function () { return q('.ca-live-notes', strip()); }, 2000, 'its notes');
+    })
+    .then(function (notes) {
+      check('Notes shows the notes it keeps', notes.textContent.indexOf('Northwind renewal') >= 0 && q('.ca-live-btn[aria-label="Notes"]', strip()).getAttribute('aria-pressed') === 'true', notes.textContent.slice(0, 80));
+      q('.ca-live-btn.is-stop', strip()).click();
+      return until(function () { var l = last('listen'); return l && l.on === false; }, 2000, 'the engine asked to stop');
+    })
+    .then(function () {
+      check('Stop ends its listening', last('listen').key === key, JSON.stringify(last('listen')));
+    })
+    .then(done)
+    .catch(stopped);
+})();
