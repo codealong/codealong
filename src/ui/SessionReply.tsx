@@ -23,7 +23,7 @@ import { addToDraft, onDraftChange, readDraft, returnQueuedLocked, sideDraft, wr
 import { noteDraftTaken } from '../typingTrace';
 import { asideable, seenable, stoppable } from '../lanes';
 import { beingRead, notAsked, shownSide, showSides, startingSide, useAside, usePopped, useSideAnswer, useSideRunning } from '../side';
-import { COMMANDS, commandWords, slashCommand, slashMatches } from '../slash';
+import { COMMANDS, commandWords, doneCommandRefused, slashCommand, slashMatches } from '../slash';
 import { usePromptMentions } from './ProjectTeam';
 import { completed, matching, mentionsIn, sessionSkills, skillNamed, typedAt, writtenFor } from '../skills';
 import { rememberResumed, resumeChoice, resumedIn, resumeIn, withResumePlace, type ResumePicks } from '../start';
@@ -446,7 +446,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
   const slash = !!mention || mentionsIn(text).length > 0;
   const skills = sessionSkills(useSessionSkills(s.key, slash), s.harness);
 
-  const canSendDone = !aside && !waiting && !s.archived && !s.bot?.current && !s.orchestrator;
+  const canSendDone = doneCommandRefused(s, { aside, waiting: !!waiting, hasPrompt: true }) === null;
 
   /** Sends what's in the box, or a suggested reply that was `chosen` (the box keeping what's in
    *  it), into the turn it's taking at once with `now`, or arming Done after turn with
@@ -485,9 +485,15 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
   };
 
   /** Runs `/done`: with a prompt, sends it and arms Done after turn; alone, arms or cancels Done
-   *  after turn on a running session. */
+   *  after turn on a running session. Guards via `doneCommandRefused` just like ⌥⌘⏎. */
   const runDoneCommand = (rest: string, goNext = false): boolean => {
-    if (rest.trim() || attached.length > 0) {
+    const hasPrompt = !!(rest.trim() || attached.length > 0);
+    const refused = doneCommandRefused(s, { aside, waiting: !!waiting, hasPrompt });
+    if (refused) {
+      setNote({ text: refused, error: true });
+      return false;
+    }
+    if (hasPrompt) {
       const went = send(false, false, undefined, true, rest);
       if (went && goNext) onNext?.('sent · marks done when finished.');
       return went;

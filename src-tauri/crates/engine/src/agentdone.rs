@@ -334,8 +334,15 @@ fn turn_ended_at(s: &Session) -> i64 {
     s.turn_ended.or(s.status_since).unwrap_or(s.last_activity)
 }
 
+/// Earliest turn-end timestamp that counts for `entry`: when armed, or when resumed after a
+/// mid-turn prompt (`DoneAfterEntry::resumed_at`).
+fn entry_floor(entry: &DoneAfterEntry) -> i64 {
+    entry.at.max(entry.resumed_at.unwrap_or(0))
+}
+
 /// Whether `s` moved on to a newer prompt or turn after the one `entry` was armed for.
 fn moved_on_since(s: &Session, entry: &DoneAfterEntry) -> bool {
+    let floor = entry_floor(entry);
     let target_prompt = if entry.for_sent {
         entry.sent_prompt_at.or_else(|| (s.last_prompt_at > entry.prompt_at).then_some(s.last_prompt_at))
     } else {
@@ -345,12 +352,19 @@ fn moved_on_since(s: &Session, entry: &DoneAfterEntry) -> bool {
         if s.last_prompt_at > p_at {
             return true;
         }
-        if s.input_at.is_some_and(|came| came > entry.at.max(p_at)) {
-            return true;
+        if let Some(came) = s.input_at.filter(|&c| c > floor.max(p_at)) {
+            // Answering a mid-turn prompt (such as Codex `answers_aside`) or a mid-turn background
+            // task finishing advances `input_at` without moving `last_prompt_at`. Only treat
+            // `input_at` as moving on when it arrived after a watched turn already ended, or for
+            // an agent-issued `session done me` (`!entry.by_user`).
+            let after_turn_ended = s.turn_ended.is_some_and(|ended| ended >= floor && came > ended);
+            if after_turn_ended || !entry.by_user {
+                return true;
+            }
         }
     }
     if !entry.for_sent || target_prompt.is_some() {
-        if let Some(ended) = s.turn_ended.filter(|&e| e >= entry.at) {
+        if let Some(ended) = s.turn_ended.filter(|&e| e >= floor) {
             if s.status == Status::Working && !s.waits_in_background() && s.status_since.is_some_and(|st| st > ended) {
                 return true;
             }
@@ -374,16 +388,18 @@ fn still_running(s: &Session, entry: &DoneAfterEntry) -> bool {
     {
         return true;
     }
-    if entry.for_sent && entry.sent_prompt_at.is_none() && s.last_prompt_at <= entry.prompt_at && s.turn_ended.is_none_or(|t| t < entry.at) {
+    // A `for_sent` entry was armed for a new prompt that must advance `last_prompt_at` past
+    // `entry.prompt_at`; an earlier turn ending (`turn_ended >= entry.at`) must never satisfy it.
+    if entry.for_sent && entry.sent_prompt_at.is_none() && s.last_prompt_at <= entry.prompt_at {
         return true;
     }
-    turn_ended_at(s) < entry.at
+    turn_ended_at(s) < entry_floor(entry)
 }
 
 /// Whether `s` should stay held out of Your turn (`Session::reading`) while Jev reads its
 /// finished reply and auto-done runs. Returns the turn-end timestamp to hold from, or None.
 pub fn holds_while_finishing(s: &Session, entry: &DoneAfterEntry, now: i64) -> Option<i64> {
-    if !entry.archive || s.status != Status::Unread || s.archived || s.cut_short() || moved_on_since(s, entry) || still_running(s, entry) {
+    if !entry.archive || s.status != Status::Unread || s.archived || s.cut_short() || s.api_error.is_some() || moved_on_since(s, entry) || still_running(s, entry) {
         return None;
     }
     let ended = turn_ended_at(s);
@@ -416,6 +432,9 @@ fn unsaved_worktree(lane: Option<&Lane>) -> bool {
 pub fn follow_up_reason(lane: Option<&Lane>, s: &Session) -> Option<String> {
     if s.cut_short() {
         return Some("Its turn was cut short".into());
+    }
+    if s.api_error.is_some() {
+        return Some("Its turn ended on an API error".into());
     }
     if crate::board::reply_asks(s) {
         return Some("Its last reply asked you something".into());
@@ -466,6 +485,9 @@ pub fn decide_entry(board: &Board, lane: Option<&Lane>, s: &Session, entry: &Don
         }
         Status::Unread | Status::Idle | Status::Stopped => {}
         Status::Working => return Decision::Wait,
+    }
+    if s.api_error.is_some() {
+        return if entry.archive { Decision::Keep { why: "Its turn ended on an API error".into() } } else { Decision::Forget };
     }
     if !entry.archive {
         return if s.live { Decision::End { archive: false } } else { Decision::Forget };
@@ -549,7 +571,7 @@ impl Waiting {
         self.asked.retain(|key, &mut Asked { at, archive }| {
             let found = board.session(key).map(|(l, s)| (Some(l), s)).or_else(|| archived.get(key).map(|(_, s)| (None, s)));
             let Some((lane, s)) = found else { return false };
-            let entry = DoneAfterEntry { at, archive, by_user: false, for_sent: false, prompt_at: at, sent_prompt_at: None };
+            let entry = DoneAfterEntry { at, archive, by_user: false, prompt_at: at, ..Default::default() };
             match decide_entry(board, lane, s, &entry, now, jev) {
                 Decision::Wait => true,
                 Decision::Forget | Decision::Keep { .. } => false,
@@ -609,6 +631,14 @@ fn spawn_end(engine: &Handle, key: String, archive: bool, guard: Claim) {
     );
 }
 
+/// Disarms a pending `for_sent` `done_after` entry on `key` (one whose sent prompt has not landed
+/// on the board yet) when a queued prompt is withdrawn via `unqueue`.
+pub(crate) fn disarm_unqueued_done_after(engine: &Handle, key: &str) {
+    if engine.done_after_entries().get(key).is_some_and(|e| e.for_sent && e.sent_prompt_at.is_none()) {
+        engine.clear_done_after(key);
+    }
+}
+
 /// Ends the sessions due now, as `board` shows them at `now`: from each board the engine
 /// publishes (serve.rs), and on `spawn`'s clock. Each on a thread of its own: closing a terminal
 /// takes a moment. Taken off the queue (or claimed in `underway`) so two boards never end one
@@ -619,22 +649,28 @@ pub fn end_due(engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
 }
 
 pub(crate) fn end_due_on(waiting: &Mutex<Waiting>, engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
-    let (snap_board, snap_archived) = engine.try_snapshot().map_err(|e| e.to_string())?;
+    let (snap_board, snap_archived, entries) = engine.try_done_after_snapshot().map_err(|e| e.to_string())?;
     if snap_board.rev > 0 && snap_board.rev >= board.rev {
-        return end_due_with(waiting, engine, &snap_board, &snap_archived, now.max(snap_board.generated_at));
+        return end_due_with(waiting, engine, &snap_board, &snap_archived, &entries, now.max(snap_board.generated_at));
     }
     let empty = crate::archived::ArchivedIndex::default();
     let archived = if snap_board.rev == board.rev { &*snap_archived } else { &empty };
-    end_due_with(waiting, engine, board, archived, now)
+    end_due_with(waiting, engine, board, archived, &entries, now)
 }
 
-pub(crate) fn end_due_with(waiting: &Mutex<Waiting>, engine: &Handle, board: &Board, archived: &crate::archived::ArchivedIndex, now: i64) -> Result<(), String> {
+pub(crate) fn end_due_with(
+    waiting: &Mutex<Waiting>,
+    engine: &Handle,
+    board: &Board,
+    archived: &crate::archived::ArchivedIndex,
+    entries: &HashMap<String, DoneAfterEntry>,
+    now: i64,
+) -> Result<(), String> {
     for Due { key, archive } in due_on(waiting, board, archived, now)? {
         if let Some(guard) = claim(&key) {
             spawn_end(engine, key, archive, guard);
         }
     }
-    let entries = engine.done_after_entries();
     if entries.is_empty() {
         return Ok(());
     }
@@ -644,14 +680,14 @@ pub(crate) fn end_due_with(waiting: &Mutex<Waiting>, engine: &Handle, board: &Bo
         let Some(entry) = entries.get(&key) else { continue };
         let found = board.session(&key).map(|(l, s)| (Some(l), s)).or_else(|| archived.get(&key).map(|(_, s)| (None, s)));
         let Some((lane, s)) = found else {
-            engine.set_done_after(&key, None);
+            engine.clear_done_after(&key);
             continue;
         };
         let expects_jev = expects_jev_for(board, lane, s);
         match decide_entry(board, lane, s, entry, now, expects_jev) {
             Decision::Wait => {}
             Decision::Forget => {
-                engine.set_done_after(&key, None);
+                engine.clear_done_after(&key);
             }
             Decision::Keep { why } => {
                 engine.set_done_after_kept(&key, Some(DoneAfterKept { at: now, why }));
@@ -686,9 +722,9 @@ pub fn spawn(engine: Handle) {
         if !has_legacy && engine.done_after_entries().is_empty() {
             continue;
         }
-        match engine.try_snapshot() {
-            Ok((board, archived)) => {
-                if let Err(why) = end_due_with(waiting(), &engine, &board, &archived, now_ms()) {
+        match engine.try_done_after_snapshot() {
+            Ok((board, archived, entries)) => {
+                if let Err(why) = end_due_with(waiting(), &engine, &board, &archived, &entries, now_ms()) {
                     engine.automation_fault("agentdone", Some(why));
                 }
             }
@@ -895,7 +931,7 @@ mod tests {
     #[test]
     fn decide_entry_catches_follow_up_signals_and_allows_clean_endings() {
         let asked = NOW - 30_000;
-        let entry = DoneAfterEntry { at: asked, archive: true, by_user: true, for_sent: false, prompt_at: asked - 60_000, sent_prompt_at: None };
+        let entry = DoneAfterEntry { at: asked, archive: true, by_user: true, prompt_at: asked - 60_000, ..Default::default() };
         let clean = |ending: Option<&str>, landing: Option<&str>, finished: Option<f64>| {
             let mut s = session("me", Status::Unread);
             s.status_since = Some(NOW - 10_000);
@@ -972,7 +1008,7 @@ mod tests {
     fn for_sent_waits_for_the_sent_prompt_and_holds_while_finishing() {
         let prompt_before = NOW - 120_000;
         let armed_at = NOW - 30_000;
-        let mut entry = DoneAfterEntry { at: armed_at, archive: true, by_user: true, for_sent: true, prompt_at: prompt_before, sent_prompt_at: None };
+        let mut entry = DoneAfterEntry { at: armed_at, archive: true, by_user: true, for_sent: true, prompt_at: prompt_before, ..Default::default() };
 
         // Before the sent prompt reaches the harness, the old Unread turn must neither end nor hold.
         let mut old = session("me", Status::Unread);
@@ -1003,6 +1039,158 @@ mod tests {
         newer.last_prompt_at = NOW - 1_000;
         let b_newer = board(vec![newer.clone()]);
         assert_eq!(decide_entry(&b_newer, b_newer.lanes.first(), &newer, &entry, NOW, false), Decision::Forget);
+    }
+
+    #[test]
+    fn api_error_on_unread_turn_keeps_session_open_without_jev() {
+        let asked = NOW - 30_000;
+        let entry = DoneAfterEntry { at: asked, archive: true, by_user: false, prompt_at: asked - 60_000, ..Default::default() };
+        let mut s = session("me", Status::Unread);
+        s.last_prompt_at = asked - 60_000;
+        s.status_since = Some(NOW - 5_000);
+        s.turn_ended = Some(NOW - 5_000);
+        s.last_activity = NOW - 5_000;
+        s.reply_tail = Some("API Error: 529 Overloaded".into());
+        s.api_error = Some(crate::model::ApiError { at: NOW - 5_000, said: "529 Overloaded".into() });
+        let b = board(vec![s.clone()]);
+
+        // Must never be held out of Your turn or archived (with or without Jev enabled).
+        assert_eq!(holds_while_finishing(&s, &entry, NOW), None);
+        assert!(matches!(decide_entry(&b, b.lanes.first(), &s, &entry, NOW, false), Decision::Keep { why } if why.contains("API error")));
+        assert!(matches!(decide_entry(&b, b.lanes.first(), &s, &entry, NOW, true), Decision::Keep { why } if why.contains("API error")));
+    }
+
+    #[test]
+    fn withdrawn_queued_prompt_never_archives_earlier_turn_and_unqueue_disarms() {
+        let prompt_before = NOW - 120_000;
+        let armed_at = NOW - 30_000;
+        let entry = DoneAfterEntry { at: armed_at, archive: true, by_user: true, for_sent: true, prompt_at: prompt_before, ..Default::default() };
+
+        // Turn 1 finishes AFTER armed_at while the queued prompt was withdrawn so last_prompt_at
+        // never advanced: must neither hold nor mark the earlier turn Done.
+        let mut earlier = session("me", Status::Unread);
+        earlier.last_prompt_at = prompt_before;
+        earlier.status_since = Some(NOW - 5_000);
+        earlier.turn_ended = Some(NOW - 5_000);
+        earlier.last_activity = NOW - 5_000;
+        earlier.reply_tail = Some("Finished earlier turn.".into());
+        let b = board(vec![earlier.clone()]);
+        assert_eq!(holds_while_finishing(&earlier, &entry, NOW), None);
+        assert_eq!(decide_entry(&b, b.lanes.first(), &earlier, &entry, NOW, false), Decision::Wait);
+
+        // Disarming on unqueue clears a pending `for_sent` entry, while leaving an already-started
+        // entry armed.
+        let handle = Handle::for_tests_done_after_loop(b, |_, _| {});
+        assert!(handle.set_done_after("me", Some(entry.clone())).is_some());
+        assert!(handle.done_after_entries().contains_key("me"));
+        disarm_unqueued_done_after(&handle, "me");
+        // Wait for the fire-and-forget clear to land by issuing a round-trip on another key.
+        let _ = handle.set_done_after("sync", None);
+        assert!(!handle.done_after_entries().contains_key("me"));
+
+        let mut started = entry;
+        started.sent_prompt_at = Some(NOW - 10_000);
+        assert!(handle.set_done_after("me", Some(started)).is_some());
+        disarm_unqueued_done_after(&handle, "me");
+        let _ = handle.set_done_after("sync", None);
+        assert!(handle.done_after_entries().contains_key("me"));
+    }
+
+    #[test]
+    fn answering_codex_mid_turn_question_with_newer_input_at_stays_armed_and_ends_done() {
+        let prompt_at = NOW - 120_000;
+        let armed_at = NOW - 60_000;
+        let entry = DoneAfterEntry { at: armed_at, archive: true, by_user: true, prompt_at, ..Default::default() };
+
+        // Timeline A: Codex asks a question mid-turn while the turn is open, user answers
+        // (advancing `input_at` while keeping `last_prompt_at`), then the turn finishes cleanly.
+        let mut asking = session("me", Status::Needs);
+        asking.last_prompt_at = prompt_at;
+        asking.excerpt = Some(format!("{}Which branch?", crate::model::ASKS_YOU));
+        asking.status_since = Some(NOW - 40_000);
+        let b_ask = board(vec![asking.clone()]);
+        assert_eq!(decide_entry(&b_ask, b_ask.lanes.first(), &asking, &entry, NOW, false), Decision::Wait);
+
+        let mut answered_working = session("me", Status::Working);
+        answered_working.last_prompt_at = prompt_at;
+        answered_working.input_at = Some(NOW - 20_000);
+        answered_working.status_since = Some(NOW - 20_000);
+        let b_work = board(vec![answered_working.clone()]);
+        assert_eq!(decide_entry(&b_work, b_work.lanes.first(), &answered_working, &entry, NOW, false), Decision::Wait);
+
+        let mut finished = session("me", Status::Unread);
+        finished.last_prompt_at = prompt_at;
+        finished.input_at = Some(NOW - 20_000);
+        finished.turn_ended = Some(NOW - 5_000);
+        finished.status_since = Some(NOW - 5_000);
+        finished.last_activity = NOW - 5_000;
+        finished.reply_tail = Some("Merged and cleaned up.".into());
+        let b_done = board(vec![finished.clone()]);
+        assert_eq!(decide_entry(&b_done, b_done.lanes.first(), &finished, &entry, NOW, false), Decision::End { archive: true });
+
+        // Timeline B: Codex `asked_aside` where `turn_ended` advanced while the question was open,
+        // tracked through `SeenState::note_done_after_prompt_wait`.
+        let mut seen = crate::state::SeenState::default();
+        assert!(seen.set_done_after("me", Some(entry)));
+        assert!(seen.note_done_after_prompt_wait("me", true, 0));
+        assert!(seen.note_done_after_prompt_wait("me", false, NOW - 20_000));
+        let tracked = seen.done_after_of("me").unwrap().clone();
+        let mut resumed_working = session("me", Status::Working);
+        resumed_working.last_prompt_at = prompt_at;
+        resumed_working.turn_ended = Some(NOW - 40_000);
+        resumed_working.input_at = Some(NOW - 20_000);
+        resumed_working.status_since = Some(NOW - 20_000);
+        let b_resumed = board(vec![resumed_working.clone()]);
+        assert_eq!(decide_entry(&b_resumed, b_resumed.lanes.first(), &resumed_working, &tracked, NOW, false), Decision::Wait);
+        assert_eq!(decide_entry(&b_done, b_done.lanes.first(), &finished, &tracked, NOW, false), Decision::End { archive: true });
+
+        // An external input arriving *after* the turn already ended still forgets the ask.
+        let mut post_turn_msg = finished;
+        post_turn_msg.input_at = Some(NOW - 2_000);
+        let b_post = board(vec![post_turn_msg.clone()]);
+        assert_eq!(decide_entry(&b_post, b_post.lanes.first(), &post_turn_msg, &tracked, NOW, false), Decision::Forget);
+    }
+
+    #[test]
+    fn end_due_on_runs_on_the_engine_thread_without_deadlocking_and_applies_keep_and_forget() {
+        // Mirrors `serve.rs`: `emit` runs synchronously on the engine thread and invokes
+        // `end_due_on`. With the old channel round-trip inside `done_after_entries`/`set_done_after`,
+        // this deadlocked for SHOWN_WAIT (10s) and saw an empty map.
+        let mut bounced = session("bounced", Status::Unread);
+        bounced.last_prompt_at = NOW - 120_000;
+        bounced.turn_ended = Some(NOW - 5_000);
+        bounced.status_since = Some(NOW - 5_000);
+        bounced.last_activity = NOW - 5_000;
+        bounced.reply_tail = Some("Want me to open the PR?".into());
+        bounced.insight = Some(crate::model::SessionInsight { asks_you: Some(0.9), ..Default::default() });
+
+        let mut moved = session("moved", Status::Unread);
+        moved.last_prompt_at = NOW - 1_000;
+        moved.turn_ended = Some(NOW - 500);
+        moved.status_since = Some(NOW - 500);
+        moved.last_activity = NOW - 500;
+        moved.reply_tail = Some("Done.".into());
+
+        let b = board(vec![bounced, moved]);
+        let waiting = Mutex::new(Waiting::default());
+        let handle = Handle::for_tests_done_after_loop(b, move |engine, board| {
+            end_due_on(&waiting, engine, board, NOW).expect("end_due_on succeeds on engine thread");
+        });
+
+        let entry = DoneAfterEntry { at: NOW - 30_000, archive: true, by_user: true, prompt_at: NOW - 120_000, ..Default::default() };
+        assert!(handle.set_done_after("bounced", Some(entry.clone())).is_some());
+        assert!(handle.set_done_after("moved", Some(entry)).is_some());
+        // Flush any queued fire-and-forget mutations emitted during `publish`.
+        let _ = handle.set_done_after("flush", None);
+
+        let final_board = handle.board();
+        assert!(handle.done_after_entries().is_empty(), "both entries must be cleared by on_board");
+        let (_, b_s) = final_board.session("bounced").unwrap();
+        assert!(b_s.done_after.is_none());
+        assert!(b_s.done_after_kept.as_ref().is_some_and(|k| k.why.contains("asked you")), "{:?}", b_s.done_after_kept);
+        let (_, m_s) = final_board.session("moved").unwrap();
+        assert!(m_s.done_after.is_none());
+        assert!(m_s.done_after_kept.is_none());
     }
 
     #[test]

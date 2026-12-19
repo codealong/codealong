@@ -52,7 +52,7 @@ impl Handle {
     pub fn for_tests_extracted(mut board: Board) -> Handle {
         let (tx, rx) = channel();
         let archived = Arc::new(crate::archived::ArchivedIndex::extract(&mut board));
-        let published = Arc::new(RwLock::new(Published { board: Arc::new(board), archived }));
+        let published = Arc::new(RwLock::new(Published { board: Arc::new(board), archived, done_after: Arc::default() }));
         let p = published.clone();
         std::thread::spawn(move || {
             for msg in rx {
@@ -120,6 +120,64 @@ impl Handle {
         (handle, next_board)
     }
 
+    /// A handle wired to a single-threaded loop whose `emit` runs synchronously on the engine
+    /// thread on every `done_after` publication (mirroring `serve.rs`'s `dispatch_supervisor`),
+    /// for testing that `agentdone::end_due` reads published state without round-tripping the
+    /// engine thread and applies `Forget`/`Keep` mutations via non-blocking messages.
+    #[cfg(test)]
+    pub(crate) fn for_tests_done_after_loop(board: Board, emit: impl Fn(&Handle, &Arc<Board>) + Send + 'static) -> Handle {
+        let (tx, rx) = channel();
+        let published = Arc::new(RwLock::new(Published {
+            archived: Arc::new(crate::archived::ArchivedIndex::from_board(&board)),
+            board: Arc::new(board),
+            done_after: Arc::default(),
+        }));
+        let handle = Handle { tx: tx.clone(), published: published.clone(), terminal_use: None, elsewhere: Arc::default(), in_memory: true };
+        let loop_handle = handle.clone();
+        std::thread::spawn(move || {
+            let mut seen = crate::state::SeenState::default();
+            let mut rev = 1u64;
+            let publish = |seen: &crate::state::SeenState, rev: &mut u64| {
+                *rev += 1;
+                let next_board = {
+                    let mut guard = published.write().unwrap();
+                    let mut b = (*guard.board).clone();
+                    b.rev = *rev;
+                    for lane in &mut b.lanes {
+                        for s in &mut lane.sessions {
+                            s.done_after = seen.done_after_of(&s.key).map(crate::state::DoneAfterEntry::wire);
+                            s.done_after_kept = seen.done_after_kept_of(&s.key).cloned();
+                        }
+                    }
+                    let next = Arc::new(b);
+                    guard.board = Arc::clone(&next);
+                    guard.done_after = Arc::new(seen.done_after.clone());
+                    next
+                };
+                emit(&loop_handle, &next_board);
+            };
+            for msg in rx {
+                match msg {
+                    Msg::SetDoneAfter(key, entry, reply) => {
+                        if seen.set_done_after(&key, entry) {
+                            publish(&seen, &mut rev);
+                        }
+                        if let Some(reply) = reply {
+                            let _ = reply.send(rev as i64);
+                        }
+                    }
+                    Msg::SetDoneAfterKept(key, kept) => {
+                        if seen.set_done_after_kept(&key, kept) {
+                            publish(&seen, &mut rev);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+        handle
+    }
+
     /// A handle on `board` for tests that observe archives: each `Msg::SetArchived` updates
     /// `board` (marking matching sessions archived and dropping archived sessions from
     /// `PrItem::primary`, as `board/prs.rs` `pr_primary` does), records `(key, archived)` in the
@@ -131,6 +189,7 @@ impl Handle {
         let published = Arc::new(RwLock::new(Published {
             archived: Arc::new(crate::archived::ArchivedIndex::from_board(&board)),
             board: Arc::new(board),
+            done_after: Arc::default(),
         }));
         let archived: Arc<Mutex<Vec<(String, bool)>>> = Arc::new(Mutex::new(Vec::new()));
         let (p, log) = (published.clone(), archived.clone());
@@ -202,6 +261,7 @@ impl Handle {
         let published = Arc::new(RwLock::new(Published {
             archived: Arc::new(crate::archived::ArchivedIndex::from_board(&board)),
             board: Arc::new(board),
+            done_after: Arc::default(),
         }));
         let seen = Arc::new(Mutex::new(crate::state::SeenState::default()));
         let (p, s) = (published.clone(), seen.clone());
@@ -243,6 +303,7 @@ impl Handle {
         let published = Arc::new(RwLock::new(Published {
             archived: Arc::new(crate::archived::ArchivedIndex::from_board(&board)),
             board: Arc::new(board),
+            done_after: Arc::default(),
         }));
         let talking: Arc<Mutex<Vec<(String, bool)>>> = Arc::new(Mutex::new(Vec::new()));
         let (p, log) = (published.clone(), talking.clone());
@@ -285,7 +346,7 @@ impl Handle {
         std::thread::spawn(move || for _ in rx {});
         let mut archived = crate::archived::ArchivedIndex::from_board(&board);
         archived.set_unlisted_running(unlisted_running);
-        let published = Arc::new(RwLock::new(Published { board: Arc::new(board), archived: Arc::new(archived) }));
+        let published = Arc::new(RwLock::new(Published { board: Arc::new(board), archived: Arc::new(archived), done_after: Arc::default() }));
         Handle {
             tx,
             published,
@@ -509,10 +570,19 @@ impl Handle {
 
     /// Arms or disarms marking `key` done once its current turn finishes without follow-up work
     /// (agentdone.rs, `Session::done_after`). Returns the time of the board that shows it.
+    /// Arms or disarms marking `key` done once its current turn finishes without follow-up work
+    /// (agentdone.rs). Returns the time of the board that shows it. Must not be called from the
+    /// engine thread (use [`Handle::clear_done_after`] there).
     pub fn set_done_after(&self, key: &str, entry: Option<crate::state::DoneAfterEntry>) -> Option<i64> {
         let (tx, rx) = channel();
-        self.tx.send(Msg::SetDoneAfter(key.to_string(), entry, tx)).ok()?;
+        self.tx.send(Msg::SetDoneAfter(key.to_string(), entry, Some(tx))).ok()?;
         rx.recv_timeout(SHOWN_WAIT).ok()
+    }
+
+    /// Fire-and-forget disarm of `done_after` on `key`: safe to call from `on_board` on the
+    /// engine thread without blocking on a reply.
+    pub fn clear_done_after(&self, key: &str) {
+        let _ = self.tx.send(Msg::SetDoneAfter(key.to_string(), None, None));
     }
 
     /// Disarms `done_after` on `key` and records why it stayed open for follow-up, or clears that
@@ -521,14 +591,19 @@ impl Handle {
         let _ = self.tx.send(Msg::SetDoneAfterKept(key.to_string(), kept));
     }
 
-    /// Returns a snapshot of persisted `done_after` entries (`SeenState::done_after`). Empty when
-    /// the engine loop isn't running (such as `Handle::over` in unit tests).
-    pub fn done_after_entries(&self) -> HashMap<String, crate::state::DoneAfterEntry> {
-        let (tx, rx) = channel();
-        if self.tx.send(Msg::DoneAfterEntries(tx)).is_err() {
-            return HashMap::new();
-        }
-        rx.recv_timeout(SHOWN_WAIT).unwrap_or_default()
+    /// Returns the published `done_after` entries (`SeenState::done_after`) without messaging the
+    /// engine thread, so callers running inside `emit` (`AgentDoneAutomation::on_board`) never
+    /// deadlock.
+    pub fn done_after_entries(&self) -> Arc<HashMap<String, crate::state::DoneAfterEntry>> {
+        self.published.read().map(|p| Arc::clone(&p.done_after)).unwrap_or_default()
+    }
+
+    /// Reads `(board, archived, done_after)` atomically from the same published generation.
+    pub(crate) fn try_done_after_snapshot(&self) -> Result<(Arc<Board>, Arc<crate::archived::ArchivedIndex>, Arc<HashMap<String, crate::state::DoneAfterEntry>>), &'static str> {
+        self.published
+            .read()
+            .map(|p| (Arc::clone(&p.board), Arc::clone(&p.archived), Arc::clone(&p.done_after)))
+            .map_err(|_| "The published board lock was poisoned after an internal error. Quitting Codealong and its server starts it afresh.")
     }
 
     /// Pins sessions at the top of the pinned ones, or unpins them (`SeenState::pin`). Returns the

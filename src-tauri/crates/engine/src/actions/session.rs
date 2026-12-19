@@ -42,11 +42,11 @@ pub(super) fn resume_with(engine: &Handle, c: &Call, support: &std::path::Path, 
                     by_user: true,
                     for_sent: true,
                     prompt_at: prompt_at_before,
-                    sent_prompt_at: None,
+                    ..Default::default()
                 }),
             );
         } else if !p.prompt.trim().is_empty() {
-            engine.set_done_after(target, None);
+            engine.clear_done_after(target);
             engine.set_done_after_kept(target, None);
         }
     }
@@ -202,16 +202,21 @@ pub(super) fn unqueue(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Steer = c.read()?;
     let key = c.session()?;
     crate::send::at_the_box(key, || {
-        if crate::acp::hosts(key) {
-            return serde_json::to_value(crate::acp::unqueue(key, &p.id).map_err(words)?).map_err(words);
-        }
-        let (cfg, board) = (cfg()?, engine.board());
-        let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
-        let removed = harness::adapter(s.harness).remove_queued(&harness::Ctx::of(&account), s, &p.id).map_err(words)?;
-        if let Some(bot) = s.bot.as_ref().filter(|b| b.current) {
-            crate::bots::voice::drop_queued_in(&crate::config::support_dir(), &bot.id, key, &p.id, &removed.requeued);
-        }
-        serde_json::to_value(removed).map_err(words)
+        let out = if crate::acp::hosts(key) {
+            serde_json::to_value(crate::acp::unqueue(key, &p.id).map_err(words)?).map_err(words)?
+        } else {
+            let (cfg, board) = (cfg()?, engine.board());
+            let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
+            let removed = harness::adapter(s.harness).remove_queued(&harness::Ctx::of(&account), s, &p.id).map_err(words)?;
+            if let Some(bot) = s.bot.as_ref().filter(|b| b.current) {
+                crate::bots::voice::drop_queued_in(&crate::config::support_dir(), &bot.id, key, &p.id, &removed.requeued);
+            }
+            serde_json::to_value(removed).map_err(words)?
+        };
+        // A `for_sent` entry whose prompt hadn't started yet was armed for a queued prompt:
+        // withdrawing that queued prompt disarms it so the earlier turn isn't marked done for it.
+        crate::agentdone::disarm_unqueued_done_after(engine, key);
+        Ok(out)
     })
 }
 

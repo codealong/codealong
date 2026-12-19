@@ -986,11 +986,11 @@ pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender:
                     by_user: true,
                     for_sent: true,
                     prompt_at: prompt_at_before,
-                    sent_prompt_at: None,
+                    ..Default::default()
                 }),
             );
         } else if !matches!(c.from, From::Command(_)) {
-            engine.set_done_after(key, None);
+            engine.clear_done_after(key);
             engine.set_done_after_kept(key, None);
         }
     }
