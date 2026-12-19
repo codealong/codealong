@@ -26,9 +26,9 @@ import { parseSync } from 'vite';
 import { describe, expect, it } from 'vitest';
 
 const windows = import.meta.glob<string>(['./**/*.{ts,tsx}', '!./**/*.test.{ts,tsx}', '!./testing/**', '!./wire/**'], { query: '?raw', import: 'default', eager: true });
-const rust = import.meta.glob<string>(['../src-tauri/src/**/*.rs', '../src-tauri/peer/src/**/*.rs', '../src-tauri/vt/src/**/*.rs', '../src-tauri/crates/*/src/**/*.rs'], { query: '?raw', import: 'default', eager: true });
+const rust = import.meta.glob<string>(['../src-tauri/src/**/*.rs', '../src-tauri/peer/src/**/*.rs', '../src-tauri/peer/types/src/**/*.rs', '../src-tauri/vt/src/**/*.rs', '../src-tauri/crates/*/src/**/*.rs'], { query: '?raw', import: 'default', eager: true });
 const buildScripts = import.meta.glob<string>(['../src-tauri/build.rs', '../src-tauri/peer/build.rs', '../src-tauri/vt/build.rs', '../src-tauri/crates/*/build.rs'], { query: '?raw', import: 'default', eager: true });
-const manifests = import.meta.glob<string>(['../src-tauri/Cargo.toml', '../src-tauri/peer/Cargo.toml', '../src-tauri/vt/Cargo.toml', '../src-tauri/crates/*/Cargo.toml'], { query: '?raw', import: 'default', eager: true });
+const manifests = import.meta.glob<string>(['../src-tauri/Cargo.toml', '../src-tauri/peer/Cargo.toml', '../src-tauri/peer/types/Cargo.toml', '../src-tauri/vt/Cargo.toml', '../src-tauri/crates/*/Cargo.toml'], { query: '?raw', import: 'default', eager: true });
 
 /** A file's name as the lists write it: from the repo's root. */
 const named = (path: string) => (path.startsWith('../') ? path.slice(3) : `src/${path.slice(2)}`);
@@ -356,7 +356,7 @@ const engine = Object.fromEntries(Object.entries(rust).filter(([path]) => !tests
 const code = (text: string) => rustRead(untested(text), false).replace(/\s+/g, ' ');
 
 /** The engine's module a file is part of: `src-tauri/src/board` for board.rs and board/prs.rs. */
-const moduleOf = (file: string) => file.replace(/^(src-tauri\/(?:peer\/|crates\/[^/]+\/)?src\/[^/]+?)(?:\.rs|\/.*)$/, '$1');
+const moduleOf = (file: string) => file.replace(/^(src-tauri\/(?:peer\/(?:types\/)?|crates\/[^/]+\/)?src\/[^/]+?)(?:\.rs|\/.*)$/, '$1');
 
 /** A harness named: one of the enum's variants, not something of the enum's own
  *  (`Harness::from_config`). */
@@ -912,12 +912,13 @@ function slotFillings(files: Record<string, string>, tests: Set<string>): string
 
 /** Where the workspace's manifests give a crate's version more than once. A crate two of them use
  *  has its version in the workspace's table (`[workspace.dependencies]` in src-tauri/Cargo.toml),
- *  and each names it with `workspace = true`. codealong-peer's manifest is built by itself for
- *  other devices' apps, so it keeps its versions, held to the table's. An entry is read from its
- *  first line, which is where a version is written; one with a path or a git revision has none. */
+ *  and each names it with `workspace = true`. codealong-peer's and codealong-peer-types' manifests
+ *  are built by themselves for other devices' apps, so they keep their versions, held to the
+ *  table's. An entry is read from its first line, which is where a version is written; one with a
+ *  path or a git revision has none. */
 function versionsSaidTwice(files: Record<string, string>): string[] {
   const root = 'src-tauri/Cargo.toml';
-  const alone = 'src-tauri/peer/Cargo.toml';
+  const alone = new Set(['src-tauri/peer/Cargo.toml', 'src-tauri/peer/types/Cargo.toml']);
   const table = new Map<string, string>();
   const given = new Map<string, [file: string, version: string][]>();
   const said: string[] = [];
@@ -943,8 +944,8 @@ function versionsSaidTwice(files: Record<string, string>): string[] {
       continue;
     }
     for (const [file, version] of places) {
-      if (file !== alone) said.push(`${file} gives ${name} a version: the workspace's table has it, so write \`${name} = { workspace = true }\`, with the features this crate adds.`);
-      else if (version !== ours) said.push(`${file} has ${name} at "${version}" and the workspace's table at "${ours}": codealong-peer keeps its own versions, the same as the table's.`);
+      if (!alone.has(file)) said.push(`${file} gives ${name} a version: the workspace's table has it, so write \`${name} = { workspace = true }\`, with the features this crate adds.`);
+      else if (version !== ours) said.push(`${file} has ${name} at "${version}" and the workspace's table at "${ours}": codealong-peer and codealong-peer-types keep their own versions, the same as the table's.`);
     }
   }
   return said;
@@ -1090,15 +1091,17 @@ describe('what the rules are read from', { timeout: 300_000 }, () => {
     const root = 'src-tauri/Cargo.toml';
     const sys = 'src-tauri/crates/sys/Cargo.toml';
     const peer = 'src-tauri/peer/Cargo.toml';
+    const types = 'src-tauri/peer/types/Cargo.toml';
     const table = '[workspace.dependencies]\nserde = { version = "1", features = ["derive"] }\nsha2 = "0.11"\n\n[lib]\nname = "x"\n';
     const inherits = '[package]\nversion = "0.1.0"\n\n[dependencies]\nserde = { workspace = true }\nsha2 = { workspace = true, optional = true }\nmine = { path = "../mine" }\n';
-    expect(versionsSaidTwice({ [root]: table + '\n[dependencies]\ntauri = "2"\n\n[dev-dependencies]\ntauri = { version = "2", features = ["test"] }\n', [sys]: inherits, [peer]: '[dependencies]\nsha2 = "0.11"\n' })).toEqual([]);
+    expect(versionsSaidTwice({ [root]: table + '\n[dependencies]\ntauri = "2"\n\n[dev-dependencies]\ntauri = { version = "2", features = ["test"] }\n', [sys]: inherits, [peer]: '[dependencies]\nsha2 = "0.11"\n', [types]: '[dependencies]\nserde = { version = "1", features = ["derive"] }\n' })).toEqual([]);
     // A version beside the table's, under a target too; one two manifests each give and the table
-    // doesn't have; and codealong-peer's own, apart from the table's.
+    // doesn't have; and codealong-peer's and codealong-peer-types' own, apart from the table's.
     expect(versionsSaidTwice({ [root]: table, [sys]: '[dependencies]\nsha2 = "0.11"\n' })).toHaveLength(1);
     expect(versionsSaidTwice({ [root]: table, [sys]: '[target.\'cfg(target_os = "macos")\'.dependencies]\nserde = { version = "1", features = ["derive"] }\n' })).toHaveLength(1);
     expect(versionsSaidTwice({ [root]: table + '\n[dependencies]\nlibc = "0.2"\n', [sys]: '[build-dependencies]\nlibc = "0.2"\n' })).toHaveLength(1);
     expect(versionsSaidTwice({ [root]: table, [peer]: '[dependencies]\nsha2 = "0.10"\n' })).toHaveLength(1);
+    expect(versionsSaidTwice({ [root]: table, [types]: '[dependencies]\nserde = "2"\n' })).toHaveLength(1);
   });
 
   it('is where acp’s slot is filled: once outside tests, in the engine, and nowhere by hand', () => {

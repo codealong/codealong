@@ -112,7 +112,7 @@ test('a change to what’s installed installs it first, as a clean checkout woul
 
 test('the engine’s code runs every check: the windows’ tests read it, and the browser checks’ made-up Mac is its', { timeout: SEVERAL }, async () => {
   expect(await plan('src-tauri/src/board.rs')).toBe('ui engine checks code');
-  expect(await plan('src-tauri/peer/src/model.rs')).toBe('ui engine checks code');
+  expect(await plan('src-tauri/peer/types/src/model.rs')).toBe('ui engine checks code');
 });
 
 test('what the engine’s tests read of the windows’ runs both', { timeout: SEVERAL }, async () => {

@@ -14,10 +14,11 @@ doctest = false
 [features]
 # Derives `ts_rs::TS` on wire types so the desktop app's tests can generate TypeScript definitions
 # and check `src/types/` structurally. Off in release and phone builds.
-ts-bindings = ["dep:ts-rs"]
+ts-bindings = ["dep:ts-rs", "codealong-peer-types/ts-bindings"]
 
 [dependencies]
 anyhow = "1"
+codealong-peer-types = { path = "types" }
 data-encoding = "2"
 iroh = "1"
 memchr = "2"

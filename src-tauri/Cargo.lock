@@ -735,6 +735,7 @@ name = "codealong-peer"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "codealong-peer-types",
  "data-encoding",
  "iroh",
  "memchr",
@@ -742,6 +743,15 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tokio",
+ "ts-rs",
+]
+
+[[package]]
+name = "codealong-peer-types"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
  "ts-rs",
 ]
 

@@ -264,9 +264,10 @@ outside `os/`, file length, cognitive complexity), in their plain form: its list
   docs/development.md *Moving a module into codealong-core*), `codealong-github` (`src-tauri/crates/github/`, PR polling/detail/reviews/merge),
   `codealong-terminals` (`src-tauri/crates/terminals/`, embedded PTY terminals and command
   runner), `codealong-engine` (`src-tauri/crates/engine/`, headless engine/server/CLI/adapters;
-  no Tauri/GUI imports), `codealong-peer` (`src-tauri/peer/`), `codealong-vt` (`src-tauri/vt/`),
-  `codealong-unify` (`src-tauri/crates/unify/`, no code, only the features dependencies are
-  built with: its `Cargo.toml`), and the Tauri desktop shell (`src-tauri/src/`).
+  no Tauri/GUI imports), `codealong-peer` (`src-tauri/peer/`) over `codealong-peer-types`
+  (`src-tauri/peer/types/`, its plain data), `codealong-vt` (`src-tauri/vt/`), `codealong-unify`
+  (`src-tauri/crates/unify/`, no code, only the features dependencies are built with: its
+  `Cargo.toml`), and the Tauri desktop shell (`src-tauri/src/`).
 - The frontend never shells out: every side effect is a command invoked from `src/api/`
   (re-exported by `src/api.ts`), via typed `serverCall` or `appCall`:
   - One that reads or changes what the engine, your devices or Codealong's files hold is the
@@ -279,8 +280,8 @@ outside `os/`, file length, cognitive complexity), in their plain form: its list
     server, `gh` or curl goes through `app_commands.rs`'s `blocking`.
 - What goes between devices is codealong-peer (`src-tauri/peer/`; its `lib.rs` says what each
   module holds). A new field on a session or a lane:
-  - goes in `peer/src/model.rs`, with its neutral value in `Session::new` or `Lane::new`, which
-    everything that builds one starts from (tests through `peer/src/fixtures.rs`);
+  - goes in `peer/types/src/model.rs`, with its neutral value in `Session::new` or `Lane::new`,
+    which everything that builds one starts from (tests through `peer/types/src/fixtures.rs`);
   - bumps `feed::READS` when another device shows it, so a kept copy without it is sent again.
 
   The windows' wire types, IPC command manifests and harness capabilities are generated directly

@@ -6,7 +6,7 @@
 //! finds the same sessions, PRs and todos on every Mac and every day, and a failure is the
 //! code's.
 //!
-//! It's built the way the tests' fixtures are (peer/src/fixtures.rs, board.rs `rule_cases`):
+//! It's built the way the tests' fixtures are (peer/types/src/fixtures.rs, board.rs `rule_cases`):
 //! sessions from `Session::new`, worktrees composed by `board::compose` from seeds, the settings
 //! parsed from a config.toml (`CONFIG`), todos read as todos.json has them. So a field added to
 //! the model gets its neutral value here with no line to write, and what a rule makes of a

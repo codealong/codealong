@@ -1,4 +1,4 @@
-//! Scratch folder helper for `codealong-sys` unit tests (mirrors `peer/src/fixtures.rs`).
+//! Scratch folder helper for `codealong-sys` unit tests (mirrors `peer/types/src/fixtures.rs`).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};

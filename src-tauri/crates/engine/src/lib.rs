@@ -69,7 +69,7 @@ pub mod experiments;
 // The tests' sessions, lanes and scratch folders are codealong-peer's, compiled here too: one
 // crate's tests can't see another's test-only code.
 #[cfg(test)]
-#[path = "../../../peer/src/fixtures.rs"]
+#[path = "../../../peer/types/src/fixtures.rs"]
 mod fixtures;
 // A made-up Mac for the browser checks to run against (`--snapshot --fixture`): in debug builds,
 // which is what the checks run (scripts/engine.sh), and not in the app people install.

@@ -12,7 +12,8 @@ Codealong's settings and the terminals it starts sessions in (`codealong-core` i
 `src-tauri/crates/core/`),
 GitHub PR polling, detail, reviews, and merge box (`codealong-github` in `src-tauri/crates/github/`),
 embedded PTY terminals and command runner (`codealong-terminals` in `src-tauri/crates/terminals/`),
-peer sync (`codealong-peer` in `src-tauri/peer/`, which the
+peer sync (`codealong-peer` in `src-tauri/peer/`, over its plain data in `codealong-peer-types`
+in `src-tauri/peer/types/`, which the
 [iPhone app](https://github.com/codealong/codealong-ios) builds on too), terminal emulation
 (`codealong-vt` in `src-tauri/vt/`), the headless engine/server/CLI/adapters (`codealong-engine`
 in `src-tauri/crates/engine/`), and the Tauri desktop shell (`src-tauri/src/`), paired with a
@@ -85,7 +86,7 @@ Cargo gives them when they run, including when writing files back to the checkou
 Builds go to `codealong-target` next to the main checkout, one directory shared by every
 checkout and worktree (`.cargo/config.toml`); `scripts/target-dir.sh` prints it and has
 worktrees inside the checkout build there too. The workspace's own crates (`codealong`, `codealong-sys`, `codealong-model`, `codealong-core`, `codealong-github`, `codealong-terminals`, `codealong-engine`, `codealong-peer`,
-`codealong-vt`) build to the same files from every checkout, which cargo would take for fresh by
+`codealong-peer-types`, `codealong-vt`) build to the same files from every checkout, which cargo would take for fresh by
 their times alone and link another checkout's copy; so `.cargo/config.toml` names the checkout
 (`CODEALONG_CHECKOUT`) and every workspace crate reads it, and cargo rebuilds them whenever
 another checkout built them last (lib.rs `_CHECKOUT`). After Cargo releases its lock, a different
@@ -201,8 +202,9 @@ and kept twice in the shared folder.
 those crates with the whole workspace's features. `codealong-model` depends on it, so model,
 core, github, terminals and the engine get the same builds of their dependencies whether cargo
 is asked for one of them or for everything. The whole workspace, and so the app, compiles
-exactly what it did without it. `codealong-sys`, `codealong-vt` and `codealong-peer` don't
-depend on it, and each asked for by itself still builds its dependencies its own way.
+exactly what it did without it. `codealong-sys`, `codealong-vt`, `codealong-peer` and
+`codealong-peer-types` don't depend on it, and each asked for by itself still builds its
+dependencies its own way.
 
 Its tests ask cargo what it would build (`cargo tree`, which builds nothing) and fail when a
 part of the workspace would build a crate apart again, as a dependency's update can make it:
@@ -796,7 +798,8 @@ Rust files in the headless engine live under `src-tauri/crates/engine/src/`, sha
 | `src-tauri/crates/engine/src/peers.rs`, `peers/`, `peerfeed.rs`, `remote_terminals.rs`, `delegation.rs`, `todos/sync.rs` | Your other devices: links, connections, request answering (`peers/answer.rs`), the feed of worktrees and sessions sent a change at a time (`peerfeed.rs`), offline board replication (`peers/replication.rs`), read-only dashboard copies (`peers/dashboards.rs`), personal todo sync (`peers/personal.rs`, `todos/sync.rs`), watching and typing into another Mac's or phone's terminals (`peers/terms.rs`, `remote_terminals.rs`), and reporting helpers across linked machines (`delegation.rs`); `design/plans/devices.md` has the reasoning |
 | `src-tauri/crates/engine/src/sharing.rs`, `sharing/`, `src-tauri/peer/src/sharing.rs`, `src/api/team.ts`, `src/team.ts`, `src/teamMentions.ts`, `src/useTeamFeeds.ts`, `src/useTeamSessions.ts`, `src/ui/ProjectTeam.tsx`, `src/ui/TeamInbox.tsx`, `src/ui/TeamMembers.tsx`, `src/ui/TeamMentions.tsx`, `src/ui/TeamRoom.tsx`, `src/ui/TeamSessions.tsx`, `src/ui/TeamThread.tsx`, `src/ui/TeamTodos.tsx`, `src/ui/PersonSettings.tsx` | Project teams: opt-in project sharing over a separate iroh endpoint (`project-sharing.json`), approved invitations, offline signed activity and discussion sync (`sharing/history.rs`, `sharing/network/mesh.rs`), channels, DMs, threads and inline mentions, shared assignable team todos (`sharing/tasks.rs`), linked-computer enrollment (`sharing/computers.rs`, `sharing/identity.rs`), portable person identity and optional 1Password backup (`person.json`, `sharing/account/`, `PersonSettings.tsx`), and agent-previewed session links (`sharing/network/links.rs`, `cli/team.rs`) |
 | `src-tauri/crates/model/src/shared.rs` (the engine's `shared.rs` re-exports it) | The automations your machines share, so one of them runs each: where each stands (`[devices] automations`) and whether it's around; `autoreview.rs` `reviewer_of` picks which reviews a PR, `schedules/machines.rs` `line` which runs a schedule |
-| `src-tauri/peer/` | codealong-peer, what goes between devices: the protocol (each side proves its device key), link codes and iroh, feeds, the requests and their typed params (`api.rs`, `api/params.rs`), the session and worktree model (`model.rs`, `lane.rs`), plan usage (`usage.rs`), a machine's load and disk (`load.rs`), shared bots (`bots.rs`), side conversations (`side.rs`), conversation message glances (`glance.rs`), offline board checkpoints (`replication.rs`), read-only dashboard copies (`dashboards.rs`), remote terminal frames (`terminal.rs`), project-team sharing (`sharing.rs`, `sharing/replica.rs`), the schedules your machines share, and a device that only watches. The iPhone app ([codealong-ios](https://github.com/codealong/codealong-ios)) builds on it; `design/plans/ios.md` has the plan |
+| `src-tauri/peer/` | codealong-peer, what goes between devices: the protocol (each side proves its device key), link codes and iroh, feeds, offline board checkpoints (`replication.rs`), read-only dashboard copies (`dashboards.rs`), project-team sharing (`sharing.rs`, `sharing/replica.rs`), and a device that only watches; it re-exports codealong-peer-types' modules under their own names. The iPhone app ([codealong-ios](https://github.com/codealong/codealong-ios)) builds on it; `design/plans/ios.md` has the plan |
+| `src-tauri/peer/types/` | codealong-peer-types, what devices say as plain data, with no iroh or tokio: the requests and their typed params (`api.rs`, `api/params.rs`), the session and worktree model (`model.rs`, `lane.rs`), plan usage (`usage.rs`), a machine's load and disk (`load.rs`), shared bots (`bots.rs`), side conversations (`side.rs`), conversation message glances (`glance.rs`), pull requests (`pr.rs`), remote terminal frames (`terminal.rs`), the schedules your machines share (`schedules.rs`), and the tests' fixtures (`fixtures.rs`) |
 | `src-tauri/src/wiretypes.rs`, `src/wire/{types,commands,harness}.ts`, `src/testing/wireCompat.ts` | Generates single-source TypeScript wire definitions (`types.ts`, re-exported by `src/types.ts`), the `calls!`/`APP_COMMANDS` command manifest (`commands.ts`, imported directly by `src/api/{core,settings}.ts` and `src/testing/tauri.ts`), and `HARNESS_CAPS` (`harness.ts`, consumed by `src/harness.ts`) directly from Rust via `ts-rs` (`CODEALONG_WRITE_FIXTURES=1 scripts/cargo.sh test -p codealong --lib wiretypes`) |
 | `src-tauri/src/app_commands.rs` | Desktop shell's own Tauri commands (windows, menus, dialogs, native opens) and the `APP_COMMANDS` manifest checked by `appCall` |
 | `src/api.ts`, `src/api/` | The only place the windows talk to Rust, split by domain (`core.ts`, `board.ts`, `sessions.ts`, `side.ts`, `prs.ts`, `settings.ts`, `todos.ts`, `devices.ts`, `team.ts`, `terminals.ts`, `voice.ts`, `windows.ts`) and re-exported from `src/api.ts`; uses typed `serverCall` (against `calls.rs`) and `appCall` (against `app_commands.rs`) |
@@ -894,7 +897,7 @@ found moving config and launch there, besides the `git mv`:
   `#[cfg(test)]` alone, which is only core's own tests (launch's stage and the hooks that ask it,
   which a conventions rule holds to that, and config's `full()`); the engine's
   `[dev-dependencies]` turn core's `in-tests` on. Its own tests name only core and what's below
-  it, and `crate::fixtures` (core's lib.rs compiles codealong-peer's, as the engine's does).
+  it, and `crate::fixtures` (core's lib.rs compiles codealong-peer-types', as the engine's does).
 - A file it includes moves with it (`prices.json`), and so do the names of its path: in
   `scripts/prices.mjs` and `THIRD_PARTY_NOTICES.md` for that one, and for any file in
   `src/conventions.test.ts`'s lists, the `.claude/rules/` files' `paths` and their "Paths are
@@ -904,7 +907,8 @@ found moving config and launch there, besides the `git mv`:
   the engine stays as it was. The external crates it uses go in core's `Cargo.toml`, as
   `name = { workspace = true }` for one another crate here uses too: its version is written
   once, in `[workspace.dependencies]` in `src-tauri/Cargo.toml` (`src/conventions.test.ts` holds
-  the manifests to that, and codealong-peer's own versions to the table's).
+  the manifests to that, and codealong-peer's and codealong-peer-types' own versions to the
+  table's).
 - A crate of its own instead goes in `[workspace] members` and `default-members` (the engine's
   id hashes every member, build.rs `engine_id`, and CI's `cargo test --lib` runs the default
   ones), with the `CODEALONG_CHECKOUT` line in its lib.rs and `in-tests` and `ts-bindings`

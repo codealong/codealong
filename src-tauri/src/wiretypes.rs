@@ -22,12 +22,12 @@ use crate::model;
 
 /// The files the board's model is in.
 const FILES: [(&str, &str); 8] = [
-    ("peer/src/model.rs", include_str!("../peer/src/model.rs")),
-    ("peer/src/lane.rs", include_str!("../peer/src/lane.rs")),
-    ("peer/src/usage.rs", include_str!("../peer/src/usage.rs")),
-    ("peer/src/load.rs", include_str!("../peer/src/load.rs")),
-    ("peer/src/bots.rs", include_str!("../peer/src/bots.rs")),
-    ("peer/src/side.rs", include_str!("../peer/src/side.rs")),
+    ("peer/types/src/model.rs", include_str!("../peer/types/src/model.rs")),
+    ("peer/types/src/lane.rs", include_str!("../peer/types/src/lane.rs")),
+    ("peer/types/src/usage.rs", include_str!("../peer/types/src/usage.rs")),
+    ("peer/types/src/load.rs", include_str!("../peer/types/src/load.rs")),
+    ("peer/types/src/bots.rs", include_str!("../peer/types/src/bots.rs")),
+    ("peer/types/src/side.rs", include_str!("../peer/types/src/side.rs")),
     ("crates/model/src/core.rs", include_str!("../crates/model/src/core.rs")),
     ("crates/model/src/board.rs", include_str!("../crates/model/src/board.rs")),
 ];

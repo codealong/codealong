@@ -2,8 +2,9 @@
 //! request cards, automatic review status, and lane lookup (`home`).
 //!
 //! Field names serialize in camelCase to match `src/types.ts`. Worktrees, sessions, and plan usage
-//! go to other devices too, so they live in `codealong-peer` (`peer/src/model.rs`) and are
-//! re-exported here; the full desktop `Board` envelope lives in `codealong-engine::model`.
+//! go to other devices too, so they live in `codealong-peer-types` (`peer/types/src/model.rs`,
+//! which `codealong-peer` re-exports) and are re-exported here; the full desktop `Board` envelope
+//! lives in `codealong-engine::model`.
 
 use serde::{Deserialize, Serialize};
 

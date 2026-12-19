@@ -27,7 +27,7 @@ mod model {
 // The tests' sessions, lanes and scratch folders are codealong-peer's, compiled here too: one
 // crate's tests can't see another's test-only code.
 #[cfg(test)]
-#[path = "../../../peer/src/fixtures.rs"]
+#[path = "../../../peer/types/src/fixtures.rs"]
 mod fixtures;
 
 pub mod attachments;

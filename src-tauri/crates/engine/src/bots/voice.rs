@@ -43,7 +43,7 @@ const SLACK_MS: i64 = 2_000;
 const NOTE_CHARS: usize = 240;
 
 // What a bot's conversation and status line are, as its windows and your other devices read them,
-// are codealong-peer's (peer/src/bots.rs): kept here in those shapes, under the names this
+// are codealong-peer's (peer/types/src/bots.rs): kept here in those shapes, under the names this
 // module has always given them.
 pub use codealong_peer::bots::{legacy_ask_key as legacy_key, BotAsk as OpenAsk, BotConversation as Conversation, BotEntry as Entry, BotEntryKind as Kind, BotStatusLine as StatusLine};
 

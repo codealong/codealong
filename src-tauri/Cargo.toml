@@ -11,19 +11,21 @@ publish = false
 
 # The desktop app, codealong-engine (crates/engine/: headless engine, harnesses, server & CLI),
 # codealong-sys (crates/sys/: headless OS, processes, store, HTTP/RPC and geometry),
-# codealong-peer (peer/: what other devices' apps build on), and codealong-vt (vt/: the
+# codealong-peer (peer/: what other devices' apps build on, with its plain data in
+# codealong-peer-types, peer/types/), and codealong-vt (vt/: the
 # ~2,000-line libghostty-vt wrapper and its unit tests, kept in its own crate so edits to
 # codealong_lib don't recompile or re-run it). codealong-unify (crates/unify/) has no code: its
 # manifest says what it's for.
 [workspace]
-members = [".", "crates/sys", "crates/unify", "crates/model", "crates/core", "crates/github", "crates/terminals", "crates/engine", "peer", "vt"]
-default-members = [".", "crates/sys", "crates/unify", "crates/model", "crates/core", "crates/github", "crates/terminals", "crates/engine", "peer", "vt"]
+members = [".", "crates/sys", "crates/unify", "crates/model", "crates/core", "crates/github", "crates/terminals", "crates/engine", "peer", "peer/types", "vt"]
+default-members = [".", "crates/sys", "crates/unify", "crates/model", "crates/core", "crates/github", "crates/terminals", "crates/engine", "peer", "peer/types", "vt"]
 
 # A crate two of these manifests use has its version here, once, and each names it with
 # `workspace = true`: a version written in each drifts apart, and two versions of a crate
 # are built twice. Features stay with the crate that needs them, except the ones every
-# user of a crate asks for. codealong-peer keeps its own (other devices' apps build on it
-# by itself); src/conventions.test.ts holds its versions to these.
+# user of a crate asks for. codealong-peer and codealong-peer-types keep their own (other
+# devices' apps build on them by themselves); src/conventions.test.ts holds their versions to
+# these.
 [workspace.dependencies]
 aho-corasick = "1"
 anyhow = "1"
