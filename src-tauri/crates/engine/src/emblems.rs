@@ -723,7 +723,8 @@ fn ranked_for_bot(ranking: &[(String, f64)], taken: &[String]) -> Vec<String> {
 pub fn draw(account: &AccountCfg, cwd: &Path, prompt: &str, side: usize) -> Result<(String, String)> {
     let adapter = crate::harness::of(account).ok_or_else(|| anyhow!("{} isn't an account Codealong knows how to run.", account.name))?;
     std::fs::create_dir_all(cwd).with_context(|| format!("making {}", cwd.display()))?;
-    let drawn = adapter.draw(&crate::harness::Ctx::of(account), cwd, prompt)?;
+    let pictures = adapter.pictures().ok_or_else(|| anyhow!("{} can't draw pictures.", adapter.harness().word()))?;
+    let drawn = pictures.draw(&crate::harness::Ctx::of(account), cwd, prompt)?;
     let picture = keep(&shrink(&drawn.image, side)?).with_context(|| format!("Codealong couldn't keep the picture {} drew", account.name))?;
     Ok((picture, name_of(&drawn.said)))
 }
@@ -2085,6 +2086,17 @@ mod tests {
         assert_eq!(kept["k"].shown(EmblemKind::Emoji), None);
     }
 
+    /// An account whose harness has no pictures is told so, in the words its adapter used to
+    /// say it with, and nothing is drawn.
+    #[test]
+    fn an_account_that_cant_draw_says_so() {
+        let account = AccountCfg { name: "cursor".into(), harness: "cursor".into(), home: "~/.cursor".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let cwd = std::env::temp_dir().join(format!("codealong-emblem-cant-{}", std::process::id()));
+        let said = draw(&account, &cwd, "a dinosaur", PICTURE_PX).unwrap_err().to_string();
+        let _ = std::fs::remove_dir_all(&cwd);
+        assert_eq!(said, "Cursor can't draw pictures.");
+    }
+
     /// Draws one emblem with this Mac's Codex account (`~/.codex`), for real: it spends an image
     /// turn of that account's usage, so it runs only when asked
     /// (`cargo test draws_with_codex -- --ignored --nocapture`), and leaves the emblem in the
@@ -2097,7 +2109,7 @@ mod tests {
         let cwd = std::env::temp_dir().join("codealong-emblem-drawing");
         std::fs::create_dir_all(&cwd).unwrap();
         let started = std::time::Instant::now();
-        let drawn = crate::harness::of(&account).unwrap().draw(&crate::harness::Ctx::of(&account), &cwd, &draw_prompt(&s, &["dinosaur".into()], "")).unwrap();
+        let drawn = crate::harness::of(&account).unwrap().pictures().unwrap().draw(&crate::harness::Ctx::of(&account), &cwd, &draw_prompt(&s, &["dinosaur".into()], "")).unwrap();
         let out = cwd.join("emblem.png");
         std::fs::write(&out, shrink(&drawn.image, PICTURE_PX).unwrap()).unwrap();
         println!("Drew “{}” in {:?}: {}", name_of(&drawn.said), started.elapsed(), out.display());

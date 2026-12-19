@@ -1308,15 +1308,8 @@ impl crate::harness::Adapter for Antigravity {
     fn rename_support(&self) -> crate::harness::RenameSupport { crate::harness::RenameSupport::All }
     fn name_kept(&self) -> &'static str { "Antigravity keeps it with the conversation, for agy and the Antigravity app." }
 
-    /// Only on macOS: what it draws is a JPEG, and only macOS's own `sips` makes it the PNG an
-    /// emblem is read from (emblems.rs `as_png`). Elsewhere a drawing would spend its usage and
-    /// then not read.
-    fn draws_on(&self) -> crate::harness::DrawsOn {
-        crate::harness::DrawsOn::MacOnly
-    }
-
-    fn draw(&self, ctx: &Ctx<'_>, cwd: &Path, prompt: &str) -> anyhow::Result<crate::harness::Drawn> {
-        draw::draw(ctx.account, cwd, prompt)
+    fn pictures(&self) -> Option<&dyn crate::harness::Pictures> {
+        Some(self)
     }
 
     /// The command line starts a conversation in Codealong (`agy acp`) by default, or in a
@@ -1745,6 +1738,19 @@ impl crate::harness::Search for Antigravity {}
 impl crate::harness::Ledger for Antigravity {}
 impl crate::harness::Links for Antigravity {}
 impl crate::harness::Chrome for Antigravity {}
+
+impl crate::harness::Pictures for Antigravity {
+    /// Only on macOS: what it draws is a JPEG, and only macOS's own `sips` makes it the PNG an
+    /// emblem is read from (emblems.rs `as_png`). Elsewhere a drawing would spend its usage and
+    /// then not read.
+    fn draws_on(&self) -> crate::harness::DrawsOn {
+        crate::harness::DrawsOn::MacOnly
+    }
+
+    fn draw(&self, ctx: &Ctx<'_>, cwd: &Path, prompt: &str) -> anyhow::Result<crate::harness::Drawn> {
+        draw::draw(ctx.account, cwd, prompt)
+    }
+}
 
 /// `agy acp` (antigravity/acp.rs).
 impl crate::harness::Acp for Antigravity {

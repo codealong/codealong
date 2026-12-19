@@ -14,7 +14,7 @@ pub enum RenameSupport {
     All,
 }
 
-/// Which OS platforms a harness supports image drawing on (`Adapter::draw`).
+/// Which OS platforms a harness supports image drawing on (`Pictures::draw`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DrawsOn {
     None,
@@ -34,10 +34,11 @@ impl DrawsOn {
 }
 
 impl dyn Adapter {
-    /// Whether this adapter's accounts draw pictures (`draw`) on this OS. Non-overridable and
-    /// derived directly from `draws_on()` so the engine and generated `HARNESS_CAPS` stay in step.
+    /// Whether this adapter's accounts draw pictures (`Pictures::draw`) on this OS. Non-overridable
+    /// and derived directly from `Pictures::draws_on` so the engine and generated `HARNESS_CAPS`
+    /// stay in step.
     pub fn draws(&self) -> bool {
-        self.draws_on().here()
+        self.pictures().is_some_and(|p| p.draws_on().here())
     }
 }
 
@@ -79,7 +80,7 @@ pub fn caps() -> Vec<HarnessCaps> {
             moves_accounts: a.moves_accounts(),
             moves_folders: a.supports_move_folder(),
             fresh_side: a.supports_fresh_side(),
-            draws: a.draws_on(),
+            draws: a.pictures().map_or(DrawsOn::None, |p| p.draws_on()),
             edits: a.supports_edit_from(),
             takes_between_steps: a.takes_between_steps(),
             signs_in_elsewhere: a.remote_sign_in().is_some(),

@@ -53,14 +53,6 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// A picture an account drew (`Adapter::draw`).
-pub struct Drawn {
-    /// The picture, as the harness wrote it (a PNG).
-    pub image: Vec<u8>,
-    /// What its agent answered after drawing it.
-    pub said: String,
-}
-
 /// Typed error returned by `Adapter::aside_reply` when the session's record file is temporarily
 /// missing or unreadable (as opposed to parsing cleanly and proving the question changed/cleared),
 /// so aside delivery retries instead of classifying a transient record hiccup as `Stale`.
@@ -761,17 +753,10 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
         bail!("{} can't answer questions about a PR here.", self.harness().word())
     }
 
-    /// Which platforms this harness can draw session emblems on (`draw`). `dyn Adapter::draws` and
-    /// `src/harness.ts` `draws` both derive from this so the engine and UI cannot diverge.
-    fn draws_on(&self) -> DrawsOn {
-        DrawsOn::None
-    }
-
-    /// Draws one picture as `prompt` asks, with the account's own image generation, in a
-    /// throwaway run in `cwd` that may only look and keeps no record: what it drew, and what it
-    /// answered once it had. It spends the account's usage (emblems.rs).
-    fn draw(&self, _ctx: &Ctx, _cwd: &Path, _prompt: &str) -> Result<Drawn> {
-        bail!("{} can't draw pictures.", self.harness().word())
+    /// Its pictures, for session emblems (harness/pictures.rs), where it draws them: none where it
+    /// can't.
+    fn pictures(&self) -> Option<&dyn Pictures> {
+        None
     }
 
     /// Ends a live session that has no terminal of its own (a background job), keeping its
@@ -1543,6 +1528,8 @@ mod models;
 pub use models::Models;
 mod permissions;
 pub use permissions::Permissions;
+mod pictures;
+pub use pictures::{Drawn, Pictures};
 mod processes;
 pub use processes::Processes;
 mod renaming;
