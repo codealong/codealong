@@ -372,7 +372,11 @@ pub fn token_use(line: &[u8], st: &mut crate::ledger::TokenState) -> Option<crat
         }
         ("event_msg", Some("thread_settings_applied")) => {
             if let Some(tier) = payload.pointer("/thread_settings/service_tier") {
-                st.fast = matches!(tier.as_str(), Some("priority" | "fast"));
+                st.tier = if matches!(tier.as_str(), Some("priority" | "fast")) {
+                    crate::prices::Tier::Fast
+                } else {
+                    crate::prices::Tier::Standard
+                };
             }
             None
         }
@@ -401,7 +405,7 @@ pub fn token_use(line: &[u8], st: &mut crate::ledger::TokenState) -> Option<crat
                 cache_write_1h: 0,
                 output: n(last, "output_tokens"),
                 reasoning: n(last, "reasoning_output_tokens"),
-                fast: st.fast,
+                tier: st.tier,
                 searches: 0,
                 cost: None,
                 // A subagent's rollout that names the thread whose work it is.
@@ -2448,7 +2452,7 @@ mod tests {
         assert_eq!(uses.len(), 1);
         let u = &uses[0];
         assert_eq!((u.input, u.cache_read, u.output, u.reasoning), (124888 - 123392, 123392, 212, 10));
-        assert_eq!((u.model.as_str(), u.fast, u.folder.as_str(), u.id.as_str()), ("gpt-6-astra", true, "/Users/me/app", "2026-10-12T18:03:57.247Z:125100"));
+        assert_eq!((u.model.as_str(), u.tier, u.folder.as_str(), u.id.as_str()), ("gpt-6-astra", crate::prices::Tier::Fast, "/Users/me/app", "2026-10-12T18:03:57.247Z:125100"));
         assert_eq!(u.session, "codex:codex:t");
     }
 

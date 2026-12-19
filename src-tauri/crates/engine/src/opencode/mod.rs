@@ -415,7 +415,7 @@ fn token_uses_in(db: &Connection, account: &str, after: i64) -> rusqlite::Result
             cache_write_1h: 0,
             output: n(t, "output") + reasoning,
             reasoning,
-            fast: false,
+            tier: crate::prices::Tier::Standard,
             searches: 0,
             cost: v.get("cost").and_then(Value::as_f64),
             // A subagent's session, whose calls count for its parent's.
