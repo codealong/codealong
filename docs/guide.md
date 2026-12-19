@@ -26,8 +26,9 @@ It opens where you left it, at the size you left it, however Codealong last ende
 is gone, on the screen with the pointer. A window left in full screen comes back at the frame it
 had before. On Linux the window manager places it.
 
-**Six views** of the current project, each in a window of its own if you like (⌘⇧N): Sessions
-(grouped by project, repo or worktree if you like), PRs, Todo, Schedules (every project's), its
+**Seven views** of the current project, each in a window of its own if you like (⌘⇧N): Sessions
+(grouped by project, repo or worktree if you like), PRs, Todo, Schedules (every project's), Team
+(shared work and discussions for a project team, everywhere but Elsewhere: see *Project teams*), its
 boards, each shown as Map, Kanban or Canvas, and its dashboards (two experiments, off until
 Settings › Experimental turns them on: see *Boards* and *Dashboards*). The project switcher (⌘P) shows each project's key: ⌥⌘1 to ⌥⌘9 switch
 projects, ⌥⌘0 shows them all. A project whose repos belong to one GitHub organization shows that
@@ -1052,13 +1053,15 @@ is already `"codealong"`), and Copy path. Both terminal items open in the folder
 file, in its parent folder: New terminal in Codealong (not on Windows) opens in the session's
 drawer when right-clicked inside a session panel, or in a terminal window of its own outside one,
 and your terminal app follows `[apps] new_terminal`. A link a reply makes to a file on your Mac
-(`[plan](file:///…/plan.md)`, `#L42` for a line) opens the same way once Codealong has found the
-file, except a Markdown file linked without a line, or one sent you, which opens in a preview inside
-Codealong, drawn as a reply is, with Open in your editor, Open, Reveal in Finder and Copy path along
-its top (its right-click menu has Preview first); one in Desktop, Documents or Downloads waits for
-Show file. An image a reply draws from your Mac (`![chart](/tmp/chart.png)`, or a `file://` one)
-shows in place as an image sent you does: one in those folders waits for Show image, and a click opens
-it. One a session on another of your machines draws comes from there and is kept on this Mac, so a
+(`[plan](file:///…/plan.md)`, `[plan](/path/to/plan.md)` or `[plan](~/notes.md)`, with `<…>`
+around a path with spaces, and `#L42` or `:42` for a line) opens the same way once Codealong has
+found the file, except a Markdown file linked without a line, or one sent you, which opens in a
+preview inside Codealong, drawn as a reply is, with Open in your editor, Open, Reveal in Finder and
+Copy path along its top (its right-click menu has Preview first); one in Desktop, Documents or
+Downloads waits for Show file. An image a reply draws from your Mac (`![chart](/tmp/chart.png)`, or
+a `file://` one) shows in place as an image sent you does: one in those folders waits for Show
+image, and a click opens it; a web image (which the window doesn't fetch) shows as a photo icon and
+its link to open in the browser. One a session on another of your machines draws comes from there and is kept on this Mac, so a
 click opens the copy; it's named as on the session's machine until it has come, and says why where
 it didn't (that machine is away, its Codealong is from before 2026-12-15, or the image is in a folder macOS
 asks about there), with Try again. Right-click an image shown in place, one a
@@ -1823,14 +1826,18 @@ GitHub Actions job with an `environment:` does, and a deploy script can through 
 PR says how far it has gone toward production in place of Merged: Deploying while a deployment
 that has it is on its way, Deploy failed when the latest one that has it failed, and Deployed once
 one that has it went live, with when on hover. One that no deployment has yet stays Merged, and
-its hover says it isn't deployed yet. Production is the environment named so: `production`,
+its hover says it isn't deployed yet. Merged PR chips and pills stay purple across waiting,
+deploying and deployed, with a check mark once deployed, going red only when a deploy failed.
+Production is the environment named so: `production`,
 `Production – web` as Vercel names a project's, `prod`, `prod-eu`. The latest fifty deployments
 of the repo are read with its PRs, and while a deploy is on its way they're read as often as
-running checks are. A deployment has a PR when the commit the PR became on its default branch is
+running checks are (even if the repo's last feature worktree went once its PR merged). A deployment
+has a PR when the commit the PR became on its default branch is
 the one deployed or behind it, which git in the repo's checkout here says, so it goes by what was
-last fetched there: a deployment of a commit not fetched yet says nothing of the PRs it may have,
-and they say nothing of their deploy until it is. A PR deployed before the earliest deployment read
-says Deployed without when. A sign-in that may read a repo's PRs but not its deployments (a
+last fetched there: while a newer deployment's commit isn't fetched yet, or when git's walk behind
+a deployment fails, no stale deploy state is shown (it's checked again a minute later). A PR deployed
+before the earliest deployment read says Deployed without when. A sign-in that may read a repo's PRs
+but not its deployments (a
 fine-grained token without them) shows them merged, as before.
 
 #### Nudging a PR's primary session
@@ -3298,7 +3305,7 @@ tiles, a list 500 items, and a feed keeps its latest 200 entries.
 
 ### Sidebar
 
-Picks the view (Sessions, PRs, Todo, Schedules, Board, Dashboards) and the board or dashboard it shows, and narrows it: to the devices you
+Picks the view (Sessions, PRs, Todo, Schedules, Board, Dashboards, Team) and the board or dashboard it shows, and narrows it: to the devices you
 pick, to what was active in the last 24h, 3d or 7d, and to the statuses you pick (Needs you, Your
 turn, Working, In review, PR needs work; any of them). Some views have more to narrow by, each pick
 with its count: Sessions its agents (the accounts sessions run on) and the [labels](#labels) you put
@@ -3311,7 +3318,7 @@ picks shows, none picked shows all, and Clear unpicks them. Save the view as it 
 come back to it; right-click a saved view to update or delete it (they're kept per Mac, not in
 config.toml), with the agents, repos and labels picked. It starts folded to a rail of the views and
 devices, whose filter button opens it and carries a badge while a filter narrows the view (the
-strip over the list shows each of them as a chip, too); ⌃⌘S, or
+strip over the list shows each of them as a chip, too); ⌃⌘S (from a session's box too), or
 the button beside the traffic lights, opens and folds it, and it stays as you left it. While a
 panel takes the whole window (⇧⌘F), which hides the sidebar, either gives the list its place back
 with the sidebar open. In full
@@ -3552,7 +3559,8 @@ used and cost*), tags one whose command line isn't on this machine (Cursor's app
 starts nothing that needs it, and offers to have an agent on another account install it (and
 Cursor's, when `cursor-agent` has switched itself to Grok Build: see *Signed out*), and under Found
 on this machine lists the ones Codealong could read but doesn't, to add
-with a click (with the agent skill, unless you untick it); Routing has Auto's rule, routing groups and Jev's routing instructions; Automation has what Codealong does by itself:
+with a click (with the agent skill, unless you untick it); Routing has Auto's rule, routing groups
+(each edited in a dialog of its own) and the decision model's routing instructions; Automation has what Codealong does by itself:
 the agent that reviews the pull requests that wait on your review (the account, model and effort it
 runs on, picked in the agent menu at the foot of a box like a session's that holds what it's told,
 and where its review goes), nudging a pull request's
@@ -3560,15 +3568,18 @@ primary session, moving a session that hits its usage limit, what happens when a
 move its own session (*Move to another account or agent*), and telling one a lost connection or
 a sign-in stopped to carry on, everywhere or for one repo with its team's settings (see *Settings for one
 repo, and its team's*); Agents installs the `codealong` command on your PATH, the plugin for Claude
-Code and the skill for other agents; Devices links your other machines, turns remote control on or
-off and says where this one stands for the automations they share (*Your other devices*); Projects
+Code and the skill for other agents; Devices links your other machines, turns remote control,
+personal todo sync (`sync_todos`) and dashboard sync (`sync_dashboards`) on or off, says where this
+one stands for the automations they share (*Your other devices*), and manages your project-team
+identity and its 1Password backup (*Keep your identity when you replace a computer*); Projects
 groups repos by pattern, with each one's Auto group and routing instructions; Advanced turns
 the performance log on and shows where the files are; Experimental turns on features still being
 tried out, each off until you do and each in a part of its own: boards (see *Boards*); voice,
 with its language and then its settings under Talk (the shortcuts held to talk, and sending to
 your orchestrator as you let go) and Meetings (Listen now, how often a listening session is told
 what's new, and the offer to take a meeting's notes) (see *Voice*); analytics (see *Your part in
-the work*); experiments (see *Experiments*); and dashboards (see *Dashboards*). Each change is
+the work*); experiments (see *Experiments*); dashboards (see *Dashboards*); and heartbeat (see
+*Heartbeat*). Each change is
 saved in its place in the file,
 so comments and order stay as you wrote them. The config.toml section edits the file itself, for
 anything the form doesn't cover, and says what's wrong when it doesn't parse.
@@ -7080,7 +7091,7 @@ Everyone with the same project history sees the same plan. This dashboard is bui
 team todos. It needs no dashboard sync setting and shares none of your personal dashboards.
 
 Use **Everyone** in Team todos or Planning to filter by assignee. In All projects, **Me**
-covers your memberships. Codealong combines teammates across projects locally when the
+covers your memberships. Codealong combines teammates across projects locally when
 their verified computers overlap. Different computers without a common link appear
 separately. Matching names never merge assignments.
 
@@ -7361,8 +7372,10 @@ note to the bot; a box that writes to it as you; and a menu that starts it afres
 has no session), pauses or resumes its schedules, and opens its earlier sessions. Its oldest open
 ask also shows over the box of the session it keeps going, answered there as on its page. Reading a
 bot is any linked phone's; writing to it, answering or dismissing its asks, pausing it and starting
-it afresh act on its Mac as you, so they need remote control on there. No other Mac does those:
-they're yours, from the bot's own Mac or your phone.
+it afresh act on its Mac as you, so they need remote control on there. Another linked Mac can also
+open the bot to read its conversation, send messages, answer or dismiss its asks, and change its
+settings and wake schedules (pausing or resuming them too) with remote control on at home, while
+starting a bot afresh stays on its home Mac or your phone.
 
 The iPhone app has a session's terminals too, those of Codealong's own on its Mac (the drawer under
 its box, and the tab a command of yours runs in), from a build of Codealong there from 2026-12-13
@@ -7613,8 +7626,8 @@ for each of its duties, the scripts it runs, reports and scratch, in folders of 
 likes. Each of its sessions is told where it is, and the schedules that wake it have their shell
 checks told it as `CODEALONG_BOT_DIR`, so neither needs a path of this machine's. What's there moves
 with it to another machine (*Moving a bot*), so keep the bot's files there rather than in a folder
-beside it. `conversation.jsonl`, `status.json`, `queued.json` and `crossing.json` there are
-Codealong's: the bot leaves them be.
+beside it. `conversation.jsonl`, `status.json`, `queued.json`, `crossing.json` and `merging.json`
+there are Codealong's: the bot leaves them be.
 
 The bot is what lasts; its session doesn't. The first message to it starts one, the rest go to it
 (while it's at work, or waits on you for something its harness holds, once its turn ends or that's
@@ -8062,9 +8075,12 @@ Chrome DevTools MCP initialize/tools answers for lazy startup in `browser-mcp.js
 allowed an agent to run in your terminal, with what it printed, for a week in `terminal-runs/`;
 what `codealong changes` saw at each of its last dozen looks, for a week, in `changes.json`; an
 agent's messages held for a
-session that waits on you, until they go, in `held-messages.json`, and agent messages to stopped
-sessions held for one-click Resume & send approval in `held-wakes.json`; the messages sessions sent each
-other in the last day, for the warning about two going back and forth, in `chatter.json`; the
+session that waits on you, until they go, in `held-messages.json`, agent messages to stopped
+sessions held for one-click Resume & send approval in `held-wakes.json`, and boundary-group read
+and message asks held for you (with the reads you allowed) in `let-out.json`; the messages sessions
+sent each other in the last day, for the warning about two going back and forth, in `chatter.json`;
+the last phone page attempt and Pushover receipt (for the 5-minute cooldown and stopping repeats)
+in `last-page.json`; the
 experiments' runs in `experiments.json`, and each run's task, diffs, reviews, its command's output
 and its judges' folders in `experiments/<run>/`; while an automatic review's second pass runs, the
 PR's description and diff it reads in `pr-verify/`, taken away once it's done; the full copy of the conversation a session moved to another agent
@@ -8081,9 +8097,14 @@ The schedules are in `schedules.json`, watched the same way, and what happened t
 the session it keeps going, what its watch saw, the runs asked for) in `schedule-runs.json`; each
 schedule's watch and notes have a folder of their own in `schedules/`. The bots are in `bots.json`,
 each with a folder of its own in `bots/` for its notes (an orchestrator's notes and its `codealong
-changes` cursor among them) and its conversation (`bots/<id>/conversation.jsonl`); what's
+changes` cursor among them), its conversation (`bots/<id>/conversation.jsonl`), status line
+(`status.json`), queued user messages (`queued.json`), boundary-crossing asks (`crossing.json`) and
+in-flight PR merges (`merging.json`); what's
 happened to each (the session it keeps going, its earlier ones, what waits for it) is in
-`schedule-runs.json` under its id, beside the schedules'.
+`schedule-runs.json` under its id, beside the schedules'. In-flight bot moves between linked
+machines are journaled in `bot-moves.json`, with old state folders kept under `moved-bots/` on the
+previous home, and reporting helpers started on linked machines are tracked in
+`remote-helpers.json`.
 Cached GitHub PR data and merged worktree heads live under `github/` (`merged-heads.json`), and
 cached GitHub organization avatars under `org-avatars/`, in the cache folder. So does
 `search-index`, what the search index has read of recent sessions (your prompts and the agents'
@@ -8093,7 +8114,10 @@ what was said is off (`days = 0`), and one that's missing or won't read is built
 Attachments are kept by their content: images in `images/`, other files in `files/<hash>/<name>`;
 ones no todo uses are cleared after 30 days. The devices this one is linked with are in
 `devices.json`, and what each last said in `device-feeds.json`; this device's key is in the login
-keychain (on Linux, the desktop's Secret Service; on Windows, Credential Manager).
+keychain (on Linux, the desktop's Secret Service; on Windows, Credential Manager). Your local
+project-team person identity pin is in `person.json` (its recovery secret stays in the OS secret
+store), and project team memberships, sharing choices, saved offline work and messages are in
+`project-sharing.json`.
 The server answers on `codealong.sock`; its launchd job is described by `server.plist`, and what
 it prints goes to `server.log` in the logs folder (*Codealong's server*). Antigravity's In
 Codealong sessions log to `agy-acp-<account>.log` there, and each session's own log beside it is
