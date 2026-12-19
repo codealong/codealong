@@ -246,7 +246,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
         {draft.orchestrates ? (
           <div className="ca-field">
             <span>When</span>
-            <small>When something in {draft.orchestrates.project ?? 'every project without an orchestrator of its own'} needs a look: a session that starts to wait on you, a PR that moves, two agents in one worktree. {run.to === 'bot' ? 'It wakes its bot, which keeps one session going, started afresh each day, and says what it may do.' : 'It keeps one session going, started afresh each day.'}</small>
+            <small>When something in {draft.orchestrates.project ?? 'every project without an orchestrator of its own'} needs a look: a session that starts to wait on you, a PR that moves, two agents in one worktree. {run.to === 'bot' ? 'It wakes its bot, which says what it may do and keeps one session going, with a new one taking over from its notes once that one is full.' : 'It keeps one session going.'}</small>
           </div>
         ) : (
           <div className="ca-field">
