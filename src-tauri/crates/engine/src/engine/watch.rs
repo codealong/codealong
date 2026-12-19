@@ -287,17 +287,17 @@ impl Engine {
         }
     }
 
-    fn apply_ref_changes(&mut self, by_checkout: BTreeMap<PathBuf, Vec<RefChange>>, lanes: &mut BTreeSet<PathBuf>, reload_repos: &mut bool) {
+    fn apply_ref_changes(&mut self, by_checkout: BTreeMap<PathBuf, Vec<RefChange>>, lanes: &mut BTreeSet<PathBuf>, reload_repos: &mut bool, reload_git_all: &mut bool) {
         for (root, changes) in by_checkout {
             let Some(git_dir) = self.checkouts.iter().find(|(_, c)| c.root == root).map(|(_, c)| c.git_dir.clone()) else {
                 continue;
             };
             if changes.iter().any(|c| matches!(c, RefChange::Shallow)) {
-                self.apply_resolved_refs(&root, vec![ResolvedRef::Shallow], lanes, reload_repos);
+                self.apply_resolved_refs(&root, vec![ResolvedRef::Shallow], lanes, reload_repos, reload_git_all);
                 continue;
             }
             if changes.iter().any(|c| matches!(c, RefChange::DefaultHead)) {
-                self.apply_resolved_refs(&root, vec![ResolvedRef::DefaultHead], lanes, reload_repos);
+                self.apply_resolved_refs(&root, vec![ResolvedRef::DefaultHead], lanes, reload_repos, reload_git_all);
                 continue;
             }
             // `packed-refs`, `reftable`, or a bare `refs/` directory event subsumes loose events
@@ -313,7 +313,7 @@ impl Engine {
             }
             let resolved = self.resolve_loose_ref_changes(&root, &git_dir, &changes);
             if !resolved.is_empty() {
-                let ask = self.apply_resolved_refs(&root, resolved, lanes, reload_repos);
+                let ask = self.apply_resolved_refs(&root, resolved, lanes, reload_repos, reload_git_all);
                 self.request_checkout_git(root, ask);
             }
         }
@@ -439,6 +439,7 @@ impl Engine {
         let mut owned: BTreeMap<(usize, usize), Vec<PathBuf>> = BTreeMap::new();
         let mut lanes = BTreeSet::new();
         let mut reload_repos = false;
+        let mut reload_git_all = false;
         let mut reload_config = false;
         let (pr_links_path, reviews_path, previews_path, reusable_path) = (prlinks::path(), autoreview::path(), previews::path(), reusable::path());
         let mut batch = FsBatch::new(&self.seeds);
@@ -544,7 +545,7 @@ impl Engine {
         if reload_config && self.reload() == Reload::Sessions {
             return;
         }
-        self.apply_ref_changes(ref_changes, &mut lanes, &mut reload_repos);
+        self.apply_ref_changes(ref_changes, &mut lanes, &mut reload_repos, &mut reload_git_all);
         // While a window shows the heartbeat, the ledger reads the calls in what was written now
         // (pulse.rs `written`): here what the readers skip, as subagents' records, and in `take`
         // what they found.
@@ -564,7 +565,7 @@ impl Engine {
         }
         let added = self.take(all);
         if reload_repos {
-            self.rescan_repos();
+            self.rescan_repos_with(AfterScan { git_all: reload_git_all, ..AfterScan::default() });
         } else if added {
             self.place_sessions();
         }
@@ -984,6 +985,7 @@ mod tests {
         struct RefHarness {
             _dir: crate::fixtures::Scratch,
             engine: Engine,
+            msg_rx: Receiver<Msg>,
             jobs_rx: Receiver<GitJob>,
             root: PathBuf,
             git_dir: PathBuf,
@@ -1005,12 +1007,12 @@ mod tests {
                 Self::git_in(&root, &["update-ref", "refs/remotes/origin/main", &head]);
                 Self::git_in(&root, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
                 Self::git_in(&root, &["branch", "--set-upstream-to=origin/main", "main"]);
-                let (tx, _rx) = channel();
+                let (tx, msg_rx) = channel();
                 let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
                 let (jobs_tx, jobs_rx) = channel::<GitJob>();
                 engine.git_jobs = jobs_tx;
                 let git_dir = root.join(".git");
-                RefHarness { _dir: dir, engine, jobs_rx, root, git_dir, worktrees: vec![] }
+                RefHarness { _dir: dir, engine, msg_rx, jobs_rx, root, git_dir, worktrees: vec![] }
             }
 
         fn git_in(dir: &Path, args: &[&str]) -> String {
@@ -1390,6 +1392,41 @@ mod tests {
         assert_eq!(lanes, BTreeSet::from([wt_b.clone()]));
         assert_eq!(h.engine.git[&wt_b].unpushed, Some(0));
         h.assert_all_match_fresh();
+
+        // Gone (pruned) upstream: `# branch.upstream origin/gone-up` is still printed by git status,
+        // but `# branch.ab` is omitted so `ahead == 0`. It must NOT be treated as synced (Group B)
+        // or as `all_unpushed` via `ahead == 0` when its commits are pushed/deleted under another
+        // remote name.
+        let wt_gone = h.add_worktree("wt-gone", Some("gone-up"), "main");
+        std::fs::write(wt_gone.join("gone.txt"), "1\n").unwrap();
+        RefHarness::git_in(&wt_gone, &["add", "."]);
+        RefHarness::git_in(&wt_gone, &["commit", "-qm", "gone1"]);
+        let g1 = RefHarness::git_in(&wt_gone, &["rev-parse", "HEAD"]);
+        RefHarness::git_in(&h.root, &["update-ref", "refs/remotes/origin/gone-up", &g1]);
+        RefHarness::git_in(&wt_gone, &["branch", "--set-upstream-to=origin/gone-up", "gone-up"]);
+        RefHarness::git_in(&h.root, &["update-ref", "-d", "refs/remotes/origin/gone-up"]);
+        h.load();
+        assert_eq!(h.engine.git[&wt_gone].upstream.as_deref(), Some("origin/gone-up"));
+        assert_eq!(h.engine.git[&wt_gone].ahead, 0, "pruned upstream omits # branch.ab");
+        assert!(!git::upstream_present(&wt_gone));
+        assert_eq!(h.engine.git[&wt_gone].unpushed, Some(1));
+
+        // Pushing wt_gone's commit under another remote name must refresh wt_gone (not skip it in
+        // Group B as if its pruned upstream held HEAD).
+        RefHarness::git_in(&h.root, &["update-ref", "refs/remotes/origin/re-pushed", &g1]);
+        let (lanes, _) = h.fire(vec![h.git_dir.join("refs/remotes/origin/re-pushed")]);
+        assert!(lanes.contains(&wt_gone), "pruned upstream must not be skipped as synced");
+        assert_eq!(h.engine.git[&wt_gone].unpushed, Some(0));
+        h.assert_all_match_fresh();
+
+        // Deleting `origin/re-pushed` while `wt_gone` has `unpushed == Some(0)` and gone upstream
+        // `ahead == 0` must also refresh `wt_gone` (not treat `unpushed == Some(ahead)` as
+        // `all_unpushed`).
+        RefHarness::git_in(&h.root, &["update-ref", "-d", "refs/remotes/origin/re-pushed"]);
+        let (lanes, _) = h.fire(vec![h.git_dir.join("refs/remotes/origin/re-pushed")]);
+        assert!(lanes.contains(&wt_gone), "pruned upstream must not satisfy all_unpushed");
+        assert_eq!(h.engine.git[&wt_gone].unpushed, Some(1));
+        h.assert_all_match_fresh();
     }
 
     #[test]
@@ -1456,10 +1493,41 @@ mod tests {
         assert_eq!(lanes, h.worktrees.iter().cloned().collect::<BTreeSet<_>>());
         assert!(h.take_team_files_due());
 
-        // `refs/remotes/origin/HEAD` clears cached default_branch and refreshes every worktree.
-        let (lanes, _) = h.fire(vec![h.git_dir.join("refs/remotes/origin/HEAD")]);
-        assert_eq!(lanes, h.worktrees.iter().cloned().collect::<BTreeSet<_>>());
+        // `refs/remotes/origin/HEAD` clears cached default_branch, rescans repos with `git_all` so
+        // existing worktrees refresh against the new default branch (not prematurely against the
+        // old base).
+        RefHarness::git_in(&h.root, &["update-ref", "refs/remotes/origin/develop", &head]);
+        RefHarness::git_in(&h.root, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop"]);
+        h.engine.cfg = Config {
+            scan: vec![h.root.parent().unwrap().to_string_lossy().into_owned()],
+            projects: vec![config::ProjectCfg {
+                name: "P".into(),
+                repos: vec!["github.com/acme/*".into()],
+                folders: vec![],
+                chrome_profile: None,
+                default: None,
+                decisions: None,
+                routing_prompt: None,
+                env: Default::default(),
+            }],
+            ..Config::default()
+        };
+        let (lanes_before_rescan, _) = h.fire(vec![h.git_dir.join("refs/remotes/origin/HEAD")]);
+        assert!(lanes_before_rescan.is_empty(), "waits for rescan to update lane_base before running git");
         assert!(!h.engine.default_branch.contains_key(&h.root));
+        let (id, scan) = loop {
+            match h.msg_rx.recv_timeout(Duration::from_secs(30)).expect("Msg::Repos arrived") {
+                Msg::Repos(id, scan) => break (id, scan),
+                _ => continue,
+            }
+        };
+        h.engine.on_repos(id, scan);
+        let (lanes_after_rescan, _) = h.drain();
+        assert_eq!(lanes_after_rescan, h.worktrees.iter().cloned().collect::<BTreeSet<_>>());
+        assert_eq!(h.engine.default_branch.get(&h.root).and_then(|b| b.as_deref()), Some("origin/develop"));
+        for wt in &h.worktrees {
+            assert_eq!(h.engine.git[wt].base.as_deref(), Some("origin/develop"));
+        }
 
         // Reftable repo (when installed git supports `--ref-format=reftable`): startup seeds
         // snapshot with 0 worktree refreshes; committing in wt_a refreshes ONLY wt_a.

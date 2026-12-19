@@ -93,6 +93,7 @@ pub fn status(path: &Path, base: Option<&str>) -> GitInfo {
     let mut info = GitInfo::default();
     let mut head = None;
     let mut branch = None;
+    let mut upstream_present = false;
     if let Some(out) = git(path, &["status", "--porcelain=v2", "--branch"]) {
         let s = parse_status(&out);
         info.upstream = s.upstream;
@@ -101,13 +102,14 @@ pub fn status(path: &Path, base: Option<&str>) -> GitInfo {
         info.dirty = s.dirty;
         head = s.oid;
         branch = Some(s.branch);
+        upstream_present = s.has_ab;
     }
     // The refs are stamped after status read HEAD: a ref that moves in between moves the stamp
     // the next refresh compares with, never one this refresh trusts.
     let key = head.and_then(|head| Some(Key { head, base: base.map(str::to_string), refs: refs_stamp(&common_dir(path)?, base)? }));
     let prior = memos().get(path).cloned().unwrap_or_default();
     let reuse = reusable(&prior, key.as_ref(), info.dirty, Instant::now());
-    let mut memo = Memo { key: key.clone(), branch, at: if reuse.commits { prior.at } else { Some(Instant::now()) }, reflog: prior.reflog.clone(), ..Memo::default() };
+    let mut memo = Memo { key: key.clone(), branch, upstream_present, at: if reuse.commits { prior.at } else { Some(Instant::now()) }, reflog: prior.reflog.clone(), ..Memo::default() };
 
     memo.last_commit = prior.last_commit.filter(|_| reuse.commits).or_else(|| {
         let out = git(path, &["log", "-1", "--format=%s%x1f%ct"])?;
@@ -257,6 +259,9 @@ struct Memo {
     key: Option<Key>,
     /// Current branch (`None` = detached) from `# branch.head` when `status` succeeded.
     branch: Option<Option<String>>,
+    /// Whether `# branch.ab` was printed by `git status --porcelain=v2 --branch`: false when the
+    /// configured upstream ref is gone (pruned), so `ahead == 0` must not be read as in sync.
+    upstream_present: bool,
     /// When the commit facts were read: they're read again after `MEMO_FOR` whatever the key
     /// says, in case something moved a ref without the stamp showing it.
     at: Option<Instant>,
@@ -322,6 +327,12 @@ pub fn last_head(path: &Path) -> Option<String> {
 /// `path`.
 pub fn last_branch(path: &Path) -> Option<Option<String>> {
     memos().get(path)?.branch.clone()
+}
+
+/// Whether the configured upstream existed when `status` last ran in `path` (`# branch.ab` was
+/// present, i.e. the upstream has not been deleted/pruned).
+pub(crate) fn upstream_present(path: &Path) -> bool {
+    memos().get(path).is_some_and(|m| m.upstream_present)
 }
 
 /// How `unpushed` was arrived at for `path`'s latest `status`, when its memo still matches `head`
@@ -703,6 +714,8 @@ pub struct StatusSummary {
     /// Current branch name; none when HEAD is detached (`(detached)`).
     pub branch: Option<String>,
     pub upstream: Option<String>,
+    /// True when `# branch.ab` was present (false when no upstream is configured or it is gone).
+    pub has_ab: bool,
     pub ahead: u32,
     pub behind: u32,
     pub dirty: u32,
@@ -719,6 +732,7 @@ pub fn parse_status(out: &str) -> StatusSummary {
         } else if let Some(u) = line.strip_prefix("# branch.upstream ") {
             s.upstream = Some(u.to_string());
         } else if let Some(ab) = line.strip_prefix("# branch.ab ") {
+            s.has_ab = true;
             let mut parts = ab.split_whitespace();
             s.ahead = parts.next().and_then(|a| a.trim_start_matches('+').parse().ok()).unwrap_or(0);
             s.behind = parts.next().and_then(|b| b.trim_start_matches('-').parse().ok()).unwrap_or(0);
@@ -761,10 +775,12 @@ mod tests {
         let out = "# branch.oid 0ef4ed2\n# branch.head portal\n# branch.upstream gwen/portal\n# branch.ab +3 -1\n1 .M N... 100644 100644 100644 a b src/x.ts\n? new-file.ts\n? other.ts\n";
         assert_eq!(
             parse_status(out),
-            StatusSummary { oid: Some("0ef4ed2".into()), branch: Some("portal".into()), upstream: Some("gwen/portal".into()), ahead: 3, behind: 1, dirty: 3 }
+            StatusSummary { oid: Some("0ef4ed2".into()), branch: Some("portal".into()), upstream: Some("gwen/portal".into()), has_ab: true, ahead: 3, behind: 1, dirty: 3 }
         );
         assert_eq!(parse_status("# branch.oid (initial)\n# branch.head main\n").oid, None);
         assert_eq!(parse_status("# branch.oid 0ef4ed2\n# branch.head (detached)\n").branch, None);
+        let gone = parse_status("# branch.oid 0ef4ed2\n# branch.head portal\n# branch.upstream origin/portal\n");
+        assert_eq!((gone.upstream.as_deref(), gone.has_ab, gone.ahead), (Some("origin/portal"), false, 0));
     }
 
     /// The commit facts are taken from the last refresh only while HEAD, the base and the refs
