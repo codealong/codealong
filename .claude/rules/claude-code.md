@@ -29,8 +29,9 @@ over all seven. Before changing one of them, read the file that names it below; 
 `leftover`, `runs_its_commands`, `app_link`, `resets` and `finished_jobs`.
 
 - `claude-transcript.md`: a transcript's lines: which are prompts, how a turn begins and ends,
-  the errors and limits it stops at, usage, compaction, names and wakeups. In the adapter:
-  `rename`, `sign_in_command` (and `subagent_logs`, `subagent_logs_under` in `claude/reader.rs`).
+  the errors and limits it stops at, usage, compaction, names, wakeups and deleting a session's
+  files (`claude/delete.rs`). In the adapter:
+  `rename`, `delete`, `sign_in_command` (and `subagent_logs`, `subagent_logs_under` in `claude/reader.rs`).
 - `claude-conversation.md`: what a prompt and a call's result record, as a conversation shows
   them (images, answers, artifacts, files, the PR a call made). Nothing in the adapter.
 - `claude-start.md`: starting, resuming, copying and moving a session, the folders an account

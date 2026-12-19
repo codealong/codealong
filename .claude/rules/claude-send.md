@@ -7,6 +7,7 @@ paths:
   - "src-tauri/crates/engine/src/claude/unqueue.rs"
   - "src-tauri/crates/engine/src/claude/switch.rs"
   - "src-tauri/crates/engine/src/send.rs"
+  - "src-tauri/crates/engine/src/send/wake.rs"
 ---
 
 # Sending to a Claude Code session
@@ -144,7 +145,11 @@ Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` 
   `Hold::Typed`). So a schedule's or a bot's run goes past such a message by the socket alone,
   once the session's turn is over (send.rs `past_held_routes`, claude/peer.rs
   `goes_past_a_held_message`, board/sessions.rs `holds_only_a_message`). The dialog now also
-  says "ctrl+x a to always deliver" under its choices.
+  says "ctrl+x a to always deliver" under its choices. Where a transcript misses a hold or queues
+  multiple held messages, `held::from_screen` and `held::sent_text_by_preview` read the dialog off
+  Rex/tmux/Codealong terminals to disambiguate which message is up; `Answer::Always` writes
+  `"crossSessionInbound": "accept"` atomically into the account's `settings.json` (respecting
+  repo/managed locks) with a Deliver keypress fallback if reload doesn't release the dialog.
 - Background jobs through the account's daemon, `/tmp/cc-daemon-<uid>/<first 8 hex of
   sha256(config dir)>/control.sock`: `reply` hands a job a prompt (pasted, then Return), and
   `attach` types into its terminal, an Escape that stops its turn included: `claude/daemon.rs`,

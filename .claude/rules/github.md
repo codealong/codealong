@@ -1,6 +1,7 @@
 ---
 paths:
   - "src-tauri/crates/engine/src/clones.rs"
+  - "src-tauri/crates/engine/src/deploys.rs"
   - "src-tauri/crates/engine/src/github.rs"
   - "src-tauri/crates/github/src/**"
   - "src-tauri/crates/engine/src/ghpoll.rs"
@@ -20,7 +21,10 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
 `github.rs` is a thin facade wiring `harness::author_of_line`).
 
 - What's asked of `gh`, and how: `github/lib.rs` (module header, `OPEN_QUERY`, `DONE_QUERY`,
-  `REQUESTED_QUERY`, `PAGE`, `asker_of`), `github/detail.rs` (`detail`), `github/reviews.rs`
+  `REQUESTED_QUERY`, `PAGE`, `asker_of`), `github/deployments.rs` (`DEPLOYMENTS_QUERY`, queried
+  separately from the glance so fine-grained tokens without deployments permission don't fail PR
+  polling, paired with `deploys.rs` `deploy_of`/`apply` and `MISSING_RETRY` when a newer
+  deployment's commit isn't fetched or git's walk fails), `github/detail.rs` (`detail`), `github/reviews.rs`
   (`review`), and `board/prs.rs` (`polled_slugs`).
 - GraphQL points (5,000 an hour, charged for the connections a query could return) and how a
   poll glances first and reads in full only what changed, keeping answers in

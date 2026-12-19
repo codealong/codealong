@@ -2,6 +2,7 @@
 paths:
   - "src-tauri/crates/engine/src/acp.rs"
   - "src-tauri/crates/engine/src/acp/**"
+  - "src-tauri/crates/engine/src/acp_answers.rs"
   - "src-tauri/crates/sys/src/rpc.rs"
 ---
 
@@ -221,7 +222,9 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   `decline` and `cancel` (reject_once). Nothing opens the link but the client, and Codex answers
   the call it held as soon as it's accepted ("Authentication for Northwind was requested and accepted.
   Retry this tool call now."), its agent retrying at once (2026-12-17): so the windows open it
-  before they allow it (`acp/permissions.rs` `link_asked`, `Pending::link`).
+  before they allow it (`acp/permissions.rs` `link_asked` checks `fetch` kind and an
+  `elicitation-` id so ordinary MCP tool arguments aren't misread as sign-ins, `Pending::link`;
+  opened state is kept in storage across peek/notch closes, and Always isn't offered).
 - `opencode acp` (built in) is a client of OpenCode's service; its ids are the `ses_…` rows.
   Where it's installed and the PATH it gets: `acp.rs` (`adapter_path`).
 - `agy acp` (built in, checked on `agy` 1.5.14–1.5.15, 2026-11-22/23; `antigravity/mod.rs`
