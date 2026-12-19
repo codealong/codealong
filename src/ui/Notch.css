@@ -292,10 +292,14 @@ html.is-notch body {
 .ca-notch-card .ca-composer-field {
   background: var(--surface);
 }
-/* On the black a shadow has nothing to fall on; named as SessionReply.css names the one it takes
-   away, which comes later. */
+/* On the black a shadow has nothing to fall on, so the box keeps its outline; named as
+   SessionReply.css names the shadow and the outline it takes away, which comes later. */
 .ca-notch-card .ca-composer > .ca-composer-field {
+  border-color: var(--line);
   box-shadow: none;
+}
+.ca-notch-card .ca-composer > .ca-composer-field:focus-within {
+  border-color: var(--line-strong);
 }
 .ca-notch-card .ca-composer:last-child {
   padding-bottom: 14px;

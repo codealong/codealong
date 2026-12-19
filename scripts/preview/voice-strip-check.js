@@ -4,8 +4,8 @@
 // neither when nor who said it, the words still being said in a line of their own while the wave
 // stands up (`is-heard`), lying down again once they settle; a height that stays whatever comes in;
 // as wide as the message box under it, with the panel beside the list and expanded to the window,
-// the box raised off the conversation on a shadow as the card is; Notes, which shows the notes it
-// keeps; and Stop, which asks the engine to stop its listening.
+// the box raised off the conversation on a shadow as the card is, neither with an outline; Notes,
+// which shows the notes it keeps; and Stop, which asks the engine to stop its listening.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/voice-strip-check.js
 (function () {
   // The made-up Mac's session that Security obligations, a bot, works in (fake-tauri.js `withBots`).
@@ -45,6 +45,9 @@
       check('its notes and Stop are on the wave', !!q('.ca-live-wave', strip()) && !!q('.ca-live-controls .ca-live-btn[aria-label="Notes"]', strip()) && !!q('.ca-live-controls .ca-live-btn.is-stop', strip()));
       check('it’s as wide as the message box under it', offBox() < 1, offBox() + 'px off');
       check('which stands on a shadow, as the card does', getComputedStyle(field()).boxShadow !== 'none' && getComputedStyle(field()).boxShadow === getComputedStyle(strip()).boxShadow, getComputedStyle(field()).boxShadow);
+      // Neither has an outline but the shadow's own faint edge: no border to be seen.
+      var outlined = function (el) { var st = getComputedStyle(el); return parseFloat(st.borderTopWidth) > 0 && st.borderTopColor !== 'rgba(0, 0, 0, 0)'; };
+      check('and neither has an outline of its own', !outlined(strip()) && !outlined(field()), getComputedStyle(strip()).borderTopColor + ' / ' + getComputedStyle(field()).borderTopColor);
       height = strip().getBoundingClientRect().height;
       var was = text('.ca-live-clock');
       return until(function () { return text('.ca-live-clock') !== was; }, 2500, 'the strip’s clock to tick within two seconds');
