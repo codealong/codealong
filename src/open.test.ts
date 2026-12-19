@@ -18,6 +18,7 @@ describe('open', () => {
     expect(openLabel(lane, { openTarget: 's|claude:c:9|focus' }, 'Ghostty')).toBe('Show in Ghostty');
     expect(openWords('s|claude:c:2|resume', 'Ghostty')).toBe('Resume in Ghostty');
     expect(openWords('s|claude:c:2|hosted', 'Ghostty')).toBe('Show in main window');
+    expect(openWords('s|aside:a:2|aside', 'Ghostty')).toBe('Open in Aside');
     expect(openWords('s|x|unknown', 'Ghostty')).toBe('Open');
   });
 
