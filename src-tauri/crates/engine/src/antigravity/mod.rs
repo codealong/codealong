@@ -947,38 +947,22 @@ impl Reader {
 
     /// Reads every account's conversations afresh.
     fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
-        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| {
-            let _ = self.scan_in(accounts, look, pool);
-        });
+        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| { let _ = self.scan_in(accounts, look, pool); });
     }
 
     fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) -> Vec<String> {
         self.conversations.clear();
         self.cache.clear();
         self.log_tracker.clear();
-        if accounts.is_empty() {
-            return Vec::new();
-        }
+        if accounts.is_empty() { return Vec::new(); }
         self.look_at_processes(&look.ps);
         let now_sys = SystemTime::now();
-        let base = Reader {
-            processes: self.processes.clone(),
-            logs: self.logs.clone(),
-            app_running: self.app_running,
-            looked_at: self.looked_at,
-            ..Reader::default()
-        };
+        let base = Reader { processes: self.processes.clone(), logs: self.logs.clone(), app_running: self.app_running, looked_at: self.looked_at, ..Reader::default() };
         let jobs: Vec<_> = accounts.iter().map(|a| (Asked::of(a, look), base.clone(), look.ps.clone())).collect();
-        let results = pool.map(jobs, move |(asked, mut reader, ps)| {
-            reader.read(&asked, &ps, now_sys);
-            reader
-        });
+        let results = pool.map(jobs, move |(asked, mut reader, ps)| { reader.read(&asked, &ps, now_sys); reader });
         let mut failed = Vec::new();
         for (slot, result) in results.into_iter().enumerate() {
-            let Some(reader) = result else {
-                failed.push(format!("antigravity account {}", accounts[slot].name));
-                continue;
-            };
+            let Some(reader) = result else { failed.push(format!("antigravity account {}", accounts[slot].name)); continue; };
             self.conversations.extend(reader.conversations);
             self.cache.merge(reader.cache);
             self.log_tracker.merge(reader.log_tracker);
