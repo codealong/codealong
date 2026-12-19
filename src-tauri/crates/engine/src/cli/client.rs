@@ -23,6 +23,7 @@ use serde_json::Value;
 
 use crate::actions;
 use crate::api;
+use crate::caller::{account_check_of_with, AccountCheck};
 use crate::config::{self, Config};
 use crate::engine;
 use crate::model::{Board, Lane, Session};
@@ -174,7 +175,7 @@ impl Client {
                     return None;
                 }
                 return Some(
-                    account_check_on_with(&ctx.engine, &check_cfg, *pid, args, session_var.as_deref(), group.as_deref())
+                    crate::caller::account_check_on_with(&ctx.engine, &check_cfg, *pid, args, session_var.as_deref(), group.as_deref())
                         .and_then(|c| serde_json::to_value(c).map_err(|e| e.to_string())),
                 );
             }
@@ -927,6 +928,7 @@ impl Client {
 mod tests {
     use super::*;
     use super::super::tests::boundary_cfg;
+    use crate::caller::{account_check_on_with, chain_of};
     use crate::fixtures::lane;
 
     /// The wait for the app to finish reading after a start keeps to its time, however slowly the

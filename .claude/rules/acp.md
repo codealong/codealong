@@ -75,7 +75,7 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   hook find its process. The board gives a hosted session no pid (`acp.rs` `overlay`); the
   `claude` itself isn't started with `CLAUDE_CODE_SESSION_ID`, but the shells it runs commands
   in are given the session's ID, which is how the `codealong` command run there finds its
-  session (`cli/whoami.rs` `hosted_above`; the app's own environment had none, 2026-10-16). A call
+  session (`caller.rs` `hosted_above`; the app's own environment had none, 2026-10-16). A call
   it asks about comes both ways: as the adapter's `session/request_permission` and through the
   hook. The app holds only the first (server.rs
   `hold_permission_ask`, `acp::runs`): one held through the hook as well showed the session
@@ -194,7 +194,7 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   another Codex instead, which Codealong doesn't set. The session id is the thread id, and the
   rollout is an ordinary one with `originator: "codealong"`. The board gives such a session no
   process; its commands carry the thread's ID in `CODEX_THREAD_ID`, which is how the `codealong`
-  command run there finds its session however it was run (`cli/whoami.rs` `hosted_above`). With
+  command run there finds its session however it was run (`caller.rs` `hosted_above`). With
   `approvals_reviewer = "auto_review"` in config.toml it doesn't ask: its reviewer model decides.
   Its `mode` config option offers `read-only`, `workspace-write`, `agent` ("Auto review", default),
   `agent-full-access`, plus custom permission profiles grouped as `SessionConfigSelectGroup`

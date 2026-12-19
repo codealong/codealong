@@ -376,7 +376,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`, o
   `Antigravity`'s `Acp::auto_allows` when the session is in `default` mode and `settings.json` has
   `toolPermission: "always-proceed"` with no non-default `agentMode` (never for plans or
   `ask_question`). Shell commands it runs receive `ANTIGRAVITY_CONVERSATION_ID=<id>`
-  (`Antigravity::session_var`, `cli/whoami.rs` `hosted_above`). `session/resume` reopens a CLI
+  (`Antigravity::session_var`, `caller.rs` `hosted_above`). `session/resume` reopens a CLI
   conversation without replaying history and resets `configOptions` to the default model and
   level until tuned (1.5.30, 2026-12-13: a session on `gemini-4-neon-xhigh` for five days went on
   with `-high` once a server restart had it picked up again), so Codealong puts one it picks up

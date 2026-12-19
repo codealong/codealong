@@ -123,10 +123,10 @@ pub enum Request {
     /// where each command would start a login shell to ask again (`Handle::accounts_as_kept`).
     Accounts,
     /// Which session runs the command that asks, and where its account's sign-in stands
-    /// (`codealong account check`, cli/account.rs `AccountCheck`), against `group` when it names
+    /// (`codealong account check`, caller.rs `AccountCheck`), against `group` when it names
     /// one. The command is found by the process at the socket's other end where the OS says (`pid`
     /// where it doesn't), else by `args` in a session's open calls, else `session_var`, as `whoami`
-    /// finds it (cli/whoami.rs `session_running`). The server answers from the sign-ins it keeps,
+    /// finds it (caller.rs `session_running_with`). The server answers from the sign-ins it keeps,
     /// so a guard hook asking before every command rarely waits on a provider (signin.rs).
     AccountCheck {
         #[serde(default)]
@@ -144,7 +144,7 @@ pub enum Request {
     /// session is found as `AccountCheck`'s is, by the process at the socket's other end (`pid`
     /// where the OS doesn't say), else `session_var`; else the `session` a reply named before,
     /// else by the `call` it just made in the record of a session with no process of its own
-    /// (cli/browser.rs `browser_pages_on`). The reply says which session, if any.
+    /// (devtools.rs `browser_pages_on`). The reply says which session, if any.
     BrowserPages {
         #[serde(default)]
         pid: u32,
@@ -1288,12 +1288,12 @@ where
         }
         Ok(Request::AccountCheck { pid, args, session_var, group }) => {
             let pid = crate::os::sock::peer_pid(out).unwrap_or(pid);
-            Dispatch::Reply(answered(crate::cli::account_check_on(&ctx.engine, pid, &args, session_var.as_deref(), group.as_deref())))
+            Dispatch::Reply(answered(crate::caller::account_check_on(&ctx.engine, pid, &args, session_var.as_deref(), group.as_deref())))
         }
         Ok(Request::BrowserAllow) => Dispatch::Reply(answered(crate::devtools::allow::asked(&ctx.engine, crate::os::sock::peer_pid(out)))),
         Ok(Request::BrowserPages { pid, session_var, instance, pages, session, call }) => {
             let pid = crate::os::sock::peer_pid(out).unwrap_or(pid);
-            Dispatch::Reply(answered(crate::cli::browser_pages_on(&ctx.engine, pid, session_var.as_deref(), &instance, pages, session.as_deref(), call.as_ref())))
+            Dispatch::Reply(answered(crate::devtools::browser_pages_on(&ctx.engine, pid, session_var.as_deref(), &instance, pages, session.as_deref(), call.as_ref())))
         }
         Ok(Request::Subscribe { view }) => {
             let (engine, peers) = (ctx.engine.clone(), ctx.peers.clone());
@@ -1536,8 +1536,8 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
         Request::Accounts => answered(engine.accounts_as_kept().map_err(crate::util::words)),
         // `connection` answers it by the socket's own process; this is for an asker with none.
         Request::Page { .. } => Reply::err("Paging requires a verified socket caller."),
-        Request::AccountCheck { pid, args, session_var, group } => answered(crate::cli::account_check_on(engine, pid, &args, session_var.as_deref(), group.as_deref())),
-        Request::BrowserPages { pid, session_var, instance, pages, session, call } => answered(crate::cli::browser_pages_on(engine, pid, session_var.as_deref(), &instance, pages, session.as_deref(), call.as_ref())),
+        Request::AccountCheck { pid, args, session_var, group } => answered(crate::caller::account_check_on(engine, pid, &args, session_var.as_deref(), group.as_deref())),
+        Request::BrowserPages { pid, session_var, instance, pages, session, call } => answered(crate::devtools::browser_pages_on(engine, pid, session_var.as_deref(), &instance, pages, session.as_deref(), call.as_ref())),
         // `connection` answers it by the socket's own process; this is for an asker with none.
         Request::BrowserAllow => answered(crate::devtools::allow::asked(engine, None)),
         Request::Start { spec } => answered(crate::start::start_here(engine, &spec).map_err(crate::util::words)),

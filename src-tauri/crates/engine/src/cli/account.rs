@@ -3,18 +3,18 @@
 //! running the command is on.
 //!
 //! A guard hook runs `account check` before every command and gives it 3 seconds in all
-//! (`CHECK_WAIT`, `CHECK_BUDGET`), so it asks the server one question, which `account_check_on`
-//! answers, and `main` makes no `Client` for it; only with no server, or one from before the
-//! question, does it look for itself as `whoami` does (`account_check_here`). Its exit code is
-//! the answer (`AccountCmd::Check`), and a repository's guard hook reads what it prints as JSON
-//! (`AccountCheck`) by the names its fields have: they don't change.
+//! (`CHECK_WAIT`, caller.rs `CHECK_BUDGET`), so it asks the server one question, which caller.rs
+//! `account_check_on` answers, and `main` makes no `Client` for it; only with no server, or one
+//! from before the question, does it look for itself as `whoami` does (`account_check_here`). Its
+//! exit code is the answer (`AccountCmd::Check`), and a repository's guard hook reads what it
+//! prints as JSON (`AccountCheck`) by the names its fields have: they don't change.
 
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use serde_json::json;
 
-use crate::config::{self, AccountCfg, Config};
-use crate::engine;
+use crate::caller::{account_check_for, account_of_session_with, AccountCheck, PROVIDER_WAIT};
+use crate::config::{AccountCfg, Config};
 use crate::model::Board;
 use crate::server::{self, Request};
 use crate::start;
@@ -458,26 +458,6 @@ fn mcp_notes(accounts: &[AccountCfg], readings: &[crate::mcp::Mcp], now: i64) ->
 
 // ---- account check ----
 
-/// What `account check` answers, as `account check --json` prints it.
-#[derive(Serialize, serde::Deserialize, Debug, Default)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AccountCheck {
-    /// A session runs the command.
-    pub(super) found: bool,
-    /// How it was found, as `whoami` says: `process`, `record` or `environment`.
-    pub(super) how: Option<String>,
-    pub(super) session: Option<String>,
-    pub(super) account: Option<String>,
-    harness: Option<String>,
-    pub(super) sign_in: Option<crate::signin::SignIn>,
-    /// The routing groups the account is in.
-    groups: Vec<String>,
-    /// With a group asked about: whether the account is in it, which for a boundary takes a
-    /// sign-in that qualifies.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) in_group: Option<bool>,
-}
-
 /// How long `account check` waits on the server: a guard hook gives it 3 seconds in all.
 pub(super) const CHECK_WAIT: std::time::Duration = std::time::Duration::from_millis(2500);
 
@@ -535,99 +515,6 @@ fn account_check_here(group: Option<&str>) -> std::result::Result<AccountCheck, 
     account_check_for(&cfg, me, found, group, |a| crate::signin::current_within(a, now_ms(), PROVIDER_WAIT))
 }
 
-/// How long `account check` has, from when it's asked, before it answers with what it has: a
-/// guard hook gives it 3 seconds in all.
-const CHECK_BUDGET: std::time::Duration = std::time::Duration::from_millis(2200);
-/// How long a provider is asked when nothing else took the time.
-const PROVIDER_WAIT: std::time::Duration = std::time::Duration::from_millis(1800);
-
-/// The server's answer to `account check` for the command `pid`: the session found as `whoami`
-/// finds it, by the board as it is, and the account's sign-in as it's kept (signin.rs).
-pub(crate) fn account_check_on(engine: &engine::Handle, pid: u32, args: &[String], var: Option<&str>, group: Option<&str>) -> std::result::Result<AccountCheck, String> {
-    let cfg = config::current().map_err(|e| format!("{e:#}"))?;
-    account_check_on_with(engine, &cfg, pid, args, var, group)
-}
-
-/// `account_check_on` against an explicit `cfg`, consulting one atomic `(board, archived)`
-/// snapshot so running archived agents retain caller identity and boundary restrictions.
-pub(crate) fn account_check_on_with(engine: &engine::Handle, cfg: &Config, pid: u32, args: &[String], var: Option<&str>, group: Option<&str>) -> std::result::Result<AccountCheck, String> {
-    let asked = std::time::Instant::now();
-    // Read one consistent `(board, archived)` snapshot without holding any lock across provider I/O.
-    let (board, archived) = engine.snapshot();
-    let Ok(me) = session_running_with(
-        &board,
-        archived.iter().map(|(_, s)| s),
-        |k| Ok::<bool, std::convert::Infallible>(archived.contains(k)),
-        cfg,
-        pid,
-        args,
-        var,
-        now_ms(),
-    );
-    let found = me.0.as_deref().and_then(|k| account_of_session_with(&board, archived.iter().map(|(_, s)| s), k));
-    // What finding the session took comes off the provider's time.
-    let left = CHECK_BUDGET.saturating_sub(asked.elapsed()).min(PROVIDER_WAIT);
-    account_check_for(cfg, me, found, group, |a| crate::signin::current_within(a, now_ms(), left))
-}
-
-/// `account check`'s answer from a board and `extra` extracted archived sessions, the provider
-/// asked as `ask` says.
-pub(crate) fn account_check_of_with<'a>(
-    board: &'a Board,
-    extra: impl IntoIterator<Item = &'a crate::model::Session>,
-    cfg: &Config,
-    me: (Option<String>, Option<&'static str>),
-    group: Option<&str>,
-    ask: crate::signin::Ask,
-    now: i64,
-) -> std::result::Result<AccountCheck, String> {
-    let found = me.0.as_deref().and_then(|k| account_of_session_with(board, extra, k));
-    account_check_for(cfg, me, found, group, |a| crate::signin::current(a, now, ask))
-}
-
-/// The account and harness of the session `key` across live `board` lanes and `extra` sessions.
-fn account_of_session_with<'a>(board: &'a Board, extra: impl IntoIterator<Item = &'a crate::model::Session>, key: &str) -> Option<(String, String)> {
-    all_sessions(board)
-        .into_iter()
-        .map(|(s, _)| s)
-        .chain(extra)
-        .find(|s| s.key == key)
-        .map(|s| (s.account.clone(), lower_debug(&s.harness)))
-}
-
-/// `account check`'s answer, given the session found (`me`) and how, its account and harness
-/// where the board has it (`found`), and how to read a sign-in. A session found by the variable
-/// alone isn't on the board yet: its key names its account.
-fn account_check_for(cfg: &Config, me: (Option<String>, Option<&'static str>), found: Option<(String, String)>, group: Option<&str>, sign_in_of: impl Fn(&crate::config::AccountCfg) -> crate::signin::SignIn) -> std::result::Result<AccountCheck, String> {
-    let asked = match group {
-        Some(name) => Some(cfg.routing.groups.iter().find(|g| g.name.trim() == name.trim()).ok_or_else(|| format!("There's no routing group named {name:?} in config.toml."))?),
-        None => None,
-    };
-    let (Some(key), how) = me else {
-        return Ok(AccountCheck { in_group: asked.map(|_| false), ..AccountCheck::default() });
-    };
-    let (account, harness) = found.unwrap_or_else(|| {
-        let mut parts = key.splitn(3, ':');
-        let harness = parts.next().unwrap_or_default().to_string();
-        (parts.next().unwrap_or_default().to_string(), harness)
-    });
-    let configured = cfg.accounts.iter().find(|a| a.name == account);
-    let sign_in = configured.map(sign_in_of);
-    let qualifies = sign_in.as_ref().is_some_and(|s| s.qualifies());
-    Ok(AccountCheck {
-        found: true,
-        how: how.map(str::to_string),
-        session: Some(key),
-        groups: if configured.is_some() { crate::boundary::groups_of(cfg, &account, qualifies) } else { Vec::new() },
-        // Found by the variable alone, which an agent can set, it's in no group: a hook that goes
-        // by the exit code never lets it in.
-        in_group: asked.map(|g| configured.is_some() && how != Some("environment") && crate::boundary::in_group(cfg, g, &account, qualifies)),
-        account: Some(account),
-        harness: Some(harness),
-        sign_in,
-    })
-}
-
 /// `account check` in words.
 fn check_text(c: &AccountCheck, group: Option<&str>) -> String {
     let (Some(session), Some(account)) = (&c.session, &c.account) else {
@@ -665,6 +552,7 @@ fn check_text(c: &AccountCheck, group: Option<&str>) -> String {
 mod tests {
     use super::*;
     use super::super::tests::boundary_cfg;
+    use crate::caller::tests::signed;
 
     fn reached(name: &str, accounts: &[&str], tools: &[&str]) -> crate::route::Service {
         crate::route::Service { name: name.into(), tools: tools.iter().map(|t| t.to_string()).collect(), accounts: accounts.iter().map(|a| a.to_string()).collect(), model: None }
@@ -726,30 +614,6 @@ mod tests {
             ("northwind", "Not read yet."),
         ]);
         assert_eq!(mcp_notes(&accounts[2..3], &readings, 1_000)[0].note, "As read just now; reading it since failed: mcp.json doesn't parse.");
-    }
-
-    fn signed(qualifies: bool) -> impl Fn(&crate::config::AccountCfg) -> crate::signin::SignIn {
-        move |a| crate::signin::SignIn { account: a.name.clone(), plan: Some(if qualifies { "team" } else { "max" }.into()), commercial: qualifies, verified: qualifies, as_of: Some(1), ..Default::default() }
-    }
-
-    #[test]
-    fn account_check_says_the_sessions_account_its_sign_in_and_whether_its_in_the_group() {
-        let cfg = boundary_cfg();
-        let me = || (Some("claude:claude-work:k1".to_string()), Some("process"));
-        let found = || Some(("claude-work".to_string(), "claude".to_string()));
-        let c = account_check_for(&cfg, me(), found(), Some("authorized"), signed(true)).unwrap();
-        assert!(c.found && c.in_group == Some(true) && c.groups == ["authorized"] && c.how.as_deref() == Some("process"));
-        let c = account_check_for(&cfg, me(), found(), Some("authorized"), signed(false)).unwrap();
-        assert_eq!(c.in_group, Some(false), "a member whose sign-in doesn't qualify is outside a boundary");
-        assert_eq!(account_check_for(&cfg, me(), found(), None, signed(false)).unwrap().in_group, None);
-        // By the variable alone the board doesn't have it yet: the key names the account.
-        let c = account_check_for(&cfg, (Some("claude:claude:k2".into()), Some("environment")), None, Some("authorized"), signed(true)).unwrap();
-        assert_eq!((c.account.as_deref(), c.harness.as_deref(), c.in_group), (Some("claude"), Some("claude"), Some(false)));
-        let claimed = account_check_for(&cfg, (Some("claude:claude-work:k3".into()), Some("environment")), None, Some("authorized"), signed(true)).unwrap();
-        assert_eq!((claimed.account.as_deref(), claimed.in_group), (Some("claude-work"), Some(false)), "the variable alone, which an agent can set, is in no group");
-        let none = account_check_for(&cfg, (None, None), None, Some("authorized"), signed(true)).unwrap();
-        assert!(!none.found && none.session.is_none());
-        assert!(account_check_for(&cfg, me(), found(), Some("reviewers"), signed(true)).is_err(), "a group config.toml doesn't have");
     }
 
     /// The names a repository's guard hook reads, as the contract it's built against has them.

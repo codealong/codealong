@@ -1596,7 +1596,7 @@ impl crate::harness::Adapter for Antigravity {
         matches!(place, Place::Terminal | Place::Background | Place::Codealong)
     }
 
-    /// Commands `agy` runs carry the conversation's ID here (`cli/whoami.rs` `hosted_above`).
+    /// Commands `agy` runs carry the conversation's ID here (`caller.rs` `hosted_above`).
     fn session_var(&self) -> Option<&'static str> {
         Some("ANTIGRAVITY_CONVERSATION_ID")
     }

@@ -1380,6 +1380,21 @@ describe('the engine', { timeout: 300_000 }, () => {
     expect(drift(found, allowed, 'Core engine layers flow downward only (`model` <- `config` <- `board` <- `harness`): move shared types down or pass callbacks/traits instead of adding an upward edge.')).toEqual([]);
   });
 
+  it('keeps the command a client: nothing but it and the entry points names cli', () => {
+    // cli.rs and cli/ are the `codealong` command: its words, its request to the server and what
+    // it prints. What the server decides (who a caller is, `account check`'s answer, a session's
+    // browser pages) is the engine's, which the command asks the server for or, with none, runs
+    // itself. The server called into the command for four of them, so its rules lived in a
+    // client. Counted: `crate::cli` in the engine, `codealong_engine::cli` beyond it.
+    const OUTSIDE = /\bcodealong_engine\s*::\s*cli\b/g;
+    const count = (text: string) => crateModules(text).filter((m) => m === 'cli').length + (code(text).match(OUTSIDE)?.length ?? 0);
+    const entry = 'src-tauri/crates/engine/src/bin/codealong-engine.rs';
+    // The pattern sees what it counts: the command's entry point runs it.
+    expect(count(engineFiles[entry])).toBe(1);
+    const found = inEngine(count, within('src-tauri/crates/engine/src/cli.rs', 'src-tauri/crates/engine/src/cli/', entry));
+    expect(drift(found, {}, 'The server doesn’t call into the command: move what it decides to the engine module that owns it (caller.rs has who a caller is), which the command then asks for.')).toEqual([]);
+  });
+
   it('keeps the model from naming feature modules, whose wire types go down into codealong-model', () => {
     // Nearly every module uses `model`, so a Board that named types of the feature modules (todos,
     // schedules, bots…) made it depend on all of them. Board is codealong-model's now
