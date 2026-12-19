@@ -32,7 +32,6 @@ pub fn stepped(now: u32, step: Step) -> u32 {
 }
 
 /// A zoom as a factor, within the ends: 1.25 for 125.
-#[allow(dead_code)]
 pub fn factor(percent: u32) -> f64 {
     f64::from(percent.clamp(MIN, MAX)) / 100.0
 }
