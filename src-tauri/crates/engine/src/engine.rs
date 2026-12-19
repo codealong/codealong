@@ -619,6 +619,9 @@ struct Engine {
     /// Where the automatic reviews stand (`reviews.json`), for the PRs' cards; autoreview.rs
     /// keeps the file.
     reviews: autoreview::Store,
+    /// Identity, size and mtime of `reviews.json` when `load_reviews` last read it, so
+    /// `full_scan`'s post-watch check skips re-parsing it when nothing wrote it meanwhile.
+    reviews_stamp: Option<ReviewsStamp>,
     /// Why an automatic review couldn't be started or posted, until a later one goes.
     review_warning: Option<autoreview::Said>,
     /// The schedules (`schedules.json`) and what's happened to them (`schedule-runs.json`), as
@@ -820,6 +823,7 @@ impl Engine {
             chrome_lookups: HashMap::new(),
             pr_store: prlinks::LinkStore::default(),
             reviews: autoreview::Store::default(),
+            reviews_stamp: None,
             review_warning: None,
             schedules: crate::schedules::File::default(),
             schedule_runs: crate::schedules::Runs::default(),
@@ -906,8 +910,8 @@ impl Engine {
         self.scan_sessions();
         self.load_repos();
         // Before the first board: it says which sessions are automatic reviews (`with_origins`),
-        // which their rounds carry on after a restart and reconnect.rs mustn't. Read again below,
-        // once the watcher runs.
+        // which their rounds carry on after a restart and reconnect.rs mustn't. Checked again
+        // below once the watcher runs, and re-read only if the file changed meanwhile.
         self.load_reviews();
         self.loading = false;
         self.publish_for("first board");
@@ -925,7 +929,7 @@ impl Engine {
         self.reload_todos();
         self.refresh_visitors(false);
         self.load_pr_links();
-        self.load_reviews();
+        self.reload_reviews_if_changed();
         self.load_schedules();
         self.scan_pr_marks(false);
         self.load_previews();
@@ -1785,7 +1789,17 @@ impl Engine {
     /// reviews.json as autoreview.rs last saved it, for the PRs' cards. One that doesn't read
     /// shows no reviews; autoreview.rs says why (store.rs `load_whole`).
     fn load_reviews(&mut self) {
-        self.reviews = crate::store::read_or_default(&autoreview::path());
+        let path = autoreview::path();
+        self.reviews_stamp = reviews_stamp(&path);
+        self.reviews = crate::store::read_or_default(&path);
+    }
+
+    /// Re-reads reviews.json only when the file changed since `load_reviews` read it.
+    fn reload_reviews_if_changed(&mut self) {
+        if reviews_stamp(&autoreview::path()) != self.reviews_stamp {
+            self.load_reviews();
+            self.mark_dirty("reviews file");
+        }
     }
 
     fn load_pr_links(&mut self) {
@@ -1793,6 +1807,17 @@ impl Engine {
             self.pr_store = store;
         }
     }
+}
+
+/// Identity, size and modified time of `reviews.json`, so `full_scan` skips re-parsing a
+/// multi-megabyte file after `watch()` when nothing wrote it meanwhile.
+type ReviewsStamp = ((u64, u64), u64, Option<std::time::SystemTime>);
+
+fn reviews_stamp(path: &Path) -> Option<ReviewsStamp> {
+    let file = std::fs::File::open(path).ok()?;
+    let id = crate::os::files::id(&file)?;
+    let meta = file.metadata().ok()?;
+    Some((id, meta.len(), meta.modified().ok()))
 }
 
 /// How often the harness databases are looked at for changes (`glance_readers`).
@@ -1871,6 +1896,78 @@ mod tests {
         engine.full_scan();
         assert!(engine.cfg.devices.enabled);
         assert!(engine.compose().devices.enabled);
+        std::fs::write(home().join("ran"), "").unwrap();
+    }
+
+    /// `full_scan` reads reviews.json before the first board and checks it again once the
+    /// watcher runs: an unchanged file isn't parsed a second time, while one written before the
+    /// watcher starts is still picked up. Runs in a copy of this test binary with an empty home.
+    #[test]
+    fn full_scan_reloads_reviews_only_when_reviews_file_changed() {
+        use super::*;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-reviews-scan-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["engine::tests::full_scan_reloads_reviews_only_when_reviews_file_changed", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(home(), PathBuf::from(own), "never the real home folder");
+
+        let off = Config { scan: vec![], ..Config::default() };
+        config::write(&off).unwrap();
+        let path = autoreview::path();
+        let initial = serde_json::json!({"prs": {"o/r#1": {"rounds": []}}});
+        crate::store::save(&path, &initial).unwrap();
+
+        // Unchanged file: `reload_reviews_if_changed` skips re-reading.
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        engine.load_reviews();
+        assert!(engine.reviews.prs.contains_key("o/r#1"));
+        engine.reviews.prs.clear();
+        engine.dirty = false;
+        engine.reload_reviews_if_changed();
+        assert!(engine.reviews.prs.is_empty(), "unchanged reviews.json must not be re-read");
+        assert!(!engine.dirty);
+
+        // Updated file: atomic save changes inode/mtime and triggers reload + dirty.
+        let updated = serde_json::json!({"prs": {"o/r#2": {"rounds": []}}});
+        crate::store::save(&path, &updated).unwrap();
+        engine.reload_reviews_if_changed();
+        assert!(engine.reviews.prs.contains_key("o/r#2"));
+        assert!(engine.dirty);
+
+        // File written during `full_scan` (after first board, before `watch()`): picked up.
+        crate::store::save(&path, &initial).unwrap();
+        let edited = AtomicBool::new(false);
+        let during_scan = serde_json::json!({"prs": {"o/r#3": {"rounds": []}}});
+        let emit = move |_: &Arc<Board>| {
+            if !edited.swap(true, Ordering::SeqCst) {
+                crate::store::save(&autoreview::path(), &during_scan).unwrap();
+            }
+        };
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(emit), tx, Arc::default());
+        engine.full_scan();
+        assert!(engine.reviews.prs.contains_key("o/r#3"), "reviews written before watch() must be reloaded");
+
+        // File removed: cleared on next check.
+        std::fs::remove_file(&path).unwrap();
+        engine.reload_reviews_if_changed();
+        assert!(engine.reviews.prs.is_empty());
+        assert!(engine.reviews_stamp.is_none());
+
         std::fs::write(home().join("ran"), "").unwrap();
     }
 
