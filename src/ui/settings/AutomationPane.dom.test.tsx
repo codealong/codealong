@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { act } from '../../testing/dom';
 import type { Config } from '../../types';
-import { LimitsField } from './AutomationPane';
+import { handBackCap, LimitsField } from './AutomationPane';
 
 let cleanup: (() => void) | null = null;
 
@@ -24,6 +24,14 @@ function renderLimits(cfg: Partial<Config>) {
   });
   return host;
 }
+
+describe('handBackCap', () => {
+  it('says both limits: a pull request’s, and a session’s over all of its pull requests', () => {
+    expect(handBackCap(3)).toBe(': at most 3 automatic rounds per pull request, and 6 in a row to one session');
+    expect(handBackCap(1)).toBe(': at most 1 automatic round per pull request, and 2 in a row to one session');
+    expect(handBackCap(0)).toBe(', with no limit on automatic rounds');
+  });
+});
 
 describe('LimitsField', () => {
   it('renders with default limits when an older config snapshot omits limits', () => {
