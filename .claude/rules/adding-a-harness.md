@@ -38,9 +38,9 @@ lists, a subject each). Adding one:
    each, a trait in `harness/<capability>.rs` named for what asks for it, and a new method goes in
    the one it's for: `src/conventions.test.ts` holds the number left on `Adapter`, which only goes
    down. They move out of `Adapter` a capability at a time: one marked *on Adapter* below still has
-   its methods there, though a new one goes in its trait. The last five below aren't traits yet:
-   each will be an adapter's to have or not, as `copies`, `background_jobs` and `acp` are
-   (`Option<&dyn …>`), and until it is, a new method of its goes on `Adapter` beside its others,
+   its methods there, though a new one goes in its trait. Five are an adapter's to have or not, as
+   `copies`, `background_jobs` and `acp` are (`Option<&dyn …>`): `Pictures` is, and the last four
+   below aren't traits yet; until one is, a new method of its goes on `Adapter` beside its others,
    with the rule's number raised. What it can answer, by what asks:
    - `Adapter` itself: `spec`, `peer_capability` (what a device must know to be sent its
      sessions, peerfeed.rs), `is_account` (`false` for an auto-discovered integration outside
@@ -144,15 +144,16 @@ lists, a subject each). Adding one:
      address, and `matches_author_line` (whether a commit's credit line names it);
    - `Chrome` (*on Adapter*): `sync_chrome_profile`, `chrome_status`, `setup_chrome`, and
      `browser_events` (the browser calls in its records, for chrometabs.rs);
+   - `Pictures`, an adapter's to have or not (`pictures`, none where it can't draw), for session
+     emblems (emblems.rs): `draws_on` (`DrawsOn`) with `draw`, one picture from its own image
+     generation in a run that keeps no record or is hidden as a side conversation is
+     (Antigravity's `agy -p`); `dyn Adapter::draws` and `src/harness.ts` `draws` both derive from
+     `pictures` and its `draws_on` via `HARNESS_CAPS`, `DrawsOn::None` where it has none;
    - not traits yet: moving to another of its accounts (`moves_accounts` with `move_to`,
      `move_to_background` and `move_to_codealong`), moving to another folder as itself
      (`supports_move_folder` with `move_folder` and `move_folder_background`), asking aside
      (`asks_aside` with `asked_aside`, `asked_aside_checked`, `recognizes_aside_id`, `aside_reply`
-     and `aside_record_path`), pictures (emblems.rs: `draws_on` (`DrawsOn`) with `draw`, one
-     picture from its own image generation in a run that keeps no record or is hidden as a side
-     conversation is (Antigravity's `agy -p`), `DrawsOn::None` where its picture can't be read;
-     `dyn Adapter::draws` and `src/harness.ts` `draws` both derive from `draws_on` via
-     `HARNESS_CAPS`), and its background service (`runs_in_background` with `background_command`,
+     and `aside_record_path`), and its background service (`runs_in_background` with `background_command`,
      `start_in_background` and `resume_in_background`; and `background_jobs`, where it runs them in
      a service of its own that keeps their records (`BackgroundJobs`): `forget_worktree` as the
      worktree one held goes (cleanup.rs), and `finished_jobs` for the sweep of the rest

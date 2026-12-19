@@ -389,14 +389,8 @@ impl crate::harness::Adapter for Codex {
     fn rename_support(&self) -> crate::harness::RenameSupport { crate::harness::RenameSupport::LiveOnly }
     fn name_kept(&self) -> &'static str { "Codex keeps it with the thread, for the Codex app." }
 
-    fn draws_on(&self) -> crate::harness::DrawsOn {
-        crate::harness::DrawsOn::All
-    }
-
-    /// Codex's image tool, in a `codex exec` run that keeps no record and may only look
-    /// (draw.rs).
-    fn draw(&self, ctx: &crate::harness::Ctx, cwd: &Path, prompt: &str) -> anyhow::Result<crate::harness::Drawn> {
-        draw::draw(&ctx.account.home_path(), cwd, prompt)
+    fn pictures(&self) -> Option<&dyn crate::harness::Pictures> {
+        Some(self)
     }
 
     /// Names the thread through Codex's app-server, as the Codex app does (`appserver::set_name`).
@@ -1143,6 +1137,18 @@ impl crate::harness::Search for Codex {}
 impl crate::harness::Ledger for Codex {}
 impl crate::harness::Links for Codex {}
 impl crate::harness::Chrome for Codex {}
+
+impl crate::harness::Pictures for Codex {
+    fn draws_on(&self) -> crate::harness::DrawsOn {
+        crate::harness::DrawsOn::All
+    }
+
+    /// Codex's image tool, in a `codex exec` run that keeps no record and may only look
+    /// (draw.rs).
+    fn draw(&self, ctx: &crate::harness::Ctx, cwd: &Path, prompt: &str) -> anyhow::Result<crate::harness::Drawn> {
+        draw::draw(&ctx.account.home_path(), cwd, prompt)
+    }
+}
 
 /// codex-acp (`.claude/rules/acp.md`).
 impl crate::harness::Acp for Codex {
