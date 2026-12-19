@@ -28,9 +28,25 @@ pub fn fits(path: &std::path::Path) -> bool {
 #[cfg(unix)]
 pub fn id(listener: &UnixListener) -> Option<(u64, u64)> {
     use std::os::fd::AsRawFd;
-    // SAFETY: fstat only writes the struct it's given, and fails on a closed descriptor.
-    let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    (unsafe { libc::fstat(listener.as_raw_fd(), &mut st) } == 0).then_some((st.st_dev as u64, st.st_ino as u64))
+    numbered(|| {
+        // SAFETY: fstat only writes the struct it's given, and fails on a closed descriptor.
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        (unsafe { libc::fstat(listener.as_raw_fd(), &mut st) } == 0).then_some((st.st_dev as u64, st.st_ino as u64))
+    })
+}
+
+/// The device and inode `ask` tells a socket by, asked again when the inode is 0. macOS numbers a
+/// local socket when it's first asked about, from a count that starts at 0 with each boot, and
+/// takes 0 for one with no number yet (xnu's `uipc_sense`): so the first socket anything asks about
+/// after a boot reads 0 once, and the number it keeps from then on. The server's, as it starts at
+/// login, was that one after two restarts (2026-12-03 and 12-18): taken for another's, and opened
+/// again.
+#[cfg(unix)]
+fn numbered(mut ask: impl FnMut() -> Option<(u64, u64)>) -> Option<(u64, u64)> {
+    match ask() {
+        Some((_, 0)) => ask(),
+        told => told,
+    }
 }
 
 /// A socket's handle stays its own on Windows, where nothing closes one under another part of the
@@ -263,6 +279,26 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::time::Duration;
+
+    /// The first socket asked about after a boot reads inode 0, then the number it keeps: that's
+    /// the one it's known by, or the server takes its own listener for another's.
+    #[test]
+    #[cfg(unix)]
+    fn a_socket_macos_has_not_numbered_yet_is_asked_about_again() {
+        let told = |answers: &[Option<(u64, u64)>]| {
+            let mut left = answers.iter().copied();
+            (numbered(|| left.next().expect("asked once more than it needs")), left.count())
+        };
+        assert_eq!(told(&[Some((9, 0)), Some((9, 41))]), (Some((9, 41)), 0));
+        assert_eq!(told(&[Some((9, 41)), Some((9, 41))]), (Some((9, 41)), 1), "a numbered one is asked about once");
+        assert_eq!(told(&[None, Some((9, 41))]), (None, 1), "a closed one isn't another socket's number");
+
+        let dir = crate::store::test_dir("sock-id");
+        let listener = UnixListener::bind(dir.join("s.sock")).unwrap();
+        assert_eq!(id(&listener), id(&listener));
+        assert_ne!(id(&listener), id(&UnixListener::bind(dir.join("other.sock")).unwrap()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn wait_readable_reports_readable_streams_and_wakes_on_signal() {
