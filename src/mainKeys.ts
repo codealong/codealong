@@ -250,6 +250,9 @@ export function onMainKey<V extends string>(e: KeyboardEvent, keys: MainKeys<V>)
   const prMaxKey = (view === 'prs' || view === 'sessions') && held(e, 'Shift', 'Cmd') && key === 'f' && !!document.activeElement?.closest('.ca-prpanel');
   // ⌥⌘F, which filters the list (⌘F finds in the whole window, ui/WindowFind.tsx).
   const findKey = filterPressed(e);
+  // ⌃⌘S, the sidebar's, from any field too: from a session's box above all, where the keyboard
+  // usually is while its panel takes the whole window and the sidebar is hidden.
+  const sidebarKey = mod && ctrl(e) && key === 's';
   // ⌥⌘ digits switch projects. ⌥ changes the character, so they go by the key's code. Not with ⌃
   // as well, as in the quick panel.
   const digit = /^Digit(\d)$/.exec(e.code);
@@ -260,7 +263,7 @@ export function onMainKey<V extends string>(e: KeyboardEvent, keys: MainKeys<V>)
   // A text field, a todo's title or description say, keeps its keys but for the window's own ⌘
   // ones, ⌃-, ⌃`, a view's ⌃ and digit, and Sessions' box for the list's chords and the session's
   // ⌘E, ⇧⌘E and ⇧⌘M.
-  if (inField(document.activeElement, searchRef.current) && !(inBox && listChord(e)) && !prMaxKey && !findKey && !historyChord(e) && !toTerminal && !toView && !fieldDigit && !((mergeDone || autoSnoozeKey) && view === 'sessions') && !(mod && (key === 'k' || key === 'p' || e.key === ',' || (((e.code === 'BracketRight' || e.code === 'BracketLeft') && (view === 'sessions' || view === 'prs' || view === 'todo' || view === 'kanban')) || (key === 'e' && view === 'sessions'))))) return;
+  if (inField(document.activeElement, searchRef.current) && !(inBox && listChord(e)) && !prMaxKey && !findKey && !sidebarKey && !historyChord(e) && !toTerminal && !toView && !fieldDigit && !((mergeDone || autoSnoozeKey) && view === 'sessions') && !(mod && (key === 'k' || key === 'p' || e.key === ',' || (((e.code === 'BracketRight' || e.code === 'BracketLeft') && (view === 'sessions' || view === 'prs' || view === 'todo' || view === 'kanban')) || (key === 'e' && view === 'sessions'))))) return;
   if (mod && e.key === ',') {
     e.preventDefault();
     openSettings();
@@ -399,7 +402,7 @@ export function onMainKey<V extends string>(e: KeyboardEvent, keys: MainKeys<V>)
     openSwitcher();
     return;
   }
-  if (mod && ctrl(e) && key === 's') {
+  if (sidebarKey) {
     e.preventDefault();
     toggleSidebar();
     return;
