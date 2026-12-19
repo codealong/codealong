@@ -251,6 +251,9 @@ fn may_run(at: &Path) -> bool {
 
 /// Every direct child of `pid`, with its start time (when known) and full command line.
 pub fn child_commands(pid: u32) -> Vec<(u32, Option<i64>, String)> {
+    if let Some(found) = crate::os::procs::child_commands(pid) {
+        return found;
+    }
     if let Some(rows) = crate::os::procs::table() {
         return rows.into_iter().filter(|r| r.ppid == pid).map(|r| (r.pid, r.started_ms, r.command)).collect();
     }

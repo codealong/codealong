@@ -720,15 +720,13 @@ pub fn cwd_of(pid: u32) -> Option<std::path::PathBuf> {
     }
 }
 
-/// The environment one of your processes was started with, from the kernel (`sysctl`
-/// KERN_PROCARGS2, which `ps -E` reads): what it inherited, whoever its parent is now. None once
-/// it's gone, and for another user's process. Apple's own programs (`/bin/sleep`, `/bin/zsh`)
-/// show none but to root, which `ps` runs as: only their arguments come back (macOS 26).
-pub fn environment(pid: u32) -> Option<HashMap<String, String>> {
+/// Raw KERN_PROCARGS2 bytes for one of your processes, from the kernel. None once it's gone or
+/// for another user's process.
+fn procargs(pid: u32) -> Option<Vec<u8>> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
     let mut len: libc::size_t = 0;
     // SAFETY: with no buffer, sysctl only writes the size it needs into `len`.
-    if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut len, std::ptr::null_mut(), 0) } != 0 {
+    if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut len, std::ptr::null_mut(), 0) } != 0 || len == 0 {
         return None;
     }
     let mut buf = vec![0u8; len];
@@ -738,7 +736,86 @@ pub fn environment(pid: u32) -> Option<HashMap<String, String>> {
         return None;
     }
     buf.truncate(len);
-    procargs_environment(&buf)
+    Some(buf)
+}
+
+/// The environment one of your processes was started with, from the kernel (`sysctl`
+/// KERN_PROCARGS2, which `ps -E` reads): what it inherited, whoever its parent is now. None once
+/// it's gone, and for another user's process. Apple's own programs (`/bin/sleep`, `/bin/zsh`)
+/// show none but to root, which `ps` runs as: only their arguments come back (macOS 26).
+pub fn environment(pid: u32) -> Option<HashMap<String, String>> {
+    procargs_environment(&procargs(pid)?)
+}
+
+/// The command line in KERN_PROCARGS2's bytes: `argv[0..argc]` joined with spaces, matching
+/// `ps -ww -o command=`.
+fn procargs_command(buf: &[u8]) -> Option<String> {
+    let argc = usize::try_from(i32::from_ne_bytes(buf.get(..4)?.try_into().ok()?)).ok()?;
+    if argc == 0 {
+        return None;
+    }
+    let rest = &buf[4..];
+    let mut at = rest.iter().position(|&b| b == 0)?;
+    while rest.get(at) == Some(&0) {
+        at += 1;
+    }
+    let mut args = Vec::with_capacity(argc.min(64));
+    for _ in 0..argc {
+        let end = rest.get(at..)?.iter().position(|&b| b == 0)?;
+        args.push(String::from_utf8_lossy(&rest[at..at + end]));
+        at += end + 1;
+    }
+    let cmd = args.join(" ");
+    (!cmd.trim().is_empty()).then_some(cmd)
+}
+
+/// Direct children of `pid` with their start time and full command line, read straight from the
+/// kernel (`proc_listchildpids`, `proc_pidinfo`, `KERN_PROCARGS2`) so callers on the engine thread
+/// never spawn `pgrep`/`ps` (which hit 2 s timeouts under heavy Mac load). Returns `None` only if
+/// enumeration failed or truncated so the caller can fall back.
+pub fn child_commands(pid: u32) -> Option<Vec<(u32, Option<i64>, String)>> {
+    if pid == 0 {
+        return Some(Vec::new());
+    }
+    let mut cap = 64usize;
+    let kids = loop {
+        let mut buf = vec![0 as libc::pid_t; cap];
+        let bytes = (buf.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+        // SAFETY: `__error()` returns this thread's `errno` slot; `proc_listchildpids` writes at
+        // most `bytes` into zeroed `buf`.
+        let (n, err) = unsafe {
+            *libc::__error() = 0;
+            let n = libc::proc_listchildpids(pid as libc::pid_t, buf.as_mut_ptr() as *mut libc::c_void, bytes);
+            (n, *libc::__error())
+        };
+        if n < 0 || (n == 0 && err != 0) {
+            return (err == libc::ESRCH).then_some(Vec::new());
+        }
+        let full = n > 0 && (buf[cap - 1] != 0 || (n as usize) >= buf.len() * std::mem::size_of::<libc::pid_t>());
+        if !full {
+            break buf;
+        }
+        if cap >= 4096 {
+            return None;
+        }
+        cap *= 2;
+    };
+    let mut seen_pids = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for k in kids {
+        if k <= 0 || !seen_pids.insert(k as u32) {
+            continue;
+        }
+        let child = k as u32;
+        let Some(info) = bsd_info(child) else { continue };
+        if info.pbi_ppid != pid {
+            continue;
+        }
+        let Some(cmd) = procargs(child).and_then(|buf| procargs_command(&buf)) else { continue };
+        let started_ms = info.pbi_start_tvsec as i64 * 1000 + info.pbi_start_tvusec as i64 / 1000;
+        out.push((child, Some(started_ms), cmd));
+    }
+    Some(out)
 }
 
 /// The environment in KERN_PROCARGS2's bytes: the argument count, the executable's path and
@@ -973,6 +1050,51 @@ mod tests {
         // An exiting leader whose children can't be listed may still have some.
         let failed = snapshot_descendants_with(100, |_, _| (0, libc::EPERM), |pid| if pid == 100 { exiting(1, 10) } else { Seen::Gone });
         assert!(!failed.complete, "an exiting parent's children may not have been handed to launchd yet");
+    }
+
+    #[test]
+    fn procargs_command_parses_argv_past_exec_path_and_padding() {
+        let build = |argc: i32, exec: &[u8], pad: usize, args: &[&[u8]], env: &[&[u8]]| {
+            let mut buf = argc.to_ne_bytes().to_vec();
+            buf.extend_from_slice(exec);
+            buf.resize(buf.len() + pad, 0);
+            for a in args {
+                buf.extend_from_slice(a);
+                buf.push(0);
+            }
+            for e in env {
+                buf.extend_from_slice(e);
+                buf.push(0);
+            }
+            buf
+        };
+        let buf = build(3, b"/bin/zsh", 4, &[b"/bin/zsh", b"-c", b"eval 'npm test' < /dev/null"], &[b"HOME=/tmp"]);
+        assert_eq!(procargs_command(&buf).as_deref(), Some("/bin/zsh -c eval 'npm test' < /dev/null"));
+        let with_empty = build(3, b"/bin/tool", 1, &[b"tool", b"", b"arg"], &[]);
+        assert_eq!(procargs_command(&with_empty).as_deref(), Some("tool  arg"));
+        assert_eq!(procargs_command(&build(0, b"/bin/zsh", 1, &[], &[])), None);
+        assert_eq!(procargs_command(&[1, 0]), None);
+    }
+
+    #[test]
+    fn child_commands_reads_direct_children_from_kernel() {
+        struct Kill(std::process::Child);
+        impl Drop for Kill {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let arg = "eval 'echo codealong-child-commands' < /dev/null; /bin/sleep 30";
+        let child = Kill(std::process::Command::new("/bin/sh").args(["-c", arg]).spawn().expect("spawn sh"));
+        let pid = child.0.id();
+        let found = child_commands(std::process::id()).expect("kernel child listing");
+        let entry = found.iter().find(|(p, _, _)| *p == pid);
+        let (_, started, cmd) = entry.expect("spawned child listed");
+        assert!(started.is_some());
+        assert_eq!(cmd, &format!("/bin/sh -c {arg}"));
+        drop(child);
+        assert_eq!(child_commands(0), Some(Vec::new()));
     }
 }
 

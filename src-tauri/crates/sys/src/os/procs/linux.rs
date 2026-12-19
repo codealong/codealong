@@ -481,6 +481,11 @@ pub fn environment(pid: u32) -> Option<HashMap<String, String>> {
     Some(environ(&std::fs::read(format!("/proc/{pid}/environ")).ok()?))
 }
 
+/// Direct children's commands: Linux falls back to `pgrep`/`ps` in `procs::child_commands`.
+pub fn child_commands(_pid: u32) -> Option<Vec<(u32, Option<i64>, String)>> {
+    None
+}
+
 /// `/proc/<pid>/environ`: `NAME=value` strings, each ending in a NUL.
 fn environ(bytes: &[u8]) -> HashMap<String, String> {
     bytes.split(|&b| b == 0).filter_map(|v| std::str::from_utf8(v).ok()?.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect()
