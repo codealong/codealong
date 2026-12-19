@@ -13,7 +13,7 @@
 //! to run for while it was busy moves there once it's free (`Session::moving_to`, placemove.rs).
 //! Stored in `state.json` next to the config.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -784,6 +784,74 @@ impl SeenState {
         self.archived.iter().filter(|a| a.only_here).filter_map(|a| a.key.strip_prefix(&prefix).map(|id| (id.to_string(), a.at))).collect()
     }
 
+    /// Borrowed O(1) archive lookup for one account (`"<harness>:<account>:"`), avoiding per-session
+    /// linear scans of `self.archived` in harness readers.
+    pub fn archived_lookup(&self, harness: &str, account: &str) -> ArchivedLookup<'_> {
+        let prefix = format!("{harness}:{account}:");
+        let mut archived_at = HashMap::new();
+        let mut only_here_at = HashMap::new();
+        for a in &self.archived {
+            if a.key.starts_with(&prefix) {
+                archived_at.entry(a.key.as_str()).or_insert(a.at);
+                if a.only_here {
+                    only_here_at.entry(a.key.as_str()).and_modify(|at: &mut i64| *at = (*at).max(a.at)).or_insert(a.at);
+                }
+            }
+        }
+        ArchivedLookup { archived_at, only_here_at }
+    }
+
+    /// Borrowed O(1) lookup for harnesses with their own archive (`archived_only_here`): indexes
+    /// only `only_here` entries for one account.
+    pub fn archived_only_here_lookup(&self, harness: &str, account: &str) -> ArchivedLookup<'_> {
+        let prefix = format!("{harness}:{account}:");
+        let mut only_here_at = HashMap::new();
+        for a in &self.archived {
+            if a.only_here && a.key.starts_with(&prefix) {
+                only_here_at.entry(a.key.as_str()).and_modify(|at: &mut i64| *at = (*at).max(a.at)).or_insert(a.at);
+            }
+        }
+        ArchivedLookup { archived_at: HashMap::new(), only_here_at }
+    }
+
+    /// Borrowed O(1) index over `Vec`-backed per-session marks for one compose pass.
+    pub fn index(&self) -> SeenIndex<'_> {
+        let mut done_at = HashMap::new();
+        for a in &self.archived {
+            if a.done {
+                done_at.entry(a.key.as_str()).or_insert(a.at);
+            }
+        }
+        let mut snoozed = HashMap::with_capacity(self.snoozed.len());
+        for z in &self.snoozed {
+            snoozed.entry(z.key.as_str()).or_insert(z);
+        }
+        let mut unread = HashMap::with_capacity(self.unread.len());
+        for u in &self.unread {
+            unread.entry(u.key.as_str()).or_insert(u);
+        }
+        let mut agent_seen = HashMap::with_capacity(self.agent_seen.len());
+        for m in &self.agent_seen {
+            agent_seen.entry(m.key.as_str()).or_insert(&m.seen);
+        }
+        let mut aside = HashMap::with_capacity(self.aside.len());
+        for m in &self.aside {
+            aside.entry(m.key.as_str()).or_insert(m.at);
+        }
+        let mut raised = HashMap::with_capacity(self.raised.len());
+        for r in &self.raised {
+            raised.entry(r.key.as_str()).or_insert(r);
+        }
+        let quiet = self.quiet.iter().map(String::as_str).collect();
+        let own = self.own.iter().map(String::as_str).collect();
+        let talking = self.talking.iter().map(String::as_str).collect();
+        let mut labels = HashMap::with_capacity(self.labels.len());
+        for e in &self.labels {
+            labels.entry(e.key.as_str()).or_insert(e.labels.as_slice());
+        }
+        SeenIndex { done_at, snoozed, unread, agent_seen, aside, raised, quiet, own, talking, labels }
+    }
+
     /// Transfers per-session state from `from` to `copy` when `from` moves to another account,
     /// harness, or worktree: pin slot (in place, or pinned at top when `was_pinned` from an async
     /// handover), labels, quiet, own, talking, and any active snooze. True when anything changed.
@@ -856,8 +924,83 @@ fn wake_in(list: &mut [Snooze], key: &str, now: i64) {
 
 /// The keys in order, without empty ones or repeats.
 fn unique(keys: Vec<String>) -> Vec<String> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     keys.into_iter().filter(|k| !k.is_empty() && seen.insert(k.clone())).collect()
+}
+
+/// Borrowed O(1) archive lookup for one account (`SeenState::archived_lookup`).
+pub struct ArchivedLookup<'a> {
+    archived_at: HashMap<&'a str, i64>,
+    only_here_at: HashMap<&'a str, i64>,
+}
+
+impl ArchivedLookup<'_> {
+    /// Matches `harness::Look::archived_here`.
+    pub fn archived_here(&self, key: &str, last_activity: i64) -> bool {
+        self.archived_at.get(key).is_some_and(|&at| last_activity <= at)
+    }
+
+    /// Matches `harness::Look::archived_only_here`.
+    pub fn archived_only_here(&self, key: &str, last_activity: i64) -> bool {
+        self.only_here_at.get(key).is_some_and(|&at| last_activity <= at)
+    }
+}
+
+/// Borrowed O(1) index over `SeenState`'s `Vec`-backed per-session marks for one compose pass
+/// (`SeenState::index`), matching the linear-scan methods on `SeenState`.
+pub struct SeenIndex<'a> {
+    done_at: HashMap<&'a str, i64>,
+    snoozed: HashMap<&'a str, &'a Snooze>,
+    unread: HashMap<&'a str, &'a UnreadMark>,
+    agent_seen: HashMap<&'a str, &'a AgentSeen>,
+    aside: HashMap<&'a str, i64>,
+    raised: HashMap<&'a str, &'a Raise>,
+    quiet: HashSet<&'a str>,
+    own: HashSet<&'a str>,
+    talking: HashSet<&'a str>,
+    labels: HashMap<&'a str, &'a [String]>,
+}
+
+impl<'a> SeenIndex<'a> {
+    pub fn done_at(&self, key: &str) -> Option<i64> {
+        self.done_at.get(key).copied()
+    }
+
+    pub fn snooze_of(&self, key: &str) -> Option<&'a Snooze> {
+        self.snoozed.get(key).copied()
+    }
+
+    pub fn unread_of(&self, key: &str) -> Option<&'a UnreadMark> {
+        self.unread.get(key).copied()
+    }
+
+    pub fn agent_seen_of(&self, key: &str) -> Option<&'a AgentSeen> {
+        self.agent_seen.get(key).copied()
+    }
+
+    pub fn aside_of(&self, key: &str) -> Option<i64> {
+        self.aside.get(key).copied()
+    }
+
+    pub fn raise_of(&self, key: &str) -> Option<&'a Raise> {
+        self.raised.get(key).copied()
+    }
+
+    pub fn is_quiet(&self, key: &str) -> bool {
+        self.quiet.contains(key)
+    }
+
+    pub fn is_own(&self, key: &str) -> bool {
+        self.own.contains(key)
+    }
+
+    pub fn is_talking(&self, key: &str) -> bool {
+        self.talking.contains(key)
+    }
+
+    pub fn labels_of(&self, key: &str) -> &'a [String] {
+        self.labels.get(key).copied().unwrap_or(&[])
+    }
 }
 
 #[cfg(test)]
@@ -1260,5 +1403,51 @@ mod tests {
         assert!(s.restore_bot_attach("claude:claude:s4", &prev));
         assert_eq!(s.bot_helper("claude:claude:s4"), None);
         assert!(s.is_own("claude:claude:s4"));
+    }
+
+    #[test]
+    fn seen_index_and_archived_lookup_match_linear_methods() {
+        let mut s = SeenState::default();
+        s.archived = vec![
+            ArchivedSession { key: "claude:k:a".into(), at: 100, only_here: false, done: true },
+            ArchivedSession { key: "claude:k:a".into(), at: 200, only_here: true, done: false },
+            ArchivedSession { key: "codex:c:b".into(), at: 300, only_here: true, done: true },
+            ArchivedSession { key: "codex:c:b".into(), at: 400, only_here: false, done: false },
+            ArchivedSession { key: "claude:other:z".into(), at: 500, only_here: true, done: true },
+        ];
+        s.snooze("claude:k:a", 10, 50);
+        s.mark_unread("claude:k:a", 20);
+        s.mark_agent_seen("claude:k:a", AgentSeen { at: 30, note: Some("ok".into()) });
+        s.set_aside("claude:k:a", 40);
+        s.raise("claude:k:a", Raised { at: 45, agent: false, note: None, by: None, by_title: None });
+        s.set_quiet("claude:k:a", true);
+        s.make_own("claude:k:a");
+        s.set_talking("claude:k:a", true);
+        s.label("claude:k:a", &["l1".into(), "l2".into()], &[]);
+
+        let idx = s.index();
+        for key in ["claude:k:a", "codex:c:b", "claude:other:z", "claude:k:missing"] {
+            assert_eq!(idx.done_at(key), s.done_at(key), "{key}");
+            assert_eq!(idx.snooze_of(key), s.snooze_of(key), "{key}");
+            assert_eq!(idx.unread_of(key), s.unread_of(key), "{key}");
+            assert_eq!(idx.agent_seen_of(key), s.agent_seen_of(key), "{key}");
+            assert_eq!(idx.aside_of(key), s.aside_of(key), "{key}");
+            assert_eq!(idx.raise_of(key), s.raise_of(key), "{key}");
+            assert_eq!(idx.is_quiet(key), s.is_quiet(key), "{key}");
+            assert_eq!(idx.is_own(key), s.is_own(key), "{key}");
+            assert_eq!(idx.is_talking(key), s.is_talking(key), "{key}");
+            assert_eq!(idx.labels_of(key), s.labels_of(key), "{key}");
+        }
+
+        let claude_arch = s.archived_lookup("claude", "k");
+        let codex_arch = s.archived_only_here_lookup("codex", "c");
+        for at in [50, 100, 150, 200, 300, 350, 450] {
+            let look = crate::harness::Look { seen: &s, since: 0, now: 1_000, ps: crate::procs::Listing::default() };
+            assert_eq!(claude_arch.archived_here("claude:k:a", at), look.archived_here("claude:k:a", at), "at={at}");
+            assert_eq!(claude_arch.archived_only_here("claude:k:a", at), look.archived_only_here("claude:k:a", at), "at={at}");
+            assert_eq!(claude_arch.archived_here("claude:k:missing", at), look.archived_here("claude:k:missing", at), "at={at}");
+            assert_eq!(codex_arch.archived_only_here("codex:c:b", at), look.archived_only_here("codex:c:b", at), "at={at}");
+            assert_eq!(codex_arch.archived_only_here("codex:c:missing", at), look.archived_only_here("codex:c:missing", at), "at={at}");
+        }
     }
 }
