@@ -12,6 +12,12 @@ mod tests {
     /// for the target and for the machine doing the build with different features, and the first
     /// listing alone would take one side's copy for the other's.
     const EDGES: [&str; 2] = ["normal,build,dev", "no-build,no-proc-macro"];
+    /// A target for each OS the app is built for. Cargo works features out for the target it's
+    /// asked for, and only a Windows build reads the lines under `[target.'cfg(windows)']`: asked
+    /// for the Mac's alone, the tests let the Linux and Windows lines go stale, as a dependency's
+    /// update did to `windows-sys` 0.101's. `cargo tree` answers for a target whose toolchain
+    /// isn't installed, here and on CI's runners.
+    const TARGETS: [&str; 3] = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"];
 
     fn tree(args: &[&str]) -> String {
         // Read at run time: the test's binary is shared between checkouts (docs/development.md).
@@ -22,9 +28,9 @@ mod tests {
     }
 
     /// Other people's crates as cargo would build them for `package` (for the whole workspace when
-    /// there is none), a line each: its name, its version and its features.
-    fn built(package: Option<&str>, edges: &str) -> BTreeSet<String> {
-        let mut args = vec!["--prefix", "none", "--format", "{p} [{f}]", "--edges", edges];
+    /// there is none) on `target`, a line each: its name, its version and its features.
+    fn built(package: Option<&str>, target: &str, edges: &str) -> BTreeSet<String> {
+        let mut args = vec!["--target", target, "--prefix", "none", "--format", "{p} [{f}]", "--edges", edges];
         match package {
             Some(package) => args.extend(["--package", package]),
             None => args.push("--workspace"),
@@ -68,11 +74,13 @@ mod tests {
     #[test]
     fn a_part_of_the_workspace_builds_its_dependencies_as_the_whole_does() {
         let mut found = Vec::new();
-        for edges in EDGES {
-            let whole = built(None, edges);
-            assert!(whole.len() > 100, "cargo tree listed {} crates for the workspace", whole.len());
-            for part in PARTS {
-                found.extend(apart(&built(Some(part), edges), &whole).into_iter().map(|line| format!("{part} by itself builds {line}")));
+        for target in TARGETS {
+            for edges in EDGES {
+                let whole = built(None, target, edges);
+                assert!(whole.len() > 100, "cargo tree listed {} crates for the workspace on {target}", whole.len());
+                for part in PARTS {
+                    found.extend(apart(&built(Some(part), target, edges), &whole).into_iter().map(|line| format!("{part} by itself on {target} builds {line}")));
+                }
             }
         }
         found.sort();

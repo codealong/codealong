@@ -27,10 +27,11 @@ doctest = false
 #
 # A line only repeats what another crate here already asks for, so the whole workspace, and the
 # app built from it, compile exactly what they did without this crate: don't turn on anything
-# new here. The tests in src/lib.rs fail when a part builds a crate apart again (after a
-# dependency moves, say), naming it and the features to give it, and when a line's crate is one
-# nothing else depends on any more, which is a line to take out. They can't see a feature that
-# only this crate still asks for: when a dependency drops one, take it out here too.
+# new here. The tests in src/lib.rs fail when a part builds a crate apart again on macOS, Linux
+# or Windows (after a dependency moves, say), naming it and the features to give it, and when a
+# line's crate is one nothing else depends on any more, which is a line to take out. They can't
+# see a feature that only this crate still asks for: when a dependency drops one, take it out
+# here too.
 #
 # codealong-sys and codealong-vt don't carry it (they build little, and would build all this),
 # nor codealong-peer and codealong-peer-types, which other devices' apps build by themselves.
@@ -101,8 +102,8 @@ windows = { version = "0.62", features = ["Win32_Devices_HumanInterfaceDevice", 
 windows-core = "0.62"
 windows-result = "0.101"
 windows-result-0_4 = { package = "windows-result", version = "0.4" }
-windows-sys-0_101 = { package = "windows-sys", version = "0.101", features = ["Win32_Globalization", "Win32_System_Com", "Win32_System_Console", "Win32_UI_Shell"] }
-windows-sys = { workspace = true, features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_IO", "Wdk_System_SystemServices", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_Accessibility", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows-sys-0_101 = { package = "windows-sys", version = "0.101", features = ["Win32_Globalization", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_Shell"] }
+windows-sys = { workspace = true, features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_IO", "Wdk_System_SystemServices", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_Accessibility", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 base64 = "0.23"
