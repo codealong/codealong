@@ -1296,31 +1296,36 @@ fn looks_like_api_transport_error(msg: &str) -> bool {
             "internal server error",
             "overloaded",
             "too many requests",
-            ROUTING_FAILED,
+            ROUTING_FAILED[0],
         ]
         .iter()
         .any(|needle| lower.contains(needle))
 }
 
-/// What a turn sent without DNS ends on (2026-12-18): Codex couldn't reach ChatGPT to learn where
-/// the account's requests go, which it asks before a turn (0.177.3's
-/// `WorkspaceRoutingError::DiscoveryFailed`, `codex_error_info` "other"). A sign-in turned down
-/// there says "workspace routing discovery unauthorized".
-const ROUTING_FAILED: &str = "workspace routing discovery failed";
+/// What a turn ends on when Codex couldn't reach ChatGPT to learn where the account's requests go,
+/// which it asks before a turn: the first without DNS (2026-12-18), the second when nothing came
+/// back (0.177.3's `WorkspaceRoutingError::DiscoveryFailed` and `DiscoveryTimeout`,
+/// `codex_error_info` "other"). A sign-in turned down there says "workspace routing discovery
+/// unauthorized".
+const ROUTING_FAILED: [&str; 2] = ["workspace routing discovery failed", "workspace routing discovery timed out"];
 
 /// Whether an API error (`err`, its words `msg`) is for want of a connection, so that the session
 /// is told to carry on once there is one (`Session::connection_lost`, reconnect.rs). Codex 0.177.3
 /// gives the same code to a request that never connected and to one the server refused, and only
 /// the second an `http_status_code` (`CodexErr::to_codex_protocol_error`). A stream that broke off
 /// has the code "other" and "stream disconnected before completion: " before what broke it, which
-/// is as often the server's own error, so only the words of a lost connection count there.
+/// is as often the server's own error, so only the words of a lost connection count there. The
+/// server may say them too, of a connection of its own ("503 … connection refused"): an error with
+/// a status in its words, the API's JSON or a code for the server's trouble is its answer.
 fn found_no_connection(err: &Value, msg: &str) -> bool {
-    if codex_error_http_status(err).is_some() {
+    let lower = msg.to_lowercase();
+    let code = codex_error_code(err);
+    let json = err.get("message").and_then(Value::as_str).is_some_and(|m| m.trim_start().starts_with('{'));
+    if codex_error_http_status(err).is_some() || json || has_retryable_http_status(&lower) || matches!(code, Some("internal_server_error" | "server_overloaded")) {
         return false;
     }
-    let lower = msg.to_lowercase();
-    matches!(codex_error_code(err), Some("http_connection_failed" | "response_stream_connection_failed" | "connection_failed"))
-        || [ROUTING_FAILED, "error sending request", "network error", "connection refused", "connection reset", "broken pipe"].iter().any(|w| lower.contains(w))
+    matches!(code, Some("http_connection_failed" | "response_stream_connection_failed" | "connection_failed"))
+        || ROUTING_FAILED.iter().chain(&["error sending request", "network error", "connection refused", "connection reset", "broken pipe"]).any(|w| lower.contains(w))
 }
 
 /// Qualifying API/transport error from a Codex `event_msg` (`error` or `task_complete.error`),
@@ -2487,6 +2492,7 @@ mod tests {
         };
         for (info, message) in [
             (json!("other"), "workspace routing discovery failed"),
+            (json!("other"), "workspace routing discovery timed out"),
             (json!({"http_connection_failed":{"http_status_code":null}}), "Connection failed: client error (Connect)"),
             (json!({"response_stream_connection_failed":{"http_status_code":null}}), "Error while reading the server response: request or response body error"),
             (json!("other"), "stream disconnected before completion: error sending request for url (https://chatgpt.com/backend-api/codex/responses)"),
@@ -2497,6 +2503,9 @@ mod tests {
             (json!({"http_connection_failed":{"http_status_code":503}}), "unexpected status 503 Service Unavailable"),
             (json!({"response_stream_connection_failed":{"http_status_code":502}}), "Error while reading the server response: connection reset"),
             (json!("other"), "stream disconnected before completion: The server is overloaded"),
+            (json!("other"), "unexpected status 503 Service Unavailable: upstream connect error, reset reason: connection refused"),
+            (json!("other"), r#"{"status":502,"error":{"type":"server_error","message":"connection reset by peer"}}"#),
+            (json!("internal_server_error"), "upstream: broken pipe"),
             (json!("server_overloaded"), "Selected model is at capacity. Please try a different model."),
             (json!("internal_server_error"), "We’re currently experiencing high demand, which may cause temporary errors."),
         ] {
