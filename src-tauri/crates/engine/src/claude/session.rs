@@ -160,6 +160,12 @@ pub fn listed_after_shells(listed_at: Option<i64>, t: &TranscriptInfo) -> bool {
 }
 
 /// A Claude Code session from its registry entry (when live) and transcript.
+/// Whether a live registry entry alone proves the session has an active turn or mid-turn wait,
+/// even before any transcript is on disk. Shared by `claude_session` and `Reader::live_unlisted`.
+pub(super) fn reg_has_turn(r: &RegistryEntry) -> bool {
+    matches!(r.status.as_str(), "busy" | "shell") || r.asks.is_some() || r.waits_on(PERMISSION_PROMPT) || r.waits_on(INPUT_NEEDED)
+}
+
 pub fn claude_session(
     account: &AccountCfg,
     reg: Option<&RegistryEntry>,
@@ -199,15 +205,7 @@ pub fn claude_session(
     // first prompt, or a metadata-only transcript) stays off the board and out of Your turn until
     // its first turn starts. Real mid-turn waits (`permission prompt`, `input needed`) and
     // authoritative ACP turn state still keep it visible even without a transcript on disk.
-    let has_turn = tr.is_some_and(TranscriptInfo::has_turns)
-        || app_ask.is_some()
-        || quiet.hosted_turn
-        || reg.is_some_and(|r| {
-            matches!(r.status.as_str(), "busy" | "shell")
-                || r.asks.is_some()
-                || r.waits_on(PERMISSION_PROMPT)
-                || r.waits_on(INPUT_NEEDED)
-        });
+    let has_turn = tr.is_some_and(TranscriptInfo::has_turns) || app_ask.is_some() || quiet.hosted_turn || reg.is_some_and(reg_has_turn);
     if !has_turn {
         return None;
     }

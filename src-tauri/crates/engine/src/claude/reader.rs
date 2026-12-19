@@ -390,14 +390,79 @@ impl crate::harness::Reader for Reader {
         out
     }
 
-    fn live_unlisted(&self, account: &AccountCfg, look: &Look) -> Vec<(String, Option<u32>)> {
-        let Some(entries) = self.registry.get(&account.name) else { return Vec::new() };
-        let listed: HashSet<String> = self.sessions(account, look).into_iter().filter(|s| s.live).map(|s| s.id).collect();
-        entries
-            .iter()
-            .filter(|r| !listed.contains(&r.session_id) && !r.cwd.is_empty())
-            .map(|r| (r.cwd.clone(), Some(r.pid)))
-            .collect()
+    fn live_unlisted(&self, account: &AccountCfg, _look: &Look) -> Vec<(String, Option<u32>)> {
+        let Some(entries) = self.registry.get(&account.name).filter(|e| !e.is_empty()) else { return Vec::new() };
+        let mut live_by_id: HashMap<&str, &RegistryEntry> = HashMap::with_capacity(entries.len());
+        for r in entries {
+            live_by_id.insert(r.session_id.as_str(), r);
+        }
+        let mut listed: HashSet<&str> = HashSet::with_capacity(live_by_id.len());
+        let mut unchecked: Vec<(&str, &RegistryEntry)> = Vec::new();
+        for (&id, &r) in &live_by_id {
+            if session::reg_has_turn(r) || crate::acp::has_turn(&Session::key_for(Harness::Claude, &account.name, id)) {
+                listed.insert(id);
+            } else {
+                unchecked.push((id, r));
+            }
+        }
+        if !unchecked.is_empty() {
+            let need: HashSet<&str> = unchecked.iter().map(|(id, _)| *id).collect();
+            let resumes: HashSet<&str> = unchecked.iter().filter_map(|(_, r)| r.resumes.as_deref()).collect();
+            let mut own_tr: HashMap<&str, &TranscriptInfo> = HashMap::new();
+            let mut resume_tr: HashMap<&str, &TranscriptInfo> = HashMap::new();
+            let mut cont_from: HashMap<&str, &TranscriptInfo> = HashMap::new();
+            for (_, (acct, (_, t, _))) in &self.transcripts {
+                if acct != &account.name {
+                    continue;
+                }
+                let tid = t.session_id.as_str();
+                if need.contains(tid) {
+                    let e = own_tr.entry(tid).or_insert(t);
+                    if e.last_ts < t.last_ts {
+                        *e = t;
+                    }
+                }
+                if resumes.contains(tid) {
+                    let e = resume_tr.entry(tid).or_insert(t);
+                    if e.last_ts < t.last_ts {
+                        *e = t;
+                    }
+                }
+                if let Some(to) = t.continued_in.as_deref().filter(|to| need.contains(to)) {
+                    let e = cont_from.entry(to).or_insert(t);
+                    if e.last_ts < t.last_ts {
+                        *e = t;
+                    }
+                }
+            }
+            let origins = unchecked
+                .iter()
+                .any(|(id, r)| !own_tr.contains_key(id) && !cont_from.contains_key(id) && !r.resumes.as_deref().is_some_and(|res| resume_tr.contains_key(res)))
+                .then(crate::origins::current);
+            for (id, r) in unchecked {
+                let own = own_tr.get(id).copied();
+                let from = if own.is_none() {
+                    cont_from
+                        .get(id)
+                        .copied()
+                        .or_else(|| r.resumes.as_deref().and_then(|res| resume_tr.get(res).copied()))
+                        .or_else(|| {
+                            let key = Session::key_for(Harness::Claude, &account.name, id);
+                            self.moved_copy(&account.name, origins.as_ref()?.origin_of(&key)).map(|s| s.transcript.1)
+                        })
+                } else {
+                    None
+                };
+                let moved = from.map(|f| session::moved_registry(r, f));
+                let reg = moved.as_ref().unwrap_or(r);
+                let borrowed = from.and_then(|f| borrowed_transcript_info(f, Some(reg)));
+                let info = borrowed.as_ref().or(own).or(from);
+                if info.is_some_and(TranscriptInfo::has_turns) {
+                    listed.insert(id);
+                }
+            }
+        }
+        entries.iter().filter(|r| !listed.contains(r.session_id.as_str()) && !r.cwd.is_empty()).map(|r| (r.cwd.clone(), Some(r.pid))).collect()
     }
 
     fn cwds(&self) -> Vec<String> {
@@ -512,4 +577,73 @@ pub(super) fn transcripts_named(home: &Path, id: &str) -> Vec<PathBuf> {
     }
     let Ok(dirs) = std::fs::read_dir(home.join("projects")) else { return Vec::new() };
     dirs.flatten().map(|d| d.path().join(format!("{id}.jsonl"))).filter(|p| p.is_file()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::transcript::{HeadInfo, TailState};
+    use super::*;
+    use crate::harness::Reader as _;
+
+    #[test]
+    fn live_unlisted_matches_sessions_without_building_every_session() {
+        let acct: AccountCfg = serde_json::from_value(serde_json::json!({ "name": "kestrel", "harness": "claude", "home": "/tmp/claude-kestrel" })).unwrap();
+        let now = 1_800_000_000_000i64;
+        let reg = |id: &str, pid: u32, cwd: &str, status: &str, resumes: Option<&str>| RegistryEntry {
+            pid,
+            session_id: id.into(),
+            cwd: cwd.into(),
+            status: status.into(),
+            started_at: Some(now - 5_000),
+            status_updated_at: Some(now - 1_000),
+            resumes: resumes.map(str::to_string),
+            ..Default::default()
+        };
+        let tr = |id: &str, cwd: &str, prompt: Option<&str>, continued_in: Option<&str>, limit: bool| {
+            (
+                HeadInfo::default(),
+                TranscriptInfo {
+                    session_id: id.into(),
+                    cwd: cwd.into(),
+                    first_prompt: prompt.map(str::to_string),
+                    last_ts: now - 2_000,
+                    continued_in: continued_in.map(str::to_string),
+                    limit: limit.then(|| crate::model::SessionLimit { at: now - 2_000, ..Default::default() }),
+                    ..Default::default()
+                },
+                TailState::default(),
+            )
+        };
+        let mut reader = Reader::default();
+        reader.registry.insert(
+            acct.name.clone(),
+            vec![
+                reg("zero-turn", 101, "/work/a", "idle", None),
+                reg("busy-no-tr", 102, "/work/b", "busy", None),
+                reg("has-own-tr", 103, "/work/c", "idle", None),
+                reg("resumes-turn", 104, "/work/d", "idle", Some("src-turn")),
+                reg("continued-turn", 105, "/work/e", "idle", None),
+                reg("resumes-limit-only", 106, "/work/f", "idle", Some("src-limit")),
+                reg("empty-cwd", 107, "", "idle", None),
+            ],
+        );
+        reader.transcripts.insert(PathBuf::from("/tmp/p/has-own-tr.jsonl"), (acct.name.clone(), tr("has-own-tr", "/work/c", Some("hi"), None, false)));
+        reader.transcripts.insert(PathBuf::from("/tmp/p/src-turn.jsonl"), (acct.name.clone(), tr("src-turn", "/work/d", Some("hi"), None, false)));
+        reader.transcripts.insert(PathBuf::from("/tmp/p/src-cont.jsonl"), (acct.name.clone(), tr("src-cont", "/work/e", Some("hi"), Some("continued-turn"), false)));
+        reader.transcripts.insert(PathBuf::from("/tmp/p/src-limit.jsonl"), (acct.name.clone(), tr("src-limit", "/work/f", None, None, true)));
+        reader.transcripts.insert(PathBuf::from("/tmp/p/old-archived.jsonl"), (acct.name.clone(), tr("old-archived", "/work/old", Some("old"), None, false)));
+
+        let seen = crate::state::SeenState::default();
+        let look = Look { seen: &seen, since: now - 14 * crate::util::DAY_MS, now, ps: crate::procs::Listing::default() };
+
+        let got = reader.live_unlisted(&acct, &look);
+        let listed: HashSet<String> = reader.sessions(&acct, &look).into_iter().filter(|s| s.live).map(|s| s.id).collect();
+        let expected: Vec<(String, Option<u32>)> = reader.registry[&acct.name]
+            .iter()
+            .filter(|r| !listed.contains(&r.session_id) && !r.cwd.is_empty())
+            .map(|r| (r.cwd.clone(), Some(r.pid)))
+            .collect();
+        assert_eq!(got, expected);
+        assert_eq!(got, vec![("/work/a".to_string(), Some(101)), ("/work/f".to_string(), Some(106))]);
+    }
 }
