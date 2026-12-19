@@ -370,6 +370,11 @@ pub fn open(path: &Path) -> Result<Connection> {
     }
     let mut db = Connection::open(path).with_context(|| format!("Couldn't open {}", path.display()))?;
     db.busy_timeout(Duration::from_secs(10))?;
+    // A transaction takes the write lock as it begins, waiting out another process's write as the
+    // timeout lets it. Every one here writes, and some look something up first (a call's session,
+    // up its parents): taken at the first write instead, the lock is refused at once when another
+    // wrote since that look, and the timeout doesn't apply.
+    db.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
     db.pragma_update(None, "journal_mode", "WAL")?;
     db.execute_batch(SCHEMA)?;
     add_columns(&db)?;
@@ -2041,6 +2046,28 @@ mod tests {
         read_file(&db, &a, "t", &tf, &parse, &no_model).unwrap();
         let n: i64 = db.query_row("SELECT count(*) FROM calls", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A transaction that looks something up before it writes (a call's session, up its parents)
+    /// holds the write lock from its start. Were it taken at the first write, another process's
+    /// write in between would turn this one away at once as "database is locked".
+    #[test]
+    fn a_transaction_that_reads_before_it_writes_keeps_other_writers_out_from_its_start() {
+        let dir = std::env::temp_dir().join(format!("codealong-ledger-immediate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ledger.sqlite");
+        let (ours, theirs) = (open(&path).unwrap(), open(&path).unwrap());
+        theirs.busy_timeout(Duration::ZERO).unwrap();
+
+        let tx = ours.unchecked_transaction().unwrap();
+        assert_eq!(meta(&tx, "seen").unwrap(), None);
+        assert!(set_meta(&theirs, "other", "1").is_err(), "another connection wrote inside a transaction under way");
+        set_meta(&tx, "seen", "1").unwrap();
+        tx.commit().unwrap();
+
+        set_meta(&theirs, "other", "1").unwrap();
+        assert_eq!((meta(&ours, "seen").unwrap().as_deref(), meta(&ours, "other").unwrap().as_deref()), (Some("1"), Some("1")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
