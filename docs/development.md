@@ -206,8 +206,9 @@ exactly what it did without it. `codealong-sys`, `codealong-vt`, `codealong-peer
 `codealong-peer-types` don't depend on it, and each asked for by itself still builds its
 dependencies its own way.
 
-Its tests ask cargo what it would build (`cargo tree`, which builds nothing) and fail when a
-part of the workspace would build a crate apart again, as a dependency's update can make it:
+Its tests ask cargo what it would build (`cargo tree`, which builds nothing) for macOS, Linux
+and Windows alike, and fail when a part of the workspace would build a crate apart again on
+any of them, as a dependency's update can make it:
 the failure names the crate and the features it lacks, and the manifest's header says where
 the line goes. A line whose crate nothing else depends on any more fails them too.
 
