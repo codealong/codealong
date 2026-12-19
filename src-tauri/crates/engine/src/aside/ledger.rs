@@ -109,7 +109,7 @@ pub fn token_use(line: &[u8], st: &mut TokenState) -> Option<TokenUse> {
         cache_write_1h,
         output,
         reasoning,
-        fast: false,
+        tier: crate::prices::Tier::Standard,
         searches: 0,
         cost,
         sub: !st.parent.is_empty(),

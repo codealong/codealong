@@ -88,7 +88,7 @@ pub fn token_use(line: &[u8], st: &mut crate::ledger::TokenState) -> Option<crat
         cache_write_1h: 0,
         output,
         reasoning: 0,
-        fast: false,
+        tier: crate::prices::Tier::Standard,
         searches: 0,
         cost: None,
         sub: !st.parent.is_empty(),

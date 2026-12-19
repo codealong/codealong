@@ -1932,7 +1932,7 @@ pub fn token_use(line: &[u8], st: &mut crate::ledger::TokenState) -> Option<crat
         cache_write_1h: hour,
         output: n(u, "output_tokens"),
         reasoning: u.get("output_tokens_details").map(|d| n(d, "thinking_tokens")).unwrap_or(0),
-        fast: u.get("speed").and_then(Value::as_str) == Some("fast"),
+        tier: if u.get("speed").and_then(Value::as_str) == Some("fast") { crate::prices::Tier::Fast } else { crate::prices::Tier::Standard },
         searches: u.get("server_tool_use").map(|s| n(s, "web_search_requests")).unwrap_or(0),
         cost: None,
         // A subagent's log, every line of which is a sidechain's.
@@ -3287,7 +3287,7 @@ pub(super) mod tests {
         let u = token_use(line.as_bytes(), &mut st).unwrap();
         assert_eq!(u.id, "msg_1:req_1");
         assert_eq!((u.input, u.cache_read, u.cache_write, u.cache_write_1h, u.output, u.reasoning), (2, 26783, 542, 24000, 280, 77));
-        assert_eq!((u.fast, u.searches, u.model.as_str(), u.folder.as_str(), u.session.as_str()), (true, 1, "claude-opus-5-5", "/Users/me/app", "claude:claude:s"));
+        assert_eq!((u.tier, u.searches, u.model.as_str(), u.folder.as_str(), u.session.as_str()), (crate::prices::Tier::Fast, 1, "claude-opus-5-5", "/Users/me/app", "claude:claude:s"));
         let refused = r#"{"type":"assistant","isApiErrorMessage":true,"message":{"id":"x","model":"<synthetic>","usage":{"input_tokens":0,"output_tokens":0}}}"#;
         assert_eq!(token_use(refused.as_bytes(), &mut st), None);
         let you = r#"{"type":"user","message":{"role":"user","content":"what's the \"usage\"?"}}"#;

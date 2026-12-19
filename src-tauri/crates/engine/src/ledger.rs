@@ -51,7 +51,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::config::AccountCfg;
-use crate::prices::{self, Price, Used};
+use crate::prices::{self, Price, Tier, Used};
 use crate::util::{now_ms, DAY_MS};
 
 /// What one model call used, as a harness's records say.
@@ -78,8 +78,9 @@ pub struct TokenUse {
     pub output: u64,
     /// The thinking part of `output`, where the harness says.
     pub reasoning: u64,
-    /// Claude's fast mode, OpenAI's priority tier.
-    pub fast: bool,
+    /// The speed tier it ran on: standard, fast (Claude's fast mode, OpenAI's priority tier), or
+    /// OpenAI's Ultrafast tier.
+    pub tier: Tier,
     pub searches: u64,
     /// What the harness recorded it cost, in dollars (OpenCode does, from your provider's prices).
     pub cost: Option<f64>,
@@ -119,25 +120,64 @@ impl TokenFile {
 /// What earlier lines of a record said, carried from line to line and from one read to the
 /// next: the folder and model lines name once for many calls, Codex's running total.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "TokenStateWire", into = "TokenStateWire")]
 pub struct TokenState {
     /// The file's session, from the listing each read.
-    #[serde(skip)]
     pub session: String,
-    #[serde(default)]
     pub folder: String,
-    #[serde(default)]
     pub model: String,
-    #[serde(default)]
-    pub fast: bool,
-    #[serde(default)]
+    pub tier: Tier,
     pub total: u64,
     /// The session whose work this record's calls are, when that's another's than the file's
     /// own: a subagent's, by its parent's ID.
-    #[serde(default)]
     pub parent: String,
     /// The reading the file was read by (`TokenFile::reading`).
-    #[serde(default)]
     pub reading: u32,
+}
+
+/// On-disk cursor shape for `TokenState` in `file_cursors.state`.
+///
+/// Keeps `"fast"` as a boolean (`false` for standard, `true` for fast or ultrafast) and writes
+/// `"tier": "ultrafast"` only when ultrafast: older cursors saved with `"fast": true` read as
+/// `Tier::Fast`, and an older build reading a cursor saved on Ultrafast still parses every field
+/// and sees `fast: true` instead of discarding the cursor state.
+#[derive(Serialize, Deserialize)]
+struct TokenStateWire {
+    #[serde(default)]
+    folder: String,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    fast: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tier: Option<String>,
+    #[serde(default)]
+    total: u64,
+    #[serde(default)]
+    parent: String,
+    #[serde(default)]
+    reading: u32,
+}
+
+impl From<TokenStateWire> for TokenState {
+    fn from(w: TokenStateWire) -> Self {
+        let tier = w.tier.as_deref().and_then(Tier::from_name).unwrap_or(if w.fast { Tier::Fast } else { Tier::Standard });
+        Self { session: String::new(), folder: w.folder, model: w.model, tier, total: w.total, parent: w.parent, reading: w.reading }
+    }
+}
+
+impl From<TokenState> for TokenStateWire {
+    fn from(s: TokenState) -> Self {
+        Self {
+            folder: s.folder,
+            model: s.model,
+            fast: s.tier != Tier::Standard,
+            tier: (s.tier == Tier::Ultrafast).then(|| "ultrafast".to_string()),
+            total: s.total,
+            parent: s.parent,
+            reading: s.reading,
+        }
+    }
 }
 
 impl TokenState {
@@ -938,7 +978,7 @@ fn put_uses(db: &Connection, account: &AccountCfg, tag: &str, uses: &[TokenUse])
             u.cache_write_1h as i64,
             u.output as i64,
             u.reasoning as i64,
-            u.fast as i64,
+            u.tier.code(),
             u.searches as i64,
             u.prompt() as i64,
             u.cost,
@@ -1125,7 +1165,7 @@ struct Group {
     account: String,
     folder: String,
     model: String,
-    fast: bool,
+    tier: Tier,
     prompt: u64,
     tokens: Tokens,
     cache_write_1h: u64,
@@ -1185,7 +1225,7 @@ fn groups(db: &Connection, calls: Calls, thresholds: &[u64], analytics: bool) ->
             account: r.get(2)?,
             folder: r.get(3)?,
             model: r.get(4)?,
-            fast: r.get::<_, i64>(5)? != 0,
+            tier: Tier::from_code(r.get::<_, i64>(5)?),
             prompt: r.get::<_, i64>(6)? as u64,
             tokens: Tokens {
                 input: r.get::<_, i64>(7)? as u64,
@@ -1218,7 +1258,7 @@ fn price_group(g: &Group, price: Option<&Price>, per_token: bool) -> Spent {
         output: g.tokens.output,
         searches: g.searches,
         prompt: g.prompt,
-        fast: g.fast,
+        tier: g.tier,
     };
     let recorded = g.recorded.filter(|c| *c > 0.0);
     let api = recorded.or_else(|| price.and_then(|p| prices::cost(p, &used)));
@@ -1945,7 +1985,7 @@ mod tests {
         let parse = |line: &[u8], st: &mut TokenState| {
             let text = std::str::from_utf8(line).ok()?.trim();
             if text == "fast" {
-                st.fast = true;
+                st.tier = Tier::Fast;
                 return None;
             }
             if let Some(parent) = text.strip_prefix("parent ") {
@@ -1966,7 +2006,7 @@ mod tests {
                     session: st.owner(),
                     model: "m".into(),
                     input: total,
-                    fast: st.fast,
+                    tier: st.tier,
                     sub: !st.parent.is_empty(),
                     ..Default::default()
                 });
@@ -1994,7 +2034,7 @@ mod tests {
             .unwrap();
         assert_eq!(c2, ("codex:codex:leaf".into(), 0, 0));
         let cursor = file_row(&db, &file.to_string_lossy()).unwrap().unwrap();
-        assert_eq!((cursor.offset, cursor.size, cursor.state.fast, cursor.state.parent.as_str()), (replacement.len() as u64, replacement.len() as u64, false, ""));
+        assert_eq!((cursor.offset, cursor.size, cursor.state.tier, cursor.state.parent.as_str()), (replacement.len() as u64, replacement.len() as u64, Tier::Standard, ""));
 
         // Pass 3 (truncation observed before tail_file): first append `fast` and `parent` past
         // the saved offset so they actually populate cursor state and `parents`, then replace with
@@ -2002,7 +2042,7 @@ mod tests {
         std::fs::write(&file, format!("{replacement}fast\nparent oldroot\n{pad}")).unwrap();
         read_file(&db, &a, "codex", &tf, &parse, &no_model).unwrap();
         let cursor = file_row(&db, &file.to_string_lossy()).unwrap().unwrap();
-        assert_eq!((cursor.state.fast, cursor.state.parent.as_str()), (true, "oldroot"));
+        assert_eq!((cursor.state.tier, cursor.state.parent.as_str()), (Tier::Fast, "oldroot"));
         let parent_rows: i64 = db
             .query_row("SELECT count(*) FROM parents WHERE key = ?1", ["codex:codex:leaf"], |r| r.get(0))
             .unwrap();
@@ -2019,7 +2059,140 @@ mod tests {
             .unwrap();
         assert_eq!(parent_rows, 0);
         let cursor = file_row(&db, &file.to_string_lossy()).unwrap().unwrap();
-        assert_eq!((cursor.offset, cursor.size, cursor.state.fast, cursor.state.parent.as_str()), (shorter.len() as u64, shorter.len() as u64, false, ""));
+        assert_eq!((cursor.offset, cursor.size, cursor.state.tier, cursor.state.parent.as_str()), (shorter.len() as u64, shorter.len() as u64, Tier::Standard, ""));
+    }
+
+    #[test]
+    fn calls_fast_stores_tier_codes_0_1_2_and_remains_readable_by_older_builds() {
+        let db = db();
+        let a = AccountCfg { harness: "codex".into(), ..account("codex") };
+        let now = now_ms();
+        let make = |id: &str, input: u64, tier: Tier| TokenUse {
+            model: "gpt-6.2-astra".into(),
+            tier,
+            ..call(id, "codex:codex:t1", now, input, 0)
+        };
+        put_uses(
+            &db,
+            &a,
+            "codex",
+            &[
+                make("std", 100_000, Tier::Standard),
+                make("fast", 100_000, Tier::Fast),
+                make("uf", 100_000, Tier::Ultrafast),
+                make("uf_long", 300_000, Tier::Ultrafast),
+            ],
+        )
+        .unwrap();
+
+        let code = |id: &str| db.query_row("SELECT fast FROM calls WHERE id = ?1", [row_id("codex", id)], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!((code("std"), code("fast"), code("uf"), code("uf_long")), (0, 1, 2, 2));
+
+        // Re-reading a call at a lower tier (e.g. by an older build or another copy) keeps 2 via max().
+        put_uses(&db, &a, "codex", &[make("uf", 100_000, Tier::Fast), make("uf", 100_000, Tier::Standard)]).unwrap();
+        assert_eq!(code("uf"), 2);
+
+        // An older build reads `calls.fast` as `r.get::<_, i64>(5)? != 0`: a 2 succeeds without
+        // error and is read as fast (true), never failing or dropping the row.
+        let older_fast: Vec<(i64, bool)> = db
+            .prepare("SELECT c.fast, c.fast != 0 FROM calls c GROUP BY c.fast ORDER BY c.fast")
+            .unwrap()
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(0)? != 0)))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(older_fast, vec![(0, false), (1, true), (2, true)]);
+
+        // Current build prices each tier separately: gpt-6.2-astra short 100k input = $0.80 + $1.60 + $2.40,
+        // plus long (>272k) 300k input on Ultrafast = 0.3 * $48 = $14.40.
+        let expected = 0.1 * (8.0 + 16.0 + 24.0) + 0.3 * 48.0;
+        let cfg = Config { accounts: vec![a], ..Default::default() };
+        let r = report_in(&db, &cfg, 1, None, now).unwrap();
+        assert!((r.total.api - expected).abs() < 1e-9, "{} != {expected}", r.total.api);
+        let s = session_in(&db, &cfg, "codex:codex:t1").unwrap();
+        assert!((s.total.api - expected).abs() < 1e-9, "{} != {expected}", s.total.api);
+    }
+
+    #[test]
+    fn cursors_saved_with_legacy_fast_bool_and_ultrafast_tier_both_work() {
+        let dir = crate::fixtures::scratch("ledger-cursor-tier");
+        let db = db();
+        let a = AccountCfg { harness: "codex".into(), ..account("codex") };
+        let no_model = |_: &Path| None;
+        let parse = |line: &[u8], st: &mut TokenState| {
+            let text = std::str::from_utf8(line).ok()?.trim();
+            if text == "ultrafast" {
+                st.tier = Tier::Ultrafast;
+                return None;
+            }
+            if let Some(id) = text.strip_prefix("call ") {
+                return Some(TokenUse { id: id.into(), at: now_ms(), session: st.owner(), model: st.model.clone(), input: 1_000_000, tier: st.tier, ..Default::default() });
+            }
+            None
+        };
+
+        // 1. A cursor saved by an older build with `"fast": true` (and `"fast": false`) deserializes
+        // cleanly and resumes with Tier::Fast so appended calls get calls.fast == 1.
+        let legacy_file = dir.join("legacy.jsonl");
+        let prefix = "prior line\n";
+        std::fs::write(&legacy_file, format!("{prefix}call after_legacy\n")).unwrap();
+        cursor_put(
+            &db,
+            CURSOR_TOKENS,
+            &legacy_file.to_string_lossy(),
+            prefix.len() as i64,
+            prefix.len() as i64,
+            0,
+            r#"{"folder":"/work/app","model":"gpt-6.2-astra","fast":true,"total":100,"parent":"","reading":1}"#,
+        )
+        .unwrap();
+        let row = file_row(&db, &legacy_file.to_string_lossy()).unwrap().unwrap();
+        assert_eq!((row.state.tier, row.state.model.as_str(), row.state.total, row.state.reading), (Tier::Fast, "gpt-6.2-astra", 100, 1));
+        cursor_put(&db, CURSOR_TOKENS, "/legacy-false.jsonl", 10, 10, 0, r#"{"fast":false}"#).unwrap();
+        assert_eq!(file_row(&db, "/legacy-false.jsonl").unwrap().unwrap().state.tier, Tier::Standard);
+
+        let tf = TokenFile { path: legacy_file.clone(), session: "codex:codex:legacy".into(), reading: 1, ..Default::default() };
+        read_file(&db, &a, "codex", &tf, &parse, &no_model).unwrap();
+        let fast_code: i64 = db.query_row("SELECT fast FROM calls WHERE id = ?1", [row_id("codex", "after_legacy")], |r| r.get(0)).unwrap();
+        assert_eq!(fast_code, 1);
+
+        // 2. A cursor saved on Ultrafast resumes as Tier::Ultrafast, and an older build's struct
+        // (with `fast: bool` and no `tier` field) still parses it without losing cursor state.
+        let uf_file = dir.join("uf.jsonl");
+        std::fs::write(&uf_file, "ultrafast\ncall uf1\n").unwrap();
+        let uf_tf = TokenFile { path: uf_file.clone(), session: "codex:codex:uf".into(), folder: "/work/app".into(), reading: 1, ..Default::default() };
+        read_file(&db, &a, "codex", &uf_tf, &parse, &no_model).unwrap();
+        let raw_state = cursor_get(&db, CURSOR_TOKENS, &uf_file.to_string_lossy()).unwrap().unwrap().state;
+
+        #[derive(Deserialize, PartialEq, Debug)]
+        struct OlderTokenState {
+            #[serde(default)]
+            folder: String,
+            #[serde(default)]
+            model: String,
+            #[serde(default)]
+            fast: bool,
+            #[serde(default)]
+            total: u64,
+            #[serde(default)]
+            parent: String,
+            #[serde(default)]
+            reading: u32,
+        }
+        let older: OlderTokenState = serde_json::from_str(&raw_state).expect("older build must parse Ultrafast cursor");
+        assert_eq!((older.fast, older.folder.as_str(), older.reading), (true, "/work/app", 1));
+
+        // Appending another call resumes on Tier::Ultrafast (calls.fast == 2).
+        std::fs::write(&uf_file, "ultrafast\ncall uf1\ncall uf2\n").unwrap();
+        read_file(&db, &a, "codex", &uf_tf, &parse, &no_model).unwrap();
+        let uf2: i64 = db.query_row("SELECT fast FROM calls WHERE id = ?1", [row_id("codex", "uf2")], |r| r.get(0)).unwrap();
+        assert_eq!(uf2, 2);
+
+        // 3. An unknown future tier name with `"fast": true` falls back to Tier::Fast without
+        // wiping the rest of the cursor state.
+        cursor_put(&db, CURSOR_TOKENS, "/future.jsonl", 50, 50, 0, r#"{"folder":"/work/app","fast":true,"tier":"hyper","reading":1}"#).unwrap();
+        let future = file_row(&db, "/future.jsonl").unwrap().unwrap().state;
+        assert_eq!((future.tier, future.folder.as_str(), future.reading), (Tier::Fast, "/work/app", 1));
     }
 
     #[test]

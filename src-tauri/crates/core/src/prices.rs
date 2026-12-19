@@ -88,6 +88,46 @@ fn bundled() -> &'static BTreeMap<String, Price> {
     LIST.get_or_init(|| serde_json::from_str::<Bundled>(include_str!("prices.json")).map(|b| b.models).unwrap_or_default())
 }
 
+/// The speed tier a model call ran on: standard, fast (Claude's fast mode, OpenAI's priority
+/// tier), or OpenAI's Ultrafast tier.
+///
+/// Stored in the ledger's `calls.fast` column as `0`, `1`, `2` (`code`, `from_code`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tier {
+    #[default]
+    Standard = 0,
+    Fast = 1,
+    Ultrafast = 2,
+}
+
+impl Tier {
+    /// The integer stored in `calls.fast`: `0` standard, `1` fast, `2` ultrafast.
+    pub const fn code(self) -> i64 {
+        self as i64
+    }
+
+    /// Decodes an integer from `calls.fast`. Unknown positive values fall back to `Fast`,
+    /// matching how an older build (`fast != 0`) reads a tier it doesn't know yet.
+    pub const fn from_code(n: i64) -> Self {
+        match n {
+            ..=0 => Self::Standard,
+            2 => Self::Ultrafast,
+            _ => Self::Fast,
+        }
+    }
+
+    /// Parses a persisted tier name, returning `None` for an unknown future name.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "standard" => Some(Self::Standard),
+            "fast" => Some(Self::Fast),
+            "ultrafast" => Some(Self::Ultrafast),
+            _ => None,
+        }
+    }
+}
+
 /// What one call used, as far as its price goes.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Used {
@@ -99,7 +139,7 @@ pub struct Used {
     pub searches: u64,
     /// The biggest prompt among the calls summed here, against the model's `above`.
     pub prompt: u64,
-    pub fast: bool,
+    pub tier: Tier,
 }
 
 /// The names a model is looked up by, in order: as written, without a context size in
@@ -218,18 +258,32 @@ pub fn cost(price: &Price, used: &Used) -> Option<f64> {
         None => price.rates.clone(),
     };
     let mut times = 1.0;
-    if used.fast {
-        let fast = match long {
-            Some(a) => a.priority.as_ref(),
-            None => price.priority.as_ref(),
-        };
-        match (fast, &price.priority, price.fast) {
-            (Some(p), _, _) => r = with(&r, p),
-            // A long prompt where only a short one's priority prices are listed: the long prices,
-            // as older models bill a long prompt in priority (GPT-5.4).
-            (None, Some(_), _) => {}
-            (None, None, Some(f)) => times = f,
-            (None, None, None) => {}
+    match used.tier {
+        Tier::Standard => {}
+        Tier::Fast => {
+            let fast = match long {
+                Some(a) => a.priority.as_ref(),
+                None => price.priority.as_ref(),
+            };
+            match (fast, &price.priority, price.fast) {
+                (Some(p), _, _) => r = with(&r, p),
+                // A long prompt where only a short one's priority prices are listed: the long prices,
+                // as older models bill a long prompt in priority (GPT-5.4).
+                (None, Some(_), _) => {}
+                (None, None, Some(f)) => times = f,
+                (None, None, None) => {}
+            }
+        }
+        Tier::Ultrafast => {
+            let ultrafast = match long {
+                Some(a) => a.ultrafast.as_ref(),
+                None => price.ultrafast.as_ref(),
+            };
+            // A model or prompt length with no Ultrafast rate listed falls back to the standard
+            // (or long-prompt standard) rates, matching how a fast call with no fast rate behaves.
+            if let Some(u) = ultrafast {
+                r = with(&r, u);
+            }
         }
     }
     let input = r.input?;
@@ -322,7 +376,7 @@ mod tests {
     #[test]
     fn fast_mode_multiplies_every_claude_price() {
         let p = price_of("claude-opus-5-5", &BTreeMap::new()).unwrap();
-        let fast = cost(&p, &Used { fast: true, ..used(1_000_000, 0, 0, 0, 1_000_000) }).unwrap();
+        let fast = cost(&p, &Used { tier: Tier::Fast, ..used(1_000_000, 0, 0, 0, 1_000_000) }).unwrap();
         assert!(near(fast, 2.0 * 24.0), "{fast}");
     }
 
@@ -331,7 +385,7 @@ mod tests {
     #[test]
     fn a_turn_that_ran_fast_on_a_model_whose_fast_mode_has_gone_keeps_its_price() {
         let p = price_of("claude-opus-4-8", &BTreeMap::new()).unwrap();
-        let fast = cost(&p, &Used { fast: true, ..used(1_000_000, 0, 0, 0, 1_000_000) }).unwrap();
+        let fast = cost(&p, &Used { tier: Tier::Fast, ..used(1_000_000, 0, 0, 0, 1_000_000) }).unwrap();
         assert!(near(fast, 10.0 + 50.0), "{fast}");
         let standard = cost(&p, &used(1_000_000, 0, 0, 0, 1_000_000)).unwrap();
         assert!(near(standard, 5.0 + 25.0), "{standard}");
@@ -349,7 +403,7 @@ mod tests {
     #[test]
     fn openai_fast_mode_is_its_priority_tier() {
         let p = price_of("gpt-6-astra", &BTreeMap::new()).unwrap();
-        let fast = cost(&p, &Used { fast: true, ..used(0, 0, 0, 0, 1_000_000) }).unwrap();
+        let fast = cost(&p, &Used { tier: Tier::Fast, ..used(0, 0, 0, 0, 1_000_000) }).unwrap();
         assert!(near(fast, p.priority.as_ref().unwrap().output.unwrap()), "{fast}");
     }
 
@@ -358,13 +412,92 @@ mod tests {
         // GPT-5.6 Sol over 272,000 tokens in priority: $20 in, $90 out a million (OpenAI's
         // fast-mode pricing).
         let p = price_of("gpt-5.6-sol", &BTreeMap::new()).unwrap();
-        let c = cost(&p, &Used { fast: true, ..used(300_000, 0, 0, 0, 1_000) }).unwrap();
+        let c = cost(&p, &Used { tier: Tier::Fast, ..used(300_000, 0, 0, 0, 1_000) }).unwrap();
         assert!(near(c, 0.3 * 20.0 + 0.001 * 90.0), "{c}");
         // Without long-prompt priority prices listed, the long prompt's own prices.
         let mut short_only = p.clone();
         short_only.above.as_mut().unwrap().priority = None;
-        let c = cost(&short_only, &Used { fast: true, ..used(300_000, 0, 0, 0, 0) }).unwrap();
+        let c = cost(&short_only, &Used { tier: Tier::Fast, ..used(300_000, 0, 0, 0, 0) }).unwrap();
         assert!(near(c, 0.3 * 10.0), "{c}");
+    }
+
+    #[test]
+    fn openai_ultrafast_tier_prices_each_supported_model_under_and_over_the_long_prompt_line() {
+        let none = BTreeMap::new();
+        // OpenAI's pricing page: gpt-6.2-astra & gpt-6.2-sol at 3x Standard (promo to 2027-02-28),
+        // gpt-6-astra & gpt-6.1-sol at 6x Standard, under and over 272k prompt tokens.
+        for (model, short_rates, long_rates) in [
+            ("gpt-6.2-astra", (24.0, 1.2, 30.0, 120.0), (48.0, 2.4, 60.0, 180.0)),
+            ("gpt-6.2-sol", (6.0, 0.3, 7.5, 30.0), (12.0, 0.6, 15.0, 45.0)),
+            ("gpt-6-astra", (60.0, 6.0, 75.0, 300.0), (120.0, 12.0, 150.0, 450.0)),
+            ("gpt-6.1-sol", (12.0, 0.6, 15.0, 60.0), (24.0, 1.2, 30.0, 90.0)),
+        ] {
+            let p = price_of(model, &none).unwrap();
+            // Short prompt (prompt = 200k <= 272k): 50k each of input, cache_read, cache_write + 10k output.
+            let short = Used { tier: Tier::Ultrafast, ..used(50_000, 50_000, 50_000, 0, 10_000) };
+            let expected_short = (50_000.0 * (short_rates.0 + short_rates.1 + short_rates.2) + 10_000.0 * short_rates.3) / 1e6;
+            let got_short = cost(&p, &short).unwrap();
+            assert!(near(got_short, expected_short), "{model} short: {got_short} != {expected_short}");
+            // Long prompt (prompt = 300k > 272k): 100k each of input, cache_read, cache_write + 10k output.
+            let long = Used { tier: Tier::Ultrafast, ..used(100_000, 100_000, 100_000, 0, 10_000) };
+            let expected_long = (100_000.0 * (long_rates.0 + long_rates.1 + long_rates.2) + 10_000.0 * long_rates.3) / 1e6;
+            let got_long = cost(&p, &long).unwrap();
+            assert!(near(got_long, expected_long), "{model} long: {got_long} != {expected_long}");
+        }
+    }
+
+    #[test]
+    fn ultrafast_without_rates_falls_back_to_standard_like_fast_without_fast_rates() {
+        let none = BTreeMap::new();
+        // GPT-6.3 Astra has priority rates but no Ultrafast tier: Ultrafast falls back to Standard
+        // (and long-prompt Standard above 272k), matching how Fast falls back on a model with no
+        // fast/priority rates (like gpt-6-cyber).
+        let astra63 = price_of("gpt-6.3-astra", &none).unwrap();
+        let short_std = cost(&astra63, &used(100_000, 0, 0, 0, 10_000)).unwrap();
+        let short_uf = cost(&astra63, &Used { tier: Tier::Ultrafast, ..used(100_000, 0, 0, 0, 10_000) }).unwrap();
+        assert!(near(short_uf, short_std), "{short_uf} != {short_std}");
+        let long_std = cost(&astra63, &used(300_000, 0, 0, 0, 10_000)).unwrap();
+        let long_uf = cost(&astra63, &Used { tier: Tier::Ultrafast, ..used(300_000, 0, 0, 0, 10_000) }).unwrap();
+        assert!(near(long_uf, long_std), "{long_uf} != {long_std}");
+
+        // Parallel check for Fast on a model with neither priority nor fast multiplier.
+        let cyber = price_of("gpt-6-cyber", &none).unwrap();
+        assert_eq!(cost(&cyber, &Used { tier: Tier::Fast, ..used(100_000, 0, 0, 0, 10_000) }), cost(&cyber, &used(100_000, 0, 0, 0, 10_000)));
+
+        // Short-only ultrafast on a long prompt falls back to long-prompt standard rates.
+        let mut short_only = price_of("gpt-6.2-astra", &none).unwrap();
+        short_only.above.as_mut().unwrap().ultrafast = None;
+        let long_fallback = cost(&short_only, &Used { tier: Tier::Ultrafast, ..used(300_000, 0, 0, 0, 0) }).unwrap();
+        assert!(near(long_fallback, 0.3 * 16.0), "{long_fallback}");
+
+        // A config.toml override can supply Ultrafast rates for a model without bundled ones.
+        let mut mine = BTreeMap::new();
+        let rates = |input: f64, output: f64| Rates { input: Some(input), output: Some(output), ..Default::default() };
+        mine.insert(
+            "gpt-6.3-astra".to_string(),
+            Price {
+                ultrafast: Some(rates(48.0, 240.0)),
+                above: Some(Above { tokens: 272_000, ultrafast: Some(rates(96.0, 360.0)), ..Default::default() }),
+                ..Default::default()
+            },
+        );
+        let custom = price_of("gpt-6.3-astra", &mine).unwrap();
+        assert!(near(cost(&custom, &Used { tier: Tier::Ultrafast, ..used(100_000, 0, 0, 0, 10_000) }).unwrap(), 0.1 * 48.0 + 0.01 * 240.0));
+        assert!(near(cost(&custom, &Used { tier: Tier::Ultrafast, ..used(300_000, 0, 0, 0, 10_000) }).unwrap(), 0.3 * 96.0 + 0.01 * 360.0));
+    }
+
+    #[test]
+    fn tier_codes_round_trip_and_unknown_positive_codes_fall_back_to_fast() {
+        assert_eq!((Tier::Standard.code(), Tier::Fast.code(), Tier::Ultrafast.code()), (0, 1, 2));
+        assert_eq!(Tier::from_code(0), Tier::Standard);
+        assert_eq!(Tier::from_code(1), Tier::Fast);
+        assert_eq!(Tier::from_code(2), Tier::Ultrafast);
+        assert_eq!(Tier::from_code(3), Tier::Fast);
+        assert_eq!(Tier::from_code(-1), Tier::Standard);
+        assert_eq!(Tier::from_name("ultrafast"), Some(Tier::Ultrafast));
+        assert_eq!(Tier::from_name("fast"), Some(Tier::Fast));
+        assert_eq!(Tier::from_name("standard"), Some(Tier::Standard));
+        assert_eq!(Tier::from_name("future"), None);
     }
 
     #[test]
