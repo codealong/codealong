@@ -125,4 +125,42 @@ mod tests {
         p.readers.push(digest(b"d"));
         assert!(!p.permits("b", "d"));
     }
+
+    #[test]
+    fn a_relayed_board_hashes_as_its_source_signed_it() {
+        // A reader checks a relayed board against the hash its source signed, once the board has
+        // come through JSON. Without serde_json's `float_roundtrip` (Cargo.toml) a decimal can read
+        // back as another number, 11 × 1.1 = 12.100000000000001 as 12.1, and the copy hashes as
+        // another board. This can't fail in CI by itself: CI tests the whole workspace, where
+        // codealong-unify asks for the feature whatever this crate does. The test after it holds
+        // the feature where it matters, in this crate built by itself, as the phone builds it.
+        let percent = 11.0_f64 * 1.1;
+        let usage: Vec<crate::model::Usage> = serde_json::from_value(serde_json::json!([{
+            "account": "work", "harness": "claude", "needsSignIn": false, "loading": false,
+            "meters": [{ "key": "week", "label": "Week", "window": "7d", "percent": percent, "severity": "normal" }],
+        }]))
+        .expect("a usage reading");
+        let signed = board_hash(&[], &[], &usage);
+        let proof = Checkpoint::sign(&SecretKey::generate(), vec![], 1, signed.clone());
+        let sent = serde_json::to_string(&Exchange::Board { proof, lanes: vec![], prs: vec![], usage }).expect("a board writes");
+        assert!(sent.contains("12.100000000000001"), "{sent}");
+        let Exchange::Board { lanes, prs, usage, .. } = serde_json::from_str(&sent).expect("a relayed board reads") else { panic!("not a board: {sent}") };
+        assert_eq!(board_hash(&lanes, &prs, &usage), signed);
+    }
+
+    #[test]
+    fn this_crate_built_by_itself_gets_serde_json_s_float_roundtrip() {
+        // What cargo turns on of serde_json for this crate alone and what it ships (no dev
+        // dependencies), for the phone, which builds it so. Asked at run time, of the checkout the
+        // test runs in: `cargo tree` builds nothing, and answers for a target that isn't installed.
+        let dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo runs a test with CARGO_MANIFEST_DIR set");
+        let args = ["tree", "--locked", "--package", "codealong-peer", "--target", "aarch64-apple-ios", "--edges", "normal,features", "--invert", "serde_json", "--prefix", "none"];
+        let out = std::process::Command::new(env!("CARGO")).current_dir(dir).args(args).output().expect("run cargo tree");
+        assert!(out.status.success(), "cargo tree failed: {}", String::from_utf8_lossy(&out.stderr));
+        let listing = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            listing.lines().any(|line| line.starts_with("serde_json feature \"float_roundtrip\"")),
+            "codealong-peer built by itself gets serde_json without float_roundtrip, so a relayed board's decimals can read back as other numbers (a_relayed_board_hashes_as_its_source_signed_it):\n{listing}"
+        );
+    }
 }
