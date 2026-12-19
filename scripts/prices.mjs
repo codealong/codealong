@@ -28,7 +28,7 @@ const ALIASES = { 'codex-auto-review': 'gpt-5.6-luna' };
 /** Dollars per token as dollars per million, without float noise. */
 const perMillion = (v) => (typeof v === 'number' ? Math.round(v * 1e6 * 1e6) / 1e6 : undefined);
 
-/** The fields of one price, from LiteLLM's names with `suffix` (`_above_272k_tokens`, `_priority`). */
+/** The fields of one price, from LiteLLM's names with `suffix` (`_above_272k_tokens`, `_priority`, `_ultrafast`). */
 function price(m, suffix = '') {
   const p = {
     input: perMillion(m[`input_cost_per_token${suffix}`]),
@@ -40,7 +40,7 @@ function price(m, suffix = '') {
   return Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined));
 }
 
-/** One model's entry: its prices, the prompt size above which they change, priority and fast. */
+/** One model's entry: its prices, the prompt size above which they change, priority, ultrafast and fast. */
 export function entry(name, m) {
   const out = price(m);
   if (out.input === undefined || out.output === undefined || (out.input === 0 && out.output === 0)) return null;
@@ -53,11 +53,14 @@ export function entry(name, m) {
     .sort((a, b) => a - b);
   if (tiers.length) {
     out.above = { tokens: tiers[0] * 1000, ...price(m, `_above_${tiers[0]}k_tokens`) };
-    // A long prompt in fast mode (OpenAI's priority tier) has prices of its own.
+    // A long prompt in fast mode (OpenAI's priority tier) or Ultrafast has prices of its own.
     const fast = price(m, `_above_${tiers[0]}k_tokens_priority`);
     if (fast.input !== undefined) out.above.priority = fast;
+    const ultrafast = price(m, `_above_${tiers[0]}k_tokens_ultrafast`);
+    if (ultrafast.input !== undefined) out.above.ultrafast = ultrafast;
   }
   if (typeof m.input_cost_per_token_priority === 'number') out.priority = price(m, '_priority');
+  if (typeof m.input_cost_per_token_ultrafast === 'number') out.ultrafast = price(m, '_ultrafast');
   // Its context window, what a session's context meter fills.
   if (typeof m.max_input_tokens === 'number') out.context = m.max_input_tokens;
   const fast = m.provider_specific_entry?.fast ?? FAST[name];

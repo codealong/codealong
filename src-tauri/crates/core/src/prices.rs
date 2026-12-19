@@ -9,8 +9,8 @@
 //! How a call is priced (Anthropic's pricing and LiteLLM's fields): cache writes kept for an
 //! hour cost more than five-minute ones; a prompt over a model's threshold (`above`, Claude
 //! Haiku 5.5's 100,000 tokens, OpenAI's 272,000) moves the whole call to the higher prices;
-//! Claude's fast mode is a multiple of every price (`fast`), OpenAI's priority tier prices of
-//! its own (`priority`); a web search is a price per search.
+//! Claude's fast mode is a multiple of every price (`fast`), OpenAI's priority and Ultrafast tiers
+//! prices of their own (`priority`, `ultrafast`); a web search is a price per search.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -48,6 +48,9 @@ pub struct Above {
     /// What they cost then in OpenAI's priority tier.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<Rates>,
+    /// What they cost then in OpenAI's Ultrafast tier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ultrafast: Option<Rates>,
 }
 
 /// A model's prices: `prices.json`'s entry, or `[prices."<model>"]` in config.toml.
@@ -64,6 +67,9 @@ pub struct Price {
     /// OpenAI's priority tier, which Codex's fast mode runs on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<Rates>,
+    /// OpenAI's Ultrafast tier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ultrafast: Option<Rates>,
     /// Claude's fast mode: every price times this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fast: Option<f64>,
@@ -167,7 +173,12 @@ fn over(base: Price, mine: &Price) -> Price {
         (b, m) => m.cloned().or(b),
     };
     let above = match (base.above, &mine.above) {
-        (Some(b), Some(m)) if b.tokens == m.tokens => Some(Above { tokens: m.tokens, rates: rates(&b.rates, &m.rates), priority: table(b.priority, m.priority.as_ref()) }),
+        (Some(b), Some(m)) if b.tokens == m.tokens => Some(Above {
+            tokens: m.tokens,
+            rates: rates(&b.rates, &m.rates),
+            priority: table(b.priority, m.priority.as_ref()),
+            ultrafast: table(b.ultrafast, m.ultrafast.as_ref()),
+        }),
         (b, m) => m.clone().or(b),
     };
     Price {
@@ -175,6 +186,7 @@ fn over(base: Price, mine: &Price) -> Price {
         search: mine.search.or(base.search),
         above,
         priority: table(base.priority, mine.priority.as_ref()),
+        ultrafast: table(base.ultrafast, mine.ultrafast.as_ref()),
         fast: mine.fast.or(base.fast),
         context: mine.context.or(base.context),
     }
@@ -251,6 +263,15 @@ mod tests {
         for m in ["claude-opus-5-5", "claude-fable-5-1", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6-astra", "gpt-6.2-astra", "gpt-6.3-astra", "gemini-4-neon", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash"] {
             assert!(bundled().contains_key(m), "{m} isn't in prices.json");
         }
+        // OpenAI's Ultrafast tier: listed on these four models, short and long, and not on GPT-6.3 Astra.
+        for m in ["gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"] {
+            let p = &bundled()[m];
+            assert!(p.ultrafast.is_some(), "{m} should have ultrafast rates");
+            assert!(p.above.as_ref().and_then(|a| a.ultrafast.as_ref()).is_some(), "{m} should have long-prompt ultrafast rates");
+        }
+        let astra63 = &bundled()["gpt-6.3-astra"];
+        assert_eq!(astra63.ultrafast, None);
+        assert_eq!(astra63.above.as_ref().and_then(|a| a.ultrafast.as_ref()), None);
     }
 
     #[test]
@@ -382,18 +403,20 @@ mod tests {
         let listed = price_of("gpt-6.2-sol", &BTreeMap::new()).unwrap();
         let input = |v: f64| Rates { input: Some(v), ..Default::default() };
         let mut mine = BTreeMap::new();
-        let above = Above { tokens: 272_000, rates: input(5.0), priority: Some(input(9.0)) };
-        mine.insert("openai/gpt-6.2-sol".to_string(), Price { priority: Some(input(5.0)), above: Some(above), ..Default::default() });
+        let above = Above { tokens: 272_000, rates: input(5.0), priority: Some(input(9.0)), ultrafast: Some(input(14.0)) };
+        mine.insert("openai/gpt-6.2-sol".to_string(), Price { priority: Some(input(5.0)), ultrafast: Some(input(7.0)), above: Some(above), ..Default::default() });
         let p = price_of("openai/gpt-6.2-sol", &mine).unwrap();
-        let (priority, long) = (p.priority.unwrap(), p.above.unwrap());
+        let (priority, ultrafast, long) = (p.priority.unwrap(), p.ultrafast.unwrap(), p.above.unwrap());
         assert_eq!((priority.input, priority.output), (Some(5.0), listed.priority.unwrap().output));
+        assert_eq!((ultrafast.input, ultrafast.output), (Some(7.0), listed.ultrafast.unwrap().output));
         let listed_long = listed.above.unwrap();
         assert_eq!((long.rates.input, long.rates.output), (Some(5.0), listed_long.rates.output));
         assert_eq!((long.priority.as_ref().unwrap().input, long.priority.as_ref().unwrap().output), (Some(9.0), listed_long.priority.unwrap().output));
+        assert_eq!((long.ultrafast.as_ref().unwrap().input, long.ultrafast.as_ref().unwrap().output), (Some(14.0), listed_long.ultrafast.unwrap().output));
         // Another tier is config.toml's alone.
-        mine.insert("openai/gpt-6.2-sol".to_string(), Price { above: Some(Above { tokens: 128_000, rates: input(5.0), priority: None }), ..Default::default() });
+        mine.insert("openai/gpt-6.2-sol".to_string(), Price { above: Some(Above { tokens: 128_000, rates: input(5.0), priority: None, ultrafast: None }), ..Default::default() });
         let long = price_of("openai/gpt-6.2-sol", &mine).unwrap().above.unwrap();
-        assert_eq!((long.tokens, long.rates.output, long.priority), (128_000, None, None));
+        assert_eq!((long.tokens, long.rates.output, long.priority, long.ultrafast), (128_000, None, None, None));
     }
 
     #[test]
