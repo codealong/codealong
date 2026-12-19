@@ -58,7 +58,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::config::AccountCfg;
-use crate::harness::{Applied, Look, NewLines};
+use crate::harness::{Adapter as _, Applied, Look, NewLines};
 use crate::model::{Harness, OriginHow, Session, SessionOrigin, Usage};
 use crate::procs;
 use crate::transcript::{Item, Page};
@@ -154,10 +154,6 @@ impl crate::harness::BackgroundJobs for ClaudeCode {
 }
 
 impl crate::harness::Adapter for ClaudeCode {
-    fn harness(&self) -> crate::model::Harness {
-        crate::model::Harness::Claude
-    }
-
     fn approval_phrase(&self) -> &'static str {
         "is waiting for approval"
     }
@@ -1146,49 +1142,6 @@ impl crate::harness::Adapter for ClaudeCode {
         wakeups::next_wakeup(&self.records(ctx.account, s), since, now)
     }
 
-    /// What its running sessions scheduled inside their processes (wakeups.rs `upcoming`): a
-    /// session that isn't running holds nothing, as nothing else fires them.
-    fn own_schedules(&self, account: &crate::config::AccountCfg, sessions: &[&crate::model::Session], now: i64) -> Vec<crate::schedules::harnesses::Kept> {
-        use crate::schedules::harnesses::{named_by, Kept};
-        let live = sessions.iter().filter(|s| s.live && s.pid.is_some());
-        live.flat_map(|s| {
-            // A process resumed after a recurring job's week doesn't have it.
-            let since = s.pid.and_then(crate::procs::proc_start_ms).unwrap_or(0);
-            wakeups::upcoming(&s.key, &self.records(account, s), since, now).into_iter().map(move |w| {
-                let id = w.job.clone().unwrap_or_else(|| "loop".into());
-                let when_words = match (&w.cron, w.recurring) {
-                    (Some(cron), true) => crate::schedules::rule::parse(&format!("cron {cron}")).map(|r| crate::schedules::rule::words(&r)).unwrap_or_else(|_| format!("cron {cron}")),
-                    (Some(_), false) => "Once".to_string(),
-                    (None, _) => "Its loop's next tick".to_string(),
-                };
-                let lasts = match (w.job.is_some(), w.durable, w.recurring) {
-                    (false, _, _) => "Only while its session's process runs: closing it loses the tick.",
-                    (true, true, _) => "Saved in its project: it fires while a Claude Code process runs there.",
-                    (true, false, true) => "Only while its session's process runs, for a week from when it was made.",
-                    (true, false, false) => "Only while its session's process runs: closing it loses the job.",
-                };
-                Kept {
-                    key: format!("{}:{id}", s.key),
-                    harness: crate::model::Harness::Claude,
-                    account: account.name.clone(),
-                    id,
-                    kind: if w.job.is_some() { "Cron job".into() } else { "Loop".into() },
-                    name: Some(named_by(&w.prompt)).filter(|n| !n.is_empty()).unwrap_or_else(|| s.title.clone()),
-                    prompt: w.prompt,
-                    when_words,
-                    next_at: Some(w.next),
-                    paused: false,
-                    session: Some(s.key.clone()),
-                    folders: Vec::new(),
-                    link: None,
-                    lasts: lasts.into(),
-                    problem: None,
-                }
-            })
-        })
-        .collect()
-    }
-
     /// A Code session the Claude app starts without a folder runs in a scratch workspace it
     /// makes for it.
     fn chats(&self) -> Option<(PathBuf, &'static str)> {
@@ -1508,6 +1461,82 @@ impl crate::harness::Adapter for ClaudeCode {
         Box::new(Reader::default())
     }
 }
+
+impl crate::harness::Base for ClaudeCode {
+    fn harness(&self) -> crate::model::Harness {
+        crate::model::Harness::Claude
+    }
+}
+
+impl crate::harness::Conversation for ClaudeCode {}
+impl crate::harness::Approvals for ClaudeCode {}
+impl crate::harness::Sending for ClaudeCode {}
+impl crate::harness::Resuming for ClaudeCode {}
+impl crate::harness::Switching for ClaudeCode {}
+impl crate::harness::Stopping for ClaudeCode {}
+impl crate::harness::Processes for ClaudeCode {}
+impl crate::harness::Permissions for ClaudeCode {}
+impl crate::harness::Forks for ClaudeCode {}
+impl crate::harness::Sides for ClaudeCode {}
+impl crate::harness::Renaming for ClaudeCode {}
+impl crate::harness::Archiving for ClaudeCode {}
+
+impl crate::harness::Schedules for ClaudeCode {
+    /// What its running sessions scheduled inside their processes (wakeups.rs `upcoming`): a
+    /// session that isn't running holds nothing, as nothing else fires them.
+    fn own_schedules(&self, account: &crate::config::AccountCfg, sessions: &[&crate::model::Session], now: i64) -> Vec<crate::schedules::harnesses::Kept> {
+        use crate::schedules::harnesses::{named_by, Kept};
+        let live = sessions.iter().filter(|s| s.live && s.pid.is_some());
+        live.flat_map(|s| {
+            // A process resumed after a recurring job's week doesn't have it.
+            let since = s.pid.and_then(crate::procs::proc_start_ms).unwrap_or(0);
+            wakeups::upcoming(&s.key, &self.records(account, s), since, now).into_iter().map(move |w| {
+                let id = w.job.clone().unwrap_or_else(|| "loop".into());
+                let when_words = match (&w.cron, w.recurring) {
+                    (Some(cron), true) => crate::schedules::rule::parse(&format!("cron {cron}")).map(|r| crate::schedules::rule::words(&r)).unwrap_or_else(|_| format!("cron {cron}")),
+                    (Some(_), false) => "Once".to_string(),
+                    (None, _) => "Its loop's next tick".to_string(),
+                };
+                let lasts = match (w.job.is_some(), w.durable, w.recurring) {
+                    (false, _, _) => "Only while its session's process runs: closing it loses the tick.",
+                    (true, true, _) => "Saved in its project: it fires while a Claude Code process runs there.",
+                    (true, false, true) => "Only while its session's process runs, for a week from when it was made.",
+                    (true, false, false) => "Only while its session's process runs: closing it loses the job.",
+                };
+                Kept {
+                    key: format!("{}:{id}", s.key),
+                    harness: crate::model::Harness::Claude,
+                    account: account.name.clone(),
+                    id,
+                    kind: if w.job.is_some() { "Cron job".into() } else { "Loop".into() },
+                    name: Some(named_by(&w.prompt)).filter(|n| !n.is_empty()).unwrap_or_else(|| s.title.clone()),
+                    prompt: w.prompt,
+                    when_words,
+                    next_at: Some(w.next),
+                    paused: false,
+                    session: Some(s.key.clone()),
+                    folders: Vec::new(),
+                    link: None,
+                    lasts: lasts.into(),
+                    problem: None,
+                }
+            })
+        })
+        .collect()
+    }
+}
+
+impl crate::harness::Starting for ClaudeCode {}
+impl crate::harness::Models for ClaudeCode {}
+impl crate::harness::Accounts for ClaudeCode {}
+impl crate::harness::Limits for ClaudeCode {}
+impl crate::harness::Training for ClaudeCode {}
+impl crate::harness::Skills for ClaudeCode {}
+impl crate::harness::Installing for ClaudeCode {}
+impl crate::harness::Search for ClaudeCode {}
+impl crate::harness::Ledger for ClaudeCode {}
+impl crate::harness::Links for ClaudeCode {}
+impl crate::harness::Chrome for ClaudeCode {}
 
 /// claude-agent-acp (`.claude/rules/acp.md`).
 impl crate::harness::Acp for ClaudeCode {

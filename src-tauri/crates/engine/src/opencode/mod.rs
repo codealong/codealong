@@ -1302,10 +1302,6 @@ impl crate::harness::Reader for Reader {
 pub struct OpenCode;
 
 impl crate::harness::Adapter for OpenCode {
-    fn harness(&self) -> crate::model::Harness {
-        crate::model::Harness::Opencode
-    }
-
     fn spec(&self) -> &'static crate::detect::Spec {
         const SPEC: crate::detect::Spec = crate::detect::Spec { harness: "opencode", program: Some("opencode"), default_command: Some("opencode"), var: Some(("XDG_DATA_HOME", Some("opencode"))), default_dir: "~/.local/share/opencode", siblings: None };
         &SPEC
@@ -1605,6 +1601,37 @@ impl crate::harness::Adapter for OpenCode {
         Box::new(Reader::new(wake))
     }
 }
+
+impl crate::harness::Base for OpenCode {
+    fn harness(&self) -> crate::model::Harness {
+        crate::model::Harness::Opencode
+    }
+}
+
+impl crate::harness::Conversation for OpenCode {}
+impl crate::harness::Approvals for OpenCode {}
+impl crate::harness::Sending for OpenCode {}
+impl crate::harness::Resuming for OpenCode {}
+impl crate::harness::Switching for OpenCode {}
+impl crate::harness::Stopping for OpenCode {}
+impl crate::harness::Processes for OpenCode {}
+impl crate::harness::Permissions for OpenCode {}
+impl crate::harness::Forks for OpenCode {}
+impl crate::harness::Sides for OpenCode {}
+impl crate::harness::Renaming for OpenCode {}
+impl crate::harness::Archiving for OpenCode {}
+impl crate::harness::Schedules for OpenCode {}
+impl crate::harness::Starting for OpenCode {}
+impl crate::harness::Models for OpenCode {}
+impl crate::harness::Accounts for OpenCode {}
+impl crate::harness::Limits for OpenCode {}
+impl crate::harness::Training for OpenCode {}
+impl crate::harness::Skills for OpenCode {}
+impl crate::harness::Installing for OpenCode {}
+impl crate::harness::Search for OpenCode {}
+impl crate::harness::Ledger for OpenCode {}
+impl crate::harness::Links for OpenCode {}
+impl crate::harness::Chrome for OpenCode {}
 
 /// `opencode acp` (`.claude/rules/opencode.md`).
 impl crate::harness::Acp for OpenCode {

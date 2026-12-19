@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::config::AccountCfg;
-use crate::harness::{Applied, DatabaseMarks, Look, NewLines};
+use crate::harness::{Applied, Base as _, DatabaseMarks, Look, NewLines};
 use crate::model::{Harness, QueuedMessage, Session, Usage};
 use crate::transcript::Page;
 use crate::util::{mtime_ms, parallel_map, parse_rfc3339_ms, read_first_line};
@@ -81,10 +81,6 @@ const SKILL_DEPTH: usize = 6;
 pub struct Codex;
 
 impl crate::harness::Adapter for Codex {
-    fn harness(&self) -> crate::model::Harness {
-        crate::model::Harness::Codex
-    }
-
     fn spec(&self) -> &'static crate::detect::Spec {
         const SPEC: crate::detect::Spec = crate::detect::Spec { harness: "codex", program: Some("codex"), default_command: None, var: Some(("CODEX_HOME", None)), default_dir: "~/.codex", siblings: Some(".codex") };
         &SPEC
@@ -715,18 +711,6 @@ impl crate::harness::Adapter for Codex {
         (action == "codex").then_some(APP_BUNDLE_ID)
     }
 
-    /// The Codex app's automations (automations.rs).
-    fn own_schedules(&self, account: &crate::config::AccountCfg, sessions: &[&Session], _now: i64) -> Vec<crate::schedules::harnesses::Kept> {
-        automations::kept(account, sessions)
-    }
-
-    fn open_link(&self, url: &str) -> anyhow::Result<()> {
-        if !url.starts_with("codex://") {
-            anyhow::bail!("Only Codex app links open here.");
-        }
-        crate::launch::open_codex(url)
-    }
-
     fn search_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String, i64)> {
         let files = rollout_files(&account.home_path(), since, &HashSet::new());
         files.into_iter().filter_map(|(p, m)| thread_id_of(&p).map(|id| (p, Session::key_for(Harness::Codex, &account.name, &id), m))).collect()
@@ -1106,6 +1090,51 @@ impl crate::harness::Adapter for Codex {
         Box::new(Reader::default())
     }
 }
+
+impl crate::harness::Base for Codex {
+    fn harness(&self) -> crate::model::Harness {
+        crate::model::Harness::Codex
+    }
+}
+
+impl crate::harness::Conversation for Codex {}
+impl crate::harness::Approvals for Codex {}
+impl crate::harness::Sending for Codex {}
+impl crate::harness::Resuming for Codex {}
+impl crate::harness::Switching for Codex {}
+impl crate::harness::Stopping for Codex {}
+impl crate::harness::Processes for Codex {}
+impl crate::harness::Permissions for Codex {}
+impl crate::harness::Forks for Codex {}
+impl crate::harness::Sides for Codex {}
+impl crate::harness::Renaming for Codex {}
+impl crate::harness::Archiving for Codex {}
+
+impl crate::harness::Schedules for Codex {
+    /// The Codex app's automations (automations.rs).
+    fn own_schedules(&self, account: &crate::config::AccountCfg, sessions: &[&Session], _now: i64) -> Vec<crate::schedules::harnesses::Kept> {
+        automations::kept(account, sessions)
+    }
+
+    fn open_link(&self, url: &str) -> anyhow::Result<()> {
+        if !url.starts_with("codex://") {
+            anyhow::bail!("Only Codex app links open here.");
+        }
+        crate::launch::open_codex(url)
+    }
+}
+
+impl crate::harness::Starting for Codex {}
+impl crate::harness::Models for Codex {}
+impl crate::harness::Accounts for Codex {}
+impl crate::harness::Limits for Codex {}
+impl crate::harness::Training for Codex {}
+impl crate::harness::Skills for Codex {}
+impl crate::harness::Installing for Codex {}
+impl crate::harness::Search for Codex {}
+impl crate::harness::Ledger for Codex {}
+impl crate::harness::Links for Codex {}
+impl crate::harness::Chrome for Codex {}
 
 /// codex-acp (`.claude/rules/acp.md`).
 impl crate::harness::Acp for Codex {

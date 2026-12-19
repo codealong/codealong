@@ -1,7 +1,7 @@
 //! The schedules the harnesses keep themselves, outside Codealong's, for the Schedules view to list
 //! beside its own, read only: what a Claude Code session scheduled inside its process (a `/loop`'s
 //! next tick, a cron job; claude/wakeups.rs) and the Codex app's automations
-//! (codex/automations.rs). Each harness's adapter says its own (`Adapter::own_schedules`); this
+//! (codex/automations.rs). Each harness's adapter says its own (`harness::Schedules::own_schedules`); this
 //! gathers them over every account that isn't turned off, when a window asks (calls.rs
 //! `harness_schedules`), never as the board is made, since they're read from records and files.
 

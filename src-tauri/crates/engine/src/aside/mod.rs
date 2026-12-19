@@ -259,10 +259,6 @@ fn cli_installed(user_home: &Path) -> bool {
 }
 
 impl crate::harness::Adapter for Aside {
-    fn harness(&self) -> Harness {
-        Harness::Aside
-    }
-
     fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
         Some(account.home_path())
     }
@@ -459,6 +455,37 @@ impl crate::harness::Adapter for Aside {
         Box::new(Reader::new())
     }
 }
+
+impl crate::harness::Base for Aside {
+    fn harness(&self) -> Harness {
+        Harness::Aside
+    }
+}
+
+impl crate::harness::Conversation for Aside {}
+impl crate::harness::Approvals for Aside {}
+impl crate::harness::Sending for Aside {}
+impl crate::harness::Resuming for Aside {}
+impl crate::harness::Switching for Aside {}
+impl crate::harness::Stopping for Aside {}
+impl crate::harness::Processes for Aside {}
+impl crate::harness::Permissions for Aside {}
+impl crate::harness::Forks for Aside {}
+impl crate::harness::Sides for Aside {}
+impl crate::harness::Renaming for Aside {}
+impl crate::harness::Archiving for Aside {}
+impl crate::harness::Schedules for Aside {}
+impl crate::harness::Starting for Aside {}
+impl crate::harness::Models for Aside {}
+impl crate::harness::Accounts for Aside {}
+impl crate::harness::Limits for Aside {}
+impl crate::harness::Training for Aside {}
+impl crate::harness::Skills for Aside {}
+impl crate::harness::Installing for Aside {}
+impl crate::harness::Search for Aside {}
+impl crate::harness::Ledger for Aside {}
+impl crate::harness::Links for Aside {}
+impl crate::harness::Chrome for Aside {}
 
 /// A completed ephemeral CLI session kept in memory briefly after Aside purges it from `state.db`.
 #[derive(Debug, Clone)]
