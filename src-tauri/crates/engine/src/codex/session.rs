@@ -5,7 +5,7 @@ use super::rollout::{format_sleep_duration, SleepCall};
 use super::ThreadInfo;
 use crate::board::{self, StatusFacts, TASK_ENDED_SHOWN_MS};
 use crate::config::AccountCfg;
-use crate::model::{BackgroundTask, ContextUse, Harness, OriginHow, Session, SessionOrigin, Status, Surface};
+use crate::model::{BackgroundTask, ConnectionLost, ContextUse, Harness, OriginHow, Session, SessionOrigin, Status, Surface};
 use crate::util::DAY_MS;
 
 /// A Codex turn with no events for this long is treated as interrupted.
@@ -92,6 +92,8 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
     // Questions its agent asked without waiting on them (codex/aside.rs): it asks you, whether it
     // works on meanwhile or has ended its turn.
     let aside = th.asked_aside.as_ref().filter(|_| cut_off.is_none()).map(|a| board::asks_you(&a.questions[0].question));
+    let failed = th.api_error.as_ref().filter(|_| !th.turn_open && cut_off.is_none());
+    let connection_lost = failed.filter(|f| f.no_connection).map(|f| ConnectionLost { at: f.error.at, continues: false });
     let facts = if let Some(at) = cut_off {
         StatusFacts { unseen: at > seen_at, error: true, ..Default::default() }
     } else {
@@ -99,12 +101,12 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
             needs: asked.is_some() || th.pending_approval.is_some() || aside.is_some() || unanswered.is_some(),
             working: th.turn_open && fresh,
             unseen: th.last_complete_at.map(|t| t > seen_at).unwrap_or(false),
-            error: th.last_error.is_some(),
+            // A lost connection reads as a finished turn, as Claude Code's does: it says so beside it.
+            error: th.last_error.is_some() && connection_lost.is_none(),
             ..Default::default()
         }
     };
     let status = board::resolve_status(facts);
-    let api_error = th.api_error.clone().filter(|_| !th.turn_open && cut_off.is_none());
     // A thread Codex hasn't named (21 of the 83 Codealong made here, 2026-10-19) goes by its first
     // prompt, as the app shows one and as a Claude Code session without a title goes. Its latest
     // was often a message Codealong sent it.
@@ -171,7 +173,8 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
             effort: th.effort.clone(),
             mode: th.mode.clone(),
             context: th.context.map(|(used, window)| ContextUse { used, window: window.or_else(|| th.model.as_deref().and_then(crate::prices::context_window)) }),
-            api_error,
+            connection_lost,
+            api_error: failed.map(|f| f.error.clone()),
             cut_off,
             turn_open: th.turn_open && cut_off.is_none(),
             turn_started_at: th.turn_started_at,
@@ -191,6 +194,7 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
 mod tests {
     use super::*;
     use crate::board::session_headline;
+    use crate::codex::rollout::FailedRequest;
     use crate::codex::{Aside, LeftRunning, PendingCall, SleepCall, Terminals};
     use crate::model::Need;
 
@@ -402,7 +406,7 @@ mod tests {
             first_prompt: Some("Update Codealong".into()),
             last_agent_message: Some("Earlier reply".into()),
             last_error: Some("stream disconnected before completion: Transport error".into()),
-            api_error: Some(api.clone()),
+            api_error: Some(FailedRequest { error: api.clone(), no_connection: false }),
             ..Default::default()
         };
         let unseen = codex_session(&a, &th, None, Some(42), Some(true), false, NOW - 2_000, NOW, None).unwrap();
@@ -421,6 +425,14 @@ mod tests {
         let with_aside = ThreadInfo { asked_aside: Some(Aside { id: "call_1".into(), at: NOW - 1_500, questions: vec![question] }), ..th.clone() };
         let aside_s = codex_session(&a, &with_aside, None, Some(42), Some(true), false, NOW, NOW, None).unwrap();
         assert_eq!((aside_s.status, aside_s.api_error.as_ref()), (Status::Needs, Some(&api)));
+        // One for want of a connection reads as a finished turn that says so, for reconnect.rs to
+        // carry on (which of them it does, engine/sessions.rs `with_connections` says).
+        let lost = ThreadInfo { api_error: Some(FailedRequest { error: api.clone(), no_connection: true }), ..th.clone() };
+        let lost_s = codex_session(&a, &lost, None, Some(42), Some(true), false, NOW - 2_000, NOW, None).unwrap();
+        assert_eq!((lost_s.status, lost_s.connection_lost, lost_s.api_error.as_ref()), (Status::Unread, Some(ConnectionLost { at: NOW - 1_000, continues: false }), Some(&api)));
+        assert_eq!((unseen.connection_lost, seen.connection_lost), (None, None));
+        let again = ThreadInfo { turn_open: true, turn_started_at: Some(NOW - 500), ..lost };
+        assert_eq!(codex_session(&a, &again, None, Some(42), Some(true), false, NOW, NOW, None).unwrap().connection_lost, None, "a turn is under way again");
         // While a turn is still open (running or stale past 15m), api_error is not surfaced.
         let running = ThreadInfo { turn_open: true, turn_started_at: Some(NOW - 500), ..th.clone() };
         assert!(codex_session(&a, &running, None, Some(42), Some(true), false, NOW, NOW, None).unwrap().api_error.is_none());

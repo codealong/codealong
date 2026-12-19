@@ -680,8 +680,12 @@ mod tests {
         elsewhere.lanes[0].device = Some(DeviceTag { name: "Studio".into(), short: "st".into(), color: "blue".into(), online: true, last_seen: None });
         assert!(c.due(&elsewhere, NOW, true).is_empty());
         // A harness that doesn't say where its API is isn't carried on.
-        let codex = Session { harness: crate::model::Harness::Codex, ..lost("codex:codex:c", NOW) };
-        assert!(c.due(&board(vec![codex]), NOW, true).is_empty());
+        let cursor = Session { harness: crate::model::Harness::Cursor, ..lost("cursor:cursor:c", NOW) };
+        assert!(c.due(&board(vec![cursor]), NOW, true).is_empty());
+        // One Codealong runs on Codex is, though nothing of its own runs between turns.
+        let codex = Session { harness: crate::model::Harness::Codex, hosted: true, live: false, ..lost("codex:codex:c", NOW) };
+        let due = c.due(&board(vec![codex]), NOW, true);
+        assert_eq!(due.jobs.iter().map(|j| (j.session.as_str(), j.address)).collect::<Vec<_>>(), [("codex:codex:c", Some("chatgpt.com:443"))]);
         // Answered once it's done waiting on you.
         assert_eq!(keys(&c.due(&board(vec![lost(A, NOW)]), NOW, true)), [A]);
     }
@@ -906,6 +910,7 @@ mod tests {
     #[ignore]
     fn reaches_the_api() {
         assert!(reachable("api.anthropic.com:443"));
+        assert!(reachable("chatgpt.com:443"));
         assert!(!reachable("no-such-host.invalid:443"));
     }
 

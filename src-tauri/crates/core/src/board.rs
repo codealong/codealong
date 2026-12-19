@@ -38,6 +38,14 @@ pub fn went_on_by_itself(s: &Session, alive: bool, since: i64) -> bool {
     alive && (s.status == Status::Working || s.stalled_since.is_some()) && s.status_since.unwrap_or(0).max(s.last_activity) > since
 }
 
+/// Whether a hosted turn's error is the lost connection its harness recorded, by its words. That
+/// one reads as a finished turn that says so beside it, as it does in a session of a terminal,
+/// rather than as an error for you or the session it helps: Codealong carries it on
+/// (reconnect.rs).
+fn says_lost_connection(s: &Session, error: &str) -> bool {
+    s.connection_lost.is_some() && s.api_error.as_ref().is_some_and(|a| error.contains(a.said.as_str()))
+}
+
 /// Lays a hosted ACP worker's live state (`acp.rs::overlay`) onto its session's status.
 pub fn apply_hosted_status(s: &mut Session, h: HostedStatus<'_>) {
     // Clear a harness-inferred `s.cut_off` (e.g. open Codex rollout) only for a turn started at or
@@ -71,7 +79,7 @@ pub fn apply_hosted_status(s: &mut Session, h: HostedStatus<'_>) {
         s.asks = false;
     } else if went_on_by_itself(s, h.alive, h.since) {
         // Turn taken by the agent itself after Codealong's last turn ended; keep its status.
-    } else if let Some(e) = h.error {
+    } else if let Some(e) = h.error.filter(|e| !says_lost_connection(s, e)) {
         s.status = Status::Error;
         s.excerpt = Some(e.to_string());
     } else if (matches!(s.status, Status::Stopped | Status::Working | Status::Needs)
@@ -132,5 +140,23 @@ mod tests {
         );
         assert_eq!(h.status, Status::Error);
         assert_eq!(h.excerpt.as_deref(), Some("Its agent stopped."));
+    }
+
+    /// A turn a lost connection ended, which its harness recorded and its adapter reports too, is
+    /// told of once and left to be carried on; any other error of the adapter's still shows.
+    #[test]
+    fn a_hosted_turn_a_lost_connection_ended_reads_as_finished() {
+        let ended = |error: &'static str| {
+            let mut s = crate::fixtures::session("h");
+            s.status = Status::Unread;
+            s.connection_lost = Some(crate::model::ConnectionLost { at: 500, continues: false });
+            s.api_error = Some(crate::model::ApiError { at: 500, said: "workspace routing discovery failed".into() });
+            let h = HostedStatus { permission: None, asks_aside: false, running: false, since: 510, tool: None, cut_off_at: None, not_cut_off_at: None, cut_off_prompt_ms: 0, alive: true, error: Some(error), seen_at: 400 };
+            apply_hosted_status(&mut s, h);
+            s.status
+        };
+        assert_eq!(ended("workspace routing discovery failed"), Status::Unread);
+        assert_eq!(ended("Internal error: workspace routing discovery failed"), Status::Unread);
+        assert_eq!(ended("Its agent stopped."), Status::Error);
     }
 }
