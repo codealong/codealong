@@ -67,7 +67,9 @@ pub fn aside_session(account: &AccountCfg, row: &SessionRow, daemon_alive: bool,
     let queued_at = (!queued.is_empty()).then_some(row.updated_at);
     Some(board::finalize_session(
         Session {
-            surface: if row.trigger_source.as_deref() == Some("cli") { Surface::Cli } else { Surface::App },
+            // Aside runs every session in its browser, one its command line started too: none is in
+            // a terminal to answer, resume or close.
+            surface: Surface::App,
             live: running || row.suspension.is_some(),
             cwd: row.cwd.clone(),
             reply_tail: row.last_text_tail.clone(),
@@ -127,6 +129,9 @@ mod tests {
         // Unread when finished and unseen in both Codealong and Aside.
         let unread = aside_session(&a, &base, true, 0, NOW).unwrap();
         assert_eq!((unread.status, unread.open_target.as_str()), (Status::Unread, "s|aside:aside:B8pSr9eKgXpPL3Z4|aside"));
+        // One Aside's command line started runs in Aside all the same, not in a terminal.
+        let from_cli = aside_session(&a, &SessionRow { trigger_source: Some("cli".into()), ..base.clone() }, true, 0, NOW).unwrap();
+        assert_eq!((from_cli.surface, from_cli.terminal.as_deref()), (Surface::App, None));
         // Read in Aside (`read_at >= updated_at`) or seen in Codealong → Idle.
         assert_eq!(aside_session(&a, &SessionRow { read_at: Some(NOW - 5_000), ..base.clone() }, true, 0, NOW).unwrap().status, Status::Idle);
         assert_eq!(aside_session(&a, &base, true, NOW - 5_000, NOW).unwrap().status, Status::Idle);

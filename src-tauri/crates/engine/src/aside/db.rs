@@ -247,6 +247,27 @@ pub fn read_turns(home: &Path, id: &str) -> Vec<TurnRow> {
     rows.flatten().collect()
 }
 
+/// What started a session, from its row's `trigger`: `sidepanel`, `cli`.
+fn trigger_source_of(trigger: &str) -> Option<String> {
+    serde_json::from_str::<Value>(trigger).ok()?.get("source")?.as_str().map(String::from)
+}
+
+/// Which of `ids` Aside's command line started.
+pub fn started_by_cli(home: &Path, ids: &[&str]) -> HashSet<String> {
+    let Some(db) = crate::harness::open_database(&home.join("state.db")) else { return HashSet::new() };
+    started_by_cli_in(&db, ids)
+}
+
+fn started_by_cli_in(db: &Connection, ids: &[&str]) -> HashSet<String> {
+    ids.iter()
+        .filter(|id| {
+            let trigger = db.query_row("SELECT trigger FROM sessions WHERE id = ?1", [id], |r| r.get::<_, Option<String>>(0));
+            trigger.ok().flatten().as_deref().and_then(trigger_source_of).as_deref() == Some("cli")
+        })
+        .map(|id| id.to_string())
+        .collect()
+}
+
 /// Whether `state.db` has any rows in `sessions` (for `Adapter::folder_use`).
 pub fn has_sessions(home: &Path) -> bool {
     let Some(db) = crate::harness::open_database(&home.join("state.db")) else { return false };
@@ -324,10 +345,7 @@ fn decode_session(r: &rusqlite::Row) -> rusqlite::Result<SessionRow> {
     let workspace_path: Option<String> = r.get(22)?;
 
     let cwd = workspace_path.as_deref().map(str::trim).filter(|p| !p.is_empty()).unwrap_or(raw_cwd.trim()).to_string();
-    let trigger_source = trigger_raw
-        .as_deref()
-        .and_then(|t| serde_json::from_str::<Value>(t).ok())
-        .and_then(|v| v.get("source").and_then(Value::as_str).map(String::from));
+    let trigger_source = trigger_raw.as_deref().and_then(trigger_source_of);
     let (provider, model, effort) = parse_model(model_raw.as_deref());
     let context = parse_context(ctx_raw.as_deref());
     let browser = browser_raw.as_deref().and_then(parse_browser_binding).map(|mut b| {
@@ -655,6 +673,11 @@ mod tests {
         assert_eq!(s.updated_at, 1_796_086_611_000);
         assert_eq!(s.first_prompt.as_deref(), Some("Check staging login"));
         assert_eq!(s.last_text.as_deref(), Some("Reached sign-in page."));
+
+        // Only one the command line started is said to be, not one from the side panel, nor one
+        // that's gone or says nothing of what started it.
+        db.execute("INSERT INTO sessions (id, trigger) VALUES ('s2', '{\"type\":\"user\",\"source\":\"cli\"}'), ('s3', NULL)", []).unwrap();
+        assert_eq!(started_by_cli_in(&db, &["s1", "s2", "s3", "gone"]), HashSet::from(["s2".to_string()]));
     }
 
     #[test]

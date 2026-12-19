@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use crate::config::AccountCfg;
-use crate::model::{Harness, Helper, OriginHow, Session, SessionOrigin, Status, Surface};
+use crate::model::{Harness, Helper, OriginHow, Session, SessionOrigin, Status};
 use crate::procs;
 use crate::state::SeenState;
 
@@ -235,6 +235,7 @@ fn prompt_matches(call_opening: &str, session_prompt: &str) -> bool {
 
 /// Pure matcher that maps unlinked Aside session keys to the calling session key that started
 /// them, combining cached links, live `aside` CLI/MCP processes, and transcript ID references.
+/// `from_cli` has the keys of the live ones Aside's command line started.
 pub fn match_parents(
     sessions: &[Session],
     account_ids: &HashMap<String, u64>,
@@ -242,6 +243,7 @@ pub fn match_parents(
     live_calls: &[(CliCall, String)],
     transcript_links: &HashMap<String, Vec<String>>,
     cached: &HashMap<String, String>,
+    from_cli: &HashSet<String>,
 ) -> HashMap<String, String> {
     let on_board: HashSet<&str> = sessions.iter().map(|s| s.key.as_str()).collect();
     let mut by_aside_id: HashMap<&str, &str> = HashMap::new();
@@ -297,7 +299,7 @@ pub fn match_parents(
         if s.live || s.status == Status::Working {
             let candidates: HashSet<&str> = live_calls
                 .iter()
-                .filter(|(c, p)| p != &s.key && on_board.contains(p.as_str()) && acct_matches(c) && (c.is_mcp || s.surface == Surface::Cli))
+                .filter(|(c, p)| p != &s.key && on_board.contains(p.as_str()) && acct_matches(c) && (c.is_mcp || from_cli.contains(&s.key)))
                 .map(|(_, p)| p.as_str())
                 .collect();
             if candidates.len() == 1 {
@@ -314,6 +316,23 @@ fn default_account_id() -> Option<u64> {
     let text = std::fs::read_to_string(crate::util::home().join(".aside/accounts.json")).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     v.get("currentAccountId").and_then(serde_json::Value::as_u64)
+}
+
+/// The unlinked Aside sessions at work now that its command line started, by key.
+fn live_from_cli(sessions: &[Session], accounts: &[AccountCfg], known: &HashMap<String, String>) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for a in accounts.iter().filter(|a| a.harness == "aside") {
+        let ids: Vec<&str> = sessions
+            .iter()
+            .filter(|s| s.harness == Harness::Aside && s.account == a.name && (s.live || s.status == Status::Working))
+            .filter(|s| s.origin.is_none() && s.helper.is_none() && !known.contains_key(&s.key))
+            .map(|s| s.id.as_str())
+            .collect();
+        if !ids.is_empty() {
+            out.extend(db::started_by_cli(&a.home_path(), &ids).iter().map(|id| Session::key_for(Harness::Aside, &a.name, id)));
+        }
+    }
+    out
 }
 
 /// Links Aside sessions started by other coding agents as their `Helper`s, updating `cache` so
@@ -358,7 +377,9 @@ pub fn link(
         .collect();
     let default_acct = if has_unlinked { default_account_id().or(Some(0)) } else { None };
 
-    let matched = match_parents(sessions, &account_ids, default_acct, &live_calls, transcript_links, &known);
+    // Asked of Aside's database only while a command of its runs that may have started one.
+    let from_cli: HashSet<String> = if live_calls.iter().any(|(c, _)| !c.is_mcp) { live_from_cli(sessions, accounts, &known) } else { HashSet::new() };
+    let matched = match_parents(sessions, &account_ids, default_acct, &live_calls, transcript_links, &known, &from_cli);
     let on_board: HashSet<String> = sessions.iter().filter(|s| s.harness == Harness::Aside).map(|s| s.key.clone()).collect();
     known.retain(|k, _| on_board.contains(k));
     known.extend(matched.iter().map(|(k, v)| (k.clone(), v.clone())));
@@ -425,18 +446,15 @@ mod tests {
         let a_exec = Session {
             status: Status::Working,
             live: true,
-            surface: Surface::Cli,
             first_prompt: Some("Read-only check, change nothing.".into()),
             ..Session::new(Harness::Aside, "aside", "APQy72rC5np0Dye5")
         };
         let a_tx = Session {
             status: Status::Idle,
-            surface: Surface::Cli,
             ..Session::new(Harness::Aside, "aside-personal", "rtDeLRrat9OAW0sr")
         };
         let a_side = Session {
             status: Status::Idle,
-            surface: Surface::App,
             first_prompt: Some("Unrelated browser chat".into()),
             ..Session::new(Harness::Aside, "aside", "B8pSr9eKgXpPL3Z4")
         };
@@ -448,9 +466,17 @@ mod tests {
         )];
         let transcript_links = HashMap::from([(boss.key.clone(), vec!["rtDeLRrat9OAW0sr".into()])]);
 
-        let matched = match_parents(&sessions, &account_ids, Some(0), &live_calls, &transcript_links, &HashMap::new());
+        let matched = match_parents(&sessions, &account_ids, Some(0), &live_calls, &transcript_links, &HashMap::new(), &HashSet::new());
         assert_eq!(matched.get(&a_exec.key), Some(&boss.key));
         assert_eq!(matched.get(&a_tx.key), Some(&boss.key));
         assert_eq!(matched.get(&a_side.key), None);
+
+        // One at work whose prompt matches no call is the one caller's when Aside's command line
+        // started it, and nobody's when you opened it in the browser meanwhile.
+        let other = Session { status: Status::Working, live: true, first_prompt: Some("Reworded since".into()), ..Session::new(Harness::Aside, "aside", "Cli4e9kQm2TzW7bX") };
+        let sessions = [boss.clone(), other.clone()];
+        let matched = |from_cli: &HashSet<String>| match_parents(&sessions, &account_ids, Some(0), &live_calls, &HashMap::new(), &HashMap::new(), from_cli);
+        assert_eq!(matched(&HashSet::from([other.key.clone()])).get(&other.key), Some(&boss.key));
+        assert_eq!(matched(&HashSet::new()).get(&other.key), None);
     }
 }
