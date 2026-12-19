@@ -17,6 +17,21 @@ pub(crate) fn compose(inp: Inputs) -> Board {
     compose_with(inp, &crate::harness::board_hooks())
 }
 
+/// A session's own sentence, with the harnesses' own hooks (`session_headline_with`).
+pub(crate) fn session_headline(s: &Session) -> (String, Option<String>) {
+    session_headline_with(s, &crate::harness::board_hooks())
+}
+
+/// A lane's sentence, with the harnesses' own hooks (`headline_with`).
+pub(crate) fn headline(bay: Bay, sessions: &[Session], pr: Option<&Pr>, git: Option<&GitInfo>) -> (String, Option<String>) {
+    headline_with(bay, sessions, pr, git, &crate::harness::board_hooks())
+}
+
+/// `settle_finished_with`, with the harnesses' own hooks.
+pub(crate) fn settle_finished(lanes: &mut [Lane], prs: &[PrItem], todos: &[crate::todos::Todo]) {
+    settle_finished_with(lanes, prs, todos, &crate::harness::board_hooks())
+}
+
 pub(super) fn acct(name: &str) -> AccountCfg {
     AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: Some(name.into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }
 }

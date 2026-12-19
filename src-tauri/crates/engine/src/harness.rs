@@ -1687,6 +1687,7 @@ pub fn board_hooks() -> crate::board::HarnessHooks {
     crate::board::HarnessHooks {
         scratch_owner,
         session_targets: |s, opens| adapter(s.harness).targets(s, opens),
+        approval_phrase: |h| adapter(h).approval_phrase(),
     }
 }
 

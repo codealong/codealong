@@ -270,7 +270,7 @@ impl Engine {
         board.todos_unreadable = self.todos_unreadable;
         board.labels = self.todos.labels.clone();
         // Once the board has the PRs and the todos a session's work is known by.
-        board::settle_finished(&mut board.lanes, &board.prs, &board.todos);
+        board::settle_finished_with(&mut board.lanes, &board.prs, &board.todos, &crate::harness::board_hooks());
         if self.cfg.decisions.todos {
             board.todo_hints = self.jev_todos.hints(&board, &self.todos.todos);
         }

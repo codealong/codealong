@@ -184,7 +184,7 @@ lists, a subject each). Adding one:
    own needs a `Way` in codealong-peer, for what the reply box says (`send::Own::way`); a new
    place a session starts is a `Place` there too; a worktree folder the harness makes for itself
    is known by its path in repos.rs (`callsign`, `origin`, with an `Origin` of its own in
-   codealong-peer); `board::session_headline`'s words for an approval, mirrored in
+   codealong-peer); its words for an approval (`Adapter::approval_phrase`), mirrored in
    `src/lanes.ts`; and the UI bits that aren't in `HARNESS_CAPS` (`HARNESS_WORD`, `HARNESS_APP`,
    `ACCOUNT_HARNESSES`, `MOVES_ACCOUNTS`, `MOVES_FOLDERS`, `FRESH_SIDES`, `EDITS`,
    `TAKES_BETWEEN_STEPS`, `NAME_KEPT`, `renames`, and `draws` in `src/harness.ts` are all derived
