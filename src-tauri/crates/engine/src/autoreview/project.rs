@@ -190,18 +190,8 @@ pub(super) fn brought_back(pr: &PrItem, s: &codealong_peer::pr::Submitted) -> bo
     still && s.head != head
 }
 
-/// Each PR's automatic review, for its card, from reviews.json (`Store`): its latest round, else
-/// the round to come for a PR that reviews are on for (`wanted`); whether the PR has moved on
-/// since that round, with another to come; and whether it's held out of what waits on you until
-/// the agent's review is done. It's held while its commit has had no round yet, for `HOLD_MS` at
-/// most from when your review was asked for or the PR last changed, and while its commit's round
-/// is under way, for as long from when that began; a round that's done, or didn't get done, hands
-/// it to you, so what waits on you is only what you can act on: a PR the agent approved before
-/// its author pushed again is held for the new commits' review like any other, its approval
-/// (`approved`) kept for its card to say. A PR of yours is never held: it says where its review
-/// went back to, or why it hasn't, and whether its primary session can be sent it now.
-/// Pre-indexed view of `lanes` for `apply` and `nest_own`, avoiding repeated O(lanes * sessions)
-/// scans per PR during board compose.
+/// Pre-indexed view of `lanes` for `apply`, avoiding repeated O(lanes * sessions) scans per PR
+/// during board compose.
 pub(super) struct LaneIndex<'a> {
     local_active: HashMap<&'a str, (&'a Lane, &'a Session)>,
     home: crate::board::HomeIndex<'a>,
@@ -239,24 +229,26 @@ impl<'a> LaneIndex<'a> {
     pub(super) fn home(&self, key: &str) -> Option<(&'a Lane, &'a Session)> {
         self.home.get(key)
     }
-
-    pub(super) fn local_active(&self, key: &str) -> Option<&'a Session> {
-        self.local_active.get(key).map(|(_, s)| *s)
-    }
 }
 
 fn review_blocked_with(sessions: &crate::config::SessionsCfg, orig: Option<(&Lane, &Session)>, seat: &Seat, idx: &LaneIndex<'_>) -> bool {
     orig.is_some_and(|(_, s)| sessions.blocks(s)) || seat.session.as_deref().and_then(|key| idx.home(key)).is_some_and(|(_, s)| sessions.blocks(s))
 }
 
-/// Applies the status of Codealong's reviews to the board's PR cards (`board::compose`): every PR
-/// whose review waits on you has its latest round (if any), and when `[reviews] auto` is on, a
-/// Queued card until a round starts, holding it out of Review requested and the bar for `HOLD_MS`
-/// while its review is under way (`AutoReview::holds`). One whose round finished and whose author
-/// pushed again is held for the new commits' review like any other, its approval (`approved`) kept
-/// for its card to say. A PR of yours is never held: it says where its review went back to, or why
-/// it hasn't, and whether its primary session can be sent it now.
+/// Each PR's automatic review, for its card, from reviews.json (`Store`): its latest round, else
+/// the round to come for a PR that reviews are on for (`wanted`); whether the PR has moved on
+/// since that round, with another to come; and whether it's held out of what waits on you until
+/// the agent's review is done. It's held while its commit has had no round yet, for `HOLD_MS` at
+/// most from when your review was asked for or the PR last changed, and while its commit's round
+/// is under way, for as long from when that began; a round that's done, or didn't get done, hands
+/// it to you, so what waits on you is only what you can act on: a PR the agent approved before
+/// its author pushed again is held for the new commits' review like any other, its approval
+/// (`approved`) kept for its card to say. A PR of yours is never held: it says where its review
+/// went back to, or why it hasn't, and whether its primary session can be sent it now.
 pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &crate::config::SessionsCfg, settings: &crate::teamfile::RepoSettings, lanes: &[Lane], machines: &Machines, now: i64) {
+    if prs.is_empty() {
+        return;
+    }
     let idx = LaneIndex::new(lanes);
     for pr in prs {
         let cfg = settings.reviews(global, pr);
@@ -264,10 +256,10 @@ pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &
         let t = store.prs.get(&pr_key(&pr.key));
         let orig = idx.origin(pr);
         let has_co = idx.has_checkout(pr);
-        let seat = seat_for_origin(cfg, t, pr, orig);
+        let seat = seat_for_with(cfg, t, pr, || orig.map(|(_, o)| o.harness).or(pr.authored_by));
         let blocked = review_blocked_with(sessions, orig, &seat, &idx);
         let stopped = blocked || own::capped(pr, t, cfg.own.max_rounds);
-        let wants_review = wanted_with(cfg, pr, orig.is_some());
+        let wants_review = wanted_with(cfg, pr, || orig.is_some());
         let wanted = wants_review && !stopped;
         let head = pr.head_oid.clone().unwrap_or_default();
         let since = pr.requested_at.unwrap_or(0).max(pr.updated_at);
@@ -283,7 +275,7 @@ pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &
         let handed = (own && !keeps_owner && own::owner(pr, machines).is_some()).then(|| own::handed(t)).flatten();
         pr.shared_review = SharedReview { owner: keeps_owner, handed, ..shared_review(t, &head, would) };
         // This machine reviews it: one `cfg` has it review, or one of yours it reviews for another.
-        let here = runs_here && (wanted || (!blocked && own::reviews_here_with(pr, orig.is_some(), machines, now)));
+        let here = runs_here && (wanted || (!blocked && own::reviews_here_with(pr, || orig.is_some(), machines, now)));
         // Another machine of yours reviews it: its round shows here, and none starts here (`due`).
         if let Some((m, r)) = wants(cfg, pr).then(|| reviewer_of(pr, &pr.shared_review, machines, now)).flatten() {
             // What this machine's own rounds replaced before is still this machine's to finish.
@@ -312,10 +304,7 @@ pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &
                 parts: parts_of(r),
                 at: r.ended_at.unwrap_or(r.at),
                 comment: r.comment.clone().or_else(|| t.rounds.iter().rev().find_map(|r| r.comment.clone())),
-                note: {
-                    let note = if own && !owned && orig.is_none() { own::note(r, pr, machines) } else if own { back_note(r, cfg, &head, paused) } else { r.submitted.as_ref().and_then(not_submitted).or_else(|| r.note.clone()) };
-                    if paused { Some(note.map_or_else(|| FLAGGED_REVIEW.into(), |n| format!("{n} {FLAGGED_REVIEW}"))) } else { note }
-                },
+                note: round_note(r, pr, cfg, machines, &head, owned, orig.is_some(), paused),
                 suggests: round_verdict(r),
                 approves: approves.map(str::to_string),
                 submitted: r.submitted.as_ref().filter(|s| s.failed.is_none()).map(|s| s.verdict),
@@ -404,6 +393,19 @@ pub(super) fn not_submitted(s: &Submission) -> Option<String> {
         Verdict::RequestChanges => format!("Changes weren't requested for you: {why}"),
         Verdict::Comment => format!("It wasn't submitted as a comment for you: {why}"),
     })
+}
+
+/// Note shown on a PR's automatic review card for its latest round, including any boundary-group
+/// pause notice.
+fn round_note(r: &Round, pr: &PrItem, cfg: &ReviewsCfg, machines: &Machines, head: &str, owned: bool, has_origin: bool, paused: bool) -> Option<String> {
+    let note = if pr.mine && !owned && !has_origin {
+        own::note(r, pr, machines)
+    } else if pr.mine {
+        back_note(r, cfg, head, paused)
+    } else {
+        r.submitted.as_ref().and_then(not_submitted).or_else(|| r.note.clone())
+    };
+    if paused { Some(note.map_or_else(|| FLAGGED_REVIEW.into(), |n| format!("{n} {FLAGGED_REVIEW}"))) } else { note }
 }
 
 /// Why a review of a PR of yours hasn't gone back to its session, while it hasn't: what the
@@ -580,6 +582,28 @@ mod tests {
         for key in ["claude:k:a", "claude:k:arch", "claude:k:rem", "claude:k:missing"] {
             assert_eq!(idx.home(key).map(|(l, s)| (&l.id, &s.key)), crate::board::home(&lanes, key).map(|(l, s)| (&l.id, &s.key)));
         }
+    }
+
+    #[test]
+    fn lazy_origin_helpers_short_circuit_before_lookup() {
+        let mut cfg = ReviewsCfg::default();
+        cfg.auto = true;
+        cfg.own.auto = true;
+        cfg.other_harness = false;
+        let other_pr = crate::autoreview::tests::pr(1, "abc");
+        assert!(!wants_own_with(&cfg, &other_pr, || panic!("origin evaluated for non-mine PR")));
+        assert!(wanted_with(&cfg, &other_pr, || panic!("origin evaluated for non-mine PR")));
+        assert!(!own::reviews_here_with(&other_pr, || panic!("origin evaluated for non-mine PR"), &Machines::default(), 0));
+        assert_eq!(seat_for_with(&cfg, None, &other_pr, || panic!("harness evaluated with other_harness=false")).avoid, None);
+
+        let mut named = cfg.clone();
+        named.other_harness = true;
+        named.account = "codex".into();
+        assert_eq!(seat_for_with(&named, None, &other_pr, || panic!("harness evaluated with named account")).avoid, None);
+
+        let merged_mine = PrItem { mine: true, state: PrState::Merged, ..other_pr };
+        assert!(!wants_own_with(&cfg, &merged_mine, || panic!("origin evaluated for merged PR")));
+        assert!(!wanted_with(&cfg, &merged_mine, || panic!("origin evaluated for merged PR")));
     }
 }
 

@@ -1085,8 +1085,16 @@ mod tests {
                 let _ = self.0.wait();
             }
         }
-        let arg = "eval 'echo codealong-child-commands' < /dev/null; /bin/sleep 30";
-        let child = Kill(std::process::Command::new("/bin/sh").args(["-c", arg]).spawn().expect("spawn sh"));
+        let arg = "eval 'echo codealong-child-commands' < /dev/null; read _";
+        let child = Kill(
+            std::process::Command::new("/bin/sh")
+                .args(["-c", arg])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("spawn sh"),
+        );
         let pid = child.0.id();
         let found = child_commands(std::process::id()).expect("kernel child listing");
         let entry = found.iter().find(|(p, _, _)| *p == pid);

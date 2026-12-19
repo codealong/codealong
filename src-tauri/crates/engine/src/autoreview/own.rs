@@ -436,11 +436,25 @@ fn nest_parent_with<'a>(start: &'a Session, find: impl Fn(&str) -> Option<&'a Se
 /// helpers, and Mark as done on that session marks it done too. A review of a PR that waits on
 /// your review has no session of yours to go under, and stays the PR's alone.
 pub fn nest_own(lanes: &mut [Lane], prs: &[PrItem]) {
+    if !prs.iter().any(|p| p.mine) {
+        return;
+    }
     let back_to: HashMap<String, String> = {
-        let idx = super::LaneIndex::new(lanes);
+        let mut local_active: HashMap<&str, &Session> = HashMap::new();
+        for l in lanes.iter().filter(|l| l.device.is_none()) {
+            for s in &l.sessions {
+                if s.visitor.is_none() && !s.archived {
+                    local_active.entry(s.key.as_str()).or_insert(s);
+                }
+            }
+        }
+        let origin = |p: &PrItem| {
+            let key = p.primary.as_deref().filter(|_| !p.taken_over)?;
+            local_active.get(key).copied().filter(|s| !s.helper.as_ref().is_some_and(|h| h.pr.is_some()))
+        };
         prs.iter()
             .filter(|p| p.mine)
-            .filter_map(|p| idx.origin(p).map(|(_, s)| (pr_key(&p.key), nest_parent_with(s, |k| idx.local_active(k)).to_string())))
+            .filter_map(|p| origin(p).map(|s| (pr_key(&p.key), nest_parent_with(s, |k| local_active.get(k).copied()).to_string())))
             .collect()
     };
     if back_to.is_empty() {
@@ -532,12 +546,11 @@ pub(super) fn would_for_with(cfg: &ReviewsCfg, pr: &PrItem, has_origin: bool, ha
 /// machines' cards and its own (`PrItem::shared_review`) say. Nothing new starts once the owner's
 /// card already shows the PR ended (even if this machine's local poll still sees it open).
 pub(super) fn reviews_here(pr: &PrItem, lanes: &[Lane], machines: &Machines, now: i64) -> bool {
-    reviews_here_with(pr, origin(lanes, pr).is_some(), machines, now)
+    reviews_here_with(pr, || origin(lanes, pr).is_some(), machines, now)
 }
 
-pub(super) fn reviews_here_with(pr: &PrItem, has_origin: bool, machines: &Machines, now: i64) -> bool {
-    let owner_open = owner(pr, machines).is_some_and(|m| m.pr(&pr.key).is_some_and(|c| c.state.is_open()));
-    pr.mine && !has_origin && owner_open && reviewer(pr, &pr.shared_review, false, machines, now) == Reviewer::Here
+pub(super) fn reviews_here_with(pr: &PrItem, has_origin: impl FnOnce() -> bool, machines: &Machines, now: i64) -> bool {
+    pr.mine && !has_origin() && owner(pr, machines).is_some_and(|m| m.pr(&pr.key).is_some_and(|c| c.state.is_open())) && reviewer(pr, &pr.shared_review, false, machines, now) == Reviewer::Here
 }
 
 /// The harness that wrote PR `pr` of yours, by the primary session the machine that owns it names
