@@ -347,8 +347,8 @@ pub const TOKEN_READING: u32 = 1;
 /// the same total, and is counted once; the event's time and that total name it, so a fork's
 /// copy of its thread's events is the same call. A subagent's rollout (a guardian review, a
 /// spawned agent) counts from nothing. The model is the latest `turn_context`'s, and
-/// `thread_settings_applied` says when its service tier is priority, Codex's fast mode, which
-/// lasts until another names a tier (0.144 on; one with no tier leaves it).
+/// `thread_settings_applied` says when its service tier is priority (Codex's fast mode) or
+/// ultrafast, which lasts until another names a tier (0.144 on; one with no tier leaves it).
 pub fn token_use(line: &[u8], st: &mut crate::ledger::TokenState) -> Option<crate::ledger::TokenUse> {
     let has = |needle: &[u8]| memchr::memmem::find(line, needle).is_some();
     if !has(b"\"token_count\"") && !has(b"\"turn_context\"") && !has(b"\"session_meta\"") && !has(b"thread_settings_applied") {
@@ -372,10 +372,10 @@ pub fn token_use(line: &[u8], st: &mut crate::ledger::TokenState) -> Option<crat
         }
         ("event_msg", Some("thread_settings_applied")) => {
             if let Some(tier) = payload.pointer("/thread_settings/service_tier") {
-                st.tier = if matches!(tier.as_str(), Some("priority" | "fast")) {
-                    crate::prices::Tier::Fast
-                } else {
-                    crate::prices::Tier::Standard
+                st.tier = match tier.as_str() {
+                    Some("priority" | "fast") => crate::prices::Tier::Fast,
+                    Some("ultrafast") => crate::prices::Tier::Ultrafast,
+                    _ => crate::prices::Tier::Standard,
                 };
             }
             None
@@ -2449,6 +2449,27 @@ mod tests {
         assert_eq!((u.input, u.cache_read, u.output, u.reasoning), (124888 - 123392, 123392, 212, 10));
         assert_eq!((u.model.as_str(), u.tier, u.folder.as_str(), u.id.as_str()), ("gpt-6-astra", crate::prices::Tier::Fast, "/Users/me/app", "2026-10-12T18:03:57.247Z:125100"));
         assert_eq!(u.session, "codex:codex:t");
+    }
+
+    #[test]
+    fn reads_codex_ultrafast_service_tier_and_transitions_between_tiers() {
+        let count = |ts: &str, total: u64| format!(r#"{{"timestamp":"{ts}","type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"total_tokens":{total}}},"last_token_usage":{{"input_tokens":1000,"cached_input_tokens":0,"output_tokens":100,"total_tokens":1100}}}}}}}}"#);
+        let lines = [
+            r#"{"timestamp":"2026-12-19T10:00:00.000Z","type":"session_meta","payload":{"id":"t","cwd":"/Users/me/app"}}"#.to_string(),
+            r#"{"timestamp":"2026-12-19T10:00:01.000Z","type":"turn_context","payload":{"turn_id":"u1","cwd":"/Users/me/app","model":"gpt-6.2-astra"}}"#.to_string(),
+            r#"{"timestamp":"2026-12-19T10:00:02.000Z","type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"service_tier":"ultrafast"}}}"#.to_string(),
+            count("2026-12-19T10:00:03.000Z", 1100),
+            // A settings event with no service_tier leaves the active tier intact.
+            r#"{"timestamp":"2026-12-19T10:00:04.000Z","type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"model":"gpt-6.2-astra"}}}"#.to_string(),
+            count("2026-12-19T10:00:05.000Z", 2200),
+            r#"{"timestamp":"2026-12-19T10:00:06.000Z","type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"service_tier":"priority"}}}"#.to_string(),
+            count("2026-12-19T10:00:07.000Z", 3300),
+            r#"{"timestamp":"2026-12-19T10:00:08.000Z","type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"service_tier":"default"}}}"#.to_string(),
+            count("2026-12-19T10:00:09.000Z", 4400),
+        ];
+        let mut st = crate::ledger::TokenState { session: "codex:codex:t".into(), ..Default::default() };
+        let tiers: Vec<_> = lines.iter().filter_map(|l| token_use(l.as_bytes(), &mut st)).map(|u| u.tier).collect();
+        assert_eq!(tiers, [crate::prices::Tier::Ultrafast, crate::prices::Tier::Ultrafast, crate::prices::Tier::Fast, crate::prices::Tier::Standard]);
     }
 
     #[test]
