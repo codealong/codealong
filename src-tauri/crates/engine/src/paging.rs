@@ -348,7 +348,7 @@ pub fn request(engine: &engine::Handle, pid: Option<u32>, note: Option<&str>, ch
     let pid = pid.context("Couldn't verify the process asking to page.")?;
     let (board, archived) = engine.try_snapshot()?;
     let cfg = config::current()?;
-    let key = crate::cli::paging_caller(&board, archived.iter().map(|(_, s)| s), pid, &cfg, check)
+    let key = crate::caller::paging_caller(&board, archived.iter().map(|(_, s)| s), pid, &cfg, check)
         .context("Can't identify a live session by its process. Run `codealong session page me` directly from that session.")?;
     let dir = config::support_dir();
     let page = plan(&cfg, &board, &dir, &key, None)?;

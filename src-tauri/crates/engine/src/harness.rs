@@ -558,7 +558,7 @@ pub trait Adapter: Sync {
 
     /// The whole input of each tool call the session made that has no result yet: the command
     /// it's running now, or the call waiting on you. The `codealong` command finds the session
-    /// that runs it from these when no process above it is a session (cli/whoami.rs). The harness
+    /// that runs it from these when no process above it is a session (caller.rs). The harness
     /// must have written the call before running it, which Claude Code doesn't always do
     /// (`.claude/rules/claude-code.md`).
     fn open_calls(&self, _ctx: &Ctx, _session: &Session) -> Vec<String> {
@@ -567,8 +567,8 @@ pub trait Adapter: Sync {
 
     /// The whole input of each tool call of the session's turn, answered or not:
     /// `codealong browser mcp` finds the session that made a browser call among these when no
-    /// process above it is the session's (cli/browser.rs), and the call may be answered by the
-    /// time it asks. The open ones where a harness says no more.
+    /// process above it is the session's (devtools.rs `browser_pages_on`), and the call may be
+    /// answered by the time it asks. The open ones where a harness says no more.
     fn turn_calls(&self, ctx: &Ctx, session: &Session) -> Vec<String> {
         self.open_calls(ctx, session)
     }

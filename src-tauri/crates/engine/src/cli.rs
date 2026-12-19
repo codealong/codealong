@@ -97,9 +97,6 @@ use self::terminal::*;
 use self::todo::*;
 use self::whoami::*;
 use self::worktree::*;
-pub(crate) use self::account::account_check_on;
-pub(crate) use self::browser::browser_pages_on;
-pub(crate) use self::whoami::{caller_session_for_pid, paging_caller};
 
 const ABOUT: &str = "Codealong from the command line: the todo list, every agent session on this machine, the worktrees they run in, and the accounts they run on.";
 const LONG_ABOUT: &str = "Codealong from the command line: the todo list, every agent session on this machine, the worktrees they run in, and the accounts they run on.
@@ -1403,9 +1400,10 @@ fn table_text(head: &[&str], rows: Vec<Vec<String>>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Config;
     use crate::model::Session;
     use crate::todos::{self, Todo, TodoStatus};
+
+    pub(super) use crate::caller::tests::boundary_cfg;
 
     #[test]
     fn paging_only_asks_for_the_caller_and_never_takes_keys_on_the_command_line() {
@@ -1862,13 +1860,5 @@ mod tests {
             assert!(!starts_server(&Cmd::Status) && !starts_server(&Cmd::Whoami { context: true }));
             assert!(starts_server(&Cmd::Whoami { context: false }));
         });
-    }
-
-    pub(super) fn boundary_cfg() -> Config {
-        let account = |name: &str| crate::config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("/nonexistent/{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        let mut cfg = Config { accounts: vec![account("claude-work"), account("claude")], ..Config::default() };
-        let member = crate::config::GroupMemberCfg { account: "claude-work".into(), model: String::new(), effort: String::new() };
-        cfg.routing.groups = vec![crate::config::RoutingGroupCfg { name: "authorized".into(), boundary: true, members: vec![member], ..Default::default() }];
-        cfg
     }
 }

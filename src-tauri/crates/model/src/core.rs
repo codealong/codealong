@@ -252,6 +252,28 @@ pub fn home<'a>(lanes: &'a [Lane], key: &str) -> Option<(&'a Lane, &'a Session)>
     find(true).or_else(|| find(false))
 }
 
+/// Every session on `lanes` once, with the lane `home` finds it in: where it lives, or where it
+/// first visits when it lives on none of them. The ones that live there come first.
+pub fn sessions_once(lanes: &[Lane]) -> Vec<(&Session, &Lane)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for lane in lanes {
+        for s in lane.sessions.iter().filter(|s| s.visitor.is_none()) {
+            if seen.insert(s.key.clone()) {
+                out.push((s, lane));
+            }
+        }
+    }
+    for lane in lanes {
+        for s in lane.sessions.iter().filter(|s| s.visitor.is_some()) {
+            if seen.insert(s.key.clone()) {
+                out.push((s, lane));
+            }
+        }
+    }
+    out
+}
+
 /// Why a todo looks done: how sure Jev is, and what showed it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]

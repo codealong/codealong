@@ -24,25 +24,7 @@ pub(super) fn all_sessions(board: &Board) -> Vec<(&Session, &Lane)> {
 }
 
 /// `all_sessions` of these worktrees: one listed only where it visited, under that one.
-pub(super) fn all_in(lanes: &[Lane]) -> Vec<(&Session, &Lane)> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for lane in lanes {
-        for s in lane.sessions.iter().filter(|s| s.visitor.is_none()) {
-            if seen.insert(s.key.clone()) {
-                out.push((s, lane));
-            }
-        }
-    }
-    for lane in lanes {
-        for s in lane.sessions.iter().filter(|s| s.visitor.is_some()) {
-            if seen.insert(s.key.clone()) {
-                out.push((s, lane));
-            }
-        }
-    }
-    out
-}
+pub(super) use crate::model::sessions_once as all_in;
 
 /// Resolves `path` against `board`, rejecting mistyped nonexistent child paths, unlisted nested
 /// checkouts, and still-loading boards before returning `Ok(None)` when outside any known worktree.

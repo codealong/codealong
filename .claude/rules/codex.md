@@ -135,7 +135,7 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   and keep what Codex was started with (a `CLAUDE_CODE_SESSION_ID` among them): `codex exec` on
   0.156.1 (codex-acp's) and on 0.163.0-alpha.10.2 (the app's, which adds `CODEX_TOOL_CALL_ID`),
   2026-10-27. Codealong goes by it only for a thread it runs itself (`codex/mod.rs`
-  `session_var`, `cli/whoami.rs` `hosted_above`), and for a headless run no session is above
+  `session_var`, `caller.rs` `hosted_above`), and for a headless run no session is above
   (`engine/sessions.rs` `with_run_origins`); the app's own threads are still found by their calls, since a
   terminal or tmux server started from a thread's shell keeps its ID after the thread moves on.
 - `codex exec` runs (`originator: "codex_exec"`, `source: "exec"`, `thread_source: "user"`,
@@ -211,7 +211,7 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   2026-12-04), is JavaScript in an `exec` `custom_tool_call`, written before it runs:
   `await tools.mcp__chrome_devtools__new_page({url:"…"})`, the server's name with `-` as `_`.
   Each thread starts its own MCP servers, children of the app-server, in the thread's folder and
-  without `CODEX_THREAD_ID`: `codex/conversation.rs` `turn_calls`, `cli/browser.rs`.
+  without `CODEX_THREAD_ID`: `codex/conversation.rs` `turn_calls`, `devtools.rs` `browser_pages_on`.
 - An account's MCP servers and ChatGPT apps (0.160.1, 2026-10-20): `codex/mcp.rs` (module
   header). Not there: `app/list` also says each app's `isAccessible` and `pluginDisplayNames`;
   `mcpServerStatus/list` names `codex_apps`, the one server the apps go through (525 tools here),

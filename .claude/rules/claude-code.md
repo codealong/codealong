@@ -133,7 +133,7 @@ over all seven. Before changing one of them, read the file that names it below; 
   through a write queue drained every 100 ms (`FLUSH_INTERVAL_MS`), and while a reply streams
   its lines are held back until its `stop_reason` is known. Such a session gets no process on
   the board, so the command finds it by `CLAUDE_CODE_SESSION_ID` in its shells instead
-  (`cli/whoami.rs` `hosted_above`).
+  (`caller.rs` `hosted_above`).
 - Who's at a session, by `entrypoint` (registry and transcript lines): Claude Code sets
   `CLAUDE_CODE_ENTRYPOINT` to `sdk-cli` when it runs non-interactively (`-p`, or its output not a
   terminal) and nothing set it already, `cli` otherwise; the Agent SDKs set `sdk-ts` and `sdk-py`.

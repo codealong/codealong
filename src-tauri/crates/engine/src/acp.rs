@@ -1645,7 +1645,7 @@ fn apply_hosted_overlay(s: &mut Session, h: &Hosted, alive: bool, clear_adapter_
         // Live, but with no pid of its own: the adapter's process serves all the account's hosted
         // sessions, and a session's pid is taken for its own (closing idle terminals, finding the
         // session a command runs in, which goes by the ID its harness gave the command instead:
-        // cli/whoami.rs `hosted_above`).
+        // caller.rs `hosted_above`).
         if alive {
             s.live = true;
             s.pid = None;

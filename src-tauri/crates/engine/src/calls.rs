@@ -71,7 +71,7 @@ fn caller_session(c: &Ctx) -> Result<Option<String>, String> {
         Caller::Unverified => Err("Couldn't verify caller process.".into()),
         Caller::Pid(pid) => {
             let (board, archived) = c.engine.snapshot();
-            crate::cli::caller_session_for_pid(&board, archived.iter().map(|(_, s)| s), *pid)
+            crate::caller::caller_session_for_pid(&board, archived.iter().map(|(_, s)| s), *pid)
         }
     }
 }

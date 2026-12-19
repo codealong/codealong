@@ -3,9 +3,10 @@
 //! command starts chrome-devtools-mcp with the session's first call of a tool, answering for it
 //! until then (`standin`), passes every line between the harness and it as it is, folds the
 //! calls and their results into `Driven` here, and sends the server the session's pages as they
-//! change. The server finds the session by the command's process, as `whoami` does, or by a call
-//! in the session's record where no process is the session's (`Call`), and keeps
-//! what came (`Kept`, browser-pages.json) for the session's header chips (`browser_tabs`).
+//! change. The server finds the session (`browser_pages_on`) by the command's process, as `whoami`
+//! does (caller.rs), or by a call in the session's record where no process is the session's
+//! (`Call`), and keeps what came (`Kept`, browser-pages.json) for the session's header chips
+//! (`browser_tabs`).
 //!
 //! What chrome-devtools-mcp answers, as of `VERSION` (its `McpResponse.js` and `tools/pages.js`):
 //! a result is text; structured content comes only with an experimental flag, and would change
@@ -32,7 +33,11 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::caller::{making_call_with, session_running_with};
+use crate::config::Config;
+use crate::engine;
 use crate::model::{BrowserTab, TabBrowser};
+use crate::util::now_ms;
 
 /// The chrome-devtools-mcp `codealong browser mcp` runs, whose answers are read as above.
 pub const VERSION: &str = "1.15.0";
@@ -365,9 +370,31 @@ pub fn keep(store: &mut Store, key: &str, instance: &str, pages: Vec<Page>, now:
     store.entry(key.to_string()).or_default().take(instance, pages);
 }
 
+/// The server's side: the session the command `pid` runs in, found as `whoami` finds it by the
+/// board as it is, takes `pages`; else the `session` found for it before, else the one session
+/// that could be making `call` now whose turn has it (an app's thread, which has no process of
+/// its own and gives its MCP servers none of its environment). Answers its key, or none.
+pub(crate) fn browser_pages_on(engine: &engine::Handle, pid: u32, var: Option<&str>, instance: &str, pages: Vec<Page>, session: Option<&str>, call: Option<&Call>) -> std::result::Result<Option<String>, String> {
+    let cfg = crate::config::current().map_err(|e| format!("{e:#}"))?;
+    let key = driving_session(engine, &cfg, pid, var, session, call, now_ms());
+    if let Some(key) = &key {
+        engine.browser_pages(key.clone(), instance.to_string(), pages);
+    }
+    Ok(key)
+}
+
+fn driving_session(engine: &engine::Handle, cfg: &Config, pid: u32, var: Option<&str>, session: Option<&str>, call: Option<&Call>, now: i64) -> Option<String> {
+    let (board, archived) = engine.snapshot();
+    let Ok((key, _)) = session_running_with(&board, archived.iter().map(|(_, s)| s), |k| Ok::<bool, std::convert::Infallible>(archived.contains(k)), cfg, pid, &[], var, now);
+    let known = || session.filter(|k| board.session(k).is_some() || archived.contains(k)).map(String::from);
+    let making = || call.and_then(|c| making_call_with(&board, archived.iter().map(|(_, s)| s), cfg, |input| c.made_in(input), now));
+    key.or_else(known).or_else(making)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Board, Harness, Session, Status};
     use serde_json::json;
 
     /// A call of `tool` with `args`, and its result's text.
@@ -566,5 +593,55 @@ mod tests {
         assert!(fill.made_in(r#"await tools.mcp__chrome_devtools__fill({uid:"1_4",value:'Say "hi" there'})"#));
         let list = Call::of(&line("list_pages", Value::Null)).unwrap();
         assert!(list.made_in("text(await tools.mcp__chrome_devtools__list_pages({}))"));
+    }
+
+    fn new_page(url: &str) -> Call {
+        Call { tool: "new_page".into(), arguments: serde_json::json!({ "url": url }) }
+    }
+
+    /// Two threads of an app's one app-server, neither with a process of its own: the wrapper's
+    /// call finds the one whose turn made it.
+    #[test]
+    fn finds_an_app_thread_by_the_call_in_its_turn() {
+        let home = crate::fixtures::scratch("browser-calling");
+        let sessions = home.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let rollout = |id: &str, js: &str| {
+            let call = serde_json::json!({ "type": "response_item", "payload": { "type": "custom_tool_call", "call_id": "c", "name": "exec", "input": js } });
+            let lines = [r#"{"type":"event_msg","payload":{"type":"task_started"}}"#.to_string(), call.to_string()];
+            std::fs::write(sessions.join(format!("rollout-2026-12-04-{id}.jsonl")), lines.join("\n") + "\n").unwrap();
+        };
+        rollout("one", r#"await tools.mcp__chrome_devtools__new_page({url:"https://a.example.com/"})"#);
+        rollout("two", r#"await tools.exec_command({cmd:"cargo test"})"#);
+        let cfg = Config {
+            accounts: vec![crate::config::AccountCfg {
+                name: "codex".into(),
+                harness: "codex".into(),
+                home: home.to_string_lossy().into_owned(),
+                command: None,
+                start: None,
+                acp: None,
+                monthly: None,
+                per_token: false,
+                usage_cap: None,
+                disabled: false,
+                chrome_profile: None,
+                effort: None,
+            }],
+            ..Config::default()
+        };
+        let thread = |id: &str| Session { harness: Harness::Codex, account: "codex".into(), id: id.into(), pid: None, status: Status::Working, last_activity: now_ms(), ..crate::fixtures::session(&format!("codex:codex:{id}")) };
+        let board = Board { lanes: vec![crate::fixtures::lane("/p/north", vec![thread("one"), thread("two")])], ..Board::default() };
+        let engine = crate::engine::Handle::for_tests_extracted(board);
+        let find = |session: Option<&str>, call: Option<&Call>| driving_session(&engine, &cfg, u32::MAX, None, session, call, now_ms());
+        assert_eq!(find(None, Some(&new_page("https://a.example.com/"))).as_deref(), Some("codex:codex:one"));
+        // A call no thread's turn has, or none: no session; one found before is still the one.
+        assert_eq!(find(None, Some(&new_page("https://b.example.com/"))), None);
+        assert_eq!(find(None, None), None);
+        assert_eq!(find(Some("codex:codex:one"), None).as_deref(), Some("codex:codex:one"));
+        assert_eq!(find(Some("codex:codex:gone"), None), None);
+        // Both threads made it: neither is taken.
+        rollout("two", r#"await tools.mcp__chrome_devtools__new_page({url:"https://a.example.com/"})"#);
+        assert_eq!(find(None, Some(&new_page("https://a.example.com/"))), None);
     }
 }
