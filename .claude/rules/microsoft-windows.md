@@ -14,7 +14,8 @@ paths:
 What porting Codealong to Windows turned out to need, found on 2026-11-13 while it compiled from a
 Mac (`scripts/windows-check.sh`) and from Windows' and the crates' own code. `windows.md` is about
 the app's windows, not this. Paths are under
-`src-tauri/crates/engine/src/`, or `src-tauri/crates/sys/src/` for `os/`, `procs.rs`, `rpc.rs`,
+`src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launch/`, `config` and `editors`,
+`src-tauri/crates/sys/src/` for `os/`, `procs.rs`, `rpc.rs`,
 `store.rs` and `util.rs`, and `src-tauri/src/` for `os/windows/`, the app's windows and `updates.rs`.
 
 - std has no Unix sockets on Windows, but Windows has had AF_UNIX since Windows 10 (1803):

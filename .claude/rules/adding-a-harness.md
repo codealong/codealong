@@ -1,6 +1,7 @@
 ---
 paths:
   - "src-tauri/crates/engine/src/harness.rs"
+  - "src-tauri/crates/engine/src/harness/**"
 ---
 
 # Adding a harness
@@ -21,7 +22,8 @@ a change to what's sent shows there. What each harness records and accepts is in
 lists, a subject each). Adding one:
 
 1. A variant of `model::Harness` with its name in `Harness::word` and its config string in
-   `Harness::config` and `from_config` (codealong-peer's `model.rs`), in `config::HARNESSES`,
+   `Harness::config` and `from_config` (codealong-peer's `model.rs`), in `config::HARNESSES`
+   (codealong-core's `config.rs`),
    and regenerate `src/wire/` via `CODEALONG_WRITE_FIXTURES=1 scripts/cargo.sh test --lib wiretypes`
    (which exports `Harness` and `HARNESS_CAPS` from `harness::caps()` into `src/wire/harness.ts`,
    from which `src/harness.ts` derives its names, apps and capability lists).
@@ -29,8 +31,9 @@ lists, a subject each). Adding one:
    say `harness`, `spec` (its folder, the variable that moves it and its command, which is how
    detect.rs finds its accounts), `records`, `targets` (the ways to open a session) and `reader`;
    everything else defaults to saying it can't. What it can answer, by what asks:
-   - a session's panel: `conversation` and `conversation_after` (`transcript.rs` pages a file of
-     JSON lines given a line parser), `writing` (a reply the harness hands over as it's written,
+   - a session's panel: `conversation`, `conversation_after` and `conversation_at` (`transcript.rs`
+     pages a file of JSON lines given a line parser; `conversation_at` reads files for serving local
+     Markdown/image links), `writing` (a reply the harness hands over as it's written,
      ahead of its record), `pending`, `answer`, `deny_saying`, `answer_questions`, `open_calls`,
      and `allow_for_review` (what an automatic review's session waits on that Codealong allows a
      reviewer itself, a web search);
@@ -60,7 +63,8 @@ lists, a subject each). Adding one:
      `Session::own_worktree`; `exit_keep` where it asks whether to keep it first, which Mark as
      done answers Keep before removing the worktree itself), `rename_support` and `name_kept` with
      `rename`,
-     `interrupts` and `interrupt`, `archive`, `skips_permission_prompts`, `runs_its_commands`,
+     `interrupts` and `interrupt`, `archive`, `deletes` and `delete` (permanent deletion of a
+     session's records on this Mac), `skips_permission_prompts`, `runs_its_commands`,
      `session_var` (the variable its commands are given the session's ID in);
    - switching a running session: `model_command` and `effort_command` (typed into its terminal),
      `switches_mid_turn` (whether those take effect mid-turn rather than waiting for the turn),
@@ -101,7 +105,8 @@ lists, a subject each). Adding one:
      `sign_in_command`, `folder_use`, `skills_dir`,
      `copies_settings` with `copy_settings` (what a new account takes from another's folder),
      `installs_plugin` (Codealong goes in as a plugin, not a skill copy), `acp` (its Agent
-     Client Protocol adapter, an `Acp` of its own: `launch`, and what differs about it),
+     Client Protocol adapter, an `Acp` of its own: `launch`, `steers_mid_turn`, and what differs
+     about it),
      `session_cwds` (first run's projects), `chats` (the folder of sessions it starts without a
      folder of yours, which get one lane), `no_limits`, `polls_usage` with `read_usage` for
      usage asked from somewhere slow, `training` with `stop_training` for whether its

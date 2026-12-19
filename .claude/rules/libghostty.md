@@ -94,6 +94,9 @@ and `scripts/cargo.sh test -p codealong-terminals` (2026-12-05). How to take a n
 - `Terminal::cursor_x`/`cursor_y` place the cursor in the active area (whatever the view's
   scrolled to), and `grid_ref(Point::Active(…))` reads one cell, its text through `graphemes`
   (0 for an empty cell, `OutOfSpace` for a buffer too small): `vt/src/screen.rs` `before_cursor`.
+  `libghostty-vt` leaves password-entry detection to the PTY owner, so `crates/terminals` reads the
+  PTY's canonical + no-echo state (`os/pty/`) and sets the cursor's `password` flag on the next
+  frame (`vt/src/screen.rs`) so a linked phone hides typed input.
 - Whether a program is reading its terminal can't be asked on macOS without root: `ps -o wchan`
   shows `-` for a process blocked in a tty read, as for any other (macOS 26, 2026-11-12), and
   `proc_pidinfo`'s thread info has no wait reason. So codealong-terminals' `Asking` reads a question from

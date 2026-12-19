@@ -29,7 +29,7 @@ and what text of a request's may go to it, is decisions.rs's (module header).
   carry `probabilities` and a `confidence`. A 400's `detail` is `{error_type, message}`.
 - Models: `jev-1.14.0` (from 2026-10-14) and `jev-1.13.0`; `jev-latest` is the newest stable one
   (1.13.0 until about 2026-10-21, then 1.14.0), `jev-preview` the newest of any (1.14.0), and
-  Codealong's default (`config.rs` `default_jev_model`, asked 2026-10-15). `GET /v1/models`
+  Codealong's default (codealong-core's `config.rs` `default_jev_model`, asked 2026-10-15). `GET /v1/models`
   lists only those two aliases, not the versions. A reply's `model` names the version that
   answered. 60 days' notice before 1.13 goes, 30 for
   1.14. Both: 64k tokens per request, 32k for the state plus the longest question (262k each

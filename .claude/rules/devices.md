@@ -2,8 +2,18 @@
 paths:
   - "src-tauri/crates/engine/src/tailnet.rs"
   - "src-tauri/crates/engine/src/peers.rs"
+  - "src-tauri/crates/engine/src/peers/**"
   - "src-tauri/crates/engine/src/peerfeed.rs"
   - "src-tauri/crates/engine/src/devicekey.rs"
+  - "src-tauri/crates/engine/src/remote_terminals.rs"
+  - "src-tauri/crates/engine/src/delegation.rs"
+  - "src-tauri/crates/engine/src/sharing.rs"
+  - "src-tauri/crates/engine/src/sharing/**"
+  - "src-tauri/crates/engine/src/bots/home.rs"
+  - "src-tauri/crates/engine/src/bots/transfer.rs"
+  - "src-tauri/crates/engine/src/actions/linked.rs"
+  - "src-tauri/crates/engine/src/actions/terminals.rs"
+  - "src-tauri/crates/engine/src/todos/sync.rs"
   - "src-tauri/peer/**"
 ---
 

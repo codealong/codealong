@@ -7,14 +7,16 @@ paths:
 
 What Codex's app and CLI record and accept, moved from CLAUDE.md's Harness facts, which were
 checked on this Mac, most of them by reading the apps' own bundles and files. Paths are under
-`src-tauri/crates/engine/src/`.
+`src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launch.rs` and `config.rs` (codealong-core's).
 
 - Rollouts, `archived_sessions/` and the thread index (`session_index.jsonl`):
   `codex/rollout.rs` (header, `archived_rollout_files`). Codex's shared state is in
   `state_5.sqlite`. A rollout is made empty before its session meta is written, so a reader can
-  find it without its first line (`codex/rollout.rs` `never_shown`); archiving a thread whose
-  rollout is in `archived_sessions` already is refused ("no rollout found for thread id"),
-  `codex/mod.rs` (`already_archived`).
+  find it without its first line (`codex/rollout.rs` `never_shown`); archiving a thread moves its
+  rollout from `sessions/` into `archived_sessions/`, so the reader drops the old `sessions/` path
+  immediately when the archived copy appears (`codex/mod.rs`), and archiving one already in
+  `archived_sessions` is refused ("no rollout found for thread id", `codex/mod.rs`
+  `already_archived`).
 - Turns (`task_started` … `task_complete` or `turn_aborted`), reading back for the event that
   opened one, and how prompts are recorded and wrapped: `codex/rollout.rs` (`parse_rollout`,
   `prompt_of`, `request_of`).
@@ -256,7 +258,10 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   empty for an ordinary thread (0.157.1); Codealong reads neither yet.
 - The app (ChatGPT.app, known by its bundle id), the CLI inside it, and its links:
   `detect.rs` (`codex_app_cli`), `codex/mod.rs` (`APP_BUNDLE_ID`), `codex/terminals.rs`
-  (`codex_cli`), `launch.rs` (`open_codex`, `codex_thread_url`, `codex_review_url`). The app
+  (`codex_cli`), `launch.rs` (`open_codex`, `codex_thread_url`, `codex_review_url`). For live model
+  runs (`side`, `fresh_side`, `draw`) and terminals, `codex/appserver.rs` (`newest_codex_binary`)
+  compares the app-bundled CLI's version against `codex` on the user's `PATH` and picks the newer
+  one so a lagging app bundle doesn't reject newer models. The app
   reads a `codex://threads/<uuid>` thread first and ignores one it can't.
 - The socket the app's windows talk on (`<CODEX_HOME>/ipc/ipc.sock`): its frames, joining it,
   answering the router, finding the window that owns a thread and starting a turn there:
