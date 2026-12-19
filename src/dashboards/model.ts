@@ -64,11 +64,6 @@ export const STATUS: Record<DashStatus, { label: string; tone: DashTone | null }
   done: { label: 'Done', tone: 'good' },
 };
 
-/** An item's tone: its own, else its severity's. */
-export function itemTone(i: DashItem): DashTone | null {
-  return i.tone ?? (i.severity ? SEVERITY[i.severity].tone : null);
-}
-
 /** A due date as an item's lead says it: the day, and how far off; overdue is bad, within 14 days
  *  is warn. */
 export function dueSaid(due: string, now: number): { day: string; off: string; tone: DashTone | null } | null {
