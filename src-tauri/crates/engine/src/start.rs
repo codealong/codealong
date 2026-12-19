@@ -172,7 +172,7 @@ pub fn resume_out_of_sight(a: &AccountCfg, home: &Path) -> Option<Place> {
 }
 
 fn out_of_sight_of(a: &AccountCfg, offered: &[Place]) -> Option<Place> {
-    let service = crate::harness::of(a).is_some_and(|h| h.runs_in_background());
+    let service = crate::harness::of(a).is_some_and(|h| h.background().is_some());
     let order = if service { OUT_OF_SIGHT } else { [Place::Codealong, Place::Background] };
     order.into_iter().find(|p| offered.contains(p))
 }
@@ -246,7 +246,7 @@ pub fn account_options(a: &AccountCfg, places: std::result::Result<Vec<Place>, S
                 Place::Codealong => "Codealong".into(),
             };
             let background = place == Place::Background;
-            PlaceOption { place, label, behind: background && !adapter.runs_in_background(), service: background && adapter.runs_in_background(), isolates_in: Vec::new() }
+            PlaceOption { place, label, behind: background && adapter.background().is_none(), service: background && adapter.background().is_some(), isolates_in: Vec::new() }
         })
         .collect();
     let chosen = a.start.as_deref().and_then(Place::from_word);
@@ -879,7 +879,7 @@ fn plan_in(account: &AccountCfg, place: Place, folder: &Path, prompt: &str, sess
     let ask = StartAsk { env, ..asked(adapter, account, prompt, session_id, model, None, effort, worktree, dirs) };
     let cwd = folder.to_path_buf();
     match place {
-        Place::Background if adapter.runs_in_background() => Plan::Background { cwd, command: adapter.background_command(account, &ask) },
+        Place::Background if let Some(service) = adapter.background() => Plan::Background { cwd, command: service.background_command(account, &ask) },
         Place::Terminal | Place::Background => {
             let typed = adapter.start_in_terminal(account, &ask);
             Plan::Terminal { cwd, input: typed.input, env: crate::session_env::under(env.to_vec(), &typed.env), behind: place == Place::Background }
@@ -1011,7 +1011,7 @@ fn locked_place(place: Place, offered: &[Place], service: bool, hosted: std::res
 /// Where one of `account`'s starts at `place` goes now (`locked_place`), of the places it
 /// starts sessions in (`offered`), and why where that isn't `place`.
 fn place_now(account: &AccountCfg, place: Place, offered: &[Place], cfg: &Config) -> Result<(Place, Option<String>)> {
-    locked_place(place, offered, adapter_of(account).runs_in_background(), launch::host_for(&cfg.apps.terminal, cfg.apps.tmux), &launch::terminal_name(&cfg.apps.terminal))
+    locked_place(place, offered, adapter_of(account).background().is_some(), launch::host_for(&cfg.apps.terminal, cfg.apps.tmux), &launch::terminal_name(&cfg.apps.terminal))
 }
 
 /// What a start would run (`plan`) at the place it would go now (`place_now`): with `host`, where
@@ -1070,7 +1070,7 @@ pub(crate) fn launch(board: &Board, cfg: &Config, spec: &StartSpec, author: Opti
     // title (acp `start_as`).
     let name = name.filter(|_| place == Place::Codealong || adapter_of(account).names_at_start(place));
     let (started, named) = start_at(board, cfg, spec, lane, account, place, author, tools, name)?;
-    let in_terminal = opens_terminal(place, adapter_of(account).runs_in_background());
+    let in_terminal = opens_terminal(place, adapter_of(account).background().is_some());
     Ok(Launched { started: Started { message: with_instead(started.message, instead), ..started }, in_terminal, place, named })
 }
 
@@ -1138,7 +1138,7 @@ fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account:
     // A command line takes the name it's given; Codealong's agent says whether it took it.
     let mut named = name.is_some();
     let launched = match place {
-        Place::Background if adapter.runs_in_background() => adapter.start_in_background(account, folder, &adapter.background_command(account, &ask)),
+        Place::Background if let Some(service) = adapter.background() => service.start_in_background(account, folder, &service.background_command(account, &ask)),
         // A harness with no background service of its own starts out of sight, so you stay where
         // you are: in tmux with no tab where it can, else in its terminal behind your windows
         // (`launch::out_of_sight_in_tmux`).
@@ -1257,7 +1257,7 @@ pub fn resume(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &s
     if !offered.contains(&how.place) {
         bail!("{title} can't go on {} from here.", place_words(how.place, cfg));
     }
-    let (place, instead) = locked_place(how.place, &offered, adapter.runs_in_background(), launch::host_for(&cfg.apps.terminal, cfg.apps.tmux), &launch::terminal_name(&cfg.apps.terminal))?;
+    let (place, instead) = locked_place(how.place, &offered, adapter.background().is_some(), launch::host_for(&cfg.apps.terminal, cfg.apps.tmux), &launch::terminal_name(&cfg.apps.terminal))?;
     let claim = crate::send::note_waking(key);
     let resumed = resume_at(board, cfg, key, &ResumeIn { place, ..how.clone() }, prompt, Some(sender), (s, account, &cwd))?;
     if let Some(c) = claim {
@@ -1291,8 +1291,8 @@ fn resume_at(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &st
     let prompted = !prompt.trim().is_empty();
     let on = model.map(|m| format!(" on {}", model_label(adapter, account, m))).unwrap_or_default();
     let (goes_on, message) = match how.place {
-        Place::Background if adapter.runs_in_background() => {
-            let job = adapter.resume_in_background(&ctx, s, &cwd, &ask)?;
+        Place::Background if let Some(service) = adapter.background() => {
+            let job = service.resume_in_background(&ctx, s, &cwd, &ask)?;
             let copied = job.as_deref().is_some_and(|k| k != key);
             if let Some(copy) = job.as_deref().filter(|_| copied) {
                 if let Some(c) = crate::send::note_waking(copy) {
@@ -1455,7 +1455,7 @@ fn place_for(cfg: &Config, s: &crate::model::Session, account: &AccountCfg, to: 
         bail!("{title} can't go on {} from here.", place_words(to, cfg));
     }
     let adapter = crate::harness::adapter(s.harness);
-    let (place, instead) = locked_place(to, &offered, adapter.runs_in_background(), launch::host_for(&cfg.apps.terminal, cfg.apps.tmux), &launch::terminal_name(&cfg.apps.terminal))?;
+    let (place, instead) = locked_place(to, &offered, adapter.background().is_some(), launch::host_for(&cfg.apps.terminal, cfg.apps.tmux), &launch::terminal_name(&cfg.apps.terminal))?;
     if current_place(s) == Some(place) {
         bail!("{title} is already running {}.", place_words(place, cfg));
     }

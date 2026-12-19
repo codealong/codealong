@@ -10,7 +10,7 @@ use crate::config::AccountCfg;
 use crate::model::{Harness, Session};
 
 use super::transcript::transcript_cwd;
-use super::{home_of_account, moved_across_accounts, resume_args, resume_job_from, ClaudeCode};
+use super::{home_of_account, moved_across_accounts, resume_args, resume_job_from, teardown, ClaudeCode};
 
 /// The models a start can ask for, as `--model` takes them: aliases for the newest
 /// model of each family, the way Claude Code's own `/model` picker offers them (2.1.282 knows
@@ -565,6 +565,46 @@ impl crate::harness::MovesFolders for ClaudeCode {
     }
 }
 
+/// `--bg` (background_args), and what's in `<home>/jobs` (claude/teardown.rs).
+impl crate::harness::Background for ClaudeCode {
+    fn background_command(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> String {
+        format!("{}{}{}{}{}", account.command(), name_arg(ask.name), tools_args(ask.tools), settings_arg(account, ask.env), background_args(ask.prompt, ask.model, ask.effort, ask.worktree, (ask.images_dir, ask.files_dir)))
+    }
+
+    fn start_in_background(&self, account: &AccountCfg, cwd: &Path, command: &str) -> anyhow::Result<crate::start::Started> {
+        let (job, id) = start_background(account, cwd, command)?;
+        Ok(match id {
+            Some(id) => crate::start::Started { key: Some(Session::key_for(Harness::Claude, &account.name, &id)), message: None },
+            None => crate::start::Started { key: None, message: Some(format!("{} is starting in the background as {job}.", account.name)) },
+        })
+    }
+
+    /// As itself, unless a background job has had it (`resume_job_command`); the roster says which.
+    fn resume_in_background(&self, ctx: &crate::harness::Ctx, s: &Session, cwd: &Path, ask: &crate::harness::StartAsk) -> anyhow::Result<Option<String>> {
+        let (from, name) = resume_job_from(ctx.account, s, home_of_account);
+        let moved = moved_across_accounts(ctx.account, s, home_of_account);
+        let command = resume_job_command(ctx.account, &from, name, None, ask.prompt, ask.model, ask.effort, ask.tools, &bg_env(ctx.env, moved));
+        let extra = moved.then_some((DISABLE_ACCOUNT_DIALOG_VAR, "1"));
+        let (_, id) = start_background_env(ctx.account, cwd, &command, extra.as_slice())?;
+        Ok(id.map(|id| Session::key_for(Harness::Claude, &ctx.account.name, &id)))
+    }
+
+    /// `claude rm <job>` for each background job whose record names the worktree: once the
+    /// folder is gone it drops the job's state and keeps its transcript (2.1.296).
+    /// The jobs that held the worktree at `path` go with it, but for one whose scratch folder holds
+    /// work that's nowhere else (`job_sweep::unsaved_in`), which `claude rm` would delete with it:
+    /// that one stays, for the sweep to look at as it looks at every finished job.
+    fn forget_worktree(&self, ctx: &crate::harness::Ctx, path: &Path) -> Vec<crate::cleanup::AccountCommand> {
+        let home = ctx.account.home_path();
+        teardown::jobs_in(&home, path).into_iter().filter(|job| crate::job_sweep::unsaved_in(&home.join("jobs").join(job)).is_none()).map(|job| teardown::forget(ctx.account, &job)).collect()
+    }
+
+    fn finished_jobs(&self, ctx: &crate::harness::Ctx) -> Vec<crate::job_sweep::Finished> {
+        teardown::finished_jobs(ctx.account)
+    }
+}
+
+
 
 #[cfg(test)]
 mod tests {
@@ -575,7 +615,7 @@ mod tests {
     /// is as before.
     #[test]
     fn a_named_start_goes_by_its_name_from_the_start() {
-        use crate::harness::{Adapter, StartAsk};
+        use crate::harness::{Adapter, Background, StartAsk};
         let a = AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: Some("claude2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let id = "0b7c2a4e-1d2f-4e3a-9b8c-7d6e5f4a3b2c";
         let ask = StartAsk { prompt: "Watch the deploys", session_id: id, model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: Some("Kestrel's watch"), env: &[] };
@@ -616,7 +656,7 @@ mod tests {
     /// ahead of `--bg`, on a start, a resume and a fork alike; a session with none gets no flag.
     #[test]
     fn a_background_job_takes_its_settings_env_as_settings() {
-        use crate::harness::{Adapter, StartAsk};
+        use crate::harness::{Background, StartAsk};
         let a = AccountCfg { name: "claude".into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let env = vec![("GOMAXPROCS".to_string(), "2".to_string()), ("NOTE".to_string(), "it's \"quoted\"".to_string())];
         let flag = " --settings='{\"env\":{\"GOMAXPROCS\":\"2\",\"NOTE\":\"it'\\''s \\\"quoted\\\"\"}}'";

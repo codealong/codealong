@@ -1316,7 +1316,7 @@ describe('the engine', { timeout: 300_000 }, () => {
     let [depth, end] = [1, open + 1];
     for (; end < text.length && depth; end++) depth += text[end] === '{' ? 1 : text[end] === '}' ? -1 : 0;
     const found = { 'src-tauri/crates/engine/src/harness.rs': [...text.slice(open, end).matchAll(/\bfn \w+/g)].length };
-    const allowed = { 'src-tauri/crates/engine/src/harness.rs': 174 };
+    const allowed = { 'src-tauri/crates/engine/src/harness.rs': 170 };
     expect(drift(found, allowed, "Adapter's own methods are what every caller needs of any harness: a new method goes in the capability it's for (harness/<capability>.rs; .claude/rules/adding-a-harness.md says which), or, for one that file lists as not a trait yet, on Adapter beside its others with this number raised.")).toEqual([]);
   });
 
