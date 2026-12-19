@@ -4823,6 +4823,10 @@ search?: number | null, above?: PriceAbove | null,
  */
 priority?: PriceRates | null, 
 /**
+ * OpenAI's Ultrafast tier.
+ */
+ultrafast?: PriceRates | null, 
+/**
  * Claude's fast mode: every price times this.
  */
 fast?: number | null, 
@@ -4843,7 +4847,11 @@ export type PriceAbove = { tokens: number,
 /**
  * What they cost then in OpenAI's priority tier.
  */
-priority?: PriceRates | null, input?: number | null, output?: number | null, cache_read?: number | null, 
+priority?: PriceRates | null, 
+/**
+ * What they cost then in OpenAI's Ultrafast tier.
+ */
+ultrafast?: PriceRates | null, input?: number | null, output?: number | null, cache_read?: number | null, 
 /**
  * A cache write kept five minutes.
  */

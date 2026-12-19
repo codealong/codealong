@@ -6590,9 +6590,10 @@ as it streams, a fork's or a moved session's copy) counts once, for the session 
 Cursor keeps no record Codealong can read, and is named as such.
 
 API prices are the list prices of Anthropic, OpenAI and Google per token, by kind: input, cache reads,
-cache writes kept five minutes or an hour, output with its thinking, web searches, fast mode and
-long prompts, as their pricing has them. They come with Codealong; a model it has no price for is
-counted in tokens and said to be unpriced, never as free, until a price for it goes in config.toml:
+cache writes kept five minutes or an hour, output with its thinking, web searches, fast mode,
+Ultrafast and long prompts, as their pricing has them. They come with Codealong; a model it has no
+price for is counted in tokens and said to be unpriced, never as free, until a price for it goes in
+config.toml:
 
 ```toml
 [prices."some-new-model"]   # dollars per million tokens; a cache price left out is the input's
@@ -6602,6 +6603,7 @@ cache_read = 0.3
 cache_write = 3.75
 cache_write_1h = 6
 context = 1000000            # its context window in tokens, which a session's context pie fills
+# optional overrides: search, fast, and sub-tables above, priority, ultrafast (and above.priority, above.ultrafast)
 ```
 
 `codealong tokens [--days N] [--account <name>] [--by account|model|folder|session|day]` prints

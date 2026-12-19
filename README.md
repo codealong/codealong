@@ -1052,7 +1052,7 @@ devtools_mcp = false           # every account's agents get Chrome DevTools' MCP
 [debug]
 perf_log = false               # true logs timings to ~/Library/Logs/Codealong/perf.log, on Linux ~/.local/state/codealong/perf.log (Settings › Advanced)
 
-[prices."some-new-model"]      # API prices for a model Codealong has none for yet, dollars per million tokens (the Analytics window); optional overrides: cache_read, cache_write, cache_write_1h, search, above, priority, fast
+[prices."some-new-model"]      # API prices for a model Codealong has none for yet, dollars per million tokens (the Analytics window); optional overrides: cache_read, cache_write, cache_write_1h, search, above, priority, ultrafast, fast
 input = 3
 output = 15
 context = 1000000              # its context window in tokens, which a session's context pie fills

@@ -1769,7 +1769,7 @@ mod tests {
         put_uses(&db, &account("claude"), "claude", &[c]).unwrap();
         let mut cfg = Config { accounts: vec![account("claude")], ..Default::default() };
         let rates = |input: f64| prices::Rates { input: Some(input), output: Some(1.0), ..Default::default() };
-        cfg.prices.insert("my-model".into(), Price { rates: rates(1.0), above: Some(prices::Above { tokens: 64_000, rates: rates(10.0), priority: None }), ..Default::default() });
+        cfg.prices.insert("my-model".into(), Price { rates: rates(1.0), above: Some(prices::Above { tokens: 64_000, rates: rates(10.0), ..Default::default() }), ..Default::default() });
         let r = report_in(&db, &cfg, 1, None, now).unwrap();
         assert!((r.total.api - 0.8).abs() < 1e-9, "{}", r.total.api);
     }
