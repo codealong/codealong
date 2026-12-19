@@ -44,6 +44,9 @@ Windows. Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/crates/co
   matching) and a transcript backstop (`engine/records.rs` extracting 16-char Aside IDs from
   `.aside/u/*/sessions/*_<id>/`, `aside exec --json`, `mcp__aside__exec`, and `aside session`
   commands), persisted in `origins.json` (`origins::ended_helpers`).
+- **Where a session runs:** always in Aside's browser, whatever started it, so its `surface` is
+  `App`. A row's `trigger` (`{"source":"sidepanel"}`, `"cli"` for `aside exec`) says only who
+  started it, which `aside/child.rs` goes by to tell a caller's session from one you opened.
 - **Opening in Aside & Chromium profiles:** `sessions.browser_binding` stores `windowId`, which
   matches Chromium AppleScript's `id of every window` on `application id "at.studio.AsideBrowser"`
   1:1. Raising that window (and selecting the tab matching `session_tabs.url`) lands in the
