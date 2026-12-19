@@ -206,6 +206,8 @@ describe('Send now', () => {
     setPlatform('mac');
     expect(sendTitle(true)).toBe('Send (⏎) · Send now, into the turn it’s taking (⌃⏎)');
     expect(sendTitle(false)).toBe('Send (⏎)');
+    expect(sendTitle(false, true)).toBe('Send (⏎) · Send and mark done (⌥⌘⏎)');
+    expect(sendTitle(true, true)).toBe('Send (⏎) · Send and mark done (⌥⌘⏎) · Send now, into the turn it’s taking (⌃⏎)');
     expect(hint(false, false, false)).toBe('');
     expect(hint(false, true, false)).toBe('⌘⏎ send + next');
   });

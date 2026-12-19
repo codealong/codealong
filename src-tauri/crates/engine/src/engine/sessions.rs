@@ -516,7 +516,7 @@ impl Engine {
 
     fn with_snoozes_with(&self, mut sessions: Vec<Session>, sides: &std::collections::BTreeMap<String, Vec<crate::side::Glance>>, listenings: &std::collections::BTreeMap<String, crate::listen::Glance>, now: i64, seen: &crate::state::SeenIndex<'_>) -> Vec<Session> {
         let unattended = sessions.iter().any(|s| s.helper.is_some() || s.headless) || !listenings.is_empty();
-        if self.seen.snoozed.is_empty() && self.seen.unread.is_empty() && self.seen.quiet.is_empty() && self.seen.raised.is_empty() && self.seen.agent_seen.is_empty() && self.seen.labels.is_empty() && self.seen.moving.is_empty() && sides.is_empty() && !unattended {
+        if self.seen.snoozed.is_empty() && self.seen.unread.is_empty() && self.seen.quiet.is_empty() && self.seen.raised.is_empty() && self.seen.agent_seen.is_empty() && self.seen.labels.is_empty() && self.seen.moving.is_empty() && self.seen.done_after.is_empty() && self.seen.done_after_kept.is_empty() && sides.is_empty() && !unattended {
             return sessions;
         }
         // The commits of the PRs whose next round here is of newer commits than their last
@@ -547,6 +547,13 @@ impl Engine {
             board::apply_labels(s, seen.labels_of(&s.key), &self.todos.labels);
             // Where it moves once it's free, which placemove.rs makes.
             s.moving_to = self.seen.moving_of(&s.key).map(|m| m.place);
+            // Armed to be marked done once this turn finishes without follow-up (agentdone.rs).
+            s.done_after = self.seen.done_after_of(&s.key).filter(|_| !s.archived || s.live).map(crate::state::DoneAfterEntry::wire);
+            s.done_after_kept = self
+                .seen
+                .done_after_kept_of(&s.key)
+                .filter(|k| !s.archived && matches!(s.status, Status::Needs | Status::Error | Status::Unread) && s.last_prompt_at <= k.at && seen_at < k.at)
+                .cloned();
         }
         sessions
     }
@@ -571,6 +578,25 @@ impl Engine {
             self.publish_for("moving");
         }
         let _ = reply.send(self.published_at());
+    }
+
+    /// Arms or disarms marking `key` done once its current turn finishes without follow-up
+    /// (`Msg::SetDoneAfter`, agentdone.rs): persisted and shown at once.
+    pub(super) fn on_set_done_after(&mut self, key: &str, entry: Option<crate::state::DoneAfterEntry>, reply: std::sync::mpsc::Sender<i64>) {
+        if self.seen.set_done_after(key, entry) {
+            self.save_state();
+            self.publish_for("done after");
+        }
+        let _ = reply.send(self.published_at());
+    }
+
+    /// Disarms `done_after` on `key` and records why it stayed open for follow-up, or clears that
+    /// note (`Msg::SetDoneAfterKept`).
+    pub(super) fn on_set_done_after_kept(&mut self, key: &str, kept: Option<crate::model::DoneAfterKept>) {
+        if self.seen.set_done_after_kept(key, kept) {
+            self.save_state();
+            self.publish_for("done after kept");
+        }
     }
 
     /// Sessions just archived by Mark as done (`Msg::MarkDone`): noted so with their archive, and
@@ -755,17 +781,26 @@ impl Engine {
     }
 
     /// A turn that just ended, waiting for Jev's read of its reply (`insights::ReadHolds`,
-    /// `board::apply_read_wait`): listed with what's working, its status its own. Last, once the
-    /// rest has said whether it's still Your turn.
+    /// `board::apply_read_wait`) or armed with `done_after` while auto-done evaluates and closes
+    /// it (`agentdone::holds_while_finishing`): listed with what's working, its status its own.
+    /// Last, once the rest has said whether it's still Your turn.
     fn with_read_waits(&self, mut sessions: Vec<Session>, now: i64) -> Vec<Session> {
-        if self.read_holds.is_empty() {
+        if self.read_holds.is_empty() && self.seen.done_after.is_empty() {
             return sessions;
         }
         let at = Instant::now();
         for s in &mut sessions {
-            let moment = crate::insights::ask(s, now).map(|(_, signature)| signature);
-            if let Some(asked) = self.read_holds.holds(&s.key, moment.as_deref(), at) {
-                board::apply_read_wait(s, asked);
+            if !self.read_holds.is_empty() {
+                let moment = crate::insights::ask(s, now).map(|(_, signature)| signature);
+                if let Some(asked) = self.read_holds.holds(&s.key, moment.as_deref(), at) {
+                    board::apply_read_wait(s, asked);
+                    continue;
+                }
+            }
+            if let Some(entry) = self.seen.done_after_of(&s.key) {
+                if let Some(ended) = crate::agentdone::holds_while_finishing(s, entry, now) {
+                    board::apply_read_wait(s, ended);
+                }
             }
         }
         sessions

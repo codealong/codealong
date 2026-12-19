@@ -20,7 +20,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::config::support_dir;
-use crate::model::{AgentSeen, Raised};
+use crate::model::{AgentSeen, DoneAfter, DoneAfterKept, Raised};
 use crate::store;
 use crate::util::{now_ms, DAY_MS};
 
@@ -78,6 +78,14 @@ pub struct SeenState {
     /// (placemove.rs), by key: the latest place picked for each.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub moving: HashMap<String, Moving>,
+    /// Sessions armed to be marked done once their current turn finishes without follow-up work
+    /// (agentdone.rs), by key: persisted so restarts mid-turn don't forget them.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub done_after: HashMap<String, DoneAfterEntry>,
+    /// Sessions whose `done_after` stayed open for follow-up work: why each wasn't marked done,
+    /// kept until you see it, prompt it, arm `done_after` again, or archive it.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub done_after_kept: HashMap<String, DoneAfterKept>,
     /// Sessions you marked unread, and when: the latest mark of each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unread: Vec<UnreadMark>,
@@ -199,6 +207,48 @@ pub struct Moving {
     pub at: i64,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn is_zero_i64(v: &i64) -> bool {
+    *v == 0
+}
+
+/// Persisted state for a session armed to be marked done once its current turn finishes without
+/// follow-up work (agentdone.rs).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DoneAfterEntry {
+    /// When it was armed (ms since epoch).
+    pub at: i64,
+    /// Mark seen and Done (true) vs close its terminal only and leave its reply in Your turn
+    /// (`codealong session done me --keep-unread`).
+    #[serde(default = "default_true")]
+    pub archive: bool,
+    /// Armed by the user from Codealong (true) vs by the session's own agent via the command.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_user: bool,
+    /// Armed as part of sending a prompt (`Send` / `Resume` with `done_after: true`), so we wait
+    /// for that prompt's turn to run rather than dropping when the prompt lands or firing on an
+    /// earlier turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub for_sent: bool,
+    /// The session's `last_prompt_at` at the moment it was armed (`0` when none).
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub prompt_at: i64,
+    /// Once `for_sent` sees the sent prompt land (`last_prompt_at > prompt_at`), latches that
+    /// timestamp so a *later* prompt typed in a terminal counts as moved-on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_prompt_at: Option<i64>,
+}
+
+impl DoneAfterEntry {
+    pub fn wire(&self) -> DoneAfter {
+        DoneAfter { at: self.at, archive: self.archive, by_user: self.by_user }
+    }
+}
+
 /// A session moved to the top of what waits on you (`board::apply_raise`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -317,6 +367,8 @@ impl SeenState {
         self.aside.retain(|m| m.at >= cutoff);
         self.raised.retain(|r| r.lowered.unwrap_or(r.raised.at) >= cutoff);
         self.moving.retain(|_, m| m.at >= cutoff);
+        self.done_after.retain(|_, d| d.at >= cutoff);
+        self.done_after_kept.retain(|_, k| k.at >= cutoff);
         // Through a temporary file: Settings reads this while the engine writes it.
         store::save(path, self)
     }
@@ -328,6 +380,7 @@ impl SeenState {
 
     pub fn mark(&mut self, key: &str, at: i64) {
         self.seen.insert(key.to_string(), at);
+        self.done_after_kept.remove(key);
     }
 
     /// Snoozes a session until `until`, in place of any snooze it had.
@@ -400,6 +453,62 @@ impl SeenState {
 
     pub fn moving_of(&self, key: &str) -> Option<&Moving> {
         self.moving.get(key)
+    }
+
+    /// Arms or disarms marking `key` done once its current turn finishes without follow-up work
+    /// (agentdone.rs). Arming also clears any earlier bounce-back note. True when anything changed.
+    pub fn set_done_after(&mut self, key: &str, entry: Option<DoneAfterEntry>) -> bool {
+        let mut changed = false;
+        match entry {
+            Some(entry) => {
+                if self.done_after.get(key) != Some(&entry) {
+                    self.done_after.insert(key.to_string(), entry);
+                    changed = true;
+                }
+                changed |= self.done_after_kept.remove(key).is_some();
+            }
+            None => {
+                changed |= self.done_after.remove(key).is_some();
+            }
+        }
+        changed
+    }
+
+    /// Latches `sent_prompt_at` on a `for_sent` entry once the sent prompt lands in the harness
+    /// record (`last_prompt_at > prompt_at`). True when latched.
+    pub fn latch_done_after_prompt(&mut self, key: &str, prompt_at: i64) -> bool {
+        let Some(entry) = self.done_after.get_mut(key) else { return false };
+        if entry.for_sent && entry.sent_prompt_at.is_none() && prompt_at > entry.prompt_at {
+            entry.sent_prompt_at = Some(prompt_at);
+            return true;
+        }
+        false
+    }
+
+    /// Disarms `done_after` on `key` and optionally records why it stayed open for follow-up.
+    /// True when anything changed.
+    pub fn set_done_after_kept(&mut self, key: &str, kept: Option<DoneAfterKept>) -> bool {
+        let mut changed = self.done_after.remove(key).is_some();
+        match kept {
+            Some(k) => {
+                if self.done_after_kept.get(key) != Some(&k) {
+                    self.done_after_kept.insert(key.to_string(), k);
+                    changed = true;
+                }
+            }
+            None => {
+                changed |= self.done_after_kept.remove(key).is_some();
+            }
+        }
+        changed
+    }
+
+    pub fn done_after_of(&self, key: &str) -> Option<&DoneAfterEntry> {
+        self.done_after.get(key)
+    }
+
+    pub fn done_after_kept_of(&self, key: &str) -> Option<&DoneAfterKept> {
+        self.done_after_kept.get(key)
     }
 
     /// Marks a session unread at `at`, in place of any mark it had: it's Your turn again until
@@ -650,6 +759,8 @@ impl SeenState {
             self.pinned.retain(|k| k != key);
             // A move it waited to make goes with it: taken out of the archive, it stays put.
             self.moving.remove(key);
+            self.done_after.remove(key);
+            self.done_after_kept.remove(key);
         }
     }
 
@@ -889,6 +1000,10 @@ impl SeenState {
                 self.snoozed.push(Snooze { key: copy.to_string(), ..z });
                 changed = true;
             }
+        }
+        if let Some(d) = self.done_after.remove(from) {
+            self.done_after.entry(copy.to_string()).or_insert(d);
+            changed = true;
         }
         changed
     }
@@ -1449,5 +1564,31 @@ mod tests {
             assert_eq!(codex_arch.archived_only_here("codex:c:b", at), look.archived_only_here("codex:c:b", at), "at={at}");
             assert_eq!(codex_arch.archived_only_here("codex:c:missing", at), look.archived_only_here("codex:c:missing", at), "at={at}");
         }
+    }
+
+    #[test]
+    fn done_after_state_arms_latches_keeps_transfers_and_clears() {
+        let mut s = SeenState::default();
+        let entry = DoneAfterEntry { at: 1_000, archive: true, by_user: true, for_sent: true, prompt_at: 500, sent_prompt_at: None };
+        assert!(s.set_done_after("a", Some(entry.clone())));
+        assert!(!s.set_done_after("a", Some(entry)));
+        assert_eq!(s.done_after_of("a").unwrap().wire(), DoneAfter { at: 1_000, archive: true, by_user: true });
+        // Latches only once, and only when prompt_at advances past the armed prompt_at.
+        assert!(!s.latch_done_after_prompt("a", 500));
+        assert!(s.latch_done_after_prompt("a", 1_200));
+        assert!(!s.latch_done_after_prompt("a", 1_500));
+        assert_eq!(s.done_after_of("a").unwrap().sent_prompt_at, Some(1_200));
+        // Bouncing back disarms done_after and records why; marking seen clears the note.
+        assert!(s.set_done_after_kept("a", Some(DoneAfterKept { at: 2_000, why: "Its reply left you a next step".into() })));
+        assert!(s.done_after_of("a").is_none());
+        assert_eq!(s.done_after_kept_of("a").unwrap().why, "Its reply left you a next step");
+        s.mark("a", 2_500);
+        assert!(s.done_after_kept_of("a").is_none());
+        // Handover transfers armed state to the copy; archiving clears it.
+        assert!(s.set_done_after("a", Some(DoneAfterEntry { at: 3_000, archive: true, by_user: true, for_sent: false, prompt_at: 0, sent_prompt_at: None })));
+        assert!(s.hand_over("a", "b", false, 3_100));
+        assert!(s.done_after_of("a").is_none() && s.done_after_of("b").is_some());
+        s.set_archived("b", true, 3_200, false);
+        assert!(s.done_after_of("b").is_none());
     }
 }

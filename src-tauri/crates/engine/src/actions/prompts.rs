@@ -932,6 +932,7 @@ pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender:
         return to_value(sent);
     }
     unarchive_to_send(engine, c, key);
+    let prompt_at_before = engine.read(|b| b.session(key).map(|(_, s)| s.last_prompt_at).unwrap_or(0));
     let from_agent = sender.agent_key().map(str::to_string);
     // One of the replies suggested for it, sent as it was written.
     let suggested = matches!(c.from, From::Here | From::Phone) && engine.read(|b| b.session(key).and_then(|(_, s)| s.suggestions.as_ref()).is_some_and(|sg| sg.replies.iter().any(|r| r.trim() == p.text.trim())));
@@ -975,6 +976,22 @@ pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender:
         forget_suggested(engine, c.from, key);
         if suggested {
             crate::turns::note_answer(key, "suggested", &p.text);
+        }
+        if p.done_after && !matches!(c.from, From::Command(_)) {
+            engine.set_done_after(
+                key,
+                Some(crate::state::DoneAfterEntry {
+                    at: crate::util::now_ms(),
+                    archive: true,
+                    by_user: true,
+                    for_sent: true,
+                    prompt_at: prompt_at_before,
+                    sent_prompt_at: None,
+                }),
+            );
+        } else if !matches!(c.from, From::Command(_)) {
+            engine.set_done_after(key, None);
+            engine.set_done_after_kept(key, None);
         }
     }
     to_value(sent)

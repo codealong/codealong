@@ -1637,7 +1637,16 @@ in a session Codealong runs), and one whose turn ended on a command left running
 To work through what waits on you, ⌘⏎ in the box sends and goes on to the next session listed that
 waits on you (any moved to the top first, then Needs you, then Your turn, each the longest wait
 first, so one that comes back after you answered it waits behind the rest: *Move to top*), or, while the session waits on a call that can be allowed
-here, allows it and goes on; ⏎ sends and stays. ⌘⏎ on an answer you typed to a session's questions
+here, allows it and goes on; ⏎ sends and stays. **⌥⌘⏎** (or the caret beside Send, or `/done <prompt>`)
+sends a final prompt and marks the session **Done** automatically once that turn finishes cleanly,
+without flashing back into *Your turn* (and goes on to the next waiting session in queue windows):
+if the turn hits an error, is cut short, asks you something, leaves next steps (`handoff`), reads
+as unfinished or unpushed/uncommitted, leaves uncommitted or unpushed changes in an isolated
+worktree, or can't close cleanly, it disarms and comes back to *Your turn* / *Needs you* with a
+chip saying why. Mid-turn approvals and questions still reach *Needs you* and stay armed once you
+answer them. While a turn is already running, **Done ▾** on the strip, the session's right-click
+menu, or bare `/done` arms *Done after this turn* without changing ⇧⌘E (which still stops and marks
+done on a second press); clicking the *Done after turn* chip in the header cancels it. ⌘⏎ on an answer you typed to a session's questions
 answers and goes on too. ⌘E (or the check at the top of the panel) marks a finished turn seen and
 goes on, and the keys stay where they were, so ⌘E works down the list or from box to box; from a
 session that doesn't wait on you (one that runs, say) it goes on as ⌘] does. Snoozing, closing or
@@ -7476,9 +7485,10 @@ in your terminal and hands back what it printed (see *Commands in your terminal*
 read|wait|stop|list` read, wait on, interrupt and list those runs; and
 `session pending` and `session answer … deny` what its panel does, except letting a call through or
 answering its questions, which is its user's to do; `codealong session done` is Mark as done for
-what's the agent's own: its own session (`me`), which ends once its turn does and stays in Your turn
-for you to read, or, when you asked it to close (`--archive`), is marked seen and archived too
-unless its reply asks you something or it didn't all end (a terminal left open, a worktree kept),
+what's the agent's own: its own session (`me`), which closes, is marked seen, and moves to Done once
+its turn finishes cleanly (staying open in Your turn with why if there is follow-up work, an error,
+or something didn't close cleanly; `--keep-unread` closes its terminal while leaving its last reply
+unread in Your turn),
 and a session it started, never one working or waiting on you, while the main
 window says which session did it, with an Undo; `codealong session archive <key>...` archives
 one or more idle or stopped sessions on this machine (or brings them back with `--unarchive`) as

@@ -89,6 +89,44 @@ impl Engine {
         self.save_state();
     }
 
+    /// Latches `sent_prompt_at` for `for_sent` `done_after` entries once the sent prompt lands in
+    /// the harness record, and drops stale `done_after_kept` notes once a session has moved on.
+    pub(super) fn reconcile_done_after(&mut self, board: &Board) {
+        if self.seen.done_after.is_empty() && self.seen.done_after_kept.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        let to_latch: Vec<(String, i64)> = self
+            .seen
+            .done_after
+            .iter()
+            .filter(|(_, e)| e.for_sent && e.sent_prompt_at.is_none())
+            .filter_map(|(k, e)| {
+                let (_, s) = board.session(k)?;
+                (s.last_prompt_at > e.prompt_at).then(|| (k.clone(), s.last_prompt_at))
+            })
+            .collect();
+        for (k, prompt_at) in to_latch {
+            changed |= self.seen.latch_done_after_prompt(&k, prompt_at);
+        }
+        let stale_kept: Vec<String> = self
+            .seen
+            .done_after_kept
+            .iter()
+            .filter_map(|(k, kept)| {
+                let (_, s) = board.session(k)?;
+                let moved = s.archived || s.last_prompt_at > kept.at || (s.status == Status::Working && s.status_since.is_some_and(|st| st > kept.at));
+                moved.then(|| k.clone())
+            })
+            .collect();
+        for k in stale_kept {
+            changed |= self.seen.set_done_after_kept(&k, None);
+        }
+        if changed {
+            self.save_state();
+        }
+    }
+
     /// Forgets the replies suggested for sessions that have moved on since: something was sent to
     /// them since they were read, or a turn of theirs started since they were suggested
     /// (`suggestions::moved_on`), keeping which for `codealong changes` to say. A turn that

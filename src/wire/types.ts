@@ -2513,6 +2513,32 @@ free: number, size: number,
  */
 level: LoadLevel, };
 
+export type DoneAfter = { 
+/**
+ * When it was armed (ms since epoch).
+ */
+at: number, 
+/**
+ * True to mark seen and Done once the turn finishes cleanly; false to close its terminal
+ * only and leave its reply in Your turn (`codealong session done me --keep-unread`).
+ */
+archive: boolean, 
+/**
+ * True when armed by the user from Codealong; false when the session's own agent ran
+ * `codealong session done me`.
+ */
+byUser?: boolean, };
+
+export type DoneAfterKept = { 
+/**
+ * When it was kept open (ms since epoch).
+ */
+at: number, 
+/**
+ * Short sentence explaining the follow-up signal ("Its reply left you a next step").
+ */
+why: string, };
+
 export type DoneKept = { 
 /**
  * When it was marked done.
@@ -6100,6 +6126,18 @@ archived: boolean,
  * gone, then Archived (engine board/done.rs `is_done`). None for one you only archived.
  */
 done?: DoneKept, 
+/**
+ * Armed to mark this session done once its current turn finishes without follow-up work
+ * (engine agentdone.rs). Shown as a chip while armed; cleared once marked done, cancelled, or
+ * left open for follow-up (`done_after_kept`). None from Macs before 2026-12-19.
+ */
+doneAfter?: DoneAfter, 
+/**
+ * Why a session armed with `done_after` stayed open instead of being marked done (engine
+ * agentdone.rs): kept until you see it, send it a prompt, arm `done_after` again, or archive
+ * it. None from Macs before 2026-12-19.
+ */
+doneAfterKept?: DoneAfterKept, 
 /**
  * A background job has no terminal tab; this opens it in a new one (`claude attach <job>`).
  */

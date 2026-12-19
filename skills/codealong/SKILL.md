@@ -288,17 +288,18 @@ or Cursor.
   gone, and news on its PR still brings it back meanwhile. Archive (`session archive`) ends it
   and cleans that up at once: it's Archived, and stays so. Mark done what may come back; archive
   what's finished for good.
-- `codealong session done me` ends your own session once this turn ends, when your work has
-  landed and nothing is left for you to do: your last reply stays for your user to read. When
-  your user asked you to close this session or mark it done, add `--archive`: it's marked seen
-  and archived too, as Mark as done does (Done, its worktree kept a few days), so they don't
-  have to file it after you. It stays in
-  Your turn anyway if your reply asks them something or it doesn't all end (a terminal left
-  open, a worktree kept), so say anything they must still do before running it. A
-  session you started with `codealong start` can be marked done the same way once you've read
-  its result and its work has landed (`session done <key>`); it closes and leaves your user's
-  lists. Any other session, and one that's working or waiting on its user, is your user's to
-  mark done, in Codealong.
+- `codealong session done me` marks your own session done once this turn finishes cleanly: it
+  closes, is marked seen, and moves to Done (its worktree kept a few days), so your user doesn't
+  have to file it after you. Use it when your user asked you to do a final task and close or mark
+  this session done — and **only** when everything succeeded with no follow-up work left. If
+  anything failed, blocked, needs a decision, or leaves next steps for your user, do **not** run
+  it; report back instead. (Codealong also keeps the session open in Your turn if your final reply
+  asks a question, leaves next steps, errors, has uncommitted/unpushed worktree changes, or fails
+  to close cleanly.) If you want to close your terminal unprompted while leaving your final reply
+  unread in Your turn for your user to read, pass `--keep-unread`. A session you started with
+  `codealong start` can be marked done the same way once you've read its result and its work has
+  landed (`session done <key>`); it closes and leaves your user's lists. Any other session, and
+  one that's working or waiting on its user, is your user's to mark done, in Codealong.
 - When your user asks you to archive finished or old sessions, `codealong session archive <key>...`
   archives one or more idle or stopped sessions on this machine in a single batch, as Archive in
   Codealong does: each one's terminal closes or its background job stops, the worktree made for
@@ -308,7 +309,7 @@ or Cursor.
   resumes), and Codealong's main window shows one Undo for the whole batch. Sessions that
   are working, waiting on their user, have an unread reply, are running a background command or a
   Codealong terminal, are listening to a meeting, or have unfinished helpers are kept as they are;
-  for your own session, use `codealong session done me --archive`. Deleting a session (its
+  for your own session, use `codealong session done me`. Deleting a session (its
   conversation gone for good) is your user's alone, in Codealong; the command never deletes one.
 - `codealong session seen me --note "<what it came to>"`, run as a turn's last step, says that
   turn needs nothing from your user: a loop's tick or a check that found nothing new, a watch

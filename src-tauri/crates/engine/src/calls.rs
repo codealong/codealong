@@ -651,20 +651,28 @@ calls! {
         Ok(())
     }
 
+    /// Arms or disarms marking a session done once its current turn finishes without follow-up
+    /// work (`api::SESSION_DONE_AFTER`, agentdone.rs).
+    fn set_session_done_after(c, key: String, armed: bool) -> Result<String, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_DONE_AFTER, &key, actions::params::DoneAfter { armed, ..Default::default() })?)
+    }
+
     /// Sends a prompt to a session that's already going, where it runs (send.rs); `now` sends it
-    /// into the turn it's taking at once (Send now). Only Codealong's windows call this, so what
-    /// it sends is what you typed.
-    fn send_to_session(c, key: String, text: String, now: Option<bool>) -> Result<api::Sent, String> {
+    /// into the turn it's taking at once (Send now). `done_after` arms marking it done once the
+    /// turn started by this prompt finishes without follow-up work. Only Codealong's windows call
+    /// this, so what it sends is what you typed.
+    fn send_to_session(c, key: String, text: String, now: Option<bool>, done_after: Option<bool>) -> Result<api::Sent, String> {
         if let Some(id) = c.peers.bot_for_session(&key) {
             return actions::linked::remote_send(c, id, text, now.unwrap_or(false));
         }
-        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_SEND, &key, actions::params::Send { text, now: now.unwrap_or(false), ..Default::default() })?)
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_SEND, &key, actions::params::Send { text, now: now.unwrap_or(false), done_after: done_after.unwrap_or(false), ..Default::default() })?)
     }
 
     /// Goes on with a session that isn't running where `resume` says (`start::resume`), on
-    /// `prompt` when there's one, answering how it went as a send does.
-    fn resume_session(c, key: String, resume: start::ResumeIn, prompt: Option<String>) -> Result<api::Sent, String> {
-        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_RESUME, &key, actions::params::Resume { resume, prompt: prompt.unwrap_or_default(), ..Default::default() })?)
+    /// `prompt` when there's one, answering how it went as a send does. `done_after` arms marking
+    /// it done once the turn started by this prompt finishes without follow-up work.
+    fn resume_session(c, key: String, resume: start::ResumeIn, prompt: Option<String>, done_after: Option<bool>) -> Result<api::Sent, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_RESUME, &key, actions::params::Resume { resume, prompt: prompt.unwrap_or_default(), done_after: done_after.unwrap_or(false), ..Default::default() })?)
     }
 
     /// Moves a session to another place (`start::switch_place`): releasing Codealong or closing

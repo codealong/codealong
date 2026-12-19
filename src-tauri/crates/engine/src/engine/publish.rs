@@ -340,6 +340,7 @@ impl Engine {
         self.forget_stale_suggestions(&board);
         self.forget_stale_tags(&board);
         self.forget_spent_agent_seen(&board);
+        self.reconcile_done_after(&board);
         self.forget_spent_aside(&board);
         self.wake_called_back(&board);
         // Rare too: a session or PR snoozed until an event (room back, CI finished, PR activity,

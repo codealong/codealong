@@ -507,6 +507,30 @@ impl Handle {
         rx.recv_timeout(SHOWN_WAIT).ok()
     }
 
+    /// Arms or disarms marking `key` done once its current turn finishes without follow-up work
+    /// (agentdone.rs, `Session::done_after`). Returns the time of the board that shows it.
+    pub fn set_done_after(&self, key: &str, entry: Option<crate::state::DoneAfterEntry>) -> Option<i64> {
+        let (tx, rx) = channel();
+        self.tx.send(Msg::SetDoneAfter(key.to_string(), entry, tx)).ok()?;
+        rx.recv_timeout(SHOWN_WAIT).ok()
+    }
+
+    /// Disarms `done_after` on `key` and records why it stayed open for follow-up, or clears that
+    /// note with none.
+    pub fn set_done_after_kept(&self, key: &str, kept: Option<crate::model::DoneAfterKept>) {
+        let _ = self.tx.send(Msg::SetDoneAfterKept(key.to_string(), kept));
+    }
+
+    /// Returns a snapshot of persisted `done_after` entries (`SeenState::done_after`). Empty when
+    /// the engine loop isn't running (such as `Handle::over` in unit tests).
+    pub fn done_after_entries(&self) -> HashMap<String, crate::state::DoneAfterEntry> {
+        let (tx, rx) = channel();
+        if self.tx.send(Msg::DoneAfterEntries(tx)).is_err() {
+            return HashMap::new();
+        }
+        rx.recv_timeout(SHOWN_WAIT).unwrap_or_default()
+    }
+
     /// Pins sessions at the top of the pinned ones, or unpins them (`SeenState::pin`). Returns the
     /// time of the board that shows it, as `quiet` does.
     pub fn pin(&self, keys: Vec<String>, pinned: bool) -> Option<i64> {

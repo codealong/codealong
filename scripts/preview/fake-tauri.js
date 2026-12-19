@@ -2073,7 +2073,7 @@ window.__TAURI_INTERNALS__ = {
       return Promise.resolve(null);
     }
     // A check that sets `__failSend` has every send turned down, with that as why.
-    if (cmd === 'send_to_session') return window.__failSend ? Promise.reject(new Error(window.__failSend)) : Promise.resolve({ message: 'Sent (in the preview nothing is typed anywhere).', opened: false });
+    if (cmd === 'send_to_session') return window.__failSend ? Promise.reject(new Error(window.__failSend)) : Promise.resolve({ message: (args || {}).doneAfter ? 'Sent — will mark done when finished.' : 'Sent (in the preview nothing is typed anywhere).', opened: false });
     if (cmd === 'dismiss_suggestions') return Promise.resolve(null);
     if (cmd === 'resume_session') return Promise.resolve({ message: 'Resumed (in the preview nothing starts anywhere).', opened: false });
     if (cmd === 'switch_session_place') return Promise.resolve({ message: 'Moved (in the preview nothing opens anywhere).', opened: false });
@@ -2288,6 +2288,7 @@ window.__TAURI_INTERNALS__ = {
     // Mark as done does what it would to a session in a terminal of its own; the board never shows
     // it archived, so it comes back once its change has waited long enough (ahead.ts).
     if (cmd === 'session_done') return Promise.resolve({ done: true, message: 'Done with it: its terminal is closed and it’s archived.', at: null });
+    if (cmd === 'set_session_done_after') return Promise.resolve((args || {}).armed ? 'Marks done once this turn finishes without follow-up.' : 'Won’t mark done automatically.');
     // The waiting window (preview.sh waiting) opens on PREVIEW_TRANSCRIPT's session when there is
     // one, else on the first that waits on you; asking for it again only brings it up.
     if (cmd === 'waiting_asked') return Promise.resolve(window.__WAITING_ASKED__ || null);

@@ -516,7 +516,7 @@ impl Client {
     /// Goes on with a session on `device` that isn't running, where `resume` says, on `prompt`
     /// when it isn't empty. Says how it went, as a send does.
     pub fn resume(&self, device: &str, key: &str, resume: api::ResumeIn, prompt: &str) -> std::result::Result<api::Sent, String> {
-        read(self.ask(device, api::SESSION_RESUME, of(params::Resume { key: key.into(), resume, prompt: prompt.into() }), ACT_WAIT)?)
+        read(self.ask(device, api::SESSION_RESUME, of(params::Resume { key: key.into(), resume, prompt: prompt.into(), ..Default::default() }), ACT_WAIT)?)
     }
 
     /// Switches a running session on `device` to another of its account's models, for it alone.

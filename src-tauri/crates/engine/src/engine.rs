@@ -191,6 +191,14 @@ pub enum Msg {
     /// A session to move to another place once it's free, or to stay where it runs with none
     /// (placemove.rs). The reply is the time of the board that shows it.
     MoveWhenFree(String, Option<crate::start::Place>, Sender<i64>),
+    /// Arms or disarms marking a session done once its current turn finishes without follow-up
+    /// work (agentdone.rs). The reply is the time of the board that shows it.
+    SetDoneAfter(String, Option<crate::state::DoneAfterEntry>, Sender<i64>),
+    /// Disarms `done_after` and records why a session stayed open for follow-up, or clears that
+    /// note with none (agentdone.rs).
+    SetDoneAfterKept(String, Option<crate::model::DoneAfterKept>),
+    /// Snapshot of persisted `done_after` entries (`SeenState::done_after`) for the automation.
+    DoneAfterEntries(Sender<HashMap<String, crate::state::DoneAfterEntry>>),
     Pin(Vec<String>, bool, Sender<i64>),
     /// Helpers made sessions of your own. The reply is the time of the board that shows it,
     /// published at once.
@@ -1434,6 +1442,11 @@ impl Engine {
                     let _ = reply.send(answer.map(|_| self.published_at()));
                 }
                 Ok(Msg::MoveWhenFree(key, place, reply)) => self.on_move_when_free(&key, place, reply),
+                Ok(Msg::SetDoneAfter(key, entry, reply)) => self.on_set_done_after(&key, entry, reply),
+                Ok(Msg::SetDoneAfterKept(key, kept)) => self.on_set_done_after_kept(&key, kept),
+                Ok(Msg::DoneAfterEntries(reply)) => {
+                    let _ = reply.send(self.seen.done_after.clone());
+                }
                 Ok(Msg::Pin(keys, pinned, reply)) => {
                     let keys: Vec<String> = self.published.read().map(|p| board::pinnable(&p.board.lanes, &keys, pinned).into_iter().cloned().collect()).unwrap_or_default();
                     let mut changed = false;

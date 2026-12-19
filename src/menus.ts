@@ -10,7 +10,7 @@
 // done; what happens once it's confirmed (the window going on, saying how it went, the dialog
 // back where GitHub refuses the merge) is here.
 
-import { botOp, closeSession, forkSession, getAccounts, moveSession, moveSessionTo, moveSessionWhenFree, ownSessions, resumeSession, sessionCancel, sessionWindow, signIn, stopListening, switchSessionPlace, type MergeDone, type MoveOptions, type HelpersChosen } from './api';
+import { botOp, closeSession, forkSession, getAccounts, moveSession, moveSessionTo, moveSessionWhenFree, ownSessions, resumeSession, sessionCancel, sessionWindow, setSessionDoneAfter, signIn, stopListening, switchSessionPlace, type MergeDone, type MoveOptions, type HelpersChosen } from './api';
 import { moveSubmenuLabel, moveTargetsFor, type MoveFollow, type MoveTarget } from './handoff';
 import { archiveAhead, asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead, sendAhead, sentWorthSaying, snoozeAhead, unreadAhead } from './ahead';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
@@ -19,7 +19,7 @@ import { agoPhrase, count } from './format';
 import { folderMenu, opensInEditor, terminalTarget } from './editors';
 import { DELETES, EDITS, MOVES_FOLDERS, renames } from './harness';
 import { chromeLabel, openLabel } from './open';
-import { asideable, closable, endedOnApiError, endedSignedOut, seenable, stoppable, unreadable } from './lanes';
+import { asideable, closable, endedOnApiError, endedSignedOut, seenable, stoppable, unreadable, waitsOnYou } from './lanes';
 import { AUTO_SNOOZE_CHORD, autoSnooze, snoozeMenu, type AutoSnooze } from './snooze';
 import { rememberResumed, resumeAccount, resumedIn } from './start';
 import { switchPlacesFor } from './switchPlace';
@@ -356,6 +356,8 @@ export interface SessionActions {
   close?: MenuAction;
   /** Done with it: it ends as far as Codealong can end it, and is marked seen and archived. */
   done?: MenuAction;
+  /** Arms or disarms marking it done automatically once its current turn finishes cleanly. */
+  doneAfter?: MenuAction;
   /** Merge #N and done…: it's the primary session of a PR that's ready to merge (`mergesWith`).
    *  The window's dialog asks first and merges it, and then the engine marks it done as Mark as
    *  done does, work under way ended too, since the dialog said it would be. */
@@ -683,6 +685,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     // `keptByOrchestrator`), and isn't archived by hand: either would only have its next look start
     // another. Its bot's is marked done as any bot's is.
     done: s.archived || (s.orchestrator && lane.device) ? undefined : ((keptByOrchestrator(s) && turnOff) || { label: 'Mark as done', run: done }),
+    doneAfter: doneAfterAction(s, report),
     mergeDone: merges ? { label: `Merge #${merges.number} and done…`, run: () => void askMerge(merges) } : undefined,
     archive: keptByOrchestrator(s) && !s.archived ? undefined : { label: s.archived ? 'Unarchive' : s.harness === 'codex' ? 'Archive in Codex' : 'Archive', run: () => (s.archived ? unarchive() : finishSession(s, can, true)) },
     delete: can.deleteSession && deletable(lane, s) ? { label: 'Delete…', run: () => can.deleteSession?.(s) } : undefined,
@@ -694,6 +697,24 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     ...botViews(lane, s, can),
     editBot: s.bot && !s.visitor && !lane.device && can.editBot ? { label: 'Edit bot…', run: () => can.editBot?.(s.bot!.id) } : undefined,
     deleteBot: s.bot?.current && !s.visitor && !lane.device && can.deleteBot ? { label: 'Delete bot…', run: () => can.deleteBot?.(s.bot!.id) } : undefined,
+  };
+}
+
+/** Arms or disarms marking `s` done once its current turn finishes without follow-up work:
+ *  offered while it's working (or waiting on mid-turn prompts/background work/queued follow-ups)
+ *  or already armed, never for archived sessions, bots, or orchestrators. */
+function doneAfterAction(s: Session, report: Report): MenuAction | undefined {
+  if (s.archived || s.visitor || s.bot?.current || s.orchestrator) return undefined;
+  const busy = s.status === 'working' || waitsOnYou(s) || !!s.background || !!s.running || (s.agents?.length ?? 0) > 0 || !!s.waitingHelpers || (s.queued?.length ?? 0) > 0 || s.queuedAt != null;
+  if (!s.doneAfter && !busy) return undefined;
+  return {
+    label: s.doneAfter ? 'Cancel done after turn' : 'Done after this turn',
+    checked: !!s.doneAfter,
+    run: () =>
+      void setSessionDoneAfter(s.key, !s.doneAfter).then(
+        (words) => words && report.info(words),
+        (e: unknown) => report.error(errorText(e)),
+      ),
   };
 }
 
@@ -785,7 +806,7 @@ const SESSION_MENU = [
   ['look', 'showSession', 'earlierSessions', 'fresh', 'turnOff', 'editBot', 'deleteBot'],
   ['open', 'resume', 'runIn', 'folder', 'ownTerminal', 'pr', 'chrome', 'reveal', 'window', 'reply', 'newSession', 'fork', 'move', 'moveFolder'],
   ['todos', 'boards', 'labels', 'related'],
-  ['stop', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'snooze', 'quiet', 'own', 'underBot', 'close', 'done', 'mergeDone', 'archive', 'selectFinished'],
+  ['stop', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'snooze', 'quiet', 'own', 'underBot', 'close', 'done', 'mergeDone', 'doneAfter', 'archive', 'selectFinished'],
   ['copyId', 'copyResume'],
   ['delete'],
 ] as const;

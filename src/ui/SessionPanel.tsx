@@ -399,6 +399,28 @@ interface QueueStripProps {
   say?: string;
 }
 
+/** The strip's Done button: plain `Done ⇧⌘E` when idle, or a split `Done ⇧⌘E ▾` (showing
+ *  `Done · after ⇧⌘E ▾` while armed) when a turn is running so `⇧⌘E` keeps its exact behavior
+ *  while the caret arms/cancels Done after this turn. */
+function doneStripAction(session: Session | undefined, actions: SessionActions | undefined): StripAction {
+  const done = actions?.done;
+  const doneAfter = actions?.doneAfter;
+  const label = session ? doneLabel(session) : 'Done';
+  const title = done && session ? doneTitle(session) : 'It’s archived already';
+  if (!done || !doneAfter) {
+    return { label, chord: CHORDS.done, title, run: done && (() => done.run()) };
+  }
+  return {
+    label,
+    hint: session?.doneAfter ? 'after' : undefined,
+    chord: CHORDS.done,
+    title,
+    menuTitle: session?.doneAfter ? 'Armed to mark done once this turn finishes cleanly — click to cancel' : 'Mark done once this turn finishes without follow-up',
+    run: () => done.run(),
+    menu: [doneAfter, { label: 'Mark as done now', accelerator: CHORDS.done, run: () => done.run() }],
+  };
+}
+
 /** Above a session answered in turn: how the one before went, and the way on to the next (⌘]).
  *  With `hotkeys` it's always there, and has what's commonly done to the session as buttons that
  *  say their keys, the ones the session's menu runs (menus.ts); the keys for back, next and
@@ -416,7 +438,6 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
   const autoSnoozeAction = autoSnoozeIn(snooze);
   const autoSnoozeInfo = actions?.autoSnooze;
   const close = actions?.close;
-  const done = actions?.done;
   const archive = actions?.archive;
   const mergeDone = actions?.mergeDone;
   const sign = (name: keyof typeof CHORDS) => chordSigns(CHORDS[name] ?? '');
@@ -440,7 +461,7 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
             : 'Mark as seen: it goes idle and leaves what waits on you',
       run: seen && (() => seen()),
     },
-    { label: session ? doneLabel(session) : 'Done', chord: CHORDS.done, title: done && session ? doneTitle(session) : 'It’s archived already', run: done && (() => done.run()) },
+    doneStripAction(session, actions),
     {
       label: 'Snooze',
       hint: autoSnoozeInfo?.short,

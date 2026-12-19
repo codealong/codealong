@@ -35,6 +35,13 @@ describe('slashCommand', () => {
     expect(slashCommand('/fork', session('claude', '@ab12:claude:a:1'))).not.toBeNull();
   });
 
+  it('takes /done with a prompt or alone for any non-archived, non-bot, non-orchestrator session', () => {
+    expect(slashCommand('/done Go ahead and merge', claude)).toMatchObject({ command: { name: 'done' }, rest: 'Go ahead and merge' });
+    expect(slashCommand('/done', claude)).toMatchObject({ command: { name: 'done' }, rest: '' });
+    expect(slashCommand('/done', fx.session({ key: 'claude:a:arch', archived: true }))).toBeNull();
+    expect(slashCommand('/done', fx.session({ key: 'claude:a:bot', bot: { id: 'b1', slug: 'triage', name: 'Triage', n: 1, current: true } }))).toBeNull();
+  });
+
   it('takes /login for any session, whatever its harness, so it never reaches one', () => {
     expect(slashCommand('/login', claude)?.command.name).toBe('login');
     expect(slashCommand('/login', session('antigravity'))?.command.name).toBe('login');
@@ -52,11 +59,13 @@ describe('slashCommand', () => {
 
 describe('slashMatches', () => {
   it('offers the commands a name being typed could become', () => {
-    expect(slashMatches('/', claude).map((c) => c.name)).toEqual(['fork', 'side', 'login']);
+    expect(slashMatches('/', claude).map((c) => c.name)).toEqual(['fork', 'side', 'done', 'login']);
     expect(slashMatches('/s', claude).map((c) => c.name)).toEqual(['side']);
+    expect(slashMatches('/d', claude).map((c) => c.name)).toEqual(['done']);
+    expect(slashMatches('/done merge it', claude).map((c) => c.name)).toEqual(['done']);
     expect(slashMatches('/bt', claude).map((c) => c.name)).toEqual(['side']);
     expect(slashMatches('/btw what about', claude).map((c) => c.name)).toEqual(['side']);
-    expect(slashMatches('/', session('opencode')).map((c) => c.name)).toEqual(['fork', 'login']);
+    expect(slashMatches('/', session('opencode')).map((c) => c.name)).toEqual(['fork', 'done', 'login']);
     expect(slashMatches('/lo', claude).map((c) => c.name)).toEqual(['login']);
     expect(slashMatches('/fo', claude).map((c) => c.name)).toEqual(['fork']);
     expect(slashMatches('/fork and go on', claude).map((c) => c.name)).toEqual(['fork']);

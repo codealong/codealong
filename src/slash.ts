@@ -50,6 +50,13 @@ export const COMMANDS: SlashCommand[] = [
     takes: (s) => s.harness === 'claude' || s.harness === 'codex' || s.harness === 'antigravity',
   },
   {
+    name: 'done',
+    args: '[prompt]',
+    about: 'sends the prompt and marks the session done once the turn finishes without follow-up; alone while working, arms it',
+    icon: 'circle-check',
+    takes: (s) => !s.archived && !s.bot?.current && !s.orchestrator,
+  },
+  {
     name: 'login',
     args: '',
     about: 'signs its account in again, in your terminal; sessions its sign-in stopped then carry on',

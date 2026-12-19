@@ -424,6 +424,8 @@ const REQUESTS: &[Request] = &[
     // lets it be marked seen and archived.
     // From the command, only a session's own and the ones it started (`done`, agentdone.rs).
     Request { name: api::SESSION_DONE, here: done, wait: Some(Duration::from_secs(300)), instead: Some(done_anyway), ..ANY },
+    // Arms or disarms marking a session done once its current turn finishes without follow-up.
+    Request { name: api::SESSION_DONE_AFTER, here: done_after, command: done_after_in_windows, ..ANY },
     // A side conversation's copy runs on the session's Mac, and its answer goes to the windows
     // there and to the devices that asked about it (`Msg::Side`). The copy may do what its session
     // may without asking, which isn't the command's to borrow. A question carries its images as a
@@ -595,6 +597,10 @@ fn side_in_windows(_: &Value) -> Result<(), String> {
 
 fn move_in_windows(_: &Value) -> Result<(), String> {
     Err("A session is moved to another account or folder in Codealong's windows.".into())
+}
+
+fn done_after_in_windows(_: &Value) -> Result<(), String> {
+    Err("Use `codealong session done me` from inside a session, or arm Done after turn in Codealong's windows.".into())
 }
 
 fn sign_in_is_yours(_: &Value) -> Result<(), String> {
@@ -1967,7 +1973,7 @@ mod tests {
         // Direct SESSION_ARCHIVE from command refuses active/unread/own and allows idle.
         assert!(local(&engine, &cmd, api::SESSION_ARCHIVE, "test:a:busy", json!({ "archived": true })).unwrap_err().contains("still working"));
         assert!(local(&engine, &cmd, api::SESSION_ARCHIVE, "test:a:unread", json!({ "archived": true })).unwrap_err().contains("unread reply"));
-        assert!(local(&engine, &cmd, api::SESSION_ARCHIVE, "test:a:me", json!({ "archived": true })).unwrap_err().contains("session done me --archive"));
+        assert!(local(&engine, &cmd, api::SESSION_ARCHIVE, "test:a:me", json!({ "archived": true })).unwrap_err().contains("session done me"));
         assert!(local(&engine, &cmd, api::SESSION_ARCHIVE, "test:a:idle", json!({ "archived": true })).is_ok());
 
         // Windows can still archive any session, including working ones.

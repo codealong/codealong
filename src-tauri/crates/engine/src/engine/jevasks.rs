@@ -196,7 +196,8 @@ impl Engine {
                     _ => None,
                 };
                 if kind == crate::insights::Kind::Turn && board::waits_for_read(s, self.published_status(&s.key)) {
-                    self.read_holds.on_asked(&s.key, &signature, now, Instant::now() + crate::insights::READ_WAIT);
+                    let wait = if s.done_after.as_ref().is_some_and(|d| d.archive) { crate::insights::DONE_AFTER_READ_WAIT } else { crate::insights::READ_WAIT };
+                    self.read_holds.on_asked(&s.key, &signature, now, Instant::now() + wait);
                     waits = true;
                 }
                 asks.push((id, decider, body, fill));

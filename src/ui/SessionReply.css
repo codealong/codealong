@@ -168,6 +168,46 @@
 .ca-composer-send.is-stop .ca-icon path {
   fill: currentColor;
 }
+/* Compact split Send pill ([ ↑ | ▾ ], SendButton.tsx): same 26px height as Send, with a hairline
+   divider and an upward .ca-menu for Send and mark done (⌥⌘⏎) and Send now (⌃⏎). */
+.ca-composer-send-split {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 26px;
+  border-radius: var(--radius-pill);
+  background: var(--fill-strong);
+}
+.ca-composer-send-split.is-disabled {
+  background: var(--surface-sunken);
+}
+.ca-composer-send-split .ca-composer-send {
+  background: transparent;
+}
+.ca-composer-send-split .ca-composer-send.is-split-main {
+  width: 25px;
+  padding-left: 2px;
+  border-radius: var(--radius-pill) 0 0 var(--radius-pill);
+}
+.ca-composer-send-split .ca-composer-send.is-split-caret {
+  width: 19px;
+  padding-right: 2px;
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+  box-shadow: inset 1px 0 0 color-mix(in srgb, currentColor 22%, transparent);
+}
+.ca-composer-send-split .ca-composer-send:hover:not(:disabled),
+.ca-composer-send-split.is-open .ca-composer-send.is-split-caret {
+  opacity: 1;
+  background: color-mix(in srgb, var(--on-fill-strong) 14%, transparent);
+}
+.ca-send-menu.ca-menu {
+  top: auto;
+  right: 0;
+  bottom: calc(100% + 6px);
+  left: auto;
+  min-width: 268px;
+}
 /* The microphone (`TalkButton`): quiet beside Send, as the quick panel's is beside its box, and
    tinted while it listens, its bars showing how loud. */
 .ca-composer-mic {

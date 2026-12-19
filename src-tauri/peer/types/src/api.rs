@@ -202,6 +202,9 @@ pub const SESSION_MODE: &str = "session-mode";
 /// answering `Done`. Work under way holds it unless `stop` ends that too. Macs before 2026-10-07
 /// refuse it as a request they don't know; the Mac asking then marks it seen and archives it.
 pub const SESSION_DONE: &str = "session-done";
+/// Arms or disarms marking a session done once its current turn finishes without follow-up work
+/// (`params::DoneAfter`). Macs before 2026-12-19 refuse it as a request they don't know.
+pub const SESSION_DONE_AFTER: &str = "session-done-after";
 /// Suggests replies for a session (`key`): its box shows them, to send with a click, until
 /// something is sent to it or a turn of its starts. No `replies` takes them away. They're shown,
 /// never sent by themselves, so another device may suggest them as it may name a session. Macs
@@ -367,7 +370,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 90] = [
+pub const REQUESTS: [(&str, Reach); 91] = [
     (HELPER_DONE, Reach::Control),
     (HELPER_START, Reach::Control),
     (AGENT_MESSAGE, Reach::Control),
@@ -445,6 +448,7 @@ pub const REQUESTS: [(&str, Reach); 90] = [
     (SESSION_EFFORT, Reach::Control),
     (SESSION_MODE, Reach::Control),
     (SESSION_DONE, Reach::Control),
+    (SESSION_DONE_AFTER, Reach::Control),
     // A side conversation's copy acts as its session may; closing, stopping or forgetting one acts on its copy.
     (SIDE_ASK, Reach::Control),
     (SIDE_CLOSE, Reach::Control),
@@ -1592,8 +1596,9 @@ mod tests {
         assert_eq!(v(&saying), json!({ "id": "t1", "answer": "deny", "answers": null, "message": "Explain it first" }));
         let picks = params::Answer { answers: Some(json!({ "Which?": "This" })), answer: Some(Answer::Allow), ..answer };
         assert_eq!(v(&picks), json!({ "id": "t1", "answer": "allow", "answers": { "Which?": "This" } }));
-        assert_eq!(v(&params::Send { key: String::new(), text: "hi".into(), now: false, fyi: false, side: String::new() }), json!({ "text": "hi", "now": false }));
+        assert_eq!(v(&params::Send { key: String::new(), text: "hi".into(), now: false, fyi: false, side: String::new(), done_after: false }), json!({ "text": "hi", "now": false }));
         assert_eq!(v(&params::Send { text: "hi".into(), fyi: true, ..Default::default() }), json!({ "text": "hi", "now": false, "fyi": true }));
+        assert_eq!(v(&params::Send { text: "hi".into(), done_after: true, ..Default::default() }), json!({ "text": "hi", "now": false, "doneAfter": true }));
         // Only a side conversation's copy hands on a secret; a Mac from before reads it as any send.
         assert_eq!(v(&params::Send { text: "hi".into(), side: "5ec7e7".into(), ..Default::default() }), json!({ "text": "hi", "now": false, "side": "5ec7e7" }));
         assert_eq!(v(&params::Archive { key: key(), archived: false }), json!({ "key": "claude:claude:abc", "archived": false }));
@@ -1602,7 +1607,7 @@ mod tests {
         assert_eq!(v(&params::Fork { key: String::new(), prompt: "Do it".into(), side: Some("1793-4".into()) }), json!({ "prompt": "Do it", "side": "1793-4" }));
         assert_eq!(v(&params::Edit { key: key(), cursor: 18342, prompt: "Test it".into() }), json!({ "key": "claude:claude:abc", "cursor": 18342, "prompt": "Test it" }));
         let background = ResumeIn { place: Place::Background, model: Some("opus".into()), effort: None };
-        assert_eq!(v(&params::Resume { key: key(), resume: background, prompt: String::new() }), json!({ "key": "claude:claude:abc", "resume": { "place": "background", "model": "opus", "effort": null }, "prompt": "" }));
+        assert_eq!(v(&params::Resume { key: key(), resume: background, prompt: String::new(), done_after: false }), json!({ "key": "claude:claude:abc", "resume": { "place": "background", "model": "opus", "effort": null }, "prompt": "" }));
         assert_eq!(serde_json::from_value::<params::Resume>(json!({ "resume": { "place": "codealong" } })).unwrap().resume, ResumeIn { place: Place::Codealong, model: None, effort: None });
         assert_eq!(v(&params::Model { key: String::new(), model: "haiku".into() }), json!({ "model": "haiku" }));
         assert_eq!(v(&params::Effort { key: String::new(), effort: "high".into() }), json!({ "effort": "high" }));

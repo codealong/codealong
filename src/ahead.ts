@@ -553,7 +553,7 @@ export function sentWorthSaying(sent: Sent): boolean {
  * that may start no turn (a command for its shell), which the session isn't shown working for
  * meanwhile.
  */
-export function sendAhead(s: Session, text: string, { toDraft = true, now = false, resume, starts = startsTurn(s) }: { toDraft?: boolean; now?: boolean; resume?: ResumeIn; starts?: boolean } = {}): Promise<Sent> {
+export function sendAhead(s: Session, text: string, { toDraft = true, now = false, doneAfter = false, resume, starts = startsTurn(s) }: { toDraft?: boolean; now?: boolean; doneAfter?: boolean; resume?: ResumeIn; starts?: boolean } = {}): Promise<Sent> {
   const key = s.key;
   const a = made({ kind: 'send', key, text, working: s.status === 'working' || stuckMidTurn(s) || waitsOnYou(s), starts });
   put(a, true);
@@ -571,7 +571,13 @@ export function sendAhead(s: Session, text: string, { toDraft = true, now = fals
     .then(() => {
       // One before it didn't go, so this one didn't either: it's in the box already.
       if (mine.failed !== undefined) throw mine.failed;
-      return resume ? resumeSession(key, resume, text) : sendToSession(key, text, now);
+      return resume
+        ? doneAfter
+          ? resumeSession(key, resume, text, true)
+          : resumeSession(key, resume, text)
+        : doneAfter
+          ? sendToSession(key, text, now, true)
+          : sendToSession(key, text, now);
     });
   tails.set(key, flight);
   const clear = () => {

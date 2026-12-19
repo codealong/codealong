@@ -662,6 +662,10 @@ pub fn replied_at(s: &Session) -> i64 {
 /// (`ReadHolds`): Jev answered in half a second to a second (2026-12-04).
 pub const READ_WAIT: Duration = Duration::from_secs(3);
 
+/// Longer read wait for a session armed with `done_after` (`archive: true`), so a slightly slower
+/// decision-model read doesn't flash the session into Your turn before auto-done finishes it.
+pub const DONE_AFTER_READ_WAIT: Duration = Duration::from_secs(20);
+
 /// The sessions whose turn just ended and whose reply Jev was asked to read, each by the moment
 /// it was asked about (`ask`'s signature) and until when it waits: the board lists one with
 /// what's working until the read is in (`board::waits_for_read`, `apply_read_wait`). Kept only
