@@ -517,12 +517,12 @@ Codealong's own terminals (`src-tauri/crates/terminals/src/lib.rs`) run on libgh
 emulator as a library: the server parses what a terminal's shell prints with it, encodes keys,
 the mouse and pastes for the program's modes, and sends the windows the screen to draw
 (`src/ui/terminal/`, which draws with WebGL2, or Canvas 2D where there's none). It comes through
-the `libghostty-vt` crate, whose build script fetches Ghostty's source at the commit the crate
-pins and builds it with Zig, so a first build takes a few minutes and needs the network; it
-compiles once into the shared build directory after that. `GHOSTTY_SOURCE_DIR` builds it from a
-checkout of Ghostty instead, for building offline.
+the `libghostty-vt` crate (with its `vendored` feature enabled), whose build script downloads
+Ghostty's source tarball at the commit the crate pins and builds it with Zig, so a first build
+takes a few minutes and needs the network; it compiles once into the shared build directory after
+that. `GHOSTTY_SOURCE_DIR` builds it from a checkout of Ghostty instead, for building offline.
 
-The library is at 1.0 (Ghostty's `vt-1.0.2` tag), whose C API keeps its promises across 1.x, but
+The library is at 1.1 (Ghostty's `vt-1.1.0` tag), whose C API keeps its promises across 1.x, but
 the Rust crate has no release on it yet, so it's pinned to a git revision in `src-tauri/vt/Cargo.toml`.
 That revision fixes the Ghostty commit and so the Zig it needs (its `build.zig.zon`'s
 `minimum_zig_version`): 0.17 today, which CI installs too (`.github/workflows/`,
@@ -532,7 +532,7 @@ tests feed the emulator escape sequences and check the screens, keys, mouse and 
 of them) and `scripts/cargo.sh test -p codealong-terminals` (for PTY and hand-over tests).
 `.claude/rules/libghostty.md` has what the library does and doesn't do that the code relies on.
 
-The snapshot format isn't among 1.0's promises: it's versioned apart from the library, and its
+The snapshot format isn't among 1.x's promises: it's versioned apart from the library, and its
 version 1 has no binary-compatibility guarantee yet. So a newer revision may write snapshots
 (`Terminal::encode_snapshot`) its older builds can't read:
 a server handing its terminals to a new build (`serve.rs` `hand_over`) writes them with the old
