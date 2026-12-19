@@ -1472,24 +1472,24 @@ impl Reader {
         }
         out.dirty = true;
     }
-}
-
-impl crate::harness::Reader for Reader {
-    fn harness(&self) -> Harness {
-        Harness::Codex
-    }
-
-    fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
-        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| self.scan_in(accounts, look, pool));
-        crate::providerflags::flush();
-    }
-
-    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) {
+    fn scan_in_hook(
+        &mut self,
+        accounts: &[AccountCfg],
+        look: &Look,
+        pool: &crate::harness::ScanPool<'_, '_>,
+        after_queue_read: impl Fn(&AccountCfg) + Send + Sync + 'static,
+    ) -> Vec<String> {
         self.index.clear();
         self.rollouts.clear();
         self.queues.clear();
         self.signed_in.clear();
+        let mut failed = Vec::new();
         if !accounts.is_empty() {
+            // Stamp each account's queue DB before reading it on a worker so a write that lands
+            // between `queue::read` and folding results is still noticed by the next `glance`.
+            for a in accounts {
+                self.queue_marks.changed(&a.name, &a.home_path().join(queue::DB));
+            }
             struct AccountPrep {
                 idx: usize,
                 signed_in: bool,
@@ -1514,12 +1514,13 @@ impl crate::harness::Reader for Reader {
                     )
                 })
                 .collect();
-            let prepped = pool.map(jobs, |(idx, a, since, now, pinned, shelved, archived_ids)| {
+            let prepped = pool.map(jobs, move |(idx, a, since, now, pinned, shelved, archived_ids)| {
                 let home = a.home_path();
                 let signed_in = has_sign_in(&home);
                 let index = read_index(&home);
                 let approve_for_me = (approve_for_me_offered(&home), mtime_ms(&home.join("config.toml")).unwrap_or(now));
                 let queues = queue::read(&home);
+                after_queue_read(&a);
                 let sized = |files: Vec<(PathBuf, i64)>| -> Vec<(PathBuf, i64, u64)> {
                     files.into_iter().map(|(p, m)| {
                         let len = std::fs::metadata(&p).map(|meta| meta.len()).unwrap_or(0);
@@ -1533,14 +1534,13 @@ impl crate::harness::Reader for Reader {
             let mut all_files: Vec<(usize, bool, PathBuf, i64, u64)> = Vec::new();
             for (slot, result) in prepped.into_iter().enumerate() {
                 let Some(prep) = result else {
-                    eprintln!("codealong: scan for codex account {} failed unexpectedly", accounts[slot].name);
+                    failed.push(format!("codex account {}", accounts[slot].name));
                     continue;
                 };
                 let a = &accounts[prep.idx];
                 self.signed_in.insert(a.name.clone(), prep.signed_in);
                 self.index.insert(a.name.clone(), prep.index);
                 self.approve_for_me.insert(a.name.clone(), prep.approve_for_me);
-                self.queue_marks.changed(&a.name, &a.home_path().join(queue::DB));
                 self.queues.insert(a.name.clone(), prep.queues);
                 all_files.extend(prep.active_files.into_iter().map(|(p, m, len)| (prep.idx, false, p, m, len)));
                 all_files.extend(prep.archived_files.into_iter().map(|(p, m, len)| (prep.idx, true, p, m, len)));
@@ -1548,6 +1548,7 @@ impl crate::harness::Reader for Reader {
             // Schedule largest rollouts first across the shared worker pool so multi-hundred-MB
             // active or archived rollouts start immediately alongside the rest.
             all_files.sort_by(|a, b| b.4.cmp(&a.4));
+            let file_accounts: Vec<usize> = all_files.iter().map(|(idx, _, _, _, _)| *idx).collect();
             let parsed = pool.map(all_files, |(idx, archived, path, mtime, _)| {
                 let parsed = parse_rollout(&path, mtime, None);
                 // Active rollouts made a moment ago may have no session meta yet: the poll reads
@@ -1556,7 +1557,17 @@ impl crate::harness::Reader for Reader {
             });
             let mut active_by_acct: Vec<Vec<(PathBuf, Option<(ThreadInfo, u64)>)>> = vec![Vec::new(); accounts.len()];
             let mut archived_by_acct: Vec<Vec<(PathBuf, Option<(ThreadInfo, u64)>)>> = vec![Vec::new(); accounts.len()];
-            for (idx, archived, path, parsed) in parsed.into_iter().flatten().flatten() {
+            for (acct_idx, result) in file_accounts.into_iter().zip(parsed) {
+                let Some(maybe_parsed) = result else {
+                    let label = format!("codex account {}", accounts[acct_idx].name);
+                    if !failed.contains(&label) {
+                        failed.push(label);
+                    }
+                    continue;
+                };
+                let Some((idx, archived, path, parsed)) = maybe_parsed else {
+                    continue;
+                };
                 if archived {
                     archived_by_acct[idx].push((path, parsed));
                 } else {
@@ -1586,6 +1597,24 @@ impl crate::harness::Reader for Reader {
         }
         self.notes_mark = None;
         self.read_notes(look.now);
+        failed
+    }
+}
+
+impl crate::harness::Reader for Reader {
+    fn harness(&self) -> Harness {
+        Harness::Codex
+    }
+
+    fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
+        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| {
+            let _ = self.scan_in(accounts, look, pool);
+        });
+        crate::providerflags::flush();
+    }
+
+    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) -> Vec<String> {
+        self.scan_in_hook(accounts, look, pool, |_| {})
     }
 
     fn needs_processes(&self) -> bool {
@@ -2510,6 +2539,38 @@ mod tests {
         std::fs::write(&guardian, "{\"type\":\"session_meta\",\"payload\":{\"id\":\"guardian\",\"cwd\":\"/codealong-test-missing-repo\",\"source\":{\"subagent\":{\"other\":\"guardian\"}}}}\n").unwrap();
         reader.poll_rollouts(accounts, &look);
         assert!(matches!(reader.rollouts.get(&guardian), Some((_, None))), "a guardian review is noted as never shown");
+    }
+
+    /// The queue DB mark must be recorded before `queue::read` runs on a worker so a follow-up
+    /// written between the read and folding the scan is still noticed by the next `glance`.
+    #[test]
+    fn scan_marks_queue_before_reading_so_concurrent_write_is_noticed_by_glance() {
+        use crate::harness::Reader as _;
+
+        let home = crate::fixtures::scratch("codex-queue-mark-order");
+        let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let accounts = std::slice::from_ref(&account);
+        let seen = crate::state::SeenState::default();
+        let now = parse_rfc3339_ms("2026-10-22T20:31:00.000Z").unwrap();
+        let look = Look { seen: &seen, since: now - 14 * crate::util::DAY_MS, now, ps: Default::default() };
+
+        // Start with an empty queue DB, then insert a row right after `queue::read` finishes and
+        // before `scan_in_hook` folds results.
+        queue::queue_at(&home, &[]);
+        let mut reader = Reader::default();
+        crate::harness::ScanPool::run(2, |pool| {
+            reader.scan_in_hook(accounts, &look, pool, |a| {
+                queue::queue_at(
+                    &a.home_path(),
+                    &[("t1", 0, 2_000, r#"{"UserInput":{"content":[{"type":"text","text":"queued mid-scan"}],"client_id":"u1"}}"#)],
+                );
+            });
+        });
+        assert!(reader.queues.get("studio").is_some_and(HashMap::is_empty), "initial read saw the empty queue");
+        let glanced = reader.glance(accounts, &look);
+        assert!(glanced.dirty, "glance must notice the queue write that landed after queue::read");
+        let texts: Vec<&str> = reader.queues["studio"]["t1"].iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, vec!["queued mid-scan"]);
     }
 
     /// A guardian review whose rollout names the thread it reviews for counts for that thread in

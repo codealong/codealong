@@ -110,6 +110,7 @@ impl Engine {
         }
         let accounts: Vec<Vec<AccountCfg>> = self.readers.iter().map(|r| harness::accounts_of(&self.cfg, r.harness())).collect();
         let warm_ps = self.processes.is_none() && self.readers.iter().zip(&accounts).any(|(r, a)| !a.is_empty() && r.needs_processes());
+        let mut failed: Vec<String> = Vec::new();
         std::thread::scope(|ps_scope| {
             let ps_handle = warm_ps.then(|| {
                 let ps = look.ps.clone();
@@ -124,24 +125,41 @@ impl Engine {
                     let harness = r.harness().config();
                     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| r.scan(accts, &look))).is_err() {
                         eprintln!("codealong: scan for {harness} failed unexpectedly");
+                        failed.push(harness.to_string());
                     }
                 } else {
                     active.push((r, accts.as_slice()));
                 }
             }
             if !active.is_empty() {
+                let account_failures: Arc<Mutex<Vec<Vec<String>>>> = Arc::new(Mutex::new(vec![Vec::new(); active.len()]));
                 harness::ScanPool::run(threads, |pool| {
                     let names: Vec<&'static str> = active.iter().map(|(r, _)| r.harness().config()).collect();
                     let tasks: Vec<harness::ScanTask<'_>> = active
                         .into_iter()
-                        .map(|(r, accts)| {
+                        .enumerate()
+                        .map(|(idx, (r, accts))| {
                             let look = &look;
-                            Box::new(move |pool: &harness::ScanPool<'_, '_>| r.scan_in(accts, look, pool)) as harness::ScanTask<'_>
+                            let account_failures = account_failures.clone();
+                            Box::new(move |pool: &harness::ScanPool<'_, '_>| {
+                                let bad = r.scan_in(accts, look, pool);
+                                if !bad.is_empty() {
+                                    account_failures.lock().unwrap_or_else(|e| e.into_inner())[idx] = bad;
+                                }
+                            }) as harness::ScanTask<'_>
                         })
                         .collect();
-                    for (name, ok) in names.into_iter().zip(pool.run_all(tasks)) {
-                        if !ok {
+                    let ok = pool.run_all(tasks);
+                    let per_reader = std::mem::take(&mut *account_failures.lock().unwrap_or_else(|e| e.into_inner()));
+                    for ((name, succeeded), bad) in names.into_iter().zip(ok).zip(per_reader) {
+                        if !succeeded {
                             eprintln!("codealong: scan for {name} failed unexpectedly");
+                            failed.push(name.to_string());
+                        } else {
+                            for label in bad {
+                                eprintln!("codealong: scan for {label} failed unexpectedly");
+                                failed.push(label);
+                            }
                         }
                     }
                 });
@@ -153,6 +171,8 @@ impl Engine {
         if self.processes.is_none() {
             self.processes = look.ps.made();
         }
+        let scan_trouble = (!failed.is_empty()).then(|| format!("Couldn't read sessions for {}. Other accounts are still shown.", failed.join(", ")));
+        self.set_trouble(Trouble::Scan, scan_trouble);
         crate::providerflags::flush();
     }
 
@@ -399,7 +419,11 @@ mod tests {
 
         let root = crate::fixtures::scratch("parallel-scan-parity");
         let now = now_ms();
-        let ts = "2026-12-19T08:00:00.000Z";
+        let activity = now - 5_000;
+        let ts = crate::util::iso_utc(activity);
+        let (y, m, d) = crate::util::civil_from_days(activity.div_euclid(DAY_MS));
+        let day_path = format!("sessions/{y:04}/{m:02}/{d:02}");
+        let file_stamp = format!("{y:04}-{m:02}-{d:02}T00-00-00");
         let acct = |name: &str, harness: &str, home: &Path| AccountCfg {
             name: name.into(),
             harness: harness.into(),
@@ -438,18 +462,18 @@ mod tests {
             ("codex-a", &codex_a, "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444", "/tmp/work/gamma"),
             ("codex-b", &codex_b, "55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666", "/tmp/work/delta"),
         ] {
-            let sess_dir = home.join("sessions/2026/12/19");
+            let sess_dir = home.join(&day_path);
             let arch_dir = home.join("archived_sessions");
             std::fs::create_dir_all(&sess_dir).unwrap();
             std::fs::create_dir_all(&arch_dir).unwrap();
             let write_rollout = |path: PathBuf, id: &str, prompt: &str| {
-                let meta = serde_json::json!({"timestamp":ts,"type":"session_meta","payload":{"id":id,"timestamp":ts,"cwd":cwd,"originator":"codex_cli_rs"}});
-                let msg = serde_json::json!({"timestamp":ts,"type":"event_msg","payload":{"type":"user_message","message":prompt}});
-                let done = serde_json::json!({"timestamp":ts,"type":"event_msg","payload":{"type":"agent_message","message":"Finished"}});
+                let meta = serde_json::json!({"timestamp":&ts,"type":"session_meta","payload":{"id":id,"timestamp":&ts,"cwd":cwd,"originator":"codex_cli_rs"}});
+                let msg = serde_json::json!({"timestamp":&ts,"type":"event_msg","payload":{"type":"user_message","message":prompt}});
+                let done = serde_json::json!({"timestamp":&ts,"type":"event_msg","payload":{"type":"agent_message","message":"Finished"}});
                 std::fs::write(path, format!("{meta}\n{msg}\n{done}\n")).unwrap();
             };
-            write_rollout(sess_dir.join(format!("rollout-2026-12-19T08-00-00-{active_id}.jsonl")), active_id, "Active codex task");
-            write_rollout(arch_dir.join(format!("rollout-2026-12-19T08-00-00-{arch_id}.jsonl")), arch_id, "Archived codex task");
+            write_rollout(sess_dir.join(format!("rollout-{file_stamp}-{active_id}.jsonl")), active_id, "Active codex task");
+            write_rollout(arch_dir.join(format!("rollout-{file_stamp}-{arch_id}.jsonl")), arch_id, "Archived codex task");
             seen.archived.push(crate::state::ArchivedSession { key: Session::key_for(Harness::Codex, name, arch_id), at: now, only_here: false, done: false });
         }
 
@@ -500,6 +524,7 @@ mod tests {
 
         let cfg = Config {
             scan: vec![],
+            aside: config::AsideCfg { enabled: false, ..Default::default() },
             accounts: vec![
                 acct("claude-a", "claude", &claude_a),
                 acct("claude-b", "claude", &claude_b),
@@ -608,6 +633,7 @@ mod tests {
         let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
         engine.cfg = Config {
             scan: vec![],
+            aside: config::AsideCfg { enabled: false, ..Default::default() },
             accounts: vec![acct("claude-slow", "claude"), acct("codex-boom", "codex"), acct("opencode-fast", "opencode")],
             ..Config::default()
         };
@@ -619,7 +645,20 @@ mod tests {
         engine.scan_sessions_with(4);
         let keys: Vec<String> = engine.build_sessions(now_ms()).into_iter().map(|s| s.key).collect();
         assert_eq!(keys, vec!["claude:claude-slow:s1", "opencode:opencode-fast:s1"]);
+        // A panicked reader surfaces a background notice while keeping every other reader's sessions.
+        let notice = engine.trouble(Trouble::Scan).expect("panicking reader must raise Trouble::Scan");
+        assert!(notice.contains("codex"), "expected failed harness in notice, got {notice:?}");
+        assert!(engine.compose().notices.iter().any(|n| n.key == "scan" && n.text.contains("codex")));
         // None of the readers requested processes, so no process listing was materialized.
         assert!(engine.processes.is_none());
+
+        // A subsequent clean scan clears the scan notice.
+        engine.readers = vec![
+            Box::new(DelayingReader { harness: Harness::Claude, delay_ms: 0, panic: false, found: vec![] }),
+            Box::new(DelayingReader { harness: Harness::Codex, delay_ms: 0, panic: false, found: vec![] }),
+            Box::new(DelayingReader { harness: Harness::Opencode, delay_ms: 0, panic: false, found: vec![] }),
+        ];
+        engine.scan_sessions_with(4);
+        assert!(engine.trouble(Trouble::Scan).is_none(), "clean scan must clear Trouble::Scan");
     }
 }

@@ -162,15 +162,17 @@ impl crate::harness::Reader for Reader {
     }
 
     fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
-        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| self.scan_in(accounts, look, pool));
+        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| {
+            let _ = self.scan_in(accounts, look, pool);
+        });
         crate::providerflags::flush();
     }
 
-    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) {
+    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) -> Vec<String> {
         self.registry.clear();
         self.transcripts.clear();
         if accounts.is_empty() {
-            return;
+            return Vec::new();
         }
         enum PrepJob {
             AppRecords(app::Records),
@@ -211,6 +213,7 @@ impl crate::harness::Reader for Reader {
         });
         let mut keeps: Vec<HashSet<String>> = vec![HashSet::new(); accounts.len()];
         let mut all_files: Vec<(usize, PathBuf, i64, u64)> = Vec::new();
+        let mut failed = Vec::new();
         for (slot, result) in prepped.into_iter().enumerate() {
             match result {
                 Some(PrepDone::AppRecords(records)) => {
@@ -227,19 +230,28 @@ impl crate::harness::Reader for Reader {
                     keeps[idx] = keep;
                     all_files.extend(files.into_iter().map(|(p, m, len)| (idx, p, m, len)));
                 }
-                None if slot >= 2 => {
-                    eprintln!("codealong: scan for claude account {} failed unexpectedly", accounts[slot - 2].name);
-                }
-                None => {}
+                None if slot == 0 => failed.push("claude app records".into()),
+                None if slot == 1 => failed.push("claude app log".into()),
+                None => failed.push(format!("claude account {}", accounts[slot - 2].name)),
             }
         }
         // Parse the largest transcripts first across the shared worker pool so multi-megabyte
         // files start immediately instead of trailing behind smaller accounts.
         all_files.sort_by(|a, b| b.3.cmp(&a.3));
+        let file_accounts: Vec<usize> = all_files.iter().map(|(idx, _, _, _)| *idx).collect();
         let parsed = pool.map(all_files, |(idx, path, mtime, _)| parse_transcript(&path, mtime, None).map(|r| (idx, path, r)));
         let mut by_account: Vec<Vec<(PathBuf, Parsed)>> = vec![Vec::new(); accounts.len()];
-        for item in parsed.into_iter().flatten().flatten() {
-            let (idx, path, parsed) = item;
+        for (acct_idx, result) in file_accounts.into_iter().zip(parsed) {
+            let Some(maybe_parsed) = result else {
+                let label = format!("claude account {}", accounts[acct_idx].name);
+                if !failed.contains(&label) {
+                    failed.push(label);
+                }
+                continue;
+            };
+            let Some((idx, path, parsed)) = maybe_parsed else {
+                continue;
+            };
             // File mtime is only a pre-filter: migrations or backups can touch old transcripts
             // without new conversation activity, so drop ones whose last activity is older than
             // the window unless they're live or pinned.
@@ -253,6 +265,7 @@ impl crate::harness::Reader for Reader {
                 self.transcripts.insert(path, (name.clone(), parsed));
             }
         }
+        failed
     }
 
     fn watch(&self, account: &AccountCfg) -> Vec<(PathBuf, bool)> {

@@ -1156,25 +1156,29 @@ impl crate::harness::Reader for Reader {
     }
 
     fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
-        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| self.scan_in(accounts, look, pool));
+        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| {
+            let _ = self.scan_in(accounts, look, pool);
+        });
     }
 
-    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) {
+    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) -> Vec<String> {
         self.sessions.clear();
         if accounts.is_empty() {
-            return;
+            return Vec::new();
         }
         let jobs: Vec<_> = accounts.iter().map(|a| (a.name.clone(), a.home_path(), look.seen.pinned_ids("opencode", &a.name), look.since)).collect();
         let results = pool.map(jobs, |(name, home, pinned, since)| (name, read_sessions(&home, since, &pinned)));
+        let mut failed = Vec::new();
         for (slot, result) in results.into_iter().enumerate() {
             match result {
                 Some((name, rows)) => {
                     self.sessions.insert(name, rows);
                 }
-                None => eprintln!("codealong: scan for opencode account {} failed unexpectedly", accounts[slot].name),
+                None => failed.push(format!("opencode account {}", accounts[slot].name)),
             }
         }
         self.terminals = terminals(look.ps.all());
+        failed
     }
 
     fn needs_processes(&self) -> bool {

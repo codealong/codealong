@@ -83,9 +83,12 @@ pub trait Reader: Send {
     fn scan(&mut self, accounts: &[AccountCfg], look: &Look);
 
     /// Reads every account's sessions afresh on `pool` so harnesses, accounts and records share
-    /// one bounded thread budget. Defaults to `scan` for readers without internal parallelism.
-    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, _pool: &ScanPool<'_, '_>) {
+    /// one bounded thread budget. Returns labels for any accounts whose scan panicked so the
+    /// engine can surface a background notice (`Trouble::Scan`) while keeping the other accounts'
+    /// sessions. Defaults to `scan` for readers without internal parallelism.
+    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, _pool: &ScanPool<'_, '_>) -> Vec<String> {
         self.scan(accounts, look);
+        Vec::new()
     }
 
     /// Whether `scan` inspects `look.ps`, so `Engine::scan_sessions` can list processes in

@@ -20,6 +20,8 @@ pub enum Trouble {
     Watch,
     /// A background repo scan stopped partway through.
     Repos,
+    /// One or more harnesses or accounts failed during a session scan.
+    Scan,
     /// Why todos.json couldn't be read or saved.
     Todos,
     /// Why the lock on todos.json couldn't be had, when a change was turned away for it.
@@ -79,9 +81,9 @@ pub enum Trouble {
 
 impl Trouble {
     #[cfg(test)]
-    const ALL: [Trouble; 25] = {
+    const ALL: [Trouble; 26] = {
         use Trouble::*;
-        [Engine, Config, Watch, Repos, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, PlaceMove, Paging, Nudges, TerminalRuns, Reconnect, Rerequests, Unlocked, Helpers, HeldMessages, HeldQueue, Emblems, Sweep, ChromeAllow]
+        [Engine, Config, Watch, Repos, Scan, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, PlaceMove, Paging, Nudges, TerminalRuns, Reconnect, Rerequests, Unlocked, Helpers, HeldMessages, HeldQueue, Emblems, Sweep, ChromeAllow]
     };
 
     /// Its notice's key, which the windows know a notice by, and its title.
@@ -91,6 +93,7 @@ impl Trouble {
             Trouble::Config => ("config", "config.toml has a problem"),
             Trouble::Watch => ("watch", "Live updates are off"),
             Trouble::Repos => ("repos", "Repositories weren't read"),
+            Trouble::Scan => ("scan", "Some sessions weren't read"),
             Trouble::Todos => ("todos", "todos.json has a problem"),
             Trouble::TodosLock => ("todos-lock", "Todos can't be changed"),
             Trouble::State => ("state", "state.json has a problem"),
@@ -189,6 +192,7 @@ impl Engine {
             self.github.notice(),
             trouble(Trouble::Watch),
             trouble(Trouble::Repos),
+            trouble(Trouble::Scan),
             trouble(Trouble::Todos),
             trouble(Trouble::TodosLock),
             trouble(Trouble::State),
@@ -304,7 +308,7 @@ mod tests {
         }
         assert_eq!(
             keys(&engine),
-            ["engine", "config", "watch", "repos", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "place-move", "paging", "nudges", "terminal-runs", "reconnect", "rerequests", "unlocked", "helpers", "held-messages", "held-queue", "emblems", "worktree-sweep", "chrome-allow"]
+            ["engine", "config", "watch", "repos", "scan", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "place-move", "paging", "nudges", "terminal-runs", "reconnect", "rerequests", "unlocked", "helpers", "held-messages", "held-queue", "emblems", "worktree-sweep", "chrome-allow"]
         );
     }
 

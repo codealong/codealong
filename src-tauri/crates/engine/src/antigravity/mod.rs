@@ -947,15 +947,17 @@ impl Reader {
 
     /// Reads every account's conversations afresh.
     fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
-        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| self.scan_in(accounts, look, pool));
+        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| {
+            let _ = self.scan_in(accounts, look, pool);
+        });
     }
 
-    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) {
+    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) -> Vec<String> {
         self.conversations.clear();
         self.cache.clear();
         self.log_tracker.clear();
         if accounts.is_empty() {
-            return;
+            return Vec::new();
         }
         self.look_at_processes(&look.ps);
         let now_sys = SystemTime::now();
@@ -971,9 +973,10 @@ impl Reader {
             reader.read(&asked, &ps, now_sys);
             reader
         });
+        let mut failed = Vec::new();
         for (slot, result) in results.into_iter().enumerate() {
             let Some(reader) = result else {
-                eprintln!("codealong: scan for antigravity account {} failed unexpectedly", accounts[slot].name);
+                failed.push(format!("antigravity account {}", accounts[slot].name));
                 continue;
             };
             self.conversations.extend(reader.conversations);
@@ -985,6 +988,7 @@ impl Reader {
                 }
             }
         }
+        failed
     }
 
     /// Whether an account's conversations changed since the last look: its summary tables, the

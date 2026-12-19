@@ -613,13 +613,16 @@ impl crate::harness::Reader for Reader {
     }
 
     fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
-        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| self.scan_in(accounts, look, pool));
+        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| {
+            let _ = self.scan_in(accounts, look, pool);
+        });
     }
 
-    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) {
+    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) -> Vec<String> {
         self.sessions.clear();
         self.retained.clear();
         self.live_turns.clear();
+        let mut failed = Vec::new();
         if !accounts.is_empty() {
             let jobs: Vec<_> = accounts.iter().map(|a| (a.clone(), look.since, look.seen.pinned_ids("aside", &a.name))).collect();
             let results = pool.map(jobs, |(a, since, pinned)| {
@@ -634,11 +637,12 @@ impl crate::harness::Reader for Reader {
                         }
                         self.sessions.insert(name, rows);
                     }
-                    None => eprintln!("codealong: scan for aside account {} failed unexpectedly", accounts[slot].name),
+                    None => failed.push(format!("aside account {}", accounts[slot].name)),
                 }
             }
         }
         self.daemon_alive = !accounts.is_empty() && daemon_running(look.ps.all());
+        failed
     }
 
     fn needs_processes(&self) -> bool {
