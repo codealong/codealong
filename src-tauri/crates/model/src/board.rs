@@ -267,7 +267,7 @@ pub struct Board {
     pub machines: std::sync::Arc<crate::shared::Machines>,
     /// The schedules this machine shares with your others, as its feed tells them (peerfeed.rs).
     #[serde(skip)]
-    pub shared_schedules: codealong_peer::schedules::Shared,
+    pub shared_schedules: codealong_peer_types::schedules::Shared,
     /// Count of archived own sessions per project, for displaying Archived section totals while
     /// archived sessions stay off `lanes` and load on demand via `archived_sessions`.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]

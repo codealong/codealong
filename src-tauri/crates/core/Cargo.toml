@@ -15,12 +15,12 @@ doctest = false
 # isolation guards and play on launch's stage (launch.rs `stage`), which answers for the Mac.
 in-tests = ["codealong-sys/in-tests", "codealong-terminals/in-tests"]
 # Derives `ts_rs::TS` on the settings' wire types for the desktop app's generated TypeScript.
-ts-bindings = ["dep:ts-rs", "codealong-model/ts-bindings", "codealong-peer/ts-bindings", "codealong-sys/ts-bindings", "codealong-terminals/ts-bindings"]
+ts-bindings = ["dep:ts-rs", "codealong-model/ts-bindings", "codealong-peer-types/ts-bindings", "codealong-sys/ts-bindings", "codealong-terminals/ts-bindings"]
 
 [dependencies]
 anyhow = { workspace = true }
 codealong-model = { path = "../model" }
-codealong-peer = { path = "../../peer" }
+codealong-peer-types = { path = "../../peer/types" }
 codealong-sys = { path = "../sys" }
 codealong-terminals = { path = "../terminals" }
 data-encoding = { workspace = true }

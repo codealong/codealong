@@ -9,7 +9,7 @@
 //! or a message's reader: send.rs (`attributed_text`, `byline`, `tell_waking`), send/wake.rs and
 //! glance.rs (`by_codealong`), which re-export what's here under the names they had.
 
-use codealong_peer::glance::About;
+use codealong_peer_types::glance::About;
 
 /// Who a message is from: how the session is told, and which ways in it may take.
 #[derive(Debug, Clone, PartialEq)]

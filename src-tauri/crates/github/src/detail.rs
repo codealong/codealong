@@ -136,8 +136,8 @@ pub struct PrDetail {
 impl PrDetail {
     /// The detail as another device reads it (codealong-peer's `pr::Detail`): the description
     /// as written, in Markdown, which a phone draws itself, in place of GitHub's HTML.
-    pub fn for_devices(self) -> codealong_peer::pr::Detail {
-        use codealong_peer::pr;
+    pub fn for_devices(self) -> codealong_peer_types::pr::Detail {
+        use codealong_peer_types::pr;
         pr::Detail {
             body: self.body,
             mergeable: self.mergeable,

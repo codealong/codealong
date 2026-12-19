@@ -33,44 +33,74 @@ doctest = false
 # only this crate still asks for: when a dependency drops one, take it out here too.
 #
 # codealong-sys and codealong-vt don't carry it (they build little, and would build all this),
-# nor codealong-peer, which other devices' apps build by itself.
+# nor codealong-peer and codealong-peer-types, which other devices' apps build by themselves.
 
 [dependencies]
 aho-corasick = { workspace = true }
+crypto-common = { version = "0.2", default-features = false, features = ["getrandom"] }
+digest = { version = "0.11", features = ["alloc", "oid", "rand_core"] }
+futures-channel = { version = "0.3", features = ["sink"] }
+futures-io = "0.3"
+futures-util = { version = "0.3", features = ["channel", "io", "sink"] }
+getrandom = { version = "0.4", default-features = false, features = ["std", "sys_rng"] }
+hashbrown = { version = "0.17", default-features = false, features = ["default-hasher", "inline-more"] }
+hybrid-array = { version = "0.4", default-features = false, features = ["ctutils", "extra-sizes", "zeroize"] }
+hyper = { version = "1", features = ["client", "http1", "http2", "server"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "client-proxy-system", "http1", "http2", "tokio"] }
 icu_properties = "2"
 once_cell = "1"
+percent-encoding = "2"
 regex-automata = { version = "0.4", default-features = false, features = ["dfa-onepass", "hybrid", "meta", "nfa", "perf", "std", "unicode"] }
 regex-syntax = "0.8"
 reqwest = { workspace = true, features = ["http2", "json", "rustls-no-provider", "stream", "system-proxy"] }
+rustls = { workspace = true, features = ["logging", "ring", "std", "tls12"] }
+rustls-webpki = { version = "0.103", default-features = false, features = ["ring", "std"] }
+serde = { workspace = true, features = ["alloc", "derive", "rc"] }
+serde_core = { version = "1", default-features = false, features = ["alloc", "rc", "result", "std"] }
 serde_json = { workspace = true, features = ["alloc", "float_roundtrip", "raw_value"] }
+subtle = { version = "2", default-features = false, features = ["const-generics"] }
 time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "ring", "tls12"] }
+tokio-util = { version = "0.7", features = ["codec", "io-util", "rt"] }
+tracing = { version = "0.1", features = ["log"] }
+url = { workspace = true, features = ["serde"] }
 uuid = { workspace = true, features = ["serde"] }
+zeroize = { version = "1", features = ["derive"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 bitflags = { version = "2", default-features = false, features = ["serde", "std"] }
 fastrand = "2"
 futures-executor = "0.3"
 linux-raw-sys = { version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "system", "xdp"] }
+log = { version = "0.4", default-features = false, features = ["std"] }
 mio = { version = "1", features = ["net", "os-ext"] }
 rustix = { version = "1", features = ["event", "fs", "net", "system", "termios"] }
 smallvec = { version = "1", default-features = false, features = ["const_new", "union"] }
+tokio = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "mio", "net", "rt-multi-thread", "test-util"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 bitflags = { version = "2", default-features = false, features = ["serde", "std"] }
 block2 = { workspace = true }
 dispatch2 = "0.3"
 fastrand = "2"
+futures-task = { version = "0.3", default-features = false, features = ["std"] }
 objc2 = { workspace = true, features = ["disable-encoding-assertions", "exception"] }
 objc2-app-kit = { workspace = true, features = ["NSAccessibilityProtocols", "NSAnimation", "NSAppearance", "NSApplication", "NSAttributedString", "NSBezierPath", "NSBitmapImageRep", "NSBox", "NSButton", "NSCell", "NSColor", "NSColorPanel", "NSControl", "NSController", "NSCursor", "NSDockTile", "NSDragging", "NSEvent", "NSGlassEffectView", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSImageView", "NSInputManager", "NSKeyValueBinding", "NSLayoutManager", "NSMenu", "NSMenuItem", "NSOpenGLView", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSPopover", "NSPrintInfo", "NSPrintOperation", "NSProgressIndicator", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSSound", "NSSpellProtocol", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSText", "NSTextContainer", "NSTextContent", "NSTextFinder", "NSTextInputClient", "NSTextInputContext", "NSTextView", "NSTrackingArea", "NSUserActivity", "NSUserInterfaceItemIdentification", "NSUserInterfaceValidation", "NSView", "NSVisualEffectView", "NSWindow", "NSWindowScripting", "NSWorkspace", "block2", "libc", "objc2-core-foundation", "objc2-quartz-core", "std"] }
+objc2-core-foundation = "0.3"
 objc2-foundation = { workspace = true, features = ["default"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["CADisplayLink", "CALayer", "CAMediaTiming", "CAMediaTimingFunction", "CAOpenGLLayer", "objc2-core-foundation", "std"] }
 rustix = { version = "1", features = ["fs", "termios"] }
+tokio = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "mio", "net", "rt-multi-thread", "test-util"] }
 
 [target.'cfg(windows)'.dependencies]
 bitflags = { version = "2", default-features = false, features = ["serde"] }
 constant_time_eq = "0.6"
+futures-task = { version = "0.3", default-features = false, features = ["std"] }
+tokio = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "mio", "net", "rt-multi-thread", "test-util", "windows-sys"] }
 windows = { version = "0.62", features = ["Win32_Devices_HumanInterfaceDevice", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_System_Com_StructuredStorage", "Win32_System_DataExchange", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_Rpc", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Variant", "Win32_System_WinRT", "Win32_System_WindowsProgramming", "Win32_System_Wmi", "Win32_UI_Accessibility", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Pointer", "Win32_UI_Input_Touch", "Win32_UI_Shell", "Win32_UI_TextServices", "Win32_UI_WindowsAndMessaging"] }
+windows-core = "0.62"
+windows-result = "0.101"
+windows-result-0_4 = { package = "windows-result", version = "0.4" }
 windows-sys-0_101 = { package = "windows-sys", version = "0.101", features = ["Win32_Globalization", "Win32_System_Com", "Win32_System_Console", "Win32_UI_Shell"] }
 windows-sys = { workspace = true, features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_IO", "Wdk_System_SystemServices", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_Accessibility", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 
@@ -83,5 +113,7 @@ proc-macro2 = { version = "1", features = ["span-locations"] }
 semver = { version = "1", features = ["serde"] }
 serde_core = { version = "1", features = ["alloc"] }
 simd-adler32 = "0.3"
+syn-2 = { package = "syn", version = "2", features = ["extra-traits", "full", "visit", "visit-mut"] }
+syn = { version = "3", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
 toml_datetime = { version = "1", features = ["serde"] }
 typenum = { version = "1", default-features = false, features = ["const-generics"] }

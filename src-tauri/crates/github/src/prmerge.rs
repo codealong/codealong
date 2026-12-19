@@ -437,7 +437,7 @@ mod tests {
 
     #[test]
     fn what_goes_to_another_device_reads_as_codealong_peers_and_back() {
-        use codealong_peer::pr;
+        use codealong_peer_types::pr;
         // The box another device asks for reads as codealong-peer's, every field of it.
         let on = BOX.replace(r#""autoMergeRequest":null"#, r#""autoMergeRequest":{"mergeMethod":"SQUASH","enabledAt":"2026-10-09T10:00:00Z","enabledBy":{"login":"ana"}}"#);
         let engine = serde_json::to_value(parse_box(&on).unwrap()).unwrap();

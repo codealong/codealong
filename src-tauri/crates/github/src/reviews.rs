@@ -104,8 +104,8 @@ pub struct Draft {
 
 impl Draft {
     /// The draft as another device reads it (codealong-peer's `pr::Draft`).
-    pub fn for_devices(&self) -> codealong_peer::pr::Draft {
-        use codealong_peer::pr;
+    pub fn for_devices(&self) -> codealong_peer_types::pr::Draft {
+        use codealong_peer_types::pr;
         pr::Draft {
             body: self.body.clone(),
             url: self.url.clone(),

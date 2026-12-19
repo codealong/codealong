@@ -8,11 +8,11 @@
 
 use serde::{Deserialize, Serialize};
 
-pub use codealong_peer::model::*;
+pub use codealong_peer_types::model::*;
 /// Whose move an open PR is, where its review state doesn't say: GitHub keeps a request for
 /// changes until its reviewer approves or dismisses it, whatever comes after (`board::turn_of`).
 /// A PR's card tells your other devices of it in this shape, so it's codealong-peer's.
-pub use codealong_peer::pr::{PrimaryBy, Turn, TurnKind};
+pub use codealong_peer_types::pr::{PrimaryBy, Turn, TurnKind};
 
 /// The app-wide mark: attention wins over unread results, then running sessions.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
@@ -144,7 +144,7 @@ pub struct ChromeStatus {
 #[serde(rename_all = "camelCase")]
 pub struct AccountInfo {
     pub name: String,
-    #[cfg_attr(feature = "ts-bindings", ts(as = "codealong_peer::model::Harness"))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "codealong_peer_types::model::Harness"))]
     pub harness: String,
     pub home: String,
     pub command: Option<String>,
@@ -155,7 +155,7 @@ pub struct AccountInfo {
     /// order, computed against the real home directory so Settings matches the engine on every OS.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
-    pub start_places: Option<Vec<codealong_peer::api::Place>>,
+    pub start_places: Option<Vec<codealong_peer_types::api::Place>>,
     /// config.toml's `acp`, `monthly`, `per_token` and `usage_cap`, named as there: Settings saves the
     /// accounts whole, so it hands back what it was given.
     #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
@@ -417,7 +417,7 @@ pub struct PrItem {
     /// What this machine's automatic reviews of it come to (autoreview.rs `shared_review`), as its
     /// feed tells your other machines (peerfeed.rs), which weigh it as this one does.
     #[serde(skip)]
-    pub shared_review: codealong_peer::pr::SharedReview,
+    pub shared_review: codealong_peer_types::pr::SharedReview,
 }
 
 /// How far a merged PR has gone toward production (deploys.rs `deploy_of`).

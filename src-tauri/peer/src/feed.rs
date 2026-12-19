@@ -46,17 +46,10 @@ pub struct DeviceInfo {
     pub load: Option<Load>,
 }
 
-/// Where a machine stands for the automations your machines share: a backup runs one only when
-/// no first choice that can is around. Machines that stand the same go by their device keys, so
-/// each of them works out the same one.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[serde(rename_all = "lowercase")]
-pub enum Rank {
-    #[default]
-    First,
-    Backup,
-}
+// Where a machine stands for the automations your machines share is plain data, in
+// codealong-peer-types' model, where codealong-model's settings take it from without the rest of
+// this crate.
+pub use crate::model::Rank;
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
