@@ -1,14 +1,15 @@
 //! What a lane and a session say and where a lane opens. A lane's bay, by the first rule that
-//! matches (`bay_of`), and its one sentence, from the rule that picked the bay (`headline`); a
-//! session's own sentence (`session_headline`); and everywhere a lane can open, the default
+//! matches (`bay_of`), and its one sentence, from the rule that picked the bay (`headline_with`);
+//! a session's own sentence (`session_headline_with`), each with the harnesses' hooks for what
+//! one says its own way (`HarnessHooks`); and everywhere a lane can open, the default
 //! first (`targets`), with its app's URL and server (`lane_preview`) and a session's Chrome
 //! item.
 //!
 //! Pure functions over sessions and a PR already read. src/lanes.ts works the bay and the
 //! headlines out again for the windows, each rule there a copy of one here kept in step by
 //! hand, and both are held to the cases `rule_cases` composes (board.rs's tests), checked in
-//! as src/testing/ruleCases.json. So after a change to `bay_of`, `headline` or
-//! `session_headline`, write the cases again first, from src-tauri/
+//! as src/testing/ruleCases.json. So after a change to `bay_of`, `headline_with` or
+//! `session_headline_with`, write the cases again first, from src-tauri/
 //! (`CODEALONG_WRITE_FIXTURES=1 cargo test rule_cases`); then `npm test rules` says which rule
 //! of lanes.ts no longer agrees. `npm test rules` alone reads the cases as they were, and
 //! passes on the old behaviour. A rule's test goes in `tests` below.
@@ -75,7 +76,7 @@ pub fn waiting_helpers_words(w: &WaitingHelpers) -> String {
 }
 
 /// A session's own sentence. See *The model*, Headlines.
-pub fn session_headline(s: &Session) -> (String, Option<String>) {
+pub fn session_headline_with(s: &Session, hooks: &HarnessHooks) -> (String, Option<String>) {
     let acct = code(&s.account);
     if s.need() == Some(Need::Stuck) {
         return (format!("{acct} is stuck · {}", s.title), s.excerpt.clone());
@@ -94,7 +95,7 @@ pub fn session_headline(s: &Session) -> (String, Option<String>) {
             Some(Need::Input) => (format!("{acct}'s command asks you · {title}"), s.excerpt.as_deref().and_then(|e| e.strip_prefix(TERMINAL_ASKS)).map(str::to_string)),
             // A helper it started waits in its terminal before it starts: what that shows below.
             Some(Need::Start) => (format!("{acct}'s helper waits on you · {title}"), s.excerpt.as_deref().and_then(|e| e.strip_prefix(START_WAITS)).map(str::to_string)),
-            Some(Need::Approval) => (format!("{acct} {} · {title}", crate::harness::adapter(s.harness).approval_phrase()), s.excerpt.clone()),
+            Some(Need::Approval) => (format!("{acct} {} · {title}", (hooks.approval_phrase)(s.harness)), s.excerpt.clone()),
             Some(Need::Stuck | Need::Other) | None => (format!("{acct} needs you · {title}"), None),
         },
         Status::Error if s.limit.is_some() => (format!("{acct} hit its usage limit · {title}"), s.excerpt.clone()),
@@ -130,13 +131,13 @@ pub fn session_headline(s: &Session) -> (String, Option<String>) {
 }
 
 /// The lane's one sentence, from the rule that picked its bay. See *The model*, Headlines.
-pub fn headline(bay: Bay, sessions: &[Session], pr: Option<&Pr>, git: Option<&GitInfo>) -> (String, Option<String>) {
+pub fn headline_with(bay: Bay, sessions: &[Session], pr: Option<&Pr>, git: Option<&GitInfo>, hooks: &HarnessHooks) -> (String, Option<String>) {
     let acct = |s: &Session| code(&s.account);
     let first = |st: Status| sessions.iter().find(|s| s.status == st);
     match bay {
-        Bay::Needs => session_headline(first(Status::Needs).or_else(|| first(Status::Error)).expect("needs bay has an agent that needs you")),
-        Bay::Working => session_headline(first(Status::Working).expect("working bay has a working session")),
-        Bay::Unread => session_headline(first(Status::Unread).expect("unread bay has an unread session")),
+        Bay::Needs => session_headline_with(first(Status::Needs).or_else(|| first(Status::Error)).expect("needs bay has an agent that needs you"), hooks),
+        Bay::Working => session_headline_with(first(Status::Working).expect("working bay has a working session"), hooks),
+        Bay::Unread => session_headline_with(first(Status::Unread).expect("unread bay has an unread session"), hooks),
         Bay::Review => {
             let pr = pr.expect("review bay has a PR");
             let c = &pr.checks;
@@ -180,7 +181,7 @@ pub fn headline(bay: Bay, sessions: &[Session], pr: Option<&Pr>, git: Option<&Gi
         }
         Bay::Idle => {
             if let Some(s) = sessions.iter().max_by_key(|s| s.last_activity) {
-                let (h, _) = session_headline(s);
+                let (h, _) = session_headline_with(s, hooks);
                 return (h, Some(format!("last turn {{ago:{}}}", s.last_activity)));
             }
             match git {

@@ -300,7 +300,7 @@ pub fn standing_on(lanes: &[Lane], prs: &[PrItem], todos: &[crate::todos::Todo],
 /// worktree's own sessions back in their order, which has the finished turns after the others
 /// (`sort_sessions`), and says the worktree's sentence again where a turn of its waits on you:
 /// it's the first one's.
-pub fn settle_finished(lanes: &mut [Lane], prs: &[PrItem], todos: &[crate::todos::Todo]) {
+pub fn settle_finished_with(lanes: &mut [Lane], prs: &[PrItem], todos: &[crate::todos::Todo], hooks: &HarnessHooks) {
     let works = works(lanes, prs, todos);
     let mut found: HashMap<String, Finished> = HashMap::new();
     for s in lanes.iter().flat_map(|l| &l.sessions).filter(|s| s.visitor.is_none()) {
@@ -321,7 +321,7 @@ pub fn settle_finished(lanes: &mut [Lane], prs: &[PrItem], todos: &[crate::todos
         let current = lane.sessions.iter().take_while(|s| s.visitor.is_none() && !s.archived && !s.earlier && !s.unattended()).count();
         sort_sessions(&mut lane.sessions[..current]);
         if lane.bay == Bay::Unread {
-            (lane.headline, lane.detail) = headline(lane.bay, &lane.sessions[..current], lane.pr.as_ref(), lane.git.as_ref());
+            (lane.headline, lane.detail) = headline_with(lane.bay, &lane.sessions[..current], lane.pr.as_ref(), lane.git.as_ref(), hooks);
         }
     }
 }

@@ -488,11 +488,14 @@ pub use crate::model::home;
 pub struct HarnessHooks {
     pub scratch_owner: fn(&Path) -> Option<(Harness, String)>,
     pub session_targets: fn(&Session, &Opens) -> Vec<Target>,
+    /// How a session of this harness waits on an approval in its headline
+    /// (`Adapter::approval_phrase`).
+    pub approval_phrase: fn(Harness) -> &'static str,
 }
 
 impl Default for HarnessHooks {
     fn default() -> Self {
-        Self { scratch_owner: |_| None, session_targets: |_, _| Vec::new() }
+        Self { scratch_owner: |_| None, session_targets: |_, _| Vec::new(), approval_phrase: |_| "asks for approval" }
     }
 }
 
@@ -654,7 +657,7 @@ pub fn compose_with(inp: Inputs, hooks: &HarnessHooks) -> Board {
 pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: &[(String, Option<u32>)]) -> Board {
     let Inputs { now, apps, seeds, mut sessions, visitors, git, prs, requested, made, project_order, notices, loading, github_at, pinned, github_login, pr_links, previews, reusable: marks, review_snoozes, auto_reviews, session_settings, machines, at_merged, working_elsewhere, repo_names } = inp;
     for s in &mut sessions {
-        let (h, d) = session_headline(s);
+        let (h, d) = session_headline_with(s, hooks);
         s.headline = h;
         s.detail = d;
     }
@@ -796,7 +799,7 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
         // The bay and headline come from the lane's own current sessions; the maker is shown
         // after them.
         let (bay, glyph) = bay_of(&sessions[..current], pr.as_ref());
-        let (mut headline, mut detail) = headline(bay, &sessions[..current], pr.as_ref(), g.as_ref());
+        let (mut headline, mut detail) = headline_with(bay, &sessions[..current], pr.as_ref(), g.as_ref(), hooks);
         let reuse = reuse_on.then(|| reuse_of(pr.as_ref(), g.as_ref(), &sessions[..current]));
         if let (Bay::Idle, 0, Some(g)) = (bay, current, guests.first()) {
             let verb = if g.visitor.as_deref() == Some(MADE_IT) { "Made by" } else { "Worked on by" };
@@ -1046,7 +1049,7 @@ pub fn tab_label(lanes: &[Lane], path: &Path, title: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-pub(crate) use fixtures::compose;
+pub(crate) use fixtures::{compose, headline, session_headline, settle_finished};
 
 #[cfg(test)]
 mod tests {

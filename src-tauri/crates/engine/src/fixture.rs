@@ -761,7 +761,7 @@ pub fn board(now: i64) -> Board {
     board.today = crate::util::day_key(c.today);
     board.todo_clock = crate::todos::todo_clock(&board.todos, now);
     board.labels = labels();
-    board::settle_finished(&mut board.lanes, &board.prs, &board.todos);
+    board::settle_finished_with(&mut board.lanes, &board.prs, &board.todos, &crate::harness::board_hooks());
     board.todo_queue = crate::barfeed::todo_queue(&board);
     board
 }
