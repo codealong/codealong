@@ -1,4 +1,4 @@
-// Your meetings (src-tauri/src/meetings.rs): the ones in the day ahead, as your calendar has
+// Your meetings (src-tauri/crates/engine/src/meetings.rs): the ones in the day ahead, as your calendar has
 // them (`ahead`), and the ones Codealong heard, the latest first (`yours`: the folders that say
 // which meeting they are, a taken meeting's and one a session was asked to listen to alike).
 // A dialog in the main window, opened from its bar. The one picked shows on the right: one

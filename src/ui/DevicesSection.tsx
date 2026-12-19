@@ -1,4 +1,4 @@
-// Settings › Devices: Codealong on your other devices (src-tauri/src/peers.rs). Turning it on,
+// Settings › Devices: Codealong on your other devices (src-tauri/crates/engine/src/peers.rs). Turning it on,
 // how this device finds the others, the devices it's linked with and their colors, linking more
 // (and getting the iPhone app, which a session started here installs with you),
 // remote control, and where this machine stands for the automations your machines share

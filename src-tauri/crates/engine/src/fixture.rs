@@ -57,7 +57,7 @@ const DANA: &str = "dana-kestrel";
 const LEE: &str = "lee-atlas";
 
 /// The made-up Mac's config.toml, as Settings shows it.
-const CONFIG: &str = r#"# Codealong's settings on a made-up Mac (src-tauri/src/fixture.rs).
+const CONFIG: &str = r#"# Codealong's settings on a made-up Mac (src-tauri/crates/engine/src/fixture.rs).
 scan = ["~/projects"]
 
 [apps]

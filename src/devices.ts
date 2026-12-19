@@ -1,4 +1,4 @@
-// Your other devices (src-tauri/src/peers.rs): their worktrees and sessions come in with
+// Your other devices (src-tauri/crates/engine/src/peers.rs): their worktrees and sessions come in with
 // `@<short>:` in front of every lane id and session key, so which device something is on can be
 // read off its key, and a click on it goes back to that device.
 

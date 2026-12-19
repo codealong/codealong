@@ -1,4 +1,4 @@
-// A session that listens (src-tauri/src/listen.rs), wherever it shows:
+// A session that listens (src-tauri/crates/engine/src/listen.rs), wherever it shows:
 //
 // - `Told`: what Codealong told it, in its conversation. What was heard is drawn as the meeting
 //   (the time, who, the words), so the conversation reads as what was said and what its agent made

@@ -1,4 +1,4 @@
-// A session that listens, as the windows know it (src-tauri/src/listen.rs): which sessions are
+// A session that listens, as the windows know it (src-tauri/crates/engine/src/listen.rs): which sessions are
 // hearing a meeting now and whether voice is turned on, kept here from every board a window
 // follows (followBoard.ts), so a session's menu, its row's chip and its panel all read it from one
 // place; and how what Codealong tells a listening session reads back, so its conversation is

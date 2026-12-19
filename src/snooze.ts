@@ -5,7 +5,7 @@
 // state.json; these are the menus that set them, and Pick a time… asks the main window for any
 // other time (ui/SnoozeDialog.tsx).
 //
-// Auto snooze (`autoSnooze`, `autoPrSnooze`, mirrored in src-tauri/src/autosnooze.rs) is the
+// Auto snooze (`autoSnooze`, `autoPrSnooze`, mirrored in src-tauri/crates/engine/src/autosnooze.rs) is the
 // default action for Snooze on ⇧⌘H (`AUTO_SNOOZE_CHORD`), picking a duration and optional early
 // wakeup event (`SnoozeWake`: room back, CI finished, PR activity, turn ended) in three tiers:
 //   1. Hard facts (usage limit, agent-tagged waitsUntil, pending CI checks, active turn, bg job).
@@ -59,7 +59,7 @@ export const SUGGESTED_CHORD = 'Ctrl+Cmd+8';
 /** Every ⌃⌘+digit chord a Snooze menu can respond to. */
 const MENU_CHORDS = [...SNOOZE_CHORDS, SUGGESTED_CHORD];
 
-/** What Auto snooze picks for a session or PR (mirrors src-tauri/src/autosnooze.rs `AutoSnooze`). */
+/** What Auto snooze picks for a session or PR (mirrors src-tauri/crates/engine/src/autosnooze.rs `AutoSnooze`). */
 export interface AutoSnooze {
   until: number;
   wake?: SnoozeWake;
@@ -219,7 +219,7 @@ const isPrOpen = (state: Pr['state']) => state !== 'merged' && state !== 'closed
 
 /**
  * Picks the smartest snooze duration and optional early wakeup event for a session
- * (mirrors src-tauri/src/autosnooze.rs `for_session`).
+ * (mirrors src-tauri/crates/engine/src/autosnooze.rs `for_session`).
  */
 export function autoSnooze(
   s: Pick<Session, 'status' | 'archived' | 'limit' | 'insight' | 'background' | 'agents' | 'lastActivity'>,
@@ -311,7 +311,7 @@ export function autoSnooze(
 
 /**
  * Picks the smartest snooze duration and optional early wakeup event for an open PR waiting on
- * review or merge (mirrors src-tauri/src/autosnooze.rs `for_pr`).
+ * review or merge (mirrors src-tauri/crates/engine/src/autosnooze.rs `for_pr`).
  */
 export function autoPrSnooze(
   pr: Pick<PrItem, 'state' | 'reviewRequested'> & Partial<Pick<PrItem, 'number' | 'checks' | 'waitsToMerge' | 'additions' | 'deletions' | 'changedFiles'>>,

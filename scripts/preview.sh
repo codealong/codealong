@@ -35,7 +35,7 @@
 # board (scripts/checks.sh does both).
 #
 # PREVIEW_FIXTURE=1 renders the engine's made-up Mac in place of this one (`codealong --snapshot
-# --fixture`, src-tauri/src/fixture.rs): three projects (Northwind, Atlas, Kestrel) under
+# --fixture`, src-tauri/crates/engine/src/fixture.rs): three projects (Northwind, Atlas, Kestrel) under
 # /Users/me, worktrees in every bay, sessions in every status on five harnesses, PRs in every
 # state with some that wait on your review, todos and usage, the same on every Mac and every
 # day, with its times counted back from now. Everything else is as it is without it: the

@@ -1,9 +1,9 @@
 // Your other devices beside this Mac's board, as every window that shows them follows them: the
-// devices view (src-tauri/src/peers.rs) from the `devices` events, their worktrees with what any
+// devices view (src-tauri/crates/engine/src/peers.rs) from the `devices` events, their worktrees with what any
 // window changed of their sessions that the engine hasn't shown yet (ahead.ts), and the two halves
 // observed together, so such a change goes once either shows it. What the engine sends the windows
 // that don't get the board (the bar, desktop cards) it cuts from the same two halves
-// (src-tauri/src/shown.rs).
+// (src-tauri/crates/engine/src/shown.rs).
 
 import { useEffect, useMemo, useState } from 'react';
 import { boardView, lanesAhead, observe, type Ahead } from './ahead';
