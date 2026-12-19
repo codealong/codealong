@@ -4,7 +4,7 @@
 //! devices too and so is codealong-peer's; and the errors a send ends on that its callers tell
 //! apart (`WaitsOnItsUser`, `DeliveryUncertain`).
 
-use codealong_peer::api::Sent;
+use codealong_peer_types::api::Sent;
 
 use crate::marks::quoted;
 

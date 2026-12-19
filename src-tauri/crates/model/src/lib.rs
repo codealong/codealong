@@ -3,7 +3,7 @@
 //! board carries, a module an area (`training`, `starting`, `listen`, `nudges`…): the engine's
 //! module of the same name re-exports them and does the work.
 //!
-//! Sits cleanly between `codealong-sys`/`codealong-peer` and higher-level workspace crates
+//! Sits cleanly between `codealong-sys`/`codealong-peer-types` and higher-level workspace crates
 //! (`codealong-engine`, future `codealong-github`/`codealong-board`/`codealong-harnesses`) so
 //! shared data types compile once and carry zero engine or Tauri dependencies.
 

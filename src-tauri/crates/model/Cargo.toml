@@ -11,11 +11,11 @@ publish = false
 doctest = false
 
 [features]
-ts-bindings = ["dep:ts-rs", "codealong-peer/ts-bindings"]
+ts-bindings = ["dep:ts-rs", "codealong-peer-types/ts-bindings"]
 
 [dependencies]
 anyhow = { workspace = true }
-codealong-peer = { path = "../../peer" }
+codealong-peer-types = { path = "../../peer/types" }
 codealong-sys = { path = "../sys" }
 codealong-unify = { path = "../unify" }
 serde = { workspace = true }

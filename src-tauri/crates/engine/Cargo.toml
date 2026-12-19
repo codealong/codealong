@@ -26,7 +26,7 @@ ring = "0.17"
 # Decision models' requests, over connections kept open between them (decisions.rs `post`):
 # iroh builds all three with these features already.
 reqwest = { workspace = true, features = ["rustls-no-provider"] }
-rustls = { version = "0.23", default-features = false, features = ["std"] }
+rustls = { workspace = true, features = ["std"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 uuid = { workspace = true }
 clap = { version = "4", features = ["derive", "wrap_help"] }
@@ -58,7 +58,7 @@ sha2 = { workspace = true }
 toml = { workspace = true }
 toml_edit = { workspace = true }
 ts-rs = { workspace = true, optional = true }
-url = "2"
+url = { workspace = true }
 urlencoding = { workspace = true }
 
 [build-dependencies]

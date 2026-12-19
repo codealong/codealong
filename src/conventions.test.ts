@@ -923,13 +923,7 @@ function versionsSaidTwice(files: Record<string, string>): string[] {
   const given = new Map<string, [file: string, version: string][]>();
   const said: string[] = [];
   for (const [file, text] of Object.entries(files)) {
-    let section = '';
-    for (const line of text.split('\n')) {
-      const header = /^\[([^\]]+)\]\s*$/.exec(line);
-      if (header) section = header[1];
-      const entry = /^([A-Za-z0-9_-]+)\s*=\s*(.*)$/.exec(line);
-      if (!entry || header || !/(^|\.|-)dependencies$/.test(section)) continue;
-      const [, name, spec] = entry;
+    for (const [section, name, spec] of dependencies(text)) {
       const version = /^"([^"]+)"/.exec(spec)?.[1] ?? /\bversion\s*=\s*"([^"]+)"/.exec(spec)?.[1];
       if (section === 'workspace.dependencies') {
         if (file === root && version) table.set(name, version);
@@ -946,6 +940,42 @@ function versionsSaidTwice(files: Record<string, string>): string[] {
     for (const [file, version] of places) {
       if (!alone.has(file)) said.push(`${file} gives ${name} a version: the workspace's table has it, so write \`${name} = { workspace = true }\`, with the features this crate adds.`);
       else if (version !== ours) said.push(`${file} has ${name} at "${version}" and the workspace's table at "${ours}": codealong-peer and codealong-peer-types keep their own versions, the same as the table's.`);
+    }
+  }
+  return said;
+}
+
+/** A manifest's dependencies, its workspace's table among them: the section each is under, its
+ *  name, and what follows its `=` on its first line, which is where a version is written. */
+function dependencies(text: string): [section: string, name: string, spec: string][] {
+  const found: [string, string, string][] = [];
+  let section = '';
+  for (const line of text.split('\n')) {
+    const header = /^\[([^\]]+)\]\s*$/.exec(line);
+    if (header) section = header[1];
+    const entry = /^([A-Za-z0-9_-]+)\s*=\s*(.*)$/.exec(line);
+    if (entry && !header && /(^|\.|-)dependencies$/.test(section)) found.push([section, entry[1], entry[2]]);
+  }
+  return found;
+}
+
+/** Which crates depend on codealong-peer, and what codealong-peer-types depends on. What devices
+ *  say to each other is plain data in a crate of its own, so that a crate below the engine takes
+ *  it without iroh, tokio and the rest of what connects them, which model, core and github each
+ *  compiled for it before (half of what each built): only the engine and the app, which connect
+ *  devices, depend on codealong-peer. codealong-peer-types stays plain data, which other devices'
+ *  apps build too: serde, serde_json and ts-rs. */
+function peerDependents(files: Record<string, string>): string[] {
+  const connect = new Set(['src-tauri/Cargo.toml', 'src-tauri/crates/engine/Cargo.toml']);
+  const types = 'src-tauri/peer/types/Cargo.toml';
+  const plain = new Set(['serde', 'serde_json', 'ts-rs']);
+  const said: string[] = [];
+  for (const [file, text] of Object.entries(files)) {
+    for (const [section, name, spec] of dependencies(text)) {
+      if (section === 'workspace.dependencies') continue;
+      const crate = /\bpackage\s*=\s*"([^"]+)"/.exec(spec)?.[1] ?? name;
+      if (crate === 'codealong-peer' && !connect.has(file)) said.push(`${file} depends on codealong-peer: take what devices say from codealong-peer-types, which has none of iroh or tokio. Only the engine and the app connect devices.`);
+      if (file === types && !plain.has(crate)) said.push(`${types} depends on ${crate}: it's plain data, which other devices' apps build too, on serde, serde_json and ts-rs alone. What connects devices goes in codealong-peer.`);
     }
   }
   return said;
@@ -1102,6 +1132,22 @@ describe('what the rules are read from', { timeout: 300_000 }, () => {
     expect(versionsSaidTwice({ [root]: table + '\n[dependencies]\nlibc = "0.2"\n', [sys]: '[build-dependencies]\nlibc = "0.2"\n' })).toHaveLength(1);
     expect(versionsSaidTwice({ [root]: table, [peer]: '[dependencies]\nsha2 = "0.10"\n' })).toHaveLength(1);
     expect(versionsSaidTwice({ [root]: table, [types]: '[dependencies]\nserde = "2"\n' })).toHaveLength(1);
+  });
+
+  it('is which crates depend on codealong-peer, and what codealong-peer-types does', () => {
+    const root = 'src-tauri/Cargo.toml';
+    const engine = 'src-tauri/crates/engine/Cargo.toml';
+    const model = 'src-tauri/crates/model/Cargo.toml';
+    const types = 'src-tauri/peer/types/Cargo.toml';
+    const peer = '[dependencies]\ncodealong-peer = { path = "../../peer" }\n';
+    const plain = '[dependencies]\nserde = { version = "1", features = ["derive"] }\nserde_json = "1"\nts-rs = { version = "12.0.1", optional = true }\n';
+    expect(peerDependents({ [root]: '[workspace.dependencies]\ncodealong-peer = { path = "peer" }\n\n[dependencies]\ncodealong-peer = { path = "peer" }\n\n[dev-dependencies]\ncodealong-peer = { path = "peer", features = ["ts-bindings"] }\n', [engine]: peer, [model]: '[dependencies]\ncodealong-peer-types = { path = "../../peer/types" }\n', [types]: plain })).toEqual([]);
+    // codealong-peer below the engine, for its tests or for one platform or under another name
+    // too; and the data crate built on anything more.
+    expect(peerDependents({ [model]: peer })).toHaveLength(1);
+    expect(peerDependents({ [model]: '[dev-dependencies]\ncodealong-peer = { path = "../../peer" }\n' })).toHaveLength(1);
+    expect(peerDependents({ [model]: '[target.\'cfg(windows)\'.dependencies]\npeer = { package = "codealong-peer", path = "../../peer" }\n' })).toHaveLength(1);
+    expect(peerDependents({ [types]: plain + 'tokio = "1"\n' })).toHaveLength(1);
   });
 
   it('is where acp’s slot is filled: once outside tests, in the engine, and nowhere by hand', () => {
@@ -1510,6 +1556,12 @@ describe('the engine', { timeout: 300_000 }, () => {
     // Nine manifests each wrote the version of serde, ts-rs and a dozen more. They agreed, and
     // nothing held them to: two that part are two builds of the crate, in every build after.
     expect(versionsSaidTwice(Object.fromEntries(Object.entries(manifests).map(([path, text]) => [named(path), text])))).toEqual([]);
+  });
+
+  it('keeps codealong-peer to the crates that connect devices', () => {
+    // model, core and github named only codealong-peer's plain data, and built iroh, tokio and the
+    // rest of the connection for it: half of what each compiled.
+    expect(peerDependents(Object.fromEntries(Object.entries(manifests).map(([path, text]) => [named(path), text])))).toEqual([]);
   });
 
   it('fills acp’s slot once, in the engine', () => {

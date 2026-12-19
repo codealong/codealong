@@ -44,21 +44,21 @@ impl AutomationsRank {
     /// Wire representation on `codealong_peer::feed::DeviceInfo`: older peers only know `First`
     /// and `Backup`, so `Never` goes as `(Rank::Backup, offload_only: true)` alongside
     /// `would: false` / `able: false`.
-    pub fn to_wire(self) -> (codealong_peer::feed::Rank, bool) {
+    pub fn to_wire(self) -> (codealong_peer_types::model::Rank, bool) {
         match self {
-            Self::First => (codealong_peer::feed::Rank::First, false),
-            Self::Backup => (codealong_peer::feed::Rank::Backup, false),
-            Self::Never => (codealong_peer::feed::Rank::Backup, true),
+            Self::First => (codealong_peer_types::model::Rank::First, false),
+            Self::Backup => (codealong_peer_types::model::Rank::Backup, false),
+            Self::Never => (codealong_peer_types::model::Rank::Backup, true),
         }
     }
 
-    pub fn from_wire(shares: codealong_peer::feed::Rank, offload_only: bool) -> Self {
+    pub fn from_wire(shares: codealong_peer_types::model::Rank, offload_only: bool) -> Self {
         if offload_only {
             return Self::Never;
         }
         match shares {
-            codealong_peer::feed::Rank::First => Self::First,
-            codealong_peer::feed::Rank::Backup => Self::Backup,
+            codealong_peer_types::model::Rank::First => Self::First,
+            codealong_peer_types::model::Rank::Backup => Self::Backup,
         }
     }
 }
@@ -79,22 +79,22 @@ pub enum Verdict {
 }
 
 /// A verdict as other devices are told it (codealong-peer's `pr::Verdict`), and back.
-impl From<Verdict> for codealong_peer::pr::Verdict {
+impl From<Verdict> for codealong_peer_types::pr::Verdict {
     fn from(v: Verdict) -> Self {
         match v {
-            Verdict::Approve => codealong_peer::pr::Verdict::Approve,
-            Verdict::Comment => codealong_peer::pr::Verdict::Comment,
-            Verdict::RequestChanges => codealong_peer::pr::Verdict::RequestChanges,
+            Verdict::Approve => codealong_peer_types::pr::Verdict::Approve,
+            Verdict::Comment => codealong_peer_types::pr::Verdict::Comment,
+            Verdict::RequestChanges => codealong_peer_types::pr::Verdict::RequestChanges,
         }
     }
 }
 
-impl From<codealong_peer::pr::Verdict> for Verdict {
-    fn from(v: codealong_peer::pr::Verdict) -> Self {
+impl From<codealong_peer_types::pr::Verdict> for Verdict {
+    fn from(v: codealong_peer_types::pr::Verdict) -> Self {
         match v {
-            codealong_peer::pr::Verdict::Approve => Verdict::Approve,
-            codealong_peer::pr::Verdict::Comment => Verdict::Comment,
-            codealong_peer::pr::Verdict::RequestChanges => Verdict::RequestChanges,
+            codealong_peer_types::pr::Verdict::Approve => Verdict::Approve,
+            codealong_peer_types::pr::Verdict::Comment => Verdict::Comment,
+            codealong_peer_types::pr::Verdict::RequestChanges => Verdict::RequestChanges,
         }
     }
 }
@@ -950,7 +950,7 @@ impl AgentMove {
 }
 
 impl SessionsCfg {
-    pub fn blocks(&self, session: &codealong_peer::model::Session) -> bool {
+    pub fn blocks(&self, session: &codealong_peer_types::model::Session) -> bool {
         self.block_flagged_sessions && session.flagged
     }
 }
@@ -1242,7 +1242,7 @@ impl AccountCfg {
     /// saves surface a validation error instead of silently erasing the user's `start` line.
     pub fn canonical_start(&self) -> Option<String> {
         self.start.as_deref().map(|s| {
-            codealong_peer::api::Place::from_word(s)
+            codealong_peer_types::api::Place::from_word(s)
                 .map_or_else(|| s.to_string(), |p| p.word().to_string())
         })
     }

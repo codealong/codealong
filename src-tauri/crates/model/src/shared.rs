@@ -14,9 +14,9 @@
 //! run their own, as before, and phones run nothing.
 
 use crate::config_types::AutomationsRank;
-use codealong_peer::model::LoadLevel;
-use codealong_peer::pr::PrCard;
-use codealong_peer::schedules::Shared;
+use codealong_peer_types::model::LoadLevel;
+use codealong_peer_types::pr::PrCard;
+use codealong_peer_types::schedules::Shared;
 
 /// How long a machine that was connected counts as around after it was last heard from.
 pub const AWAY_AFTER_MS: i64 = 5 * 60_000;

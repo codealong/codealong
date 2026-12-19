@@ -1,8 +1,8 @@
 //! A bot as the board and bots.json have it, and its session's own tools as the session's harness
 //! is handed them (`BotTools`): the engine's bots/ keeps them and runs their sessions.
 
-use codealong_peer::api::Place;
-use codealong_peer::bots::{BotAsk, BotStatusLine};
+use codealong_peer_types::api::Place;
+use codealong_peer_types::bots::{BotAsk, BotStatusLine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 

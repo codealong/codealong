@@ -1,7 +1,7 @@
 //! Schedules as the board and schedules.json have them, and what the Schedules view shows of each:
 //! the engine's schedules/ keeps them and runs them.
 
-use codealong_peer::api::Place;
+use codealong_peer_types::api::Place;
 use serde::{Deserialize, Serialize};
 
 /// A schedule, as schedules.json has it.
