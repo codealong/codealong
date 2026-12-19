@@ -41,6 +41,11 @@ export async function startServerFresh(): Promise<void> {
   await appCall('start_server_fresh');
 }
 
+/** Rechecks the Mac's DNS notice and asks macOS to flush the cache if still needed. */
+export async function flushDns(): Promise<string> {
+  return appCall('flush_dns');
+}
+
 /** Calls `cb` as what the start waits on changes, null once the board is in; `listening` once
  *  it's heard, so a read made then misses no change. */
 export function onServerWait(cb: (wait: ServerWait | null) => void, listening?: () => void): () => void {

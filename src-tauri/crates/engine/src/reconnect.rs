@@ -33,7 +33,7 @@
 //! answer it). While the API can't be reached it's tried again every half minute; a send that
 //! fails is tried again a little later, a few times.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -286,6 +286,9 @@ pub fn cut_turns(board: &Board) -> Vec<(String, Option<i64>, bool, bool)> {
 /// Where each session that stopped stands, so each stop is answered once.
 pub struct Continuer {
     runs: HashMap<String, Run>,
+    /// One DNS check per API while a local session waits for it. The notice is shared.
+    dns: BTreeMap<&'static str, Lookup>,
+    shown: Option<&'static str>,
     /// Sessions that ended with the last server's terminals, and when this server took over from it
     /// (`ended_with_server`).
     ended: HashMap<String, i64>,
@@ -309,6 +312,8 @@ impl Default for Continuer {
     fn default() -> Self {
         Continuer {
             runs: HashMap::new(),
+            dns: BTreeMap::new(),
+            shown: None,
             ended: HashMap::new(),
             in_turn: crate::acp::in_turn,
             carry_on_aborted: crate::acp::take_carry_on_aborted,
@@ -341,6 +346,7 @@ impl Continuer {
         let listed: HashSet<&str> = here.iter().map(|s| s.key.as_str()).collect();
         self.runs.retain(|k, r| r.sending || listed.contains(k.as_str()));
         let mut due = Due::default();
+        let mut waiting = BTreeMap::new();
         let mut next_wake: Option<i64> = None;
         let in_turn = self.in_turn;
         let carry_on_aborted = self.carry_on_aborted;
@@ -395,10 +401,16 @@ impl Continuer {
                 run.done = true;
                 due.left.push((s.title.clone(), why));
             }
-            if !run.done && !run.sending && run.retry.is_waiting(now) && !crate::send::waits_on_you(s) {
+            if run.done || crate::send::waits_on_you(s) {
+                continue;
+            }
+            if let Some(a) = address {
+                waiting.entry(a).or_insert_with(|| self.dns.remove(a).unwrap_or_default());
+            }
+            if !run.sending && run.retry.is_waiting(now) {
                 next_wake = Some(next_wake.map_or(run.retry.next_at, |w| w.min(run.retry.next_at)));
             }
-            if run.done || run.sending || run.retry.is_waiting(now) || crate::send::waits_on_you(s) {
+            if run.sending || run.retry.is_waiting(now) {
                 continue;
             }
             // One whose turn its adapter hasn't settled takes a message only once that turn is over
@@ -411,6 +423,7 @@ impl Continuer {
             run.sending = true;
             due.jobs.push(Job { session: s.key.clone(), at, cut_turn, why, address });
         }
+        self.dns = waiting;
         self.wake.schedule(next_wake);
         due.jobs.sort_by(|a, b| a.session.cmp(&b.session));
         due
@@ -503,12 +516,67 @@ impl Continuer {
     }
 }
 
-/// Whether `address` (`host:port`) takes a connection now: found, and answering, within a few
-/// seconds.
-fn reachable(address: &str) -> bool {
+/// A short loss of DNS on wake needs no intervention. Only compare after a second failure
+/// at least one reconnect interval later, however many sessions tried at the same time.
+#[derive(Clone, Copy, Default)]
+struct Lookup {
+    missing_since: Option<i64>,
+    mismatch: bool,
+}
+
+impl Lookup {
+    fn checked(self, now: i64, resolved: bool, direct: impl FnOnce() -> bool) -> Self {
+        if resolved {
+            return Self::default();
+        }
+        let since = self.missing_since.unwrap_or(now);
+        Self { missing_since: Some(since), mismatch: now - since >= OFFLINE_RETRY_MS && direct() }
+    }
+}
+
+impl Continuer {
+    /// Also called on board changes so archiving the last waiting session clears the notice
+    /// even when there are no more jobs. The channel send never waits on the engine.
+    pub(crate) fn report_dns(&mut self, engine: &Handle) {
+        let address = self.dns.iter().find_map(|(&a, lookup)| lookup.mismatch.then_some(a));
+        if address == self.shown {
+            return;
+        }
+        self.shown = address;
+        let result = match address {
+            Some(a) => {
+                let host = a.split(':').next().unwrap_or(a);
+                Err(format!("This Mac can’t find {host}, but a direct DNS lookup can. Flushing the cache for all apps may help. macOS may ask for an administrator password. Codealong keeps retrying."))
+            }
+            None => Ok(()),
+        };
+        engine.went(Trouble::Dns, result);
+    }
+}
+
+/// None when the system lookup failed. A TCP timeout or refusal isn't a DNS problem.
+fn reachable(address: &str) -> Option<bool> {
     use std::net::ToSocketAddrs;
-    let Ok(found) = address.to_socket_addrs() else { return false };
-    found.into_iter().any(|a| std::net::TcpStream::connect_timeout(&a, REACH_TIMEOUT).is_ok())
+    let mut found = address.to_socket_addrs().ok()?.peekable();
+    found.peek()?;
+    Some(found.any(|a| std::net::TcpStream::connect_timeout(&a, REACH_TIMEOUT).is_ok()))
+}
+
+fn probe(engine: &Handle, continuer: &Mutex<Continuer>, address: &str) -> bool {
+    let result = reachable(address);
+    if crate::os::is_macos() {
+        let previous = continuer.lock().unwrap_or_else(|e| e.into_inner()).dns.get(address).copied();
+        if let Some(previous) = previous {
+            // Neither the system lookup nor dig may hold up the next board.
+            let checked = previous.checked(crate::util::now_ms(), result.is_some(), || crate::os::dns::answers(address));
+            let mut c = continuer.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(current) = c.dns.get_mut(address) {
+                *current = checked;
+                c.report_dns(engine);
+            }
+        }
+    }
+    result == Some(true)
 }
 
 /// Says who was left for you, then does each job: tries the API's address after a lost
@@ -521,7 +589,7 @@ pub fn send_now(engine: &Handle, continuer: &Mutex<Continuer>, due: Due) {
     for job in due.jobs {
         let started_at = crate::util::now_ms();
         let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            if job.address.is_some_and(|a| !*reached.entry(a).or_insert_with(|| reachable(a))) {
+            if job.address.is_some_and(|a| !*reached.entry(a).or_insert_with(|| probe(engine, continuer, a))) {
                 return Ok(Went::Offline);
             }
             match job.why {
@@ -679,6 +747,7 @@ mod tests {
         let mut elsewhere = board(vec![lost(A, NOW)]);
         elsewhere.lanes[0].device = Some(DeviceTag { name: "Studio".into(), short: "st".into(), color: "blue".into(), online: true, last_seen: None });
         assert!(c.due(&elsewhere, NOW, true).is_empty());
+        assert!(c.dns.is_empty(), "no DNS checks for a different device");
         // A harness that doesn't say where its API is isn't carried on.
         let cursor = Session { harness: crate::model::Harness::Cursor, ..lost("cursor:cursor:c", NOW) };
         assert!(c.due(&board(vec![cursor]), NOW, true).is_empty());
@@ -905,13 +974,54 @@ mod tests {
         assert_eq!(keys(&c.due(&board(vec![lost(A, at + 1)]), at + 2, true)), [A]);
     }
 
+    #[test]
+    fn a_repeated_system_failure_needs_a_direct_answer_to_suggest_a_flush() {
+        let first = Lookup::default().checked(NOW, false, || panic!("first failure"));
+        let again = NOW + OFFLINE_RETRY_MS;
+        assert!(!first.checked(again - 1, false, || panic!("another session")).mismatch);
+        assert!(!first.checked(again, false, || false).mismatch, "both failed");
+        let stuck = first.checked(again, false, || true);
+        assert!(stuck.mismatch);
+        assert!(!stuck.checked(again + 1, false, || false).mismatch, "now offline");
+        let found = stuck.checked(again + 1, true, || panic!("TCP failure or success"));
+        assert!(!found.mismatch);
+        assert!(!found.checked(again + 2, false, || panic!("new outage")).mismatch);
+    }
+
+    #[test]
+    fn lookups_last_only_while_a_local_session_waits_for_that_api() {
+        let mut c = Continuer::default();
+        let mut b = board(vec![lost(A, NOW), lost(B, NOW)]);
+        let due = c.due(&b, NOW, true);
+        assert_eq!(c.dns.len(), 1);
+        let address = due.jobs[0].address.unwrap();
+        let (engine, mut next) = Handle::for_tests_engine();
+        c.dns.get_mut(address).unwrap().mismatch = true;
+        c.report_dns(&engine);
+        let notices: Vec<_> = next().notices.into_iter().filter(|n| n.key == "dns").collect();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].title, "DNS lookups disagree");
+        assert!(notices[0].text.contains(address.split(':').next().unwrap()));
+        for job in &due.jobs {
+            assert!(c.told(job, Went::Offline, NOW));
+        }
+        b.lanes[0].sessions[0].archived = true;
+        assert!(c.due(&b, NOW + 1, true).is_empty());
+        assert!(c.dns[address].mismatch, "still waiting on the other session");
+        b.lanes[0].sessions[1].connection_lost = None;
+        assert!(c.due(&b, NOW + 2, true).is_empty());
+        assert!(c.dns.is_empty());
+        c.report_dns(&engine);
+        assert!(next().notices.iter().all(|n| n.key != "dns"));
+    }
+
     /// Needs the internet: `cargo test reaches_the_api -- --ignored`.
     #[test]
     #[ignore]
     fn reaches_the_api() {
-        assert!(reachable("api.anthropic.com:443"));
-        assert!(reachable("chatgpt.com:443"));
-        assert!(!reachable("no-such-host.invalid:443"));
+        assert_eq!(reachable("api.anthropic.com:443"), Some(true));
+        assert_eq!(reachable("chatgpt.com:443"), Some(true));
+        assert_eq!(reachable("no-such-host.invalid:443"), None);
     }
 
     #[test]

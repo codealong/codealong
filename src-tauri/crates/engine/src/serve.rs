@@ -1372,7 +1372,12 @@ fn spawn_reconnect_wake(engine: Handle, continuer: Arc<Mutex<reconnect::Continue
     automate::spawn_wake_loop("codealong-reconnect-wake", at, move |at| {
         let cut_offs = config::current().is_ok_and(|c| c.sessions.continue_after_restart);
         let board = engine.board();
-        let (due, next) = lock_wake(&continuer, "reconnect", &engine)?.woke(at, &board, util::now_ms(), cut_offs);
+        let (due, next) = {
+            let mut c = lock_wake(&continuer, "reconnect", &engine)?;
+            let work = c.woke(at, &board, util::now_ms(), cut_offs);
+            c.report_dns(&engine);
+            work
+        };
         if !due.is_empty() {
             spawn_reconnect_worker(engine.clone(), continuer.clone(), due);
         }
@@ -1389,7 +1394,9 @@ impl automate::Automation for ReconnectAutomation {
         let cut_offs = config::current().is_ok_and(|c| c.sessions.continue_after_restart);
         let (due, wake) = {
             let mut c = lock_automation(&self.0, self.name())?;
-            (c.due(board, board.generated_at, cut_offs), c.wake())
+            let due = c.due(board, board.generated_at, cut_offs);
+            c.report_dns(engine);
+            (due, c.wake())
         };
         if !due.is_empty() {
             spawn_reconnect_worker(engine.clone(), self.0.clone(), due);
