@@ -522,6 +522,71 @@ mod tests {
             ).unwrap();
         }
 
+        // One Cursor account with both a desktop app chat (`state.vscdb`) and a CLI chat
+        // (`store.db` + `meta.json` + JSONL transcript).
+        let cursor_parent = root.join("cursor-a");
+        let cursor_a = cursor_parent.join(".cursor");
+        let cursor_db_path = crate::os::dirs::app_data(&cursor_parent, "Cursor", "Cursor", "Roaming/Cursor").join("User/globalStorage/state.vscdb");
+        std::fs::create_dir_all(cursor_db_path.parent().unwrap()).unwrap();
+        {
+            let db = Connection::open(&cursor_db_path).unwrap();
+            db.execute_batch(
+                "CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);
+                 CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);
+                 CREATE TABLE composerHeaders (composerId TEXT PRIMARY KEY, workspaceId TEXT, createdAt INTEGER, lastUpdatedAt INTEGER, isArchived INTEGER, isSubagent INTEGER, recency INTEGER, checkpointAt INTEGER, value TEXT, subagentTypeName TEXT);",
+            ).unwrap();
+            let header = serde_json::json!({
+                "type": "head",
+                "name": "Cursor app task",
+                "workspaceIdentifier": { "id": "w", "uri": { "fsPath": "/tmp/work/cursor-app" } }
+            });
+            db.execute(
+                "INSERT INTO composerHeaders (composerId, workspaceId, createdAt, lastUpdatedAt, isArchived, isSubagent, value) VALUES ('cursor-app-1', 'w', ?1, ?1, 0, 0, ?2)",
+                rusqlite::params![activity, header.to_string()],
+            ).unwrap();
+            let models = serde_json::json!({
+                "availableDefaultModels2": [{ "name": "default", "clientDisplayName": "Auto", "defaultOn": true }]
+            });
+            db.execute(
+                "INSERT INTO ItemTable (key, value) VALUES ('src.vs.platform.reactivestorage.browser.reactiveStorageServiceImpl.persistentStorage.applicationUser', ?1)",
+                [models.to_string()],
+            ).unwrap();
+            let composer = serde_json::json!({
+                "status": "completed",
+                "lastUpdatedAt": activity,
+                "modelConfig": { "modelName": "default" },
+                "fullConversationHeadersOnly": [{ "bubbleId": "u1", "type": 1 }, { "bubbleId": "a1", "type": 2 }]
+            });
+            db.execute("INSERT INTO cursorDiskKV (key, value) VALUES ('composerData:cursor-app-1', ?1)", [composer.to_string()]).unwrap();
+            let u1 = serde_json::json!({ "type": 1, "bubbleId": "u1", "text": "Fix the cursor app task", "createdAt": &ts });
+            let a1 = serde_json::json!({ "type": 2, "bubbleId": "a1", "text": "Done.", "createdAt": &ts });
+            db.execute("INSERT INTO cursorDiskKV (key, value) VALUES ('bubbleId:cursor-app-1:u1', ?1)", [u1.to_string()]).unwrap();
+            db.execute("INSERT INTO cursorDiskKV (key, value) VALUES ('bubbleId:cursor-app-1:a1', ?1)", [a1.to_string()]).unwrap();
+        }
+        let cursor_cli_dir = cursor_a.join("chats/d16e/cursor-cli-1");
+        std::fs::create_dir_all(&cursor_cli_dir).unwrap();
+        Connection::open(cursor_cli_dir.join("store.db"))
+            .unwrap()
+            .execute_batch("CREATE TABLE meta (key TEXT, value TEXT); INSERT INTO meta VALUES ('0', '{\"name\":\"Cursor cli task\"}');")
+            .unwrap();
+        let cursor_sidecar = serde_json::json!({
+            "schemaVersion": 1,
+            "createdAtMs": activity,
+            "hasConversation": true,
+            "title": "Cursor cli task",
+            "cwd": "/tmp/work/cursor-cli"
+        });
+        std::fs::write(cursor_cli_dir.join("meta.json"), cursor_sidecar.to_string()).unwrap();
+        let cursor_tx_dir = cursor_a.join("projects/tmp-work-cursor-cli/agent-transcripts/cursor-cli-1");
+        std::fs::create_dir_all(&cursor_tx_dir).unwrap();
+        let cursor_tx = format!(
+            "{}\n{}\n{}\n",
+            serde_json::json!({ "role": "user", "message": { "content": [{ "type": "text", "text": "<user_query>\nCheck cli task\n</user_query>" }] } }),
+            serde_json::json!({ "role": "assistant", "message": { "content": [{ "type": "text", "text": "All set." }] } }),
+            serde_json::json!({ "type": "turn_ended", "status": "success" }),
+        );
+        std::fs::write(cursor_tx_dir.join("cursor-cli-1.jsonl"), cursor_tx).unwrap();
+
         let cfg = Config {
             scan: vec![],
             aside: config::AsideCfg { enabled: false, ..Default::default() },
@@ -535,6 +600,7 @@ mod tests {
                 acct("opencode-b", "opencode", &oc_b),
                 acct("agy-a", "antigravity", &agy_a),
                 acct("agy-b", "antigravity", &agy_b),
+                acct("cursor-a", "cursor", &cursor_a),
             ],
             ..Config::default()
         };
@@ -554,6 +620,12 @@ mod tests {
             let mut board = engine.compose();
             board.generated_at = 0;
             board.rev = 0;
+            // Clear process-global state that unrelated unit tests running in parallel may mutate.
+            board.sides.clear();
+            board.listenings.clear();
+            board.terminals.clear();
+            board.meeting = None;
+            board.meeting_soon = None;
             let cwds = engine.session_cwds();
             let mut logs = engine.session_logs();
             logs.sort();
@@ -576,7 +648,7 @@ mod tests {
         assert_eq!(par_cwds, seq_cwds);
         assert_eq!(par_logs, seq_logs);
         let keys: BTreeSet<String> = par_sessions.into_iter().map(|s| s.key).collect();
-        assert_eq!(keys.len(), 10, "expected 2 claude + 4 codex (2 active + 2 archived) + 2 opencode + 2 antigravity sessions, got {keys:?}");
+        assert_eq!(keys.len(), 12, "expected 2 claude + 4 codex (2 active + 2 archived) + 2 opencode + 2 antigravity + 2 cursor sessions, got {keys:?}");
     }
 
     /// A reader that panics during `scan_sessions` must not abort the scan or lose sessions from
