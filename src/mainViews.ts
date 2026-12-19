@@ -32,14 +32,21 @@ export const READING: Record<View, string> = {
   team: 'Reading team…',
   dashboards: 'Reading dashboards…',
 };
+/** A view as the window says it: the Board view's `canvas` is the Map or the Canvas, whichever of
+ *  the two its toggle shows (ui/CanvasHost.tsx `CanvasMode`). */
+export type SaidView = View | 'map';
+export function saidView(view: View, mode: 'board' | 'working-set'): SaidView {
+  return view === 'canvas' && mode === 'working-set' ? 'map' : view;
+}
 /** What the list's find says it finds in, in each view (ui/ListBar.tsx). */
-export const FIND_IN: Record<View, string> = {
+export const FIND_IN: Record<SaidView, string> = {
   sessions: 'Find in sessions',
   prs: 'Find in PRs',
   todo: 'Find in todos',
   schedules: 'Find in schedules',
   kanban: 'Find in todos and sessions',
   canvas: 'Find on the canvas',
+  map: 'Find on the map',
   team: 'Search messages',
   dashboards: 'Find on the dashboard',
 };

@@ -4,11 +4,24 @@ import { byPlace, inOrder, inQueueOrder, placeOf, type Reads, type Waits } from 
 import { prRowOf } from './boardLists';
 import { todoItem } from './todos';
 import type { BarTodo, PrItem, Raised, Todo } from './types';
-import { elsewhereOffer, prWaitingRows, TODO_READS, todoWaitingRows, viewWaits, type TodoQueueRow } from './viewQueue';
+import { FIND_IN, saidView } from './mainViews';
+import { elsewhereOffer, NOWHERE, prWaitingRows, TODO_READS, todoWaitingRows, viewWaits, type TodoQueueRow } from './viewQueue';
 
 const NOW = fx.NOW;
 const listedTodo = (t: Todo) => todoItem(t, new Map(), new Map(), new Map());
 const waiting = (id: string, since: number, order: number): BarTodo => ({ id, title: id, project: 'P', callsign: null, due: null, since, order });
+
+describe('what the Board view’s Map is called', () => {
+  it('is the map while its toggle shows the Map, and the canvas while it shows the Canvas', () => {
+    expect(FIND_IN[saidView('canvas', 'working-set')]).toBe('Find on the map');
+    expect(NOWHERE[saidView('canvas', 'working-set')]).toMatch(/^The map has no order/);
+    expect(FIND_IN[saidView('canvas', 'board')]).toBe('Find on the canvas');
+    expect(NOWHERE[saidView('canvas', 'board')]).toMatch(/^The canvas has no order/);
+    // The other views have no second name.
+    expect(saidView('kanban', 'working-set')).toBe('kanban');
+    expect(saidView('sessions', 'working-set')).toBe('sessions');
+  });
+});
 
 describe('prWaitingRows', () => {
   const asked = fx.prItem({ number: 1, reviewRequested: true });

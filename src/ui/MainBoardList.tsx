@@ -17,7 +17,7 @@ import type { DeviceFilter } from '../devices';
 import { applyKanbanDrop, kanbanCardId } from '../kanban';
 import { runsShownKey, sidesShownKey, type BoardRow, type Filter } from '../lanes';
 import type { useMainPrefs } from '../mainPrefs';
-import { AGES, FIND_IN, READING, VIEWS } from '../mainViews';
+import { AGES, FIND_IN, READING, saidView, VIEWS } from '../mainViews';
 import type { SelectHow } from '../picks';
 import type { usePins } from '../pins';
 import { inProject } from '../quick';
@@ -411,7 +411,7 @@ export function MainBoardList(p: MainBoardListProps) {
               inputRef={searchRef}
               value={query}
               onChange={setQuery}
-              placeholder={FIND_IN[view]}
+              placeholder={FIND_IN[saidView(view, canvasMode)]}
               onLeave={() => setFindOpen(false)}
               onClose={() => {
                 setQuery('');

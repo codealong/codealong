@@ -10,9 +10,9 @@ export type BoardLayout = 'kanban' | 'canvas';
 export type BoardBarLayout = 'kanban' | 'map' | 'canvas';
 
 const LAYOUTS: { id: BoardBarLayout; label: string; icon: string; title: string }[] = [
-  { id: 'map', label: 'Map', icon: 'compass', title: 'Map: dynamic clusters of active sessions, schedules and actions' },
+  { id: 'map', label: 'Map', icon: 'compass', title: keysIn('Map: dynamic clusters of active sessions, schedules and actions (⇧⌘B when it showed last)') },
   { id: 'kanban', label: 'Kanban', icon: 'layout-kanban', title: keysIn('Kanban: its todos and sessions in columns (⇧⌘K)') },
-  { id: 'canvas', label: 'Canvas', icon: 'layout-grid', title: keysIn('Canvas: its work laid out in space (⇧⌘B)') },
+  { id: 'canvas', label: 'Canvas', icon: 'layout-grid', title: keysIn('Canvas: its work laid out in space (⇧⌘B when it showed last)') },
 ];
 
 interface BoardBarProps {

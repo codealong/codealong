@@ -61,7 +61,6 @@ import { todoBackAhead, todoLeftAhead } from '../ahead';
 import { dueItem } from '../menus';
 import { todoSnoozeMenu } from '../snooze';
 import type { ViewQueues } from '../useViewQueues';
-import { NOWHERE } from '../viewQueue';
 
 /** A session with no terminals of Codealong's own: one list, so its panel isn't drawn again for
  *  a new empty one with every board. */
@@ -257,7 +256,7 @@ export function MainPanel(props: MainPanelProps) {
   const { startForTodo, startForTodos, todoMenu, todoLinkMenu, todoMoreMenu, labelMenu, projectsForTodos, duePick, duePicked, selectTodoRow, pickMenu, todoEdit, pickDueHere } = props.todo;
   // What the strip's Next goes by in this view, or why it goes nowhere.
   const viewQueue = views.strip(view);
-  const nowhere = NOWHERE[view];
+  const nowhere = views.nowhere;
   const runTodo = todoStore.run;
   const { run: runQueue } = queue;
   // Whether the panel shows a session's strip now, set as it renders: Sessions' panel can show a

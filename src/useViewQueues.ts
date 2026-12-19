@@ -9,16 +9,18 @@
 
 import { useMemo } from 'react';
 import type { ListRow } from './boardLists';
+import type { SaidView } from './mainViews';
 import { inOrder, queueKinds, type QueueAction, type Reads } from './queue';
 import { queueReads, reviewSince, type ReviewRow } from './quick';
 import type { Board, Session } from './types';
 import type { Queue } from './ui/SessionPanel';
 import { leftOf, useWaitingQueue, type WaitingQueue } from './useWaitingQueue';
-import { elsewhereOffer, prShown, prWaitingRows, TODO_READS, todoShown, todoWaitingRows, viewWaits, type QueueView, type TodoQueueRow } from './viewQueue';
+import { elsewhereOffer, NOWHERE, prShown, prWaitingRows, TODO_READS, todoShown, todoWaitingRows, viewWaits, type QueueView, type TodoQueueRow } from './viewQueue';
 
 /** What the window's views need of it. */
 export interface ViewQueuesInput<S extends { key: string; session: Session }> {
-  view: string;
+  /** The view shown, as the window says it: the Map apart from the Canvas (mainViews.ts `saidView`). */
+  view: SaidView;
   selected: ListRow | null;
   board: Board | null;
   project: string;
@@ -38,6 +40,8 @@ export interface ViewQueues {
   todos: WaitingQueue<undefined, TodoQueueRow>;
   /** What the strip over the panel goes by in `view`: undefined where it has no order. */
   strip: (view: string) => Queue | undefined;
+  /** Why the view shown has no Next to go to, where it has none (viewQueue.ts `NOWHERE`). */
+  nowhere: string | undefined;
   /** Next or Back in the view shown, from its keys or its strip; false where it isn't one with
    *  an order (the canvas, Schedules). */
   step: (action: Extract<QueueAction, 'next' | 'back'>) => boolean;
@@ -116,7 +120,7 @@ export function useViewQueues<S extends { key: string; session: Session }>(o: Vi
     return true;
   };
 
-  return { prs, todos, strip, step };
+  return { prs, todos, strip, nowhere: NOWHERE[view], step };
 }
 
 /** A view's way on as the strip has it: from what it shows, or with nothing of its own shown (a

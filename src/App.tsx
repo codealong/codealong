@@ -67,7 +67,7 @@ import { HISTORY_KEY, keptSelection, useKeepSelection, useMainPrefs, WINDOW_PROJ
 import type { MovingSession } from './mainCan';
 import { panelKindOf, panelMaxed, selectedRow, shownSessionOf } from './mainSelection';
 import { viewGroupActs, type GroupsHas } from './mainGroups';
-import { AGES, type Age, type View } from './mainViews';
+import { AGES, saidView, type Age, type View } from './mainViews';
 import { useListFind } from './useListFind';
 import { useListPicks } from './useListPicks';
 import type { SelectHow } from './picks';
@@ -550,7 +550,7 @@ export function App() {
   // Next in PRs, Todo and Kanban, and on from each view to the next where its own run out
   // (useViewQueues.ts), the strip over every panel going by it.
   const viewQueues = useViewQueues<SessionItem>({
-    view,
+    view: saidView(view, canvasMode),
     selected,
     board,
     project: current,
