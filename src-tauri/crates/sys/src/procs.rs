@@ -518,20 +518,25 @@ pub struct Listed {
 }
 
 /// Every process on this Mac, from one `ps` run, kept. The harnesses' readers each look for
-/// their own processes in it, so a tick that asks them all (`harness::Look`) runs `ps` once.
-/// The engine lists them off its thread (`list`), as `ps` takes seconds at a high load, and
-/// hands every look the latest it has; one made empty runs `ps` the first time it's asked.
+/// their own processes in it, so a tick or parallel scan that asks them all (`harness::Look`)
+/// runs `ps` once, even across clones. The engine lists them off its thread (`list`), as `ps`
+/// takes seconds at a high load, and hands every look the latest it has; one made empty runs
+/// `ps` the first time it's asked.
 #[derive(Default, Clone)]
-pub struct Listing(OnceLock<Arc<Listed>>);
+pub struct Listing(Arc<OnceLock<Arc<Listed>>>);
 
 impl Listing {
     /// A listing made already.
     pub fn of(listed: Arc<Listed>) -> Listing {
-        Listing(OnceLock::from(listed))
+        Listing(Arc::new(OnceLock::from(listed)))
     }
 
     pub fn all(&self) -> &[PsLine] {
-        &self.0.get_or_init(|| Arc::new(list(Duration::from_secs(3)))).lines
+        self.all_with(|| list(Duration::from_secs(3)))
+    }
+
+    fn all_with(&self, load: impl FnOnce() -> Listed) -> &[PsLine] {
+        &self.0.get_or_init(|| Arc::new(load())).lines
     }
 
     /// When the processes were listed; none until they are.
@@ -1961,5 +1966,39 @@ mod tests {
         assert!(!has_pending_orphan_for(pending_acct));
         assert!(!pid_alive(pid));
         assert!(settled.lock().unwrap().iter().any(|l| l == pending_acct), "ON_CLEANUP_SETTLED must fire after incomplete tree finishes");
+    }
+
+    #[test]
+    fn cloned_listing_initializes_once_across_threads() {
+        use super::*;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Barrier;
+
+        let shared = Listing::default();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(Barrier::new(4));
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let listing = shared.clone();
+            let calls = calls.clone();
+            let barrier = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                let pids: Vec<u32> = listing
+                    .all_with(|| {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        Listed { at: 42, lines: vec![PsLine { pid: 99, ppid: 1, tty: "??".into(), cpu: None, command: "agent".into() }] }
+                    })
+                    .iter()
+                    .map(|p| p.pid)
+                    .collect();
+                (pids, listing.at())
+            }));
+        }
+        for h in handles {
+            assert_eq!(h.join().unwrap(), (vec![99], Some(42)));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "cloned Listing must share its OnceLock");
+        assert_eq!(shared.made().as_deref().map(|l| l.at), Some(42));
     }
 }

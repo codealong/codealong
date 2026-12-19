@@ -86,17 +86,31 @@ fn save(path: &Path, pending: &Entries) -> anyhow::Result<Entries> {
     })
 }
 
+fn flush_cache(cache: &Mutex<Cache>, persist: impl FnOnce(&Entries) -> anyhow::Result<Entries>) {
+    let snapshot = {
+        let c = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if c.pending.is_empty() {
+            return;
+        }
+        c.pending.clone()
+    };
+    if let Ok(mut entries) = persist(&snapshot) {
+        let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
+        // Keep entries added or advanced by another reader while `persist` was writing.
+        c.pending.retain(|k, v| snapshot.get(k) != Some(v));
+        entries.extend(c.pending.clone());
+        c.entries = entries;
+    }
+}
+
 /// One write after a reader's scan, including when a snapshot exits immediately afterwards.
 /// Unreadable cache files stay untouched and produce the usual store notice.
 pub fn flush() {
     if crate::os::in_tests() { return; }
-    let mut c = cache().lock().unwrap_or_else(|e| e.into_inner());
-    if c.pending.is_empty() { return; }
+    static FLUSHING: Mutex<()> = Mutex::new(());
+    let _guard = FLUSHING.lock().unwrap_or_else(|e| e.into_inner());
     let p = path();
-    if let Ok(entries) = crate::store::noted(&p, save(&p, &c.pending)) {
-        c.entries = entries;
-        c.pending.clear();
-    }
+    flush_cache(cache(), |pending| crate::store::noted(&p, save(&p, pending)));
 }
 
 #[cfg(test)]
@@ -136,5 +150,36 @@ mod tests {
         assert!(save(&path, &entries).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn flush_releases_cache_lock_and_keeps_concurrent_updates() {
+        let a = PathBuf::from("/tmp/a.jsonl");
+        let b = PathBuf::from("/tmp/b.jsonl");
+        let c_path = PathBuf::from("/tmp/c.jsonl");
+        let e1 = Entry { stamp: stamp(100, 1), end: 80, flagged: false };
+        let e2 = Entry { stamp: stamp(200, 2), end: 180, flagged: true };
+        let e3 = Entry { stamp: stamp(50, 1), end: 40, flagged: false };
+        let cache = Mutex::new(Cache {
+            entries: Entries::from([(a.clone(), e1.clone()), (b.clone(), e1.clone())]),
+            pending: Entries::from([(a.clone(), e1.clone()), (b.clone(), e1.clone())]),
+        });
+        flush_cache(&cache, |snapshot| {
+            assert_eq!(snapshot.len(), 2);
+            // The cache lock must not be held while disk I/O runs.
+            let mut guard = cache.try_lock().expect("cache lock must be released during persist");
+            guard.entries.insert(b.clone(), e2.clone());
+            guard.pending.insert(b.clone(), e2.clone());
+            guard.entries.insert(c_path.clone(), e3.clone());
+            guard.pending.insert(c_path.clone(), e3.clone());
+            Ok(snapshot.clone())
+        });
+        let guard = cache.lock().unwrap();
+        assert!(!guard.pending.contains_key(&a), "unchanged flushed entry is cleared");
+        assert_eq!(guard.pending.get(&b), Some(&e2), "entry updated mid-flush stays pending");
+        assert_eq!(guard.pending.get(&c_path), Some(&e3), "entry added mid-flush stays pending");
+        assert_eq!(guard.entries.get(&a), Some(&e1));
+        assert_eq!(guard.entries.get(&b), Some(&e2), "newer entry overrides flushed snapshot");
+        assert_eq!(guard.entries.get(&c_path), Some(&e3));
     }
 }
