@@ -1645,50 +1645,16 @@ fn agent_done_json(key: &str, keys: Option<&[&str]>, by: Option<&str>, title: &s
     Value::Object(obj)
 }
 
-/// Holds a hook's permission request until it's answered (claude/asks.rs). No answer comes from here
-/// for a session whose process the hook didn't find, one Codealong runs itself (it asks through
-/// its adapter), nor for an account config.toml doesn't list.
+/// Holds a hook's permission request until it's answered, by the harness whose hook it is
+/// (`Adapter::hold_ask`, claude/asks.rs `hold_request`), which writes the hook its reply.
 fn hold_permission_ask(engine: &Handle, hook: &Value, pid: Option<u32>, home: Option<&str>, at: Option<i64>, from: Option<u64>, out: &mut UnixStream) {
-    use crate::claude::asks::{note_for, Side};
-    let field = |k: &str| hook.get(k).and_then(Value::as_str).unwrap_or("?");
-    let let_go = |out: &mut UnixStream, why: &str| {
-        note_for(Side::Server, field("session_id"), field("tool_name"), &format!("let go at once: {why}"));
-        crate::claude::asks::reply(out, None);
-    };
-    let cfg = match crate::config::current() {
-        Ok(cfg) => cfg,
-        Err(e) => return let_go(out, &format!("the settings don't read: {e:#}")),
-    };
-    let Some((asked, record)) = crate::claude::asks::parse(hook, at.unwrap_or_else(crate::util::now_ms)) else {
-        return let_go(out, "not a request Codealong answers");
-    };
-    let Some(pid) = pid else { return let_go(out, "the hook didn't say its session's process") };
-    let Some(account) = home.and_then(|h| crate::claude::asks::account_for(&cfg, std::path::Path::new(h))) else {
-        return let_go(out, &format!("{} is no account config.toml lists", home.unwrap_or("its folder")));
-    };
-    // A side conversation's copy has nobody to ask: Claude Code refuses the call as soon as
-    // the hook returns. A session Codealong runs asks through its adapter too, and only that
-    // request can be answered: one held here as well showed as waiting where nothing answered it.
-    if crate::side::runs(pid) || crate::acp::runs(pid) {
-        return let_go(out, "a session Codealong runs itself asks through its own way in");
-    }
-    let mut watch = crate::claude::asks::Watch::new(account.home_path(), pid, record);
-    watch.from = from.unwrap_or(watch.from);
-    crate::claude::asks::hold(out, asked, watch, &|| engine.hosted_changed());
+    crate::harness::all().any(|a| a.hold_ask(engine, hook, pid, home, at, from, out));
 }
 
-/// Takes a batch of a reply from the plugin's `MessageDisplay` hook for a session of an account
-/// config.toml lists, and tells this Mac's windows what it's writing when that changed
-/// (claude/live.rs); a linked device asks for it as it reads the session.
+/// Takes a batch of a reply from a harness's hook, for its adapter to tell this Mac's windows
+/// what the session is writing (`Adapter::reply_shown`, claude/live.rs `shown`).
 fn message_shown(hook: &Value, home: &str) {
-    let Ok(cfg) = crate::config::current() else { return };
-    let Some(account) = crate::claude::asks::account_for(&cfg, std::path::Path::new(home)) else { return };
-    let Some(id) = hook.get("session_id").and_then(Value::as_str) else { return };
-    let harness = crate::model::Harness::from_config(&account.harness);
-    let key = crate::model::Session::key_for(harness, &account.name, id);
-    crate::claude::live::take(&key, hook, crate::util::now_ms(), &|text| {
-        crate::views::emit("hosted-stream", &crate::acp::Stream { key: key.clone(), text, tool: None });
-    });
+    crate::harness::all().any(|a| a.reply_shown(hook, home));
 }
 
 /// The bundle id of the app this server's binary is in, for the command to open it by when no app

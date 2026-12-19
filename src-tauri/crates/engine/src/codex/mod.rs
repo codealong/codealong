@@ -29,7 +29,7 @@ mod screen;
 pub mod session;
 mod side;
 mod terminals;
-mod hook;
+pub(crate) mod hook;
 mod signin;
 mod training;
 mod trust;
@@ -1062,7 +1062,18 @@ impl crate::harness::Base for Codex {
 }
 
 impl crate::harness::Conversation for Codex {}
-impl crate::harness::Approvals for Codex {}
+
+impl crate::harness::Approvals for Codex {
+    /// The `PermissionRequest` hook Codealong puts in a Codex account (hook.rs), which notes the
+    /// approval for the reader (`note_permission_request`).
+    fn hook_runner(&self, event: &str) -> Option<fn(&Value, &Path)> {
+        match event {
+            "codex-permission-request" => Some(|hook, _home| note_permission_request(hook)),
+            _ => None,
+        }
+    }
+}
+
 impl crate::harness::Sending for Codex {}
 impl crate::harness::Resuming for Codex {}
 impl crate::harness::Switching for Codex {}

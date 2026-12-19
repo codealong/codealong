@@ -101,6 +101,27 @@ pub fn take(key: &str, hook: &Value, now: i64, announce: &dyn Fn(String)) {
     }
 }
 
+/// The plugin's `MessageDisplay` hook (`codealong session hook message-display`): a reply's batch
+/// goes to the app as it is. The hook runs without Claude Code waiting on it, and with no app up
+/// there's nobody to show it to.
+pub(crate) fn hand_over(hook: &Value, home: &Path) {
+    let _ = crate::server::ask_within(&crate::server::Request::MessageShown { hook: hook.clone(), home: home.to_string_lossy().into_owned() }, std::time::Duration::from_secs(5));
+}
+
+/// Takes a batch of a reply from the plugin's `MessageDisplay` hook for a session of an account
+/// config.toml lists, and tells this Mac's windows what it's writing when that changed; a linked
+/// device asks for it as it reads the session.
+pub(crate) fn shown(hook: &Value, home: &str) {
+    let Ok(cfg) = crate::config::current() else { return };
+    let Some(account) = super::asks::account_for(&cfg, std::path::Path::new(home)) else { return };
+    let Some(id) = hook.get("session_id").and_then(Value::as_str) else { return };
+    let harness = crate::model::Harness::from_config(&account.harness);
+    let key = crate::model::Session::key_for(harness, &account.name, id);
+    take(&key, hook, crate::util::now_ms(), &|text| {
+        crate::views::emit("hosted-stream", &crate::acp::Stream { key: key.clone(), text, tool: None });
+    });
+}
+
 /// Takes a batch in, unless it's a subagent's or a written message's.
 fn took(key: &str, hook: &Value, now: i64) -> Option<()> {
     let s = |k: &str| hook.get(k).and_then(Value::as_str);

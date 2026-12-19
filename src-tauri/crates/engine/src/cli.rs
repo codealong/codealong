@@ -71,7 +71,6 @@ use crate::attachments;
 use crate::boards;
 use crate::insights;
 use crate::model::Status;
-use crate::server;
 use crate::start;
 use crate::util::{expand, now_ms};
 
@@ -1225,11 +1224,13 @@ pub fn reference_text() -> String {
 
 /// A hook of the Codealong plugin's (plugin/hooks/hooks.json, and the `MessageDisplay` hook
 /// install.rs adds there), or the ones Codealong puts in a Codex account
-/// (`codex-permission-request`, `session-start:<harness>`, codex/hook.rs). Whatever goes wrong it
-/// prints nothing, so the harness's own prompt stays the way to answer.
+/// (`codex-permission-request`, `session-start:<harness>`, codex/hook.rs). An event that is a
+/// harness's own is its adapter's to run (`Adapter::hook_runner`). Whatever goes wrong it prints
+/// nothing, so the harness's own prompt stays the way to answer.
 fn session_hook(event: &str) {
     let starting = event.strip_prefix("session-start:");
-    if starting.is_none() && !matches!(event, "permission-request" | "message-display" | "codex-permission-request" | "chrome-ready" | "bot-compacted") {
+    let own = crate::harness::all().find_map(|a| a.hook_runner(event));
+    if starting.is_none() && own.is_none() && !matches!(event, "chrome-ready" | "bot-compacted") {
         return;
     }
     let mut input = String::new();
@@ -1261,35 +1262,8 @@ fn session_hook(event: &str) {
         return;
     }
     let Ok(hook) = serde_json::from_str::<Value>(&input) else { return };
-    // Noted for the app to read, whether it's up or not; Codex asks as it would anyway.
-    if event == "codex-permission-request" {
-        crate::codex::note_permission_request(&hook);
-        return;
-    }
-    // A reply's batch goes to the app as it is: the hook runs without Claude Code waiting on it,
-    // and with no app up there's nobody to show it to (claude/live.rs).
-    if event == "message-display" {
-        let _ = server::ask_within(&server::Request::MessageShown { hook, home: home.to_string_lossy().into_owned() }, std::time::Duration::from_secs(5));
-        return;
-    }
-    // Plans are left to the prompt: the app isn't asked about them.
-    let Some((asked, record)) = crate::claude::asks::parse(&hook, now_ms()) else { return };
-    // A panic's message would go where the hook's errors go, nowhere: the log says it instead.
-    let (session, tool) = (asked.session.clone(), asked.tool.clone());
-    std::panic::set_hook(Box::new(move |p| crate::claude::asks::note_for(crate::claude::asks::Side::Hook, &session, &tool, &format!("failed: {p}"))));
-    // The session's process, from its registry: the app watches the registry for the prompt
-    // going away, and so does the hook while no app has it. The app answers none for a session
-    // it has no process of, nor for one it runs itself, which asks through its adapter.
-    let Some(pid) = crate::claude::asks::session_process(&home, &asked.session) else {
-        let why = format!("not asked: no process above the hook has the session in {}", home.join("sessions").display());
-        crate::claude::asks::note(crate::claude::asks::Side::Hook, &asked, &why);
-        return;
-    };
-    let watch = crate::claude::asks::Watch::new(home.clone(), pid, record);
-    let ask = || server::ask_permission(&hook, pid, &home, asked.at, watch.from);
-    let decision = crate::claude::asks::ask_until_replied(&asked, &watch, std::time::Duration::from_secs(1), crate::claude::asks::GRACE, ask);
-    if let Some(out) = crate::claude::asks::hook_output(&decision) {
-        println!("{out}");
+    if let Some(run) = own {
+        run(&hook, &home);
     }
 }
 

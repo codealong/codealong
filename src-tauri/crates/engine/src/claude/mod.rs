@@ -1394,8 +1394,35 @@ impl crate::harness::Base for ClaudeCode {
 }
 
 impl crate::harness::Conversation for ClaudeCode {}
-impl crate::harness::Approvals for ClaudeCode {}
-impl crate::harness::Sending for ClaudeCode {}
+
+impl crate::harness::Approvals for ClaudeCode {
+    /// The plugin's `PermissionRequest` and `MessageDisplay` hooks (plugin/hooks/hooks.json,
+    /// install.rs `LIVE_HOOK`).
+    fn hook_runner(&self, event: &str) -> Option<fn(&Value, &Path)> {
+        match event {
+            "permission-request" => Some(asks::run_hook),
+            "message-display" => Some(live::hand_over),
+            _ => None,
+        }
+    }
+
+    fn hold_ask(&self, engine: &crate::engine::Handle, hook: &Value, pid: Option<u32>, home: Option<&str>, at: Option<i64>, from: Option<u64>, out: &mut crate::os::sock::UnixStream) -> bool {
+        asks::hold_request(engine, hook, pid, home, at, from, out);
+        true
+    }
+
+    fn overlay_held(&self, s: &mut crate::model::Session) {
+        asks::overlay(s);
+    }
+}
+
+impl crate::harness::Sending for ClaudeCode {
+    fn reply_shown(&self, hook: &Value, home: &str) -> bool {
+        live::shown(hook, home);
+        true
+    }
+}
+
 impl crate::harness::Resuming for ClaudeCode {}
 impl crate::harness::Switching for ClaudeCode {}
 impl crate::harness::Stopping for ClaudeCode {}

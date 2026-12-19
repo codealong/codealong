@@ -160,6 +160,7 @@ mod tests {
     use crate::fixtures::lane;
     use serde_json::{json, Value};
     use crate::config::Config;
+    use crate::server;
 
     /// The command names your other Macs' sessions as the windows show them, by their key there or
     /// their id, after this Mac's own, for the commands whose request goes to the session's Mac.
