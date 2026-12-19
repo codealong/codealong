@@ -1156,14 +1156,29 @@ impl crate::harness::Reader for Reader {
     }
 
     fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
+        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| self.scan_in(accounts, look, pool));
+    }
+
+    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) {
         self.sessions.clear();
-        for a in accounts {
-            let rows = read_sessions(&a.home_path(), look.since, &look.seen.pinned_ids("opencode", &a.name));
-            self.sessions.insert(a.name.clone(), rows);
+        if accounts.is_empty() {
+            return;
         }
-        if !accounts.is_empty() {
-            self.terminals = terminals(look.ps.all());
+        let jobs: Vec<_> = accounts.iter().map(|a| (a.name.clone(), a.home_path(), look.seen.pinned_ids("opencode", &a.name), look.since)).collect();
+        let results = pool.map(jobs, |(name, home, pinned, since)| (name, read_sessions(&home, since, &pinned)));
+        for (slot, result) in results.into_iter().enumerate() {
+            match result {
+                Some((name, rows)) => {
+                    self.sessions.insert(name, rows);
+                }
+                None => eprintln!("codealong: scan for opencode account {} failed unexpectedly", accounts[slot].name),
+            }
         }
+        self.terminals = terminals(look.ps.all());
+    }
+
+    fn needs_processes(&self) -> bool {
+        true
     }
 
     /// The database, its WAL and its journal, all in the folder itself.

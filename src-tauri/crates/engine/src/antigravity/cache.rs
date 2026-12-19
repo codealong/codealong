@@ -154,6 +154,10 @@ impl ConvCache {
         self.by_conv.clear();
     }
 
+    pub(super) fn merge(&mut self, other: ConvCache) {
+        self.by_conv.extend(other.by_conv);
+    }
+
     /// Populates `c`'s transcript and per-conversation DB fields, reusing settled cached values
     /// from `old` when the underlying files haven't changed and aren't actively being written.
     pub(super) fn refresh(&mut self, c: &mut Conversation, old: Option<&Conversation>, held: bool, want_steps_now: bool, now_sys: SystemTime) {

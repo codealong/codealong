@@ -564,13 +564,97 @@ impl crate::harness::Reader for Reader {
     }
 
     fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
+        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| self.scan_in(accounts, look, pool));
+    }
+
+    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) {
         self.chats.clear();
-        if !accounts.is_empty() {
-            self.look_at_processes(look);
+        if accounts.is_empty() {
+            return;
         }
-        for a in accounts {
-            self.reread(a, look);
+        self.look_at_processes(look);
+        self.read_at = Some(Instant::now());
+        let names_stale = self.names_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(60));
+        let names_missing = self.names_at.is_none();
+        let known_names: HashSet<String> = self.names.keys().cloned().collect();
+        let processes = self.processes.clone();
+        struct AccountOut {
+            name: String,
+            rows: Vec<Chat>,
+            auto_run: Option<AutoRun>,
+            fresh_names: Option<HashMap<String, String>>,
+            metas: Metas,
         }
+        let jobs: Vec<_> = accounts
+            .iter()
+            .map(|a| {
+                let metas = self.metas.remove(&a.name).unwrap_or_default();
+                (a.clone(), look.since, look.now, look.seen.pinned_ids("cursor", &a.name), processes.clone(), metas, known_names.clone(), names_stale, names_missing)
+            })
+            .collect();
+        let results = pool.map(jobs, |(a, since, now_ms, keep, processes, mut metas, known_names, names_stale, names_missing)| {
+            let home = a.home_path();
+            let mut rows = Vec::new();
+            let mut auto_run = None;
+            let mut fresh_names = None;
+            if let Some(db) = app_db(&home).and_then(|p| crate::harness::open_database(&p)) {
+                auto_run = Some(AutoRun { enforced: enforced_approval(&home), ..read_auto_run(&db) });
+                let mut app = read_app_chats(&db, since, &keep).unwrap_or_default();
+                let now = written(&db, &app.iter().map(|c| c.id.as_str()).collect::<Vec<_>>());
+                for c in &mut app {
+                    let w = now.get(&c.id).cloned().unwrap_or_default();
+                    refresh(&db, c);
+                    (c.model, c.effort) = (w.model, w.effort);
+                }
+                app.retain(|c| c.messages > 0 || c.generating());
+                let unnamed = app.iter().filter_map(|c| c.model.as_deref()).any(|m| !known_names.contains(m));
+                if names_missing || (unnamed && names_stale) {
+                    fresh_names = Some(model_names(&db));
+                }
+                rows.extend(app);
+            }
+            for mut c in read_cli_chats(&home, since, &keep, &mut metas) {
+                let process = processes.iter().find(|p| p.chat.as_deref() == Some(c.id.as_str()));
+                let cwd = c.cwd.clone().or_else(|| cli_cwd(&c));
+                c.cwd = cwd.or_else(|| process.and_then(|p| procs::cwd_of(p.pid)).map(|d| d.to_string_lossy().into_owned()));
+                c.tail = c.transcript.as_deref().map(|t| transcript_tail(t, c.cwd.as_deref())).unwrap_or_default();
+                rows.push(c);
+            }
+            let unwritten: Vec<Chat> = processes
+                .iter()
+                .filter(|p| p.chat.as_deref().is_some_and(|id| !rows.iter().any(|c| c.id == id) && cli_chat_dir(&home, id).is_none()) && config_dir_of(p.pid) == home)
+                .map(|p| {
+                    let started = p.started.unwrap_or(now_ms);
+                    let first_prompt = p.prompt.as_deref().map(|t| one_line(t, 140)).filter(|t| !t.is_empty());
+                    let cwd = procs::cwd_of(p.pid).map(|d| d.to_string_lossy().into_owned());
+                    Chat { id: p.chat.clone().unwrap_or_default(), cwd, created_at: started, last_updated: started, cli: true, unwritten: true, tail: Tail { first_prompt, ..Tail::default() }, ..Chat::default() }
+                })
+                .collect();
+            rows.extend(unwritten);
+            rows.sort_by(|x, y| y.last_updated.cmp(&x.last_updated));
+            AccountOut { name: a.name, rows, auto_run, fresh_names, metas }
+        });
+        for (slot, result) in results.into_iter().enumerate() {
+            let Some(out) = result else {
+                eprintln!("codealong: scan for cursor account {} failed unexpectedly", accounts[slot].name);
+                continue;
+            };
+            if let Some(ar) = out.auto_run {
+                self.auto_run.insert(out.name.clone(), ar);
+            }
+            if let Some(names) = out.fresh_names {
+                if self.names_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(60)) {
+                    self.names = names;
+                    self.names_at = Some(Instant::now());
+                }
+            }
+            self.metas.insert(out.name.clone(), out.metas);
+            self.chats.insert(out.name, out.rows);
+        }
+    }
+
+    fn needs_processes(&self) -> bool {
+        true
     }
 
     /// The command line's chats, the transcripts both write, and the app's database's folder.

@@ -62,7 +62,7 @@ use crate::harness::{Adapter as _, Applied, Look, NewLines};
 use crate::model::{Harness, OriginHow, Session, SessionOrigin, Usage};
 use crate::procs;
 use crate::transcript::{Item, Page};
-use crate::util::{file_name, mtime_ms, one_line, parallel_map, parse_rfc3339_ms};
+use crate::util::{file_name, mtime_ms, one_line, parse_rfc3339_ms};
 
 use conversation::{idle_since, last_prompt_taken_back, mark_taken_back, name_artifacts, name_commands, open_prompt_before, questions_of};
 use daemon::{daemon_press_escape, daemon_socket, daemon_type};

@@ -1504,6 +1504,8 @@ mod database;
 pub use database::{open_database, DatabaseMarks};
 mod reader;
 pub use reader::{Applied, Look, NewLines, Reader, Wake};
+mod scan;
+pub use scan::{scan_threads, ScanPool, ScanTask};
 mod accounts;
 pub use accounts::Accounts;
 mod approvals;

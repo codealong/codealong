@@ -95,6 +95,15 @@ impl crate::harness::Reader for OffThread {
         self.at.scan(accounts, look);
     }
 
+    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) {
+        (self.out, self.again) = (None, false);
+        self.at.scan_in(accounts, look, pool);
+    }
+
+    fn needs_processes(&self) -> bool {
+        true
+    }
+
     /// Each folder's summary table, its WAL and its journal, all in the folder itself.
     fn watch(&self, account: &AccountCfg) -> Vec<(PathBuf, bool)> {
         folders(&account.home_path()).into_iter().map(|f| (f.path, false)).collect()

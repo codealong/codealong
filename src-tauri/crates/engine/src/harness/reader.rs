@@ -9,6 +9,8 @@ use crate::config::AccountCfg;
 use crate::model::{Harness, Session, Usage};
 use crate::state::SeenState;
 
+use super::ScanPool;
+
 /// Tells the engine a reader has something new that no file change will say (`Adapter::reader`).
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -79,6 +81,18 @@ pub trait Reader: Send {
 
     /// Reads every account's sessions afresh: at launch, and when config.toml changes.
     fn scan(&mut self, accounts: &[AccountCfg], look: &Look);
+
+    /// Reads every account's sessions afresh on `pool` so harnesses, accounts and records share
+    /// one bounded thread budget. Defaults to `scan` for readers without internal parallelism.
+    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, _pool: &ScanPool<'_, '_>) {
+        self.scan(accounts, look);
+    }
+
+    /// Whether `scan` inspects `look.ps`, so `Engine::scan_sessions` can list processes in
+    /// parallel with readers that don't need them.
+    fn needs_processes(&self) -> bool {
+        false
+    }
 
     /// The folders to watch for an account's changes, each with whether everything under it
     /// counts.

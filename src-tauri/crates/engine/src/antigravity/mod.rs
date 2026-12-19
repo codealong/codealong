@@ -947,14 +947,43 @@ impl Reader {
 
     /// Reads every account's conversations afresh.
     fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
+        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| self.scan_in(accounts, look, pool));
+    }
+
+    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) {
         self.conversations.clear();
         self.cache.clear();
         self.log_tracker.clear();
-        if !accounts.is_empty() {
-            self.look_at_processes(&look.ps);
+        if accounts.is_empty() {
+            return;
         }
-        for a in accounts {
-            self.reread(a, look);
+        self.look_at_processes(&look.ps);
+        let now_sys = SystemTime::now();
+        let base = Reader {
+            processes: self.processes.clone(),
+            logs: self.logs.clone(),
+            app_running: self.app_running,
+            looked_at: self.looked_at,
+            ..Reader::default()
+        };
+        let jobs: Vec<_> = accounts.iter().map(|a| (Asked::of(a, look), base.clone(), look.ps.clone())).collect();
+        let results = pool.map(jobs, move |(asked, mut reader, ps)| {
+            reader.read(&asked, &ps, now_sys);
+            reader
+        });
+        for (slot, result) in results.into_iter().enumerate() {
+            let Some(reader) = result else {
+                eprintln!("codealong: scan for antigravity account {} failed unexpectedly", accounts[slot].name);
+                continue;
+            };
+            self.conversations.extend(reader.conversations);
+            self.cache.merge(reader.cache);
+            self.log_tracker.merge(reader.log_tracker);
+            for (pid, log) in reader.logs {
+                if self.logs.get(&pid).is_none_or(|cur| log.read_to > cur.read_to || (cur.said.default_turn.is_none() && log.said.default_turn.is_some())) {
+                    self.logs.insert(pid, log);
+                }
+            }
         }
     }
 

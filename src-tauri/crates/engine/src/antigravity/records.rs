@@ -637,6 +637,11 @@ impl LogTracker {
         self.offsets.clear();
     }
 
+    pub(super) fn merge(&mut self, other: LogTracker) {
+        self.subagents.extend(other.subagents);
+        self.offsets.extend(other.offsets);
+    }
+
     /// Convenience wrapper for `Reader::reread_at`: advances offsets for `account`'s newly read
     /// conversations and subagents, prunes offsets no longer on the board (accounting for other
     /// accounts in `others`), and returns `(lines, found)`.

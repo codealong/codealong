@@ -45,7 +45,7 @@ use crate::config::AccountCfg;
 use crate::harness::{Applied, Base as _, DatabaseMarks, Look, NewLines};
 use crate::model::{Harness, QueuedMessage, Session, Usage};
 use crate::transcript::Page;
-use crate::util::{mtime_ms, parallel_map, parse_rfc3339_ms, read_first_line};
+use crate::util::{mtime_ms, parse_rfc3339_ms, read_first_line};
 
 use conversation::open_calls;
 use ipc::{codex_interrupt_turn, codex_start_turn};
@@ -1494,35 +1494,116 @@ impl crate::harness::Reader for Reader {
     }
 
     fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
+        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| self.scan_in(accounts, look, pool));
+        crate::providerflags::flush();
+    }
+
+    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) {
         self.index.clear();
         self.rollouts.clear();
         self.queues.clear();
         self.signed_in.clear();
-        for a in accounts {
-            let home = a.home_path();
-            self.signed_in.insert(a.name.clone(), has_sign_in(&home));
-            self.index.insert(a.name.clone(), read_index(&home));
-            self.approve_for_me.insert(a.name.clone(), (approve_for_me_offered(&home), mtime_ms(&home.join("config.toml")).unwrap_or(look.now)));
-            self.queue_marks.changed(&a.name, &home.join(queue::DB));
-            self.queues.insert(a.name.clone(), queue::read(&home));
-            let files = read_now(&home, look, &a.name);
-            for (path, parsed) in parallel_map(files, |(p, m)| {
-                let parsed = parse_rollout(&p, m, None);
-                // One made a moment ago may have no session meta yet: the poll reads it once it has.
-                (parsed.is_some() || never_shown(&p)).then_some((p, parsed))
-            }) {
-                self.rollouts.insert(path, (a.name.clone(), parsed));
-            }
-        }
         if !accounts.is_empty() {
+            struct AccountPrep {
+                idx: usize,
+                signed_in: bool,
+                index: HashMap<String, (String, i64)>,
+                approve_for_me: (bool, i64),
+                queues: HashMap<String, Vec<QueuedMessage>>,
+                active_files: Vec<(PathBuf, i64, u64)>,
+                archived_files: Vec<(PathBuf, i64, u64)>,
+            }
+            let jobs: Vec<_> = accounts
+                .iter()
+                .enumerate()
+                .map(|(idx, a)| {
+                    (
+                        idx,
+                        a.clone(),
+                        look.since,
+                        look.now,
+                        look.seen.pinned_ids("codex", &a.name),
+                        look.seen.archived_only_here_at("codex", &a.name),
+                        look.seen.archived_ids("codex", &a.name),
+                    )
+                })
+                .collect();
+            let prepped = pool.map(jobs, |(idx, a, since, now, pinned, shelved, archived_ids)| {
+                let home = a.home_path();
+                let signed_in = has_sign_in(&home);
+                let index = read_index(&home);
+                let approve_for_me = (approve_for_me_offered(&home), mtime_ms(&home.join("config.toml")).unwrap_or(now));
+                let queues = queue::read(&home);
+                let sized = |files: Vec<(PathBuf, i64)>| -> Vec<(PathBuf, i64, u64)> {
+                    files.into_iter().map(|(p, m)| {
+                        let len = std::fs::metadata(&p).map(|meta| meta.len()).unwrap_or(0);
+                        (p, m, len)
+                    }).collect()
+                };
+                let active_files = sized(read_now_with(&home, since, &pinned, &shelved));
+                let archived_files = sized(archived_rollout_files(&home, &archived_ids));
+                AccountPrep { idx, signed_in, index, approve_for_me, queues, active_files, archived_files }
+            });
+            let mut all_files: Vec<(usize, bool, PathBuf, i64, u64)> = Vec::new();
+            for (slot, result) in prepped.into_iter().enumerate() {
+                let Some(prep) = result else {
+                    eprintln!("codealong: scan for codex account {} failed unexpectedly", accounts[slot].name);
+                    continue;
+                };
+                let a = &accounts[prep.idx];
+                self.signed_in.insert(a.name.clone(), prep.signed_in);
+                self.index.insert(a.name.clone(), prep.index);
+                self.approve_for_me.insert(a.name.clone(), prep.approve_for_me);
+                self.queue_marks.changed(&a.name, &a.home_path().join(queue::DB));
+                self.queues.insert(a.name.clone(), prep.queues);
+                all_files.extend(prep.active_files.into_iter().map(|(p, m, len)| (prep.idx, false, p, m, len)));
+                all_files.extend(prep.archived_files.into_iter().map(|(p, m, len)| (prep.idx, true, p, m, len)));
+            }
+            // Schedule largest rollouts first across the shared worker pool so multi-hundred-MB
+            // active or archived rollouts start immediately alongside the rest.
+            all_files.sort_by(|a, b| b.4.cmp(&a.4));
+            let parsed = pool.map(all_files, |(idx, archived, path, mtime, _)| {
+                let parsed = parse_rollout(&path, mtime, None);
+                // Active rollouts made a moment ago may have no session meta yet: the poll reads
+                // them once they do. Archived rollouts keep their entry even when unshown.
+                (archived || parsed.is_some() || never_shown(&path)).then_some((idx, archived, path, parsed))
+            });
+            let mut active_by_acct: Vec<Vec<(PathBuf, Option<(ThreadInfo, u64)>)>> = vec![Vec::new(); accounts.len()];
+            let mut archived_by_acct: Vec<Vec<(PathBuf, Option<(ThreadInfo, u64)>)>> = vec![Vec::new(); accounts.len()];
+            for (idx, archived, path, parsed) in parsed.into_iter().flatten().flatten() {
+                if archived {
+                    archived_by_acct[idx].push((path, parsed));
+                } else {
+                    active_by_acct[idx].push((path, parsed));
+                }
+            }
+            for (idx, list) in active_by_acct.into_iter().enumerate() {
+                let name = &accounts[idx].name;
+                for (path, parsed) in list {
+                    self.rollouts.insert(path, (name.clone(), parsed));
+                }
+            }
             self.terminals = terminals(look.ps.all());
             self.let_go = self.let_go_now(look);
             self.stopped_by_quit = self.stopped_by_quit_now(look);
+            for (idx, list) in archived_by_acct.into_iter().enumerate() {
+                let a = &accounts[idx];
+                let dir = a.home_path().join("archived_sessions");
+                let ids = look.seen.archived_ids("codex", &a.name);
+                self.rollouts.retain(|path, (acct, _)| acct != &a.name || path.starts_with(&dir) || path.exists() || !thread_id_of(path).is_some_and(|id| ids.contains(&id)));
+                for (path, parsed) in list {
+                    if !self.rollouts.contains_key(&path) {
+                        self.rollouts.insert(path, (a.name.clone(), parsed));
+                    }
+                }
+            }
         }
-        self.refresh_archived(accounts, look);
         self.notes_mark = None;
         self.read_notes(look.now);
-        crate::providerflags::flush();
+    }
+
+    fn needs_processes(&self) -> bool {
+        true
     }
 
     fn watch(&self, account: &AccountCfg) -> Vec<(PathBuf, bool)> {
@@ -1789,9 +1870,13 @@ fn already_archived(codex_home: &Path, id: &str) -> anyhow::Result<bool> {
 fn read_now(home: &Path, look: &Look, account: &str) -> Vec<(PathBuf, i64)> {
     let pinned = look.seen.pinned_ids("codex", account);
     let shelved = look.seen.archived_only_here_at("codex", account);
+    read_now_with(home, look.since, &pinned, &shelved)
+}
+
+fn read_now_with(home: &Path, since: i64, pinned: &HashSet<String>, shelved: &HashMap<String, i64>) -> Vec<(PathBuf, i64)> {
     let keep: HashSet<String> = pinned.iter().chain(shelved.keys()).cloned().collect();
     let kept = |path: &Path, m: i64| thread_id_of(path).is_some_and(|id| pinned.contains(&id) || shelved.get(&id).is_some_and(|at| m <= *at));
-    rollout_files(home, look.since, &keep).into_iter().filter(|(p, m)| *m >= look.since || kept(p, *m)).collect()
+    rollout_files(home, since, &keep).into_iter().filter(|(p, m)| *m >= since || kept(p, *m)).collect()
 }
 
 /// What archiving a thread in Codex came to, as `Adapter::archive` says it. One that another
