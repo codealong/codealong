@@ -564,13 +564,15 @@ impl crate::harness::Reader for Reader {
     }
 
     fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
-        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| self.scan_in(accounts, look, pool));
+        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| {
+            let _ = self.scan_in(accounts, look, pool);
+        });
     }
 
-    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) {
+    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) -> Vec<String> {
         self.chats.clear();
         if accounts.is_empty() {
-            return;
+            return Vec::new();
         }
         self.look_at_processes(look);
         self.read_at = Some(Instant::now());
@@ -634,9 +636,10 @@ impl crate::harness::Reader for Reader {
             rows.sort_by(|x, y| y.last_updated.cmp(&x.last_updated));
             AccountOut { name: a.name, rows, auto_run, fresh_names, metas }
         });
+        let mut failed = Vec::new();
         for (slot, result) in results.into_iter().enumerate() {
             let Some(out) = result else {
-                eprintln!("codealong: scan for cursor account {} failed unexpectedly", accounts[slot].name);
+                failed.push(format!("cursor account {}", accounts[slot].name));
                 continue;
             };
             if let Some(ar) = out.auto_run {
@@ -651,6 +654,7 @@ impl crate::harness::Reader for Reader {
             self.metas.insert(out.name.clone(), out.metas);
             self.chats.insert(out.name, out.rows);
         }
+        failed
     }
 
     fn needs_processes(&self) -> bool {

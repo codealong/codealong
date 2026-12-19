@@ -95,9 +95,9 @@ impl crate::harness::Reader for OffThread {
         self.at.scan(accounts, look);
     }
 
-    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) {
+    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) -> Vec<String> {
         (self.out, self.again) = (None, false);
-        self.at.scan_in(accounts, look, pool);
+        self.at.scan_in(accounts, look, pool)
     }
 
     fn needs_processes(&self) -> bool {
