@@ -166,6 +166,13 @@ export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean } | 
   // apart from the session's, since each view is used for its own.
   const [prPanelMax, setPrPanelMax] = useStored(PR_PANEL_MAX_KEY, flag, false);
   const togglePrPanelMax = useCallback(() => setPrPanelMax((m) => !m), [setPrPanelMax]);
+  // A panel taking the whole window hides the sidebar, folded or not, so there the sidebar's button
+  // and ⌃⌘S give the list its place back with the sidebar open, rather than fold or unfold it unseen.
+  const showSidebar = useCallback(() => {
+    (view === 'prs' ? setPrPanelMax : setPanelMax)(false);
+    setSideCollapsed(false);
+  }, [view, setPanelMax, setPrPanelMax, setSideCollapsed]);
+  const sidebarToggle = (maxed: boolean) => (maxed ? showSidebar : toggleSidebar);
 
   // The sessions whose finished helpers Sessions lists under them too, as their chip's
   // double-click left them; remembered across launches.
@@ -221,6 +228,7 @@ export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean } | 
     sideCollapsed,
     setSideCollapsed,
     toggleSidebar,
+    sidebarToggle,
     boardPanelHidden,
     setBoardPanelHidden,
     panelMax,
