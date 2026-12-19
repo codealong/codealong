@@ -35,7 +35,7 @@ impl Above for Answers {
     }
 
     fn asks_aside(&self, h: Harness) -> bool {
-        harness::adapter(h).asks_aside()
+        harness::adapter(h).asks_aside().is_some()
     }
 
     fn places(&self, account: &AccountCfg, home: &Path) -> Option<Vec<Place>> {

@@ -120,7 +120,7 @@ export function editsHeld(harness: Harness | null): string {
 }
 
 /** The harnesses whose sessions move to another folder as themselves (harness.rs
- *  `supports_move_folder`). */
+ *  `moves_folders`). */
 export const MOVES_FOLDERS: readonly Harness[] = HARNESS_IDS.filter((h) => HARNESS_CAPS[h].movesFolders);
 
 /** The harnesses whose sessions Delete can remove for good (`Adapter::deletes`). */

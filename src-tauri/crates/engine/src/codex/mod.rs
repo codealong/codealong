@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::config::AccountCfg;
-use crate::harness::{Applied, Base as _, DatabaseMarks, Look, NewLines};
+use crate::harness::{Applied, AsksAside as _, Base as _, DatabaseMarks, Look, NewLines};
 use crate::model::{Harness, QueuedMessage, Session, Usage};
 use crate::transcript::Page;
 use crate::util::{mtime_ms, parse_rfc3339_ms, read_first_line};
@@ -463,48 +463,8 @@ impl crate::harness::Adapter for Codex {
         from_hook.or_else(|| self.asked_aside(ctx, s))
     }
 
-    fn asks_aside(&self) -> bool {
-        true
-    }
-
-    /// From its rollout (aside.rs). Its terminal UI and the app show them too, and answer them
-    /// there.
-    fn asked_aside(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<crate::harness::Pending> {
-        self.asked_aside_checked(ctx, s).ok().flatten()
-    }
-
-    fn asked_aside_checked(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<Option<crate::harness::Pending>> {
-        let path = record(self, ctx, s).map_err(|_| anyhow::Error::new(crate::harness::AsideRecordUnavailable))?;
-        let Some((th, _)) = parse_rollout(&path, 0, None) else {
-            return Err(anyhow::Error::new(crate::harness::AsideRecordUnavailable));
-        };
-        let cannot = match s.surface {
-            _ if s.hosted => None,
-            crate::model::Surface::Cli => Some("Codex asks in its terminal; answer it there.".to_string()),
-            _ => Some("Codex asks in its own window; answer it there.".to_string()),
-        };
-        Ok(aside::open(th.asked_aside.as_ref(), crate::acp::answered_aside(&s.key).as_deref()).map(|a| aside::pending(a, cannot)))
-    }
-
-    fn recognizes_aside_id(&self, id: &str) -> bool {
-        id.starts_with(aside::ASIDE_ID)
-    }
-
-    fn aside_reply(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str, answers: Option<&Value>) -> Option<anyhow::Result<String>> {
-        let id = id.strip_prefix(aside::ASIDE_ID)?;
-        let Ok(path) = record(self, ctx, s) else {
-            return Some(Err(anyhow::Error::new(crate::harness::AsideRecordUnavailable)));
-        };
-        let Some((th, _)) = parse_rollout(&path, 0, None) else {
-            return Some(Err(anyhow::Error::new(crate::harness::AsideRecordUnavailable)));
-        };
-        // One already answered in the turn it's taking isn't answered again.
-        let asked = aside::open(th.asked_aside.as_ref(), crate::acp::answered_aside(&s.key).as_deref()).filter(|a| a.id == id);
-        Some(asked.ok_or_else(|| anyhow::anyhow!("It isn't asking that any more.")).and_then(|a| aside::reply(a, answers)))
-    }
-
-    fn aside_record_path(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<PathBuf> {
-        record(self, ctx, s).ok()
+    fn asks_aside(&self) -> Option<&dyn crate::harness::AsksAside> {
+        Some(self)
     }
 
     /// Its terminal UI's approval prompt, with a key (0.162.1, in tmux, 2026-10-24): `y` is

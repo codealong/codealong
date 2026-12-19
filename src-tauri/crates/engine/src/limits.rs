@@ -47,7 +47,7 @@ impl Mover {
             if board.automation_blocked(&s.key) { continue; }
             // A bot's goes only once you say so (bots/switch.rs).
             if s.bot.is_some() { continue; }
-            if !crate::harness::adapter(s.harness).moves_accounts() { continue; }
+            if crate::harness::adapter(s.harness).moves_accounts().is_none() { continue; }
             let Some(limit) = &s.limit else { continue };
             let Some(to) = &limit.move_to else { continue };
             // Cross-provider suggestions stay manual so auto-move never switches providers unattended.
@@ -70,7 +70,7 @@ pub fn move_now(engine: &Handle, key: &str, to: &str) {
     if let Ok(cfg) = crate::config::current() {
         let same = engine.read(|b| {
             let Some((_, s)) = b.session(key) else { return false };
-            crate::harness::adapter(s.harness).moves_accounts()
+            crate::harness::adapter(s.harness).moves_accounts().is_some()
                 && cfg.accounts.iter().find(|a| a.name == to).and_then(crate::harness::of).is_some_and(|a| a.harness() == s.harness)
         });
         if !same {

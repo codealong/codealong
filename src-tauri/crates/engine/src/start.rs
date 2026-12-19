@@ -1714,7 +1714,7 @@ pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Pla
     let copy = match place {
         Place::Codealong => {
             adapter.before_start(target, &cwd);
-            let copy = adapter.move_to_codealong(&ctx, s, target, &cwd, prompt, model, effort, author)?;
+            let copy = adapter.moves_accounts().ok_or_else(|| anyhow!("{} can't move a session to another account in Codealong.", adapter.harness().word()))?.move_to_codealong(&ctx, s, target, &cwd, prompt, model, effort, author)?;
             let copy_claim = crate::send::note_waking(&copy);
             leg_id = note(&copy, true).map_err(|e| anyhow!("Its copy started in Codealong under {to} ({copy}), but the move couldn't be noted, so “{}” stays where it is: {e:#}", s.title))?;
             if let Some(c) = copy_claim { c.keep(); }
@@ -1722,7 +1722,7 @@ pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Pla
         }
         Place::Background => {
             adapter.before_start(target, &cwd);
-            let copy = adapter.move_to_background(&ctx, s, target, &cwd, prompt, model, effort)?;
+            let copy = adapter.moves_accounts().ok_or_else(|| anyhow!("{} can't move a session to another account in the background.", adapter.harness().word()))?.move_to_background(&ctx, s, target, &cwd, prompt, model, effort)?;
             if let Some(c) = copy.as_deref().and_then(crate::send::note_waking) { c.keep(); }
             // The service picks a job's ID, so it's noted once the job has one.
             if let Some(copy) = &copy {
@@ -1731,7 +1731,7 @@ pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Pla
             copy
         }
         Place::Terminal => {
-            let copy = adapter.move_to(&ctx, s, target, prompt, model, effort)?;
+            let copy = adapter.moves_accounts().ok_or_else(|| anyhow!("{} can't move a session to another account.", adapter.harness().word()))?.move_to(&ctx, s, target, prompt, model, effort)?;
             // Claim before writing origins so `claude::Reader::closed_copies` can't expose the copy
             // stopped to an automatic wake before its terminal boots.
             let copy_claim = copy.key.as_deref().and_then(crate::send::note_waking);
@@ -1832,7 +1832,7 @@ pub fn move_to_folder(board: &Board, cfg: &Config, key: &str, lane_id: &str, als
     let settings_env = crate::session_env::of(cfg, Some(&to.project));
     let ctx = crate::harness::Ctx { account: &account, env: &settings_env };
     // Asked before anything is closed, as it says whether the harness can move a session at all.
-    let typed = adapter.move_folder(&ctx, s, keep, &prompt)?;
+    let typed = adapter.moves_folders().ok_or_else(|| anyhow!("Codealong can't move a {} session to another folder.", adapter.harness().word()))?.move_folder(&ctx, s, keep, &prompt)?;
     if to.starts_chats {
         make_chat_folder(&folder)?;
     }
@@ -1855,7 +1855,7 @@ pub fn move_to_folder(board: &Board, cfg: &Config, key: &str, lane_id: &str, als
     }
     let there = if to.starts_chats { "a chat of its own".to_string() } else { to.callsign.clone() };
     let (goes_on, how, runs) = if in_background {
-        (adapter.move_folder_background(&ctx, s, &folder, keep, &prompt)?, "in the background", None)
+        (adapter.moves_folders().ok_or_else(|| anyhow!("Codealong can't move a {} session to another folder in the background.", adapter.harness().word()))?.move_folder_background(&ctx, s, &folder, keep, &prompt)?, "in the background", None)
     } else {
         let label = crate::board::tab_label(&board.lanes, &folder, &s.title);
         let ran = in_terminal(board, cfg, &folder, label.as_deref(), false, &typed.input, &typed.env, &settings_env)
