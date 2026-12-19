@@ -35,7 +35,7 @@ use crate::util::one_line;
 
 /// Codealong's folder of notes. A test's is a folder of its process's own: the live hook of every
 /// Codex session on the Mac running them writes into Codealong's, and a reader under test that
-/// looked there would see notes come and go (codex/mod.rs `glance`) as they worked.
+/// looked there would see notes come and go (codex/reader.rs `glance`) as they worked.
 pub fn dir() -> PathBuf {
     if crate::os::in_tests() {
         return std::env::temp_dir().join(format!("codealong-codex-asks-{}", std::process::id()));

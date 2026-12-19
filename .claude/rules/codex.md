@@ -14,7 +14,7 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   `state_5.sqlite`. A rollout is made empty before its session meta is written, so a reader can
   find it without its first line (`codex/rollout.rs` `never_shown`); archiving a thread moves its
   rollout from `sessions/` into `archived_sessions/`, so the reader drops the old `sessions/` path
-  immediately when the archived copy appears (`codex/mod.rs`), and archiving one already in
+  immediately when the archived copy appears (`codex/reader.rs`), and archiving one already in
   `archived_sessions` is refused ("no rollout found for thread id", `codex/mod.rs`
   `already_archived`).
 - Turns (`task_started` … `task_complete` or `turn_aborted`), reading back for the event that
@@ -26,7 +26,7 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   `turn_aborted`, and its command runs on. Whatever has a thread loaded holds its rollout open:
   the terminal UI without the daemon, the daemon behind one with it, the app's app-server (every
   thread it has loaded), the app-server under codex-acp. `codex/terminals.rs` (`held_rollouts`),
-  `codex/mod.rs` (`let_go_now`, `let_go`: not when `ps` failed, nor for a rollout grown since the
+  `codex/reader.rs` (`let_go_now`, `let_go`: not when `ps` failed, nor for a rollout grown since the
   last look, which a half-written last line from a killed writer doesn't keep doing), `board/sessions.rs` (`codex_session`'s `cut_off`). Not said there: the
   0.157.1 CLI couldn't use the 0.162.1 daemon here ("Cannot use the background server ·
   Experimental feature request failed", offering "Run without daemon this time"), so whether the
@@ -123,7 +123,7 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   no sign of whether one runs: a thread runs its terminals while a Codex process holds its
   rollout and they started after it took the thread up, as far as that's known: after it started,
   and after the thread was last let go of or handed from a process that's gone to another, which
-  can happen between two looks (`codex/mod.rs` `let_go_now`, which looks at threads with terminals
+  can happen between two looks (`codex/reader.rs` `let_go_now`, which looks at threads with terminals
   running as at open turns, `note_holders`, `terminals_since`; `codex/terminals.rs`
   `held_rollouts`), since a process that goes may write no end for them and one that loads the
   thread later, even one running already, doesn't have them. Stop

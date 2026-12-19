@@ -28,7 +28,7 @@ pub struct Terminal {
 /// can't always tell: the one Codealong runs agents through is under "Application Support".
 /// Each rollout held comes with the processes holding it, each with when it started: a
 /// background terminal started before them isn't theirs, nor is one a process that let go of the
-/// thread ran (codex/mod.rs `Reader::note_holders`).
+/// thread ran (codex/reader.rs `Reader::note_holders`).
 pub fn held_rollouts(processes: &[crate::procs::PsLine]) -> Option<HashMap<OsString, Vec<(u32, i64)>>> {
     // No processes at all is a `ps` that failed or ran out of time (`procs::Listing`): this one
     // at least is running.
