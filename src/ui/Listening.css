@@ -42,11 +42,6 @@
 .ca-heard-text {
   overflow-wrap: anywhere;
 }
-/* The words still being made up: they change until they settle. */
-.ca-heard-line.is-live .ca-heard-text {
-  color: var(--ink-3);
-  font-style: italic;
-}
 .ca-heard-aside,
 .ca-heard-many {
   grid-column: 1 / -1;
@@ -80,25 +75,306 @@
   white-space: pre-wrap;
 }
 
-/* The strip over the box. */
+/* The strip over the box, drawn as a call is: who listens and for how long, what's heard as
+   captions, and under them a field of dots a wave lights up, with its notes and Stop on it. */
 .ca-live {
+  --live-wave-h: 84px;
+  position: relative;
   display: flex;
   flex: none;
   flex-direction: column;
   gap: var(--space-2);
   margin: 0 var(--space-3) var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  padding-top: var(--space-3);
+  overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 .ca-live-head {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
+  min-width: 0;
+  padding: 0 var(--space-3);
+}
+/* Its face, as an avatar is on a call: a bot's picture or emoji, or the session's. */
+.ca-live-face {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+.ca-live-face.is-plain {
+  color: var(--ink-2);
+}
+.ca-live-who {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   min-width: 0;
 }
-/* It's on: the one thing here that's the color of a recording light. */
+.ca-live-name,
+.ca-live-state {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-live-name {
+  font: var(--type-body-strong);
+}
+.ca-live-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ink-3);
+  font: var(--type-meta);
+}
+/* It's on: green, as a call that's connected is. */
+.ca-live-on {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--hearing-solid);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--hearing-solid) 22%, transparent);
+}
+.ca-live-title {
+  flex: none;
+  color: var(--hearing);
+  font: var(--type-meta-strong);
+}
+.ca-live-hears {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ca-live-hears::before {
+  content: '· ';
+}
+.ca-live-clock {
+  flex: none;
+  align-self: flex-start;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  color: var(--ink-2);
+  font: var(--type-meta-strong);
+  font-variant-numeric: tabular-nums;
+}
+.ca-live-problem,
+.ca-live-waiting {
+  margin: 0;
+  padding: 0 var(--space-3);
+  font: var(--type-caption);
+}
+.ca-live-problem {
+  color: var(--attn);
+}
+.ca-live-waiting {
+  color: var(--ink-3);
+}
+/* What's heard, as captions under a film: three lines high from the start whatever comes, the
+   latest at the bottom and the older going up out of it under a fade, so neither the strip nor the
+   conversation above it moves as words come in. */
+.ca-live-window {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: calc(3lh + 2 * 2px);
+  overflow: hidden;
+  padding: 0 var(--space-6);
+  font: var(--type-body);
+  mask-image: linear-gradient(to bottom, transparent, var(--ink) 1.2lh);
+}
+.ca-live-lines {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-2);
+  text-align: center;
+}
+.ca-live-line {
+  overflow-wrap: anywhere;
+}
+/* The latest settled line, the one being read. */
+.ca-live-line:not(.is-live, .is-aside):nth-last-child(1 of :not(.is-live)) {
+  color: var(--ink);
+}
+/* The words still being made up: they change until they settle. */
+.ca-live-line.is-live {
+  color: var(--ink-3);
+  font-style: italic;
+}
+.ca-live-line.is-aside {
+  color: var(--ink-3);
+  font: var(--type-caption);
+}
+.ca-live-notes {
+  max-height: 240px;
+  margin: 0 var(--space-3);
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  font: var(--type-meta);
+}
+
+/* The wave, with the buttons on it. Every part of it that moves is a layer the window system
+   moves (a transform), so the page draws it once. */
+.ca-live-stage {
+  position: relative;
+  height: var(--live-wave-h);
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--hearing-solid) 7%, transparent));
+}
+.ca-live-wave {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+/* Quiet, the wave lies low and dim; while words are being said it rises and brightens. */
+.ca-live-swell {
+  position: absolute;
+  inset: 0;
+  opacity: 0.6;
+  transform: translateY(26%);
+  transition:
+    transform var(--dur-sweep) ease-out,
+    opacity var(--dur-sweep) ease-out;
+}
+.ca-live.is-heard .ca-live-swell {
+  opacity: 1;
+  transform: none;
+}
+/* The field of dots, which stays where it is: the swells under it light up the dots they cover. */
+.ca-live-dots {
+  position: absolute;
+  inset: 0;
+  mask-image: radial-gradient(circle, var(--ink) 0.8px, transparent 1.3px);
+  mask-size: 4px 4px;
+}
+/* A swell: two widths of the wave, its shape repeated along it (a hill a width for the front, two
+   lower ones for the back), sliding one width over and round again. Its shape is a mask, an SVG
+   whose white is only how much shows; its color is the hearing gradient, there and back along each
+   hill so the repeat has no seam. It fades from its crest down. */
+.ca-live-crest {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 200%;
+  background: linear-gradient(to right, var(--hearing-solid), var(--hearing-solid-end), var(--hearing-solid));
+  background-size: 50% 100%;
+  mask-repeat: repeat-x;
+  mask-size: 50% 100%;
+  animation: ca-live-drift 18s linear infinite;
+}
+.ca-live-crest.is-front {
+  mask-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'><defs><linearGradient id='f' x2='0' y2='1'><stop offset='0' stop-color='white'/><stop offset='0.4' stop-color='white' stop-opacity='0.45'/><stop offset='1' stop-color='white' stop-opacity='0.05'/></linearGradient></defs><path d='M0 62C20 62 30 18 52 18C72 18 80 62 100 62V100H0Z' fill='url(%23f)'/></svg>");
+}
+.ca-live-crest.is-back {
+  opacity: 0.55;
+  background-size: 25% 100%;
+  mask-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'><defs><linearGradient id='b' x2='0' y2='1'><stop offset='0' stop-color='white' stop-opacity='0.9'/><stop offset='1' stop-color='white' stop-opacity='0'/></linearGradient></defs><path d='M0 58C24 58 26 36 50 36C74 36 76 58 100 58V100H0Z' fill='url(%23b)'/></svg>");
+  mask-size: 25% 100%;
+  animation-duration: 27s;
+  animation-direction: reverse;
+}
+/* The line along the front swell's crest, over the dots, moving with it. */
+.ca-live-crestline {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 200%;
+  background: linear-gradient(to right, var(--hearing-solid), var(--hearing-solid-end), var(--hearing-solid));
+  background-size: 50% 100%;
+  opacity: 0.85;
+  mask-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'><path d='M0 62C20 62 30 18 52 18C72 18 80 62 100 62' fill='none' stroke='white' stroke-width='1.5' vector-effect='non-scaling-stroke'/></svg>");
+  mask-repeat: repeat-x;
+  mask-size: 50% 100%;
+  animation: ca-live-drift 18s linear infinite;
+}
+@keyframes ca-live-drift {
+  to {
+    transform: translateX(-50%);
+  }
+}
+.ca-live-controls {
+  position: absolute;
+  inset: auto 0 var(--space-3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+}
+.ca-live-btn {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--ink-2);
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-lift);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) ease-out,
+    color var(--dur-fast) ease-out;
+}
+.ca-live-btn:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.ca-live-btn[aria-pressed='true'] {
+  background: var(--surface-selected);
+  color: var(--ink);
+}
+.ca-live-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+/* Stop: the red of ending, as a call's is, with the square of a recording's stop. */
+.ca-live-btn.is-stop {
+  width: 38px;
+  height: 38px;
+  background: var(--alert-solid);
+  color: var(--on-alert);
+  box-shadow: var(--shadow-lift);
+}
+.ca-live-btn.is-stop:hover {
+  opacity: 0.9;
+}
+.ca-live-btn.is-stop:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
+.ca-live-btn.is-stop .ca-icon {
+  fill: currentColor;
+}
+.ca-live-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ca-live-crest,
+  .ca-live-crestline {
+    animation: none;
+  }
+  .ca-live-swell,
+  .ca-live-btn {
+    transition: none;
+  }
+}
+
+/* The recording light, in the main window's bar and the floating bar's pills. */
 .ca-live-dot {
   flex: none;
   width: 8px;
@@ -116,65 +392,6 @@
   .ca-live-dot {
     animation: none;
   }
-}
-.ca-live-title {
-  font: var(--type-meta-strong);
-}
-.ca-live-meta {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ink-3);
-  font: var(--type-meta);
-  font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ca-live-problem,
-.ca-live-waiting {
-  margin: 0;
-  font: var(--type-caption);
-}
-.ca-live-problem {
-  color: var(--attn);
-}
-.ca-live-waiting {
-  color: var(--ink-3);
-}
-/* What's heard, as captions: four lines high from the start whatever comes, the latest at the
-   bottom and the older going up out of it under a fade, so neither the strip nor the conversation
-   above it moves as words come in. */
-.ca-live-window {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  height: calc(4lh + 3 * 2px);
-  overflow: hidden;
-  padding-left: var(--space-3);
-  border-left: 2px solid var(--line);
-  font: var(--type-meta);
-  mask-image: linear-gradient(to bottom, transparent, var(--ink) 1lh);
-}
-.ca-live-lines {
-  flex: none;
-  padding: 0;
-  border-left: 0;
-}
-/* The time's and who's columns keep their width as lines come and go: the words still being said
-   have no time yet, and You is narrower than Them. */
-.ca-live-lines .ca-heard-at {
-  min-width: 5ch;
-}
-.ca-live-lines .ca-heard-who {
-  min-width: 2.5em;
-}
-.ca-live-notes {
-  max-height: 240px;
-  overflow-y: auto;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
-  font: var(--type-meta);
 }
 
 /* In the main window's bar: a session that's hearing now, a click away (ListeningNow). */

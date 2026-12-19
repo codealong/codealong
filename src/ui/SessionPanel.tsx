@@ -670,7 +670,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
             }
           />}
           {!inTerminal && waiting && report && <WaitingRuns runs={waiting} atPrompt={waitsOnYou(s)} steerable={!!s.steerable} report={report} />}
-          {!inTerminal && listening && <LiveStrip sessionKey={s.key} listening={listening} />}
+          {!inTerminal && listening && <LiveStrip session={s} listening={listening} />}
           {!copy && <SessionBlocker session={s} now={now} actions={header.actions} onMove={moves && (() => ask(null))} accountLimit={accountLimit} />}
           {inTerminal ? null : unavailable ? (
             <p className="ca-sessinsp-remote" role="status">{unavailable}</p>

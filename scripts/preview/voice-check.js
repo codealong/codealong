@@ -7,8 +7,9 @@
 // Pinned, and leaves the pins for the desktop as a pinned row does), and shows the meeting in its
 // conversation (what was heard as lines, its agent's answers between them with a cue's lines kept
 // apart, an answer that says nothing not at all) and a strip over its box with the latest lines
-// heard as captions, told or not, each speaker's words being said, its notes and Stop, which keeps
-// its height whatever comes and starts from what it showed when its session is shown again. And what's said with a key held to talk is typed where the
+// heard as captions, told or not, without who said them, each speaker's words being said, its notes
+// and Stop (voice-strip-check.js has the rest of it), which keeps its height whatever comes and
+// starts from what it showed when its session is shown again. And what's said with a key held to talk is typed where the
 // caret is, or else into the box of the session shown, or of the one the engine names, and where
 // there's no bar to show what's heard, it's said at the window's foot meanwhile.
 //   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/voice-check.js
@@ -72,8 +73,8 @@
   var start = function () { return button(dialog(), 'Start listening'); };
   var aside = function () { var a = q('.ca-listendlg-aside', dialog()); return a ? a.textContent.trim() : ''; };
   var strip = function () { return q('.ca-sessinsp .ca-live'); };
-  var stripLines = function () { return all('.ca-live-lines .ca-heard-line:not(.is-live)', strip()).map(function (l) { return l.querySelector('.ca-heard-text').textContent; }); };
-  var lives = function () { return all('.ca-live-lines .ca-heard-line.is-live', strip()).map(function (l) { return l.querySelector('.ca-heard-who').textContent + ': ' + l.querySelector('.ca-heard-text').textContent; }); };
+  var stripLines = function () { return all('.ca-live-line:not(.is-live):not(.is-aside)', strip()).map(function (l) { return l.textContent; }); };
+  var lives = function () { return all('.ca-live-line.is-live', strip()).map(function (l) { return l.textContent; }); };
   var live = function () { return lives()[0] || ''; };
   var stripHeight = 0;
   var hearing = function (h) { window.__emit('hearing', Object.assign({ session: picked[0].key }, h)); return wait(80); };
@@ -178,12 +179,13 @@
       var cue = agents[2];
       var lines = all('.ca-md p', cue).map(function (p) { return p.textContent; });
       check('a cue’s lines stay lines', lines.length === 2 && lines[1] === 'They haven’t named a budget owner yet.', lines.join(' / '));
-      check('the strip says it’s listening, for how long and to what', /^Listening\s*4:\d\d · You and this Mac’s audio/.test(q('.ca-live-head', strip()).textContent), q('.ca-live-head', strip()).textContent);
+      var head = function (sel) { return q(sel, strip()).textContent; };
+      check('the strip says it’s listening, for how long and to what', head('.ca-live-title') === 'Listening' && /^4:\d\d$/.test(head('.ca-live-clock')) && head('.ca-live-hears') === 'You and this Mac’s audio', q('.ca-live-head', strip()).textContent);
       check('with the latest lines heard', stripLines().join(' / ') === 'Could Dana join us Thursday? / I’ll ask her today.', stripLines().join(' / '));
       // Its height, which nothing that's heard changes from here on.
       stripHeight = strip().getBoundingClientRect().height;
       // Its clock goes on by the second, whatever the panel's own does.
-      var clockSays = function () { return (/\d+:\d\d/.exec(q('.ca-live-meta', strip()).textContent) || [''])[0]; };
+      var clockSays = function () { return (/\d+:\d\d/.exec(q('.ca-live-clock', strip()).textContent) || [''])[0]; };
       var was = clockSays();
       return until(function () { return clockSays() !== was; }, 2500, 'the strip’s clock to tick within two seconds').then(function () {
         check('how long it’s listened goes on by the second', true);
@@ -191,12 +193,12 @@
       });
     })
     .then(function () {
-      check('and the words being said', live() === 'Them: and one more', live());
+      check('and the words being said', live() === 'and one more', live());
       window.__emit('hearing', { session: picked[1].key, who: 'Them', text: 'another meeting' });
       return wait(80);
     })
     .then(function () {
-      check('another session’s aren’t its own', live() === 'Them: and one more', live());
+      check('another session’s aren’t its own', live() === 'and one more', live());
       return hearing({ line: 9, said: '[14:05:00] Them: And one more thing.' });
     })
     .then(function () {
@@ -206,15 +208,15 @@
     .then(function () { return hearing({ who: 'You', text: 'right' }); })
     .then(function () { return hearing({ who: 'Them', text: 'so the budget owner is' }); })
     .then(function () {
-      check('two talking at once each have their words, in the order they began', lives().join(' | ') === 'Them: so the budget owner is | You: right', lives().join(' | '));
+      check('two talking at once each have their words, in the order they began', lives().join(' | ') === 'so the budget owner is | right', lives().join(' | '));
       return hearing({ who: 'Them', text: '' });
     })
     .then(function () {
-      check('settled words keep their place until their line comes', lives().join(' | ') === 'Them: so the budget owner is | You: right', lives().join(' | '));
+      check('settled words keep their place until their line comes', lives().join(' | ') === 'so the budget owner is | right', lives().join(' | '));
       return hearing({ line: 10, said: '[14:05:09] Them: So the budget owner is Dana.' });
     })
     .then(function () {
-      check('which takes it, the other’s words staying', lives().join(' | ') === 'You: right' && stripLines()[3] === 'So the budget owner is Dana.', lives().join(' | ') + ' / ' + stripLines().join(' / '));
+      check('which takes it, the other’s words staying', lives().join(' | ') === 'right' && stripLines()[3] === 'So the budget owner is Dana.', lives().join(' | ') + ' / ' + stripLines().join(' / '));
       var more = Promise.resolve();
       for (var n = 11; n < 20; n++) {
         (function (n) { more = more.then(function () { return hearing({ line: n, said: '[14:05:' + n + '] You: Line ' + n + ' of what was said, long enough that it goes onto a second line in a strip as narrow as this one.' }); }); })(n);
@@ -223,8 +225,8 @@
     })
     .then(function () {
       var w = q('.ca-live-window', strip()).getBoundingClientRect();
-      var lastLine = all('.ca-live-lines .ca-heard-line', strip()).pop().getBoundingClientRect();
-      check('many lines later, the latest is at the bottom of its window and the older go up out of it', Math.abs(lastLine.bottom - w.bottom) < 2 && all('.ca-live-lines .ca-heard-line', strip())[0].getBoundingClientRect().bottom < w.top, lastLine.bottom + ' vs ' + w.bottom);
+      var lastLine = all('.ca-live-line', strip()).pop().getBoundingClientRect();
+      check('many lines later, the latest is at the bottom of its window and the older go up out of it', Math.abs(lastLine.bottom - w.bottom) < 2 && all('.ca-live-line', strip())[0].getBoundingClientRect().bottom < w.top, lastLine.bottom + ' vs ' + w.bottom);
       check('and the strip is as tall as it was', Math.abs(strip().getBoundingClientRect().height - stripHeight) < 1, strip().getBoundingClientRect().height + ' vs ' + stripHeight);
       return hearing({ told: 19 });
     })
@@ -234,7 +236,7 @@
     })
     .then(function () {
       check('shown again, it starts from what it showed, not only from what’s left to tell', stripLines().length > 3 && stripLines().pop().indexOf('Line 19') === 0, stripLines().join(' / ').slice(0, 120));
-      button(strip(), 'Notes').click();
+      q('.ca-live-btn[aria-label="Notes"]', strip()).click();
       return until(function () { return q('.ca-live-notes', strip()); }, 2000, 'its notes');
     })
     .then(function (notes) {
@@ -282,7 +284,7 @@
     .then(function () {
       check('then says where it went, for a moment', q('.ca-talking') && q('.ca-talking').textContent === 'Typed', q('.ca-talking') && q('.ca-talking').textContent);
       check('and nothing is sent', sent('send_to_session').length === 0 && sent('resume_session').length === 0);
-      button(strip(), 'Stop').click();
+      q('.ca-live-btn.is-stop', strip()).click();
       return until(function () { var l = last('listen'); return l && l.on === false; }, 2000, 'the engine asked to stop');
     })
     .then(function () {
