@@ -249,6 +249,64 @@ pub fn hold(stream: &mut UnixStream, asked: Asked, watch: Watch, changed: &dyn F
     hold_with(stream, asked, watch, GRACE, Duration::from_secs(1), Duration::from_millis(400), changed);
 }
 
+/// The plugin's `PermissionRequest` hook (`codealong session hook permission-request`): asks the
+/// server to hold the request until it's answered (`hold_request`), and prints the decision for
+/// Claude Code. `home` is the session's account folder, from the environment Claude Code gives
+/// its hooks. Whatever goes wrong it prints nothing, so Claude Code's own prompt stays the way
+/// to answer.
+pub(crate) fn run_hook(hook: &Value, home: &Path) {
+    // Plans are left to the prompt: the app isn't asked about them.
+    let Some((asked, record)) = parse(hook, crate::util::now_ms()) else { return };
+    // A panic's message would go where the hook's errors go, nowhere: the log says it instead.
+    let (session, tool) = (asked.session.clone(), asked.tool.clone());
+    std::panic::set_hook(Box::new(move |p| note_for(Side::Hook, &session, &tool, &format!("failed: {p}"))));
+    // The session's process, from its registry: the app watches the registry for the prompt
+    // going away, and so does the hook while no app has it. The app answers none for a session
+    // it has no process of, nor for one it runs itself, which asks through its adapter.
+    let Some(pid) = session_process(home, &asked.session) else {
+        let why = format!("not asked: no process above the hook has the session in {}", home.join("sessions").display());
+        note(Side::Hook, &asked, &why);
+        return;
+    };
+    let watch = Watch::new(home.to_path_buf(), pid, record);
+    let ask = || crate::server::ask_permission(hook, pid, home, asked.at, watch.from);
+    let decision = ask_until_replied(&asked, &watch, std::time::Duration::from_secs(1), GRACE, ask);
+    if let Some(out) = hook_output(&decision) {
+        println!("{out}");
+    }
+}
+
+/// Holds a hook's permission request until it's answered (`hold`). No answer comes from here
+/// for a session whose process the hook didn't find, one Codealong runs itself (it asks through
+/// its adapter), nor for an account config.toml doesn't list.
+pub(crate) fn hold_request(engine: &crate::engine::Handle, hook: &Value, pid: Option<u32>, home: Option<&str>, at: Option<i64>, from: Option<u64>, out: &mut UnixStream) {
+    let field = |k: &str| hook.get(k).and_then(Value::as_str).unwrap_or("?");
+    let let_go = |out: &mut UnixStream, why: &str| {
+        note_for(Side::Server, field("session_id"), field("tool_name"), &format!("let go at once: {why}"));
+        reply(out, None);
+    };
+    let cfg = match crate::config::current() {
+        Ok(cfg) => cfg,
+        Err(e) => return let_go(out, &format!("the settings don't read: {e:#}")),
+    };
+    let Some((asked, record)) = parse(hook, at.unwrap_or_else(crate::util::now_ms)) else {
+        return let_go(out, "not a request Codealong answers");
+    };
+    let Some(pid) = pid else { return let_go(out, "the hook didn't say its session's process") };
+    let Some(account) = home.and_then(|h| account_for(&cfg, std::path::Path::new(h))) else {
+        return let_go(out, &format!("{} is no account config.toml lists", home.unwrap_or("its folder")));
+    };
+    // A side conversation's copy has nobody to ask: Claude Code refuses the call as soon as
+    // the hook returns. A session Codealong runs asks through its adapter too, and only that
+    // request can be answered: one held here as well showed as waiting where nothing answered it.
+    if crate::side::runs(pid) || crate::acp::runs(pid) {
+        return let_go(out, "a session Codealong runs itself asks through its own way in");
+    }
+    let mut watch = Watch::new(account.home_path(), pid, record);
+    watch.from = from.unwrap_or(watch.from);
+    hold(out, asked, watch, &|| engine.hosted_changed());
+}
+
 fn hold_with(stream: &mut UnixStream, asked: Asked, watch: Watch, grace: Duration, check_every: Duration, poll: Duration, changed: &dyn Fn()) {
     let (tx, rx) = channel();
     let asked = {

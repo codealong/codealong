@@ -60,7 +60,11 @@ lists, a subject each). Adding one:
    - `Approvals` (*on Adapter*), what it waits on you for: `pending`, `answer`, `deny_stops`,
      `deny_saying`, `answer_questions`, `allow_for_review` (what an automatic review's session
      waits on that Codealong allows a reviewer itself, a web search), and `approval_phrase` (a
-     headline's words for it);
+     headline's words for it); and in its trait already, the hooks Codealong puts in its accounts
+     (`codealong session hook <event>`): `hook_runner`, what runs an event that is its own (no two
+     harnesses share one, a test in harness.rs holds), and the server's side of the permission
+     request one hands it, `hold_ask` (held until it's answered) and `overlay_held` (laid over its
+     session);
    - `Sending` (*on Adapter*, send.rs): `routes`, best first: typing into its terminal and resuming
      it in a new one (`resume` for what that types) are send.rs's, and a way in of its own (its
      service, a socket, its app) is a type in its module that implements `send::Own` and sends by
@@ -71,7 +75,8 @@ lists, a subject each). Adding one:
      place of Return); for a command of yours led by `!` (⌥⏎ in a window's box),
      `typed_shell_commands` where its terminal's box runs one, or `Own::runs_shell_commands` on a
      way of its own that does (`Delivery::shell_command`); and what it holds until the turn ends:
-     `queued_as`, `steer_queued`, `remove_queued` and `steer_queued_stops`;
+     `queued_as`, `steer_queued`, `remove_queued` and `steer_queued_stops`; and in its trait
+     already, `reply_shown` (a batch of a reply its hook hands the server as it's written);
    - `Resuming` (*on Adapter*): `resume` (what a new terminal types to go on with it), `resume_typed`
      (`Session::resume_command` unless the harness types another) with `resume_env`, `resumes_in`
      (where it can go on), `app_way` (its app's way), and `api_address` (where its requests go,

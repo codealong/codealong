@@ -1788,6 +1788,30 @@ mod tests {
         had(&|a| a.pictures().is_some(), &[Harness::Codex, Harness::Antigravity]);
     }
 
+    /// Every hook event Codealong puts in an account (the plugin's hooks, the `MessageDisplay`
+    /// one install.rs adds, Codex's) is one harness's own at most, so the command runs the same
+    /// hook whichever adapter it asks first (`Adapter::hook_runner`). The ones the command keeps
+    /// for itself are none's.
+    #[test]
+    fn a_hook_event_is_one_harnesss_own_at_most() {
+        let installed = [include_str!("../../../../plugin/hooks/hooks.json"), crate::install::LIVE_HOOK, crate::codex::hook::PERMISSION_REQUEST.mark, crate::codex::hook::SESSION_START.mark];
+        let mut events: Vec<&str> = installed.iter().flat_map(|text| text.split("session hook ").skip(1)).map(|rest| rest.split(|c: char| c.is_whitespace() || c == '"' || c == '\\').next().unwrap_or("")).collect();
+        events.sort_unstable();
+        events.dedup();
+        assert_eq!(events, ["bot-compacted", "chrome-ready", "codex-permission-request", "message-display", "permission-request", "session-start:codex"]);
+        let owners = |event: &str| all().filter(|a| a.hook_runner(event).is_some()).map(|a| a.harness()).collect::<Vec<_>>();
+        for event in events {
+            let own = owners(event);
+            assert!(own.len() <= 1, "{event} is the hook of {own:?}");
+        }
+        assert_eq!(owners("permission-request"), [Harness::Claude]);
+        assert_eq!(owners("message-display"), [Harness::Claude]);
+        assert_eq!(owners("codex-permission-request"), [Harness::Codex]);
+        for theirs in ["bot-compacted", "chrome-ready", "session-start:codex"] {
+            assert!(owners(theirs).is_empty(), "{theirs} is the command's own");
+        }
+    }
+
     #[test]
     fn a_background_commands_output_is_read_to_its_very_end() {
         let dir = crate::fixtures::scratch("task-output");

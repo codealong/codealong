@@ -344,6 +344,7 @@ mod tests {
     use crate::caller::chain_of;
     use crate::fixtures::lane;
     use crate::model::{Harness, Status};
+    use crate::server;
     use crate::todos::TodoStatus;
 
     /// The main checkout, where this session and another live one work, and a worktree of its

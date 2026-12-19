@@ -653,7 +653,7 @@ impl Engine {
         for s in &mut out {
             crate::acp::overlay_at_defer_wake(s, self.seen.seen_at(&s.key), now, wakes);
             crate::cycle::overlay(s);
-            crate::claude::asks::overlay(s);
+            harness::adapter(s.harness).overlay_held(s);
             crate::terminal::overlay(s);
             crate::agentmove::overlay(s);
             crate::letout::overlay(s);

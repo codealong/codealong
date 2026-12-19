@@ -77,8 +77,8 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   in are given the session's ID, which is how the `codealong` command run there finds its
   session (`caller.rs` `hosted_above`; the app's own environment had none, 2026-10-16). A call
   it asks about comes both ways: as the adapter's `session/request_permission` and through the
-  hook. The app holds only the first (server.rs
-  `hold_permission_ask`, `acp::runs`): one held through the hook as well showed the session
+  hook. The app holds only the first (claude/asks.rs
+  `hold_request`, `acp::runs`): one held through the hook as well showed the session
   waiting on a call the panel couldn't answer (2026-10-14). Claude Code reads files in
   parallel, and each read outside the folder asked at once, three requests waiting together
   (2026-10-14, Opus 5.5 reading three pasted images in `default` mode): each waits for its own
