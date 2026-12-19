@@ -17,7 +17,7 @@
 //! A session whose worktree was removed once its work was done is given it again, where it was
 //! and from its branch, as it goes on (`goes_on_in`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
@@ -491,19 +491,41 @@ pub fn attach_own(sessions: &mut [Session]) {
 }
 
 fn attach_own_from(sessions: &mut [Session], tracked: &[PathBuf]) {
-    let tracked_set: HashSet<&Path> = tracked.iter().map(PathBuf::as_path).collect();
+    let mut tracked_map: HashMap<&Path, &Path> = HashMap::with_capacity(tracked.len());
+    let mut names: HashSet<&std::ffi::OsStr> = HashSet::with_capacity(tracked.len());
+    let mut nameless = false;
+    for w in tracked {
+        let p = w.as_path();
+        tracked_map
+            .entry(p)
+            .and_modify(|cur| {
+                if p.as_os_str().len() > cur.as_os_str().len() {
+                    *cur = p;
+                }
+            })
+            .or_insert(p);
+        match p.file_name() {
+            Some(n) => {
+                names.insert(n);
+            }
+            None => nameless = true,
+        }
+    }
     for s in sessions {
-        if s.own_worktree.is_some() || s.helper.as_ref().is_some_and(|h| h.pr.is_some()) {
+        if s.own_worktree.is_some() || s.helper.as_ref().is_some_and(|h| h.pr.is_some()) || s.cwd.is_empty() {
             continue;
         }
         let cwd = Path::new(&s.cwd);
-        // Deepest tracked worktree that holds `cwd`.
-        let matched = tracked_set
-            .iter()
-            .filter(|w| cwd == **w || cwd.starts_with(**w))
-            .max_by_key(|w| w.as_os_str().len())
-            .map(|w| w.to_path_buf())
-            .or_else(|| codealong_worktree_ancestor(cwd));
+        // Deepest tracked worktree that holds `cwd`: `ancestors()` walks deepest-first.
+        let matched = (!tracked_map.is_empty())
+            .then(|| {
+                cwd.ancestors()
+                    .filter(|a| nameless || a.file_name().is_some_and(|n| names.contains(n)))
+                    .find_map(|a| tracked_map.get(a).copied())
+            })
+            .flatten()
+            .map(Path::to_path_buf)
+            .or_else(|| s.cwd.contains(".codealong").then(|| codealong_worktree_ancestor(cwd)).flatten());
         if let Some(wt) = matched {
             s.own_worktree = Some(wt.to_string_lossy().into_owned());
         }
@@ -804,5 +826,30 @@ mod tests {
         assert_eq!(gone_root(Path::new("/r/app/src/worktrees/x"), main), None);
         assert_eq!(gone_root(Path::new("/r/app/.claude/worktrees/../../etc"), main), None);
         assert_eq!(gone_root(Path::new("/r/app-topic"), main), None);
+    }
+
+    #[test]
+    fn attach_own_picks_deepest_tracked_worktree_or_codealong_ancestor() {
+        let mut sessions = vec![
+            Session { cwd: "/r/wt/sub/dir".into(), ..session("claude:k:nested") },
+            Session { cwd: "/r/wt".into(), ..session("claude:k:exact") },
+            Session { cwd: "/r/app/.codealong/worktrees/calm-otter/src".into(), ..session("claude:k:fallback") },
+            Session { cwd: "/r/other".into(), ..session("claude:k:none") },
+            Session { cwd: "/r/wt/sub".into(), helper: Some(crate::model::Helper { pr: Some("o/r#1".into()), ..Default::default() }), ..session("claude:k:review") },
+            Session { cwd: "/r/wt".into(), own_worktree: Some("/already".into()), ..session("claude:k:kept") },
+        ];
+        attach_own_from(&mut sessions, &[PathBuf::from("/r/wt"), PathBuf::from("/r/wt/sub")]);
+        let own: Vec<Option<&str>> = sessions.iter().map(|s| s.own_worktree.as_deref()).collect();
+        assert_eq!(
+            own,
+            vec![
+                Some("/r/wt/sub"),
+                Some("/r/wt"),
+                Some("/r/app/.codealong/worktrees/calm-otter"),
+                None,
+                None,
+                Some("/already"),
+            ]
+        );
     }
 }
