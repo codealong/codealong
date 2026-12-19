@@ -2,7 +2,7 @@
 //! takes the index lock out from under you or an agent.
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -20,6 +20,57 @@ const REFLOG_TAIL: usize = 1024 * 1024;
 thread_local! {
     /// The git processes this thread ran, for tests to count.
     static RUNS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn test_runs() -> u32 {
+    RUNS.with(|r| r.get())
+}
+
+#[cfg(test)]
+pub(crate) fn reset_test_runs() {
+    RUNS.with(|r| r.set(0));
+}
+
+/// How `GitInfo::unpushed` was arrived at for a worktree's HEAD, so checkout-level ref moves can
+/// tell whether that worktree's `unpushed` count could have changed without running `status` there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum UnpushedOrigin {
+    /// HEAD is reachable from at least one remote ref (`base_ahead == 0`, or
+    /// `git rev-list --count HEAD --not --remotes == 0`).
+    OnRemote,
+    /// HEAD has commits on no remote; `landed` says whether `landed(base)` cleared them, and
+    /// `watch_files` tracks the file set that can flip `landed` on a fast-forward of `base`:
+    /// - when `landed == true`, `own` (all files changed in `merge-base(base, HEAD)..HEAD`):
+    ///   touching any of them on `base` can un-land the branch;
+    /// - when `landed == false`, a non-empty subset of `own ∩ diff(base, HEAD)` (files still
+    ///   known to differ between `HEAD` and `base`): only when every file in `watch_files` has
+    ///   been touched on `base` can `landed` flip to `true`.
+    /// `None` when `merge-base` had no common ancestor or `base` was `None`.
+    Local { landed: bool, watch_files: Option<HashSet<String>> },
+}
+
+/// Result of refreshing a checkout's default branch (`origin/main`) in one `for-each-ref` pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BaseRefreshOutcome {
+    /// The default branch OID matches `prior_base_oid` (e.g. duplicate FSEvents notification).
+    Unchanged,
+    /// Resolved the default branch and every requested checked-out branch in one `for-each-ref`.
+    Resolved {
+        base_oid: String,
+        /// `Some(files)` when `prior_base_oid` is an ancestor of `base_oid` (fast-forward) and
+        /// `diff-tree` listed every path changed between them; `None` on force-push, unknown prior
+        /// OID, or a failed check (callers fall back to per-worktree `status`).
+        fast_forward_changed: Option<HashSet<String>>,
+        /// Commits added in `prior_base_oid..base_oid` on a fast-forward, when requested so
+        /// detached worktrees already at `base_ahead == 0` can advance `base_behind` in place.
+        fast_forward_delta: Option<u32>,
+        /// Local branch name (without `refs/heads/`) -> `(head_oid, base_ahead, base_behind)`.
+        branches: HashMap<String, (String, u32, u32)>,
+    },
+    /// `git` doesn't support `%(ahead-behind:...)` (< 2.41) or failed; callers fall back to
+    /// per-worktree `status`.
+    Fallback,
 }
 
 fn git(path: &Path, args: &[&str]) -> Option<String> {
@@ -41,6 +92,7 @@ fn git(path: &Path, args: &[&str]) -> Option<String> {
 pub fn status(path: &Path, base: Option<&str>) -> GitInfo {
     let mut info = GitInfo::default();
     let mut head = None;
+    let mut branch = None;
     if let Some(out) = git(path, &["status", "--porcelain=v2", "--branch"]) {
         let s = parse_status(&out);
         info.upstream = s.upstream;
@@ -48,13 +100,14 @@ pub fn status(path: &Path, base: Option<&str>) -> GitInfo {
         info.behind = s.behind;
         info.dirty = s.dirty;
         head = s.oid;
+        branch = Some(s.branch);
     }
     // The refs are stamped after status read HEAD: a ref that moves in between moves the stamp
     // the next refresh compares with, never one this refresh trusts.
-    let key = head.and_then(|head| Some(Key { head, base: base.map(str::to_string), refs: refs_stamp(&common_dir(path)?)? }));
+    let key = head.and_then(|head| Some(Key { head, base: base.map(str::to_string), refs: refs_stamp(&common_dir(path)?, base)? }));
     let prior = memos().get(path).cloned().unwrap_or_default();
     let reuse = reusable(&prior, key.as_ref(), info.dirty, Instant::now());
-    let mut memo = Memo { key: key.clone(), at: if reuse.commits { prior.at } else { Some(Instant::now()) }, reflog: prior.reflog.clone(), ..Memo::default() };
+    let mut memo = Memo { key: key.clone(), branch, at: if reuse.commits { prior.at } else { Some(Instant::now()) }, reflog: prior.reflog.clone(), ..Memo::default() };
 
     memo.last_commit = prior.last_commit.filter(|_| reuse.commits).or_else(|| {
         let out = git(path, &["log", "-1", "--format=%s%x1f%ct"])?;
@@ -103,9 +156,17 @@ pub fn status(path: &Path, base: Option<&str>) -> GitInfo {
     }
     info.reset_at = memo.reset_at(path, base);
     info.unpushed = if info.base_ahead == Some(0) {
+        memo.unpushed = Some(0);
+        memo.unpushed_origin = Some(UnpushedOrigin::OnRemote);
         Some(0)
+    } else if reuse.commits && prior.unpushed.is_some() {
+        memo.unpushed = prior.unpushed;
+        memo.unpushed_origin = prior.unpushed_origin.clone();
+        memo.unpushed
     } else {
-        memo.unpushed = prior.unpushed.filter(|_| reuse.commits).or_else(|| unpushed(path, base, info.base_ahead));
+        let (count, origin) = unpushed_detail(path, base, info.base_ahead);
+        memo.unpushed = count;
+        memo.unpushed_origin = origin;
         memo.unpushed
     };
     info.locked = locked(path);
@@ -114,13 +175,32 @@ pub fn status(path: &Path, base: Option<&str>) -> GitInfo {
 }
 
 /// Commits HEAD has that no remote branch has, but for those whose change is in `base` already
-/// (`unpushed_by`). The default branch is a remote's (`origin/main`), so a HEAD it holds has
-/// none, and git isn't run again to say so.
-pub fn unpushed(path: &Path, base: Option<&str>, base_ahead: Option<u32>) -> Option<u32> {
+/// (`unpushed_by`), along with how that answer was reached (`UnpushedOrigin`). The default branch
+/// is a remote's (`origin/main`), so a HEAD it holds has none, and git isn't run again to say so.
+fn unpushed_detail(path: &Path, base: Option<&str>, base_ahead: Option<u32>) -> (Option<u32>, Option<UnpushedOrigin>) {
     if base_ahead == Some(0) {
-        return Some(0);
+        return (Some(0), Some(UnpushedOrigin::OnRemote));
     }
-    unpushed_by(&|args| git(path, args).ok_or_else(|| "git failed".to_string()), base).ok()
+    let run = |args: &[&str]| git(path, args).ok_or_else(|| "git failed".to_string());
+    let Ok(out) = run(&["rev-list", "--count", "HEAD", "--not", "--remotes"]) else {
+        return (None, None);
+    };
+    let Ok(count) = out.trim().parse::<u32>() else {
+        return (None, None);
+    };
+    if count == 0 {
+        return (Some(0), Some(UnpushedOrigin::OnRemote));
+    }
+    let Some(base) = base else {
+        return (Some(count), Some(UnpushedOrigin::Local { landed: false, watch_files: None }));
+    };
+    let Ok(fork) = run(&["merge-base", base, "HEAD"]) else {
+        return (Some(count), Some(UnpushedOrigin::Local { landed: false, watch_files: None }));
+    };
+    match landed_with_fork(&run, fork.trim(), base) {
+        Some((is_landed, watch_files)) => (Some(if is_landed { 0 } else { count }), Some(UnpushedOrigin::Local { landed: is_landed, watch_files: Some(watch_files) })),
+        None => (Some(count), None),
+    }
 }
 
 /// Commits HEAD has that no remote branch has (`git rev-list HEAD --not --remotes`), with git
@@ -142,11 +222,19 @@ pub fn unpushed_by(run: &dyn Fn(&[&str]) -> Result<String, String>, base: Option
 /// driver, filter or external diff runs. `base` having changed one of those files again since
 /// says it isn't, as does histories with nothing in common or a git that fails.
 fn landed(run: &dyn Fn(&[&str]) -> Result<String, String>, base: &str) -> bool {
-    let changed = |from: &str| run(&["diff-tree", "-r", "-z", "--name-only", from, "HEAD"]).map(|out| out.split('\0').filter(|p| !p.is_empty()).map(String::from).collect::<std::collections::HashSet<_>>());
     let Ok(fork) = run(&["merge-base", base, "HEAD"]) else { return false };
-    match (changed(fork.trim()), changed(base)) {
-        (Ok(own), Ok(apart)) => own.is_disjoint(&apart),
-        _ => false,
+    landed_with_fork(run, fork.trim(), base).is_some_and(|(ok, _)| ok)
+}
+
+fn landed_with_fork(run: &dyn Fn(&[&str]) -> Result<String, String>, fork: &str, base: &str) -> Option<(bool, HashSet<String>)> {
+    let changed = |from: &str| run(&["diff-tree", "-r", "-z", "--name-only", from, "HEAD"]).ok().map(|out| out.split('\0').filter(|p| !p.is_empty()).map(String::from).collect::<HashSet<_>>());
+    let own = changed(fork)?;
+    let apart = changed(base)?;
+    let unlanded: HashSet<String> = own.intersection(&apart).cloned().collect();
+    if unlanded.is_empty() {
+        Some((true, own))
+    } else {
+        Some((false, unlanded))
     }
 }
 
@@ -167,6 +255,8 @@ struct Memo {
     /// None when the refresh couldn't say (status failed, the git folder isn't where it's
     /// looked for): nothing of it is taken.
     key: Option<Key>,
+    /// Current branch (`None` = detached) from `# branch.head` when `status` succeeded.
+    branch: Option<Option<String>>,
     /// When the commit facts were read: they're read again after `MEMO_FOR` whatever the key
     /// says, in case something moved a ref without the stamp showing it.
     at: Option<Instant>,
@@ -179,6 +269,8 @@ struct Memo {
     /// `stat` was read with nothing changed in the tree, so it's what the commits alone say.
     stat_clean: bool,
     unpushed: Option<u32>,
+    /// How `unpushed` was computed for `key.head` and `key.base`.
+    unpushed_origin: Option<UnpushedOrigin>,
     /// When the worktree last started new work, read from HEAD's reflog, with the base it was
     /// read for and the stamp of the reflog it was read from.
     reflog: Option<(u64, Option<String>, Option<i64>)>,
@@ -226,6 +318,170 @@ pub fn last_head(path: &Path) -> Option<String> {
     memos().get(path)?.key.as_ref().map(|k| k.head.clone())
 }
 
+/// Branch name (`Some(Some(branch))`, or `Some(None)` when detached) from the latest `status` of
+/// `path`.
+pub fn last_branch(path: &Path) -> Option<Option<String>> {
+    memos().get(path)?.branch.clone()
+}
+
+/// How `unpushed` was arrived at for `path`'s latest `status`, when its memo still matches `head`
+/// and `base`.
+pub(crate) fn last_unpushed_origin(path: &Path, head: &str, base: Option<&str>) -> Option<UnpushedOrigin> {
+    let m = memos();
+    let memo = m.get(path)?;
+    let key = memo.key.as_ref()?;
+    (key.head == head && key.base.as_deref() == base).then(|| memo.unpushed_origin.clone()).flatten()
+}
+
+/// Updates the cached `base_counts` (and narrows `watch_files` for unlanded branches across
+/// sequential fast-forwards of `base`) after a checkout-level `refresh_default_branch` confirmed
+/// `head` and `base` are unchanged and computed new `(ahead, behind)`.
+pub(crate) fn patch_base_counts(path: &Path, head: &str, base: &str, ahead: u32, behind: u32, changed_files: &HashSet<String>) {
+    let mut m = memos();
+    if let Some(memo) = m.get_mut(path) {
+        if memo.key.as_ref().is_some_and(|k| k.head == head && k.base.as_deref() == Some(base)) {
+            memo.base_counts = Some((ahead, behind));
+            if let Some(UnpushedOrigin::Local { landed: false, watch_files: Some(files) }) = &mut memo.unpushed_origin {
+                files.retain(|f| !changed_files.contains(f));
+            }
+        }
+    }
+}
+
+/// Maximum number of commits ahead of `base` across moved non-default remote refs for which
+/// `branches_sharing_unpushed` checks `--contains` in one pass before falling back to refreshing
+/// candidate unpushed worktrees.
+const MAX_REMOTE_COMMITS: usize = 32;
+
+fn full_base_ref(base: &str) -> String {
+    if base.starts_with("refs/") {
+        base.to_string()
+    } else if base.contains('/') {
+        format!("refs/remotes/{base}")
+    } else {
+        format!("refs/heads/{base}")
+    }
+}
+
+/// Answers how every checked-out branch in a checkout stands against its moved default branch
+/// `base` (e.g. `origin/main`) in one `git for-each-ref` call, plus `merge-base --is-ancestor`
+/// and `diff-tree` when `prior_base_oid` is known so the engine can update unaffected worktrees
+/// in place and run `git::status` only in worktrees that merged or whose changed files overlap
+/// the newly landed commits on `base`.
+pub(crate) fn refresh_default_branch(root: &Path, base: &str, prior_base_oid: Option<&str>, branches: &[String], want_delta: bool) -> BaseRefreshOutcome {
+    let base_ref = full_base_ref(base);
+    let fmt = format!("--format=%(refname)%09%(objectname)%09%(ahead-behind:{base_ref})");
+    let mut ref_args: Vec<String> = Vec::with_capacity(branches.len() + 1);
+    ref_args.push(base_ref.clone());
+    let mut seen: HashSet<&str> = HashSet::new();
+    for b in branches {
+        if seen.insert(b.as_str()) {
+            ref_args.push(format!("refs/heads/{b}"));
+        }
+    }
+    let mut args = vec!["for-each-ref", fmt.as_str()];
+    args.extend(ref_args.iter().map(String::as_str));
+    let Some(out) = git(root, &args) else {
+        return BaseRefreshOutcome::Fallback;
+    };
+    let Some((base_oid, parsed)) = parse_ahead_behind(&out, &base_ref) else {
+        return BaseRefreshOutcome::Fallback;
+    };
+    if prior_base_oid == Some(base_oid.as_str()) {
+        return BaseRefreshOutcome::Unchanged;
+    }
+    let ff_old = prior_base_oid.filter(|old| git(root, &["merge-base", "--is-ancestor", old, &base_oid]).is_some());
+    let fast_forward_changed = ff_old
+        .and_then(|old| git(root, &["diff-tree", "-r", "-z", "--name-only", old, &base_oid]))
+        .map(|out| out.split('\0').filter(|p| !p.is_empty()).map(String::from).collect());
+    let fast_forward_delta = if want_delta {
+        ff_old.and_then(|old| git(root, &["rev-list", "--count", &format!("{old}..{base_oid}")])).and_then(|s| s.trim().parse().ok())
+    } else {
+        None
+    };
+    BaseRefreshOutcome::Resolved { base_oid, fast_forward_changed, fast_forward_delta, branches: parsed }
+}
+
+fn parse_ahead_behind(out: &str, base_ref: &str) -> Option<(String, HashMap<String, (String, u32, u32)>)> {
+    let mut base_oid = None;
+    let mut branches = HashMap::new();
+    for line in out.lines() {
+        let mut parts = line.split('\t');
+        let (Some(refname), Some(oid), Some(ab)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        if refname == base_ref {
+            base_oid = Some(oid.to_string());
+        } else if let Some(name) = refname.strip_prefix("refs/heads/") {
+            let mut nums = ab.split_whitespace();
+            let (Some(ahead), Some(behind)) = (nums.next().and_then(|n| n.parse().ok()), nums.next().and_then(|n| n.parse().ok())) else {
+                return None;
+            };
+            branches.insert(name.to_string(), (oid.to_string(), ahead, behind));
+        }
+    }
+    Some((base_oid?, branches))
+}
+
+/// Given newly updated non-default remote ref OIDs and candidate branches that currently hold
+/// unpushed commits not covered by `base` or their own remote upstream, returns the subset of
+/// candidate branches that share at least one commit outside `base` with `remote_oids` (so only
+/// those worktrees need `git::status`). Returns `None` to fall back to refreshing all candidates.
+pub(crate) fn branches_sharing_unpushed(root: &Path, base: Option<&str>, remote_oids: &[String], candidate_branches: &[String]) -> Option<HashSet<String>> {
+    if remote_oids.is_empty() || candidate_branches.is_empty() {
+        return Some(HashSet::new());
+    }
+    let base_ref = full_base_ref(base?);
+    let max_arg = format!("--max-count={}", MAX_REMOTE_COMMITS + 1);
+    let mut rev_args = vec!["rev-list", max_arg.as_str()];
+    rev_args.extend(remote_oids.iter().map(String::as_str));
+    rev_args.push("--not");
+    rev_args.push(&base_ref);
+    let out = git(root, &rev_args)?;
+    let commits: Vec<&str> = out.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if commits.is_empty() {
+        return Some(HashSet::new());
+    }
+    if commits.len() > MAX_REMOTE_COMMITS {
+        return None;
+    }
+    let contains: Vec<String> = commits.iter().map(|c| format!("--contains={c}")).collect();
+    let refs: Vec<String> = candidate_branches.iter().collect::<HashSet<_>>().into_iter().map(|b| format!("refs/heads/{b}")).collect();
+    let mut fer_args = vec!["for-each-ref", "--format=%(refname)"];
+    fer_args.extend(contains.iter().map(String::as_str));
+    fer_args.extend(refs.iter().map(String::as_str));
+    let matched = git(root, &fer_args)?;
+    Some(matched.lines().filter_map(|l| l.trim().strip_prefix("refs/heads/").map(String::from)).collect())
+}
+
+/// Lists `refname -> target` for all `refs/remotes/*` plus the given `refs/heads/*` branches in
+/// one `git for-each-ref` call. Symbolic refs (such as `refs/remotes/origin/HEAD`) are stored as
+/// `"symref:<target>"` so moving `origin/main` doesn't look like `origin/HEAD` changed. Used on
+/// `packed-refs`, `reftable`, and folded `refs/` directory events so unchanged packs (`git gc` /
+/// `pack-refs`) refresh zero worktrees and reftable ref moves refresh only the refs that moved.
+pub(crate) fn list_checkout_refs(root: &Path, branches: &[String]) -> Option<HashMap<String, String>> {
+    let mut ref_args: Vec<String> = Vec::with_capacity(branches.len() + 1);
+    ref_args.push("refs/remotes".to_string());
+    let mut seen: HashSet<&str> = HashSet::new();
+    for b in branches {
+        if seen.insert(b.as_str()) {
+            ref_args.push(format!("refs/heads/{b}"));
+        }
+    }
+    let mut args = vec!["for-each-ref", "--format=%(refname)%09%(objectname)%09%(symref)"];
+    args.extend(ref_args.iter().map(String::as_str));
+    let out = git(root, &args)?;
+    let mut map = HashMap::new();
+    for line in out.lines() {
+        let mut parts = line.split('\t');
+        let (Some(name), Some(oid)) = (parts.next(), parts.next()) else { continue };
+        let symref = parts.next().unwrap_or("").trim();
+        let val = if symref.is_empty() { oid.trim().to_string() } else { format!("symref:{symref}") };
+        map.insert(name.to_string(), val);
+    }
+    Some(map)
+}
+
 fn memos() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Memo>> {
     static MEMOS: OnceLock<Mutex<HashMap<PathBuf, Memo>>> = OnceLock::new();
     MEMOS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
@@ -252,28 +508,40 @@ fn common_dir(path: &Path) -> Option<PathBuf> {
     Some(if common.is_absolute() { common } else { gitdir.join(common) })
 }
 
-/// A stamp of every ref in the repository whose refs are in `common`: `packed-refs`, a reftable's
-/// list of tables, the `shallow` file, and the time of each folder under `refs/`. Git writes a loose ref to a lock
-/// file and renames it into place, which moves its folder's time, so a branch made, moved or
-/// removed (a commit, a fetch, a push) moves the stamp. None when there's no `refs/` folder.
-fn refs_stamp(common: &Path) -> Option<u64> {
+/// A stamp of the refs that a worktree's memoized commit facts (`base_counts`, `stat`, `unpushed`)
+/// depend on: `packed-refs`, a reftable's list of tables, `shallow`, and the time of each folder
+/// under `refs/remotes/` (plus `refs/heads/` only when `base` is a local branch without `/`).
+/// Other worktrees' local commits, tags, and internal refs (`refs/codealong/*`) do not bust an
+/// untouched worktree's memo; a commit in this worktree itself already moves `Key::head`.
+/// None when there's no `refs/` folder.
+fn refs_stamp(common: &Path, base: Option<&str>) -> Option<u64> {
+    if !common.join("refs").is_dir() {
+        return None;
+    }
     let mut h = DefaultHasher::new();
     stamp_of(&common.join("packed-refs")).hash(&mut h);
     stamp_of(&common.join("reftable/tables.list")).hash(&mut h);
     // A deepened or unshallowed clone's history changes with no ref moving.
     stamp_of(&common.join("shallow")).hash(&mut h);
-    let mut dirs = vec![common.join("refs")];
-    let mut seen = 0;
-    while let Some(dir) = dirs.pop() {
-        let entries = std::fs::read_dir(&dir).ok()?;
-        dir.hash(&mut h);
-        stamp_of(&dir)?.hash(&mut h);
-        seen += 1;
-        let mut under: Vec<PathBuf> = entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect();
-        under.sort();
-        dirs.extend(under);
+    let mut roots = vec![common.join("refs/remotes")];
+    if base.is_some_and(|b| !b.contains('/')) {
+        roots.push(common.join("refs/heads"));
     }
-    (seen > 0).then(|| h.finish())
+    for root in roots {
+        let mut dirs = vec![root];
+        while let Some(dir) = dirs.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                None::<u64>.hash(&mut h);
+                continue;
+            };
+            dir.hash(&mut h);
+            stamp_of(&dir).hash(&mut h);
+            let mut under: Vec<PathBuf> = entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect();
+            under.sort();
+            dirs.extend(under);
+        }
+    }
+    Some(h.finish())
 }
 
 /// Why a linked worktree is locked (`git worktree lock`), from its git folder's `locked` file,
@@ -432,6 +700,8 @@ fn is_detached_target(to: &str, new_oid: &str) -> bool {
 pub struct StatusSummary {
     /// HEAD's commit; none on a branch with no commits yet (`(initial)`).
     pub oid: Option<String>,
+    /// Current branch name; none when HEAD is detached (`(detached)`).
+    pub branch: Option<String>,
     pub upstream: Option<String>,
     pub ahead: u32,
     pub behind: u32,
@@ -443,6 +713,9 @@ pub fn parse_status(out: &str) -> StatusSummary {
     for line in out.lines() {
         if let Some(oid) = line.strip_prefix("# branch.oid ") {
             s.oid = Some(oid.trim().to_string()).filter(|o| o != "(initial)");
+        } else if let Some(head) = line.strip_prefix("# branch.head ") {
+            let head = head.trim();
+            s.branch = Some(head.to_string()).filter(|b| b != "(detached)");
         } else if let Some(u) = line.strip_prefix("# branch.upstream ") {
             s.upstream = Some(u.to_string());
         } else if let Some(ab) = line.strip_prefix("# branch.ab ") {
@@ -488,9 +761,10 @@ mod tests {
         let out = "# branch.oid 0ef4ed2\n# branch.head portal\n# branch.upstream gwen/portal\n# branch.ab +3 -1\n1 .M N... 100644 100644 100644 a b src/x.ts\n? new-file.ts\n? other.ts\n";
         assert_eq!(
             parse_status(out),
-            StatusSummary { oid: Some("0ef4ed2".into()), upstream: Some("gwen/portal".into()), ahead: 3, behind: 1, dirty: 3 }
+            StatusSummary { oid: Some("0ef4ed2".into()), branch: Some("portal".into()), upstream: Some("gwen/portal".into()), ahead: 3, behind: 1, dirty: 3 }
         );
         assert_eq!(parse_status("# branch.oid (initial)\n# branch.head main\n").oid, None);
+        assert_eq!(parse_status("# branch.oid 0ef4ed2\n# branch.head (detached)\n").branch, None);
     }
 
     /// The commit facts are taken from the last refresh only while HEAD, the base and the refs
@@ -539,17 +813,22 @@ mod tests {
         let wt = root.join("wt");
         let common = common_dir(&wt).unwrap();
         assert_eq!(dunce::canonicalize(&common).unwrap(), dunce::canonicalize(main.join(".git")).unwrap());
-        let stamp = || refs_stamp(&common).unwrap();
+        let stamp = || refs_stamp(&common, Some("origin/main")).unwrap();
         let mut was = stamp();
         assert_eq!(stamp(), was, "nothing moved");
+        // Local commits and tags don't move the remote-refs stamp (the committing worktree's own
+        // `Key::head` moves, while sibling worktrees keep their memos warm).
+        std::fs::write(wt.join("a.txt"), "two\n").unwrap();
+        run_git(&wt, &["commit", "-qam", "second"]);
+        assert_eq!(stamp(), was, "local commit leaves remote-refs stamp untouched");
+        run_git(&wt, &["tag", "v1"]);
+        assert_eq!(stamp(), was, "tag leaves remote-refs stamp untouched");
         let mut moved = |what: &str, args: &[&str]| {
             run_git(&wt, args);
             let now = stamp();
             assert_ne!(now, was, "{what}");
             was = now;
         };
-        std::fs::write(wt.join("a.txt"), "two\n").unwrap();
-        moved("a commit", &["commit", "-qam", "second"]);
         moved("a remote branch moved", &["update-ref", "refs/remotes/origin/main", "HEAD"]);
         moved("a remote branch in a folder of its own", &["update-ref", "refs/remotes/origin/team/x", "HEAD"]);
         moved("a remote branch in that folder moved", &["update-ref", "refs/remotes/origin/team/x", "HEAD~1"]);
@@ -686,5 +965,127 @@ mod tests {
         assert_eq!(parse_shortstat(" 12 files changed, 412 insertions(+), 88 deletions(-)\n"), (412, 88));
         assert_eq!(parse_shortstat(" 1 file changed, 5 deletions(-)\n"), (0, 5));
         assert_eq!(parse_shortstat(""), (0, 0));
+    }
+
+    #[test]
+    fn refresh_default_branch_tracks_fast_forward_merges_overlaps_and_force_push() {
+        let root = crate::fixtures::scratch("refresh-default-branch");
+        let main = root.join("main");
+        std::fs::create_dir_all(&main).unwrap();
+        run_git(&main, &["init", "-q", "-b", "main"]);
+        std::fs::write(main.join("base.txt"), "v1\n").unwrap();
+        run_git(&main, &["add", "."]);
+        run_git(&main, &["commit", "-qm", "base"]);
+        let base_v1 = run_git(&main, &["rev-parse", "HEAD"]).trim().to_string();
+        run_git(&main, &["update-ref", "refs/remotes/origin/main", &base_v1]);
+
+        // Disjoint unpushed branch
+        run_git(&main, &["checkout", "-qb", "disjoint"]);
+        std::fs::write(main.join("x.txt"), "x\n").unwrap();
+        run_git(&main, &["add", "."]);
+        run_git(&main, &["commit", "-qm", "x"]);
+        let disjoint_oid = run_git(&main, &["rev-parse", "HEAD"]).trim().to_string();
+
+        // Overlapping branch (will be squash-landed on origin/main)
+        run_git(&main, &["checkout", "-qb", "overlap", "main"]);
+        std::fs::write(main.join("shared.txt"), "s\n").unwrap();
+        run_git(&main, &["add", "."]);
+        run_git(&main, &["commit", "-qm", "shared"]);
+        let overlap_oid = run_git(&main, &["rev-parse", "HEAD"]).trim().to_string();
+
+        // Branch that will be fast-forward merged into origin/main
+        run_git(&main, &["checkout", "-qb", "merged-br", "main"]);
+        std::fs::write(main.join("m.txt"), "m\n").unwrap();
+        run_git(&main, &["add", "."]);
+        run_git(&main, &["commit", "-qm", "m"]);
+
+        // Advance origin/main via a temporary branch (merging `merged-br` + squash-landing `shared.txt`)
+        run_git(&main, &["checkout", "-qb", "next-base", "merged-br"]);
+        std::fs::write(main.join("shared.txt"), "s\n").unwrap();
+        run_git(&main, &["add", "."]);
+        run_git(&main, &["commit", "-qm", "squash shared"]);
+        let base_v2 = run_git(&main, &["rev-parse", "HEAD"]).trim().to_string();
+        run_git(&main, &["update-ref", "refs/remotes/origin/main", &base_v2]);
+        run_git(&main, &["checkout", "-q", "main"]);
+
+        let branches: Vec<String> = ["main", "disjoint", "overlap", "merged-br"].into_iter().map(String::from).collect();
+        assert_eq!(refresh_default_branch(&main, "origin/main", Some(&base_v2), &branches, false), BaseRefreshOutcome::Unchanged);
+
+        let BaseRefreshOutcome::Resolved { base_oid, fast_forward_changed, fast_forward_delta, branches: got } =
+            refresh_default_branch(&main, "origin/main", Some(&base_v1), &branches, true)
+        else {
+            panic!("expected Resolved");
+        };
+        assert_eq!(base_oid, base_v2);
+        assert_eq!(fast_forward_delta, Some(2));
+        let changed = fast_forward_changed.expect("fast-forward diff-tree");
+        assert!(changed.contains("shared.txt") && changed.contains("m.txt"));
+        assert!(!changed.contains("x.txt"));
+        assert_eq!(got["main"], (base_v1.clone(), 0, 2));
+        assert_eq!(got["disjoint"], (disjoint_oid, 1, 2));
+        assert_eq!(got["overlap"], (overlap_oid, 1, 2));
+        assert_eq!(got["merged-br"].1, 0, "merged branch now has base_ahead == 0");
+
+        // Force-push origin/main to a diverged commit -> `fast_forward_changed` is None.
+        run_git(&main, &["checkout", "-qb", "diverged", "main"]);
+        std::fs::write(main.join("div.txt"), "d\n").unwrap();
+        run_git(&main, &["add", "."]);
+        run_git(&main, &["commit", "-qm", "div"]);
+        let div_oid = run_git(&main, &["rev-parse", "HEAD"]).trim().to_string();
+        run_git(&main, &["update-ref", "refs/remotes/origin/main", &div_oid]);
+        let BaseRefreshOutcome::Resolved { fast_forward_changed, fast_forward_delta, .. } =
+            refresh_default_branch(&main, "origin/main", Some(&base_v2), &branches, true)
+        else {
+            panic!("expected Resolved on force-push");
+        };
+        assert!(fast_forward_changed.is_none() && fast_forward_delta.is_none(), "non-fast-forward falls back to per-worktree refresh");
+    }
+
+    #[test]
+    fn branches_sharing_unpushed_and_list_checkout_refs_handle_cross_pushes_and_symrefs() {
+        let root = crate::fixtures::scratch("remote-match-and-snap");
+        let main = root.join("main");
+        std::fs::create_dir_all(&main).unwrap();
+        run_git(&main, &["init", "-q", "-b", "main"]);
+        std::fs::write(main.join("a.txt"), "1\n").unwrap();
+        run_git(&main, &["add", "."]);
+        run_git(&main, &["commit", "-qm", "base"]);
+        let base_oid = run_git(&main, &["rev-parse", "HEAD"]).trim().to_string();
+        run_git(&main, &["update-ref", "refs/remotes/origin/main", &base_oid]);
+        run_git(&main, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+
+        run_git(&main, &["checkout", "-qb", "feat-a"]);
+        std::fs::write(main.join("a.txt"), "a\n").unwrap();
+        run_git(&main, &["commit", "-qam", "a"]);
+        let a_oid = run_git(&main, &["rev-parse", "HEAD"]).trim().to_string();
+
+        run_git(&main, &["checkout", "-qb", "feat-b", "main"]);
+        std::fs::write(main.join("b.txt"), "b\n").unwrap();
+        run_git(&main, &["add", "."]);
+        run_git(&main, &["commit", "-qm", "b"]);
+        let b_oid = run_git(&main, &["rev-parse", "HEAD"]).trim().to_string();
+
+        run_git(&main, &["checkout", "-qb", "unrelated", "main"]);
+        std::fs::write(main.join("u.txt"), "u\n").unwrap();
+        run_git(&main, &["add", "."]);
+        run_git(&main, &["commit", "-qm", "u"]);
+        let u_oid = run_git(&main, &["rev-parse", "HEAD"]).trim().to_string();
+
+        let candidates = vec!["feat-a".to_string(), "feat-b".to_string()];
+        assert_eq!(branches_sharing_unpushed(&main, Some("origin/main"), &[a_oid.clone()], &candidates), Some(HashSet::from(["feat-a".to_string()])));
+        assert_eq!(branches_sharing_unpushed(&main, Some("origin/main"), &[u_oid], &candidates), Some(HashSet::new()));
+        assert_eq!(branches_sharing_unpushed(&main, Some("origin/main"), &[base_oid], &candidates), Some(HashSet::new()));
+
+        // `list_checkout_refs` stores `origin/HEAD` as its symref target so advancing `origin/main`
+        // changes only `refs/remotes/origin/main`, not `refs/remotes/origin/HEAD`.
+        let snap1 = list_checkout_refs(&main, &["feat-a".into()]).unwrap();
+        assert_eq!(snap1.get("refs/remotes/origin/HEAD").map(String::as_str), Some("symref:refs/remotes/origin/main"));
+        assert_eq!(snap1.get("refs/heads/feat-a"), Some(&a_oid));
+        assert!(!snap1.contains_key("refs/heads/feat-b"));
+
+        run_git(&main, &["update-ref", "refs/remotes/origin/main", &b_oid]);
+        let snap2 = list_checkout_refs(&main, &["feat-a".into()]).unwrap();
+        assert_eq!(snap2.get("refs/remotes/origin/HEAD"), snap1.get("refs/remotes/origin/HEAD"));
+        assert_eq!(snap2.get("refs/remotes/origin/main"), Some(&b_oid));
     }
 }

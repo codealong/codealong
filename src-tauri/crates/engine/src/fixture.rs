@@ -169,6 +169,7 @@ fn repo(project: &str, slug: &str, root: &str, worktrees: &[(&str, &str, Origin)
         identity: Some(format!("github.com/{slug}")),
         github: Some((owner.into(), name.into())),
         github_owners: vec![owner.into(), YOU.into()],
+        remotes: vec!["origin".into()],
     };
     let home = Path::new(HOME);
     std::iter::once(&(root, "main", Origin::Main))

@@ -140,6 +140,9 @@ pub enum Msg {
     Dropped(Vec<PathBuf>),
     /// Git's word on a worktree, or none when its run fell over: the run is over either way.
     GitDone(PathBuf, Option<GitInfo>),
+    /// A checkout-level git ref query finished (default-branch ahead/behind, remote commit match,
+    /// or ref snapshot), or none when its run fell over (`engine/gitruns.rs`).
+    CheckoutGitDone(PathBuf, Option<CheckoutResult>),
     /// Something GitHub was asked in the background came back (ghpoll.rs).
     Github(ghpoll::Event),
     /// What a repo's merged PRs came to, by its deployments (deploys.rs).
@@ -495,6 +498,7 @@ mod todofile;
 mod trouble;
 mod watch;
 use gitruns::*;
+pub use gitruns::CheckoutResult;
 use reload::Reload;
 pub use handle::*;
 pub use open::*;
@@ -659,6 +663,8 @@ struct Engine {
     git_jobs: Sender<GitJob>,
     /// Which worktrees git runs in, and which wait their turn (see throttle.rs).
     git_queue: GitQueue<PathBuf>,
+    /// Per-checkout ref state and checkout-level git job coordination (`engine/gitruns.rs`).
+    checkout_refs: CheckoutRefs,
     /// What events the watcher dropped call for (throttle.rs `Drops`).
     drops: Drops<PathBuf>,
     /// Checkout root → default branch ref (`origin/main`).
@@ -842,6 +848,7 @@ impl Engine {
             git: HashMap::new(),
             git_jobs,
             git_queue: GitQueue::default(),
+            checkout_refs: CheckoutRefs::default(),
             drops: Drops::default(),
             default_branch: HashMap::new(),
             lane_base: HashMap::new(),
@@ -1080,6 +1087,7 @@ impl Engine {
                     dropped.extend(paths);
                 }
                 Ok(Msg::GitDone(path, info)) => self.on_git(path, info),
+                Ok(Msg::CheckoutGitDone(root, res)) => self.on_checkout_git(root, res),
                 Ok(Msg::Github(event)) => self.on_github(event),
                 Ok(Msg::Deploys(found)) => self.on_deploys(found),
                 Ok(Msg::OrgAvatars(results)) => self.on_org_avatars(results),

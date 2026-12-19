@@ -21,6 +21,8 @@ pub struct Checkout {
     pub github: Option<(String, String)>,
     /// Every GitHub owner that hosts this repo among the remotes (forks included), origin first.
     pub github_owners: Vec<String>,
+    /// Configured remote names from `.git/config` (e.g. `origin`, `upstream`).
+    pub remotes: Vec<String>,
 }
 
 impl Checkout {
@@ -59,7 +61,8 @@ pub fn load_checkout(root: &Path) -> Option<Checkout> {
             }
         }
     }
-    Some(Checkout { root: root.to_path_buf(), git_dir, name: file_name(root), identity, github, github_owners })
+    let remote_names: Vec<String> = remotes.iter().map(|(n, _)| n.clone()).collect();
+    Some(Checkout { root: root.to_path_buf(), git_dir, name: file_name(root), identity, github, github_owners, remotes: remote_names })
 }
 
 /// A folder `discover` never looks in: hidden ones, and the ones that hold what's built.
@@ -262,6 +265,77 @@ pub fn parse_worktrees(text: &str) -> Vec<Worktree> {
     out
 }
 
+/// Reads a worktree's checked-out branch directly from its `<git_dir>/HEAD` file without spawning
+/// git. Returns `Some(Some(branch))` for `ref: refs/heads/<branch>`, `Some(None)` for a detached
+/// hex OID, or `None` when the file is unreadable or is a reftable stub (`refs/heads/.invalid`).
+pub fn read_head_branch(git_dir: &Path) -> Option<Option<String>> {
+    let text = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let trimmed = text.trim();
+    if let Some(target) = trimmed.strip_prefix("ref:") {
+        let target = target.trim();
+        let branch = target.strip_prefix("refs/heads/")?;
+        if branch == ".invalid" || branch.is_empty() {
+            return None;
+        }
+        return Some(Some(branch.to_string()));
+    }
+    if is_commit_oid(trimmed) {
+        return Some(None);
+    }
+    None
+}
+
+/// Reads a detached worktree's HEAD commit OID directly from `<git_dir>/HEAD` without spawning git.
+/// Returns `None` when HEAD is symbolic (on a branch), unreadable, or a reftable stub.
+pub fn read_detached_head_oid(git_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let trimmed = text.trim();
+    is_commit_oid(trimmed).then(|| trimmed.to_string())
+}
+
+/// Resolves a full ref name (e.g. `refs/remotes/origin/main` or `refs/heads/topic`) to its commit
+/// OID by reading its loose ref file and falling back to `packed-refs`, without spawning git.
+/// Returns `None` when the ref does not exist (deleted) or lives in a reftable.
+pub fn read_ref_oid(common_git_dir: &Path, full_ref: &str) -> Option<String> {
+    read_ref_oid_depth(common_git_dir, full_ref, 4)
+}
+
+fn read_ref_oid_depth(common_git_dir: &Path, full_ref: &str, depth: u8) -> Option<String> {
+    if let Ok(text) = std::fs::read_to_string(common_git_dir.join(full_ref)) {
+        let trimmed = text.trim();
+        if is_commit_oid(trimmed) {
+            return Some(trimmed.to_string());
+        }
+        // Symbolic loose ref (rare outside HEAD): follow up to `depth` hops.
+        if depth > 0 {
+            if let Some(target) = trimmed.strip_prefix("ref:") {
+                let target = target.trim();
+                if target != full_ref && target.starts_with("refs/") {
+                    return read_ref_oid_depth(common_git_dir, target, depth - 1);
+                }
+            }
+        }
+        return None;
+    }
+    let packed = std::fs::read_to_string(common_git_dir.join("packed-refs")).ok()?;
+    for line in packed.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('^') {
+            continue;
+        }
+        if let Some((oid, name)) = line.split_once(' ') {
+            if name == full_ref && is_commit_oid(oid) {
+                return Some(oid.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn is_commit_oid(s: &str) -> bool {
+    (s.len() == 40 || s.len() == 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// The default branch as a remote ref, e.g. `origin/main`.
 pub fn default_branch(checkout: &Checkout) -> Option<String> {
     let text = std::fs::read_to_string(checkout.git_dir.join("refs/remotes/origin/HEAD")).ok();
@@ -364,7 +438,34 @@ mod tests {
             identity: Some("github.com/sprucehq/spark".into()),
             github: Some(("sprucehq".into(), "spark".into())),
             github_owners: vec!["sprucehq".into(), "gwen".into()],
+            remotes: vec!["origin".into(), "gwen".into()],
         }
+    }
+
+    #[test]
+    fn reads_head_branch_and_loose_or_packed_ref_oids() {
+        let root = crate::fixtures::scratch("ref-oids");
+        let git_dir = root.join(".git");
+        std::fs::create_dir_all(git_dir.join("refs/heads")).unwrap();
+        std::fs::create_dir_all(git_dir.join("refs/remotes/origin")).unwrap();
+        let sha1 = "0123456789abcdef0123456789abcdef01234567";
+        let sha2 = "fedcba9876543210fedcba9876543210fedcba98";
+
+        std::fs::write(git_dir.join("HEAD"), "ref: refs/heads/feat/sub\n").unwrap();
+        assert_eq!(read_head_branch(&git_dir), Some(Some("feat/sub".into())));
+        assert_eq!(read_detached_head_oid(&git_dir), None);
+        std::fs::write(git_dir.join("HEAD"), format!("{sha1}\n")).unwrap();
+        assert_eq!(read_head_branch(&git_dir), Some(None));
+        assert_eq!(read_detached_head_oid(&git_dir).as_deref(), Some(sha1));
+        std::fs::write(git_dir.join("HEAD"), "ref: refs/heads/.invalid\n").unwrap();
+        assert_eq!(read_head_branch(&git_dir), None);
+        assert_eq!(read_detached_head_oid(&git_dir), None);
+
+        std::fs::write(git_dir.join("refs/remotes/origin/main"), format!("{sha1}\n")).unwrap();
+        std::fs::write(git_dir.join("packed-refs"), format!("# pack-refs with: peeled\n{sha2} refs/remotes/origin/main\n{sha2} refs/remotes/origin/packed\n^{sha1}\n")).unwrap();
+        assert_eq!(read_ref_oid(&git_dir, "refs/remotes/origin/main").as_deref(), Some(sha1), "loose beats packed");
+        assert_eq!(read_ref_oid(&git_dir, "refs/remotes/origin/packed").as_deref(), Some(sha2), "falls back to packed-refs");
+        assert_eq!(read_ref_oid(&git_dir, "refs/remotes/origin/missing"), None);
     }
 
     #[test]
