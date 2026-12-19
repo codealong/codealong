@@ -43,7 +43,7 @@ mod dashpage;
 mod desktop;
 mod dictation;
 #[cfg(test)]
-#[path = "../peer/src/fixtures.rs"]
+#[path = "../peer/types/src/fixtures.rs"]
 mod fixtures;
 mod flash;
 mod frames;

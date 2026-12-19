@@ -1,0 +1,24 @@
+[package]
+name = "codealong-peer-types"
+version = "0.1.0"
+description = "What Codealong on one device says to Codealong on another, as plain data: the worktrees and sessions, what devices ask each other for and what comes back. codealong-peer carries them; a crate that needs only the data depends on this alone."
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.91"
+publish = false
+
+# No doc tests, and looking for them cost a rustdoc pass on every cargo test.
+[lib]
+doctest = false
+
+[features]
+# Derives `ts_rs::TS` on wire types so the desktop app's tests can generate TypeScript definitions
+# and check `src/types/` structurally. Off in release and phone builds.
+ts-bindings = ["dep:ts-rs"]
+
+# Its own versions, as codealong-peer's: other devices' apps build it, through codealong-peer, by
+# itself. src/conventions.test.ts holds them to the workspace's table.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ts-rs = { version = "12.0.1", optional = true, features = ["serde-json-impl", "no-serde-warnings"] }
