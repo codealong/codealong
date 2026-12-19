@@ -5285,7 +5285,7 @@ done
                 cmd.args([
                     "-c",
                     &format!(
-                        "IFS= read -r _ || exit 0; (sleep 30 </dev/null >/dev/null 2>&1) & echo $! > '{}'; while IFS= read -r _; do :; done",
+                        "IFS= read -r _ || exit 0; ( (sleep 30 </dev/null >/dev/null 2>&1) & echo $! > '{0}.new' ); mv '{0}.new' '{0}'; while IFS= read -r _; do :; done",
                         wfile.display()
                     ),
                 ]);
@@ -5358,6 +5358,9 @@ done
 
                 // Spawn the worker AFTER `take_over` so `pre_snap` cannot already track it, then
                 // break the reattached ungrouped adapter by killing only its leader while its worker lives.
+                // The shell that starts the worker has gone by the time its pid is written, so it's
+                // nobody's child: macOS closes a dying leader's pipes before it hands its children to
+                // launchd, and a worker still the leader's when its output ends is found and killed.
                 ag.client.notify("spawn-worker", Value::Null).expect("notify reattached ungrouped adapter");
                 assert!(wait_until(Duration::from_secs(5), || {
                     std::fs::read_to_string(&wfile).ok().and_then(|s| s.trim().parse::<u32>().ok()).is_some_and(crate::procs::pid_alive)
