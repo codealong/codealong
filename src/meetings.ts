@@ -1,4 +1,4 @@
-// The meeting on offer, in words (src-tauri/src/meetings.rs): as one in your calendar is about
+// The meeting on offer, in words (src-tauri/crates/engine/src/meetings.rs): as one in your calendar is about
 // to start, the board says so (`Board.meeting`), and the windows ask whether to take its notes
 // (ui/Meeting.tsx). And where your calendar stands, as Settings says it.
 

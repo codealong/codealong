@@ -1,5 +1,5 @@
 // Todos: work you mean to hand an agent. The engine keeps them in todos.json
-// (src-tauri/src/todos.rs) and publishes them with the board. This file has the list's rules:
+// (src-tauri/crates/engine/src/todos.rs) and publishes them with the board. This file has the list's rules:
 // its sections (In progress, In review, Ready, Waiting, Done, Archived), search and the status filters, the worktrees and sessions each todo is linked
 // to and which of them is its primary session, the prompt a todo starts a session with, and the
 // copy of each change a window shows until the engine's board has it.

@@ -1,4 +1,4 @@
-// The meeting on offer (src/meetings.ts, src-tauri/src/meetings.rs): as one in your calendar is
+// The meeting on offer (src/meetings.ts, src-tauri/crates/engine/src/meetings.rs): as one in your calendar is
 // about to start, every window that has a place for it asks whether to take its notes. One
 // component, drawn as a card under the notch's pills or as one line (ahead of the floating bar's
 // pills, and in the main window beside its notices). Take notes starts a session for the

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Keeps plugin/skills/ and plugin/.claude-plugin/icon.png as real copies of skills/codealong/
 # and src-tauri/icons/icon.png, rather than symlinks (which Claude's plugin directory rejects).
-# A cargo test in src-tauri/src/skills.rs fails if any copy drifts or becomes a symlink.
+# A cargo test in src-tauri/crates/engine/src/skills.rs fails if any copy drifts or becomes a symlink.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

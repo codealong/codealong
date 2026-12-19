@@ -1,7 +1,7 @@
 // codealong-ear: hears for Codealong. It captures audio (the microphone, what the Mac plays, or
 // what some apps play), turns speech into text on this Mac with Apple's SpeechAnalyzer, and says
 // what it heard as JSON lines. Codealong's engine starts one for each thing it listens to
-// (src-tauri/src/ear.rs) and talks to it over stdin and stdout, as rpc.rs has every such child:
+// (src-tauri/crates/engine/src/ear.rs) and talks to it over stdin and stdout, as rpc.rs has every such child:
 //
 //   → {"id":1,"method":"start","params":{"locale":"en-US","sources":[{"name":"you","kind":"mic"}]}}
 //   ← {"id":1,"result":{"locale":"en-US"}}

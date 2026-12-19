@@ -1,6 +1,6 @@
 // Set up Codealong: a first run's wizard over the main window, and again from the app menu. Its
 // first three steps confirm what a first run found and wrote to config.toml
-// (src-tauri/src/setup.rs): the agent accounts to show, the folders to search for repos, the
+// (src-tauri/crates/engine/src/setup.rs): the agent accounts to show, the folders to search for repos, the
 // terminal and editor to open things in. The fourth offers session emblems, with Settings ›
 // General's own fields: an emoji Jev picks, with a box for its key when there's none, or a picture
 // drawn by an account you kept that can draw. The last offers to put Codealong in those accounts

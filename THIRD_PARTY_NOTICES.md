@@ -46,7 +46,7 @@ In `src/fonts/`, under the SIL Open Font License 1.1, whose text is beside them:
 
 ## Ghostty's terminal library
 
-Codealong's own terminals (`src-tauri/src/terminals.rs`) run on libghostty-vt, which the engine
+Codealong's own terminals (`src-tauri/crates/terminals/`) run on libghostty-vt, which the engine
 links, built from [Ghostty](https://github.com/ghostty-org/ghostty)'s source through the
 [libghostty-vt crate](https://github.com/Uzaaft/libghostty-rs) (MIT or Apache-2.0, listed with the
 other crates). Ghostty is Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors, under the

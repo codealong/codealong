@@ -1,6 +1,6 @@
 // The setup wizard's choices (ui/SetupDialog.tsx), as pure functions: what it starts ticked, what
 // each row says, and what config.toml gets once you're done. The engine's side, what it offers
-// and when it shows by itself, is src-tauri/src/setup.rs.
+// and when it shows by itself, is src-tauri/crates/engine/src/setup.rs.
 
 import type { AccountCfg, Config, EmblemsCfg, Profile, SetupAccount, SetupFolder, SetupView } from './types';
 import { draws } from './harness';

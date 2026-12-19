@@ -1,7 +1,7 @@
 // Schedules as the Schedules view says them (ui/SchedulesView.tsx, ui/SchedulePanel.tsx,
 // ui/ScheduleDialog.tsx): what a run came to, when one comes next, what a schedule does, which
 // schedule a session came from, and a new schedule's draft. What's due and what a run does are the
-// engine's (src-tauri/src/schedules/); these only say it.
+// engine's (src-tauri/crates/engine/src/schedules/); these only say it.
 
 import { resetsPhrase } from './format';
 import { groupRows, groupsOf, placeIn, type GroupBy, type Grouped, type Place, type ScheduleGroupBy } from './groups';

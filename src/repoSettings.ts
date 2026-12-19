@@ -1,5 +1,5 @@
 // Settings for one repo's pull requests: yours everywhere (`[reviews]`, `[pull_requests]`), then
-// what the repo's team sets for everyone in its `.codealong/config.toml` (src-tauri/src/teamfile.rs),
+// what the repo's team sets for everyone in its `.codealong/config.toml` (src-tauri/crates/engine/src/teamfile.rs),
 // then yours for that repo (`[repos."github.com/owner/name"]`). Mirrors config.rs `reviews_for`
 // and `pull_requests_for`, for Settings › Automation, which says where each value comes from, and
 // for the windows that say how a PR's review or nudge goes. What the team only suggests goes for
