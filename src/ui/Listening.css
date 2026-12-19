@@ -84,7 +84,8 @@
   flex: none;
   flex-direction: column;
   gap: var(--space-2);
-  margin: 0 var(--space-3) var(--space-2);
+  /* As wide as the message box under it, as the cards docked over the box are (SessionReply.css). */
+  margin: 0 var(--space-4) var(--space-2);
   padding-top: var(--space-3);
   overflow: hidden;
   border: 1px solid var(--line);

@@ -292,6 +292,11 @@ html.is-notch body {
 .ca-notch-card .ca-composer-field {
   background: var(--surface);
 }
+/* On the black a shadow has nothing to fall on; named as SessionReply.css names the one it takes
+   away, which comes later. */
+.ca-notch-card .ca-composer > .ca-composer-field {
+  box-shadow: none;
+}
 .ca-notch-card .ca-composer:last-child {
   padding-bottom: 14px;
 }

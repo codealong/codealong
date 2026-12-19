@@ -3,7 +3,9 @@
 // what, and for how long on a clock that goes on by the second; what's heard as captions, with
 // neither when nor who said it, the words still being said in a line of their own while the wave
 // stands up (`is-heard`), lying down again once they settle; a height that stays whatever comes in;
-// Notes, which shows the notes it keeps; and Stop, which asks the engine to stop its listening.
+// as wide as the message box under it, with the panel beside the list and expanded to the window,
+// the box raised off the conversation on a shadow as the card is; Notes, which shows the notes it
+// keeps; and Stop, which asks the engine to stop its listening.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/voice-strip-check.js
 (function () {
   // The made-up Mac's session that Security obligations, a bot, works in (fake-tauri.js `withBots`).
@@ -20,6 +22,13 @@
   var heard = function () { return strip().classList.contains('is-heard'); };
   var hearing = function (h) { window.__emit('hearing', Object.assign({ session: key }, h)); return wait(80); };
   var height = 0;
+  var field = function () { return q('.ca-sessinsp .ca-composer > .ca-composer-field'); };
+  // How far the card's sides are from the box's, in px: none, as the cards docked over it.
+  var offBox = function () {
+    var c = strip().getBoundingClientRect();
+    var f = field().getBoundingClientRect();
+    return Math.max(Math.abs(c.left - f.left), Math.abs(c.right - f.right));
+  };
 
   until(function () { return q('[id$="::' + key + '"]'); }, 20000, 'the bot’s row')
     .then(function (row) {
@@ -34,6 +43,8 @@
       check('what’s heard shows as captions, without when or who said it', captions().join(' / ') === 'Could Dana join us Thursday? / I’ll ask her today.' && !q('.ca-heard-who, .ca-heard-at', strip()), captions().join(' / '));
       check('with nothing being said, the wave lies low', !heard());
       check('its notes and Stop are on the wave', !!q('.ca-live-wave', strip()) && !!q('.ca-live-controls .ca-live-btn[aria-label="Notes"]', strip()) && !!q('.ca-live-controls .ca-live-btn.is-stop', strip()));
+      check('it’s as wide as the message box under it', offBox() < 1, offBox() + 'px off');
+      check('which stands on a shadow, as the card does', getComputedStyle(field()).boxShadow !== 'none' && getComputedStyle(field()).boxShadow === getComputedStyle(strip()).boxShadow, getComputedStyle(field()).boxShadow);
       height = strip().getBoundingClientRect().height;
       var was = text('.ca-live-clock');
       return until(function () { return text('.ca-live-clock') !== was; }, 2500, 'the strip’s clock to tick within two seconds');
@@ -60,6 +71,14 @@
       var lastLine = lines[lines.length - 1].getBoundingClientRect();
       check('many lines later, the latest is at the bottom of its window and the older go up out of it', Math.abs(lastLine.bottom - w.bottom) < 2 && lines[0].getBoundingClientRect().bottom < w.top, lastLine.bottom + ' vs ' + w.bottom);
       check('and the strip is as tall as it was', Math.abs(strip().getBoundingClientRect().height - height) < 1, strip().getBoundingClientRect().height + ' vs ' + height);
+      q('.ca-sessinsp-head button[aria-label="Expand to the window"]').click();
+      return until(function () { return q('.ca-win-body.is-panel-max') && strip(); }, 3000, 'the panel expanded to the window');
+    })
+    .then(function () {
+      var c = strip().getBoundingClientRect();
+      var head = q('.ca-live-head', strip()).getBoundingClientRect();
+      check('expanded to the window, it keeps to the box’s column, its insides as they were', offBox() < 1 && head.left - c.left < 20, offBox() + 'px off, head ' + (head.left - c.left) + 'px in');
+      q('.ca-sessinsp-head button[aria-label="Show the list"]').click();
       q('.ca-live-btn[aria-label="Notes"]', strip()).click();
       return until(function () { return q('.ca-live-notes', strip()); }, 2000, 'its notes');
     })

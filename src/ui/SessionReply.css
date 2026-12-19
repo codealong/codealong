@@ -64,6 +64,12 @@
 .ca-composer-field:focus-within {
   border-color: var(--line-strong);
 }
+/* At a panel's foot (a session's, a new session's, a PR's review), the box is a card raised off
+   the conversation over it, as a listening's card over it is (Listening.css). In a todo or a
+   dialog it lies flat, with what's around it. */
+.ca-composer > .ca-composer-field {
+  box-shadow: var(--shadow-card);
+}
 .ca-composer-field > .ca-imgstrip,
 .ca-composer-field > .ca-composer-text {
   grid-column: 1 / -1;
