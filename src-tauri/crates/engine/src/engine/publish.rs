@@ -379,12 +379,11 @@ impl Engine {
         let hash = board_hash(&mut board);
         let hashed = t.elapsed() - composed;
         let asked_by = std::mem::take(&mut self.asked_by);
+        let done_after_changed = self.published.read().map(|p| *p.done_after != self.seen.done_after).unwrap_or(true);
+        let next_done_after = done_after_changed.then(|| Arc::new(self.seen.done_after.clone()));
         if hash == self.last_hash {
-            if let Some(next_archived) = next_archived {
-                match self.published.write() {
-                    Ok(mut slot) => slot.archived = next_archived,
-                    Err(poisoned) => poisoned.into_inner().archived = next_archived,
-                }
+            if next_archived.is_some() || next_done_after.is_some() {
+                self.swap_published(None, next_archived, next_done_after);
             }
             if perf::enabled() {
                 let by = if asked_by.is_empty() { "something unnamed".to_string() } else { asked_by.into_iter().collect::<Vec<_>>().join(", ") };
@@ -402,26 +401,12 @@ impl Engine {
         let signed_in_now = self.published.read().map(|prev| newly_signed_in(&prev.board.usage, &board.usage)).unwrap_or_default();
         // The board `get_board` reads is this one before any window hears of it: a window that
         // reads the board as this push comes gets this board or a later one, never the one
-        // before it, which nothing would correct while the board stays the same. Swap both `board`
-        // and `archived` atomically under one write lock and release it before invoking `emit` so
-        // concurrent readers never see a session missing from both during archive/unarchive and
-        // slow listeners/peers never hold a lock on the slot.
+        // before it, which nothing would correct while the board stays the same. Swap `board`,
+        // `archived`, and `done_after` atomically under one write lock and release it before
+        // invoking `emit` so concurrent readers never see torn state and slow listeners/peers
+        // never hold a lock on the slot.
         let board = Arc::new(board);
-        match self.published.write() {
-            Ok(mut slot) => {
-                slot.board = Arc::clone(&board);
-                if let Some(next_archived) = next_archived {
-                    slot.archived = next_archived;
-                }
-            }
-            Err(poisoned) => {
-                let slot = &mut *poisoned.into_inner();
-                slot.board = Arc::clone(&board);
-                if let Some(next_archived) = next_archived {
-                    slot.archived = next_archived;
-                }
-            }
-        }
+        self.swap_published(Some(Arc::clone(&board)), next_archived, next_done_after);
         {
             let t = Instant::now();
             (self.emit)(&board);

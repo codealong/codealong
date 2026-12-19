@@ -5,6 +5,7 @@ import { act, engine, settle } from '../testing/dom';
 import * as fx from '../testing/fixtures';
 import { sessionActions } from '../menus';
 import { SessionPanel, type SessionPanelProps } from './SessionPanel';
+import { Reply, SideReply } from './SessionReply';
 import { usePrLinks } from './PrLink';
 import type { Lane, Session } from '../types';
 
@@ -190,5 +191,59 @@ describe('Done after turn workflow', () => {
     el = renderSession(kept);
     await settle();
     expect(el.querySelector('.ca-doneafterkept')?.textContent).toBe('Not marked done: Its reply left you a next step');
+  });
+
+  it('refuses /done <prompt> in a side conversation or while waiting on a call, keeping the draft', async () => {
+    setupEngine();
+    engine.answer('side_windows', () => []);
+    engine.answer('session_pending', () => ({ id: 'p1', label: 'Run `git push`', input: 'git push', cannot: null }));
+    const s = fx.session({ key: 'claude:claude:d7', status: 'needs', need: 'approval', excerpt: 'Allow Bash', live: true });
+    const onNext = vi.fn();
+
+    // Side conversation: `/done <text>` refuses, keeps draft, and never sends to or arms the original session.
+    let el = document.body.appendChild(document.createElement('div'));
+    let root = createRoot(el);
+    act(() => root.render(<SideReply session={s} terminal="Ghostty" inWindow={{ about: s.title, show: () => {}, putBack: () => {}, close: () => {} }} />));
+    cleanup = () => {
+      act(() => root.unmount());
+      el.remove();
+    };
+    await settle();
+    let box = typeInBox(el, '/done Merge the PR');
+    act(() => {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(box.value).toBe('/done Merge the PR');
+    expect(el.querySelector('.ca-composer-note.is-error')?.textContent).toContain('side conversation');
+    expect(engine.calls.filter((c) => c.cmd === 'send_to_session' || c.cmd === 'set_session_done_after')).toHaveLength(0);
+    cleanup();
+
+    // Waiting on approval: `/done <text>` refuses, keeps draft, never declines (`session_answer`) or advances.
+    el = document.body.appendChild(document.createElement('div'));
+    root = createRoot(el);
+    act(() => root.render(<Reply session={s} terminal="Ghostty" onOpen={() => {}} onNext={onNext} />));
+    cleanup = () => {
+      act(() => root.unmount());
+      el.remove();
+    };
+    await settle();
+    box = typeInBox(el, '/done Use main instead');
+    act(() => {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(box.value).toBe('/done Use main instead');
+    expect(el.querySelector('.ca-composer-note.is-error')?.textContent).toContain('waiting on');
+    expect(engine.calls.filter((c) => c.cmd === 'session_answer' || c.cmd === 'send_to_session' || c.cmd === 'set_session_done_after')).toHaveLength(0);
+    expect(onNext).not.toHaveBeenCalled();
+
+    // Bare `/done` while waiting on a mid-turn approval still arms Done after this turn.
+    box = typeInBox(el, '/done');
+    act(() => {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(engine.calls.find((c) => c.cmd === 'set_session_done_after')?.args).toEqual({ key: s.key, armed: true });
   });
 });

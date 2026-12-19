@@ -151,9 +151,8 @@ pub(super) fn done_after(engine: &Handle, c: &Call) -> Result<Value, String> {
             at: crate::util::now_ms(),
             archive: true,
             by_user: true,
-            for_sent: false,
             prompt_at: s.last_prompt_at,
-            sent_prompt_at: None,
+            ..Default::default()
         }),
     );
     Ok(Value::String("Marks done once this turn finishes without follow-up.".into()))
@@ -177,9 +176,8 @@ pub(super) fn done_for_agent(engine: &Handle, c: &Call, by: Option<&str>, key: &
                     at: crate::util::now_ms(),
                     archive,
                     by_user: false,
-                    for_sent: false,
                     prompt_at: s.last_prompt_at,
-                    sent_prompt_at: None,
+                    ..Default::default()
                 }),
             );
             let message = if archive {

@@ -90,7 +90,8 @@ impl Engine {
     }
 
     /// Latches `sent_prompt_at` for `for_sent` `done_after` entries once the sent prompt lands in
-    /// the harness record, and drops stale `done_after_kept` notes once a session has moved on.
+    /// the harness record, tracks mid-turn prompt waits so answering them keeps the session armed,
+    /// and drops stale `done_after_kept` notes once a session has moved on.
     pub(super) fn reconcile_done_after(&mut self, board: &Board) {
         if self.seen.done_after.is_empty() && self.seen.done_after_kept.is_empty() {
             return;
@@ -109,6 +110,20 @@ impl Engine {
         for (k, prompt_at) in to_latch {
             changed |= self.seen.latch_done_after_prompt(&k, prompt_at);
         }
+        let prompt_waits: Vec<(String, bool, i64)> = self
+            .seen
+            .done_after
+            .keys()
+            .filter_map(|k| {
+                let (_, s) = board.session(k)?;
+                let waits = s.waits_at_a_prompt();
+                let resumed = s.input_at.unwrap_or(0).max(s.status_since.unwrap_or(0)).max(s.turn_ended.map_or(0, |t| t + 1));
+                Some((k.clone(), waits, resumed))
+            })
+            .collect();
+        for (k, waits, resumed) in prompt_waits {
+            changed |= self.seen.note_done_after_prompt_wait(&k, waits, resumed);
+        }
         let stale_kept: Vec<String> = self
             .seen
             .done_after_kept
@@ -124,6 +139,34 @@ impl Engine {
         }
         if changed {
             self.save_state();
+        }
+    }
+
+    /// Atomically installs any updated `board`, `archived`, and `done_after` into `self.published`.
+    pub(super) fn swap_published(
+        &self,
+        board: Option<Arc<Board>>,
+        archived: Option<Arc<crate::archived::ArchivedIndex>>,
+        done_after: Option<Arc<HashMap<String, crate::state::DoneAfterEntry>>>,
+    ) {
+        let mut slot = self.published.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(board) = board {
+            slot.board = board;
+        }
+        if let Some(archived) = archived {
+            slot.archived = archived;
+        }
+        if let Some(done_after) = done_after {
+            slot.done_after = done_after;
+        }
+    }
+
+    /// Mirrors `self.seen.done_after` into `self.published` when it differs, so readers on or off
+    /// the engine thread always see the current armed map without sending a message to the engine.
+    pub(super) fn sync_published_done_after(&self) {
+        let same = self.published.read().map(|p| *p.done_after == self.seen.done_after).unwrap_or(false);
+        if !same {
+            self.swap_published(None, None, Some(Arc::new(self.seen.done_after.clone())));
         }
     }
 
@@ -213,6 +256,7 @@ impl Engine {
                 }
             }
         }
+        self.sync_published_done_after();
     }
 
     pub(super) fn save_state(&mut self) {

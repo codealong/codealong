@@ -192,13 +192,12 @@ pub enum Msg {
     /// (placemove.rs). The reply is the time of the board that shows it.
     MoveWhenFree(String, Option<crate::start::Place>, Sender<i64>),
     /// Arms or disarms marking a session done once its current turn finishes without follow-up
-    /// work (agentdone.rs). The reply is the time of the board that shows it.
-    SetDoneAfter(String, Option<crate::state::DoneAfterEntry>, Sender<i64>),
+    /// work (agentdone.rs). When `reply` is `Some`, sends the time of the board that shows it;
+    /// `None` is fire-and-forget for callers running inside `emit` on the engine thread.
+    SetDoneAfter(String, Option<crate::state::DoneAfterEntry>, Option<Sender<i64>>),
     /// Disarms `done_after` and records why a session stayed open for follow-up, or clears that
     /// note with none (agentdone.rs).
     SetDoneAfterKept(String, Option<crate::model::DoneAfterKept>),
-    /// Snapshot of persisted `done_after` entries (`SeenState::done_after`) for the automation.
-    DoneAfterEntries(Sender<HashMap<String, crate::state::DoneAfterEntry>>),
     Pin(Vec<String>, bool, Sender<i64>),
     /// Helpers made sessions of your own. The reply is the time of the board that shows it,
     /// published at once.
@@ -421,6 +420,7 @@ pub fn start(emit: impl Fn(&Arc<Board>) + Send + 'static) -> Handle {
     let published = Arc::new(RwLock::new(Published {
         board: Arc::new(starting_board()),
         archived: Arc::default(),
+        done_after: Arc::default(),
     }));
     let terminal_use = crate::stale::lists_tabs().then(|| Arc::new(Mutex::new(crate::stale::Uses::load())));
     let handle = Handle {
@@ -516,6 +516,7 @@ use watch::is_noise;
 pub(super) struct Published {
     pub board: Arc<Board>,
     pub archived: Arc<crate::archived::ArchivedIndex>,
+    pub done_after: Arc<HashMap<String, crate::state::DoneAfterEntry>>,
 }
 
 struct Engine {
@@ -1444,9 +1445,6 @@ impl Engine {
                 Ok(Msg::MoveWhenFree(key, place, reply)) => self.on_move_when_free(&key, place, reply),
                 Ok(Msg::SetDoneAfter(key, entry, reply)) => self.on_set_done_after(&key, entry, reply),
                 Ok(Msg::SetDoneAfterKept(key, kept)) => self.on_set_done_after_kept(&key, kept),
-                Ok(Msg::DoneAfterEntries(reply)) => {
-                    let _ = reply.send(self.seen.done_after.clone());
-                }
                 Ok(Msg::Pin(keys, pinned, reply)) => {
                     let keys: Vec<String> = self.published.read().map(|p| board::pinnable(&p.board.lanes, &keys, pinned).into_iter().cloned().collect()).unwrap_or_default();
                     let mut changed = false;

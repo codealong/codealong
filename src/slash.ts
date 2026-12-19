@@ -93,3 +93,14 @@ export function slashMatches(text: string, s: Session, aside = false): SlashComm
 export function commandWords(c: SlashCommand, aside: boolean): { args: string; about: string } {
   return aside && c.aside ? c.aside : { args: c.args, about: c.about };
 }
+
+/** Why `/done` cannot run from the reply box in this state, or null when allowed: `/done` never
+ *  runs in a side conversation or on ineligible sessions, and `/done <prompt>` requires the
+ *  session not to be waiting on a call/question (matching ⌥⌘⏎); bare `/done` while waiting arms
+ *  or disarms Done after this turn. */
+export function doneCommandRefused(s: Pick<Session, 'archived' | 'bot' | 'orchestrator'>, { aside, waiting, hasPrompt }: { aside: boolean; waiting: boolean; hasPrompt: boolean }): string | null {
+  if (aside) return '/done works in the session’s box, not in a side conversation.';
+  if (s.archived || s.bot?.current || s.orchestrator) return '/done isn’t available for this session.';
+  if (waiting && hasPrompt) return 'Answer what it’s waiting on first, or use bare /done to arm Done after this turn.';
+  return null;
+}

@@ -582,12 +582,15 @@ impl Engine {
 
     /// Arms or disarms marking `key` done once its current turn finishes without follow-up
     /// (`Msg::SetDoneAfter`, agentdone.rs): persisted and shown at once.
-    pub(super) fn on_set_done_after(&mut self, key: &str, entry: Option<crate::state::DoneAfterEntry>, reply: std::sync::mpsc::Sender<i64>) {
+    pub(super) fn on_set_done_after(&mut self, key: &str, entry: Option<crate::state::DoneAfterEntry>, reply: Option<std::sync::mpsc::Sender<i64>>) {
         if self.seen.set_done_after(key, entry) {
             self.save_state();
+            self.sync_published_done_after();
             self.publish_for("done after");
         }
-        let _ = reply.send(self.published_at());
+        if let Some(reply) = reply {
+            let _ = reply.send(self.published_at());
+        }
     }
 
     /// Disarms `done_after` on `key` and records why it stayed open for follow-up, or clears that
@@ -595,6 +598,7 @@ impl Engine {
     pub(super) fn on_set_done_after_kept(&mut self, key: &str, kept: Option<crate::model::DoneAfterKept>) {
         if self.seen.set_done_after_kept(key, kept) {
             self.save_state();
+            self.sync_published_done_after();
             self.publish_for("done after kept");
         }
     }

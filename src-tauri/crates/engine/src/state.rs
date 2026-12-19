@@ -217,7 +217,7 @@ fn is_zero_i64(v: &i64) -> bool {
 
 /// Persisted state for a session armed to be marked done once its current turn finishes without
 /// follow-up work (agentdone.rs).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DoneAfterEntry {
     /// When it was armed (ms since epoch).
@@ -241,6 +241,15 @@ pub struct DoneAfterEntry {
     /// timestamp so a *later* prompt typed in a terminal counts as moved-on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sent_prompt_at: Option<i64>,
+    /// True while the engine observes the armed session waiting at a mid-turn prompt (tool
+    /// approval, `AskUserQuestion`, plan, Codex `asked_aside`) so answering it advances
+    /// `resumed_at` instead of looking like a post-turn external message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub at_prompt: bool,
+    /// Floor advanced when the user answers a mid-turn prompt the armed session was waiting on,
+    /// so `turn_ended` from before the answer (Codex `asked_aside`) doesn't fire or disarm it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed_at: Option<i64>,
 }
 
 impl DoneAfterEntry {
@@ -480,6 +489,28 @@ impl SeenState {
         let Some(entry) = self.done_after.get_mut(key) else { return false };
         if entry.for_sent && entry.sent_prompt_at.is_none() && prompt_at > entry.prompt_at {
             entry.sent_prompt_at = Some(prompt_at);
+            return true;
+        }
+        false
+    }
+
+    /// Tracks transitions into and out of mid-turn prompts (`Session::waits_at_a_prompt`) so
+    /// answering a prompt (including Codex `asked_aside` where `input_at` advances without moving
+    /// `last_prompt_at`) keeps the session armed for its resumed turn. True when changed.
+    pub fn note_done_after_prompt_wait(&mut self, key: &str, waits: bool, resumed_at: i64) -> bool {
+        let Some(entry) = self.done_after.get_mut(key) else { return false };
+        if waits {
+            if !entry.at_prompt {
+                entry.at_prompt = true;
+                return true;
+            }
+            return false;
+        }
+        if entry.at_prompt {
+            entry.at_prompt = false;
+            if resumed_at > entry.resumed_at.unwrap_or(0) {
+                entry.resumed_at = Some(resumed_at);
+            }
             return true;
         }
         false
@@ -1569,7 +1600,7 @@ mod tests {
     #[test]
     fn done_after_state_arms_latches_keeps_transfers_and_clears() {
         let mut s = SeenState::default();
-        let entry = DoneAfterEntry { at: 1_000, archive: true, by_user: true, for_sent: true, prompt_at: 500, sent_prompt_at: None };
+        let entry = DoneAfterEntry { at: 1_000, archive: true, by_user: true, for_sent: true, prompt_at: 500, ..Default::default() };
         assert!(s.set_done_after("a", Some(entry.clone())));
         assert!(!s.set_done_after("a", Some(entry)));
         assert_eq!(s.done_after_of("a").unwrap().wire(), DoneAfter { at: 1_000, archive: true, by_user: true });
@@ -1585,7 +1616,7 @@ mod tests {
         s.mark("a", 2_500);
         assert!(s.done_after_kept_of("a").is_none());
         // Handover transfers armed state to the copy; archiving clears it.
-        assert!(s.set_done_after("a", Some(DoneAfterEntry { at: 3_000, archive: true, by_user: true, for_sent: false, prompt_at: 0, sent_prompt_at: None })));
+        assert!(s.set_done_after("a", Some(DoneAfterEntry { at: 3_000, archive: true, by_user: true, ..Default::default() })));
         assert!(s.hand_over("a", "b", false, 3_100));
         assert!(s.done_after_of("a").is_none() && s.done_after_of("b").is_some());
         s.set_archived("b", true, 3_200, false);
