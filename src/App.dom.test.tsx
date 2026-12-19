@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
-import { act, engine, settle } from './testing/dom';
+import { act, engine, press, settle } from './testing/dom';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
@@ -67,7 +67,7 @@ function stubEngine(board: ReturnType<typeof makeBoard>): CommandName[] {
 }
 
 /** Opens the main window on the page, runs `check` once the board shows, and closes it. */
-async function withApp(check: (container: HTMLElement) => void): Promise<void> {
+async function withApp(check: (container: HTMLElement) => void | Promise<void>): Promise<void> {
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -78,7 +78,7 @@ async function withApp(check: (container: HTMLElement) => void): Promise<void> {
     });
     await settle();
     await settle();
-    check(container);
+    await check(container);
     expect(errorSpy).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
@@ -200,6 +200,64 @@ describe('a bot’s helper the panel shows', () => {
       const read = engine.sent('session_page').map((a) => a.key);
       expect(read).toContain(helper.key);
       expect(read).not.toContain(other.key);
+    });
+  });
+});
+
+describe('the sidebar, with a session’s panel taking the whole window', () => {
+  // Asked 2026-12-18: expanded (⇧⌘F), the panel hides the sidebar, and the sidebar's button and
+  // ⌃⌘S only folded and unfolded it out of sight, so neither did anything you could see.
+  const now = Date.now();
+  const session = makeSession({ key: 'claude:claude:osprey-1', id: 'osprey-1', title: 'Tidy the parser', status: 'unread', live: true, lastActivity: now - 10_000, statusSince: now - 10_000 });
+  const board = makeBoard({
+    generatedAt: now,
+    rev: 1,
+    loading: false,
+    lanes: [makeLane({ id: '/r/osprey', path: '/r/osprey', project: 'Osprey', repo: 'osprey', callsign: 'osprey', sessions: [session] })],
+    projects: [{ name: 'Osprey', lanes: 1, repos: [{ name: 'osprey', lanes: 1, folder: false }] }],
+  });
+  const body = (c: HTMLElement) => c.querySelector('.ca-win-body')!.classList;
+  const button = (c: HTMLElement) => c.querySelector<HTMLButtonElement>('.ca-sidetoggle')!;
+  const expanded = () => {
+    window.localStorage.setItem('codealong.view', 'sessions');
+    window.localStorage.setItem('codealong.sessionPanelMax', '1');
+    // Folded to its rail before the panel took the window: back, it shows the sidebar itself.
+    window.localStorage.setItem('codealong.sidebarCollapsed', '1');
+    stubEngine(board);
+  };
+
+  it('comes back, open, from its button', async () => {
+    expanded();
+    await withApp(async (c) => {
+      expect(body(c).contains('is-panel-max')).toBe(true);
+      expect(button(c).getAttribute('aria-label')).toBe('Show sidebar');
+      await act(async () => button(c).click());
+      expect(body(c).contains('is-panel-max')).toBe(false);
+      expect(body(c).contains('is-railed')).toBe(false);
+      expect(button(c).getAttribute('aria-label')).toBe('Hide sidebar');
+    });
+  });
+
+  it('comes back, open, from ⌃⌘S', async () => {
+    expanded();
+    await withApp(async (c) => {
+      await act(async () => {
+        press('Ctrl+Cmd+S');
+      });
+      expect(body(c).contains('is-panel-max')).toBe(false);
+      expect(body(c).contains('is-railed')).toBe(false);
+    });
+  });
+
+  it('folds to its rail and back as before, with the panel beside the list', async () => {
+    window.localStorage.setItem('codealong.view', 'sessions');
+    stubEngine(board);
+    await withApp(async (c) => {
+      expect(body(c).contains('is-railed')).toBe(true);
+      await act(async () => button(c).click());
+      expect(body(c).contains('is-railed')).toBe(false);
+      await act(async () => button(c).click());
+      expect(body(c).contains('is-railed')).toBe(true);
     });
   });
 });

@@ -733,6 +733,16 @@ export function App() {
   });
   reveal.current = withDashboards((r) => mainReveal.current(r), dashView.show);
 
+  // The Board view with no board to show: nothing can be selected, so it has no panel.
+  const boardless = ((view === 'kanban' || view === 'canvas') && !shownBoard) || view === 'dashboards' || view === 'team';
+  const boardHidden = (view === 'kanban' || view === 'canvas') && prefs.boardPanelHidden;
+  // Which panel is on the right, for its width: the view's own, or on the canvas the selected card's.
+  const panelKind = panelKindOf(view, { boardless, boardPanelHidden: prefs.boardPanelHidden, scheduleSession: !!schedView.scheduleSessionShown, canvasKind: canvasPanelKind(canvasPick), selectedKind: picks.sessions.rows.length > 0 ? 'agent' : selected?.kind });
+  const panelWidth = { pr: prefs.prPanelWidth, todo: prefs.todoPanelWidth, session: prefs.sessionPanelWidth, schedule: prefs.schedulePanelWidth, lane: prefs.inspectorWidth };
+  const setPanelWidth = { pr: prefs.setPrPanelWidth, todo: prefs.setTodoPanelWidth, session: prefs.setSessionPanelWidth, schedule: prefs.setSchedulePanelWidth, lane: prefs.setInspectorWidth };
+  // The panel takes the whole window: one session's in Sessions, one PR's in PRs (⇧⌘F).
+  const maxed = panelMaxed(view, panelKind, { panelMax: prefs.panelMax, prPanelMax: prefs.prPanelMax, pickedSessions: picks.sessions.rows.length, pickedPrs: picks.prs.rows.length, selectedKind: selected?.kind });
+
   useMainKeys({
     view,
     views,
@@ -769,7 +779,7 @@ export function App() {
     openSettings,
     runQueue: queue.run,
     stepView,
-    toggleSidebar: prefs.toggleSidebar,
+    toggleSidebar: prefs.sidebarToggle(maxed),
     pickProject,
     startForTodos: todoView.startForTodos,
     startForTodo: todoView.startForTodo,
@@ -815,16 +825,6 @@ export function App() {
   const prGroupActs = viewGroupActs(groupsHas, 'prs', false, prefs.prGroup, lists.groupedPrs, groupPrefs, toggleIn(setOpenPrGroups));
   const todoGroupActs = viewGroupActs(groupsHas, 'todo', false, prefs.todoGroup, lists.groupedTodos, groupPrefs, toggleIn(setOpenTodoGroups));
   const scheduleGroupActs = viewGroupActs(groupsHas, 'schedules', false, prefs.scheduleGroup, schedView.scheduleListed.grouped, groupPrefs, toggleIn(setOpenScheduleGroups));
-
-  // The Board view with no board to show: nothing can be selected, so it has no panel.
-  const boardless = ((view === 'kanban' || view === 'canvas') && !shownBoard) || view === 'dashboards' || view === 'team';
-  const boardHidden = (view === 'kanban' || view === 'canvas') && prefs.boardPanelHidden;
-  // Which panel is on the right, for its width: the view's own, or on the canvas the selected card's.
-  const panelKind = panelKindOf(view, { boardless, boardPanelHidden: prefs.boardPanelHidden, scheduleSession: !!schedView.scheduleSessionShown, canvasKind: canvasPanelKind(canvasPick), selectedKind: picks.sessions.rows.length > 0 ? 'agent' : selected?.kind });
-  const panelWidth = { pr: prefs.prPanelWidth, todo: prefs.todoPanelWidth, session: prefs.sessionPanelWidth, schedule: prefs.schedulePanelWidth, lane: prefs.inspectorWidth };
-  const setPanelWidth = { pr: prefs.setPrPanelWidth, todo: prefs.setTodoPanelWidth, session: prefs.setSessionPanelWidth, schedule: prefs.setSchedulePanelWidth, lane: prefs.setInspectorWidth };
-  // The panel takes the whole window: one session's in Sessions, one PR's in PRs (⇧⌘F).
-  const maxed = panelMaxed(view, panelKind, { panelMax: prefs.panelMax, prPanelMax: prefs.prPanelMax, pickedSessions: picks.sessions.rows.length, pickedPrs: picks.prs.rows.length, selectedKind: selected?.kind });
 
   const sidebar = useMainSidebar({
     prefs,
@@ -896,8 +896,8 @@ export function App() {
       <MainBar
         board={board}
         now={now}
-        sideCollapsed={prefs.sideCollapsed}
-        onToggleSidebar={prefs.toggleSidebar}
+        sideCollapsed={prefs.sideCollapsed || maxed}
+        onToggleSidebar={prefs.sidebarToggle(maxed)}
         history={sessionHistory}
         historyTitle={historyTitle}
         onTravel={(dir) => travel.current(dir, false)}

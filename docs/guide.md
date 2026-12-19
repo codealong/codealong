@@ -1644,7 +1644,8 @@ session's box, and that session comes round again: the strip over the one you we
 rather than a toast over the box you're typing in. The window's toasts are a line in the usage bar
 at the window's foot, over neither the list nor the panel. ⇧⌘F (or the button beside the check) expands the panel to the
 whole window, the list and sidebar out of the way while you work through them, and stays so until
-you press it again; Escape in the box then leaves the keys with the window.
+you press it again or show the sidebar (⌃⌘S, or its button beside the traffic lights); Escape in
+the box then leaves the keys with the window.
 
 The picture-in-picture button beside it **pops the session out** into a window of its own beside
 Codealong's, or over the panel's side of it when there's no room beside it, with the keyboard in
@@ -3311,7 +3312,9 @@ come back to it; right-click a saved view to update or delete it (they're kept p
 config.toml), with the agents, repos and labels picked. It starts folded to a rail of the views and
 devices, whose filter button opens it and carries a badge while a filter narrows the view (the
 strip over the list shows each of them as a chip, too); ⌃⌘S, or
-the button beside the traffic lights, opens and folds it, and it stays as you left it. In full
+the button beside the traffic lights, opens and folds it, and it stays as you left it. While a
+panel takes the whole window (⇧⌘F), which hides the sidebar, either gives the list its place back
+with the sidebar open. In full
 screen, where macOS hides the traffic lights, that button takes their corner, over the rail. Its foot
 has Settings, Analytics, a button that opens Codealong's repo on GitHub and the theme switch;
 folded, the rail keeps the first three.
