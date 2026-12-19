@@ -238,9 +238,13 @@ describe('the sidebar, with a session’s panel taking the whole window', () => 
     });
   });
 
-  it('comes back, open, from ⌃⌘S', async () => {
+  it('comes back, open, from ⌃⌘S pressed in the session’s box', async () => {
     expanded();
     await withApp(async (c) => {
+      // Where the keyboard usually is with the panel taking the window.
+      const box = c.querySelector<HTMLTextAreaElement>('.ca-sessinsp textarea')!;
+      act(() => box.focus());
+      expect(document.activeElement).toBe(box);
       await act(async () => {
         press('Ctrl+Cmd+S');
       });
