@@ -5,8 +5,8 @@
 // Todo and Kanban through the todos they list that wait on you, due ones and then ready ones
 // (barfeed.rs `todo_queue`, the notch's too), each by queue.ts's rules (useWaitingQueue.ts). Once a
 // view's run out, Next offers the next kind in your order (`[queue] order`) that waits in another
-// view (`elsewhereOffer`): "Nothing else waits in PRs · next: 2 sessions in Sessions". The canvas
-// and Schedules have no order to go through, and their Next stays dimmed, saying so (`NOWHERE`).
+// view (`elsewhereOffer`): "Nothing else waits in PRs · next: 2 sessions in Sessions". The canvas,
+// the map and Schedules have no order to go through, and their Next stays dimmed, saying so (`NOWHERE`).
 
 import type { ListRow } from './boardLists';
 import { reviewRows, type ReviewRow } from './quick';
@@ -17,9 +17,11 @@ import type { BarTodo, Board, PrItem, TodoQueue } from './types';
 /** A view the main window can go through with Next. */
 export type QueueView = 'sessions' | 'prs' | 'todo' | 'kanban';
 
-/** What a view whose Next goes nowhere says of it. */
+/** What a view whose Next goes nowhere says of it, as the window says the view (mainViews.ts
+ *  `saidView`). */
 export const NOWHERE: Record<string, string> = {
   canvas: 'The canvas has no order to go through: Next is in Sessions, PRs and Todo',
+  map: 'The map has no order to go through: Next is in Sessions, PRs and Todo',
   schedules: 'Schedules don’t wait on you: Next is in Sessions, PRs and Todo',
 };
 
