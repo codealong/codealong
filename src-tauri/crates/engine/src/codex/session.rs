@@ -13,7 +13,7 @@ const CODEX_STALE_MS: i64 = 15 * 60 * 1000;
 
 /// What a Codex thread runs in background terminals, for its list (`Session::tasks`): the
 /// commands its rollout says still run, while a Codex process has the thread loaded (`held`) and
-/// they started since it took the thread up as far as that's known (`since`, codex/mod.rs
+/// they started since it took the thread up as far as that's known (`since`, codex/reader.rs
 /// `terminals_since`), then those that ended in the last few minutes (`TASK_ENDED_SHOWN_MS`),
 /// oldest first in each. Terminals go with the process that ran them, which may write no end for
 /// them as it goes: one nothing holds runs none, and one another process took up runs none of the
