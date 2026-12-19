@@ -115,12 +115,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
         None
     }
 
-    /// Its background jobs, where it runs them in a service of its own that keeps their records
-    /// (`BackgroundJobs`).
-    fn background_jobs(&self) -> Option<&dyn BackgroundJobs> {
-        None
-    }
-
     /// What the session said and did after `after`.
     fn conversation_after(&self, _ctx: &Ctx, _session: &Session, _after: u64) -> Result<Page> {
         bail!("Codealong can't read {} conversations yet.", self.harness().word())
@@ -290,13 +284,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
     /// session by its ID (acp.rs).
     fn resumes_in(&self, _place: crate::start::Place) -> bool {
         false
-    }
-
-    /// Goes on with a session that isn't running under the harness's background service, in
-    /// `cwd`, as `ask` says (`resumes_in(Background)` where `runs_in_background`). Returns the
-    /// key it goes on under, when the service has said: a copy's, where it copied the session.
-    fn resume_in_background(&self, _ctx: &Ctx, _session: &Session, _cwd: &Path, _ask: &StartAsk) -> Result<Option<String>> {
-        bail!("{} can't go on with a session in the background.", self.harness().word())
     }
 
     /// The way its app goes on with a session that isn't running (`resumes_in` its app): the app
@@ -1136,19 +1123,8 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
     /// Whether it has a background service of its own that runs a session with no terminal
     /// (`background_command`, `start_in_background`). Background starts a harness without one
     /// in its terminal, opened behind your windows (start.rs).
-    fn runs_in_background(&self) -> bool {
-        false
-    }
-
-    /// The command the login shell runs to start a session with no window (`Place::Background`
-    /// where `runs_in_background`), everything in it quoted for the shell.
-    fn background_command(&self, account: &AccountCfg, _ask: &StartAsk) -> String {
-        account.command().to_string()
-    }
-
-    /// Runs `background_command`'s command in `cwd` and says what started.
-    fn start_in_background(&self, _account: &AccountCfg, _cwd: &Path, _command: &str) -> Result<Started> {
-        bail!("{} can't start a session in the background.", self.harness().word())
+    fn background(&self) -> Option<&dyn Background> {
+        None
     }
 
     /// The link its app opens for a new session in `folder` with the prompt filled in
@@ -1310,19 +1286,6 @@ pub trait Copies: Sync {
     fn before_copy(&self, ctx: &Ctx, session: &Session, mark: &str) -> Option<u64>;
 }
 
-/// The background jobs a harness runs in a service of its own (Claude Code's `claude --bg`), which
-/// keeps a record of each after it ends: what drops them (`Adapter::background_jobs`). Their
-/// conversations stay.
-pub trait BackgroundJobs: Sync {
-    /// The commands that drop the records of the jobs that held the worktree at `path`, to run once
-    /// it's gone (cleanup.rs).
-    fn forget_worktree(&self, ctx: &Ctx, path: &Path) -> Vec<crate::cleanup::AccountCommand>;
-
-    /// The account's jobs that aren't at work, by their records, each with the command that drops
-    /// its own (job_sweep.rs).
-    fn finished_jobs(&self, ctx: &Ctx) -> Vec<crate::job_sweep::Finished>;
-}
-
 /// Each harness's folder of chats, with its lane's name (`Adapter::chats`).
 pub fn chat_roots() -> Vec<(PathBuf, &'static str)> {
     ADAPTERS.iter().filter_map(|a| a.chats()).collect()
@@ -1444,6 +1407,8 @@ mod archiving;
 pub use archiving::Archiving;
 mod asks_aside;
 pub use asks_aside::AsksAside;
+mod background;
+pub use background::Background;
 mod chrome;
 pub use chrome::Chrome;
 mod conversation;
@@ -1808,7 +1773,7 @@ mod tests {
 
     /// A capability an adapter has or hasn't is had by just the harnesses whose predicate said
     /// yes before it was one: Claude Code moves sessions, to another account and to another
-    /// folder, Codex asks aside, and Codex and Antigravity draw.
+    /// folder, and has a background service, Codex asks aside, and Codex and Antigravity draw.
     #[test]
     fn the_capabilities_an_adapter_may_have_are_had_by_the_harnesses_that_said_so() {
         let had = |f: &dyn Fn(&dyn Adapter) -> bool, by: &[Harness]| {
@@ -1819,6 +1784,7 @@ mod tests {
         had(&|a| a.moves_accounts().is_some(), &[Harness::Claude]);
         had(&|a| a.moves_folders().is_some(), &[Harness::Claude]);
         had(&|a| a.asks_aside().is_some(), &[Harness::Codex]);
+        had(&|a| a.background().is_some(), &[Harness::Claude]);
         had(&|a| a.pictures().is_some(), &[Harness::Codex, Harness::Antigravity]);
     }
 

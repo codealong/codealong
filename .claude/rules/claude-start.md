@@ -56,7 +56,7 @@ under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launc
   as the session goes on, the job's `state.json` says `nameSource: "user"`, and no `ai-title` is
   written, so the board shows the name from the session's first line. A schedule's and a bot's
   sessions start with it, in a terminal and in the background (`StartAsk::name`, `claude/mod.rs`
-  `start_in_terminal`, `background_command`); the terminal form wasn't checked on its own.
+  `start_in_terminal`, `claude/start.rs` `background_command`); the terminal form wasn't checked on its own.
 - A copy that goes only as far as a point in the conversation (Edit from here):
   `--resume-session-at <uuid>` (and `--resume-drops-turn`) is for print mode only, and ignored
   elsewhere, `--bg` too (2.1.305's help), so the Agent SDK's `forkSession(id, {dir,
@@ -141,7 +141,7 @@ under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launc
   `--session-id` ignored, its arguments quoted in the command since the service keeps the
   environment of whichever shell started it, and an untrusted folder refused:
   `claude/start.rs` (`background_args`, `background_job`, `background_session`,
-  `start_background`), `claude/mod.rs` (`background_command`, `before_start`). Without a prompt
+  `start_background`, `background_command`), `claude/mod.rs` (`before_start`). Without a prompt
   it prints `(idle — send a prompt to start)`. `--worktree`, `--model` and `--add-dir` work
   with it. A stale `CODEALONG_SESSION` in the service's environment reaches the job
   (`cli/whoami.rs` `find_me`). `stop <job>` keeps the conversation and the worktree; `rm <job>`

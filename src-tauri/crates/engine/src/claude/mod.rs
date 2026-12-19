@@ -73,7 +73,7 @@ use names::name_transcript;
 use registry::{read_registry, registry_of, session_entry, Forks, INPUT_NEEDED, PERMISSION_PROMPT};
 use routes::claude_routes;
 use side::{pr_lookups_allowed, pr_lookups_said, side_mode, SideCopy};
-use start::{background_args, bg_env, claude_resume_input, default_effort, default_model, disable_account_dialog_env, fork_args, fork_as, fork_command, move_name, name_arg, resume_job_command, settings_arg, start_background, start_background_env, stop_command, tools_args, DISABLE_ACCOUNT_DIALOG_VAR, EFFORTS, MODELS};
+use start::{bg_env, claude_resume_input, default_effort, default_model, disable_account_dialog_env, fork_args, fork_as, fork_command, move_name, name_arg, start_background_env, stop_command, tools_args, DISABLE_ACCOUNT_DIALOG_VAR, EFFORTS, MODELS};
 use transcript::{parse_transcript, reply_text, tool_request, transcript_cwd, transcript_files, typed_text, PLAN, Parsed};
 use trust::{state_file, trust_folder};
 
@@ -133,23 +133,6 @@ impl crate::harness::Copies for ClaudeCode {
 
     fn before_copy(&self, ctx: &crate::harness::Ctx, s: &Session, mark: &str) -> Option<u64> {
         conversation::before_copy(&record(self, ctx, s).ok()?, mark)
-    }
-}
-
-/// What's in `<home>/jobs` (claude/teardown.rs).
-impl crate::harness::BackgroundJobs for ClaudeCode {
-    /// `claude rm <job>` for each background job whose record names the worktree: once the
-    /// folder is gone it drops the job's state and keeps its transcript (2.1.296).
-    /// The jobs that held the worktree at `path` go with it, but for one whose scratch folder holds
-    /// work that's nowhere else (`job_sweep::unsaved_in`), which `claude rm` would delete with it:
-    /// that one stays, for the sweep to look at as it looks at every finished job.
-    fn forget_worktree(&self, ctx: &crate::harness::Ctx, path: &Path) -> Vec<crate::cleanup::AccountCommand> {
-        let home = ctx.account.home_path();
-        teardown::jobs_in(&home, path).into_iter().filter(|job| crate::job_sweep::unsaved_in(&home.join("jobs").join(job)).is_none()).map(|job| teardown::forget(ctx.account, &job)).collect()
-    }
-
-    fn finished_jobs(&self, ctx: &crate::harness::Ctx) -> Vec<crate::job_sweep::Finished> {
-        teardown::finished_jobs(ctx.account)
     }
 }
 
@@ -303,10 +286,6 @@ impl crate::harness::Adapter for ClaudeCode {
     }
 
     fn copies(&self) -> Option<&dyn crate::harness::Copies> {
-        Some(self)
-    }
-
-    fn background_jobs(&self) -> Option<&dyn crate::harness::BackgroundJobs> {
         Some(self)
     }
 
@@ -994,16 +973,6 @@ impl crate::harness::Adapter for ClaudeCode {
         matches!(place, Place::Terminal | Place::Background | Place::ClaudeApp | Place::Codealong)
     }
 
-    /// As itself, unless a background job has had it (`resume_job_command`); the roster says which.
-    fn resume_in_background(&self, ctx: &crate::harness::Ctx, s: &Session, cwd: &Path, ask: &crate::harness::StartAsk) -> anyhow::Result<Option<String>> {
-        let (from, name) = resume_job_from(ctx.account, s, home_of_account);
-        let moved = moved_across_accounts(ctx.account, s, home_of_account);
-        let command = resume_job_command(ctx.account, &from, name, None, ask.prompt, ask.model, ask.effort, ask.tools, &bg_env(ctx.env, moved));
-        let extra = moved.then_some((DISABLE_ACCOUNT_DIALOG_VAR, "1"));
-        let (_, id) = start_background_env(ctx.account, cwd, &command, extra.as_slice())?;
-        Ok(id.map(|id| Session::key_for(Harness::Claude, &ctx.account.name, &id)))
-    }
-
     fn app_way(&self) -> Option<crate::send::Route> {
         Some(app::InApp.into())
     }
@@ -1313,20 +1282,8 @@ impl crate::harness::Adapter for ClaudeCode {
     /// in the command itself: the service the session runs under may start from this shell and
     /// keep its environment, so nothing is handed over in that.
     /// `--bg` runs it under the account's background service.
-    fn runs_in_background(&self) -> bool {
-        true
-    }
-
-    fn background_command(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> String {
-        format!("{}{}{}{}{}", account.command(), name_arg(ask.name), tools_args(ask.tools), settings_arg(account, ask.env), background_args(ask.prompt, ask.model, ask.effort, ask.worktree, (ask.images_dir, ask.files_dir)))
-    }
-
-    fn start_in_background(&self, account: &AccountCfg, cwd: &Path, command: &str) -> anyhow::Result<crate::start::Started> {
-        let (job, id) = start_background(account, cwd, command)?;
-        Ok(match id {
-            Some(id) => crate::start::Started { key: Some(Session::key_for(Harness::Claude, &account.name, &id)), message: None },
-            None => crate::start::Started { key: None, message: Some(format!("{} is starting in the background as {job}.", account.name)) },
-        })
+    fn background(&self) -> Option<&dyn crate::harness::Background> {
+        Some(self)
     }
 
     /// `claude://code/new` opens the Claude app's new-session page with the folder and prompt
@@ -1863,13 +1820,14 @@ fn holds_in(mode: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::start::resume_job_command;
 
     /// Clean up worktree…, Archive and the sweep take a job that held the worktree with it, but
     /// not one whose scratch folder holds work that's nowhere else, which `claude rm` would delete
     /// with it.
     #[test]
     fn a_jobs_record_goes_with_its_worktree_unless_its_folder_holds_unsaved_work() {
-        use crate::harness::BackgroundJobs;
+        use crate::harness::Background;
         let home = crate::fixtures::scratch("claude-forget-worktree");
         let home = dunce::canonicalize(&*home).unwrap();
         let wt = home.join("wt");

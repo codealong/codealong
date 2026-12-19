@@ -59,7 +59,7 @@ pub(super) fn first_of(start: ReviewStart, service: bool, can: &[Place]) -> Opti
 }
 
 pub(super) fn has_service(a: &AccountCfg) -> bool {
-    crate::harness::of(a).is_some_and(|h| h.runs_in_background())
+    crate::harness::of(a).is_some_and(|h| h.background().is_some())
 }
 
 /// Where a new review on `a` starts, as `[reviews] start` says; none when `a` can't start one

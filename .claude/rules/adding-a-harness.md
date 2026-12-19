@@ -39,10 +39,8 @@ lists, a subject each). Adding one:
    the one it's for: `src/conventions.test.ts` holds the number left on `Adapter`, which only goes
    down. They move out of `Adapter` a capability at a time: one marked *on Adapter* below still has
    its methods there, though a new one goes in its trait. Five are an adapter's to have or not, as
-   `copies`, `background_jobs` and `acp` are (`Option<&dyn …>`): `Pictures`, `MovesAccounts`,
-   `MovesFolders` and `AsksAside` are, and the last below isn't a trait yet; until it is, a new
-   method of its goes on `Adapter` beside its others, with the rule's number raised. What it can
-   answer, by what asks:
+   `copies` and `acp` are (`Option<&dyn …>`): `Pictures`, `MovesAccounts`, `MovesFolders`,
+   `AsksAside` and `Background`. What it can answer, by what asks:
    - `Adapter` itself: `spec`, `peer_capability` (what a device must know to be sent its
      sessions, peerfeed.rs), `is_account` (`false` for an auto-discovered integration outside
      `[[accounts]]`, like Aside), `records`, `reader`, `copies`, `acp` (its Agent Client Protocol
@@ -159,11 +157,12 @@ lists, a subject each). Adding one:
    - `AsksAside`, an adapter's to have or not (`asks_aside`), for questions its agent asks without
      waiting on them (actions/aside.rs, acp_answers.rs): `asked_aside`, `asked_aside_checked`,
      `recognizes_aside_id`, `aside_reply` and `aside_record_path`;
-   - not a trait yet: its background service (`runs_in_background` with `background_command`,
-     `start_in_background` and `resume_in_background`; and `background_jobs`, where it runs them in
-     a service of its own that keeps their records (`BackgroundJobs`): `forget_worktree` as the
-     worktree one held goes (cleanup.rs), and `finished_jobs` for the sweep of the rest
-     (job_sweep.rs)).
+   - `Background`, an adapter's to have or not (`background`), its background service of its own,
+     which runs a session with no terminal and keeps a record of each job (start.rs, where
+     Background starts a harness without one in its terminal, behind your windows):
+     `background_command`, `start_in_background` and `resume_in_background`; and, as its jobs' records
+     go, `forget_worktree` as the worktree one held goes (cleanup.rs), and `finished_jobs` for the
+     sweep of the rest (job_sweep.rs).
 3. A `harness::Reader` in the module, which `Adapter::reader` makes and the engine keeps without
    looking inside: `scan` (every account's sessions afresh, at launch and when config.toml
    changes), `watch` (the folders to watch), `owns` and `apply` (taking in the files that

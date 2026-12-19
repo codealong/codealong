@@ -8,7 +8,7 @@
 //!
 //! It looks as the worktrees' sweep does, once an hour and after it (`worktree_sweep::spawn`), and
 //! a job stays (`verdict`):
-//! - while it's at work, which the harness's own list leaves out (`BackgroundJobs::finished_jobs`), and
+//! - while it's at work, which the harness's own list leaves out (`Background::finished_jobs`), and
 //!   while a process still runs it, or it's the one this process runs in;
 //! - while its session is on the board and not archived, or is live: one Codealong no longer lists
 //!   is done with. So nothing goes before the board has its account's sessions;
@@ -61,7 +61,7 @@ fn path() -> PathBuf {
 }
 
 /// A background job that isn't at work, by its harness's record of it
-/// (`BackgroundJobs::finished_jobs`).
+/// (`Background::finished_jobs`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Finished {
     /// Its short id, as its harness names it.
@@ -207,7 +207,7 @@ fn plan(board: &Board, archived: &ArchivedIndex, cfg: &Config, store: &Store, no
     let mut out = Vec::new();
     for account in &cfg.accounts {
         let Some(adapter) = harness::of(account) else { continue };
-        let Some(jobs) = adapter.background_jobs() else { continue };
+        let Some(jobs) = adapter.background() else { continue };
         let read = has_read(board, archived, &account.name);
         for job in jobs.finished_jobs(&Ctx::of(account)) {
             if only.is_some_and(|f| f != job.folder) {
