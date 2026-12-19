@@ -112,7 +112,8 @@ lists, a subject each). Adding one:
      for a link one of them gives;
    - `Starting` (*on Adapter*, start.rs): `places`, `start_in_terminal`, `app_link` and
      `start_in_app` with `app_takes_model`, `app_projects`, `makes_worktrees`, `names_at_start`,
-     `isolates`, `setup_worktree`, `teardown`, `before_start`;
+     `isolates`, `setup_worktree`, `teardown`, `before_start`; and in its trait already,
+     `place_bundle` (which app a place of its own is, by bundle ID, to bring it forward);
    - `Models` (*on Adapter*): `models`, `takes_model`, `offers_model`, `efforts`, `effort_for`,
      `default_model`, `default_effort`;
    - `Accounts` (*on Adapter*): `installed`, `missing_cli`, `cli_unavailable`, `signed_in`,
@@ -145,7 +146,10 @@ lists, a subject each). Adding one:
      `pr_needles` with `pr_made` and `pr_marks_on` (a PR the session made, for prlinks.rs) and
      `pushed` with `pushes_on` (a branch it pushed to), `artifact_needles` with `artifact_made` (a
      page on the web it made, for artifacts.rs), `same_page` where such a page has more than one
-     address, and `matches_author_line` (whether a commit's credit line names it);
+     address, and `matches_author_line` (whether a commit's credit line names it); and in its trait
+     already, `child_needles` with `children_in` and `link_children` (sessions of its own that
+     another session's agent started by running its command, linked to that session as its
+     helpers);
    - `Chrome` (*on Adapter*): `sync_chrome_profile`, `chrome_status`, `setup_chrome`, and
      `browser_events` (the browser calls in its records, for chrometabs.rs);
    - `Pictures`, an adapter's to have or not (`pictures`, none where it can't draw), for session

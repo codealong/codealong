@@ -735,8 +735,8 @@ pub fn start_app(place: Place, terminal: &str) -> Option<&'static str> {
         Place::Terminal => crate::launch::bundle_id(terminal),
         // Nothing opens: the session runs with no window.
         Place::Background => None,
-        Place::ClaudeApp => Some(crate::claude::app::BUNDLE_ID),
-        Place::CodexApp => Some(crate::codex::APP_BUNDLE_ID),
+        // A harness's own app.
+        Place::ClaudeApp | Place::CodexApp => crate::harness::all().find_map(|a| a.place_bundle(place)),
         // It runs here, and shows on the board.
         Place::Codealong => None,
     }

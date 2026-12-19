@@ -448,7 +448,22 @@ impl crate::harness::Skills for Aside {}
 impl crate::harness::Installing for Aside {}
 impl crate::harness::Search for Aside {}
 impl crate::harness::Ledger for Aside {}
-impl crate::harness::Links for Aside {}
+
+impl crate::harness::Links for Aside {
+    /// Aside sessions other agents start by running `aside` (child.rs).
+    fn child_needles(&self) -> &'static [&'static str] {
+        &child::NEEDLES
+    }
+
+    fn children_in(&self, line: &str) -> Vec<String> {
+        child::extract_ids(line)
+    }
+
+    fn link_children(&self, sessions: &mut [Session], accounts: &[AccountCfg], ps: &[crate::procs::PsLine], links: &HashMap<String, Vec<String>>, seen: &crate::state::SeenState, cache: &Mutex<HashMap<String, String>>) {
+        child::link(sessions, accounts, ps, links, seen, cache);
+    }
+}
+
 impl crate::harness::Chrome for Aside {}
 
 /// A completed ephemeral CLI session kept in memory briefly after Aside purges it from `state.db`.
