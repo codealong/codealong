@@ -11,10 +11,10 @@ use super::*;
 
 /// Lookup table matching `crate::model::home` in O(1): first non-visitor session with a key,
 /// falling back to the first visiting copy when no own copy exists.
-struct HomeIndex<'a>(HashMap<&'a str, (&'a Lane, &'a Session)>);
+pub(crate) struct HomeIndex<'a>(HashMap<&'a str, (&'a Lane, &'a Session)>);
 
 impl<'a> HomeIndex<'a> {
-    fn new(lanes: &'a [Lane]) -> Self {
+    pub(crate) fn new(lanes: &'a [Lane]) -> Self {
         let mut map: HashMap<&'a str, (&'a Lane, &'a Session)> = HashMap::new();
         for l in lanes {
             for s in &l.sessions {
@@ -30,7 +30,7 @@ impl<'a> HomeIndex<'a> {
         Self(map)
     }
 
-    fn get(&self, key: &str) -> Option<(&'a Lane, &'a Session)> {
+    pub(crate) fn get(&self, key: &str) -> Option<(&'a Lane, &'a Session)> {
         self.0.get(key).copied()
     }
 }

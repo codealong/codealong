@@ -746,6 +746,16 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
             out
         })
         .collect();
+    // First child seed nested under each non-main seed, matching `seeds.iter().find(|o| o.path != seed.path && o.path.starts_with(&seed.path))` in O(seeds * depth).
+    let non_main_paths: HashSet<&Path> = seeds.iter().filter(|s| s.origin != Origin::Main).map(|s| s.path.as_path()).collect();
+    let mut held_child: HashMap<&Path, &str> = HashMap::new();
+    for o in seeds {
+        for anc in o.path.ancestors().skip(1) {
+            if non_main_paths.contains(anc) {
+                held_child.entry(anc).or_insert(o.callsign.as_str());
+            }
+        }
+    }
     let mut lanes = Vec::with_capacity(seeds.len());
     for (lane_idx, ((seed, sessions), guests)) in seeds.iter().zip(by_lane).zip(guests).enumerate() {
         let g = git.get(&seed.path).cloned();
@@ -827,7 +837,7 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
             git: g.as_ref(),
             running,
             // Looked for only where it would be said: a main checkout holds the others.
-            holds: (seed.origin != Origin::Main && !reuse_on).then(|| seeds.iter().find(|o| o.path != seed.path && o.path.starts_with(&seed.path))).flatten().map(|o| o.callsign.as_str()),
+            holds: (seed.origin != Origin::Main && !reuse_on).then(|| held_child.get(seed.path.as_path()).copied()).flatten(),
             lock: g.as_ref().and_then(|g| g.locked.as_deref()).filter(|reason| lock_holds(reason, &live_pids)),
             merged: at_merged.contains(&seed.path),
         });

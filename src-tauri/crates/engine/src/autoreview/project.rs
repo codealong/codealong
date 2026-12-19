@@ -200,14 +200,74 @@ pub(super) fn brought_back(pr: &PrItem, s: &codealong_peer::pr::Submitted) -> bo
 /// its author pushed again is held for the new commits' review like any other, its approval
 /// (`approved`) kept for its card to say. A PR of yours is never held: it says where its review
 /// went back to, or why it hasn't, and whether its primary session can be sent it now.
+/// Pre-indexed view of `lanes` for `apply` and `nest_own`, avoiding repeated O(lanes * sessions)
+/// scans per PR during board compose.
+pub(super) struct LaneIndex<'a> {
+    local_active: HashMap<&'a str, (&'a Lane, &'a Session)>,
+    home: crate::board::HomeIndex<'a>,
+    local_repos: HashSet<String>,
+}
+
+impl<'a> LaneIndex<'a> {
+    pub(super) fn new(lanes: &'a [Lane]) -> Self {
+        let mut local_active = HashMap::new();
+        let mut local_repos = HashSet::new();
+        for l in lanes {
+            if l.device.is_none() {
+                for slug in [&l.repo_slug, &l.repo_slug_now].into_iter().flatten() {
+                    local_repos.insert(slug.to_ascii_lowercase());
+                }
+                for s in &l.sessions {
+                    if s.visitor.is_none() && !s.archived {
+                        local_active.entry(s.key.as_str()).or_insert((l, s));
+                    }
+                }
+            }
+        }
+        Self { local_active, home: crate::board::HomeIndex::new(lanes), local_repos }
+    }
+
+    pub(super) fn origin(&self, pr: &PrItem) -> Option<(&'a Lane, &'a Session)> {
+        let key = pr.primary.as_deref().filter(|_| !pr.taken_over)?;
+        self.local_active.get(key).copied().filter(|(_, s)| !s.helper.as_ref().is_some_and(|h| h.pr.is_some()))
+    }
+
+    pub(super) fn has_checkout(&self, pr: &PrItem) -> bool {
+        self.local_repos.contains(&pr.repo_slug.to_ascii_lowercase())
+    }
+
+    pub(super) fn home(&self, key: &str) -> Option<(&'a Lane, &'a Session)> {
+        self.home.get(key)
+    }
+
+    pub(super) fn local_active(&self, key: &str) -> Option<&'a Session> {
+        self.local_active.get(key).map(|(_, s)| *s)
+    }
+}
+
+fn review_blocked_with(sessions: &crate::config::SessionsCfg, orig: Option<(&Lane, &Session)>, seat: &Seat, idx: &LaneIndex<'_>) -> bool {
+    orig.is_some_and(|(_, s)| sessions.blocks(s)) || seat.session.as_deref().and_then(|key| idx.home(key)).is_some_and(|(_, s)| sessions.blocks(s))
+}
+
+/// Applies the status of Codealong's reviews to the board's PR cards (`board::compose`): every PR
+/// whose review waits on you has its latest round (if any), and when `[reviews] auto` is on, a
+/// Queued card until a round starts, holding it out of Review requested and the bar for `HOLD_MS`
+/// while its review is under way (`AutoReview::holds`). One whose round finished and whose author
+/// pushed again is held for the new commits' review like any other, its approval (`approved`) kept
+/// for its card to say. A PR of yours is never held: it says where its review went back to, or why
+/// it hasn't, and whether its primary session can be sent it now.
 pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &crate::config::SessionsCfg, settings: &crate::teamfile::RepoSettings, lanes: &[Lane], machines: &Machines, now: i64) {
+    let idx = LaneIndex::new(lanes);
     for pr in prs {
         let cfg = settings.reviews(global, pr);
         let cfg = cfg.as_ref();
         let t = store.prs.get(&pr_key(&pr.key));
-        let blocked = review_blocked(lanes, sessions, pr, &seat_for(cfg, t, lanes, pr));
+        let orig = idx.origin(pr);
+        let has_co = idx.has_checkout(pr);
+        let seat = seat_for_origin(cfg, t, pr, orig);
+        let blocked = review_blocked_with(sessions, orig, &seat, &idx);
         let stopped = blocked || own::capped(pr, t, cfg.own.max_rounds);
-        let wants_review = wanted(cfg, lanes, pr);
+        let wants_review = wanted_with(cfg, pr, orig.is_some());
         let wanted = wants_review && !stopped;
         let head = pr.head_oid.clone().unwrap_or_default();
         let since = pr.requested_at.unwrap_or(0).max(pr.updated_at);
@@ -217,13 +277,13 @@ pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &
         // merge so another machine's finished review still hands back (`keeps_owner`).
         let runs_here = machines.runs_locally();
         let owned = own && wanted;
-        let keeps_owner = own::keeps_owner(owned, cfg, stopped, lanes, pr);
-        let would = runs_here && if own { (owned && has_checkout(lanes, pr)) || (!stopped && own::would_for(cfg, lanes, pr)) } else { wanted && has_checkout(lanes, pr) };
+        let keeps_owner = own::keeps_owner(owned, cfg, stopped, orig.is_some(), pr);
+        let would = runs_here && if own { (owned && has_co) || (!stopped && own::would_for_with(cfg, pr, orig.is_some(), has_co)) } else { wanted && has_co };
         // A review written here goes on the card only for a machine that owns the PR.
         let handed = (own && !keeps_owner && own::owner(pr, machines).is_some()).then(|| own::handed(t)).flatten();
         pr.shared_review = SharedReview { owner: keeps_owner, handed, ..shared_review(t, &head, would) };
         // This machine reviews it: one `cfg` has it review, or one of yours it reviews for another.
-        let here = runs_here && (wanted || (!blocked && own::reviews_here(pr, lanes, machines, now)));
+        let here = runs_here && (wanted || (!blocked && own::reviews_here_with(pr, orig.is_some(), machines, now)));
         // Another machine of yours reviews it: its round shows here, and none starts here (`due`).
         if let Some((m, r)) = wants(cfg, pr).then(|| reviewer_of(pr, &pr.shared_review, machines, now)).flatten() {
             // What this machine's own rounds replaced before is still this machine's to finish.
@@ -253,7 +313,7 @@ pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &
                 at: r.ended_at.unwrap_or(r.at),
                 comment: r.comment.clone().or_else(|| t.rounds.iter().rev().find_map(|r| r.comment.clone())),
                 note: {
-                    let note = if own && !owned && origin(lanes, pr).is_none() { own::note(r, pr, machines) } else if own { back_note(r, cfg, &head, paused) } else { r.submitted.as_ref().and_then(not_submitted).or_else(|| r.note.clone()) };
+                    let note = if own && !owned && orig.is_none() { own::note(r, pr, machines) } else if own { back_note(r, cfg, &head, paused) } else { r.submitted.as_ref().and_then(not_submitted).or_else(|| r.note.clone()) };
                     if paused { Some(note.map_or_else(|| FLAGGED_REVIEW.into(), |n| format!("{n} {FLAGGED_REVIEW}"))) } else { note }
                 },
                 suggests: round_verdict(r),
@@ -266,7 +326,7 @@ pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &
                 own,
                 sent: r.sent.as_ref().filter(|s| s.failed.is_none()).map(|s| s.session.clone()),
                 sent_at: r.sent.as_ref().filter(|s| s.failed.is_none()).map(|s| s.at),
-                sendable: (own && r.stage == ReviewStage::Kept).then(|| origin(lanes, pr)).flatten().filter(|(_, s)| can_take(s)).map(|(_, s)| s.key.clone()),
+                sendable: (own && r.stage == ReviewStage::Kept).then_some(orig).flatten().filter(|(_, s)| can_take(s)).map(|(_, s)| s.key.clone()),
                 machine: None,
                 replaced: t.replaced(),
             }),
@@ -473,5 +533,53 @@ pub fn failure_streak_notices(store: &Store, accounts: &[AccountCfg], now: i64) 
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lane_index_matches_linear_lookups() {
+        let local_active = crate::fixtures::session("claude:k:a");
+        let archived = Session { archived: true, ..crate::fixtures::session("claude:k:arch") };
+        let review_helper = Session { helper: Some(crate::model::Helper { pr: Some("acme/app#1".into()), ..Default::default() }), ..crate::fixtures::session("claude:k:rev") };
+        let visitor = Session { visitor: Some("worked here".into()), ..crate::fixtures::session("claude:k:a") };
+        let remote_sess = crate::fixtures::session("claude:k:rem");
+
+        let mut l1 = crate::fixtures::lane("/work/app", vec![local_active, archived, review_helper]);
+        l1.repo_slug = Some("Acme/Old-Name".into());
+        l1.repo_slug_now = Some("Acme/App".into());
+        let mut l2 = crate::fixtures::lane("/work/other", vec![visitor]);
+        l2.repo_slug = Some("acme/other".into());
+        let mut l_remote = crate::fixtures::lane("/remote/app", vec![remote_sess]);
+        l_remote.device = Some(crate::model::DeviceTag { name: "Mini".into(), short: "mini".into(), color: "blue".into(), online: true, last_seen: None });
+        l_remote.repo_slug = Some("acme/remote-only".into());
+
+        let lanes = vec![l2, l1, l_remote];
+        let idx = LaneIndex::new(&lanes);
+
+        let pr_for = |repo: &str, primary: Option<&str>, taken_over: bool| PrItem {
+            key: format!("{repo}#1"),
+            repo_slug: repo.into(),
+            primary: primary.map(str::to_string),
+            taken_over,
+            ..crate::autoreview::tests::pr(1, "abc")
+        };
+        for pr in [
+            pr_for("acme/app", Some("claude:k:a"), false),
+            pr_for("acme/old-name", Some("claude:k:a"), true),
+            pr_for("acme/app", Some("claude:k:arch"), false),
+            pr_for("acme/app", Some("claude:k:rev"), false),
+            pr_for("acme/remote-only", Some("claude:k:rem"), false),
+            pr_for("acme/missing", None, false),
+        ] {
+            assert_eq!(idx.origin(&pr).map(|(l, s)| (&l.id, &s.key)), origin(&lanes, &pr).map(|(l, s)| (&l.id, &s.key)));
+            assert_eq!(idx.has_checkout(&pr), has_checkout(&lanes, &pr));
+        }
+        for key in ["claude:k:a", "claude:k:arch", "claude:k:rem", "claude:k:missing"] {
+            assert_eq!(idx.home(key).map(|(l, s)| (&l.id, &s.key)), crate::board::home(&lanes, key).map(|(l, s)| (&l.id, &s.key)));
+        }
+    }
 }
 

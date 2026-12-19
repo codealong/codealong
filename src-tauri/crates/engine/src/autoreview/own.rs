@@ -19,7 +19,7 @@
 //! Machines on builds from before 2026-11-21 say nothing of owning a PR, and review their own PRs
 //! themselves, as before; so does a machine that shares no automations.
 
-use super::{can_take, claim_state, clean, has_checkout, origin, parse_reply, short, verdict_of, Job, Part, Round, Sent, Store, Tracked, NOTHING_TO_RAISE};
+use super::{can_take, claim_state, clean, origin, parse_reply, short, verdict_of, Job, Part, Round, Sent, Store, Tracked, NOTHING_TO_RAISE};
 use crate::config::{OwnReviewsCfg, ReviewsCfg};
 use crate::github::Verdict;
 use crate::model::{Board, Harness, Lane, PartState, PrItem, PrState, ReviewStage, Session};
@@ -410,8 +410,12 @@ pub(super) fn closed_note(pr: &PrItem, by_hand: bool) -> Option<String> {
 /// it has no helper parent, else walking up `Helper::parent` through local, non-visitor,
 /// unarchived sessions so a review of a worker helper's PR sits beside the helper under its
 /// top-level session rather than two levels down. Stops at the last reachable ancestor or a cycle.
+#[cfg(test)]
 pub(super) fn nest_parent<'a>(lanes: &'a [Lane], start: &'a Session) -> &'a str {
-    let find = |k: &str| lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).find(|s| s.key == k && s.visitor.is_none() && !s.archived);
+    nest_parent_with(start, |k| lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).find(|s| s.key == k && s.visitor.is_none() && !s.archived))
+}
+
+fn nest_parent_with<'a>(start: &'a Session, find: impl Fn(&str) -> Option<&'a Session>) -> &'a str {
     let mut cur = start;
     let mut seen: Vec<&str> = vec![cur.key.as_str()];
     while let Some(parent_key) = cur.helper.as_ref().and_then(|h| h.parent.as_deref()) {
@@ -432,7 +436,13 @@ pub(super) fn nest_parent<'a>(lanes: &'a [Lane], start: &'a Session) -> &'a str 
 /// helpers, and Mark as done on that session marks it done too. A review of a PR that waits on
 /// your review has no session of yours to go under, and stays the PR's alone.
 pub fn nest_own(lanes: &mut [Lane], prs: &[PrItem]) {
-    let back_to: HashMap<String, String> = prs.iter().filter(|p| p.mine).filter_map(|p| origin(lanes, p).map(|(_, s)| (pr_key(&p.key), nest_parent(lanes, s).to_string()))).collect();
+    let back_to: HashMap<String, String> = {
+        let idx = super::LaneIndex::new(lanes);
+        prs.iter()
+            .filter(|p| p.mine)
+            .filter_map(|p| idx.origin(p).map(|(_, s)| (pr_key(&p.key), nest_parent_with(s, |k| idx.local_active(k)).to_string())))
+            .collect()
+    };
     if back_to.is_empty() {
         return;
     }
@@ -450,8 +460,8 @@ pub fn nest_own(lanes: &mut [Lane], prs: &[PrItem]) {
 /// primary session still here, so another machine that finished reviewing it keeps publishing its
 /// `handed` review for this machine to import and send (neither machine starts a new round, since
 /// `would` and `would_for` stay open-only).
-pub(super) fn keeps_owner(owned: bool, cfg: &ReviewsCfg, blocked: bool, lanes: &[Lane], pr: &PrItem) -> bool {
-    owned || (pr.mine && pr.state == PrState::Merged && cfg.own.auto && !blocked && origin(lanes, pr).is_some())
+pub(super) fn keeps_owner(owned: bool, cfg: &ReviewsCfg, blocked: bool, has_origin: bool, pr: &PrItem) -> bool {
+    owned || (pr.mine && pr.state == PrState::Merged && cfg.own.auto && !blocked && has_origin)
 }
 
 /// Whether an automatic own-PR round that failed because its session showed up late can still be
@@ -514,16 +524,20 @@ fn reviewer<'a>(pr: &PrItem, mine: &SharedReview, owned: bool, machines: &'a Mac
 /// Whether this machine would review PR `pr` of yours for the machine that owns it: its own
 /// reviews are on, it has a checkout of the PR's repo, and the PR is open at a commit it knows.
 /// Not where the PR's primary session is here: this machine owns it then.
-pub(super) fn would_for(cfg: &ReviewsCfg, lanes: &[Lane], pr: &PrItem) -> bool {
-    pr.mine && cfg.own.auto && pr.state.is_open() && pr.head_oid.is_some() && origin(lanes, pr).is_none() && has_checkout(lanes, pr)
+pub(super) fn would_for_with(cfg: &ReviewsCfg, pr: &PrItem, has_origin: bool, has_checkout: bool) -> bool {
+    pr.mine && cfg.own.auto && pr.state.is_open() && pr.head_oid.is_some() && !has_origin && has_checkout
 }
 
 /// Whether this machine reviews PR `pr` of yours for the machine that owns it now, as the other
 /// machines' cards and its own (`PrItem::shared_review`) say. Nothing new starts once the owner's
 /// card already shows the PR ended (even if this machine's local poll still sees it open).
 pub(super) fn reviews_here(pr: &PrItem, lanes: &[Lane], machines: &Machines, now: i64) -> bool {
+    reviews_here_with(pr, origin(lanes, pr).is_some(), machines, now)
+}
+
+pub(super) fn reviews_here_with(pr: &PrItem, has_origin: bool, machines: &Machines, now: i64) -> bool {
     let owner_open = owner(pr, machines).is_some_and(|m| m.pr(&pr.key).is_some_and(|c| c.state.is_open()));
-    pr.mine && origin(lanes, pr).is_none() && owner_open && reviewer(pr, &pr.shared_review, false, machines, now) == Reviewer::Here
+    pr.mine && !has_origin && owner_open && reviewer(pr, &pr.shared_review, false, machines, now) == Reviewer::Here
 }
 
 /// The harness that wrote PR `pr` of yours, by the primary session the machine that owns it names
