@@ -6,6 +6,7 @@
 //! - `sharing`: the smaller public view of one project for other people.
 //! - `feed`: a device's worktrees and sessions as it sends them, and the copy another keeps.
 //! - `model`: the worktrees and sessions themselves, as the board shows them.
+//! - `lane`: worktrees (lanes) and their git, PR, cleanup, preview and device state.
 //! - `usage`: an account's plan usage: its limits, how close each is, and who it's signed in as.
 //! - `load`: how busy a machine is, and how much room its disk has.
 //! - `net`: link codes, and reaching a device anywhere through iroh by its key.
@@ -38,6 +39,7 @@ pub mod client;
 pub mod dashboards;
 pub mod feed;
 pub mod glance;
+pub mod lane;
 pub mod load;
 #[cfg(test)]
 pub(crate) mod fixtures;
