@@ -41,9 +41,10 @@ pub fn went_on_by_itself(s: &Session, alive: bool, since: i64) -> bool {
 /// Whether a hosted turn's error is the lost connection its harness recorded, by its words. That
 /// one reads as a finished turn that says so beside it, as it does in a session of a terminal,
 /// rather than as an error for you or the session it helps: Codealong carries it on
-/// (reconnect.rs).
+/// (reconnect.rs). The record's words are cut to a line (`util::one_line`), so a long one is
+/// matched up to where it was cut.
 fn says_lost_connection(s: &Session, error: &str) -> bool {
-    s.connection_lost.is_some() && s.api_error.as_ref().is_some_and(|a| error.contains(a.said.as_str()))
+    s.connection_lost.is_some() && s.api_error.as_ref().map(|a| a.said.trim_end_matches('…')).is_some_and(|said| !said.is_empty() && error.contains(said))
 }
 
 /// Lays a hosted ACP worker's live state (`acp.rs::overlay`) onto its session's status.
@@ -146,17 +147,21 @@ mod tests {
     /// told of once and left to be carried on; any other error of the adapter's still shows.
     #[test]
     fn a_hosted_turn_a_lost_connection_ended_reads_as_finished() {
-        let ended = |error: &'static str| {
+        let ended = |said: &str, error: &str| {
             let mut s = crate::fixtures::session("h");
             s.status = Status::Unread;
             s.connection_lost = Some(crate::model::ConnectionLost { at: 500, continues: false });
-            s.api_error = Some(crate::model::ApiError { at: 500, said: "workspace routing discovery failed".into() });
+            s.api_error = Some(crate::model::ApiError { at: 500, said: said.into() });
             let h = HostedStatus { permission: None, asks_aside: false, running: false, since: 510, tool: None, cut_off_at: None, not_cut_off_at: None, cut_off_prompt_ms: 0, alive: true, error: Some(error), seen_at: 400 };
             apply_hosted_status(&mut s, h);
             s.status
         };
-        assert_eq!(ended("workspace routing discovery failed"), Status::Unread);
-        assert_eq!(ended("Internal error: workspace routing discovery failed"), Status::Unread);
-        assert_eq!(ended("Its agent stopped."), Status::Error);
+        let failed = "workspace routing discovery failed";
+        assert_eq!(ended(failed, failed), Status::Unread);
+        assert_eq!(ended(failed, "Internal error: workspace routing discovery failed"), Status::Unread);
+        assert_eq!(ended(failed, "Its agent stopped."), Status::Error);
+        let long = format!("error sending request for url ({})", "x".repeat(300));
+        assert_eq!(ended(&crate::util::one_line(&long, 200), &long), Status::Unread, "the record's words cut short");
+        assert_eq!(ended("", "Its agent stopped."), Status::Error, "a record with no words says nothing of the adapter's");
     }
 }
