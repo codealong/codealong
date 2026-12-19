@@ -199,7 +199,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`, o
   presence lock, and its row has gorm's zero for every time, no steps, and status idle. A slash
   command (`/model`) writes no input line to its log. One left so from one evening to the next
   read as working, at the time of each read, until its rows were read whatever their time
-  while a process holds them (1.5.12, 2026-11-19): `antigravity/mod.rs` (`Reader::reread`),
+  while a process holds them (1.5.12, 2026-11-19): `antigravity/reader.rs` (`Reader::reread`),
   `antigravity/transcript.rs` (`started`), `board/sessions.rs` (`antigravity_session`).
 - Every `agy` that starts, print runs too (Codealong's usage read every 5 minutes among
   them), writes every conversation it doesn't run itself back to the command line's table as
