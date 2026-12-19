@@ -1,6 +1,6 @@
 ---
 name: codealong
-description: Codealong todos, sessions, experiments and accounts on this Mac via `codealong`. Use for Codealong todos (add, start, update, finish) or sessions started on one, a message headed `[Codealong · …]` (a PR's or helper's news, a review handed back), checking what other agents did in this repo, messaging or linking a session/todo, spawning another account/harness/model (e.g. Codex) as a helper, running or inspecting a named Codealong experiment across models/providers, reviewing sessions waiting on the user, running as orchestrator, making, running as or writing to a Codealong bot (bot:triage, say), laying out sessions on Codealong's canvas or boards, writing or keeping a Codealong dashboard, reading meeting transcripts/notes, picking an account to start on, or reaching services (Slack, Figma, mail) through another account's MCPs/connectors.
+description: Codealong todos, sessions, experiments and accounts on this Mac via `codealong`. Use for Codealong todos (add, start, update, finish) or sessions started on one, a message headed `[Codealong · …]` (a PR's or helper's news, a review handed back), checking what other agents did in this repo, checking teammates' shared sessions or sharing a session link, messaging or linking a session/todo, paging your user's phone, spawning another account/harness/model (e.g. Codex) as a helper, running or inspecting a named Codealong experiment across models/providers, reviewing sessions waiting on the user, running as orchestrator, making, running as or writing to a Codealong bot (bot:triage, say), laying out sessions on Codealong's canvas or boards, writing or keeping a Codealong dashboard, reading meeting transcripts/notes, picking an account to start on, or reaching services (Slack, Figma, mail) through another account's MCPs/connectors.
 ---
 
 # Codealong
@@ -480,7 +480,7 @@ A bot's own folder, `<dataDir>/bots/<bot-id>/` (`codealong bot notes <slug>` nam
 it whole, scripts still executable: keep everything a bot needs between sessions there (runbooks,
 a state file per duty, scripts, reports, scratch), never in a folder beside it, and have its wake
 schedules' `--watch` and `--only-if` commands find it as `$CODEALONG_BOT_DIR`, not by this machine's
-path. Its `conversation.jsonl`, `status.json`, `queued.json` and `crossing.json` are Codealong's.
+path. Its `conversation.jsonl`, `status.json`, `queued.json`, `crossing.json` and `merging.json` are Codealong's.
 
 A bot is Codealong's way to coordinate ongoing or scheduled work under a name of its own (`bot:security`):
 a standing prompt, notes kept between its sessions, a conversation of its own apart from its sessions' records, and schedules that wake it (`codealong bot
