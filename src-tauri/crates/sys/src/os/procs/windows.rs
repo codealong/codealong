@@ -428,6 +428,11 @@ pub fn table() -> Option<Vec<super::Row>> {
     Some(rows)
 }
 
+/// Windows uses `table()` in `procs::child_commands`.
+pub fn child_commands(_pid: u32) -> Option<Vec<(u32, Option<i64>, String)>> {
+    None
+}
+
 pub fn environment(pid: u32) -> Option<HashMap<String, String>> {
     let (p, params) = parameters(pid)?;
     let block = p.read_usize(params + PARAMETERS_ENVIRONMENT)?;
