@@ -771,17 +771,17 @@ pub fn pr_harness(lanes: &[Lane], pr: &PrItem) -> Option<Harness> {
 /// The reviewer of `pr`: `[reviews.own]`'s for a PR of yours, else `seat`, keeping off the harness
 /// that wrote the PR when `other_harness` is on.
 fn seat_for(cfg: &ReviewsCfg, t: Option<&Tracked>, lanes: &[Lane], pr: &PrItem) -> Seat {
-    seat_for_origin(cfg, t, pr, origin(lanes, pr))
+    seat_for_with(cfg, t, pr, || pr_harness(lanes, pr))
 }
 
-fn seat_for_origin(cfg: &ReviewsCfg, t: Option<&Tracked>, pr: &PrItem, orig: Option<(&Lane, &Session)>) -> Seat {
+fn seat_for_with(cfg: &ReviewsCfg, t: Option<&Tracked>, pr: &PrItem, harness: impl FnOnce() -> Option<Harness>) -> Seat {
     let (mut s, other_harness) = if pr.mine {
         (named_seat(&cfg.own.account, &cfg.own.model, &cfg.own.effort, t), cfg.own.other_harness)
     } else {
         (seat(cfg, t), cfg.other_harness)
     };
     if s.account.is_none() && other_harness {
-        s.avoid = orig.map(|(_, o)| o.harness).or(pr.authored_by);
+        s.avoid = harness();
     }
     s
 }
@@ -1038,11 +1038,11 @@ fn origin<'a>(lanes: &'a [Lane], pr: &PrItem) -> Option<(&'a Lane, &'a Session)>
 /// `[reviews.own] drafts` says to review those too, and its primary session is here to hand
 /// the review to.
 pub fn wants_own(cfg: &ReviewsCfg, lanes: &[Lane], pr: &PrItem) -> bool {
-    wants_own_with(cfg, pr, origin(lanes, pr).is_some())
+    wants_own_with(cfg, pr, || origin(lanes, pr).is_some())
 }
 
-fn wants_own_with(cfg: &ReviewsCfg, pr: &PrItem, has_origin: bool) -> bool {
-    pr.mine && pr.state.is_open() && (pr.state != PrState::Draft || cfg.own.drafts) && pr.head_oid.is_some() && has_origin
+fn wants_own_with(cfg: &ReviewsCfg, pr: &PrItem, has_origin: impl FnOnce() -> bool) -> bool {
+    pr.mine && pr.state.is_open() && (pr.state != PrState::Draft || cfg.own.drafts) && pr.head_oid.is_some() && has_origin()
 }
 
 /// Whether reviews of any kind are on in `cfg`: a round under way goes on only while they are,
@@ -1054,10 +1054,10 @@ fn on(cfg: &ReviewsCfg) -> bool {
 /// Whether `cfg` has Codealong review a PR: one that waits on your review while `[reviews] auto`
 /// is on, one of yours while `[reviews.own] auto` is.
 fn wanted(cfg: &ReviewsCfg, lanes: &[Lane], pr: &PrItem) -> bool {
-    wanted_with(cfg, pr, origin(lanes, pr).is_some())
+    wanted_with(cfg, pr, || origin(lanes, pr).is_some())
 }
 
-fn wanted_with(cfg: &ReviewsCfg, pr: &PrItem, has_origin: bool) -> bool {
+fn wanted_with(cfg: &ReviewsCfg, pr: &PrItem, has_origin: impl FnOnce() -> bool) -> bool {
     if pr.mine {
         cfg.own.auto && wants_own_with(cfg, pr, has_origin)
     } else {

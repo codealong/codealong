@@ -413,46 +413,35 @@ impl crate::harness::Reader for Reader {
             }
         }
         if !unchecked.is_empty() {
-            let need: HashSet<&str> = unchecked.iter().map(|(id, _)| *id).collect();
-            let resumes: HashSet<&str> = unchecked.iter().filter_map(|(_, r)| r.resumes.as_deref()).collect();
-            let mut own_tr: HashMap<&str, &TranscriptInfo> = HashMap::new();
-            let mut resume_tr: HashMap<&str, &TranscriptInfo> = HashMap::new();
-            let mut cont_from: HashMap<&str, &TranscriptInfo> = HashMap::new();
+            // Select the newest transcript per session ID first, matching `sessions()`, so a
+            // stale duplicate transcript's `continued_in` cannot shadow a live zero-turn entry.
+            let mut newest: HashMap<&str, &TranscriptInfo> = HashMap::new();
             for (_, (acct, (_, t, _))) in &self.transcripts {
-                if acct != &account.name {
-                    continue;
-                }
-                let tid = t.session_id.as_str();
-                if need.contains(tid) {
-                    let e = own_tr.entry(tid).or_insert(t);
-                    if e.last_ts < t.last_ts {
-                        *e = t;
-                    }
-                }
-                if resumes.contains(tid) {
-                    let e = resume_tr.entry(tid).or_insert(t);
-                    if e.last_ts < t.last_ts {
-                        *e = t;
-                    }
-                }
-                if let Some(to) = t.continued_in.as_deref().filter(|to| need.contains(to)) {
-                    let e = cont_from.entry(to).or_insert(t);
+                if acct == &account.name {
+                    let e = newest.entry(t.session_id.as_str()).or_insert(t);
                     if e.last_ts < t.last_ts {
                         *e = t;
                     }
                 }
             }
+            let need: HashSet<&str> = unchecked.iter().map(|(id, _)| *id).collect();
+            let mut cont_from: HashMap<&str, &TranscriptInfo> = HashMap::new();
+            for t in newest.values() {
+                if let Some(to) = t.continued_in.as_deref().filter(|to| need.contains(to) && !newest.contains_key(to)) {
+                    cont_from.insert(to, *t);
+                }
+            }
             let origins = unchecked
                 .iter()
-                .any(|(id, r)| !own_tr.contains_key(id) && !cont_from.contains_key(id) && !r.resumes.as_deref().is_some_and(|res| resume_tr.contains_key(res)))
+                .any(|(id, r)| !newest.contains_key(id) && !cont_from.contains_key(id) && !r.resumes.as_deref().is_some_and(|res| newest.contains_key(res)))
                 .then(crate::origins::current);
             for (id, r) in unchecked {
-                let own = own_tr.get(id).copied();
+                let own = newest.get(id).copied();
                 let from = if own.is_none() {
                     cont_from
                         .get(id)
                         .copied()
-                        .or_else(|| r.resumes.as_deref().and_then(|res| resume_tr.get(res).copied()))
+                        .or_else(|| r.resumes.as_deref().and_then(|res| newest.get(res).copied()))
                         .or_else(|| {
                             let key = Session::key_for(Harness::Claude, &account.name, id);
                             self.moved_copy(&account.name, origins.as_ref()?.origin_of(&key)).map(|s| s.transcript.1)
@@ -606,16 +595,16 @@ mod tests {
             resumes: resumes.map(str::to_string),
             ..Default::default()
         };
-        let tr = |id: &str, cwd: &str, prompt: Option<&str>, continued_in: Option<&str>, limit: bool| {
+        let tr = |id: &str, cwd: &str, prompt: Option<&str>, continued_in: Option<&str>, limit: bool, last_ts: i64| {
             (
                 HeadInfo::default(),
                 TranscriptInfo {
                     session_id: id.into(),
                     cwd: cwd.into(),
                     first_prompt: prompt.map(str::to_string),
-                    last_ts: now - 2_000,
+                    last_ts,
                     continued_in: continued_in.map(str::to_string),
-                    limit: limit.then(|| crate::model::SessionLimit { at: now - 2_000, ..Default::default() }),
+                    limit: limit.then(|| crate::model::SessionLimit { at: last_ts, ..Default::default() }),
                     ..Default::default()
                 },
                 TailState::default(),
@@ -631,14 +620,20 @@ mod tests {
                 reg("resumes-turn", 104, "/work/d", "idle", Some("src-turn")),
                 reg("continued-turn", 105, "/work/e", "idle", None),
                 reg("resumes-limit-only", 106, "/work/f", "idle", Some("src-limit")),
+                reg("stale-continued", 108, "/work/g", "idle", None),
                 reg("empty-cwd", 107, "", "idle", None),
             ],
         );
-        reader.transcripts.insert(PathBuf::from("/tmp/p/has-own-tr.jsonl"), (acct.name.clone(), tr("has-own-tr", "/work/c", Some("hi"), None, false)));
-        reader.transcripts.insert(PathBuf::from("/tmp/p/src-turn.jsonl"), (acct.name.clone(), tr("src-turn", "/work/d", Some("hi"), None, false)));
-        reader.transcripts.insert(PathBuf::from("/tmp/p/src-cont.jsonl"), (acct.name.clone(), tr("src-cont", "/work/e", Some("hi"), Some("continued-turn"), false)));
-        reader.transcripts.insert(PathBuf::from("/tmp/p/src-limit.jsonl"), (acct.name.clone(), tr("src-limit", "/work/f", None, None, true)));
-        reader.transcripts.insert(PathBuf::from("/tmp/p/old-archived.jsonl"), (acct.name.clone(), tr("old-archived", "/work/old", Some("old"), None, false)));
+        reader.transcripts.insert(PathBuf::from("/tmp/p/has-own-tr.jsonl"), (acct.name.clone(), tr("has-own-tr", "/work/c", Some("hi"), None, false, now - 2_000)));
+        reader.transcripts.insert(PathBuf::from("/tmp/p/src-turn.jsonl"), (acct.name.clone(), tr("src-turn", "/work/d", Some("hi"), None, false, now - 2_000)));
+        reader.transcripts.insert(PathBuf::from("/tmp/p/src-cont.jsonl"), (acct.name.clone(), tr("src-cont", "/work/e", Some("hi"), Some("continued-turn"), false, now - 2_000)));
+        reader.transcripts.insert(PathBuf::from("/tmp/p/src-limit.jsonl"), (acct.name.clone(), tr("src-limit", "/work/f", None, None, true, now - 2_000)));
+        // Older duplicate transcript points to `stale-continued`, while the newer transcript for
+        // the same session ID does not: both `sessions()` and `live_unlisted()` must treat
+        // `stale-continued` as unlisted so worktree cleanup still sees its live process.
+        reader.transcripts.insert(PathBuf::from("/tmp/p/dup-old.jsonl"), (acct.name.clone(), tr("src-dup", "/work/g", Some("hi"), Some("stale-continued"), false, now - 5_000)));
+        reader.transcripts.insert(PathBuf::from("/tmp/p/dup-new.jsonl"), (acct.name.clone(), tr("src-dup", "/work/g", Some("hi"), None, false, now - 1_000)));
+        reader.transcripts.insert(PathBuf::from("/tmp/p/old-archived.jsonl"), (acct.name.clone(), tr("old-archived", "/work/old", Some("old"), None, false, now - 2_000)));
 
         let seen = crate::state::SeenState::default();
         let look = Look { seen: &seen, since: now - 14 * crate::util::DAY_MS, now, ps: crate::procs::Listing::default() };
@@ -651,6 +646,6 @@ mod tests {
             .map(|r| (r.cwd.clone(), Some(r.pid)))
             .collect();
         assert_eq!(got, expected);
-        assert_eq!(got, vec![("/work/a".to_string(), Some(101)), ("/work/f".to_string(), Some(106))]);
+        assert_eq!(got, vec![("/work/a".to_string(), Some(101)), ("/work/f".to_string(), Some(106)), ("/work/g".to_string(), Some(108))]);
     }
 }
