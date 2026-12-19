@@ -344,7 +344,7 @@ pub fn budget_for(place: Place) -> usize {
 /// `--keep`), except URL-only `Place::ClaudeApp` which cannot load a local transcript file.
 pub fn uses_native_move(s: &Session, target: &AccountCfg, ask: &Ask) -> bool {
     let same_harness = of(target).is_some_and(|a| a.harness() == s.harness);
-    if !same_harness || !adapter(s.harness).moves_accounts() {
+    if !same_harness || adapter(s.harness).moves_accounts().is_none() {
         return false;
     }
     !matches!(ask.place, Some(Place::ClaudeApp))

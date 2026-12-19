@@ -505,39 +505,7 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
     /// answers (Codex's `request_user_input_async`, codex/aside.rs): its reader says the session
     /// asks you while they're open, and that stands over what Codealong knows of a session it
     /// runs, whose turn may run on or have ended meanwhile (acp.rs `overlay`).
-    fn asks_aside(&self) -> bool {
-        false
-    }
-
-    /// The questions its agent asked without waiting on them that no message has answered, as
-    /// the panel shows them (`asks_aside`). A session Codealong runs is answered from here, with
-    /// the message `aside_reply` writes; one elsewhere says where (`Pending::cannot`).
-    fn asked_aside(&self, _ctx: &Ctx, _session: &Session) -> Option<Pending> {
-        None
-    }
-
-    /// Checked single-read version of `asked_aside`, distinguishing an open question (`Ok(Some)`),
-    /// no open question (`Ok(None)`), and a temporarily missing/unreadable session record
-    /// (`Err(AsideRecordUnavailable)`) without re-reading the record.
-    fn asked_aside_checked(&self, ctx: &Ctx, session: &Session) -> Result<Option<Pending>> {
-        Ok(self.asked_aside(ctx, session))
-    }
-
-    /// Whether `id` has the prefix/format of an async aside question owned by this harness.
-    fn recognizes_aside_id(&self, _id: &str) -> bool {
-        false
-    }
-
-    /// The message that answers the questions asked aside `id` with `answers`, by question, or
-    /// declines them (none); None when `id` names nothing asked aside.
-    fn aside_reply(&self, _ctx: &Ctx, _session: &Session, _id: &str, _answers: Option<&serde_json::Value>) -> Option<Result<String>> {
-        None
-    }
-
-    /// Resolved path to the session's record file backing `aside_reply`, resolved once BEFORE
-    /// acquiring an RPC writer lock so pre-write guards can check file metadata/deltas in O(1)
-    /// without walking session directories or reparsing full rollouts under the writer lock.
-    fn aside_record_path(&self, _ctx: &Ctx, _session: &Session) -> Option<PathBuf> {
+    fn asks_aside(&self) -> Option<&dyn AsksAside> {
         None
     }
 
@@ -680,51 +648,13 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
 
     /// Its sessions can move to another of its accounts (`move_to`), which a session stopped at
     /// its account's usage limit is offered (`start::limit_moves`).
-    fn moves_accounts(&self) -> bool {
-        false
-    }
-
-    /// A copy of the session's conversation as far as it's written that goes on under `to`,
-    /// another account of the same harness, in a new terminal: what to type there. It starts on
-    /// `prompt` when that isn't empty (on `model` and `effort` when asked), and otherwise waits
-    /// for one. The session itself is left as it is; moving it (start.rs) closes it after unless
-    /// `keep` is set. A harness whose accounts can't read each other's conversations, or would
-    /// refuse what another account's model wrote, can't.
-    fn move_to(&self, _ctx: &Ctx, _session: &Session, _to: &AccountCfg, _prompt: &str, _model: Option<&str>, _effort: Option<&str>) -> Result<Typed> {
-        bail!("{} can't move a session to another account.", self.harness().word())
-    }
-
-    /// The same, for a session that runs with no window: the copy goes on under `to` the same
-    /// way, in `cwd`. Returns the copy's key, when the harness has said it.
-    fn move_to_background(&self, _ctx: &Ctx, _session: &Session, _to: &AccountCfg, _cwd: &Path, _prompt: &str, _model: Option<&str>, _effort: Option<&str>) -> Result<Option<String>> {
-        bail!("{} can't move a session to another account in the background.", self.harness().word())
-    }
-
-    /// The same, for a session hosted in Codealong (ACP): copies the full native transcript under
-    /// `to` and adopts it into `to`'s ACP adapter on `model`, `effort`, and `prompt`. Returns the
-    /// copy's key.
-    fn move_to_codealong(&self, _ctx: &Ctx, _session: &Session, _to: &AccountCfg, _cwd: &Path, _prompt: &str, _model: Option<&str>, _effort: Option<&str>, _author: Option<crate::acp::QueueAuthor>) -> Result<String> {
-        bail!("{} can't move a session to another account in Codealong.", self.harness().word())
+    fn moves_accounts(&self) -> Option<&dyn MovesAccounts> {
+        None
     }
 
     /// Whether `move_folder` is supported for this harness.
-    fn supports_move_folder(&self) -> bool {
-        false
-    }
-
-    /// What a new terminal in another folder types to go on with the session there as itself,
-    /// keeping its ID and its conversation, on `prompt`, which tells it where it is now. `keep`
-    /// is a folder it may still read without asking: the chat it came from. Moving it
-    /// (start.rs) closes the session's own process first: one conversation runs in one place.
-    fn move_folder(&self, _ctx: &Ctx, _session: &Session, _keep: Option<&Path>, _prompt: &str) -> Result<Typed> {
-        bail!("Codealong can't move a {} session to another folder.", self.harness().word())
-    }
-
-    /// The same, for a session that runs with no window: it goes on in `cwd`, still with none.
-    /// Returns the key it goes on under, when the harness has said it: its own, or a copy's
-    /// where the harness copies rather than moves.
-    fn move_folder_background(&self, _ctx: &Ctx, _session: &Session, _cwd: &Path, _keep: Option<&Path>, _prompt: &str) -> Result<Option<String>> {
-        bail!("Codealong can't move a {} session to another folder in the background.", self.harness().word())
+    fn moves_folders(&self) -> Option<&dyn MovesFolders> {
+        None
     }
 
     /// A throwaway copy of the session's conversation as far as it's written, to ask things of
@@ -1510,6 +1440,8 @@ mod approvals;
 pub use approvals::Approvals;
 mod archiving;
 pub use archiving::Archiving;
+mod asks_aside;
+pub use asks_aside::AsksAside;
 mod chrome;
 pub use chrome::Chrome;
 mod conversation;
@@ -1526,6 +1458,8 @@ mod links;
 pub use links::Links;
 mod models;
 pub use models::Models;
+mod moves;
+pub use moves::{MovesAccounts, MovesFolders};
 mod permissions;
 pub use permissions::Permissions;
 mod pictures;
@@ -1868,6 +1802,22 @@ pub fn find_with<'a>(board: &'a crate::model::Board, archived: &'a crate::archiv
 mod tests {
     use super::*;
     use crate::model::{Status, Surface};
+
+    /// A capability an adapter has or hasn't is had by just the harnesses whose predicate said
+    /// yes before it was one: Claude Code moves sessions, to another account and to another
+    /// folder, Codex asks aside, and Codex and Antigravity draw.
+    #[test]
+    fn the_capabilities_an_adapter_may_have_are_had_by_the_harnesses_that_said_so() {
+        let had = |f: &dyn Fn(&dyn Adapter) -> bool, by: &[Harness]| {
+            for a in ADAPTERS.iter() {
+                assert_eq!(f(*a), by.contains(&a.harness()), "{:?}", a.harness());
+            }
+        };
+        had(&|a| a.moves_accounts().is_some(), &[Harness::Claude]);
+        had(&|a| a.moves_folders().is_some(), &[Harness::Claude]);
+        had(&|a| a.asks_aside().is_some(), &[Harness::Codex]);
+        had(&|a| a.pictures().is_some(), &[Harness::Codex, Harness::Antigravity]);
+    }
 
     #[test]
     fn a_background_commands_output_is_read_to_its_very_end() {

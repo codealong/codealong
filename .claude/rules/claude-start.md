@@ -78,7 +78,7 @@ under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launc
 - `--resume <id>` run in another folder goes on as the same session, its transcript staying in
   the first folder's project with the new folder on its lines, and `--bg --resume <id>` keeps
   the ID only for a session no background job has had, copying one that has into a new job
-  (2.1.289): `claude/mod.rs` (`move_folder`, `move_folder_background`), `claude/transcript.rs`
+  (2.1.289): `claude/start.rs` (`move_folder`, `move_folder_background`), `claude/transcript.rs`
   (`TranscriptInfo::cwd`), `start.rs` (`move_to_folder`). The agent is told the new folder in a
   prompt's `environment` attachment (`snapshot.workingDirectory`, with a `changes` entry for
   `workingDirectory`); that attachment follows every `cd` too, so it marks no move. A terminal
@@ -86,8 +86,8 @@ under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launc
 - Moving a session to another account: `--resume` takes a transcript's path, from any
   account's folder, the copy is written under the account that runs it, another org's account
   goes on with it, and a copy closed before its first prompt is made again by the same
-  arguments: `claude/mod.rs` (`move_to`, `move_to_background`, `resume_args`), `claude/reader.rs`
-  (`Reader::moved_copy`, `Reader::closed_copies`), `claude/start.rs` (`fork_args`), `start.rs`
+  arguments: `claude/start.rs` (`move_to`, `move_to_background`, `fork_args`), `claude/mod.rs`
+  (`resume_args`), `claude/reader.rs` (`Reader::moved_copy`, `Reader::closed_copies`), `start.rs`
   (`move_to`). A background copy's `dispatch.launch` is as above with the path and
   `restoresTranscript: true`, and its `state.json` has no `forkParentSessionId` (2.1.294), so
   the parent is known by its ID alone and its account is the one whose transcripts have it

@@ -20,9 +20,14 @@
 //! running turn or as its next (actions.rs `answer_here`); elsewhere Codex's own window or
 //! terminal shows the questions, and answers them.
 
+use std::path::PathBuf;
+
 use serde_json::{json, Value};
 
 use codealong_peer::api::{Choice, Pending, Question};
+
+use super::rollout::parse_rollout;
+use super::{record, Codex};
 
 /// What the id of questions asked aside starts with, among what a session waits on.
 pub const ASIDE_ID: &str = "aside-";
@@ -124,6 +129,49 @@ pub fn shown(text: &str) -> Option<String> {
         .collect();
     (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
+
+impl crate::harness::AsksAside for Codex {
+    /// From its rollout (aside.rs). Its terminal UI and the app show them too, and answer them
+    /// there.
+    fn asked_aside(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<crate::harness::Pending> {
+        self.asked_aside_checked(ctx, s).ok().flatten()
+    }
+
+    fn asked_aside_checked(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<Option<crate::harness::Pending>> {
+        let path = record(self, ctx, s).map_err(|_| anyhow::Error::new(crate::harness::AsideRecordUnavailable))?;
+        let Some((th, _)) = parse_rollout(&path, 0, None) else {
+            return Err(anyhow::Error::new(crate::harness::AsideRecordUnavailable));
+        };
+        let cannot = match s.surface {
+            _ if s.hosted => None,
+            crate::model::Surface::Cli => Some("Codex asks in its terminal; answer it there.".to_string()),
+            _ => Some("Codex asks in its own window; answer it there.".to_string()),
+        };
+        Ok(open(th.asked_aside.as_ref(), crate::acp::answered_aside(&s.key).as_deref()).map(|a| pending(a, cannot)))
+    }
+
+    fn recognizes_aside_id(&self, id: &str) -> bool {
+        id.starts_with(ASIDE_ID)
+    }
+
+    fn aside_reply(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str, answers: Option<&Value>) -> Option<anyhow::Result<String>> {
+        let id = id.strip_prefix(ASIDE_ID)?;
+        let Ok(path) = record(self, ctx, s) else {
+            return Some(Err(anyhow::Error::new(crate::harness::AsideRecordUnavailable)));
+        };
+        let Some((th, _)) = parse_rollout(&path, 0, None) else {
+            return Some(Err(anyhow::Error::new(crate::harness::AsideRecordUnavailable)));
+        };
+        // One already answered in the turn it's taking isn't answered again.
+        let asked = open(th.asked_aside.as_ref(), crate::acp::answered_aside(&s.key).as_deref()).filter(|a| a.id == id);
+        Some(asked.ok_or_else(|| anyhow::anyhow!("It isn't asking that any more.")).and_then(|a| reply(a, answers)))
+    }
+
+    fn aside_record_path(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<PathBuf> {
+        record(self, ctx, s).ok()
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

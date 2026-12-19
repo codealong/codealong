@@ -9,6 +9,9 @@ use crate::cleanup::AccountCommand;
 use crate::config::AccountCfg;
 use crate::model::{Harness, Session};
 
+use super::transcript::transcript_cwd;
+use super::{home_of_account, moved_across_accounts, resume_args, resume_job_from, ClaudeCode};
+
 /// The models a start can ask for, as `--model` takes them: aliases for the newest
 /// model of each family, the way Claude Code's own `/model` picker offers them (2.1.282 knows
 /// sonnet, opus, haiku, fable, their `[1m]` variants, best and opusplan). The apps' new-session
@@ -483,6 +486,86 @@ pub(super) fn resume_job_command(account: &AccountCfg, from: &str, name: Option<
     format!("{} --resume {from}{}{keep}{}{}{}", account.command(), name_arg(name), tools_args(tools), settings_arg(account, env), background_args(prompt, model, effort, false, (&dirs.0, &dirs.1)))
 }
 
+impl crate::harness::MovesAccounts for ClaudeCode {
+    /// `--resume` takes a transcript's path as well as a session's ID (2.1.287), from any
+    /// account's folder, and the copy is written under the account that runs it. Another org's
+    /// account goes on with it, signed thinking blocks and all (checked 2026-10-02: a Sonnet
+    /// conversation from one org's account, resumed under another's in a terminal and with
+    /// `-p`). Its first reply there reads the whole conversation uncached, since a prompt cache
+    /// is its org's own.
+    fn move_to(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, to: &AccountCfg, prompt: &str, model: Option<&str>, effort: Option<&str>) -> anyhow::Result<crate::harness::Typed> {
+        let mut typed = fork_as(to, &crate::util::sh_quote(&self.newest_record(ctx, s)?.to_string_lossy()), &crate::start::new_session_id(), prompt, move_name(s), model, effort);
+        // A bot's session moved goes on as the bot's, with its tools.
+        typed.input = typed.input.replacen(" --resume ", &format!("{} --resume ", tools_args(crate::bots::tools::BotTools::of(s).as_ref())), 1);
+        typed.env.push(disable_account_dialog_env());
+        Ok(typed)
+    }
+
+    /// A background job takes the transcript's path too: `--bg --resume <path> --fork-session`
+    /// under the other account starts a job there that goes on from it (checked on 2.1.287,
+    /// 2026-10-02), its session ID the service's choice, as any `--bg` start's is.
+    fn move_to_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, to: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>) -> anyhow::Result<Option<String>> {
+        let command = fork_command(to, &crate::util::sh_quote(&self.newest_record(ctx, s)?.to_string_lossy()), prompt, move_name(s), model, effort, &bg_env(ctx.env, true));
+        // A bot's session moved goes on as the bot's, with its tools.
+        let command = command.replacen(" --resume ", &format!("{} --resume ", tools_args(crate::bots::tools::BotTools::of(s).as_ref())), 1);
+        let (_, id) = start_background_env(to, cwd, &command, &[(DISABLE_ACCOUNT_DIALOG_VAR, "1")])?;
+        Ok(id.map(|id| Session::key_for(Harness::Claude, &to.name, &id)))
+    }
+
+    /// Copies the full `.jsonl` transcript into `to`'s `projects/` directory under a fresh session
+    /// ID and adopts it into `to`'s `claude-agent-acp` process so Codealong-hosted Claude → Claude
+    /// moves preserve the entire conversation losslessly (including model/effort switches).
+    fn move_to_codealong(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, to: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<crate::acp::QueueAuthor>) -> anyhow::Result<String> {
+        let src = self.newest_record(ctx, s)?;
+        let new_id = crate::start::new_session_id();
+        let adopt_cwd = transcript_cwd(&src).map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(|| cwd.to_path_buf());
+        let dest = copy_transcript_for_account(&src, &to.home_path(), &new_id, move_name(s))?;
+        match crate::acp::adopt_status(to, &new_id, &adopt_cwd, prompt, model, effort, author) {
+            Ok(key) => Ok(key),
+            Err((e, adopted)) => {
+                // Only remove the copied transcript when pickup never succeeded; once `adopt`
+                // resumed and persisted `new_id` (e.g. plain Stop or option-tuning error), the
+                // target `.jsonl` must stay on disk so later sends and restarts can resume it.
+                if !adopted {
+                    let _ = std::fs::remove_file(&dest);
+                }
+                Err(e)
+            }
+        }
+    }
+}
+
+impl crate::harness::MovesFolders for ClaudeCode {
+    /// Claude Code goes on with a session in whatever folder `--resume` runs in, as itself: its
+    /// transcript stays where it was, in the first folder's project, and its lines say the
+    /// folder it's in now (checked on 2.1.289, 2026-10-05, a session that had been a background
+    /// job too). The folder it may still read comes before `--resume`, whole, so it takes
+    /// nothing after it.
+    fn move_folder(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, keep: Option<&Path>, prompt: &str) -> anyhow::Result<crate::harness::Typed> {
+        let (input, mut env) = claude_resume_input(ctx.account, &resume_args(ctx.account, s, home_of_account), prompt, None, None, crate::bots::tools::BotTools::of(s).as_ref());
+        let input = match keep {
+            Some(dir) => input.replacen(" --resume ", &format!(" --add-dir={} --resume ", crate::util::sh_quote(&dir.to_string_lossy())), 1),
+            None => input,
+        };
+        env.push((crate::start::SESSION_VAR.to_string(), s.key.clone()));
+        if moved_across_accounts(ctx.account, s, home_of_account) {
+            env.push(disable_account_dialog_env());
+        }
+        Ok(crate::harness::Typed { input, env, key: Some(s.key.clone()) })
+    }
+
+    /// As itself, unless a background job has had it (`resume_job_command`); the roster says which.
+    fn move_folder_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, keep: Option<&Path>, prompt: &str) -> anyhow::Result<Option<String>> {
+        let (from, name) = resume_job_from(ctx.account, s, home_of_account);
+        let moved = moved_across_accounts(ctx.account, s, home_of_account);
+        let command = resume_job_command(ctx.account, &from, name, keep, prompt, None, None, crate::bots::tools::BotTools::of(s).as_ref(), &bg_env(ctx.env, moved));
+        let extra = moved.then_some((DISABLE_ACCOUNT_DIALOG_VAR, "1"));
+        let (_, id) = start_background_env(ctx.account, cwd, &command, extra.as_slice())?;
+        Ok(id.map(|id| Session::key_for(Harness::Claude, &ctx.account.name, &id)))
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -634,7 +717,7 @@ mod tests {
 
     #[test]
     fn moves_a_session_to_another_folder_as_itself() {
-        use crate::harness::Adapter;
+        use crate::harness::MovesFolders;
         let id = "4f1c2a9e-0b7d-4e21-9c55-1a2b3c4d5e6f";
         let home = crate::fixtures::scratch("move-folder");
         let a = crate::config::AccountCfg { name: "claude2".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
@@ -653,7 +736,7 @@ mod tests {
 
     #[test]
     fn moves_a_session_by_resuming_its_transcript_under_the_other_account() {
-        use crate::harness::Adapter;
+        use crate::harness::{Adapter, MovesAccounts};
         let home = crate::fixtures::scratch("move");
         let id = "4f1c2a9e-0b7d-4e21-9c55-1a2b3c4d5e6f";
         // Resumed from another folder once, it has a transcript in each; the later one goes on.
@@ -788,7 +871,7 @@ mod tests {
 
     #[test]
     fn suppresses_account_dialog_only_on_sessions_moved_from_another_account() {
-        use crate::harness::{Adapter, StartAsk};
+        use crate::harness::{Adapter, MovesFolders, StartAsk};
         use crate::model::{OriginHow, SessionOrigin};
         let home = crate::fixtures::scratch("moved-resume-env");
         let a = AccountCfg { name: "claude-work2".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };

@@ -39,9 +39,10 @@ lists, a subject each). Adding one:
    the one it's for: `src/conventions.test.ts` holds the number left on `Adapter`, which only goes
    down. They move out of `Adapter` a capability at a time: one marked *on Adapter* below still has
    its methods there, though a new one goes in its trait. Five are an adapter's to have or not, as
-   `copies`, `background_jobs` and `acp` are (`Option<&dyn …>`): `Pictures` is, and the last four
-   below aren't traits yet; until one is, a new method of its goes on `Adapter` beside its others,
-   with the rule's number raised. What it can answer, by what asks:
+   `copies`, `background_jobs` and `acp` are (`Option<&dyn …>`): `Pictures`, `MovesAccounts`,
+   `MovesFolders` and `AsksAside` are, and the last below isn't a trait yet; until it is, a new
+   method of its goes on `Adapter` beside its others, with the rule's number raised. What it can
+   answer, by what asks:
    - `Adapter` itself: `spec`, `peer_capability` (what a device must know to be sent its
      sessions, peerfeed.rs), `is_account` (`false` for an auto-discovered integration outside
      `[[accounts]]`, like Aside), `records`, `reader`, `copies`, `acp` (its Agent Client Protocol
@@ -149,11 +150,16 @@ lists, a subject each). Adding one:
      generation in a run that keeps no record or is hidden as a side conversation is
      (Antigravity's `agy -p`); `dyn Adapter::draws` and `src/harness.ts` `draws` both derive from
      `pictures` and its `draws_on` via `HARNESS_CAPS`, `DrawsOn::None` where it has none;
-   - not traits yet: moving to another of its accounts (`moves_accounts` with `move_to`,
-     `move_to_background` and `move_to_codealong`), moving to another folder as itself
-     (`supports_move_folder` with `move_folder` and `move_folder_background`), asking aside
-     (`asks_aside` with `asked_aside`, `asked_aside_checked`, `recognizes_aside_id`, `aside_reply`
-     and `aside_record_path`), and its background service (`runs_in_background` with `background_command`,
+   - `MovesAccounts`, an adapter's to have or not (`moves_accounts`), for Move to and a session
+     stopped at its account's limit (start.rs, handoff.rs, limits.rs): `move_to`,
+     `move_to_background` and `move_to_codealong`, a copy of the conversation going on under
+     another of its accounts;
+   - `MovesFolders`, an adapter's to have or not (`moves_folders`), for moving a session to another
+     folder as itself (start.rs): `move_folder` and `move_folder_background`;
+   - `AsksAside`, an adapter's to have or not (`asks_aside`), for questions its agent asks without
+     waiting on them (actions/aside.rs, acp_answers.rs): `asked_aside`, `asked_aside_checked`,
+     `recognizes_aside_id`, `aside_reply` and `aside_record_path`;
+   - not a trait yet: its background service (`runs_in_background` with `background_command`,
      `start_in_background` and `resume_in_background`; and `background_jobs`, where it runs them in
      a service of its own that keeps their records (`BackgroundJobs`): `forget_worktree` as the
      worktree one held goes (cleanup.rs), and `finished_jobs` for the sweep of the rest
