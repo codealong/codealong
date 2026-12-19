@@ -1788,6 +1788,26 @@ mod tests {
         had(&|a| a.pictures().is_some(), &[Harness::Codex, Harness::Antigravity]);
     }
 
+    /// What the engine asks every adapter for, instead of naming Aside and the apps, is what it
+    /// named before: the needles and the Aside ids a record's line has (aside/child.rs), and the
+    /// app a start in the Claude or Codex app brings forward.
+    #[test]
+    fn the_adapters_say_which_sessions_were_started_by_others_and_which_app_a_place_is() {
+        let needles: Vec<&str> = all().flat_map(|a| a.child_needles().iter().copied()).collect();
+        assert_eq!(needles, crate::aside::child::NEEDLES);
+        let lines = [r#"![shot](/Users/me/.aside/u/0/sessions/2026-11-30_APQy72rC5np0Dye5/tmp/page.png)"#, r#"{"command":"aside session resume --account u1 nlRm6QMIM3PVoiqM \"continue\""}"#, r#"{"sessionId":"e5a7c2b0-a0df-4f18-87fd-06bf1fe87ea6"}"#];
+        for line in lines {
+            assert_eq!(all().flat_map(|a| a.children_in(line)).collect::<Vec<_>>(), crate::aside::child::extract_ids(line), "{line}");
+        }
+        assert_eq!(all().flat_map(|a| a.children_in(lines[0])).collect::<Vec<_>>(), ["APQy72rC5np0Dye5"]);
+        let app = |place| all().find_map(|a| a.place_bundle(place));
+        assert_eq!(app(crate::start::Place::ClaudeApp), Some(crate::claude::app::BUNDLE_ID));
+        assert_eq!(app(crate::start::Place::CodexApp), Some(crate::codex::APP_BUNDLE_ID));
+        for none in [crate::start::Place::Terminal, crate::start::Place::Background, crate::start::Place::Codealong] {
+            assert_eq!(app(none), None);
+        }
+    }
+
     /// Every hook event Codealong puts in an account (the plugin's hooks, the `MessageDisplay`
     /// one install.rs adds, Codex's) is one harness's own at most, so the command runs the same
     /// hook whichever adapter it asks first (`Adapter::hook_runner`). The ones the command keeps

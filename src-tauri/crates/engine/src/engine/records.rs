@@ -236,10 +236,10 @@ impl Engine {
             }
         }
         let mut linked_aside = false;
-        if crate::aside::child::NEEDLES.iter().any(|n| text.contains(n)) {
+        if harness::all().flat_map(|a| a.child_needles()).any(|n| text.contains(n)) {
             let have = self.aside_links.entry(key.to_string()).or_default();
             for line in text.lines() {
-                for id in crate::aside::child::extract_ids(line) {
+                for id in harness::all().flat_map(|a| a.children_in(line)) {
                     if !have.contains(&id) {
                         have.push(id);
                         linked_aside = true;
@@ -500,7 +500,7 @@ fn file_marks(path: &Path, harness: Option<crate::model::Harness>) -> (Vec<(Stri
     let needles: Vec<&str> = prlinks::needles()
         .chain(artifacts::needles())
         .chain(chrometabs::NEEDLES.iter().copied())
-        .chain(crate::aside::child::NEEDLES.iter().copied())
+        .chain(crate::harness::all().flat_map(|a| a.child_needles().iter().copied()))
         .collect();
     let mut marks: Vec<(String, i64)> = Vec::new();
     let mut pushes = Vec::new();
@@ -522,7 +522,7 @@ fn file_marks(path: &Path, harness: Option<crate::model::Harness>) -> (Vec<(Stri
         if let Some(h) = harness {
             chrometabs::fold_line_for(&mut chrome, h, &scope, line);
         }
-        for id in crate::aside::child::extract_ids(line) {
+        for id in crate::harness::all().flat_map(|a| a.children_in(line)) {
             if !aside_ids.contains(&id) {
                 aside_ids.push(id);
             }

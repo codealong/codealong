@@ -1401,15 +1401,12 @@ describe('the engine', { timeout: 300_000 }, () => {
     // Calling directly into a harness submodule bypasses `harness::Adapter` and blocks splitting
     // harnesses into their own crate. Existing sites are pinned so they only burn down.
     const allowed: Record<string, number> = {
-      'src-tauri/crates/engine/src/engine/records.rs': 4,
-      'src-tauri/crates/engine/src/engine/sessions.rs': 1,
       // These two stay. Settings' two Aside fields (`asideInstalled`, `asideProfiles`) are Aside's
       // by name on the wire, and Aside isn't an account to ask an adapter by: `aside::is_installed`
       // and `aside::profiles` read its own files (`~/.aside`), so they don't go down with the
       // browser's data in chrome.rs, and a method with one harness filling it says less than the
       // two names do.
       'src-tauri/crates/engine/src/settings.rs': 2,
-      'src-tauri/src/quick.rs': 2,
     };
     const harnessMods = new Set(['claude', 'codex', 'cursor', 'antigravity', 'opencode', 'aside']);
     const found = inEngine((text) => crateModules(text).filter((m) => harnessMods.has(m)).length, harnesses);

@@ -703,7 +703,9 @@ impl Engine {
         crate::worktree::attach_own(&mut sessions);
         let ps = self.processes.as_deref().map_or(&[][..], |l| l.lines.as_slice());
         let all_accounts = harness::all_accounts(&self.cfg);
-        crate::aside::child::link(&mut sessions, &all_accounts, ps, &self.aside_links, &self.seen, &self.helper_origins);
+        for a in harness::all() {
+            a.link_children(&mut sessions, &all_accounts, ps, &self.aside_links, &self.seen, &self.helper_origins);
+        }
         let sessions = self.with_chatter(sessions, now);
         let sessions = self.with_run_origins(sessions);
         let sessions = self.with_chrome(sessions);

@@ -1435,7 +1435,13 @@ impl crate::harness::Schedules for ClaudeCode {
     }
 }
 
-impl crate::harness::Starting for ClaudeCode {}
+
+impl crate::harness::Starting for ClaudeCode {
+    fn place_bundle(&self, place: crate::start::Place) -> Option<&'static str> {
+        (place == crate::start::Place::ClaudeApp).then_some(app::BUNDLE_ID)
+    }
+}
+
 impl crate::harness::Models for ClaudeCode {}
 impl crate::harness::Accounts for ClaudeCode {}
 impl crate::harness::Limits for ClaudeCode {}

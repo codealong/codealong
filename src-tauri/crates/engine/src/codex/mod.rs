@@ -1099,7 +1099,13 @@ impl crate::harness::Schedules for Codex {
     }
 }
 
-impl crate::harness::Starting for Codex {}
+
+impl crate::harness::Starting for Codex {
+    fn place_bundle(&self, place: crate::start::Place) -> Option<&'static str> {
+        (place == crate::start::Place::CodexApp).then_some(APP_BUNDLE_ID)
+    }
+}
+
 impl crate::harness::Models for Codex {}
 impl crate::harness::Accounts for Codex {}
 impl crate::harness::Limits for Codex {}
