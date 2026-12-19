@@ -1288,6 +1288,11 @@ fn looks_like_api_transport_error(msg: &str) -> bool {
             "internal server error",
             "overloaded",
             "too many requests",
+            // Codex couldn't reach ChatGPT to learn where the account's requests go, which it asks
+            // before a turn (0.177.3's `WorkspaceRoutingError::DiscoveryFailed`, `codex_error_info`
+            // "other"): what a turn sent without DNS ends on (2026-12-18). A sign-in turned down
+            // there says "workspace routing discovery unauthorized".
+            "workspace routing discovery failed",
         ]
         .iter()
         .any(|needle| lower.contains(needle))
@@ -2531,6 +2536,7 @@ mod tests {
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"other","message":"{\"status\":429,\"error\":{\"code\":\"usage_not_included\",\"message\":\"Not included in plan\"}}"}}}),
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":{"response_stream_connection_failed":{"http_status_code":401}},"message":"Unauthorized"}}}),
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"message":"{\"type\":\"error\",\"status_code\":401,\"error\":{\"code\":\"unauthorized\",\"message\":\"Unauthorized\"}}"}}}),
+            json!({"timestamp":"2026-12-18T20:01:46.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"message":"workspace routing discovery unauthorized (401)","codex_error_info":"other"}}}),
         ] {
             assert!(api_error_of(&non_retryable, Some(1)).is_none(), "{non_retryable}");
         }
@@ -2542,6 +2548,7 @@ mod tests {
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"message":"{\"type\":\"error\",\"status_code\":503,\"error\":{\"code\":\"upstream_unavailable\"}}"}}}),
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"other","message":"{\"status\":429,\"error\":{\"type\":\"rate_limit_exceeded\",\"message\":\"Rate limit reached, retry shortly\"}}"}}}),
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"error","message":"unexpected status 503, request id: req_999"}}),
+            json!({"timestamp":"2026-12-18T20:01:46.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":null,"error":{"message":"workspace routing discovery failed","codex_error_info":"other"}}}),
         ] {
             assert!(api_error_of(&retryable, Some(1)).is_some(), "{retryable}");
         }
