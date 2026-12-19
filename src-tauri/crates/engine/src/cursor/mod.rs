@@ -444,75 +444,122 @@ pub struct Reader {
     read_at: Option<Instant>,
 }
 
+struct AccountRead {
+    name: String,
+    rows: Vec<Chat>,
+    auto_run: Option<AutoRun>,
+    fresh_names: Option<HashMap<String, String>>,
+    metas: Metas,
+    added: bool,
+}
+
+/// Reads one account's app chats, CLI chats and unwritten CLI processes. Shared by incremental
+/// `Reader::reread` (passing the prior chats in `before`) and parallel `Reader::scan_in` (passing
+/// an empty `before` map).
+#[allow(clippy::too_many_arguments)]
+fn read_account(
+    a: &AccountCfg,
+    since: i64,
+    now_ms: i64,
+    keep: &HashSet<String>,
+    processes: &[Process],
+    before: &HashMap<String, Chat>,
+    mut metas: Metas,
+    known_names: &HashSet<String>,
+    names_missing: bool,
+    names_stale: bool,
+) -> AccountRead {
+    let home = a.home_path();
+    let mut rows = Vec::new();
+    let mut auto_run = None;
+    let mut fresh_names = None;
+    if let Some(db) = app_db(&home).and_then(|p| crate::harness::open_database(&p)) {
+        auto_run = Some(AutoRun { enforced: enforced_approval(&home), ..read_auto_run(&db) });
+        let mut app = read_app_chats(&db, since, keep).unwrap_or_default();
+        let now = written(&db, &app.iter().map(|c| c.id.as_str()).collect::<Vec<_>>());
+        for c in &mut app {
+            let w = now.get(&c.id).cloned().unwrap_or_default();
+            match before.get(&c.id) {
+                // Nothing written since: what was read stands, as the header may lag.
+                Some(old) if old.written == w.length && w.length > 0 => {
+                    // A mode the header changed to since is one composerData's length hid.
+                    let mode = if c.header_mode != old.header_mode { c.header_mode.clone().or(old.mode.clone()) } else { old.mode.clone() };
+                    *c = Chat { archived: c.archived, header_mode: c.header_mode.clone(), mode, ..old.clone() };
+                }
+                _ => refresh(&db, c),
+            }
+            (c.model, c.effort) = (w.model, w.effort);
+        }
+        app.retain(|c| c.messages > 0 || c.generating());
+        let unnamed = app.iter().filter_map(|c| c.model.as_deref()).any(|m| !known_names.contains(m));
+        if names_missing || (unnamed && names_stale) {
+            fresh_names = Some(model_names(&db));
+        }
+        rows.extend(app);
+    }
+    for mut c in read_cli_chats(&home, since, keep, &mut metas) {
+        let process = processes.iter().find(|p| p.chat.as_deref() == Some(c.id.as_str()));
+        // Walking the disk for its folder is done once a chat.
+        let cwd = c.cwd.clone().or_else(|| before.get(&c.id).and_then(|old| old.cwd.clone())).or_else(|| cli_cwd(&c));
+        c.cwd = cwd.or_else(|| process.and_then(|p| procs::cwd_of(p.pid)).map(|d| d.to_string_lossy().into_owned()));
+        match before.get(&c.id) {
+            Some(old) if process.is_none() && old.last_updated == c.last_updated => c.tail = old.tail.clone(),
+            _ => c.tail = c.transcript.as_deref().map(|t| transcript_tail(t, c.cwd.as_deref())).unwrap_or_default(),
+        }
+        rows.push(c);
+    }
+    // A process of the account's whose chat isn't written yet: the board knows it from the
+    // start, and shows it waiting on what the command line asks first.
+    let unwritten: Vec<Chat> = processes
+        .iter()
+        .filter(|p| p.chat.as_deref().is_some_and(|id| !rows.iter().any(|c| c.id == id) && cli_chat_dir(&home, id).is_none()) && config_dir_of(p.pid) == home)
+        .map(|p| {
+            let started = p.started.unwrap_or(now_ms);
+            let first_prompt = p.prompt.as_deref().map(|t| one_line(t, 140)).filter(|t| !t.is_empty());
+            // Where it is now: it goes into a folder `--workspace` or `--worktree` names as it starts.
+            let cwd = procs::cwd_of(p.pid).map(|d| d.to_string_lossy().into_owned()).or_else(|| before.get(p.chat.as_deref().unwrap_or_default()).and_then(|old| old.cwd.clone()));
+            Chat { id: p.chat.clone().unwrap_or_default(), cwd, created_at: started, last_updated: started, cli: true, unwritten: true, tail: Tail { first_prompt, ..Tail::default() }, ..Chat::default() }
+        })
+        .collect();
+    rows.extend(unwritten);
+    rows.sort_by(|x, y| y.last_updated.cmp(&x.last_updated));
+    let added = rows.iter().any(|c| placed_anew(before.get(&c.id), c));
+    AccountRead { name: a.name.clone(), rows, auto_run, fresh_names, metas, added }
+}
+
 impl Reader {
+    fn apply_account_read(&mut self, out: AccountRead) -> bool {
+        if let Some(ar) = out.auto_run {
+            self.auto_run.insert(out.name.clone(), ar);
+        }
+        if let Some(names) = out.fresh_names {
+            if self.names_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(60)) {
+                self.names = names;
+                self.names_at = Some(Instant::now());
+            }
+        }
+        self.metas.insert(out.name.clone(), out.metas);
+        self.chats.insert(out.name, out.rows);
+        out.added
+    }
+
     /// Reads an account's chats again: the app's list, the composerData of each that was written
     /// since and the end of its messages, and the command line's chats, with the end of each that
     /// changed or that a process has open. True when a chat is there that wasn't.
     fn reread(&mut self, a: &AccountCfg, look: &Look) -> bool {
         self.read_at = Some(Instant::now());
-        let home = a.home_path();
         // In the processes the engine last listed (`Look::ps`: as of its last tick).
         if self.looked_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(2)) {
             self.look_at_processes(look);
         }
         let keep = look.seen.pinned_ids("cursor", &a.name);
         let before: HashMap<String, Chat> = self.chats.remove(&a.name).unwrap_or_default().into_iter().map(|c| (c.id.clone(), c)).collect();
-        let mut rows = Vec::new();
-        if let Some(db) = app_db(&home).and_then(|p| crate::harness::open_database(&p)) {
-            self.auto_run.insert(a.name.clone(), AutoRun { enforced: enforced_approval(&home), ..read_auto_run(&db) });
-            let mut app = read_app_chats(&db, look.since, &keep).unwrap_or_default();
-            let now = written(&db, &app.iter().map(|c| c.id.as_str()).collect::<Vec<_>>());
-            for c in &mut app {
-                let w = now.get(&c.id).cloned().unwrap_or_default();
-                match before.get(&c.id) {
-                    // Nothing written since: what was read stands, as the header may lag.
-                    Some(old) if old.written == w.length && w.length > 0 => {
-                        // A mode the header changed to since is one composerData's length hid.
-                        let mode = if c.header_mode != old.header_mode { c.header_mode.clone().or(old.mode.clone()) } else { old.mode.clone() };
-                        *c = Chat { archived: c.archived, header_mode: c.header_mode.clone(), mode, ..old.clone() };
-                    }
-                    _ => refresh(&db, c),
-                }
-                (c.model, c.effort) = (w.model, w.effort);
-            }
-            app.retain(|c| c.messages > 0 || c.generating());
-            let unnamed = app.iter().filter_map(|c| c.model.as_deref()).any(|m| !self.names.contains_key(m));
-            if self.names_at.map_or(true, |t| unnamed && t.elapsed() >= Duration::from_secs(60)) {
-                self.names = model_names(&db);
-                self.names_at = Some(Instant::now());
-            }
-            rows.extend(app);
-        }
-        for mut c in read_cli_chats(&home, look.since, &keep, self.metas.entry(a.name.clone()).or_default()) {
-            let process = self.held(&c.id);
-            // Walking the disk for its folder is done once a chat.
-            let cwd = c.cwd.clone().or_else(|| before.get(&c.id).and_then(|old| old.cwd.clone())).or_else(|| cli_cwd(&c));
-            c.cwd = cwd.or_else(|| process.and_then(|p| procs::cwd_of(p.pid)).map(|d| d.to_string_lossy().into_owned()));
-            match before.get(&c.id) {
-                Some(old) if process.is_none() && old.last_updated == c.last_updated => c.tail = old.tail.clone(),
-                _ => c.tail = c.transcript.as_deref().map(|t| transcript_tail(t, c.cwd.as_deref())).unwrap_or_default(),
-            }
-            rows.push(c);
-        }
-        // A process of the account's whose chat isn't written yet: the board knows it from the
-        // start, and shows it waiting on what the command line asks first.
-        let unwritten: Vec<Chat> = self
-            .processes
-            .iter()
-            .filter(|p| p.chat.as_deref().is_some_and(|id| !rows.iter().any(|c| c.id == id) && cli_chat_dir(&home, id).is_none()) && config_dir_of(p.pid) == home)
-            .map(|p| {
-                let started = p.started.unwrap_or(look.now);
-                let first_prompt = p.prompt.as_deref().map(|t| one_line(t, 140)).filter(|t| !t.is_empty());
-                // Where it is now: it goes into a folder `--workspace` or `--worktree` names as it starts.
-                let cwd = procs::cwd_of(p.pid).map(|d| d.to_string_lossy().into_owned()).or_else(|| before.get(p.chat.as_deref().unwrap_or_default()).and_then(|old| old.cwd.clone()));
-                Chat { id: p.chat.clone().unwrap_or_default(), cwd, created_at: started, last_updated: started, cli: true, unwritten: true, tail: Tail { first_prompt, ..Tail::default() }, ..Chat::default() }
-            })
-            .collect();
-        rows.extend(unwritten);
-        rows.sort_by(|x, y| y.last_updated.cmp(&x.last_updated));
-        let added = rows.iter().any(|c| placed_anew(before.get(&c.id), c));
-        self.chats.insert(a.name.clone(), rows);
-        added
+        let metas = self.metas.remove(&a.name).unwrap_or_default();
+        let known_names: HashSet<String> = self.names.keys().cloned().collect();
+        let names_missing = self.names_at.is_none();
+        let names_stale = self.names_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(60));
+        let out = read_account(a, look.since, look.now, &keep, &self.processes, &before, metas, &known_names, names_missing, names_stale);
+        self.apply_account_read(out)
     }
 
     /// Looks at the processes again. True when they changed.
@@ -580,13 +627,6 @@ impl crate::harness::Reader for Reader {
         let names_missing = self.names_at.is_none();
         let known_names: HashSet<String> = self.names.keys().cloned().collect();
         let processes = self.processes.clone();
-        struct AccountOut {
-            name: String,
-            rows: Vec<Chat>,
-            auto_run: Option<AutoRun>,
-            fresh_names: Option<HashMap<String, String>>,
-            metas: Metas,
-        }
         let jobs: Vec<_> = accounts
             .iter()
             .map(|a| {
@@ -594,65 +634,18 @@ impl crate::harness::Reader for Reader {
                 (a.clone(), look.since, look.now, look.seen.pinned_ids("cursor", &a.name), processes.clone(), metas, known_names.clone(), names_stale, names_missing)
             })
             .collect();
-        let results = pool.map(jobs, |(a, since, now_ms, keep, processes, mut metas, known_names, names_stale, names_missing)| {
-            let home = a.home_path();
-            let mut rows = Vec::new();
-            let mut auto_run = None;
-            let mut fresh_names = None;
-            if let Some(db) = app_db(&home).and_then(|p| crate::harness::open_database(&p)) {
-                auto_run = Some(AutoRun { enforced: enforced_approval(&home), ..read_auto_run(&db) });
-                let mut app = read_app_chats(&db, since, &keep).unwrap_or_default();
-                let now = written(&db, &app.iter().map(|c| c.id.as_str()).collect::<Vec<_>>());
-                for c in &mut app {
-                    let w = now.get(&c.id).cloned().unwrap_or_default();
-                    refresh(&db, c);
-                    (c.model, c.effort) = (w.model, w.effort);
-                }
-                app.retain(|c| c.messages > 0 || c.generating());
-                let unnamed = app.iter().filter_map(|c| c.model.as_deref()).any(|m| !known_names.contains(m));
-                if names_missing || (unnamed && names_stale) {
-                    fresh_names = Some(model_names(&db));
-                }
-                rows.extend(app);
-            }
-            for mut c in read_cli_chats(&home, since, &keep, &mut metas) {
-                let process = processes.iter().find(|p| p.chat.as_deref() == Some(c.id.as_str()));
-                let cwd = c.cwd.clone().or_else(|| cli_cwd(&c));
-                c.cwd = cwd.or_else(|| process.and_then(|p| procs::cwd_of(p.pid)).map(|d| d.to_string_lossy().into_owned()));
-                c.tail = c.transcript.as_deref().map(|t| transcript_tail(t, c.cwd.as_deref())).unwrap_or_default();
-                rows.push(c);
-            }
-            let unwritten: Vec<Chat> = processes
-                .iter()
-                .filter(|p| p.chat.as_deref().is_some_and(|id| !rows.iter().any(|c| c.id == id) && cli_chat_dir(&home, id).is_none()) && config_dir_of(p.pid) == home)
-                .map(|p| {
-                    let started = p.started.unwrap_or(now_ms);
-                    let first_prompt = p.prompt.as_deref().map(|t| one_line(t, 140)).filter(|t| !t.is_empty());
-                    let cwd = procs::cwd_of(p.pid).map(|d| d.to_string_lossy().into_owned());
-                    Chat { id: p.chat.clone().unwrap_or_default(), cwd, created_at: started, last_updated: started, cli: true, unwritten: true, tail: Tail { first_prompt, ..Tail::default() }, ..Chat::default() }
-                })
-                .collect();
-            rows.extend(unwritten);
-            rows.sort_by(|x, y| y.last_updated.cmp(&x.last_updated));
-            AccountOut { name: a.name, rows, auto_run, fresh_names, metas }
+        let empty = HashMap::new();
+        let results = pool.map(jobs, move |(a, since, now_ms, keep, processes, metas, known_names, names_stale, names_missing)| {
+            read_account(&a, since, now_ms, &keep, &processes, &empty, metas, &known_names, names_missing, names_stale)
         });
         let mut failed = Vec::new();
         for (slot, result) in results.into_iter().enumerate() {
-            let Some(out) = result else {
-                failed.push(format!("cursor account {}", accounts[slot].name));
-                continue;
-            };
-            if let Some(ar) = out.auto_run {
-                self.auto_run.insert(out.name.clone(), ar);
-            }
-            if let Some(names) = out.fresh_names {
-                if self.names_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(60)) {
-                    self.names = names;
-                    self.names_at = Some(Instant::now());
+            match result {
+                Some(out) => {
+                    self.apply_account_read(out);
                 }
+                None => failed.push(format!("cursor account {}", accounts[slot].name)),
             }
-            self.metas.insert(out.name.clone(), out.metas);
-            self.chats.insert(out.name, out.rows);
         }
         failed
     }

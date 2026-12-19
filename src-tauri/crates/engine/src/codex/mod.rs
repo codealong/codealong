@@ -1486,13 +1486,7 @@ impl Reader {
         }
         out.dirty = true;
     }
-    fn scan_in_hook(
-        &mut self,
-        accounts: &[AccountCfg],
-        look: &Look,
-        pool: &crate::harness::ScanPool<'_, '_>,
-        after_queue_read: impl Fn(&AccountCfg) + Send + Sync + 'static,
-    ) -> Vec<String> {
+    fn scan_in_hook(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>, after_queue_read: impl Fn(&AccountCfg) + Send + Sync + 'static) -> Vec<String> {
         self.index.clear();
         self.rollouts.clear();
         self.queues.clear();
@@ -1504,60 +1498,37 @@ impl Reader {
             for a in accounts {
                 self.queue_marks.changed(&a.name, &a.home_path().join(queue::DB));
             }
-            struct AccountPrep {
-                idx: usize,
-                signed_in: bool,
-                index: HashMap<String, (String, i64)>,
-                approve_for_me: (bool, i64),
-                queues: HashMap<String, Vec<QueuedMessage>>,
-                active_files: Vec<(PathBuf, i64, u64)>,
-                archived_files: Vec<(PathBuf, i64, u64)>,
-            }
             let jobs: Vec<_> = accounts
                 .iter()
                 .enumerate()
-                .map(|(idx, a)| {
-                    (
-                        idx,
-                        a.clone(),
-                        look.since,
-                        look.now,
-                        look.seen.pinned_ids("codex", &a.name),
-                        look.seen.archived_only_here_at("codex", &a.name),
-                        look.seen.archived_ids("codex", &a.name),
-                    )
-                })
+                .map(|(idx, a)| (idx, a.clone(), look.since, look.now, look.seen.pinned_ids("codex", &a.name), look.seen.archived_only_here_at("codex", &a.name), look.seen.archived_ids("codex", &a.name)))
                 .collect();
             let prepped = pool.map(jobs, move |(idx, a, since, now, pinned, shelved, archived_ids)| {
                 let home = a.home_path();
-                let signed_in = has_sign_in(&home);
-                let index = read_index(&home);
+                let (signed_in, index) = (has_sign_in(&home), read_index(&home));
                 let approve_for_me = (approve_for_me_offered(&home), mtime_ms(&home.join("config.toml")).unwrap_or(now));
                 let queues = queue::read(&home);
                 after_queue_read(&a);
                 let sized = |files: Vec<(PathBuf, i64)>| -> Vec<(PathBuf, i64, u64)> {
-                    files.into_iter().map(|(p, m)| {
-                        let len = std::fs::metadata(&p).map(|meta| meta.len()).unwrap_or(0);
-                        (p, m, len)
-                    }).collect()
+                    files.into_iter().map(|(p, m)| (p.clone(), m, std::fs::metadata(&p).map(|meta| meta.len()).unwrap_or(0))).collect()
                 };
                 let active_files = sized(read_now_with(&home, since, &pinned, &shelved));
                 let archived_files = sized(archived_rollout_files(&home, &archived_ids));
-                AccountPrep { idx, signed_in, index, approve_for_me, queues, active_files, archived_files }
+                (idx, signed_in, index, approve_for_me, queues, active_files, archived_files)
             });
             let mut all_files: Vec<(usize, bool, PathBuf, i64, u64)> = Vec::new();
             for (slot, result) in prepped.into_iter().enumerate() {
-                let Some(prep) = result else {
+                let Some((idx, signed_in, index, approve_for_me, queues, active_files, archived_files)) = result else {
                     failed.push(format!("codex account {}", accounts[slot].name));
                     continue;
                 };
-                let a = &accounts[prep.idx];
-                self.signed_in.insert(a.name.clone(), prep.signed_in);
-                self.index.insert(a.name.clone(), prep.index);
-                self.approve_for_me.insert(a.name.clone(), prep.approve_for_me);
-                self.queues.insert(a.name.clone(), prep.queues);
-                all_files.extend(prep.active_files.into_iter().map(|(p, m, len)| (prep.idx, false, p, m, len)));
-                all_files.extend(prep.archived_files.into_iter().map(|(p, m, len)| (prep.idx, true, p, m, len)));
+                let a = &accounts[idx];
+                self.signed_in.insert(a.name.clone(), signed_in);
+                self.index.insert(a.name.clone(), index);
+                self.approve_for_me.insert(a.name.clone(), approve_for_me);
+                self.queues.insert(a.name.clone(), queues);
+                all_files.extend(active_files.into_iter().map(|(p, m, len)| (idx, false, p, m, len)));
+                all_files.extend(archived_files.into_iter().map(|(p, m, len)| (idx, true, p, m, len)));
             }
             // Schedule largest rollouts first across the shared worker pool so multi-hundred-MB
             // active or archived rollouts start immediately alongside the rest.
@@ -1574,25 +1545,15 @@ impl Reader {
             for (acct_idx, result) in file_accounts.into_iter().zip(parsed) {
                 let Some(maybe_parsed) = result else {
                     let label = format!("codex account {}", accounts[acct_idx].name);
-                    if !failed.contains(&label) {
-                        failed.push(label);
-                    }
+                    if !failed.contains(&label) { failed.push(label); }
                     continue;
                 };
-                let Some((idx, archived, path, parsed)) = maybe_parsed else {
-                    continue;
-                };
-                if archived {
-                    archived_by_acct[idx].push((path, parsed));
-                } else {
-                    active_by_acct[idx].push((path, parsed));
-                }
+                let Some((idx, archived, path, parsed)) = maybe_parsed else { continue };
+                if archived { archived_by_acct[idx].push((path, parsed)); } else { active_by_acct[idx].push((path, parsed)); }
             }
             for (idx, list) in active_by_acct.into_iter().enumerate() {
                 let name = &accounts[idx].name;
-                for (path, parsed) in list {
-                    self.rollouts.insert(path, (name.clone(), parsed));
-                }
+                for (path, parsed) in list { self.rollouts.insert(path, (name.clone(), parsed)); }
             }
             self.terminals = terminals(look.ps.all());
             self.let_go = self.let_go_now(look);
@@ -1603,9 +1564,7 @@ impl Reader {
                 let ids = look.seen.archived_ids("codex", &a.name);
                 self.rollouts.retain(|path, (acct, _)| acct != &a.name || path.starts_with(&dir) || path.exists() || !thread_id_of(path).is_some_and(|id| ids.contains(&id)));
                 for (path, parsed) in list {
-                    if !self.rollouts.contains_key(&path) {
-                        self.rollouts.insert(path, (a.name.clone(), parsed));
-                    }
+                    self.rollouts.entry(path).or_insert_with(|| (a.name.clone(), parsed));
                 }
             }
         }
