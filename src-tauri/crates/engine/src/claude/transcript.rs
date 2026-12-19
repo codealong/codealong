@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::conversation::{line_peer, sent_from_codealong};
 use crate::model::{ApiError, QueuedMessage, SessionLimit};
-use crate::util::{code, command_dir, file_name, mtime_ms, note_work, one_line, parse_rfc3339_ms, read_head, read_tail, resolve, scan_lines_back, without_cd, work_before};
+use crate::util::{code, command_dir, file_name, note_work, one_line, parse_rfc3339_ms, read_head, read_tail, resolve, scan_lines_back, without_cd, work_before};
 
 /// What the start of a transcript says. It never changes, so the engine reads it once.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -276,10 +276,15 @@ impl TranscriptInfo {
     }
 }
 
-/// Transcript files modified since `since_ms`, one level below `<home>/projects`.
 /// Transcripts modified since `since_ms`, plus any whose session is in `keep` (pinned ones),
 /// however old.
 pub fn transcript_files(home: &Path, since_ms: i64, keep: &HashSet<String>) -> Vec<(PathBuf, i64)> {
+    transcript_files_sized(home, since_ms, keep).into_iter().map(|(p, m, _)| (p, m)).collect()
+}
+
+/// Like [`transcript_files`], also returning each file's byte length from the same `metadata`
+/// call so parallel scans can schedule the largest transcripts first without extra stats.
+pub fn transcript_files_sized(home: &Path, since_ms: i64, keep: &HashSet<String>) -> Vec<(PathBuf, i64, u64)> {
     let mut out = Vec::new();
     let Ok(dirs) = std::fs::read_dir(home.join("projects")) else { return out };
     for d in dirs.flatten() {
@@ -292,10 +297,10 @@ pub fn transcript_files(home: &Path, since_ms: i64, keep: &HashSet<String>) -> V
             if path.extension().and_then(|x| x.to_str()) != Some("jsonl") {
                 continue;
             }
-            if let Some(m) = mtime_ms(&path) {
-                if m >= since_ms || (!keep.is_empty() && keep.contains(file_name(&path).trim_end_matches(".jsonl"))) {
-                    out.push((path, m));
-                }
+            let Ok(meta) = std::fs::metadata(&path) else { continue };
+            let Some(m) = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64) else { continue };
+            if m >= since_ms || (!keep.is_empty() && keep.contains(file_name(&path).trim_end_matches(".jsonl"))) {
+                out.push((path, m, meta.len()));
             }
         }
     }

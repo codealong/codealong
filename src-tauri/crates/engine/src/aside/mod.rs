@@ -511,19 +511,9 @@ impl Reader {
     }
 
     fn read_account(&mut self, a: &AccountCfg, look: &Look) -> Vec<db::SessionRow> {
-        let home = a.home_path();
-        let mut rows = db::read_sessions(&home, look.since, &look.seen.pinned_ids("aside", &a.name));
-        for r in &mut rows {
-            if r.status == "running" {
-                r.last_tool = transcript::find(&home, &r.id).and_then(|p| transcript::last_tool(&p));
-            }
-            if r.ephemeral {
-                let key = Session::key_for(Harness::Aside, &a.name, &r.id);
-                let turns = db::read_turns(&home, &r.id);
-                if !turns.is_empty() {
-                    self.live_turns.insert(key, turns);
-                }
-            }
+        let (rows, turns) = read_account_rows(a, look.since, &look.seen.pinned_ids("aside", &a.name));
+        for (key, t) in turns {
+            self.live_turns.insert(key, t);
         }
         rows
     }
@@ -597,20 +587,62 @@ impl Reader {
     }
 }
 
+/// Reads one Aside account's sessions and ephemeral live turns without mutating `Reader`.
+fn read_account_rows(a: &AccountCfg, since: i64, pinned: &HashSet<String>) -> (Vec<db::SessionRow>, Vec<(String, Vec<db::TurnRow>)>) {
+    let home = a.home_path();
+    let mut rows = db::read_sessions(&home, since, pinned);
+    let mut live_turns = Vec::new();
+    for r in &mut rows {
+        if r.status == "running" {
+            r.last_tool = transcript::find(&home, &r.id).and_then(|p| transcript::last_tool(&p));
+        }
+        if r.ephemeral {
+            let key = Session::key_for(Harness::Aside, &a.name, &r.id);
+            let turns = db::read_turns(&home, &r.id);
+            if !turns.is_empty() {
+                live_turns.push((key, turns));
+            }
+        }
+    }
+    (rows, live_turns)
+}
+
 impl crate::harness::Reader for Reader {
     fn harness(&self) -> Harness {
         Harness::Aside
     }
 
     fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
+        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| self.scan_in(accounts, look, pool));
+    }
+
+    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) {
         self.sessions.clear();
         self.retained.clear();
         self.live_turns.clear();
-        for a in accounts {
-            let rows = self.read_account(a, look);
-            self.sessions.insert(a.name.clone(), rows);
+        if !accounts.is_empty() {
+            let jobs: Vec<_> = accounts.iter().map(|a| (a.clone(), look.since, look.seen.pinned_ids("aside", &a.name))).collect();
+            let results = pool.map(jobs, |(a, since, pinned)| {
+                let (rows, turns) = read_account_rows(&a, since, &pinned);
+                (a.name, rows, turns)
+            });
+            for (slot, result) in results.into_iter().enumerate() {
+                match result {
+                    Some((name, rows, turns)) => {
+                        for (key, t) in turns {
+                            self.live_turns.insert(key, t);
+                        }
+                        self.sessions.insert(name, rows);
+                    }
+                    None => eprintln!("codealong: scan for aside account {} failed unexpectedly", accounts[slot].name),
+                }
+            }
         }
         self.daemon_alive = !accounts.is_empty() && daemon_running(look.ps.all());
+    }
+
+    fn needs_processes(&self) -> bool {
+        true
     }
 
     fn watch(&self, account: &AccountCfg) -> Vec<(PathBuf, bool)> {

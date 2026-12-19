@@ -93,18 +93,67 @@ impl Engine {
     }
 
     pub(super) fn scan_sessions(&mut self) {
+        self.scan_sessions_with(harness::scan_threads());
+    }
+
+    /// Scans every harness's accounts using at most `threads` shared scan workers (plus one
+    /// short-lived thread for `ps` when no process listing exists yet and an active reader needs
+    /// one). Readers and accounts run concurrently, any panic is isolated, and results fold back
+    /// into each reader in deterministic `accounts` order.
+    pub(super) fn scan_sessions_with(&mut self, threads: usize) {
         let mut look = Self::look(&self.seen, &self.processes);
-        // At launch nothing has listed the processes yet: the first reader that looks lists them,
-        // here, once, and the looks go on with that until the first tick's.
+        // At launch nothing has listed the processes yet: warm one listing in parallel with the
+        // readers if any reader with accounts needs it, and keep that listing until the first
+        // tick's.
         if self.processes.is_none() {
             look.ps = procs::Listing::default();
         }
-        for r in &mut self.readers {
-            r.scan(&harness::accounts_of(&self.cfg, r.harness()), &look);
-        }
+        let accounts: Vec<Vec<AccountCfg>> = self.readers.iter().map(|r| harness::accounts_of(&self.cfg, r.harness())).collect();
+        let warm_ps = self.processes.is_none() && self.readers.iter().zip(&accounts).any(|(r, a)| !a.is_empty() && r.needs_processes());
+        std::thread::scope(|ps_scope| {
+            let ps_handle = warm_ps.then(|| {
+                let ps = look.ps.clone();
+                std::thread::Builder::new().name("codealong-ps".into()).spawn_scoped(ps_scope, move || {
+                    crate::os::system::user_initiated_thread();
+                    let _ = ps.all();
+                })
+            });
+            let mut active = Vec::new();
+            for (r, accts) in self.readers.iter_mut().zip(&accounts) {
+                if accts.is_empty() {
+                    let harness = r.harness().config();
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| r.scan(accts, &look))).is_err() {
+                        eprintln!("codealong: scan for {harness} failed unexpectedly");
+                    }
+                } else {
+                    active.push((r, accts.as_slice()));
+                }
+            }
+            if !active.is_empty() {
+                harness::ScanPool::run(threads, |pool| {
+                    let names: Vec<&'static str> = active.iter().map(|(r, _)| r.harness().config()).collect();
+                    let tasks: Vec<harness::ScanTask<'_>> = active
+                        .into_iter()
+                        .map(|(r, accts)| {
+                            let look = &look;
+                            Box::new(move |pool: &harness::ScanPool<'_, '_>| r.scan_in(accts, look, pool)) as harness::ScanTask<'_>
+                        })
+                        .collect();
+                    for (name, ok) in names.into_iter().zip(pool.run_all(tasks)) {
+                        if !ok {
+                            eprintln!("codealong: scan for {name} failed unexpectedly");
+                        }
+                    }
+                });
+            }
+            if let Some(Ok(handle)) = ps_handle {
+                let _ = handle.join();
+            }
+        });
         if self.processes.is_none() {
             self.processes = look.ps.made();
         }
+        crate::providerflags::flush();
     }
 
     pub(super) fn session_cwds(&self) -> BTreeSet<String> {
@@ -338,5 +387,239 @@ mod tests {
         engine.dirty = false;
         engine.finish_reads();
         assert!(engine.dirty && finished.load(std::sync::atomic::Ordering::SeqCst) == 1);
+    }
+
+    /// A parallel scan across multiple harnesses and multiple accounts per harness must produce
+    /// the exact same board, sessions, cwds and logs as a single-threaded sequential scan,
+    /// including archived Codex rollouts and an account whose folder is missing.
+    #[test]
+    fn parallel_scan_matches_sequential_board_on_made_up_homes() {
+        use super::*;
+        use rusqlite::Connection;
+
+        let root = crate::fixtures::scratch("parallel-scan-parity");
+        let now = now_ms();
+        let ts = "2026-12-19T08:00:00.000Z";
+        let acct = |name: &str, harness: &str, home: &Path| AccountCfg {
+            name: name.into(),
+            harness: harness.into(),
+            home: home.to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+            effort: None,
+        };
+
+        // Two Claude accounts (plus a third pointing at a missing folder).
+        let claude_a = root.join("claude-a");
+        let claude_b = root.join("claude-b");
+        let claude_missing = root.join("claude-missing");
+        for (home, id, prompt, cwd) in [
+            (&claude_a, "11111111-1111-4111-8111-111111111111", "Fix parser bug", "/tmp/work/alpha"),
+            (&claude_b, "22222222-2222-4222-8222-222222222222", "Add unit tests", "/tmp/work/beta"),
+        ] {
+            let proj = home.join("projects/-tmp-work");
+            std::fs::create_dir_all(&proj).unwrap();
+            let line1 = serde_json::json!({"type":"user","sessionId":id,"cwd":cwd,"timestamp":ts,"message":{"role":"user","content":prompt}});
+            let line2 = serde_json::json!({"type":"assistant","sessionId":id,"cwd":cwd,"timestamp":ts,"message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}});
+            std::fs::write(proj.join(format!("{id}.jsonl")), format!("{line1}\n{line2}\n")).unwrap();
+        }
+
+        // Two Codex accounts, each with one active rollout and one archived rollout.
+        let codex_a = root.join("codex-a");
+        let codex_b = root.join("codex-b");
+        let mut seen = SeenState::default();
+        for (name, home, active_id, arch_id, cwd) in [
+            ("codex-a", &codex_a, "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444", "/tmp/work/gamma"),
+            ("codex-b", &codex_b, "55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666", "/tmp/work/delta"),
+        ] {
+            let sess_dir = home.join("sessions/2026/12/19");
+            let arch_dir = home.join("archived_sessions");
+            std::fs::create_dir_all(&sess_dir).unwrap();
+            std::fs::create_dir_all(&arch_dir).unwrap();
+            let write_rollout = |path: PathBuf, id: &str, prompt: &str| {
+                let meta = serde_json::json!({"timestamp":ts,"type":"session_meta","payload":{"id":id,"timestamp":ts,"cwd":cwd,"originator":"codex_cli_rs"}});
+                let msg = serde_json::json!({"timestamp":ts,"type":"event_msg","payload":{"type":"user_message","message":prompt}});
+                let done = serde_json::json!({"timestamp":ts,"type":"event_msg","payload":{"type":"agent_message","message":"Finished"}});
+                std::fs::write(path, format!("{meta}\n{msg}\n{done}\n")).unwrap();
+            };
+            write_rollout(sess_dir.join(format!("rollout-2026-12-19T08-00-00-{active_id}.jsonl")), active_id, "Active codex task");
+            write_rollout(arch_dir.join(format!("rollout-2026-12-19T08-00-00-{arch_id}.jsonl")), arch_id, "Archived codex task");
+            seen.archived.push(crate::state::ArchivedSession { key: Session::key_for(Harness::Codex, name, arch_id), at: now, only_here: false, done: false });
+        }
+
+        // Two OpenCode accounts.
+        let oc_a = root.join("opencode-a");
+        let oc_b = root.join("opencode-b");
+        for (home, id, title, cwd) in [
+            (&oc_a, "ses_oc_a", "OpenCode A", "/tmp/work/epsilon"),
+            (&oc_b, "ses_oc_b", "OpenCode B", "/tmp/work/zeta"),
+        ] {
+            std::fs::create_dir_all(home).unwrap();
+            let db = Connection::open(home.join("opencode.db")).unwrap();
+            db.execute_batch(
+                "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, project_id TEXT NOT NULL DEFAULT 'p', parent_id TEXT, directory TEXT NOT NULL, title TEXT,
+                     time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, time_idle INTEGER, idle_outcome TEXT, time_archived INTEGER, time_viewed INTEGER);
+                 CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL,
+                     time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);",
+            ).unwrap();
+            db.execute(
+                "INSERT INTO session_v2 (id, directory, title, time_created, time_updated) VALUES (?1, ?2, ?3, ?4, ?4)",
+                rusqlite::params![id, cwd, title, now - 5_000],
+            ).unwrap();
+            db.execute(
+                "INSERT INTO session_message VALUES ('m1', ?1, 'user', 1, ?2, ?2, '{\"text\":\"hello\"}')",
+                rusqlite::params![id, now - 4_000],
+            ).unwrap();
+        }
+
+        // Two Antigravity accounts.
+        let agy_a = root.join("agy-a");
+        let agy_b = root.join("agy-b");
+        for (home, id, title, cwd) in [
+            (&agy_a, "agy-c1", "Antigravity A", "/tmp/work/eta"),
+            (&agy_b, "agy-c2", "Antigravity B", "/tmp/work/theta"),
+        ] {
+            std::fs::create_dir_all(home.join("conversations")).unwrap();
+            let db = Connection::open(home.join("conversation_summaries.db")).unwrap();
+            db.execute_batch(
+                "CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, preview TEXT, step_count INTEGER, last_modified_time INTEGER, workspace_uris TEXT, status TEXT, source TEXT,
+                     parent_conversation_id TEXT, nesting_depth INTEGER, not_fully_idle INTEGER, killed INTEGER, last_user_input_time INTEGER);",
+            ).unwrap();
+            let secs = (now - 5_000) / 1000;
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, ?2, '', 2, ?3, ?4, 'CASCADE_RUN_STATUS_IDLE', '', '', 0, 0, 0, ?3)",
+                rusqlite::params![id, title, secs, format!("[\"file://{cwd}\"]")],
+            ).unwrap();
+        }
+
+        let cfg = Config {
+            scan: vec![],
+            accounts: vec![
+                acct("claude-a", "claude", &claude_a),
+                acct("claude-b", "claude", &claude_b),
+                acct("claude-missing", "claude", &claude_missing),
+                acct("codex-a", "codex", &codex_a),
+                acct("codex-b", "codex", &codex_b),
+                acct("opencode-a", "opencode", &oc_a),
+                acct("opencode-b", "opencode", &oc_b),
+                acct("agy-a", "antigravity", &agy_a),
+                acct("agy-b", "antigravity", &agy_b),
+            ],
+            ..Config::default()
+        };
+
+        let listed = Arc::new(procs::Listed { at: now, lines: vec![procs::PsLine { pid: 1, ppid: 0, tty: "??".into(), cpu: None, command: "launchd".into() }] });
+        let run_with = |threads: usize| {
+            let (tx, _rx) = channel();
+            let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+            engine.cfg = cfg.clone();
+            engine.seen = seen.clone();
+            engine.processes = Some(listed.clone());
+            engine.scan_sessions_with(threads);
+            let mut sessions = engine.build_sessions(now);
+            // `build_sessions` visits each reader's internal HashMap before `compose` sorts them;
+            // normalize by key here, and compare the full composed `Board` directly below.
+            sessions.sort_by(|a, b| a.key.cmp(&b.key));
+            let mut board = engine.compose();
+            board.generated_at = 0;
+            board.rev = 0;
+            let cwds = engine.session_cwds();
+            let mut logs = engine.session_logs();
+            logs.sort();
+            (sessions, board, cwds, logs)
+        };
+
+        let (seq_sessions, seq_board, seq_cwds, seq_logs) = run_with(1);
+        let (par_sessions, par_board, par_cwds, par_logs) = run_with(6);
+
+        assert_eq!(
+            serde_json::to_value(&par_sessions).unwrap(),
+            serde_json::to_value(&seq_sessions).unwrap(),
+            "parallel scan must produce identical sessions"
+        );
+        assert_eq!(
+            serde_json::to_value(&par_board).unwrap(),
+            serde_json::to_value(&seq_board).unwrap(),
+            "parallel scan must produce an identical composed board"
+        );
+        assert_eq!(par_cwds, seq_cwds);
+        assert_eq!(par_logs, seq_logs);
+        let keys: BTreeSet<String> = par_sessions.into_iter().map(|s| s.key).collect();
+        assert_eq!(keys.len(), 10, "expected 2 claude + 4 codex (2 active + 2 archived) + 2 opencode + 2 antigravity sessions, got {keys:?}");
+    }
+
+    /// A reader that panics during `scan_sessions` must not abort the scan or lose sessions from
+    /// other readers, and readers finishing out of order still fold in config order.
+    #[test]
+    fn parallel_scan_isolates_panics_and_preserves_order() {
+        use super::*;
+
+        struct DelayingReader {
+            harness: Harness,
+            delay_ms: u64,
+            panic: bool,
+            found: Vec<String>,
+        }
+        impl harness::Reader for DelayingReader {
+            fn harness(&self) -> Harness {
+                self.harness
+            }
+            fn scan(&mut self, accounts: &[AccountCfg], _: &harness::Look) {
+                if self.delay_ms > 0 {
+                    std::thread::sleep(Duration::from_millis(self.delay_ms));
+                }
+                assert!(!self.panic, "simulated reader panic");
+                self.found = accounts.iter().map(|a| a.name.clone()).collect();
+            }
+            fn watch(&self, _: &AccountCfg) -> Vec<(PathBuf, bool)> { vec![] }
+            fn owns(&self, _: &AccountCfg, _: &Path) -> bool { false }
+            fn apply(&mut self, _: &AccountCfg, _: &[PathBuf], _: &harness::Look) -> harness::Applied { Default::default() }
+            fn sessions(&self, account: &AccountCfg, _look: &harness::Look) -> Vec<Session> {
+                self.found
+                    .iter()
+                    .filter(|n| **n == account.name)
+                    .map(|n| Session::new(self.harness, n, "s1"))
+                    .collect()
+            }
+            fn cwds(&self) -> Vec<String> { vec![] }
+        }
+
+        let acct = |name: &str, harness: &str| AccountCfg {
+            name: name.into(),
+            harness: harness.into(),
+            home: format!("/tmp/{name}"),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+            effort: None,
+        };
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        engine.cfg = Config {
+            scan: vec![],
+            accounts: vec![acct("claude-slow", "claude"), acct("codex-boom", "codex"), acct("opencode-fast", "opencode")],
+            ..Config::default()
+        };
+        engine.readers = vec![
+            Box::new(DelayingReader { harness: Harness::Claude, delay_ms: 20, panic: false, found: vec![] }),
+            Box::new(DelayingReader { harness: Harness::Codex, delay_ms: 5, panic: true, found: vec![] }),
+            Box::new(DelayingReader { harness: Harness::Opencode, delay_ms: 0, panic: false, found: vec![] }),
+        ];
+        engine.scan_sessions_with(4);
+        let keys: Vec<String> = engine.build_sessions(now_ms()).into_iter().map(|s| s.key).collect();
+        assert_eq!(keys, vec!["claude:claude-slow:s1", "opencode:opencode-fast:s1"]);
+        // None of the readers requested processes, so no process listing was materialized.
+        assert!(engine.processes.is_none());
     }
 }

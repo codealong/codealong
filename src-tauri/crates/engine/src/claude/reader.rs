@@ -162,34 +162,97 @@ impl crate::harness::Reader for Reader {
     }
 
     fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
+        crate::harness::ScanPool::run(crate::harness::scan_threads(), |pool| self.scan_in(accounts, look, pool));
+        crate::providerflags::flush();
+    }
+
+    fn scan_in(&mut self, accounts: &[AccountCfg], look: &Look, pool: &crate::harness::ScanPool<'_, '_>) {
         self.registry.clear();
         self.transcripts.clear();
-        if !accounts.is_empty() {
-            self.app_records.refresh(&app::records_dir());
-            self.app_records_at = Some(Instant::now());
-            applog::refresh();
+        if accounts.is_empty() {
+            return;
         }
-        for a in accounts {
-            let home = a.home_path();
-            let entries = read_registry(&home);
-            applog::saw(&entries);
-            exiting::saw(&a.name, &entries);
-            let mut keep = look.seen.pinned_ids("claude", &a.name);
-            keep.extend(entries.iter().map(|e| e.session_id.clone()));
-            keep.extend(entries.iter().filter_map(|e| e.resumes.clone()));
-            self.registry.insert(a.name.clone(), entries);
-            self.forks.entry(a.name.clone()).or_default().refresh(&home, look.now);
-            let files = transcript_files(&home, look.since, &keep);
-            for (path, parsed) in parallel_map(files, |(p, m)| parse_transcript(&p, m, None).map(|r| (p, r))) {
-                // File mtime is only a pre-filter: migrations or backups can touch old transcripts
-                // without new conversation activity, so drop ones whose last activity is older than
-                // the window unless they're live or pinned.
-                if parsed.1.active_at() >= look.since || keep.contains(&parsed.1.session_id) {
-                    self.transcripts.insert(path, (a.name.clone(), parsed));
+        enum PrepJob {
+            AppRecords(app::Records),
+            AppLog,
+            Account { idx: usize, account: AccountCfg, pinned: HashSet<String>, since: i64, now: i64, forks: Forks },
+        }
+        enum PrepDone {
+            AppRecords(app::Records),
+            AppLog,
+            Account { idx: usize, entries: Vec<RegistryEntry>, forks: Forks, keep: HashSet<String>, files: Vec<(PathBuf, i64, u64)> },
+        }
+        let mut jobs = Vec::with_capacity(accounts.len() + 2);
+        jobs.push(PrepJob::AppRecords(std::mem::take(&mut self.app_records)));
+        jobs.push(PrepJob::AppLog);
+        for (idx, a) in accounts.iter().enumerate() {
+            let forks = self.forks.remove(&a.name).unwrap_or_default();
+            jobs.push(PrepJob::Account { idx, account: a.clone(), pinned: look.seen.pinned_ids("claude", &a.name), since: look.since, now: look.now, forks });
+        }
+        let prepped = pool.map(jobs, |job| match job {
+            PrepJob::AppRecords(mut records) => {
+                records.refresh(&app::records_dir());
+                PrepDone::AppRecords(records)
+            }
+            PrepJob::AppLog => {
+                applog::refresh();
+                PrepDone::AppLog
+            }
+            PrepJob::Account { idx, account, pinned, since, now, mut forks } => {
+                let home = account.home_path();
+                let entries = read_registry(&home);
+                let mut keep = pinned;
+                keep.extend(entries.iter().map(|e| e.session_id.clone()));
+                keep.extend(entries.iter().filter_map(|e| e.resumes.clone()));
+                forks.refresh(&home, now);
+                let files = transcript::transcript_files_sized(&home, since, &keep);
+                PrepDone::Account { idx, entries, forks, keep, files }
+            }
+        });
+        let mut keeps: Vec<HashSet<String>> = vec![HashSet::new(); accounts.len()];
+        let mut all_files: Vec<(usize, PathBuf, i64, u64)> = Vec::new();
+        for (slot, result) in prepped.into_iter().enumerate() {
+            match result {
+                Some(PrepDone::AppRecords(records)) => {
+                    self.app_records = records;
+                    self.app_records_at = Some(Instant::now());
                 }
+                Some(PrepDone::AppLog) => {}
+                Some(PrepDone::Account { idx, entries, forks, keep, files }) => {
+                    let a = &accounts[idx];
+                    applog::saw(&entries);
+                    exiting::saw(&a.name, &entries);
+                    self.registry.insert(a.name.clone(), entries);
+                    self.forks.insert(a.name.clone(), forks);
+                    keeps[idx] = keep;
+                    all_files.extend(files.into_iter().map(|(p, m, len)| (idx, p, m, len)));
+                }
+                None if slot >= 2 => {
+                    eprintln!("codealong: scan for claude account {} failed unexpectedly", accounts[slot - 2].name);
+                }
+                None => {}
             }
         }
-        crate::providerflags::flush();
+        // Parse the largest transcripts first across the shared worker pool so multi-megabyte
+        // files start immediately instead of trailing behind smaller accounts.
+        all_files.sort_by(|a, b| b.3.cmp(&a.3));
+        let parsed = pool.map(all_files, |(idx, path, mtime, _)| parse_transcript(&path, mtime, None).map(|r| (idx, path, r)));
+        let mut by_account: Vec<Vec<(PathBuf, Parsed)>> = vec![Vec::new(); accounts.len()];
+        for item in parsed.into_iter().flatten().flatten() {
+            let (idx, path, parsed) = item;
+            // File mtime is only a pre-filter: migrations or backups can touch old transcripts
+            // without new conversation activity, so drop ones whose last activity is older than
+            // the window unless they're live or pinned.
+            if parsed.1.active_at() >= look.since || keeps[idx].contains(&parsed.1.session_id) {
+                by_account[idx].push((path, parsed));
+            }
+        }
+        for (idx, list) in by_account.into_iter().enumerate() {
+            let name = &accounts[idx].name;
+            for (path, parsed) in list {
+                self.transcripts.insert(path, (name.clone(), parsed));
+            }
+        }
     }
 
     fn watch(&self, account: &AccountCfg) -> Vec<(PathBuf, bool)> {
