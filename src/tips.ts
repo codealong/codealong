@@ -85,7 +85,7 @@ export const TIPS: readonly Tip[] = [
   { id: 'view-letters', places: BOARD, says: says`${key(VIEW_CHORDS.sessions)} Sessions, ${key(VIEW_CHORDS.prs)} PRs, ${key(VIEW_CHORDS.todo)} Todo and ${key(VIEW_CHORDS.schedules)} Schedules go straight to a view, from a text field too.` },
   { id: 'group-by', places: BOARD, says: says`View, over each list, sorts rows and groups them by project, repo or worktree, and each worktree says its branch, PR and diff.` },
   { id: 'list-filter', places: BOARD, says: says`${key('Alt+Cmd+F')} or ${key('/')} narrows the view's list to the rows that match what you type. ${key('Cmd+F')} finds words in the whole window, hiding nothing.` },
-  { id: 'mark-done', places: SESSION_KEYS, says: says`${key(CHORDS.done)} marks a session done: it's closed where it runs, and the worktree made for it is kept a few days, so it can come back as it was.` },
+  { id: 'mark-done', places: SESSION_KEYS, says: says`${key(CHORDS.done)} marks a session done: it's closed where it runs, and the worktree made for it is kept a few days by default, so it can come back as it was.` },
   { id: 'archive', places: SESSION_KEYS, says: says`${key(CHORDS.archive)} archives a session: it's closed like one marked done, but the worktree made for it goes at once, unless that would lose work.` },
   { id: 'finished', places: BOARD, says: says`A session whose work is done, with nothing left for you, says Finished. Right-click a finished session to select them all and mark done at once.` },
   { id: 'mark-seen', places: SESSION_KEYS, says: says`${key(CHORDS.seen)} marks a finished turn seen, which takes it off the bar and out of what waits on you.` },
