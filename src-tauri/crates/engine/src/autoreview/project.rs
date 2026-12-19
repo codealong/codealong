@@ -193,33 +193,28 @@ pub(super) fn brought_back(pr: &PrItem, s: &codealong_peer::pr::Submitted) -> bo
 /// Pre-indexed view of `lanes` for `apply`, avoiding repeated O(lanes * sessions) scans per PR
 /// during board compose.
 pub(super) struct LaneIndex<'a> {
-    local_active: HashMap<&'a str, (&'a Lane, &'a Session)>,
+    local: LocalSessions<'a>,
     home: crate::board::HomeIndex<'a>,
     local_repos: HashSet<String>,
 }
 
 impl<'a> LaneIndex<'a> {
     pub(super) fn new(lanes: &'a [Lane]) -> Self {
-        let mut local_active = HashMap::new();
+        let mut local = LocalSessions::default();
         let mut local_repos = HashSet::new();
         for l in lanes {
             if l.device.is_none() {
                 for slug in [&l.repo_slug, &l.repo_slug_now].into_iter().flatten() {
                     local_repos.insert(slug.to_ascii_lowercase());
                 }
-                for s in &l.sessions {
-                    if s.visitor.is_none() && !s.archived {
-                        local_active.entry(s.key.as_str()).or_insert((l, s));
-                    }
-                }
+                local.insert_lane(l);
             }
         }
-        Self { local_active, home: crate::board::HomeIndex::new(lanes), local_repos }
+        Self { local, home: crate::board::HomeIndex::new(lanes), local_repos }
     }
 
     pub(super) fn origin(&self, pr: &PrItem) -> Option<(&'a Lane, &'a Session)> {
-        let key = pr.primary.as_deref().filter(|_| !pr.taken_over)?;
-        self.local_active.get(key).copied().filter(|(_, s)| !s.helper.as_ref().is_some_and(|h| h.pr.is_some()))
+        self.local.origin(pr)
     }
 
     pub(super) fn has_checkout(&self, pr: &PrItem) -> bool {
@@ -560,6 +555,7 @@ mod tests {
 
         let lanes = vec![l2, l1, l_remote];
         let idx = LaneIndex::new(&lanes);
+        let local = LocalSessions::new(&lanes);
 
         let pr_for = |repo: &str, primary: Option<&str>, taken_over: bool| PrItem {
             key: format!("{repo}#1"),
@@ -576,7 +572,9 @@ mod tests {
             pr_for("acme/remote-only", Some("claude:k:rem"), false),
             pr_for("acme/missing", None, false),
         ] {
-            assert_eq!(idx.origin(&pr).map(|(l, s)| (&l.id, &s.key)), origin(&lanes, &pr).map(|(l, s)| (&l.id, &s.key)));
+            let linear = origin(&lanes, &pr).map(|(l, s)| (&l.id, &s.key));
+            assert_eq!(idx.origin(&pr).map(|(l, s)| (&l.id, &s.key)), linear);
+            assert_eq!(local.origin(&pr).map(|(l, s)| (&l.id, &s.key)), linear);
             assert_eq!(idx.has_checkout(&pr), has_checkout(&lanes, &pr));
         }
         for key in ["claude:k:a", "claude:k:arch", "claude:k:rem", "claude:k:missing"] {
