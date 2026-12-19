@@ -27,98 +27,136 @@ lists, a subject each). Adding one:
    and regenerate `src/wire/` via `CODEALONG_WRITE_FIXTURES=1 scripts/cargo.sh test --lib wiretypes`
    (which exports `Harness` and `HARNESS_CAPS` from `harness::caps()` into `src/wire/harness.ts`,
    from which `src/harness.ts` derives its names, apps and capability lists).
-2. A module with a struct implementing `harness::Adapter`, listed in `harness::ADAPTERS`. It must
-   say `harness`, `spec` (its folder, the variable that moves it and its command, which is how
-   detect.rs finds its accounts), `records`, `targets` (the ways to open a session) and `reader`;
-   everything else defaults to saying it can't. What it can answer, by what asks:
-   - a session's panel: `conversation`, `conversation_after` and `conversation_at` (`transcript.rs`
-     pages a file of JSON lines given a line parser; `conversation_at` reads files for serving local
-     Markdown/image links), `writing` (a reply the harness hands over as it's written,
-     ahead of its record), `pending`, `answer`, `deny_saying`, `answer_questions`, `open_calls`,
-     and `allow_for_review` (what an automatic review's session waits on that Codealong allows a
-     reviewer itself, a web search);
-   - opening: `targets`, `open` for a way of its own, `app` for its app's name (`app_label` where
-     the UI's app label differs from `app`), and `app_bundle`
-     for the app a way lands in (so it can be brought forward); the engine does `focus`,
-     `resume` (`resume_typed`, `Session::resume_command` unless the harness types another) and
-     `attach` for every harness;
-   - sending (send.rs): `routes`, best first: typing into its terminal and resuming it in a new
-     one (`resume` for what that types) are send.rs's, and a way in of its own (its service, a
-     socket, its app) is a type in its module that implements `send::Own` and sends by it, told
-     whose the message is and whether it goes in now (`send::Delivery`); `typed_attachments`,
-     `clears_before_typing`, `takes_messages`, `takes_between_steps` (whether a running turn takes
-     in held messages after its current step rather than after the turn), and for Send now `steers`
-     and `sends_now_with`
-     (the keys typed in place of Return); for a command of yours led by `!` (⌥⏎ in a window's
-     box), `typed_shell_commands` where its terminal's box runs one, or `Own::runs_shell_commands`
-     on a way of its own that does (`Delivery::shell_command`);
-   - acting on it: `fork`, `fork_background`, `supports_edit_from` with `fork_from` (a copy from
-     before a prompt of yours, Edit from here), `moves_accounts` with `move_to` and
-     `move_to_background` (to another of its accounts), `supports_move_folder` with `move_folder`
-     and `move_folder_background` (to another folder, as itself), `side` and `supports_fresh_side`
-     with `fresh_side` (a throwaway conversation of a session's, or one of its own about a PR),
-     `stop`, `wakes_at`
-     (a wakeup it scheduled in its own process, which `codealong hygiene` keeps it for),
-     `exit_command` (an exit that cleans up the worktree it made, with
-     `Session::own_worktree`; `exit_keep` where it asks whether to keep it first, which Mark as
-     done answers Keep before removing the worktree itself), `rename_support` and `name_kept` with
-     `rename`,
-     `interrupts` and `interrupt`, `archive`, `deletes` and `delete` (permanent deletion of a
-     session's records on this Mac), `skips_permission_prompts`, `runs_its_commands`,
-     `session_var` (the variable its commands are given the session's ID in);
-   - switching a running session: `model_command` and `effort_command` (typed into its terminal),
-     `switches_mid_turn` (whether those take effect mid-turn rather than waiting for the turn),
-     `mode_picker` (the modes Shift+Tab steps through) and `press_in_job` (keys pressed in a
-     background job's terminal UI, which has no tab to press them in);
-   - what it left running in the background (`Session::tasks`, which its reader fills): `task_output`
-     (the last of what one printed; by default the file `BackgroundTask::output` names), and
-     `stop_task`, which by default ends the shell running it, found by `shell_script` (what a
-     shell of its runs, by its command line) and `session_var`;
-   - the Schedules view (schedules/harnesses.rs): `own_schedules`, the schedules the harness
-     keeps itself (a loop in a session's process, its app's automations), and `open_link` for a
-     link one of them gives;
-   - pictures (emblems.rs): `draws_on` (`DrawsOn`) with `draw`, one picture from its own image
-     generation in a run that keeps no record or is hidden as a side conversation is
-     (Antigravity's `agy -p`), `DrawsOn::None` where its picture can't be read; `dyn Adapter::draws`
-     and `src/harness.ts` `draws` both derive from `draws_on` via `HARNESS_CAPS`;
-   - starting (start.rs): `places`, `start_in_terminal`, `runs_in_background` with
-     `background_command` and `start_in_background`, `app_link` and `start_in_app`, `models`,
-     `takes_model`, `offers_model`, `efforts`, `default_model`, `makes_worktrees`, `isolates`,
-     `setup_worktree`, `teardown`, `before_start`, `app_projects`;
-   - `background_jobs`, where it runs them in a service of its own that keeps their records
-     (`BackgroundJobs`): `forget_worktree` as the worktree one held goes (cleanup.rs), and
-     `finished_jobs` for the sweep of the rest (job_sweep.rs);
-   - search (search.rs): `search_files` and `prose` for records that are files of lines, `said`
-     for messages kept in a database;
-   - the token ledger (ledger.rs): `records_tokens`, then `token_files`, `token_use` and (when
+2. A module with a struct implementing `harness::Adapter`, listed in `harness::ADAPTERS`, with
+   `harness::Base` (`harness`: which harness it is) and an `impl harness::<Capability>` of every
+   capability `Adapter` extends, `{}` where it takes every default (in its `mod.rs`, after its
+   `impl Adapter`). It must say `harness`, `spec` (its folder, the variable that moves it and its
+   command, which is how detect.rs finds its accounts), `records`, `targets` (the ways to open a
+   session) and `reader`; everything else defaults to saying it can't.
+
+   `Adapter`'s own methods are what every caller needs of any harness. The rest is a capability
+   each, a trait in `harness/<capability>.rs` named for what asks for it, and a new method goes in
+   the one it's for: `src/conventions.test.ts` holds the number left on `Adapter`, which only goes
+   down. They move out of `Adapter` a capability at a time: one marked *on Adapter* below still has
+   its methods there, though a new one goes in its trait. The last five below aren't traits yet:
+   each will be an adapter's to have or not, as `copies`, `background_jobs` and `acp` are
+   (`Option<&dyn …>`), and until it is, a new method of its goes on `Adapter` beside its others,
+   with the rule's number raised. What it can answer, by what asks:
+   - `Adapter` itself: `spec`, `peer_capability` (what a device must know to be sent its
+     sessions, peerfeed.rs), `is_account` (`false` for an auto-discovered integration outside
+     `[[accounts]]`, like Aside), `records`, `reader`, `copies`, `acp` (its Agent Client Protocol
+     adapter, an `Acp` of its own: `launch`, `steers_mid_turn`, and what differs about it), `chats`
+     (the folder of sessions it starts without a folder of yours, which get one lane),
+     `scratch_owner` (the session a scratch folder of its own is for, whose worktrees show it),
+     `databases` (the ones in WAL mode, whose `-wal` the watcher keeps), and opening: `targets`,
+     `open` for a way of its own, `app` for its app's name (`app_label` where the UI's app label
+     differs from `app`), and `app_bundle` for the app a way lands in (so it can be brought
+     forward); the engine does `focus`, `resume` and `attach` for every harness;
+   - `Conversation` (*on Adapter*), a session's panel: `conversation`, `conversation_after` and
+     `conversation_at` (`transcript.rs` pages a file of JSON lines given a line parser;
+     `conversation_at` reads files for serving local Markdown/image links), `tool_output` (a
+     clipped call's whole output, as it's opened), `writing` (a reply the harness hands over as
+     it's written, ahead of its record), and `open_calls` and `turn_calls` (the calls of its turn,
+     which the `codealong` command finds its session by);
+   - `Approvals` (*on Adapter*), what it waits on you for: `pending`, `answer`, `deny_stops`,
+     `deny_saying`, `answer_questions`, `allow_for_review` (what an automatic review's session
+     waits on that Codealong allows a reviewer itself, a web search), and `approval_phrase` (a
+     headline's words for it);
+   - `Sending` (*on Adapter*, send.rs): `routes`, best first: typing into its terminal and resuming
+     it in a new one (`resume` for what that types) are send.rs's, and a way in of its own (its
+     service, a socket, its app) is a type in its module that implements `send::Own` and sends by
+     it, told whose the message is and whether it goes in now (`send::Delivery`);
+     `typed_attachments`, `clears_before_typing`, `takes_messages`, `would_hold_messages`,
+     `takes_between_steps` (whether a running turn takes in held messages after its current step
+     rather than after the turn), and for Send now `steers` and `sends_now_with` (the keys typed in
+     place of Return); for a command of yours led by `!` (⌥⏎ in a window's box),
+     `typed_shell_commands` where its terminal's box runs one, or `Own::runs_shell_commands` on a
+     way of its own that does (`Delivery::shell_command`); and what it holds until the turn ends:
+     `queued_as`, `steer_queued`, `remove_queued` and `steer_queued_stops`;
+   - `Resuming` (*on Adapter*): `resume` (what a new terminal types to go on with it), `resume_typed`
+     (`Session::resume_command` unless the harness types another) with `resume_env`, `resumes_in`
+     (where it can go on), `app_way` (its app's way), and `api_address` (where its requests go,
+     which reconnect.rs waits to reach after a lost connection);
+   - `Switching` (*on Adapter*), a running session: `model_command` and `effort_command` (typed
+     into its terminal), `switches_mid_turn` (whether those take effect mid-turn rather than
+     waiting for the turn), `type_switch`, `mode`, `mode_said`, `mode_picker` (the modes Shift+Tab
+     steps through) and `press_in_job` (keys pressed in a background job's terminal UI, which has
+     no tab to press them in);
+   - `Stopping` (*on Adapter*): `stop`, `interrupts` and `interrupt`, and `exit_command` (an exit
+     that cleans up the worktree it made, with `Session::own_worktree`; `exit_keep` where it asks
+     whether to keep it first, which Mark as done answers Keep before removing the worktree
+     itself);
+   - `Processes` (*on Adapter*): `runs_its_commands`, `session_var` (the variable its commands are
+     given the session's ID in), `wakes_at` (a wakeup it scheduled in its own process, which
+     `codealong hygiene` keeps it for), `leftover`, and what it left running in the background
+     (`Session::tasks`, which its reader fills): `task_output` (the last of what one printed; by
+     default the file `BackgroundTask::output` names), and `stop_task`, which by default ends the
+     shell running it, found by `shell_script` (what a shell of its runs, by its command line) and
+     `session_var`;
+   - `Permissions` (*on Adapter*): `skips_permission_prompts`, `starts_skipping_permissions`,
+     `unconditionally_skips_permissions`, `effective_skips_permissions` and
+     `effective_skips_permissions_without_account`;
+   - `Forks` (*on Adapter*): `fork`, `fork_background`, `supports_edit_from` with `fork_from` (a copy
+     from before a prompt of yours, Edit from here);
+   - `Sides` (*on Adapter*): `side` and `supports_fresh_side` with `fresh_side` (a throwaway
+     conversation of a session's, or one of its own about a PR);
+   - `Renaming` (*on Adapter*): `rename_support` and `name_kept` with `rename`;
+   - `Archiving` (*on Adapter*): `archive` with `has_own_archive`, and `deletes` and `delete`
+     (permanent deletion of a session's records on this Mac);
+   - `Schedules`, the Schedules view (schedules/harnesses.rs): `own_schedules`, the schedules the
+     harness keeps itself (a loop in a session's process, its app's automations), and `open_link`
+     for a link one of them gives;
+   - `Starting` (*on Adapter*, start.rs): `places`, `start_in_terminal`, `app_link` and
+     `start_in_app` with `app_takes_model`, `app_projects`, `makes_worktrees`, `names_at_start`,
+     `isolates`, `setup_worktree`, `teardown`, `before_start`;
+   - `Models` (*on Adapter*): `models`, `takes_model`, `offers_model`, `efforts`, `effort_for`,
+     `default_model`, `default_effort`;
+   - `Accounts` (*on Adapter*): `installed`, `missing_cli`, `cli_unavailable`, `signed_in`,
+     `sign_in_note`, `local_sign_in`, `verify_sign_in` (signin.rs), `sign_in_command`,
+     `remote_sign_in`, `folder_use`, `extra_dirs`, `managed_accounts`, `copies_settings` with
+     `copy_settings` (what a new account takes from another's folder), `settings_path`, and
+     `session_cwds` (first run's projects);
+   - `Limits` (*on Adapter*): `no_limits`, `polls_usage` with `read_usage` for usage asked from
+     somewhere slow, and `resets` with `use_reset` for the limit resets its provider grants
+     (resets.rs);
+   - `Training` (*on Adapter*): `training` with `stop_training` for whether its provider may train
+     on what the account sends (training.rs);
+   - `Skills` (*on Adapter*, skills.rs): `worktree_skills` and `account_skills` (the folders it reads
+     them from), `builtin_skills` (the ones its program holds), `skill_mention` (how a prompt runs
+     one by name), `skill_uses`, and `skills_dir` (where install.rs puts Codealong's);
+   - `Installing` (*on Adapter*): `installs_plugin` (Codealong goes in as a plugin, not a skill
+     copy), `install_prompt_hook`, `install_mcp_server`, and `mcp` (the MCP servers its agents
+     have, mcp.rs);
+   - `Search` (*on Adapter*): search (search.rs), `search_files` and `prose` for records that are
+     files of lines, `said` for messages kept in a database; and analytics (turns.rs,
+     `[experimental] analytics`), `turn_files` and `turn_step` (what came in to each session and
+     who from; by default the files search reads, through `prose`), and `said_once` (what was said,
+     each message once where a fork's copies repeat it);
+   - `Ledger` (*on Adapter*, ledger.rs): `records_tokens`, then `token_files`, `token_use` and (when
      older records omit the model per line) `token_model` for records that are files of lines,
-     `token_uses_since` for calls kept in a database, each call
-     named the same in every record that copies it;
-   - analytics (turns.rs, `[experimental] analytics`): `turn_files` and `turn_step` (what came in
-     to each session and who from; by default the files search reads, through `prose`), and
-     `said_once` (what was said, each message once where a fork's copies repeat it);
-   - skills (skills.rs): `worktree_skills` and `account_skills` (the folders it reads them
-     from), `builtin_skills` (the ones its program holds), `skill_mention` (how a prompt runs one
-     by name) and `skill_uses`;
-   - its accounts: `is_account` (`false` for an auto-discovered integration outside `[[accounts]]`,
-     like Aside), `installed`, `signed_in`, `local_sign_in`, `verify_sign_in` (signin.rs),
-     `sign_in_command`, `folder_use`, `skills_dir`,
-     `copies_settings` with `copy_settings` (what a new account takes from another's folder),
-     `installs_plugin` (Codealong goes in as a plugin, not a skill copy), `acp` (its Agent
-     Client Protocol adapter, an `Acp` of its own: `launch`, `steers_mid_turn`, and what differs
-     about it),
-     `session_cwds` (first run's projects), `chats` (the folder of sessions it starts without a
-     folder of yours, which get one lane), `no_limits`, `polls_usage` with `read_usage` for
-     usage asked from somewhere slow, `training` with `stop_training` for whether its
-     provider may train on what the account sends (training.rs), and `resets` with `use_reset`
-     for the limit resets its provider grants (resets.rs);
-   - the engine: `scratch_owner` (the session a scratch folder of its own is for, whose worktrees
-     show it), `databases` (the ones in WAL mode, whose `-wal` the watcher keeps), and, for its
-     records read as text without parsing, `output_marks` and `folder_marks` (a tool's output,
-     and what comes before the folder a command ran in) and `pr_needles` with `pr_made` (a PR
-     the session made, for prlinks.rs) and `pushed` (a branch it pushed to), and
-     `artifact_needles` with `artifact_made` (a page on the web it made, for artifacts.rs), and
-     `same_page` where such a page has more than one address.
+     `token_uses_since` for calls kept in a database, each call named the same in every record
+     that copies it;
+   - `Links` (*on Adapter*), its records read as text without parsing: `output_marks` and
+     `folder_marks` (a tool's output, and what comes before the folder a command ran in),
+     `pr_needles` with `pr_made` and `pr_marks_on` (a PR the session made, for prlinks.rs) and
+     `pushed` with `pushes_on` (a branch it pushed to), `artifact_needles` with `artifact_made` (a
+     page on the web it made, for artifacts.rs), `same_page` where such a page has more than one
+     address, and `matches_author_line` (whether a commit's credit line names it);
+   - `Chrome` (*on Adapter*): `sync_chrome_profile`, `chrome_status`, `setup_chrome`, and
+     `browser_events` (the browser calls in its records, for chrometabs.rs);
+   - not traits yet: moving to another of its accounts (`moves_accounts` with `move_to`,
+     `move_to_background` and `move_to_codealong`), moving to another folder as itself
+     (`supports_move_folder` with `move_folder` and `move_folder_background`), asking aside
+     (`asks_aside` with `asked_aside`, `asked_aside_checked`, `recognizes_aside_id`, `aside_reply`
+     and `aside_record_path`), pictures (emblems.rs: `draws_on` (`DrawsOn`) with `draw`, one
+     picture from its own image generation in a run that keeps no record or is hidden as a side
+     conversation is (Antigravity's `agy -p`), `DrawsOn::None` where its picture can't be read;
+     `dyn Adapter::draws` and `src/harness.ts` `draws` both derive from `draws_on` via
+     `HARNESS_CAPS`), and its background service (`runs_in_background` with `background_command`,
+     `start_in_background` and `resume_in_background`; and `background_jobs`, where it runs them in
+     a service of its own that keeps their records (`BackgroundJobs`): `forget_worktree` as the
+     worktree one held goes (cleanup.rs), and `finished_jobs` for the sweep of the rest
+     (job_sweep.rs)).
 3. A `harness::Reader` in the module, which `Adapter::reader` makes and the engine keeps without
    looking inside: `scan` (every account's sessions afresh, at launch and when config.toml
    changes), `watch` (the folders to watch), `owns` and `apply` (taking in the files that

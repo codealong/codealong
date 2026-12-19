@@ -1255,7 +1255,20 @@ describe('the engine', { timeout: 300_000 }, () => {
     // (a reader in board/ making its own harness's sessions) are in the list with the rest.
     const allowed: Record<string, number> = {};
     const found = inEngine(NAMED, harnesses);
-    expect(drift(found, allowed, "Nothing outside a harness's module decides by which harness something is, and naming one is where that starts: ask `harness::adapter(session.harness)` or `harness::of(account)`, with a method on `Adapter` for what differs (.claude/rules/adding-a-harness.md).")).toEqual([]);
+    expect(drift(found, allowed, "Nothing outside a harness's module decides by which harness something is, and naming one is where that starts: ask `harness::adapter(session.harness)` or `harness::of(account)`, with a method in the adapter's capability for what differs (.claude/rules/adding-a-harness.md).")).toEqual([]);
+  });
+
+  it('keeps on Adapter itself what every caller needs of a harness, and the rest in its capability', () => {
+    // Adapter extends a trait a capability (harness/<capability>.rs), each named for what asks for
+    // it. Its own methods are the ones every caller needs of any harness, and the ones that
+    // haven't moved into their capability yet, so their number only goes down.
+    const text = code(engineFiles['src-tauri/crates/engine/src/harness.rs'] ?? '');
+    const open = text.indexOf('{', text.search(/\bpub trait Adapter\b/));
+    let [depth, end] = [1, open + 1];
+    for (; end < text.length && depth; end++) depth += text[end] === '{' ? 1 : text[end] === '}' ? -1 : 0;
+    const found = { 'src-tauri/crates/engine/src/harness.rs': [...text.slice(open, end).matchAll(/\bfn \w+/g)].length };
+    const allowed = { 'src-tauri/crates/engine/src/harness.rs': 185 };
+    expect(drift(found, allowed, "Adapter's own methods are what every caller needs of any harness: a new method goes in the capability it's for (harness/<capability>.rs; .claude/rules/adding-a-harness.md says which), or, for one that file lists as not a trait yet, on Adapter beside its others with this number raised.")).toEqual([]);
   });
 
   it('sets a session’s status in board’s rules', () => {

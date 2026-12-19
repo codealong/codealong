@@ -1181,10 +1181,6 @@ impl crate::harness::Adapter for Antigravity {
         }
     }
 
-    fn harness(&self) -> Harness {
-        Harness::Antigravity
-    }
-
     /// One account, in the hub app's folder: the command line's folder goes with it (`folders`),
     /// and nothing moves either.
     fn spec(&self) -> &'static crate::detect::Spec {
@@ -1718,6 +1714,37 @@ impl crate::harness::Adapter for Antigravity {
         Box::new(off_thread::OffThread::new(wake))
     }
 }
+
+impl crate::harness::Base for Antigravity {
+    fn harness(&self) -> Harness {
+        Harness::Antigravity
+    }
+}
+
+impl crate::harness::Conversation for Antigravity {}
+impl crate::harness::Approvals for Antigravity {}
+impl crate::harness::Sending for Antigravity {}
+impl crate::harness::Resuming for Antigravity {}
+impl crate::harness::Switching for Antigravity {}
+impl crate::harness::Stopping for Antigravity {}
+impl crate::harness::Processes for Antigravity {}
+impl crate::harness::Permissions for Antigravity {}
+impl crate::harness::Forks for Antigravity {}
+impl crate::harness::Sides for Antigravity {}
+impl crate::harness::Renaming for Antigravity {}
+impl crate::harness::Archiving for Antigravity {}
+impl crate::harness::Schedules for Antigravity {}
+impl crate::harness::Starting for Antigravity {}
+impl crate::harness::Models for Antigravity {}
+impl crate::harness::Accounts for Antigravity {}
+impl crate::harness::Limits for Antigravity {}
+impl crate::harness::Training for Antigravity {}
+impl crate::harness::Skills for Antigravity {}
+impl crate::harness::Installing for Antigravity {}
+impl crate::harness::Search for Antigravity {}
+impl crate::harness::Ledger for Antigravity {}
+impl crate::harness::Links for Antigravity {}
+impl crate::harness::Chrome for Antigravity {}
 
 /// `agy acp` (antigravity/acp.rs).
 impl crate::harness::Acp for Antigravity {

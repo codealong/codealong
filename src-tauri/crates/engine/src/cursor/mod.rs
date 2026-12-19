@@ -794,10 +794,6 @@ fn under_way(s: &Session) -> bool {
 const TASK_ENDED: &str = "Briefly inform the user about the task result";
 
 impl crate::harness::Adapter for Cursor {
-    fn harness(&self) -> Harness {
-        Harness::Cursor
-    }
-
     fn peer_capability(&self) -> Option<&'static str> {
         Some(codealong_peer::proto::CURSOR)
     }
@@ -1284,6 +1280,37 @@ impl crate::harness::Adapter for Cursor {
         Box::new(Reader { wake: Some(wake), ..Reader::default() })
     }
 }
+
+impl crate::harness::Base for Cursor {
+    fn harness(&self) -> Harness {
+        Harness::Cursor
+    }
+}
+
+impl crate::harness::Conversation for Cursor {}
+impl crate::harness::Approvals for Cursor {}
+impl crate::harness::Sending for Cursor {}
+impl crate::harness::Resuming for Cursor {}
+impl crate::harness::Switching for Cursor {}
+impl crate::harness::Stopping for Cursor {}
+impl crate::harness::Processes for Cursor {}
+impl crate::harness::Permissions for Cursor {}
+impl crate::harness::Forks for Cursor {}
+impl crate::harness::Sides for Cursor {}
+impl crate::harness::Renaming for Cursor {}
+impl crate::harness::Archiving for Cursor {}
+impl crate::harness::Schedules for Cursor {}
+impl crate::harness::Starting for Cursor {}
+impl crate::harness::Models for Cursor {}
+impl crate::harness::Accounts for Cursor {}
+impl crate::harness::Limits for Cursor {}
+impl crate::harness::Training for Cursor {}
+impl crate::harness::Skills for Cursor {}
+impl crate::harness::Installing for Cursor {}
+impl crate::harness::Search for Cursor {}
+impl crate::harness::Ledger for Cursor {}
+impl crate::harness::Links for Cursor {}
+impl crate::harness::Chrome for Cursor {}
 
 /// The desktop app's `cursorAuth/cachedEmail` from `state.vscdb`, when present and plausible.
 pub(super) fn app_email(home: &Path) -> Option<String> {

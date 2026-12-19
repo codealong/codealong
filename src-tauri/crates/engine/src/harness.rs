@@ -10,8 +10,9 @@
 //! whether it has plan limits, and whether its provider may train on what it sends. The rest of
 //! the app asks `adapter(session.harness)` or `of(account)` and never branches on which harness
 //! it is. A new harness is a module with an
-//! `Adapter`, a line in `ADAPTERS`, and a variant of `Harness`; each method a harness can't do
-//! has a default that says so. .claude/rules/adding-a-harness.md lists the methods by what asks.
+//! `Adapter` and an impl of each capability it extends (a trait each in `harness/<capability>.rs`,
+//! named for what asks for it; `{}` where it takes every default), a line in `ADAPTERS`, and a
+//! variant of `Harness`; each method a harness can't do has a default that says so. .claude/rules/adding-a-harness.md lists the methods by what asks.
 //!
 //! Reading sessions for the board is a `Reader`, one a harness, which the engine keeps and
 //! never looks inside: it holds what the harness's files said at the last read, says which
@@ -74,9 +75,16 @@ impl std::fmt::Display for AsideRecordUnavailable {
 
 impl std::error::Error for AsideRecordUnavailable {}
 
-pub trait Adapter: Sync {
+/// Which harness an adapter is for: what every capability's defaults name when they say what it
+/// can't do (`Adapter` and each capability it extends).
+pub trait Base: Sync {
     fn harness(&self) -> Harness;
+}
 
+/// What the rest of the app asks of a harness (this file's header). Its own methods are what every
+/// caller needs of any harness; each capability it extends is a trait of its own in
+/// `harness/<capability>.rs`, named for what asks for it, and holds the rest.
+pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switching + Stopping + Processes + Permissions + Forks + Sides + Renaming + Archiving + Schedules + Starting + Models + Accounts + Limits + Training + Skills + Installing + Search + Ledger + Links + Chrome {
     /// What finds its accounts on this Mac: its folder, the variable that moves it, and the
     /// command wrappers and aliases are made of (detect.rs).
     fn spec(&self) -> &'static crate::detect::Spec;
@@ -401,19 +409,6 @@ pub trait Adapter: Sync {
     /// nothing such is to come, or the harness has no such thing.
     fn wakes_at(&self, _ctx: &Ctx, _session: &Session, _since: i64, _now: i64) -> Option<i64> {
         None
-    }
-
-    /// The schedules the harness keeps itself for the account, outside Codealong's, for the
-    /// Schedules view to list (schedules/harnesses.rs): what its sessions (`sessions`, the
-    /// account's on the board) scheduled inside their processes, or what its app runs on a
-    /// schedule. Read when a window asks, so it may read records.
-    fn own_schedules(&self, _account: &AccountCfg, _sessions: &[&Session], _now: i64) -> Vec<crate::schedules::harnesses::Kept> {
-        Vec::new()
-    }
-
-    /// Opens a link one of its `own_schedules` gave (`Kept::link`) where it lives: its app.
-    fn open_link(&self, _url: &str) -> Result<()> {
-        bail!("{} has no links to open.", self.harness().word())
     }
 
     /// Puts Codealong's hook in an account, which hands it the account's permission prompts as
@@ -1524,6 +1519,54 @@ mod database;
 pub use database::{open_database, DatabaseMarks};
 mod reader;
 pub use reader::{Applied, Look, NewLines, Reader, Wake};
+mod accounts;
+pub use accounts::Accounts;
+mod approvals;
+pub use approvals::Approvals;
+mod archiving;
+pub use archiving::Archiving;
+mod chrome;
+pub use chrome::Chrome;
+mod conversation;
+pub use conversation::Conversation;
+mod forks;
+pub use forks::Forks;
+mod installing;
+pub use installing::Installing;
+mod ledger;
+pub use ledger::Ledger;
+mod limits;
+pub use limits::Limits;
+mod links;
+pub use links::Links;
+mod models;
+pub use models::Models;
+mod permissions;
+pub use permissions::Permissions;
+mod processes;
+pub use processes::Processes;
+mod renaming;
+pub use renaming::Renaming;
+mod resuming;
+pub use resuming::Resuming;
+mod schedules;
+pub use schedules::Schedules;
+mod search;
+pub use search::Search;
+mod sending;
+pub use sending::Sending;
+mod sides;
+pub use sides::Sides;
+mod skills;
+pub use skills::Skills;
+mod starting;
+pub use starting::Starting;
+mod stopping;
+pub use stopping::Stopping;
+mod switching;
+pub use switching::Switching;
+mod training;
+pub use training::Training;
 
 /// A name as typed, made one line as Claude Code makes its names: control, line-break,
 /// direction and zero-width characters become spaces, and then runs of spaces one; the ends are
@@ -2165,10 +2208,36 @@ mod tests {
     #[test]
     fn default_local_sign_in_does_not_call_signed_in() {
         struct Stub;
-        impl Adapter for Stub {
+        impl Base for Stub {
             fn harness(&self) -> Harness {
                 Harness::Antigravity
             }
+        }
+        impl Conversation for Stub {}
+        impl Approvals for Stub {}
+        impl Sending for Stub {}
+        impl Resuming for Stub {}
+        impl Switching for Stub {}
+        impl Stopping for Stub {}
+        impl Processes for Stub {}
+        impl Permissions for Stub {}
+        impl Forks for Stub {}
+        impl Sides for Stub {}
+        impl Renaming for Stub {}
+        impl Archiving for Stub {}
+        impl Schedules for Stub {}
+        impl Starting for Stub {}
+        impl Models for Stub {}
+        impl Accounts for Stub {}
+        impl Limits for Stub {}
+        impl Training for Stub {}
+        impl Skills for Stub {}
+        impl Installing for Stub {}
+        impl Search for Stub {}
+        impl Ledger for Stub {}
+        impl Links for Stub {}
+        impl Chrome for Stub {}
+        impl Adapter for Stub {
             fn spec(&self) -> &'static crate::detect::Spec {
                 adapter(Harness::Antigravity).spec()
             }
