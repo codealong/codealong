@@ -65,9 +65,11 @@
   border-color: var(--line-strong);
 }
 /* At a panel's foot (a session's, a new session's, a PR's review), the box is a card raised off
-   the conversation over it, as a listening's card over it is (Listening.css). In a todo or a
-   dialog it lies flat, with what's around it. */
+   the conversation over it, as a listening's card over it is (Listening.css): no outline, the
+   shadow's own faint edge its edge, typing in it or not. In a todo or a dialog it lies flat and
+   outlined, with what's around it. */
 .ca-composer > .ca-composer-field {
+  border-color: transparent;
   box-shadow: var(--shadow-card);
 }
 .ca-composer-field > .ca-imgstrip,
