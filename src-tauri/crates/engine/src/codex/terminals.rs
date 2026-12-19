@@ -193,7 +193,7 @@ pub(crate) const TERMINAL_UI: &str = "-c check_for_update_on_startup=false";
 /// its own PATH.
 pub(crate) fn codex_cli(command: &str) -> String {
     // A test goes by made-up installations (`codex_cli_of`), not this machine's.
-    if crate::os::in_tests() || with_program(command, "codex", "").is_none() || crate::detect::codex_app_cli().is_none() {
+    if crate::os::in_tests() || with_program(command, "codex", "").is_none() || super::codex_app_cli().is_none() {
         return command.to_string();
     }
     let on_path = crate::detect::find_on_user_path("codex");

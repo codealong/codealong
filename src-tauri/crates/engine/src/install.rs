@@ -210,14 +210,14 @@ pub fn refresh_installed() {
             continue;
         }
         if state.from.is_none() && state.version != shipped {
-            if let Err(e) = stage_marketplace().and_then(|_| plugin_verb(&home, "update")) {
+            if let Err(e) = stage_marketplace().and_then(|_| plugin_verb(a, "update")) {
                 eprintln!("Couldn't update the plugin in {}: {e:#}", home.display());
             }
         }
         // Installed from Codealong's folder and not turned off by anyone, but not on either: the
         // write that turned it on was lost.
         if state.from.is_none() && enabled_entry(&home).is_none() {
-            if let Err(e) = plugin_verb(&home, "enable") {
+            if let Err(e) = plugin_verb(a, "enable") {
                 eprintln!("Couldn't turn the plugin on in {}: {e:#}", home.display());
             }
         }
@@ -751,13 +751,21 @@ pub fn takes_plugin(a: &AccountCfg) -> bool {
     crate::harness::of(a).is_some_and(|h| h.installs_plugin())
 }
 
+/// Whether the account's folder is the one its harness looks in when none is named, its spec's
+/// `default_dir` (`~/.claude`), which Claude Code is never told (claude/mod.rs `usual_folder` says
+/// why).
+fn own_folder(a: &AccountCfg) -> bool {
+    crate::harness::of(a).is_some_and(|h| a.home_path() == crate::util::expand(h.spec().default_dir))
+}
+
 /// Runs `claude plugin <args>` for an account: with its folder as `CLAUDE_CONFIG_DIR`, or without
-/// one for `~/.claude` (claude/mod.rs `usual_folder`).
-fn claude_plugin(home: &Path, args: &[&str]) -> Result<String> {
+/// one for its harness's own folder (`own_folder`).
+fn claude_plugin(a: &AccountCfg, args: &[&str]) -> Result<String> {
+    let home = a.home_path();
     let wait = std::time::Duration::from_secs(120);
     let mut all = vec!["plugin"];
     all.extend(args);
-    if crate::claude::usual_folder(home) {
+    if own_folder(a) {
         return crate::procs::run_without("claude", &all, Some(&crate::util::home()), &["CLAUDE_CONFIG_DIR"], wait);
     }
     let o = crate::procs::run_in("claude", &all, &crate::util::home(), &[("CLAUDE_CONFIG_DIR".into(), home.display().to_string())], "", wait)?;
@@ -776,8 +784,8 @@ fn claude_plugin(home: &Path, args: &[&str]) -> Result<String> {
 /// 2026-10-05). Such an install isn't taken away from here: in the home folder it's recorded in
 /// `~/.claude/settings.json`, which is also the `~/.claude` account's own settings, and
 /// uninstalling it turns the plugin off there.
-fn plugin_verb(home: &Path, verb: &str) -> Result<String> {
-    claude_plugin(home, &[verb, PLUGIN, "--scope", "user"])
+fn plugin_verb(a: &AccountCfg, verb: &str) -> Result<String> {
+    claude_plugin(a, &[verb, PLUGIN, "--scope", "user"])
 }
 
 /// Installs the plugin in a Claude Code account from Codealong's marketplace, or brings it up
@@ -791,18 +799,18 @@ pub fn install_plugin(a: &AccountCfg) -> Result<()> {
     let known = marketplace_source(&home);
     let ours = known.as_ref().is_some_and(|s| is_ours(s, &dir));
     if known.is_some() && !ours {
-        claude_plugin(&home, &["marketplace", "remove", MARKETPLACE])?;
+        claude_plugin(a, &["marketplace", "remove", MARKETPLACE])?;
     }
     if !ours {
-        claude_plugin(&home, &["marketplace", "add", &dir.to_string_lossy()])?;
+        claude_plugin(a, &["marketplace", "add", &dir.to_string_lossy()])?;
     }
     if plugin_state(&home).version.is_none() {
-        plugin_verb(&home, "install")?;
+        plugin_verb(a, "install")?;
     } else {
-        plugin_verb(&home, "update")?;
+        plugin_verb(a, "update")?;
     }
     if plugin_state(&home).disabled {
-        plugin_verb(&home, "enable")?;
+        plugin_verb(a, "enable")?;
     }
     remove_skill_copy(a)
 }
@@ -1272,8 +1280,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let a = AccountCfg { name: "throwaway".into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        claude_plugin(&home, &["marketplace", "add", "codealong/codealong"]).unwrap();
-        claude_plugin(&home, &["install", PLUGIN]).unwrap();
+        claude_plugin(&a, &["marketplace", "add", "codealong/codealong"]).unwrap();
+        claude_plugin(&a, &["install", PLUGIN]).unwrap();
         assert_eq!(plugin_state(&home).from.as_deref(), Some("codealong/codealong"));
         copy_skill(&skill_source().unwrap(), &skill_dir(&a).unwrap()).unwrap();
         install_plugin(&a).unwrap();
@@ -1283,7 +1291,7 @@ mod tests {
         assert!(!skill_dir(&a).unwrap().exists(), "the skill copy went");
         // Again: nothing to do, and it says so without failing.
         install_plugin(&a).unwrap();
-        plugin_verb(&home, "disable").unwrap();
+        plugin_verb(&a, "disable").unwrap();
         assert!(plugin_state(&home).disabled);
         install_plugin(&a).unwrap();
         assert!(!plugin_state(&home).disabled);
@@ -1292,6 +1300,24 @@ mod tests {
 
     fn account(harness: &str, home: &str) -> AccountCfg {
         AccountCfg { name: harness.into(), harness: harness.into(), home: home.into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }
+    }
+
+    /// `claude plugin` goes without `CLAUDE_CONFIG_DIR` in the folders it did when claude/'s
+    /// `usual_folder` said which, now that the account's spec does: the same answer for each
+    /// folder that tells apart, `~/.claude` however it's written and the folders beside, under
+    /// and above it.
+    #[test]
+    fn the_accounts_spec_finds_claude_codes_own_folder_as_usual_folder_did() {
+        let h = crate::util::home();
+        let absolute = h.join(".claude").to_string_lossy().into_owned();
+        let homes = ["~/.claude", "~/.claude/", absolute.as_str(), "~/.claude2", "~/.claude-work", "~/.claude/projects", "~", "/elsewhere/.claude", ".claude"];
+        let mut own = 0;
+        for home in homes {
+            let a = account("claude", home);
+            assert_eq!(own_folder(&a), crate::claude::usual_folder(&a.home_path()), "{home}");
+            own += usize::from(own_folder(&a));
+        }
+        assert_eq!(own, 3, "~/.claude, with a slash and spelled out");
     }
 
     #[test]

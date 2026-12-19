@@ -12,6 +12,11 @@ use crate::config::AccountCfg;
 
 pub(super) const NOW: i64 = 1_790_200_000_000;
 
+/// The board from `inp`, with the harnesses' own hooks, as the engine composes it.
+pub(crate) fn compose(inp: Inputs) -> Board {
+    compose_with(inp, &crate::harness::board_hooks())
+}
+
 pub(super) fn acct(name: &str) -> AccountCfg {
     AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: Some(name.into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }
 }

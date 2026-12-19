@@ -34,7 +34,7 @@ pub fn initialize_params() -> Value {
 /// The Codex CLI the installed app ships, so the protocol matches the app's own; else `codex`
 /// on the PATH.
 pub fn codex_binary() -> PathBuf {
-    crate::detect::codex_app_cli().unwrap_or_else(|| PathBuf::from("codex"))
+    super::codex_app_cli().unwrap_or_else(|| PathBuf::from("codex"))
 }
 
 /// The newest Codex CLI available on this machine — comparing the app's bundled CLI with `codex`
@@ -45,7 +45,7 @@ pub fn codex_binary() -> PathBuf {
 /// resolution (skipping broken-shebang wrappers, etc.).
 pub fn newest_codex_binary() -> PathBuf {
     let path_cli = crate::detect::find_on_user_path("codex");
-    pick_newest_binary(crate::detect::codex_app_cli(), path_cli, cli_version)
+    pick_newest_binary(super::codex_app_cli(), path_cli, cli_version)
 }
 
 /// How long a probed `--version` answer is reused before re-probing (bounded so a version-manager

@@ -24,7 +24,7 @@ use crate::os::{self, open::App, Os};
 use crate::transcript::Page;
 use crate::util::{file_name, home, mtime_ms};
 
-pub const APP_BUNDLE_ID: &str = "at.studio.AsideBrowser";
+pub const APP_BUNDLE_ID: &str = crate::chrome::ASIDE_BUNDLE_ID;
 pub const CLI: &str = "aside";
 /// How long a completed ephemeral CLI session stays visible in memory after Aside purges it
 /// from `state.db` (matches `board::TASK_ENDED_SHOWN_MS`).
@@ -123,7 +123,7 @@ pub fn open_session(home: &Path, id: &str) -> Result<()> {
             os::open::in_app(App::Id(APP_BUNDLE_ID), None, Duration::from_secs(10)).map_err(|e| anyhow!("Couldn't open Aside: {e}"))
         }
         Os::Windows => {
-            let exe = windows_command();
+            let exe = crate::chrome::windows_command(crate::chrome::Browser::Aside);
             if let Some(dir) = db::profile_dir(home, profile_id) {
                 let flag = format!("--profile-directory={dir}");
                 os::open::start_detached(&exe, &[flag.as_str()], Duration::from_secs(10)).map_err(|e| anyhow!("Couldn't open Aside: {e}"))
@@ -133,15 +133,6 @@ pub fn open_session(home: &Path, id: &str) -> Result<()> {
         }
         Os::Linux => Err(os::only_on_macos("Opening Aside Browser")),
     }
-}
-
-pub(crate) fn windows_command() -> String {
-    ["LOCALAPPDATA", "ProgramFiles"]
-        .iter()
-        .filter_map(std::env::var_os)
-        .map(|d| PathBuf::from(d).join("Aside/Application/aside.exe"))
-        .find(|p| p.is_file())
-        .map_or_else(|| "aside".to_string(), |p| p.to_string_lossy().into_owned())
 }
 
 /// Whether Aside Browser (`Aside.app`, `aside` CLI, or `~/.aside/accounts.json`) is on this machine.

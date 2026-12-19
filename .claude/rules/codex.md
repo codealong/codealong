@@ -257,7 +257,7 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   `threadId` an estimate of one thread's cost in credits and dollars (`threadUsage`), which was
   empty for an ordinary thread (0.157.1); Codealong reads neither yet.
 - The app (ChatGPT.app, known by its bundle id), the CLI inside it, and its links:
-  `detect.rs` (`codex_app_cli`), `codex/mod.rs` (`APP_BUNDLE_ID`), `codex/terminals.rs`
+  `codex/mod.rs` (`APP_BUNDLE_ID`, `codex_app_cli`), `codex/terminals.rs`
   (`codex_cli`), `launch.rs` (`open_codex`, `codex_thread_url`, `codex_review_url`). For live model
   runs (`side`, `fresh_side`, `draw`) and terminals, `codex/appserver.rs` (`newest_codex_binary`)
   compares the app-bundled CLI's version against `codex` on the user's `PATH` and picks the newer

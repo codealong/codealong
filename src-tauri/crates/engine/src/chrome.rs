@@ -29,7 +29,7 @@ use crate::os::{self, open::App, Os};
 use crate::util::home;
 
 pub const BUNDLE_ID: &str = "com.google.Chrome";
-pub const ASIDE_BUNDLE_ID: &str = crate::aside::APP_BUNDLE_ID;
+pub const ASIDE_BUNDLE_ID: &str = "at.studio.AsideBrowser";
 pub const REMOTE_DEBUGGING_URL: &str = "chrome://inspect/#remote-debugging";
 pub const EXTENSIONS_URL: &str = "chrome://extensions";
 pub const MIN_REMOTE_DEBUGGING_MAJOR: u32 = 144;
@@ -675,7 +675,7 @@ fn linux_command(browser: Browser) -> Result<&'static str> {
     }
 }
 
-fn windows_command(browser: Browser) -> String {
+pub(crate) fn windows_command(browser: Browser) -> String {
     match browser {
         Browser::Chrome => ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
             .iter()
@@ -683,7 +683,12 @@ fn windows_command(browser: Browser) -> String {
             .map(|d| std::path::PathBuf::from(d).join("Google/Chrome/Application/chrome.exe"))
             .find(|p| p.is_file())
             .map_or_else(|| "chrome".to_string(), |p| p.to_string_lossy().into_owned()),
-        Browser::Aside => crate::aside::windows_command(),
+        Browser::Aside => ["LOCALAPPDATA", "ProgramFiles"]
+            .iter()
+            .filter_map(std::env::var_os)
+            .map(|d| PathBuf::from(d).join("Aside/Application/aside.exe"))
+            .find(|p| p.is_file())
+            .map_or_else(|| "aside".to_string(), |p| p.to_string_lossy().into_owned()),
     }
 }
 

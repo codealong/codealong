@@ -55,7 +55,7 @@ pub fn report(account: &AccountCfg) -> Option<BTreeMap<String, RateLimit>> {
 /// The CLIs to ask, in order: the one on your PATH, then the app's.
 fn clis() -> Vec<PathBuf> {
     let path = crate::detect::on_user_path("codex").then(|| PathBuf::from("codex"));
-    path.into_iter().chain(crate::detect::codex_app_cli()).collect()
+    path.into_iter().chain(super::codex_app_cli()).collect()
 }
 
 /// Reads what the account holds. A CLI that answers without the credits doesn't know them, and
