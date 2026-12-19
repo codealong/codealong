@@ -680,10 +680,11 @@ time (Room on its row).
 
 #### Network errors
 
-A Claude Code session, or an Antigravity one in its command line, whose turn ended because it
-couldn't reach its API says so (Network error): with the lid closed the Mac wakes for a few seconds
-every minute or two without DNS, and Claude Code's retries run out there; Antigravity gives up at
-once on a connection the network dropped while it waited on a permission prompt or a command. A
+A Claude Code or Codex session, or an Antigravity one in its command line, whose turn ended because
+it couldn't reach its API says so (Network error): with the lid closed the Mac wakes for a few
+seconds every minute or two without DNS, and Claude Code's retries run out there; Codex asks ChatGPT
+where to send a turn before it runs it, and gives up when it can't; Antigravity gives up at once on
+a connection the network dropped while it waited on a permission prompt or a command. A
 refused connection (ECONNREFUSED, "a firewall or proxy may be blocking it") counts too: it often
 comes right by itself. Codealong tells it to carry on once the API can be reached again, once for
 each time, and leaves it for you (with a notice) when it loses the connection again straight after

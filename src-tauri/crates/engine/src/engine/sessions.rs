@@ -884,7 +884,8 @@ mod tests {
         assert_eq!(continues(&e, crate::model::Session { live: false, ..lost.clone() }), Some(false), "its terminal closed");
         assert_eq!(continues(&e, crate::model::Session { hosted: true, live: false, archived: true, ..lost.clone() }), Some(false), "archived");
         assert_eq!(continues(&e, crate::model::Session { moved_to: Some("claude:claude2:copy".into()), ..lost.clone() }), Some(false), "moved");
-        assert_eq!(continues(&e, crate::model::Session { harness: Harness::Codex, ..lost.clone() }), Some(false), "no API address");
+        assert_eq!(continues(&e, crate::model::Session { harness: Harness::Codex, ..retired.clone() }), Some(true), "a Codex one Codealong runs");
+        assert_eq!(continues(&e, crate::model::Session { harness: Harness::Cursor, ..lost.clone() }), Some(false), "no API address");
         e.cfg.sessions.continue_after_network_error = false;
         assert_eq!(continues(&e, lost), Some(false), "the setting is off");
     }

@@ -84,7 +84,7 @@ export function LimitsField({ cfg, disabled, onSave }: PaneProps) {
       <label className="ca-field ca-settings-check">
         <CheckBox checked={continues} onChange={(on) => saveSessions({ continue_after_network_error: on })} />
         <span>Carry on after a network error</span>
-        <small>When a session’s turn ends because it couldn’t reach its API, as happens when the machine sleeps with the lid closed or the network drops, Codealong tells it to carry on once the API can be reached again. Claude Code sessions, and Antigravity’s in its command line, for now.</small>
+        <small>When a session’s turn ends because it couldn’t reach its API, as happens when the machine sleeps with the lid closed or the network drops, Codealong tells it to carry on once the API can be reached again. Claude Code and Codex sessions, and Antigravity’s in its command line, for now.</small>
       </label>
       <label className="ca-field ca-settings-check">
         <CheckBox checked={signsIn} onChange={(on) => saveSessions({ continue_after_sign_in: on })} />
