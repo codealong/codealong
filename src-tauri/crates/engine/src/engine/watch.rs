@@ -20,6 +20,8 @@ struct FsBatch {
     lanes_there: HashMap<usize, bool>,
     /// Whether each other folder looked for is there.
     present: HashMap<PathBuf, bool>,
+    /// Whether a path is a directory on disk, cached for the batch.
+    dir_flags: HashMap<PathBuf, bool>,
     /// The lanes git will run in for this batch.
     changed: HashSet<usize>,
 }
@@ -34,7 +36,7 @@ struct Folder {
 
 impl FsBatch {
     fn new(seeds: &[LaneSeed]) -> FsBatch {
-        FsBatch { seeds: board::SeedIndex::new(seeds), dirs: HashMap::new(), lanes_there: HashMap::new(), present: HashMap::new(), changed: HashSet::new() }
+        FsBatch { seeds: board::SeedIndex::new(seeds), dirs: HashMap::new(), lanes_there: HashMap::new(), present: HashMap::new(), dir_flags: HashMap::new(), changed: HashSet::new() }
     }
 
     /// The seed `p` is in (`board::SeedIndex::best`).
@@ -69,6 +71,15 @@ impl FsBatch {
         there
     }
 
+    fn is_dir(&mut self, p: &Path) -> bool {
+        if let Some(&dir) = self.dir_flags.get(p) {
+            return dir;
+        }
+        let dir = p.is_dir();
+        self.dir_flags.insert(p.to_path_buf(), dir);
+        dir
+    }
+
     /// `gi.matched_path_or_any_parents(p, p.is_dir()).is_ignore()` for `p` in the lane whose
     /// folder is `root` and whose gitignore is `gi`: the path's own rule, else its folder's, kept
     /// for the next path there.
@@ -89,13 +100,30 @@ impl FsBatch {
     }
 }
 
+/// What moved inside a checkout's `.git` ref storage (`classify_refs_path`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RefChange {
+    LocalBranch(String),
+    LocalPrefix(String),
+    DefaultBranch,
+    DefaultHead,
+    RemoteBranch { remote: String, branch: String, full: String },
+    RemotePrefix(String),
+    Snapshot,
+    Shallow,
+}
+
 enum RepoEvent {
     Lane(PathBuf),
-    /// Event under `.git/worktrees/<name>` for a known linked worktree: carries both the lane
-    /// path (for git status) and the admin directory (to detect recreation during an in-flight
-    /// rescan).
-    WorktreeLane(PathBuf, PathBuf),
-    Checkout(PathBuf),
+    /// Main checkout's `.git/HEAD` changed: carries both the lane path and its `.git` directory
+    /// so its tracked branch updates before refs in the same batch are routed.
+    LaneHead(PathBuf, PathBuf),
+    /// Event under `.git/worktrees/<name>` for a known linked worktree: carries the lane path
+    /// (for git status), admin directory (to detect recreation during an in-flight rescan), and
+    /// whether `HEAD` itself changed.
+    WorktreeLane { lane: PathBuf, admin: PathBuf, head: bool },
+    /// One ref-storage event inside a checkout's `.git` directory.
+    Ref(PathBuf, RefChange),
     Worktrees,
     Ignore,
 }
@@ -154,34 +182,7 @@ impl Engine {
     fn classify_repo_path(&self, p: &Path, batch: &mut FsBatch) -> RepoEvent {
         for (_, c) in &self.checkouts {
             if let Ok(rel) = p.strip_prefix(&c.git_dir) {
-                if is_fetch_head(rel) {
-                    return RepoEvent::Ignore;
-                }
-                let mut comps = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned());
-                return match comps.next().as_deref() {
-                    Some("worktrees") => match comps.next() {
-                        Some(name) => {
-                            let admin = c.git_dir.join("worktrees").join(&name);
-                            match self.gitdir_to_lane.get(&admin) {
-                                // `git worktree remove` deletes the worktree's folder, then its
-                                // folder here: a lane with either gone is gone, and only a rescan
-                                // takes it off the board.
-                                Some(lane) if batch.exists(&admin) && batch.exists(lane) => RepoEvent::WorktreeLane(lane.clone(), admin),
-                                _ => RepoEvent::Worktrees,
-                            }
-                        }
-                        None => RepoEvent::Worktrees,
-                    },
-                    // What git.rs `refs_stamp` reads: the refs, loose, packed or in a reftable's
-                    // tables, and `shallow`, which a deepened or unshallowed clone's history
-                    // changes with no ref moving.
-                    Some("refs") | Some("packed-refs") | Some("reftable") | Some("shallow") => RepoEvent::Checkout(c.root.clone()),
-                    Some("HEAD") | Some("index") | Some("ORIG_HEAD") | Some("MERGE_HEAD") => RepoEvent::Lane(c.root.clone()),
-                    // A remote added, or a branch pushed to a fork by its address, changes the
-                    // forks whose PRs its worktrees can hold (repos.rs `load_checkout`).
-                    Some("config") if comps.next().is_none() => RepoEvent::Worktrees,
-                    _ => RepoEvent::Ignore,
-                };
+                return self.classify_git_dir_path(c, rel, p, batch);
             }
         }
         let Some(i) = batch.lane_of(p) else { return RepoEvent::Ignore };
@@ -210,6 +211,223 @@ impl Engine {
         RepoEvent::Lane(seed.path.clone())
     }
 
+    fn classify_git_dir_path(&self, c: &Checkout, rel: &Path, full_path: &Path, batch: &mut FsBatch) -> RepoEvent {
+        if is_fetch_head(rel) {
+            return RepoEvent::Ignore;
+        }
+        let mut comps = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned());
+        match comps.next().as_deref() {
+            Some("worktrees") => match comps.next() {
+                Some(name) => {
+                    let admin = c.git_dir.join("worktrees").join(&name);
+                    match self.gitdir_to_lane.get(&admin) {
+                        // `git worktree remove` deletes the worktree's folder, then its
+                        // folder here: a lane with either gone is gone, and only a rescan
+                        // takes it off the board.
+                        Some(lane) if batch.exists(&admin) && batch.exists(lane) => {
+                            let head = comps.next().as_deref() == Some("HEAD") && comps.next().is_none();
+                            RepoEvent::WorktreeLane { lane: lane.clone(), admin, head }
+                        }
+                        _ => RepoEvent::Worktrees,
+                    }
+                }
+                None => RepoEvent::Worktrees,
+            },
+            Some("refs") => match self.classify_refs_path(c, comps, full_path, batch) {
+                Some(rc) => RepoEvent::Ref(c.root.clone(), rc),
+                None => RepoEvent::Ignore,
+            },
+            // `packed-refs` (exact, not `packed-refs.new`) and reftable tables are diffed
+            // against the checkout's last ref snapshot so unchanged packs refresh nothing.
+            Some("packed-refs") if comps.next().is_none() => RepoEvent::Ref(c.root.clone(), RefChange::Snapshot),
+            Some("reftable") => RepoEvent::Ref(c.root.clone(), RefChange::Snapshot),
+            // A deepened or unshallowed clone's history changes with no ref moving.
+            Some("shallow") if comps.next().is_none() => RepoEvent::Ref(c.root.clone(), RefChange::Shallow),
+            Some("HEAD") if comps.next().is_none() => RepoEvent::LaneHead(c.root.clone(), c.git_dir.clone()),
+            Some("index") | Some("ORIG_HEAD") | Some("MERGE_HEAD") => RepoEvent::Lane(c.root.clone()),
+            // A remote added, or a branch pushed to a fork by its address, changes the
+            // forks whose PRs its worktrees can hold (repos.rs `load_checkout`).
+            Some("config") if comps.next().is_none() => RepoEvent::Worktrees,
+            _ => RepoEvent::Ignore,
+        }
+    }
+
+    fn classify_refs_path(&self, c: &Checkout, rest: impl Iterator<Item = String>, full_path: &Path, batch: &mut FsBatch) -> Option<RefChange> {
+        let parts: Vec<String> = rest.collect();
+        let strs: Vec<&str> = parts.iter().map(String::as_str).collect();
+        let default_branch = self.default_branch.get(&c.root).and_then(|b| b.as_deref());
+        match strs.as_slice() {
+            [] | ["heads"] | ["remotes"] => Some(RefChange::Snapshot),
+            ["heads", tail @ ..] => {
+                let branch = tail.join("/");
+                Some(if batch.is_dir(full_path) { RefChange::LocalPrefix(branch) } else { RefChange::LocalBranch(branch) })
+            }
+            ["remotes", remote] => Some(RefChange::RemotePrefix(format!("refs/remotes/{remote}"))),
+            ["remotes", remote, tail @ ..] => {
+                if tail == ["HEAD"] {
+                    return (*remote == "origin").then_some(RefChange::DefaultHead);
+                }
+                let branch = tail.join("/");
+                let short = format!("{remote}/{branch}");
+                let full = format!("refs/remotes/{short}");
+                if batch.is_dir(full_path) {
+                    Some(RefChange::RemotePrefix(full))
+                } else if default_branch == Some(short.as_str()) {
+                    Some(RefChange::DefaultBranch)
+                } else if default_branch.is_none() && *remote == "origin" && matches!(branch.as_str(), "main" | "master") {
+                    Some(RefChange::DefaultHead)
+                } else {
+                    Some(RefChange::RemoteBranch { remote: (*remote).to_string(), branch, full })
+                }
+            }
+            ["replace", ..] => Some(RefChange::Shallow),
+            // `refs/tags/*`, `refs/codealong/*`, `refs/stash`, `refs/notes/*`, etc. affect nothing
+            // `git::status` or `team_files` reads.
+            _ => None,
+        }
+    }
+
+    fn apply_ref_changes(&mut self, by_checkout: BTreeMap<PathBuf, Vec<RefChange>>, lanes: &mut BTreeSet<PathBuf>, reload_repos: &mut bool) {
+        for (root, changes) in by_checkout {
+            let Some(git_dir) = self.checkouts.iter().find(|(_, c)| c.root == root).map(|(_, c)| c.git_dir.clone()) else {
+                continue;
+            };
+            if changes.iter().any(|c| matches!(c, RefChange::Shallow)) {
+                self.apply_resolved_refs(&root, vec![ResolvedRef::Shallow], lanes, reload_repos);
+                continue;
+            }
+            if changes.iter().any(|c| matches!(c, RefChange::DefaultHead)) {
+                self.apply_resolved_refs(&root, vec![ResolvedRef::DefaultHead], lanes, reload_repos);
+                continue;
+            }
+            // `packed-refs`, `reftable`, or a bare `refs/` directory event subsumes loose events
+            // in the same batch: `git pack-refs --all` deletes every loose ref alongside writing
+            // `packed-refs`, so diffing one snapshot handles both with zero spurious runs.
+            if changes.iter().any(|c| matches!(c, RefChange::Snapshot)) {
+                self.request_checkout_git(root, CheckoutAsk { snapshot_diff: true, ..CheckoutAsk::default() });
+                continue;
+            }
+            if self.prefixes_need_snapshot(&root, &changes) {
+                self.request_checkout_git(root, CheckoutAsk { snapshot_diff: true, ..CheckoutAsk::default() });
+                continue;
+            }
+            let resolved = self.resolve_loose_ref_changes(&root, &git_dir, &changes);
+            if !resolved.is_empty() {
+                let ask = self.apply_resolved_refs(&root, resolved, lanes, reload_repos);
+                self.request_checkout_git(root, ask);
+            }
+        }
+    }
+
+    /// Whether a directory-prefix event in `changes` arrived without a child ref in the same
+    /// batch (e.g. folded FSEvents) and could affect a worktree of `root`.
+    fn prefixes_need_snapshot(&self, root: &Path, changes: &[RefChange]) -> bool {
+        let default_full = self.default_branch.get(root).and_then(|b| b.as_deref()).map(full_base_ref);
+        let local_names: Vec<&str> = changes
+            .iter()
+            .filter_map(|c| match c {
+                RefChange::LocalBranch(b) => Some(b.as_str()),
+                _ => None,
+            })
+            .collect();
+        let mut remote_fulls: Vec<&str> = changes
+            .iter()
+            .filter_map(|c| match c {
+                RefChange::RemoteBranch { full, .. } => Some(full.as_str()),
+                _ => None,
+            })
+            .collect();
+        if changes.iter().any(|c| matches!(c, RefChange::DefaultBranch)) {
+            if let Some(df) = default_full.as_deref() {
+                remote_fulls.push(df);
+            }
+        }
+        for c in changes {
+            match c {
+                RefChange::RemotePrefix(p) if !has_child_ref(&remote_fulls, p) => return true,
+                RefChange::LocalPrefix(p) if !has_child_ref(&local_names, p) && self.checkout_has_branch_under(root, p) => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn checkout_has_branch_under(&self, root: &Path, prefix: &str) -> bool {
+        let slash = format!("{prefix}/");
+        self.checkout_worktrees(root).into_iter().any(|wt| {
+            matches!(self.checkout_refs.branch_of(&wt), BranchState::Unknown)
+                || matches!(self.checkout_refs.branch_of(&wt), BranchState::Named(b) if b.starts_with(&slash))
+                || self.git.get(&wt).and_then(|g| g.upstream.as_deref()).is_some_and(|u| u.starts_with(&slash))
+        })
+    }
+
+    fn resolve_loose_ref_changes(&mut self, root: &Path, git_dir: &Path, changes: &[RefChange]) -> Vec<ResolvedRef> {
+        let default_branch = self.default_branch.get(root).cloned().flatten();
+        let default_full = default_branch.as_deref().map(full_base_ref);
+        let local_names: Vec<&str> = changes
+            .iter()
+            .filter_map(|c| match c {
+                RefChange::LocalBranch(b) => Some(b.as_str()),
+                _ => None,
+            })
+            .collect();
+        let mut remote_fulls: Vec<&str> = changes
+            .iter()
+            .filter_map(|c| match c {
+                RefChange::RemoteBranch { full, .. } => Some(full.as_str()),
+                _ => None,
+            })
+            .collect();
+        if changes.iter().any(|c| matches!(c, RefChange::DefaultBranch)) {
+            if let Some(df) = default_full.as_deref() {
+                remote_fulls.push(df);
+            }
+        }
+
+        let mut out = Vec::new();
+        let mut seen_default = false;
+        let mut seen_locals = HashSet::new();
+        let mut seen_remotes = HashSet::new();
+        for c in changes {
+            match c {
+                RefChange::LocalBranch(branch) => {
+                    if !seen_locals.insert(branch.as_str()) || has_child_ref(&local_names, branch) {
+                        continue;
+                    }
+                    let oid = repos::read_ref_oid(git_dir, &format!("refs/heads/{branch}"));
+                    if self.checkout_refs.record_local(root, branch, oid.clone()) {
+                        out.push(ResolvedRef::LocalBranch { branch: branch.clone(), oid });
+                    }
+                }
+                RefChange::DefaultBranch => {
+                    if seen_default {
+                        continue;
+                    }
+                    seen_default = true;
+                    let oid = default_full.as_deref().and_then(|f| repos::read_ref_oid(git_dir, f));
+                    out.push(ResolvedRef::DefaultBranch { oid });
+                }
+                RefChange::RemoteBranch { remote, branch, full } => {
+                    if !seen_remotes.insert(full.as_str()) || has_child_ref(&remote_fulls, full) {
+                        continue;
+                    }
+                    let oid = repos::read_ref_oid(git_dir, full);
+                    if self.checkout_refs.record_remote(root, full, oid.clone()) {
+                        out.push(ResolvedRef::RemoteBranch(MovedRemote {
+                            short: format!("{remote}/{branch}"),
+                            remote: remote.clone(),
+                            branch: branch.clone(),
+                            full: full.clone(),
+                            oid,
+                        }));
+                    }
+                }
+                RefChange::LocalPrefix(_) | RefChange::RemotePrefix(_) | RefChange::Snapshot | RefChange::Shallow | RefChange::DefaultHead => {}
+            }
+        }
+        out
+    }
+
     pub(super) fn apply_fs(&mut self, mut paths: Vec<PathBuf>) {
         paths.sort();
         paths.dedup();
@@ -224,7 +442,7 @@ impl Engine {
         let mut reload_config = false;
         let (pr_links_path, reviews_path, previews_path, reusable_path) = (prlinks::path(), autoreview::path(), previews::path(), reusable::path());
         let mut batch = FsBatch::new(&self.seeds);
-        let mut moved = HashSet::new();
+        let mut ref_changes: BTreeMap<PathBuf, Vec<RefChange>> = BTreeMap::new();
         'paths: for p in paths {
             if p == config_path {
                 reload_config = true;
@@ -298,19 +516,21 @@ impl Engine {
                     self.drops.on_change(l.clone(), Instant::now());
                     lanes.insert(l);
                 }
-                RepoEvent::WorktreeLane(l, admin) => {
-                    self.reposcan.note_gitdir(admin);
+                RepoEvent::LaneHead(l, git_dir) => {
+                    self.checkout_refs.update_head(&l, &git_dir);
                     self.drops.on_change(l.clone(), Instant::now());
                     lanes.insert(l);
                 }
-                // A fetch writes a file for each ref it moves: the checkout is looked at once.
-                RepoEvent::Checkout(root) if !moved.insert(root.clone()) => {}
-                RepoEvent::Checkout(root) => {
-                    lanes.extend(self.seeds.iter().filter(|s| self.lane_checkout.get(&s.path) == Some(&root)).map(|s| s.path.clone()));
-                    // A fetch may have moved the branch a team file is read from.
-                    if let Some((owner, name)) = self.checkouts.iter().find(|(_, c)| c.root == root).and_then(|(_, c)| c.github.clone()) {
-                        self.team_files.on_refs_moved(&format!("{owner}/{name}"));
+                RepoEvent::WorktreeLane { lane, admin, head } => {
+                    if head {
+                        self.checkout_refs.update_head(&lane, &admin);
                     }
+                    self.reposcan.note_gitdir(admin);
+                    self.drops.on_change(lane.clone(), Instant::now());
+                    lanes.insert(lane);
+                }
+                RepoEvent::Ref(root, change) => {
+                    ref_changes.entry(root).or_default().push(change);
                 }
                 RepoEvent::Worktrees => reload_repos = true,
                 RepoEvent::Ignore => {}
@@ -324,6 +544,7 @@ impl Engine {
         if reload_config && self.reload() == Reload::Sessions {
             return;
         }
+        self.apply_ref_changes(ref_changes, &mut lanes, &mut reload_repos);
         // While a window shows the heartbeat, the ledger reads the calls in what was written now
         // (pulse.rs `written`): here what the readers skip, as subagents' records, and in `take`
         // what they found.
@@ -410,6 +631,10 @@ impl Engine {
         self.set_trouble(Trouble::Watch, trouble);
         self.watcher = Some(watcher);
     }
+}
+
+fn has_child_ref(names: &[&str], prefix: &str) -> bool {
+    names.iter().any(|n| n.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/')))
 }
 
 /// Adds `paths` to `watcher` in one batch (`update_paths`, so macOS starts its FSEvents stream
@@ -556,12 +781,12 @@ mod tests {
         std::fs::create_dir_all(&wt).unwrap();
         let (tx, _rx) = channel();
         let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
-        let checkout = repos::Checkout { root: root.clone(), git_dir: git_dir.clone(), name: "repo".into(), identity: None, github: None, github_owners: Vec::new() };
+        let checkout = repos::Checkout { root: root.clone(), git_dir: git_dir.clone(), name: "repo".into(), identity: None, github: None, github_owners: Vec::new(), remotes: vec![] };
         engine.checkouts = vec![("P".into(), checkout)];
         engine.gitdir_to_lane.insert(admin.clone(), wt.clone());
         let seed = |path: &Path, origin: Origin| LaneSeed { origin, ..folder_seed(path.to_path_buf(), "P", "repo", false) };
         engine.seeds = vec![seed(&root, Origin::Main), seed(&wt, Origin::Other)];
-        let is_lane = |e: RepoEvent, lane: &Path| matches!(e, RepoEvent::Lane(l) | RepoEvent::WorktreeLane(l, _) if l == lane);
+        let is_lane = |e: RepoEvent, lane: &Path| matches!(e, RepoEvent::Lane(l) | RepoEvent::LaneHead(l, _) | RepoEvent::WorktreeLane { lane: l, .. } if l == lane);
 
         // While it's there, a change in it or its folder in `.git/worktrees` runs git in it.
         assert!(is_lane(engine.classify_repo_path(&wt.join("src/main.rs"), &mut FsBatch::new(&engine.seeds)), &wt));
@@ -591,22 +816,32 @@ mod tests {
         std::fs::create_dir_all(&wt).unwrap();
         let (tx, _rx) = channel();
         let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
-        let checkout = repos::Checkout { root: root.clone(), git_dir: git_dir.clone(), name: "repo".into(), identity: None, github: None, github_owners: Vec::new() };
+        let checkout = repos::Checkout { root: root.clone(), git_dir: git_dir.clone(), name: "repo".into(), identity: None, github: None, github_owners: Vec::new(), remotes: vec!["origin".into()] };
         engine.checkouts = vec![("P".into(), checkout)];
+        engine.default_branch.insert(root.clone(), Some("origin/main".into()));
         engine.gitdir_to_lane.insert(admin.clone(), wt.clone());
         let seed = |path: &Path, origin: Origin| LaneSeed { origin, ..folder_seed(path.to_path_buf(), "P", "repo", false) };
         engine.seeds = vec![seed(&root, Origin::Main), seed(&wt, Origin::Other)];
         let classify = |p: PathBuf| engine.classify_repo_path(&p, &mut FsBatch::new(&engine.seeds));
 
-        for moved in ["refs/remotes/origin/main", "refs/heads/topic", "packed-refs", "reftable/tables.list", "shallow"] {
-            assert!(matches!(classify(git_dir.join(moved)), RepoEvent::Checkout(r) if r == root), "{moved}");
-        }
+        assert!(matches!(classify(git_dir.join("refs/remotes/origin/main")), RepoEvent::Ref(r, RefChange::DefaultBranch) if r == root));
+        assert!(matches!(classify(git_dir.join("refs/remotes/origin/HEAD")), RepoEvent::Ref(r, RefChange::DefaultHead) if r == root));
+        assert!(matches!(classify(git_dir.join("refs/remotes/origin/feat")), RepoEvent::Ref(r, RefChange::RemoteBranch { ref remote, ref branch, .. }) if r == root && remote == "origin" && branch == "feat"));
+        assert!(matches!(classify(git_dir.join("refs/heads/topic")), RepoEvent::Ref(r, RefChange::LocalBranch(ref b)) if r == root && b == "topic"));
+        assert!(matches!(classify(git_dir.join("packed-refs")), RepoEvent::Ref(r, RefChange::Snapshot) if r == root));
+        assert!(matches!(classify(git_dir.join("packed-refs.new")), RepoEvent::Ignore));
+        assert!(matches!(classify(git_dir.join("reftable/tables.list")), RepoEvent::Ref(r, RefChange::Snapshot) if r == root));
+        assert!(matches!(classify(git_dir.join("shallow")), RepoEvent::Ref(r, RefChange::Shallow) if r == root));
+        assert!(matches!(classify(git_dir.join("refs/tags/v1.0")), RepoEvent::Ignore));
+        assert!(matches!(classify(git_dir.join("refs/codealong/pushed/topic")), RepoEvent::Ignore));
+        assert!(matches!(classify(git_dir.join("refs/stash")), RepoEvent::Ignore));
         assert!(matches!(classify(git_dir.join("FETCH_HEAD")), RepoEvent::Ignore), "the checkout's FETCH_HEAD");
         assert!(matches!(classify(admin.join("FETCH_HEAD")), RepoEvent::Ignore), "a linked worktree's FETCH_HEAD");
         // What else changes in a linked worktree's folder there is still its own.
-        assert!(matches!(classify(admin.join("HEAD")), RepoEvent::WorktreeLane(l, _) if l == wt));
+        assert!(matches!(classify(admin.join("HEAD")), RepoEvent::WorktreeLane { lane, head: true, .. } if lane == wt));
+        assert!(matches!(classify(admin.join("index")), RepoEvent::WorktreeLane { lane, head: false, .. } if lane == wt));
         // Only a FETCH_HEAD is passed over, not a ref of that name.
-        assert!(matches!(classify(git_dir.join("refs/heads/FETCH_HEAD")), RepoEvent::Checkout(_)));
+        assert!(matches!(classify(git_dir.join("refs/heads/FETCH_HEAD")), RepoEvent::Ref(_, RefChange::LocalBranch(ref b)) if b == "FETCH_HEAD"));
         // The checkout's config, which names the forks its branches are pushed to, reads the
         // repos again; the lock git writes it through doesn't.
         assert!(matches!(classify(git_dir.join("config")), RepoEvent::Worktrees));
@@ -741,5 +976,511 @@ mod tests {
         assert_eq!(failed, 0);
         assert!(start_err.is_some());
         assert_eq!(w.calls, 1);
+    }
+
+    mod ref_tests {
+        use super::super::*;
+
+        struct RefHarness {
+            _dir: crate::fixtures::Scratch,
+            engine: Engine,
+            jobs_rx: Receiver<GitJob>,
+            root: PathBuf,
+            git_dir: PathBuf,
+            worktrees: Vec<PathBuf>,
+        }
+
+        impl RefHarness {
+            fn new(name: &str, init_args: &[&str]) -> RefHarness {
+                let dir = crate::fixtures::scratch(name);
+                let root = dir.join("main");
+                std::fs::create_dir_all(&root).unwrap();
+                let root = dunce::canonicalize(&root).unwrap_or(root);
+                Self::git_in(&root, &["init", "-q", "-b", "main"].into_iter().chain(init_args.iter().copied()).collect::<Vec<_>>());
+                Self::git_in(&root, &["remote", "add", "origin", "https://github.com/acme/repo.git"]);
+                std::fs::write(root.join("base.txt"), "v1\n").unwrap();
+                Self::git_in(&root, &["add", "."]);
+                Self::git_in(&root, &["commit", "-qm", "initial"]);
+                let head = Self::git_in(&root, &["rev-parse", "HEAD"]);
+                Self::git_in(&root, &["update-ref", "refs/remotes/origin/main", &head]);
+                Self::git_in(&root, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+                Self::git_in(&root, &["branch", "--set-upstream-to=origin/main", "main"]);
+                let (tx, _rx) = channel();
+                let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+                let (jobs_tx, jobs_rx) = channel::<GitJob>();
+                engine.git_jobs = jobs_tx;
+                let git_dir = root.join(".git");
+                RefHarness { _dir: dir, engine, jobs_rx, root, git_dir, worktrees: vec![] }
+            }
+
+        fn git_in(dir: &Path, args: &[&str]) -> String {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?} in {}: {}", dir.display(), String::from_utf8_lossy(&out.stderr));
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        }
+
+        fn add_worktree(&self, folder: &str, branch: Option<&str>, start_point: &str) -> PathBuf {
+            let path = self.root.parent().unwrap().join(folder);
+            match branch {
+                Some(b) => Self::git_in(&self.root, &["worktree", "add", "-q", "-b", b, path.to_str().unwrap(), start_point]),
+                None => Self::git_in(&self.root, &["worktree", "add", "-q", "--detach", path.to_str().unwrap(), start_point]),
+            };
+            path
+        }
+
+        fn load(&mut self) {
+            let checkout = repos::load_checkout(&self.root).expect("load checkout");
+            let base = repos::default_branch(&checkout);
+            let wts = repos::list_worktrees(&checkout);
+            self.engine.checkouts = vec![("P".into(), checkout.clone())];
+            self.engine.default_branch.insert(self.root.clone(), base.clone());
+            self.engine.seeds.clear();
+            self.engine.gitdir_to_lane.clear();
+            self.engine.lane_base.clear();
+            self.engine.lane_checkout.clear();
+            self.worktrees.clear();
+            for wt in wts {
+                let p = dunce::canonicalize(&wt.path).unwrap_or(wt.path);
+                if p != self.root {
+                    if let Some(gd) = repos::linked_gitdir(&p) {
+                        self.engine.gitdir_to_lane.insert(gd, p.clone());
+                    }
+                }
+                self.engine.lane_base.insert(p.clone(), base.clone());
+                self.engine.lane_checkout.insert(p.clone(), self.root.clone());
+                self.engine.seeds.push(LaneSeed {
+                    origin: if p == self.root { Origin::Main } else { Origin::Other },
+                    branch: wt.branch,
+                    head: wt.head,
+                    default_branch: Some("main".into()),
+                    repo_slug: Some("acme/repo".into()),
+                    ..folder_seed(p.clone(), "P", "repo", false)
+                });
+                self.worktrees.push(p);
+            }
+            let reftables = self.engine.checkout_refs.on_repos(&self.engine.checkouts, &self.engine.seeds, &self.engine.lane_checkout, &self.engine.default_branch);
+            for root in reftables {
+                self.engine.request_checkout_git(root, CheckoutAsk { seed_snapshot: true, ..CheckoutAsk::default() });
+            }
+            // Run initial git::status in every worktree and drain any startup reftable seed.
+            let targets = self.worktrees.clone();
+            for wt in targets {
+                let info = git::status(&wt, base.as_deref());
+                self.engine.on_git(wt, Some(info));
+            }
+            self.drain();
+            // Clear initial team_files state so tests can assert exactly when `on_refs_moved` fires.
+            let _ = self.take_team_files_due();
+        }
+
+        /// Runs every queued lane/checkout git job synchronously and returns `(lanes_run, checkout_jobs_run)`.
+        fn drain(&mut self) -> (BTreeSet<PathBuf>, usize) {
+            let mut lanes = BTreeSet::new();
+            let mut checkout_jobs = 0;
+            // Reset per-worktree spacing so tests don't sleep 1.5 s between steps.
+            while let Ok(job) = self.jobs_rx.try_recv() {
+                match job {
+                    GitJob::Lane(path, base) => {
+                        lanes.insert(path.clone());
+                        let info = git::status(&path, base.as_deref());
+                        self.engine.on_git(path, Some(info));
+                    }
+                    GitJob::Checkout(cjob) => {
+                        checkout_jobs += 1;
+                        let root = match &cjob {
+                            CheckoutJob::Snapshot { root, .. } | CheckoutJob::DefaultBranch { root, .. } | CheckoutJob::RemoteMatch { root, .. } => root.clone(),
+                        };
+                        let res = run_checkout_job(cjob);
+                        self.engine.on_checkout_git(root, Some(res));
+                    }
+                }
+            }
+            // Clear cooldown timestamps so the next assertion can trigger the same worktree immediately.
+            self.engine.git_queue = GitQueue::default();
+            (lanes, checkout_jobs)
+        }
+
+        fn fire(&mut self, paths: Vec<PathBuf>) -> (BTreeSet<PathBuf>, usize) {
+            self.engine.apply_fs(paths);
+            self.drain()
+        }
+
+        fn assert_all_match_fresh(&self) {
+            let base = self.engine.default_branch.get(&self.root).cloned().flatten();
+            for wt in &self.worktrees {
+                let fresh = git::status(wt, base.as_deref());
+                assert_eq!(self.engine.git.get(wt), Some(&fresh), "stale GitInfo for {}", wt.display());
+            }
+        }
+
+        fn take_team_files_due(&mut self) -> bool {
+            let asks = self.engine.team_file_asks();
+            let due = !asks.is_empty();
+            if due {
+                let answers: Vec<teamfile::Answer> = asks.iter().map(teamfile::read).collect();
+                self.engine.team_files.on_read(Some(answers));
+            }
+            due
+        }
+    }
+
+    #[test]
+    fn local_branch_commit_refreshes_only_its_worktree_and_local_trackers() {
+        let mut h = RefHarness::new("ref-local-branch", &[]);
+        let wt_a = h.add_worktree("wt-a", Some("feat-a"), "main");
+        let wt_b = h.add_worktree("wt-b", Some("feat-b"), "main");
+        let wt_track = h.add_worktree("wt-track", Some("child"), "feat-a");
+        RefHarness::git_in(&wt_track, &["branch", "--set-upstream-to=feat-a", "child"]);
+        let wt_det = h.add_worktree("wt-det", None, "main");
+        h.load();
+
+        // Commit on feat-a -> refreshes ONLY wt_a and wt_track (which tracks local feat-a),
+        // NOT main, wt_b, or wt_det, and does not trigger team_files.
+        std::fs::write(wt_a.join("a.txt"), "1\n").unwrap();
+        RefHarness::git_in(&wt_a, &["add", "."]);
+        RefHarness::git_in(&wt_a, &["commit", "-qm", "a1"]);
+        let (lanes, cjobs) = h.fire(vec![h.git_dir.join("refs/heads/feat-a")]);
+        assert_eq!(lanes, BTreeSet::from([wt_a.clone(), wt_track.clone()]));
+        assert_eq!(cjobs, 0);
+        assert!(!h.take_team_files_due(), "local commit must not re-read team files");
+        h.assert_all_match_fresh();
+
+        // Duplicate FSEvents delivery for the same commit -> 0 runs, 0 git processes.
+        git::reset_test_runs();
+        let (lanes, cjobs) = h.fire(vec![h.git_dir.join("refs/heads/feat-a")]);
+        assert!(lanes.is_empty() && cjobs == 0 && git::test_runs() == 0, "duplicate loose local ref skipped");
+
+        // Unchecked-out local branch -> 0 runs, 0 git processes.
+        RefHarness::git_in(&h.root, &["branch", "unused", "feat-a"]);
+        git::reset_test_runs();
+        let (lanes, cjobs) = h.fire(vec![h.git_dir.join("refs/heads/unused")]);
+        assert!(lanes.is_empty() && cjobs == 0 && git::test_runs() == 0, "unchecked-out local branch refreshes nothing");
+
+        // Branch switch in wt_b (`HEAD` + new ref) updates lane_branch immediately, and a follow-up
+        // commit on the new branch refreshes ONLY wt_b.
+        RefHarness::git_in(&wt_b, &["checkout", "-qb", "feat-b2"]);
+        let admin_b = repos::linked_gitdir(&wt_b).unwrap();
+        let (lanes, _) = h.fire(vec![admin_b.join("HEAD"), h.git_dir.join("refs/heads/feat-b2")]);
+        assert_eq!(lanes, BTreeSet::from([wt_b.clone()]));
+
+        std::fs::write(wt_b.join("b.txt"), "1\n").unwrap();
+        RefHarness::git_in(&wt_b, &["add", "."]);
+        RefHarness::git_in(&wt_b, &["commit", "-qm", "b1"]);
+        let (lanes, cjobs) = h.fire(vec![h.git_dir.join("refs/heads/feat-b2")]);
+        assert_eq!(lanes, BTreeSet::from([wt_b.clone()]));
+        assert_eq!(cjobs, 0);
+        assert!(!lanes.contains(&h.root) && !lanes.contains(&wt_a) && !lanes.contains(&wt_det));
+        h.assert_all_match_fresh();
+    }
+
+    #[test]
+    fn default_branch_fast_forward_patches_unaffected_and_refreshes_merged_overlapping_or_force_pushed() {
+        let mut h = RefHarness::new("ref-default-branch", &[]);
+        let wt_pushed = h.add_worktree("wt-pushed", Some("feat-pushed"), "main");
+        std::fs::write(wt_pushed.join("p.txt"), "p\n").unwrap();
+        RefHarness::git_in(&wt_pushed, &["add", "."]);
+        RefHarness::git_in(&wt_pushed, &["commit", "-qm", "p"]);
+        let p_oid = RefHarness::git_in(&wt_pushed, &["rev-parse", "HEAD"]);
+        RefHarness::git_in(&h.root, &["update-ref", "refs/remotes/origin/feat-pushed", &p_oid]);
+        RefHarness::git_in(&wt_pushed, &["branch", "--set-upstream-to=origin/feat-pushed", "feat-pushed"]);
+
+        let wt_disjoint = h.add_worktree("wt-disjoint", Some("feat-disjoint"), "main");
+        std::fs::write(wt_disjoint.join("disjoint.txt"), "d\n").unwrap();
+        RefHarness::git_in(&wt_disjoint, &["add", "."]);
+        RefHarness::git_in(&wt_disjoint, &["commit", "-qm", "d"]);
+
+        let wt_squash = h.add_worktree("wt-squash", Some("feat-squash"), "main");
+        std::fs::write(wt_squash.join("squash.txt"), "s\n").unwrap();
+        RefHarness::git_in(&wt_squash, &["add", "."]);
+        RefHarness::git_in(&wt_squash, &["commit", "-qm", "s"]);
+
+        let wt_merged = h.add_worktree("wt-merged", Some("feat-merged"), "main");
+        std::fs::write(wt_merged.join("merged.txt"), "m\n").unwrap();
+        RefHarness::git_in(&wt_merged, &["add", "."]);
+        RefHarness::git_in(&wt_merged, &["commit", "-qm", "m"]);
+
+        // Two-file unpushed branch: only part1 (`squash.txt`) lands in move 1, part2 lands in move 2.
+        let wt_two_file = h.add_worktree("wt-two-file", Some("feat-two-file"), "main");
+        std::fs::write(wt_two_file.join("squash.txt"), "s\n").unwrap();
+        std::fs::write(wt_two_file.join("part2.txt"), "p2\n").unwrap();
+        RefHarness::git_in(&wt_two_file, &["add", "."]);
+        RefHarness::git_in(&wt_two_file, &["commit", "-qm", "two-file"]);
+
+        // Detached at base (base_ahead == 0 -> patched in place) vs detached with commits (refreshed).
+        let wt_det_base = h.add_worktree("wt-det-base", None, "main");
+        let wt_det_ahead = h.add_worktree("wt-det-ahead", None, "main");
+        std::fs::write(wt_det_ahead.join("det.txt"), "det\n").unwrap();
+        RefHarness::git_in(&wt_det_ahead, &["add", "."]);
+        RefHarness::git_in(&wt_det_ahead, &["commit", "-qm", "det-ahead"]);
+        h.load();
+        assert_eq!(h.engine.git[&wt_squash].unpushed, Some(1));
+        assert_eq!(h.engine.git[&wt_two_file].unpushed, Some(1));
+        assert_eq!(h.engine.git[&wt_merged].base_ahead, Some(1));
+
+        // Fast-forward origin/main (merges feat-merged + squash-lands squash.txt + other.txt).
+        let tmp = h.add_worktree("wt-tmp", Some("advance"), "feat-merged");
+        std::fs::write(tmp.join("squash.txt"), "s\n").unwrap();
+        std::fs::write(tmp.join("other.txt"), "o\n").unwrap();
+        RefHarness::git_in(&tmp, &["add", "."]);
+        RefHarness::git_in(&tmp, &["commit", "-qm", "land"]);
+        let new_base = RefHarness::git_in(&tmp, &["rev-parse", "HEAD"]);
+        RefHarness::git_in(&h.root, &["worktree", "remove", "--force", tmp.to_str().unwrap()]);
+        RefHarness::git_in(&h.root, &["branch", "-D", "advance"]);
+        RefHarness::git_in(&h.root, &["update-ref", "refs/remotes/origin/main", &new_base]);
+
+        let (lanes, cjobs) = h.fire(vec![h.git_dir.join("refs/remotes/origin/main")]);
+        assert_eq!(cjobs, 1, "one checkout-level for-each-ref pass");
+        assert!(h.take_team_files_due(), "origin/main move notifies team_files");
+        // Unaffected main, wt_pushed, wt_disjoint, wt_det_base, AND wt_two_file (whose part2.txt
+        // still differs!) were patched in place (0 per-worktree status runs).
+        assert_eq!(lanes, BTreeSet::from([wt_merged.clone(), wt_squash.clone(), wt_det_ahead.clone()]));
+        assert_eq!(h.engine.git[&h.root].base_behind, Some(2));
+        assert_eq!(h.engine.git[&h.root].behind, 2, "main tracks origin/main so behind updates too");
+        assert_eq!(h.engine.git[&wt_pushed].base_behind, Some(2));
+        assert_eq!(h.engine.git[&wt_disjoint].base_behind, Some(2));
+        assert_eq!(h.engine.git[&wt_two_file].base_behind, Some(2));
+        assert_eq!(h.engine.git[&wt_det_base].base_behind, Some(2), "detached at base patched in place");
+        assert_eq!(h.engine.git[&wt_squash].unpushed, Some(0), "squash-landed worktree refreshed");
+        assert_eq!(h.engine.git[&wt_merged].base_ahead, Some(0), "merged worktree refreshed");
+        h.assert_all_match_fresh();
+
+        // Duplicate FSEvents delivery for unchanged origin/main -> 0 jobs, 0 worktrees.
+        let (lanes, cjobs) = h.fire(vec![h.git_dir.join("refs/remotes/origin/main")]);
+        assert!(lanes.is_empty() && cjobs == 0, "duplicate origin/main skipped");
+
+        // Move 2: land `part2.txt` on origin/main AND simulate an in-flight git::status on
+        // wt_disjoint -> wt_two_file MUST now be refreshed (watch_files emptied across the two
+        // moves!) so its `unpushed` drops to 0, and in-flight wt_disjoint must be queued, not patched.
+        assert_eq!(h.engine.git_queue.request(wt_disjoint.clone(), Instant::now()), Verdict::Run);
+        let tmp = h.add_worktree("wt-tmp2", Some("advance2"), &new_base);
+        std::fs::write(tmp.join("part2.txt"), "p2\n").unwrap();
+        RefHarness::git_in(&tmp, &["add", "."]);
+        RefHarness::git_in(&tmp, &["commit", "-qm", "land2"]);
+        let new_base2 = RefHarness::git_in(&tmp, &["rev-parse", "HEAD"]);
+        RefHarness::git_in(&h.root, &["worktree", "remove", "--force", tmp.to_str().unwrap()]);
+        RefHarness::git_in(&h.root, &["branch", "-D", "advance2"]);
+        RefHarness::git_in(&h.root, &["update-ref", "refs/remotes/origin/main", &new_base2]);
+
+        h.engine.apply_fs(vec![h.git_dir.join("refs/remotes/origin/main")]);
+        // Drain checkout job first while wt_disjoint is still marked running.
+        let cjob = match h.jobs_rx.try_recv().unwrap() {
+            GitJob::Checkout(j) => j,
+            GitJob::Lane(..) => panic!("expected checkout job"),
+        };
+        let res = run_checkout_job(cjob);
+        h.engine.on_checkout_git(h.root.clone(), Some(res));
+        // Finishing the stale in-flight run on wt_disjoint must immediately re-queue wt_disjoint.
+        assert!(h.engine.git_queue.done(&wt_disjoint, Instant::now()), "in-flight worktree must be marked pending");
+        h.engine.queue_git(wt_disjoint.clone());
+        for due in h.engine.git_queue.due(Instant::now() + Duration::from_secs(10)) {
+            h.engine.send_git(due);
+        }
+        let (lanes, _) = h.drain();
+        assert!(lanes.contains(&wt_disjoint), "in-flight worktree re-run after completion");
+        assert!(lanes.contains(&wt_two_file), "two-step squash-landed worktree refreshed on move 2");
+        assert_eq!(h.engine.git[&wt_two_file].unpushed, Some(0), "two-step squash-landed unpushed cleared");
+        assert!(!lanes.contains(&wt_det_base) && !lanes.contains(&wt_pushed) && !lanes.contains(&h.root));
+        h.assert_all_match_fresh();
+
+        // Force-push origin/main to a diverged commit -> falls back to refreshing all worktrees.
+        let tmp = h.add_worktree("wt-div", Some("div"), "main");
+        std::fs::write(tmp.join("div.txt"), "div\n").unwrap();
+        RefHarness::git_in(&tmp, &["add", "."]);
+        RefHarness::git_in(&tmp, &["commit", "-qm", "diverged"]);
+        let div_oid = RefHarness::git_in(&tmp, &["rev-parse", "HEAD"]);
+        RefHarness::git_in(&h.root, &["worktree", "remove", "--force", tmp.to_str().unwrap()]);
+        RefHarness::git_in(&h.root, &["branch", "-D", "div"]);
+        RefHarness::git_in(&h.root, &["update-ref", "refs/remotes/origin/main", &div_oid]);
+
+        let (lanes, cjobs) = h.fire(vec![h.git_dir.join("refs/remotes/origin/main")]);
+        assert_eq!(cjobs, 1);
+        assert_eq!(lanes, h.worktrees.iter().cloned().collect::<BTreeSet<_>>(), "force-push refreshes all worktrees");
+        h.assert_all_match_fresh();
+    }
+
+    #[test]
+    fn non_default_remote_refs_refresh_only_affected_worktrees() {
+        let mut h = RefHarness::new("ref-remote-branch", &[]);
+        let wt_synced = h.add_worktree("wt-synced", Some("synced"), "main");
+        std::fs::write(wt_synced.join("sy.txt"), "1\n").unwrap();
+        RefHarness::git_in(&wt_synced, &["add", "."]);
+        RefHarness::git_in(&wt_synced, &["commit", "-qm", "sy"]);
+        let sy_oid = RefHarness::git_in(&wt_synced, &["rev-parse", "HEAD"]);
+        RefHarness::git_in(&h.root, &["update-ref", "refs/remotes/origin/synced", &sy_oid]);
+        RefHarness::git_in(&wt_synced, &["branch", "--set-upstream-to=origin/synced", "synced"]);
+
+        let wt_a = h.add_worktree("wt-a", Some("feat-a"), "main");
+        std::fs::write(wt_a.join("a.txt"), "1\n").unwrap();
+        RefHarness::git_in(&wt_a, &["add", "."]);
+        RefHarness::git_in(&wt_a, &["commit", "-qm", "a1"]);
+        let a1 = RefHarness::git_in(&wt_a, &["rev-parse", "HEAD"]);
+        RefHarness::git_in(&h.root, &["update-ref", "refs/remotes/origin/feat-a", &a1]);
+        RefHarness::git_in(&wt_a, &["branch", "--set-upstream-to=origin/feat-a", "feat-a"]);
+        std::fs::write(wt_a.join("a.txt"), "2\n").unwrap();
+        RefHarness::git_in(&wt_a, &["commit", "-qam", "a2"]);
+        let a2 = RefHarness::git_in(&wt_a, &["rev-parse", "HEAD"]);
+
+        let wt_b = h.add_worktree("wt-b", Some("feat-b"), "main");
+        std::fs::write(wt_b.join("b.txt"), "1\n").unwrap();
+        RefHarness::git_in(&wt_b, &["add", "."]);
+        RefHarness::git_in(&wt_b, &["commit", "-qm", "b1"]);
+        let b1 = RefHarness::git_in(&wt_b, &["rev-parse", "HEAD"]);
+
+        // Pushed to its own same-named remote (`git push origin HEAD` without `-u`): Group B.
+        let wt_pushed_nou = h.add_worktree("wt-pushed-nou", Some("pushed-nou"), "main");
+        std::fs::write(wt_pushed_nou.join("nou.txt"), "1\n").unwrap();
+        RefHarness::git_in(&wt_pushed_nou, &["add", "."]);
+        RefHarness::git_in(&wt_pushed_nou, &["commit", "-qm", "nou"]);
+        let nou_oid = RefHarness::git_in(&wt_pushed_nou, &["rev-parse", "HEAD"]);
+        RefHarness::git_in(&h.root, &["update-ref", "refs/remotes/origin/pushed-nou", &nou_oid]);
+
+        let wt_alias = h.add_worktree("wt-alias", Some("feat-alias"), "main");
+        std::fs::write(wt_alias.join("al.txt"), "1\n").unwrap();
+        RefHarness::git_in(&wt_alias, &["add", "."]);
+        RefHarness::git_in(&wt_alias, &["commit", "-qm", "al1"]);
+        let al1 = RefHarness::git_in(&wt_alias, &["rev-parse", "HEAD"]);
+        RefHarness::git_in(&h.root, &["update-ref", "refs/remotes/origin/custom-alias", &al1]);
+
+        h.load();
+        assert_eq!(h.engine.git[&wt_pushed_nou].unpushed, Some(0), "pushed without -u");
+        assert_eq!(h.engine.git[&wt_alias].unpushed, Some(0), "covered by origin/custom-alias");
+
+        // Push feat-a -> refreshes wt_a (Group A) and wt_alias (relies on another remote), NOT
+        // main, wt_synced, or wt_pushed_nou (Group B), and NOT wt_b (RemoteMatch, disjoint).
+        RefHarness::git_in(&h.root, &["update-ref", "refs/remotes/origin/feat-a", &a2]);
+        let (lanes, cjobs) = h.fire(vec![h.git_dir.join("refs/remotes/origin/feat-a")]);
+        assert_eq!(lanes, BTreeSet::from([wt_a.clone(), wt_alias.clone()]));
+        assert_eq!(cjobs, 1, "one RemoteMatch checkout check for wt_b");
+        assert!(!h.take_team_files_due(), "feature push does not notify team_files");
+        h.assert_all_match_fresh();
+
+        // Duplicate push notification -> 0 runs, 0 checkout jobs.
+        let (lanes, cjobs) = h.fire(vec![h.git_dir.join("refs/remotes/origin/feat-a")]);
+        assert!(lanes.is_empty() && cjobs == 0);
+
+        // Delete origin/custom-alias -> refreshes wt_alias (unpushed goes 0 -> 1), NOT main,
+        // wt_synced, wt_pushed_nou, wt_a, or wt_b, with 0 RemoteMatch checkout jobs.
+        RefHarness::git_in(&h.root, &["update-ref", "-d", "refs/remotes/origin/custom-alias"]);
+        let (lanes, cjobs) = h.fire(vec![h.git_dir.join("refs/remotes/origin/custom-alias")]);
+        assert_eq!(lanes, BTreeSet::from([wt_alias.clone()]));
+        assert_eq!(cjobs, 0, "deletion needs no RemoteMatch check");
+        assert_eq!(h.engine.git[&wt_alias].unpushed, Some(1));
+        h.assert_all_match_fresh();
+
+        // Merge queue ref created then deleted (when no worktree relies on an unnamed remote):
+        // 0 worktrees refreshed for either!
+        let base_oid = RefHarness::git_in(&h.root, &["rev-parse", "origin/main"]);
+        RefHarness::git_in(&h.root, &["update-ref", "refs/remotes/origin/gh-readonly-queue/main/pr-42", &base_oid]);
+        let (lanes, _) = h.fire(vec![h.git_dir.join("refs/remotes/origin/gh-readonly-queue/main/pr-42")]);
+        assert!(lanes.is_empty(), "merge queue ref at base refreshes 0 worktrees");
+        RefHarness::git_in(&h.root, &["update-ref", "-d", "refs/remotes/origin/gh-readonly-queue/main/pr-42"]);
+        let (lanes, cjobs) = h.fire(vec![h.git_dir.join("refs/remotes/origin/gh-readonly-queue/main/pr-42")]);
+        assert!(lanes.is_empty() && cjobs == 0, "deleting merge queue ref does zero work");
+
+        // Cross-branch push (`local feat-b` pushed to `origin/other-name`) -> RemoteMatch finds
+        // feat-b and refreshes ONLY wt_b (not main, wt_synced, wt_pushed_nou, wt_a, or wt_alias).
+        RefHarness::git_in(&h.root, &["update-ref", "refs/remotes/origin/other-name", &b1]);
+        let (lanes, cjobs) = h.fire(vec![h.git_dir.join("refs/remotes/origin/other-name")]);
+        assert_eq!(cjobs, 1);
+        assert_eq!(lanes, BTreeSet::from([wt_b.clone()]));
+        assert_eq!(h.engine.git[&wt_b].unpushed, Some(0));
+        h.assert_all_match_fresh();
+    }
+
+    #[test]
+    fn ignored_refs_packed_refs_shallow_origin_head_reftable_and_team_files() {
+        let mut h = RefHarness::new("ref-special-kinds", &[]);
+        let wt_a = h.add_worktree("wt-a", Some("feat-a"), "main");
+        let wt_b = h.add_worktree("wt-b", Some("feat-b"), "main");
+        h.load();
+
+        // Tags, refs/codealong/*, refs/stash, FETCH_HEAD -> 0 worktrees, 0 checkout jobs, 0 team_files.
+        RefHarness::git_in(&h.root, &["tag", "v1.0"]);
+        RefHarness::git_in(&h.root, &["update-ref", "refs/codealong/pushed/feat-a", "HEAD"]);
+        let (lanes, cjobs) = h.fire(vec![
+            h.git_dir.join("refs/tags/v1.0"),
+            h.git_dir.join("refs/codealong/pushed/feat-a"),
+            h.git_dir.join("refs/stash"),
+            h.git_dir.join("FETCH_HEAD"),
+        ]);
+        assert!(lanes.is_empty() && cjobs == 0);
+        assert!(!h.take_team_files_due());
+
+        // Open PR base branch on origin notifies team_files.
+        let mut pr = board::fixtures::pr(PrState::Open, 0);
+        pr.base_ref = Some("release".into());
+        h.engine.github.take(
+            github::Answer::Repo("acme/repo".into(), Ok(github::RepoPrs { prs: vec![pr], ..Default::default() }), None),
+            &h.engine.seeds,
+            Now::real(),
+        );
+        // Clear any initial due for the newly introduced `release` base branch before testing move.
+        let _ = h.take_team_files_due();
+        let head = RefHarness::git_in(&h.root, &["rev-parse", "HEAD"]);
+        RefHarness::git_in(&h.root, &["update-ref", "refs/remotes/origin/release", &head]);
+        let _ = h.fire(vec![h.git_dir.join("refs/remotes/origin/release")]);
+        assert!(h.take_team_files_due(), "moving an open PR's base branch notifies team_files");
+
+        // `git pack-refs --all`: first pack builds snapshot (refreshes conservatively once);
+        // second unchanged pack refreshes 0 worktrees!
+        RefHarness::git_in(&h.root, &["pack-refs", "--all"]);
+        let (lanes1, cjobs1) = h.fire(vec![h.git_dir.join("packed-refs"), h.git_dir.join("refs/heads/feat-a")]);
+        assert_eq!(cjobs1, 1);
+        assert_eq!(lanes1, h.worktrees.iter().cloned().collect::<BTreeSet<_>>());
+        let _ = h.take_team_files_due();
+
+        RefHarness::git_in(&h.root, &["pack-refs", "--all"]);
+        let (lanes2, cjobs2) = h.fire(vec![h.git_dir.join("packed-refs")]);
+        assert_eq!(cjobs2, 1);
+        assert!(lanes2.is_empty(), "unchanged packed-refs refreshes 0 worktrees");
+        assert!(!h.take_team_files_due());
+
+        // Commit on feat-a then pack-refs without a loose event -> snapshot diff refreshes ONLY wt_a.
+        std::fs::write(wt_a.join("a.txt"), "packed\n").unwrap();
+        RefHarness::git_in(&wt_a, &["add", "."]);
+        RefHarness::git_in(&wt_a, &["commit", "-qm", "packed-a"]);
+        RefHarness::git_in(&h.root, &["pack-refs", "--all"]);
+        let (lanes3, cjobs3) = h.fire(vec![h.git_dir.join("packed-refs")]);
+        assert_eq!(cjobs3, 1);
+        assert_eq!(lanes3, BTreeSet::from([wt_a.clone()]));
+        assert!(!lanes3.contains(&h.root) && !lanes3.contains(&wt_b));
+        h.assert_all_match_fresh();
+
+        // `shallow` refreshes every worktree.
+        let (lanes, _) = h.fire(vec![h.git_dir.join("shallow")]);
+        assert_eq!(lanes, h.worktrees.iter().cloned().collect::<BTreeSet<_>>());
+        assert!(h.take_team_files_due());
+
+        // `refs/remotes/origin/HEAD` clears cached default_branch and refreshes every worktree.
+        let (lanes, _) = h.fire(vec![h.git_dir.join("refs/remotes/origin/HEAD")]);
+        assert_eq!(lanes, h.worktrees.iter().cloned().collect::<BTreeSet<_>>());
+        assert!(!h.engine.default_branch.contains_key(&h.root));
+
+        // Reftable repo (when installed git supports `--ref-format=reftable`): startup seeds
+        // snapshot with 0 worktree refreshes; committing in wt_a refreshes ONLY wt_a.
+        let probe = std::process::Command::new("git").args(["init", "--help"]).output().ok();
+        let has_reftable = probe.is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("ref-format"));
+        if has_reftable {
+            let mut rt = RefHarness::new("ref-reftable", &["--ref-format=reftable"]);
+            assert!(rt.git_dir.join("reftable/tables.list").exists());
+            let r_a = rt.add_worktree("rt-a", Some("feat-a"), "main");
+            let r_b = rt.add_worktree("rt-b", Some("feat-b"), "main");
+            rt.load();
+
+            std::fs::write(r_a.join("r.txt"), "1\n").unwrap();
+            RefHarness::git_in(&r_a, &["add", "."]);
+            RefHarness::git_in(&r_a, &["commit", "-qm", "reftable-a"]);
+            let (lanes, cjobs) = rt.fire(vec![rt.git_dir.join("reftable/tables.list")]);
+            assert_eq!(cjobs, 1);
+            assert_eq!(lanes, BTreeSet::from([r_a.clone()]));
+            assert!(!lanes.contains(&rt.root) && !lanes.contains(&r_b));
+            rt.assert_all_match_fresh();
+        }
+    }
     }
 }

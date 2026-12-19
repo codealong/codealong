@@ -459,6 +459,12 @@ impl Engine {
         self.git.retain(|p, _| live.contains(p));
         self.drops.retain(|p| live.contains(p));
         self.seeds = scan.seeds;
+        let reftables = self.checkout_refs.on_repos(&self.checkouts, &self.seeds, &self.lane_checkout, &self.default_branch);
+        if !self.passing {
+            for root in reftables {
+                self.request_checkout_git(root, CheckoutAsk { seed_snapshot: true, ..CheckoutAsk::default() });
+            }
+        }
         if let Some(w) = &self.servers {
             w.set_roots(self.server_roots());
         }
@@ -1044,6 +1050,7 @@ mod tests {
             identity: Some("example.com/team/repo".into()),
             github: None,
             github_owners: vec![],
+            remotes: vec![],
         };
         let make_reads = |gate: Option<(Sender<()>, Receiver<()>, Arc<AtomicUsize>)>| {
             let projects_root = projects.clone();
@@ -1331,6 +1338,7 @@ mod tests {
             identity: Some("example.com/team/repo".into()),
             github: None,
             github_owners: vec![],
+            remotes: vec![],
         };
         let include_wt = Arc::new(AtomicBool::new(true));
         let (tx, rx) = channel();

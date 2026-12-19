@@ -83,6 +83,10 @@ impl<K: Eq + Hash + Clone> GitQueue<K> {
     pub fn running(&self) -> usize {
         self.running.len()
     }
+
+    pub fn is_running(&self, key: &K) -> bool {
+        self.running.contains(key)
+    }
 }
 
 /// A lane the watcher brought a change in this lately is busy when it drops events.
@@ -336,9 +340,12 @@ mod tests {
         let mut q = GitQueue::default();
         let t = clock();
         assert_eq!(q.request("a", t), Verdict::Run);
+        assert!(q.is_running(&"a"));
+        assert!(!q.is_running(&"b"));
         assert_eq!(q.request("a", t), Verdict::Running);
         assert_eq!(q.running(), 1);
         assert!(q.done(&"a", t + Duration::from_millis(500)), "changes came while it ran");
+        assert!(!q.is_running(&"a"));
         assert_eq!(q.running(), 0);
     }
 
