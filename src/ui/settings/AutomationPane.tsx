@@ -472,6 +472,14 @@ function ReviewerRuns({ account, accounts, groups, start, auto }: { account: str
   return <>{runs ? `It runs ${runs}.` : `${named.name} can’t start a review ${start.where}: pick another reviewer, or change where reviews run.`}</>;
 }
 
+/** How many reviews are handed back by themselves, as the engine holds to it: `max_rounds` for a
+ *  pull request, and twice that in a row for a session across its repo's (autoreview/own.rs
+ *  `session_backstop`); 0 is no limit. */
+export function handBackCap(rounds: number): string {
+  if (rounds === 0) return ', with no limit on automatic rounds';
+  return `: at most ${rounds} automatic round${rounds === 1 ? '' : 's'} per pull request, and ${rounds * 2} in a row to one session`;
+}
+
 /** `[reviews.own]`: the pull requests your sessions open, each reviewed by an agent on another
  *  model or provider than its primary session, its review kept here and handed back to that
  *  session (autoreview.rs). The reviewer is the same box as the one above, among the same
@@ -537,7 +545,7 @@ function OwnReviewsField({ own, setOwn, scope, team, accounts, all, lanes, group
               Hand each review to the pull request’s primary session<SourceTag field="own.send" scope={scope} />
             </span>
             <small>
-              Once that session runs here and doesn’t wait on you, reviews that request changes are sent to it (capped at {own.max_rounds || 'unlimited'} automatic rounds per pull request). Off, send one from the pull request’s Reviews tab.
+              Once that session runs here and doesn’t wait on you, reviews that request changes are sent to it{handBackCap(own.max_rounds)}. Off, send one from the pull request’s Reviews tab.
             </small>
           </label>
           {own.send && (
