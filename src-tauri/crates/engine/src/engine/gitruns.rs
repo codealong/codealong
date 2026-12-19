@@ -696,9 +696,10 @@ impl Engine {
         }
         let mut lanes = BTreeSet::new();
         let mut reload_repos = false;
-        let ask = self.apply_resolved_refs(root, resolved, &mut lanes, &mut reload_repos);
+        let mut reload_git_all = false;
+        let ask = self.apply_resolved_refs(root, resolved, &mut lanes, &mut reload_repos, &mut reload_git_all);
         if reload_repos {
-            self.rescan_repos();
+            self.rescan_repos_with(AfterScan { git_all: reload_git_all, ..AfterScan::default() });
         }
         for l in lanes {
             self.queue_git(l);
@@ -708,7 +709,7 @@ impl Engine {
 
     /// Routes resolved ref changes for one checkout to only the worktrees that can be affected,
     /// returning any checkout-level git work (`DefaultBranch`, `RemoteMatch`) to run off-thread.
-    pub(super) fn apply_resolved_refs(&mut self, root: &Path, resolved: Vec<ResolvedRef>, lanes: &mut BTreeSet<PathBuf>, reload_repos: &mut bool) -> CheckoutAsk {
+    pub(super) fn apply_resolved_refs(&mut self, root: &Path, resolved: Vec<ResolvedRef>, lanes: &mut BTreeSet<PathBuf>, reload_repos: &mut bool, reload_git_all: &mut bool) -> CheckoutAsk {
         let mut ask = CheckoutAsk::default();
         let mut moved_remotes = Vec::new();
         let mut default_moved = false;
@@ -720,11 +721,13 @@ impl Engine {
                     return CheckoutAsk::default();
                 }
                 ResolvedRef::DefaultHead => {
+                    // Clear the cached default branch and let the rescan recompute `lane_base`
+                    // before queueing git in existing worktrees (`AfterScan::git_all`).
                     self.default_branch.remove(root);
                     self.checkout_refs.clear_base(root);
                     *reload_repos = true;
+                    *reload_git_all = true;
                     self.notify_team_files_moved(root);
-                    lanes.extend(self.checkout_worktrees(root));
                     return CheckoutAsk::default();
                 }
                 ResolvedRef::DefaultBranch { oid } => {
@@ -798,23 +801,25 @@ impl Engine {
                 lanes.insert(wt);
                 continue;
             }
-            // Group B: HEAD is on base, synced with its own unaffected remote upstream, holds its
-            // HEAD on an unaffected same-named remote branch (`git push origin HEAD` without `-u`),
-            // or already cleared by `landed(base)` — none of these depend on `moved`.
-            let remote_upstream = g.upstream.as_deref().is_some_and(|u| is_remote_ref(u, &remotes));
+            // Group B: HEAD is on base, synced with its own live (not pruned/gone) unaffected
+            // remote upstream, holds its HEAD on an unaffected same-named remote branch
+            // (`git push origin HEAD` without `-u`), or already cleared by `landed(base)` — none
+            // of these depend on `moved`. When an upstream is gone, git prints `# branch.upstream`
+            // without `# branch.ab` (`ahead == 0`), so `git::upstream_present` gates both shortcuts.
+            let live_remote_upstream = git::upstream_present(&wt) && g.upstream.as_deref().is_some_and(|u| is_remote_ref(u, &remotes));
             let same_named_remote = g.unpushed == Some(0)
                 && matches!(state, BranchState::Named(b) if same_named_remote_holds_head(git_dir.as_deref(), &remotes, b, &wt));
             let landed = git::last_head(&wt)
                 .and_then(|h| git::last_unpushed_origin(&wt, &h, g.base.as_deref()))
                 .is_some_and(|o| matches!(o, git::UnpushedOrigin::Local { landed: true, .. }));
-            if g.base_ahead == Some(0) || (remote_upstream && g.ahead == 0) || same_named_remote || landed {
+            if g.base_ahead == Some(0) || (live_remote_upstream && g.ahead == 0) || same_named_remote || landed {
                 continue;
             }
             // Group C: has commits ahead of base not synced on its own upstream. If every commit
-            // outside `{base, own remote upstream}` is already counted as unpushed, deleting a
-            // remote ref cannot change `unpushed`, and an update can only matter if a moved ref
+            // outside `{base, own live remote upstream}` is already counted as unpushed, deleting
+            // a remote ref cannot change `unpushed`, and an update can only matter if a moved ref
             // shares one of those commits (checked in one checkout-level pass).
-            let all_unpushed = (g.unpushed.is_some() && g.unpushed == g.base_ahead) || (remote_upstream && g.unpushed == Some(g.ahead));
+            let all_unpushed = (g.unpushed.is_some() && g.unpushed == g.base_ahead) || (live_remote_upstream && g.unpushed == Some(g.ahead));
             if !all_unpushed {
                 lanes.insert(wt);
             } else if !updated_oids.is_empty() {
