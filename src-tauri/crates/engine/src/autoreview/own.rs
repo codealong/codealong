@@ -412,7 +412,7 @@ pub(super) fn closed_note(pr: &PrItem, by_hand: bool) -> Option<String> {
 /// top-level session rather than two levels down. Stops at the last reachable ancestor or a cycle.
 #[cfg(test)]
 pub(super) fn nest_parent<'a>(lanes: &'a [Lane], start: &'a Session) -> &'a str {
-    nest_parent_with(start, |k| lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).find(|s| s.key == k && s.visitor.is_none() && !s.archived))
+    nest_parent_with(start, |k| lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).find(|s| s.key == k && super::is_local_active(s)))
 }
 
 fn nest_parent_with<'a>(start: &'a Session, find: impl Fn(&str) -> Option<&'a Session>) -> &'a str {
@@ -440,21 +440,10 @@ pub fn nest_own(lanes: &mut [Lane], prs: &[PrItem]) {
         return;
     }
     let back_to: HashMap<String, String> = {
-        let mut local_active: HashMap<&str, &Session> = HashMap::new();
-        for l in lanes.iter().filter(|l| l.device.is_none()) {
-            for s in &l.sessions {
-                if s.visitor.is_none() && !s.archived {
-                    local_active.entry(s.key.as_str()).or_insert(s);
-                }
-            }
-        }
-        let origin = |p: &PrItem| {
-            let key = p.primary.as_deref().filter(|_| !p.taken_over)?;
-            local_active.get(key).copied().filter(|s| !s.helper.as_ref().is_some_and(|h| h.pr.is_some()))
-        };
+        let local = super::LocalSessions::new(lanes);
         prs.iter()
             .filter(|p| p.mine)
-            .filter_map(|p| origin(p).map(|s| (pr_key(&p.key), nest_parent_with(s, |k| local_active.get(k).copied()).to_string())))
+            .filter_map(|p| local.origin(p).map(|(_, s)| (pr_key(&p.key), nest_parent_with(s, |k| local.session(k)).to_string())))
             .collect()
     };
     if back_to.is_empty() {
@@ -748,6 +737,92 @@ mod tests {
         let b = helper("claude:claude:b", "claude:claude:a");
         let lanes_cycle = vec![fixtures::lane("/r", vec![a.clone(), b])];
         assert_eq!(nest_parent(&lanes_cycle, &a), "claude:claude:b");
+    }
+
+    #[test]
+    fn nest_own_matches_linear_origin_and_nest_parent() {
+        use crate::fixtures;
+        use crate::model::{DeviceTag, Helper};
+
+        let review = |key: &str, pr: &str| Session {
+            helper: Some(Helper { pr: Some(pr.into()), ..Default::default() }),
+            ..fixtures::session(key)
+        };
+        let lead = fixtures::session("claude:k:lead");
+        let worker = Session {
+            helper: Some(Helper { parent: Some("claude:k:lead".into()), ..Default::default() }),
+            ..fixtures::session("claude:k:worker")
+        };
+        let archived = Session { archived: true, ..fixtures::session("claude:k:arch") };
+        let review_primary = review("claude:k:rev_primary", "o/r#99");
+        let visitor_only = Session { visitor: Some("worked here".into()), ..fixtures::session("claude:k:vis") };
+        let remote = fixtures::session("claude:k:rem");
+
+        let mut remote_lane = fixtures::lane("/remote", vec![remote]);
+        remote_lane.device = Some(DeviceTag { name: "Mini".into(), short: "mini".into(), color: "blue".into(), online: true, last_seen: None });
+
+        let pr_with = |n: u64, mine: bool, primary: Option<&str>, taken_over: bool| PrItem {
+            mine,
+            primary: primary.map(str::to_string),
+            taken_over,
+            ..crate::autoreview::tests::pr(n, "abc")
+        };
+        let prs = vec![
+            pr_with(1, true, Some("claude:k:lead"), false),
+            pr_with(2, true, Some("claude:k:worker"), false),
+            pr_with(3, true, Some("claude:k:lead"), true),
+            pr_with(4, true, Some("claude:k:arch"), false),
+            pr_with(5, true, Some("claude:k:rev_primary"), false),
+            pr_with(6, true, Some("claude:k:vis"), false),
+            pr_with(7, true, Some("claude:k:rem"), false),
+            pr_with(8, false, Some("claude:k:lead"), false),
+        ];
+        let base_lanes = vec![
+            fixtures::lane(
+                "/local",
+                vec![
+                    lead,
+                    worker,
+                    archived,
+                    review_primary,
+                    visitor_only,
+                    review("codex:k:r1", "o/r#1"),
+                    review("codex:k:r2", "o/r#2"),
+                    review("codex:k:r3", "o/r#3"),
+                    review("codex:k:r4", "o/r#4"),
+                    review("codex:k:r5", "o/r#5"),
+                    review("codex:k:r6", "o/r#6"),
+                    review("codex:k:r7", "o/r#7"),
+                    review("codex:k:r8", "o/r#8"),
+                ],
+            ),
+            remote_lane,
+        ];
+
+        // Reference parents computed directly via linear `origin` + `nest_parent`.
+        let expected: HashMap<String, String> = prs
+            .iter()
+            .filter(|p| p.mine)
+            .filter_map(|p| origin(&base_lanes, p).map(|(_, s)| (pr_key(&p.key), nest_parent(&base_lanes, s).to_string())))
+            .collect();
+
+        let mut actual = base_lanes.clone();
+        nest_own(&mut actual, &prs);
+        for n in 1..=8u64 {
+            let rkey = format!("codex:k:r{n}");
+            let pkey = format!("o/r#{n}");
+            let got = actual[0].sessions.iter().find(|s| s.key == rkey).and_then(|s| s.helper.as_ref()).and_then(|h| h.parent.clone());
+            assert_eq!(got, expected.get(&pkey).cloned(), "PR #{n}");
+        }
+        assert_eq!(expected.get("o/r#1").map(String::as_str), Some("claude:k:lead"));
+        assert_eq!(expected.get("o/r#2").map(String::as_str), Some("claude:k:lead"));
+        assert_eq!(expected.len(), 2);
+
+        // When no PR is mine, nothing is nested (early-return path).
+        let mut none_mine = base_lanes;
+        nest_own(&mut none_mine, &[pr_with(8, false, Some("claude:k:lead"), false)]);
+        let r8 = none_mine[0].sessions.iter().find(|s| s.key == "codex:k:r8").and_then(|s| s.helper.as_ref()).and_then(|h| h.parent.as_deref());
+        assert_eq!(r8, None);
     }
 
     #[test]

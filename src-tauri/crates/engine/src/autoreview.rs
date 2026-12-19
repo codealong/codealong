@@ -1023,15 +1023,60 @@ fn author_reply(pr: &PrItem) -> Option<i64> {
     pr.turn.as_ref().filter(|t| !pr.mine && t.kind == TurnKind::AuthorReplied).and_then(|t| t.since)
 }
 
-/// The session a PR of yours goes back to: its primary session (`PrItem::primary`), when it's
+/// Whether `s` is a live (non-visitor, unarchived) session in a local lane, eligible to be a
+/// PR's origin or a nesting parent.
+pub(super) fn is_local_active(s: &Session) -> bool {
+    s.visitor.is_none() && !s.archived
+}
+
+/// Single rule for which session a PR of yours goes back to (`origin`, `LocalSessions::origin`,
+/// `LaneIndex::origin`, and `own::nest_own`): its primary session (`PrItem::primary`), when it's
 /// on this Mac and isn't a visitor's, an automatic review (`Helper::pr`) or archived; nor one
 /// that took the PR over from a helper it started (`PrItem::taken_over`), whose work it isn't,
 /// and which is told of a review through its nudge if at all. A worker helper that opened the PR
 /// (`Helper::pr` none) is still its origin while it isn't archived, matching `board::pr_primary`.
 /// The PR's harness is then the one its records say wrote it.
-fn origin<'a>(lanes: &'a [Lane], pr: &PrItem) -> Option<(&'a Lane, &'a Session)> {
+fn origin_with<'a>(pr: &PrItem, find: impl FnOnce(&str) -> Option<(&'a Lane, &'a Session)>) -> Option<(&'a Lane, &'a Session)> {
     let key = pr.primary.as_deref().filter(|_| !pr.taken_over)?;
-    lanes.iter().filter(|l| l.device.is_none()).find_map(|l| l.sessions.iter().find(|s| s.key == key && s.visitor.is_none() && !s.helper.as_ref().is_some_and(|h| h.pr.is_some()) && !s.archived).map(|s| (l, s)))
+    find(key).filter(|(_, s)| !s.helper.as_ref().is_some_and(|h| h.pr.is_some()))
+}
+
+fn origin<'a>(lanes: &'a [Lane], pr: &PrItem) -> Option<(&'a Lane, &'a Session)> {
+    origin_with(pr, |key| {
+        lanes.iter().filter(|l| l.device.is_none()).find_map(|l| l.sessions.iter().find(|s| s.key == key && is_local_active(s)).map(|s| (l, s)))
+    })
+}
+
+/// Pre-indexed local, non-visitor, unarchived sessions by key, sharing the single `origin_with`
+/// rule across `LaneIndex` (`apply`) and `own::nest_own` without making `nest_own` build
+/// `HomeIndex` or `local_repos`.
+#[derive(Default)]
+pub(super) struct LocalSessions<'a>(HashMap<&'a str, (&'a Lane, &'a Session)>);
+
+impl<'a> LocalSessions<'a> {
+    pub(super) fn new(lanes: &'a [Lane]) -> Self {
+        let mut idx = Self::default();
+        for l in lanes.iter().filter(|l| l.device.is_none()) {
+            idx.insert_lane(l);
+        }
+        idx
+    }
+
+    pub(super) fn insert_lane(&mut self, lane: &'a Lane) {
+        for s in &lane.sessions {
+            if is_local_active(s) {
+                self.0.entry(s.key.as_str()).or_insert((lane, s));
+            }
+        }
+    }
+
+    pub(super) fn session(&self, key: &str) -> Option<&'a Session> {
+        self.0.get(key).map(|(_, s)| *s)
+    }
+
+    pub(super) fn origin(&self, pr: &PrItem) -> Option<(&'a Lane, &'a Session)> {
+        origin_with(pr, |key| self.0.get(key).copied())
+    }
 }
 
 /// Whether Codealong reviews a PR of yours (`[reviews.own]`): it's open, not a draft unless
