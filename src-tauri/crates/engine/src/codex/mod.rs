@@ -240,6 +240,13 @@ impl crate::harness::Adapter for Codex {
         Some(self)
     }
 
+    /// Where an account signed in with ChatGPT asks. One with an API key or a provider of its own
+    /// asks elsewhere, and goes by this too, as a sign that the machine is online. Not
+    /// `api.openai.com`, which answered on 2026-12-18 while this one still didn't resolve.
+    fn api_address(&self) -> Option<&'static str> {
+        Some("chatgpt.com:443")
+    }
+
     /// In Codealong by default; the Codex app also runs the account in `~/.codex`.
     fn places(&self, account: &crate::config::AccountCfg, home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
         use crate::start::Place;

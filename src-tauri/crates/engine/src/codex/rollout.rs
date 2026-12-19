@@ -11,6 +11,14 @@ use crate::model::{ApiError, ModeKind, SessionMode};
 
 use crate::util::{command_dir, file_name, mtime_ms, note_work, one_line, only_looks, parse_rfc3339_ms, read_first_line, read_range, read_tail, resolve, scan_lines_back, work_before};
 
+/// An API error that ended a turn (`api_error_of`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FailedRequest {
+    pub error: ApiError,
+    /// No answer came for want of a connection (`found_no_connection`), rather than one saying no.
+    pub no_connection: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ThreadInfo {
     pub id: String,
@@ -36,10 +44,10 @@ pub struct ThreadInfo {
     /// What failed the latest turn (`task_complete.error` or a standalone `error` event),
     /// cleared when a new turn starts, is stopped, or produces a reply.
     pub last_error: Option<String>,
-    /// Qualifying API/transport error that ended the latest turn (`ApiError { at, said }`),
-    /// kept until a new turn starts, is stopped, or produces a reply so Try again and handoff
-    /// reasons still apply after the failure is seen.
-    pub api_error: Option<ApiError>,
+    /// Qualifying API/transport error that ended the latest turn (`FailedRequest`), kept until a
+    /// new turn starts, is stopped, or produces a reply so Try again and handoff reasons still
+    /// apply after the failure is seen.
+    pub api_error: Option<FailedRequest>,
     /// The first prompt it was given, which names it where Codex hasn't, as the app-server's
     /// `preview` does ("usually the first user message in the thread").
     pub first_prompt: Option<String>,
@@ -1288,14 +1296,31 @@ fn looks_like_api_transport_error(msg: &str) -> bool {
             "internal server error",
             "overloaded",
             "too many requests",
-            // Codex couldn't reach ChatGPT to learn where the account's requests go, which it asks
-            // before a turn (0.177.3's `WorkspaceRoutingError::DiscoveryFailed`, `codex_error_info`
-            // "other"): what a turn sent without DNS ends on (2026-12-18). A sign-in turned down
-            // there says "workspace routing discovery unauthorized".
-            "workspace routing discovery failed",
+            ROUTING_FAILED,
         ]
         .iter()
         .any(|needle| lower.contains(needle))
+}
+
+/// What a turn sent without DNS ends on (2026-12-18): Codex couldn't reach ChatGPT to learn where
+/// the account's requests go, which it asks before a turn (0.177.3's
+/// `WorkspaceRoutingError::DiscoveryFailed`, `codex_error_info` "other"). A sign-in turned down
+/// there says "workspace routing discovery unauthorized".
+const ROUTING_FAILED: &str = "workspace routing discovery failed";
+
+/// Whether an API error (`err`, its words `msg`) is for want of a connection, so that the session
+/// is told to carry on once there is one (`Session::connection_lost`, reconnect.rs). Codex 0.177.3
+/// gives the same code to a request that never connected and to one the server refused, and only
+/// the second an `http_status_code` (`CodexErr::to_codex_protocol_error`). A stream that broke off
+/// has the code "other" and "stream disconnected before completion: " before what broke it, which
+/// is as often the server's own error, so only the words of a lost connection count there.
+fn found_no_connection(err: &Value, msg: &str) -> bool {
+    if codex_error_http_status(err).is_some() {
+        return false;
+    }
+    let lower = msg.to_lowercase();
+    matches!(codex_error_code(err), Some("http_connection_failed" | "response_stream_connection_failed" | "connection_failed"))
+        || [ROUTING_FAILED, "error sending request", "network error", "connection refused", "connection reset", "broken pipe"].iter().any(|w| lower.contains(w))
 }
 
 /// Qualifying API/transport error from a Codex `event_msg` (`error` or `task_complete.error`),
@@ -1303,7 +1328,7 @@ fn looks_like_api_transport_error(msg: &str) -> bool {
 /// (typed `codex_error_info`, nested 5xx/rate-limit API JSON, or known transport/server phrasing)
 /// and excludes content-policy refusals (`flagged`), local operation errors, usage/quota limits,
 /// auth/sign-in errors, sandbox failures, and 4xx invalid-request errors.
-fn api_error_of(v: &Value, ts: Option<i64>) -> Option<ApiError> {
+fn api_error_of(v: &Value, ts: Option<i64>) -> Option<FailedRequest> {
     if flagged(v) || is_local_error(v) {
         return None;
     }
@@ -1362,7 +1387,7 @@ fn api_error_of(v: &Value, ts: Option<i64>) -> Option<ApiError> {
         return None;
     }
     let said = one_line(&msg, 200);
-    (!said.is_empty()).then_some(ApiError { at: ts.unwrap_or(0), said })
+    (!said.is_empty()).then(|| FailedRequest { error: ApiError { at: ts.unwrap_or(0), said }, no_connection: found_no_connection(err, &msg) })
 }
 
 /// Codex persists turn failures as `task_complete.error`; standalone ErrorEvents name the
@@ -2452,6 +2477,34 @@ mod tests {
         assert_eq!(own.session, "codex:codex:g");
     }
 
+    /// Only an error that says no answer came is for want of a connection, which Codealong carries
+    /// the session on from; one the server gave, a broken-off stream's among them, is an API error.
+    #[test]
+    fn an_error_with_no_answer_is_for_want_of_a_connection() {
+        let no_connection = |info: Value, message: &str| {
+            let v = json!({"timestamp":"2026-12-18T20:01:46.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"message":message,"codex_error_info":info}}});
+            api_error_of(&v, Some(1)).map(|f| f.no_connection)
+        };
+        for (info, message) in [
+            (json!("other"), "workspace routing discovery failed"),
+            (json!({"http_connection_failed":{"http_status_code":null}}), "Connection failed: client error (Connect)"),
+            (json!({"response_stream_connection_failed":{"http_status_code":null}}), "Error while reading the server response: request or response body error"),
+            (json!("other"), "stream disconnected before completion: error sending request for url (https://chatgpt.com/backend-api/codex/responses)"),
+        ] {
+            assert_eq!(no_connection(info, message), Some(true), "{message}");
+        }
+        for (info, message) in [
+            (json!({"http_connection_failed":{"http_status_code":503}}), "unexpected status 503 Service Unavailable"),
+            (json!({"response_stream_connection_failed":{"http_status_code":502}}), "Error while reading the server response: connection reset"),
+            (json!("other"), "stream disconnected before completion: The server is overloaded"),
+            (json!("server_overloaded"), "Selected model is at capacity. Please try a different model."),
+            (json!("internal_server_error"), "We’re currently experiencing high demand, which may cause temporary errors."),
+        ] {
+            assert_eq!(no_connection(info, message), Some(false), "{message}");
+        }
+        assert_eq!(no_connection(json!("other"), "workspace routing discovery unauthorized (401)"), None, "a sign-in turned down");
+    }
+
     #[test]
     fn records_turn_errors_and_unwraps_api_json() {
         let nested = json!({
@@ -2517,9 +2570,12 @@ mod tests {
         apply_events(&mut api_info, &format!("{TURN_STARTED}\n{PROMPT_ITEM}\n{plain}\n"));
         assert_eq!(
             api_info.api_error,
-            Some(ApiError {
-                at: parse_rfc3339_ms("2026-11-20T20:14:46.525Z").unwrap(),
-                said: "stream disconnected before completion: Transport error".into(),
+            Some(FailedRequest {
+                error: ApiError {
+                    at: parse_rfc3339_ms("2026-11-20T20:14:46.525Z").unwrap(),
+                    said: "stream disconnected before completion: Transport error".into(),
+                },
+                no_connection: false,
             })
         );
         for non_retryable in [
