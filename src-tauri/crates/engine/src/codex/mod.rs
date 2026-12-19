@@ -73,6 +73,14 @@ pub fn note_permission_request(hook: &Value) {
 /// The Codex app's bundle ID. The ChatGPT chat app has the same name, so the app is known by this.
 pub const APP_BUNDLE_ID: &str = "com.openai.codex";
 
+/// The Codex CLI inside the Codex app, which ships as ChatGPT.app now (an older Codex.app may
+/// be there too). The ChatGPT chat app has the same name, so the app is known by its bundle id.
+/// From 26.924 the CLI is a package under `codex-cli`; before, a single `codex` binary.
+pub(crate) fn codex_app_cli() -> Option<PathBuf> {
+    let apps = ["ChatGPT.app", "Codex.app"].iter().filter_map(|b| crate::detect::app(b)).filter(|a| crate::detect::bundle_id_is(a, APP_BUNDLE_ID));
+    apps.flat_map(|a| ["Contents/Resources/codex-cli/bin/codex", "Contents/Resources/codex"].map(|p| a.join(p))).find(|p| p.is_file())
+}
+
 /// Codex (`harness::Adapter`): its rollout for the conversation. Approvals aren't recorded
 /// anywhere Codealong can read, so they're answered in Codex.
 /// How many folders down from a skills folder Codex looks for a `SKILL.md`.
@@ -195,7 +203,7 @@ impl crate::harness::Adapter for Codex {
     }
 
     fn installed(&self, _home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
-        on_path("codex") || crate::detect::codex_app_cli().is_some()
+        on_path("codex") || codex_app_cli().is_some()
     }
 
     /// The CLI inside the Codex app counts (`codex_cli`). Another home than yours (a test's)

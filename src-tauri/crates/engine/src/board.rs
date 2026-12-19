@@ -1046,9 +1046,7 @@ pub fn tab_label(lanes: &[Lane], path: &Path, title: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-pub fn compose(inp: Inputs) -> Board {
-    compose_with(inp, &crate::harness::board_hooks())
-}
+pub(crate) use fixtures::compose;
 
 #[cfg(test)]
 mod tests {

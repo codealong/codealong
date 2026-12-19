@@ -616,17 +616,9 @@ pub(crate) fn app(bundle: &str) -> Option<PathBuf> {
     [PathBuf::from("/Applications"), home().join("Applications")].into_iter().map(|d| d.join(bundle)).find(|p| p.is_dir())
 }
 
-/// The Codex CLI inside the Codex app, which ships as ChatGPT.app now (an older Codex.app may
-/// be there too). The ChatGPT chat app has the same name, so the app is known by its bundle id.
-/// From 26.924 the CLI is a package under `codex-cli`; before, a single `codex` binary.
-pub fn codex_app_cli() -> Option<PathBuf> {
-    let apps = ["ChatGPT.app", "Codex.app"].iter().filter_map(|b| app(b)).filter(|a| bundle_id_is(a, crate::codex::APP_BUNDLE_ID));
-    apps.flat_map(|a| ["Contents/Resources/codex-cli/bin/codex", "Contents/Resources/codex"].map(|p| a.join(p))).find(|p| p.is_file())
-}
-
 /// Whether an app's Info.plist names this bundle id. A binary plist keeps ASCII strings as they
 /// are, so looking for the bytes works for either kind without parsing.
-fn bundle_id_is(app: &Path, id: &str) -> bool {
+pub(crate) fn bundle_id_is(app: &Path, id: &str) -> bool {
     std::fs::read(app.join("Contents/Info.plist")).is_ok_and(|b| b.windows(id.len()).any(|w| w == id.as_bytes()))
 }
 
