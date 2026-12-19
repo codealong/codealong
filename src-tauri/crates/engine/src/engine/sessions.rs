@@ -220,9 +220,14 @@ impl Engine {
     /// (`SeenState::own`); whether you're talking to it (`SeenState::talking`); the copy a
     /// session that moved goes on as (`Session::moved_to`); and the start that copy carries on
     /// (`origins::MoveIndex::carried_start`).
-    fn with_origins(&self, sessions: Vec<Session>) -> Vec<Session> {
+    fn with_origins(&self, sessions: Vec<Session>, seen: &crate::state::SeenIndex<'_>) -> Vec<Session> {
         let store = origins::current();
-        self.apply_origins(sessions, &store)
+        self.apply_origins_with(sessions, &store, seen)
+    }
+
+    #[cfg(test)]
+    fn apply_origins(&self, sessions: Vec<Session>, store: &origins::Store) -> Vec<Session> {
+        self.apply_origins_with(sessions, store, &self.seen.index())
     }
 
     /// Explicit user bot attachment (`SeenState::bot_helpers`), resolved to the bot's live session
@@ -245,7 +250,7 @@ impl Engine {
         Some(Some(crate::model::Helper { parent: Some(parent), pr: review.map(String::from), report: true, yours: false }))
     }
 
-    fn apply_origins(&self, mut sessions: Vec<Session>, store: &origins::Store) -> Vec<Session> {
+    fn apply_origins_with(&self, mut sessions: Vec<Session>, store: &origins::Store, seen: &crate::state::SeenIndex<'_>) -> Vec<Session> {
         let reviewers = autoreview::reviewers(&self.reviews, &sessions);
         let keys: HashSet<String> = sessions.iter().map(|s| s.key.clone()).collect();
         let active_keys: HashSet<String> = sessions.iter().filter(|s| !s.archived).map(|s| s.key.clone()).collect();
@@ -254,7 +259,7 @@ impl Engine {
             if s.origin.is_none() {
                 s.origin = store.origin_of(&s.key);
             }
-            if self.seen.is_own(&s.key) {
+            if seen.is_own(&s.key) {
                 s.helper = None;
                 continue;
             }
@@ -317,7 +322,7 @@ impl Engine {
                 }
             }
         }
-        store.mark_moves(&mut sessions);
+        origins::Store::mark_moves_with(&moves, &keys, &mut sessions);
         // A session that moved on (`moved_to`) and is still archived in Codealong stays archived
         // even if trailing post-move writes (a denied approval, a closed terminal flushing, a late
         // error) bumped `last_activity` past `archived_at`. Explicit unarchiving removes it from
@@ -328,14 +333,14 @@ impl Engine {
                 s.archived = true;
             }
         }
-        board::scratch_helpers(&mut sessions, crate::harness::scratch_owner, |k| self.seen.is_own(k));
+        board::scratch_helpers(&mut sessions, crate::harness::scratch_owner, |k| seen.is_own(k));
         if !self.seen.talking.is_empty() {
             for s in sessions.iter_mut() {
                 // Only automatic PR reviews (no agent/bot parent yet; `nest_own` runs later) flip
                 // to `Helper::yours` while you're talking to them. Helpers of a session or bot
                 // stay their owner's when you reply to them until you explicitly Make it my own.
                 if let Some(h) = s.helper.as_mut().filter(|h| h.pr.is_some() && h.parent.is_none()) {
-                    h.yours = self.seen.is_talking(&s.key);
+                    h.yours = seen.is_talking(&s.key);
                 }
             }
         }
@@ -504,7 +509,12 @@ impl Engine {
     /// board::apply_side_answer, board::apply_aside, board::apply_unread, board::apply_snooze,
     /// board::apply_raise, board::apply_labels, and where it moves once free). A snooze's time coming changes nothing on disk: the 30-second
     /// heartbeat's publish brings it back.
-    pub(super) fn with_snoozes(&self, mut sessions: Vec<Session>, sides: &std::collections::BTreeMap<String, Vec<crate::side::Glance>>, listenings: &std::collections::BTreeMap<String, crate::listen::Glance>, now: i64) -> Vec<Session> {
+    #[cfg(test)]
+    pub(super) fn with_snoozes(&self, sessions: Vec<Session>, sides: &std::collections::BTreeMap<String, Vec<crate::side::Glance>>, listenings: &std::collections::BTreeMap<String, crate::listen::Glance>, now: i64) -> Vec<Session> {
+        self.with_snoozes_with(sessions, sides, listenings, now, &self.seen.index())
+    }
+
+    fn with_snoozes_with(&self, mut sessions: Vec<Session>, sides: &std::collections::BTreeMap<String, Vec<crate::side::Glance>>, listenings: &std::collections::BTreeMap<String, crate::listen::Glance>, now: i64, seen: &crate::state::SeenIndex<'_>) -> Vec<Session> {
         let unattended = sessions.iter().any(|s| s.helper.is_some() || s.headless) || !listenings.is_empty();
         if self.seen.snoozed.is_empty() && self.seen.unread.is_empty() && self.seen.quiet.is_empty() && self.seen.raised.is_empty() && self.seen.agent_seen.is_empty() && self.seen.labels.is_empty() && self.seen.moving.is_empty() && sides.is_empty() && !unattended {
             return sessions;
@@ -516,23 +526,25 @@ impl Engine {
         let behind: HashMap<String, String> = self.published.read().map(|p| p.board.prs.iter().filter(|p| p.auto_review.as_ref().is_some_and(|a| a.behind && a.machine.is_none())).filter_map(|p| Some((crate::prlinks::pr_key(&p.key), p.head_oid.clone()?))).collect()).unwrap_or_default();
         let to_come = autoreview::to_come(&self.reviews, |pr| behind.get(pr).cloned());
         for s in &mut sessions {
+            let seen_at = self.seen.seen_at(&s.key);
+            let session_sides: &[crate::side::Glance] = sides.get(&s.key).map_or(&[], Vec::as_slice);
             // Quiet and a helper's or headless run's rule first, so that what you do to it
             // yourself after (a side conversation you asked, a mark of unread, a snooze that
             // ends) still brings it back.
-            board::apply_quiet(s, self.seen.is_quiet(&s.key));
+            board::apply_quiet(s, seen.is_quiet(&s.key));
             board::apply_helper(s);
             board::apply_round_to_come(s, to_come.contains(s.key.as_str()));
             board::apply_headless(s);
             board::apply_listening(s, listenings.contains_key(&s.key));
-            board::apply_agent_seen(s, self.seen.agent_seen_of(&s.key));
-            board::apply_side_answer(s, sides.get(&s.key).map_or(&[], Vec::as_slice), self.seen.seen_at(&s.key));
-            board::apply_aside(s, self.seen.aside_of(&s.key), sides.get(&s.key).map_or(&[], Vec::as_slice));
+            board::apply_agent_seen(s, seen.agent_seen_of(&s.key));
+            board::apply_side_answer(s, session_sides, seen_at);
+            board::apply_aside(s, seen.aside_of(&s.key), session_sides);
             // A mark of unread next: a snooze keeps a session marked unread off the bar too.
-            board::apply_unread(s, self.seen.unread_of(&s.key), self.seen.seen_at(&s.key));
-            board::apply_snooze(s, self.seen.snooze_of(&s.key), self.seen.seen_at(&s.key), now);
-            board::apply_raise(s, self.seen.raise_of(&s.key));
+            board::apply_unread(s, seen.unread_of(&s.key), seen_at);
+            board::apply_snooze(s, seen.snooze_of(&s.key), seen_at, now);
+            board::apply_raise(s, seen.raise_of(&s.key));
             board::settle_agent_seen(s);
-            board::apply_labels(s, self.seen.labels_of(&s.key), &self.todos.labels);
+            board::apply_labels(s, seen.labels_of(&s.key), &self.todos.labels);
             // Where it moves once it's free, which placemove.rs makes.
             s.moving_to = self.seen.moving_of(&s.key).map(|m| m.place);
         }
@@ -543,10 +555,10 @@ impl Engine {
     /// marked done, its days, and whether the worktree made for it waits to go. Only its archive
     /// says it was marked done: a worktree the sweep still has from an earlier Mark as done (taken
     /// back, then archived) doesn't make it Done.
-    pub(super) fn with_done(&self, mut sessions: Vec<Session>) -> Vec<Session> {
+    fn with_done_with(&self, mut sessions: Vec<Session>, seen: &crate::state::SeenIndex<'_>) -> Vec<Session> {
         let wait_ms = crate::worktree_sweep::wait_ms(&self.cfg);
         for s in sessions.iter_mut().filter(|s| s.archived) {
-            board::apply_done(s, self.seen.done_at(&s.key), wait_ms, self.done_waiting.get(&s.key).map(Option::as_deref));
+            board::apply_done(s, seen.done_at(&s.key), wait_ms, self.done_waiting.get(&s.key).map(Option::as_deref));
         }
         sessions
     }
@@ -655,8 +667,9 @@ impl Engine {
     /// come after both, over whatever a turn is doing; and a usage limit, a lost connection and a
     /// sign-in turned down are read off where all of that left the session.
     fn laid_over(&self, built: Vec<Session>, now: i64, usage: &[Usage], sides: &std::collections::BTreeMap<String, Vec<crate::side::Glance>>, listenings: &std::collections::BTreeMap<String, crate::listen::Glance>) -> Vec<Session> {
+        let seen = self.seen.index();
         let sessions = with_terminals(built);
-        let mut sessions = self.with_origins(sessions);
+        let mut sessions = self.with_origins(sessions, &seen);
         crate::worktree::attach_own(&mut sessions);
         let ps = self.processes.as_deref().map_or(&[][..], |l| l.lines.as_slice());
         let all_accounts = harness::all_accounts(&self.cfg);
@@ -679,8 +692,8 @@ impl Engine {
         // A turn gone quiet for hours, once everything that explains a long wait has had its say.
         let sessions = self.with_stalled_turns(sessions, now);
         let sessions = self.with_suggestions(sessions);
-        let sessions = self.with_snoozes(sessions, sides, listenings, now);
-        let sessions = self.with_done(sessions);
+        let sessions = self.with_snoozes_with(sessions, sides, listenings, now, &seen);
+        let sessions = self.with_done_with(sessions, &seen);
         let sessions = self.with_limits(sessions, usage, now);
         let sessions = self.with_connections(sessions, now);
         let sessions = self.with_sign_ins(sessions, now);

@@ -676,11 +676,15 @@ impl crate::harness::Reader for Reader {
 
     fn sessions(&self, account: &AccountCfg, look: &Look) -> Vec<Session> {
         let rows = self.chats.get(&account.name).map(|v| v.as_slice()).unwrap_or(&[]);
+        if rows.is_empty() {
+            return Vec::new();
+        }
+        let archived = look.seen.archived_lookup(Harness::Cursor.config(), &account.name);
         rows.iter()
             .filter_map(|c| {
                 let key = Session::key_for(Harness::Cursor, &account.name, &c.id);
                 let mut s = session::cursor_session(account, c, self.held(&c.id), self.prompt_of(c).as_ref(), self.app_running, look.seen.seen_at(&key), look.now)?;
-                s.archived |= look.archived_here(&key, s.last_activity);
+                s.archived |= archived.archived_here(&key, s.last_activity);
                 s.mode = chat_mode(c, self.auto_run.get(&account.name).unwrap_or(&AutoRun::default()));
                 s.model = c.model.as_deref().map(|m| model_name(m, &self.names));
                 Some(s)

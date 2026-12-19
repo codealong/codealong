@@ -1249,6 +1249,10 @@ impl crate::harness::Reader for Reader {
         let polled = self.polled.lock().unwrap_or_else(|e| e.into_inner());
         let live = polled.live.get(&account.name);
         let rows = self.sessions.get(&account.name).map(|v| v.as_slice()).unwrap_or(&[]);
+        if rows.is_empty() {
+            return Vec::new();
+        }
+        let archived = look.seen.archived_lookup(Harness::Opencode.config(), &account.name);
         // A terminal in a folder shows the folder's latest session (rows are newest first).
         let mut latest: HashMap<&str, &str> = HashMap::new();
         for r in rows {
@@ -1261,7 +1265,7 @@ impl crate::harness::Reader for Reader {
                 let terminal = terminal_for(&self.terminals, r, latest_here).map(|t| t.pid);
                 let mut s = session::opencode_session_for(account, r, live, terminal, look.seen.seen_at(&key), look.now, crate::acp::has_turn(&key))?;
                 // Archived in OpenCode, or here until it's active again.
-                s.archived |= look.archived_here(&key, s.last_activity);
+                s.archived |= archived.archived_here(&key, s.last_activity);
                 Some(s)
             })
             .collect()

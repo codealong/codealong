@@ -1382,9 +1382,15 @@ impl Store {
     /// Marks each of `sessions` that moved with the copy it goes on as among them
     /// (`Session::moved_to`), so the windows treat it as the engine does: neither sent to nor
     /// resumed, nor moved again.
+    #[cfg(test)]
     pub fn mark_moves(&self, sessions: &mut [crate::model::Session]) {
         let moves = self.move_index();
         let keys: HashSet<String> = if moves.is_empty() { HashSet::new() } else { sessions.iter().map(|s| s.key.clone()).collect() };
+        Self::mark_moves_with(&moves, &keys, sessions);
+    }
+
+    /// Marks each session's `moved_to` using a prebuilt `MoveIndex` and key set.
+    pub fn mark_moves_with(moves: &MoveIndex, keys: &HashSet<String>, sessions: &mut [crate::model::Session]) {
         for s in sessions.iter_mut() {
             s.moved_to = if moves.is_empty() { None } else { moves.moved_to(&s.key, |k| keys.contains(k)) };
         }

@@ -986,13 +986,17 @@ impl Reader {
 
     fn sessions(&self, account: &AccountCfg, look: &Look) -> Vec<Session> {
         let rows = self.conversations.get(&account.name).map(|v| v.as_slice()).unwrap_or(&[]);
+        if rows.is_empty() {
+            return Vec::new();
+        }
+        let archived = look.seen.archived_lookup(Harness::Antigravity.config(), &account.name);
         rows.iter()
             .filter_map(|c| {
                 let key = Session::key_for(Harness::Antigravity, &account.name, &c.id);
                 let process = self.processes.iter().find(|p| p.conversation.as_deref() == Some(c.id.as_str()));
                 let left = self.background_of(c, look).map(|b| Conversation { background: Some(b), ..c.clone() });
                 let mut s = session::antigravity_session_for(account, left.as_ref().unwrap_or(c), process, self.app_running, look.seen.seen_at(&key), look.now, crate::acp::has_turn(&key))?;
-                s.archived = look.archived_here(&key, s.last_activity);
+                s.archived = archived.archived_here(&key, s.last_activity);
                 Some(s)
             })
             .collect()

@@ -78,7 +78,13 @@ impl Reader {
     /// It shows stopped, dated and worded as the conversation it was moved with, and going on
     /// with it makes the copy again from that conversation under its own ID, so a move holds
     /// from the moment it's noted, whatever becomes of the copy's terminal.
+    #[cfg(test)]
     pub(super) fn closed_copies(&self, a: &AccountCfg, known: &HashSet<&str>, origins: &crate::origins::Store, look: &Look) -> Vec<Session> {
+        let archived = look.seen.archived_lookup(Harness::Claude.config(), &a.name);
+        self.closed_copies_with(a, known, origins, look, &archived)
+    }
+
+    pub(super) fn closed_copies_with(&self, a: &AccountCfg, known: &HashSet<&str>, origins: &crate::origins::Store, look: &Look, archived: &crate::state::ArchivedLookup<'_>) -> Vec<Session> {
         let prefix = format!("{}:{}:", Harness::Claude.config(), a.name);
         let pinned = look.seen.pinned_ids("claude", &a.name);
         let launching = origins.launching_keys();
@@ -95,7 +101,7 @@ impl Reader {
             if s.last_activity < look.since && !pinned.contains(id) {
                 continue;
             }
-            s.archived = look.archived_here(key, s.last_activity);
+            s.archived = archived.archived_here(key, s.last_activity);
             s.resume_command = Some(format!("{} --resume {}", a.command(), fork_args(&crate::util::sh_quote(&from.transcript.0.to_string_lossy()), id, move_name(&s))));
             s.continues = Some(from.id);
             s.origin = Some(SessionOrigin { key: from.key, how: OriginHow::Fork });
@@ -302,6 +308,7 @@ impl crate::harness::Reader for Reader {
                 }
             }
         }
+        let archived = look.seen.archived_lookup(Harness::Claude.config(), &a.name);
         let pinned = look.seen.pinned_ids("claude", &a.name);
         let live: HashSet<&str> = by_id.iter().filter(|(_, (r, _))| r.is_some()).map(|(id, _)| *id).collect();
         let said: HashMap<&str, &TranscriptInfo> = by_id.iter().filter_map(|(id, (_, t))| t.map(|(_, t)| (*id, t))).collect();
@@ -357,7 +364,7 @@ impl crate::harness::Reader for Reader {
                     continue;
                 }
                 // Archived here until it's active again, or archived in the Claude app.
-                s.archived = look.archived_here(&key, s.last_activity) || app_archived.contains(id);
+                s.archived = archived.archived_here(&key, s.last_activity) || app_archived.contains(id);
                 // The app keeps the mode you pick for a session it runs (`permission_mode`).
                 if reg.is_some_and(|r| r.host_session.is_some()) {
                     s.mode = app_modes.get(id).and_then(|m| session_mode(m)).or(s.mode);
@@ -386,7 +393,7 @@ impl crate::harness::Reader for Reader {
                 out.push(s);
             }
         }
-        out.extend(self.closed_copies(a, &by_id.keys().copied().collect(), &crate::origins::current(), look));
+        out.extend(self.closed_copies_with(a, &by_id.keys().copied().collect(), &crate::origins::current(), look, &archived));
         out
     }
 

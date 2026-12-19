@@ -1571,6 +1571,7 @@ impl crate::harness::Reader for Reader {
         // it wouldn't archive one, open elsewhere (`archived_in_codex`), Codealong's archive
         // holds it until it's active again.
         let archived_dir = account.home_path().join("archived_sessions");
+        let archived = look.seen.archived_only_here_lookup(Harness::Codex.config(), &account.name);
         let mine = || self.rollouts.iter().filter_map(|(path, (acct, info))| info.as_ref().filter(|_| acct == &account.name).map(|(th, _)| (path, th)));
         let threads: Vec<(&str, &str, i64, i64, bool)> = mine().map(|(_, th)| (th.id.as_str(), th.cwd.as_str(), th.started_at.unwrap_or(0), th.last_ts, th.cli)).collect();
         let terminals = pair_terminals(&self.terminals, &threads);
@@ -1592,7 +1593,7 @@ impl crate::harness::Reader for Reader {
                 };
                 let mut s = session::codex_session_for(account, th, name, terminals.get(&th.id).copied(), held, self.stopped_by_quit.contains(path), look.seen.seen_at(&key), look.now, asked, crate::acp::has_turn(&key))?;
                 s.tasks = session::codex_tasks(th, held, self.terminals_since(path), look.now);
-                s.archived = path.starts_with(&archived_dir) || look.archived_only_here(&key, s.last_activity);
+                s.archived = path.starts_with(&archived_dir) || archived.archived_only_here(&key, s.last_activity);
                 // What its terminal UI's `/permissions` lists, which Codealong picks from there
                 // (cycle.rs), where that can be told; `cycle::overlay` keeps them where that tab
                 // takes keys.

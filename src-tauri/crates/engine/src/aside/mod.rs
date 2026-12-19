@@ -648,12 +648,13 @@ impl crate::harness::Reader for Reader {
             .flatten()
             .filter(|r| !live_ids.contains(r.row.id.as_str()) && look.now - r.vanished_at < EPHEMERAL_KEEP_MS)
             .map(|r| &r.row);
+        let archived = look.seen.archived_only_here_lookup(Harness::Aside.config(), &account.name);
         live.iter()
             .chain(kept)
             .filter_map(|r| {
                 let key = Session::key_for(Harness::Aside, &account.name, &r.id);
                 let mut s = session::aside_session(account, r, self.daemon_alive, look.seen.seen_at(&key), look.now)?;
-                s.archived |= look.archived_only_here(&key, s.last_activity);
+                s.archived |= archived.archived_only_here(&key, s.last_activity);
                 Some(s)
             })
             .collect()
