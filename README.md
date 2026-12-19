@@ -209,7 +209,14 @@ allowance goes unused. More in
   prompt, notes it keeps between its sessions and the schedules that wake it. You, your schedules
   and other sessions write to it by name; it keeps one session going at a time, compacted as it
   fills and replaced from its notes once its context passes 300k tokens (or on a schedule when you
-  opt in), and can ask you questions with choices.
+  opt in), can ask you questions with choices (including a one-click merge choice for a PR), and
+  can move with its schedules and notes to another of your machines.
+- **Project teams.** Share a project's sessions, PRs, channels, direct messages, threads and
+  assignable team todos with teammates, directly over iroh with no Codealong server in between.
+- **Paging your phone.** Let selected sessions, bots or schedules page your phone through
+  Pushover or Bark (`codealong session page me`) when a build fails or something needs you.
+- **Boundary groups.** Keep commercial-plan sessions' words inside their group: Codealong asks
+  you before a read or a message crosses out.
 - **Ask on the side.** `/side <question>` asks a throwaway copy of a session, which never hears of
   it. Fork a session, or switch its model or effort, without starting over.
 - **[Boards and a canvas](#boards-and-the-canvas)**, dashboards and
@@ -361,7 +368,7 @@ goes without; [the development notes](docs/development.md#windows) say what else
   </picture>
 </p>
 
-Five views of your work, each in a window of its own if you like (⇧⌘N):
+Seven views of your work, each in a window of its own if you like (⇧⌘N):
 
 | View | What it shows |
 | --- | --- |
@@ -369,6 +376,7 @@ Five views of your work, each in a window of its own if you like (⇧⌘N):
 | **PRs** | Every pull request in your repos, with its review, checks and the sessions that worked on it. Tabs for all of them, yours and others', what needs you first in each: Review requested, Ready to merge, Needs work, plus Fixing and Working for PRs an agent is at work on. Group them by project, repo or worktree too. |
 | **Todo** | Work you mean to hand an agent, with notes, screenshots, labels and what each todo waits on, grouped by project, repo or worktree if you like. |
 | **Schedules** | Sessions started, messages sent, bots woken or commands run, at the times you set or when something happens, with every run and how it went. |
+| **Team** | Shared sessions, PRs, channels, direct messages, threads and assignable team todos for a project team, synced directly over iroh (with optional offline history and 1Password identity backup). |
 | **Board** (experimental) | Your work on boards you make, for the whole project or for a release or a fix: as a **Map**, its live sessions in clusters of related work, what needs you marked and a key to the next; as **Kanban**, todos and sessions as cards in To do, In progress, Validating, In review, Ready to merge and Done (or columns of your own), what needs you first in each; as **Canvas**, laid out in space, a frame per repo, a column per worktree, cards you arrange. |
 | **Dashboards** (experimental) | Pages in a project that your agents, schedules and scripts keep up to date with `codealong dashboard`: headline numbers with their history, items by severity or due date, a feed, notes, a board's live sessions, and pages an agent draws itself. |
 
@@ -422,8 +430,9 @@ You can answer from wherever suits you:
 - **Waiting on you** (⌥⌘. from any app) lists every agent that needs you, the PRs waiting on your
   review and yours ready to merge, unassigned todos that are due, and finished turns, oldest first,
   in the order Settings › Queue sets. Answer one and the next slides in: inbox zero, for agents.
-- **Pinned to your desktop.** Keep a session floating over your other windows, or pin a session,
-  worktree, todo or PR there as a small card.
+- **Pinned to your desktop.** Keep a session floating over your other windows, pin a session,
+  worktree, todo or PR there as a small card, or pin a bot as its face with what it asks you
+  popping up over it.
 
 A short sound tells you when an agent starts to need you or finishes its turn, so you hear it from
 another app: not for the session you just answered, and one at most every few seconds. Pick the
@@ -461,8 +470,9 @@ open where they ask.
 ### Pull requests, with their agents
 
 Every pull request in your repos is joined to the worktree and sessions behind it, including the
-agent that opened it, pushed to it or commented on it. Colored pills show its review, checks and
-conflicts, and rows that are your move are marked. Select one for its description, reviews,
+agent that opened it, pushed to it or commented on it. Colored pills show its review, checks,
+conflicts and, in repos that record GitHub Deployments, whether a merged PR is deploying, deployed
+or failed to deploy; rows that are your move are marked. Select one for its description, reviews,
 checks, comments and diffs.
 
 - **Review, approve and merge** without opening GitHub: merge commit, squash or rebase,
@@ -530,8 +540,9 @@ Select a session to read its whole conversation, straight from the agent's own r
 prompts, the replies as formatted text, and every tool call, which opens to show what went in and
 what came out (click a file a tool call read or changed to open it); each finished turn folds into
 one *Worked for …* line, and Settings › Appearance picks how much shows (Folded, Compact, Detailed
-or Zen). Images you sent, images a reply points to on your Mac and files an agent sent you (images,
-videos, audio) show in place, a link to a Markdown file opens in a preview, links to pull requests
+or Zen). Images you sent, images a reply points to on your Mac (or another of your machines) and
+files an agent sent you (images, videos, audio) show in place (right-click an image for Copy
+image), a link to a Markdown file opens in a preview, links to pull requests
 show their status, and ⌘F finds words anywhere in the window, the whole conversation among it.
 
 The box at the bottom replies the way that agent takes a prompt: typed into its terminal tab, sent
@@ -547,10 +558,13 @@ OpenCode's service, or straight to the agent, for a session Codealong runs. Past
   question in a copy;
 - **copy** any code block, or **run** a shell block in the session's own shell under its box, where
   a `cd` carries on to the next block;
-- **rename, label, pin, snooze, quiet, archive** or **mark as done** (which closes its terminal and
-  archives it), or **move** a session to another account or agent (Claude Code to Codex, say, with
-  a brief of the work so far), a Claude Code session to another worktree, or a running session
-  between your terminal, the background and Codealong (**Run in**);
+- **rename, label, pin, snooze, quiet, mark as done** (which closes its terminal and keeps its
+  worktree a few days under Done & Archived), **archive** (which cleans up its worktree right away),
+  **delete** (which removes a Claude Code or Codex session and its conversation for good), or
+  **move** a session to another account or agent (Claude Code to Codex, say, with a brief of the
+  work so far), a Claude Code session to another worktree, or a running session between your
+  terminal, the background and Codealong (**Run in**, queued until a busy session is free or moved
+  at once with Move now);
 - **pop it out** of the main window into a window of its own, to keep it in view as you work.
 
 Out of room mid-task? A session stopped by its usage limit offers to move to an account with room,
@@ -608,11 +622,14 @@ you choose.
 Turn on Settings › Devices on each machine and link them once: on your
 [Tailscale](https://tailscale.com) network both show the same six digits and you say yes; anywhere
 else, you enter a link code. Each machine then shows the others' worktrees and sessions beside its
-own, with a badge saying which machine each one is on. Read any conversation from any machine. Turn
-on remote control at a machine, and your other machines can send its sessions messages, answer their
-approvals and start work there. Machines talk to each other encrypted end to end, through Tailscale
-or [iroh](https://iroh.computer): directly where they can, otherwise through iroh's public relays,
-which pass along packets they can't read. There's no Codealong server in between.
+own, with a badge saying which machine each one is on. Read any conversation from any machine, and
+see combined Analytics across your linked computers. Turn on remote control at a machine, and your
+other machines can send its sessions messages, answer their approvals, open and type into their
+Codealong terminals, run commands there and start work there; opt in under Settings › Devices to
+merge personal todos or share read-only dashboard copies too. Machines talk to each other encrypted
+end to end, through Tailscale or [iroh](https://iroh.computer): directly where they can, otherwise
+through iroh's public relays, which pass along packets they can't read. There's no Codealong server
+in between.
 
 **On your iPhone**, [Codealong for iPhone](https://github.com/codealong/codealong-ios) links with
 your machines the same way and lists every session, most urgent first, to read, and where a machine
@@ -893,6 +910,8 @@ port = 47471                   # the TCP port Codealong listens on there, on thi
 iroh = true                    # reach linked devices anywhere
 remote_control = false         # let linked devices act on sessions here
 in_bar = true                  # their sessions show in the bar, the notch and Waiting on you too, while they're connected
+sync_dashboards = false        # share read-only dashboard copies with linked desktops that also opt in (Settings › Devices)
+sync_todos = false             # merge personal todos across linked desktops that also opt in (Settings › Devices)
 automations = "first"          # what your machines share (a review of a PR, a schedule that runs on one of them) runs on one; "backup" runs when no first choice can or a first choice is strained; "never" never runs them locally while still letting other machines review this one's PRs
 
 [limits]
@@ -913,6 +932,13 @@ keep_done_worktrees = 3        # days the worktree made for a session stays afte
 show_started = false           # a session the quick panel starts in the background or in Codealong comes up in the main window as it starts, rather than only joining the list (the quick panel's agent menu, Settings › General)
 agent_move = "ask"             # an agent moving its own session to another account (`codealong session handoff me`): "ask" asks you in the session first; "move" moves it once its turn ends, still asking when that account skips permission prompts where this one doesn't (Settings › Automation)
 env = {}                       # environment variables for every session Codealong starts or resumes in a terminal, tmux or Claude Code's background service (as its --settings' env there), such as { GOMAXPROCS = "2" }; a project's env goes over them; not for sessions in an app or run by Codealong; not CODEALONG_… (config.toml only)
+
+# [paging]                     # let selected local sessions, bots or schedules page your phone (`codealong session page me`, config.toml only; keys stay in the OS secret store via `codealong config pushover` or `codealong config bark`)
+# enabled = false              # off until turned on
+# provider = "pushover"        # "pushover" (repeats up to 5 minutes until acknowledged) or "bark" (iPhone critical notification)
+# allow = ["bot:nightly", "schedule:s-daily", "claude:atlas:oak"]  # bot slugs, schedule ids, or full session keys allowed to page
+# include_note = false         # share the first line of `--note` (up to 240 chars) with the service; always off for boundary groups
+# session_link = false         # include a `codealong://session/…` link with the page; always off for boundary groups
 
 [routing]                      # Settings › Routing
 auto = ""                      # the routing group Auto uses for new sessions and reviews, where a project's `default` names none; "" picks among accounts of the first harness with room
