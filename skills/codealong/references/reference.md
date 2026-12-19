@@ -3915,12 +3915,15 @@ Commands:
               non-hosted Antigravity session can't be stopped from outside; the error
               says so
   done        Mark a session done, as Mark as done in Codealong does, from inside a
-              session, which may mark only its own and the ones it started. `me`: this
-              session ends once its current turn does (its terminal closes, and the
-              worktree made for it stays a few days, as `[sessions] keep_done_worktrees`
-              says, before Codealong removes it where nothing in it would be lost), and
-              its last reply stays in Your turn for its user to read and mark done, or
-              with --archive is marked seen and archived too; a prompt or message that
+              session, which may mark only its own and the ones it started. `me`: once
+              this turn finishes cleanly (no questions, next steps, errors, or
+              uncommitted/unpushed worktree changes), this session closes, is marked
+              seen, and moves to Done (its worktree kept a few days, as `[sessions]
+              keep_done_worktrees` says, before Codealong removes it where nothing in it
+              would be lost). If there is follow-up work or something doesn't close
+              cleanly, it stays open in Your turn for its user to see. Pass
+              `--keep-unread` to close its terminal while leaving its last reply unread
+              in Your turn for its user to read and mark done. A prompt or message that
               comes to it before then calls that off. A session this one started with
               `codealong start`: it ends now and is marked seen and archived, and
               Codealong's main window says which session did it, with an Undo. Either is
@@ -3941,8 +3944,7 @@ Commands:
               Codealong's main window shows one Undo for the batch. Refuses sessions
               that are working, waiting on their user, have an unread reply, are running
               a background command or Codealong terminal, are listening to a meeting, or
-              have unfinished helpers; use `session done me --archive` for your own
-              session
+              have unfinished helpers; use `session done me` for your own session
   seen        Mark the turn this session is taking seen, from inside it, when its user
               needs to do nothing about it: a loop's tick or a check that found nothing
               new, a watch with nothing to report. Once the turn ends it's idle rather
@@ -4388,19 +4390,21 @@ Options:
 
 ```
 Mark a session done, as Mark as done in Codealong does, from inside a session, which may
-mark only its own and the ones it started. `me`: this session ends once its current turn
-does (its terminal closes, and the worktree made for it stays a few days, as `[sessions]
+mark only its own and the ones it started. `me`: once this turn finishes cleanly (no
+questions, next steps, errors, or uncommitted/unpushed worktree changes), this session
+closes, is marked seen, and moves to Done (its worktree kept a few days, as `[sessions]
 keep_done_worktrees` says, before Codealong removes it where nothing in it would be
-lost), and its last reply stays in Your turn for its user to read and mark done, or with
---archive is marked seen and archived too; a prompt or message that comes to it before
-then calls that off. A session this one started with `codealong start`: it ends now and
-is marked seen and archived, and Codealong's main window says which session did it, with
-an Undo. Either is Done while its worktree is kept, and news on its PR brings it back
-meanwhile; then it's Archived (`session archive` cleans up at once). Where a session is
-archived, its helpers whose work isn't over (at work, or waiting on its user) are made
-its user's own sessions rather than ended. Never a session that's working, waiting on
-its user, or on another machine; any other session is its user's to mark done, in
-Codealong
+lost). If there is follow-up work or something doesn't close cleanly, it stays open in
+Your turn for its user to see. Pass `--keep-unread` to close its terminal while leaving
+its last reply unread in Your turn for its user to read and mark done. A prompt or
+message that comes to it before then calls that off. A session this one started with
+`codealong start`: it ends now and is marked seen and archived, and Codealong's main
+window says which session did it, with an Undo. Either is Done while its worktree is
+kept, and news on its PR brings it back meanwhile; then it's Archived (`session archive`
+cleans up at once). Where a session is archived, its helpers whose work isn't over (at
+work, or waiting on its user) are made its user's own sessions rather than ended. Never
+a session that's working, waiting on its user, or on another machine; any other session
+is its user's to mark done, in Codealong
 
 Usage: codealong session done [OPTIONS] <KEY>
 
@@ -4410,16 +4414,12 @@ Arguments:
           start of its id)
 
 Options:
-      --archive
-          For `me` (a session you started is archived anyway), and only when your user
-          asked you to close this session or mark it done: once this turn ends it's also
-          marked seen and archived, as Mark as done does, so it leaves their lists
-          rather than waiting in Your turn. It stays there anyway if this turn's reply
-          asks them something or ends in an error, or if it doesn't all end (a terminal
-          left open, a worktree kept), which is theirs to see
-
       --json
           JSON output. The default when stdout isn't a terminal
+
+      --keep-unread
+          For `me`: close this session's terminal once this turn ends, while leaving its
+          last reply unread in Your turn for its user to read and mark done
 
       --table
           Tables, even when piped
@@ -4443,8 +4443,8 @@ that may come back). Conversations stay on disk, so --unarchive brings one back 
 removed worktree is made again from its branch when it resumes), and Codealong's main
 window shows one Undo for the batch. Refuses sessions that are working, waiting on their
 user, have an unread reply, are running a background command or Codealong terminal, are
-listening to a meeting, or have unfinished helpers; use `session done me --archive` for
-your own session
+listening to a meeting, or have unfinished helpers; use `session done me` for your own
+session
 
 Usage: codealong session archive [OPTIONS] <KEYS>...
 

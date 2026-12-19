@@ -33,9 +33,10 @@ export const CHORDS: typeof KEYS = { seen: QUEUE_CHORDS.seen[0], done: 'Shift+Cm
 export const SUGGESTION_CHORDS = ['Cmd+1', 'Cmd+2', 'Cmd+3', 'Cmd+4', 'Cmd+5', 'Cmd+6'] as const;
 
 /** A session reply box's chords (SessionReply.tsx, QuestionList.tsx, EditFrom.tsx): ⌘⏎ sends or
- *  answers, ⌃⏎ sends now into a running turn, ⌥⏎ hands a `!` command to the session's shell,
- *  ⌘. stops a running turn, and ⌘⌫ denies a waiting call when nothing is typed. */
-export const REPLY_CHORDS = { send: 'Cmd+Enter', sendNow: 'Ctrl+Enter', queue: 'Alt+Enter', stop: 'Cmd+.', deny: 'Cmd+Backspace' } as const;
+ *  answers, ⌥⌘⏎ sends and marks done once the turn finishes without follow-up, ⌃⏎ sends now into
+ *  a running turn, ⌥⏎ hands a `!` command to the session's shell, ⌘. stops a running turn, and
+ *  ⌘⌫ denies a waiting call when nothing is typed. */
+export const REPLY_CHORDS = { send: 'Cmd+Enter', sendDone: 'Alt+Cmd+Enter', sendNow: 'Ctrl+Enter', queue: 'Alt+Enter', stop: 'Cmd+.', deny: 'Cmd+Backspace' } as const;
 
 /** ⌥⌘0 to ⌥⌘9 switch projects, in the main window and the quick panel alike. */
 export const PROJECT_CHORDS = ['Alt+Cmd+0', 'Alt+Cmd+1', 'Alt+Cmd+2', 'Alt+Cmd+3', 'Alt+Cmd+4', 'Alt+Cmd+5', 'Alt+Cmd+6', 'Alt+Cmd+7', 'Alt+Cmd+8', 'Alt+Cmd+9'] as const;

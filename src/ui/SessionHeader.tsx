@@ -62,7 +62,7 @@ import { ArtifactChip } from './ArtifactBits';
 import { BackgroundChip, BackgroundList } from './BackgroundBits';
 import { BrowserTabChip, tabOverflowLine, tabTarget } from './BrowserTabBits';
 import { DeviceBadge } from './DeviceBadge';
-import { FlagChip, InsightChips } from './InsightBits';
+import { DoneAfterChip, FlagChip, InsightChips } from './InsightBits';
 import { OtherOwnerChips, PeerTalkChips, TodoOwnerTag } from './PeerTalkBits';
 import { LabelPicker } from './LabelPicker';
 import { ModeLabel } from './ModeLabel';
@@ -620,13 +620,14 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   const snoozed = s.snoozedUntil ? ` · snoozed until ${snoozedWords(s, now)}` : '';
   const quiet = s.quiet ? ' · quiet' : '';
   const agentSeen = s.agentSeen ? ' · seen by its agent' : '';
+  const doneAfter = s.doneAfter ? ' · done after turn' : '';
   const raised = s.raised ? ` · moved to the top${raisedBy(s.raised)}` : '';
   // Set aside, it says since when it has waited on its side conversation rather than on you.
   // Where the glyph shows something else (archived, listening), the line says the status too.
   const glyphSays = !archivedShows(s) && !(s.listening && hearingShows(s.status));
   const waitingSinceText = s.waitingHelpers && s.waitingHelpers.since > 0 ? ` · for ${duration(s.waitingHelpers.since, now)}` : '';
   const said = s.aside != null && setAside(s) ? `On the side · ${agoPhrase(s.aside, now)}` : waitingOnHelpers(s) ? `${waitingHelpersWords(s.waitingHelpers!)}${waitingSinceText}` : glyphSays ? since.charAt(0).toUpperCase() + since.slice(1) : `${s.asks ? 'Asks you' : STATUS_WORD[s.status]} · ${since}`;
-  const status = (s.stalledSince ? `Silent since ${agoPhrase(s.stalledSince, now)}` : said) + raised + snoozed + quiet + agentSeen;
+  const status = (s.stalledSince ? `Silent since ${agoPhrase(s.stalledSince, now)}` : said) + raised + snoozed + quiet + agentSeen + doneAfter;
   const naming = !!renaming && !!onRename;
   // A double-click on the name renames it as the window's Rename does (`actions.rename`, there
   // only where its harness keeps names).
@@ -770,6 +771,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
         {!allTabs && browserTabs.length > CHIPS_SHOWN && <MoreChips names={browserTabs.slice(CHIPS_SHOWN).map(tabOverflowLine)} onShow={() => setAllTabs(true)} />}
         <BackgroundChip session={s} now={now} open={tasksShown} onToggle={() => setAllTasks(!tasksShown)} />
         <PreviewChip preview={lane.preview} now={now} onOpen={() => onOpen('l|preview')} />
+        <DoneAfterChip session={s} onCancel={actions?.doneAfter?.run} />
         <InsightChips session={s} />
         <TeamButton session={s.key} project={lane.project} />
         <PeerTalkChips session={s} now={now} onShowSession={onShowSession} onSessionMenu={onSessionMenu} />

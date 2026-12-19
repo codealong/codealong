@@ -828,14 +828,14 @@ pub(super) fn session_raise(c: &mut Client, a: RaiseArgs, json: bool) -> Result<
 
 /// `session done`: asked as the session running the command, which the app holds to what an
 /// agent may mark done (agentdone.rs). The app keeps watch for the turn to end, so it must be up.
-pub(super) fn session_done(c: &mut Client, key: &str, archive: bool, json: bool) -> Result<()> {
+pub(super) fn session_done(c: &mut Client, key: &str, keep_unread: bool, json: bool) -> Result<()> {
     if c.app.is_none() {
         bail!("Marking a session done needs Codealong's server, which couldn't be started here (`codealong server start` says why): it ends the session, and waits for this one's turn to end.");
     }
     let key = resolve_any_session(c, key)?;
     let me = find_me(c)?.0;
     let method = if crate::peerfeed::split_remote(&key).is_some() { api::HELPER_DONE } else { api::SESSION_DONE };
-    let got = c.act(method, &key, params::Done { archive, ..Default::default() }, me)?;
+    let got = c.act(method, &key, params::Done { archive: !keep_unread, keep_unread, ..Default::default() }, me)?;
     let said = got.get("message").and_then(Value::as_str).map(String::from);
     let out = ActOut { session: key, said, copy: None };
     if json {

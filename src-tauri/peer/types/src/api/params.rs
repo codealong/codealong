@@ -76,6 +76,10 @@ pub struct Send {
     pub fyi: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub side: String,
+    /// When true, arms marking the session done once the turn started by this prompt finishes
+    /// without follow-up work (Send and mark done).
+    #[serde(rename = "doneAfter", alias = "done_after", default, skip_serializing_if = "std::ops::Not::not")]
+    pub done_after: bool,
 }
 
 /// `session-steer` and `session-unqueue`: the queued message, by its id in
@@ -254,6 +258,10 @@ pub struct Resume {
     pub key: String,
     pub resume: super::ResumeIn,
     pub prompt: String,
+    /// When true, arms marking the session done once the turn started by this resume prompt
+    /// finishes without follow-up work (Send and mark done).
+    #[serde(rename = "doneAfter", alias = "done_after", default, skip_serializing_if = "std::ops::Not::not")]
+    pub done_after: bool,
 }
 
 /// `session-archive`: archives, or unarchives with `archived` false.
@@ -290,12 +298,26 @@ pub struct Done {
     pub stop: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub archive: bool,
+    /// For `codealong session done me --keep-unread`: closes the session once its turn ends and
+    /// leaves its last reply unread in Your turn instead of marking it seen and Done.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keep_unread: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub clean_up: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub end_helpers: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub keep_helpers: Vec<String>,
+}
+
+/// `session-done-after`: arms or disarms marking a session done once its current turn finishes
+/// without follow-up work.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DoneAfter {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    pub armed: bool,
 }
 
 /// `session-rename`.

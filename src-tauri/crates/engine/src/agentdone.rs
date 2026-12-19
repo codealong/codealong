@@ -21,7 +21,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::From;
 use crate::engine::Handle;
-use crate::model::{Board, OriginHow, Session, Status};
+use crate::model::{Board, DoneAfterKept, Lane, Need, Origin, OriginHow, Session, Status};
+use crate::state::DoneAfterEntry;
 use crate::util::{now_ms, words};
 
 /// What a session asking may mark done.
@@ -64,7 +65,7 @@ pub fn may(board: &Board, by: Option<&str>, s: &Session) -> Result<Whose, String
 /// or orphaning unfinished helpers.
 pub fn may_archive_from_command(board: &Board, by: Option<&str>, s: &Session) -> Result<(), String> {
     if by == Some(s.key.as_str()) {
-        return Err("Use `codealong session done me --archive` to archive this session once its turn ends.".into());
+        return Err("Use `codealong session done me` to mark this session done once its turn ends.".into());
     }
     if s.status == Status::Working {
         return Err(format!("“{}” is still working: archive it once its turn ends.", s.title));
@@ -271,18 +272,251 @@ fn outcome_message(toast: Option<&str>, archived: bool, already: &[ArchivedSessi
     }
 }
 
-/// How long a session's own Mark as done waits for its turn to end before it's dropped.
-const WAIT_MS: i64 = 2 * 60 * 60 * 1000;
+/// How long a session's armed done-after-turn waits for its turn to end before it's dropped.
+const WAIT_MS: i64 = 4 * 60 * 60 * 1000;
+
+/// How long a finished turn armed with `done_after` (`archive: true`) is held out of Your turn
+/// (`Session::reading`) while Jev reads its reply and auto-done runs: short enough that a stalled
+/// worker can never hide a session permanently.
+pub const HOLD_MS: i64 = 25_000;
+
+/// How long a turn that ended waits for Jev's read before falling back to deterministic checks:
+/// a read takes 1–3 seconds, and one that failed never comes.
+const READ_WAIT_MS: i64 = 30_000;
+
+/// What a session armed with `done_after` is due on the current board (`decide_entry`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Decision {
+    /// Still waiting: its turn runs, it waits at a mid-turn prompt/approval/question, it has
+    /// background work or queued messages, its sent prompt hasn't started yet, or Jev's read of
+    /// the finished reply is still in flight.
+    Wait,
+    /// Moved on (newer prompt, expired, already archived, or nothing left to close): disarm
+    /// silently without showing a bounce-back note.
+    Forget,
+    /// Turn finished cleanly without follow-up work: end the session and, with `archive`, mark it
+    /// seen and Done.
+    End { archive: bool },
+    /// Follow-up work was detected: disarm `done_after` and leave the session open in Your turn /
+    /// Needs you with `why` explaining what stayed open.
+    Keep { why: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HelperState {
+    None,
+    Working,
+    Waiting,
+}
+
+fn helper_state(board: &Board, key: &str) -> HelperState {
+    let mut seen = HashSet::from([key.to_string()]);
+    let mut stack = vec![key.to_string()];
+    let mut working = false;
+    while let Some(parent) = stack.pop() {
+        for h in crate::board::helpers_of(&board.lanes, &parent) {
+            if !seen.insert(h.key.clone()) || h.archived {
+                continue;
+            }
+            if h.waits_on_its_user() {
+                return HelperState::Waiting;
+            }
+            if h.status == Status::Working || h.unfinished() {
+                working = true;
+            }
+            stack.push(h.key.clone());
+        }
+    }
+    if working { HelperState::Working } else { HelperState::None }
+}
+
+fn turn_ended_at(s: &Session) -> i64 {
+    s.turn_ended.or(s.status_since).unwrap_or(s.last_activity)
+}
+
+/// Whether `s` moved on to a newer prompt or turn after the one `entry` was armed for.
+fn moved_on_since(s: &Session, entry: &DoneAfterEntry) -> bool {
+    let target_prompt = if entry.for_sent {
+        entry.sent_prompt_at.or_else(|| (s.last_prompt_at > entry.prompt_at).then_some(s.last_prompt_at))
+    } else {
+        Some(entry.prompt_at)
+    };
+    if let Some(p_at) = target_prompt {
+        if s.last_prompt_at > p_at {
+            return true;
+        }
+        if s.input_at.is_some_and(|came| came > entry.at.max(p_at)) {
+            return true;
+        }
+    }
+    if !entry.for_sent || target_prompt.is_some() {
+        if let Some(ended) = s.turn_ended.filter(|&e| e >= entry.at) {
+            if s.status == Status::Working && !s.waits_in_background() && s.status_since.is_some_and(|st| st > ended) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether the turn `entry` watches is still in flight, waiting at a mid-turn prompt (approval,
+/// `AskUserQuestion`, plan, held message), waiting on background work/queued prompts, or hasn't
+/// appeared on the board yet.
+fn still_running(s: &Session, entry: &DoneAfterEntry) -> bool {
+    if s.status == Status::Working
+        || s.waits_at_a_prompt()
+        || s.background.is_some()
+        || s.running.is_some()
+        || !s.agents.is_empty()
+        || s.waiting_helpers.is_some()
+        || !s.queued.is_empty()
+        || s.queued_at.is_some()
+    {
+        return true;
+    }
+    if entry.for_sent && entry.sent_prompt_at.is_none() && s.last_prompt_at <= entry.prompt_at && s.turn_ended.is_none_or(|t| t < entry.at) {
+        return true;
+    }
+    turn_ended_at(s) < entry.at
+}
+
+/// Whether `s` should stay held out of Your turn (`Session::reading`) while Jev reads its
+/// finished reply and auto-done runs. Returns the turn-end timestamp to hold from, or None.
+pub fn holds_while_finishing(s: &Session, entry: &DoneAfterEntry, now: i64) -> Option<i64> {
+    if !entry.archive || s.status != Status::Unread || s.archived || s.cut_short() || moved_on_since(s, entry) || still_running(s, entry) {
+        return None;
+    }
+    let ended = turn_ended_at(s);
+    (now - ended < HOLD_MS).then_some(ended)
+}
+
+fn need_reason(s: &Session) -> String {
+    match s.need() {
+        Some(Need::Reply) => "Its last reply asked you something",
+        Some(Need::Stuck) => "It looks stuck",
+        Some(Need::Input) => "A command is waiting for input",
+        Some(Need::Start) => "A session it started is waiting on you",
+        _ => "It is waiting on you",
+    }
+    .into()
+}
+
+fn unsaved_worktree(lane: Option<&Lane>) -> bool {
+    let Some(lane) = lane else { return false };
+    if matches!(lane.origin, Origin::Main | Origin::Folder) || lane.chats {
+        return false;
+    }
+    let own_count = lane.sessions.iter().filter(|x| x.visitor.is_none() && !x.archived && !x.earlier && !x.unattended()).count();
+    own_count == 1 && lane.git.as_ref().is_some_and(|g| g.dirty > 0 || g.unpushed.unwrap_or(0) > 0)
+}
+
+/// Follow-up work that should keep an armed session open instead of auto-marking it Done:
+/// mirrors `board/standing.rs` (`standing_of`), except open PRs are allowed because pushing to an
+/// open PR is a common final task and `Done` already wakes on PR news.
+pub fn follow_up_reason(lane: Option<&Lane>, s: &Session) -> Option<String> {
+    if s.cut_short() {
+        return Some("Its turn was cut short".into());
+    }
+    if crate::board::reply_asks(s) {
+        return Some("Its last reply asked you something".into());
+    }
+    let read = s.insight.as_ref();
+    match read.and_then(|i| i.ending.as_deref()) {
+        Some("handoff") => return Some("Its reply left you a next step".into()),
+        Some("waiting") => return Some("Its reply says it is still waiting on something".into()),
+        Some("question" | "blocked") => return Some("Its last reply asked you something".into()),
+        Some("report" | "offer") | None => {}
+        Some(_) => return Some("Its reply left follow-up work".into()),
+    }
+    if read.is_some_and(|i| i.waits_until.is_some()) {
+        return Some("Its reply says the work waits for a later time".into());
+    }
+    let landing = read.and_then(|i| i.landing.as_deref()).or_else(|| crate::insights::landing_said(s));
+    match landing {
+        Some("blocked") => return Some("Its reply says it is blocked".into()),
+        Some("uncommitted") => return Some("Its reply says its changes aren’t committed".into()),
+        Some("committed") => return Some("Its reply says its changes aren’t pushed".into()),
+        _ => {}
+    }
+    if read.and_then(|i| i.finished).is_some_and(|p| p < crate::board::NOT_FINISHED) {
+        return Some("Its reply read as not finished".into());
+    }
+    if unsaved_worktree(lane) {
+        return Some("Its worktree has uncommitted or unpushed changes".into());
+    }
+    None
+}
+
+/// Evaluates a persisted `done_after` entry for session `s` (in `lane`, when on the live board)
+/// at `now`, with `expects_jev` saying whether a decision model is expected to read this session.
+pub fn decide_entry(board: &Board, lane: Option<&Lane>, s: &Session, entry: &DoneAfterEntry, now: i64, expects_jev: bool) -> Decision {
+    if now - entry.at > WAIT_MS || (s.archived && (!s.live || entry.archive)) || (!s.live && !entry.archive) || moved_on_since(s, entry) {
+        return Decision::Forget;
+    }
+    if still_running(s, entry) {
+        return Decision::Wait;
+    }
+    match s.status {
+        Status::Needs => {
+            return if entry.archive { Decision::Keep { why: need_reason(s) } } else { Decision::Forget };
+        }
+        Status::Error => {
+            let why = if s.cut_short() { "Its turn was cut short" } else { "It stopped on an error" };
+            return if entry.archive { Decision::Keep { why: why.into() } } else { Decision::Forget };
+        }
+        Status::Unread | Status::Idle | Status::Stopped => {}
+        Status::Working => return Decision::Wait,
+    }
+    if !entry.archive {
+        return if s.live { Decision::End { archive: false } } else { Decision::Forget };
+    }
+    match helper_state(board, &s.key) {
+        HelperState::Working => return Decision::Wait,
+        HelperState::Waiting => return Decision::Keep { why: "A helper it started is waiting on you".into() },
+        HelperState::None => {}
+    }
+    let read = s.insight.as_ref().is_some_and(|i| i.asks_you.is_some());
+    let ended = turn_ended_at(s);
+    if expects_jev && !read && now - ended < READ_WAIT_MS && crate::insights::ask(s, now).is_some() {
+        return Decision::Wait;
+    }
+    if let Some(why) = follow_up_reason(lane, s) {
+        return Decision::Keep { why };
+    }
+    Decision::End { archive: true }
+}
+
+/// Sessions whose `end_after_turn` is currently running on a background thread, so two boards
+/// published back-to-back never end the same session twice.
+fn underway() -> &'static Mutex<HashSet<String>> {
+    static UNDERWAY: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    UNDERWAY.get_or_init(Default::default)
+}
+
+struct Claim(String);
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        if let Ok(mut u) = underway().lock() {
+            u.remove(&self.0);
+        }
+    }
+}
+
+fn claim(key: &str) -> Option<Claim> {
+    underway().lock().ok()?.insert(key.to_string()).then(|| Claim(key.to_string()))
+}
 
 /// A session to end once its turn ends: when it asked, and whether its user asked it to close,
-/// so it's archived too (`--archive`).
+/// so it's archived too (`--archive`). Kept for unit tests and `Waiting` poisoning isolation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Asked {
     at: i64,
     archive: bool,
 }
 
-/// Sessions that asked to be ended once their turn ends.
+/// Legacy in-memory waiting set (kept alongside persisted `SeenState::done_after` for unit tests
+/// and `serve.rs` supervisor poisoning checks).
 #[derive(Debug, Default)]
 pub struct Waiting {
     asked: HashMap<String, Asked>,
@@ -298,72 +532,36 @@ pub struct Due {
 
 impl Waiting {
     /// `key` asked at `at` (ms) to be ended once its turn ends, and archived with `archive`.
+    #[cfg(test)]
     pub fn ask(&mut self, key: &str, at: i64, archive: bool) {
         self.asked.insert(key.to_string(), Asked { at, archive });
     }
 
-    /// The sessions whose turn has ended since they asked, to end now, as `board` shows them at
-    /// `now`, `jev` saying whether a decision model reads sessions (`[decisions] sessions`). A turn ends when the
-    /// session stops working, and not at a call it waits on you to allow, which is still the turn.
-    /// One whose turn ended asking you something, or with an error, is left as it is, unarchived,
-    /// and so is one that's gone or waited too long, or isn't running and has nothing to archive.
-    /// One to archive that has stopped running is archived all the same: a Codex app thread runs
-    /// only while it takes a turn. One that moved on since it asked (a prompt, another session's
-    /// message, a turn started after the one it asked in), as `session seen` goes by
-    /// (`board::agent_seen_spent`), is forgotten: the ask was about a turn that's over. The board
-    /// can lag a turn that just started: a status from before the ask isn't the turn's end.
     #[cfg(test)]
     pub fn due(&mut self, board: &Board, now: i64, jev: bool) -> Vec<Due> {
         self.due_with(board, &crate::archived::ArchivedIndex::default(), now, jev)
     }
 
-    /// Like `due`, also resolving archived sessions extracted off `board` into `archived`.
+    /// Evaluates in-memory `Waiting` entries using `decide_entry` so legacy tests and persisted
+    /// state follow identical rules.
     pub fn due_with(&mut self, board: &Board, archived: &crate::archived::ArchivedIndex, now: i64, jev: bool) -> Vec<Due> {
         let mut out = Vec::new();
         self.asked.retain(|key, &mut Asked { at, archive }| {
-            let Some((_, s)) = board.session(key).or_else(|| archived.get(key)) else { return false };
-            if (!s.live && !archive) || now - at > WAIT_MS || crate::board::agent_seen_spent(s, at) {
-                return false;
+            let found = board.session(key).map(|(l, s)| (Some(l), s)).or_else(|| archived.get(key).map(|(_, s)| (None, s)));
+            let Some((lane, s)) = found else { return false };
+            let entry = DoneAfterEntry { at, archive, by_user: false, for_sent: false, prompt_at: at, sent_prompt_at: None };
+            match decide_entry(board, lane, s, &entry, now, jev) {
+                Decision::Wait => true,
+                Decision::Forget | Decision::Keep { .. } => false,
+                Decision::End { archive } => {
+                    out.push(Due { key: key.clone(), archive });
+                    false
+                }
             }
-            if crate::automate::in_turn(s) || s.status_since.unwrap_or(s.last_activity) < at {
-                return true;
-            }
-            if !matches!(s.status, Status::Unread | Status::Idle | Status::Stopped) {
-                return false;
-            }
-            let archive = match archive.then(|| may_archive(s, jev, now)) {
-                Some(None) => return true,
-                may => may.flatten().unwrap_or(false),
-            };
-            if s.live || archive {
-                out.push(Due { key: key.clone(), archive });
-            }
-            false
         });
         out.sort_by(|a, b| a.key.cmp(&b.key));
         out
     }
-}
-
-/// How long a turn that ended waits for Jev's read of whether its reply asks its user something
-/// before it's archived or not by its question mark alone: a read takes seconds, and one that
-/// failed never comes.
-const READ_WAIT_MS: i64 = 2 * 60 * 1000;
-
-/// Whether a session whose user asked it to close may be archived now that its turn has ended:
-/// not when its harness cut the turn short (`Session::cut_short`), whose reply is an error, nor
-/// when its reply may ask its user something (`board::reply_asks`). None while
-/// Jev's read of that is still to come, `jev` saying whether Jev reads sessions.
-fn may_archive(s: &Session, jev: bool, now: i64) -> Option<bool> {
-    if s.cut_short() {
-        return Some(false);
-    }
-    let read = s.insight.as_ref().is_some_and(|i| i.asks_you.is_some());
-    let ended = s.status_since.unwrap_or(s.last_activity);
-    if jev && !read && now - ended < READ_WAIT_MS && crate::insights::ask(s, now).is_some() {
-        return None;
-    }
-    Some(!crate::board::reply_asks(s))
 }
 
 fn waiting() -> &'static Mutex<Waiting> {
@@ -371,41 +569,57 @@ fn waiting() -> &'static Mutex<Waiting> {
     WAITING.get_or_init(Default::default)
 }
 
-/// Holds `key` to be ended once its turn ends, and archived with `archive` (actions.rs `done`).
-pub fn wait_for_turn(key: &str, archive: bool) {
-    if let Ok(mut w) = waiting().lock() {
-        w.ask(key, now_ms(), archive);
-    }
-}
-
 const POISONED_MSG: &str = "The agentdone automation stopped after an internal error (its state was left inconsistent). Quitting Codealong and its server starts it afresh.";
 
-/// The sessions to end now, as `board` + `archived` show them at `now`.
+fn expects_jev_for(board: &Board, lane: Option<&Lane>, s: &Session) -> bool {
+    let Ok(cfg) = crate::config::current() else { return false };
+    if !cfg.decisions.sessions {
+        return false;
+    }
+    lane.is_some_and(|l| crate::decisions::of_session(&cfg, &board.lanes, l, s).is_some())
+}
+
+/// The sessions to end now from the legacy `Waiting` map, as `board` + `archived` show them at `now`.
 fn due_on(waiting: &Mutex<Waiting>, board: &Board, archived: &crate::archived::ArchivedIndex, now: i64) -> Result<Vec<Due>, String> {
     let mut w = waiting.lock().map_err(|_| POISONED_MSG.to_string())?;
     if w.asked.is_empty() {
         return Ok(Vec::new());
     }
-    // Without settings that read, a reply is taken to ask something by its question mark alone.
     let jev = crate::config::current().is_ok_and(|c| c.decisions.sessions);
     Ok(w.due_with(board, archived, now, jev))
 }
 
+fn spawn_end(engine: &Handle, key: String, archive: bool, guard: Claim) {
+    let engine = engine.clone();
+    let label = key.clone();
+    crate::throttle::background(
+        "codealong-agentdone-end",
+        move || {
+            let _guard = guard;
+            match crate::actions::end_after_turn(&engine, &key, archive) {
+                Ok(said) => eprintln!("Ended {key} once its turn did: {said}"),
+                Err(e) => eprintln!("Couldn't end {key} once its turn did: {e}"),
+            }
+        },
+        move |went| {
+            if went.is_none() {
+                eprintln!("Couldn't end {label} once its turn did: worker stopped unexpectedly");
+            }
+        },
+    );
+}
+
 /// Ends the sessions due now, as `board` shows them at `now`: from each board the engine
 /// publishes (serve.rs), and on `spawn`'s clock. Each on a thread of its own: closing a terminal
-/// takes a moment. Taken off the queue as they're found, so the two never end one twice.
-/// Returns `Err` if the waiting mutex is poisoned so `automate::Supervisor` keeps the outage
-/// visible instead of clearing it.
+/// takes a moment. Taken off the queue (or claimed in `underway`) so two boards never end one
+/// twice. Returns `Err` if the waiting mutex is poisoned so `automate::Supervisor` keeps the
+/// outage visible instead of clearing it.
 pub fn end_due(engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
     end_due_on(waiting(), engine, board, now)
 }
 
 pub(crate) fn end_due_on(waiting: &Mutex<Waiting>, engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
     let (snap_board, snap_archived) = engine.try_snapshot().map_err(|e| e.to_string())?;
-    // Always evaluate against one consistent `(board, archived)` revision pair: if `engine` has
-    // published `board`'s revision or a newer one, use that atomic snapshot rather than pairing
-    // an older `board` with a newer `snap_archived` (which would drop a session that unarchived
-    // between the two revisions).
     if snap_board.rev > 0 && snap_board.rev >= board.rev {
         return end_due_with(waiting, engine, &snap_board, &snap_archived, now.max(snap_board.generated_at));
     }
@@ -416,48 +630,69 @@ pub(crate) fn end_due_on(waiting: &Mutex<Waiting>, engine: &Handle, board: &Boar
 
 pub(crate) fn end_due_with(waiting: &Mutex<Waiting>, engine: &Handle, board: &Board, archived: &crate::archived::ArchivedIndex, now: i64) -> Result<(), String> {
     for Due { key, archive } in due_on(waiting, board, archived, now)? {
-        let engine = engine.clone();
-        let label = key.clone();
-        crate::throttle::background(
-            "codealong-agentdone-end",
-            move || match crate::actions::end_after_turn(&engine, &key, archive) {
-                Ok(said) => eprintln!("Ended {key} once its turn did, as it asked: {said}"),
-                Err(e) => eprintln!("Couldn't end {key} once its turn did: {e}"),
-            },
-            move |went| {
-                if went.is_none() {
-                    eprintln!("Couldn't end {label} once its turn did: worker stopped unexpectedly");
+        if let Some(guard) = claim(&key) {
+            spawn_end(engine, key, archive, guard);
+        }
+    }
+    let entries = engine.done_after_entries();
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let mut keys: Vec<String> = entries.keys().cloned().collect();
+    keys.sort();
+    for key in keys {
+        let Some(entry) = entries.get(&key) else { continue };
+        let found = board.session(&key).map(|(l, s)| (Some(l), s)).or_else(|| archived.get(&key).map(|(_, s)| (None, s)));
+        let Some((lane, s)) = found else {
+            engine.set_done_after(&key, None);
+            continue;
+        };
+        let expects_jev = expects_jev_for(board, lane, s);
+        match decide_entry(board, lane, s, entry, now, expects_jev) {
+            Decision::Wait => {}
+            Decision::Forget => {
+                engine.set_done_after(&key, None);
+            }
+            Decision::Keep { why } => {
+                engine.set_done_after_kept(&key, Some(DoneAfterKept { at: now, why }));
+            }
+            Decision::End { archive } => {
+                if let Some(guard) = claim(&key) {
+                    spawn_end(engine, key, archive, guard);
                 }
-            },
-        );
+            }
+        }
     }
     Ok(())
 }
 
 /// How often the clock looks while a session waits to be ended.
-const LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
+const LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Looks at the sessions waiting to be ended on a clock of its own, beside the boards the engine
-/// publishes: a turn waiting on Jev's read of its reply goes by its question mark once the read
-/// is overdue (`READ_WAIT_MS`), and a read that failed changes nothing on the board, which isn't
-/// published again until something does.
+/// publishes: a turn waiting on Jev's read falls back to deterministic checks once the read is
+/// overdue (`READ_WAIT_MS`), and a read that failed changes nothing on the board until something
+/// else does.
 pub fn spawn(engine: Handle) {
     let started = std::thread::Builder::new().name("codealong-agentdone".into()).spawn(move || loop {
         std::thread::sleep(LOOK_EVERY);
-        match waiting().lock() {
-            Ok(w) if w.asked.is_empty() => continue,
-            Ok(w) => {
-                drop(w);
-                match engine.try_snapshot() {
-                    Ok((board, archived)) => {
-                        if let Err(why) = end_due_with(waiting(), &engine, &board, &archived, now_ms()) {
-                            engine.automation_fault("agentdone", Some(why));
-                        }
-                    }
-                    Err(e) => engine.automation_fault("agentdone", Some(e.to_string())),
+        let has_legacy = match waiting().lock() {
+            Ok(w) => !w.asked.is_empty(),
+            Err(_) => {
+                engine.automation_fault("agentdone", Some(POISONED_MSG.to_string()));
+                continue;
+            }
+        };
+        if !has_legacy && engine.done_after_entries().is_empty() {
+            continue;
+        }
+        match engine.try_snapshot() {
+            Ok((board, archived)) => {
+                if let Err(why) = end_due_with(waiting(), &engine, &board, &archived, now_ms()) {
+                    engine.automation_fault("agentdone", Some(why));
                 }
             }
-            Err(_) => engine.automation_fault("agentdone", Some(POISONED_MSG.to_string())),
+            Err(e) => engine.automation_fault("agentdone", Some(e.to_string())),
         }
     });
     if let Err(e) = started {
@@ -591,8 +826,8 @@ mod tests {
             assert!(w.due(&ended_with(status, done, |s| s.asks = asks), NOW, false).is_empty(), "{status:?}");
             assert!(w.due(&ended_with(Status::Unread, done, |_| {}), NOW, false).is_empty(), "{status:?} is forgotten");
         }
-        // A reply that may ask something, or a turn its harness cut short, is ended and left
-        // for its user to see.
+        // A reply that may ask something, or a turn its harness cut short, stays open (neither
+        // ended nor archived) so its user can follow up without reopening the terminal.
         let cut_short: [(&str, &str, fn(&mut Session)); 4] = [
             ("asks", "Want me to remove the worktree too?", |_| {}),
             ("asks in Markdown, with more after", "**Should I keep the worktree?** It has no changes.", |_| {}),
@@ -601,7 +836,7 @@ mod tests {
         ];
         for (what, reply, change) in cut_short {
             w.ask("me", asked, true);
-            assert_eq!(w.due(&ended_with(Status::Unread, reply, change), NOW, false), due("me", false), "{what}");
+            assert!(w.due(&ended_with(Status::Unread, reply, change), NOW, false).is_empty(), "{what}");
         }
     }
 
@@ -615,6 +850,7 @@ mod tests {
             ("a prompt", |s| s.last_prompt_at = NOW - 5_000),
             ("another session's message", |s| s.input_at = Some(NOW - 5_000)),
             ("a turn after the one it asked in", |s| {
+                s.turn_ended = Some(NOW - 10_000);
                 s.status = Status::Working;
                 s.status_since = Some(NOW - 5_000);
             }),
@@ -643,7 +879,7 @@ mod tests {
         assert_eq!(w.due(&ended_with(Status::Unread, reply, read(0.05)), NOW, true), due("me", true));
         // Jev's read wins over the question mark both ways, at Close idle sessions' bar.
         w.ask("me", asked, true);
-        assert_eq!(w.due(&ended_with(Status::Unread, reply, read(0.4)), NOW, true), due("me", false));
+        assert!(w.due(&ended_with(Status::Unread, reply, read(0.4)), NOW, true).is_empty());
         w.ask("me", asked, true);
         assert_eq!(w.due(&ended_with(Status::Unread, "Done. Anything else?", read(0.1)), NOW, true), due("me", true));
         // A read that never comes: the question mark decides once the wait is over.
@@ -654,6 +890,119 @@ mod tests {
         w.ask("me", asked, true);
         let helps = |s: &mut Session| s.helper = Some(crate::model::Helper { parent: Some("other".into()), ..Default::default() });
         assert_eq!(w.due(&ended_with(Status::Unread, reply, helps), NOW, true), due("me", true));
+    }
+
+    #[test]
+    fn decide_entry_catches_follow_up_signals_and_allows_clean_endings() {
+        let asked = NOW - 30_000;
+        let entry = DoneAfterEntry { at: asked, archive: true, by_user: true, for_sent: false, prompt_at: asked - 60_000, sent_prompt_at: None };
+        let clean = |ending: Option<&str>, landing: Option<&str>, finished: Option<f64>| {
+            let mut s = session("me", Status::Unread);
+            s.status_since = Some(NOW - 10_000);
+            s.turn_ended = Some(NOW - 10_000);
+            s.last_activity = NOW - 10_000;
+            s.last_prompt_at = asked - 60_000;
+            s.reply_tail = Some("Merged #1905 and cleaned up.".into());
+            s.insight = Some(crate::model::SessionInsight {
+                asks_you: Some(0.02),
+                ending: ending.map(String::from),
+                landing: landing.map(String::from),
+                finished,
+                ..Default::default()
+            });
+            s
+        };
+        let eval = |s: Session, origin: Origin, dirty: u32, unpushed: Option<u32>| {
+            let mut lane = crate::fixtures::lane("/work/wt", vec![s.clone()]);
+            lane.origin = origin;
+            lane.git = Some(crate::model::GitInfo { dirty, unpushed, ..Default::default() });
+            let b = Board { lanes: vec![lane.clone()], ..Board::default() };
+            decide_entry(&b, Some(&lane), &s, &entry, NOW, true)
+        };
+
+        // Report and offer with finished >= 0.5 mark done (pushed to an open PR too).
+        assert_eq!(eval(clean(Some("report"), Some("landed"), Some(0.95)), Origin::ClaudeApp, 0, Some(0)), Decision::End { archive: true });
+        assert_eq!(eval(clean(Some("offer"), Some("pushed"), Some(0.85)), Origin::ClaudeApp, 0, Some(0)), Decision::End { archive: true });
+
+        // Handoff, waiting, waits_until, not-landed, not-finished, and unsaved isolated worktree all bounce back.
+        assert!(matches!(eval(clean(Some("handoff"), Some("landed"), Some(0.9)), Origin::ClaudeApp, 0, Some(0)), Decision::Keep { why } if why.contains("next step")));
+        assert!(matches!(eval(clean(Some("waiting"), None, Some(0.9)), Origin::ClaudeApp, 0, Some(0)), Decision::Keep { why } if why.contains("still waiting")));
+        let mut deferred = clean(Some("report"), None, Some(0.9));
+        deferred.insight.as_mut().unwrap().waits_until = Some(NOW + 86_400_000);
+        assert!(matches!(eval(deferred, Origin::ClaudeApp, 0, Some(0)), Decision::Keep { why } if why.contains("later time")));
+        assert!(matches!(eval(clean(Some("report"), Some("uncommitted"), Some(0.9)), Origin::ClaudeApp, 0, Some(0)), Decision::Keep { why } if why.contains("committed")));
+        assert!(matches!(eval(clean(Some("report"), Some("committed"), Some(0.9)), Origin::ClaudeApp, 0, Some(0)), Decision::Keep { why } if why.contains("pushed")));
+        assert!(matches!(eval(clean(Some("report"), Some("blocked"), Some(0.9)), Origin::ClaudeApp, 0, Some(0)), Decision::Keep { why } if why.contains("blocked")));
+        assert!(matches!(eval(clean(Some("report"), Some("landed"), Some(0.3)), Origin::ClaudeApp, 0, Some(0)), Decision::Keep { why } if why.contains("not finished")));
+        // Isolated worktree with dirty/unpushed changes bounces; main checkout does not.
+        assert!(matches!(eval(clean(Some("report"), Some("landed"), Some(0.95)), Origin::ClaudeApp, 2, Some(0)), Decision::Keep { why } if why.contains("worktree")));
+        assert!(matches!(eval(clean(Some("report"), Some("landed"), Some(0.95)), Origin::ClaudeApp, 0, Some(1)), Decision::Keep { why } if why.contains("worktree")));
+        assert_eq!(eval(clean(Some("report"), Some("landed"), Some(0.95)), Origin::Main, 3, Some(2)), Decision::End { archive: true });
+
+        // Mid-turn tool approval / AskUserQuestion stays armed and waits; post-turn Reply or Stuck
+        // bounces back; resuming on the first turn (turn_ended == None) does NOT falsely mark as moved-on.
+        let mut approval = session("me", Status::Needs);
+        approval.excerpt = Some("Allow Bash".into());
+        approval.last_prompt_at = asked - 60_000;
+        approval.status_since = Some(NOW - 5_000);
+        assert_eq!(eval(approval, Origin::ClaudeApp, 0, Some(0)), Decision::Wait);
+        let mut question = session("me", Status::Needs);
+        question.excerpt = Some(format!("{}Which branch?", crate::model::ASKS_YOU));
+        question.last_prompt_at = asked - 60_000;
+        question.status_since = Some(NOW - 5_000);
+        assert_eq!(eval(question, Origin::ClaudeApp, 0, Some(0)), Decision::Wait);
+        let mut reply_asks = session("me", Status::Needs);
+        reply_asks.asks = true;
+        reply_asks.last_prompt_at = asked - 60_000;
+        reply_asks.status_since = Some(NOW - 5_000);
+        assert!(matches!(eval(reply_asks, Origin::ClaudeApp, 0, Some(0)), Decision::Keep { why } if why.contains("asked you")));
+        let mut stuck = session("me", Status::Needs);
+        stuck.stalled_since = Some(NOW - 120_000);
+        stuck.last_prompt_at = asked - 60_000;
+        stuck.status_since = Some(NOW - 5_000);
+        assert!(matches!(eval(stuck, Origin::ClaudeApp, 0, Some(0)), Decision::Keep { why } if why.contains("stuck")));
+        let mut resumed_first_turn = session("me", Status::Working);
+        resumed_first_turn.last_prompt_at = asked - 60_000;
+        resumed_first_turn.turn_ended = None;
+        resumed_first_turn.status_since = Some(NOW - 2_000);
+        assert_eq!(eval(resumed_first_turn, Origin::ClaudeApp, 0, Some(0)), Decision::Wait);
+    }
+
+    #[test]
+    fn for_sent_waits_for_the_sent_prompt_and_holds_while_finishing() {
+        let prompt_before = NOW - 120_000;
+        let armed_at = NOW - 30_000;
+        let mut entry = DoneAfterEntry { at: armed_at, archive: true, by_user: true, for_sent: true, prompt_at: prompt_before, sent_prompt_at: None };
+
+        // Before the sent prompt reaches the harness, the old Unread turn must neither end nor hold.
+        let mut old = session("me", Status::Unread);
+        old.last_prompt_at = prompt_before;
+        old.status_since = Some(NOW - 90_000);
+        old.turn_ended = Some(NOW - 90_000);
+        old.last_activity = NOW - 90_000;
+        let b_old = board(vec![old.clone()]);
+        assert_eq!(decide_entry(&b_old, b_old.lanes.first(), &old, &entry, NOW, false), Decision::Wait);
+        assert_eq!(holds_while_finishing(&old, &entry, NOW), None);
+
+        // Once the sent prompt lands and finishes, it holds out of Your turn within HOLD_MS and ends cleanly.
+        let sent_at = NOW - 25_000;
+        entry.sent_prompt_at = Some(sent_at);
+        let mut finished = session("me", Status::Unread);
+        finished.last_prompt_at = sent_at;
+        finished.status_since = Some(NOW - 2_000);
+        finished.turn_ended = Some(NOW - 2_000);
+        finished.last_activity = NOW - 2_000;
+        finished.reply_tail = Some("Merged and cleaned up.".into());
+        let b_done = board(vec![finished.clone()]);
+        assert_eq!(holds_while_finishing(&finished, &entry, NOW), Some(NOW - 2_000));
+        assert_eq!(holds_while_finishing(&finished, &entry, NOW + HOLD_MS), None);
+        assert_eq!(decide_entry(&b_done, b_done.lanes.first(), &finished, &entry, NOW, false), Decision::End { archive: true });
+
+        // If the user sends another prompt after that in the terminal, it forgets silently.
+        let mut newer = finished;
+        newer.last_prompt_at = NOW - 1_000;
+        let b_newer = board(vec![newer.clone()]);
+        assert_eq!(decide_entry(&b_newer, b_newer.lanes.first(), &newer, &entry, NOW, false), Decision::Forget);
     }
 
     #[test]
@@ -773,7 +1122,7 @@ mod tests {
         assert!(may_archive_from_command(&b, Some("me"), &session("busy-runner", Status::Idle)).unwrap_err().contains("running terminal"));
         assert_eq!(may_archive_from_command(&b, Some("me"), &parent_done), Ok(()));
 
-        assert!(may_archive_from_command(&b, Some("me"), &me).unwrap_err().contains("session done me --archive"));
+        assert!(may_archive_from_command(&b, Some("me"), &me).unwrap_err().contains("session done me"));
         assert!(may_archive_from_command(&b, Some("me"), &working).unwrap_err().contains("still working"));
         assert!(may_archive_from_command(&b, Some("me"), &needs).unwrap_err().contains("waiting on its user"));
         assert!(may_archive_from_command(&b, Some("me"), &errored).unwrap_err().contains("waiting on its user"));

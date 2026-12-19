@@ -33,6 +33,7 @@
 .ca-chip.ca-snoozechip,
 .ca-chip.ca-quietchip,
 .ca-chip.ca-agentseenchip,
+.ca-chip.ca-doneafterchip,
 .ca-chip.ca-suggestedchip,
 .ca-chip.ca-helperchip,
 .ca-chip.ca-helperschip,
@@ -43,6 +44,22 @@
   padding: 0 7px 0 6px;
   font: var(--type-caption-heading);
   color: var(--ink-3);
+}
+.ca-chip.ca-doneafterchip {
+  background: var(--pr-open-tint);
+  color: var(--pr-open);
+}
+.ca-chip.ca-doneafterchip.is-cancel {
+  border: 0;
+  cursor: pointer;
+}
+.ca-chip.ca-doneafterchip.is-cancel:hover {
+  filter: brightness(0.95);
+}
+.ca-chip.ca-doneafterkept {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* Quiet and Suggested say themselves by their icon, and the rest under the pointer. */
 .ca-chip.ca-quietchip,

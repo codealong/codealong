@@ -303,6 +303,18 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub done: Option<DoneKept>,
+    /// Armed to mark this session done once its current turn finishes without follow-up work
+    /// (engine agentdone.rs). Shown as a chip while armed; cleared once marked done, cancelled, or
+    /// left open for follow-up (`done_after_kept`). None from Macs before 2026-12-19.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub done_after: Option<DoneAfter>,
+    /// Why a session armed with `done_after` stayed open instead of being marked done (engine
+    /// agentdone.rs): kept until you see it, send it a prompt, arm `done_after` again, or archive
+    /// it. None from Macs before 2026-12-19.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub done_after_kept: Option<DoneAfterKept>,
     /// A background job has no terminal tab; this opens it in a new one (`claude attach <job>`).
     pub attach_command: Option<String>,
     /// While it runs, the id its harness's app reaches it by as it goes on where it is: a Claude
@@ -1009,6 +1021,8 @@ impl Session {
             synthetic_copy: false,
             archived: false,
             done: None,
+            done_after: None,
+            done_after_kept: None,
             attach_command: None,
             remote_control: None,
             terminal: None,
@@ -1610,6 +1624,40 @@ pub struct DoneKept {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub held: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Armed to mark a session done once its current turn finishes without follow-up work
+/// (`Session::done_after`, engine agentdone.rs).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DoneAfter {
+    /// When it was armed (ms since epoch).
+    pub at: i64,
+    /// True to mark seen and Done once the turn finishes cleanly; false to close its terminal
+    /// only and leave its reply in Your turn (`codealong session done me --keep-unread`).
+    #[serde(default = "default_true")]
+    pub archive: bool,
+    /// True when armed by the user from Codealong; false when the session's own agent ran
+    /// `codealong session done me`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_user: bool,
+}
+
+/// Why a session armed with `done_after` stayed open instead of being marked done
+/// (`Session::done_after_kept`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DoneAfterKept {
+    /// When it was kept open (ms since epoch).
+    pub at: i64,
+    /// Short sentence explaining the follow-up signal ("Its reply left you a next step").
+    pub why: String,
 }
 
 /// That a session's work is done with nothing left for you, and why (`Session::finished`).

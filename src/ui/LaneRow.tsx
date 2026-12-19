@@ -23,7 +23,7 @@ import type { SaidLine } from '../quick';
 import type { AgentSeen, BotItem, GitInfo, Label, Lane, Pr, Raised, Session, SideGlance, Starting, Suggestions, Todo } from '../types';
 import { Chip, cx, Drift, HarnessChip, Icon, MoreChip, PrChip, Rich, Row, SaidText, STATUS_WORD, SessionEmblem, SessionGlyph, WorktreeChip } from './primitives';
 import type { DragProps } from './useRowDrag';
-import { FlagChip, InsightChips, LooksFinished } from './InsightBits';
+import { DoneAfterChip, FlagChip, InsightChips, LooksFinished } from './InsightBits';
 import { PeerChatterChip } from './PeerTalkBits';
 import { HelpersCard, type HelperActions } from './HelpersCard';
 import { useHoverCard } from './HoverCard';
@@ -397,6 +397,7 @@ function SessionLines({ s, now, stripFor = false, device, where, end, todos, onS
           {!s.orchestrator && !s.bot && <QuietChip quiet={s.quiet} />}
           <Listens sessionKey={s.key} />
           <AgentSeenChip seen={s.agentSeen} />
+          <DoneAfterChip session={s} compact />
           <SuggestedChip suggestions={s.suggestions} />
           <TodoChips todos={todos} onShow={onShowTodo} inRow />
           <SessionLabelChips labels={s.labels} onFilter={onFilterLabel} />
@@ -833,6 +834,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
               {!s.orchestrator && !s.bot && <QuietChip quiet={s.quiet} />}
               <Listens sessionKey={s.key} />
               <AgentSeenChip seen={s.agentSeen} />
+              <DoneAfterChip session={s} compact />
               <SuggestedChip suggestions={s.suggestions} />
               <SessionLabelChips labels={s.labels} onFilter={onFilterLabel} />
               <InsightChips session={s} slim />

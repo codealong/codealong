@@ -103,7 +103,7 @@ export interface ServerCommands {
   refresh_usage: { args: Record<string, never>; result: void };
   remove_worktree: { args: { laneId: string; dryRun: boolean }; result: Removal };
   rename_session: { args: { key: string; name: string }; result: number | null };
-  resume_session: { args: { key: string; resume: ResumeIn; prompt?: string | null }; result: Sent };
+  resume_session: { args: { key: string; resume: ResumeIn; prompt?: string | null; doneAfter?: boolean | null }; result: Sent };
   review_pr: { args: { repo: string; number: number; verdict: Verdict; body: string; agents?: boolean | null }; result: GhReviewed };
   review_pr_again: { args: { key: string }; result: string };
   review_pr_now: { args: { key: string; account?: string | null }; result: void };
@@ -116,7 +116,7 @@ export interface ServerCommands {
   search_devices: { args: { words: Array<string> }; result: Array<DeviceFound> };
   search_text: { args: { words: Array<string>; limit?: number | null }; result: Found };
   send_agent_review: { args: { key: string }; result: void };
-  send_to_session: { args: { key: string; text: string; now?: boolean | null }; result: Sent };
+  send_to_session: { args: { key: string; text: string; now?: boolean | null; doneAfter?: boolean | null }; result: Sent };
   session_ack_returned: { args: { key: string; ids: Array<string> }; result: void };
   session_answer: { args: { key: string; id: string; answer: Answer; answers?: JsonValue | null; message?: string | null }; result: AnswerResult };
   session_cancel: { args: { key: string }; result: string };
@@ -150,6 +150,7 @@ export interface ServerCommands {
   set_pr_watch: { args: { key: string; on: boolean }; result: void };
   set_preview: { args: { laneId: string; url?: string | null; port?: number | null; chromeProfile?: string | null }; result: number | null };
   set_reusable: { args: { laneId: string; on: boolean }; result: number | null };
+  set_session_done_after: { args: { key: string; armed: boolean }; result: string };
   set_theme: { args: { theme: Theme }; result: void };
   setup_chrome: { args: { name: string; kind: ChromeSetupKind }; result: string };
   setup_needed: { args: Record<string, never>; result: boolean };
@@ -275,7 +276,7 @@ export interface AppCommands {
   quick_shortcut: { args: { which?: ShortcutKeys | null }; result: ShortcutStatus };
   read_markdown: { args: { path: string; asked?: boolean | null }; result: MarkdownRead };
   restart_to_update: { args: Record<string, never>; result: void };
-  resume_session: { args: { key: string; resume: ResumeIn; prompt?: string | null }; result: Sent };
+  resume_session: { args: { key: string; resume: ResumeIn; prompt?: string | null; doneAfter?: boolean | null }; result: Sent };
   reveal_file: { args: { path: string }; result: void };
   review_in_codex: { args: { url: string }; result: void };
   run_command: { args: { key: string; folder: string; text: string; block: boolean; fresh?: boolean | null }; result: string };

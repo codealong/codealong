@@ -13,11 +13,11 @@
 // and mid-turn send-now (`⌃⏎`).
 
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
 import { sendAhead, sending, useAhead } from '../ahead';
 import { shortOf } from '../devices';
 import { refreshTheirs } from '../terminals';
-import { dismissSuggestions, forkSession, moveSessionWhenFree, runCommand, sessionAckReturned, sessionCancel, sideAsk, sideStop, sideWindow, switchSessionEffort, switchSessionMode, switchSessionModel, switchSessionPlace } from '../api';
+import { dismissSuggestions, forkSession, moveSessionWhenFree, runCommand, sessionAckReturned, sessionCancel, setSessionDoneAfter, sideAsk, sideStop, sideWindow, switchSessionEffort, switchSessionMode, switchSessionModel, switchSessionPlace } from '../api';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
 import { addToDraft, onDraftChange, readDraft, returnQueuedLocked, sideDraft, writeDraft } from '../drafts';
 import { noteDraftTaken } from '../typingTrace';
@@ -35,7 +35,7 @@ import type { Attachment, DeviceTag, Sent, Session, StartPlace } from '../types'
 import { bangCommand } from './RunButton';
 import { AttachmentStrip } from './DescriptionEditor';
 import { ModeLabel, ModeMenu, nextMode } from './ModeLabel';
-import { BoxText, cx, Icon, OneLine } from './primitives';
+import { BoxText, cx, OneLine } from './primitives';
 import { BoxPlace, offersResume, SessionAgent } from './SessionAgent';
 import { ContextMeter } from './ContextMeter';
 import { dialogUp } from './focusTrap';
@@ -43,10 +43,7 @@ import { SESSION_SIDES, SideStrip, type SideWindowCan } from './SideStrip';
 import { SlashList, type SlashOption } from './SlashList';
 import { chordedReply, SuggestedReplies, type Denies, type PickHow } from './SuggestedReplies';
 import { useLatest } from '../latest';
-import { useVoice } from '../listening';
-import { shortcutLabel } from '../quick';
-import { dropBegunIn, enterEndsTalk, talkedInto, talkInto, talksHere, useGoing } from '../talk';
-import { Level } from './Said';
+import { enterEndsTalk } from '../talk';
 import { REPLY_CHORDS, signInTo, type AccountMoves } from '../menus';
 import type { MoveFollow } from '../handoff';
 import { errorText } from '../report';
@@ -54,7 +51,10 @@ import { bare, chordPressed, cmd, held, keysIn, platform, typed } from '../platf
 import { useKeysAlways } from '../keysShown';
 import { Approval, type CallKeys } from './SessionApproval';
 import { DeviceBadge } from './DeviceBadge';
+import { asideHint, asideTitle, SendButton, sendTitle, TalkButton } from './SendButton';
 import { bangSays, bangTitle, boxAnswers, boxPlace, clearLanded, hint, land, peekLanded, replyPlaceholder, runsWhere, stopTimedOutNote, subscribeLanded, takesReply, typesCommands, useShellWay, useWay, type Note } from './replyWays';
+
+export { asideHint, asideTitle, sendTitle, TalkButton } from './SendButton';
 
 export { bangSays, bangTitle, boxAnswers, boxPlace, replyPlaceholder, stopTimedOutNote, takesReply, typesCommands, useShellWay, useWay } from './replyWays';
 export { remoteAnswerWhere } from './SessionApproval';
@@ -446,12 +446,16 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
   const slash = !!mention || mentionsIn(text).length > 0;
   const skills = sessionSkills(useSessionSkills(s.key, slash), s.harness);
 
+  const canSendDone = !aside && !waiting && !s.archived && !s.bot?.current && !s.orchestrator;
+
   /** Sends what's in the box, or a suggested reply that was `chosen` (the box keeping what's in
-   *  it), into the turn it's taking at once with `now`; says whether there was anything to send. A
-   *  deny it sends goes on to the next with `next` once it's in. */
-  const send = (now = false, next = false, chosen?: string): boolean => {
+   *  it), into the turn it's taking at once with `now`, or arming Done after turn with
+   *  `doneAfter`; says whether there was anything to send. A deny it sends goes on to the next
+   *  with `next` once it's in. */
+  const send = (now = false, next = false, chosen?: string, doneAfter = false, overrideText?: string): boolean => {
     // A skill's name goes as the session's harness takes it.
-    const words = chosen?.trim() ?? writtenFor(text.trim(), skills, s.harness);
+    const raw = overrideText ?? text;
+    const words = chosen?.trim() ?? writtenFor(raw.trim(), skills, s.harness);
     const t = chosen !== undefined ? words : withAttachments(words, attached);
     if (!t) return false;
     if (waiting) return denySaying(t, next, chosen !== undefined);
@@ -464,10 +468,11 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
     // board says.
     const suggestedAt = s.suggestions?.at;
     if (resumeHow) rememberResumed(s.account, resumeHow.place);
-    sendAhead(s, t, { now, resume: resumeHow ?? undefined }).then(
+    sendAhead(s, t, { now, doneAfter, resume: resumeHow ?? undefined }).then(
       (sent) => {
         if (suggestedAt !== undefined && !sent?.opened) setAnswered(suggestedAt);
-        land(key, { text: sent?.message ?? 'Sent.', error: false });
+        const base = sent?.message ?? 'Sent.';
+        land(key, { text: doneAfter && !sent?.opened ? `${base} Marks done when finished.` : base, error: false });
         onSent?.(sent);
       },
       (e: unknown) => {
@@ -476,6 +481,27 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
       },
     );
     onSending?.();
+    return true;
+  };
+
+  /** Runs `/done`: with a prompt, sends it and arms Done after turn; alone, arms or cancels Done
+   *  after turn on a running session. */
+  const runDoneCommand = (rest: string, goNext = false): boolean => {
+    if (rest.trim() || attached.length > 0) {
+      const went = send(false, false, undefined, true, rest);
+      if (went && goNext) onNext?.('sent · marks done when finished.');
+      return went;
+    }
+    const key = s.key;
+    setNote(null);
+    clearBox();
+    setSessionDoneAfter(key, !s.doneAfter).then(
+      (said) => land(key, { text: said, error: false }),
+      (e: unknown) => {
+        const why = errorText(e);
+        if (!land(key, { text: why, error: true })) onFailed?.(why);
+      },
+    );
     return true;
   };
 
@@ -660,7 +686,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
   /** Runs what's in the box when it's one of Codealong's commands, else sends it: to the session,
    *  or to its side conversation while that shows. A question asked on the side goes through
    *  `asked`, where it's given (`askAside`). */
-  const submit = (asked?: (ask: (seen: boolean) => Promise<boolean>) => void, now = false): boolean => {
+  const submit = (asked?: (ask: (seen: boolean) => Promise<boolean>) => void, now = false, goNext = false): boolean => {
     if (runs) return runOwn();
     const command = slashCommand(text, s);
     if (!command && aside) {
@@ -671,6 +697,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
     if (!command) return send();
     if (command.command.name === 'fork') fork(command.rest);
     if (command.command.name === 'side') askAside(command.rest, command.rest.trim() ? asked : undefined, now);
+    if (command.command.name === 'done') return runDoneCommand(command.rest, goNext);
     if (command.command.name === 'login') signInHere(command.rest);
     return true;
   };
@@ -951,12 +978,19 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
               handOver();
               return;
             }
-            // To the side conversation, or a command run here (`/fork`, one led by `!`), whatever
-            // the keys: ⌃⏎ sends immediately to a running side conversation, and ⌘⏎ asking on the
-            // side goes on once it has asked (`onAsked`).
+            // To the side conversation, or a command run here (`/fork`, `/done`, one led by `!`),
+            // whatever the keys: ⌃⏎ sends immediately to a running side conversation, and ⌘⏎ asking
+            // on the side goes on once it has asked (`onAsked`).
             if (command || aside || runs) {
               e.preventDefault();
-              submit(cmd(e) ? onAsked : undefined, sendNow && aside && !command);
+              submit(cmd(e) ? onAsked : undefined, sendNow && aside && !command, cmd(e));
+              return;
+            }
+            // ⌥⌘⏎ sends and marks done once the turn finishes without follow-up (and goes on to
+            // the next waiting session in queue windows).
+            if (chordPressed(REPLY_CHORDS.sendDone, e) && canSendDone && !empty) {
+              e.preventDefault();
+              if (send(false, false, undefined, true) && onNext) onNext('sent · marks done when finished.');
               return;
             }
             // ⌃⏎ sends it now; the engine sends it as usual where it can't, or the turn has ended.
@@ -1041,89 +1075,40 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
               />
             )}
             <TalkButton box={box} onFailed={(text) => setNote({ text, error: true })} />
-            {stopButton ? (
-              <button type="button" className="ca-composer-send is-stop" aria-label={stopping ? 'Stopping' : 'Stop'} title={keysIn('Stop its turn (⌘., or esc twice)')} disabled={stopping} onClick={stop}>
-                <Icon name="player-stop" size={12} stroke={2} />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="ca-composer-send"
-                aria-label={runs ? 'Run in your terminal' : command ? `Run /${command.command.name}` : aside ? 'Ask on the side' : 'Send'}
-                title={runs ? bangTitle(s, terminal, runsUnder, shellWay ?? null, machine?.name) : keysIn(command ? `Run /${command.command.name} (⏎)` : aside ? asideTitle(canSendNow) : waiting ? (denies === 'question' ? 'Decline it, and send this instead (⏎)' : denies ? 'Deny it, and send this instead (⏎)' : 'Send this once it isn’t waiting on you') : sendTitle(canSendNow))}
-                disabled={empty || (waiting && !command && !runs && !aside && !onDenySaying) || ((!!command || aside) && (forking || asking)) || (runs && starting)}
-                // ⌥-click hands a command led by `!` to its own shell, as ⌥⏎ does.
-                onClick={(e) => (runs && e.altKey ? handOver() : submit())}
-              >
-                <Icon name={runs ? 'terminal' : (command?.command.icon ?? (aside ? 'help' : 'arrow-up'))} size={16} stroke={2} />
-              </button>
-            )}
+            <SendButton
+              stopButton={!!stopButton}
+              stopping={stopping}
+              onStop={stop}
+              single={
+                runs || command || aside
+                  ? {
+                      icon: runs ? 'terminal' : (command?.command.icon ?? 'help'),
+                      label: runs ? 'Run in your terminal' : command ? `Run /${command.command.name}` : 'Ask on the side',
+                      title: runs ? bangTitle(s, terminal, runsUnder, shellWay ?? null, machine?.name) : keysIn(command ? `Run /${command.command.name} (⏎)` : asideTitle(canSendNow)),
+                      disabled: (empty && !command) || ((!!command || aside) && (forking || asking)) || (runs && starting),
+                      onClick: (altKey) => (runs && altKey ? handOver() : submit()),
+                    }
+                  : null
+              }
+              disabled={empty || (!!waiting && !onDenySaying)}
+              title={keysIn(waiting ? (denies === 'question' ? 'Decline it, and send this instead (⏎)' : denies ? 'Deny it, and send this instead (⏎)' : 'Send this once it isn’t waiting on you') : sendTitle(canSendNow, canSendDone))}
+              canSendDone={canSendDone}
+              canSendNow={!!canSendNow}
+              hasNext={!!onNext && !waiting}
+              onSend={() => send()}
+              onSendNext={() => {
+                if (send() && onNext) onNext('sent.');
+              }}
+              onSendDone={() => {
+                if (send(false, false, undefined, true) && onNext) onNext('sent · marks done when finished.');
+              }}
+              onSendNow={() => send(true)}
+              onMenuClose={() => box.current?.focus()}
+            />
           </div>
         </div>
       </div>
     </div>
-  );
-}
-
-/** The box's microphone, while voice is on, in a window that types what's said (not the bar's):
- *  a click begins talking into the box, its caret where the words go, and another ends it. It
- *  shows listening, and how loud, for a press whose words are this box's, begun by it or by the
- *  key held to talk while the box had the keyboard (talk.ts `useGoing`), and drops one it began
- *  as the box goes. */
-/** What Send says on hover: ⏎ sends, and where the turn it's taking can take a message at once,
- *  ⌃⏎ (and ⌃⌥⏎) sends it into that turn now, which the box has no button for (asked
- *  2026-12-05: the key alone, said here). */
-export function sendTitle(sendsNow: boolean): string {
-  return sendsNow ? 'Send (⏎) · Send now, into the turn it’s taking (⌃⏎)' : 'Send (⏎)';
-}
-
-/** Placeholder for a side conversation's box: says it queues while answering, with stop keys when
- *  keys show all the time. */
-export function asideHint(running: boolean, keysAlways: boolean): string {
-  if (!running) return 'Ask on the side';
-  return 'Ask on the side: it takes this after its current turn' + (keysAlways ? keysIn(' · esc twice or ⌘. stops its turn') : '');
-}
-
-/** Hover text for a side conversation's submit button: offers ⌃⏎ Send now while answering. */
-export function asideTitle(sendsNow: boolean): string {
-  return sendsNow ? 'Ask on the side (⏎) · Send now, into the turn it’s taking (⌃⏎)' : 'Ask the side conversation (⏎)';
-}
-
-export function TalkButton({ box, onFailed }: { box: RefObject<HTMLTextAreaElement | null>; onFailed: (text: string) => void }) {
-  const voice = useVoice();
-  const going = useGoing();
-  // A press it began is dropped as the box goes (talk.ts `dropBegunIn`).
-  useEffect(() => {
-    const field = box.current;
-    return () => {
-      if (field) dropBegunIn(field);
-    };
-  }, [box]);
-  if (!voice.on || !talksHere()) return null;
-  const mine = going && box.current && going.field === box.current ? going.talk : null;
-  const keys = shortcutLabel(voice.talkKeys);
-  const fail = (err: unknown) => onFailed(errorText(err));
-  return (
-    <button
-      type="button"
-      className={cx('ca-composer-send', 'ca-composer-mic', mine && 'is-on')}
-      aria-pressed={!!mine}
-      aria-label={mine ? 'Stop listening' : 'Talk'}
-      title={keysIn(
-        mine
-          ? 'Listening: click again, or ⏎, and what you said is typed here, to read over before it’s sent.'
-          : `Talk, and what you say is typed here: click, and click again when you’re done${keys ? `, or hold ${keys}` : ''}.`,
-      )}
-      // The keyboard stays in the box, where the words go.
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={() => {
-        const field = box.current;
-        if (!field) return;
-        void (mine ? talkedInto(field) : talkInto(field)).catch(fail);
-      }}
-    >
-      {mine ? <Level level={mine.level} /> : <Icon name="microphone" size={14} stroke={2} />}
-    </button>
   );
 }
 

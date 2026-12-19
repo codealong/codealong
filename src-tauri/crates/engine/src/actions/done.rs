@@ -111,25 +111,79 @@ pub(super) fn done(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Done = c.read()?;
     let key = c.session()?;
     if let From::Command(by) = c.from {
-        return done_for_agent(engine, c, by.as_deref(), key, p.archive);
+        return done_for_agent(engine, c, by.as_deref(), key, !p.keep_unread);
     }
     finish(engine, c, key, Leave::asked(&p), p.stop, Helpers::Sort(Chosen { end: &p.end_helpers, keep: &p.keep_helpers }), None)
 }
 
+/// Arms or disarms marking a session done once its current turn finishes without follow-up work
+/// (`api::SESSION_DONE_AFTER`, agentdone.rs). Refuses archived, bot, orchestrator, or idle
+/// sessions when arming; disarming always succeeds cleanly.
+pub(super) fn done_after(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::DoneAfter = c.read()?;
+    let key = c.session()?;
+    if !p.armed {
+        engine.set_done_after(key, None);
+        return Ok(Value::String("Won’t mark done automatically.".into()));
+    }
+    let board = engine.board();
+    let (_, s) = board.session(key).ok_or_else(|| "Codealong doesn’t list that session.".to_string())?;
+    if s.archived {
+        return Err("That session is already archived.".into());
+    }
+    if s.bot.as_ref().is_some_and(|b| b.current) || s.orchestrator.is_some() {
+        return Err("Bots and orchestrators stay open across turns.".into());
+    }
+    let busy = crate::automate::in_turn(s)
+        || s.waits_at_a_prompt()
+        || s.background.is_some()
+        || s.running.is_some()
+        || !s.agents.is_empty()
+        || s.waiting_helpers.is_some()
+        || !s.queued.is_empty()
+        || s.queued_at.is_some();
+    if !busy {
+        return Err("It isn’t working right now — use Mark as done to finish it now.".into());
+    }
+    engine.set_done_after(
+        key,
+        Some(crate::state::DoneAfterEntry {
+            at: crate::util::now_ms(),
+            archive: true,
+            by_user: true,
+            for_sent: false,
+            prompt_at: s.last_prompt_at,
+            sent_prompt_at: None,
+        }),
+    );
+    Ok(Value::String("Marks done once this turn finishes without follow-up.".into()))
+}
+
 /// Mark as done from the command (agentdone.rs): its own session is ended once its turn ends and
-/// left for its user to read, or archived too with `archive`, its user having asked it to close;
+/// marked seen and Done unless follow-up work is detected (`archive: true`, the default), or
+/// closed with its last reply left in Your turn when `--keep-unread` (`archive: false`) is given;
 /// a session it started is marked done now, as from a window but never ending work under way,
 /// and saying which session did it.
 pub(super) fn done_for_agent(engine: &Handle, c: &Call, by: Option<&str>, key: &str, archive: bool) -> Result<Value, String> {
-    use crate::agentdone::{may, wait_for_turn, Whose};
+    use crate::agentdone::{may, Whose};
     let cfg = cfg()?;
     let (board, archived_idx) = engine.snapshot();
     let (s, _) = harness::find_with(&board, &archived_idx, &cfg, key).map_err(words)?;
     match may(&board, by, s)? {
         Whose::Own => {
-            wait_for_turn(key, archive);
+            engine.set_done_after(
+                key,
+                Some(crate::state::DoneAfterEntry {
+                    at: crate::util::now_ms(),
+                    archive,
+                    by_user: false,
+                    for_sent: false,
+                    prompt_at: s.last_prompt_at,
+                    sent_prompt_at: None,
+                }),
+            );
             let message = if archive {
-                "This session ends once this turn does: its terminal closes, and it's marked seen and archived, as Mark as done does. If its reply asks its user something, or it doesn't all end (a terminal left open, a worktree kept), it stays in Your turn for them to see."
+                "This session will be marked done once this turn finishes cleanly (closed, marked seen, and moved to Done). If there is follow-up work, an error, or something doesn't close cleanly, it stays in Your turn for its user to see."
             } else {
                 "This session ends once this turn does: its terminal closes, and its last reply stays in Your turn for its user to read and mark done."
             };
@@ -185,6 +239,7 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, leave: Leave, stop: b
     // question up, or the session, where it was called off as Codealong waited. Its helpers'
     // work is done either way.
     if exits && crate::idle::exit_noted(key) {
+        engine.set_done_after(key, None);
         let helped = helpers.apply(engine, &cfg, key, leave, &who);
         let message = [note, helped.said].into_iter().flatten().collect::<Vec<_>>().join(" ");
         return to_value(api::Done { done: false, message, noted: true });
@@ -571,20 +626,28 @@ pub fn end_after_turn(engine: &Handle, key: &str, archive: bool) -> Result<Strin
     let leaves = Leave::Done.keeps(&cfg);
     let ends = hang_up_instead(crate::idle::ending_in(&board, &archived_idx, s, false)?, leaves);
     let can_end = !matches!(ends, crate::idle::Ending::Nothing(_));
-    // Its own agent asked, and a turn that has ended has nothing to stop.
-    let who = "its own agent, with the codealong command";
-    let leaving = crate::dismissed::leaving(&board, s, crate::dismissed::What::Done, &From::Command(Some(key.to_string())));
+    let by_user = s.done_after.as_ref().is_some_and(|d| d.by_user);
+    let who = if by_user { "Done after turn" } else { "its own agent, with the codealong command" };
+    let from = if by_user { From::Here } else { From::Command(Some(key.to_string())) };
+    let leaving = crate::dismissed::leaving(&board, s, crate::dismissed::What::Done, &from);
     let Ended { what: ended, note, left_worktree } = end(engine, s, &account, ends, who, archive.then_some(Leave::Done), leaving.clone());
     let left_worktree = left_after(left_worktree, leaves, ended.is_some());
     let worktree = worktree_after(engine, &cfg, s, left_worktree, leaves);
     let went_wrong = (can_end && note.is_some()) || worktree.as_ref().is_some_and(|(_, partly)| *partly);
+    let kept_why = note.clone().or_else(|| worktree.as_ref().filter(|(_, partly)| *partly).map(|(w, _)| w.clone()));
     let mut said: Vec<String> = [ended.map(|e| format!("“{}”: {e}.", s.title)), note, worktree.map(|(words, _)| words)].into_iter().flatten().collect();
     if archive && went_wrong {
+        engine.set_done_after_kept(
+            key,
+            Some(crate::model::DoneAfterKept { at: crate::util::now_ms(), why: kept_why.unwrap_or_else(|| "Couldn't close cleanly".into()) }),
+        );
         said.push("It stays in Your turn, not archived, for its user to see.".into());
     } else if archive {
         // Archived first: one its harness won't archive stays unread, in Your turn.
         if let Err(e) = engine.archive(key, true) {
-            said.push(format!("It wasn't archived, so it stays in Your turn: {}", words(e)));
+            let why = format!("It wasn't archived: {}", words(e));
+            engine.set_done_after_kept(key, Some(crate::model::DoneAfterKept { at: crate::util::now_ms(), why: why.clone() }));
+            said.push(format!("{why}, so it stays in Your turn."));
             return Ok(said.join(" "));
         }
         engine.mark_seen(vec![key.to_string()]);
@@ -596,6 +659,8 @@ pub fn end_after_turn(engine: &Handle, key: &str, archive: bool) -> Result<Strin
         if let Some(helped) = finish_helpers(engine, &cfg, key, Leave::Done, Chosen::default(), who).said {
             said.push(helped);
         }
+    } else {
+        engine.set_done_after(key, None);
     }
     Ok(said.join(" "))
 }

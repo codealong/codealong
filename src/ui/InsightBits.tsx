@@ -5,7 +5,7 @@
 import { endingLabel, finishedLabel, landingLabel, riskLabel, type InsightLabel } from '../insights';
 import { sessionFlag } from '../lanes';
 import type { Lane, Session } from '../types';
-import { Chip } from './primitives';
+import { Chip, Icon } from './primitives';
 
 function Insight({ l }: { l: InsightLabel }) {
   return (
@@ -55,4 +55,42 @@ export function FinishedChip({ session }: { session: Session }) {
 export function LooksFinished({ lane }: { lane: Lane }) {
   if (!lane.looksFinished) return null;
   return <Insight l={{ label: 'Looks finished', tone: 'quiet', title: 'Every session here reads as done, and nothing is running. It may be ready to clean up.' }} />;
+}
+
+/** Armed to mark done once its current turn finishes cleanly (`Session.doneAfter`), or why it
+ *  stayed open for follow-up (`Session.doneAfterKept`). In a session header (`onCancel`), clicking
+ *  the armed chip disarms it. */
+export function DoneAfterChip({ session: s, onCancel, compact = false }: { session: Session; onCancel?: () => void; compact?: boolean }) {
+  if (s.doneAfter && !s.archived) {
+    const label = compact ? 'Done after' : 'Done after turn';
+    const title = s.doneAfter.archive
+      ? `Marks done once this turn finishes cleanly (no questions, next steps, errors, or unsaved worktree changes).${onCancel ? ' Click to cancel.' : ''}`
+      : `Closes its terminal once this turn ends and leaves its reply in Your turn.${onCancel ? ' Click to cancel.' : ''}`;
+    if (onCancel) {
+      return (
+        <button type="button" className="ca-chip ca-doneafterchip is-cancel" title={title} onClick={onCancel}>
+          <Icon name="circle-check" size={12} />
+          <span>{label}</span>
+          <Icon name="x" size={10} />
+        </button>
+      );
+    }
+    return (
+      <Chip className="ca-doneafterchip" title={title}>
+        <Icon name="circle-check" size={12} />
+        {label}
+      </Chip>
+    );
+  }
+  if (s.doneAfterKept && !s.archived) {
+    const why = s.doneAfterKept.why.replace(/\.$/, '');
+    const title = `Not marked done: ${why}.`;
+    return (
+      <Chip className="ca-insight is-warn ca-doneafterkept" title={title}>
+        <Icon name="circle-check" size={12} />
+        {compact ? 'Not marked done' : `Not marked done: ${why}`}
+      </Chip>
+    );
+  }
+  return null;
 }

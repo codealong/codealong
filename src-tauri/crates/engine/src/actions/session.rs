@@ -22,13 +22,33 @@ pub(super) fn resume_with(engine: &Handle, c: &Call, support: &std::path::Path, 
     unarchive_to_send(engine, c, key);
     let to_bot = ToBot::of(engine, c.from, key, &p.prompt);
     let board = engine.board();
+    let prompt_at_before = board.session(key).map(|(_, s)| s.last_prompt_at).unwrap_or(0);
     let resumed = go_on(&board, key, &p, &sender_of(c.from))?;
     to_bot.went(support, key, &p.prompt, &resumed.sent);
+    let target = resumed.key.as_deref().unwrap_or(key);
     if !p.prompt.trim().is_empty() {
-        note_talking(engine, c, resumed.key.as_deref().unwrap_or(key));
+        note_talking(engine, c, target);
     }
     if let Some(copy) = resumed.key.as_deref().filter(|k| *k != key) {
         hand_over(engine, key, copy);
+    }
+    if !resumed.sent.opened && !matches!(c.from, From::Command(_)) {
+        if p.done_after {
+            engine.set_done_after(
+                target,
+                Some(crate::state::DoneAfterEntry {
+                    at: crate::util::now_ms(),
+                    archive: true,
+                    by_user: true,
+                    for_sent: true,
+                    prompt_at: prompt_at_before,
+                    sent_prompt_at: None,
+                }),
+            );
+        } else if !p.prompt.trim().is_empty() {
+            engine.set_done_after(target, None);
+            engine.set_done_after_kept(target, None);
+        }
     }
     if matches!(c.from, From::Device | From::Phone) && resumed.sent.opened {
         return Err(format!("It needs someone at this device: {}", resumed.sent.message));
@@ -121,14 +141,22 @@ pub(super) fn cancel(engine: &Handle, c: &Call) -> Result<Value, String> {
     let who = stops::who(&board, c.from);
     if acp::hosts(key) {
         let title = board.session(key).map(|(_, s)| s.title.clone()).unwrap_or_default();
-        return stops::noted(Stop::Stop, key, &title, &who, || acp::cancel(key)).map(|_| json!("Stopped.")).map_err(words);
+        let res = stops::noted(Stop::Stop, key, &title, &who, || acp::cancel(key)).map(|_| json!("Stopped.")).map_err(words);
+        if res.is_ok() {
+            engine.set_done_after(key, None);
+        }
+        return res;
     }
     let cfg = cfg()?;
     let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
     if !harness::turn_running(s) {
         return Err("Its turn has already ended.".into());
     }
-    stops::noted(Stop::Stop, key, &s.title, &who, || harness::adapter(s.harness).interrupt(&harness::Ctx::of(&account), s)).map(Value::String).map_err(words)
+    let res = stops::noted(Stop::Stop, key, &s.title, &who, || harness::adapter(s.harness).interrupt(&harness::Ctx::of(&account), s)).map(Value::String).map_err(words);
+    if res.is_ok() {
+        engine.set_done_after(key, None);
+    }
+    res
 }
 
 /// Sends a message its harness or Codealong holds until the turn ends into the turn it's taking

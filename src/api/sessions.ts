@@ -212,18 +212,27 @@ export async function moveSessionTo(key: string, laneId: string): Promise<Starte
   return serverCall('move_session', { key, lane: laneId });
 }
 
+/** Arms or disarms marking a session done once its current turn finishes without follow-up work
+ *  (`api::SESSION_DONE_AFTER`, agentdone.rs). Returns a short confirmation sentence. */
+export async function setSessionDoneAfter(key: string, armed: boolean): Promise<string> {
+  if (!inTauri) return armed ? 'Marks done once this turn finishes without follow-up.' : 'Won’t mark done automatically.';
+  return serverCall('set_session_done_after', { key, armed });
+}
+
 /** Sends a prompt to a session that's already going, where it runs (send.rs); `now` sends it
- *  into the turn it's taking at once, where its harness can be reached that way. */
-export async function sendToSession(key: string, text: string, now = false): Promise<Sent> {
+ *  into the turn it's taking at once, where its harness can be reached that way. `doneAfter`
+ *  arms marking it done once the turn started by this prompt finishes without follow-up work. */
+export async function sendToSession(key: string, text: string, now = false, doneAfter = false): Promise<Sent> {
   if (!inTauri) return { message: 'Sent.', opened: false };
-  return serverCall('send_to_session', { key, text, now });
+  return serverCall('send_to_session', doneAfter ? { key, text, now, doneAfter: true } : { key, text, now });
 }
 
 /** Goes on with a session that isn't running where `resume` says (start.rs `resume`), on
- *  `prompt` when there's one, else waiting for one. Says how it went, as a send does. */
-export async function resumeSession(key: string, resume: ResumeIn, prompt = ''): Promise<Sent> {
+ *  `prompt` when there's one, else waiting for one. Says how it went, as a send does. `doneAfter`
+ *  arms marking it done once the turn started by this prompt finishes without follow-up work. */
+export async function resumeSession(key: string, resume: ResumeIn, prompt = '', doneAfter = false): Promise<Sent> {
   if (!inTauri) return { message: 'Resumed.', opened: false };
-  return serverCall('resume_session', { key, resume, prompt });
+  return serverCall('resume_session', doneAfter ? { key, resume, prompt, doneAfter: true } : { key, resume, prompt });
 }
 
 /** Moves a session to another place (start.rs `switch_place`): releasing it from Codealong or
