@@ -56,12 +56,28 @@ export interface TodoViewInput {
   setView: (view: 'todo') => void;
   /** The views whose rows are todos, or have them among them. */
   listsTodos: boolean;
+  /** Whether Todo is the view shown, whose box (`composerOpen`) is put away, empty, as it goes. */
+  onTodo: boolean;
   /** Clears the sidebar's statuses and every view's facets: nothing hides what's shown. */
   clearFilters: () => void;
   setQuery: (query: string) => void;
   onDesktop: ReadonlySet<string>;
   /** Add to board, and Remove from board, for a todo's menu and several todos'. */
   boardItems: (ref: 'todo', keys: string[]) => MenuSpec;
+}
+
+/**
+ * Whether Todo's box shows: only while you add one, from New todo in the bar over the list or N,
+ * until it's left empty, and not once Todo goes with it empty (another view shown, a press on the
+ * sidebar say), so it isn't open when you come back; what's typed in it is kept for then. The
+ * box's own leave, after that press, finds it gone (TodoView.tsx `usePressedLeave`).
+ */
+export function useComposerOpen(onTodo: boolean, empty: boolean) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!onTodo && empty) setOpen(false);
+  }, [onTodo, empty]);
+  return [open, setOpen] as const;
 }
 
 export function useTodoView(input: TodoViewInput) {
@@ -77,14 +93,13 @@ export function useTodoView(input: TodoViewInput) {
   const [composer, setComposer] = useState<{ text: string; context: ComposerContext | null }>({ text: '', context: null });
   const composerRef = useRef<HTMLInputElement>(null);
   const [composerFocus, setComposerFocus] = useState(0);
-  // Whether the box shows at the top of the Todo list: only while you add one, from New todo in the
-  // bar over the list or N, until it's left empty. A board's column shows its own always.
-  const [composerOpen, setComposerOpen] = useState(false);
+  // Whether the box shows at the top of the Todo list. A board's column shows its own always.
+  const [composerOpen, setComposerOpen] = useComposerOpen(input.onTodo, !composer.text.trim() && !composer.context);
   /** Shows the box and puts the caret in it. */
   const openComposer = useCallback(() => {
     setComposerOpen(true);
     setComposerFocus((n) => n + 1);
-  }, []);
+  }, [setComposerOpen]);
 
   useEffect(() => {
     if (composerFocus === 0) return;
