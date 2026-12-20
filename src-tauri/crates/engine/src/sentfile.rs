@@ -13,6 +13,8 @@ use codealong_peer::api::{FilePart, FILE_PART_BYTES};
 
 use crate::os;
 
+pub(crate) mod html;
+
 /// Whether macOS asks before Codealong reads a file there: in Desktop, Documents or Downloads, on
 /// another volume, in iCloud Drive or a cloud folder, or in another app's container (held.rs,
 /// .claude/rules/macos-privacy.md). Asked of where a file really is (`real`): a link into
@@ -38,6 +40,10 @@ pub fn asks_first(real: &Path) -> bool {
 /// can't be read, said to someone at another device. One where macOS asks first isn't read: the
 /// prompt would come up on a machine they aren't at, and the read wait on it there.
 pub fn part(path: &Path, from: u64) -> Result<FilePart, String> {
+    read_part(&readable(path)?, from)
+}
+
+fn readable(path: &Path) -> Result<std::path::PathBuf, String> {
     let name = crate::util::file_name(path);
     let gone = || format!("{name} is gone from the machine it was on.");
     // A path written from another folder would be read from the server's.
@@ -52,8 +58,13 @@ pub fn part(path: &Path, from: u64) -> Result<FilePart, String> {
     if !std::fs::metadata(&real).map_err(|_| gone())?.is_file() {
         return Err(format!("{name} isn't a file."));
     }
+    Ok(real)
+}
+
+fn read_part(real: &Path, from: u64) -> Result<FilePart, String> {
+    let name = crate::util::file_name(real);
     let cant = |e: std::io::Error| format!("{name} couldn't be read: {e}.");
-    let mut file = File::open(&real).map_err(cant)?;
+    let mut file = File::open(real).map_err(cant)?;
     let meta = file.metadata().map_err(cant)?;
     let changed = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
     file.seek(SeekFrom::Start(from)).map_err(cant)?;

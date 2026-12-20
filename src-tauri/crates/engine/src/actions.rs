@@ -411,7 +411,7 @@ const REQUESTS: &[Request] = &[
     Request { name: api::IMAGE_KEEP, here: image_keep, wait: Some(IMAGE_WAIT), ..ANY },
     Request { name: api::IMAGE_READ, here: image_read, wait: Some(IMAGE_WAIT), ..ANY },
     // So is a part of a file a session handed you.
-    Request { name: api::SENT_FILE, here: sent_file, wait: Some(IMAGE_WAIT), knows: sent_picture, ..ANY },
+    Request { name: api::SENT_FILE, here: sent_file, wait: Some(IMAGE_WAIT), knows: sent_file_kind, ..ANY },
     // A search runs as you type, so a device slow to answer is left out rather than waited for.
     Request { name: api::SEARCH, here: search, back: found_back, wait: Some(Duration::from_secs(4)), ..ANY },
     Request {
@@ -1455,6 +1455,8 @@ mod tests {
         let sent = find(api::SENT_FILE).unwrap();
         assert_eq!((sent.knows)(&json!({ "cursor": 4, "n": 1, "file": 0, "from": 0 })), None);
         assert_eq!((sent.knows)(&json!({ "cursor": 4, "n": 1, "file": u32::MAX, "from": 0, "path": "/tmp/a.png" })).map(|(word, _)| word), Some(codealong_peer::proto::SENT_PICTURES));
+
+        assert_eq!((sent.knows)(&json!({ "file": 0, "asset": "cuts/a.mp4" })).map(|(word, _)| word), Some(codealong_peer::proto::HTML_ASSETS));
 
         let picture: Vec<u8> = (0..2500u32).map(|i| i as u8).collect();
         let answer = |whole: &[u8], changed: i64, from: u64| {

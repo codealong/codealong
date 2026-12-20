@@ -217,6 +217,9 @@ pub const LEDGER_REPORT: &str = "ledger-report-1";
 /// the path the reply writes (`params::SentFile::path`): a device asks one by path only when it
 /// says so, since one from before reads only `file` and finds none.
 pub const SENT_PICTURES: &str = "sent-pictures";
+/// This machine checks a local asset against the HTML page the session handed over.
+/// Earlier versions ignore `asset` and would send the HTML itself.
+pub const HTML_ASSETS: &str = "html-assets-1";
 pub const PERSONAL_TODOS: &str = "personal-todos-1";
 /// A Mac's word that its sessions can listen with another Mac's ear, and it can lend its own
 /// (`api::SESSION_LISTEN`, `api::EAR_START`, `api::EAR_STOP`, `api::LISTENING_TAIL`,
@@ -229,7 +232,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 35] = [EARS, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN];
+pub const KNOWS: [&str; 36] = [HTML_ASSETS, EARS, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

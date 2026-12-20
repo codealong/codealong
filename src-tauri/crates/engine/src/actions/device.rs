@@ -125,7 +125,8 @@ pub(super) fn image_read(_engine: &Handle, c: &Call) -> Result<Value, String> {
 }
 
 /// A part of a file a session's agent handed you, for another device to show in the conversation:
-/// which file, its record says (`transcript::sent_at`), so nothing else on this Mac can be read.
+/// which file, its record says (`transcript::sent_at`). Only that file or a local asset
+/// an HTML page names can be read.
 /// Asked by its place among them (`file`), or a picture a reply shows by its path (`path`).
 pub(super) fn sent_file(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::SentFile = c.read()?;
@@ -134,12 +135,18 @@ pub(super) fn sent_file(engine: &Handle, c: &Call) -> Result<Value, String> {
     let may_read = |key: &str| boundary_may_read_in(&cfg, &board, &archived, c.from, key);
     let sent = transcript::sent_at(&board, &archived, &cfg, c.session()?, (p.cursor, p.n), may_read).map_err(words)?;
     let file = if p.path.is_empty() { sent.get(p.file as usize) } else { sent.iter().find(|f| **f == p.path) };
-    to_value(crate::sentfile::part(std::path::Path::new(file.ok_or("That session sent no such file.")?), p.from)?)
+    let page = std::path::Path::new(file.ok_or("That session sent no such file.")?);
+    if !p.asset.is_empty() {
+        return to_value(crate::sentfile::html::asset(page, &p.asset, p.from)?);
+    }
+    to_value(crate::sentfile::part(page, p.from)?)
 }
 
-/// Asking for a picture by its path (`params::SentFile::path`) needs a Mac that says
-/// `SENT_PICTURES`: one from before reads only `file`.
-pub(super) fn sent_picture(params: &Value) -> Option<(&'static str, &'static str)> {
+/// A Mac from before either addition reads only `file`.
+pub(super) fn sent_file_kind(params: &Value) -> Option<(&'static str, &'static str)> {
+    if params.get("asset").and_then(Value::as_str).is_some_and(|p| !p.is_empty()) {
+        return Some((codealong_peer::proto::HTML_ASSETS, "to load local files in HTML previews."));
+    }
     params.get("path").and_then(Value::as_str).is_some_and(|p| !p.is_empty()).then_some((codealong_peer::proto::SENT_PICTURES, "to show the pictures in its sessions' replies here."))
 }
 
