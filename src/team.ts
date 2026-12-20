@@ -262,6 +262,24 @@ export const inboxFilters = ['All', 'Unread', 'Mentions', 'Direct', 'Saved'] as 
 export type InboxFilter = typeof inboxFilters[number];
 export type TeamList = 'inbox' | 'threads' | 'todos' | 'planning';
 
+/** What a room lists under Team in the sidebar: its channels, then a direct message with each other member. */
+export function sideChats(v: TeamView) {
+  return {
+    channels: v.channels.map((name) => ({topic: {kind: 'channel', name} as TeamTopic, name})),
+    direct: people(v).filter((m) => !mine(v, m.id)).map((m) => ({topic: {kind: 'direct', to: m.id} as TeamTopic, name: m.name, id: m.id})),
+  };
+}
+
+/** Whether the sidebar lights a row under Team: a list's while no room is open, else the open
+ *  room's channel or direct message. While one is lit the Team row isn't, as the Board row isn't
+ *  while one of its boards shows. */
+export function teamRowLit(room: {view: TeamView; place: {to: Destination}} | undefined) {
+  if (!room) return true;
+  const {channels, direct} = sideChats(room.view);
+  const key = topicKey(room.place.to);
+  return [...channels, ...direct].some((c) => topicKey(c.topic) === key);
+}
+
 function includeMessage(v: TeamView, m: TeamMessage, filter: InboxFilter, saved: Set<string>, fresh: boolean) {
   switch (filter) {
     case 'Saved': return saved.has(m.id);

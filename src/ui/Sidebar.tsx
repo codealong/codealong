@@ -17,7 +17,7 @@ import type { SavedView } from '../savedViews';
 import type { DevicesView, LabelColor, Status } from '../types';
 import { cx, Icon, NavItem, PickChip, Seg, StatusGlyph } from './primitives';
 import { LabelDot } from './TodoBits';
-import { TeamNav, useTeamBadge } from './ProjectTeam';
+import { TeamNav, useTeamBadge, useTeamRowLit } from './ProjectTeam';
 import { SidebarUpdate } from './Updates';
 import { joinKeys, keysIn, platform } from '../platform';
 
@@ -210,6 +210,8 @@ export function Sidebar(props: SidebarProps) {
 }
 
 function Open(p: SidebarProps) {
+  // One row is lit at a time: Team's while it shows, unless a row under it is.
+  const teamRowLit = useTeamRowLit();
   return (
     <nav className="ca-side" aria-label="Sidebar">
       <div className="ca-side-scroll">
@@ -218,7 +220,7 @@ function Open(p: SidebarProps) {
           v.id === 'dashboards' && p.dashboards ? (
             <SideDashboardsList key={v.id} v={v} d={p.dashboards} active={p.view === 'dashboards'} loading={p.loading} />
           ) : v.id !== 'board' ? (
-            <NavItem key={v.id} icon={v.icon} label={v.label} count={v.count === '' || p.loading ? undefined : (v.count as number)} badge={v.badge} badgeTitle={v.badgeTitle} kbd={v.kbd} active={p.view === v.id} title={keysIn('⌃Tab goes to the next view')} onClick={() => p.onView(v.id)} />
+            <NavItem key={v.id} icon={v.icon} label={v.label} count={v.count === '' || p.loading ? undefined : (v.count as number)} badge={v.badge} badgeTitle={v.badgeTitle} kbd={v.kbd} active={p.view === v.id && !(v.id === 'team' && teamRowLit)} title={keysIn('⌃Tab goes to the next view')} onClick={() => p.onView(v.id)} />
           ) : (
             <SideBoardsList key={v.id} v={v} p={p} />
           ),

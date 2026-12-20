@@ -11,7 +11,7 @@ import { useLatest } from '../latest';
 import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { ALL_PROJECTS } from '../quick';
 import type { TeamChange, TeamTopic, TeamView } from '../types';
-import { canPost, mine, online, people, person, personId, pending, topicKey, unreadFor, workOf, type TeamList, type InboxFilter, type OpenTeam } from '../team';
+import { canPost, mine, online, person, personId, pending, sideChats, teamRowLit, topicKey, unreadFor, workOf, type TeamList, type InboxFilter, type OpenTeam } from '../team';
 import { Button, Dialog, Icon, NavItem, Row, Seg } from './primitives';
 import { JoinTeam, TeamMembers } from './TeamMembers';
 import { TeamContent, TeamPicker, type Picker } from './TeamInbox';
@@ -324,6 +324,12 @@ export function useTeamBadge() {
   return useContext(Team)?.badge ?? 0;
 }
 
+/** Whether TeamNav lights one of its rows, so the sidebar leaves the Team row itself unlit. */
+export function useTeamRowLit() {
+  const ctx = useContext(Team);
+  return !!ctx && (ctx.all || ctx.rooms.length > 0) && teamRowLit(ctx.current);
+}
+
 export function Face({view, id, presence}: {view: TeamView; id: string; presence?: boolean}) {
   const owner = personId(view, id);
   const live = presence && online(view, owner);
@@ -366,6 +372,7 @@ function TeamGroup({room, active, all, first}: {room: RoomProps; active: boolean
   const key = active ? topicKey(room.place.to) : '';
   useEffect(() => { if (key) expand(true); }, [key]);
   const count = unreadFor(v);
+  const chats = sideChats(v);
   const addChannel = v.me === v.host && <Button size="sm" variant="ghost" icon="plus" title="New channel" aria-label={'New channel in ' + project} onClick={() => pick('channel')} />;
   const nav = (t: TeamTopic, label: string, lead: ReactNode) => <NavItem key={topicKey(t)} className="ca-team-chat" label={label}
     active={key === topicKey(t)} lead={lead} badge={count(t)} onClick={() => open(t)} />;
@@ -381,12 +388,11 @@ function TeamGroup({room, active, all, first}: {room: RoomProps; active: boolean
     </div>}
     {(!all || expanded) && <>
       {!all && <div className="ca-label ca-side-label ca-team-label">Channels{addChannel}</div>}
-      {v.channels.map((name) => nav({kind: 'channel', name}, name, <span aria-hidden="true">#</span>))}
+      {chats.channels.map(({topic, name}) => nav(topic, name, <span aria-hidden="true">#</span>))}
       {!all && <div className="ca-label ca-side-label ca-team-label">Direct messages
         <Button size="sm" variant="ghost" icon="plus" title="New direct message" aria-label={'New direct message in ' + project} onClick={() => pick('direct')} />
       </div>}
-      {people(v).filter((m) => !mine(v, m.id)).map((m) => nav({kind: 'direct', to: m.id}, m.name,
-        <Face view={v} id={m.id} presence />))}
+      {chats.direct.map(({topic, name, id}) => nav(topic, name, <Face view={v} id={id} presence />))}
     </>}
   </>;
 }

@@ -503,6 +503,25 @@ describe('the stylesheets', () => {
     expect(problems, problems.join('\n')).toEqual([]);
   });
 
+  // The Team section once lit its rows in Your turn's blue (2026-12-20), unlike every other row.
+  it('leave how a lit sidebar row looks to nav.css, and glass.css for glass', () => {
+    const own = [join(src, 'styles/nav.css'), join(src, 'styles/glass.css')];
+    const problems: string[] = [];
+    for (const file of sheets) {
+      if (own.includes(file)) continue;
+      const text = read(file).replace(/\/\*[\s\S]*?\*\//g, (c: string) => c.replace(/[^\n]/g, ' '));
+      for (const m of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const lit = splitTop(m[1].trim()).filter((s) => /\.ca-nav\b/.test(s) && /\.is-active\b/.test(s));
+        const look = m[2].match(/(?:^|;)\s*((?:color|background(?:-color)?|box-shadow)\s*:)/);
+        if (lit.length && look) {
+          const line = text.slice(0, m.index + m[1].length - m[1].trimStart().length).split('\n').length;
+          problems.push(`${short(file)}:${line} gives ${lit.join(', ')} its own ${look[1].replace(/\s*:$/, '')}; a lit sidebar row looks as nav.css says.`);
+        }
+      }
+    }
+    expect(problems, problems.join('\n')).toEqual([]);
+  });
+
   it('write every z-index as a --z-* token', () => {
     const tokens = JSON.parse(read(join(root, 'design/tokens.json'))) as { stacking: { tokens: { name: string }[] } };
     const known = new Set(tokens.stacking.tokens.map((t) => `--${t.name}`));
