@@ -237,7 +237,7 @@ export function SessionCard({ lane, session, apps, now, board, there, prsElsewhe
       actions={actions}
       accountLimit={accountLimit}
       onMenu={(at) => show(menus.sessionMenu(lane, session, mine), at)}
-      onThreadMenu={(items) => show([...items, 'separator', ...menus.sessionMenu(lane, session, mine)])}
+      onThreadMenu={(items) => show([...items, 'separator', ...menus.sessionMenu(lane, session, mine, 'message')])}
       onShowLane={onShowLane}
       prs={context.prs}
       onShowPr={follow && showPr}

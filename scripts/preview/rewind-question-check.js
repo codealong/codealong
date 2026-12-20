@@ -57,7 +57,7 @@
       await until(answers, 20000, 'no answers in the conversation');
       var menu = await menuOf(answers());
       check('your answers offer Rewind to these questions…', menu.indexOf('Rewind to these questions…') >= 0, menu.join(' | '));
-      check('and no Edit from here', menu.indexOf('Edit from here…') < 0, menu.join(' | '));
+      check('and no Fork from here', !menu.some(function (item) { return item.indexOf('Fork from here') === 0; }), menu.join(' | '));
       menuItem('Rewind to these questions…')();
       await until(dialog, 3000, 'no dialog');
       check('it opens a dialog named for them', q('.ca-rewinddlg h2').textContent === 'Rewind to these questions', q('.ca-rewinddlg h2').textContent);

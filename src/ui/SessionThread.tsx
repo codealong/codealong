@@ -61,7 +61,7 @@
 // compaction on: a background job resumed, a fork, a move) reads on back, past the compaction it
 // starts at, into the session it was copied from (transcript.rs `EARLIER`), as one record: what
 // was said before the copy stays in view. What's done to a message by its place in this
-// session's record, Edit from here and Rewind, isn't offered on what's read there (`earlier`).
+// session's record, Fork from here and Rewind, isn't offered on what's read there (`earlier`).
 //
 // ⌘F finds words in it as in the rest of the window (WindowFind.tsx, ThreadFind.tsx): what
 // `FIND_IN` names is what's searched, the whole conversation's pages read for it, and a run of
@@ -75,7 +75,8 @@ import { putBack } from '../drafts';
 import { snippet } from '../todos';
 import type { DeviceTag, Question, Session, TranscriptItem, TranscriptPage } from '../types';
 import { saidToYou, type ToYou } from '../botConversation';
-import type { MenuSpec } from '../contextMenu';
+import type { MenuAction, MenuSpec } from '../contextMenu';
+import { rewindTitle } from './EditFrom';
 import { ImagesFrom } from './DescriptionEditor';
 import { PicturesFrom } from './awayPictures';
 import { FollowUpContext } from './Markdown';
@@ -160,18 +161,21 @@ export function heads(last: Speaker, kind: 'you' | 'agent' | 'codealong' | 'peer
  *  consumers; an image-only prompt says `Image`. */
 const pinText = (it: Pick<TranscriptItem, 'text' | 'input'>) => snippet(it.input != null ? `! ${it.input}` : it.text, 1200) || 'Image';
 
-/** Your prompts Edit from here can go back to (`SessionThreadProps.onEdit`), by key: ones you
- *  wrote, not commands you ran nor prompts the session took back, with something of the agent's
- *  before them, which there may be above a page that doesn't begin at the session's start. Not
- *  one said in a session this one was copied from (`earlier`), whose place is in that one's record. */
-export function editablePrompts(items: TranscriptItem[], fromStart: boolean): Set<string> {
-  const out = new Set<string>();
-  let answered = !fromStart;
-  for (const it of items) {
-    if (it.kind === 'agent' || it.kind === 'tool') answered = true;
-    else if (it.kind === 'you' && answered && !it.earlier && !it.withdrawn && it.input == null && it.text.trim()) out.add(keyOf(it));
+/** Only a message in this record has a cursor the session can fork at. Starting
+ *  over on the very first prompt needs its own draft until there's a turn to list.
+ *  A prompt with an artifact link needs the original context restored when it's sent. */
+export function messageFork(it: TranscriptItem, first: boolean, s: Session, fork?: SessionThreadProps['onFork']): MenuAction | undefined {
+  if (!fork || it.earlier || it.withdrawn || it.input != null || !it.text.trim()) return;
+  if (it.kind === 'you') {
+    return { label: first || it.link ? 'Fork from here…' : 'Fork from here', run: () => fork(it, first) };
   }
-  return out;
+  if (it.kind !== 'agent') return;
+  if (!it.forkAfterTurn) return { label: 'Fork from here', run: () => fork(it, false) };
+  // A progress update belongs to a whole turn. A question can leave the turn
+  // running while the session waits for you. The adapter checks again at fork time.
+  const live = s.status === 'working' || (s.status === 'needs' && !s.asks);
+  const since = Math.min(s.statusSince ?? s.lastPromptAt, s.lastPromptAt || Infinity);
+  return { label: 'Fork after this turn', enabled: !live || (it.at > 0 && it.at < since), run: () => fork(it, false) };
 }
 
 /** Where each run of messages starts (`headed`: who said them, ahead of the first) and ends
@@ -301,17 +305,15 @@ interface SessionThreadProps {
   toYou?: ToYou;
   /** While its agent works, a tip comes on the right of the line that says so now and then (Working.tsx). */
   tips?: boolean;
-  /** Edit from here… on a prompt of yours (EditFrom.tsx), where the session's harness can fork
-   *  from before one. Only a prompt with something of the agent's before it has it: a copy from
-   *  before the first would have nothing in it. */
-  onEdit?: (prompt: TranscriptItem) => void;
-  /** Rewind to this question… on your answers to questions (EditFrom.tsx `RewindDialog`), where
-   *  `onEdit` is offered: `answered` is the result of the call that asked `questions`. Not where
+  /** A fork before your prompt, or through the agent's reply. */
+  onFork?: (message: TranscriptItem, first: boolean) => void;
+  /** Rewind to this question… on your answers to questions (EditFrom.tsx `RewindDialog`).
+   *  `answered` is the result of the call that asked `questions`. Not where
    *  the call isn't on a page read yet, whose questions the dialog would have none of. */
   onRewind?: (answered: TranscriptItem, questions: Question[]) => void;
 }
 
-export function SessionThread({ session: s, now, onOpen, fallback, machine, onLoaded, answeredBelow, run, onMenu, find, toYou, tips = false, onEdit, onRewind }: SessionThreadProps) {
+export function SessionThread({ session: s, now, onOpen, fallback, machine, onLoaded, answeredBelow, run, onMenu, find, toYou, tips = false, onFork, onRewind }: SessionThreadProps) {
   const [items, setItems] = useState<TranscriptItem[]>([]);
   // Whether a read has something on screen to keep while it's on its way, or once it fails.
   const shown = useLatest(items.length > 0);
@@ -839,7 +841,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
   const rows = useMemo(() => foldTurns(rawRows, { mode: toolDisplay, active: active || writes, undrawn }), [rawRows, toolDisplay, active, writes, undrawn]);
   // Runs go by what's drawn: a run's time under a dash that isn't would be lost.
   const headings = useMemo(() => headingsOf(folded.filter((it) => !undrawn(it))), [folded, undrawn]);
-  const editable = useMemo(() => editablePrompts(items, before == null), [items, before]);
+  const first = fromStart ? items.find((it) => it.kind !== 'note') : undefined;
   // A reply streaming in starts a run of its own after yours on their way or another speaker, and
   // otherwise goes on with the agent's, whose time it then says under it (`headingsOf` `open`).
   const startsRun = showing.length > 0 || heads(headings.last, 'agent', now);
@@ -907,10 +909,10 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     if (r.kind === 'turn') return <TurnFoldView key={r.id} row={r} renderRow={renderRow} />;
     if (r.kind === 'tools') return <ToolRun key={keyOf(r.calls[0].item)} calls={r.calls} stateOf={stateOf} inBox={inBox} compact={compactTools} onOpen={askHere} />;
     if (r.kind === 'answers') {
-      const rewind = onRewind && r.questions.length > 0 && !r.result.earlier ? () => onRewind(r.result, r.questions) : undefined;
+      const rewind = onRewind && r.questions.length > 0 && !r.result.earlier ? { label: `${rewindTitle(r.questions.length > 1)}…`, run: () => onRewind(r.result, r.questions) } : undefined;
       const head = headings.headed.get(keyOf(r.result));
       const foot = headings.footed.get(keyOf(r.result));
-      return <Said key={keyOf(r.result)} item={r.result} asked={r.questions} now={foot === undefined ? 0 : now} who="You" head={head} foot={foot} onMenu={onMenu} onEdit={rewind} />;
+      return <Said key={keyOf(r.result)} item={r.result} asked={r.questions} now={foot === undefined ? 0 : now} who="You" head={head} foot={foot} onMenu={onMenu} action={rewind} />;
     }
     const it = r.item;
     if (it.kind === 'tool') return inBox(it) ? null : <ToolLine key={keyOf(it)} item={it} result={r.result} state={stateOf(it)} compact={compactTools} onOpen={askHere} />;
@@ -932,7 +934,6 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     // What Codealong or another session sent says who sent it. Yours and the agent's
     // say nothing: your bubble says it's yours, and the header names its account.
     const label = it.kind === 'codealong' ? 'Codealong' : it.kind === 'peer' ? peerLabel(it) : undefined;
-    const edit = onEdit && editable.has(keyOf(it)) ? () => onEdit(it) : undefined;
     const head = headings.headed.get(keyOf(it));
     // What's neither yours nor the agent's is a card (MessageCard.tsx): Codealong's own
     // message a line saying what it comes to, which opens to the whole, and another
@@ -956,7 +957,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     // needn't render as it moves. A reply streaming in after it that goes on with its run
     // says when under it instead.
     const foot = goesOn && keyOf(it) === headings.open ? undefined : headings.footed.get(keyOf(it));
-    return <Said key={keyOf(it)} item={shown} result={r.result} now={foot === undefined ? 0 : now} label={label} who={it.kind === 'you' ? 'You' : (label ?? s.account)} head={head} foot={foot} toYou={saidToYou(toYou, it)} onPutBack={again} onMenu={onMenu} onEdit={edit} />;
+    return <Said key={keyOf(it)} item={shown} result={r.result} now={foot === undefined ? 0 : now} label={label} who={it.kind === 'you' ? 'You' : (label ?? s.account)} head={head} foot={foot} toYou={saidToYou(toYou, it)} onPutBack={again} onMenu={onMenu} action={messageFork(it, it === first, s, onFork)} />;
   };
 
   if (failedView) {

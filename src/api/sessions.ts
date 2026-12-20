@@ -1,6 +1,6 @@
 // Session triage, lifecycle (start/fork/move/resume/done), transcript, control, skills, and routing.
 
-import type { AnswerResult, Answers, ArchivedPage, ArchivedQuery, CloseOutcome, HostedStream, IdlePlan, ModeSwitched, Pending, ResumeIn, Route, RouteNote, Sent, SkillsListed, SnoozeWake, StaleOutcome, StalePlan, Started, StartOptions, StartPlace, StartSpec, ToolOutput, TranscriptPage, Unqueued, Way } from '../types';
+import type { AnswerResult, Answers, ArchivedPage, ArchivedQuery, CloseOutcome, ForkPoint, HostedStream, IdlePlan, ModeSwitched, Pending, ResumeIn, Route, RouteNote, Sent, SkillsListed, SnoozeWake, StaleOutcome, StalePlan, Started, StartOptions, StartPlace, StartSpec, ToolOutput, TranscriptPage, Unqueued, Way } from '../types';
 import { serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
 /** Answers what the terminal of a start that hasn't made its session waits on with one of the
@@ -166,6 +166,12 @@ export async function deviceStartOptions(device: string): Promise<StartOptions> 
 export async function startSession(spec: StartSpec): Promise<Started | null> {
   if (!inTauri) throw new Error('Starting a session needs the app.');
   return serverCall('start_session', { spec });
+}
+
+/** Opens a copy at a conversation boundary, without opening a terminal. */
+export async function forkConversation(key: string, point: ForkPoint, prompt?: string): Promise<Started> {
+  if (!inTauri) throw new Error('Forking a session needs the app.');
+  return serverCall('fork_conversation', { key, point, prompt });
 }
 
 /** Forks a session: the copy goes on from what it had written. Into a new terminal in its

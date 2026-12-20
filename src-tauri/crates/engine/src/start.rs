@@ -1661,21 +1661,17 @@ pub fn fork_background(board: &Board, cfg: &Config, key: &str, prompt: &str) -> 
     Ok(Started { key: copy, message: with_instead(Some(message), folder) })
 }
 
-/// Forks a session from before your prompt at `cursor`, `prompt` (your edit of it) in its place
-/// (`Adapter::fork_from`): a copy of what came before goes on where no window comes forward, and
-/// the session itself carries on as it was. Edit from here, in a session's conversation, and
-/// Rewind to this question, from your answers to a call's questions, `prompt` your new ones.
-pub fn fork_from(board: &Board, cfg: &Config, key: &str, cursor: u64, prompt: &str) -> Result<Started> {
-    if prompt.trim().is_empty() {
-        bail!("Write what the copy should start on.");
-    }
+/// Forks into a conversation the window can follow by key. A prompt is sent only for a
+/// first message, a command-line edit or a rewind. Other drafts belong to the copy's box.
+pub fn fork_from(board: &Board, cfg: &Config, key: &str, point: crate::api::ForkPoint, prompt: &str) -> Result<Started> {
     let (s, account, _, cwd, folder) = to_fork(board, cfg, key)?;
     let name = crate::board::fork_title(s, board);
-    let copy = crate::harness::adapter(s.harness).fork_from(&crate::harness::Ctx::of(account), s, &cwd, cursor, prompt, name.as_deref())?;
+    let copy = crate::harness::adapter(s.harness).fork_from(&crate::harness::Ctx::of(account), s, &cwd, point, prompt, name.as_deref())?;
     if let Some(copy) = &copy {
         crate::origins::record(copy, key, crate::model::OriginHow::Fork);
     }
-    Ok(Started { key: copy, message: with_instead(Some(format!("Forked from before that message: a copy of “{}” goes on from there with what you wrote in its place.", s.title)), folder) })
+    let said = (!prompt.trim().is_empty()).then(|| format!("A copy of “{}” is starting with what you wrote.", s.title));
+    Ok(Started { key: copy, message: with_instead(said, folder) })
 }
 
 /// Native same-harness move or keep-open handoff (`Adapter::move_to`, `move_to_background`, or

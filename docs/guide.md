@@ -450,7 +450,7 @@ takes in the sessions you put it on, and their worktrees, as it takes in its tod
 A label isn't Jev's read nor an agent's tag (Landed, Pushed, Asks you…), which say where one turn
 left things and go once the next starts: a label stays until you take it off, and goes with the
 work: a session moved to another account or worktree puts its labels on the copy that carries on,
-and so does a fork (Fork, Edit from here, Rewind to this question) whose harness says at once which session it made. An
+and so does a fork (Fork, Fork from here, Rewind to this question) whose harness says at once which session it made. An
 agent puts one on with `codealong session label <key> --add <name>` when you ask it to sort
 sessions. Labels are kept
 on the session's Mac with what you've pinned and snoozed, so a session on another device wears that
@@ -492,37 +492,38 @@ doesn't come back as Your turn. A side conversation that answered waits on you t
 
 #### Fork
 
-Fork in terminal, in a Claude Code, Codex or OpenCode session's right-click menu, opens a copy of
-its conversation in a new terminal while it carries on (OpenCode's copy is made by its service, so
-it needs OpenCode running). `/fork` in the box at the bottom of its panel forks it without a window
-coming forward, and you stay on the session: a Claude Code copy is a background job, an OpenCode
-copy runs in its service, and a Codex copy runs In Codealong (over its ACP adapter). Whatever
-follows `/fork` is the copy's first prompt; with nothing, the copy waits for one. Claude Code's
-forks, and Codex's background and Edit-from-here copies, are titled with `(fork)` (or `(fork 2)`, …
-when one is already active) so they stand apart from the original; OpenCode uses its own
-`(fork #1)` numbering. Typed in a side
-conversation's box, `/fork` and what to do hands the copy what was said on the side too
+Right-click a Claude Code, Codex or OpenCode session and choose **Fork** to open a copy in
+Codealong. It keeps the conversation so far and waits for your next message. The original
+session carries on. Both sessions use the same folder, so changes to files are shared.
+
+Type `/fork` in the reply box to stay on the original and start a copy in the background.
+Anything after `/fork` becomes the copy's first prompt. With nothing after it the copy waits
+for one. Claude Code starts a background job, Codex runs in Codealong and OpenCode uses its
+service. Claude Code and Codex copies have `(fork)` after the title or `(fork 2)` and so on
+when one is already active. OpenCode numbers its own copies. In a side conversation, `/fork`
+and what to do hands the copy what was said on the side too
 ([Side conversations](#side-conversations)). `/login` there signs the session's account in again
 ([Signed out](#signed-out)).
 
-#### Edit from here
+#### Fork from here
 
-To change something you said to a Claude Code, Codex or OpenCode session, right-click your message
-in its conversation and pick Edit from here…. A dialog holds the message as you wrote it; edit it
-and Fork and send (⌘⏎). A copy of the session goes on from just before that message, with your
-edit in its place and nothing that came after it, while the session itself stays as it was. Only
-the conversation goes back: files the agent changed since stay changed. Where the window was
-showing the session, it shows the copy once it's listed. A Claude Code or Codex copy runs In
-Codealong (over the account's ACP adapter, which the app installs as it starts); an OpenCode copy runs
-in its service, so OpenCode must be running. The session's first message has no Edit from here,
-since a copy from before it would have nothing in it: start a new session instead. A Codex copy
-goes back to the start of the turn your message was in, so a message sent into a running turn
-takes the turn's earlier messages with it. Claude Code can't go back from a message on a part of
-the conversation the session went back from (with Esc Esc in its terminal), nor from one right
-after a message sent while the agent worked that it hasn't answered yet; it says so rather than
-leave out what came between. `codealong session fork <session> <message> --from
-<cursor>` does the same, the cursor being the message's as `codealong session transcript` prints
-it.
+Right-click a message in the conversation and choose **Fork from here** to leave out what
+came later. This only goes back in the conversation. Files stay as they are.
+
+- On a reply, the copy includes that reply and opens with an empty box.
+- On your message, the copy stops just before it. Your message and its attachments appear
+  in the new reply box as a draft. Edit it before sending or write something else.
+- On the first message, there's no earlier conversation to show. Edit it in the dialog and
+  choose **Fork and send** (⌘⏎) to start the copy. A comment on a Claude artifact also opens
+  the dialog so its original context can go with the edit.
+
+Claude Code and Codex copies run in Codealong. OpenCode needs its service running. Codex copies
+whole turns. On a progress update, **Fork after this turn** includes the rest of the turn once
+it finishes. On a prompt sent during a turn, the copy goes back to the start of that turn.
+Claude Code can refuse a point on a branch it left or after a message it hasn't answered yet.
+
+`codealong session fork <session> <message> --from <cursor>` sends the replacement immediately.
+Use the cursor next to your message in `codealong session transcript`.
 
 #### Rewind to this question
 
@@ -530,7 +531,7 @@ To answer a Claude Code session's questions again, right-click your answers to t
 conversation and pick Rewind to this question… (Rewind to these questions… for several). A dialog
 asks them again as the reply box does, one at a time, with your answers picked; change them and
 Fork and answer (⌘⏎). A copy of the session goes on from just after it asked, with your new
-answers as your message, while the session itself stays as it was, as with Edit from here: only
+answers as your message, while the session itself stays as it was, as with Fork from here: only
 the conversation goes back, and the copy runs In Codealong. The copy doesn't ask the questions
 again itself: the dialog asks them first, and the copy goes on with your answers. In the copy the call that asked shows as cut off, followed by your answers.
 
@@ -1091,7 +1092,7 @@ session as it goes. A copy of a conversation reads on back into the session it w
 Code writes a copy (a fork, a move to another account, a background job taken up again after the
 service retired it, as a bot's session is once it's sat idle for an hour) only from the
 conversation's last compaction on, so scrolling up past "The conversation was compacted here" goes on
-with what was said before it, as far back as copies go. Edit from here and Rewind aren't offered on
+with what was said before it, as far back as copies go. Fork from here and Rewind aren't offered on
 those messages, which belong to the earlier session. A link to a GitHub PR, in a reply or a prompt, reads `name#123` with the PR's
 state as its icon (in a tool's output it keeps its words as written); hovering it shows a card with
 where the PR stands (review, checks, branches, size, and whose reviews it still waits on, you

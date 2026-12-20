@@ -645,14 +645,25 @@ impl crate::harness::Forks for ClaudeCode {
     /// A point the adapter doesn't find is refused before anything is copied, and said in words
     /// of what it was: a cut anywhere else would leave out what came between, a call's result or
     /// a prompt of yours, with nothing to say so.
-    fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, cursor: u64, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
+    fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, point: crate::api::ForkPoint, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
         let path = record(self, ctx, s)?;
-        let through = conversation::fork_point_before(&path, cursor)?.ok_or_else(|| crate::harness::nothing_before(Harness::Claude))?;
+        use crate::api::ForkPoint::*;
+        let through = match point {
+            Latest => None,
+            First { cursor } => return crate::acp::start_as(ctx.account, cwd, &conversation::resent(&path, cursor, prompt), None, None, None, None, name).map(|(key, _)| Some(key)),
+            Before { cursor } => Some(conversation::fork_point_before(&path, cursor)?.ok_or_else(|| crate::harness::nothing_before(Harness::Claude))?),
+            Through { cursor } => Some(conversation::reply_id(&path, cursor)?),
+        };
+        // Restoring hidden artifact context by itself would send a turn before the user typed.
+        let prompt = match point {
+            Before { cursor } if !prompt.is_empty() => conversation::resent(&path, cursor, prompt),
+            _ => String::new(),
+        };
         let cwd = transcript_cwd(&path).map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(|| cwd.to_path_buf());
         let id = path.file_stem().and_then(|n| n.to_str()).unwrap_or(&s.id);
         let dir = path.parent();
         let title = name.map(str::trim).filter(|t| !t.is_empty());
-        let key = match crate::acp::fork(ctx.account, id, &cwd, &conversation::resent(&path, cursor, prompt), Some(&through), title, |copy_id| {
+        let key = match crate::acp::fork(ctx.account, id, &cwd, &prompt, through.as_deref(), title, |copy_id| {
             // Fallback when session/set_title is refused or times out: stamp custom-title onto the
             // forked transcript before the first prompt is sent.
             if let (Some(dir), Some(title)) = (dir, title) {
@@ -661,8 +672,8 @@ impl crate::harness::Forks for ClaudeCode {
         }) {
             // claude-agent-acp 0.81.2 answers "Invalid params: Fork point message <id> was not
             // found in session <id>" (checked 2026-10-20).
-            Err(e) if e.to_string().contains(&format!("{through} was not found")) => Err(anyhow::anyhow!(
-                "Claude Code can't go back to just before that message: what comes before it isn't in the conversation as the session has it now. It's on a part the session went back from, or comes after a message sent while the agent worked that it hasn't answered yet. Edit another message instead."
+            Err(e) if through.is_some_and(|id| e.to_string().contains(&format!("{id} was not found"))) => Err(anyhow::anyhow!(
+                "Claude Code couldn't find that point in the current conversation. It may be on a branch the session left or follow a message it hasn't answered yet. Choose another message."
             )),
             got => got,
         }?;

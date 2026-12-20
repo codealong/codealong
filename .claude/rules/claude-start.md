@@ -57,11 +57,12 @@ under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launc
   written, so the board shows the name from the session's first line. A schedule's and a bot's
   sessions start with it, in a terminal and in the background (`StartAsk::name`, `claude/mod.rs`
   `start_in_terminal`, `claude/start.rs` `background_command`); the terminal form wasn't checked on its own.
-- A copy that goes only as far as a point in the conversation (Edit from here):
+- A copy that goes only as far as a point in the conversation (Fork from here):
   `--resume-session-at <uuid>` (and `--resume-drops-turn`) is for print mode only, and ignored
   elsewhere, `--bg` too (2.1.305's help), so the Agent SDK's `forkSession(id, {dir,
   upToMessageId})` writes the copy, through claude-agent-acp: `claude/start.rs` (`fork_from`),
-  `claude/conversation.rs` (`fork_point_before`), `acp.rs` (`fork_point`). It copies the chain through
+  `claude/conversation.rs` (`fork_point_before` for a prompt, `reply_id` for the assistant message itself),
+  `acp.rs` (`fork_point`). It copies the chain through
   that line with new uuids, each line marked `forkedFrom: {sessionId, messageUuid}`, titles it
   "<title> (fork)", leaves the file-history snapshots behind, and finds the transcript by the
   project of `dir`. In place, the stream-json `control_request` `rewind_conversation`

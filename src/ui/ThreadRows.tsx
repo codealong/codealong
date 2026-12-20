@@ -5,7 +5,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { sessionToolOutput } from '../api';
 import { dismiss, type Ahead } from '../ahead';
-import { selectedForMenu, type MenuSpec } from '../contextMenu';
+import { selectedForMenu, type MenuAction, type MenuSpec } from '../contextMenu';
 import { fileInLine } from '../filePaths';
 import { absolute, agoPhrase, duration } from '../format';
 import { harnessOfKey, heldUntil } from '../harness';
@@ -18,7 +18,6 @@ import { says } from '../windowFind';
 import { ItemAt } from './awayPictures';
 import { CodeBlock } from './CopyButton';
 import { DescriptionView, ImagesFrom } from './DescriptionEditor';
-import { rewindTitle } from './EditFrom';
 import { FileWhy, Link, linked, Markdown, MarkdownLine, useFileActions } from './Markdown';
 import { memoRow } from './memoRow';
 import { CodealongCard, PeerCard, peerLabel } from './MessageCard';
@@ -418,12 +417,10 @@ export function TurnFoldView({ row, renderRow }: { row: Extract<ThreadRow, { kin
  *  with what's said of it (`label`: who sent it, Writing). A command you ran in the session's shell with `!` shows as the command, which can run
  *  again, and what it printed (`result`). A right-click gives `onMenu` Copy for what you'd
  *  selected and Copy message for the message as it was written, markdown and all, which marks
- *  the message for a moment once it's copied, and for a prompt of yours that can be gone back to,
- *  Edit from here… (`onEdit`). A command has its own Copy. Your answers to questions (`asked`,
- *  with `item` the call's result) are a message of yours too, whose `onEdit` is Rewind to this
- *  question…. A reply that went to you elsewhere (`toYou`: a bot's, in its conversation) has an
+ *  the message for a moment once it's copied, then Fork from here or Rewind to this question
+ *  (`action`). A command has its own Copy. A reply that went to you elsewhere has an
  *  edge that says so. */
-function SaidView({ item, result, asked, now, label, who, head, foot, toYou, onPutBack, onMenu, onEdit }: { item: TranscriptItem; result?: TranscriptItem; asked?: Question[]; now: number; label?: string; who: string; head?: number; foot?: number; toYou?: boolean; onPutBack?: () => void; onMenu?: (items: MenuSpec) => void; onEdit?: () => void }) {
+function SaidView({ item, result, asked, now, label, who, head, foot, toYou, onPutBack, onMenu, action }: { item: TranscriptItem; result?: TranscriptItem; asked?: Question[]; now: number; label?: string; who: string; head?: number; foot?: number; toYou?: boolean; onPutBack?: () => void; onMenu?: (items: MenuSpec) => void; action?: MenuAction }) {
   const ran = item.kind === 'you' && item.input != null;
   const answers = item.kind === 'result' ? answeredOf(asked ?? [], item.answers ?? {}) : null;
   const words = answers ? answers.map((a) => `${a.header ?? a.question}: ${a.answer}`).join('\n') : item.text;
@@ -446,7 +443,7 @@ function SaidView({ item, result, asked, now, label, who, head, foot, toYou, onP
     const items: MenuSpec = [];
     if (selected) items.push({ label: 'Copy', accelerator: 'Cmd+C', run: () => copy(selected, false) });
     if (words.trim() && !ran) items.push({ label: 'Copy message', run: () => copy(words, true) });
-    if (onEdit) items.push('separator', { label: answers ? `${rewindTitle((asked?.length ?? 0) > 1)}…` : 'Edit from here…', run: onEdit });
+    if (action) items.push('separator', action);
     if (items.length === 0) return;
     e.preventDefault();
     onMenu(items);

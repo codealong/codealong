@@ -10,11 +10,12 @@
 // done; what happens once it's confirmed (the window going on, saying how it went, the dialog
 // back where GitHub refuses the merge) is here.
 
-import { botOp, closeSession, forkSession, getAccounts, moveSession, moveSessionTo, moveSessionWhenFree, ownSessions, resumeSession, sessionCancel, sessionWindow, setSessionDoneAfter, signIn, stopListening, switchSessionPlace, type MergeDone, type MoveOptions, type HelpersChosen } from './api';
+import { botOp, closeSession, forkConversation, forkSession, getAccounts, moveSession, moveSessionTo, moveSessionWhenFree, ownSessions, resumeSession, sessionCancel, sessionWindow, setSessionDoneAfter, showMain, signIn, stopListening, switchSessionPlace, type MergeDone, type MoveOptions, type HelpersChosen } from './api';
 import { moveSubmenuLabel, moveTargetsFor, type MoveFollow, type MoveTarget } from './handoff';
 import { archiveAhead, asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead, sendAhead, sentWorthSaying, snoozeAhead, unreadAhead } from './ahead';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
 import { shortOf } from './devices';
+import { addToDraft } from './drafts';
 import { agoPhrase, count } from './format';
 import { folderMenu, opensInEditor, terminalTarget } from './editors';
 import { DELETES, EDITS, MOVES_FOLDERS, renames } from './harness';
@@ -25,7 +26,7 @@ import { rememberResumed, resumeAccount, resumedIn } from './start';
 import { switchPlacesFor } from './switchPlace';
 import { accountOf, startAccountsNow } from './startAccounts';
 import { underBotMenu } from './bots';
-import type { AccountInfo, BotItem, Label, Lane, PrItem, SchedulePastSession, Session, StartAccount, StartPlace, Started } from './types';
+import type { AccountInfo, BotItem, ForkPoint, Label, Lane, PrItem, SchedulePastSession, Session, StartAccount, StartPlace, Started } from './types';
 import { botViewOf, showBotConversation, showBotSession } from './botConversation';
 export { chordKeys, chordSigns } from './platform';
 import type { MergeForm } from './merge';
@@ -130,8 +131,8 @@ export interface SessionCan {
    *  when the move succeeded asynchronously (matched on the board by `origin.key`), or `null` when
    *  it moved as itself or failed. The window keeps it open meanwhile and then switches to the copy
    *  in place (Sessions, Peek, Kept, Notch, Waiting). Without this, a session that leaves a copy
-   *  has left the list, as an archived one has. Edit from here says the same of its copy. */
-  moving?: (copy: Promise<MoveFollow>) => void;
+   *  has left the list, as an archived one has. A fork follows its copy even from a different row. */
+  moving?: (copy: Promise<MoveFollow>, reason?: 'fork') => void;
   /** Add to board, and Remove from board on the board it's on, where the window has boards. */
   boards?: MenuSpec;
   /** Toggle items in Sessions to show or hide finished helpers, headless runs and answered side
@@ -280,9 +281,9 @@ export interface SessionActions {
   reply?: MenuAction;
   newSession?: MenuAction;
   fork?: MenuAction;
-  /** Edit from here: a copy goes on from just before your prompt at `cursor`, `prompt` (your
-   *  edit) in its place (start.rs `fork_from`); the session stays as it was. A prompt's own menu
-   *  offers it (SessionThread.tsx), and its dialog asks for the edit (EditFrom.tsx). */
+  /** Opens a copy, putting the original prompt in its draft for a cut before it. */
+  forkAt?: (point: ForkPoint, text?: string) => void;
+  /** Sends a replacement when rewinding an answer or restoring a comment's context. */
   edit?: (cursor: number, prompt: string) => void;
   move?: MenuAction | MenuGroup;
   /** To another worktree on this Mac, or a chat of its own, as itself. */
@@ -424,6 +425,29 @@ export function deletable(lane: Pick<Lane, 'device'>, s: Session): boolean {
   return !s.bot?.current && !keptByOrchestrator(s);
 }
 
+function forkActions(s: Session, can: SessionCan): Pick<SessionActions, 'fork' | 'forkAt' | 'edit'> {
+  if (!EDITS.includes(s.harness)) return {};
+  const { report } = can;
+  // Keep drafts in the window. Sending one to the engine would start a turn on the
+  // unedited prompt, and writing it before the copy has a key risks changing the original.
+  const follow = (work: Promise<Started | null>, draft?: string) => {
+    const startedCopy = report.busy ? report.busy(`Forking ${s.title}…`, work) : work;
+    const copy: Promise<MoveFollow> = startedCopy.then((started) => {
+      if (started?.message) report.info(started.message);
+      if (!started?.key || started.key === s.key) throw new Error('The session didn’t return a new copy.');
+      if (draft) addToDraft(started.key, draft);
+      if (!can.moving) void showMain({ kind: 'fork', key: started.key }).catch((e: unknown) => report.error(errorText(e)));
+      return { kind: 'key', key: started.key };
+    });
+    can.moving?.(copy.catch(() => null), 'fork');
+    copy.catch((e: unknown) => report.error(errorText(e)));
+  };
+  const forkAt = (point: ForkPoint, text?: string) =>
+    follow(forkConversation(s.key, point, point.kind === 'first' ? text : undefined), point.kind === 'before' ? text : undefined);
+  const edit = (cursor: number, prompt: string) => follow(forkSession(s.key, { prompt, from: cursor }));
+  return { fork: { label: 'Fork', run: () => forkAt({ kind: 'latest' }) }, forkAt, edit };
+}
+
 export function sessionActions(lane: Lane, s: Session, can: SessionCan): SessionActions {
   readAccounts();
   const { report } = can;
@@ -436,21 +460,6 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
   const settle = (done: Left) => (act: Promise<unknown>) => {
     can.left?.(done);
     act.catch((e: unknown) => report.error(errorText(e)));
-  };
-  const fork = () =>
-    busy(`Forking ${s.title}…`, forkSession(s.key))
-      .then((started) => {
-        if (started?.message) report.info(started.message);
-      })
-      .catch((e: unknown) => report.error(errorText(e)));
-  // A window that follows the session shows the copy once it's listed, as it does a moved one's.
-  const edit = (cursor: number, prompt: string) => {
-    const copy: Promise<MoveFollow> = busy(`Forking ${s.title}…`, forkSession(s.key, { prompt, from: cursor })).then((started) => {
-      if (started?.message) report.info(started.message);
-      return started?.key ? { kind: 'key', key: started.key } : null;
-    });
-    can.moving?.(copy.catch(() => null));
-    copy.catch((e: unknown) => report.error(errorText(e)));
   };
   // A session that moves out is archived, and the copy that goes on in its place is what a window
   // that follows it shows (`moving`), either by exact key or asynchronously by `origin.key`;
@@ -601,9 +610,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     window: can.windows ? { label: can.windows.has(s.key) ? 'Show its window' : 'Open in its own window', run: () => void sessionWindow(s.key, true).catch((e: unknown) => report.error(errorText(e))) } : undefined,
     reply: can.reply && { label: 'Reply here', run: can.reply },
     newSession: newSessionItem(lane, can.newSession),
-    // Forks open in a terminal, where only sessions that resume in one can go.
-    fork: s.resumeCommand ? { label: 'Fork in terminal', run: () => void fork() } : undefined,
-    edit: EDITS.includes(s.harness) ? edit : undefined,
+    ...forkActions(s, can),
     move:
       moveTargets.length > 1
         ? { label: `Move${goesOn} to`, items: moveTargets.map((t) => moveItem(t.account, moveSubmenuLabel(t, s.harness, suggested))) }
@@ -824,7 +831,7 @@ function listenItem(lane: Lane, s: Session, report: Report): MenuAction | undefi
 }
 
 /** A session's menu, as every window has it. */
-export function sessionMenu(lane: Lane, s: Session, can: SessionCan): MenuSpec {
+export function sessionMenu(lane: Lane, s: Session, can: SessionCan, from?: 'message'): MenuSpec {
   const extras = {
     heading: can.heading ? [{ label: `${s.title} · ${lane.callsign}`, enabled: false, run: () => {} }] : [],
     todos: can.todos ?? [],
@@ -832,7 +839,10 @@ export function sessionMenu(lane: Lane, s: Session, can: SessionCan): MenuSpec {
     related: s.visitor ? [] : (can.related ?? []),
     selectFinished: s.visitor || !can.selectFinished ? [] : [can.selectFinished],
   };
-  return laidOut(SESSION_MENU, sessionActions(lane, s, can), extras, can.keys);
+  const actions = sessionActions(lane, s, can);
+  // A card appends the session menu below the message's own fork point.
+  if (from === 'message') delete actions.fork;
+  return laidOut(SESSION_MENU, actions, extras, can.keys);
 }
 
 /** What a window can do to several sessions picked together (the main window's Sessions), as

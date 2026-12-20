@@ -72,6 +72,7 @@ function depsFor(over: Partial<MainRevealDeps> = {}): MainRevealDeps {
     focusCanvasIds: vi.fn(),
     unfoldSessionRow: vi.fn(() => false),
     openNew: vi.fn(),
+    setBoxFocus: vi.fn(),
     showTerminal: vi.fn(),
     focusLane: vi.fn(),
     setToast: vi.fn(),
@@ -79,6 +80,29 @@ function depsFor(over: Partial<MainRevealDeps> = {}): MainRevealDeps {
     ...over,
   };
 }
+
+describe('a fork requested from a window without its own panel', () => {
+  it('waits for the exact copy to arrive before selecting it and focusing its box', () => {
+    const deps = depsFor();
+    let show!: (r: Reveal) => void;
+    function Host() {
+      const { reveal } = useMainReveal(deps);
+      show = (r) => reveal.current(r);
+      return null;
+    }
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Host />));
+    const session = fx.session({ key: 'claude:atlas:copy' });
+    act(() => show({ kind: 'fork', key: session.key }));
+    expect(deps.setSelectedKey).not.toHaveBeenCalled();
+    const lane = fx.lane({ id: 'atlas', project: 'Northwind', sessions: [session] });
+    deps.board = fx.board({ lanes: [lane] });
+    deps.lists = { ...deps.lists, lanes: [lane], rawLanes: [lane] };
+    act(() => root?.render(<Host />));
+    expect(deps.setSelectedKey).toHaveBeenCalledWith('atlas::claude:atlas:copy');
+    expect(deps.setBoxFocus).toHaveBeenCalledWith('atlas::claude:atlas:copy');
+  });
+});
 
 describe('useMainReveal archived sessions', () => {
   it('hydrates an archived session on demand when Archived is folded and selects it', async () => {

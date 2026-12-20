@@ -2818,6 +2818,8 @@ completions: Array<string>, };
 
 export type FolderSkills = { folder: string, skills: Array<Skill>, };
 
+export type ForkPoint = { "kind": "latest" } | { "kind": "first", cursor: number, } | { "kind": "before", cursor: number, } | { "kind": "through", cursor: number, };
+
 export type FormField = { 
 /**
  * Its choices are all it takes, with no box for words of your own: a yes or no, or a field
@@ -8154,6 +8156,10 @@ input?: string | null, output?: string | null,
  */
 outputClipped?: boolean, failed: boolean, 
 /**
+ * This reply can only be copied through the end of its turn.
+ */
+forkAfterTurn?: boolean, 
+/**
  * A prompt of yours the session took back before its agent answered, so the agent never
  * saw it (Claude Code, when a turn is stopped before any reply).
  */
@@ -8184,7 +8190,7 @@ sent?: SentFiles | null,
 /**
  * Said in the session this one was copied from, read on back into past where the copy
  * starts: its `cursor` is a place in that session's record, so a device offers nothing that
- * goes by its place in this one's (Edit from here, Rewind, putting it back). Macs before
+ * goes by its place in this one's (Fork from here, Rewind, putting it back). Macs before
  * 2026-12-06 sent none.
  */
 earlier?: boolean, 

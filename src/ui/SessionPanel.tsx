@@ -40,7 +40,7 @@ import { asideable, seenable, waitsOnYou } from '../lanes';
 import { CHORDS, chordSigns, doneLabel, doneTitle, type SessionActions } from '../menus';
 import { AWAY_CHORD, QUEUE_CHORDS, type QueueAction } from '../queue';
 import { AUTO_SNOOZE_CHORD, autoSnoozeIn, SNOOZE_CHORDS } from '../snooze';
-import type { BotItem, Question, Sent, Session, TerminalGlance, TranscriptItem } from '../types';
+import type { BotItem, Sent, Session, TerminalGlance } from '../types';
 import type { Report } from '../report';
 import type { WaitingRun } from '../schedules';
 import { WaitingRuns } from './WaitingRuns';
@@ -53,7 +53,7 @@ import { SessionTerminal, SessionViewSwitch, showView } from './terminal/Session
 import { useBotPanel } from './BotConversation';
 import { BotAskOver } from './BotAsk';
 import { cardZoom, scaleOf } from '../zoom';
-import { EditDialog, RewindDialog } from './EditFrom';
+import { useMessageFork } from './EditFrom';
 import { MoveDialog } from './MoveAccount';
 import { Button, cx, DialogHostContext, Icon, OneLine, PanelBack, Rich, useDialogPlace, type PanelBackTo } from './primitives';
 import { RunContext, runFolder } from './RunButton';
@@ -606,12 +606,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const ownActions = copy ? undefined : header.actions;
   const [moving, setMoving] = useState<{ key: string; to: string | null; model?: string | null; modelLabel?: string | null } | null>(null);
   const ask = (to: string | null, model?: string | null, modelLabel?: string | null) => setMoving({ key, to, model, modelLabel });
-  // Edit from here asks for your edit first (EditFrom.tsx), where the session's Mac takes requests
-  // from here, as its box does, and only for the session it was asked for.
-  const edit = replies ? header.actions?.edit : undefined;
-  const [editing, setEditing] = useState<{ key: string; prompt: TranscriptItem } | null>(null);
-  // Rewind to this question asks the questions again first, in the same way.
-  const [rewinding, setRewinding] = useState<{ key: string; answered: TranscriptItem; questions: Question[] } | null>(null);
+  const messageFork = useMessageFork(s, replies ? header.actions : undefined);
   // The terminal it runs in, for a session started or resumed in Codealong's own: the panel
   // shows that or its conversation, and the drawer the terminals beside it.
   const home = variant === 'panel' && drawerFolder !== null ? homeTerminalOf(shownTerminals) : null;
@@ -659,8 +654,8 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
             find={botPart.find}
             toYou={botPart.toYou}
             tips={variant === 'panel'}
-            onEdit={edit && ((prompt) => setEditing({ key, prompt }))}
-            onRewind={edit && ((answered, questions) => setRewinding({ key, answered, questions }))}
+            onFork={messageFork.onFork}
+            onRewind={messageFork.onRewind}
             fallback={
               s.excerpt ? (
                 <p className="ca-sessinsp-now">
@@ -719,8 +714,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const dialogs = (
     <>
       {moves && moving?.key === key && <MoveDialog session={s} moves={moves} to={moving.to} model={moving.model} modelLabel={moving.modelLabel} terminal={terminal} onClose={() => setMoving(null)} />}
-      {edit && editing?.key === key && <EditDialog session={s} prompt={editing.prompt} onEdit={edit} onClose={() => setEditing(null)} />}
-      {edit && rewinding?.key === key && <RewindDialog session={s} answered={rewinding.answered} questions={rewinding.questions} onRewind={edit} onClose={() => setRewinding(null)} />}
+      {messageFork.dialogs}
       {dialog}
     </>
   );

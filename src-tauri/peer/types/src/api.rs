@@ -609,6 +609,9 @@ pub struct Item {
     pub output_clipped: bool,
     #[serde(default)]
     pub failed: bool,
+    /// This reply can only be copied through the end of its turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fork_after_turn: bool,
     /// A prompt of yours the session took back before its agent answered, so the agent never
     /// saw it (Claude Code, when a turn is stopped before any reply).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -633,7 +636,7 @@ pub struct Item {
     pub sent: Option<SentFiles>,
     /// Said in the session this one was copied from, read on back into past where the copy
     /// starts: its `cursor` is a place in that session's record, so a device offers nothing that
-    /// goes by its place in this one's (Edit from here, Rewind, putting it back). Macs before
+    /// goes by its place in this one's (Fork from here, Rewind, putting it back). Macs before
     /// 2026-12-06 sent none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub earlier: bool,
@@ -1152,6 +1155,18 @@ pub struct Removal {
     pub used: Option<i64>,
 }
 
+/// Where the copy a window opens stops. A first prompt has no history to copy, so the
+/// window asks for the new prompt before starting the session.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum ForkPoint {
+    Latest,
+    First { cursor: u64 },
+    Before { cursor: u64 },
+    Through { cursor: u64 },
+}
+
 /// How a message sent to a session would reach it, for its box to say before you send: the first
 /// of its ways in that applies (the engine's send.rs `way_in`). Typing can still find no tab and
 /// go another way, as the send then says.
@@ -1555,9 +1570,9 @@ mod tests {
     fn a_page_reads_back_what_it_wrote() {
         let page = Page {
             items: vec![
-                Item { at: 1, kind: "you".into(), text: "Fix the build".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, output_clipped: false, failed: false, withdrawn: false, stop: false, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 0, n: 0 },
-                Item { at: 2, kind: "tool".into(), text: "Bash · `cargo test`".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: Some("t1".into()), input: Some("cargo test".into()), output: Some("ok".into()), output_clipped: true, failed: false, withdrawn: false, stop: false, questions: vec![Question { question: "Which?".into(), header: None, options: vec![Choice { label: "This".into(), description: None, recommended: false, preview: None }], multi_select: false, form: None }], answers: [("Which?".to_string(), vec!["This".to_string()])].into(), link: Some(Link { url: "https://claude.ai/artifact/Vuaw".into(), title: "Dashboard".into(), note: None }), sent: Some(SentFiles { files: vec!["/Users/me/app/shot.png".into()], caption: Some("Before and after".into()) }), earlier: true, cursor: 120, n: 1 },
-                Item { at: 3, kind: "peer".into(), text: "Which test fails?\n\nThe parser's, I think.".into(), from: Some("Review the parser".into()), from_key: Some("claude:work:parser".into()), from_side: None, fyi: true, glance: None, id: None, input: None, output: None, output_clipped: false, failed: false, withdrawn: false, stop: false, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 300, n: 0 },
+                Item { at: 1, kind: "you".into(), text: "Fix the build".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, output_clipped: false, failed: false, fork_after_turn: false, withdrawn: false, stop: false, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 0, n: 0 },
+                Item { at: 2, kind: "tool".into(), text: "Bash · `cargo test`".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: Some("t1".into()), input: Some("cargo test".into()), output: Some("ok".into()), output_clipped: true, failed: false, fork_after_turn: false, withdrawn: false, stop: false, questions: vec![Question { question: "Which?".into(), header: None, options: vec![Choice { label: "This".into(), description: None, recommended: false, preview: None }], multi_select: false, form: None }], answers: [("Which?".to_string(), vec!["This".to_string()])].into(), link: Some(Link { url: "https://claude.ai/artifact/Vuaw".into(), title: "Dashboard".into(), note: None }), sent: Some(SentFiles { files: vec!["/Users/me/app/shot.png".into()], caption: Some("Before and after".into()) }), earlier: true, cursor: 120, n: 1 },
+                Item { at: 3, kind: "peer".into(), text: "Which test fails?\n\nThe parser's, I think.".into(), from: Some("Review the parser".into()), from_key: Some("claude:work:parser".into()), from_side: None, fyi: true, glance: None, id: None, input: None, output: None, output_clipped: false, failed: false, fork_after_turn: false, withdrawn: false, stop: false, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 300, n: 0 },
                 Item {
                     at: 5,
                     kind: "codealong".into(),
@@ -1576,6 +1591,7 @@ mod tests {
                     output: None,
                     output_clipped: false,
                     failed: false,
+                    fork_after_turn: false,
                     withdrawn: false,
                     stop: false,
                     questions: Vec::new(),
@@ -1586,7 +1602,7 @@ mod tests {
                     cursor: 380,
                     n: 0,
                 },
-                Item { at: 4, kind: "note".into(), text: "Stopped from Codealong (your phone)".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, output_clipped: false, failed: false, withdrawn: false, stop: true, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 360, n: 0 },
+                Item { at: 4, kind: "note".into(), text: "Stopped from Codealong (your phone)".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, output_clipped: false, failed: false, fork_after_turn: false, withdrawn: false, stop: true, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 360, n: 0 },
             ],
             before: Some(0),
             after: 400,
@@ -1630,8 +1646,11 @@ mod tests {
         assert_eq!(v(&params::Send { text: "hi".into(), side: "5ec7e7".into(), ..Default::default() }), json!({ "text": "hi", "now": false, "side": "5ec7e7" }));
         assert_eq!(v(&params::Archive { key: key(), archived: false }), json!({ "key": "claude:claude:abc", "archived": false }));
         assert_eq!(v(&params::Rename { key: String::new(), name: "Fix it".into() }), json!({ "name": "Fix it" }));
-        assert_eq!(v(&params::Fork { key: String::new(), prompt: String::new(), side: None }), json!({ "prompt": "" }));
-        assert_eq!(v(&params::Fork { key: String::new(), prompt: "Do it".into(), side: Some("1793-4".into()) }), json!({ "prompt": "Do it", "side": "1793-4" }));
+        assert_eq!(v(&params::Fork { key: String::new(), prompt: String::new(), side: None, point: None }), json!({ "prompt": "" }));
+        assert_eq!(v(&params::Fork { key: String::new(), prompt: "Do it".into(), side: Some("1793-4".into()), point: None }), json!({ "prompt": "Do it", "side": "1793-4" }));
+        let at = params::Fork { point: Some(ForkPoint::Through { cursor: 123 }), ..Default::default() };
+        assert_eq!(v(&at), json!({ "prompt": "", "point": { "kind": "through", "cursor": 123 } }));
+        assert_eq!(serde_json::from_value::<params::Fork>(v(&at)).unwrap(), at);
         assert_eq!(v(&params::Edit { key: key(), cursor: 18342, prompt: "Test it".into() }), json!({ "key": "claude:claude:abc", "cursor": 18342, "prompt": "Test it" }));
         let background = ResumeIn { place: Place::Background, model: Some("opus".into()), effort: None };
         assert_eq!(v(&params::Resume { key: key(), resume: background, prompt: String::new(), done_after: false }), json!({ "key": "claude:claude:abc", "resume": { "place": "background", "model": "opus", "effort": null }, "prompt": "" }));

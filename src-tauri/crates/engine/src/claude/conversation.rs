@@ -449,6 +449,18 @@ pub fn before_copy(path: &Path, mark: &str) -> Option<u64> {
 /// The longest prompt line read: one with pasted images runs to megabytes.
 const PROMPT_LINE_MAX: u64 = 64 * 1024 * 1024;
 
+/// claude-agent-acp copies through the last line of this assistant message. A message
+/// without an API id goes by its own uuid, as in `fork_point_before`.
+pub(super) fn reply_id(path: &Path, cursor: u64) -> anyhow::Result<String> {
+    let line = read_line_at(path, cursor, PROMPT_LINE_MAX).ok_or_else(|| anyhow::anyhow!("Codealong couldn't read that reply."))?;
+    let v: Value = serde_json::from_str(&line)?;
+    if v["type"] != "assistant" || v["isSidechain"] == true {
+        anyhow::bail!("That reply isn't in this conversation any more.");
+    }
+    v.pointer("/message/id").and_then(Value::as_str).or_else(|| v["uuid"].as_str())
+        .filter(|id| !id.is_empty()).map(String::from).ok_or_else(|| anyhow::anyhow!("Claude Code didn't record an ID for that reply."))
+}
+
 /// Where a copy that leaves out your prompt at `cursor` ends (`Adapter::fork_from`), found up the
 /// prompt's own chain of `parentUuid`s, since a rewind leaves another branch in the file: the
 /// last message before the prompt, as claude-agent-acp names it (acp.rs `fork_point`). It looks
@@ -914,7 +926,7 @@ mod tests {
         chained("assistant", uuid, Some(parent), "2026-09-30T00:16:10.000Z", serde_json::json!({ "message": { "id": message, "role": "assistant", "content": [{ "type": "text", "text": "Done." }] } }))
     }
 
-    /// Edit from here copies a transcript through the last message before your prompt that
+    /// Fork from here copies a transcript through the last message before your prompt that
     /// claude-agent-acp lists, up the prompt's own chain: a rewind leaves the branch it went back
     /// from in the file.
     #[test]
@@ -951,6 +963,10 @@ mod tests {
         std::fs::write(&path, lines.join("\n") + "\n").unwrap();
         let at = |n: usize| lines[..n].iter().map(|l| l.len() as u64 + 1).sum::<u64>();
         let point = |n: usize| fork_point_before(&path, at(n)).unwrap();
+        assert_eq!(reply_id(&path, at(1)).unwrap(), "msg_1");
+        assert_eq!(reply_id(&path, at(2)).unwrap(), "msg_1");
+        assert_eq!(reply_id(&path, at(5)).unwrap(), "msg_2");
+        assert!(reply_id(&path, at(0)).is_err());
         assert_eq!(point(3).as_deref(), Some("msg_1"));
         assert_eq!(point(6).as_deref(), Some("msg_1"), "not msg_2, on the branch rewound from");
         // A prompt right after another keeps it.

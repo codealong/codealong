@@ -1216,6 +1216,12 @@ calls! {
         Ok(said.as_str().unwrap_or_default().to_string())
     }
 
+    /// Opens a copy in Codealong. A prompt goes with it only when there's no history yet.
+    fn fork_conversation(c, key: String, point: api::ForkPoint, prompt: Option<String>) -> Result<start::Started, String> {
+        let params = actions::params::Fork { point: Some(point), prompt: prompt.unwrap_or_default(), ..Default::default() };
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_FORK, &key, params)?)
+    }
+
     /// Forks a session: into a new terminal in its folder, or, `background`, into a copy that
     /// goes on without a window, on `prompt` when there's one. With `from`, a prompt's cursor, the
     /// copy goes up to just before that prompt and starts on `prompt` in its place. With `side`,

@@ -1491,12 +1491,18 @@ impl crate::harness::Forks for OpenCode {
     }
 
     fn supports_edit_from(&self) -> bool { true }
-    /// The service copies what came before your prompt's message (`fork` with `before`), and the
-    /// copy goes on as a background fork does.
-    fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _cwd: &Path, cursor: u64, prompt: &str, _name: Option<&str>) -> anyhow::Result<Option<String>> {
-        let db = open(&ctx.account.home_path().join("opencode.db")).ok_or_else(|| anyhow::anyhow!("Codealong couldn't read OpenCode's database."))?;
-        let before = message_before(&db, &s.id, cursor)?.ok_or_else(|| crate::harness::nothing_before(Harness::Opencode))?;
-        let (svc, id) = fork_in_service(ctx.account, s, Some(&before))?;
+    /// The service cuts before a message. To keep an answer, cut before the following
+    /// message in this session, or copy the whole session when the answer is last.
+    fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, point: crate::api::ForkPoint, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
+        use crate::api::ForkPoint::*;
+        let db = || open(&ctx.account.home_path().join("opencode.db")).ok_or_else(|| anyhow::anyhow!("Codealong couldn't read OpenCode's database."));
+        let before = match point {
+            Latest => None,
+            First { .. } => return crate::acp::start_as(ctx.account, cwd, prompt, None, None, None, None, name).map(|(key, _)| Some(key)),
+            Before { cursor } => Some(message_before(&db()?, &s.id, cursor)?.ok_or_else(|| crate::harness::nothing_before(Harness::Opencode))?),
+            Through { cursor } => after_reply(&db()?, &s.id, cursor)?,
+        };
+        let (svc, id) = fork_in_service(ctx.account, s, before.as_deref())?;
         prompt_fork(&svc, s, &id, prompt)?;
         Ok(Some(Session::key_for(Harness::Opencode, &ctx.account.name, &id)))
     }
@@ -1718,6 +1724,15 @@ fn message_before(db: &Connection, session: &str, seq: u64) -> anyhow::Result<Op
         .map_err(|_| anyhow::anyhow!("That message isn't one of yours in OpenCode's record of the session."))?;
     let answered: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM session_message WHERE session_id = ?1 AND seq < ?2 AND type = 'assistant')", rusqlite::params![session, seq as i64], |r| r.get(0)).unwrap_or(false);
     Ok(answered.then_some(id))
+}
+
+/// A missing answer is an error, distinct from an answer with nothing after it.
+fn after_reply(db: &Connection, session: &str, seq: u64) -> anyhow::Result<Option<String>> {
+    db.query_row(
+        "SELECT (SELECT id FROM session_message WHERE session_id = ?1 AND seq > ?2 ORDER BY seq LIMIT 1)
+         FROM session_message WHERE session_id = ?1 AND seq = ?2 AND type = 'assistant'",
+        rusqlite::params![session, seq as i64], |r| r.get(0),
+    ).map_err(|_| anyhow::anyhow!("That reply isn't in OpenCode's record of the session."))
 }
 
 /// Opens the terminal UI on `id`, a fork the service has made.
@@ -2012,19 +2027,25 @@ mod tests {
         assert_eq!(sign_in_note_in(&old, false).as_deref(), Some("Free models only"));
     }
 
-    /// Edit from here forks what came before your message, by its id, and only once the agent
+    /// Fork from here forks what came before your message, by its id, and only once the agent
     /// has said something before it: a copy of nothing is a new session.
     #[test]
     fn a_fork_from_your_message_copies_what_came_before_it() {
         let db = db_with(
             "INSERT INTO session_message VALUES ('msg_1', 'ses_a', 'user', 1, 1, 1, '{\"text\":\"Fix it\"}'), ('msg_2', 'ses_a', 'assistant', 2, 2, 2, '{}'), \
-             ('msg_3', 'ses_a', 'user', 3, 3, 3, '{\"text\":\"Now test it\"}'), ('msg_4', 'ses_b', 'user', 3, 3, 3, '{}');",
+             ('msg_3', 'ses_a', 'user', 3, 3, 3, '{\"text\":\"Now test it\"}'), ('msg_4', 'ses_b', 'user', 7, 7, 7, '{}'), \
+             ('msg_5', 'ses_a', 'assistant', 5, 5, 5, '{}');",
         );
         assert_eq!(message_before(&db, "ses_a", 3).unwrap().as_deref(), Some("msg_3"));
         assert_eq!(message_before(&db, "ses_a", 1).unwrap(), None);
         // Only a message of yours, and in that session.
         assert!(message_before(&db, "ses_a", 2).is_err());
         assert!(message_before(&db, "ses_a", 9).is_err());
+        // A reply stays in the copy. Only a later message in this session cuts it short.
+        assert_eq!(after_reply(&db, "ses_a", 2).unwrap().as_deref(), Some("msg_3"));
+        assert_eq!(after_reply(&db, "ses_a", 5).unwrap(), None);
+        assert!(after_reply(&db, "ses_a", 3).is_err());
+        assert!(after_reply(&db, "ses_b", 2).is_err());
     }
 
     #[test]

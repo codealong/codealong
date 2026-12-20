@@ -445,6 +445,9 @@ pub struct Fork {
     pub prompt: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub side: Option<String>,
+    /// A window opening the copy in Codealong. Only sent to a device with FORK_POINT.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point: Option<super::ForkPoint>,
 }
 
 /// `session-edit`: the copy goes up to just before the prompt whose conversation item has

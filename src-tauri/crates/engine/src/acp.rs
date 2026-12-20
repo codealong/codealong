@@ -3581,7 +3581,7 @@ done"#
     /// Against a real harness: `CODEALONG_TEST_EDIT=<key of a session of your own>
     /// CODEALONG_TEST_EDIT_CURSOR=<a prompt's cursor, from codealong session transcript>
     /// CODEALONG_TEST_ACP_DIR=<its folder> cargo test forks_from_a_prompt -- --ignored
-    /// --nocapture`. Does what Edit from here does (`Adapter::fork_from`) on a question only the
+    /// --nocapture`. Does what Fork from here does (`Adapter::fork_from`) on a question only the
     /// conversation before that prompt answers, and waits for a copy Codealong runs to answer.
     /// The copy is a real session: archive it after.
     #[test]
@@ -3596,7 +3596,7 @@ done"#
         init(|_| {});
         let s = crate::model::Session::new(harness, account, id);
         let prompt = std::env::var("CODEALONG_TEST_EDIT_PROMPT").unwrap_or_else(|_| "What was the last thing I asked you before this? Answer in one short sentence.".into());
-        let copy = crate::harness::adapter(harness).fork_from(&crate::harness::Ctx::of(&a), &s, Path::new(&dir), cursor.parse().unwrap(), &prompt, None).unwrap().expect("the copy's key");
+        let copy = crate::harness::adapter(harness).fork_from(&crate::harness::Ctx::of(&a), &s, Path::new(&dir), crate::api::ForkPoint::Before { cursor: cursor.parse().unwrap() }, &prompt, None).unwrap().expect("the copy's key");
         println!("{copy}");
         if hosts(&copy) {
             wait_until("the copy's turn to end", 240, || !state().sessions[&copy].running);

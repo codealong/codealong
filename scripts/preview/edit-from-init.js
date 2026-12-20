@@ -1,4 +1,4 @@
-// Opens Edit from here's dialog on a stand-in prompt of the first Claude Code session in Sessions,
+// Opens Fork from here's dialog on a stand-in prompt of the first Claude Code session in Sessions,
 // for a screenshot of it (edit-from-check.js checks what it does).
 //   PREVIEW_INIT=scripts/preview/edit-from-init.js PREVIEW_NAME=edit-from scripts/preview.sh sessions
 (function () {
@@ -30,8 +30,8 @@
     var prompts = document.querySelectorAll('.ca-thread-said.is-you');
     if (step === 1 && prompts.length === 2) {
       step = 2;
-      prompts[1].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-      var item = window.__menu().filter(function (x) { return x[0] === 'Edit from here…'; })[0];
+      prompts[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      var item = window.__menu().filter(function (x) { return x[0] === 'Fork from here…'; })[0];
       if (item) item[1]();
       clearInterval(t);
     }

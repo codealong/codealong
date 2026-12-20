@@ -24,7 +24,10 @@ pub fn conversation_items_full(v: &Value, at: i64) -> Vec<Item> {
 fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item> {
     if let Some((you, t)) = prose_of(v) {
         let images = if you { prompt_images(v) } else { Vec::new() };
-        return vec![Item { images, ..item(at, if you { "you" } else { "agent" }, t) }];
+        // An asynchronous question can itself say final_answer while the turn runs on.
+        let fork_after_turn = !you && (v.pointer("/payload/item/phase").and_then(Value::as_str) != Some("final_answer")
+            || v.pointer("/payload/item/delivery").and_then(Value::as_str) == Some("async"));
+        return vec![Item { images, fork_after_turn, ..item(at, if you { "you" } else { "agent" }, t) }];
     }
     let sent = sent_images(v);
     if !sent.is_empty() {
@@ -143,6 +146,17 @@ fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item>
         }
         _ => Vec::new(),
     }
+}
+
+/// The id in an AgentMessage is the one the adapter looks up in the thread. Never
+/// substitute the end of the session for a stale cursor or a record without ids.
+pub(super) fn reply_id(rollout: &Path, cursor: u64) -> anyhow::Result<String> {
+    let line = read_line_at(rollout, cursor, crate::tailer::MAX_LINE_BYTES as u64 + 1)
+        .ok_or_else(|| anyhow::anyhow!("Codealong couldn't read that reply."))?;
+    let v: Value = serde_json::from_str(&line)?;
+    event_payload(&v).filter(|p| p["type"] == "item_completed" && p["item"]["type"] == "AgentMessage")
+        .and_then(|p| p.pointer("/item/id")?.as_str()).filter(|id| !id.is_empty()).map(String::from)
+        .ok_or_else(|| anyhow::anyhow!("Codex didn't record a message ID for that reply. Choose another reply."))
 }
 
 /// A completed item's calls as finished ones. A call the panel shows with no output and no
@@ -369,6 +383,32 @@ impl crate::harness::Conversation for Codex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fork_from_a_reply_keeps_its_turn_even_for_an_update_or_a_question() {
+        let dir = crate::fixtures::scratch("codex-fork-reply");
+        let path = dir.join("rollout.jsonl");
+        let reply = |id: &str, phase: &str, delivery: &str| serde_json::json!({
+            "type": "event_msg", "payload": {"type": "item_completed", "item": {
+                "type": "AgentMessage", "id": id, "phase": phase, "delivery": delivery,
+                "content": [{"type": "Text", "text": "Progress"}]
+            }}
+        });
+        let update = reply("update", "commentary", "sync");
+        let question = reply("question", "final_answer", "async");
+        let answer = reply("answer", "final_answer", "sync");
+        assert!(conversation_items(&update, 0)[0].fork_after_turn);
+        assert!(conversation_items(&question, 0)[0].fork_after_turn);
+        assert!(!conversation_items(&answer, 0)[0].fork_after_turn);
+        let other = serde_json::json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"prompt"}}});
+        std::fs::write(&path, format!("{update}\n{answer}\n{other}\n")).unwrap();
+        let next = update.to_string().len() as u64 + 1;
+        assert_eq!(reply_id(&path, 0).unwrap(), "update");
+        assert_eq!(reply_id(&path, next).unwrap(), "answer");
+        assert!(reply_id(&path, next + answer.to_string().len() as u64 + 1).is_err());
+        assert!(reply_id(&path, 100_000).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn finds_the_calls_still_running_at_the_end_of_a_rollout() {

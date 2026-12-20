@@ -1,6 +1,5 @@
-// Edit from here: a prompt of yours in a session's conversation, rewritten, starts a copy of the
-// session that goes on from just before it (start.rs `fork_from`), which a right-click on the
-// prompt offers (SessionThread.tsx). Rewind to this question does the same from your answers to
+// Fork from here asks for the prompt first when there is no history to copy or a
+// comment has hidden context. Rewind to this question does the same from your answers to
 // questions the agent asked: the copy goes on from just after it asked them, with the answers you
 // give again. SessionPanel.tsx holds the dialogs, so every window showing a session asks the same.
 // The session itself carries on as it was, and the files stay as they are: only the conversation
@@ -9,7 +8,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { shortOf } from '../devices';
 import { useLatest } from '../latest';
-import { REPLY_CHORDS } from '../menus';
+import { REPLY_CHORDS, type SessionActions } from '../menus';
 import { chordPressed, cmd, keysIn } from '../platform';
 import { splitAttachments, withAttachments } from '../todos';
 import type { Answers, Question, Session, TranscriptItem } from '../types';
@@ -17,12 +16,39 @@ import { AttachmentStrip, ImagesFrom } from './DescriptionEditor';
 import { Button, Dialog } from './primitives';
 import { answeredBefore, QuestionSteps, useQuestionPicks } from './QuestionList';
 
+export function useMessageFork(s: Session, actions?: SessionActions) {
+  const { key } = s;
+  // Most prompts go straight into the new copy's draft. There's no session to
+  // show before the first one. Artifact comments need their hidden context on send.
+  const forkAt = actions?.forkAt;
+  const edit = actions?.edit;
+  const [editing, setEditing] = useState<{ key: string; prompt: TranscriptItem; first: boolean } | null>(null);
+  const fork = (it: TranscriptItem, first: boolean) => {
+    if (it.kind === 'agent') forkAt?.({ kind: 'through', cursor: it.cursor });
+    else if (first || it.link) setEditing({ key, prompt: it, first });
+    else forkAt?.({ kind: 'before', cursor: it.cursor }, it.text);
+  };
+  // Rewind to this question asks the questions again first, in the same way.
+  const [rewinding, setRewinding] = useState<{ key: string; answered: TranscriptItem; questions: Question[] } | null>(null);
+  return {
+    onFork: forkAt && fork,
+    onRewind: edit && ((answered: TranscriptItem, questions: Question[]) => setRewinding({ key, answered, questions })),
+    dialogs: (
+      <>
+        {forkAt && edit && editing?.key === key && <EditDialog session={s} prompt={editing.prompt} first={editing.first} onEdit={editing.first ? (cursor, text) => forkAt({ kind: 'first', cursor }, text) : edit} onClose={() => setEditing(null)} />}
+        {edit && rewinding?.key === key && <RewindDialog session={s} answered={rewinding.answered} questions={rewinding.questions} onRewind={edit} onClose={() => setRewinding(null)} />}
+      </>
+    ),
+  };
+}
+
 /** What the copy is, for the dialog's lede. */
 export function editWords(s: Pick<Session, 'title'>): string {
   return `A copy of “${s.title}” goes on from just before this message, with your edit in its place. This session stays as it is, and so do the files: only the conversation goes back.`;
 }
 
 interface EditDialogProps {
+  first?: boolean;
   session: Session;
   /** The prompt of yours it goes back to. */
   prompt: TranscriptItem;
@@ -35,7 +61,7 @@ interface EditDialogProps {
  *  it came with show in a strip under its words, as the reply box shows them, and go with the
  *  edit unless taken out: the prompt's text refers to them as kept attachments (transcript.rs
  *  `shown_in`), which the copy's first prompt carries as any sent from here does. */
-export function EditDialog({ session: s, prompt, onEdit, onClose }: EditDialogProps) {
+export function EditDialog({ session: s, prompt, first, onEdit, onClose }: EditDialogProps) {
   const [{ text: words, attachments }] = useState(() => splitAttachments(prompt.text));
   const [text, setText] = useState(words);
   const [attached, setAttached] = useState(attachments);
@@ -58,8 +84,8 @@ export function EditDialog({ session: s, prompt, onEdit, onClose }: EditDialogPr
   return (
     <Dialog
       className="ca-editdlg"
-      title="Edit from here"
-      lede={editWords(s)}
+      title="Fork from here"
+      lede={first ? `This is the first message. Sending starts a new conversation in the same folder and leaves “${s.title}” unchanged.` : editWords(s)}
       onClose={onClose}
       onSubmit={fork}
       foot={

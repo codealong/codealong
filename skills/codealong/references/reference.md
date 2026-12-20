@@ -4086,9 +4086,9 @@ Commands:
               or a Codex thread Codealong runs. The session carries on unaware. Given a
               prompt, the copy starts on it; without one it waits for its first message.
               With --from, the copy goes only up to just before a prompt of the
-              session's and starts on PROMPT in its place, as Edit from here on a
-              message in Codealong does (Claude Code and Codex copies then run in
-              Codealong). Prints the copy's key when its harness says it at once
+              session's and starts on PROMPT in its place. This sends the replacement
+              immediately. Claude Code and Codex copies made with --from run in
+              Codealong. Prints the copy's key when its harness says it at once
   handoff     Hand off or move a session to another account or provider (Claude Code,
               Codex, OpenCode, Antigravity, Cursor), named with --to or picked for an
               MCP server/connector with --mcp. Same-harness Claude Code moves use native
@@ -5048,9 +5048,9 @@ Fork a session into a copy that goes on in the background, as /fork in its box i
 Codealong does: a Claude Code background job, an OpenCode session, or a Codex thread
 Codealong runs. The session carries on unaware. Given a prompt, the copy starts on it;
 without one it waits for its first message. With --from, the copy goes only up to just
-before a prompt of the session's and starts on PROMPT in its place, as Edit from here on
-a message in Codealong does (Claude Code and Codex copies then run in Codealong). Prints
-the copy's key when its harness says it at once
+before a prompt of the session's and starts on PROMPT in its place. This sends the
+replacement immediately. Claude Code and Codex copies made with --from run in Codealong.
+Prints the copy's key when its harness says it at once
 
 Usage: codealong session fork [OPTIONS] <KEY> [PROMPT]
 
