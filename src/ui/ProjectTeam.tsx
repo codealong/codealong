@@ -238,7 +238,12 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
     setList(next);
   }
   const error = (p: string) => [errors.get(p), feeds.feeds.get(p)?.error || feeds.feeds.get(p)?.view?.error].filter(Boolean).join(' · ');
-  const pick = (picker: Picker, rooms: string[]) => setOverlay({picker, rooms});
+  // The sidebar's New channel and New direct message are there whichever view shows: their dialog
+  // is Team's, so Team comes with it.
+  const pick = (picker: Picker, rooms: string[]) => {
+    setOverlay({picker, rooms});
+    if (!shown) show();
+  };
 
   function roomFor(project: string, view: TeamView): RoomProps {
     const base = {project, room: view.room, to: {kind: 'channel', name: 'general'} as TeamTopic};
@@ -270,7 +275,6 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   }
 
   const rooms = selected.flatMap((p) => {
-    if (all && !readTeams && p !== feeds.session) return [];
     const v = feeds.feeds.get(p)?.view;
     return v && !v.waiting ? [roomFor(p, v)] : [];
   });

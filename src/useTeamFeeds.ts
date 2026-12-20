@@ -1,5 +1,6 @@
-// Only the main window owns subscriptions. Under All projects the sidebar needs
-// counts, not all of the transcripts or a separate timer per configured project.
+// Only the main window owns subscriptions. Under All projects the sidebar lists every team's
+// channels and people whichever view shows, so each joined team is read, on one timer for all of
+// them and more slowly while Team doesn't show; what you look at is told only while it does.
 import { useEffect, useRef, useState } from 'react';
 import { teamCounts, teamView } from './api';
 import { useLatest } from './latest';
@@ -55,7 +56,7 @@ export function useTeamFeeds(scope: string, names: string[], shown: boolean, cho
   // projects it knows, then include the rest of our memberships.
   const joined = names.filter((p) => index.counts?.has(p));
   for (const p of index.counts?.keys() ?? []) if (!names.includes(p)) joined.push(p);
-  const wanted = new Set(all ? shown ? joined : joined.filter((p) => p === session) : names.filter((p) => p === scope));
+  const wanted = new Set(all ? joined : names.filter((p) => p === scope));
   if (settings) wanted.add(settings);
   const key = JSON.stringify([...wanted].sort());
   const single = feeds.get(scope)?.view;
@@ -84,7 +85,8 @@ export function useTeamFeeds(scope: string, names: string[], shown: boolean, cho
     const background = projects.filter((p) => p !== active);
     const read = () => { for (const name of background) void refresh.current(name); };
     read();
-    const slow = setInterval(read, 6000);
+    // Outside Team the sidebar's chats and badges can lag a little; inside, they're its page.
+    const slow = setInterval(read, shown ? 6000 : 15000);
     const fast = active && projects.includes(active) ? () => void refresh.current(active) : undefined;
     fast?.();
     const timer = fast && setInterval(fast, 2000);

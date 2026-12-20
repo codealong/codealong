@@ -115,7 +115,8 @@
       var before = ids();
       var settings = Array.prototype.map.call(document.querySelectorAll('.ca-viewmenu-pop .ca-viewmenu-label'), function (l) { return l.textContent; });
       check('View has Sessions’ four settings', settings.join('|') === 'Sort|Group|Started sessions|Rows', settings.join('|'));
-      var titled = Array.prototype.every.call(document.querySelectorAll('.ca-viewmenu-pop button'), function (b) { return !!b.textContent.trim() && !!b.title; });
+      // The settings' choices; what narrows the list, under them, is ViewFilters.tsx's (sidebar-check.js).
+      var titled = Array.prototype.every.call(document.querySelectorAll('.ca-viewmenu-pop .ca-viewmenu-seg button'), function (b) { return !!b.textContent.trim() && !!b.title; });
       check('each choice says its words and has a tooltip', titled);
       check('sorted by status to begin with', sortButton('Status') && sortButton('Status').classList.contains('is-on'));
       sortButton('Started').click();

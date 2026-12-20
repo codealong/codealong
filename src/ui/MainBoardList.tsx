@@ -425,6 +425,7 @@ export function MainBoardList(p: MainBoardListProps) {
               <ViewMenu
                 label="How Schedules is listed"
                 settings={[viewSetting('Sort', SCHEDULE_SORTS, scheduleSort, 'next', setScheduleSort, byWords), viewSetting('Group', SCHEDULE_GROUPS, scheduleGroup, 'none', setScheduleGroup, byWords), rowsSetting(SCHEDULE_ROWS, scheduleLines, setScheduleLines)]}
+                filters={<ViewFilters {...viewFilters} />}
               />
             </ListTools>
           )}

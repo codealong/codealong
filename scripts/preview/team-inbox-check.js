@@ -142,5 +142,28 @@
   head.querySelector('button[aria-expanded]').click();
   await waitFor(function () {return lit() === name;});
   check('opening it again lights the chat', lit() === name);
+  // Under All projects, Team's chats stay in the sidebar and its people on the folded rail,
+  // whichever view shows: every joined team is read for them, not only while Team shows.
+  function inSide(label) {return all('.ca-side .ca-nav').find(function (b) {return (b.querySelector('.ca-nav-label') || b).textContent.trim() === label;});}
+  var teams = all('.ca-side .ca-team-fold').length;
+  inSide('Sessions').click();
+  await waitFor(function () {return !q('.ca-team-main') && !q('.ca-team-inbox');});
+  if (!q('.ca-rail')) { q('.ca-sidetoggle').click(); await waitFor('.ca-rail'); }
+  await waitFor(function () {return all('.ca-rail-btn .ca-team-face').length > 0;});
+  check('in Sessions, the folded rail has Team’s people', all('.ca-rail-btn .ca-team-face').length > 0);
+  q('.ca-sidetoggle').click();
+  await waitFor('.ca-side');
+  await wait(500);
+  check('and the open sidebar every team it had in Team, with their chats, Sessions lit', teams > 1 && all('.ca-side .ca-team-fold').length === teams &&
+    all('.ca-side .ca-team-chat').length > 0 && lit() === 'Sessions', all('.ca-side .ca-team-fold').length + ' of ' + teams + ' teams, ' + lit() + ' lit');
+  // New channel is there too, and opens its dialog in Team.
+  var add = q('.ca-side [aria-label^="New channel in"]');
+  if (add) {
+    add.click();
+    await waitFor('.ca-team-picker');
+    check('New channel from Sessions opens its dialog, in Team', !!q('.ca-team-picker') && !inSide('Sessions').classList.contains('is-active'));
+  } else {
+    note('no team this Mac hosts here: New channel from Sessions not tried');
+  }
   done();
 })().catch(stopped);
