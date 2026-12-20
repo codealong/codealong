@@ -204,7 +204,7 @@
   border-radius: var(--radius-pill) 0 0 var(--radius-pill);
 }
 .ca-composer-send-split .ca-composer-send.is-split-caret {
-  width: 20px;
+  width: 18px;
   padding-right: 2px;
   border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
   box-shadow: inset 1px 0 0 color-mix(in srgb, currentColor 22%, transparent);

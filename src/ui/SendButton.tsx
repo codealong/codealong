@@ -135,7 +135,7 @@ export function SendButton({ stopButton, stopping, onStop, single, disabled, tit
           if (!handled && !disabled) setOpen((was) => !was);
         }}
       >
-        <Icon name="chevron-down" size={12} stroke={2} />
+        <Icon name="chevron-down" size={10} stroke={2.25} />
       </button>
       {menuOpen && (
         <div className="ca-menu ca-send-menu" role="menu" aria-label="Send options">
