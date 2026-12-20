@@ -3,7 +3,8 @@
 // messages between its calls go on under that heading. Nothing sits under a message to copy it:
 // a right-click on one gives Copy message, which copies it as it was written (a reply's markdown,
 // formatting and all, and what you wrote) and marks it for a moment, with Copy first for what
-// you'd selected in it. In a card (the waiting window) the session's own menu follows. With
+// you'd selected in it. Fork from here (Fork after this turn on a Codex progress update) follows
+// where the session's harness can fork; in a card (the waiting window) the session's own menu. With
 // PREVIEW_TRANSCRIPT it opens that session's real conversation, whose replies have formatting to
 // copy and runs of messages to head once; without, the first session's stand-in conversation.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/copy-message-check.js
@@ -91,7 +92,8 @@
       check('a reply’s right-click copies it', labels[0] === 'Copy message', labels.join(' | '));
       check('with nothing selected, no Copy', labels.indexOf('Copy') < 0, labels.join(' | '));
       if (card()) check('and the session’s own menu follows in a card', sessionItems(labels), labels.join(' | '));
-      else check('and only that in a panel, whose header has the session’s menu', labels.length === 1, labels.join(' | '));
+      // A panel's header has the session's menu; the message's own fork point is all that follows.
+      else check('and only that and its fork in a panel, whose header has the session’s menu', labels.length <= 2 && labels.slice(1).every(function (l) { return /^Fork (from here|after this turn)/.test(l); }), labels.join(' | '));
       menuItem('Copy message')();
       return wait(100);
     })
