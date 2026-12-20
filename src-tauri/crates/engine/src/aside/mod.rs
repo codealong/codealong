@@ -18,7 +18,7 @@ use std::time::Duration;
 use anyhow::{anyhow, Result};
 
 use crate::config::AccountCfg;
-use crate::harness::{Applied, Ctx, DatabaseMarks, FolderUse, Look, Opens, Wake};
+use crate::harness::{Applied, DatabaseMarks, FolderUse, Look, Opens, Wake};
 use crate::model::{Harness, Session, Target};
 use crate::os::{self, open::App, Os};
 use crate::util::{file_name, home, mtime_ms};
@@ -269,8 +269,6 @@ impl crate::harness::Adapter for Aside {
         "Aside"
     }
 
-    fn takes_between_steps(&self) -> bool { true }
-
     fn is_account(&self) -> bool {
         false
     }
@@ -315,14 +313,6 @@ impl crate::harness::Adapter for Aside {
         (action == "aside").then_some(APP_BUNDLE_ID)
     }
 
-    fn routes(&self, _account: &AccountCfg, _session: &Session) -> Vec<crate::send::Route> {
-        vec![send::AsideOwn.into()]
-    }
-
-    fn steers(&self, _ctx: &Ctx, session: &Session) -> bool {
-        !is_retained(&session.key)
-    }
-
     fn reader(&self, _wake: Wake) -> Box<dyn crate::harness::Reader> {
         Box::new(Reader::new())
     }
@@ -335,7 +325,6 @@ impl crate::harness::Base for Aside {
 }
 
 impl crate::harness::Approvals for Aside {}
-impl crate::harness::Sending for Aside {}
 impl crate::harness::Resuming for Aside {}
 impl crate::harness::Switching for Aside {}
 impl crate::harness::Processes for Aside {}

@@ -22,6 +22,7 @@ use crate::prlinks::Source;
 use crate::util::parse_rfc3339_ms;
 
 use super::{read_conversations_in, transcript_file, Conversation, Folder};
+use super::Antigravity;
 
 /// Top-level conversations and nested subagents `(dir, id, parent_id)` from one read of each
 /// folder's `conversation_summaries.db`.
@@ -794,6 +795,33 @@ fn resolve_subagents(account: &str, convs: &[Conversation], nested: &[(PathBuf, 
     }
     out
 }
+
+impl crate::harness::Links for Antigravity {
+    fn matches_author_line(&self, lower: &str, email_domains: bool) -> bool {
+        lower.contains("antigravity") || (email_domains && lower.contains("gemini"))
+    }
+
+    fn output_marks(&self) -> &'static [&'static str] {
+        OUTPUT_MARKS
+    }
+
+    fn folder_marks(&self) -> &'static [&'static str] {
+        FOLDER_MARKS
+    }
+
+    fn pr_needles(&self) -> &'static [&'static str] {
+        PR_NEEDLES
+    }
+
+    fn pr_marks_on(&self, line: &str, source: &crate::prlinks::Source<'_>) -> Vec<(String, i64)> {
+        crate::antigravity::records::pr_marks_on(line, source)
+    }
+
+    fn pushes_on(&self, line: &str, source: &crate::prlinks::Source<'_>) -> Vec<(String, i64)> {
+        crate::antigravity::records::pushes_on(line, source)
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

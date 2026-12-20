@@ -34,7 +34,7 @@ under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launc
   256 KB, 262,144 bytes; a bigger one is silently not attached and left for the Read tool),
   `--add-dir` (it takes several folders, so it goes before the other options or as
   `--add-dir=<dir>`, or it swallows the prompt), and a prompt that would read as an option or a
-  subcommand: `attachments.rs` (module header), `claude/mod.rs` (`start_in_terminal`),
+  subcommand: `attachments.rs` (module header), `claude/start.rs` (`start_in_terminal`),
   `start.rs` (`as_argument`). Image paths without `@` are only picked up when pasted, and
   there's no image flag.
 - `--resume <id> --fork-session` copies a conversation as far as it's written, the original
@@ -141,7 +141,7 @@ under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launc
   `--session-id` ignored, its arguments quoted in the command since the service keeps the
   environment of whichever shell started it, and an untrusted folder refused:
   `claude/start.rs` (`background_args`, `background_job`, `background_session`,
-  `start_background`, `background_command`), `claude/mod.rs` (`before_start`). Without a prompt
+  `start_background`, `background_command`), `claude/start.rs` (`before_start`). Without a prompt
   it prints `(idle — send a prompt to start)`. `--worktree`, `--model` and `--add-dir` work
   with it. A stale `CODEALONG_SESSION` in the service's environment reaches the job
   (`cli/whoami.rs` `find_me`). `stop <job>` keeps the conversation and the worktree; `rm <job>`

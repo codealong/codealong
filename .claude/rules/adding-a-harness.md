@@ -37,10 +37,9 @@ lists, a subject each). Adding one:
    `Adapter`'s own methods are what every caller needs of any harness. The rest is a capability
    each, a trait in `harness/<capability>.rs` named for what asks for it, and a new method goes in
    the one it's for: `src/conventions.test.ts` holds the number left on `Adapter`, which only goes
-   down. They move out of `Adapter` a capability at a time: one marked *on Adapter* below still has
-   its methods there, though a new one goes in its trait. Five are an adapter's to have or not, as
-   `copies` and `acp` are (`Option<&dyn …>`): `Pictures`, `MovesAccounts`, `MovesFolders`,
-   `AsksAside` and `Background`. What it can answer, by what asks:
+   down. Five are an adapter's to have or not, as `copies` and `acp` are (`Option<&dyn …>`):
+   `Pictures`, `MovesAccounts`, `MovesFolders`, `AsksAside` and `Background`. What it can answer,
+   by what asks:
    - `Adapter` itself: `spec`, `peer_capability` (what a device must know to be sent its
      sessions, peerfeed.rs), `is_account` (`false` for an auto-discovered integration outside
      `[[accounts]]`, like Aside), `records`, `reader`, `copies`, `acp` (its Agent Client Protocol
@@ -57,26 +56,25 @@ lists, a subject each). Adding one:
      clipped call's whole output, as it's opened), `writing` (a reply the harness hands over as
      it's written, ahead of its record), and `open_calls` and `turn_calls` (the calls of its turn,
      which the `codealong` command finds its session by);
-   - `Approvals` (*on Adapter*), what it waits on you for: `pending`, `answer`, `deny_stops`,
-     `deny_saying`, `answer_questions`, `allow_for_review` (what an automatic review's session
-     waits on that Codealong allows a reviewer itself, a web search), and `approval_phrase` (a
-     headline's words for it); and in its trait already, the hooks Codealong puts in its accounts
-     (`codealong session hook <event>`): `hook_runner`, what runs an event that is its own (no two
-     harnesses share one, a test in harness.rs holds), and the server's side of the permission
-     request one hands it, `hold_ask` (held until it's answered) and `overlay_held` (laid over its
-     session);
-   - `Sending` (*on Adapter*, send.rs): `routes`, best first: typing into its terminal and resuming
-     it in a new one (`resume` for what that types) are send.rs's, and a way in of its own (its
-     service, a socket, its app) is a type in its module that implements `send::Own` and sends by
-     it, told whose the message is and whether it goes in now (`send::Delivery`);
-     `typed_attachments`, `clears_before_typing`, `takes_messages`, `would_hold_messages`,
-     `takes_between_steps` (whether a running turn takes in held messages after its current step
-     rather than after the turn), and for Send now `steers` and `sends_now_with` (the keys typed in
-     place of Return); for a command of yours led by `!` (⌥⏎ in a window's box),
-     `typed_shell_commands` where its terminal's box runs one, or `Own::runs_shell_commands` on a
-     way of its own that does (`Delivery::shell_command`); and what it holds until the turn ends:
-     `queued_as`, `steer_queued`, `remove_queued` and `steer_queued_stops`; and in its trait
-     already, `reply_shown` (a batch of a reply its hook hands the server as it's written);
+   - `Approvals`, what it waits on you for: `pending`, `answer`, `deny_stops`, `deny_saying`,
+     `answer_questions`, `allow_for_review` (what an automatic review's session waits on that
+     Codealong allows a reviewer itself, a web search), and `approval_phrase` (a headline's words
+     for it); and the hooks Codealong puts in its accounts (`codealong session hook <event>`):
+     `hook_runner`, what runs an event that is its own (no two harnesses share one, a test in
+     harness.rs holds), and the server's side of the permission request one hands it, `hold_ask`
+     (held until it's answered) and `overlay_held` (laid over its session);
+   - `Sending` (send.rs): `routes`, best first: typing into its terminal and resuming it in a new
+     one (`resume` for what that types) are send.rs's, and a way in of its own (its service, a
+     socket, its app) is a type in its module that implements `send::Own` and sends by it, told
+     whose the message is and whether it goes in now (`send::Delivery`); `typed_attachments`,
+     `clears_before_typing`, `takes_messages`, `would_hold_messages`, `takes_between_steps` (whether
+     a running turn takes in held messages after its current step rather than after the turn), and
+     for Send now `steers` and `sends_now_with` (the keys typed in place of Return); for a command
+     of yours led by `!` (⌥⏎ in a window's box), `typed_shell_commands` where its terminal's box
+     runs one, or `Own::runs_shell_commands` on a way of its own that does
+     (`Delivery::shell_command`); and what it holds until the turn ends: `queued_as`,
+     `steer_queued`, `remove_queued` and `steer_queued_stops`; and `reply_shown` (a batch of a reply
+     its hook hands the server as it's written);
    - `Resuming`: `resume` (what a new terminal types to go on with it), `resume_typed`
      (`Session::resume_command` unless the harness types another) with `resume_env`, `resumes_in`
      (where it can go on), `app_way` (its app's way), and `api_address` (where its requests go,
@@ -110,10 +108,10 @@ lists, a subject each). Adding one:
    - `Schedules`, the Schedules view (schedules/harnesses.rs): `own_schedules`, the schedules the
      harness keeps itself (a loop in a session's process, its app's automations), and `open_link`
      for a link one of them gives;
-   - `Starting` (*on Adapter*, start.rs): `places`, `start_in_terminal`, `app_link` and
-     `start_in_app` with `app_takes_model`, `app_projects`, `makes_worktrees`, `names_at_start`,
-     `isolates`, `setup_worktree`, `teardown`, `before_start`; and in its trait already,
-     `place_bundle` (which app a place of its own is, by bundle ID, to bring it forward);
+   - `Starting` (start.rs): `places`, `start_in_terminal`, `app_link` and `start_in_app` with
+     `app_takes_model`, `app_projects`, `makes_worktrees`, `names_at_start`, `isolates`,
+     `setup_worktree`, `teardown`, `before_start`, and `place_bundle` (which app a place of its
+     own is, by bundle ID, to bring it forward);
    - `Models`: `models`, `takes_model`, `offers_model`, `efforts`, `effort_for`,
      `default_model`, `default_effort`;
    - `Accounts`: `installed`, `missing_cli`, `cli_unavailable`, `signed_in`,
@@ -141,15 +139,14 @@ lists, a subject each). Adding one:
      older records omit the model per line) `token_model` for records that are files of lines,
      `token_uses_since` for calls kept in a database, each call named the same in every record
      that copies it;
-   - `Links` (*on Adapter*), its records read as text without parsing: `output_marks` and
+   - `Links`, its records read as text without parsing: `output_marks` and
      `folder_marks` (a tool's output, and what comes before the folder a command ran in),
      `pr_needles` with `pr_made` and `pr_marks_on` (a PR the session made, for prlinks.rs) and
      `pushed` with `pushes_on` (a branch it pushed to), `artifact_needles` with `artifact_made` (a
      page on the web it made, for artifacts.rs), `same_page` where such a page has more than one
-     address, and `matches_author_line` (whether a commit's credit line names it); and in its trait
-     already, `child_needles` with `children_in` and `link_children` (sessions of its own that
-     another session's agent started by running its command, linked to that session as its
-     helpers);
+     address, and `matches_author_line` (whether a commit's credit line names it); and
+     `child_needles` with `children_in` and `link_children` (sessions of its own that another
+     session's agent started by running its command, linked to that session as its helpers);
    - `Chrome`: `sync_chrome_profile`, `chrome_status`, `setup_chrome`, and
      `browser_events` (the browser calls in its records, for chrometabs.rs);
    - `Pictures`, an adapter's to have or not (`pictures`, none where it can't draw), for session

@@ -895,18 +895,6 @@ fn question_keys(questions: &[Question], answers: Option<&Value>) -> anyhow::Res
 }
 
 impl crate::harness::Adapter for Antigravity {
-    /// Trusts the folder for the command line (`trust_folder`). In a folder it hasn't trusted,
-    /// `agy` stops at "Do you trust the contents of this project?", and a prompt given with `-i`
-    /// runs behind it in its `scratch` folder with no workspace, where it asks before it reads
-    /// each file of the folder it was started in (two helpers' reviews, 2026-10-13). You chose
-    /// the folder, as answering the prompt would. A start goes ahead without it, and agy asks.
-    fn before_start(&self, account: &AccountCfg, folder: &Path) {
-        let Some(settings) = cli_settings(&account.home_path()) else { return };
-        if let Err(e) = trust_folder(&settings, folder, &crate::util::home()) {
-            eprintln!("Couldn't trust {} for {}: {e:#}", crate::util::tilde(folder), account.name);
-        }
-    }
-
     /// One account, in the hub app's folder: the command line's folder goes with it (`folders`),
     /// and nothing moves either.
     fn spec(&self) -> &'static crate::detect::Spec {
@@ -914,21 +902,11 @@ impl crate::harness::Adapter for Antigravity {
         &SPEC
     }
 
-    fn matches_author_line(&self, lower: &str, email_domains: bool) -> bool {
-        lower.contains("antigravity") || (email_domains && lower.contains("gemini"))
-    }
-
     fn acp(&self) -> Option<&dyn crate::harness::Acp> {
         Some(self)
     }
     fn pictures(&self) -> Option<&dyn crate::harness::Pictures> {
         Some(self)
-    }
-
-    /// The command line starts a conversation in Codealong (`agy acp`) by default, or in a
-    /// terminal; the app only in its own window, so without `agy` (`missing_cli`) there's nowhere.
-    fn places(&self, _account: &AccountCfg, _home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
-        Ok(vec![crate::start::Place::Codealong, crate::start::Place::Terminal, crate::start::Place::Background])
     }
 
     /// The command line's conversation opens in its terminal, or a new one that resumes it
@@ -956,51 +934,33 @@ impl crate::harness::Adapter for Antigravity {
         (action == "antigravity").then_some(APP_BUNDLE_ID)
     }
 
-    /// `agy -i <prompt>` opens its terminal UI on a prompt (checked on 1.2.14); it names the
-    /// conversation itself. Attachments go as paths, their folders added (`--add-dir`, once
-    /// each) so it reads them without asking.
-    fn start_in_terminal(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> crate::harness::Typed {
-        use crate::start::{FILES_VAR, IMAGES_VAR, PROMPT_VAR};
-        let (has_images, _) = crate::attachments::kinds(ask.prompt);
-        let has_files = crate::attachments::uses_files_dir(ask.prompt, ask.files_dir);
-        let prompt = crate::attachments::expand_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Path);
-        let prompt = prompt.trim();
-        let mut input = cli_command(account).to_string();
-        let mut env = Vec::new();
-        for (has, var, dir) in [(has_images, IMAGES_VAR, ask.images_dir), (has_files, FILES_VAR, ask.files_dir)] {
-            if has {
-                input.push_str(&format!(" --add-dir \"${var}\""));
-                env.push((var.to_string(), dir.to_string_lossy().to_string()));
-            }
-        }
-        if let Some(m) = ask.model {
-            input.push_str(&format!(" --model '{m}'"));
-        }
-        if !prompt.is_empty() {
-            input.push_str(&format!(" -i \"${PROMPT_VAR}\""));
-            env.push((PROMPT_VAR.to_string(), prompt.to_string()));
-        }
-        input.push('\n');
-        crate::harness::Typed { input, env, key: None }
-    }
-
     fn records(&self, account: &AccountCfg, s: &Session) -> Vec<PathBuf> {
         let dir = folder_of(account, s);
         transcript_file(&dir, &s.id).into_iter().chain([dir.join("conversations").join(format!("{}.db", s.id)), dir.join(SUMMARIES)]).collect()
     }
 
-    /// The command line's conversation takes a prompt typed into its terminal, or a new terminal
-    /// that resumes it; one a print run has open takes nothing until that ends. Nothing reaches
-    /// the app's from outside: the app comes forward with the prompt on the clipboard.
-    fn routes(&self, _account: &AccountCfg, s: &Session) -> Vec<crate::send::Route> {
-        match (s.surface, s.pid, s.live) {
-            (Surface::Cli, Some(pid), _) => vec![crate::send::Route::Type { pid }],
-            (Surface::Cli, None, false) => vec![crate::send::Route::Resume],
-            (Surface::Cli, None, true) => Vec::new(),
-            _ => vec![OnClipboard.into()],
-        }
+    /// A conversation the command line starts with no workspace works in its folder's `scratch`.
+    fn chats(&self) -> Option<(PathBuf, &'static str)> {
+        Some((crate::util::home().join(".gemini").join(CLI_DIR).join(SCRATCH), "Antigravity chats"))
     }
 
+    /// Its list of conversations, in each of its folders.
+    fn databases(&self) -> &'static [&'static str] {
+        &[SUMMARIES]
+    }
+
+    fn reader(&self, wake: crate::harness::Wake) -> Box<dyn crate::harness::Reader> {
+        Box::new(off_thread::OffThread::new(wake))
+    }
+}
+
+impl crate::harness::Base for Antigravity {
+    fn harness(&self) -> Harness {
+        Harness::Antigravity
+    }
+}
+
+impl crate::harness::Approvals for Antigravity {
     /// What its step waits on you to allow, or the questions it asks. The command line's terminal
     /// UI is answered here with keys (`answer`, `answer_questions`); the app takes nothing from
     /// outside.
@@ -1057,50 +1017,21 @@ impl crate::harness::Adapter for Antigravity {
         let said: Vec<String> = call.questions.iter().filter_map(|q| Some(format!("{} → {}", one_line(&q.question, 80), given(answers, q).join(", "))).filter(|_| !given(answers, q).is_empty())).collect();
         Ok(format!("Answered: {}.", said.join("; ")))
     }
-
-    /// A conversation the command line starts with no workspace works in its folder's `scratch`.
-    fn chats(&self) -> Option<(PathBuf, &'static str)> {
-        Some((crate::util::home().join(".gemini").join(CLI_DIR).join(SCRATCH), "Antigravity chats"))
-    }
-
-    /// Its list of conversations, in each of its folders.
-    fn databases(&self) -> &'static [&'static str] {
-        &[SUMMARIES]
-    }
-
-    fn output_marks(&self) -> &'static [&'static str] {
-        records::OUTPUT_MARKS
-    }
-
-    fn folder_marks(&self) -> &'static [&'static str] {
-        records::FOLDER_MARKS
-    }
-
-    fn pr_needles(&self) -> &'static [&'static str] {
-        records::PR_NEEDLES
-    }
-
-    fn pr_marks_on(&self, line: &str, source: &crate::prlinks::Source<'_>) -> Vec<(String, i64)> {
-        records::pr_marks_on(line, source)
-    }
-
-    fn pushes_on(&self, line: &str, source: &crate::prlinks::Source<'_>) -> Vec<(String, i64)> {
-        records::pushes_on(line, source)
-    }
-
-    fn reader(&self, wake: crate::harness::Wake) -> Box<dyn crate::harness::Reader> {
-        Box::new(off_thread::OffThread::new(wake))
-    }
 }
 
-impl crate::harness::Base for Antigravity {
-    fn harness(&self) -> Harness {
-        Harness::Antigravity
+impl crate::harness::Sending for Antigravity {
+    /// The command line's conversation takes a prompt typed into its terminal, or a new terminal
+    /// that resumes it; one a print run has open takes nothing until that ends. Nothing reaches
+    /// the app's from outside: the app comes forward with the prompt on the clipboard.
+    fn routes(&self, _account: &AccountCfg, s: &Session) -> Vec<crate::send::Route> {
+        match (s.surface, s.pid, s.live) {
+            (Surface::Cli, Some(pid), _) => vec![crate::send::Route::Type { pid }],
+            (Surface::Cli, None, false) => vec![crate::send::Route::Resume],
+            (Surface::Cli, None, true) => Vec::new(),
+            _ => vec![OnClipboard.into()],
+        }
     }
 }
-
-impl crate::harness::Approvals for Antigravity {}
-impl crate::harness::Sending for Antigravity {}
 
 impl crate::harness::Resuming for Antigravity {
     /// `CLOUD_CODE`'s host, where `agy` sends the model's requests (its error notes name it).
@@ -1167,7 +1098,54 @@ impl crate::harness::Stopping for Antigravity {}
 impl crate::harness::Forks for Antigravity {}
 impl crate::harness::Archiving for Antigravity {}
 impl crate::harness::Schedules for Antigravity {}
-impl crate::harness::Starting for Antigravity {}
+
+impl crate::harness::Starting for Antigravity {
+    /// Trusts the folder for the command line (`trust_folder`). In a folder it hasn't trusted,
+    /// `agy` stops at "Do you trust the contents of this project?", and a prompt given with `-i`
+    /// runs behind it in its `scratch` folder with no workspace, where it asks before it reads
+    /// each file of the folder it was started in (two helpers' reviews, 2026-10-13). You chose
+    /// the folder, as answering the prompt would. A start goes ahead without it, and agy asks.
+    fn before_start(&self, account: &AccountCfg, folder: &Path) {
+        let Some(settings) = cli_settings(&account.home_path()) else { return };
+        if let Err(e) = trust_folder(&settings, folder, &crate::util::home()) {
+            eprintln!("Couldn't trust {} for {}: {e:#}", crate::util::tilde(folder), account.name);
+        }
+    }
+
+    /// The command line starts a conversation in Codealong (`agy acp`) by default, or in a
+    /// terminal; the app only in its own window, so without `agy` (`missing_cli`) there's nowhere.
+    fn places(&self, _account: &AccountCfg, _home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
+        Ok(vec![crate::start::Place::Codealong, crate::start::Place::Terminal, crate::start::Place::Background])
+    }
+
+    /// `agy -i <prompt>` opens its terminal UI on a prompt (checked on 1.2.14); it names the
+    /// conversation itself. Attachments go as paths, their folders added (`--add-dir`, once
+    /// each) so it reads them without asking.
+    fn start_in_terminal(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> crate::harness::Typed {
+        use crate::start::{FILES_VAR, IMAGES_VAR, PROMPT_VAR};
+        let (has_images, _) = crate::attachments::kinds(ask.prompt);
+        let has_files = crate::attachments::uses_files_dir(ask.prompt, ask.files_dir);
+        let prompt = crate::attachments::expand_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Path);
+        let prompt = prompt.trim();
+        let mut input = cli_command(account).to_string();
+        let mut env = Vec::new();
+        for (has, var, dir) in [(has_images, IMAGES_VAR, ask.images_dir), (has_files, FILES_VAR, ask.files_dir)] {
+            if has {
+                input.push_str(&format!(" --add-dir \"${var}\""));
+                env.push((var.to_string(), dir.to_string_lossy().to_string()));
+            }
+        }
+        if let Some(m) = ask.model {
+            input.push_str(&format!(" --model '{m}'"));
+        }
+        if !prompt.is_empty() {
+            input.push_str(&format!(" -i \"${PROMPT_VAR}\""));
+            env.push((PROMPT_VAR.to_string(), prompt.to_string()));
+        }
+        input.push('\n');
+        crate::harness::Typed { input, env, key: None }
+    }
+}
 
 impl crate::harness::Accounts for Antigravity {
     /// The sign-in is mirrored in `antigravity-oauth-token`, in the keychain, or from before in
@@ -1287,8 +1265,6 @@ impl crate::harness::Ledger for Antigravity {
         token_model_for(path)
     }
 }
-
-impl crate::harness::Links for Antigravity {}
 
 impl crate::harness::Chrome for Antigravity {
     fn chrome_status(&self, account: &AccountCfg, home: &Path, env: &crate::chrome::Env) -> Option<crate::model::ChromeStatus> {
@@ -1946,7 +1922,7 @@ mod tests {
         let began = parse_rfc3339_ms("2026-10-01T16:55:10Z");
         assert_eq!((session.first_prompt.as_deref(), session.started_at, session.title.as_str()), (Some("Count the lines, then fix notes.txt"), began, "Fix Notes File"));
         let ctx = Ctx::of(&account);
-        use crate::harness::{Adapter as _, Conversation as _};
+        use crate::harness::{Adapter as _, Approvals as _, Conversation as _};
         let page = Antigravity.conversation(&ctx, &session, None, 50).unwrap();
         assert_eq!(page.items.iter().map(|i| i.kind).collect::<Vec<_>>(), ["you", "agent", "tool", "result", "result", "tool", "tool"]);
         let waits = Antigravity.pending(&ctx, &session).unwrap();
@@ -2649,7 +2625,7 @@ mod tests {
 
     #[test]
     fn starts_and_resumes_in_its_terminal_ui() {
-        use crate::harness::{Adapter as _, Resuming as _};
+        use crate::harness::{Resuming as _, Starting as _};
         let a = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let ask = |prompt: &'static str, model: Option<&'static str>| crate::harness::StartAsk { prompt, session_id: "unused", model, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
         // With nothing to say it only opens; it names the conversation itself.
@@ -2819,7 +2795,7 @@ mod tests {
 
     #[test]
     fn a_prompt_reaches_a_conversation_where_it_runs() {
-        use crate::harness::Adapter as _;
+        use crate::harness::Sending as _;
         use crate::send::Route;
         let a = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let c = Conversation { id: "c1".into(), cli: true, preview: Some("Check logs".into()), ..Default::default() };
@@ -3044,7 +3020,7 @@ mod tests {
         let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: root.join("antigravity").to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let ctx = Ctx::of(&account);
         let session = Session { surface: Surface::Cli, pid: Some(999_999), cwd: "/r/app".into(), ..Session::new(Harness::Antigravity, "antigravity", "c1") };
-        use crate::harness::{Adapter as _, Answer};
+        use crate::harness::{Answer, Approvals as _};
         let waits = Antigravity.pending(&ctx, &session).unwrap();
         assert_eq!((waits.id.as_str(), waits.label.as_str(), waits.input.is_none(), waits.cannot.is_none()), ("6", "Asks you · Which color?", true, true));
         assert_eq!(waits.questions, asked());
@@ -3295,7 +3271,7 @@ mod tests {
 
     #[test]
     fn acp_adapter_wires_places_command_modes_and_session_var() {
-        use crate::harness::{Adapter, Processes, Resuming, Switching};
+        use crate::harness::{Processes, Resuming, Starting, Switching};
         use crate::start::Place;
         assert_eq!(cli_args("agy acp"), None);
         assert_eq!(cli_args("/Users/me/.local/bin/agy acp --process-per-session --log-file /tmp/agy-acp.log"), None);

@@ -239,6 +239,19 @@ impl crate::harness::Stopping for Aside {
     }
 }
 
+impl crate::harness::Sending for Aside {
+    fn takes_between_steps(&self) -> bool { true }
+
+    fn routes(&self, _account: &AccountCfg, _session: &Session) -> Vec<crate::send::Route> {
+        vec![AsideOwn.into()]
+    }
+
+    fn steers(&self, _ctx: &Ctx, session: &Session) -> bool {
+        !is_retained(&session.key)
+    }
+}
+
+
 
 
 #[cfg(test)]

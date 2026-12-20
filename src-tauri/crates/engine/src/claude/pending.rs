@@ -2,6 +2,12 @@
 //! Code sessions, plus key-press delivery into running sessions.
 
 use super::*;
+use std::path::Path;
+use super::{asks, clears_context_first, dialog, exiting, held, live, questions, ClaudeCode};
+use super::conversation::questions_of;
+use super::registry::INPUT_NEEDED;
+use super::transcript::{tool_request, PLAN};
+use serde_json::Value;
 
 /// Presses `keys` in a background job's terminal, by its registry entry, through its account's
 /// service in one attach, a moment apart (`daemon_type`).
@@ -615,6 +621,211 @@ pub(super) fn said_of(answers: &serde_json::Map<String, Value>) -> String {
     let picked = |a: &Value| a.as_str().map(String::from).unwrap_or_else(|| a.as_array().map(|l| l.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default());
     answers.iter().map(|(q, a)| format!("{} → {}", one_line(q, 80), picked(a))).collect::<Vec<_>>().join("; ")
 }
+
+impl crate::harness::Approvals for ClaudeCode {
+    fn approval_phrase(&self) -> &'static str {
+        "is waiting for approval"
+    }
+
+    fn pending(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<crate::harness::Pending> {
+        // A request the plugin's hook handed the app is answered through the hook, wherever the
+        // session runs (asks.rs).
+        if let Some(a) = asks::of_session(&s.id) {
+            return Some(asks::asked_pending(&a));
+        }
+        // Questions the hook didn't hand over (the plugin isn't in the account, the app started
+        // after they were asked, or the hook went before it was answered) still show here: a
+        // background job's are answered through its account's service, whether its transcript
+        // has the call yet or not, and a terminal's with keys pressed there (questions.rs).
+        let written = waiting_on(self, ctx, s, INPUT_NEEDED).filter(|(c, _)| !c.questions.is_empty());
+        if let Some(p) = job_pending(self, ctx, s, written.as_ref().map(|(c, _)| c)) {
+            return Some(p);
+        }
+        if let Some((call, reg)) = written {
+            let cannot = unkeyed(self, ctx, s, &call, &reg);
+            return Some(crate::harness::Pending {
+                id: call.id.clone().unwrap_or_default(),
+                label: crate::board::asks_you(&call.questions[0].question),
+                input: None,
+                cannot,
+                always: false,
+                no_once: false,
+                plan: false,
+                message: false,
+                from_key: None,
+                always_rule: None,
+                questions: call.questions,
+                terminal: None,
+                exiting: false,
+                dialog: false,
+                move_to: None,
+                wake: None,
+                read: None,
+                leaves: None,
+                link: None,
+                instance: None,
+                no_message_answer: false,
+                held: Vec::new(),
+            });
+        }
+        // Another session's message it holds for you: its dialog comes before any call made
+        // before it, and a turn goes on underneath it.
+        if let Some((held, reg)) = waiting_hold(self, ctx, s) {
+            return Some(held_pending(ctx, s, &held, &reg));
+        }
+        if let Some(p) = app_pending(ctx, s) {
+            return Some(p);
+        }
+        // A dialog of Claude Code's own: what `/exit` asks before it exits, whether to keep the
+        // worktree the session made, or any other its terminal shows.
+        if let Some(p) = dialog::pending(ctx, s) {
+            return Some(p);
+        }
+        let (call, reg) = waiting_call(self, ctx, s)?;
+        // A background job's prompt is answered through its account's background service, as a
+        // held message is; a terminal's, by a key pressed there.
+        let cannot = cannot_press(ctx, &reg);
+        // Not every prompt has "Yes, and always allow" as its second choice, and a 2 pressed at
+        // one without it is something else, so Always isn't offered in a terminal.
+        let plan = call.text == PLAN;
+        Some(crate::harness::Pending { id: call.id.clone().unwrap_or_default(), label: call.text, input: call.input, cannot, plan, ..Default::default() })
+    }
+
+    /// A held message denied is dropped while the turn goes on (held.rs), an exit's question
+    /// declined calls the exit off (exiting.rs), and another dialog declined is closed with
+    /// Escape (dialog.rs): none stops a turn.
+    fn deny_stops(&self, id: &str) -> bool {
+        !id.starts_with(HELD_ID) && !id.starts_with(exiting::EXIT_ID) && !id.starts_with(dialog::DIALOG_ID)
+    }
+
+    fn answer(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str, answer: crate::harness::Answer) -> anyhow::Result<String> {
+        if let Some(held) = id.strip_prefix(HELD_ID) {
+            return answer_held(self, ctx, s, held, answer);
+        }
+        if id.starts_with(JOB_ASKS_ID) {
+            return decline_job_questions(self, ctx, s, id, answer);
+        }
+        if id.starts_with(exiting::EXIT_ID) {
+            if answer != crate::harness::Answer::Deny {
+                anyhow::bail!("It asks whether to keep its worktree: pick a choice.");
+            }
+            return exiting::decline(ctx, s, id);
+        }
+        if id.starts_with(dialog::DIALOG_ID) {
+            if answer != crate::harness::Answer::Deny {
+                anyhow::bail!("It's a dialog: pick one of its choices.");
+            }
+            return dialog::decline(ctx, s, id);
+        }
+        if id.starts_with(APP_ASK_ID) {
+            anyhow::bail!("{APP_ASKS} Answer it there.");
+        }
+        let decision = match answer {
+            crate::harness::Answer::Allow => asks::Decision::Allow,
+            crate::harness::Answer::Always => asks::Decision::Always,
+            crate::harness::Answer::Deny => asks::Decision::Deny,
+        };
+        if let Some(r) = asks::answer(id, decision) {
+            let a = r?;
+            let call = tool_request(&a.tool, &a.input);
+            return Ok(match answer {
+                crate::harness::Answer::Allow => format!("Allowed {call}."),
+                crate::harness::Answer::Always => format!("Allowed {call}, and from now on."),
+                crate::harness::Answer::Deny => format!("Denied {call}; it stops and waits for you."),
+            });
+        }
+        if asks::is_ask_id(id) {
+            anyhow::bail!("It isn't waiting on that any more.");
+        }
+        // Questions the hook didn't hand over are declined as their dialog's Escape does.
+        if let Ok((_, reg)) = keyed_questions(self, ctx, s, id) {
+            if answer != crate::harness::Answer::Deny {
+                anyhow::bail!("It asks you questions: pick your answers.");
+            }
+            crate::launch::press_all(reg.pid, Path::new(&s.cwd), &[crate::launch::Press::Key(crate::launch::Key::Escape)])?;
+            return Ok("Declined its questions; it stops and waits for you.".into());
+        }
+        let Some((call, reg)) = waiting_call(self, ctx, s) else {
+            anyhow::bail!("It isn't waiting on a permission prompt any more.");
+        };
+        if call.id.as_deref() != Some(id) {
+            anyhow::bail!("It's waiting on a different call now: {}. Look again before answering.", call.text);
+        }
+        // 1 is "Yes" in every prompt; Escape cancels it, which denies the call and ends the turn.
+        // But with `showClearContextOnPlanAccept` on, a plan's 1 is "Yes, clear context…", which
+        // would wipe the conversation: that one is answered in its terminal, never here.
+        if call.text == PLAN && answer == crate::harness::Answer::Allow && clears_context_first(&ctx.account.home_path(), Path::new(&s.cwd)) {
+            anyhow::bail!("Its plan prompt puts \"clear context\" first (showClearContextOnPlanAccept is on in its settings), so Codealong doesn't press a key for it. Answer it in its terminal.");
+        }
+        let key = match answer {
+            crate::harness::Answer::Allow => crate::launch::Key::Digit(1),
+            crate::harness::Answer::Deny => crate::launch::Key::Escape,
+            crate::harness::Answer::Always => anyhow::bail!("Claude Code's prompt in a terminal is answered here with Allow or Deny only."),
+        };
+        press_in(&ctx.account.home_path(), s, &reg, key, "Open it to answer.")?;
+        Ok(match answer {
+            crate::harness::Answer::Allow | crate::harness::Answer::Always => format!("Allowed {}.", call.text),
+            crate::harness::Answer::Deny => format!("Denied {}; it stops and waits for you.", call.text),
+        })
+    }
+
+    /// Through the hook, which refuses the call with your words as its result and lets the turn
+    /// go on. A prompt answered by a keypress can't take them: Escape ends the turn, and
+    /// actions.rs types them once it no longer waits.
+    fn deny_saying(&self, _ctx: &crate::harness::Ctx, _s: &crate::model::Session, id: &str, words: &str) -> anyhow::Result<Option<String>> {
+        let Some(r) = asks::answer(id, asks::Decision::DenySaying(words.to_string())) else { return Ok(None) };
+        let a = r?;
+        Ok(Some(format!("Denied {}, and told it what to do instead.", tool_request(&a.tool, &a.input))))
+    }
+
+    fn answer_questions(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str, answers: &Value) -> anyhow::Result<String> {
+        if id.starts_with(JOB_ASKS_ID) {
+            return answer_job_questions(self, ctx, s, id, answers);
+        }
+        if id.starts_with(exiting::EXIT_ID) {
+            return exiting::answer(ctx, s, id, answers);
+        }
+        if id.starts_with(dialog::DIALOG_ID) {
+            return dialog::answer(ctx, s, id, answers);
+        }
+        if let Some(asked) = asks::of_session(&s.id).filter(|a| a.id == id) {
+            let answers = asks::picked(&questions_of(&asked.input), answers)?;
+            let said = said_of(&answers);
+            return match asks::answer(id, asks::Decision::Answers(Value::Object(answers))) {
+                Some(r) => r.map(|_| format!("Answered: {said}.")),
+                None => anyhow::bail!("It isn't waiting on that any more."),
+            };
+        }
+        if asks::is_ask_id(id) {
+            anyhow::bail!("It isn't waiting on that any more.");
+        }
+        let (call, reg) = keyed_questions(self, ctx, s, id)?;
+        let answers = asks::picked(&call.questions, answers)?;
+        let keys = questions::keys(&call.questions, &answers)?;
+        crate::launch::press_all(reg.pid, Path::new(&s.cwd), &keys)?;
+        Ok(format!("Answered: {}.", said_of(&answers)))
+    }
+
+    /// The plugin's `PermissionRequest` and `MessageDisplay` hooks (plugin/hooks/hooks.json,
+    /// install.rs `LIVE_HOOK`).
+    fn hook_runner(&self, event: &str) -> Option<fn(&Value, &Path)> {
+        match event {
+            "permission-request" => Some(asks::run_hook),
+            "message-display" => Some(live::hand_over),
+            _ => None,
+        }
+    }
+
+    fn hold_ask(&self, engine: &crate::engine::Handle, hook: &Value, pid: Option<u32>, home: Option<&str>, at: Option<i64>, from: Option<u64>, out: &mut crate::os::sock::UnixStream) -> bool {
+        asks::hold_request(engine, hook, pid, home, at, from, out);
+        true
+    }
+
+    fn overlay_held(&self, s: &mut crate::model::Session) {
+        asks::overlay(s);
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

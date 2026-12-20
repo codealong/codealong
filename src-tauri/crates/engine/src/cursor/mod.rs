@@ -878,19 +878,6 @@ impl crate::harness::Adapter for Cursor {
         Some(codealong_peer::proto::CURSOR)
     }
 
-    /// Trusts the folder for the command line (`trust_folder`), and Codealong's folders of
-    /// attachments, which a start adds (`--add-dir`): in a folder it doesn't trust, an added one
-    /// too, `cursor-agent` asks first and writes no chat until it's answered, so a review
-    /// started behind your windows waited there unseen (2026-10-18). You chose the folder, as
-    /// answering the prompt would. A start goes ahead without it, and Cursor asks.
-    fn before_start(&self, account: &AccountCfg, folder: &Path) {
-        for f in [folder.to_path_buf(), crate::attachments::images_dir(), crate::attachments::files_dir()] {
-            if let Err(e) = trust_folder(&data_dir(|k| launch_var(cli_command(account), k), &crate::util::home()), &f, &crate::util::home()) {
-                eprintln!("Couldn't trust {} for {}: {e:#}", crate::util::tilde(&f), account.name);
-            }
-        }
-    }
-
     /// One account in `~/.cursor`, which the app's chats go with (`app_db`); `CURSOR_CONFIG_DIR`
     /// moves the command line's folder.
     fn spec(&self) -> &'static crate::detect::Spec {
@@ -898,18 +885,8 @@ impl crate::harness::Adapter for Cursor {
         &SPEC
     }
 
-    fn matches_author_line(&self, lower: &str, _email_domains: bool) -> bool {
-        lower.contains("cursor")
-    }
-
     fn app(&self) -> &'static str {
         "Cursor"
-    }
-
-    /// The command line starts a chat in a terminal; the app only in its own window, so without
-    /// the command line (`missing_cli`) there's nowhere (start.rs `places_of`).
-    fn places(&self, _account: &AccountCfg, _home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
-        Ok(vec![crate::start::Place::Terminal, crate::start::Place::Background])
     }
 
     /// The command line's chat opens in its terminal, or a new one that resumes it
@@ -937,138 +914,11 @@ impl crate::harness::Adapter for Cursor {
         (action == "cursor").then_some(APP_BUNDLE_ID)
     }
 
-    /// Codealong picks a new chat's id (`--new-session-id`, which takes a v4 UUID, as Codealong's
-    /// are); the prompt goes as an argument, its attachments as paths whose folders are added
-    /// (`--add-dir`, once each) so it reads them without asking. `--worktree` takes an optional
-    /// name, so it goes after the prompt.
-    fn start_in_terminal(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> crate::harness::Typed {
-        use crate::start::{FILES_VAR, IMAGES_VAR, PROMPT_VAR};
-        let (has_images, _) = crate::attachments::kinds(ask.prompt);
-        let has_files = crate::attachments::uses_files_dir(ask.prompt, ask.files_dir);
-        let prompt = crate::attachments::expand_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Path);
-        let prompt = prompt.trim();
-        let mut input = format!("{} --new-session-id {}", cli_command(account), ask.session_id);
-        let mut env = Vec::new();
-        for (has, var, dir) in [(has_images, IMAGES_VAR, ask.images_dir), (has_files, FILES_VAR, ask.files_dir)] {
-            if has {
-                input.push_str(&format!(" --add-dir \"${var}\""));
-                env.push((var.to_string(), dir.to_string_lossy().to_string()));
-            }
-        }
-        if let Some(m) = ask.model {
-            input.push_str(&format!(" --model '{m}'"));
-        }
-        if !prompt.is_empty() {
-            input.push_str(&format!(" \"${PROMPT_VAR}\""));
-            env.push((PROMPT_VAR.to_string(), crate::start::as_argument(prompt)));
-        }
-        if ask.worktree {
-            input.push_str(" --worktree");
-        }
-        input.push('\n');
-        crate::harness::Typed { input, env, key: Some(Session::key_for(Harness::Cursor, &account.name, ask.session_id)) }
-    }
-
-    fn makes_worktrees(&self) -> bool {
-        true
-    }
-
     fn records(&self, account: &AccountCfg, s: &Session) -> Vec<PathBuf> {
         match s.surface {
             Surface::App => app_db(&account.home_path()).into_iter().collect(),
             Surface::Cli => self.transcript(account, s).ok().into_iter().chain(self.chat_dir(account, s).map(|d| d.join(STORE_DB))).collect(),
         }
-    }
-
-    /// The command line's chat takes a prompt typed into its terminal, or a new terminal that
-    /// resumes it; one a print run has open takes nothing until that ends, nor one whose chat
-    /// isn't written yet (`Chat::unwritten`), whose terminal shows what the command line asks
-    /// first, which a prompt typed there would answer. Nothing reaches the app's from outside:
-    /// the app comes forward with the prompt on the clipboard.
-    fn routes(&self, account: &AccountCfg, s: &Session) -> Vec<crate::send::Route> {
-        match (s.surface, s.pid, s.live) {
-            (Surface::Cli, Some(_), _) if self.chat_dir(account, s).is_none() => Vec::new(),
-            (Surface::Cli, Some(pid), _) => vec![crate::send::Route::Type { pid }],
-            (Surface::Cli, None, false) => vec![crate::send::Route::Resume],
-            (Surface::Cli, None, true) => Vec::new(),
-            _ => vec![OnClipboard { chat: s.id.clone() }.into()],
-        }
-    }
-
-    /// What a chat waits on you to allow or answer. An app chat's is answered in the app:
-    /// nothing outside takes an answer. The command line writes nothing down while its prompt is
-    /// up, so a command line chat's is read off its terminal (`Asked`), and answered there with
-    /// its keys (`answer`).
-    fn pending(&self, ctx: &Ctx, s: &Session) -> Option<crate::harness::Pending> {
-        if s.surface == Surface::Cli {
-            let read_at = Instant::now();
-            let text = screen_in(s.pid?, Path::new(&s.cwd))?;
-            seen(&s.key, &text, read_at);
-            return asked_on(&text).map(|a| a.pending());
-        }
-        let open = self.app_open(ctx.account, s);
-        let c = open.iter().find(|c| c.waits).or(open.first())?.clone();
-        Some(crate::harness::Pending { id: c.id, label: c.label, input: Some(clip_input(&c.input)).filter(|i| !i.is_empty()), cannot: Some("Cursor asks in its own window; answer it there.".into()), ..Default::default() })
-    }
-
-    /// The command line's prompt, with its keys, once it's still the one up: `y` runs it once,
-    /// Tab adds it to the allowlist where the prompt offers that, and `n` skips it
-    /// (`skip`). The turn goes on after a skip, the agent told the call was rejected.
-    fn answer(&self, _ctx: &Ctx, s: &Session, id: &str, answer: crate::harness::Answer) -> anyhow::Result<String> {
-        use crate::harness::Answer;
-        use crate::launch::{press_all, Key, Press};
-        let mut answered = ANSWERING.lock().unwrap_or_else(|e| e.into_inner());
-        let (pid, asked) = asked_now(s, id)?;
-        if !answered.open(&s.key, &asked) {
-            anyhow::bail!("It's still taking the answer it was just given: look again in a moment.");
-        }
-        let cwd = Path::new(&s.cwd);
-        match answer {
-            Answer::Allow => press_all(pid, cwd, &[Press::Key(Key::Keys("y"))])?,
-            Answer::Always if asked.always.is_some() => press_all(pid, cwd, &[Press::Key(Key::Tab)])?,
-            Answer::Always => anyhow::bail!("Cursor's prompt offers no allowing from now on for this: allow it once."),
-            Answer::Deny => skip(pid, cwd, &asked, None)?,
-        }
-        answered.answered(&s.key, &asked, || screen_in(pid, cwd), SETTLE_WAIT);
-        Ok(match answer {
-            Answer::Deny => format!("Skipped {}; it goes on without it.", asked.label()),
-            Answer::Always => format!("Allowed {}, and calls like it from now on.", asked.label()),
-            Answer::Allow => format!("Allowed {}.", asked.label()),
-        })
-    }
-
-    /// A skip goes on with its turn, the agent told the call was rejected.
-    fn deny_stops(&self, _id: &str) -> bool {
-        false
-    }
-
-    /// A command's prompt takes words with its skip; a web search's skips at once, so words for
-    /// it are sent after.
-    fn deny_saying(&self, _ctx: &Ctx, s: &Session, id: &str, words: &str) -> anyhow::Result<Option<String>> {
-        let mut answered = ANSWERING.lock().unwrap_or_else(|e| e.into_inner());
-        let (pid, asked) = asked_now(s, id)?;
-        if !asked.tells {
-            return Ok(None);
-        }
-        if !answered.open(&s.key, &asked) {
-            anyhow::bail!("It's still taking the answer it was just given: look again in a moment.");
-        }
-        let cwd = Path::new(&s.cwd);
-        skip(pid, cwd, &asked, Some(words))?;
-        answered.answered(&s.key, &asked, || screen_in(pid, cwd), SETTLE_WAIT);
-        Ok(Some(format!("Skipped {} and told it what to do instead.", asked.label())))
-    }
-
-    /// A web search, which reviews look things up with: the command line asks before each,
-    /// whatever its approval mode short of Run Everything.
-    fn allow_for_review(&self, _ctx: &Ctx, s: &Session) -> anyhow::Result<Option<String>> {
-        let mut answered = ANSWERING.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(pid) = s.pid.filter(|_| s.surface == Surface::Cli) else { return Ok(None) };
-        let cwd = Path::new(&s.cwd);
-        let Some(asked) = asked_in(pid, cwd).filter(|a| a.searches() && answered.open(&s.key, a)) else { return Ok(None) };
-        crate::launch::press_all(pid, cwd, &[crate::launch::Press::Key(crate::launch::Key::Keys("y"))])?;
-        answered.answered(&s.key, &asked, || screen_in(pid, cwd), SETTLE_WAIT);
-        Ok(Some(format!("Allowed {}.", asked.label())))
     }
 
     /// The app's database, and each command line chat's.
@@ -1131,8 +981,22 @@ impl crate::harness::Conversation for Cursor {
     }
 }
 
-impl crate::harness::Approvals for Cursor {}
-impl crate::harness::Sending for Cursor {}
+impl crate::harness::Sending for Cursor {
+    /// The command line's chat takes a prompt typed into its terminal, or a new terminal that
+    /// resumes it; one a print run has open takes nothing until that ends, nor one whose chat
+    /// isn't written yet (`Chat::unwritten`), whose terminal shows what the command line asks
+    /// first, which a prompt typed there would answer. Nothing reaches the app's from outside:
+    /// the app comes forward with the prompt on the clipboard.
+    fn routes(&self, account: &AccountCfg, s: &Session) -> Vec<crate::send::Route> {
+        match (s.surface, s.pid, s.live) {
+            (Surface::Cli, Some(_), _) if self.chat_dir(account, s).is_none() => Vec::new(),
+            (Surface::Cli, Some(pid), _) => vec![crate::send::Route::Type { pid }],
+            (Surface::Cli, None, false) => vec![crate::send::Route::Resume],
+            (Surface::Cli, None, true) => Vec::new(),
+            _ => vec![OnClipboard { chat: s.id.clone() }.into()],
+        }
+    }
+}
 
 impl crate::harness::Resuming for Cursor {
     /// `cursor-agent --resume <id> <prompt>` goes on with a chat in its terminal UI, on the
@@ -1216,7 +1080,63 @@ impl crate::harness::Sides for Cursor {}
 impl crate::harness::Renaming for Cursor {}
 impl crate::harness::Archiving for Cursor {}
 impl crate::harness::Schedules for Cursor {}
-impl crate::harness::Starting for Cursor {}
+
+impl crate::harness::Starting for Cursor {
+    /// Trusts the folder for the command line (`trust_folder`), and Codealong's folders of
+    /// attachments, which a start adds (`--add-dir`): in a folder it doesn't trust, an added one
+    /// too, `cursor-agent` asks first and writes no chat until it's answered, so a review
+    /// started behind your windows waited there unseen (2026-10-18). You chose the folder, as
+    /// answering the prompt would. A start goes ahead without it, and Cursor asks.
+    fn before_start(&self, account: &AccountCfg, folder: &Path) {
+        for f in [folder.to_path_buf(), crate::attachments::images_dir(), crate::attachments::files_dir()] {
+            if let Err(e) = trust_folder(&data_dir(|k| launch_var(cli_command(account), k), &crate::util::home()), &f, &crate::util::home()) {
+                eprintln!("Couldn't trust {} for {}: {e:#}", crate::util::tilde(&f), account.name);
+            }
+        }
+    }
+
+    /// The command line starts a chat in a terminal; the app only in its own window, so without
+    /// the command line (`missing_cli`) there's nowhere (start.rs `places_of`).
+    fn places(&self, _account: &AccountCfg, _home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
+        Ok(vec![crate::start::Place::Terminal, crate::start::Place::Background])
+    }
+
+    /// Codealong picks a new chat's id (`--new-session-id`, which takes a v4 UUID, as Codealong's
+    /// are); the prompt goes as an argument, its attachments as paths whose folders are added
+    /// (`--add-dir`, once each) so it reads them without asking. `--worktree` takes an optional
+    /// name, so it goes after the prompt.
+    fn start_in_terminal(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> crate::harness::Typed {
+        use crate::start::{FILES_VAR, IMAGES_VAR, PROMPT_VAR};
+        let (has_images, _) = crate::attachments::kinds(ask.prompt);
+        let has_files = crate::attachments::uses_files_dir(ask.prompt, ask.files_dir);
+        let prompt = crate::attachments::expand_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Path);
+        let prompt = prompt.trim();
+        let mut input = format!("{} --new-session-id {}", cli_command(account), ask.session_id);
+        let mut env = Vec::new();
+        for (has, var, dir) in [(has_images, IMAGES_VAR, ask.images_dir), (has_files, FILES_VAR, ask.files_dir)] {
+            if has {
+                input.push_str(&format!(" --add-dir \"${var}\""));
+                env.push((var.to_string(), dir.to_string_lossy().to_string()));
+            }
+        }
+        if let Some(m) = ask.model {
+            input.push_str(&format!(" --model '{m}'"));
+        }
+        if !prompt.is_empty() {
+            input.push_str(&format!(" \"${PROMPT_VAR}\""));
+            env.push((PROMPT_VAR.to_string(), crate::start::as_argument(prompt)));
+        }
+        if ask.worktree {
+            input.push_str(" --worktree");
+        }
+        input.push('\n');
+        crate::harness::Typed { input, env, key: Some(Session::key_for(Harness::Cursor, &account.name, ask.session_id)) }
+    }
+
+    fn makes_worktrees(&self) -> bool {
+        true
+    }
+}
 
 impl crate::harness::Models for Cursor {
     fn models(&self, account: &AccountCfg) -> Vec<crate::start::ModelOption> {
@@ -1371,7 +1291,13 @@ impl crate::harness::Search for Cursor {
 }
 
 impl crate::harness::Ledger for Cursor {}
-impl crate::harness::Links for Cursor {}
+
+impl crate::harness::Links for Cursor {
+    fn matches_author_line(&self, lower: &str, _email_domains: bool) -> bool {
+        lower.contains("cursor")
+    }
+}
+
 impl crate::harness::Chrome for Cursor {}
 
 /// The desktop app's `cursorAuth/cachedEmail` from `state.vscdb`, when present and plausible.
@@ -1386,7 +1312,7 @@ pub(super) fn app_email(home: &Path) -> Option<String> {
 mod tests {
     use super::*;
     use super::usage::*;
-    use crate::harness::{Adapter as _, Installing as _, Models as _, Resuming as _, Search as _, Skills as _, Switching as _};
+    use crate::harness::{Installing as _, Models as _, Resuming as _, Search as _, Skills as _, Starting as _, Switching as _};
     use serde_json::json;
 
     /// The app's tables as 3.22 makes them, with a chat in each state: one generating with a

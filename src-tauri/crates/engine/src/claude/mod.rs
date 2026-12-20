@@ -58,24 +58,22 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::config::AccountCfg;
-use crate::harness::{Applied, Chrome as _, Look, NewLines};
+use crate::harness::{Applied, Look, NewLines};
 use crate::model::{Harness, OriginHow, Session, SessionOrigin};
 use crate::procs;
 use crate::transcript::Item;
 use crate::util::{file_name, mtime_ms, one_line, parse_rfc3339_ms};
 
-use conversation::{last_prompt_taken_back, questions_of};
 use daemon::{daemon_press_escape, daemon_socket, daemon_type};
 use held::held_in;
 use mode::permission_mode;
 pub use mode::session_mode;
 use names::name_transcript;
-use registry::{read_registry, registry_of, session_entry, Forks, INPUT_NEEDED, PERMISSION_PROMPT};
-use routes::claude_routes;
+use registry::{read_registry, registry_of, session_entry, Forks, PERMISSION_PROMPT};
 use side::SideCopy;
-use start::{default_effort, default_model, fork_args, move_name, name_arg, tools_args, EFFORTS, MODELS};
-use transcript::{parse_transcript, reply_text, tool_request, transcript_cwd, transcript_files, typed_text, PLAN, Parsed};
-use trust::{state_file, trust_folder};
+use start::{default_effort, default_model, fork_args, move_name, EFFORTS, MODELS};
+use transcript::{parse_transcript, reply_text, transcript_cwd, transcript_files, typed_text, Parsed};
+use trust::state_file;
 
 pub use conversation::{conversation_items, conversation_items_full};
 pub use held::Held;
@@ -137,14 +135,6 @@ impl crate::harness::Copies for ClaudeCode {
 }
 
 impl crate::harness::Adapter for ClaudeCode {
-    fn approval_phrase(&self) -> &'static str {
-        "is waiting for approval"
-    }
-
-    fn matches_author_line(&self, lower: &str, email_domains: bool) -> bool {
-        lower.contains("claude") || (email_domains && lower.contains("@anthropic.com"))
-    }
-
     fn spec(&self) -> &'static crate::detect::Spec {
         const SPEC: crate::detect::Spec = crate::detect::Spec { harness: "claude", program: Some("claude"), default_command: Some("claude"), var: Some(("CLAUDE_CONFIG_DIR", None)), default_dir: "~/.claude", siblings: Some(".claude") };
         &SPEC
@@ -152,16 +142,6 @@ impl crate::harness::Adapter for ClaudeCode {
 
     fn acp(&self) -> Option<&dyn crate::harness::Acp> {
         Some(self)
-    }
-
-    /// In Codealong by default; the Claude app runs the account in `~/.claude`.
-    fn places(&self, account: &crate::config::AccountCfg, home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
-        use crate::start::Place;
-        Ok(if crate::util::expand_in(&account.home, home) == home.join(".claude") {
-            vec![Place::Codealong, Place::Terminal, Place::Background, Place::ClaudeApp]
-        } else {
-            vec![Place::Codealong, Place::Terminal, Place::Background]
-        })
     }
 
     /// Its transcript, looked up by id under every project folder: for a job that has written
@@ -173,271 +153,11 @@ impl crate::harness::Adapter for ClaudeCode {
     fn copies(&self) -> Option<&dyn crate::harness::Copies> {
         Some(self)
     }
-
-    fn routes(&self, account: &crate::config::AccountCfg, s: &crate::model::Session) -> Vec<crate::send::Route> {
-        let home = account.home_path();
-        // One that isn't running has no registry entry or socket to read: it's resumed, or goes on
-        // in its app. Asked of stopped sessions for every board (nudges.rs `stopped_primaries`).
-        if !s.live {
-            return claude_routes(s, None, &home, None, None);
-        }
-        let registry = session_entry(&home, s);
-        let mode = live_mode(account, s, registry.as_ref());
-        claude_routes(s, registry.as_ref(), &home, daemon_socket(&home).as_deref(), mode)
-    }
-
-    fn pending(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<crate::harness::Pending> {
-        // A request the plugin's hook handed the app is answered through the hook, wherever the
-        // session runs (asks.rs).
-        if let Some(a) = asks::of_session(&s.id) {
-            return Some(asks::asked_pending(&a));
-        }
-        // Questions the hook didn't hand over (the plugin isn't in the account, the app started
-        // after they were asked, or the hook went before it was answered) still show here: a
-        // background job's are answered through its account's service, whether its transcript
-        // has the call yet or not, and a terminal's with keys pressed there (questions.rs).
-        let written = waiting_on(self, ctx, s, INPUT_NEEDED).filter(|(c, _)| !c.questions.is_empty());
-        if let Some(p) = job_pending(self, ctx, s, written.as_ref().map(|(c, _)| c)) {
-            return Some(p);
-        }
-        if let Some((call, reg)) = written {
-            let cannot = unkeyed(self, ctx, s, &call, &reg);
-            return Some(crate::harness::Pending {
-                id: call.id.clone().unwrap_or_default(),
-                label: crate::board::asks_you(&call.questions[0].question),
-                input: None,
-                cannot,
-                always: false,
-                no_once: false,
-                plan: false,
-                message: false,
-                from_key: None,
-                always_rule: None,
-                questions: call.questions,
-                terminal: None,
-                exiting: false,
-                dialog: false,
-                move_to: None,
-                wake: None,
-                read: None,
-                leaves: None,
-                link: None,
-                instance: None,
-                no_message_answer: false,
-                held: Vec::new(),
-            });
-        }
-        // Another session's message it holds for you: its dialog comes before any call made
-        // before it, and a turn goes on underneath it.
-        if let Some((held, reg)) = waiting_hold(self, ctx, s) {
-            return Some(held_pending(ctx, s, &held, &reg));
-        }
-        if let Some(p) = app_pending(ctx, s) {
-            return Some(p);
-        }
-        // A dialog of Claude Code's own: what `/exit` asks before it exits, whether to keep the
-        // worktree the session made, or any other its terminal shows.
-        if let Some(p) = dialog::pending(ctx, s) {
-            return Some(p);
-        }
-        let (call, reg) = waiting_call(self, ctx, s)?;
-        // A background job's prompt is answered through its account's background service, as a
-        // held message is; a terminal's, by a key pressed there.
-        let cannot = cannot_press(ctx, &reg);
-        // Not every prompt has "Yes, and always allow" as its second choice, and a 2 pressed at
-        // one without it is something else, so Always isn't offered in a terminal.
-        let plan = call.text == PLAN;
-        Some(crate::harness::Pending { id: call.id.clone().unwrap_or_default(), label: call.text, input: call.input, cannot, plan, ..Default::default() })
-    }
-
-    /// A held message denied is dropped while the turn goes on (held.rs), an exit's question
-    /// declined calls the exit off (exiting.rs), and another dialog declined is closed with
-    /// Escape (dialog.rs): none stops a turn.
-    fn deny_stops(&self, id: &str) -> bool {
-        !id.starts_with(HELD_ID) && !id.starts_with(exiting::EXIT_ID) && !id.starts_with(dialog::DIALOG_ID)
-    }
-
-    fn answer(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str, answer: crate::harness::Answer) -> anyhow::Result<String> {
-        if let Some(held) = id.strip_prefix(HELD_ID) {
-            return answer_held(self, ctx, s, held, answer);
-        }
-        if id.starts_with(JOB_ASKS_ID) {
-            return decline_job_questions(self, ctx, s, id, answer);
-        }
-        if id.starts_with(exiting::EXIT_ID) {
-            if answer != crate::harness::Answer::Deny {
-                anyhow::bail!("It asks whether to keep its worktree: pick a choice.");
-            }
-            return exiting::decline(ctx, s, id);
-        }
-        if id.starts_with(dialog::DIALOG_ID) {
-            if answer != crate::harness::Answer::Deny {
-                anyhow::bail!("It's a dialog: pick one of its choices.");
-            }
-            return dialog::decline(ctx, s, id);
-        }
-        if id.starts_with(APP_ASK_ID) {
-            anyhow::bail!("{APP_ASKS} Answer it there.");
-        }
-        let decision = match answer {
-            crate::harness::Answer::Allow => asks::Decision::Allow,
-            crate::harness::Answer::Always => asks::Decision::Always,
-            crate::harness::Answer::Deny => asks::Decision::Deny,
-        };
-        if let Some(r) = asks::answer(id, decision) {
-            let a = r?;
-            let call = tool_request(&a.tool, &a.input);
-            return Ok(match answer {
-                crate::harness::Answer::Allow => format!("Allowed {call}."),
-                crate::harness::Answer::Always => format!("Allowed {call}, and from now on."),
-                crate::harness::Answer::Deny => format!("Denied {call}; it stops and waits for you."),
-            });
-        }
-        if asks::is_ask_id(id) {
-            anyhow::bail!("It isn't waiting on that any more.");
-        }
-        // Questions the hook didn't hand over are declined as their dialog's Escape does.
-        if let Ok((_, reg)) = keyed_questions(self, ctx, s, id) {
-            if answer != crate::harness::Answer::Deny {
-                anyhow::bail!("It asks you questions: pick your answers.");
-            }
-            crate::launch::press_all(reg.pid, Path::new(&s.cwd), &[crate::launch::Press::Key(crate::launch::Key::Escape)])?;
-            return Ok("Declined its questions; it stops and waits for you.".into());
-        }
-        let Some((call, reg)) = waiting_call(self, ctx, s) else {
-            anyhow::bail!("It isn't waiting on a permission prompt any more.");
-        };
-        if call.id.as_deref() != Some(id) {
-            anyhow::bail!("It's waiting on a different call now: {}. Look again before answering.", call.text);
-        }
-        // 1 is "Yes" in every prompt; Escape cancels it, which denies the call and ends the turn.
-        // But with `showClearContextOnPlanAccept` on, a plan's 1 is "Yes, clear context…", which
-        // would wipe the conversation: that one is answered in its terminal, never here.
-        if call.text == PLAN && answer == crate::harness::Answer::Allow && clears_context_first(&ctx.account.home_path(), Path::new(&s.cwd)) {
-            anyhow::bail!("Its plan prompt puts \"clear context\" first (showClearContextOnPlanAccept is on in its settings), so Codealong doesn't press a key for it. Answer it in its terminal.");
-        }
-        let key = match answer {
-            crate::harness::Answer::Allow => crate::launch::Key::Digit(1),
-            crate::harness::Answer::Deny => crate::launch::Key::Escape,
-            crate::harness::Answer::Always => anyhow::bail!("Claude Code's prompt in a terminal is answered here with Allow or Deny only."),
-        };
-        press_in(&ctx.account.home_path(), s, &reg, key, "Open it to answer.")?;
-        Ok(match answer {
-            crate::harness::Answer::Allow | crate::harness::Answer::Always => format!("Allowed {}.", call.text),
-            crate::harness::Answer::Deny => format!("Denied {}; it stops and waits for you.", call.text),
-        })
-    }
-
-    /// Through the hook, which refuses the call with your words as its result and lets the turn
-    /// go on. A prompt answered by a keypress can't take them: Escape ends the turn, and
-    /// actions.rs types them once it no longer waits.
-    fn deny_saying(&self, _ctx: &crate::harness::Ctx, _s: &crate::model::Session, id: &str, words: &str) -> anyhow::Result<Option<String>> {
-        let Some(r) = asks::answer(id, asks::Decision::DenySaying(words.to_string())) else { return Ok(None) };
-        let a = r?;
-        Ok(Some(format!("Denied {}, and told it what to do instead.", tool_request(&a.tool, &a.input))))
-    }
-
-    fn answer_questions(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str, answers: &Value) -> anyhow::Result<String> {
-        if id.starts_with(JOB_ASKS_ID) {
-            return answer_job_questions(self, ctx, s, id, answers);
-        }
-        if id.starts_with(exiting::EXIT_ID) {
-            return exiting::answer(ctx, s, id, answers);
-        }
-        if id.starts_with(dialog::DIALOG_ID) {
-            return dialog::answer(ctx, s, id, answers);
-        }
-        if let Some(asked) = asks::of_session(&s.id).filter(|a| a.id == id) {
-            let answers = asks::picked(&questions_of(&asked.input), answers)?;
-            let said = said_of(&answers);
-            return match asks::answer(id, asks::Decision::Answers(Value::Object(answers))) {
-                Some(r) => r.map(|_| format!("Answered: {said}.")),
-                None => anyhow::bail!("It isn't waiting on that any more."),
-            };
-        }
-        if asks::is_ask_id(id) {
-            anyhow::bail!("It isn't waiting on that any more.");
-        }
-        let (call, reg) = keyed_questions(self, ctx, s, id)?;
-        let answers = asks::picked(&call.questions, answers)?;
-        let keys = questions::keys(&call.questions, &answers)?;
-        crate::launch::press_all(reg.pid, Path::new(&s.cwd), &keys)?;
-        Ok(format!("Answered: {}.", said_of(&answers)))
-    }
     fn moves_folders(&self) -> Option<&dyn crate::harness::MovesFolders> { Some(self) }
-    fn takes_between_steps(&self) -> bool { true }
     fn app_label(&self) -> &'static str { "Claude app" }
 
     fn moves_accounts(&self) -> Option<&dyn crate::harness::MovesAccounts> {
         Some(self)
-    }
-
-    /// Its send-now key, typed after the prompt where keys reach it (`sends_now_with`). A
-    /// Claude app session takes messages only on its socket, where `priority: "now"` waits for
-    /// a running command as `next` does, then ends the turn and starts another on the message.
-    fn steers(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> bool {
-        keys_reach(ctx, s)
-    }
-
-    fn sends_now_with(&self) -> Option<&'static str> {
-        Some(SEND_NOW)
-    }
-
-    /// By the `enqueue` its transcript gets as the box takes the message while a turn runs.
-    fn queued_as(&self, account: &crate::config::AccountCfg, s: &crate::model::Session, text: &str, since: i64) -> Option<String> {
-        transcript::queued_as(&self.records(account, s).into_iter().next()?, text, since)
-    }
-
-    /// Its send-now key pressed with nothing in the box, as the hint under what it holds in its
-    /// terminal offers: in the terminal it runs in, or a background job's through its account's
-    /// service. That stops the step it's on as Escape does, a running command cut short, and its
-    /// turn goes on with everything it holds (2.1.307, a background job, 2026-10-21), where the
-    /// key after a prompt typed moves the command to the background instead. Something typed into
-    /// a terminal's box and not sent would go too.
-    fn steer_queued(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str) -> anyhow::Result<String> {
-        if !s.queued.iter().any(|m| m.id == id) {
-            anyhow::bail!("Claude Code doesn't hold that message any more: its turn has taken it in.");
-        }
-        let home = ctx.account.home_path();
-        let registry = session_entry(&home, s).ok_or_else(|| anyhow::anyhow!("It isn't running any more."))?;
-        press_in(&home, s, &registry, crate::launch::Key::Keys(SEND_NOW), "Send it now from there.")?;
-        let held = s.queued.len();
-        Ok(if held > 1 { format!("“{}” takes the {held} messages it held now, stopping the step it was on.", s.title) } else { format!("“{}” takes it now, stopping the step it was on.", s.title) })
-    }
-
-    /// It stops the step the turn is on, as Escape does (`steer_queued`).
-    fn steer_queued_stops(&self) -> bool {
-        true
-    }
-
-    /// ↑ in its box, which gives back everything of yours it holds, emptied with keys that don't
-    /// stop the turn, and the others typed in again (unqueue.rs): in the terminal it runs in, or a
-    /// background job's through its account's service. Only while its turn runs and asks you
-    /// nothing, since a question or a prompt to allow takes ↑ as its own. A draft typed into a
-    /// terminal's box and not sent is emptied with them.
-    fn remove_queued(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str) -> anyhow::Result<crate::harness::Unqueued> {
-        if !s.queued.iter().any(|m| m.id == id) {
-            anyhow::bail!("Claude Code doesn't hold that message any more: its turn has taken it in.");
-        }
-        let home = ctx.account.home_path();
-        let registry = session_entry(&home, s).ok_or_else(|| anyhow::anyhow!("It isn't running any more."))?;
-        match registry.status.as_str() {
-            "busy" => {}
-            "waiting" => anyhow::bail!("{} waits on you in its terminal, which would take ↑ as an answer: answer it first.", crate::send::quoted(&s.title)),
-            _ => anyhow::bail!("Its turn has ended, so it has taken in what it held."),
-        }
-        let way = if s.attach_command.is_some() {
-            let job = registry.job_id.ok_or_else(|| anyhow::anyhow!("Claude Code didn't record which job it is."))?;
-            let socket = daemon_socket(&home).ok_or_else(|| anyhow::anyhow!("Its account's background service isn't running."))?;
-            unqueue::Way::Job { socket, key_file: home.join("daemon/control.key"), job }
-        } else {
-            let pid = s.pid.ok_or_else(|| anyhow::anyhow!("It isn't running any more."))?;
-            let Some(host) = crate::launch::terminal_host(pid, Path::new(&s.cwd))? else {
-                anyhow::bail!("It isn't in a terminal Codealong can press keys in ({}). Take it out there: ↑ brings back what it holds.", crate::launch::presses_keys_in());
-            };
-            unqueue::Way::Tab { host, pid, cwd: PathBuf::from(&s.cwd) }
-        };
-        unqueue::remove(&mut unqueue::Live { path: record(self, ctx, s)?, way }, &s.title, id)
     }
 
     fn app(&self) -> &'static str {
@@ -499,32 +219,6 @@ impl crate::harness::Adapter for ClaudeCode {
         (action == "claude-app").then_some(app::BUNDLE_ID)
     }
 
-    /// Typed text goes through the same path as a prompt argument: `@"<path>"` attaches a file.
-    fn typed_attachments(&self) -> crate::attachments::Style {
-        crate::attachments::Style::Mention
-    }
-
-    /// `!` at the start of its box is bash mode, a paste led by one too (.claude/rules/claude-send.md).
-    fn typed_shell_commands(&self) -> bool {
-        true
-    }
-
-    /// A prompt Claude Code took back may be in its input box again, where what's typed would
-    /// be added to it and both go as one prompt.
-    fn clears_before_typing(&self, account: &AccountCfg, s: &Session) -> bool {
-        last_prompt_taken_back(account, s)
-    }
-
-    /// Every live session listens on a socket for other sessions' messages.
-    fn takes_messages(&self) -> bool {
-        true
-    }
-
-    fn would_hold_messages(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> bool {
-        let registry = session_entry(&ctx.account.home_path(), s);
-        holds_in(live_mode(ctx.account, s, registry.as_ref()).as_deref())
-    }
-
     /// A Code session the Claude app starts without a folder runs in a scratch workspace it
     /// makes for it.
     fn chats(&self) -> Option<(PathBuf, &'static str)> {
@@ -550,148 +244,8 @@ impl crate::harness::Adapter for ClaudeCode {
         scratchpad().or_else(|| registry::job_folder_owner(path))
     }
 
-    /// A tool's result is a `user` line of its own.
-    fn output_marks(&self) -> &'static [&'static str] {
-        &["\"type\":\"tool_result\""]
-    }
-
-    /// Every line has the folder its shell was in.
-    fn folder_marks(&self) -> &'static [&'static str] {
-        &["\"cwd\":\""]
-    }
-
-    fn pr_needles(&self) -> &'static [&'static str] {
-        &["\"gitOperation\"", "\"pr-link\""]
-    }
-
-
-    fn pr_made(&self, line: &str) -> Option<(String, i64)> {
-        transcript::pr_made(line)
-    }
-
-    fn pushed(&self, line: &str) -> Option<(String, i64)> {
-        transcript::pushed(line)
-    }
-
-    fn artifact_needles(&self) -> &'static [&'static str] {
-        &conversation::ARTIFACT_NEEDLES
-    }
-
-    fn artifact_made(&self, line: &str) -> Option<crate::model::Artifact> {
-        conversation::artifact_made(line)
-    }
-
-    /// An artifact is one page at `/artifact/<base58>`, as Claude Code writes what it published,
-    /// and at `/code/artifact/<uuid>`, as the Claude app writes one you comment on or look at.
-    fn same_page(&self, made: &str, link: &str) -> bool {
-        conversation::same_artifact(made, link) || crate::artifacts::same_address(made, link)
-    }
 
     // ---- Starting a session ----
-
-    /// `-w/--worktree` makes one and chooses its folder, branch and base itself (or a repo's
-    /// WorktreeCreate hook does).
-    fn makes_worktrees(&self) -> bool {
-        true
-    }
-
-    /// `--name` on its command line, in a terminal or the background (`start_in_terminal`,
-    /// `background_command`). The Claude app's link takes none, and claude-agent-acp 0.114.0 no
-    /// title (acp/start_mode.rs `entitle`).
-    fn names_at_start(&self, place: crate::start::Place) -> bool {
-        matches!(place, crate::start::Place::Terminal | crate::start::Place::Background)
-    }
-
-    /// A background job is told to call EnterWorktree before its first edit, and its edits in
-    /// the shared checkout are refused until it has, unless the settings say otherwise
-    /// (`start::isolates_in_background`).
-    fn isolates(&self, account: &AccountCfg, place: crate::start::Place, folder: &Path) -> bool {
-        place == crate::start::Place::Background && start::isolates_in_background(&account.home_path(), folder)
-    }
-
-    /// The repo's `WorktreeCreate` hooks (`teardown::create_hooks`), which Claude Code runs only
-    /// in a folder the account trusts.
-    fn setup_worktree(&self, ctx: &crate::harness::Ctx, main: &Path, name: &str) -> Result<Vec<crate::cleanup::Hook>, String> {
-        let hooks = teardown::create_hooks(main, name);
-        if hooks.is_empty() || trust::trusts(&ctx.account.home_path(), main) {
-            return Ok(hooks);
-        }
-        Err(format!("{} doesn't trust {}, so Codealong won't run its WorktreeCreate hook", ctx.account.name, crate::util::tilde(main)))
-    }
-
-    /// The repo's `WorktreeRemove` hooks (`teardown::remove_hooks`), which Claude Code runs only
-    /// in a folder the account trusts.
-    fn teardown(&self, ctx: &crate::harness::Ctx, main: &Path, worktree: &Path) -> Result<Vec<crate::cleanup::Hook>, String> {
-        let hooks = teardown::remove_hooks(main, worktree);
-        if hooks.is_empty() || trust::trusts(&ctx.account.home_path(), main) {
-            return Ok(hooks);
-        }
-        Err(format!("{} doesn't trust {}, so Claude Code wouldn't run its WorktreeRemove hook", ctx.account.name, crate::util::tilde(main)))
-    }
-
-    /// Trusts the folder for the account (`trust_folder`): Claude Code stops a new session at
-    /// its trust prompt in a folder it hasn't trusted, where the default answer quits, and
-    /// `--bg` refuses to start there. You chose the folder, as answering the prompt would. A
-    /// start goes ahead without it, and Claude Code asks. Codealong's folders of attachments are
-    /// trusted too (`start_trusts`), which a start, resume or fork adds (`--add-dir`) when its
-    /// prompt has any: from 2.1.326 Claude Code checks an added folder as it does the session's,
-    /// `--bg` refusing an untrusted one ("Added folder not trusted") and a terminal start
-    /// stopping at a prompt about it, whose No quits. They hold only what Codealong kept there.
-    fn before_start(&self, account: &AccountCfg, folder: &Path) {
-        let attachments = [crate::attachments::images_dir(), crate::attachments::files_dir()];
-        for f in start_trusts(folder, &crate::config::chats_dir(), attachments) {
-            if let Err(e) = trust_folder(&account.home_path(), &f) {
-                eprintln!("Couldn't trust {} for {}: {e:#}", crate::util::tilde(&f), account.name);
-            }
-        }
-        if let Err(e) = self.sync_chrome_profile(account) {
-            eprintln!("Couldn't pair Chrome profile for {}: {e:#}", account.name);
-        }
-    }
-
-    /// Claude Code takes `session_id` as its own (`--session-id`), so the board knows the
-    /// session the moment it appears. `--worktree` takes an optional name, so it goes first:
-    /// followed by the prompt it would take the prompt as a name. Attachments go as file
-    /// mentions, with their folders added so it can read them without asking; `--add-dir` takes
-    /// several folders, so each comes before `--session-id`, which ends it.
-    /// A schedule's or a bot's session goes by its name (`--name`) from its first line: Claude Code
-    /// writes it as the user's own (`nameSource: "user"`) and never titles it itself (with `--bg`,
-    /// 2.1.346).
-    fn start_in_terminal(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> crate::harness::Typed {
-        use crate::start::{FILES_VAR, IMAGES_VAR, PROMPT_VAR, SESSION_VAR};
-        let (has_images, _) = crate::attachments::kinds(ask.prompt);
-        let has_files = crate::attachments::uses_files_dir(ask.prompt, ask.files_dir);
-        let prompt = crate::attachments::expand_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Mention);
-        let prompt = prompt.trim();
-        let key = Session::key_for(Harness::Claude, &account.name, ask.session_id);
-        let mut input = account.command().to_string();
-        let mut env = Vec::new();
-        if ask.worktree {
-            input.push_str(" --worktree");
-        }
-        for (has, var, dir) in [(has_images, IMAGES_VAR, ask.images_dir), (has_files, FILES_VAR, ask.files_dir)] {
-            if has {
-                input.push_str(&format!(" --add-dir \"${var}\""));
-                env.push((var.to_string(), dir.to_string_lossy().to_string()));
-            }
-        }
-        input.push_str(&name_arg(ask.name));
-        input.push_str(&tools_args(ask.tools));
-        input.push_str(&format!(" --session-id {}", ask.session_id));
-        env.push((SESSION_VAR.to_string(), key.clone()));
-        if let Some(m) = ask.model {
-            input.push_str(&format!(" --model '{m}'"));
-        }
-        if let Some(e) = ask.effort {
-            input.push_str(&format!(" --effort {e}"));
-        }
-        if !prompt.is_empty() {
-            input.push_str(&format!(" \"${PROMPT_VAR}\""));
-            env.push((PROMPT_VAR.to_string(), crate::start::as_argument(prompt)));
-        }
-        input.push('\n');
-        crate::harness::Typed { input, env, key: Some(key) }
-    }
 
     /// A background session, under the account's background service. Its arguments are quoted
     /// in the command itself: the service the session runs under may start from this shell and
@@ -699,19 +253,6 @@ impl crate::harness::Adapter for ClaudeCode {
     /// `--bg` runs it under the account's background service.
     fn background(&self) -> Option<&dyn crate::harness::Background> {
         Some(self)
-    }
-
-    /// `claude://code/new` opens the Claude app's new-session page with the folder and prompt
-    /// filled in; it takes no model or worktree, which the page has its own choices for.
-    fn app_link(&self, folder: &Path, ask: &crate::harness::StartAsk) -> Option<String> {
-        let prompt = crate::attachments::expand_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Mention);
-        Some(crate::start::with_param(format!("claude://code/new?folder={}", urlencoding::encode(&folder.to_string_lossy())), "q", prompt.trim()))
-    }
-
-    fn start_in_app(&self, _account: &AccountCfg, lane: &str, _folder: &Path, ask: &crate::harness::StartAsk, link: &str) -> anyhow::Result<crate::start::Started> {
-        crate::launch::open_url(link)?;
-        let message = if ask.prompt.trim().is_empty() { format!("A new Claude app session is open in {lane}.") } else { "Your prompt is waiting in a new Claude app session. Send it from there.".to_string() };
-        Ok(crate::start::Started { key: None, message: Some(message) })
     }
 
     fn reader(&self, _wake: crate::harness::Wake) -> Box<dyn crate::harness::Reader> {
@@ -722,40 +263,6 @@ impl crate::harness::Adapter for ClaudeCode {
 impl crate::harness::Base for ClaudeCode {
     fn harness(&self) -> crate::model::Harness {
         crate::model::Harness::Claude
-    }
-}
-
-impl crate::harness::Approvals for ClaudeCode {
-    /// The plugin's `PermissionRequest` and `MessageDisplay` hooks (plugin/hooks/hooks.json,
-    /// install.rs `LIVE_HOOK`).
-    fn hook_runner(&self, event: &str) -> Option<fn(&Value, &Path)> {
-        match event {
-            "permission-request" => Some(asks::run_hook),
-            "message-display" => Some(live::hand_over),
-            _ => None,
-        }
-    }
-
-    fn hold_ask(&self, engine: &crate::engine::Handle, hook: &Value, pid: Option<u32>, home: Option<&str>, at: Option<i64>, from: Option<u64>, out: &mut crate::os::sock::UnixStream) -> bool {
-        asks::hold_request(engine, hook, pid, home, at, from, out);
-        true
-    }
-
-    fn overlay_held(&self, s: &mut crate::model::Session) {
-        asks::overlay(s);
-    }
-}
-
-impl crate::harness::Sending for ClaudeCode {
-    fn reply_shown(&self, hook: &Value, home: &str) -> bool {
-        live::shown(hook, home);
-        true
-    }
-}
-
-impl crate::harness::Starting for ClaudeCode {
-    fn place_bundle(&self, place: crate::start::Place) -> Option<&'static str> {
-        (place == crate::start::Place::ClaudeApp).then_some(app::BUNDLE_ID)
     }
 }
 
@@ -933,7 +440,47 @@ impl crate::harness::Ledger for ClaudeCode {
     }
 }
 
-impl crate::harness::Links for ClaudeCode {}
+impl crate::harness::Links for ClaudeCode {
+    fn matches_author_line(&self, lower: &str, email_domains: bool) -> bool {
+        lower.contains("claude") || (email_domains && lower.contains("@anthropic.com"))
+    }
+
+    /// A tool's result is a `user` line of its own.
+    fn output_marks(&self) -> &'static [&'static str] {
+        &["\"type\":\"tool_result\""]
+    }
+
+    /// Every line has the folder its shell was in.
+    fn folder_marks(&self) -> &'static [&'static str] {
+        &["\"cwd\":\""]
+    }
+
+    fn pr_needles(&self) -> &'static [&'static str] {
+        &["\"gitOperation\"", "\"pr-link\""]
+    }
+
+    fn pr_made(&self, line: &str) -> Option<(String, i64)> {
+        transcript::pr_made(line)
+    }
+
+    fn pushed(&self, line: &str) -> Option<(String, i64)> {
+        transcript::pushed(line)
+    }
+
+    fn artifact_needles(&self) -> &'static [&'static str] {
+        &conversation::ARTIFACT_NEEDLES
+    }
+
+    fn artifact_made(&self, line: &str) -> Option<crate::model::Artifact> {
+        conversation::artifact_made(line)
+    }
+
+    /// An artifact is one page at `/artifact/<base58>`, as Claude Code writes what it published,
+    /// and at `/code/artifact/<uuid>`, as the Claude app writes one you comment on or look at.
+    fn same_page(&self, made: &str, link: &str) -> bool {
+        conversation::same_artifact(made, link) || crate::artifacts::same_address(made, link)
+    }
+}
 
 impl crate::harness::Chrome for ClaudeCode {
     fn sync_chrome_profile(&self, account: &AccountCfg) -> anyhow::Result<bool> {
@@ -1434,7 +981,7 @@ mod tests {
     /// step the turn is on, but not a held message denied, which the turn goes on past.
     #[test]
     fn a_deny_stops_the_turn_but_a_held_message_denied_doesnt() {
-        use crate::harness::Adapter;
+        use crate::harness::{Approvals, Sending};
         assert!(ClaudeCode.deny_stops("toolu_01"));
         assert!(!ClaudeCode.deny_stops(&format!("{HELD_ID}6f1c")));
         assert!(ClaudeCode.steer_queued_stops());
@@ -1612,7 +1159,7 @@ mod tests {
 
     #[test]
     fn questions_show_in_the_conversation_and_wait_where_the_session_runs() {
-        use crate::harness::{Adapter, Conversation};
+        use crate::harness::{Approvals, Conversation};
         let home = crate::fixtures::scratch("questions");
         let dir = home.join("projects").join("-x");
         std::fs::create_dir_all(home.join("sessions")).unwrap();
@@ -1674,7 +1221,7 @@ mod tests {
     /// keys typed into its terminal answer several once the call is written, Escape declines them.
     #[test]
     fn a_background_jobs_question_is_answered_through_its_service() {
-        use crate::harness::{Adapter, Answer};
+        use crate::harness::{Answer, Approvals};
         use std::io::{BufRead, BufReader, Read, Write};
         let home = crate::fixtures::scratch("job-questions");
         let dir = home.join("projects").join("-x");
