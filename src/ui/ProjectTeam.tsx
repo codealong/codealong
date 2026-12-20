@@ -58,10 +58,12 @@ export function useOpenTeamSession() {
   return useContext(Team)?.openSession;
 }
 
-export function TeamPullsButton() {
+/** Team after PRs' own choices (All, Yours, Others; ListBar.tsx `Whose`): it opens the team's
+ *  PRs. None outside a team. */
+export function TeamPullsChoice() {
   const ctx = useContext(Team);
   if (!ctx || !(ctx.all ? ctx.joined : ctx.rooms.length)) return null;
-  return <Button size="sm" variant="ghost" icon="users" onClick={ctx.pulls}>Team PRs</Button>;
+  return <button type="button" aria-pressed={false} title="The team’s PRs, shared PRs among them" onClick={ctx.pulls}>Team</button>;
 }
 
 export function TeamSettingsButton({project}: {project: string}) {

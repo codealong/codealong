@@ -41,8 +41,8 @@ import { CanvasHost } from './CanvasHost';
 import type { GroupActs } from './Groups';
 import { KanbanView } from './KanbanView';
 import { PeopleFilter, TeammateRows } from './TeamSessions';
-import { TeamPullsButton } from './ProjectTeam';
-import { byWords, ListBar, ListFind, ListTools, rowsSetting, ViewMenu, viewSetting } from './ListBar';
+import { TeamPullsChoice } from './ProjectTeam';
+import { byWords, ListBar, ListFind, ListTools, rowsSetting, ViewMenu, viewSetting, Whose } from './ListBar';
 import type { Drill } from './MainPanel';
 import { snoozedPinsOf } from './PinnedSection';
 import { ALL_PROJECTS } from './ProjectSwitcher';
@@ -372,14 +372,6 @@ export function MainBoardList(p: MainBoardListProps) {
             />
           )}
           {view === 'prs' && <>
-            <Tabs
-              className="ca-listtabs"
-              label="Whose PRs"
-              idBase="ca-prtabs"
-              tabs={PR_TABS.map((t) => ({ ...t, count: prCounts[t.id] || null, title: prCounts[t.id] ? `${t.title}. ${prCounts[t.id]} ${prCounts[t.id] === 1 ? 'needs' : 'need'} you` : t.title }))}
-              value={prTab}
-              onPick={setPrTab}
-            />
             <ListTools label="How PRs are listed">
               <ViewMenu
                 label="How PRs are listed"
@@ -387,7 +379,6 @@ export function MainBoardList(p: MainBoardListProps) {
               />
               {filterChips}
             </ListTools>
-            <TeamPullsButton />
           </>}
           {view === 'todo' && (
             <ListTools label="How Todo is listed">
@@ -418,6 +409,20 @@ export function MainBoardList(p: MainBoardListProps) {
                 setFindOpen(false);
               }}
             />
+          )}
+          {/* Whose rows, after Find, which grows to fill the line, so they end the strip. */}
+          {view === 'prs' && (
+            <Whose label="Whose PRs">
+              <Tabs
+                className="ca-listtabs"
+                label="Whose PRs"
+                idBase="ca-prtabs"
+                tabs={PR_TABS.map((t) => ({ ...t, count: prCounts[t.id] || null, title: prCounts[t.id] ? `${t.title}. ${prCounts[t.id]} ${prCounts[t.id] === 1 ? 'needs' : 'need'} you` : t.title }))}
+                value={prTab}
+                onPick={setPrTab}
+              />
+              <TeamPullsChoice />
+            </Whose>
           )}
           {/* With a bot, the + on the bots' band makes the next one (BotsBand.tsx). */}
           {view === 'sessions' && botFaceRows.length === 0 && <NewBotButton />}

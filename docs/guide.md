@@ -7159,7 +7159,7 @@ additional access. Conversation text still loads on demand if shared, and files 
   Preview and approve sharing on each publishing computer. New teams that share sessions
   include helpers. Existing settings are preserved. Each ancestor must be eligible and
   unarchived. Forks and sessions outside the approved project stay private.
-- Open **PRs → Team PRs** to search shared pull requests, including ones without a
+- Open **PRs → Team** (after All, Yours and Others) to search shared pull requests, including ones without a
   session. A single PR lists everyone who shared it. In a direct conversation **Follow**
   opens the public topic that teammate is viewing. Private conversations never announce
   their topic or typing.
