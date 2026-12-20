@@ -85,16 +85,16 @@
     var r = row();
     if (!r) return 'not listed';
     var block = r.closest('.ca-bayblock');
-    var head = block && q('.ca-bay > span', block);
+    var head = block && q('.ca-bay-toggle > span', block);
     var merged = r.textContent.indexOf('Merged') >= 0;
     return (head ? head.textContent : '?') + (merged ? ' · Merged' : '');
   };
   var shown = function () { var n = q('.ca-prinsp .ca-insp-call'); return n ? n.textContent : null; };
   /** Unfolds Merged & closed, when it's there and folded. */
   var unfoldDone = function () {
-    var done = all('.ca-bayblock').filter(function (b) { var h = q('.ca-bay > span', b); return h && h.textContent === 'Merged & closed'; })[0];
-    var toggle = done && q('.ca-bay-action .ca-linkbtn', done);
-    if (toggle && toggle.textContent === 'Show') toggle.click();
+    var done = all('.ca-bayblock').filter(function (b) { var h = q('.ca-bay-toggle > span', b); return h && h.textContent === 'Merged & closed'; })[0];
+    var toggle = done && q('.ca-bay-toggle[aria-expanded="false"]', done);
+    if (toggle) toggle.click();
   };
   var press = function (el) {
     el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1 }));

@@ -4,7 +4,7 @@
 // rows are never hidden, matching sectionFolds.ts.
 
 import { useCallback, useMemo } from 'react';
-import { groupsOf, reorderGroup, type GroupBy, type Grouped, type ListGroup, type ScheduleGroupBy } from './groups';
+import { groupsOf, reorderGroup, sectionHolding, type GroupBy, type Grouped, type ListGroup, type ScheduleGroupBy } from './groups';
 import { groupOfRow, toggleFoldList, unfoldList } from './sectionFolds';
 import { strings, useStored, type Codec } from './stored';
 import type { GroupedSessions } from './ui/SessionsView';
@@ -31,6 +31,25 @@ export const groupOrdersCodec: Codec<GroupOrders> = {
 /** Storage key for a group's collapsed state in a specific view. */
 export function groupCollapseKey(view: string, fold: string): string {
   return `${view}:${fold}`;
+}
+
+/** What a section of PRs, Todo or Schedules (Pinned, a status's, a day's, One-off…) folds as among
+ *  its view's collapsed groups: its heading folds and is remembered as a group's is. Sessions'
+ *  sections fold as sectionFolds.ts says. */
+export function sectionFold(id: string): string {
+  return `section:${id}`;
+}
+
+/** The sections that fold each launch on a show of their own, apart from the rest (Merged & closed,
+ *  Done, Archived, Finished): a reveal opens them as it says, not as a section's fold. */
+const SHOWN_APART: ReadonlySet<string> = new Set(['done', 'archived', 'finished']);
+
+/** The section fold to open for row `key`, selected out of sight: Pinned's when it's one of
+ *  `pinned`, else that of the section whose heading lists it (groups.ts `sectionHolding`); none
+ *  for a section that folds on a show of its own. */
+export function sectionFoldHolding<S extends { id: string; rows: readonly { key: string }[] }>(sections: readonly S[], grouped: Pick<Grouped<S, unknown>, 'apart'> | null, key: string, pinned: readonly { key: string }[] = []): string | null {
+  const id = pinned.some((r) => r.key === key) ? 'pinned' : sectionHolding(sections, grouped, key);
+  return id && !SHOWN_APART.has(id) ? sectionFold(id) : null;
 }
 
 /** Whether a group is collapsed right now: searching temporarily expands every collapsed group. */

@@ -45,9 +45,9 @@
   var tabs = function () { return all('.ca-listtabs .ca-tab'); };
   var tab = function (label) { return tabs().filter(function (t) { return t.firstChild && t.firstChild.textContent === label; })[0]; };
   var countOf = function (t) { var c = q('.ca-tab-count', t); return c ? Number(c.textContent) : 0; };
-  var headings = function () { return all('.ca-board-list .ca-bayblock').map(function (b) { var h = q('.ca-bay > span', b); return h ? h.textContent : null; }); };
+  var headings = function () { return all('.ca-board-list .ca-bayblock').map(function (b) { var h = q('.ca-bay-toggle > span', b); return h ? h.textContent : null; }); };
   var rowsUnder = function (label) {
-    var b = all('.ca-board-list .ca-bayblock').filter(function (x) { var h = q('.ca-bay > span', x); return h && h.textContent === label; })[0];
+    var b = all('.ca-board-list .ca-bayblock').filter(function (x) { var h = q('.ca-bay-toggle > span', x); return h && h.textContent === label; })[0];
     return b ? all('.ca-prrow', b) : [];
   };
   var num = function (row) { return (q('.ca-prrow-num', row) || {}).textContent; };

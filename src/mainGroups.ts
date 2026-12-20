@@ -5,7 +5,7 @@
 // menu everywhere.
 
 import type { RepoName, ScheduleGroupBy } from './groups';
-import { placeGroupFor, type GroupPrefs } from './groupPrefs';
+import { placeGroupFor, sectionFold, type GroupPrefs } from './groupPrefs';
 import type { LaneItem } from './lanes';
 import type { SelectHow } from './picks';
 import type { Lane, Pr } from './types';
@@ -39,6 +39,8 @@ export interface GroupViewControls {
   collapsed?: (g: AnyGroup) => boolean;
   onCollapse?: (g: AnyGroup) => void;
   onPlace?: (key: string, index: number) => void;
+  sectionFolded?: (id: string) => boolean;
+  onFoldSection?: (id: string) => void;
 }
 
 /** Convenience wrapper wiring `GroupPrefs` collapse & reorder into `groupActsOf` for one view. */
@@ -51,11 +53,14 @@ export function viewGroupActs(
   prefs: GroupPrefs,
   toggle: (key: string) => void,
 ): GroupActs {
+  const onCollapse = prefs.toggleFor(view);
   return groupActsOf(has, rows, {
     toggle,
     collapsed: (g) => prefs.isCollapsed(view, g),
-    onCollapse: prefs.toggleFor(view),
+    onCollapse,
     onPlace: placeGroupFor(prefs, by, grouped),
+    sectionFolded: (id) => prefs.isCollapsed(view, { fold: sectionFold(id) }),
+    onFoldSection: onCollapse && ((id) => onCollapse({ fold: sectionFold(id) })),
   });
 }
 
@@ -109,6 +114,8 @@ export function groupActsOf(has: GroupsHas, rows: boolean, controls: GroupViewCo
     collapsed: controls.collapsed,
     onCollapse: controls.onCollapse,
     onPlace: controls.onPlace,
+    sectionFolded: controls.sectionFolded,
+    onFoldSection: controls.onFoldSection,
     ...(rows && {
       // What's on another device has no card here; a repo or project has none.
       desktop: (g: { lane: Lane | null }) => (g.lane && !g.lane.device ? { ref: 'worktree' as const, key: g.lane.id } : null),

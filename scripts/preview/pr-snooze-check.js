@@ -17,7 +17,7 @@
   /** A section of the view by its heading, and its rows. */
   var section = function (label) {
     return all('.ca-bayblock').filter(function (b) {
-      var head = q('.ca-bay > span', b);
+      var head = q('.ca-bay-toggle > span', b);
       return head && head.textContent === label;
     })[0];
   };

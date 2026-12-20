@@ -83,6 +83,18 @@ export const scheduleRowId = (id: string) => `schedule-${id}`;
 /** One of the list's rows, in order: a schedule, or a harness's. */
 type Entry = { id: string; item?: ScheduleItem; harness?: HarnessSchedule };
 
+/** A section of the schedules under its heading, which folds it (`onFold`, none while a search
+ *  opens it); none without a schedule in it. */
+function FoldingSection({ label, count, hint, folded, onFold, rows }: { label: string; count: number; hint?: string; folded: boolean; onFold?: () => void; rows: () => ReactNode }) {
+  if (count === 0) return null;
+  return (
+    <section className="ca-bayblock">
+      <SectionHeader label={label} count={count} hint={hint} folded={folded} onToggle={onFold} />
+      {!folded && <div className="ca-bay-lanes">{rows()}</div>}
+    </section>
+  );
+}
+
 export function SchedulesView(props: SchedulesViewProps) {
   const { listing, groupActs, sort, slim, harnessItems, problem, now, selectedId, sessionShown, sessionTitle, botName, showFinished, onToggleFinished, onSelect, onEdit, onMenu, onOpenHarness, onNew } = props;
   const list = useRef<HTMLDivElement>(null);
@@ -93,15 +105,22 @@ export function SchedulesView(props: SchedulesViewProps) {
   const section = (id: ScheduleSection['id']) => listing.sections.find((x) => x.id === id)?.rows ?? [];
   // A section's groups, grouped; none for one with no row.
   const groupsIn = (id: ScheduleSection['id']) => (id === 'active' ? (grouped?.groups ?? []) : (grouped?.apart.find((x) => x.id === id)?.groups ?? []));
+  // A section folds under its heading as a group does (groupPrefs.ts `sectionFold`), and Finished
+  // as it always has: out of sight each launch until you open it. Searching opens the rest.
+  const shut = (id: ScheduleSection['id'] | 'harness') => (id === 'finished' ? !showFinished : !!groupActs.sectionFolded?.(id));
+  const foldFor = (id: ScheduleSection['id'] | 'harness') => {
+    const fold = groupActs.onFoldSection;
+    return id === 'finished' ? onToggleFinished : fold && (() => fold(id));
+  };
   // A section's rows as it draws them: in its groups' order, collapsed and folded rows left out.
-  const drawn = (id: ScheduleSection['id']) => (grouped ? groupsIn(id).flatMap((g) => (groupActs.collapsed?.(g) ? [] : g.rows)) : section(id));
+  const drawn = (id: ScheduleSection['id']) => (shut(id) ? [] : grouped ? groupsIn(id).flatMap((g) => (groupActs.collapsed?.(g) ? [] : g.rows)) : section(id));
   const finished = section('finished');
   const entries: Entry[] = [
     ...drawn('active'),
     ...drawn('oneOff'),
     ...drawn('paused'),
-    ...harnessItems.map((h) => ({ id: h.key, harness: h })),
-    ...(showFinished ? drawn('finished') : []),
+    ...(shut('harness') ? [] : harnessItems.map((h) => ({ id: h.key, harness: h }))),
+    ...drawn('finished'),
   ].map((x) => ('harness' in x ? x : { id: x.id, item: x }));
   // While a session picked in its panel shows, the arrows go on from its schedule.
   const selectedEntry = entries.find((x) => x.id === selectedId);
@@ -283,39 +302,10 @@ export function SchedulesView(props: SchedulesViewProps) {
           onKeyDown={keys}
         >
           {rowsOf('active')}
-          {section('oneOff').length > 0 && (
-            <section className="ca-bayblock">
-              <SectionHeader icon="repeat-once" label="One-off" count={section('oneOff').length} hint="Each stops after its first run" />
-              <div className="ca-bay-lanes">{rowsOf('oneOff')}</div>
-            </section>
-          )}
-          {section('paused').length > 0 && (
-            <section className="ca-bayblock">
-              <SectionHeader icon="player-pause" label="Paused" count={section('paused').length} hint="Off until you turn them back on" />
-              <div className="ca-bay-lanes">{rowsOf('paused')}</div>
-            </section>
-          )}
-          {harnessItems.length > 0 && (
-            <section className="ca-bayblock">
-              <SectionHeader icon="clock" label="Kept by their harnesses" count={harnessItems.length} hint="Read only: change them where they live" />
-              <div className="ca-bay-lanes">{harnessItems.map(harnessRow)}</div>
-            </section>
-          )}
-          {finished.length > 0 && (
-            <section className="ca-bayblock">
-              <SectionHeader
-                icon="check"
-                label="Finished"
-                count={finished.length}
-                hint={
-                  <button type="button" className="ca-linkbtn" aria-expanded={showFinished} onClick={onToggleFinished}>
-                    {showFinished ? 'Hide' : 'Show'}
-                  </button>
-                }
-              />
-              {showFinished && <div className="ca-bay-lanes">{rowsOf('finished')}</div>}
-            </section>
-          )}
+          <FoldingSection label="One-off" count={section('oneOff').length} hint="Each stops after its first run" folded={shut('oneOff')} onFold={foldFor('oneOff')} rows={() => rowsOf('oneOff')} />
+          <FoldingSection label="Paused" count={section('paused').length} hint="Off until you turn them back on" folded={shut('paused')} onFold={foldFor('paused')} rows={() => rowsOf('paused')} />
+          <FoldingSection label="Kept by their harnesses" count={harnessItems.length} hint="Read only: change them where they live" folded={shut('harness')} onFold={foldFor('harness')} rows={() => harnessItems.map(harnessRow)} />
+          <FoldingSection label="Finished" count={finished.length} folded={shut('finished')} onFold={foldFor('finished')} rows={() => rowsOf('finished')} />
           {groupDrag.ghost}
         </div>
       )}

@@ -37,7 +37,7 @@
     });
   };
   var rowOf = function (pr) { return all('.ca-prrow').filter(function (r) { return (q('.ca-prrow-num', r) || {}).textContent === '#' + pr.number; })[0]; };
-  var sectionOf = function (row) { var b = row && row.closest('.ca-bayblock'); var head = b && q('.ca-bay > span', b); return head ? head.textContent : null; };
+  var sectionOf = function (row) { var b = row && row.closest('.ca-bayblock'); var head = b && q('.ca-bay-toggle > span', b); return head ? head.textContent : null; };
   var pill = function (pr) { var r = rowOf(pr); return r && q('.ca-prpill--review', r); };
 
   say('pr turn check: waiting for the PRs');

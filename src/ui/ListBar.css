@@ -301,3 +301,6 @@
   height: auto;
   margin-bottom: 0;
 }
+
+/* Whose PRs (All, Yours, Others) at the strip's end, across from View, as whose sessions are. */
+.ca-listbar > .ca-listtabs { order: 1; margin-left: auto; }

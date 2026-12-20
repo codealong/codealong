@@ -53,6 +53,13 @@
 /* What scrolls under the list strip (ListBar.tsx): a scroller of its own below the strip, so its
    scrollbar starts under the strip rather than running over it. */
 .ca-board-body { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding-bottom: var(--space-6); isolation: isolate; }
+/* A list's page is the rows' own ground to its foot, so what's under the last row isn't a grey band. */
+.ca-board:not(.is-canvas):not(.is-kanban) > .ca-board-body { background: var(--surface); }
+/* On it a row (rows.css .ca-lane) is set in from the edges and rounded, so hover and selection
+   float on the page rather than run edge to edge, and nothing parts one row from the next but its
+   own room. Its left-edge mark (a session that needs you, a PR that's your move) follows the curve. */
+.ca-board-body .ca-lane { margin: 0 var(--space-2); border-radius: var(--radius-md); }
+.ca-board-body .ca-lane > .ca-seg-glyph { border-radius: var(--radius-md) 0 0 var(--radius-md); }
 
 /* Native window: no rounded corners or shadow of our own; room for the traffic lights. Its
    ground is the chrome's, the sidebar's gray, which the title bar, the sidebar and the status bar

@@ -100,7 +100,10 @@ and size in every list, and none is cut off: on a row short of room a long name 
 chip, and the last chips drop out whole.
 
 Sessions, PRs, Todo and Schedules list their rows alike: each row's status at the left, what it is, and its
-age at the right, with no lines between them. The bar over each of those lists starts with View,
+age at the right, with no lines between them or round them, each set in from the list's edges and
+rounded, so hover and selection float on the page. Every heading reads alike too, whatever it
+heads (a status, a day, Pinned, a project, a repo or a worktree): its words and count in grey after
+a caret, which folds what's under it or opens it again. The bar over each of those lists starts with View,
 which opens the list's settings, each a row of choices, and stays open while you change several:
 Sort orders the list by status, as it starts, or newest first under the day each started, was
 opened or was added (Today, Yesterday, Last 7 days, Older), each row's age then saying when; Group
@@ -142,13 +145,13 @@ worktree's own name says nothing, and under a repo's heading a row names only a 
 or one on another Mac. A working session's age is how long its turn has gone on. A snoozed session's row says how long until it's
 back, and a quiet one's says Quiet. Here letters alone do nothing, so a word typed on the list by
 mistake doesn't pin, archive or rename: the keys are the chords, and they work from the panel's box
-too. Sessions are pinned here, with ⌃⌘P or the right-click menu, and their pins show only here. Clicking any section heading's caret (the bots' band, Orchestrator/Orchestrators, Listening, Pinned, Needs you, Your turn, Working, Snoozed, Idle, or Done & Archived) folds or opens its rows; grouped, the groups take the status headings' place. Ambient sections (the bots' band, Orchestrator/Orchestrators, Pinned, Working, Snoozed, Idle) stay folded across launches, while urgent sections start open and Done & Archived starts folded.
+too. Sessions are pinned here, with ⌃⌘P or the right-click menu, and their pins show only here. Clicking any section heading's caret (the bots' band, Orchestrator/Orchestrators, Listening, Pinned, Needs you, Your turn, Working, Snoozed, Idle, a day in Started sort, or Done & Archived) folds or opens its rows; grouped, the groups take the status headings' place. Ambient sections (the bots' band, Orchestrator/Orchestrators, Pinned, Working, Snoozed, Idle) stay folded across launches, while urgent sections start open and Done & Archived starts folded.
 Done & Archived reads none of its sessions until it's opened or the list searched (its heading counts
 them all, your other Macs' too); then it loads them 50 at a time, this Mac's and the others' together,
 with Show more at its foot for the next, and Retry where a read failed. The Done ones (see
 [Archive, close, mark as done and delete](#archive-close-mark-as-done-and-delete)) are listed first, with a check
 where the Archived ones have the archive box, and a chip saying how long what was made for them is kept (`2d`), or
-Kept once that's past and something still keeps their worktree, which its tooltip names. Day headings in Started sort are plain dividers and don't fold. Searching temporarily opens folded active sections so matches aren't hidden, and jumping to a session or worktree opens its section.
+Kept once that's past and something still keeps their worktree, which its tooltip names. Day headings in Started sort start open each launch. Searching temporarily opens folded active sections so matches aren't hidden, and jumping to a session or worktree opens its section.
 
 #### Grouped by project, repo or worktree
 
@@ -173,7 +176,7 @@ folded, grouped among its own. Grouped, todos keep your order but aren't reorder
 Schedules a schedule is under the worktree it runs in, or that of the session it sends to or of the
 bot it wakes; one that starts a chat of its own is under No worktree, the one-offs, the paused and
 the finished are grouped among themselves, and the harnesses' own schedules aren't grouped. Schedules
-also groups by Bot: each bot, with its face, heads the schedules that wake it, and the ones that
+also groups by Bot: each bot heads the schedules that wake it, and the ones that
 wake none go under No bot. The schedule selected never folds
 away, wherever pausing it or another order takes it. A press on a worktree's heading shows the
 worktree in the schedule's panel's place, with the way back on its strip.
@@ -197,7 +200,7 @@ their paths and branch names. In PRs and Todo it isn't a row to select: a click 
 worktree's panel in place of the one beside the list, with the way back, as a worktree's chip
 does. A repo's heading has a menu (Open on GitHub, Copy repo name), and a click on it
 folds its group, as one on a project's does; neither is a row to select. Under All projects a
-heading leads with its project's organization avatar where it has one.
+worktree's or a repo's heading leads with its project's name.
 
 Drag a group's heading up or down to put the groups in an order of your own; in Sessions grouped by
 worktree, ⌃⌘↑ ⌃⌘↓ move the selected worktree's heading too. One order is kept for projects, one for
@@ -1809,8 +1812,8 @@ that wait on your review), a view with none of them yet says it's reading them, 
 than that there are none. When GitHub can't be asked (`gh` missing or signed out, a rate limit), it
 says why instead.
 
-Tabs at the top of the list show All the PRs, Yours (the ones you opened) or Others (everyone
-else's), each counting the PRs in it that need you; the list keeps the tab you last picked, and a
+Tabs at the end of the bar over the list, across from View, show All the PRs, Yours (the ones you
+opened) or Others (everyone else's), each counting the PRs in it that need you; the list keeps the tab you last picked, and a
 PR shown from elsewhere (a link, the queue, the history) that the tab doesn't list switches to its
 own. Pinned PRs show in every tab. Sorted by status, as it starts, each tab leads with what you can
 act on now, under what it needs of you, each row marked at its left edge: Review requested, the PRs
@@ -1835,7 +1838,9 @@ that needs you is never folded away in one (see [Grouped by project, repo or
 worktree](#grouped-by-project-repo-or-worktree)); Merged & closed stays at the end, grouped among
 its own. Sorted by when they were opened, the tab's open PRs are under the
 day each was opened, the newest first, snoozed ones too. Merged & closed is folded at the end
-either way.
+either way, each launch, until its heading's caret opens it. Any other heading's caret folds its PRs
+(Pinned's too), and they stay folded across launches until it opens them, a search, or a PR of
+theirs shown from elsewhere.
 
 #### Deployed PRs
 
@@ -2649,7 +2654,9 @@ as such, its lines kept as typed; click it to edit the text, or select its words
 and a status: Todo, In progress (an agent is on it) or Done. The list has In progress, In review,
 Ready, Waiting and Done, or, sorted by when they were added (Sort, in View over the list), the ones not
 done under the day each was added, the newest first, with Done still last; your order is kept
-for when they're sorted by status again. Add one in the box at the top (`n`), reorder by dragging
+for when they're sorted by status again. Each heading's caret folds its todos, and they stay folded
+across launches until it opens them or a search does; Done and Archived are folded each launch
+until their carets open them. Add one in the box at the top (`n`), reorder by dragging
 or with ⌃⌘↑ ⌃⌘↓,
 mark one done with `x`. A todo under way is In review once its work waits on your verdict: while
 its PR is open and not a draft (approved or with changes asked for too), or merged and the todo
@@ -2892,7 +2899,7 @@ seen (`codealong session seen me`), which the run's message undoes.
 
 **Finished.** A schedule that ran once, and one whose times are over (a `once` time that ran or
 was missed), folds under Finished at the end of the list, the latest to finish first, out of the
-sidebar's count; Show lists them, each with its runs and its sessions, its panel saying when it
+sidebar's count; its heading's caret lists them, each with its runs and its sessions, its panel saying when it
 finished and why. Nothing removes one: delete it from its menu, or `codealong schedule remove`.
 
 **Kept by their harnesses.** After Codealong's own, the list shows the schedules the harnesses
@@ -7075,7 +7082,8 @@ access. Other people can keep what they've already seen.
 ### See a teammate’s sessions
 
 In **Sessions**, **All** includes a **Teammates** section above your own sessions.
-Choose **Mine** for just your computers or pick one or more names in the header.
+Choose **Mine** for just your computers or pick one or more names at the end of the bar over the
+list, across from View.
 Pick a name again to remove it. **All** clears the selection. The filter remembers your
 selection on this computer. With **All projects** selected, each row names the project.
 The same person's linked computers share one filter. A teammate only appears with

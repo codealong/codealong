@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { ListGroup } from './groups';
-import { groupActsOf, type GroupsHas, type GroupViewControls } from './mainGroups';
+import { groupCollapseKey, isGroupCollapsed, type GroupPrefs } from './groupPrefs';
+import { groupActsOf, viewGroupActs, type GroupsHas, type GroupViewControls } from './mainGroups';
 import * as fx from './testing/fixtures';
 import type { Lane } from './types';
 
@@ -140,5 +141,29 @@ describe('a group’s heading in every list', () => {
       acts.onPrOpen(group(null));
       expect(did).toEqual(['menu of the repo app (northwind/app)']);
     }
+  });
+});
+
+describe('a section’s heading in PRs, Todo and Schedules', () => {
+  /** Group prefs over `collapsed`, as the window keeps them, while searching or not. */
+  const prefs = (collapsed: string[], searching = false): GroupPrefs => ({
+    orders: { project: [], repo: [], worktree: [], bot: [] },
+    placeGroup: () => {},
+    isCollapsed: (view, g) => isGroupCollapsed(view, g.fold, new Set(collapsed), searching),
+    toggleFor: (view) => (searching ? undefined : (g) => void did.push(`fold ${groupCollapseKey(view, g.fold)}`)),
+    uncollapse: () => {},
+  });
+
+  it('folds as a group does, kept apart from the groups and from other views', () => {
+    const acts = viewGroupActs(has(), 'prs', false, 'none', null, prefs(['prs:section:waiting', 'todo:section:ready']), () => {});
+    expect([acts.sectionFolded?.('waiting'), acts.sectionFolded?.('ready'), acts.collapsed?.(group(app, { fold: 'waiting' }))]).toEqual([true, false, false]);
+    acts.onFoldSection?.('requested');
+    expect(did).toEqual(['fold prs:section:requested']);
+  });
+
+  it('opens while a search lists every row, with nothing to fold until it ends', () => {
+    const acts = viewGroupActs(has(), 'todo', false, 'none', null, prefs(['todo:section:ready'], true), () => {});
+    expect(acts.sectionFolded?.('ready')).toBe(false);
+    expect(acts.onFoldSection).toBeUndefined();
   });
 });

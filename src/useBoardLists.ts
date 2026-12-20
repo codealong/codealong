@@ -56,15 +56,15 @@ import type { BoardDoc } from './boards/model';
 import { memberTest, ownLabels, subjectsOf } from './boards/rules';
 import type { DeviceFilter } from './devices';
 import { needsOn, withDevices, workingOn } from './devices';
-import type { GroupOrders } from './groupPrefs';
-import { groupRows, type ListGroup, type ListGroupBy } from './groups';
+import { sectionFold, type GroupOrders } from './groupPrefs';
+import { groupRows, rowsShown, type ListGroup, type ListGroupBy } from './groups';
 import { filterByAge, inboxCounts, sessionHomes, type Filter, type Placed } from './lanes';
 import { botFaces, botHeadsOf, botRows, botsIn, botsListedRows, type BotListing } from './bots';
 import { leadRows } from './orchestrators';
 import type { Pins } from './pins';
 import { ALL_PROJECTS, inProject } from './quick';
 import { hasSessionSections, SNOOZED_PINS, SNOOZED_PR_PINS, visibleSessionRows, type SessionSectionParts } from './sectionFolds';
-import { isOpen, itemSection, todoIndex, todoInFilter, todoItem, todoSections, type TodoSectionId, type TodoSort } from './todos';
+import { isOpen, itemSection, todoIndex, todoInFilter, todoItem, todoSections, type TodoItem, type TodoSectionId, type TodoSort } from './todos';
 import type { Board, DevicesView, Label, Lane, PrItem, Session, Todo } from './types';
 import { inPrTab, prIsOpen, prMove, prPlace, prSections, prTabCounts, waitsOnReview, type PrGroupBy, type PrRowItem, type PrSort, type PrTab } from './ui/PrsView';
 import { groupSessions, sessionSections, waitingQueue, type SessionItem, type SessionSort, type StartedPlace } from './ui/SessionsView';
@@ -111,7 +111,7 @@ export interface ListsInput {
   /** Your order of the bots under Bots (bots.ts `useBotOrder`). */
   /** How the window lists the bots: in your order, and the active ones' rows or every one's. */
   botListing: BotListing;
-  groupCollapsed?: (view: string, g: ListGroup<unknown>) => boolean;
+  groupCollapsed?: (view: string, g: Pick<ListGroup<unknown>, 'fold'>) => boolean;
   openGroups: ReadonlySet<string>;
   /** Whether PRs and Todo are grouped, and by what, and their groups opened past their fold. */
   prGroup: PrGroupBy;
@@ -306,18 +306,12 @@ export function useBoardLists(input: ListsInput) {
     () => (prGroup === 'none' ? null : groupRows(prSecs, prGroup, (r) => prPlace(r, prGroup), { order: groupOrders[prGroup], opened: openPrGroups, whole: !!query, awake: ([r]) => prMove(r) !== null, apart: (id) => id === 'done' })),
     [prGroup, prSecs, groupOrders, openPrGroups, query],
   );
-  const prVisible = useMemo<ListRow[]>(
-    () => [
-      ...pinnedPrRows,
-      ...(groupedPrs
-        ? [
-            ...groupedPrs.groups.flatMap((g) => (groupCollapsed?.('prs', g) ? [] : g.rows)),
-            ...groupedPrs.apart.flatMap((s) => (s.id === 'done' && !showDonePrs ? [] : s.groups.flatMap((g) => (groupCollapsed?.('prs', g) ? [] : g.rows)))),
-          ]
-        : prSecs.flatMap((s) => (s.id === 'done' && !showDonePrs ? [] : s.rows))),
-    ],
-    [pinnedPrRows, groupedPrs, prSecs, showDonePrs, groupCollapsed],
-  );
+  // What a heading folds away (PrsView.tsx): Merged & closed until you show it, any other once you
+  // fold it (groupPrefs.ts `sectionFold`).
+  const prVisible = useMemo<ListRow[]>(() => {
+    const shut = (id: string) => (id === 'done' ? !showDonePrs : !!groupCollapsed?.('prs', { fold: sectionFold(id) }));
+    return [...(shut('pinned') ? [] : pinnedPrRows), ...rowsShown(prSecs, groupedPrs, shut, (g) => !!groupCollapsed?.('prs', g))];
+  }, [pinnedPrRows, groupedPrs, prSecs, showDonePrs, groupCollapsed]);
   const openPrCount = useMemo(() => projectPrs.filter((p) => prIsOpen(p) && p.updatedAt >= cutoff).length, [projectPrs, cutoff]);
   const requestedCount = useMemo(() => projectPrs.filter(waitsOnReview).length, [projectPrs]);
   // Whether the project's PRs are in from GitHub, for the view to say it's reading them.
@@ -355,15 +349,14 @@ export function useBoardLists(input: ListsInput) {
           }),
     [todoGroup, todoSecs, groupOrders, openTodoGroups, query, todos],
   );
+  // What a heading folds away (TodoView.tsx): Done and Archived until you show them, any other once
+  // you fold it (groupPrefs.ts `sectionFold`). Grouped, Archived stays ungrouped at the end.
   const todoVisible = useMemo<ListRow[]>(() => {
-    const archived = showArchivedTodos ? (todoSecs.find((s) => s.id === 'archived')?.rows ?? []) : [];
-    return groupedTodos
-      ? [
-          ...groupedTodos.groups.flatMap((g) => (groupCollapsed?.('todo', g) ? [] : g.rows)),
-          ...groupedTodos.apart.flatMap((s) => (s.id === 'done' && !showDoneTodos ? [] : s.groups.flatMap((g) => (groupCollapsed?.('todo', g) ? [] : g.rows)))),
-          ...archived,
-        ]
-      : todoSecs.flatMap((s) => (s.id === 'archived' ? archived : s.id === 'done' && !showDoneTodos ? [] : s.rows));
+    const shut = (id: string) => (id === 'done' ? !showDoneTodos : id === 'archived' ? !showArchivedTodos : !!groupCollapsed?.('todo', { fold: sectionFold(id) }));
+    const collapsed = (g: ListGroup<TodoItem>) => !!groupCollapsed?.('todo', g);
+    if (!groupedTodos) return rowsShown(todoSecs, null, shut, collapsed);
+    const archived = shut('archived') ? [] : (todoSecs.find((s) => s.id === 'archived')?.rows ?? []);
+    return [...rowsShown(todoSecs, groupedTodos, shut, collapsed), ...archived];
   }, [groupedTodos, todoSecs, showDoneTodos, showArchivedTodos, groupCollapsed]);
   const openTodoCount = useMemo(() => projectTodos.filter(isOpen).length, [projectTodos]);
   // Which todos each session and worktree is on, for their chips.

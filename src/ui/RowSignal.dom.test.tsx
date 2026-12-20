@@ -442,7 +442,7 @@ describe('PRs, Todo, and Schedules row cleanups', () => {
     }
   });
 
-  it('collapses groups via chevron without selecting worktree headings, indents children in .ca-group-body, and hides repeated project under ProjectHead', () => {
+  it('collapses groups via chevron without selecting worktree headings, lists children in .ca-group-body, and hides repeated project under ProjectHead', () => {
     const lane = fx.lane({ id: '/r/web-wt', project: 'Northwind', repo: 'web', callsign: 'dusk' });
     const session = fx.session({ key: 'claude:a:g1', title: 'Grouped work' });
     const actions: string[] = [];
@@ -479,7 +479,7 @@ describe('PRs, Todo, and Schedules row cleanups', () => {
       </>,
     );
     try {
-      // Open group renders indented .ca-group-body with its child; collapsed group hides it.
+      // Open group renders .ca-group-body with its child; collapsed group hides it.
       expect(openView.el.querySelector('#wt-open .ca-group-body .ca-lane.is-agent')).not.toBeNull();
       expect(openView.el.querySelector('#wt-closed .ca-group-body')).toBeNull();
       expect(openView.el.querySelector('#wt-open .ca-grouphead-count')?.textContent).toBe('1');
@@ -491,10 +491,11 @@ describe('PRs, Todo, and Schedules row cleanups', () => {
         toggle?.click();
       });
       expect(actions).toEqual([`collapse:worktree/${lane.id}`]);
-      // ProjectHead renders org avatar and wraps children in ProjectSaidHere so WorktreeChip omits Northwind prefix.
+      // ProjectHead names the project with no avatar, as every heading reads alike, and wraps
+      // children in ProjectSaidHere so WorktreeChip omits Northwind prefix.
       const projHead = openView.el.querySelector('#proj-open .ca-grouphead.is-project-head');
       expect(projHead?.querySelector('.ca-grouphead-name')?.textContent).toBe('Northwind');
-      expect(projHead?.querySelector('img.ca-projicon')?.getAttribute('src')).toBe(ICON_N);
+      expect(projHead?.querySelector('img.ca-projicon')).toBeNull();
       const childChip = openView.el.querySelector('#proj-open .ca-group-body .ca-wtchip');
       expect(childChip?.textContent).toBe('web');
       expect(childChip?.querySelector('img.ca-projicon')).toBeNull();
