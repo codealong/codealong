@@ -1,7 +1,6 @@
 // Checks the heartbeat in the main window's status bar (Pulse.tsx), an experiment turned on here
-// (PREVIEW_HEARTBEAT): it's the bar's last thing,
-// after Refresh, in its far right corner and inside its height. With the stub's beats
-// (fake-tauri.js `samplePulse`) it draws beats on its line, each in its account's color in the
+// (PREVIEW_HEARTBEAT). It's in the bar's far right corner, inside its height. With the stub's
+// beats (fake-tauri.js `samplePulse`) it draws each in its account's color in the
 // Analytics window (`--chart-N`), and they move, by a run on their strip that the browser plays,
 // the page drawing them again only for a reading, not for each step. Resting on it opens a card over it, inside the
 // window and covered by nothing, that says its beats a minute, the last hour and day at API
@@ -22,8 +21,7 @@
   until(function () { return !!pulse() && calls('pulse').length > 0 && beats().length > 0 && accounts() > 0; }, 20000, 'no heartbeat with beats in the status bar')
     .then(function () {
       var end = q('.ca-statusbar-end');
-      var before = pulse().previousElementSibling;
-      check('it is the status bar’s last thing, after Refresh', end.lastElementChild === pulse() && !!before && before.getAttribute('aria-label') === 'Refresh usage', end.lastElementChild ? end.lastElementChild.className : 'nothing');
+      check('the heartbeat ends the bar without a refresh button', end.lastElementChild === pulse() && !end.querySelector('[aria-label="Refresh usage"]'), end.innerHTML.slice(0, 150));
       var r = pulse().getBoundingClientRect();
       var bar = q('.ca-statusbar').getBoundingClientRect();
       check('in the bar’s far right corner, inside its height', r.right <= window.innerWidth && window.innerWidth - r.right <= 24 && r.top >= bar.top && r.bottom <= bar.bottom, JSON.stringify({ pulse: r, bar: bar, width: window.innerWidth }));

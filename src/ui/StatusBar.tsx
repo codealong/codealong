@@ -475,7 +475,6 @@ export function listsInOrder(usage: Usage[], order: string[]): boolean {
 interface StatusBarProps {
   usage: Usage[];
   now: number;
-  onRefresh: () => void;
   /** Opens the Analytics window (UsageDialog.tsx), at one account when given: what sessions used and
    *  cost. */
   onUsage: (account?: string) => void;
@@ -506,15 +505,13 @@ interface StatusBarProps {
   machines?: readonly DeviceView[];
 }
 
-export function StatusBar({ usage: board, now, onRefresh, onUsage, onSignIn, training, onStopTraining, resets, onUseReset, onOpenUrl, loading, notices, toast, onReorder, load, machines }: StatusBarProps) {
+export function StatusBar({ usage: board, now, onUsage, onSignIn, training, onStopTraining, resets, onUseReset, onOpenUrl, loading, notices, toast, onReorder, load, machines }: StatusBarProps) {
   // The order a drag left the chips in, until the board lists them so.
   const [order, setOrder] = useState<string[] | null>(null);
   const usage = order ? inOrder(board, order) : board;
   useEffect(() => {
     if (order && listsInOrder(board, order)) setOrder(null);
   }, [board, order]);
-  const reads = usage.filter((u) => u.harness === 'claude' && u.asOf).map((u) => u.asOf as number);
-  const lastRead = reads.length ? Math.max(...reads) : null;
   const row = useRef<HTMLDivElement>(null);
   const measureAll = useRef<HTMLDivElement>(null);
   const measureOne = useRef<HTMLDivElement>(null);
@@ -677,14 +674,6 @@ export function StatusBar({ usage: board, now, onRefresh, onUsage, onSignIn, tra
       <div className="ca-statusbar-end">
         {load && <LoadTag load={load} name="This machine" bar others={machines} />}
         {notices}
-        <Button
-          variant="ghost"
-          size="sm"
-          icon="refresh"
-          aria-label="Refresh usage"
-          title={lastRead ? `Claude usage read ${agoPhrase(lastRead, now)}; it refreshes every 5 minutes. Refresh now` : 'Refresh usage'}
-          onClick={onRefresh}
-        />
         <Pulse order={board.map((u) => u.account)} onOpen={() => onUsage()} />
       </div>
     </div>

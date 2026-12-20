@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction } from 'react';
 import { showContextMenu } from './contextMenu';
 import type { BoardRow, Filter } from './lanes';
-import { openUrl, orderAccounts, refreshUsage, setPinned, setPinnedPrs, setPinnedWorktrees, showQuick, windowLabel, type Reveal } from './api';
+import { openUrl, orderAccounts, setPinned, setPinnedPrs, setPinnedWorktrees, showQuick, windowLabel, type Reveal } from './api';
 import * as menus from './menus';
 import { prRefOf } from './prLinks';
 import { seenAhead } from './ahead';
@@ -1141,7 +1141,6 @@ export function App() {
         usage={board?.usage ?? []}
         loading={loading}
         now={now}
-        onRefresh={() => void refreshUsage()}
         onUsage={(account) => setUsageOf({ account: account ?? null })}
         onSignIn={startSignIn}
         training={board?.training}

@@ -38,7 +38,6 @@ function mountBar(usage: Usage[], training?: Training[]) {
         usage={usage}
         now={NOW}
         training={training}
-        onRefresh={() => {}}
         onUsage={() => {}}
         onSignIn={() => {}}
       />,
