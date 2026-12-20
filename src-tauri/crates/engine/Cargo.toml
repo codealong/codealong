@@ -37,6 +37,9 @@ codealong-peer = { path = "../../peer" }
 codealong-sys = { path = "../sys" }
 codealong-terminals = { path = "../terminals" }
 codealong-vt = { path = "../../vt" }
+# The HTML and CSS readers the desktop app already builds, for a page handed to the phone.
+dom_query = { version = "0.30", default-features = false }
+cssparser = "0.38"
 console = { version = "0.16", default-features = false, features = ["std"] }
 data-encoding = { workspace = true }
 dirs = { workspace = true }

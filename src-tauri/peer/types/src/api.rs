@@ -252,7 +252,9 @@ pub const IMAGE_READ: &str = "image-read";
 /// can be read through it. Devices before 2026-12-11 refuse it as a request they don't know. A
 /// picture an agent's reply shows (`![alt](/full/path.png)`) is named by the path the reply writes
 /// (`params::SentFile::path`), which the device asked finds among that reply's pictures in the
-/// same record: only of a Mac that says `proto::SENT_PICTURES`.
+/// same record: only of a Mac that says `proto::SENT_PICTURES`. With `proto::HTML_ASSETS`, a
+/// device may also ask for a relative asset of an HTML file. The sender checks both the session
+/// record for the page and the page for that asset.
 pub const SENT_FILE: &str = "session-sent-file";
 /// The most of a file one `session-sent-file` answers with.
 pub const FILE_PART_BYTES: usize = 1024 * 1024;
@@ -1630,8 +1632,10 @@ mod tests {
         assert_eq!(v(&params::Page { key: String::new(), before: None }), json!({ "before": null }));
         assert_eq!(v(&params::Page { key: key(), before: Some(120) }), json!({ "key": "claude:claude:abc", "before": 120 }));
         assert_eq!(v(&params::Newer { key: key(), after: 400 }), json!({ "key": "claude:claude:abc", "after": 400 }));
-        assert_eq!(v(&params::SentFile { key: key(), cursor: 400, n: 1, file: 2, from: 4096, path: String::new() }), json!({ "key": "claude:claude:abc", "cursor": 400, "n": 1, "file": 2, "from": 4096 }));
-        let picture = params::SentFile { key: key(), cursor: 400, n: 1, file: u32::MAX, from: 0, path: "/Users/me/shot.png".into() };
+        assert_eq!(v(&params::SentFile { key: key(), cursor: 400, n: 1, file: 2, from: 4096, ..Default::default() }), json!({ "key": "claude:claude:abc", "cursor": 400, "n": 1, "file": 2, "from": 4096 }));
+        let clip = params::SentFile { key: key(), cursor: 400, n: 1, file: 2, from: 4096, asset: "cuts/a.mp4".into(), ..Default::default() };
+        assert_eq!(v(&clip), json!({ "key": "claude:claude:abc", "cursor": 400, "n": 1, "file": 2, "from": 4096, "asset": "cuts/a.mp4" }));
+        let picture = params::SentFile { key: key(), cursor: 400, n: 1, file: u32::MAX, from: 0, path: "/Users/me/shot.png".into(), ..Default::default() };
         assert_eq!(v(&picture), json!({ "key": "claude:claude:abc", "cursor": 400, "n": 1, "file": u32::MAX, "from": 0, "path": "/Users/me/shot.png" }));
         let answer = params::Answer { key: String::new(), id: "t1".into(), answer: Some(Answer::Deny), answers: None, message: None };
         assert_eq!(v(&answer), json!({ "id": "t1", "answer": "deny", "answers": null }));

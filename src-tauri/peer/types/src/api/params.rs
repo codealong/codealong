@@ -507,6 +507,10 @@ pub struct SentFile {
     pub from: u64,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub path: String,
+    /// A local asset of the HTML page at `file`, relative to that page, decoded once by the
+    /// viewer. Only a device advertising `proto::HTML_ASSETS` checks the page for it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub asset: String,
 }
 
 /// `image-read`: how a prompt refers to it, `images/<hash>.<ext>`.

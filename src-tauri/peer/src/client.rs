@@ -439,6 +439,9 @@ impl Client {
             if matches!(method, api::TODO_LIST | api::TODO_CHANGE) && !conn.knows.iter().any(|k| k == proto::TODO_LIST) {
                 return Err(format!("Update Codealong on {name} to use Todos."));
             }
+            if method == api::SENT_FILE && params.get("asset").is_some() && !conn.knows.iter().any(|k| k == proto::HTML_ASSETS) {
+                return Err(format!("Update Codealong on {name} to load local files in HTML previews."));
+            }
             if TERMINAL_REQUESTS.contains(&method) && !conn.knows.iter().any(|k| k == proto::TERMINALS) {
                 return Err(format!("Update Codealong on {name} to use its terminals from here."));
             }
@@ -1370,7 +1373,7 @@ mod tests {
     }
 
     #[test]
-    fn an_older_mac_is_not_asked_to_read_or_change_todos() {
+    fn an_older_mac_is_not_asked_for_todos_or_html_assets() {
         let dir = crate::fixtures::scratch("old-todos");
         let key = proto::key_hex(&SecretKey::generate().public());
         save_linked(&dir, &[Linked { key: key.clone(), name: "Mini".into(), linked_at: 1 }]);
@@ -1380,6 +1383,7 @@ mod tests {
         for method in [api::TODO_LIST, api::TODO_CHANGE] {
             assert!(client.ask(&key, method, json!({}), Duration::ZERO).unwrap_err().contains("Update Codealong"));
         }
+        assert!(client.ask(&key, api::SENT_FILE, json!({"file":0, "asset":"cover.png"}), Duration::ZERO).unwrap_err().contains("Update Codealong"));
         assert!(rx.try_recv().is_err());
     }
 
