@@ -276,17 +276,17 @@
   outline-offset: 1px;
 }
 
-/* The PRs' tabs (All, Yours, Others) at the strip's start, as tall as the strip, so the tab shown
-   is underlined on the strip's own line. */
-.ca-listtabs {
-  align-self: stretch;
-  margin: -3px var(--space-2) -3px 0;
-  border-bottom: 0;
-}
-.ca-listtabs .ca-tab {
-  height: auto;
-  margin-bottom: 0;
-}
-
-/* Whose PRs (All, Yours, Others) at the strip's end, across from View, as whose sessions are. */
-.ca-listbar > .ca-listtabs { order: 1; margin-left: auto; }
+/* Whose rows a list shows (ListBar.tsx `Whose`), at the strip's end across from View, alike over
+   every list: each choice a word, the one picked shaded, no taller than the strip's other tools.
+   With more than the strip holds (many teammates), it takes a line of its own and scrolls. After
+   New bot, which goes to the end too, it follows it rather than splitting the room. */
+.ca-whose { flex: 0 1 auto; display: flex; gap: var(--space-1); align-items: center; min-width: 0; margin-left: auto; overflow-x: auto; }
+.ca-whose > *, .ca-whose > .ca-tabs > * { flex: none; }
+.ca-listbar-newbot ~ .ca-whose { margin-left: var(--space-2); }
+.ca-whose button { height: auto; margin: 0; padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-2); font: var(--type-meta); cursor: pointer; }
+.ca-whose button:hover { background: var(--surface-hover); }
+.ca-whose button[aria-pressed='true'],
+.ca-whose button[aria-selected='true'] { background: var(--surface-selected); color: var(--ink); box-shadow: none; }
+.ca-whose button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; box-shadow: none; }
+/* PRs' tabs (All, Yours, Others) are its choices, each with how many need you after it. */
+.ca-whose > .ca-tabs { gap: var(--space-1); border-bottom: 0; }

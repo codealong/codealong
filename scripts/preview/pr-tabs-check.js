@@ -123,6 +123,13 @@
             Element.prototype.scrollIntoView = scroll;
             var row = all('.ca-board-list .ca-prrow').filter(isRow(ready))[0];
             check('shown again while selected out of sight, it switches back and the list goes to it', row && row.classList.contains('is-selected') && went.some(function (el) { return el === row || el.contains(row) || row.contains(el); }), went.length + ' scrolled to');
+            document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '/', code: 'Slash', bubbles: true, cancelable: true }));
+            return until(function () { return q('.ca-listfind input'); }, 3000, 'Find open');
+          }).then(function () {
+            var bar = q('.ca-listbar');
+            var edge = bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight);
+            var whose = q('.ca-listbar > .ca-whose').getBoundingClientRect();
+            check('with Find open, whose PRs still end the strip, after Find', Math.abs(edge - whose.right) < 1 && q('.ca-listfind').getBoundingClientRect().right <= whose.left, edge + ' vs ' + whose.right);
           });
         });
       });

@@ -178,7 +178,7 @@
   check('linked on original computer', window.teamFixture.identity.owners.three === 'two');
   button('Close').click();
   (await waitFor(function () { return button('PRs'); })).click();
-  (await waitFor(function () { return all('button').find(function (b) { return b.textContent.trim() === 'Team PRs'; }); })).click();
+  (await waitFor(function () { return all('.ca-whose button').find(function (b) { return b.textContent.trim() === 'Team'; }); })).click();
   await waitFor('.ca-team-picker .ca-team-row');
   var prs = all('.ca-team-picker .ca-team-row');
   check('one shared PR with both owners and checks in PRs', prs.length === 1 &&

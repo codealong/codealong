@@ -19,6 +19,17 @@ export function ListBar({ children }: { children: ReactNode }) {
   return <div className="ca-listbar">{children}</div>;
 }
 
+/** Whose rows a list shows, at the strip's end across from View, alike over every list: Sessions'
+ *  people, PRs' authors and the team's. Each choice a word, the one picked shaded, with no icon
+ *  before them (ListBar.css `.ca-whose`): buttons that say they're pressed, or tabs. */
+export function Whose({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
+  return (
+    <div className={cx('ca-whose', className)} role="group" aria-label={label}>
+      {children}
+    </div>
+  );
+}
+
 /** A view's tools at the strip's start, outside the list's listbox: groups of icon buttons, each
  *  named by its tooltip. */
 export function ListTools({ label, children }: { label: string; children: ReactNode }) {
