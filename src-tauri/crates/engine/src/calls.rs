@@ -64,6 +64,12 @@ fn app_only(c: &Ctx, refused: &str) -> Result<(), String> {
     }
 }
 
+/// Whether the call is one of Codealong's own windows' (`app_only`), for a call that's open to
+/// others in part.
+fn by_app(c: &Ctx) -> bool {
+    app_only(c, "").is_ok()
+}
+
 fn caller_session(c: &Ctx) -> Result<Option<String>, String> {
     match &c.caller {
         Caller::User => Ok(None),
@@ -580,9 +586,16 @@ calls! {
 
     /// Allows or denies the tool call `id` a session waits on, if it's still the one waiting; or,
     /// with `answers`, answers the questions it asks. A deny with `message` tells it what to do
-    /// instead.
+    /// instead. Only Codealong's own windows let a call through or answer a question: anything
+    /// else that asks, an agent's session or a process it left running, may only deny, as the
+    /// command may (actions.rs `deny_only`), or it could let its own calls through, or another
+    /// session's.
     fn session_answer(c, key: String, id: String, answer: harness::Answer, answers: Option<Value>, message: Option<String>) -> Result<AnswerResult, String> {
-        let got = actions::run(&c.engine, &c.peers, api::SESSION_ANSWER, &key, actions::params::Answer { id, answer: Some(answer), answers, message, ..Default::default() })?;
+        let params = actions::params::Answer { id, answer: Some(answer), answers, message, ..Default::default() };
+        if !by_app(c) {
+            actions::deny_only(&serde_json::to_value(&params).map_err(words)?)?;
+        }
+        let got = actions::run(&c.engine, &c.peers, api::SESSION_ANSWER, &key, params)?;
         if let Ok(moved) = serde_json::from_value::<MovedAnswer>(got.clone()) {
             return Ok(AnswerResult::Moved(moved));
         }
@@ -1860,5 +1873,63 @@ mod tests {
         assert_eq!(runs.of["b-1"].next_wake.len(), 1);
         assert_eq!(runs.of["b-1"].next_wake[0].key, sess.key);
         assert!(runs.of["b-1"].next_wake[0].text.contains("Watch on Monday"));
+    }
+
+    /// Only Codealong's own windows let what a session waits on through, or answer its questions:
+    /// anything else that asks the server (an agent's session, a script, a process an agent left
+    /// running, a caller whose process can't be told) may only deny, as the command may, and is
+    /// refused in the command's words before the session is looked for. A deny goes on from
+    /// anywhere, as it did.
+    #[test]
+    fn only_codealongs_own_window_lets_a_call_through_or_answers_one() {
+        let _t = crate::views::test_turn();
+        let ctx = |board: model::Board, caller: Caller| Ctx { engine: engine::Handle::over(board), peers: peers::Peers::for_tests(), reviews: Default::default(), caller };
+        let ask = |c: &Ctx, answer: &str, answers: Value, message: Option<&str>| {
+            let args = serde_json::json!({ "key": "claude:claude:gone", "id": "ask-1", "answer": answer, "answers": answers, "message": message });
+            call(c, "session_answer", args).expect("a call the server knows").unwrap_err()
+        };
+        let picked = serde_json::json!({ "Which color?": "Red" });
+        let lets_through = [("allow", Value::Null), ("always", Value::Null), ("deny", picked.clone())];
+        let only_deny = actions::deny_only(&serde_json::json!({ "answer": "allow" })).unwrap_err();
+        let not_saying = actions::deny_only(&serde_json::json!({ "answer": "deny", "message": "Do it this way" })).unwrap_err();
+        let looked_for = ask(&ctx(model::Board::default(), Caller::User), "deny", Value::Null, None);
+        assert_ne!(looked_for, only_deny);
+
+        let mut agent = crate::fixtures::session("claude:claude:agent");
+        agent.live = true;
+        agent.pid = Some(std::process::id());
+        let others = [
+            // This test's own process, connected as no app's view: a script, or a process an agent
+            // left running where its session can't be told from it.
+            ctx(model::Board::default(), Caller::Pid(std::process::id())),
+            // An agent's session.
+            ctx(model::Board { lanes: vec![crate::fixtures::lane("/r/app", vec![agent])], ..Default::default() }, Caller::Pid(std::process::id())),
+            ctx(model::Board::default(), Caller::Agent("claude:claude:agent".into())),
+            ctx(model::Board::default(), Caller::Unverified),
+        ];
+        for c in &others {
+            for (answer, answers) in &lets_through {
+                assert_eq!(ask(c, answer, answers.clone(), None), only_deny, "{answer} from {:?}", c.caller);
+            }
+            assert_eq!(ask(c, "deny", Value::Null, Some("Do it this way")), not_saying, "{:?}", c.caller);
+            assert_eq!(ask(c, "deny", Value::Null, None), looked_for, "{:?}", c.caller);
+        }
+
+        // Codealong's own window: an app connected to the server as its view, here this test's
+        // runner, whose process is there as an app's is.
+        let app = crate::procs::parent_pid(std::process::id()).expect("the test's runner");
+        let (server, client) = crate::os::sock::UnixStream::pair().unwrap();
+        std::thread::spawn(move || crate::views::serve(server, crate::views::Info { pid: app, since: 1, ..Default::default() }, Vec::new));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !crate::views::list().iter().any(|v| v.pid == app) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let window = ctx(model::Board::default(), Caller::Pid(app));
+        for (answer, answers) in &lets_through {
+            assert_eq!(ask(&window, answer, answers.clone(), None), looked_for, "{answer} from the window");
+        }
+        assert_eq!(ask(&window, "deny", Value::Null, Some("Do it this way")), looked_for);
+        drop(client);
+        crate::views::test_gone(app);
     }
 }
