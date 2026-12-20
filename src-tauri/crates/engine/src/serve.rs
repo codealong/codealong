@@ -279,6 +279,8 @@ pub fn start() -> Result<Ctx, String> {
         // The apps first: they put together what they show from it (view.rs).
         views::emit_board(board);
         publishes.publish(board);
+        // Each Mac whose ear a listening here hears with, told where it stands (farear.rs).
+        crate::farear::relay_glances(board);
         // Only once there's a handle to act with, so a board before that leaves them due.
         if let Some(engine) = sup_engine.get() {
             dispatch_supervisor(&supervisor, engine, board);

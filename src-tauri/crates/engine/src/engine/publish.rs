@@ -138,10 +138,9 @@ impl Engine {
         let pr_links = self.pr_links();
         let repo_settings = self.team_files.settings(&self.cfg.repos);
         let sides = crate::side::glances();
-        // This Mac's listenings, each Mac whose ear one hears with told where it stands, then the
-        // ones of sessions on other Macs that hear with this Mac's ear (farear.rs).
+        // This Mac's listenings, then the ones of sessions on other Macs that hear with this Mac's
+        // ear (farear.rs).
         let mut listenings = crate::listen::glances();
-        crate::farear::relay_glances(&listenings);
         listenings.extend(crate::farear::glances());
         let merged = self.github.merged_heads();
         let at_merged: HashSet<PathBuf> = self.heads_now().into_iter().filter(|(_, head)| merged.contains(head)).map(|(path, _)| path).collect();
