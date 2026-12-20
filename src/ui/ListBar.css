@@ -93,6 +93,23 @@
 .ca-viewmenu-row {
   display: contents;
 }
+/* What narrows the view (ViewFilters.tsx), across the menu under its settings: as wide as they
+   are, its chips wrapping, and the menu scrolling when it's taller than the window allows. */
+.ca-viewmenu-pop:has(.ca-viewmenu-filters) {
+  min-width: 300px;
+  max-height: min(72vh, 680px);
+  overflow-y: auto;
+}
+.ca-viewmenu-filters {
+  grid-column: 1 / -1;
+  width: 0;
+  min-width: 100%;
+  margin-inline: calc(-1 * var(--space-2));
+}
+.ca-viewmenu-filters.is-under {
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--line);
+}
 .ca-viewmenu-label {
   color: var(--ink-2);
   font: var(--type-meta);

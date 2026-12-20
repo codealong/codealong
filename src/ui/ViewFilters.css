@@ -1,0 +1,119 @@
+/* What narrows a view, in its View menu (ViewFilters.tsx): the sections the sidebar had, each with
+   its heading, and their rows and chips. */
+.ca-viewfilters {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ca-viewfilters-head {
+  padding: var(--space-3) 8px var(--space-1);
+}
+.ca-viewfilters .ca-nav {
+  box-sizing: border-box;
+  min-width: 0;
+}
+/* A section's heading, and Clear while anything in it is picked. */
+.ca-viewfilters-head.is-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.ca-viewfilters-clear {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  font: var(--type-caption);
+  letter-spacing: 0;
+  text-transform: none;
+  cursor: pointer;
+}
+.ca-viewfilters-clear:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+.ca-viewfilters-clear:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus);
+  border-radius: 2px;
+}
+/* A device: its name, and under it what it's doing or when it was last seen. */
+.ca-nav.ca-viewfilters-devrow {
+  height: auto;
+  min-height: 36px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+.ca-viewfilters-devrow.is-static,
+.ca-viewfilters-devrow.is-static:hover {
+  background: transparent;
+  cursor: default;
+}
+.ca-viewfilters-dev {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ca-viewfilters-devname,
+.ca-viewfilters-devsub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-viewfilters-devsub {
+  font: var(--type-caption);
+  color: var(--ink-3);
+}
+.ca-segctl.ca-viewfilters-ages {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 2px 8px 0;
+}
+.ca-viewfilters-ages button {
+  justify-content: center;
+  padding: 0;
+}
+.ca-viewfilters-ages.is-off {
+  opacity: 0.5;
+}
+.ca-viewfilters-ages button:disabled {
+  cursor: default;
+}
+.ca-viewfilters-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 8px 0;
+}
+/* A facet's options (`FacetChips`): the list's "more" sits on the chips' line. */
+.ca-viewfilters-more {
+  height: 24px;
+  padding: 0 var(--space-1);
+}
+
+
+/* Save this view: quieter than what it adds to. */
+.ca-viewfilters-save {
+  color: var(--ink-3);
+}
+.ca-viewfilters-name {
+  flex: none;
+  height: 28px;
+  margin: 0 2px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--type-body);
+  outline: none;
+}
+.ca-viewfilters-name:focus {
+  box-shadow: var(--shadow-focus);
+}
+
+.ca-viewfilters-devdot {
+  margin: 0 3px;
+}

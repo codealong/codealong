@@ -73,7 +73,9 @@
   box = await waitFor('.ca-team-main textarea');
   check('draft restored', box.value === 'Northwind draft');
   check('no separate work list in the rollup', !button('Shared work'));
-  button('Threads').click(); await results(1);
+  // Threads is a tab on Team's own page, which Back to list goes to from a conversation.
+  button('Back to list').click();
+  (await waitFor(function () { return button('Threads', '.ca-team-tabs'); })).click(); await results(1);
   check('thread rollup identifies the source', row('fresh account').textContent.includes('Kestrel'));
   button('Search messages').click();
   var query = await waitFor('.ca-team-picker input');
@@ -125,9 +127,9 @@
   check('Settings shortcut names the correct team', q('.ca-team-settings .ca-dialog-head').textContent.includes('Northwind'));
   // One sidebar row is lit at a time, and folding the group that holds the open chat lights Team's.
   function lit() { return all('.ca-side .ca-nav.is-active').map(function (b) {return (b.querySelector('.ca-nav-label') || b).textContent.trim();}).join(); }
-  button('Inbox', '.ca-side').click();
-  await waitFor(function () {return lit() === 'Inbox';});
-  check('one sidebar row lit: Inbox, not Team too', lit() === 'Inbox');
+  button('Inbox', '.ca-team-tabs').click();
+  await waitFor(function () {return lit() === 'Team';});
+  check('one sidebar row lit while Team shows its tabs: Team’s, nothing under it', lit() === 'Team');
   var chat = q('.ca-side .ca-team-chat');
   var name = chat.querySelector('.ca-nav-label').textContent.trim();
   chat.click();

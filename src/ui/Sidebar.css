@@ -60,86 +60,6 @@
   box-shadow: inset 0 0 0 2px var(--focus);
 }
 
-/* A section's heading, and Clear while anything in it is picked. */
-.ca-side-label--row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-}
-.ca-side-clear {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--ink-3);
-  font: var(--type-caption);
-  letter-spacing: 0;
-  text-transform: none;
-  cursor: pointer;
-}
-.ca-side-clear:hover {
-  color: var(--ink);
-  text-decoration: underline;
-}
-.ca-side-clear:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--focus);
-  border-radius: 2px;
-}
-/* A device: its name, and under it what it's doing or when it was last seen. */
-.ca-nav.ca-side-devrow {
-  height: auto;
-  min-height: 36px;
-  padding-top: 3px;
-  padding-bottom: 3px;
-}
-.ca-side-devrow.is-static,
-.ca-side-devrow.is-static:hover {
-  background: transparent;
-  cursor: default;
-}
-.ca-side-dev {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-.ca-side-dev-name,
-.ca-side-dev-sub {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ca-side-dev-sub {
-  font: var(--type-caption);
-  color: var(--ink-3);
-}
-.ca-segctl.ca-side-ages {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  margin: 2px 8px 0;
-}
-.ca-side-ages button {
-  justify-content: center;
-  padding: 0;
-}
-.ca-side-ages.is-off {
-  opacity: 0.5;
-}
-.ca-side-ages button:disabled {
-  cursor: default;
-}
-.ca-side-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 2px 8px 0;
-}
-/* A facet's options (`SideFacetChips`): the list's "more" sits on the chips' line. */
-.ca-side-more {
-  height: 24px;
-  padding: 0 var(--space-1);
-}
-
 /* A board made in the project, under the Board view, which is the project's own: in from it as
    far as its label, and New board after them. */
 .ca-side-subboard {
@@ -149,28 +69,10 @@
   margin-left: -20px;
 }
 
-/* Save this view, and New board under the boards: quieter than what they add to. */
-.ca-side-save,
+/* New board under the boards: quieter than what it adds to. */
 .ca-side-newboard {
   color: var(--ink-3);
 }
-.ca-side-name {
-  flex: none;
-  height: 28px;
-  margin: 0 2px;
-  padding: 0 8px;
-  box-sizing: border-box;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--ink);
-  font: var(--type-body);
-  outline: none;
-}
-.ca-side-name:focus {
-  box-shadow: var(--shadow-focus);
-}
-
 .ca-rail {
   display: flex;
   flex-direction: column;
@@ -265,8 +167,4 @@
 }
 .ca-rail-fill {
   flex: 1;
-}
-
-.ca-side-devdot {
-  margin: 0 3px;
 }

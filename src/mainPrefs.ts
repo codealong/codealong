@@ -151,8 +151,8 @@ export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean } | 
   const [sessionPanelWidth, setSessionPanelWidth] = usePanelWidth(SESSION_PANEL_WIDTH_KEY);
   const [schedulePanelWidth, setSchedulePanelWidth] = usePanelWidth(SCHEDULE_PANEL_WIDTH_KEY);
 
-  // The sidebar folds to a rail of the views and devices (⌃⌘S), and stays as you left it. It
-  // starts folded: the list gets the room, and the filters are a click away.
+  // The sidebar folds to a rail of the views and Team's people (⌃⌘S), and stays as you left it. It
+  // starts folded: the list gets the room.
   const normalSidebar = useStored(SIDEBAR_COLLAPSED_KEY, flag, true);
   const teamSidebar = useStored('codealong.team-sidebar-collapsed', flag, false);
   const [sideCollapsed, setSideCollapsed] = view === 'team' ? teamSidebar : normalSidebar;

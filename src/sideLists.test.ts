@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FacetId, FacetOption } from './boardLists';
 import type { BoardDoc } from './boards/model';
 import { VIEWS, viewsFor } from './mainViews';
-import { ageAppliesIn, viewLit, listFiltersOf, pickNamesOf, sideBoardsOf, sideFacetsOf, sideFiltersOf, sideStatusesOf, sideViewsOf, viewSuggestionOf, type FiltersOn, type ViewCounts } from './sideLists';
+import { ageAppliesIn, viewLit, listFiltersOf, pickNamesOf, sideBoardsOf, sideFacetsOf, sideStatusesOf, sideViewsOf, viewSuggestionOf, type FiltersOn, type ViewCounts } from './sideLists';
 
 const counts: ViewCounts = { sessions: 12, todos: 4, schedules: 2, prs: 5, prsComing: false, requested: 0 };
 const NO_OPTIONS: Record<FacetId, FacetOption[]> = { agents: [], sessionLabels: [], repos: [], prLabels: [], authors: [], labels: [] };
@@ -135,13 +135,6 @@ describe('what narrows a view', () => {
     expect(pickNamesOf(sessions)).toEqual(['Codex', 'gone']);
     expect(pickNamesOf(sideFacetsOf('prs', options, { agents: ['codex'], repos: ['northwind/app'] }))).toEqual(['app']);
     expect(sideFacetsOf('schedules', options, { agents: ['codex'] })).toEqual([]);
-  });
-
-  it('says what narrows the view in words, for the rail’s badge', () => {
-    expect(sideFiltersOf(on(), [])).toEqual([]);
-    expect(sideFiltersOf(on({ age: '3d', statuses: ['needs', 'work'] }), ['Codex'])).toEqual(['last 3 days', 'Needs you', 'PR needs work', 'Codex']);
-    // Where the view doesn't go by age, the age isn't said.
-    expect(sideFiltersOf(on({ age: '3d', ageApplies: false }), [])).toEqual([]);
   });
 
   it('lists the same filters as chips, each with the way to take it off', () => {

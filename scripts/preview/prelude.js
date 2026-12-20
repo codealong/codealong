@@ -139,6 +139,18 @@
     var buttons = groups.reduce(function (a, g) { return a.concat(all('button', g)); }, []);
     return buttons.filter(function (b) { return b.textContent.trim() === words; })[0] || null;
   };
+  // What narrows the list, under the View menu's settings (ViewFilters.tsx): its devices, Active
+  // in, statuses, facets and saved views. The menu opens as it's asked for, so until() can ask
+  // again: null while it isn't up yet.
+  window.viewFilters = function () {
+    var pop = q('.ca-viewmenu-pop');
+    if (!pop) {
+      var btn = q('.ca-viewmenu-btn');
+      if (btn) btn.click();
+      return null;
+    }
+    return q('.ca-viewfilters', pop);
+  };
   // A setting's choices behind View, by their words: `viewChoices('Group')`.
   window.viewChoices = function (setting) {
     var g = q('.ca-viewmenu-pop [role="radiogroup"][aria-label="' + setting + '"]');

@@ -133,9 +133,12 @@
   check('Personal has View on the left and the switch on the right', rightOf(personal, '.ca-viewmenu-btn'));
   // Make the tools too wide to fit beside Find in one line, even on a wide screen.
   personal.style.width = '430px';
-  var chips = all('.ca-side-chip');
+  // Three of the View menu's filters on (prelude.js `viewFilters`), then the menu put away.
+  var chips = all('.ca-side-chip', await waitFor(viewFilters));
   for (var chip of chips.slice(0, 3)) chip.click();
   await waitFor('.ca-listfilters');
+  q('.ca-viewmenu-btn').click();
+  await waitFor(function () {return !q('.ca-viewmenu-pop');});
   press(document.body, '/', {code: 'Slash'});
   await waitFor('.ca-listfind input');
   check('filters and Find wrap without moving the switch', rightOf(personal, '.ca-viewmenu-btn') &&
@@ -146,8 +149,9 @@
   q('[aria-label="Todo list"] button:last-child').click();
   await waitFor('.ca-joint');
   teamRow().click();
-  await waitFor(function () {return !q('.ca-joint') && lit() === 'Inbox';});
-  check('Team from the team’s todos opens its Inbox, lit under Team', !!q('.ca-team-inbox') && lit() === 'Inbox');
+  await waitFor(function () {return !q('.ca-joint') && lit() === 'Team';});
+  check('Team from the team’s todos opens its Inbox tab, Team lit', !!q('.ca-team-inbox') && lit() === 'Team' &&
+    q('.ca-team-tabs [aria-selected="true"]').textContent === 'Inbox');
   all('.ca-side .ca-nav').find(function (b) {return (b.querySelector('.ca-nav-label') || b).textContent.trim() === 'Todo';}).click();
   (await waitFor('[aria-label="Todo list"] button:last-child')).click();
   await waitFor('.ca-joint');
@@ -155,6 +159,6 @@
   await waitFor('.ca-listbar-add');
   teamRow().click();
   await waitFor(function () {return !!q('.ca-team-inbox');});
-  check('Team after going back to Personal opens its Inbox, not the team’s todos', !q('.ca-joint') && lit() === 'Inbox');
+  check('Team after going back to Personal opens its Inbox, not the team’s todos', !q('.ca-joint') && lit() === 'Team');
   done();
 })().catch(stopped);

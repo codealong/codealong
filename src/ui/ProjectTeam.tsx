@@ -37,6 +37,8 @@ interface Context {
   all: boolean;
   rooms: RoomProps[];
   current?: RoomProps;
+  /** Team's page shows: only then is a channel or person in the sidebar lit. */
+  shown: boolean;
   list: TeamList;
   joined: number;
   show: () => void;
@@ -291,11 +293,11 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   }
   const loading = feeds.loading;
   const problems = [feeds.index.error, ...selected.map((p) => error(p) && p + ' · ' + error(p))].filter(Boolean);
-  const page = <TeamContent {...{all, rooms, current, list, filter, setFilter, mask, setMask, scroll, loading}} errors={problems}
+  const page = <TeamContent {...{all, rooms, current, list, browse, filter, setFilter, mask, setMask, scroll, loading}} errors={problems}
     waiting={selected.filter((p) => feeds.feeds.get(p)?.view?.waiting)} manage={manage}
     setup={all ? null : setup(scope)} pick={pick} add={() => setAdding(true)} available={available.length > 0} />;
   const picked = rooms.filter((r) => overlay?.rooms.includes(r.view.room));
-  return <Team.Provider value={{all, rooms, current, list, badge, page, watch: feeds.watchSession, browse, folds, fold, manage,
+  return <Team.Provider value={{all, rooms, current, shown, list, badge, page, watch: feeds.watchSession, browse, folds, fold, manage,
     joined: selected.length, show, personal, pulls: () => setPulls(true),
     openSession: (place) => { clear(); feeds.stopTyping(); setPlace(place); show(); },
     available: available.length > 0, setup: () => setAdding(true)}}>
@@ -348,18 +350,36 @@ export function useTeamTodosShown() {
   return !!ctx && ctx.list === 'todos' && !ctx.current;
 }
 
-/** Goes to Team's Inbox, for the Team row while Team shows the team's todos, which are Todo's. */
-export function useTeamInbox() {
+/** Goes to Team's own page, its tabs, for the Team row pressed while Team shows: from a channel or
+ *  a person, the tab you were on; from the team's todos, which are Todo's, Inbox. */
+export function useTeamOverview() {
   const ctx = useContext(Team);
-  return () => ctx?.browse('inbox');
+  return () => ctx?.browse(ctx.list === 'todos' ? 'inbox' : ctx.list);
 }
 
 /** Whether TeamNav lights one of its rows, so the sidebar leaves the Team row itself unlit. */
 export function useTeamRowLit() {
   const ctx = useContext(Team);
-  if (!ctx || !ctx.all && !ctx.rooms.length) return false;
+  if (!ctx || !ctx.shown || !ctx.all && !ctx.rooms.length) return false;
   const c = ctx.current;
   return teamRowLit(c, !ctx.all || !c || groupOpen(ctx.folds, c.view.room, ctx.rooms[0] === c, true));
+}
+
+/** The people in the collapsed sidebar, under Team: each person's face with their presence and
+ *  what they sent you unread, lit while their direct messages show. A channel's unread counts on
+ *  Team's own badge. */
+export function useTeamFaces() {
+  const ctx = useContext(Team);
+  if (!ctx) return [];
+  const { rooms, all, current, shown } = ctx;
+  return rooms.flatMap((room) => sideChats(room.view).direct.map(({ topic, name, id }) => ({
+    key: room.view.room + ':' + id,
+    label: all ? `${name} · ${room.project}` : name,
+    face: <Face view={room.view} id={id} presence />,
+    unread: unreadFor(room.view)(topic),
+    lit: shown && current === room && topicKey(room.place.to) === topicKey(topic),
+    open: () => room.open(topic),
+  })));
 }
 
 export function Face({view, id, presence}: {view: TeamView; id: string; presence?: boolean}) {
@@ -380,19 +400,17 @@ export function ProjectTag({project}: {project: string}) {
   </span>;
 }
 
+/** Team's channels and people in the sidebar, whatever view shows: under All projects, each team's
+ *  in a group that folds. Team's own pages, Inbox and Threads, are tabs on its page. */
 export function TeamNav() {
   const ctx = useContext(Team);
   if (!ctx || !ctx.all && !ctx.rooms.length) return null;
-  const { rooms, all, list, browse, current, folds, fold } = ctx;
-  const item = (to: TeamList, label: string, icon: string) =>
-    <NavItem className="ca-team-sub" label={label} active={!current && list === to} icon={icon} onClick={() => browse(to)} />;
+  const { rooms, all, current, shown, folds, fold } = ctx;
   return <>
-    {item('inbox', 'Inbox', 'inbox')}
-    {item('threads', 'Threads', 'message')}
     {all && <div className="ca-label ca-side-label ca-team-label">Project teams
       {ctx.available && <Button variant="ghost" size="sm" icon="plus" title="Start or join a team" aria-label="Start or join a team" onClick={ctx.setup} />}
     </div>}
-    {rooms.map((r, i) => <TeamGroup key={r.view.room} room={r} all={all} active={current === r} first={i === 0} folds={folds} fold={fold} />)}
+    {rooms.map((r, i) => <TeamGroup key={r.view.room} room={r} all={all} active={shown && current === r} first={i === 0} folds={folds} fold={fold} />)}
   </>;
 }
 

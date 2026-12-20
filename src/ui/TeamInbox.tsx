@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { inboxFilters, inboxRows, mine, pending, people, person, topicLabel, type InboxFilter, type TeamList } from '../team';
 import type { TeamTopic } from '../types';
-import { Button, cx, Dialog, Icon, Row, Seg } from './primitives';
+import { Button, cx, Dialog, Icon, Row, Seg, Tabs } from './primitives';
 import { TeamTodos } from './TeamTodos';
 import { Face, ProjectTag, type RoomProps } from './ProjectTeam';
 import { TeamRoom } from './TeamRoom';
@@ -13,6 +13,8 @@ interface Overview {
   all: boolean;
   rooms: RoomProps[];
   list: TeamList;
+  /** Shows another of Team's pages: its tabs, Inbox and Threads. */
+  browse: (list: TeamList) => void;
   filter: InboxFilter;
   setFilter: (f: InboxFilter) => void;
   mask: string;
@@ -53,9 +55,14 @@ export function TeamContent(props: Content) {
   </>;
 }
 
-const titles = {todos: 'Team todos', inbox: 'Inbox', threads: 'Threads'};
+/** Team's own pages, as tabs across the top of its page: the sidebar holds its channels and
+ *  people. The team's todos are Todo's, by its Personal | Team switch. */
+const TEAM_TABS = [
+  { id: 'inbox' as const, label: 'Inbox', title: 'The latest message in each conversation' },
+  { id: 'threads' as const, label: 'Threads', title: 'Conversations with replies' },
+];
 
-function OverviewPage({rooms, all, list, filter, setFilter, mask, setMask, scroll, pick}: Overview) {
+function OverviewPage({rooms, all, list, browse, filter, setFilter, mask, setMask, scroll, pick}: Overview) {
   const restricted = all && !!mask;
   const visible = restricted ? rooms.filter((r) => r.project === mask) : rooms;
   const first = visible[0];
@@ -70,7 +77,7 @@ function OverviewPage({rooms, all, list, filter, setFilter, mask, setMask, scrol
   const open = (kind: Picker) => pick(kind, visible.map((r) => r.view.room));
   return <div className="ca-team-main">
     <header className="ca-team-head ca-team-toolbar">
-      <h2>{titles[list]}</h2>
+      <Tabs className="ca-listtabs ca-team-tabs" label="Team" idBase="ca-teamtabs" tabs={TEAM_TABS} value={list === 'threads' ? 'threads' : 'inbox'} onPick={browse} />
       {all && <select aria-label="Filter by project" value={mask} onChange={(e) => setMask(e.target.value)}>
         <option value="">All teams</option>
         {!first && <option value={mask}>{mask}</option>}
@@ -85,7 +92,7 @@ function OverviewPage({rooms, all, list, filter, setFilter, mask, setMask, scrol
       <Button size="sm" icon="pencil" aria-label="New message" disabled={!first} onClick={() => open('compose')}>New message</Button>
       {first && (!all || restricted) && <Button size="sm" variant="ghost" icon="settings" title="Team settings" aria-label="Team settings" onClick={() => first.settings()}>{pending(first.view) || null}</Button>}
     </header>
-    <div className="ca-team-inbox" ref={viewport}>
+    <div className="ca-team-inbox" ref={viewport} role="tabpanel" id={`ca-teamtabs-${list}`} aria-labelledby={`ca-teamtabs-${list}-tab`}>
       {!first ? <p className="ca-team-empty">This team is unavailable. Choose another project above.</p> :
         <Results rooms={visible} filter={filter} threads={list === 'threads'} />}
     </div>

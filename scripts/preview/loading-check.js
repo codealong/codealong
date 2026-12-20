@@ -35,12 +35,9 @@
   }
 
   say('loading check: waiting for the main window');
-  var mac = function () { return all('.ca-side-devrow').map(function (r) { return r.textContent; }).filter(function (t) { return t.indexOf('This Mac') >= 0; })[0] || ''; };
+  // This Mac's row among the View menu's devices (ViewFilters.tsx), once the menu is up.
+  var mac = function () { return all('.ca-viewfilters-devrow').map(function (r) { return r.textContent; }).filter(function (t) { return t.indexOf('This Mac') >= 0; })[0] || ''; };
   until(function () { return !!document.querySelector('.ca-board-loading'); }, 20000)
-    .then(function () {
-      // Other devices' worktrees come first; give them a moment to show if they were going to.
-      return until(function () { return mac().length > 0; }, 5000).catch(function () {});
-    })
     .then(function () {
       // The tip comes a moment after the line (Tip.tsx `TIP_AFTER_MS`).
       return until(function () { return !!document.querySelector('.ca-tip'); }, 5000).catch(function () {});
@@ -54,7 +51,7 @@
       var stored = localStorage.getItem('codealong.project');
       check('the header keeps the project', !stored || text('.ca-projswitch-name') === stored, text('.ca-projswitch-name'));
       check('the sidebar gives no counts', all('.ca-side-chip-count').length === 0 && all('.ca-side .ca-nav-count').length === 0, all('.ca-side-chip-count').length + '/' + all('.ca-side .ca-nav-count').length);
-      check('this Mac reads as reading', mac() === '' || mac().indexOf('reading sessions') >= 0, mac());
+      check('nor is there a View menu to narrow what isn’t read yet', !q('.ca-viewmenu-btn'));
       check('no "No accounts yet."', document.body.textContent.indexOf('No accounts yet.') < 0);
       check('no empty-list message', !document.querySelector('.ca-board-empty:not(.ca-board-loading)'));
       return json('./board.json').then(function (board) {
@@ -63,7 +60,9 @@
           check('the board comes in once read', true, all('[role="option"]').length + ' rows');
           check('and the tip goes with the line over it', !document.querySelector('.ca-tip'));
           check('and the panel is back', !!document.querySelector('.ca-insp'));
-          check('with its counts', all('.ca-side-chip-count').length > 0, String(all('.ca-side-chip-count').length));
+          return until(function () { var box = viewFilters(); return box && all('.ca-side-chip-count', box).length > 0; }, 5000, 'the View menu’s counts').catch(function () {});
+        }).then(function () {
+          check('the View menu has its counts', all('.ca-viewfilters .ca-side-chip-count').length > 0, String(all('.ca-viewfilters .ca-side-chip-count').length));
           check('and this Mac working', mac() === '' || / working/.test(mac()), mac());
         });
       });

@@ -109,12 +109,13 @@ Sort orders the list by status, as it starts, or newest first under the day each
 opened or was added (Today, Yesterday, Last 7 days, Older), each row's age then saying when; Group
 puts the rows under their projects, repos or worktrees (see [Grouped by project, repo or
 worktree](#grouped-by-project-repo-or-worktree)); Rows puts each row on one line, as they start, or on two; and
-in Sessions, Started sessions says where a session another one started goes. The button names
-whichever of them isn't as it starts (View · by repo · two lines), so how the list is shown reads
-without opening it. After it, each filter narrowing the list (the sidebar's devices, age, statuses,
-agents, repos, labels and authors) is a chip, whose × takes it off, and with several, Clear takes
-them all off, so what hides rows shows with the sidebar folded away. Each list keeps its own
-choices. On
+in Sessions, Started sessions says where a session another one started goes. Under them is what
+narrows the list (*What narrows a view*). The button names
+whichever setting isn't as it starts (View · by repo · two lines), so how the list is shown reads
+without opening it. After it, each filter narrowing the list (devices, age, statuses, agents,
+repos, labels and authors) is a chip, whose × takes it off, and with several, Clear takes them all
+off, so a narrowed list never looks whole. Board has a View of its own, with what narrows it alone.
+Each list keeps its own choices. On
 one line a row leads with its title, then what it's doing or says while there's room, then its
 chips at the line's end, the last of them giving way first, then the title.
 
@@ -3162,7 +3163,7 @@ rest (move onto it to select its text, click its PR chip to select the PR's card
 PRs when the canvas has no card of it, and double-click the chip to open it on GitHub, click a
 session in it to go to that session, right-click one for its menu), select one for its panel on the
 right (a session's shows its whole conversation and takes messages; the rest are the ones their own
-views show), filter (⌥⌘F) or pick a status or label in the sidebar to fade what doesn't match (a
+views show), filter (⌥⌘F) or pick a status or label in its View menu to fade what doesn't match (a
 status, a label, or Return in the find also zooms to what does), double-click to open it where it
 lives, right-click for its usual menu.
 
@@ -3341,7 +3342,20 @@ tiles, a list 500 items, and a feed keeps its latest 200 entries.
 
 ### Sidebar
 
-Picks the view (Sessions, PRs, Todo, Schedules, Board, Dashboards, Team) and the board or dashboard it shows, and narrows it: to the devices you
+Holds the places to go: the views (Sessions, PRs, Todo, Schedules, Board, Dashboards, Team) with
+the boards and dashboards pinned to it, and Team's channels and people (*Project teams*), whichever
+view shows. It starts folded to a rail of the views' icons and Team's people, each person's face
+with their presence and what they sent you unread; ⌃⌘S (from a session's box too), or the button
+beside the traffic lights, opens and folds it, and it stays as you left it. While a panel takes
+the whole window (⇧⌘F), which hides the sidebar, either gives the list its place back with the
+sidebar open. In full screen, where macOS hides the traffic lights, that button takes their corner,
+over the rail. Its foot has Settings, Analytics, a button that opens Codealong's repo on GitHub and
+the theme switch; folded, the rail keeps the first three.
+
+### What narrows a view
+
+Each list's View menu (the button at the start of the bar over it) has, under its settings, what
+narrows it: to the devices you
 pick, to what was active in the last 24h, 3d or 7d, and to the statuses you pick (Needs you, Your
 turn, Working, In review, PR needs work; any of them). Some views have more to narrow by, each pick
 with its count: Sessions its agents (the accounts sessions run on) and the [labels](#labels) you put
@@ -3351,16 +3365,9 @@ shows only that label, as a repo's does in PRs). A long list shows its first eig
 Each view keeps its picks while another shows, and showing a row from elsewhere (a link, the quick
 panel) clears what would hide it. Devices, statuses and these toggle; within one section any of the
 picks shows, none picked shows all, and Clear unpicks them. Save the view as it is under a name to
-come back to it; right-click a saved view to update or delete it (they're kept per Mac, not in
-config.toml), with the agents, repos and labels picked. It starts folded to a rail of the views and
-devices, whose filter button opens it and carries a badge while a filter narrows the view (the
-strip over the list shows each of them as a chip, too); ⌃⌘S (from a session's box too), or
-the button beside the traffic lights, opens and folds it, and it stays as you left it. While a
-panel takes the whole window (⇧⌘F), which hides the sidebar, either gives the list its place back
-with the sidebar open. In full
-screen, where macOS hides the traffic lights, that button takes their corner, over the rail. Its foot
-has Settings, Analytics, a button that opens Codealong's repo on GitHub and the theme switch;
-folded, the rail keeps the first three.
+come back to it (Saved views, at the menu's foot); right-click a saved view to update or delete it
+(they're kept per Mac, not in config.toml), with the agents, repos and labels picked. Whose rows
+a list shows (Sessions' people, PRs' All, Yours and Others) stays at the end of its bar.
 
 The title bar, the sidebar and the status bar are one ground, with no line between them, and the
 list and the panel beside it are a card lying on it, with rounded corners and a soft shadow.
@@ -3476,7 +3483,7 @@ sits on the glass (a field, a button's well, a selected or hovered row in the si
 line) is a shade of whatever is behind it rather than a gray of its own, as macOS's own sidebars
 draw it, so it suits whatever color the wallpaper gives the glass. The title bar's buttons, the
 bar-placement capsule, the search pill and the quick panel's footer chips sit on thin glass
-platters, as macOS 26's toolbars have them; the sidebar's filter chips and the usage bar's chips
+platters, as macOS 26's toolbars have them; the usage bar's chips
 and buttons stay flat, with a see-through tint on hover; and secondary text and usage meters are a see-through black or white rather
 than a gray, so they keep their contrast over any wallpaper. The rows, the cards and the panel
 on the right keep their own ground, so what you read is as legible as before. The quick panel's bar, along its foot, shows the glass too,
@@ -3805,7 +3812,7 @@ Archived box at the end of the Sessions heading, there whenever you search, says
 checked (a click, or ⇧⌘A) lists them, each with an Archived chip, ranked as if they were twice as
 old, in this and later searches until you uncheck it. ⏎ on a session shows it in
 Codealong, with its conversation and a box to answer it (one found by what was said, with the find
-bar on the words), in its project, and with the sidebar's devices cleared when they leave out the
+bar on the words), in its project, and with the view's devices cleared when they leave out the
 machine it's on; ⌥⏎ opens it where it lives. ⏎ on a todo
 shows its session the same way, or, when it has none, gets a session ready to start for it (its
 prompt, its worktree, linked to it); on a PR it shows the PR in Codealong, and ⌥⏎ opens it on
@@ -6917,7 +6924,9 @@ nothing.
 
 ## Project teams
 
-Open **Team** in the sidebar below Dashboards. With **All projects** selected, **Inbox**
+Team's channels and people are in the sidebar below **Team**, whichever view shows, and its
+people's faces on the folded rail. Open **Team** itself for its **Inbox** and **Threads**, the tabs
+across its page. With **All projects** selected, **Inbox**
 shows the latest message in each conversation across your teams, newest first. Each row
 names the project. Teams stay in this list even if there are no local checkouts yet.
 **Unread** shows the latest unread message in each conversation, even
@@ -6926,7 +6935,7 @@ when a newer message is already read. **Mentions** and **Saved** show individual
 
 Use the project selector beside **Inbox** or **Threads** to narrow the list
 without changing the project selected elsewhere in the app. Expand a project in the
-sidebar to open its channels and direct messages. **New message** groups destinations by
+sidebar to see its channels and direct messages. **New message** groups destinations by
 project. A conversation, its replies and saved messages always belong to one team, even
 if the same people share another project. Go back with the arrow beside the project name
 to return to the filtered list. Unsent drafts stay in this window while you switch conversations.
@@ -7275,8 +7284,8 @@ Codealong on each of your devices shows the others' worktrees and sessions besid
 Everything from another device wears that device's badge, a colored square and its name (pick each
 device's color in Settings › Devices); other devices' worktrees go into this device's projects by
 their repos, whatever those devices call them, even where a checkout still has a renamed repo's old
-name; work on a device that's away stays, faded, as it was when last seen; the sidebar's Devices
-narrow the views to the ones you pick. What waits on you on a device that's connected waits here
+name; work on a device that's away stays, faded, as it was when last seen; Devices in a view's View
+menu narrow it to the ones you pick. What waits on you on a device that's connected waits here
 too: its sessions are on the floating bar and in the notch, each pill with the device's color
 after its title, in Waiting on you, and on the mark, and they sound as this Mac's do (*Sounds*);
 one shown in the notch, the peek or Waiting on you says the device in its header. A device that's

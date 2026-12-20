@@ -43,11 +43,8 @@
   gap: var(--space-2);
 }
 .ca-team-label { justify-content: space-between; padding-right: 0; }
-.ca-nav.ca-team-sub { padding-left: var(--space-6); font: var(--type-meta); }
-/* Lit as every sidebar row is (nav.css), in the weight of its own smaller type. */
-.ca-nav.ca-team-sub.is-active { font: var(--type-meta-strong); }
 .ca-nav.ca-team-chat:has(.ca-nav-badge) { color: var(--ink); font: var(--type-body-strong); }
-.ca-nav:is(.ca-team-sub, .ca-team-chat) { flex-shrink: 0; }
+.ca-nav.ca-team-chat { flex-shrink: 0; }
 .ca-nav.ca-team-chat > span:first-child { width: 18px; text-align: center; }
 .ca-team-face {
   --face: var(--label-teal);

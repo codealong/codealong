@@ -144,11 +144,12 @@
       var m = movers[1];
       if (!m) return note('no session whose worktree has a PR the board lists, to open its PR while it moves');
       var prPanel = function () { return document.querySelector('.ca-prpanel'); };
-      var needsYou = function () { return Array.prototype.filter.call(document.querySelectorAll('.ca-side-chip'), function (c) { return /^Needs you/.test(c.textContent); })[0]; };
-      var filter = needsYou();
-      if (!filter) throw new Error('no Needs you filter in the sidebar');
-      filter.click();
-      return until(function () { return needsYou().getAttribute('aria-pressed') === 'true' && rowOf(m); }, 3000, m.title + ' listed under Needs you').then(function () {
+      // Needs you among the View menu's statuses (prelude.js `viewFilters`), which opens as it's asked for.
+      var needsYou = function () { var box = viewFilters(); return box ? all('.ca-side-chip', box).filter(function (c) { return /^Needs you/.test(c.textContent); })[0] : null; };
+      return until(needsYou, 3000, 'Needs you in the View menu').then(function (filter) {
+        filter.click();
+        return until(function () { var f = needsYou(); return f && f.getAttribute('aria-pressed') === 'true' && rowOf(m); }, 3000, m.title + ' listed under Needs you');
+      }).then(function () {
         return startMove(m);
       }).then(function () {
         var chip = document.querySelector('.ca-sessinsp-head .ca-pr');
