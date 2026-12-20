@@ -16,7 +16,8 @@ import { suggestName } from './savedViews';
 import type { Label } from './types';
 import type { BoardLayout } from './ui/BoardBar';
 import type { ListFilter } from './ui/ListBar';
-import type { SideBoard, SideStatus, SideView } from './ui/Sidebar';
+import type { SideBoard, SideView } from './ui/Sidebar';
+import type { SideStatus } from './ui/ViewFilters';
 
 const NO_PICKS: readonly string[] = [];
 
@@ -134,16 +135,6 @@ export interface FiltersOn {
   statuses: readonly Filter[];
   sideStatuses: readonly SideStatus[];
   facets: SideFacet[];
-}
-
-/** What narrows the view now, in words, for the collapsed rail's badge: the age, the statuses,
- *  the facets' picks. */
-export function sideFiltersOf(on: FiltersOn, pickNames: readonly string[]): string[] {
-  return [
-    on.ageApplies && on.age !== 'all' ? (AGES.find((a) => a.id === on.age)?.title.replace(/^Active in the /, '') ?? on.age) : null,
-    ...on.statuses.map((f) => on.sideStatuses.find((x) => x.id === f)?.label ?? f),
-    ...pickNames,
-  ].filter((x): x is string => !!x);
 }
 
 /** How each filter is taken off. */

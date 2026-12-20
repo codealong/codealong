@@ -1,39 +1,55 @@
-// Checks the sidebar (Sidebar.tsx, sideLists.ts, App.tsx): it never scrolls sideways; statuses and
-// devices toggle, several at once, and Clear unpicks them; the view saves under a name and comes back
-// when picked; ⌃⌘S folds the sidebar to a rail whose filter button counts the filters on and
-// opens it again, and ⌃⇧⌘S folds and opens it too; and a saved view's menu deletes it.
+// Checks the sidebar and what narrows a view (Sidebar.tsx, ViewFilters.tsx, ListBar.tsx `ViewMenu`,
+// sideLists.ts, App.tsx): the sidebar never scrolls sideways and holds no filters; in the View
+// menu statuses and devices toggle, several at once, and Clear unpicks them; the view saves under
+// a name there and comes back when picked; what's on shows as chips beside View; ⌃⌘S folds the
+// sidebar to a rail of the views with no filter button, and ⌃⇧⌘S folds and opens it too; and a
+// saved view's menu deletes it.
 // @fixture-run: PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/sidebar-check.js
 (function () {
-  var nav = function (label) {
+  var inSide = function (label) {
     return Array.prototype.filter.call(document.querySelectorAll('.ca-side .ca-nav'), function (b) { var l = b.querySelector('.ca-nav-label'); return l && l.textContent === label; })[0];
   };
-  var chip = function (label) {
-    return Array.prototype.filter.call(document.querySelectorAll('.ca-side-chip'), function (b) { return b.textContent.indexOf(label) === 0; })[0];
+  var menu = function () { return document.querySelector('.ca-viewmenu-pop'); };
+  var saved = function (label) {
+    return Array.prototype.filter.call(document.querySelectorAll('.ca-viewfilters .ca-nav'), function (b) { var l = b.querySelector('.ca-nav-label'); return l && l.textContent === label; })[0];
   };
-  var saved = function () { return JSON.parse(localStorage.getItem('codealong.savedViews') || '[]'); };
-  var ageOn = function () { var on = document.querySelector('.ca-side-ages button.is-on'); return on && on.textContent !== 'All'; };
-  var expected;
-  var devRows = function () { return Array.prototype.slice.call(document.querySelectorAll('.ca-side button.ca-side-devrow')); };
+  var chip = function (label) {
+    return Array.prototype.filter.call(document.querySelectorAll('.ca-viewfilters .ca-side-chip'), function (b) { return b.textContent.indexOf(label) === 0; })[0];
+  };
+  var stored = function () { return JSON.parse(localStorage.getItem('codealong.savedViews') || '[]'); };
+  var devRows = function () { return Array.prototype.slice.call(document.querySelectorAll('.ca-viewfilters button.ca-viewfilters-devrow')); };
   var clear = function (label) {
-    var head = Array.prototype.filter.call(document.querySelectorAll('.ca-side-label--row'), function (h) { return h.firstChild.textContent === label; })[0];
-    return head && head.querySelector('.ca-side-clear');
+    var head = Array.prototype.filter.call(document.querySelectorAll('.ca-viewfilters-head.is-row'), function (h) { return h.firstChild.textContent === label; })[0];
+    return head && head.querySelector('.ca-viewfilters-clear');
+  };
+  var onTheStrip = function (label) {
+    return Array.prototype.some.call(document.querySelectorAll('.ca-listfilters .ca-listfilter'), function (c) { return c.textContent.indexOf(label) >= 0; });
+  };
+  var openMenu = function () {
+    if (!menu()) document.querySelector('.ca-viewmenu-btn').click();
+    return until(function () { return chip('Your turn'); }, 3000, 'the View menu’s filters');
   };
 
   say('sidebar check: waiting for the sidebar');
-  until(function () { return nav('Sessions') && chip('Your turn'); }, 20000)
+  until(function () { return inSide('Sessions') && document.querySelector('.ca-viewmenu-btn'); }, 20000)
     .then(function () {
       var box = document.querySelector('.ca-side-scroll');
       check('the sidebar never scrolls sideways', box.scrollWidth <= box.clientWidth && getComputedStyle(box).overflowX === 'hidden', box.scrollWidth + ' in ' + box.clientWidth);
       var side = document.querySelector('.ca-side').getBoundingClientRect();
       var body = document.querySelector('.ca-win-body').getBoundingClientRect();
       check('and reaches the bottom of the window', Math.abs(side.bottom - body.bottom) < 1 && Math.abs(side.top - body.top) < 1, side.top + ' to ' + side.bottom + ' in ' + body.top + ' to ' + body.bottom);
-      check('with no All devices row', !nav('All devices'));
+      check('it holds no filters: no statuses, devices, ages or saved views', !document.querySelector('.ca-side .ca-side-chip, .ca-side .ca-viewfilters, .ca-side-scroll .ca-segctl'));
+      return openMenu();
+    })
+    .then(function () {
+      check('the View menu has them, under its settings', !!menu().querySelector('.ca-viewmenu-filters.is-under .ca-viewfilters'));
       chip('Your turn').click();
       chip('Needs you').click();
       return wait(50);
     })
     .then(function () {
-      check('two statuses pick together', chip('Your turn').getAttribute('aria-pressed') === 'true' && chip('Needs you').getAttribute('aria-pressed') === 'true');
+      check('two statuses pick together, and the menu stays up', !!menu() && chip('Your turn').getAttribute('aria-pressed') === 'true' && chip('Needs you').getAttribute('aria-pressed') === 'true');
+      check('each shows as a chip beside View', onTheStrip('Your turn') && onTheStrip('Needs you'));
       clear('Status').click();
       return wait(50);
     })
@@ -61,11 +77,11 @@
     })
     .then(function () {
       check('a status chip narrows the view', chip('Your turn').getAttribute('aria-pressed') === 'true');
-      document.querySelector('.ca-side-save').click();
+      document.querySelector('.ca-viewfilters-save').click();
       return wait(50);
     })
     .then(function () {
-      var input = document.querySelector('.ca-side-name');
+      var input = document.querySelector('.ca-viewfilters-name');
       check('saving offers a name for the view', !!input && input.value.indexOf('Your turn') >= 0, input && input.value);
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'My turns');
       input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -73,36 +89,33 @@
       return wait(50);
     })
     .then(function () {
-      var v = nav('My turns');
+      var v = saved('My turns');
       check('the saved view is listed, as the one showing', !!v && v.classList.contains('is-active'));
-      check('and stored', saved().length === 1 && saved()[0].filter.join() === 'unread' && saved()[0].view === 'sessions', JSON.stringify(saved()));
-      check('Save this view goes while a saved view shows', !document.querySelector('.ca-side-save'));
+      check('and stored', stored().length === 1 && stored()[0].filter.join() === 'unread' && stored()[0].view === 'sessions', JSON.stringify(stored()));
+      check('Save this view goes while a saved view shows', !document.querySelector('.ca-viewfilters-save'));
       chip('Your turn').click();
       return wait(50);
     })
     .then(function () {
-      check('changing a filter leaves the saved view', !nav('My turns').classList.contains('is-active') && !!document.querySelector('.ca-side-save'));
-      nav('My turns').click();
+      check('changing a filter leaves the saved view', !saved('My turns').classList.contains('is-active') && !!document.querySelector('.ca-viewfilters-save'));
+      saved('My turns').click();
       return wait(50);
     })
     .then(function () {
       check('picking it brings its filter back', chip('Your turn').getAttribute('aria-pressed') === 'true');
-      expected = 1 + (ageOn() ? 1 : 0);
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', code: 'KeyS', metaKey: true, ctrlKey: true, bubbles: true }));
       return wait(50);
     })
     .then(function () {
       check('⌃⌘S folds the sidebar to a rail', !!document.querySelector('.ca-rail') && !document.querySelector('.ca-side'));
       check('and it stays folded', localStorage.getItem('codealong.sidebarCollapsed') === '1');
-      var f = document.querySelector('.ca-rail-btn[aria-label^="Filtered"]');
-      var badge = f && f.querySelector('.ca-rail-badge');
-      check('the rail counts the filters on', !!badge && badge.textContent === String(expected), (badge && badge.textContent) + ' of ' + expected);
-      check('and names them', !!f && f.getAttribute('aria-label').indexOf('Your turn') >= 0, f && f.getAttribute('aria-label'));
-      f.click();
+      check('the rail has no filter or device buttons', !document.querySelector('.ca-rail-btn[aria-label^="Filter"], .ca-rail-btn[aria-label*="this machine"]'));
+      check('and the filter on still shows beside View', onTheStrip('Your turn'));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', code: 'KeyS', metaKey: true, ctrlKey: true, bubbles: true }));
       return wait(50);
     })
     .then(function () {
-      check('its filter button opens the sidebar', !!document.querySelector('.ca-side') && localStorage.getItem('codealong.sidebarCollapsed') === '0');
+      check('⌃⌘S opens it again', !!document.querySelector('.ca-side') && localStorage.getItem('codealong.sidebarCollapsed') === '0');
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'S', code: 'KeyS', metaKey: true, ctrlKey: true, shiftKey: true, bubbles: true }));
       return wait(50);
     })
@@ -113,21 +126,10 @@
     })
     .then(function () {
       check('and opens it again', !!document.querySelector('.ca-side'));
-      chip('Your turn').click();
-      return wait(50);
+      return openMenu();
     })
     .then(function () {
-      if (ageOn()) Array.prototype.filter.call(document.querySelectorAll('.ca-side-ages button'), function (b) { return b.textContent === 'All'; })[0].click();
-      document.querySelector('.ca-sidetoggle').click();
-      return wait(50);
-    })
-    .then(function () {
-      check('with nothing narrowing the view, no badge', !document.querySelector('.ca-rail-btn[aria-label^="Filters"] .ca-rail-badge'));
-      document.querySelector('.ca-sidetoggle').click();
-      return wait(50);
-    })
-    .then(function () {
-      rightClick(nav('My turns'));
+      rightClick(saved('My turns'));
       return wait(100);
     })
     .then(function () {
@@ -137,7 +139,7 @@
       return wait(50);
     })
     .then(function () {
-      check('and it’s gone', !nav('My turns') && saved().length === 0, JSON.stringify(saved()));
+      check('and it’s gone', !saved('My turns') && stored().length === 0, JSON.stringify(stored()));
     })
     .catch(function (e) { check('ran', false, String(e)); })
     .then(done);

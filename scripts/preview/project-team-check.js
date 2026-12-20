@@ -35,7 +35,9 @@
   q('.ca-team-detail [aria-label="Close panel"]').click();
   await waitFor('.ca-team-context:not([hidden])');
   check('replying beside a channel preserves both drafts', q('.ca-team-main textarea').value === 'Keep this' && q('.ca-team-detail textarea').value === 'Local comment');
-  button('Threads').click();
+  // Threads is a tab on Team's own page, which the Team row goes to while a conversation shows.
+  button('Team').click();
+  (await waitFor(function () { return q('.ca-team-tabs') && button('Threads'); })).click();
   await waitFor('.ca-team-result');
   q('.ca-team-result').click();
   await waitFor('.ca-team-detail textarea');
@@ -112,7 +114,8 @@
   await waitFor(function () { return !q('.ca-team-messages').textContent.includes('lunch'); });
   check('restores only the channel draft without a DM reply', q('.ca-team textarea').value === 'Keep this' && !q('.ca-team-compose [aria-label="Cancel reply"]'));
   q('#ca-team-msg-question [aria-label="Save in Inbox"]').click();
-  button('Inbox').click();
+  button('Team').click();
+  (await waitFor(function () { return q('.ca-team-tabs') && button('Inbox'); })).click();
   await waitFor(function () { return button('Saved'); });
   button('Saved').click();
   await waitFor(function () { return all('.ca-team-result').length === 1; });

@@ -1,10 +1,11 @@
-// Checks how PRs, Todo and Sessions are sorted and narrowed (PrsView.tsx, TodoView.tsx, Sidebar.tsx,
-// boardLists.ts `Facets`): Sort, behind View over PRs and Todo, lists them under the days they were opened or
-// added, each row's age saying so, remembers it, and leaves Todo's order alone; every PR row has
-// its repo's chip, on one line and leading the second on two, whose double-click shows only that
-// repo's PRs and picks it in the sidebar, and again shows them all; the sidebar's Repos, Labels,
-// Authors (you first) and Agents narrow PRs, Todo and Sessions (archived ones too), each pick with
-// its count, Clear undoes them, the folded rail names them, and a saved view keeps them.
+// Checks how PRs, Todo and Sessions are sorted and narrowed (PrsView.tsx, TodoView.tsx,
+// ViewFilters.tsx, boardLists.ts `Facets`): Sort, behind View over PRs and Todo, lists them under the
+// days they were opened or added, each row's age saying so, remembers it, and leaves Todo's order
+// alone; every PR row has its repo's chip, on one line and leading the second on two, whose
+// double-click shows only that repo's PRs and picks it in the View menu, and again shows them all;
+// the View menu's Repos, Labels, Authors (you first) and Agents narrow PRs, Todo and Sessions
+// (archived ones too), each pick with its count, Clear undoes them, the strip names them with the
+// sidebar folded, and a saved view keeps them.
 // @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/list-facets-check.js
 (function () {
   localStorage.removeItem('codealong.prSort');
@@ -18,16 +19,19 @@
   var heads = function () { return all('.ca-board-list .ca-bay').map(function (h) { return q('span', h).textContent; }); };
   var DAYS = ['Pinned', 'Today', 'Yesterday', 'Last 7 days', 'Older', 'Merged & closed', 'Done', 'Archived'];
   var byDay = function () { var h = heads(); return h.length > 0 && h.every(function (x) { return DAYS.indexOf(x) >= 0; }); };
-  // A facet's chips in the sidebar, under its heading.
+  // A facet's chips in the View menu (prelude.js `viewFilters`), under its heading: none while the
+  // menu isn't up, which `filters()` waits for.
+  var head = function (label) { return all('.ca-viewfilters-head.is-row').filter(function (h) { return h.firstChild.textContent === label; })[0]; };
   var chips = function (label) {
-    var head = all('.ca-side-label--row').filter(function (h) { return h.firstChild.textContent === label; })[0];
-    var box = head && head.nextElementSibling;
+    var h = head(label);
+    var box = h && h.nextElementSibling;
     return box ? all('.ca-side-chip', box) : [];
   };
   var clear = function (label) {
-    var head = all('.ca-side-label--row').filter(function (h) { return h.firstChild.textContent === label; })[0];
-    return head && q('.ca-side-clear', head);
+    var h = head(label);
+    return h && q('.ca-viewfilters-clear', h);
   };
+  var filters = function () { return until(viewFilters, 3000, 'the View menu’s filters'); };
   var picked = function (label) { return chips(label).filter(function (c) { return c.classList.contains('is-on'); }); };
   var countOf = function (chip) { return Number((q('.ca-side-chip-count', chip) || {}).textContent); };
   // A repo chip's slug: its tooltip leads with it.
@@ -59,28 +63,32 @@
       tool('One line').click();
       await until(function () { return all('.ca-prrow').every(function (r) { return r.classList.contains('is-slim'); }); }, 3000, 'one line');
 
+      await filters();
       var repos = chips('Repos');
-      check('the sidebar lists the repos, each with its count', repos.length > 0 && repos.every(function (c) { return countOf(c) >= 0; }), repos.map(function (c) { return c.textContent; }).join(', '));
+      check('the View menu lists the repos, each with its count', repos.length > 0 && repos.every(function (c) { return countOf(c) >= 0; }), repos.map(function (c) { return c.textContent; }).join(', '));
       var total = all('.ca-prrow').length;
       var first = q('.ca-prrow .ca-repochip');
       var slug = slugOf(first);
       fire(first, 'dblclick');
       await until(function () { return rowSlugs().every(function (s) { return s === slug; }); }, 3000, 'only its repo’s PRs');
-      check('a double-click on a repo’s chip shows only its PRs, picked in the sidebar', picked('Repos').length === 1 && picked('Repos')[0].title === slug, picked('Repos').map(function (c) { return c.title; }).join(', '));
+      await filters();
+      check('a double-click on a repo’s chip shows only its PRs, picked in the View menu', picked('Repos').length === 1 && picked('Repos')[0].title === slug, picked('Repos').map(function (c) { return c.title; }).join(', '));
       fire(q('.ca-prrow .ca-repochip'), 'dblclick');
       await until(function () { return all('.ca-prrow').length === total; }, 3000, 'every PR again');
+      await filters();
       check('and another shows them all again', picked('Repos').length === 0);
       if (repos.length > 1) {
         var other = chips('Repos')[1];
         other.click();
-        await until(function () { return rowSlugs().every(function (s) { return s === other.title; }); }, 3000, 'the repo picked in the sidebar');
-        check('a repo picked in the sidebar narrows the list to it', all('.ca-prrow').length > 0);
+        await until(function () { return rowSlugs().every(function (s) { return s === other.title; }); }, 3000, 'the repo picked in the View menu');
+        check('a repo picked in the View menu narrows the list to it', all('.ca-prrow').length > 0);
         check('its Clear unpicks it', !!clear('Repos'));
         clear('Repos').click();
         await until(function () { return all('.ca-prrow').length === total; }, 3000, 'every PR after Clear');
       } else {
-        note('one repo only: the sidebar’s pick not tried');
+        note('one repo only: the View menu’s pick not tried');
       }
+      await filters();
       var labels = chips('Labels');
       if (labels.length > 0) {
         var label = q('span', labels[0]).textContent;
@@ -92,13 +100,14 @@
       } else {
         note('no PR has a label: Labels not tried');
       }
+      await filters();
       var authors = chips('Authors');
       if (authors.length > 0) {
         var board = await window.__TAURI_INTERNALS__.invoke('get_board');
         var authorOf = {};
         board.prs.forEach(function (p) { authorOf['row-pr:' + p.key] = p.author; });
         var names = authors.map(function (c) { return q('span', c).textContent; });
-        check('the sidebar lists who opened them, you first where you did', names.indexOf('you') <= 0, names.join(', '));
+        check('the View menu lists who opened them, you first where you did', names.indexOf('you') <= 0, names.join(', '));
         // Its login, from its tooltip: "PRs ana opened", or "PRs you opened, as ana".
         var login = authors[0].title.replace(/^PRs you opened, as /, '').replace(/^PRs (.+) opened$/, '$1');
         authors[0].click();
@@ -121,8 +130,9 @@
       check('each row’s age says when it was added', all('.ca-todorow .ca-seg-age').every(function (a) { return /^Added /.test(a.title); }));
       tool('Status').click();
       await until(function () { return localStorage.getItem('codealong.todoSort') === 'status'; }, 3000);
+      await filters();
       var todoLabels = chips('Labels');
-      check('the sidebar lists the todos’ labels', todoLabels.length > 0, todoLabels.map(function (c) { return c.textContent; }).join(', '));
+      check('the View menu lists the todos’ labels', todoLabels.length > 0, todoLabels.map(function (c) { return c.textContent; }).join(', '));
       var allTodos = all('.ca-todorow').length;
       var name = q('span', todoLabels[todoLabels.length - 1]).textContent;
       todoLabels[todoLabels.length - 1].click();
@@ -139,9 +149,9 @@
       clear('Labels').click();
       await until(function () { return all('.ca-todorow').length === allTodos; }, 3000, 'every todo after Clear');
 
-      // Sessions: narrowed by agent, named on the rail, kept by a saved view.
+      // Sessions: narrowed by agent, named on the strip with the sidebar folded, kept by a saved view.
       nav('Sessions').click();
-      await until(function () { return all('.ca-sessionlist .ca-lane.is-agent').length > 0 && chips('Agents').length > 0; }, 5000, 'the sessions and their agents');
+      await until(function () { return all('.ca-sessionlist .ca-lane.is-agent').length > 0 && viewFilters() && chips('Agents').length > 0; }, 5000, 'the sessions and their agents');
       var agents = chips('Agents');
       var account = q('span', agents[agents.length - 1]).textContent;
       var sessions = all('.ca-sessionlist .ca-lane.is-agent').length;
@@ -150,17 +160,18 @@
       await until(function () { var r = all('.ca-sessionlist .ca-lane.is-agent'); return r.length > 0 && r.length <= sessions && r.every(function (x) { return / · /.test(q('.ca-seg-glyph', x).title) && q('.ca-seg-glyph', x).title.split(' · ').pop() === account; }); }, 3000, 'the sessions on the agent picked');
       check('an agent picked narrows Sessions to its sessions', true, account);
       q('.ca-sidetoggle').click();
-      var rail = await until(function () { return q('.ca-rail-btn[aria-label^="Filtered"]'); }, 3000, 'the folded rail’s filter button');
-      check('the folded rail names it', rail.getAttribute('aria-label').indexOf(account) >= 0 && q('.ca-rail-badge', rail).textContent === '1', rail.getAttribute('aria-label'));
-      rail.click();
-      await until(function () { return q('.ca-side-save'); }, 3000, 'the sidebar again');
-      q('.ca-side-save').click();
-      var field = await until(function () { return q('.ca-side-name'); }, 3000, 'the saved view’s name');
+      await until(function () { return q('.ca-rail'); }, 3000, 'the folded rail');
+      check('with the sidebar folded, the strip names it', all('.ca-listfilters .ca-listfilter').some(function (c) { return c.textContent.indexOf(account) >= 0; }));
+      q('.ca-sidetoggle').click();
+      await filters();
+      q('.ca-viewfilters-save').click();
+      var field = await until(function () { return q('.ca-viewfilters-name'); }, 3000, 'the saved view’s name');
       type(field, 'Agent check');
       key(field, { key: 'Enter' });
       await until(function () { return (localStorage.getItem('codealong.savedViews') || '').indexOf('Agent check') >= 0; }, 3000, 'the saved view');
       var view = JSON.parse(localStorage.getItem('codealong.savedViews')).filter(function (v) { return v.name === 'Agent check'; })[0];
       check('a saved view keeps the agent picked', !!view && view.facets && view.facets.agents && view.facets.agents[0] === account, JSON.stringify(view && view.facets));
+      await filters();
       clear('Agents').click();
       await until(function () { return all('.ca-sessionlist .ca-lane.is-agent').length === sessions; }, 3000, 'every session after Clear');
       check('Clear shows every session again', true);
@@ -173,7 +184,8 @@
         var accountOf = function (x) { return q('.ca-seg-glyph', x).title.split(' · ').pop(); };
         var archivedAll = all('.ca-archived .ca-lane.is-agent').map(accountOf);
         // Every agent offered, past "more" too; one with only archived sessions isn't.
-        var more = all('.ca-side-more').filter(function (b) { return / more$/.test(b.textContent); })[0];
+        await filters();
+        var more = all('.ca-viewfilters-more').filter(function (b) { return / more$/.test(b.textContent); })[0];
         if (more) more.click();
         var offered = chips('Agents').filter(function (c) { return archivedAll.indexOf(q('span', c).textContent) >= 0; });
         if (offered.length > 0) {

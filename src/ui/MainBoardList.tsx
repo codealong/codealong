@@ -54,6 +54,7 @@ import { startingMenu } from './StartingPanel';
 import { Reading } from './Tip';
 import type { useToasts } from './Toasts';
 import { TODO_GROUPS, TODO_ROWS, TODO_SORTS, TodoComposer, TodoView } from './TodoView';
+import { ViewFilters, type ViewFiltersProps } from './ViewFilters';
 
 type Row = BoardRow | PrRowItem | TodoItem;
 
@@ -96,6 +97,8 @@ export interface MainBoardListProps {
   facets: Facets;
   setFacets: Dispatch<SetStateAction<Facets>>;
   filterChips: ReactNode;
+  /** What narrows the view, for its View menu (ViewFilters.tsx). */
+  viewFilters: ViewFiltersProps;
   selected: Row | null;
   setSelectedKey: Dispatch<SetStateAction<string | null>>;
   pressRow: (key: string, how: SelectHow) => void;
@@ -179,6 +182,7 @@ export function MainBoardList(p: MainBoardListProps) {
     facets,
     setFacets,
     filterChips,
+    viewFilters,
     selected,
     setSelectedKey,
     pressRow,
@@ -375,7 +379,12 @@ export function MainBoardList(p: MainBoardListProps) {
           {(view === 'kanban' || view === 'canvas') && shownBoard && (
             <BoardBar board={shownBoard} project={shownBoard.project !== current ? shownBoard.project : null} layout={boardBarLayout} labels={todoStore.labels} onLayout={pickBoardLayout} onMenu={() => boardMenu()} onEdit={() => setBoardEdit({ board: shownBoard })} />
           )}
-          {(view === 'kanban' || view === 'canvas') && shownBoard && filterChips}
+          {(view === 'kanban' || view === 'canvas') && shownBoard && (
+            <ListTools label="What the board shows">
+              <ViewMenu label="What the board shows" settings={[]} filters={<ViewFilters {...viewFilters} />} />
+              {filterChips}
+            </ListTools>
+          )}
           {view === 'sessions' && (
             <SessionsBar
               sort={sessionSort}
@@ -388,6 +397,7 @@ export function MainBoardList(p: MainBoardListProps) {
               lines={sessionLines}
               onLines={setSessionLines}
               filters={filterChips}
+              panel={<ViewFilters {...viewFilters} />}
             />
           )}
           {view === 'prs' && <>
@@ -395,6 +405,7 @@ export function MainBoardList(p: MainBoardListProps) {
               <ViewMenu
                 label="How PRs are listed"
                 settings={[viewSetting('Sort', PR_SORTS, prSort, 'status', setPrSort, byWords), viewSetting('Group', PR_GROUPS, prGroup, 'none', setPrGroup, byWords), rowsSetting(PR_ROWS, prLines, setPrLines)]}
+                filters={<ViewFilters {...viewFilters} />}
               />
               {filterChips}
             </ListTools>
@@ -404,6 +415,7 @@ export function MainBoardList(p: MainBoardListProps) {
               <ViewMenu
                 label="How Todo is listed"
                 settings={[viewSetting('Sort', TODO_SORTS, todoSort, 'status', setTodoSort, byWords), viewSetting('Group', TODO_GROUPS, todoGroup, 'none', setTodoGroup, byWords), rowsSetting(TODO_ROWS, todoLines, setTodoLines)]}
+                filters={<ViewFilters {...viewFilters} />}
               />
               {filterChips}
             </ListTools>

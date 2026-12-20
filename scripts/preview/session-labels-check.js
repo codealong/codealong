@@ -1,6 +1,6 @@
 // Checks the labels you put on sessions (state.rs `labels`, board.rs `apply_labels`, ahead.ts
 // `labelAhead`): a session's row shows its labels as chips, and a double-click on one shows only
-// the sessions with it, as the sidebar's Labels does, counting each; its header shows them too,
+// the sessions with it, as the View menu's Labels does, counting each; its header shows them too,
 // each with a ✕ that takes it off, and a chip whose picker puts one on or makes a new one; and its
 // menu has Labels ›, each checked while it wears it. Each change asks the engine by name and shows
 // at once.
@@ -50,7 +50,9 @@
   var head = function () { return q('.ca-sessinsp-head'); };
   var title = function () { var t = q('.ca-sessinsp-title'); return t ? t.textContent : null; };
   var asked = function () { return calls('label_sessions').map(function (c) { return c[1]; }); };
-  var sideChip = function (name) { return all('.ca-side-chips button').filter(function (b) { return b.textContent.indexOf(name) === 0; })[0]; };
+  // A label's chip in the View menu (prelude.js `viewFilters`), which opens as it's asked for.
+  var sideChip = function (name) { var box = viewFilters(); return box ? all('.ca-viewfilters-chips button', box).filter(function (b) { return b.textContent.indexOf(name) === 0; })[0] : null; };
+  var filtersUp = function () { return until(function () { return sideChip('Bug'); }, 3000, 'the View menu’s Labels'); };
   var show = function (i) {
     row(i).dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     return until(function () { return title() === plan[i].title; }, 3000, 'its panel').then(function () { return wait(50); });
@@ -63,16 +65,22 @@
     .then(function () {
       check('a row shows its labels, in the order they were put on', chipsIn(row(0)).join(',') === 'Bug,Release', chipsIn(row(0)).join(','));
       check('one without labels shows none', chipsIn(row(2)).length === 0, chipsIn(row(2)).join(','));
+      return filtersUp();
+    })
+    .then(function () {
       var b = sideChip('Bug');
       var r = sideChip('Release');
-      check('the sidebar’s Labels counts the sessions with each', !!b && /Bug\s*2$/.test(b.textContent) && !!r && /Release\s*1$/.test(r.textContent), (b ? b.textContent : '-') + ' / ' + (r ? r.textContent : '-'));
+      check('the View menu’s Labels counts the sessions with each', !!b && /Bug\s*2$/.test(b.textContent) && !!r && /Release\s*1$/.test(r.textContent), (b ? b.textContent : '-') + ' / ' + (r ? r.textContent : '-'));
       twice(row(0).querySelectorAll('.ca-labelchip')[1]);
       return until(function () { return !row(1); }, 3000, 'Release to narrow the list');
     })
     .then(function () {
       check('a double-click on a row’s label shows only the sessions with it', !!row(0) && !row(1) && !row(2));
+      return filtersUp();
+    })
+    .then(function () {
       var r = sideChip('Release');
-      check('and picks it in the sidebar', !!r && r.getAttribute('aria-pressed') === 'true', r ? r.outerHTML.slice(0, 120) : '');
+      check('and picks it in the View menu', !!r && r.getAttribute('aria-pressed') === 'true', r ? r.outerHTML.slice(0, 120) : '');
       twice(row(0).querySelectorAll('.ca-labelchip')[1]);
       return until(function () { return row(1) && row(2); }, 3000, 'a second double-click to show them all again');
     })

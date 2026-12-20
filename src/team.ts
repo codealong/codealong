@@ -276,11 +276,11 @@ export function groupOpen(folds: ReadonlyMap<string, boolean>, room: string, fir
   return folds.get(room) ?? (first || active);
 }
 
-/** Whether the sidebar lights a row under Team: a list's while no room is open, else the open
- *  room's channel or direct message, while its group is open to show it (`shown`). While one is
- *  lit the Team row isn't, as the Board row isn't while one of its boards shows. */
+/** Whether the sidebar lights a row under Team: the open room's channel or direct message, while
+ *  its group is open to show it (`shown`); none while Team shows Inbox or Threads, its tabs. While
+ *  one is lit the Team row isn't, as the Board row isn't while one of its boards shows. */
 export function teamRowLit(room: {view: TeamView; place: {to: Destination}} | undefined, shown = true) {
-  if (!room) return true;
+  if (!room) return false;
   if (!shown) return false;
   const {channels, direct} = sideChats(room.view);
   const key = topicKey(room.place.to);

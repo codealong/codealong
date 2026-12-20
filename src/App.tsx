@@ -51,7 +51,6 @@ import { StatusBar } from './ui/StatusBar';
 import { Notices } from './ui/Notices';
 import { noticeId } from './notices';
 import { analyticsTitle, Sidebar } from './ui/Sidebar';
-import { newSavedId } from './savedViews';
 import { useNow } from './ui/useNow';
 import { errorText, WindowReport } from './report';
 import { useBoardHistory } from './useBoardHistory';
@@ -67,7 +66,7 @@ import { HISTORY_KEY, keptSelection, useKeepSelection, useMainPrefs, WINDOW_PROJ
 import type { MovingSession } from './mainCan';
 import { panelKindOf, panelMaxed, selectedRow, shownSessionOf } from './mainSelection';
 import { viewGroupActs, type GroupsHas } from './mainGroups';
-import { AGES, saidView, type Age, type View } from './mainViews';
+import { AGES, saidView, type View } from './mainViews';
 import { useListFind } from './useListFind';
 import { useListPicks } from './useListPicks';
 import type { SelectHow } from './picks';
@@ -121,7 +120,7 @@ export function App() {
   const { board, deviceLanes } = useLinkedSessions(localBoard, devices, ahead);
   useObserve(engineBoard, devices);
   const prefs = useMainPrefs(board ? (board.experimental ?? {}) : null, (picked) => currentProject(picked, projectsOf(board?.projects ?? [], deviceLanes), loading));
-  const { view, views, setView, age, setAge, lastLayout, canvasMode, setCanvasMode, boardsOn } = prefs;
+  const { view, views, setView, age, lastLayout, canvasMode, setCanvasMode, boardsOn } = prefs;
 
   const [bayFilter, setBayFilter] = useState<readonly Filter[]>([]);
   // Sidebar facets (`boardLists.ts` `facetsIn`): agents/labels in Sessions, repos/labels/authors in PRs,
@@ -846,6 +845,8 @@ export function App() {
     savedViews,
     keepSaved,
     setToast,
+    now,
+    loading,
   });
   const filterChips = <FilterChips filters={sidebar.listFilters} onClearAll={sidebar.clearListFilters} />;
 
@@ -920,7 +921,6 @@ export function App() {
       >
         <Sidebar
           collapsed={prefs.sideCollapsed}
-          onExpand={prefs.toggleSidebar}
           now={now}
           views={sidebar.sideViews}
           view={view === 'kanban' || view === 'canvas' ? 'board' : view}
@@ -931,30 +931,7 @@ export function App() {
           onBoardMenu={(id) => boardEdits.boardMenu(id === null ? null : (boards.boards.find((b) => b.id === id) ?? null))}
           onNewBoard={() => boardEdits.setBoardEdit({ board: null })}
           dashboards={board?.experimental?.dashboards ? dashView.side : null}
-          devices={devices}
-          deviceFilter={deviceFilter}
-          onDevice={sidebar.toggleDevice}
-          onClearDevices={() => setDeviceFilter([])}
-          deviceNeeds={lists.deviceNeeds}
-          deviceWorking={lists.deviceWorking}
-          ages={AGES}
-          age={age}
-          ageApplies={sidebar.ageApplies}
-          onAge={(id) => setAge(id as Age)}
-          statuses={sidebar.sideStatuses}
-          filter={bayFilter}
-          onFilter={sidebar.toggleBay}
-          onClearFilters={() => setBayFilter([])}
-          facets={sidebar.sideFacets}
-          onFacet={sidebar.toggleFacet}
-          onClearFacet={(id) => setFacets((f) => ({ ...f, [id]: [] }))}
-          saved={savedViews}
-          savedOn={sidebar.savedOn}
-          onApplySaved={sidebar.applySaved}
-          onSavedMenu={sidebar.savedMenu}
-          suggestion={sidebar.viewSuggestion}
-          onSave={(name) => keepSaved([...savedViews, { id: newSavedId(), name, ...sidebar.viewNow }])}
-          filters={sidebar.sideFilters}
+          needs={sidebar.sideStatuses.find((x) => x.id === 'needs')?.count ?? 0}
           onSettings={() => openSettings()}
           onAnalytics={() => setUsageOf({ account: null })}
           onGitHub={openRepo}
@@ -1008,6 +985,7 @@ export function App() {
           facets={facets}
           setFacets={setFacets}
           filterChips={filterChips}
+          viewFilters={sidebar.viewFilters}
           selected={selected}
           setSelectedKey={setSelectedKey}
           pressRow={pressRow}

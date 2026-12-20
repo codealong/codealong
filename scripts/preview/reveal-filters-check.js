@@ -1,6 +1,6 @@
 // Checks Open in main window on a session the main window's filters leave out (App.tsx `reveal`), as
 // the quick panel asks for one it found: in another project than the window shows, it goes to
-// that project; on a machine the sidebar's devices leave out, this Mac's or another's, they're
+// that project; on a machine the devices in the View menu leave out, this Mac's or another's, they're
 // cleared, rather than nothing happening.
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/reveal-filters-check.js
 (function () {
@@ -26,7 +26,9 @@
 
   var row = function (x) { return document.getElementById('row-' + x.lane + '::' + x.key); };
   var shown = function (x) { var r = row(x); return !!r && r.getAttribute('aria-selected') === 'true'; };
-  var devRows = function () { return Array.prototype.slice.call(document.querySelectorAll('.ca-side button.ca-side-devrow')); };
+  // The devices in the View menu (prelude.js `viewFilters`), which opens as they're asked for.
+  var devRows = function () { var box = viewFilters(); return box ? all('button.ca-viewfilters-devrow', box) : []; };
+  var rowsUp = function () { return until(function () { return devRows().length >= 2; }, 3000, 'the View menu’s devices'); };
   var pressed = function () { return devRows().filter(function (r) { return r.getAttribute('aria-pressed') === 'true'; }).length; };
   var reveal = function (x) {
     window.__emit('reveal', { kind: 'session', laneId: x.lane, key: x.key });
@@ -53,8 +55,10 @@
       var p = localStorage.getItem('codealong.project');
       check('in its project', p === b.project || p === JSON.stringify(b.project), p);
       // Mac mini alone: this Mac's sessions aren't listed.
-      devRows()[1].click();
-      return until(function () { return pressed() === 1 && !row(a); }, 3000).catch(function () {});
+      return rowsUp().then(function () {
+        devRows()[1].click();
+        return until(function () { return pressed() === 1 && !row(a); }, 3000).catch(function () {});
+      });
     })
     .then(function () {
       check('the machine filter leaves this Mac’s session out', pressed() === 1 && !row(a), pressed() + ' picked');
@@ -62,6 +66,9 @@
     })
     .then(function () {
       check('a session on this Mac shows under a filter that left it out', shown(a), row(a) ? row(a).outerHTML.slice(0, 160) : 'no row');
+      return rowsUp();
+    })
+    .then(function () {
       check('with the machine filter cleared', pressed() === 0, pressed() + ' picked');
       if (!c) {
         check('a session on another machine', false, 'no linked machine’s sessions');
@@ -74,6 +81,9 @@
         .then(function () { return reveal(c); })
         .then(function () {
           check('a session on another machine shows under a filter that left it out', shown(c), row(c) ? row(c).outerHTML.slice(0, 160) : 'no row');
+          return rowsUp();
+        })
+        .then(function () {
           check('with the machine filter cleared too', pressed() === 0, pressed() + ' picked');
         });
     })

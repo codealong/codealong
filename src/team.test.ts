@@ -83,7 +83,8 @@ describe('one team in a project', () => {
   });
   it('lights one sidebar row at a time: one under Team while it lists what shows, else the Team row', () => {
     const v = view();
-    expect(teamRowLit(undefined)).toBe(true);
+    // Inbox and Threads are Team's tabs, not rows: with neither open, Team's own row is lit.
+    expect(teamRowLit(undefined)).toBe(false);
     expect(teamRowLit({view: v, place: {to: {kind: 'channel', name: 'general'}}})).toBe(true);
     expect(teamRowLit({view: v, place: {to: {kind: 'direct', to: 'c'}}})).toBe(true);
     expect(teamRowLit({view: v, place: {to: {kind: 'channel', name: 'gone'}}})).toBe(false);

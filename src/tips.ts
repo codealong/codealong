@@ -151,8 +151,8 @@ export const TIPS: readonly Tip[] = [
   { id: 'projects', places: BOARD, says: says`${key('Cmd+P')} switches project, ${key('Alt+Cmd+1')} to ${key('Alt+Cmd+9')} go straight to one, and ${key('Alt+Cmd+0')} shows them all.` },
   { id: 'team', places: BOARD, says: says`Team, in the sidebar, shares a project with teammates: each other's sessions, a todo list and channels. Start a team there, or join with a code.` },
   { id: 'new-window', places: BOARD, says: says`${key('Shift+Cmd+N')} opens another window on the project, with a view of its own.` },
-  { id: 'saved-views', places: BOARD, says: says`Narrow a view with the sidebar's filters, then save it under a name to come back to.` },
-  { id: 'sidebar', places: BOARD, says: says`${key('Ctrl+Cmd+S')} opens the sidebar for its filters and saved views, and folds it back to a rail of the views.` },
+  { id: 'saved-views', places: BOARD, says: says`Narrow a view with the filters in its View menu, then save it there under a name to come back to.` },
+  { id: 'sidebar', places: BOARD, says: says`${key('Ctrl+Cmd+S')} opens the sidebar for Team's channels and people, and folds it back to a rail of the views and your teammates' faces.` },
   { id: 'labels', places: BOARD, says: says`Labels, in a session's right-click menu, puts on it the labels todos wear. Double-click one on a row to see only the sessions with it.` },
   // Not `canvas`, which told of Canvas as a view of its own: whoever saw that sees this as new.
   { id: 'boards', places: BOARD, says: says`Boards, in Settings › Experimental, lay your work out on a map of what's related, in Kanban columns, or on a canvas you arrange.` },

@@ -95,10 +95,11 @@ export function rowsSetting(options: RowsOption[], value: RowLines, onPick: (lin
 }
 
 /** A view's settings behind one button at the strip's start: how its list is sorted and grouped
- *  and how much a row says. The button names whatever isn't at its default, so the list's look
- *  reads from the strip without opening it; the popover stays up while you change several, and a
- *  press outside it or Escape puts it away. */
-export function ViewMenu({ label, settings }: { label: string; settings: ViewSetting[] }) {
+ *  and how much a row says, and under them what narrows it (ViewFilters.tsx), which the chips
+ *  after the button say while any is on (`FilterChips`). The button names whatever setting isn't
+ *  at its default, so the list's look reads from the strip without opening it; the popover stays
+ *  up while you change several, and a press outside it or Escape puts it away. */
+export function ViewMenu({ label, settings, filters }: { label: string; settings: ViewSetting[]; filters?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, () => setOpen(false), { when: open });
@@ -110,7 +111,7 @@ export function ViewMenu({ label, settings }: { label: string; settings: ViewSet
         className={cx('ca-viewmenu-btn', said.length > 0 && 'is-changed')}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={said.length ? `${label}: ${said.join(', ')}` : `${label}: sort, groups and rows`}
+        title={said.length ? `${label}: ${said.join(', ')}` : `${label}: ${settings.length ? (filters ? 'sort, groups, rows and filters' : 'sort, groups and rows') : 'filters'}`}
         onClick={() => setOpen((o) => !o)}
       >
         <Icon name="adjustments-horizontal" size={15} />
@@ -126,6 +127,7 @@ export function ViewMenu({ label, settings }: { label: string; settings: ViewSet
               {s.control}
             </div>
           ))}
+          {filters && <div className={cx('ca-viewmenu-filters', settings.length > 0 && 'is-under')}>{filters}</div>}
         </div>
       )}
     </div>
@@ -143,7 +145,7 @@ export interface ListFilter {
   clear: () => void;
 }
 
-/** The filters that narrow the view's list now, the sidebar's, as chips after the View button:
+/** The filters that narrow the view's list now, its View menu's, as chips after the View button:
  *  each one's × takes it off, and with several, Clear takes them all. Nothing shows while none
  *  is on. */
 export function FilterChips({ filters, onClearAll }: { filters: ListFilter[]; onClearAll: () => void }) {

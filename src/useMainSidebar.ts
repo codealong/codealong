@@ -1,4 +1,5 @@
-// Sidebar state derived from the main window's views, boards, facets, filters, and saved views.
+// Sidebar state derived from the main window's views, boards, facets, filters, and saved views,
+// and what narrows the view showing as its View menu has it (ViewFilters.tsx) and its chips say it.
 
 import type { Dispatch, SetStateAction } from 'react';
 import { facetsIn, facetsOn, togglePick, type FacetId, type Facets } from './boardLists';
@@ -8,14 +9,15 @@ import { showContextMenu } from './contextMenu';
 import type { DeviceFilter } from './devices';
 import type { Filter } from './lanes';
 import type { useMainPrefs } from './mainPrefs';
-import { AGES } from './mainViews';
-import { sameView, savedViewMenu, type SavedView, type ViewState } from './savedViews';
-import { ageAppliesIn, listFiltersOf, pickNamesOf, sideBoardsOf, sideFacetsOf, sideFiltersOf, sideStatusesOf, sideViewsOf, viewSuggestionOf, type FiltersOn } from './sideLists';
+import { AGES, type Age } from './mainViews';
+import { newSavedId, sameView, savedViewMenu, type SavedView, type ViewState } from './savedViews';
+import { ageAppliesIn, listFiltersOf, pickNamesOf, sideBoardsOf, sideFacetsOf, sideStatusesOf, sideViewsOf, viewSuggestionOf, type FiltersOn } from './sideLists';
 import type { useTodoStore } from './todos';
 import type { DevicesView } from './types';
 import { ALL_PROJECTS } from './ui/ProjectSwitcher';
 import type { useBoardLists } from './useBoardLists';
 import type { useSchedulesView } from './useSchedulesView';
+import type { ViewFiltersProps } from './ui/ViewFilters';
 
 const NO_PICKS: readonly string[] = [];
 
@@ -39,6 +41,8 @@ export interface MainSidebarDeps {
   savedViews: SavedView[];
   keepSaved: (next: SavedView[]) => void;
   setToast: (msg: string) => void;
+  now: number;
+  loading: boolean;
 }
 
 export function useMainSidebar(d: MainSidebarDeps) {
@@ -62,6 +66,8 @@ export function useMainSidebar(d: MainSidebarDeps) {
     savedViews,
     keepSaved,
     setToast,
+    now,
+    loading,
   } = d;
   const { view, views, setView, lastLayout, age, setAge, setSessionGroup } = prefs;
   const { current, projects, openCardCount, shownSessionCount, openTodoCount, openPrCount, githubPrs, requestedCount, counts, labelById, facetOptions, kanbanFacetOptions } = lists;
@@ -102,11 +108,9 @@ export function useMainSidebar(d: MainSidebarDeps) {
   const viewNow: ViewState = { view, project: current, device: deviceFilter, age, filter: bayFilter, facets: facetsNow };
   const savedOn = savedViews.find((v) => sameView(v, viewNow))?.id ?? null;
   const deviceName = (id: string) => (id === 'here' ? devices?.me.name || 'This device' : (devices?.devices.find((x) => x.short === id)?.name ?? null));
-  // What narrows the view now (sideLists.ts): in words for the collapsed rail's badge, and as chips
-  // on the list's strip (ListBar.tsx `FilterChips`), each with the way to take it off, so what
-  // narrows the list shows with the sidebar folded away.
+  // What narrows the view now (sideLists.ts), as chips on the list's strip (ListBar.tsx
+  // `FilterChips`) beside the View menu that holds them, each with the way to take it off.
   const filtersOn: FiltersOn = { devices: deviceFilter, deviceName, ageApplies, age, statuses: bayFilter, sideStatuses, facets: sideFacets };
-  const sideFilters = sideFiltersOf(filtersOn, pickNames);
   const listFilters = listFiltersOf(filtersOn, {
     device: toggleDevice,
     age: () => setAge('all'),
@@ -137,6 +141,35 @@ export function useMainSidebar(d: MainSidebarDeps) {
     setFacets({ ...v.facets, labels: v.facets?.labels?.filter((id) => labelById.has(id)) });
   };
   const savedMenu = (v: SavedView) => void showContextMenu(savedViewMenu(v, { views: savedViews, now: viewNow, saved: savedOn !== null, keep: keepSaved })).catch((e: unknown) => setToast(String(e)));
+  // The View menu's filters (ViewFilters.tsx), which the sidebar had: devices, how recent,
+  // statuses, the view's facets and the views saved.
+  const viewFilters: ViewFiltersProps = {
+    now,
+    devices,
+    deviceFilter,
+    onDevice: toggleDevice,
+    onClearDevices: () => setDeviceFilter([]),
+    deviceNeeds: lists.deviceNeeds,
+    deviceWorking: lists.deviceWorking,
+    ages: AGES,
+    age,
+    ageApplies,
+    onAge: (id) => setAge(id as Age),
+    statuses: sideStatuses,
+    filter: bayFilter,
+    onFilter: toggleBay,
+    onClearFilters: () => setBayFilter([]),
+    facets: sideFacets,
+    onFacet: toggleFacet,
+    onClearFacet: (id) => setFacets((f) => ({ ...f, [id]: [] })),
+    saved: savedViews,
+    savedOn,
+    onApplySaved: applySaved,
+    onSavedMenu: savedMenu,
+    suggestion: viewSuggestion,
+    onSave: (name) => keepSaved([...savedViews, { id: newSavedId(), name, ...viewNow }]),
+    loading,
+  };
 
   return {
     sideViews,
@@ -146,8 +179,8 @@ export function useMainSidebar(d: MainSidebarDeps) {
     sideFacets,
     viewNow,
     savedOn,
-    sideFilters,
     listFilters,
+    viewFilters,
     clearListFilters,
     viewSuggestion,
     applySaved,
