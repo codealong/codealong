@@ -78,14 +78,13 @@
       var row = rowIn('Review requested', n);
       var later = snoozed.filter(function (x) { return rowIn('Snoozed', x); })[0];
       check('a review asked of you is under Review requested', !!row, numbers('Review requested').join());
-      check('with its amber edge', row.classList.contains('is-flag-attn'), row.className);
+      check('with no mark at its edge, its section saying it waits on you', !/is-flag/.test(row.className), row.className);
       if (!later) note('the project shown has one open PR, so nothing starts snoozed');
       else {
         var asleep = rowIn('Snoozed', later);
         check('a snoozed one waits under Snoozed, not Review requested', !rowIn('Review requested', later), numbers('Review requested').join());
         var chip = q('.ca-snoozechip', asleep);
         check('with a chip that says when it is back', chip && chip.textContent === '3h' && /^Snoozed until .+: out of Review requested and off the floating bar until then, then back$/.test(chip.title), chip && chip.textContent + ' / ' + chip.title);
-        check('and no amber edge', !asleep.classList.contains('is-flag-attn'), asleep.className);
       }
       var count = reviewCount();
       check('the sidebar counts the reviews under Review requested', count === rowsOf('Review requested').length, count + ' for ' + numbers('Review requested').join());

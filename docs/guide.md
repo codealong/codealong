@@ -1816,7 +1816,7 @@ Tabs at the end of the bar over the list, across from View, show All the PRs, Yo
 opened) or Others (everyone else's), each counting the PRs in it that need you; the list keeps the tab you last picked, and a
 PR shown from elsewhere (a link, the queue, the history) that the tab doesn't list switches to its
 own. Pinned PRs show in every tab. Sorted by status, as it starts, each tab leads with what you can
-act on now, under what it needs of you, each row marked at its left edge: Review requested, the PRs
+act on now, under what it needs of you: Review requested, the PRs
 that wait on your review (one your review is back with too, once commits come after the agent's
 review submitted for you, see `[reviews] submit`, once its author wrote after you did, see Author
 replied, or once someone assigned you to it after your last review, see Assigned); Ready to merge,
@@ -2545,8 +2545,8 @@ approved which commit: a repo that doesn't dismiss approvals when commits come g
 them, so GitHub would still let you merge commits no reviewer approved (the merge box still shows
 GitHub's Ready to merge, with the stale-approval note beneath it). One approval of the commit it's
 at is enough to clear it, yours given here at once.
-Rows that are your move are marked at the left edge (a session that needs you isn't: its diamond says so): amber for a review asked of you or
-something to fix (not changes asked for whose reviewer is asked to look again: Re-review asked), red for failing checks, green for your PRs that are ready to merge. On one line a
+No row is marked at its left edge, in PRs or any list: its icon and its heading say whether it's
+your move. On one line a
 PR's row is its number and title, its labels as they fit, then its repo's chip, its pills and its
 size at the line's end (on a narrow list the size gives way, then the pills say less); on two lines
 its labels follow its title, and under it are its repo's chip, its pills, its branch and author,

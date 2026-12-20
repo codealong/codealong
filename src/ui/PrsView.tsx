@@ -156,8 +156,8 @@ export function prAgentWork(r: Pick<PrRowItem, 'pr' | 'sessions'>): 'fixing' | '
 
 /** Why a PR is your move in the list (`prFlag`): a review asked of you whatever else is going on,
  *  but not a merge or work of yours while an agent of yours is at work on it (`prAgentWork`),
- *  which that waits on. Its section, its tab's count, its row's mark and whether its group folds it
- *  away all go by this. */
+ *  which that waits on. Its section, its tab's count and whether its group folds it away all go by
+ *  this; its row has no mark of it, its icon and its section saying enough (asked 2026-12-20). */
 export function prMove(r: Pick<PrRowItem, 'pr' | 'sessions'>): ReturnType<typeof prFlag> {
   const flag = prFlag(r.pr);
   return flag && (r.pr.reviewRequested || !prAgentWork(r)) ? flag : null;
@@ -299,7 +299,6 @@ function PrRow({ item, domId, now, slim, opened, onShowRepo, selected, onSelect,
   // Under Ready to merge, its Ready to merge pill only said the heading again.
   const omit = section === 'ready' ? 'ready' : undefined;
   const requested = waitsOnReview(pr);
-  const flag = prMove(item);
   // One session, named by its title: the PR's primary one, else the first. Two titles side by side
   // leave neither readable on a row's line; the +n names the rest, and the PR panel lists them all.
   const primary = item.primary?.key;
@@ -316,7 +315,7 @@ function PrRow({ item, domId, now, slim, opened, onShowRepo, selected, onSelect,
     <Row
       id={domId}
       selected={selected}
-      className={cx('ca-lane', 'is-item', 'ca-prrow', slim && 'is-slim', requested && 'is-requested', flag && `is-flag-${flag}`, drag?.pinIndex != null && 'is-pinned', reviewSnoozed(pr) && 'is-snoozed')}
+      className={cx('ca-lane', 'is-item', 'ca-prrow', slim && 'is-slim', requested && 'is-requested', drag?.pinIndex != null && 'is-pinned', reviewSnoozed(pr) && 'is-snoozed')}
       drag={drag}
       // ⌘ adds it to the ones picked or leaves it out, ⇧ picks the rows up to it.
       onSelect={(e) => onSelect(selectHow(e))}
