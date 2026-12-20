@@ -13,11 +13,11 @@
 // bots they wake (groups.ts, Groups.tsx; schedules.ts `scheduleListing`), the one-offs, the paused
 // and the finished among themselves.
 
-import { useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { ago, absolute } from '../format';
 import { groupOptions, groupsOf, noneLabel, type ListGroup, type ScheduleGroupBy } from '../groups';
 import { HARNESS_WORD } from '../harness';
-import { doesWords, nextWords, OUTCOME_WORD, scheduleRowLabel, whenIcon, type ScheduleListing, type ScheduleSection, type ScheduleSort } from '../schedules';
+import { doesWords, foldingSectionOf, nextWords, OUTCOME_WORD, scheduleRowLabel, whenIcon, type ScheduleListing, type ScheduleSection, type ScheduleSort } from '../schedules';
 import type { HarnessSchedule, ScheduleItem } from '../types';
 import { GroupBlock, useGroupDrag, type GroupActs } from './Groups';
 import { rowsOptions, type ListOption } from './ListBar';
@@ -83,6 +83,23 @@ export const scheduleRowId = (id: string) => `schedule-${id}`;
 /** One of the list's rows, in order: a schedule, or a harness's. */
 type Entry = { id: string; item?: ScheduleItem; harness?: HarnessSchedule };
 
+/**
+ * Opens the folded section the selected schedule is in (schedules.ts `foldingSectionOf`), once for
+ * each schedule and section it's in: selected there (shown from a session, say) or moved there
+ * (paused), since the schedule selected never folds away. Folded again while it's still there, the
+ * section stays folded.
+ */
+export function useSelectedSectionOpen(section: string | null, selectedId: string | null, acts: Pick<GroupActs, 'sectionFolded' | 'onOpenSection'>) {
+  const openedFor = useRef<string | null>(null);
+  const shut = !!section && !!acts.sectionFolded?.(section);
+  useEffect(() => {
+    const at = `${selectedId}#${section}`;
+    if (openedFor.current === at) return;
+    openedFor.current = at;
+    if (section && shut) acts.onOpenSection?.(section);
+  }, [selectedId, section, shut, acts]);
+}
+
 /** A section of the schedules under its heading, which folds it (`onFold`, none while a search
  *  opens it); none without a schedule in it. */
 function FoldingSection({ label, count, hint, folded, onFold, rows }: { label: string; count: number; hint?: string; folded: boolean; onFold?: () => void; rows: () => ReactNode }) {
@@ -115,6 +132,7 @@ export function SchedulesView(props: SchedulesViewProps) {
   // A section's rows as it draws them: in its groups' order, collapsed and folded rows left out.
   const drawn = (id: ScheduleSection['id']) => (shut(id) ? [] : grouped ? groupsIn(id).flatMap((g) => (groupActs.collapsed?.(g) ? [] : g.rows)) : section(id));
   const finished = section('finished');
+  useSelectedSectionOpen(foldingSectionOf(listing.sections, harnessItems, selectedId), selectedId, groupActs);
   const entries: Entry[] = [
     ...drawn('active'),
     ...drawn('oneOff'),
