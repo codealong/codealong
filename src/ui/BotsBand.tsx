@@ -65,19 +65,28 @@ export function BotsBand({ bots, under, shown, onShown, folded, onToggle, empty,
           <Icon name="plus" size={16} />
         </button>
       </div>
-      {!folded && <IdleBotsToggle idle={idleBots(bots, under)} shown={!active} onToggle={() => onShown(active ? 'all' : 'active')} />}
+      {/* Its caret has no toggle only while a search is on, which lists every bot (bots.ts
+          `botsListedRows`): the link then only counts them, as Pinned's does its snoozed pins. */}
+      {!folded && <IdleBotsToggle idle={idleBots(bots, under)} shown={!active} onToggle={onToggle && (() => onShown(active ? 'all' : 'active'))} />}
       {drag.ghost}
     </div>
   );
 }
 
 /** How many bots are idle, and a link to list their rows or hide them again, as Pinned's for its
- *  snoozed pins (PinnedSection.tsx); none with no idle bot. Its tooltip names each. */
-function IdleBotsToggle({ idle, shown, onToggle }: { idle: readonly SessionItem[]; shown: boolean; onToggle: () => void }) {
+ *  snoozed pins (PinnedSection.tsx); none with no idle bot. Its tooltip names each. With no
+ *  `onToggle`, while a search lists every bot, it only counts them. */
+function IdleBotsToggle({ idle, shown, onToggle }: { idle: readonly SessionItem[]; shown: boolean; onToggle?: () => void }) {
   if (idle.length === 0) return null;
   const one = idle.length === 1;
-  const said = shown ? `listed until you hide ${one ? 'it' : 'them'}` : `out of sight until ${one ? 'it needs' : 'one needs'} you, it’s your turn or it works`;
+  const said = !onToggle ? 'listed while you search' : shown ? `listed until you hide ${one ? 'it' : 'them'}` : `out of sight until ${one ? 'it needs' : 'one needs'} you, it’s your turn or it works`;
   const title = `${idle.length} idle ${one ? 'bot' : 'bots'}, ${said}:\n${idle.map((r) => nameOf(r.session)).join('\n')}`;
+  if (!onToggle)
+    return (
+      <span className="ca-bay-action ca-bay-hint ca-botsband-idle" title={title}>
+        {idle.length} idle
+      </span>
+    );
   return (
     <span className="ca-bay-action ca-bay-hint">
       <button type="button" className="ca-linkbtn ca-botsband-idle" aria-expanded={shown} title={title} onClick={onToggle}>

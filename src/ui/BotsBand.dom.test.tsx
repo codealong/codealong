@@ -34,7 +34,7 @@ interface Seen {
   toggles: number;
 }
 
-function mount(bots: SessionItem[], over: { under?: (k: string) => SessionItem[] | undefined; folded?: boolean; empty?: boolean; selectedKey?: string | null; shown?: BotsShown } = {}) {
+function mount(bots: SessionItem[], over: { under?: (k: string) => SessionItem[] | undefined; folded?: boolean; empty?: boolean; selectedKey?: string | null; shown?: BotsShown; searching?: boolean } = {}) {
   const seen: Seen = { selected: [], menus: [], shown: [], toggles: 0 };
   const host = document.createElement('div');
   document.body.append(host);
@@ -54,7 +54,8 @@ function mount(bots: SessionItem[], over: { under?: (k: string) => SessionItem[]
           shown={over.shown ?? 'active'}
           onShown={(next) => seen.shown.push(next)}
           folded={!!over.folded}
-          onToggle={() => void seen.toggles++}
+          // A search withholds the caret's toggle (sectionFolds.ts `toggleFor`).
+          onToggle={over.searching ? undefined : () => void seen.toggles++}
           empty={!!over.empty}
           selectedKey={over.selectedKey ?? null}
           now={NOW}
@@ -128,6 +129,14 @@ describe('the bots’ band', () => {
     expect(link(mount([bot('two', { status: 'working' })]).host)).toBeNull();
     cleanup?.();
     expect(link(mount([bot('one')], { folded: true }).host)).toBeNull();
+  });
+
+  it('only counts the idle bots while a search lists every one, as Pinned does its snoozed pins', () => {
+    const { host, seen } = mount([bot('one'), bot('two', { status: 'working' })], { searching: true });
+    const said = host.querySelector<HTMLElement>('.ca-botsband-idle')!;
+    expect([said.tagName, said.textContent, said.title]).toEqual(['SPAN', '1 idle', '1 idle bot, listed while you search:\nBot one']);
+    act(() => said.click());
+    expect(seen.shown).toEqual([]);
   });
 
   it('closes as a folded heading does when nothing is listed under it', () => {
