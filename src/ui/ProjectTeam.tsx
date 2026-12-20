@@ -174,6 +174,16 @@ function useActions(feeds: ReturnType<typeof useTeamFeeds>, manage: (project: st
   return { change, busy };
 }
 
+/** Which of Team's pages shows: Inbox, Threads, or the team's todos, which are Todo's (its
+ *  Personal | Team switch). Leaving the team's todos, by any way out of Team, it's Inbox again. */
+function useTeamPage(shown: boolean) {
+  const [list, setList] = useState<TeamList>('inbox');
+  useEffect(() => {
+    if (!shown && list === 'todos') setList('inbox');
+  }, [shown, list]);
+  return [list, setList] as const;
+}
+
 function Controller({ project: scope, projects, children, bots, draft, shown, show, personal }: Props) {
   const all = scope === ALL_PROJECTS;
   const names = projects.map((p) => p.name).filter((n) => n && n !== ALL_PROJECTS && n !== 'Elsewhere');
@@ -181,7 +191,7 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   const [settings, setSettings] = useState<Settings>();
   const [pulls, setPulls] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [list, setList] = useState<TeamList>('inbox');
+  const [list, setList] = useTeamPage(shown);
   // undefined opens the default channel in a single project. null is an explicit return to the list.
   const [chosen, setPlace] = useState<Place | null>();
   const [filter, setFilter] = useState<InboxFilter>('All');
@@ -210,7 +220,7 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
     setMask('');
     setFilter('All');
     scroll.current = 0;
-  }, [scope]);
+  }, [scope, setList]);
   function manage(project: string, tab: Tab = 'members') {
     clear();
     setSettings({project, tab});
@@ -336,6 +346,12 @@ export function useTeamBadge() {
 export function useTeamTodosShown() {
   const ctx = useContext(Team);
   return !!ctx && ctx.list === 'todos' && !ctx.current;
+}
+
+/** Goes to Team's Inbox, for the Team row while Team shows the team's todos, which are Todo's. */
+export function useTeamInbox() {
+  const ctx = useContext(Team);
+  return () => ctx?.browse('inbox');
 }
 
 /** Whether TeamNav lights one of its rows, so the sidebar leaves the Team row itself unlit. */
