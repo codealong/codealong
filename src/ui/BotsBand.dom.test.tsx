@@ -108,14 +108,26 @@ describe('the bots’ band', () => {
     await settle();
   });
 
-  it('turns the filter on and off, and folds the rows away from its caret', () => {
-    const { host, seen } = mount([bot('one')]);
-    const filter = host.querySelector<HTMLButtonElement>('.ca-botsband-filter')!;
-    expect(filter.getAttribute('aria-pressed')).toBe('true');
-    act(() => filter.click());
+  it('shows the idle bots from a link, as Pinned shows its snoozed pins, and folds the rows away from its caret', () => {
+    const link = (h: HTMLElement) => h.querySelector<HTMLButtonElement>('.ca-botsband-idle');
+    const { host, seen } = mount([bot('one'), bot('two', { status: 'working' })]);
+    expect([link(host)?.textContent, link(host)?.getAttribute('aria-expanded')]).toEqual(['Show 1 idle', 'false']);
+    expect(link(host)?.title).toBe('1 idle bot, out of sight until it needs you, it’s your turn or it works:\nBot one');
+    expect(host.querySelector('.ca-botsband-filter')).toBeNull();
+    act(() => link(host)!.click());
     expect(seen.shown).toEqual(['all']);
     act(() => host.querySelector<HTMLButtonElement>('.ca-botsband-fold')!.click());
     expect(seen.toggles).toBe(1);
+    cleanup?.();
+    const all = mount([bot('one')], { shown: 'all' });
+    expect([link(all.host)?.textContent, link(all.host)?.getAttribute('aria-expanded')]).toEqual(['Hide idle', 'true']);
+    act(() => link(all.host)!.click());
+    expect(all.seen.shown).toEqual(['active']);
+    cleanup?.();
+    // None with no idle bot, nor while the rows are folded away.
+    expect(link(mount([bot('two', { status: 'working' })]).host)).toBeNull();
+    cleanup?.();
+    expect(link(mount([bot('one')], { folded: true }).host)).toBeNull();
   });
 
   it('closes as a folded heading does when nothing is listed under it', () => {

@@ -7756,9 +7756,10 @@ a face opens its bot, whether its row is listed or not, and rings the face while
 right-click has its row's menu; resting on it shows a card of where it stands, what it last said
 and its helpers; dragged out of the window, as a bot's row can be, it pins the bot to the desktop
 (*Pin to desktop*). The dashed + after the faces makes a bot. Under the band, only the active bots are
-listed in rows, the ones that need you, wait on your turn or are working, until you ask for more;
-the filter at the band's right end lists every bot, and again only the active ones, and your choice
-is kept as your bots' order is. While a search is on, every bot is listed, so a helper it finds
+listed in rows, the ones that need you, wait on your turn or are working, until you ask for more:
+**Show N idle** at the band's right end lists the idle ones too (its tooltip names them), as
+Pinned's Show N snoozed does, and **Hide idle** puts them away again; your choice is kept as your
+bots' order is. While a search is on, every bot is listed, so a helper it finds
 under an idle bot shows. A bot whose session keeps watch over a project from another has its face
 on that project's band too. The band's caret folds the rows away, leaving the faces, as any section's does;
 with nothing listed under it, the band closes as a folded heading does. With no bot there's no
