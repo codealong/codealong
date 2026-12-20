@@ -23,7 +23,6 @@ pub use cli_chats::{read_cli_chats, slug, Meta, Sidecar};
 use app::*;
 use asks::*;
 use cli_chats::*;
-use usage::*;
 
 pub use located::Metas;
 use located::locate;
@@ -946,32 +945,6 @@ impl crate::harness::Adapter for Cursor {
         crate::harness::FolderUse { has_data, last_used: files.iter().filter_map(|p| crate::util::mtime_ms(p)).max(), signed_in: auth::file_signed_in(dir) }
     }
 
-    /// `~/.cursor/skills`, in your home whatever folder the account is kept in: the app and the
-    /// command line read personal skills from there, not from `CURSOR_CONFIG_DIR`.
-    fn skills_dir(&self, _account: &AccountCfg) -> Option<PathBuf> {
-        Some(crate::util::home().join(SKILL_FOLDERS[0]))
-    }
-
-    /// The session's own folder's, its workspace: Cursor reads none above it.
-    fn worktree_skills(&self, folders: &[PathBuf]) -> Vec<crate::skills::Root> {
-        folders.first().map(|dir| SKILL_FOLDERS.iter().map(|f| skill_root(dir.join(f), false)).collect()).unwrap_or_default()
-    }
-
-    /// The skills Cursor ships, and the same folders in your home.
-    fn account_skills(&self, _account: &AccountCfg) -> Vec<crate::skills::Root> {
-        let home = crate::util::home();
-        std::iter::once(skill_root(home.join(OWN_SKILLS), false)).chain(SKILL_FOLDERS.iter().map(|f| skill_root(home.join(f), true))).collect()
-    }
-
-    /// The command line runs a skill a prompt names as `/name` (its `findSkillReferences`), as a
-    /// first prompt too, and finds only names of letters, digits, `-` and `_` that way. The app
-    /// makes a skill of a `/name` picked from its box's menu, and nothing reaches its chats but
-    /// what you paste there.
-    fn skill_mention(&self, name: &str) -> Option<String> {
-        let found = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-        found.then(|| format!("/{name}"))
-    }
-
     /// The command line starts a chat in a terminal; the app only in its own window, so without
     /// the command line (`missing_cli`) there's nowhere (start.rs `places_of`).
     fn places(&self, _account: &AccountCfg, _home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
@@ -1078,16 +1051,6 @@ impl crate::harness::Adapter for Cursor {
         true
     }
 
-    fn models(&self, account: &AccountCfg) -> Vec<crate::start::ModelOption> {
-        start_models(&account.home_path())
-    }
-
-    /// No `model_command`: the command line's `/model <id>` saves the pick as its default for
-    /// every later start (`cli-config.json`), where a switch is for its session alone.
-    fn takes_model(&self) -> bool {
-        true
-    }
-
     fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
         let home = account.home_path();
         let cli = home.join("cli-config.json");
@@ -1098,33 +1061,6 @@ impl crate::harness::Adapter for Cursor {
         let app = app_db(home).and_then(|p| crate::harness::open_database(&p)).and_then(|db| read_app_chats(&db, since, &HashSet::new()).ok()).unwrap_or_default();
         let cli = read_cli_chats(home, since, &HashSet::new(), &mut Metas::new()).into_iter().map(|c| Chat { cwd: cli_cwd(&c), ..c });
         app.into_iter().chain(cli).filter_map(|c| c.cwd).collect()
-    }
-
-    /// Usage is asked of Cursor's servers with the app's sign-in or the command line's (`auth.json`
-    /// or the OS secret store).
-    fn no_limits(&self, account: &AccountCfg) -> Option<&'static str> {
-        (!self.polls_usage(account)).then_some("Codealong reads Cursor's usage with Cursor's sign-in, which this account doesn't have.")
-    }
-
-    fn polls_usage(&self, account: &AccountCfg) -> bool {
-        let home = account.home_path();
-        app_db(&home).is_some_and(|db| db.is_file())
-            || auth::auth_file_paths(&home).iter().any(|p| p.is_file())
-            || (file_name(&home) == ".cursor" && self.missing_cli(account, &crate::util::home()).is_none())
-    }
-
-    fn read_usage(&self, account: &AccountCfg, now: i64) -> crate::model::Usage {
-        read_usage(account, now)
-    }
-
-    /// Privacy Mode, in the account's settings on Cursor's servers.
-    fn training(&self, account: &AccountCfg) -> crate::training::Training {
-        read_privacy(account)
-    }
-
-    /// Turns Privacy Mode on, as Cursor's Settings does.
-    fn stop_training(&self, account: &AccountCfg) -> anyhow::Result<()> {
-        stop_privacy(account)
     }
 
     /// The servers in its folder's `mcp.json` (`mcpServers`), which the app and its command line
@@ -1387,11 +1323,49 @@ impl crate::harness::Renaming for Cursor {}
 impl crate::harness::Archiving for Cursor {}
 impl crate::harness::Schedules for Cursor {}
 impl crate::harness::Starting for Cursor {}
-impl crate::harness::Models for Cursor {}
+
+impl crate::harness::Models for Cursor {
+    fn models(&self, account: &AccountCfg) -> Vec<crate::start::ModelOption> {
+        start_models(&account.home_path())
+    }
+
+    /// No `model_command`: the command line's `/model <id>` saves the pick as its default for
+    /// every later start (`cli-config.json`), where a switch is for its session alone.
+    fn takes_model(&self) -> bool {
+        true
+    }
+}
+
 impl crate::harness::Accounts for Cursor {}
-impl crate::harness::Limits for Cursor {}
-impl crate::harness::Training for Cursor {}
-impl crate::harness::Skills for Cursor {}
+
+impl crate::harness::Skills for Cursor {
+    /// `~/.cursor/skills`, in your home whatever folder the account is kept in: the app and the
+    /// command line read personal skills from there, not from `CURSOR_CONFIG_DIR`.
+    fn skills_dir(&self, _account: &AccountCfg) -> Option<PathBuf> {
+        Some(crate::util::home().join(SKILL_FOLDERS[0]))
+    }
+
+    /// The session's own folder's, its workspace: Cursor reads none above it.
+    fn worktree_skills(&self, folders: &[PathBuf]) -> Vec<crate::skills::Root> {
+        folders.first().map(|dir| SKILL_FOLDERS.iter().map(|f| skill_root(dir.join(f), false)).collect()).unwrap_or_default()
+    }
+
+    /// The skills Cursor ships, and the same folders in your home.
+    fn account_skills(&self, _account: &AccountCfg) -> Vec<crate::skills::Root> {
+        let home = crate::util::home();
+        std::iter::once(skill_root(home.join(OWN_SKILLS), false)).chain(SKILL_FOLDERS.iter().map(|f| skill_root(home.join(f), true))).collect()
+    }
+
+    /// The command line runs a skill a prompt names as `/name` (its `findSkillReferences`), as a
+    /// first prompt too, and finds only names of letters, digits, `-` and `_` that way. The app
+    /// makes a skill of a `/name` picked from its box's menu, and nothing reaches its chats but
+    /// what you paste there.
+    fn skill_mention(&self, name: &str) -> Option<String> {
+        let found = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        found.then(|| format!("/{name}"))
+    }
+}
+
 impl crate::harness::Installing for Cursor {}
 impl crate::harness::Search for Cursor {}
 impl crate::harness::Ledger for Cursor {}
@@ -1409,7 +1383,8 @@ pub(super) fn app_email(home: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::{Adapter as _, Resuming as _, Switching as _};
+    use super::usage::*;
+    use crate::harness::{Adapter as _, Models as _, Resuming as _, Skills as _, Switching as _};
     use serde_json::json;
 
     /// The app's tables as 3.22 makes them, with a chat in each state: one generating with a

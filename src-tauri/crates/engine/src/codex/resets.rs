@@ -33,6 +33,7 @@ use super::rollout::{RateLimit, RateWindow};
 use crate::config::AccountCfg;
 use crate::resets::{Outcome, ResetCredit, Resets};
 use crate::util::now_ms;
+use super::Codex;
 
 const READ: &str = "account/rateLimits/read";
 const CONSUME: &str = "account/rateLimitResetCredit/consume";
@@ -196,6 +197,18 @@ fn limits_of(answer: &Value, at: i64) -> BTreeMap<String, RateLimit> {
         })
         .collect()
 }
+
+impl crate::harness::Limits for Codex {
+    /// Codex's reset credits, through an app-server.
+    fn resets(&self, account: &crate::config::AccountCfg) -> crate::resets::Resets {
+        read(account)
+    }
+
+    fn use_reset(&self, account: &crate::config::AccountCfg, credit: Option<&str>) -> anyhow::Result<crate::resets::Outcome> {
+        use_one(account, credit)
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

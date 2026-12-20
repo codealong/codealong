@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use super::trust::state_file;
 use crate::skills::Root;
+use super::{builtin, ClaudeCode};
 
 /// A `.claude` folder's skills and commands: a worktree's, or an account's home.
 pub fn in_folder(claude: &Path) -> Vec<Root> {
@@ -127,6 +128,36 @@ pub fn uses(home: &Path) -> HashMap<String, (u32, i64)> {
 fn uses_in(state: &Value) -> HashMap<String, (u32, i64)> {
     state["skillUsage"].as_object().into_iter().flatten().map(|(name, u)| (name.clone(), (u["usageCount"].as_u64().unwrap_or(0) as u32, u["lastUsedAt"].as_i64().unwrap_or(0)))).collect()
 }
+
+impl crate::harness::Skills for ClaudeCode {
+    /// `<config dir>/skills`: a second account's config dir is its home here.
+    fn skills_dir(&self, account: &crate::config::AccountCfg) -> Option<PathBuf> {
+        Some(account.home_path().join("skills"))
+    }
+
+    /// The `.claude` folder of each, as Claude Code looks up the tree.
+    fn worktree_skills(&self, folders: &[PathBuf]) -> Vec<crate::skills::Root> {
+        folders.iter().flat_map(|dir| in_folder(&dir.join(".claude"))).collect()
+    }
+
+    fn account_skills(&self, account: &crate::config::AccountCfg) -> Vec<crate::skills::Root> {
+        of_account(&account.home_path())
+    }
+
+    fn builtin_skills(&self, account: &crate::config::AccountCfg, wait: std::time::Duration) -> Vec<crate::skills::Builtin> {
+        builtin::listed(&account.home_path(), wait)
+    }
+
+    /// A skill or a command is run as a slash command, as a first prompt or typed.
+    fn skill_mention(&self, name: &str) -> Option<String> {
+        Some(format!("/{name}"))
+    }
+
+    fn skill_uses(&self, account: &crate::config::AccountCfg) -> std::collections::HashMap<String, (u32, i64)> {
+        uses(&account.home_path())
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

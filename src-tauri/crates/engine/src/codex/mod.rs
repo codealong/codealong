@@ -115,24 +115,6 @@ impl crate::harness::Adapter for Codex {
         Some(crate::signinrun::Remote { command: |a| format!("{} --device-auth", crate::harness::Adapter::sign_in_command(&Codex, a)), env: &[], read: device_code })
     }
 
-    /// Improve the model for everyone, in ChatGPT's data controls.
-    fn training(&self, account: &crate::config::AccountCfg) -> crate::training::Training {
-        training::read(account)
-    }
-
-    fn stop_training(&self, account: &crate::config::AccountCfg) -> anyhow::Result<()> {
-        training::stop(account)
-    }
-
-    /// Codex's reset credits, through an app-server.
-    fn resets(&self, account: &crate::config::AccountCfg) -> crate::resets::Resets {
-        resets::read(account)
-    }
-
-    fn use_reset(&self, account: &crate::config::AccountCfg, credit: Option<&str>) -> anyhow::Result<crate::resets::Outcome> {
-        resets::use_one(account, credit)
-    }
-
     /// `auth.json`'s token's claims.
     fn local_sign_in(&self, account: &crate::config::AccountCfg) -> Option<crate::signin::Local> {
         signin::local(account)
@@ -214,29 +196,6 @@ impl crate::harness::Adapter for Codex {
             last_used: [dir.join("session_index.jsonl"), latest_day(&sessions).unwrap_or_default()].iter().filter_map(|p| mtime_ms(p)).max(),
             signed_in: false,
         }
-    }
-
-    fn skills_dir(&self, account: &crate::config::AccountCfg) -> Option<PathBuf> {
-        Some(account.home_path().join("skills"))
-    }
-
-    /// `.agents/skills` in each folder from the project's root to the session's, and the
-    /// project's `.codex/skills` (its core-skills loader, which looks six folders down).
-    fn worktree_skills(&self, folders: &[PathBuf]) -> Vec<crate::skills::Root> {
-        folders.iter().flat_map(|dir| [crate::skills::Root::skills(dir.join(".agents/skills"), SKILL_DEPTH), crate::skills::Root::skills(dir.join(".codex/skills"), SKILL_DEPTH)]).collect()
-    }
-
-    /// Its home's `skills` (the ones Codex ships are in `.system` there) and `~/.agents/skills`.
-    fn account_skills(&self, account: &crate::config::AccountCfg) -> Vec<crate::skills::Root> {
-        let own = account.home_path().join("skills");
-        vec![crate::skills::Root::skills(own.clone(), SKILL_DEPTH), crate::skills::Root::skills(own.join(".system"), SKILL_DEPTH), crate::skills::Root::skills(crate::util::home().join(".agents/skills"), SKILL_DEPTH)]
-    }
-
-    /// `$name` anywhere in a prompt's text loads the skill, however the prompt gets there: its
-    /// core scans every text input for them. (Two skills of one name are both passed over; the
-    /// TUI writes a link to the file then, which needs the path as the session sees it.)
-    fn skill_mention(&self, name: &str) -> Option<String> {
-        Some(format!("${name}"))
     }
 
     fn acp(&self) -> Option<&dyn crate::harness::Acp> {
@@ -466,21 +425,6 @@ impl crate::harness::Adapter for Codex {
         files.into_iter().filter_map(|(p, m)| thread_id_of(&p).map(|id| (p, Session::key_for(Harness::Codex, &account.name, &id), m))).collect()
     }
 
-    fn records_tokens(&self) -> bool {
-        true
-    }
-
-    fn token_files(&self, account: &AccountCfg) -> Vec<crate::ledger::TokenFile> {
-        rollout::all_rollouts(&account.home_path())
-            .into_iter()
-            .filter_map(|p| thread_id_of(&p).map(|id| crate::ledger::TokenFile { reading: rollout::TOKEN_READING, ..crate::ledger::TokenFile::new(p, Session::key_for(Harness::Codex, &account.name, &id)) }))
-            .collect()
-    }
-
-    fn token_use(&self, line: &[u8], state: &mut crate::ledger::TokenState) -> Option<crate::ledger::TokenUse> {
-        rollout::token_use(line, state)
-    }
-
     /// Archived threads' rollouts too, as the ledger reads their calls: a review or a helper is
     /// archived once it's done, and its turns are as much the work's as any.
     fn turn_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String)> {
@@ -512,41 +456,6 @@ impl crate::harness::Adapter for Codex {
         if let Err(e) = trust::trust_folder(&account.home_path().join("config.toml"), folder, &crate::util::home()) {
             eprintln!("Couldn't trust {} for {}: {e:#}", crate::util::tilde(folder), account.name);
         }
-    }
-
-    /// The models its own `/model` picker offers the account (models.rs).
-    fn models(&self, account: &AccountCfg) -> Vec<crate::start::ModelOption> {
-        models::listed(&account.home_path())
-    }
-
-    fn takes_model(&self) -> bool {
-        true
-    }
-
-    /// `-m` takes the models its picker hides too.
-    fn offers_model(&self, account: &AccountCfg, model: &str) -> bool {
-        models::known(&account.home_path(), model)
-    }
-
-    fn efforts(&self) -> &'static [(&'static str, &'static str)] {
-        &models::EFFORTS
-    }
-
-    /// The nearest level the model takes, by the account's list (`models::nearest_effort`).
-    fn effort_for<'a>(&self, account: &AccountCfg, model: Option<&str>, effort: &'a str) -> &'a str {
-        let home = account.home_path();
-        match model.map(str::to_string).or_else(|| models::default_model(&home)) {
-            Some(m) => models::nearest_effort(&home, &m, effort),
-            None => effort,
-        }
-    }
-
-    fn default_model(&self, account: &AccountCfg) -> Option<String> {
-        models::default_model(&account.home_path())
-    }
-
-    fn default_effort(&self, account: &AccountCfg) -> Option<String> {
-        models::default_effort(&account.home_path())
     }
 
     fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
@@ -1005,14 +914,53 @@ impl crate::harness::Starting for Codex {
     }
 }
 
-impl crate::harness::Models for Codex {}
 impl crate::harness::Accounts for Codex {}
-impl crate::harness::Limits for Codex {}
-impl crate::harness::Training for Codex {}
-impl crate::harness::Skills for Codex {}
+
+impl crate::harness::Skills for Codex {
+    fn skills_dir(&self, account: &crate::config::AccountCfg) -> Option<PathBuf> {
+        Some(account.home_path().join("skills"))
+    }
+
+    /// `.agents/skills` in each folder from the project's root to the session's, and the
+    /// project's `.codex/skills` (its core-skills loader, which looks six folders down).
+    fn worktree_skills(&self, folders: &[PathBuf]) -> Vec<crate::skills::Root> {
+        folders.iter().flat_map(|dir| [crate::skills::Root::skills(dir.join(".agents/skills"), SKILL_DEPTH), crate::skills::Root::skills(dir.join(".codex/skills"), SKILL_DEPTH)]).collect()
+    }
+
+    /// Its home's `skills` (the ones Codex ships are in `.system` there) and `~/.agents/skills`.
+    fn account_skills(&self, account: &crate::config::AccountCfg) -> Vec<crate::skills::Root> {
+        let own = account.home_path().join("skills");
+        vec![crate::skills::Root::skills(own.clone(), SKILL_DEPTH), crate::skills::Root::skills(own.join(".system"), SKILL_DEPTH), crate::skills::Root::skills(crate::util::home().join(".agents/skills"), SKILL_DEPTH)]
+    }
+
+    /// `$name` anywhere in a prompt's text loads the skill, however the prompt gets there: its
+    /// core scans every text input for them. (Two skills of one name are both passed over; the
+    /// TUI writes a link to the file then, which needs the path as the session sees it.)
+    fn skill_mention(&self, name: &str) -> Option<String> {
+        Some(format!("${name}"))
+    }
+}
+
 impl crate::harness::Installing for Codex {}
 impl crate::harness::Search for Codex {}
-impl crate::harness::Ledger for Codex {}
+
+impl crate::harness::Ledger for Codex {
+    fn records_tokens(&self) -> bool {
+        true
+    }
+
+    fn token_files(&self, account: &AccountCfg) -> Vec<crate::ledger::TokenFile> {
+        rollout::all_rollouts(&account.home_path())
+            .into_iter()
+            .filter_map(|p| thread_id_of(&p).map(|id| crate::ledger::TokenFile { reading: rollout::TOKEN_READING, ..crate::ledger::TokenFile::new(p, Session::key_for(Harness::Codex, &account.name, &id)) }))
+            .collect()
+    }
+
+    fn token_use(&self, line: &[u8], state: &mut crate::ledger::TokenState) -> Option<crate::ledger::TokenUse> {
+        rollout::token_use(line, state)
+    }
+}
+
 impl crate::harness::Links for Codex {}
 impl crate::harness::Chrome for Codex {}
 

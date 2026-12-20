@@ -1,6 +1,8 @@
 //! Antigravity terminal UI log parsing and CLI model discovery.
 
 use super::*;
+use super::{acp, cli_command, Antigravity};
+use crate::config::AccountCfg;
 
 /* ---- A terminal UI's log ---- */
 
@@ -270,5 +272,22 @@ pub(super) fn list_models_in_tests(list: Vec<crate::start::ModelOption>) {
 /// `agy models` prints a line a model: what `--model` takes, a tab, and its name.
 pub(super) fn listed_models(out: &str) -> Vec<crate::start::ModelOption> {
     out.lines().filter_map(|l| l.split_once('\t')).map(|(id, label)| (id.trim(), label.trim())).filter(|(id, label)| crate::start::valid_model(id) && !label.is_empty()).map(|(id, label)| crate::start::ModelOption::new(id, label)).collect()
+}
+
+impl crate::harness::Models for Antigravity {
+    /// The models `agy models` lists, which its `--model` takes.
+    fn models(&self, account: &AccountCfg) -> Vec<crate::start::ModelOption> {
+        models(cli_command(account), &account.home_path())
+    }
+
+    fn takes_model(&self) -> bool {
+        true
+    }
+
+    /// The one `/model` saved in the command line's settings (`acp::settings_model`), which
+    /// says which of its limits a start with no model named spends.
+    fn default_model(&self, account: &AccountCfg) -> Option<String> {
+        acp::settings_model(&account.home_path(), || self.models(account))
+    }
 }
 

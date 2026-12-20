@@ -59,7 +59,7 @@ use serde_json::Value;
 
 use crate::config::AccountCfg;
 use crate::harness::{Applied, Look, NewLines};
-use crate::model::{Harness, OriginHow, Session, SessionOrigin, Usage};
+use crate::model::{Harness, OriginHow, Session, SessionOrigin};
 use crate::procs;
 use crate::transcript::Item;
 use crate::util::{file_name, mtime_ms, one_line, parse_rfc3339_ms};
@@ -211,33 +211,6 @@ impl crate::harness::Adapter for ClaudeCode {
     /// the MCP servers added for every folder.
     fn copy_settings(&self, from: &crate::config::AccountCfg, to: &crate::config::AccountCfg) -> anyhow::Result<()> {
         seed::copy(&from.home_path(), &to.home_path())
-    }
-
-    /// `<config dir>/skills`: a second account's config dir is its home here.
-    fn skills_dir(&self, account: &crate::config::AccountCfg) -> Option<PathBuf> {
-        Some(account.home_path().join("skills"))
-    }
-
-    /// The `.claude` folder of each, as Claude Code looks up the tree.
-    fn worktree_skills(&self, folders: &[PathBuf]) -> Vec<crate::skills::Root> {
-        folders.iter().flat_map(|dir| skills::in_folder(&dir.join(".claude"))).collect()
-    }
-
-    fn account_skills(&self, account: &crate::config::AccountCfg) -> Vec<crate::skills::Root> {
-        skills::of_account(&account.home_path())
-    }
-
-    fn builtin_skills(&self, account: &crate::config::AccountCfg, wait: std::time::Duration) -> Vec<crate::skills::Builtin> {
-        builtin::listed(&account.home_path(), wait)
-    }
-
-    /// A skill or a command is run as a slash command, as a first prompt or typed.
-    fn skill_mention(&self, name: &str) -> Option<String> {
-        Some(format!("/{name}"))
-    }
-
-    fn skill_uses(&self, account: &crate::config::AccountCfg) -> std::collections::HashMap<String, (u32, i64)> {
-        skills::uses(&account.home_path())
     }
 
     /// Codealong's plugin (`claude plugin`): its skill, its `bin/codealong` on the Bash tool's
@@ -610,27 +583,6 @@ impl crate::harness::Adapter for ClaudeCode {
             .collect()
     }
 
-    fn records_tokens(&self) -> bool {
-        true
-    }
-
-    /// Every transcript, and its subagents' logs under its session's key: their calls are the
-    /// session's.
-    fn token_files(&self, account: &AccountCfg) -> Vec<crate::ledger::TokenFile> {
-        let mut out = Vec::new();
-        for (p, _) in transcript_files(&account.home_path(), 0, &HashSet::new()) {
-            let id = file_name(&p).trim_end_matches(".jsonl").to_string();
-            let key = Session::key_for(Harness::Claude, &account.name, &id);
-            out.extend(subagent_logs(&p, &id).into_iter().map(|log| crate::ledger::TokenFile::new(log, key.clone())));
-            out.push(crate::ledger::TokenFile::new(p, key));
-        }
-        out
-    }
-
-    fn token_use(&self, line: &[u8], state: &mut crate::ledger::TokenState) -> Option<crate::ledger::TokenUse> {
-        transcript::token_use(line, state)
-    }
-
     fn turn_step(&self, line: &[u8], state: &mut crate::turns::State) -> Option<crate::turns::Came> {
         turns::turn_step(line, state)
     }
@@ -735,31 +687,6 @@ impl crate::harness::Adapter for ClaudeCode {
     }
 
     // ---- Starting a session ----
-
-    fn models(&self, _account: &AccountCfg) -> Vec<crate::start::ModelOption> {
-        MODELS.iter().map(|(id, label)| crate::start::ModelOption::new(*id, *label)).collect()
-    }
-
-    fn takes_model(&self) -> bool {
-        true
-    }
-
-    /// The list is its aliases; `--model` takes a model's full name too.
-    fn offers_model(&self, _account: &AccountCfg, _model: &str) -> bool {
-        true
-    }
-
-    fn efforts(&self) -> &'static [(&'static str, &'static str)] {
-        &EFFORTS
-    }
-
-    fn default_model(&self, account: &AccountCfg) -> Option<String> {
-        default_model(account)
-    }
-
-    fn default_effort(&self, account: &AccountCfg) -> Option<String> {
-        default_effort(account)
-    }
 
     fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
         Some(account.home_path().join("settings.json"))
@@ -935,31 +862,6 @@ impl crate::harness::Adapter for ClaudeCode {
         Ok(crate::start::Started { key: None, message: Some(message) })
     }
 
-    /// The endpoint behind its `/usage`, which turns away calls that come often.
-    fn polls_usage(&self, _account: &AccountCfg) -> bool {
-        true
-    }
-
-    fn read_usage(&self, account: &AccountCfg, now: i64) -> Usage {
-        usage::claude(account, now)
-    }
-
-    /// Help improve Claude, in the account's privacy settings.
-    fn training(&self, account: &AccountCfg) -> crate::training::Training {
-        training::read(account)
-    }
-
-    fn stop_training(&self, account: &AccountCfg) -> anyhow::Result<()> {
-        training::stop(account)
-    }
-
-    /// Claude Code's `/limit-reset` has resets of its own, but the usage endpoint offers them
-    /// only to Claude Code and claude.ai: asked by Codealong, it answers `ineligible_reason:
-    /// "surface"` (claude-code.md).
-    fn resets(&self, account: &AccountCfg) -> crate::resets::Resets {
-        crate::resets::Resets::none(account, "Anthropic offers Claude Code's limit resets only to Claude Code: run /limit-reset in one of the account's sessions.")
-    }
-
     /// The state file's `oauthAccount`.
     fn local_sign_in(&self, account: &AccountCfg) -> Option<crate::signin::Local> {
         signin::local(account)
@@ -1020,14 +922,60 @@ impl crate::harness::Starting for ClaudeCode {
     }
 }
 
-impl crate::harness::Models for ClaudeCode {}
+impl crate::harness::Models for ClaudeCode {
+    fn models(&self, _account: &AccountCfg) -> Vec<crate::start::ModelOption> {
+        MODELS.iter().map(|(id, label)| crate::start::ModelOption::new(*id, *label)).collect()
+    }
+
+    fn takes_model(&self) -> bool {
+        true
+    }
+
+    /// The list is its aliases; `--model` takes a model's full name too.
+    fn offers_model(&self, _account: &AccountCfg, _model: &str) -> bool {
+        true
+    }
+
+    fn efforts(&self) -> &'static [(&'static str, &'static str)] {
+        &EFFORTS
+    }
+
+    fn default_model(&self, account: &AccountCfg) -> Option<String> {
+        default_model(account)
+    }
+
+    fn default_effort(&self, account: &AccountCfg) -> Option<String> {
+        default_effort(account)
+    }
+}
+
 impl crate::harness::Accounts for ClaudeCode {}
-impl crate::harness::Limits for ClaudeCode {}
-impl crate::harness::Training for ClaudeCode {}
-impl crate::harness::Skills for ClaudeCode {}
 impl crate::harness::Installing for ClaudeCode {}
 impl crate::harness::Search for ClaudeCode {}
-impl crate::harness::Ledger for ClaudeCode {}
+
+impl crate::harness::Ledger for ClaudeCode {
+    fn records_tokens(&self) -> bool {
+        true
+    }
+
+    /// Every transcript, and its subagents' logs under its session's key: their calls are the
+    /// session's.
+    fn token_files(&self, account: &AccountCfg) -> Vec<crate::ledger::TokenFile> {
+        let mut out = Vec::new();
+        for (p, _) in transcript_files(&account.home_path(), 0, &HashSet::new()) {
+            let id = file_name(&p).trim_end_matches(".jsonl").to_string();
+            let key = Session::key_for(Harness::Claude, &account.name, &id);
+            out.extend(subagent_logs(&p, &id).into_iter().map(|log| crate::ledger::TokenFile::new(log, key.clone())));
+            out.push(crate::ledger::TokenFile::new(p, key));
+        }
+        out
+    }
+
+    fn token_use(&self, line: &[u8], state: &mut crate::ledger::TokenState) -> Option<crate::ledger::TokenUse> {
+        transcript::token_use(line, state)
+    }
+}
+
 impl crate::harness::Links for ClaudeCode {}
 impl crate::harness::Chrome for ClaudeCode {}
 

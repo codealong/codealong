@@ -22,12 +22,11 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use anyhow::{bail, Result};
 
 use crate::config::{AccountCfg, Config};
-use crate::model::{Harness, Session, Target, Usage};
+use crate::model::{Harness, Session, Target};
 
 /// How much of the end of a background command's output is read for its list (`Adapter::task_output`).
 pub const TASK_OUTPUT_BYTES: u64 = 16 * 1024;
@@ -35,7 +34,7 @@ pub const TASK_OUTPUT_BYTES: u64 = 16 * 1024;
 /// What a session waits on you for, and your answer: they go between devices too, so they're in
 /// codealong-peer.
 pub use codealong_peer::api::{Answer, Link, Pending, Question, Requeued, SentFiles, Unqueued};
-use codealong_peer::api::{ModelOption, Started};
+use codealong_peer::api::Started;
 
 /// What an adapter gets to work with besides the session: the account it's on, and the
 /// environment a session it starts in its background service takes (session_env.rs), which the
@@ -398,42 +397,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
         bail!("{} can't take another account's settings.", to.name)
     }
 
-    /// Where an account reads personal skills, where install.rs puts Codealong's.
-    fn skills_dir(&self, _account: &AccountCfg) -> Option<PathBuf> {
-        None
-    }
-
-    /// The folders it reads skills from when a session runs in a folder of a worktree: `folders`
-    /// are that folder and those above it up to the worktree's root, nearest first (skills.rs),
-    /// and it reads skills folders in the ones it looks in.
-    fn worktree_skills(&self, _folders: &[PathBuf]) -> Vec<crate::skills::Root> {
-        Vec::new()
-    }
-
-    /// The folders an account reads its own skills from, whatever folder a session runs in:
-    /// its personal ones, and those of what's installed in it.
-    fn account_skills(&self, _account: &AccountCfg) -> Vec<crate::skills::Root> {
-        Vec::new()
-    }
-
-    /// The skills and commands an account's harness holds in its program, which no folder
-    /// shows, waiting up to `wait` for a list it hasn't read yet. One that takes long to list
-    /// keeps what it read, and reads it again in the background.
-    fn builtin_skills(&self, _account: &AccountCfg, _wait: Duration) -> Vec<crate::skills::Builtin> {
-        Vec::new()
-    }
-
-    /// What a prompt says to run the skill `name`, in place of `/name` as the windows write it.
-    /// None when a prompt's text can't name one: the skill isn't offered on its accounts.
-    fn skill_mention(&self, _name: &str) -> Option<String> {
-        None
-    }
-
-    /// How often an account ran each skill, and when last (ms), where the harness keeps count.
-    fn skill_uses(&self, _account: &AccountCfg) -> HashMap<String, (u32, i64)> {
-        HashMap::new()
-    }
-
     /// Whether Codealong goes into an account as a plugin of the harness's own rather than a
     /// copy of its skill (install.rs): one that carries the skill, the `codealong` command and
     /// the hooks that hand a session its todo.
@@ -494,47 +457,11 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
 
     // ---- What each model call used (ledger.rs) ----
 
-    /// Whether it records what its calls used where Codealong can read it. The Analytics window
-    /// names the accounts whose harness doesn't.
-    fn records_tokens(&self) -> bool {
-        false
-    }
-
     /// What was said in the messages written after `after`, each message once, for turns.rs:
     /// `said` over every session, unless the harness keeps a message in more than one place (a
     /// fork's copies), where it's the session's that had it first.
     fn said_once(&self, account: &AccountCfg, after: i64) -> Vec<Said> {
         self.said(account, 0, after)
-    }
-
-    /// Its records of what model calls used, as files of lines that only grow, every one there
-    /// is, each with the key of the session it's for (and its folder and parent session when the
-    /// lines themselves don't carry them). The ledger reads each whole once, then on from where it
-    /// stopped.
-    fn token_files(&self, _account: &AccountCfg) -> Vec<crate::ledger::TokenFile> {
-        Vec::new()
-    }
-
-    /// What one line of such a file says a model call used, if it says that. `state` carries
-    /// what earlier lines said (the folder, the model, a running total) from line to line and
-    /// from one read to the next; a line that can say nothing of the kind is passed over before
-    /// it's parsed.
-    fn token_use(&self, _line: &[u8], _state: &mut crate::ledger::TokenState) -> Option<crate::ledger::TokenUse> {
-        None
-    }
-
-    /// The model a record's calls ran on, read from a companion file only when a line that
-    /// reported tokens named no model and none was carried over yet (Antigravity's older
-    /// transcripts, whose model is in `conversations/<id>.db`).
-    fn token_model(&self, _path: &Path) -> Option<String> {
-        None
-    }
-
-    /// What model calls used, where the harness keeps them in a database rather than files: the
-    /// ones written after `after` (ms), and when the newest of them was written; or why the
-    /// database couldn't be read, which the Analytics window and a notice say.
-    fn token_uses_since(&self, _account: &AccountCfg, after: i64) -> std::result::Result<(Vec<crate::ledger::TokenUse>, i64), String> {
-        Ok((Vec::new(), after))
     }
 
     // ---- Its records read as text, for where sessions worked and the PRs they made ----
@@ -606,46 +533,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
     }
 
     // ---- Starting a session (start.rs) ----
-
-    /// The models a start can ask for, as the harness's command line takes them, when it takes
-    /// one. An app's new-session page picks its own, unless `app_takes_model`.
-    fn models(&self, _account: &AccountCfg) -> Vec<ModelOption> {
-        Vec::new()
-    }
-
-    /// Whether a start on its command line takes a model at all, asked without the list, which
-    /// can be slow to get.
-    fn takes_model(&self) -> bool {
-        false
-    }
-
-    /// Whether an account's command line would take this model: one it lists.
-    fn offers_model(&self, account: &AccountCfg, model: &str) -> bool {
-        self.models(account).iter().any(|m| m.id == model)
-    }
-
-    /// The effort levels a start can ask for, lowest first, each with what its picker calls it.
-    fn efforts(&self) -> &'static [(&'static str, &'static str)] {
-        &[]
-    }
-
-    /// The level a session on `model` (the account's own when None) is asked for when `effort`,
-    /// one of `efforts`, is picked: the nearest that model takes, where the harness says which
-    /// it takes. An ACP agent offers only the model's own, and leaves another unset.
-    fn effort_for<'a>(&self, _account: &AccountCfg, _model: Option<&str>, effort: &'a str) -> &'a str {
-        effort
-    }
-
-    /// The model an account starts on when none is asked for, when its files say.
-    fn default_model(&self, _account: &AccountCfg) -> Option<String> {
-        None
-    }
-
-    /// The effort level an account's own harness config file sets when Codealong passes none
-    /// (Claude Code's `settings.json` `effortLevel`, Codex's `config.toml` `model_reasoning_effort`).
-    fn default_effort(&self, _account: &AccountCfg) -> Option<String> {
-        None
-    }
 
     /// The harness's native settings file (or folder, where the harness has no single settings
     /// file) for this account, opened by Settings › Accounts' Open settings button.
@@ -761,46 +648,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
     /// sets up.
     fn session_cwds(&self, _home: &Path, _since: i64) -> Vec<String> {
         Vec::new()
-    }
-
-    /// Why an account has no plan limits to show, when it keeps none Codealong can read.
-    fn no_limits(&self, _account: &AccountCfg) -> Option<&'static str> {
-        None
-    }
-
-    /// Whether an account's plan usage is somewhere slow to ask (`read_usage`), which the
-    /// engine asks every couple of minutes off its thread. Usage that comes with the sessions
-    /// is the reader's to say (`Reader::usage`).
-    fn polls_usage(&self, _account: &AccountCfg) -> bool {
-        false
-    }
-
-    /// Reads an account's plan usage where `polls_usage` says it is. It can take seconds.
-    fn read_usage(&self, account: &AccountCfg, _now: i64) -> Usage {
-        crate::usage::loading(account)
-    }
-
-    /// Whether the account's provider may train its models on what the account sends, as the
-    /// provider says now (training.rs). It can take seconds.
-    fn training(&self, account: &AccountCfg) -> crate::training::Training {
-        crate::training::Training::unknown(account, format!("Codealong can't read {}'s data settings yet.", self.harness().word()))
-    }
-
-    /// Turns training off for the account at its provider, where `training` says Codealong can.
-    fn stop_training(&self, account: &AccountCfg) -> Result<()> {
-        bail!("Codealong can't turn training off for {}; its provider's settings can.", account.name)
-    }
-
-    /// The limit resets the account holds, as its provider says now (resets.rs). It can take
-    /// seconds.
-    fn resets(&self, account: &AccountCfg) -> crate::resets::Resets {
-        crate::resets::Resets::none(account, format!("Codealong can't read {}'s limit resets.", self.harness().word()))
-    }
-
-    /// Uses one of the account's resets, `credit` when it names one, where `resets` says
-    /// Codealong can.
-    fn use_reset(&self, account: &AccountCfg, _credit: Option<&str>) -> Result<crate::resets::Outcome> {
-        bail!("Codealong can't use {}'s limit resets.", account.name)
     }
 
     /// Who the account is signed in as and on what plan, from its own files alone (signin.rs):
@@ -1128,7 +975,7 @@ pub fn drawing_account(cfg: &Config) -> Option<&AccountCfg> {
 
 /// The effort levels `account`'s harness accepts, or empty when its harness is unknown or takes none.
 pub fn efforts_of(account: &AccountCfg) -> &'static [(&'static str, &'static str)] {
-    of(account).map_or(&[], Adapter::efforts)
+    of(account).map_or(&[], Models::efforts)
 }
 
 /// Validates `[routing]` using each account's harness adapter for supported effort levels.

@@ -19,6 +19,7 @@ use serde_json::Value;
 use crate::config::AccountCfg;
 use crate::training::{State, Training};
 use crate::util::code;
+use super::Codex;
 
 const SETTINGS: &str = "https://chatgpt.com/backend-api/settings";
 /// Where a person changes it by hand.
@@ -139,6 +140,18 @@ pub fn stop(account: &AccountCfg) -> Result<()> {
     }
     Ok(())
 }
+
+impl crate::harness::Training for Codex {
+    /// Improve the model for everyone, in ChatGPT's data controls.
+    fn training(&self, account: &crate::config::AccountCfg) -> crate::training::Training {
+        read(account)
+    }
+
+    fn stop_training(&self, account: &crate::config::AccountCfg) -> anyhow::Result<()> {
+        stop(account)
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

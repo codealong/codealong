@@ -20,6 +20,7 @@ use crate::ledger::{TokenFile, TokenState, TokenUse};
 use crate::model::{Harness, Session};
 
 use super::{db, transcript};
+use super::Aside;
 
 /// Lists every `<home>/sessions/*/messages.jsonl` for `account`, seeding `folder` and `parent`
 /// from `state.db` so subagent calls roll up to their parent session with `sub: true`.
@@ -115,6 +116,21 @@ pub fn token_use(line: &[u8], st: &mut TokenState) -> Option<TokenUse> {
         sub: !st.parent.is_empty(),
     })
 }
+
+impl crate::harness::Ledger for Aside {
+    fn records_tokens(&self) -> bool {
+        true
+    }
+
+    fn token_files(&self, account: &AccountCfg) -> Vec<crate::ledger::TokenFile> {
+        crate::aside::ledger::token_files(account)
+    }
+
+    fn token_use(&self, line: &[u8], state: &mut crate::ledger::TokenState) -> Option<crate::ledger::TokenUse> {
+        crate::aside::ledger::token_use(line, state)
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

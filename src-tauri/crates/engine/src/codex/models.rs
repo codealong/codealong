@@ -7,6 +7,8 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::start::ModelOption;
+use super::Codex;
+use crate::config::AccountCfg;
 
 /// The effort levels `-c model_reasoning_effort=<level>` takes, lowest first, named as Codex
 /// describes them (0.177.3's list). Not every model takes every level: GPT-6-Luna has no `ultra`,
@@ -132,6 +134,44 @@ pub fn default_effort(home: &Path) -> Option<String> {
         .find(|m| m.slug == model)
         .and_then(|m| clean(m.default_reasoning_level.as_deref()))
 }
+
+impl crate::harness::Models for Codex {
+    /// The models its own `/model` picker offers the account (models.rs).
+    fn models(&self, account: &AccountCfg) -> Vec<crate::start::ModelOption> {
+        listed(&account.home_path())
+    }
+
+    fn takes_model(&self) -> bool {
+        true
+    }
+
+    /// `-m` takes the models its picker hides too.
+    fn offers_model(&self, account: &AccountCfg, model: &str) -> bool {
+        known(&account.home_path(), model)
+    }
+
+    fn efforts(&self) -> &'static [(&'static str, &'static str)] {
+        &EFFORTS
+    }
+
+    /// The nearest level the model takes, by the account's list (`models::nearest_effort`).
+    fn effort_for<'a>(&self, account: &AccountCfg, model: Option<&str>, effort: &'a str) -> &'a str {
+        let home = account.home_path();
+        match model.map(str::to_string).or_else(|| crate::codex::models::default_model(&home)) {
+            Some(m) => nearest_effort(&home, &m, effort),
+            None => effort,
+        }
+    }
+
+    fn default_model(&self, account: &AccountCfg) -> Option<String> {
+        crate::codex::models::default_model(&account.home_path())
+    }
+
+    fn default_effort(&self, account: &AccountCfg) -> Option<String> {
+        crate::codex::models::default_effort(&account.home_path())
+    }
+}
+
 
 #[cfg(test)]
 mod tests {
