@@ -7504,7 +7504,8 @@ stop|rename|fork` do what a session's menu does; `codealong terminal run` asks y
 in your terminal and hands back what it printed (see *Commands in your terminal*), and `terminal
 read|wait|stop|list` read, wait on, interrupt and list those runs; and
 `session pending` and `session answer … deny` what its panel does, except letting a call through or
-answering its questions, which is its user's to do; `codealong session done` is Mark as done for
+answering its questions, which is its user's to do, and which the server takes from Codealong's own
+windows alone; `codealong session done` is Mark as done for
 what's the agent's own: its own session (`me`), which closes, is marked seen, and moves to Done once
 its turn finishes cleanly (staying open in Your turn with why if there is follow-up work, an error,
 or something didn't close cleanly; `--keep-unread` closes its terminal while leaving its last reply

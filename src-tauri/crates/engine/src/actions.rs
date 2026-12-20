@@ -514,8 +514,9 @@ fn find(name: &str) -> Option<&'static Request> {
 /// typed it, and allowing a call or answering a question is the session's user's to do. It's
 /// the rule a message from the command goes by too, which isn't sent to a session waiting on
 /// its user (send.rs). Nor does it say what to do instead: the session takes that as its user's
-/// words.
-fn deny_only(params: &Value) -> Result<(), String> {
+/// words. What asks the server for it and isn't one of Codealong's own windows goes by it too
+/// (calls.rs `session_answer`).
+pub(crate) fn deny_only(params: &Value) -> Result<(), String> {
     let denies = params.get("answer").and_then(Value::as_str) == Some("deny");
     let answers = params.get("answers").is_some_and(|a| !a.is_null());
     let saying = params.get("message").and_then(Value::as_str).is_some_and(|m| !m.trim().is_empty());
