@@ -5,7 +5,7 @@
 // after you (Author replied, amber), each saying who and why on hover, where Changes requested
 // would have shown; and one with no turn still saying Changes requested. The one whose author
 // wrote after you waits on you as the engine has it (autoreview.rs `asked_again`): under Review
-// requested, marked as your move at its left edge.
+// requested, its section saying it's your move (no row has a mark at its edge).
 // @fixture-run: scripts/preview.sh prs '' scripts/preview/pr-turn-check.js
 // @fixture-run: PREVIEW_SCHEME=dark scripts/preview.sh prs '' scripts/preview/pr-turn-check.js
 (function () {
@@ -57,7 +57,7 @@
         check('#' + pr.number + ' reads ' + want[i][0], text === want[i][0] && p.classList.contains(want[i][1]) && want[i][2].test(title), text + ' / ' + p.className + ' / ' + title);
       });
       var replied = rowOf(picked[3]);
-      check('the PR whose author wrote after you is under Review requested', sectionOf(replied) === 'Review requested' && replied.classList.contains('is-flag-attn'), sectionOf(replied) + ' / ' + replied.className);
+      check('the PR whose author wrote after you is under Review requested', sectionOf(replied) === 'Review requested', sectionOf(replied) + ' / ' + replied.className);
     })
     .then(done)
     .catch(stopped);

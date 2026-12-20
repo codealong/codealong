@@ -163,8 +163,8 @@ body.is-resizing .ca-lane.is-slim {
 .ca-lane.is-item .ca-seg-age {
   padding-top: var(--space-2);
 }
-/* A session that needs you has no mark at its left edge, as a PR that's your move has
-   (PrsView.css): its status's diamond says so already, and its heading (asked 2026-12-20). */
+/* No row has a mark at its left edge, whatever waits on you: its status's icon says so, and its
+   heading (asked 2026-12-20). */
 /* A snoozed pin listed by the link on Pinned's heading reads quieter than the pins at work. */
 .ca-pinned .ca-lane.is-agent.is-snoozed:not(.is-working) .ca-agentline-title,
 .ca-pinned .ca-prrow.is-snoozed .ca-lane-headline {
