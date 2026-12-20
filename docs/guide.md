@@ -7641,6 +7641,8 @@ going at a time, gives it a folder for notes it keeps between its sessions, and 
 sent to it: by the schedules that wake it, by you, by other sessions and by the helpers it starts.
 `codealong bot add <name> --prompt …` makes one in the worktree you're in (`--worktree`, `--chat`),
 `bot edit` changes it, and `bot list|show|notes|pause|resume|fresh|send|attach|remove` do the rest.
+So rather than fill in New bot, you can start a session and ask it for the bot you want, as New
+bot's dialog says: it makes one with these.
 
 A bot's folder (`bots/<id>/` in Codealong's data folder, which `bot notes` and `bot show` name) is
 its home for whatever it keeps between sessions: its notes (`notes.md`), and runbooks, a state file

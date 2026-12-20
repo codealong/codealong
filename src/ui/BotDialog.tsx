@@ -45,6 +45,9 @@ const FRESH: { id: string; label: string }[] = [
 /** What a bot never does, whatever it may: said with what it may. */
 const NEVER = 'Whatever it may do, a bot never reviews or approves a PR, removes a worktree or archives a session, and merges a PR only on your pick.';
 
+/** What a bot is, over a new one's settings. */
+const NEW_BOT_LEDE = "An agent with a name of its own that keeps one session going for you, woken by its schedules and by what's sent to it. Or just start a session and ask it to make the bot you want.";
+
 /** What keeping watch is, said where it's picked. */
 const WATCH = "What it keeps watch over for you, as an orchestrator: it's woken when something there needs a look (a session newly waiting on you, a PR of yours waiting with no session told of it, two agents in one worktree), at most every 15 minutes, and tags and suggests replies for what waits on you. One bot keeps watch over a project: one another bot keeps watch over now is taken from it.";
 
@@ -182,8 +185,10 @@ export function BotDialog({ bot, board, devices, now, folder = '', onMoved, onSh
     <Dialog
       className="ca-scheddlg ca-botdlg"
       title={bot ? 'Bot settings' : 'New bot'}
-      // What a bot is, said once, as one is made; where one on another machine lives.
-      lede={bot ? linked?.lede : "An agent Codealong keeps going for you under a name of its own, one session at a time: what's sent to it goes to that session, and once one has gone on long enough a new one takes over from its notes. Schedules wake it; you and other sessions can write to it."}
+      // What a bot is, said once and short, as one is made, with the way round all these settings:
+      // a session with Codealong's skill makes one from what you ask (`codealong bot add`). Where
+      // one on another machine lives.
+      lede={bot ? linked?.lede : NEW_BOT_LEDE}
       busy={busy}
       onClose={closeBotDialog}
       onSubmit={save}
