@@ -14,7 +14,7 @@
 // reordered, Done is grouped among itself, and the ones with no worktree go under a heading of
 // their own.
 
-import { forwardRef, useContext, type ReactNode } from 'react';
+import { forwardRef, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { absolute, ago, middleTruncate } from '../format';
 import { groupOptions, groupsOf, noneLabel, placeIn, type Grouped, type Place, type PlaceBy } from '../groups';
 import { selectHow, type SelectHow } from '../picks';
@@ -77,6 +77,7 @@ interface ComposerProps {
 /** The box at the top of the list, while you add one. Return adds the todo and keeps the box for
  *  the next one. */
 export const TodoComposer = forwardRef<HTMLInputElement, ComposerProps>(function TodoComposer({ value, onChange, context, onClearContext, onCreate, where, onLeave }, ref) {
+  const leaveAfterPress = usePressedLeave(onLeave);
   return (
     <form
       className="ca-todonew"
@@ -93,8 +94,8 @@ export const TodoComposer = forwardRef<HTMLInputElement, ComposerProps>(function
         placeholder={context ? 'What needs doing there?' : 'New todo'}
         aria-label="New todo"
         spellCheck
-        onBlur={() => {
-          if (!value.trim() && !context) onLeave?.();
+        onBlur={(e) => {
+          if (!value.trim() && !context) leaveAfterPress(e.currentTarget);
         }}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
@@ -118,6 +119,43 @@ export const TodoComposer = forwardRef<HTMLInputElement, ComposerProps>(function
     </form>
   );
 });
+
+/**
+ * Leaves the box (`onLeave`) as it's left empty: at once when the keyboard took the focus away, but
+ * when a press elsewhere did, only once that press is done, so what was pressed is still under the
+ * pointer for its click: hidden at the press, the box would move the list up from under it. Not if
+ * the box has the caret again by then, or words in it.
+ */
+export function usePressedLeave(onLeave: (() => void) | undefined) {
+  const pressed = useRef(false);
+  useEffect(() => {
+    const down = () => void (pressed.current = true);
+    const up = () => void (pressed.current = false);
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    return () => {
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+    };
+  }, []);
+  return (input: HTMLInputElement) => {
+    // Not a box already put away and opened again (a new input) meanwhile.
+    const leave = () => {
+      if (input.isConnected && document.activeElement !== input && !input.value.trim()) onLeave?.();
+    };
+    if (!pressed.current) return leave();
+    // After the press's click, which comes in the same task as its pointerup.
+    const done = () => {
+      window.removeEventListener('pointerup', done, true);
+      window.removeEventListener('pointercancel', done, true);
+      setTimeout(leave, 0);
+    };
+    window.addEventListener('pointerup', done, true);
+    window.addEventListener('pointercancel', done, true);
+  };
+}
 
 interface TodoRowProps {
   item: TodoItem;
