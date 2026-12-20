@@ -14,6 +14,7 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 
 use crate::harness::Drawn;
+use super::Codex;
 
 /// How long a drawing may take before it's given up on.
 const TIMEOUT: Duration = Duration::from_secs(300);
@@ -69,6 +70,19 @@ pub fn draw(home: &Path, cwd: &Path, prompt: &str) -> Result<Drawn> {
         None => bail!("Codex drew nothing: {}", ran.failed.unwrap_or_else(|| if ran.said.trim().is_empty() { "it said nothing".into() } else { crate::util::one_line(&ran.said, 200) })),
     }
 }
+
+impl crate::harness::Pictures for Codex {
+    fn draws_on(&self) -> crate::harness::DrawsOn {
+        crate::harness::DrawsOn::All
+    }
+
+    /// Codex's image tool, in a `codex exec` run that keeps no record and may only look
+    /// (draw.rs).
+    fn draw(&self, ctx: &crate::harness::Ctx, cwd: &Path, prompt: &str) -> anyhow::Result<crate::harness::Drawn> {
+        crate::codex::draw::draw(&ctx.account.home_path(), cwd, prompt)
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

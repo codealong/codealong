@@ -45,13 +45,10 @@ use serde_json::Value;
 use crate::config::AccountCfg;
 use crate::harness::{Applied, AsksAside as _, Base as _, DatabaseMarks, Look, NewLines};
 use crate::model::{Harness, QueuedMessage, Session, Usage};
-use crate::transcript::Page;
 use crate::util::{mtime_ms, parse_rfc3339_ms, read_first_line};
 
-use conversation::open_calls;
 use ipc::{codex_interrupt_turn, codex_start_turn};
 use rollout::{app_project_roots, archived_rollout_files, chats_dir, never_shown, parse_meta, parse_rollout, prose_of, read_index, rollout_files, thread_id_of};
-use side::{last_turn, SideThread};
 use terminals::{codex_cli, held_rollouts, TERMINAL_UI, latest_day, pair_terminals, terminals, Terminal};
 
 pub use appserver::trust_hook;
@@ -277,11 +274,6 @@ impl crate::harness::Adapter for Codex {
         out
     }
 
-    fn conversation(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, before: Option<u64>, limit: usize) -> anyhow::Result<Page> {
-        let rollout = record(self, ctx, s)?;
-        Ok(with_images_before(&rollout, crate::transcript::file_page(&rollout, conversation_items, before, limit)?))
-    }
-
     /// Its terminal UI runs a prompt led by `!` as a shell command of yours, typed or pasted
     /// (0.162.1, in tmux, 2026-11-03): "You ran …" with what it printed, recorded as a turn with
     /// no reply (`conversation::user_shell`). The app has no such way in from outside.
@@ -298,28 +290,6 @@ impl crate::harness::Adapter for Codex {
             (crate::model::Surface::Cli, None) => vec![crate::send::Route::Resume],
             _ => vec![ipc::InApp.into()],
         }
-    }
-
-    fn conversation_after(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, after: u64) -> anyhow::Result<Page> {
-        let rollout = record(self, ctx, s)?;
-        Ok(with_images_before(&rollout, crate::transcript::file_newer(&rollout, conversation_items, after)?))
-    }
-
-    fn tool_output(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64, n: u32) -> anyhow::Result<Option<codealong_peer::api::ToolOutput>> {
-        let rollout = record(self, ctx, s)?;
-        crate::transcript::file_tool_output(&rollout, conversation::conversation_items_full, cursor, n)
-    }
-
-    fn conversation_at(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64) -> anyhow::Result<Vec<crate::transcript::Item>> {
-        crate::transcript::file_at(&record(self, ctx, s)?, conversation_items, cursor)
-    }
-
-    fn open_calls(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Vec<String> {
-        record(self, ctx, s).map(|p| open_calls(&p)).unwrap_or_default()
-    }
-
-    fn turn_calls(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Vec<String> {
-        record(self, ctx, s).map(|p| conversation::turn_calls(&p)).unwrap_or_default()
     }
 
     /// A terminal's thread runs its commands under that terminal's `codex`; the app's threads
@@ -357,54 +327,9 @@ impl crate::harness::Adapter for Codex {
         crate::acp::fork(ctx.account, &s.id, cwd, prompt, Some(&through), name, |copy_id| name_fork(ctx.account, copy_id, name)).map(Some)
     }
 
-    /// An ephemeral fork of the thread on an app-server of Codealong's own, as Codex's `/side`
-    /// makes one (`SideThread`), on the model the thread last ran on and with its sandbox and
-    /// approval policy, so the copy may do what the thread may.
-    fn side(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path) -> anyhow::Result<crate::side::Recipe> {
-        let turn = self.records(ctx.account, s).first().map(|p| last_turn(p)).unwrap_or_default();
-        Ok(crate::side::Recipe {
-            program: appserver::newest_codex_binary(),
-            args: ["app-server", "--listen", "stdio://"].iter().map(|a| a.to_string()).collect(),
-            env: vec![("CODEX_HOME".into(), ctx.account.home_path().to_string_lossy().into_owned())],
-            unset: Vec::new(),
-            dialect: Box::new(SideThread::new(&s.id, cwd, turn).told(&crate::side::rules(&s.key))),
-        })
-    }
-
-    /// An ephemeral thread of its own on the same app-server, read-only, which reads anywhere,
-    /// so what it's handed needs no more than its path; on the model and effort picked for it.
-    fn supports_fresh_side(&self) -> bool {
-        true
-    }
-
-    fn fresh_side(&self, ctx: &crate::harness::Ctx, cwd: &Path, rules: &str, _reads: &Path, on: crate::side::RunsOn) -> anyhow::Result<crate::side::Recipe> {
-        Ok(crate::side::Recipe {
-            program: appserver::newest_codex_binary(),
-            args: ["app-server", "--listen", "stdio://"].iter().map(|a| a.to_string()).collect(),
-            env: vec![("CODEX_HOME".into(), ctx.account.home_path().to_string_lossy().into_owned())],
-            unset: Vec::new(),
-            dialect: Box::new(SideThread::fresh(cwd, rules, on)),
-        })
-    }
-
     fn supports_edit_from(&self) -> bool { true }
-    fn rename_support(&self) -> crate::harness::RenameSupport { crate::harness::RenameSupport::LiveOnly }
-    fn name_kept(&self) -> &'static str { "Codex keeps it with the thread, for the Codex app." }
-
     fn pictures(&self) -> Option<&dyn crate::harness::Pictures> {
         Some(self)
-    }
-
-    /// Names the thread through Codex's app-server, as the Codex app does (`appserver::set_name`).
-    /// The board reads names from the thread index; the app shows the name the next time it
-    /// reads its threads.
-    fn rename(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, name: &str) -> anyhow::Result<Vec<PathBuf>> {
-        if s.archived {
-            anyhow::bail!("Codex can't rename an archived thread. Unarchive it first.");
-        }
-        let home = ctx.account.home_path();
-        appserver::set_name(&home, &s.id, name)?;
-        Ok(vec![home.join("session_index.jsonl")])
     }
 
     /// Its terminal UI sends what's typed into the running turn on Return, and queues it for
@@ -1014,6 +939,54 @@ impl crate::harness::Adapter for Codex {
         rollout::pr_made(line)
     }
 
+    fn reader(&self, _wake: crate::harness::Wake) -> Box<dyn crate::harness::Reader> {
+        Box::new(Reader::default())
+    }
+}
+
+impl crate::harness::Base for Codex {
+    fn harness(&self) -> crate::model::Harness {
+        crate::model::Harness::Codex
+    }
+}
+
+impl crate::harness::Approvals for Codex {
+    /// The `PermissionRequest` hook Codealong puts in a Codex account (hook.rs), which notes the
+    /// approval for the reader (`note_permission_request`).
+    fn hook_runner(&self, event: &str) -> Option<fn(&Value, &Path)> {
+        match event {
+            "codex-permission-request" => Some(|hook, _home| note_permission_request(hook)),
+            _ => None,
+        }
+    }
+}
+
+impl crate::harness::Sending for Codex {}
+impl crate::harness::Resuming for Codex {}
+impl crate::harness::Switching for Codex {}
+impl crate::harness::Stopping for Codex {}
+impl crate::harness::Processes for Codex {}
+impl crate::harness::Permissions for Codex {}
+impl crate::harness::Forks for Codex {}
+
+impl crate::harness::Renaming for Codex {
+    fn rename_support(&self) -> crate::harness::RenameSupport { crate::harness::RenameSupport::LiveOnly }
+    fn name_kept(&self) -> &'static str { "Codex keeps it with the thread, for the Codex app." }
+
+    /// Names the thread through Codex's app-server, as the Codex app does (`appserver::set_name`).
+    /// The board reads names from the thread index; the app shows the name the next time it
+    /// reads its threads.
+    fn rename(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, name: &str) -> anyhow::Result<Vec<PathBuf>> {
+        if s.archived {
+            anyhow::bail!("Codex can't rename an archived thread. Unarchive it first.");
+        }
+        let home = ctx.account.home_path();
+        appserver::set_name(&home, &s.id, name)?;
+        Ok(vec![home.join("session_index.jsonl")])
+    }
+}
+
+impl crate::harness::Archiving for Codex {
     /// Codex archives a thread itself, so the Codex app shows it too. A thread Codealong runs is
     /// held by codex-acp's own app-server, which answers another's `thread/archive` with "thread
     /// … already has an active writer", even after the session's `session/close` (codex-acp
@@ -1049,54 +1022,6 @@ impl crate::harness::Adapter for Codex {
         appserver::delete_thread(&ctx.account.home_path(), &s.id)?;
         Ok("Codex's thread is deleted.".into())
     }
-
-    fn reader(&self, _wake: crate::harness::Wake) -> Box<dyn crate::harness::Reader> {
-        Box::new(Reader::default())
-    }
-}
-
-impl crate::harness::Base for Codex {
-    fn harness(&self) -> crate::model::Harness {
-        crate::model::Harness::Codex
-    }
-}
-
-impl crate::harness::Conversation for Codex {}
-
-impl crate::harness::Approvals for Codex {
-    /// The `PermissionRequest` hook Codealong puts in a Codex account (hook.rs), which notes the
-    /// approval for the reader (`note_permission_request`).
-    fn hook_runner(&self, event: &str) -> Option<fn(&Value, &Path)> {
-        match event {
-            "codex-permission-request" => Some(|hook, _home| note_permission_request(hook)),
-            _ => None,
-        }
-    }
-}
-
-impl crate::harness::Sending for Codex {}
-impl crate::harness::Resuming for Codex {}
-impl crate::harness::Switching for Codex {}
-impl crate::harness::Stopping for Codex {}
-impl crate::harness::Processes for Codex {}
-impl crate::harness::Permissions for Codex {}
-impl crate::harness::Forks for Codex {}
-impl crate::harness::Sides for Codex {}
-impl crate::harness::Renaming for Codex {}
-impl crate::harness::Archiving for Codex {}
-
-impl crate::harness::Schedules for Codex {
-    /// The Codex app's automations (automations.rs).
-    fn own_schedules(&self, account: &crate::config::AccountCfg, sessions: &[&Session], _now: i64) -> Vec<crate::schedules::harnesses::Kept> {
-        automations::kept(account, sessions)
-    }
-
-    fn open_link(&self, url: &str) -> anyhow::Result<()> {
-        if !url.starts_with("codex://") {
-            anyhow::bail!("Only Codex app links open here.");
-        }
-        crate::launch::open_codex(url)
-    }
 }
 
 impl crate::harness::Starting for Codex {}
@@ -1110,18 +1035,6 @@ impl crate::harness::Search for Codex {}
 impl crate::harness::Ledger for Codex {}
 impl crate::harness::Links for Codex {}
 impl crate::harness::Chrome for Codex {}
-
-impl crate::harness::Pictures for Codex {
-    fn draws_on(&self) -> crate::harness::DrawsOn {
-        crate::harness::DrawsOn::All
-    }
-
-    /// Codex's image tool, in a `codex exec` run that keeps no record and may only look
-    /// (draw.rs).
-    fn draw(&self, ctx: &crate::harness::Ctx, cwd: &Path, prompt: &str) -> anyhow::Result<crate::harness::Drawn> {
-        draw::draw(&ctx.account.home_path(), cwd, prompt)
-    }
-}
 
 /// codex-acp (`.claude/rules/acp.md`).
 impl crate::harness::Acp for Codex {
@@ -1787,7 +1700,7 @@ mod tests {
     /// refuses: nothing is asked of it.
     #[test]
     fn archiving_a_thread_codex_has_archived_already_asks_nothing_of_it() {
-        use crate::harness::Adapter as _;
+        use crate::harness::Archiving as _;
 
         let home = crate::fixtures::scratch("codex-archived-again");
         let id = "01a1654e-b202-7d20-8f43-1e676c07126b";
@@ -1805,7 +1718,7 @@ mod tests {
     /// nothing of Codex; one it keeps compressed is archived all the same.
     #[test]
     fn a_thread_open_elsewhere_is_archived_in_codealong_only() {
-        use crate::harness::Adapter as _;
+        use crate::harness::Archiving as _;
 
         let held = archived_in_codex(Err(anyhow::anyhow!("Codex: thread 00000000-0000-7000-8000-000000000001 already has an active writer"))).unwrap();
         assert!(held.is_some_and(|why| why.starts_with("Codex still lists it")));

@@ -7,6 +7,8 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::util::{code, one_line, scan_lines_back};
+use super::{appserver, Codex};
+use crate::harness::Adapter as _;
 
 /// How a thread's latest turn ran, as its `turn_context` line has it: a side conversation's
 /// copy runs the same way.
@@ -320,6 +322,39 @@ impl crate::side::Dialect for SideThread {
         }
     }
 }
+
+impl crate::harness::Sides for Codex {
+    /// An ephemeral fork of the thread on an app-server of Codealong's own, as Codex's `/side`
+    /// makes one (`SideThread`), on the model the thread last ran on and with its sandbox and
+    /// approval policy, so the copy may do what the thread may.
+    fn side(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path) -> anyhow::Result<crate::side::Recipe> {
+        let turn = self.records(ctx.account, s).first().map(|p| last_turn(p)).unwrap_or_default();
+        Ok(crate::side::Recipe {
+            program: appserver::newest_codex_binary(),
+            args: ["app-server", "--listen", "stdio://"].iter().map(|a| a.to_string()).collect(),
+            env: vec![("CODEX_HOME".into(), ctx.account.home_path().to_string_lossy().into_owned())],
+            unset: Vec::new(),
+            dialect: Box::new(SideThread::new(&s.id, cwd, turn).told(&crate::side::rules(&s.key))),
+        })
+    }
+
+    /// An ephemeral thread of its own on the same app-server, read-only, which reads anywhere,
+    /// so what it's handed needs no more than its path; on the model and effort picked for it.
+    fn supports_fresh_side(&self) -> bool {
+        true
+    }
+
+    fn fresh_side(&self, ctx: &crate::harness::Ctx, cwd: &Path, rules: &str, _reads: &Path, on: crate::side::RunsOn) -> anyhow::Result<crate::side::Recipe> {
+        Ok(crate::side::Recipe {
+            program: appserver::newest_codex_binary(),
+            args: ["app-server", "--listen", "stdio://"].iter().map(|a| a.to_string()).collect(),
+            env: vec![("CODEX_HOME".into(), ctx.account.home_path().to_string_lossy().into_owned())],
+            unset: Vec::new(),
+            dialect: Box::new(SideThread::fresh(cwd, rules, on)),
+        })
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

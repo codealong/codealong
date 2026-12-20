@@ -14,6 +14,8 @@ use super::transcript::{comment_in, comment_quote, is_synthetic_placeholder, pro
 use crate::harness::Link;
 use crate::transcript::{clip_input, clip_output_to, item, kept_whole, stopped, text_of, Image, Item, FULL_OUTPUT_MAX, OUTPUT_MAX};
 use crate::util::{one_line, parse_rfc3339_ms, read_line_at, read_range, scan_lines_back, unescape_html};
+use super::{live, record};
+use crate::transcript::Page;
 
 /// One transcript line as conversation items (transcript.rs): a prompt you typed, the agent's
 /// text and tool calls, a tool's result by the call's id, and notes.
@@ -827,6 +829,58 @@ pub(super) fn artifact_made(line: &str) -> Option<crate::model::Artifact> {
     let at = v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0);
     Some(crate::model::Artifact { url: link.url, title: link.title, note: link.note, at })
 }
+
+impl crate::harness::Conversation for ClaudeCode {
+    fn conversation(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, before: Option<u64>, limit: usize) -> anyhow::Result<Page> {
+        match record(self, ctx, s) {
+            Ok(path) => {
+                let mut page = crate::transcript::file_page(&path, conversation_items, before, limit)?;
+                name_commands(&path, &mut page.items);
+                mark_taken_back(&path, &mut page.items, idle_since(&ctx.account.home_path(), s));
+                name_artifacts(&mut page.items, &s.artifacts);
+                Ok(page)
+            }
+            // A live session writes its transcript at its first prompt.
+            Err(_) if s.live => Ok(Page { items: Vec::new(), before: None, after: 0 }),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn conversation_after(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, after: u64) -> anyhow::Result<Page> {
+        match record(self, ctx, s) {
+            // A prompt with nothing back for it may have been taken back since it was read, so it
+            // comes again; the panel puts it in place of the one it has, by its cursor.
+            Ok(path) => {
+                let from = open_prompt_before(&path, after).unwrap_or(after);
+                let mut page = crate::transcript::file_newer(&path, conversation_items, from)?;
+                name_commands(&path, &mut page.items);
+                mark_taken_back(&path, &mut page.items, idle_since(&ctx.account.home_path(), s));
+                name_artifacts(&mut page.items, &s.artifacts);
+                Ok(page)
+            }
+            Err(_) if s.live => Ok(Page { items: Vec::new(), before: None, after }),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn tool_output(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64, n: u32) -> anyhow::Result<Option<codealong_peer::api::ToolOutput>> {
+        let path = record(self, ctx, s)?;
+        crate::transcript::file_tool_output(&path, conversation_items_full, cursor, n)
+    }
+
+    fn conversation_at(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64) -> anyhow::Result<Vec<crate::transcript::Item>> {
+        crate::transcript::file_at(&record(self, ctx, s)?, conversation_items, cursor)
+    }
+
+    fn writing(&self, s: &crate::model::Session) -> Option<String> {
+        live::stream(&s.key)
+    }
+
+    fn open_calls(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Vec<String> {
+        record(self, ctx, s).map(|p| crate::claude::reader::open_calls(&p)).unwrap_or_default()
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

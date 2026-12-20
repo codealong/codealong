@@ -31,7 +31,6 @@ use crate::model::{BackgroundTask, Harness, Session, Target, Usage};
 
 /// How much of the end of a background command's output is read for its list (`Adapter::task_output`).
 pub const TASK_OUTPUT_BYTES: u64 = 16 * 1024;
-use crate::transcript::Page;
 
 /// What a session waits on you for, and your answer: they go between devices too, so they're in
 /// codealong-peer.
@@ -103,39 +102,10 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
     /// The files or databases the harness keeps the session in, most specific first.
     fn records(&self, account: &AccountCfg, session: &Session) -> Vec<PathBuf>;
 
-    /// The session's conversation, a page back from `before` (from the newest when none).
-    fn conversation(&self, _ctx: &Ctx, _session: &Session, _before: Option<u64>, _limit: usize) -> Result<Page> {
-        bail!("Codealong can't read {} conversations yet.", self.harness().word())
-    }
-
     /// What it can say of its copies of a conversation that hold only part of it, so their panel
     /// reads on back into the record they were copied from (transcript.rs `EARLIER`). None for a
     /// harness whose copies hold their whole conversation, or that makes none.
     fn copies(&self) -> Option<&dyn Copies> {
-        None
-    }
-
-    /// What the session said and did after `after`.
-    fn conversation_after(&self, _ctx: &Ctx, _session: &Session, _after: u64) -> Result<Page> {
-        bail!("Codealong can't read {} conversations yet.", self.harness().word())
-    }
-
-    /// Full output of the clipped tool item at `(cursor, n)` in the session's record, loaded on
-    /// demand when the call is expanded (`api::SESSION_TOOL_OUTPUT`).
-    fn tool_output(&self, _ctx: &Ctx, _session: &Session, _cursor: u64, _n: u32) -> Result<Option<codealong_peer::api::ToolOutput>> {
-        Ok(None)
-    }
-
-    /// What the session said and did at `cursor`, a place one of its items has: for the files a
-    /// call there handed you or an agent reply linked in Markdown (`transcript::sent_at`).
-    fn conversation_at(&self, _ctx: &Ctx, _session: &Session, _cursor: u64) -> Result<Vec<crate::transcript::Item>> {
-        Ok(Vec::new())
-    }
-
-    /// What the session is writing that its record doesn't have yet, where the harness hands
-    /// Codealong a reply as it's written: the panel shows it at the end of the conversation until
-    /// the record catches up. Asked as a panel opens and as the record grows, so it only looks.
-    fn writing(&self, _session: &Session) -> Option<String> {
         None
     }
 
@@ -496,23 +466,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
         None
     }
 
-    /// The whole input of each tool call the session made that has no result yet: the command
-    /// it's running now, or the call waiting on you. The `codealong` command finds the session
-    /// that runs it from these when no process above it is a session (caller.rs). The harness
-    /// must have written the call before running it, which Claude Code doesn't always do
-    /// (`.claude/rules/claude-code.md`).
-    fn open_calls(&self, _ctx: &Ctx, _session: &Session) -> Vec<String> {
-        Vec::new()
-    }
-
-    /// The whole input of each tool call of the session's turn, answered or not:
-    /// `codealong browser mcp` finds the session that made a browser call among these when no
-    /// process above it is the session's (devtools.rs `browser_pages_on`), and the call may be
-    /// answered by the time it asks. The open ones where a harness says no more.
-    fn turn_calls(&self, ctx: &Ctx, session: &Session) -> Vec<String> {
-        self.open_calls(ctx, session)
-    }
-
     /// Whether the commands a session runs are children of its process (`Session.pid`), so
     /// that a command without that process above it isn't the session's. Not so where tools
     /// run in a service that serves every session.
@@ -644,32 +597,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
         None
     }
 
-    /// A throwaway copy of the session's conversation as far as it's written, to ask things of
-    /// on the side while the session carries on, unaware: the process that runs the copy in
-    /// `cwd` and how to talk to it (side.rs). The copy may do what the session itself may
-    /// without asking, and no more: it has nobody to ask, so what would ask is refused. The
-    /// harness keeps no record of it.
-    fn side(&self, _ctx: &Ctx, _session: &Session, _cwd: &Path) -> Result<crate::side::Recipe> {
-        bail!("{} has no side conversations.", self.harness().word())
-    }
-
-    /// Whether this harness supports a read-only conversation of its own (`fresh_side`).
-    fn supports_fresh_side(&self) -> bool {
-        false
-    }
-
-    /// A throwaway conversation of its own, not a copy of any session: what asks about a PR
-    /// (side.rs `ask_pr`). The process that runs it in `cwd`, told `rules` with its first
-    /// question, able to read the files in `reads` too, on the model and effort in `on` (the
-    /// account's own where they're none), and how to talk to it. It may only look:
-    /// it runs read-only where the harness has that, and otherwise in the usual mode with nobody
-    /// to ask, where what would ask is refused but the lookups the adapter lets through (and
-    /// tells it of). The harness keeps no record of it.
-    /// `src/harness.ts` `FRESH_SIDES` lists the harnesses that have one.
-    fn fresh_side(&self, _ctx: &Ctx, _cwd: &Path, _rules: &str, _reads: &Path, _on: crate::side::RunsOn) -> Result<crate::side::Recipe> {
-        bail!("{} can't answer questions about a PR here.", self.harness().word())
-    }
-
     /// Its pictures, for session emblems (harness/pictures.rs), where it draws them: none where it
     /// can't.
     fn pictures(&self) -> Option<&dyn Pictures> {
@@ -681,23 +608,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
     /// Returns what happened, in a sentence.
     fn stop(&self, _ctx: &Ctx, _session: &Session) -> Result<String> {
         bail!("Codealong can't close this {} session; close it where it runs.", self.harness().word())
-    }
-
-    /// Whether `rename` is supported, and whether it applies to archived sessions too.
-    fn rename_support(&self) -> RenameSupport {
-        RenameSupport::None
-    }
-
-    /// Short note for the rename dialog explaining where this harness stores session names.
-    fn name_kept(&self) -> &'static str {
-        ""
-    }
-
-    /// Names the session where the harness keeps its name, so the harness shows it too, and
-    /// returns the files that changed, for the engine to read again at once. `name` is one line
-    /// (`session_name`).
-    fn rename(&self, _ctx: &Ctx, _session: &Session, _name: &str) -> Result<Vec<PathBuf>> {
-        bail!("Codealong can't rename {} sessions yet.", self.harness().word())
     }
 
     /// Whether `interrupt` can reach the session where it runs, asked of every session whose
@@ -1215,34 +1125,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
     /// its settings' servers and its plugins' (mcp.rs). It can take seconds.
     fn mcp(&self, account: &AccountCfg) -> crate::mcp::Mcp {
         crate::mcp::Mcp::unknown(account, format!("Codealong can't read {}'s MCP servers yet.", self.harness().word()))
-    }
-
-    /// Archives a session in the harness itself, or takes it out of its archive, where the
-    /// harness has one another program can reach. Elsewhere a session is archived in Codealong
-    /// only, until it's active again, and so is one the harness won't archive just now: then it
-    /// says why, which Mark as done passes on.
-    fn archive(&self, _account: &AccountCfg, _id: &str, _archived: bool) -> Result<Option<String>> {
-        Ok(None)
-    }
-
-    /// Whether Delete can remove a session of this harness for good (`delete`): its menu offers it
-    /// only where this says so (harness/caps.rs `HarnessCaps::deletes`).
-    fn deletes(&self) -> bool {
-        false
-    }
-
-    /// Deletes `s`'s conversation where the harness keeps it, so it's gone from the harness and
-    /// from Codealong's lists, which read it there (actions/done.rs `Leave::Delete`, once it has
-    /// ended and been archived). Says what went; an error where it can't, which Delete passes on.
-    fn delete(&self, _ctx: &Ctx, s: &Session) -> Result<String> {
-        bail!("{} keeps no way for another program to delete “{}”.", self.harness().word(), s.title)
-    }
-
-    /// Whether this harness tracks archives natively (`archive` archives in the harness itself),
-    /// so Codealong defers to the harness's own archive state unless Codealong archived it
-    /// `only_here` (`ArchivedSession::only_here`).
-    fn has_own_archive(&self) -> bool {
-        false
     }
 
     /// The folder the harness keeps the sessions it starts without a folder of yours in (an

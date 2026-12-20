@@ -21,7 +21,6 @@ use crate::config::AccountCfg;
 use crate::harness::{Applied, Ctx, DatabaseMarks, FolderUse, Look, Opens, Wake};
 use crate::model::{Harness, Session, Target};
 use crate::os::{self, open::App, Os};
-use crate::transcript::Page;
 use crate::util::{file_name, home, mtime_ms};
 
 pub const APP_BUNDLE_ID: &str = crate::chrome::ASIDE_BUNDLE_ID;
@@ -350,22 +349,6 @@ impl crate::harness::Adapter for Aside {
         out
     }
 
-    fn conversation(&self, ctx: &Ctx, session: &Session, before: Option<u64>, limit: usize) -> Result<Page> {
-        transcript::page(&ctx.account.home_path(), &session.key, &session.id, before, limit)
-    }
-
-    fn conversation_after(&self, ctx: &Ctx, session: &Session, after: u64) -> Result<Page> {
-        transcript::newer(&ctx.account.home_path(), &session.key, &session.id, after)
-    }
-
-    fn tool_output(&self, ctx: &Ctx, session: &Session, cursor: u64, n: u32) -> Result<Option<codealong_peer::api::ToolOutput>> {
-        transcript::tool_output(&ctx.account.home_path(), &session.id, cursor, n)
-    }
-
-    fn conversation_at(&self, ctx: &Ctx, session: &Session, cursor: u64) -> Result<Vec<crate::transcript::Item>> {
-        transcript::items_at(&ctx.account.home_path(), &session.key, &session.id, cursor)
-    }
-
     fn targets(&self, s: &Session, o: &Opens) -> Vec<Target> {
         vec![o.way(s, "aside", "app", "Open in Aside".into(), format!("{} · the browser window for this session", o.who), true, false)]
     }
@@ -399,14 +382,6 @@ impl crate::harness::Adapter for Aside {
 
     fn interrupt(&self, ctx: &Ctx, session: &Session) -> Result<String> {
         send::interrupt(ctx.account, session)
-    }
-
-    fn archive(&self, account: &AccountCfg, id: &str, archived: bool) -> Result<Option<String>> {
-        send::archive(account, id, archived)
-    }
-
-    fn has_own_archive(&self) -> bool {
-        true
     }
 
     fn records_tokens(&self) -> bool {
@@ -453,7 +428,6 @@ impl crate::harness::Base for Aside {
     }
 }
 
-impl crate::harness::Conversation for Aside {}
 impl crate::harness::Approvals for Aside {}
 impl crate::harness::Sending for Aside {}
 impl crate::harness::Resuming for Aside {}
@@ -464,7 +438,6 @@ impl crate::harness::Permissions for Aside {}
 impl crate::harness::Forks for Aside {}
 impl crate::harness::Sides for Aside {}
 impl crate::harness::Renaming for Aside {}
-impl crate::harness::Archiving for Aside {}
 impl crate::harness::Schedules for Aside {}
 impl crate::harness::Starting for Aside {}
 impl crate::harness::Models for Aside {}

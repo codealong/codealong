@@ -4,6 +4,11 @@
 use serde_json::Value;
 
 use super::transcript::tool_request;
+use std::path::Path;
+use super::{headless, resume_from, ClaudeCode};
+use super::mode::permission_mode;
+use super::registry::session_entry;
+use crate::harness::Adapter as _;
 
 /// The mode a side conversation's copy runs in, given the session's (`permission_mode`): the
 /// session's own where that lets it act without asking (it skips prompts, takes edits, or
@@ -153,6 +158,60 @@ impl crate::side::Dialect for SideCopy {
     }
 }
 
+impl crate::harness::Sides for ClaudeCode {
+    /// Claude Code run headless on a fork of the session that keeps no record (checked on
+    /// 2.1.286, 2026-09-30): `--resume <id> --fork-session --no-session-persistence` reads the
+    /// conversation as far as it's written and writes no transcript. It runs in the session's
+    /// own permission mode (`side_mode`), so it may do what the session may without asking, and
+    /// with nobody to ask, whatever would ask is refused: in the usual mode an edit or a command
+    /// that changes things, while reads and commands that only look go ahead. Nothing else
+    /// about the run is changed (its tools, its system prompt, the account's usual model), so
+    /// its first question reads the session's prompt cache rather than paying for the whole
+    /// conversation again: a 35,000-token haiku session's copy read 35,120 tokens from the cache
+    /// and wrote 594. A session on another model than the account's usual one gets its answers
+    /// from the usual one: a transcript names the model without its context size, so the
+    /// session's own can't be asked for by name. The one command it may run whatever the mode is
+    /// the one that tells the session something (`side::rules`), which it's told to run only when
+    /// asked to: with nobody to ask, the usual mode would refuse it as a command that changes
+    /// things.
+    fn side(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _cwd: &Path) -> anyhow::Result<crate::side::Recipe> {
+        let id = resume_from(ctx.account, s);
+        let home = ctx.account.home_path();
+        let registry = session_entry(&home, s);
+        let mode = side_mode(permission_mode(registry.as_ref(), &self.records(ctx.account, s)).as_deref());
+        let tells = format!("--allowedTools=Bash(codealong session send {} *)", s.key);
+        let args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--resume", &id, "--fork-session", "--no-session-persistence", "--permission-mode", mode, &tells];
+        Ok(headless(&home, &args, SideCopy::told(&crate::side::rules(&s.key))))
+    }
+
+    /// The same headless Claude Code with nothing to resume: a conversation of its own that
+    /// keeps no record, in the usual mode, where with nobody to ask whatever would ask is
+    /// refused: edits and commands that change things, and commands it doesn't know only look
+    /// (a fresh run asked to `gh pr diff` was refused, 2.1.292). So Codealong hands it what it
+    /// reads in `reads`, which `--add-dir` lets it read without asking (`=`, since the flag takes
+    /// several folders), and lets it look further on GitHub (`PR_LOOKUPS`), which it's told after
+    /// its rules. It runs on the model and effort picked for it (`--model`,
+    /// `--effort`), else the account's usual ones, and has its rules with its first question as a
+    /// copy does.
+    fn supports_fresh_side(&self) -> bool {
+        true
+    }
+
+    fn fresh_side(&self, ctx: &crate::harness::Ctx, _cwd: &Path, rules: &str, reads: &Path, on: crate::side::RunsOn) -> anyhow::Result<crate::side::Recipe> {
+        let reads = format!("--add-dir={}", reads.display());
+        let looks = pr_lookups_allowed();
+        let mut args = vec!["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--no-session-persistence", "--permission-mode", "default", &reads, &looks];
+        if let Some(m) = on.model {
+            args.extend(["--model", m]);
+        }
+        if let Some(e) = on.effort {
+            args.extend(["--effort", e]);
+        }
+        Ok(headless(&ctx.account.home_path(), &args, SideCopy::told(&format!("{rules} {}", pr_lookups_said()))))
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,7 +269,7 @@ mod tests {
 
     #[test]
     fn a_side_copy_runs_on_its_account_and_keeps_no_record() {
-        use crate::harness::Adapter;
+        use crate::harness::Sides;
         let account = |home: &str| crate::config::AccountCfg { name: "c".into(), harness: "claude".into(), home: home.into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let mut s = Session { live: true, title: "t".into(), cwd: "/w".into(), ..Session::new(Harness::Claude, "c", "abc") };
         let usual = account("~/.claude");
@@ -235,7 +294,7 @@ mod tests {
     /// what it's handed, and is told its own rules with its first question.
     #[test]
     fn a_conversation_of_its_own_resumes_nothing() {
-        use crate::harness::Adapter;
+        use crate::harness::Sides;
         let other = crate::config::AccountCfg { name: "c2".into(), harness: "claude".into(), home: "/Users/me/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let mut r = ClaudeCode.fresh_side(&crate::harness::Ctx::of(&other), Path::new("/w"), "About PR #7.", Path::new("/support/pr/7"), crate::side::RunsOn::default()).unwrap();
         let looks = pr_lookups_allowed();

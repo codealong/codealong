@@ -58,13 +58,13 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::config::AccountCfg;
-use crate::harness::{Adapter as _, Applied, Look, NewLines};
+use crate::harness::{Applied, Look, NewLines};
 use crate::model::{Harness, OriginHow, Session, SessionOrigin, Usage};
 use crate::procs;
-use crate::transcript::{Item, Page};
+use crate::transcript::Item;
 use crate::util::{file_name, mtime_ms, one_line, parse_rfc3339_ms};
 
-use conversation::{idle_since, last_prompt_taken_back, mark_taken_back, name_artifacts, name_commands, open_prompt_before, questions_of};
+use conversation::{last_prompt_taken_back, questions_of};
 use daemon::{daemon_press_escape, daemon_socket, daemon_type};
 use held::held_in;
 use mode::permission_mode;
@@ -72,7 +72,7 @@ pub use mode::session_mode;
 use names::name_transcript;
 use registry::{read_registry, registry_of, session_entry, Forks, INPUT_NEEDED, PERMISSION_PROMPT};
 use routes::claude_routes;
-use side::{pr_lookups_allowed, pr_lookups_said, side_mode, SideCopy};
+use side::SideCopy;
 use start::{bg_env, claude_resume_input, default_effort, default_model, disable_account_dialog_env, fork_args, fork_as, fork_command, move_name, name_arg, start_background_env, stop_command, tools_args, DISABLE_ACCOUNT_DIALOG_VAR, EFFORTS, MODELS};
 use transcript::{parse_transcript, reply_text, tool_request, transcript_cwd, transcript_files, typed_text, PLAN, Parsed};
 use trust::{state_file, trust_folder};
@@ -270,21 +270,6 @@ impl crate::harness::Adapter for ClaudeCode {
         records_in(account, s, home_of_account)
     }
 
-    fn conversation(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, before: Option<u64>, limit: usize) -> anyhow::Result<Page> {
-        match record(self, ctx, s) {
-            Ok(path) => {
-                let mut page = crate::transcript::file_page(&path, conversation_items, before, limit)?;
-                name_commands(&path, &mut page.items);
-                mark_taken_back(&path, &mut page.items, idle_since(&ctx.account.home_path(), s));
-                name_artifacts(&mut page.items, &s.artifacts);
-                Ok(page)
-            }
-            // A live session writes its transcript at its first prompt.
-            Err(_) if s.live => Ok(Page { items: Vec::new(), before: None, after: 0 }),
-            Err(e) => Err(e),
-        }
-    }
-
     fn copies(&self) -> Option<&dyn crate::harness::Copies> {
         Some(self)
     }
@@ -308,36 +293,6 @@ impl crate::harness::Adapter for ClaudeCode {
 
     fn starts_skipping_permissions(&self, account: &AccountCfg, cwd: &Path, _place: crate::start::Place) -> bool {
         mode::starts_skipping_permissions(&account.home_path(), cwd, &mode::words(account.command.as_deref().unwrap_or("")))
-    }
-
-    fn conversation_after(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, after: u64) -> anyhow::Result<Page> {
-        match record(self, ctx, s) {
-            // A prompt with nothing back for it may have been taken back since it was read, so it
-            // comes again; the panel puts it in place of the one it has, by its cursor.
-            Ok(path) => {
-                let from = open_prompt_before(&path, after).unwrap_or(after);
-                let mut page = crate::transcript::file_newer(&path, conversation_items, from)?;
-                name_commands(&path, &mut page.items);
-                mark_taken_back(&path, &mut page.items, idle_since(&ctx.account.home_path(), s));
-                name_artifacts(&mut page.items, &s.artifacts);
-                Ok(page)
-            }
-            Err(_) if s.live => Ok(Page { items: Vec::new(), before: None, after }),
-            Err(e) => Err(e),
-        }
-    }
-
-    fn tool_output(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64, n: u32) -> anyhow::Result<Option<codealong_peer::api::ToolOutput>> {
-        let path = record(self, ctx, s)?;
-        crate::transcript::file_tool_output(&path, conversation::conversation_items_full, cursor, n)
-    }
-
-    fn conversation_at(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64) -> anyhow::Result<Vec<crate::transcript::Item>> {
-        crate::transcript::file_at(&record(self, ctx, s)?, conversation_items, cursor)
-    }
-
-    fn writing(&self, s: &crate::model::Session) -> Option<String> {
-        live::stream(&s.key)
     }
 
     /// Its Bash tool's shells run the command as `eval '<command>'` (shells.rs).
@@ -524,10 +479,6 @@ impl crate::harness::Adapter for ClaudeCode {
         Ok(format!("Answered: {}.", said_of(&answers)))
     }
 
-    fn open_calls(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Vec<String> {
-        record(self, ctx, s).map(|p| open_calls(&p)).unwrap_or_default()
-    }
-
     /// Its Bash tool's shells, background ones included, are the session process's children.
     fn runs_its_commands(&self) -> bool {
         true
@@ -599,8 +550,6 @@ impl crate::harness::Adapter for ClaudeCode {
     fn supports_edit_from(&self) -> bool { true }
     fn moves_folders(&self) -> Option<&dyn crate::harness::MovesFolders> { Some(self) }
     fn takes_between_steps(&self) -> bool { true }
-    fn rename_support(&self) -> crate::harness::RenameSupport { crate::harness::RenameSupport::All }
-    fn name_kept(&self) -> &'static str { "Claude Code keeps it with the session, for its terminal and /resume." }
     fn app_label(&self) -> &'static str { "Claude app" }
 
     fn moves_accounts(&self) -> Option<&dyn crate::harness::MovesAccounts> {
@@ -614,57 +563,6 @@ impl crate::harness::Adapter for ClaudeCode {
         Some("api.anthropic.com:443")
     }
 
-    /// Claude Code run headless on a fork of the session that keeps no record (checked on
-    /// 2.1.286, 2026-09-30): `--resume <id> --fork-session --no-session-persistence` reads the
-    /// conversation as far as it's written and writes no transcript. It runs in the session's
-    /// own permission mode (`side_mode`), so it may do what the session may without asking, and
-    /// with nobody to ask, whatever would ask is refused: in the usual mode an edit or a command
-    /// that changes things, while reads and commands that only look go ahead. Nothing else
-    /// about the run is changed (its tools, its system prompt, the account's usual model), so
-    /// its first question reads the session's prompt cache rather than paying for the whole
-    /// conversation again: a 35,000-token haiku session's copy read 35,120 tokens from the cache
-    /// and wrote 594. A session on another model than the account's usual one gets its answers
-    /// from the usual one: a transcript names the model without its context size, so the
-    /// session's own can't be asked for by name. The one command it may run whatever the mode is
-    /// the one that tells the session something (`side::rules`), which it's told to run only when
-    /// asked to: with nobody to ask, the usual mode would refuse it as a command that changes
-    /// things.
-    fn side(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _cwd: &Path) -> anyhow::Result<crate::side::Recipe> {
-        let id = resume_from(ctx.account, s);
-        let home = ctx.account.home_path();
-        let registry = session_entry(&home, s);
-        let mode = side_mode(permission_mode(registry.as_ref(), &self.records(ctx.account, s)).as_deref());
-        let tells = format!("--allowedTools=Bash(codealong session send {} *)", s.key);
-        let args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--resume", &id, "--fork-session", "--no-session-persistence", "--permission-mode", mode, &tells];
-        Ok(headless(&home, &args, SideCopy::told(&crate::side::rules(&s.key))))
-    }
-
-    /// The same headless Claude Code with nothing to resume: a conversation of its own that
-    /// keeps no record, in the usual mode, where with nobody to ask whatever would ask is
-    /// refused: edits and commands that change things, and commands it doesn't know only look
-    /// (a fresh run asked to `gh pr diff` was refused, 2.1.292). So Codealong hands it what it
-    /// reads in `reads`, which `--add-dir` lets it read without asking (`=`, since the flag takes
-    /// several folders), and lets it look further on GitHub (`PR_LOOKUPS`), which it's told after
-    /// its rules. It runs on the model and effort picked for it (`--model`,
-    /// `--effort`), else the account's usual ones, and has its rules with its first question as a
-    /// copy does.
-    fn supports_fresh_side(&self) -> bool {
-        true
-    }
-
-    fn fresh_side(&self, ctx: &crate::harness::Ctx, _cwd: &Path, rules: &str, reads: &Path, on: crate::side::RunsOn) -> anyhow::Result<crate::side::Recipe> {
-        let reads = format!("--add-dir={}", reads.display());
-        let looks = pr_lookups_allowed();
-        let mut args = vec!["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--no-session-persistence", "--permission-mode", "default", &reads, &looks];
-        if let Some(m) = on.model {
-            args.extend(["--model", m]);
-        }
-        if let Some(e) = on.effort {
-            args.extend(["--effort", e]);
-        }
-        Ok(headless(&ctx.account.home_path(), &args, SideCopy::told(&format!("{rules} {}", pr_lookups_said()))))
-    }
-
     /// A background job stops under its account's service, which keeps the conversation
     /// (`claude stop <job>`).
     fn stop(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<String> {
@@ -673,45 +571,6 @@ impl crate::harness::Adapter for ClaudeCode {
         };
         command.run(std::time::Duration::from_secs(30)).map_err(|why| anyhow::anyhow!("Couldn't stop the job: {why}"))?;
         Ok(format!("Stopped “{}”. Its conversation is kept and resumes like any other.", s.title))
-    }
-
-    /// Names it as Claude Code's `/rename` does (`name_transcript`). A running session reads the
-    /// name back the next time it reads the end of its transcript, after about 32 KB of its own
-    /// writes, at a compaction or as it exits, and goes by it from then on, its terminal's title
-    /// too (2.1.285's code, which says other processes may write it). It reads the last 64 KB, so
-    /// a name further back by then isn't taken up: that session goes on by its own title, and the
-    /// board by the name (`names::kept_name`). A job with no conversation of its own yet gets it in
-    /// the transcript it goes on from as well, which the board reads for it until then.
-    fn rename(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, name: &str) -> anyhow::Result<Vec<PathBuf>> {
-        let dirs: Vec<PathBuf> = std::fs::read_dir(ctx.account.home_path().join("projects")).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
-        // A fork that hasn't written its own transcript borrows its parent's via `continues`;
-        // writing to `continues` would rename the original session instead of the fork.
-        let is_fork = s.origin.as_ref().is_some_and(|o| o.how == crate::model::OriginHow::Fork);
-        let ids = std::iter::once(s.id.as_str()).chain(s.continues.as_deref().filter(|_| !is_fork));
-        let paths: Vec<PathBuf> = ids.flat_map(|id| dirs.iter().map(move |d| d.join(format!("{id}.jsonl")))).filter(|p| p.is_file()).collect();
-        if paths.is_empty() {
-            anyhow::bail!("“{}” has no transcript yet to keep a name in: Claude Code writes one at its first prompt.", s.title);
-        }
-        for p in &paths {
-            name_transcript(p, name)?;
-        }
-        Ok(paths)
-    }
-
-    fn deletes(&self) -> bool {
-        true
-    }
-
-    /// Deletes what Claude Code keeps of it (delete.rs), as its own cleanup would. Not a session
-    /// of the Claude app, which keeps its sessions itself.
-    fn delete(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<String> {
-        if s.surface == crate::model::Surface::App {
-            anyhow::bail!("“{}” is the Claude app's, which keeps no way for another program to delete it.", s.title);
-        }
-        if delete::delete_files(&ctx.account.home_path(), &s.id)?.is_empty() {
-            anyhow::bail!("Claude Code has no record of “{}” to delete.", s.title);
-        }
-        Ok("Claude Code's record of it is deleted.".into())
     }
 
     /// Escape, Claude Code's own interrupt: pressed in the terminal it runs in, or, for a
@@ -1350,8 +1209,6 @@ impl crate::harness::Base for ClaudeCode {
     }
 }
 
-impl crate::harness::Conversation for ClaudeCode {}
-
 impl crate::harness::Approvals for ClaudeCode {
     /// The plugin's `PermissionRequest` and `MessageDisplay` hooks (plugin/hooks/hooks.json,
     /// install.rs `LIVE_HOOK`).
@@ -1386,54 +1243,6 @@ impl crate::harness::Stopping for ClaudeCode {}
 impl crate::harness::Processes for ClaudeCode {}
 impl crate::harness::Permissions for ClaudeCode {}
 impl crate::harness::Forks for ClaudeCode {}
-impl crate::harness::Sides for ClaudeCode {}
-impl crate::harness::Renaming for ClaudeCode {}
-impl crate::harness::Archiving for ClaudeCode {}
-
-impl crate::harness::Schedules for ClaudeCode {
-    /// What its running sessions scheduled inside their processes (wakeups.rs `upcoming`): a
-    /// session that isn't running holds nothing, as nothing else fires them.
-    fn own_schedules(&self, account: &crate::config::AccountCfg, sessions: &[&crate::model::Session], now: i64) -> Vec<crate::schedules::harnesses::Kept> {
-        use crate::schedules::harnesses::{named_by, Kept};
-        let live = sessions.iter().filter(|s| s.live && s.pid.is_some());
-        live.flat_map(|s| {
-            // A process resumed after a recurring job's week doesn't have it.
-            let since = s.pid.and_then(crate::procs::proc_start_ms).unwrap_or(0);
-            wakeups::upcoming(&s.key, &self.records(account, s), since, now).into_iter().map(move |w| {
-                let id = w.job.clone().unwrap_or_else(|| "loop".into());
-                let when_words = match (&w.cron, w.recurring) {
-                    (Some(cron), true) => crate::schedules::rule::parse(&format!("cron {cron}")).map(|r| crate::schedules::rule::words(&r)).unwrap_or_else(|_| format!("cron {cron}")),
-                    (Some(_), false) => "Once".to_string(),
-                    (None, _) => "Its loop's next tick".to_string(),
-                };
-                let lasts = match (w.job.is_some(), w.durable, w.recurring) {
-                    (false, _, _) => "Only while its session's process runs: closing it loses the tick.",
-                    (true, true, _) => "Saved in its project: it fires while a Claude Code process runs there.",
-                    (true, false, true) => "Only while its session's process runs, for a week from when it was made.",
-                    (true, false, false) => "Only while its session's process runs: closing it loses the job.",
-                };
-                Kept {
-                    key: format!("{}:{id}", s.key),
-                    harness: crate::model::Harness::Claude,
-                    account: account.name.clone(),
-                    id,
-                    kind: if w.job.is_some() { "Cron job".into() } else { "Loop".into() },
-                    name: Some(named_by(&w.prompt)).filter(|n| !n.is_empty()).unwrap_or_else(|| s.title.clone()),
-                    prompt: w.prompt,
-                    when_words,
-                    next_at: Some(w.next),
-                    paused: false,
-                    session: Some(s.key.clone()),
-                    folders: Vec::new(),
-                    link: None,
-                    lasts: lasts.into(),
-                    problem: None,
-                }
-            })
-        })
-        .collect()
-    }
-}
 
 impl crate::harness::Starting for ClaudeCode {}
 impl crate::harness::Models for ClaudeCode {}
@@ -2077,7 +1886,7 @@ mod tests {
 
     #[test]
     fn questions_show_in_the_conversation_and_wait_where_the_session_runs() {
-        use crate::harness::Adapter;
+        use crate::harness::{Adapter, Conversation};
         let home = crate::fixtures::scratch("questions");
         let dir = home.join("projects").join("-x");
         std::fs::create_dir_all(home.join("sessions")).unwrap();
@@ -2861,7 +2670,7 @@ done
     /// with only a derived name keeps inheriting the parent's title.
     #[test]
     fn forked_job_with_own_name_keeps_it_while_borrowing_parent_transcript() {
-        use crate::harness::Adapter as _;
+        use crate::harness::Renaming as _;
         let acct = AccountCfg { name: "claude-work".into(), harness: "claude".into(), home: "~/.claude-work".into(), command: Some("claude-work".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let parent_tr = TranscriptInfo {
             session_id: "parent-1111".into(),

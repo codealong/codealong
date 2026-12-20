@@ -1,6 +1,10 @@
 //! Antigravity conversation JSONL transcripts, tool calls, token usage, and tails.
 
 use super::*;
+use super::Antigravity;
+use crate::harness::Ctx;
+use crate::model::Session;
+use crate::transcript::Page;
 
 /* ---- A conversation's record: its steps as JSON lines ---- */
 
@@ -539,5 +543,30 @@ pub(super) fn started(dirs: &[Folder], p: &Process) -> Option<Conversation> {
         tail,
         ..Default::default()
     })
+}
+
+impl crate::harness::Conversation for Antigravity {
+    fn conversation(&self, ctx: &Ctx, s: &Session, before: Option<u64>, limit: usize) -> anyhow::Result<Page> {
+        let path = self.record(ctx, s)?;
+        Ok(with_answers(&path, crate::transcript::file_page(&path, conversation_items, before, limit)?))
+    }
+
+    fn conversation_after(&self, ctx: &Ctx, s: &Session, after: u64) -> anyhow::Result<Page> {
+        let path = self.record(ctx, s)?;
+        Ok(with_answers(&path, crate::transcript::file_newer(&path, conversation_items, after)?))
+    }
+
+    fn tool_output(&self, ctx: &Ctx, s: &Session, cursor: u64, n: u32) -> anyhow::Result<Option<codealong_peer::api::ToolOutput>> {
+        let path = self.record(ctx, s)?;
+        crate::transcript::file_tool_output(&path, conversation_items_full, cursor, n)
+    }
+
+    fn conversation_at(&self, ctx: &Ctx, s: &Session, cursor: u64) -> anyhow::Result<Vec<crate::transcript::Item>> {
+        crate::transcript::file_at(&self.record(ctx, s)?, conversation_items, cursor)
+    }
+
+    fn open_calls(&self, ctx: &Ctx, s: &Session) -> Vec<String> {
+        self.record(ctx, s).map(|p| tail(&p, None).open.into_iter().map(|c| c.input).collect()).unwrap_or_default()
+    }
 }
 
