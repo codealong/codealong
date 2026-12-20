@@ -40,6 +40,7 @@ use std::path::Path;
 use crate::config::AccountCfg;
 use crate::model::{Harness, Session};
 use crate::schedules::harnesses::Kept;
+use super::Codex;
 
 /// The account's automations, the active ones first: each with the session a heartbeat sends to,
 /// where that's one of `sessions`.
@@ -174,6 +175,21 @@ fn ordinal(d: &str) -> &'static str {
         _ => "th",
     }
 }
+
+impl crate::harness::Schedules for Codex {
+    /// The Codex app's automations (automations.rs).
+    fn own_schedules(&self, account: &crate::config::AccountCfg, sessions: &[&Session], _now: i64) -> Vec<crate::schedules::harnesses::Kept> {
+        kept(account, sessions)
+    }
+
+    fn open_link(&self, url: &str) -> anyhow::Result<()> {
+        if !url.starts_with("codex://") {
+            anyhow::bail!("Only Codex app links open here.");
+        }
+        crate::launch::open_codex(url)
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

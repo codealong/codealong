@@ -51,7 +51,7 @@ lists, a subject each). Adding one:
      `open` for a way of its own, `app` for its app's name (`app_label` where the UI's app label
      differs from `app`), and `app_bundle` for the app a way lands in (so it can be brought
      forward); the engine does `focus`, `resume` and `attach` for every harness;
-   - `Conversation` (*on Adapter*), a session's panel: `conversation`, `conversation_after` and
+   - `Conversation`, a session's panel: `conversation`, `conversation_after` and
      `conversation_at` (`transcript.rs` pages a file of JSON lines given a line parser;
      `conversation_at` reads files for serving local Markdown/image links), `tool_output` (a
      clipped call's whole output, as it's opened), `writing` (a reply the harness hands over as
@@ -102,10 +102,10 @@ lists, a subject each). Adding one:
      `effective_skips_permissions_without_account`;
    - `Forks` (*on Adapter*): `fork`, `fork_background`, `supports_edit_from` with `fork_from` (a copy
      from before a prompt of yours, Edit from here);
-   - `Sides` (*on Adapter*): `side` and `supports_fresh_side` with `fresh_side` (a throwaway
+   - `Sides`: `side` and `supports_fresh_side` with `fresh_side` (a throwaway
      conversation of a session's, or one of its own about a PR);
-   - `Renaming` (*on Adapter*): `rename_support` and `name_kept` with `rename`;
-   - `Archiving` (*on Adapter*): `archive` with `has_own_archive`, and `deletes` and `delete`
+   - `Renaming`: `rename_support` and `name_kept` with `rename`;
+   - `Archiving`: `archive` with `has_own_archive`, and `deletes` and `delete`
      (permanent deletion of a session's records on this Mac);
    - `Schedules`, the Schedules view (schedules/harnesses.rs): `own_schedules`, the schedules the
      harness keeps itself (a loop in a session's process, its app's automations), and `open_link`

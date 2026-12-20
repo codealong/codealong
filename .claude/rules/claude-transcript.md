@@ -71,7 +71,7 @@ this Mac's transcripts; read it before changing how a transcript is read (`claud
   would stay listed there while it reads at home.
 - A session's name, the `custom-title` line and `<session>/custom-title.json`, and when a
   running session takes up a name written from outside (2.1.285): `claude/names.rs`
-  (`name_transcript`), `claude/mod.rs` (`rename`). `/rename` also writes an `agent-name` line
+  (`name_transcript`, `rename`). `/rename` also writes an `agent-name` line
   and the registry's `name` with `nameSource: "user"`, the name other sessions message it by. A
   running session reads the last 64 KB of its transcript for the latest `custom-title`, and a
   re-stamp skips a line equal to the last of its type within 32 KB. The adapter never writes the

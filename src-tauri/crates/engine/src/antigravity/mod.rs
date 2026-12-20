@@ -50,7 +50,7 @@ use crate::harness::{Applied, Ctx, Look, Question};
 use crate::launch::{press_all, Key, Press};
 use crate::model::{Harness, ModeKind, Session, SessionMode, Surface};
 use crate::procs;
-use crate::transcript::{clip_input, clip_output_to, item, kept_whole, Item, Page, FULL_OUTPUT_MAX, OUTPUT_MAX};
+use crate::transcript::{clip_input, clip_output_to, item, kept_whole, Item, FULL_OUTPUT_MAX, OUTPUT_MAX};
 use crate::util::{code, command_dir, file_name, note_work, one_line, only_looks, parse_rfc3339_ms};
 
 /// The hub app's folder and the command line's, beside each other.
@@ -1031,10 +1031,6 @@ impl crate::harness::Adapter for Antigravity {
             crate::model::ModeKind::Other => None,
         }
     }
-
-    fn rename_support(&self) -> crate::harness::RenameSupport { crate::harness::RenameSupport::All }
-    fn name_kept(&self) -> &'static str { "Antigravity keeps it with the conversation, for agy and the Antigravity app." }
-
     fn pictures(&self) -> Option<&dyn crate::harness::Pictures> {
         Some(self)
     }
@@ -1162,23 +1158,6 @@ impl crate::harness::Adapter for Antigravity {
         folders(home).iter().flat_map(|f| read_conversations(f, since, &HashSet::new())).filter(|c| !side::is_hidden(&c.id)).filter_map(|c| c.cwd).collect()
     }
 
-    /// A headless `agy acp` run seeded with the session's transcript (`antigravity/side.rs`),
-    /// supporting native `session/cancel` and concurrent `session/prompt` steering while hiding
-    /// its throwaway conversation id from the board.
-    fn side(&self, ctx: &Ctx, s: &Session, cwd: &Path) -> anyhow::Result<crate::side::Recipe> {
-        let dir = folder_of(ctx.account, s);
-        let model = s.model.clone().or_else(|| turn_model(&dir, &s.id));
-        let mode = s.mode.clone().or_else(|| turn_mode(&dir, &s.id));
-        let approval = if matches!(mode.as_ref().filter(|m| !m.expected).map(|m| &m.kind), Some(ModeKind::Skips)) {
-            side::Approval::Always
-        } else if self.skips_permission_prompts(ctx, s) {
-            side::Approval::DefaultSettings { home: ctx.account.home_path(), parent_key: s.key.clone() }
-        } else {
-            side::Approval::Deny
-        };
-        side::recipe(ctx.account, s, cwd, &dir, model, mode, approval)
-    }
-
     /// `CLOUD_CODE`'s host, where `agy` sends the model's requests (its error notes name it).
     fn api_address(&self) -> Option<&'static str> {
         Some("daily-cloudcode-pa.googleapis.com:443")
@@ -1245,25 +1224,6 @@ impl crate::harness::Adapter for Antigravity {
     fn records(&self, account: &AccountCfg, s: &Session) -> Vec<PathBuf> {
         let dir = folder_of(account, s);
         transcript_file(&dir, &s.id).into_iter().chain([dir.join("conversations").join(format!("{}.db", s.id)), dir.join(SUMMARIES)]).collect()
-    }
-
-    fn conversation(&self, ctx: &Ctx, s: &Session, before: Option<u64>, limit: usize) -> anyhow::Result<Page> {
-        let path = self.record(ctx, s)?;
-        Ok(with_answers(&path, crate::transcript::file_page(&path, conversation_items, before, limit)?))
-    }
-
-    fn conversation_after(&self, ctx: &Ctx, s: &Session, after: u64) -> anyhow::Result<Page> {
-        let path = self.record(ctx, s)?;
-        Ok(with_answers(&path, crate::transcript::file_newer(&path, conversation_items, after)?))
-    }
-
-    fn tool_output(&self, ctx: &Ctx, s: &Session, cursor: u64, n: u32) -> anyhow::Result<Option<codealong_peer::api::ToolOutput>> {
-        let path = self.record(ctx, s)?;
-        crate::transcript::file_tool_output(&path, conversation_items_full, cursor, n)
-    }
-
-    fn conversation_at(&self, ctx: &Ctx, s: &Session, cursor: u64) -> anyhow::Result<Vec<crate::transcript::Item>> {
-        crate::transcript::file_at(&self.record(ctx, s)?, conversation_items, cursor)
     }
 
     /// The command line's conversation takes a prompt typed into its terminal, or a new terminal
@@ -1392,10 +1352,6 @@ impl crate::harness::Adapter for Antigravity {
         Ok(format!("Answered: {}.", said.join("; ")))
     }
 
-    fn open_calls(&self, ctx: &Ctx, s: &Session) -> Vec<String> {
-        self.record(ctx, s).map(|p| tail(&p, None).open.into_iter().map(|c| c.input).collect()).unwrap_or_default()
-    }
-
     /// A conversation the command line starts with no workspace works in its folder's `scratch`.
     fn chats(&self) -> Option<(PathBuf, &'static str)> {
         Some((crate::util::home().join(".gemini").join(CLI_DIR).join(SCRATCH), "Antigravity chats"))
@@ -1404,10 +1360,6 @@ impl crate::harness::Adapter for Antigravity {
     /// Its list of conversations, in each of its folders.
     fn databases(&self) -> &'static [&'static str] {
         &[SUMMARIES]
-    }
-
-    fn rename(&self, ctx: &Ctx, s: &Session, name: &str) -> anyhow::Result<Vec<PathBuf>> {
-        rename::rename(&folder_of(ctx.account, s), &s.id, &s.title, name)
     }
 
     fn output_marks(&self) -> &'static [&'static str] {
@@ -1441,7 +1393,6 @@ impl crate::harness::Base for Antigravity {
     }
 }
 
-impl crate::harness::Conversation for Antigravity {}
 impl crate::harness::Approvals for Antigravity {}
 impl crate::harness::Sending for Antigravity {}
 impl crate::harness::Resuming for Antigravity {}
@@ -1450,8 +1401,6 @@ impl crate::harness::Stopping for Antigravity {}
 impl crate::harness::Processes for Antigravity {}
 impl crate::harness::Permissions for Antigravity {}
 impl crate::harness::Forks for Antigravity {}
-impl crate::harness::Sides for Antigravity {}
-impl crate::harness::Renaming for Antigravity {}
 impl crate::harness::Archiving for Antigravity {}
 impl crate::harness::Schedules for Antigravity {}
 impl crate::harness::Starting for Antigravity {}
@@ -1465,19 +1414,6 @@ impl crate::harness::Search for Antigravity {}
 impl crate::harness::Ledger for Antigravity {}
 impl crate::harness::Links for Antigravity {}
 impl crate::harness::Chrome for Antigravity {}
-
-impl crate::harness::Pictures for Antigravity {
-    /// Only on macOS: what it draws is a JPEG, and only macOS's own `sips` makes it the PNG an
-    /// emblem is read from (emblems.rs `as_png`). Elsewhere a drawing would spend its usage and
-    /// then not read.
-    fn draws_on(&self) -> crate::harness::DrawsOn {
-        crate::harness::DrawsOn::MacOnly
-    }
-
-    fn draw(&self, ctx: &Ctx<'_>, cwd: &Path, prompt: &str) -> anyhow::Result<crate::harness::Drawn> {
-        draw::draw(ctx.account, cwd, prompt)
-    }
-}
 
 /// `agy acp` (antigravity/acp.rs).
 impl crate::harness::Acp for Antigravity {
@@ -1753,6 +1689,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::transcript::Page;
 
     const SCHEMA: &str = "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', preview TEXT NOT NULL DEFAULT '', \
          step_count INTEGER NOT NULL DEFAULT 0, last_modified_time DATETIME NOT NULL, workspace_uris TEXT NOT NULL, status TEXT NOT NULL DEFAULT '', \
@@ -2119,7 +2056,7 @@ mod tests {
         let began = parse_rfc3339_ms("2026-10-01T16:55:10Z");
         assert_eq!((session.first_prompt.as_deref(), session.started_at, session.title.as_str()), (Some("Count the lines, then fix notes.txt"), began, "Fix Notes File"));
         let ctx = Ctx::of(&account);
-        use crate::harness::Adapter as _;
+        use crate::harness::{Adapter as _, Conversation as _};
         let page = Antigravity.conversation(&ctx, &session, None, 50).unwrap();
         assert_eq!(page.items.iter().map(|i| i.kind).collect::<Vec<_>>(), ["you", "agent", "tool", "result", "result", "tool", "tool"]);
         let waits = Antigravity.pending(&ctx, &session).unwrap();
@@ -3024,7 +2961,7 @@ mod tests {
             let now = crate::util::now_ms();
             Look { seen: &seen, since: now - crate::util::DAY_MS, now, ps: Default::default() }
         };
-        use crate::harness::Adapter as _;
+        use crate::harness::{Adapter as _, Conversation as _};
         let mut reader = Antigravity.reader(std::sync::Arc::new(|| {}));
         reader.scan(accounts, &look());
         let mut child = std::process::Command::new(crate::util::home().join(".local/bin").join(CLI))
@@ -3606,7 +3543,7 @@ mod tests {
 
     #[test]
     fn hosted_default_mode_side_skips_permissions_when_settings_always_proceed() {
-        use crate::harness::Adapter;
+        use crate::harness::{Adapter, Sides};
         let dir = crate::fixtures::scratch("agy-side-hosted-default");
         let app_home = dir.join(APP_DIR);
         let cli_home = dir.join(CLI_DIR);

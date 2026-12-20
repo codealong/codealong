@@ -20,8 +20,8 @@ before changing `side.rs` or `claude/side.rs`. Paths are under `src-tauri/crates
   socket, nor the daemon's.
 - A side conversation's copy, a headless fork that keeps no record (2.1.286 to 2.1.289): its command line,
   its stream-json lines, the mode it runs in, its prompt cache and model, and why its registry
-  entry and its permission hook are skipped: `claude/mod.rs` (`side`), `claude/side.rs`
-  (`side_mode`, `SideCopy`), `claude/registry.rs` (`read_registry`), `side.rs` (`runs`),
+  entry and its permission hook are skipped: `claude/side.rs` (`side`,
+  `side_mode`, `SideCopy`), `claude/registry.rs` (`read_registry`), `side.rs` (`runs`),
   `server.rs`. It runs in the session's folder with its stdin kept open. A command the session
   left running in the background is reported to the copy as it resumes (`system` /
   `task_notification`, `status: "stopped"`, "Background shell command didn't finish before the
@@ -50,7 +50,7 @@ before changing `side.rs` or `claude/side.rs`. Paths are under `src-tauri/crates
   decision out for a conversation that hadn't seen the side one. A running side turn can be stopped
   via stream-json `control_request` with `subtype: "interrupt"` (`claude/side.rs`), leaving the copy
   alive for follow-ups while returning queued prompts to the box.
-- A conversation of its own about a PR (`claude/mod.rs` `fresh_side`, `side.rs` `ask_pr`): the
+- A conversation of its own about a PR (`claude/side.rs` `fresh_side`, `side.rs` `ask_pr`): the
   same headless run without `--resume`, which works and writes no transcript. In `default` mode
   with nobody to ask, `gh pr diff` and `gh pr view` were refused as needing approval while
   `grep`, `sed -n` and `head` on files went ahead, and a `touch` was refused as a sensitive edit

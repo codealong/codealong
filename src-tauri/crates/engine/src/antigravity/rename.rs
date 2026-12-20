@@ -18,6 +18,9 @@ use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::SUMMARIES;
+use super::{folder_of, Antigravity};
+use crate::harness::Ctx;
+use crate::model::Session;
 
 const ANNOTATIONS: &str = "annotations";
 const SUMMARY_PROTOS: &[&str] = &["jetbox_summaries_proto.pb", "agyhub_summaries_proto.pb"];
@@ -525,12 +528,22 @@ fn set_summaries_state_title(state: &[u8], id: &str, title: &[u8]) -> Option<Vec
     found.then_some(out)
 }
 
+impl crate::harness::Renaming for Antigravity {
+    fn rename_support(&self) -> crate::harness::RenameSupport { crate::harness::RenameSupport::All }
+    fn name_kept(&self) -> &'static str { "Antigravity keeps it with the conversation, for agy and the Antigravity app." }
+
+    fn rename(&self, ctx: &Ctx, s: &Session, name: &str) -> anyhow::Result<Vec<PathBuf>> {
+        crate::antigravity::rename::rename(&folder_of(ctx.account, s), &s.id, &s.title, name)
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::antigravity::{proto_at, Antigravity};
     use crate::config::AccountCfg;
-    use crate::harness::{Adapter, Ctx, Look};
+    use crate::harness::{Adapter, Ctx, Look, Renaming};
     use crate::model::{Harness, Session, Surface};
 
     fn make_summary(summary: &str, step_count: u64, ann: Option<&[u8]>) -> Vec<u8> {

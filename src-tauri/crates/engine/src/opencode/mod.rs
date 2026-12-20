@@ -1482,46 +1482,6 @@ impl crate::harness::Adapter for OpenCode {
         starts_skipping_in(account, cwd, &crate::util::home())
     }
 
-    fn conversation(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, before: Option<u64>, limit: usize) -> anyhow::Result<Page> {
-        Ok(transcript_page(&ctx.account.home_path().join("opencode.db"), &s.id, before, limit, conversation_items))
-    }
-
-    fn conversation_after(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, after: u64) -> anyhow::Result<Page> {
-        Ok(transcript_newer(&ctx.account.home_path().join("opencode.db"), &s.id, after, conversation_items))
-    }
-
-    fn tool_output(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64, n: u32) -> anyhow::Result<Option<codealong_peer::api::ToolOutput>> {
-        let Some(db) = open(&ctx.account.home_path().join("opencode.db")) else { return Ok(None) };
-        let Ok((at, data)) = db.query_row(
-            "SELECT time_created, data FROM session_message WHERE session_id = ?1 AND seq = ?2 AND type IN ('user', 'assistant', 'shell')",
-            rusqlite::params![&s.id, cursor as i64],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
-        ) else {
-            return Ok(None);
-        };
-        let v: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
-        Ok(conversation_items_full(&v, cursor, at).into_iter().nth(n as usize).and_then(|it| {
-            it.output.map(|output| codealong_peer::api::ToolOutput { output, clipped: it.output_clipped })
-        }))
-    }
-
-    fn conversation_at(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64) -> anyhow::Result<Vec<crate::transcript::Item>> {
-        let Some(db) = open(&ctx.account.home_path().join("opencode.db")) else { return Ok(Vec::new()) };
-        let Ok((at, data)) = db.query_row(
-            "SELECT time_created, data FROM session_message WHERE session_id = ?1 AND seq = ?2 AND type IN ('user', 'assistant', 'shell')",
-            rusqlite::params![&s.id, cursor as i64],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
-        ) else {
-            return Ok(Vec::new());
-        };
-        let v: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
-        Ok(conversation_items(&v, cursor, at))
-    }
-
-    fn open_calls(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Vec<String> {
-        open_calls(&ctx.account.home_path().join("opencode.db"), &s.id)
-    }
-
     fn pending(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<crate::harness::Pending> {
         let svc = service(&ctx.account.home_path())?;
         // OpenCode takes "always" for any request it asks about.
@@ -1565,9 +1525,6 @@ impl crate::harness::Adapter for OpenCode {
 
     fn supports_edit_from(&self) -> bool { true }
     fn takes_between_steps(&self) -> bool { true }
-    fn rename_support(&self) -> crate::harness::RenameSupport { crate::harness::RenameSupport::All }
-    fn name_kept(&self) -> &'static str { "OpenCode keeps it with the session, for its terminal." }
-
     /// The service copies what came before your prompt's message (`fork` with `before`), and the
     /// copy goes on as a background fork does.
     fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _cwd: &Path, cursor: u64, prompt: &str, _name: Option<&str>) -> anyhow::Result<Option<String>> {
@@ -1576,16 +1533,6 @@ impl crate::harness::Adapter for OpenCode {
         let (svc, id) = fork_in_service(ctx.account, s, Some(&before))?;
         prompt_fork(&svc, s, &id, prompt)?;
         Ok(Some(Session::key_for(Harness::Opencode, &ctx.account.name, &id)))
-    }
-
-    /// Names the session through its service (`PATCH /api/session/<id>` with its title; checked on
-    /// 2.0.16 against a service of its own), which keeps it in its database, where the board and
-    /// its terminal read it.
-    fn rename(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, name: &str) -> anyhow::Result<Vec<PathBuf>> {
-        let home = ctx.account.home_path();
-        let svc = service(&home).ok_or_else(|| anyhow::anyhow!("OpenCode's service isn't running, so Codealong can't rename “{}”. Open OpenCode and try again.", s.title))?;
-        patch(&svc, &format!("/api/session/{}", urlencoding::encode(&s.id)), &serde_json::json!({ "title": name })).map_err(|e| anyhow::anyhow!("OpenCode couldn't rename “{}”: {e}", s.title))?;
-        Ok(vec![home.join("opencode.db")])
     }
 
     /// Its service runs every session's turns, whichever terminal shows it, and stops one as its
@@ -1627,7 +1574,48 @@ impl crate::harness::Base for OpenCode {
     }
 }
 
-impl crate::harness::Conversation for OpenCode {}
+impl crate::harness::Conversation for OpenCode {
+    fn conversation(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, before: Option<u64>, limit: usize) -> anyhow::Result<Page> {
+        Ok(transcript_page(&ctx.account.home_path().join("opencode.db"), &s.id, before, limit, conversation_items))
+    }
+
+    fn conversation_after(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, after: u64) -> anyhow::Result<Page> {
+        Ok(transcript_newer(&ctx.account.home_path().join("opencode.db"), &s.id, after, conversation_items))
+    }
+
+    fn tool_output(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64, n: u32) -> anyhow::Result<Option<codealong_peer::api::ToolOutput>> {
+        let Some(db) = open(&ctx.account.home_path().join("opencode.db")) else { return Ok(None) };
+        let Ok((at, data)) = db.query_row(
+            "SELECT time_created, data FROM session_message WHERE session_id = ?1 AND seq = ?2 AND type IN ('user', 'assistant', 'shell')",
+            rusqlite::params![&s.id, cursor as i64],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+        ) else {
+            return Ok(None);
+        };
+        let v: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
+        Ok(conversation_items_full(&v, cursor, at).into_iter().nth(n as usize).and_then(|it| {
+            it.output.map(|output| codealong_peer::api::ToolOutput { output, clipped: it.output_clipped })
+        }))
+    }
+
+    fn conversation_at(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64) -> anyhow::Result<Vec<crate::transcript::Item>> {
+        let Some(db) = open(&ctx.account.home_path().join("opencode.db")) else { return Ok(Vec::new()) };
+        let Ok((at, data)) = db.query_row(
+            "SELECT time_created, data FROM session_message WHERE session_id = ?1 AND seq = ?2 AND type IN ('user', 'assistant', 'shell')",
+            rusqlite::params![&s.id, cursor as i64],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+        ) else {
+            return Ok(Vec::new());
+        };
+        let v: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
+        Ok(conversation_items(&v, cursor, at))
+    }
+
+    fn open_calls(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Vec<String> {
+        open_calls(&ctx.account.home_path().join("opencode.db"), &s.id)
+    }
+}
+
 impl crate::harness::Approvals for OpenCode {}
 impl crate::harness::Sending for OpenCode {}
 impl crate::harness::Resuming for OpenCode {}
@@ -1637,7 +1625,22 @@ impl crate::harness::Processes for OpenCode {}
 impl crate::harness::Permissions for OpenCode {}
 impl crate::harness::Forks for OpenCode {}
 impl crate::harness::Sides for OpenCode {}
-impl crate::harness::Renaming for OpenCode {}
+
+impl crate::harness::Renaming for OpenCode {
+    fn rename_support(&self) -> crate::harness::RenameSupport { crate::harness::RenameSupport::All }
+    fn name_kept(&self) -> &'static str { "OpenCode keeps it with the session, for its terminal." }
+
+    /// Names the session through its service (`PATCH /api/session/<id>` with its title; checked on
+    /// 2.0.16 against a service of its own), which keeps it in its database, where the board and
+    /// its terminal read it.
+    fn rename(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, name: &str) -> anyhow::Result<Vec<PathBuf>> {
+        let home = ctx.account.home_path();
+        let svc = service(&home).ok_or_else(|| anyhow::anyhow!("OpenCode's service isn't running, so Codealong can't rename “{}”. Open OpenCode and try again.", s.title))?;
+        patch(&svc, &format!("/api/session/{}", urlencoding::encode(&s.id)), &serde_json::json!({ "title": name })).map_err(|e| anyhow::anyhow!("OpenCode couldn't rename “{}”: {e}", s.title))?;
+        Ok(vec![home.join("opencode.db")])
+    }
+}
+
 impl crate::harness::Archiving for OpenCode {}
 impl crate::harness::Schedules for OpenCode {}
 impl crate::harness::Starting for OpenCode {}

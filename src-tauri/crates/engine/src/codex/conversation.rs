@@ -8,6 +8,7 @@ use serde_json::Value;
 use super::rollout::{error_message, event_payload, file_path_of, format_sleep_duration, is_turn_event, prose_of};
 use crate::transcript::{clip_input, clip_output_to, item, kept_whole, stopped, text_of, Image, Item, Page, FULL_OUTPUT_MAX, IMAGES, OUTPUT_MAX};
 use crate::util::{code, one_line, read_line_at, without_cd, without_set};
+use super::{record, Codex};
 
 /// One rollout line as conversation items (transcript.rs): prompts and replies, and completed
 /// commands, file changes, MCP calls and searches with what they gave back.
@@ -334,6 +335,36 @@ fn call_items(v: &Value, at: i64) -> Vec<Item> {
         _ => Vec::new(),
     }
 }
+
+impl crate::harness::Conversation for Codex {
+    fn conversation(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, before: Option<u64>, limit: usize) -> anyhow::Result<Page> {
+        let rollout = record(self, ctx, s)?;
+        Ok(with_images_before(&rollout, crate::transcript::file_page(&rollout, conversation_items, before, limit)?))
+    }
+
+    fn conversation_after(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, after: u64) -> anyhow::Result<Page> {
+        let rollout = record(self, ctx, s)?;
+        Ok(with_images_before(&rollout, crate::transcript::file_newer(&rollout, conversation_items, after)?))
+    }
+
+    fn tool_output(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64, n: u32) -> anyhow::Result<Option<codealong_peer::api::ToolOutput>> {
+        let rollout = record(self, ctx, s)?;
+        crate::transcript::file_tool_output(&rollout, conversation_items_full, cursor, n)
+    }
+
+    fn conversation_at(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64) -> anyhow::Result<Vec<crate::transcript::Item>> {
+        crate::transcript::file_at(&record(self, ctx, s)?, conversation_items, cursor)
+    }
+
+    fn open_calls(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Vec<String> {
+        record(self, ctx, s).map(|p| open_calls(&p)).unwrap_or_default()
+    }
+
+    fn turn_calls(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Vec<String> {
+        record(self, ctx, s).map(|p| crate::codex::conversation::turn_calls(&p)).unwrap_or_default()
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

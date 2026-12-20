@@ -37,6 +37,8 @@ use serde_json::Value;
 
 use crate::schedules::rule::{self, Zone};
 use crate::util::parse_rfc3339_ms;
+use super::ClaudeCode;
+use crate::harness::Adapter as _;
 
 /// How long a recurring job lives after its call (Claude Code's `recurringMaxAgeMs`).
 const RECURRING_MAX_AGE_MS: i64 = 7 * 86_400_000;
@@ -269,6 +271,52 @@ impl Scan {
         out
     }
 }
+
+impl crate::harness::Schedules for ClaudeCode {
+    /// What its running sessions scheduled inside their processes (wakeups.rs `upcoming`): a
+    /// session that isn't running holds nothing, as nothing else fires them.
+    fn own_schedules(&self, account: &crate::config::AccountCfg, sessions: &[&crate::model::Session], now: i64) -> Vec<crate::schedules::harnesses::Kept> {
+        use crate::schedules::harnesses::{named_by, Kept};
+        let live = sessions.iter().filter(|s| s.live && s.pid.is_some());
+        live.flat_map(|s| {
+            // A process resumed after a recurring job's week doesn't have it.
+            let since = s.pid.and_then(crate::procs::proc_start_ms).unwrap_or(0);
+            upcoming(&s.key, &self.records(account, s), since, now).into_iter().map(move |w| {
+                let id = w.job.clone().unwrap_or_else(|| "loop".into());
+                let when_words = match (&w.cron, w.recurring) {
+                    (Some(cron), true) => crate::schedules::rule::parse(&format!("cron {cron}")).map(|r| crate::schedules::rule::words(&r)).unwrap_or_else(|_| format!("cron {cron}")),
+                    (Some(_), false) => "Once".to_string(),
+                    (None, _) => "Its loop's next tick".to_string(),
+                };
+                let lasts = match (w.job.is_some(), w.durable, w.recurring) {
+                    (false, _, _) => "Only while its session's process runs: closing it loses the tick.",
+                    (true, true, _) => "Saved in its project: it fires while a Claude Code process runs there.",
+                    (true, false, true) => "Only while its session's process runs, for a week from when it was made.",
+                    (true, false, false) => "Only while its session's process runs: closing it loses the job.",
+                };
+                Kept {
+                    key: format!("{}:{id}", s.key),
+                    harness: crate::model::Harness::Claude,
+                    account: account.name.clone(),
+                    id,
+                    kind: if w.job.is_some() { "Cron job".into() } else { "Loop".into() },
+                    name: Some(named_by(&w.prompt)).filter(|n| !n.is_empty()).unwrap_or_else(|| s.title.clone()),
+                    prompt: w.prompt,
+                    when_words,
+                    next_at: Some(w.next),
+                    paused: false,
+                    session: Some(s.key.clone()),
+                    folders: Vec::new(),
+                    link: None,
+                    lasts: lasts.into(),
+                    problem: None,
+                }
+            })
+        })
+        .collect()
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

@@ -15,6 +15,8 @@ use serde_json::Value;
 
 use crate::config::AccountCfg;
 use crate::harness::Drawn;
+use super::Antigravity;
+use crate::harness::Ctx;
 
 /// How long a drawing may take before it's given up on.
 const TIMEOUT: Duration = Duration::from_secs(300);
@@ -124,6 +126,20 @@ pub fn draw(account: &AccountCfg, cwd: &Path, prompt: &str) -> Result<Drawn> {
         ),
     }
 }
+
+impl crate::harness::Pictures for Antigravity {
+    /// Only on macOS: what it draws is a JPEG, and only macOS's own `sips` makes it the PNG an
+    /// emblem is read from (emblems.rs `as_png`). Elsewhere a drawing would spend its usage and
+    /// then not read.
+    fn draws_on(&self) -> crate::harness::DrawsOn {
+        crate::harness::DrawsOn::MacOnly
+    }
+
+    fn draw(&self, ctx: &Ctx<'_>, cwd: &Path, prompt: &str) -> anyhow::Result<crate::harness::Drawn> {
+        crate::antigravity::draw::draw(ctx.account, cwd, prompt)
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

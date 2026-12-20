@@ -1150,41 +1150,6 @@ impl crate::harness::Adapter for Cursor {
         }
     }
 
-    fn conversation(&self, ctx: &Ctx, s: &Session, before: Option<u64>, limit: usize) -> anyhow::Result<Page> {
-        match s.surface {
-            Surface::App => Ok(app_page(&self.app_database(ctx.account)?, &s.id, under_way(s), before, limit)),
-            Surface::Cli => {
-                let path = self.transcript(ctx.account, s)?;
-                let page = crate::transcript::file_page(&path, transcript_items, before, limit)?;
-                Ok(timed(page, s, before.is_none(), crate::util::mtime_ms(&path)))
-            }
-        }
-    }
-
-    fn conversation_after(&self, ctx: &Ctx, s: &Session, after: u64) -> anyhow::Result<Page> {
-        match s.surface {
-            Surface::App => Ok(app_newer(&self.app_database(ctx.account)?, &s.id, under_way(s), after)),
-            Surface::Cli => {
-                let path = self.transcript(ctx.account, s)?;
-                Ok(timed(crate::transcript::file_newer(&path, transcript_items, after)?, s, true, crate::util::mtime_ms(&path)))
-            }
-        }
-    }
-
-    fn tool_output(&self, ctx: &Ctx, s: &Session, cursor: u64, n: u32) -> anyhow::Result<Option<codealong_peer::api::ToolOutput>> {
-        match s.surface {
-            Surface::App => Ok(app_tool_output(&self.app_database(ctx.account)?, &s.id, cursor, n)),
-            Surface::Cli => Ok(None),
-        }
-    }
-
-    fn conversation_at(&self, ctx: &Ctx, s: &Session, cursor: u64) -> anyhow::Result<Vec<crate::transcript::Item>> {
-        match s.surface {
-            Surface::App => Ok(app_items_at(&self.app_database(ctx.account)?, &s.id, cursor)),
-            Surface::Cli => crate::transcript::file_at(&self.transcript(ctx.account, s)?, transcript_items, cursor),
-        }
-    }
-
     /// The command line's chat takes a prompt typed into its terminal, or a new terminal that
     /// resumes it; one a print run has open takes nothing until that ends, nor one whose chat
     /// isn't written yet (`Chat::unwritten`), whose terminal shows what the command line asks
@@ -1345,13 +1310,6 @@ impl crate::harness::Adapter for Cursor {
         Ok(Some(format!("Allowed {}.", asked.label())))
     }
 
-    fn open_calls(&self, ctx: &Ctx, s: &Session) -> Vec<String> {
-        match s.surface {
-            Surface::App => self.app_open(ctx.account, s).into_iter().map(|c| c.input).collect(),
-            Surface::Cli => Vec::new(),
-        }
-    }
-
     /// The app's database, and each command line chat's.
     fn databases(&self) -> &'static [&'static str] {
         &[STATE_DB, STORE_DB]
@@ -1368,7 +1326,50 @@ impl crate::harness::Base for Cursor {
     }
 }
 
-impl crate::harness::Conversation for Cursor {}
+impl crate::harness::Conversation for Cursor {
+    fn conversation(&self, ctx: &Ctx, s: &Session, before: Option<u64>, limit: usize) -> anyhow::Result<Page> {
+        match s.surface {
+            Surface::App => Ok(app_page(&self.app_database(ctx.account)?, &s.id, under_way(s), before, limit)),
+            Surface::Cli => {
+                let path = self.transcript(ctx.account, s)?;
+                let page = crate::transcript::file_page(&path, transcript_items, before, limit)?;
+                Ok(timed(page, s, before.is_none(), crate::util::mtime_ms(&path)))
+            }
+        }
+    }
+
+    fn conversation_after(&self, ctx: &Ctx, s: &Session, after: u64) -> anyhow::Result<Page> {
+        match s.surface {
+            Surface::App => Ok(app_newer(&self.app_database(ctx.account)?, &s.id, under_way(s), after)),
+            Surface::Cli => {
+                let path = self.transcript(ctx.account, s)?;
+                Ok(timed(crate::transcript::file_newer(&path, transcript_items, after)?, s, true, crate::util::mtime_ms(&path)))
+            }
+        }
+    }
+
+    fn tool_output(&self, ctx: &Ctx, s: &Session, cursor: u64, n: u32) -> anyhow::Result<Option<codealong_peer::api::ToolOutput>> {
+        match s.surface {
+            Surface::App => Ok(app_tool_output(&self.app_database(ctx.account)?, &s.id, cursor, n)),
+            Surface::Cli => Ok(None),
+        }
+    }
+
+    fn conversation_at(&self, ctx: &Ctx, s: &Session, cursor: u64) -> anyhow::Result<Vec<crate::transcript::Item>> {
+        match s.surface {
+            Surface::App => Ok(app_items_at(&self.app_database(ctx.account)?, &s.id, cursor)),
+            Surface::Cli => crate::transcript::file_at(&self.transcript(ctx.account, s)?, transcript_items, cursor),
+        }
+    }
+
+    fn open_calls(&self, ctx: &Ctx, s: &Session) -> Vec<String> {
+        match s.surface {
+            Surface::App => self.app_open(ctx.account, s).into_iter().map(|c| c.input).collect(),
+            Surface::Cli => Vec::new(),
+        }
+    }
+}
+
 impl crate::harness::Approvals for Cursor {}
 impl crate::harness::Sending for Cursor {}
 impl crate::harness::Resuming for Cursor {}

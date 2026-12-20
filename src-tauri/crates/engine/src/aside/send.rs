@@ -21,6 +21,7 @@ use crate::procs;
 use crate::send::{Delivery, Own, Sent, Way};
 
 use super::db::{self, ArchiveState};
+use super::Aside;
 
 const FAST_TIMEOUT: Duration = Duration::from_secs(15);
 const RESUME_WAIT: &str = "2s";
@@ -215,6 +216,17 @@ fn archive_with(
         Err(e) => Ok(Some(format!("Couldn't reach Aside ({e}); archived in Codealong only."))),
     }
 }
+
+impl crate::harness::Archiving for Aside {
+    fn archive(&self, account: &AccountCfg, id: &str, archived: bool) -> Result<Option<String>> {
+        crate::aside::send::archive(account, id, archived)
+    }
+
+    fn has_own_archive(&self) -> bool {
+        true
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

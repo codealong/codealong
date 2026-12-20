@@ -16,6 +16,9 @@ use crate::config::AccountCfg;
 use crate::model::{ModeKind, Session, SessionMode};
 use crate::side::{Dialect, Event, Recipe, Steer};
 use crate::util::truncate;
+use super::{folder_of, turn_mode, turn_model, Antigravity};
+use crate::harness::Ctx;
+use crate::harness::Adapter as _;
 
 /// How much of the end of a session's transcript to read when seeding a side copy.
 const TRANSCRIPT_READ_BYTES: u64 = 512 * 1024;
@@ -695,6 +698,26 @@ impl Dialect for SideCopy {
         }
     }
 }
+
+impl crate::harness::Sides for Antigravity {
+    /// A headless `agy acp` run seeded with the session's transcript (`antigravity/side.rs`),
+    /// supporting native `session/cancel` and concurrent `session/prompt` steering while hiding
+    /// its throwaway conversation id from the board.
+    fn side(&self, ctx: &Ctx, s: &Session, cwd: &Path) -> anyhow::Result<crate::side::Recipe> {
+        let dir = folder_of(ctx.account, s);
+        let model = s.model.clone().or_else(|| turn_model(&dir, &s.id));
+        let mode = s.mode.clone().or_else(|| turn_mode(&dir, &s.id));
+        let approval = if matches!(mode.as_ref().filter(|m| !m.expected).map(|m| &m.kind), Some(ModeKind::Skips)) {
+            Approval::Always
+        } else if self.skips_permission_prompts(ctx, s) {
+            Approval::DefaultSettings { home: ctx.account.home_path(), parent_key: s.key.clone() }
+        } else {
+            Approval::Deny
+        };
+        recipe(ctx.account, s, cwd, &dir, model, mode, approval)
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

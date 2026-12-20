@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
+use super::ClaudeCode;
 
 /// The folders under an account's that hold what's kept by a session's id, besides its
 /// transcript's.
@@ -47,6 +48,25 @@ fn remove(path: &Path) -> Result<bool> {
     removed.with_context(|| format!("Couldn't delete {}", path.display()))?;
     Ok(true)
 }
+
+impl crate::harness::Archiving for ClaudeCode {
+    fn deletes(&self) -> bool {
+        true
+    }
+
+    /// Deletes what Claude Code keeps of it (delete.rs), as its own cleanup would. Not a session
+    /// of the Claude app, which keeps its sessions itself.
+    fn delete(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<String> {
+        if s.surface == crate::model::Surface::App {
+            anyhow::bail!("“{}” is the Claude app's, which keeps no way for another program to delete it.", s.title);
+        }
+        if delete_files(&ctx.account.home_path(), &s.id)?.is_empty() {
+            anyhow::bail!("Claude Code has no record of “{}” to delete.", s.title);
+        }
+        Ok("Claude Code's record of it is deleted.".into())
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

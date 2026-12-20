@@ -16,6 +16,9 @@ use crate::transcript::{clip_input, clip_output_to, file_at, file_newer, file_pa
 use crate::util::{code, one_line, truncate};
 
 use super::db;
+use super::Aside;
+use crate::harness::Ctx;
+use crate::model::Session;
 
 /// Finds `<home>/sessions/*_<id>/messages.jsonl` (or `<home>/sessions/<id>/messages.jsonl`).
 pub fn find(home: &Path, id: &str) -> Option<PathBuf> {
@@ -287,6 +290,25 @@ fn tool_summary(name: &str, args: Option<&Value>) -> (String, Option<String>, bo
         }
     }
 }
+
+impl crate::harness::Conversation for Aside {
+    fn conversation(&self, ctx: &Ctx, session: &Session, before: Option<u64>, limit: usize) -> Result<Page> {
+        page(&ctx.account.home_path(), &session.key, &session.id, before, limit)
+    }
+
+    fn conversation_after(&self, ctx: &Ctx, session: &Session, after: u64) -> Result<Page> {
+        newer(&ctx.account.home_path(), &session.key, &session.id, after)
+    }
+
+    fn tool_output(&self, ctx: &Ctx, session: &Session, cursor: u64, n: u32) -> Result<Option<codealong_peer::api::ToolOutput>> {
+        crate::aside::transcript::tool_output(&ctx.account.home_path(), &session.id, cursor, n)
+    }
+
+    fn conversation_at(&self, ctx: &Ctx, session: &Session, cursor: u64) -> Result<Vec<crate::transcript::Item>> {
+        items_at(&ctx.account.home_path(), &session.key, &session.id, cursor)
+    }
+}
+
 
 #[cfg(test)]
 mod tests {
