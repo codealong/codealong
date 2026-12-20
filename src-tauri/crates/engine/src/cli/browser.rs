@@ -104,7 +104,9 @@ pub(super) fn browser_mcp(extra: &[String]) -> i32 {
     let args = extra.to_vec();
     let config = move || standin::config_file(&args, |k| std::env::var(k).ok(), &crate::util::home()).and_then(|f| std::fs::read(f).ok());
     let standin = Standin::new(extra, config(), store::read_or_default(&at));
-    let relay = Relay::new(standin, Box::new(config), at, Arc::new(Mutex::new(std::io::stdout())), reporter(), Arc::new(|| std::process::exit(1)), REST_AFTER);
+    let asks = crate::devtools::asks_to_connect(extra);
+    let rest = Rest { after: REST_AFTER, shut_out: Box::new(move || asks && crate::launch::screen_locked()) };
+    let relay = Relay::new(standin, Box::new(config), at, Arc::new(Mutex::new(std::io::stdout())), reporter(), Arc::new(|| std::process::exit(1)), rest);
     relay.run(std::io::BufReader::new(std::io::stdin()), &mut start)
 }
 
@@ -131,7 +133,8 @@ const END_GRACE: Duration = Duration::from_secs(2);
 /// How long after a session's last browser call chrome-devtools-mcp is stopped, for the next call
 /// to start again: the 15 minutes an idle Codex adapter gets (acp/handover/idle.rs). Of 4,251
 /// pauses between browser calls in 93 sessions (2026-12-11), 2.7% were longer than 15 minutes and
-/// 2.2% longer than 30, so waiting longer saves few restarts.
+/// 2.2% longer than 30, so waiting longer saves few restarts. While the next one couldn't be let
+/// in, it's left for as long again (`Relay::rest`).
 const REST_AFTER: Duration = Duration::from_secs(15 * 60);
 
 /// How long a call of a tool goes unanswered before the server is told chrome-devtools-mcp may
@@ -198,7 +201,7 @@ struct Shared {
 /// `codealong browser mcp` between the harness and chrome-devtools-mcp, which it starts once its
 /// stand-in can't answer for it. A server is started on a thread of its own, the harness read
 /// meanwhile: what's for the server waits for it, and a call the harness cancels while it waits,
-/// or leaves by closing its end, is never sent. One that has had no call for `rest_after`, with
+/// or leaves by closing its end, is never sent. One that has had no call for `Rest::after`, with
 /// nothing unanswered, is stopped, and the stand-in answers for it again.
 struct Relay {
     shared: Arc<Shared>,
@@ -207,18 +210,27 @@ struct Relay {
     /// What waits for a server being started, in order.
     starting: Option<Vec<Value>>,
     open: Vec<Open>,
-    /// When the server last started, was given a call or answered one.
+    /// When the server last started, was given a call or answered one, or was left running though
+    /// idle (`rest`).
     used: Instant,
     /// The running server has been given a call of a tool, which connects it to Chrome.
     called: bool,
-    rest_after: Duration,
+    rest: Rest,
     events: (Sender<Event>, Receiver<Event>),
 }
 
+/// When an idle server is stopped.
+struct Rest {
+    after: Duration,
+    /// Whether the next server couldn't connect to Chrome now: Chrome asks you to allow each
+    /// connection, and with the screen locked nobody can answer.
+    shut_out: Box<dyn Fn() -> bool + Send>,
+}
+
 impl Relay {
-    fn new(standin: Standin, config: Box<dyn Fn() -> Option<Vec<u8>> + Send + Sync>, known_at: PathBuf, out: Out, report: Sender<Update>, gone: Arc<dyn Fn() + Send + Sync>, rest_after: Duration) -> Relay {
+    fn new(standin: Standin, config: Box<dyn Fn() -> Option<Vec<u8>> + Send + Sync>, known_at: PathBuf, out: Out, report: Sender<Update>, gone: Arc<dyn Fn() + Send + Sync>, rest: Rest) -> Relay {
         let shared = Shared { standin: Mutex::new(standin), config, out, driven: Mutex::default(), report, known_at, gone };
-        Relay { shared: Arc::new(shared), server: Arc::default(), client: None, starting: None, open: Vec::new(), used: Instant::now(), called: false, rest_after, events: channel() }
+        Relay { shared: Arc::new(shared), server: Arc::default(), client: None, starting: None, open: Vec::new(), used: Instant::now(), called: false, rest, events: channel() }
     }
 
     /// Takes the harness's lines until its input ends, or a line can't go on; the exit code.
@@ -289,7 +301,7 @@ impl Relay {
     /// for it.
     fn rests_in(&self) -> Option<Duration> {
         let idle = self.client.is_some() && self.open.is_empty() && lock(&self.shared.standin).can_rest();
-        idle.then(|| self.rest_after.saturating_sub(self.used.elapsed()))
+        idle.then(|| self.rest.after.saturating_sub(self.used.elapsed()))
     }
 
     /// How long until a call that's still unanswered has waited `ASKING_AFTER`, for the server
@@ -311,8 +323,14 @@ impl Relay {
     }
 
     /// Stops the idle server, on a thread of its own: the harness is read meanwhile, and its next
-    /// call starts another.
+    /// call starts another. One connected to a Chrome that wouldn't let the next one in is left
+    /// running, and looked at again once it has been idle as long again: stopped, it left a
+    /// scheduled session without Chrome for the rest of a night (2026-12-20).
     fn rest(&mut self) {
+        if self.called && (self.rest.shut_out)() {
+            self.used = Instant::now();
+            return;
+        }
         let Some(client) = self.let_go() else { return };
         lock(&self.shared.standin).rest();
         lock(&self.shared.driven).restarted();
@@ -655,7 +673,7 @@ fn reporter() -> Sender<Update> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use super::*;
 
@@ -813,16 +831,28 @@ echo ended >> 'ENDED'"#;
 
         /// One whose chrome-devtools-mcp doesn't answer `initialize` until `release`.
         fn held(dir: crate::fixtures::Scratch, tools: &'static str, broken: bool) -> Talk {
-            Talk::resting(dir, tools, broken, REST_AFTER)
+            Talk::resting(dir, tools, broken, Rest { after: REST_AFTER, shut_out: Box::new(|| false) })
         }
 
         /// One whose chrome-devtools-mcp is stopped as soon as it may be.
         fn restless(dir: crate::fixtures::Scratch) -> Talk {
             std::fs::write(dir.join("release"), "").unwrap();
-            Talk::resting(dir, TOOLS, false, Duration::ZERO)
+            Talk::resting(dir, TOOLS, false, Rest { after: Duration::ZERO, shut_out: Box::new(|| false) })
         }
 
-        fn resting(dir: crate::fixtures::Scratch, tools: &'static str, broken: bool, rest_after: Duration) -> Talk {
+        /// One that's stopped once it has been idle a moment, but while the screen is `locked`;
+        /// `looks` counts how often that was asked.
+        fn behind_a_lock(dir: crate::fixtures::Scratch, locked: &Arc<AtomicBool>, looks: &Arc<AtomicUsize>) -> Talk {
+            std::fs::write(dir.join("release"), "").unwrap();
+            let (locked, looks) = (locked.clone(), looks.clone());
+            let shut_out = move || {
+                looks.fetch_add(1, Ordering::SeqCst);
+                locked.load(Ordering::SeqCst)
+            };
+            Talk::resting(dir, TOOLS, false, Rest { after: Duration::from_millis(20), shut_out: Box::new(shut_out) })
+        }
+
+        fn resting(dir: crate::fixtures::Scratch, tools: &'static str, broken: bool, rest: Rest) -> Talk {
             let (to, rx) = channel::<String>();
             let (said, from) = channel();
             let starts = Arc::new(AtomicUsize::new(0));
@@ -839,7 +869,7 @@ echo ended >> 'ENDED'"#;
                     if broken { Err(std::io::Error::from(std::io::ErrorKind::NotFound)) } else { Ok(fake(&folder, tools)) }
                 };
                 let config = move || std::fs::read(&file).ok();
-                let relay = Relay::new(Standin::new(&[], config(), known), Box::new(config), at, Arc::new(Mutex::new(Said(said, Vec::new()))), report, Arc::new(move || { lost.fetch_add(1, Ordering::SeqCst); }), rest_after);
+                let relay = Relay::new(Standin::new(&[], config(), known), Box::new(config), at, Arc::new(Mutex::new(Said(said, Vec::new()))), report, Arc::new(move || { lost.fetch_add(1, Ordering::SeqCst); }), rest);
                 relay.run(std::io::BufReader::new(Lines { rx, line: Vec::new(), at: 0 }), &mut start)
             });
             Talk { dir, to: Some(to), from, starts, gone, done: Some(done), reports, connecting: std::cell::Cell::new(0) }
@@ -1152,6 +1182,36 @@ echo ended >> 'ENDED'"#;
         s.until_ended(1);
         assert_eq!(s.tool(2, "list_pages"), ("called".into(), false));
         assert_eq!((s.starts(), s.connecting()), (2, 2));
+        assert_eq!(s.end().0, 0);
+    }
+
+    /// With the screen locked nobody can allow the next server's connection to Chrome, so an idle
+    /// one that has connected is kept, its ids good, until the screen is unlocked. One that hasn't
+    /// connected has nothing to lose.
+    #[test]
+    fn an_idle_server_connected_to_chrome_is_kept_while_the_screen_is_locked() {
+        let (locked, looks) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicUsize::new(0)));
+        let s = Talk::behind_a_lock(knowing("browser-rest-locked", TOOLS), &locked, &looks);
+        s.hello();
+        assert_eq!(s.tool(1, "list_pages"), ("called".into(), false));
+        let since = Instant::now();
+        while looks.load(Ordering::SeqCst) < 3 {
+            assert!(since.elapsed() < Duration::from_secs(30), "an idle server is never looked at");
+            assert_eq!(s.ended(), 0);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(s.tool(2, "take_snapshot"), ("called".into(), false));
+        assert_eq!((s.starts(), s.ended()), (1, 0));
+        locked.store(false, Ordering::SeqCst);
+        s.until_ended(1);
+        assert_eq!(s.end().0, 0);
+
+        // Started with its session, for what it answers, and given no call.
+        let (locked, looks) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicUsize::new(0)));
+        let s = Talk::behind_a_lock(crate::fixtures::scratch("browser-rest-locked-first"), &locked, &looks);
+        s.hello();
+        s.ask(1, "tools/list", json!({}));
+        s.until_ended(1);
         assert_eq!(s.end().0, 0);
     }
 

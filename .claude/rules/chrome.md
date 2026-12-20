@@ -107,7 +107,10 @@ chrome-devtools-mcp 1.15.0 (its npm package's `out/Default/gen/src`, and a headl
   ends (ESTABLISHED, Chrome's in the browser process, which also holds the listener) and the
   WebSocket upgrade unanswered; Cancel closed it (1006). chrome-devtools-mcp's end is held by its
   `chrome-devtools-mcp` node process, under `npm exec`, under the relay. With the screen locked,
-  Accessibility listed no Chrome windows at all, so nothing there can be pressed.
+  Accessibility listed no Chrome windows at all, so nothing there can be pressed, while a
+  connection let in before the lock goes on working: a session that called every 15 minutes drove
+  Chrome for ten hours behind the lock (2026-12-19), until an idle stop made way for a server
+  whose every call then timed out. cli/browser.rs `Relay::rest` stops none while it's locked.
   chrome-devtools-mcp 1.15.0 connects twice as it starts, so Chrome asks twice: in two runs
   through `codealong browser mcp` (2026-12-13, unlocked), its node process's first connection was
   gone within a second, the server pressed Allow for each (two `Allowed` lines in server.log for

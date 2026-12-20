@@ -44,11 +44,25 @@ pub const VERSION: &str = "1.15.0";
 
 /// chrome-devtools-mcp's arguments that pick the browser it drives, where `codealong browser mcp`
 /// would otherwise connect it to the Chrome that's open (`--autoConnect`).
-const PICKS_A_BROWSER: [&str; 12] = ["--autoConnect", "--auto-connect", "--browserUrl", "--browser-url", "-u", "--wsEndpoint", "--ws-endpoint", "-w", "--isolated", "--executablePath", "--executable-path", "-e"];
+const PICKS_A_BROWSER: [&str; 10] = ["--browserUrl", "--browser-url", "-u", "--wsEndpoint", "--ws-endpoint", "-w", "--isolated", "--executablePath", "--executable-path", "-e"];
+
+/// The one of them that picks the Chrome that's open, in both its spellings.
+const AUTO_CONNECT: [&str; 2] = ["--autoConnect", "--auto-connect"];
 
 /// Whether chrome-devtools-mcp's arguments `extra` pick its browser themselves.
 pub fn picks_a_browser(extra: &[impl AsRef<str>]) -> bool {
-    extra.iter().any(|a| PICKS_A_BROWSER.iter().any(|p| a.as_ref() == *p || a.as_ref().starts_with(&format!("{p}="))))
+    picks(extra, &AUTO_CONNECT) || picks(extra, &PICKS_A_BROWSER)
+}
+
+/// Whether one of `options` is among the arguments `extra`, as `--name` or `--name=value`.
+fn picks(extra: &[impl AsRef<str>], options: &[&str]) -> bool {
+    extra.iter().any(|a| options.iter().any(|p| a.as_ref() == *p || a.as_ref().starts_with(&format!("{p}="))))
+}
+
+/// Whether chrome-devtools-mcp, with arguments `extra`, connects to the Chrome that's open, which
+/// asks you to allow it each time.
+pub fn asks_to_connect(extra: &[impl AsRef<str>]) -> bool {
+    picks(extra, &AUTO_CONNECT) || !picks(extra, &PICKS_A_BROWSER)
 }
 
 /// Pages kept for a session, and calls waiting on their results.
@@ -406,6 +420,17 @@ mod tests {
 
     fn urls(d: &Driven) -> Vec<(Option<i64>, &str, bool)> {
         d.pages().iter().map(|p| (p.id, p.url.as_str(), p.open)).collect()
+    }
+
+    /// Only the Chrome that's open asks: one it starts, or finds at an address, doesn't.
+    #[test]
+    fn the_chrome_that_is_open_asks_before_it_lets_a_server_in() {
+        for extra in [&[][..], &["--slim"], &["--autoConnect"], &["--auto-connect", "--userDataDir=/Users/me/chrome"]] {
+            assert!(asks_to_connect(extra), "{extra:?}");
+        }
+        for extra in [&["--isolated"][..], &["--browserUrl=http://127.0.0.1:9333"], &["-w", "ws://127.0.0.1:9333/x"]] {
+            assert!(!asks_to_connect(extra), "{extra:?}");
+        }
     }
 
     #[test]
