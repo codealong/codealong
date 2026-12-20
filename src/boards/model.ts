@@ -89,6 +89,9 @@ export interface BoardDoc {
   /** Cards in the order you put them. */
   order?: string[];
   createdAt?: number;
+  /** Listed in the sidebar whatever view shows; one that isn't is listed only while the Board
+   *  view shows. The app makes its boards pinned; `codealong board new` doesn't. */
+  pinned?: boolean;
 }
 
 /** A change to a board, as boards.rs `BoardOp` takes it. */
@@ -102,7 +105,8 @@ export type BoardOp =
   | { op: 'rule'; id: string; rule: Rule | null }
   | { op: 'columns'; id: string; columns: BoardColumn[] | null }
   | { op: 'place'; id: string; card: string; column: string | null }
-  | { op: 'order'; id: string; order: string[] };
+  | { op: 'order'; id: string; order: string[] }
+  | { op: 'pin'; id: string; pinned: boolean };
 
 /** The stage columns: they follow the work, and a card dropped on one moves its work on (kanban.ts). */
 export const STAGE_COLUMNS: BoardColumn[] = [

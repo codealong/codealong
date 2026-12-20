@@ -72,6 +72,18 @@ pub(super) enum BoardCmd {
         #[command(flatten)]
         at: BoardAt,
     },
+    /// Pin a board to your user's sidebar, which then lists it whatever view shows. One that isn't pinned is listed there only while the Board view shows: a board made with `board new` isn't, one your user makes in the app is. Pin one only when your user asks.
+    Pin {
+        board: String,
+        #[command(flatten)]
+        at: BoardAt,
+    },
+    /// Unpin a board, so your user's sidebar lists it only while the Board view shows.
+    Unpin {
+        board: String,
+        #[command(flatten)]
+        at: BoardAt,
+    },
 }
 
 #[derive(Args, Debug, Default, Clone)]
@@ -286,7 +298,16 @@ pub(super) fn board(cmd: BoardCmd, c: &mut Client, json: bool) -> Result<()> {
             apply_board(c, BoardOp::Delete { id: b.id.clone() })?;
             say_done(json, &b, format!("Deleted the board {} from {}.\n", b.name, b.project))
         }
+        BoardCmd::Pin { board, at } => pin_board(c, &board, &at, true, json),
+        BoardCmd::Unpin { board, at } => pin_board(c, &board, &at, false, json),
     }
+}
+
+fn pin_board(c: &mut Client, board: &str, at: &BoardAt, pinned: bool, json: bool) -> Result<()> {
+    let b = find_board(c, Some(board), at)?;
+    let now = apply_board(c, BoardOp::Pin { id: b.id.clone(), pinned })?.board.unwrap_or(b);
+    let line = if pinned { format!("Pinned {} to the sidebar.\n", now.name) } else { format!("Unpinned {}: the sidebar lists it while the Board view shows.\n", now.name) };
+    say_done(json, &now, line)
 }
 
 /// Boards are an experiment: while it's off the app shows none, so a command that made or

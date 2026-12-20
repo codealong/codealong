@@ -258,11 +258,12 @@ Commands:
                 the work you're on (`board add <board> --session me`). Name a board by
                 its id or its name: a name in the project of the folder you're in or
                 --project, or one only one project has. `list`, `new`, `add`, `remove`,
-                `rule`, `set`, `rename` and `delete` work with or without the app;
-                `show`, `move`, `arrange` and `open` need the app open, since its main
-                window works boards out. Boards are an experiment, off until your user
-                turns them on in Settings › Experimental (`[experimental] boards = true`
-                in config.toml); until then every board command says so and does nothing
+                `rule`, `set`, `rename`, `delete`, `pin` and `unpin` work with or
+                without the app; `show`, `move`, `arrange` and `open` need the app open,
+                since its main window works boards out. Boards are an experiment, off
+                until your user turns them on in Settings › Experimental
+                (`[experimental] boards = true` in config.toml); until then every board
+                command says so and does nothing
   dashboard     Dashboards, the app's Dashboards view: named pages in a project that
                 sessions, schedules and people keep up to date for your user to read. A
                 dashboard is a list of sections, each of one kind: headline numbers
@@ -6871,11 +6872,11 @@ accounts, how recent, words) and what's added by hand, less what's taken off, so
 session you're in to your user's board for the work you're on (`board add <board>
 --session me`). Name a board by its id or its name: a name in the project of the folder
 you're in or --project, or one only one project has. `list`, `new`, `add`, `remove`,
-`rule`, `set`, `rename` and `delete` work with or without the app; `show`, `move`,
-`arrange` and `open` need the app open, since its main window works boards out. Boards
-are an experiment, off until your user turns them on in Settings › Experimental
-(`[experimental] boards = true` in config.toml); until then every board command says so
-and does nothing
+`rule`, `set`, `rename`, `delete`, `pin` and `unpin` work with or without the app;
+`show`, `move`, `arrange` and `open` need the app open, since its main window works
+boards out. Boards are an experiment, off until your user turns them on in Settings ›
+Experimental (`[experimental] boards = true` in config.toml); until then every board
+command says so and does nothing
 
 Usage: codealong board [OPTIONS] <COMMAND>
 
@@ -6946,6 +6947,12 @@ Commands:
            project's work from then on, and keeps what it has by hand: it says which of
            those cards won't show there (`notShown` in its JSON)
   delete   Delete a board, and its canvas. What was on it stays as it is everywhere else
+  pin      Pin a board to your user's sidebar, which then lists it whatever view shows.
+           One that isn't pinned is listed there only while the Board view shows: a
+           board made with `board new` isn't, one your user makes in the app is. Pin one
+           only when your user asks
+  unpin    Unpin a board, so your user's sidebar lists it only while the Board view
+           shows
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -7578,6 +7585,66 @@ Options:
           Print help
 ```
 
+## codealong board pin
+
+```
+Pin a board to your user's sidebar, which then lists it whatever view shows. One that
+isn't pinned is listed there only while the Board view shows: a board made with `board
+new` isn't, one your user makes in the app is. Pin one only when your user asks
+
+Usage: codealong board pin [OPTIONS] <BOARD>
+
+Arguments:
+  <BOARD>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong board unpin
+
+```
+Unpin a board, so your user's sidebar lists it only while the Board view shows
+
+Usage: codealong board unpin [OPTIONS] <BOARD>
+
+Arguments:
+  <BOARD>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
 ## codealong dashboard
 
 ```
@@ -7637,6 +7704,12 @@ Commands:
            Codealong asks to write a section again once it's out of date, or a schedule
            (--schedule), which its Refresh runs; --none for neither
   delete   Delete a dashboard and every section of it
+  pin      Pin a dashboard to your user's sidebar, which then lists it whatever view
+           shows. One that isn't pinned is listed there only while the Dashboards view
+           shows: a dashboard made with `dashboard new` isn't, one your user makes in
+           the app is. Pin one only when your user asks
+  unpin    Unpin a dashboard, so your user's sidebar lists it only while the Dashboards
+           view shows
   schema   What each kind of section holds, as JSON `put` takes, with an example of each
   help     Print this message or the help of the given subcommand(s)
 
@@ -8179,6 +8252,67 @@ Options:
 Delete a dashboard and every section of it
 
 Usage: codealong dashboard delete [OPTIONS] <DASHBOARD>
+
+Arguments:
+  <DASHBOARD>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong dashboard pin
+
+```
+Pin a dashboard to your user's sidebar, which then lists it whatever view shows. One
+that isn't pinned is listed there only while the Dashboards view shows: a dashboard made
+with `dashboard new` isn't, one your user makes in the app is. Pin one only when your
+user asks
+
+Usage: codealong dashboard pin [OPTIONS] <DASHBOARD>
+
+Arguments:
+  <DASHBOARD>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong dashboard unpin
+
+```
+Unpin a dashboard, so your user's sidebar lists it only while the Dashboards view shows
+
+Usage: codealong dashboard unpin [OPTIONS] <DASHBOARD>
 
 Arguments:
   <DASHBOARD>

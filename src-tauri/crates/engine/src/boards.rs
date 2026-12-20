@@ -206,6 +206,11 @@ pub struct BoardDoc {
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub created_at: i64,
+    /// Listed in the sidebar whatever view shows; one that isn't is listed only while the Board
+    /// view shows. One made in the app starts pinned, one made by `codealong board new` doesn't.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub pinned: bool,
     /// What a newer build wrote that this one doesn't know.
     #[serde(flatten)]
     #[cfg_attr(feature = "ts-bindings", ts(skip))]
@@ -229,6 +234,7 @@ impl BoardDoc {
             order: vec![],
             canvas: Value::Null,
             created_at: 0,
+            pinned: false,
             extra: Map::new(),
         }
     }
@@ -278,13 +284,15 @@ pub enum BoardOp {
     },
     /// The order of cards you put them in.
     Order { id: String, order: Vec<String> },
+    /// Pins it to the sidebar, or unpins it.
+    Pin { id: String, pinned: bool },
 }
 
 impl BoardOp {
     pub fn board(&self) -> &str {
         match self {
             BoardOp::Create { board } => &board.id,
-            BoardOp::Rename { id, .. } | BoardOp::Project { id, .. } | BoardOp::Delete { id } | BoardOp::Add { id, .. } | BoardOp::Remove { id, .. } | BoardOp::Rule { id, .. } | BoardOp::Columns { id, .. } | BoardOp::Place { id, .. } | BoardOp::Order { id, .. } => id,
+            BoardOp::Rename { id, .. } | BoardOp::Project { id, .. } | BoardOp::Delete { id } | BoardOp::Add { id, .. } | BoardOp::Remove { id, .. } | BoardOp::Rule { id, .. } | BoardOp::Columns { id, .. } | BoardOp::Place { id, .. } | BoardOp::Order { id, .. } | BoardOp::Pin { id, .. } => id,
         }
     }
 }
@@ -706,6 +714,12 @@ fn apply_to(file: &mut BoardsFile, op: BoardOp, now: i64, new_id: impl Fn(i64) -
             }
             (b.added.clone(), b.removed.clone(), b.placed.clone(), b.order.clone()) != before
         }
+        BoardOp::Pin { id, pinned } => {
+            let b = board_mut(file, &id)?;
+            let changed = b.pinned != pinned;
+            b.pinned = pinned;
+            changed
+        }
         BoardOp::Rule { id, rule } => {
             check_rule(rule.as_ref())?;
             let b = board_mut(file, &id)?;
@@ -994,6 +1008,26 @@ mod tests {
         assert!(run(&mut file, new("", " ", "Atlas")).is_err());
         assert!(run(&mut file, BoardOp::Rename { id: "b-1".into(), name: "Bugs to fix".into() }).is_err());
         assert!(run(&mut file, BoardOp::Rename { id: "b-1".into(), name: "release".into() }).unwrap().0);
+    }
+
+    #[test]
+    fn a_board_is_pinned_to_the_sidebar_as_it_was_made_or_by_hand_and_kept_so_in_its_file() {
+        let mut file = file_with(vec![named("b-1", "Release", "Northwind")]);
+        // A board made by the command isn't pinned, and its file doesn't say so.
+        assert!(!file.boards[0].pinned);
+        assert!(!serde_json::to_string(&file.boards[0]).unwrap().contains("pinned"));
+        // The app makes its boards pinned.
+        run(&mut file, BoardOp::Create { board: BoardDoc { pinned: true, ..named("", "Ideas", "Northwind") } }).unwrap();
+        assert!(file.boards[1].pinned);
+        let pin = |id: &str, pinned: bool| BoardOp::Pin { id: id.into(), pinned };
+        let (changed, out) = run(&mut file, pin("b-1", true)).unwrap();
+        assert!(changed && out.board.unwrap().pinned);
+        assert!(!run(&mut file, pin("b-1", true)).unwrap().0);
+        let back: BoardDoc = serde_json::from_str(&serde_json::to_string(&file.boards[0]).unwrap()).unwrap();
+        assert!(back.pinned);
+        assert!(run(&mut file, pin("b-1", false)).unwrap().0);
+        assert!(!file.boards[0].pinned);
+        assert!(run(&mut file, pin("b-9", true)).is_err());
     }
 
     #[test]

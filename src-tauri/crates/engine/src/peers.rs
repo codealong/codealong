@@ -2774,7 +2774,7 @@ mod tests {
         let a = device("Book", vec![]);
         let b = device("Desk", vec![]);
         let folder = a.dir.join("dashboards");
-        let made = apply_in(&folder, Op::Create { name: "Incidents".into(), project: "Example".into(), keeper: None }, 1).unwrap();
+        let made = apply_in(&folder, Op::Create { name: "Incidents".into(), project: "Example".into(), keeper: None, pinned: false }, 1).unwrap();
         let enable = |dev: &Device, on: bool| {
             let mut cfg = dev.peers.0.lock().cfg.clone();
             cfg.sync_dashboards = on;
@@ -2831,7 +2831,7 @@ mod tests {
             desk.peers.0.lock().conns[&key_of(d)].close.close("sleep");
             until("desk away", || !desk.peers.0.lock().conns.contains_key(&key_of(d)) && !d.peers.0.lock().conns.contains_key(&key_of(&desk)));
         }
-        apply_in(&book.dir.join("dashboards"), Op::Create { name: "Progress".into(), project: "Web".into(), keeper: None }, 1).unwrap();
+        apply_in(&book.dir.join("dashboards"), Op::Create { name: "Progress".into(), project: "Web".into(), keeper: None, pinned: false }, 1).unwrap();
         let copies = |d: &Device| d.peers.remote_dashboard_list("Web", 1);
         until("copy on intermediary", || copies(&mini).len() == 1);
         book.peers.0.lock().conns[&key_of(&mini)].close.close("sleep");

@@ -183,7 +183,7 @@ describe('showing a board', () => {
 describe('a board’s menu', () => {
   it('is the board shown’s, or the Board view’s with none', async () => {
     const w = mount();
-    expect(menuWords(await boardMenu(w))).toEqual(['✓ Launch', 'Site', '-', 'New board…', 'Settings of Launch…', 'Move to project ›', '-', 'Delete Launch']);
+    expect(menuWords(await boardMenu(w))).toEqual(['✓ Launch', 'Site', '-', 'New board…', 'Settings of Launch…', 'Pin to sidebar', 'Move to project ›', '-', 'Delete Launch']);
     expect(menuWords(await boardMenu(w, null))).toEqual(['✓ Launch', 'Site', '-', 'New board…']);
     expect(menuWords(await boardMenu(w, site))).toContain('Kanban columns back to the stages');
     // Another view showing: no board is the one shown.

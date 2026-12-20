@@ -64,7 +64,7 @@ describe('the sidebar’s views', () => {
 });
 
 describe('the sidebar’s boards', () => {
-  const boards = [board({ id: 'b1', name: 'Launch' }), board({ id: 'b2', name: 'Atlas work', project: 'Atlas', rule: { kinds: ['todo'], labels: ['l1'] } })];
+  const boards = [board({ id: 'b1', name: 'Launch', pinned: true }), board({ id: 'b2', name: 'Atlas work', project: 'Atlas', rule: { kinds: ['todo'], labels: ['l1'] }, pinned: true })];
   const has = { current: 'Northwind', labels: [{ id: 'l1', name: 'bug', color: 'red' as const }], shown: 'b1', showing: true, count: 7, layoutShown: 'kanban' as const };
 
   it('says a board’s project where it isn’t the one shown, and what it takes in', () => {
@@ -87,6 +87,13 @@ describe('the sidebar’s boards', () => {
     ]);
     // No board to show: none has the keys.
     expect(sideBoardsOf(boards, { ...has, shown: undefined }).every((b) => b.count === undefined && b.kbd === undefined)).toBe(true);
+  });
+
+  it('lists every board while the Board view shows, else only the ones pinned to the sidebar', () => {
+    const some = [board({ id: 'b1', name: 'Launch', pinned: true }), board({ id: 'b2', name: 'Made by an agent' })];
+    expect(sideBoardsOf(some, has).map((b) => b.id)).toEqual(['b1', 'b2']);
+    expect(sideBoardsOf(some, { ...has, showing: false }).map((b) => b.id)).toEqual(['b1']);
+    expect(sideBoardsOf([some[1]], { ...has, showing: false })).toEqual([]);
   });
 });
 

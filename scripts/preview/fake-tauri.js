@@ -273,7 +273,7 @@ function dashboardsFor(project) {
       .map(function (d) {
         var flagged = 0;
         d.sections.forEach(function (s) { (s.content.items || []).forEach(function (i) { if (i.flag) flagged++; }); });
-        return { id: d.id, name: d.name, project: d.project, keeper: d.keeper, updatedAt: d.updatedAt, sections: d.sections.length, flagged: flagged, stale: d.sections.filter(function (s) { return dashStale(s, now); }).length };
+        return { id: d.id, name: d.name, project: d.project, keeper: d.keeper, pinned: !!d.pinned, updatedAt: d.updatedAt, sections: d.sections.length, flagged: flagged, stale: d.sections.filter(function (s) { return dashStale(s, now); }).length };
       });
   });
 }
@@ -281,7 +281,7 @@ function dashboardOp(op) {
   return dashboardsRead().then(function (all) {
     var now = Date.now();
     if (op.op === 'create') {
-      var made = { id: 'd-new' + all.length, name: op.name, project: op.project, keeper: op.keeper, sections: [], createdAt: now, updatedAt: now };
+      var made = { id: 'd-new' + all.length, name: op.name, project: op.project, keeper: op.keeper, pinned: !!op.pinned, sections: [], createdAt: now, updatedAt: now };
       all.push(made);
       return { dashboard: made, id: made.id, project: made.project };
     }
@@ -292,6 +292,7 @@ function dashboardOp(op) {
       return { dashboard: null, id: d.id, project: d.project };
     }
     if (op.op === 'rename') d.name = op.name;
+    if (op.op === 'pin') d.pinned = op.pinned;
     if (op.op === 'keeper') d.keeper = op.keeper || undefined;
     if (op.op === 'remove') d.sections = d.sections.filter(function (s) { return s.id !== op.section; });
     if (op.op === 'restore') {
@@ -357,6 +358,7 @@ function boardOp(op) {
       if (op.op === 'rule') b.rule = op.rule;
       if (op.op === 'columns') b.columns = op.columns;
       if (op.op === 'order') b.order = op.order;
+      if (op.op === 'pin') b.pinned = op.pinned;
       if (op.op === 'place') { b.placed = Object.assign({}, b.placed); if (op.column) b.placed[op.card] = op.column; else delete b.placed[op.card]; }
       if (op.op === 'add') { b.removed = gone(b.removed); b.added = gone(b.added).concat(op.cards); }
       if (op.op === 'remove') { b.added = gone(b.added); b.removed = gone(b.removed).concat(op.cards); b.order = gone(b.order); }

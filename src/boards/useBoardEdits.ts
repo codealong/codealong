@@ -87,7 +87,8 @@ export function useBoardEdits(input: BoardEditsInput) {
       return;
     }
     const id = newBoardId();
-    void applyBoard({ op: 'create', board: { id, name: draft.name, project: current, rule: draft.rule, added: boardEdit?.with ?? [], removed: [], columns: draft.columns } });
+    // One you make here is pinned to the sidebar; one an agent makes with the command isn't.
+    void applyBoard({ op: 'create', board: { id, name: draft.name, project: current, rule: draft.rule, added: boardEdit?.with ?? [], removed: [], columns: draft.columns, pinned: true } });
     boards.pick(id);
     if (view !== 'kanban' && view !== 'canvas') setView(lastLayout);
   };
@@ -118,6 +119,12 @@ export function useBoardEdits(input: BoardEditsInput) {
         show: showBoard,
         create: () => setBoardEdit({ board: null }),
         settings: (x) => setBoardEdit({ board: x }),
+        // An unpinned one leaves the sidebar but while the Board view shows, which the toast says.
+        pin: (x, pinned) =>
+          void boards.apply({ op: 'pin', id: x.id, pinned }).then(
+            () => !pinned && setToast(`Unpinned ${x.name}: the sidebar lists it while Board shows.`),
+            (e: unknown) => setToast(errorText(e)),
+          ),
         move: moveBoard,
         stages: (x) => void applyBoard({ op: 'columns', id: x.id, columns: null }),
         remove: (x) => {

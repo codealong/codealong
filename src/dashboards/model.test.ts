@@ -8,7 +8,7 @@ import type { BotItem, Dashboard, DashItem, DashSection, DashWriter, ScheduleIte
 import { askOf, heardNow, MUTED_MS, pageVersion } from '../ui/dashboards/CustomSection';
 import { boardNamed, liveSessions } from './live';
 import { dashboardMenu, sectionMenu } from './menus';
-import { botMessage, dueSaid, durationMs, groupItems, isStale, keeperShown, linkOf, refreshMessage, spanOf, sparkPoints, startPrompt, trendOf, urlIcon, writerWords } from './model';
+import { botMessage, dueSaid, durationMs, groupItems, isStale, keeperShown, linkOf, refreshMessage, sideDashboardsOf, spanOf, sparkPoints, startPrompt, trendOf, urlIcon, writerWords } from './model';
 
 // Noon on a Thursday, December 4th 2026, here.
 const NOW = new Date(2026, 11, 4, 12, 0, 0).getTime();
@@ -228,12 +228,27 @@ describe('a live section', () => {
 
 describe('the menus', () => {
   it('offers Refresh only for a dashboard with a keeper, and the project’s dashboards to show', () => {
-    const can = { listed: [], showing: null, projects: ['Northwind'], show: () => {}, create: () => {}, rename: () => {}, move: () => {}, refresh: () => {}, remove: () => {} };
-    const listed = { id: 'd-1', name: 'Security', project: 'Northwind', updatedAt: 0, sections: 1, flagged: 0, stale: 0 };
+    const pins: string[] = [];
+    const can = { listed: [], showing: null, projects: ['Northwind'], show: () => {}, create: () => {}, rename: () => {}, pin: (d: { name: string }, on: boolean) => void pins.push(`${on ? 'pin' : 'unpin'} ${d.name}`), move: () => {}, refresh: () => {}, remove: () => {} };
+    const listed = { id: 'd-1', name: 'Security', project: 'Northwind', pinned: false, updatedAt: 0, sections: 1, flagged: 0, stale: 0 };
     const labels = (spec: ReturnType<typeof dashboardMenu>) => spec.map((x) => (typeof x === 'string' ? x : x.label));
     expect(labels(dashboardMenu({ ...listed, id: '@remote:d' }, can))).toEqual(['New dashboard…']);
-    expect(labels(dashboardMenu(listed, can))).toEqual(['New dashboard…', 'Rename Security…', 'Move to project', 'separator', 'Delete Security…']);
+    expect(labels(dashboardMenu(listed, can))).toEqual(['New dashboard…', 'Rename Security…', 'Pin to sidebar', 'Move to project', 'separator', 'Delete Security…']);
     expect(labels(dashboardMenu({ ...listed, keeper: { kind: 'bot', id: 'b-1' } }, can))).toContain('Refresh');
+    const pick = (spec: ReturnType<typeof dashboardMenu>, label: string) => spec.find((x) => typeof x !== 'string' && x.label === label);
+    const run = (spec: ReturnType<typeof dashboardMenu>, label: string) => { const x = pick(spec, label); if (x && typeof x !== 'string' && 'run' in x) x.run?.(); };
+    run(dashboardMenu(listed, can), 'Pin to sidebar');
+    run(dashboardMenu({ ...listed, pinned: true }, can), 'Unpin from sidebar');
+    expect(pins).toEqual(['pin Security', 'unpin Security']);
+  });
+
+  it('lists every dashboard under Dashboards while it shows, else the pinned ones, and counts the rest’s flags on its row', () => {
+    const d = (id: string, project: string, pinned: boolean, flagged: number) => ({ id, name: id, project, pinned, updatedAt: 0, sections: 1, flagged, stale: 0 });
+    const listed = [d('Security', 'Northwind', true, 2), d('Incidents', 'Atlas', false, 3), d('Release', 'Northwind', false, 0)];
+    const open = sideDashboardsOf(listed, { current: 'Northwind', showing: true });
+    expect([open.items.map((x) => [x.id, x.note]), open.count, open.flagged]).toEqual([[['Security', undefined], ['Incidents', 'Atlas'], ['Release', undefined]], 3, 0]);
+    const elsewhere = sideDashboardsOf(listed, { current: 'Northwind', showing: false });
+    expect([elsewhere.items.map((x) => x.id), elsewhere.count, elsewhere.flagged]).toEqual([['Security'], 3, 3]);
   });
 
   it('offers a section’s Undo with whose version it goes back to, and its earlier versions', () => {

@@ -116,7 +116,7 @@ export function useMainCanvas(d: MainCanvasDeps) {
   };
   const startWorkingSetBoard = () => {
     const id = newBoardId();
-    void applyBoard({ op: 'create', board: { id, name: 'Working set', project: current, rule: {}, added: [], removed: [], columns: null } });
+    void applyBoard({ op: 'create', board: { id, name: 'Working set', project: current, rule: {}, added: [], removed: [], columns: null, pinned: true } });
     boards.pick(id);
     setCanvasMode('working-set');
     setView('canvas');

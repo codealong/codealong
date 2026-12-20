@@ -21,6 +21,8 @@ export interface BoardCan {
   /** New board…, and Settings of a board…: the dialog that makes or changes one. */
   create: () => void;
   settings: (b: BoardDoc) => void;
+  /** Pins it to the sidebar, which then lists it whatever view shows, or unpins it. */
+  pin: (b: BoardDoc, pinned: boolean) => void;
   move: (b: BoardDoc, project: string) => void;
   /** Its Kanban's columns back to the stages. */
   stages: (b: BoardDoc) => void;
@@ -28,7 +30,8 @@ export interface BoardCan {
 }
 
 /** A board's menu, or with none the Board view's: the project's boards to show, a new one, and
- *  the board's settings, moving it to another project as a todo moves, deleting it. */
+ *  the board's settings, pinning it to the sidebar, moving it to another project as a todo
+ *  moves, deleting it. */
 export function boardMenu(b: BoardDoc | null, can: BoardCan): MenuSpec {
   return [
     ...can.boards.map((x) => ({ label: boardName(x, can.current), checked: x.id === can.showing, run: () => can.show(x.id) })),
@@ -37,6 +40,7 @@ export function boardMenu(b: BoardDoc | null, can: BoardCan): MenuSpec {
     ...(b
       ? [
           { label: `Settings of ${b.name}…`, run: () => can.settings(b) },
+          b.pinned ? { label: 'Unpin from sidebar', run: () => can.pin(b, false) } : { label: 'Pin to sidebar', run: () => can.pin(b, true) },
           { label: 'Move to project', items: can.projects.map((p) => ({ label: p, checked: b.project === p, run: () => can.move(b, p) })) },
           ...(b.columns ? [{ label: 'Kanban columns back to the stages', run: () => can.stages(b) }] : []),
           'separator' as const,

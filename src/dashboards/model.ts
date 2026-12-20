@@ -7,7 +7,7 @@
 import { daysUntil, dueDate } from '../due';
 import { ago } from '../format';
 import { prRefOf } from '../prLinks';
-import type { BotItem, DashContent, Dashboard, DashGroupBy, DashItem, DashKeeper, DashSection, DashSeverity, DashStat, DashStatus, DashTone, DashWidth, DashWriter, ScheduleItem } from '../types';
+import type { BotItem, DashContent, Dashboard, DashGroupBy, DashItem, DashKeeper, DashListed, DashSection, DashSeverity, DashStat, DashStatus, DashTone, DashWidth, DashWriter, ScheduleItem } from '../types';
 
 /** The columns of a dashboard's grid, which each section's width is a share of. */
 export const COLUMNS = 6;
@@ -242,6 +242,18 @@ export function keeperShown(keeper: DashKeeper | null | undefined, bots: readonl
 
 /** What Refresh sends a dashboard's bot: by its id alone, which is letters, digits and dashes,
  *  so a command it names runs as written whatever the dashboard is called. */
+/** The dashboards under the Dashboards view in the sidebar: every one while it shows, else the
+ *  ones pinned there; how many there are, for the view's count; and how many items are flagged for you in the ones it leaves out, which the
+ *  Dashboards row says instead, so nothing flagged goes unseen. */
+export function sideDashboardsOf(listed: readonly DashListed[], has: { current: string; showing: boolean }) {
+  const shown = listed.filter((d) => has.showing || d.pinned);
+  return {
+    items: shown.map((d) => ({ id: d.id, name: d.name, note: d.project !== has.current ? d.project : undefined, flagged: d.flagged, stale: d.stale })),
+    count: listed.length,
+    flagged: listed.reduce((n, d) => (shown.includes(d) ? n : n + d.flagged), 0),
+  };
+}
+
 export function refreshMessage(d: Pick<Dashboard, 'id'>): string {
   return `Refresh the dashboard ${d.id}: write its sections again from where they come from (\`codealong dashboard show ${d.id}\` lists them).`;
 }

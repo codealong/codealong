@@ -17,6 +17,8 @@ export interface DashCan {
   show: (id: string) => void;
   create: () => void;
   rename: (d: DashListed) => void;
+  /** Pins it to the sidebar, which then lists it whatever view shows, or unpins it. */
+  pin: (d: DashListed, pinned: boolean) => void;
   move: (d: DashListed, project: string) => void;
   /** Its keeper woken or run; none for a dashboard with none. */
   refresh: ((d: DashListed) => void) | null;
@@ -24,7 +26,8 @@ export interface DashCan {
 }
 
 /** A dashboard's menu, or with none the Dashboards view's: the project's dashboards to show, a new
- *  one, and the dashboard's Refresh, renaming it, moving it to another project, deleting it. */
+ *  one, and the dashboard's Refresh, renaming it, pinning it to the sidebar, moving it to another
+ *  project, deleting it. Another computer's copy has none of those. */
 export function dashboardMenu(d: DashListed | null, can: DashCan): MenuSpec {
   return [
     ...can.listed.map((x) => ({ label: x.name, checked: x.id === can.showing, run: () => can.show(x.id) })),
@@ -34,6 +37,7 @@ export function dashboardMenu(d: DashListed | null, can: DashCan): MenuSpec {
       ? [
           ...(d.keeper && can.refresh ? [{ label: 'Refresh', run: () => can.refresh?.(d) }] : []),
           { label: `Rename ${d.name}…`, run: () => can.rename(d) },
+          d.pinned ? { label: 'Unpin from sidebar', run: () => can.pin(d, false) } : { label: 'Pin to sidebar', run: () => can.pin(d, true) },
           { label: 'Move to project', items: can.projects.map((p) => ({ label: p, checked: d.project === p, run: () => can.move(d, p) })) },
           'separator' as const,
           { label: `Delete ${d.name}…`, run: () => can.remove(d) },

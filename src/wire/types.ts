@@ -1335,11 +1335,16 @@ order?: Array<string>,
 /**
  * Its canvas, in the window's shape (canvas/model.ts `CanvasDoc`); null until it's first shown.
  */
-canvas?: JsonValue, createdAt?: number, };
+canvas?: JsonValue, createdAt?: number, 
+/**
+ * Listed in the sidebar whatever view shows; one that isn't is listed only while the Board
+ * view shows. One made in the app starts pinned, one made by `codealong board new` doesn't.
+ */
+pinned?: boolean, };
 
 export type BoardKind = "worktree" | "session" | "todo" | "pr";
 
-export type BoardOp = { "op": "create", board: BoardDoc, } | { "op": "rename", id: string, name: string, } | { "op": "project", id: string, project: string, } | { "op": "delete", id: string, } | { "op": "add", id: string, cards: Array<string>, } | { "op": "remove", id: string, cards: Array<string>, } | { "op": "rule", id: string, rule: BoardRule | null, } | { "op": "columns", id: string, columns: Array<BoardColumn> | null, } | { "op": "place", id: string, card: string, column: string | null, } | { "op": "order", id: string, order: Array<string>, };
+export type BoardOp = { "op": "create", board: BoardDoc, } | { "op": "rename", id: string, name: string, } | { "op": "project", id: string, project: string, } | { "op": "delete", id: string, } | { "op": "add", id: string, cards: Array<string>, } | { "op": "remove", id: string, cards: Array<string>, } | { "op": "rule", id: string, rule: BoardRule | null, } | { "op": "columns", id: string, columns: Array<BoardColumn> | null, } | { "op": "place", id: string, card: string, column: string | null, } | { "op": "order", id: string, order: Array<string>, } | { "op": "pin", id: string, pinned: boolean, };
 
 export type BoardRule = { kinds?: Array<BoardKind>, stages?: Array<BoardStage>, statuses?: Array<BoardStatus>, 
 /**
@@ -2132,7 +2137,7 @@ export type DashKept = { id: string, name: string,
  */
 project: string, };
 
-export type DashListed = { id: string, name: string, project: string, keeper?: DashKeeper, updatedAt: number, sections: number, 
+export type DashListed = { id: string, name: string, project: string, keeper?: DashKeeper, pinned: boolean, updatedAt: number, sections: number, 
 /**
  * How many of its items are flagged for you.
  */
@@ -2148,7 +2153,7 @@ export type DashLogLine = {
  */
 at: string, text: string, };
 
-export type DashOp = { "op": "create", name: string, project: string, keeper: DashKeeper | null, } | { "op": "rename", id: string, name: string, } | { "op": "project", id: string, project: string, } | { "op": "delete", id: string, } | { "op": "keeper", id: string, keeper: DashKeeper | null, } | { "op": "put", id: string, section: string, body: DashBody, by: DashWriter, } | { "op": "stat", id: string, section: string, title: string | null, stat: DashStat, by: DashWriter, } | { "op": "log", id: string, section: string, title: string | null, entry: DashEntry, by: DashWriter, } | { "op": "remove", id: string, section: string, } | { "op": "restore", id: string, section: string, version: number | null, } | { "op": "order", id: string, sections: Array<string>, };
+export type DashOp = { "op": "create", name: string, project: string, keeper: DashKeeper | null, pinned?: boolean, } | { "op": "rename", id: string, name: string, } | { "op": "project", id: string, project: string, } | { "op": "delete", id: string, } | { "op": "keeper", id: string, keeper: DashKeeper | null, } | { "op": "put", id: string, section: string, body: DashBody, by: DashWriter, } | { "op": "stat", id: string, section: string, title: string | null, stat: DashStat, by: DashWriter, } | { "op": "log", id: string, section: string, title: string | null, entry: DashEntry, by: DashWriter, } | { "op": "remove", id: string, section: string, } | { "op": "restore", id: string, section: string, version: number | null, } | { "op": "order", id: string, sections: Array<string>, } | { "op": "pin", id: string, pinned: boolean, };
 
 export type DashPoint = { at: number, value: number, };
 
@@ -2235,7 +2240,13 @@ project: string, keeper?: DashKeeper, sections: Array<DashSection>, createdAt: n
 /**
  * When a section of it was last written, or it was made.
  */
-updatedAt: number, };
+updatedAt: number, 
+/**
+ * Listed in the sidebar whatever view shows; one that isn't is listed only while the
+ * Dashboards view shows. One made in the app starts pinned, one made by `codealong dashboard
+ * new` doesn't. This Mac's own: a copy on another never is.
+ */
+pinned?: boolean, };
 
 export type DebugCfg = { 
 /**

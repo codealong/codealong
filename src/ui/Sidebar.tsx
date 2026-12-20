@@ -63,17 +63,19 @@ export interface SideBoard {
   kbd?: string[];
 }
 
-/** The Board view, and the project's boards under it: the one it shows, and New board while it shows. */
+/** The Board view, and the project's boards under it: every one while it shows (sideLists.ts
+ *  `sideBoardsOf`), else the ones pinned to the sidebar, and New board while it shows. */
 function SideBoardsList({ v, p }: { v: SideView; p: SidebarProps }) {
   // The project's boards go under the Board view, which is one of them, or none while there are none.
   return (
     <Fragment>
-      {/* The Board view's keys go to the board it shows: they're said beside that one. */}
+      {/* The Board view's keys go to the board it shows: they're said beside that one, or beside
+          the view while that one isn't listed (it isn't pinned, and another view shows). */}
       <NavItem
         icon={v.icon}
         label={v.label}
         count={v.count === '' || p.loading ? undefined : (v.count as number)}
-        kbd={p.board === null ? v.kbd : undefined}
+        kbd={p.boards.some((b) => b.id === p.board) ? undefined : v.kbd}
         active={p.view === 'board' && p.board === null}
         title={keysIn('⌃Tab goes to the next view')}
         onClick={() => p.onBoard(null)}
@@ -108,7 +110,7 @@ function SideBoardsList({ v, p }: { v: SideView; p: SidebarProps }) {
 function SideDashboardsList({ v, d, active, loading }: { v: SideView; d: SideDashboards; active: boolean; loading: boolean }) {
   return (
     <Fragment>
-      <NavItem icon={v.icon} label={v.label} count={loading ? undefined : d.items.length} active={active && d.shown === null} title={keysIn('⌃Tab goes to the next view')} onClick={() => d.onPick(null)} onContextMenu={() => d.onMenu(null)} />
+      <NavItem icon={v.icon} label={v.label} count={loading ? undefined : d.count} badge={d.flagged || undefined} badgeTitle={`${d.flagged} flagged for you`} active={active && d.shown === null} title={keysIn('⌃Tab goes to the next view')} onClick={() => d.onPick(null)} onContextMenu={() => d.onMenu(null)} />
       {d.items.map((x) => (
         <NavItem
           key={x.id}
