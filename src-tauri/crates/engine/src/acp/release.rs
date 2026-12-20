@@ -79,6 +79,13 @@ pub(crate) fn adapter_pid(key: &str) -> Option<u32> {
     st.agents.get(&h.account).filter(|a| a.client.is_writable()).map(|a| a.client.pid())
 }
 
+/// Each live adapter's process and the account it runs. There's one per account, started with
+/// that account's sign-in, so whatever runs under it runs on that account, whichever of its
+/// sessions it's for.
+pub(crate) fn live_adapters() -> Vec<(u32, String)> {
+    state().agents.iter().filter(|(_, a)| a.client.is_writable()).map(|(account, a)| (a.client.pid(), account.clone())).collect()
+}
+
 /// Sends `text` to `key` ONLY if `key` is currently loaded in a live, writable ACP adapter —
 /// sharing `send_or_carry_on`'s turn-start and rollback transitions while validating `pre_commit`
 /// under `TURN_SYNC` immediately before committing the live turn (and refusing to enqueue behind

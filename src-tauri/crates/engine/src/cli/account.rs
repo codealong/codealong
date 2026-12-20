@@ -517,7 +517,7 @@ fn account_check_here(group: Option<&str>) -> std::result::Result<AccountCheck, 
 
 /// `account check` in words.
 fn check_text(c: &AccountCheck, group: Option<&str>) -> String {
-    let (Some(session), Some(account)) = (&c.session, &c.account) else {
+    let (true, Some(account)) = (c.found, &c.account) else {
         return "No session runs this command: it's a person's own terminal, as far as Codealong can tell.\n".into();
     };
     let by = match c.how.as_deref() {
@@ -525,7 +525,12 @@ fn check_text(c: &AccountCheck, group: Option<&str>) -> String {
         Some("record") => "its own record of this command",
         _ => "CODEALONG_SESSION, which an agent can set itself",
     };
-    let mut out = format!("Session {session} ({} on {account}), found by {by}.\n", c.harness.as_deref().unwrap_or("?"));
+    let harness = c.harness.as_deref().unwrap_or("?");
+    let mut out = match &c.session {
+        Some(session) => format!("Session {session} ({harness} on {account}), found by {by}.\n"),
+        // Under the adapter an account's sessions share, with more than one of them in a turn.
+        None => format!("A session on {account} ({harness}), found by {by}, the adapter Codealong runs that account's sessions in; which of them isn't known.\n"),
+    };
     match &c.sign_in {
         Some(s) => {
             let who = [s.email.as_deref(), s.organization_name.as_deref().or(s.organization.as_deref())].into_iter().flatten().collect::<Vec<_>>().join(" in ");
@@ -629,6 +634,11 @@ mod tests {
             assert!(v["signIn"].get(key).is_some(), "signIn.{key}");
         }
         assert_eq!(check_text(&c, Some("authorized")).lines().last(), Some("In group authorized."));
+        // Found under the adapter an account's sessions share, with no one session to name.
+        let shared = AccountCheck { session: None, ..c };
+        let text = check_text(&shared, Some("authorized"));
+        assert!(text.starts_with("A session on claude-work (claude), found by its process"), "{text}");
+        assert_eq!(text.lines().last(), Some("In group authorized."));
     }
 
     #[test]
