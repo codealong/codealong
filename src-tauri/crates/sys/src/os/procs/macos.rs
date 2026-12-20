@@ -703,6 +703,20 @@ pub fn open_files(pid: u32) -> Option<Vec<std::path::PathBuf>> {
     }
     Some(out)
 }
+/// The file a process runs, as the kernel has it (`proc_pidpath`), canonical as `this_binary` is:
+/// what it runs whatever it says of itself. None once it's gone.
+pub fn exe_of(pid: u32) -> Option<std::path::PathBuf> {
+    let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: proc_pidpath writes at most the buffer's size and returns how much it wrote.
+    let n = unsafe { libc::proc_pidpath(pid as libc::c_int, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    if n <= 0 {
+        return None;
+    }
+    buf.truncate(n as usize);
+    use std::os::unix::ffi::OsStrExt;
+    dunce::canonicalize(std::ffi::OsStr::from_bytes(&buf)).ok()
+}
+
 
 /// The folder one of your processes runs in, from the kernel; None once it's gone.
 pub fn cwd_of(pid: u32) -> Option<std::path::PathBuf> {

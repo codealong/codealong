@@ -54,12 +54,12 @@ fn user_only(c: &Ctx, refused: &str) -> Result<(), String> {
 
 /// Refuses a call that only your click in one of Codealong's own windows makes (a PR's merge box,
 /// a bot's ask's merge): from an agent's session, as `user_only` does, and from any process that isn't an app
-/// connected to this server as its view (`views::list`), such as a script or a schedule's shell
-/// check, which no command of `codealong` stands for.
+/// connected to this server as its view (`views::list`), as the server saw it (`views::seen_as_app`),
+/// such as a script or a schedule's shell check, which no command of `codealong` stands for.
 fn app_only(c: &Ctx, refused: &str) -> Result<(), String> {
     user_only(c, refused)?;
     match c.caller {
-        Caller::Pid(pid) if !crate::views::list().iter().any(|v| v.pid == pid) => Err(refused.into()),
+        Caller::Pid(pid) if !crate::views::list().iter().any(|v| v.pid == pid && v.window) => Err(refused.into()),
         _ => Ok(()),
     }
 }
@@ -1915,11 +1915,12 @@ mod tests {
             assert_eq!(ask(c, "deny", Value::Null, None), looked_for, "{:?}", c.caller);
         }
 
-        // Codealong's own window: an app connected to the server as its view, here this test's
-        // runner, whose process is there as an app's is.
+        // Codealong's own window: an app connected to the server as its view, which the server saw
+        // is this build's app (views.rs `seen_as_app`), here this test's runner, whose process is
+        // there as an app's is.
         let app = crate::procs::parent_pid(std::process::id()).expect("the test's runner");
         let (server, client) = crate::os::sock::UnixStream::pair().unwrap();
-        std::thread::spawn(move || crate::views::serve(server, crate::views::Info { pid: app, since: 1, ..Default::default() }, Vec::new));
+        std::thread::spawn(move || crate::views::serve(server, crate::views::Info { pid: app, since: 1, window: true, ..Default::default() }, Vec::new));
         let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while !crate::views::list().iter().any(|v| v.pid == app) && std::time::Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(5));

@@ -1295,7 +1295,10 @@ where
             let pid = crate::os::sock::peer_pid(out).unwrap_or(pid);
             Dispatch::Reply(answered(crate::devtools::browser_pages_on(&ctx.engine, pid, session_var.as_deref(), &instance, pages, session.as_deref(), call.as_ref())))
         }
-        Ok(Request::Subscribe { view }) => {
+        Ok(Request::Subscribe { mut view }) => {
+            // One of Codealong's own windows only as the server sees it, by the process at the
+            // other end, never by what it says (views.rs `seen_as_app`).
+            view.window = crate::views::seen_as_app(crate::os::sock::peer_pid(out), &view);
             let (engine, peers) = (ctx.engine.clone(), ctx.peers.clone());
             // The board as it is and your other devices' worktrees: what a view starts from.
             let initial = move || engine.board();
@@ -3180,6 +3183,41 @@ mod tests {
         assert!(!by_agent.ok && by_agent.error.as_deref().unwrap_or("").contains("merged only by your click"), "{by_agent:?}");
         let unverified = dispatch_call(&plain, "bot_merge", args, None, None, None);
         assert!(!unverified.ok && unverified.error.as_deref().unwrap_or("").contains("Couldn't verify caller process"), "{unverified:?}");
+    }
+
+    /// A process that subscribes as a view naming another process (here this test, naming its
+    /// runner, which is there as an app is) isn't taken for one of Codealong's own windows: the
+    /// server goes by the process at the other end (views.rs `seen_as_app`). A call from the process
+    /// it named is still held to what anything else may do: deny, not allow.
+    #[test]
+    fn subscribing_as_another_process_makes_nothing_a_window() {
+        let _t = crate::views::test_turn();
+        let dir = crate::fixtures::scratch("server-subscribe-as-another");
+        let sock = dir.join("t.sock");
+        let listener = listen(&sock).unwrap();
+        let ctx = Ctx { engine: Handle::over(crate::model::Board::default()), peers: crate::peers::Peers::for_tests(), reviews: Default::default(), caller: crate::calls::Caller::User };
+        let served = ctx.clone();
+        serve_with_pool_config(sock.clone(), listener, PoolConfig { workers: 2, queue: 4, max_idle: 16, ..PoolConfig::default() }, move |req, out, buffered, board_asks| {
+            dispatch_request(&served, req, out, buffered, board_asks)
+        })
+        .unwrap();
+
+        let named = crate::procs::parent_pid(std::process::id()).expect("the test's runner");
+        let mut view = UnixStream::connect(&sock).unwrap();
+        view.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let sub = Request::Subscribe { view: crate::views::Info { pid: named, since: 1, engine: crate::serve::ENGINE.into(), exe: crate::serve::this_binary().map(|p| p.to_string_lossy().into_owned()), ..Default::default() } };
+        writeln!(view, "{}", serde_json::to_string(&sub).unwrap()).unwrap();
+        let mut first = String::new();
+        BufReader::new(view.try_clone().unwrap()).read_line(&mut first).unwrap();
+        assert!(first.contains("\"event\":\"board\""), "{first}");
+        let held = crate::views::list().into_iter().find(|v| v.pid == named).expect("the view is served");
+        assert!(!held.window, "{held:?}");
+
+        let args = serde_json::json!({ "key": "claude:claude:gone", "id": "ask-1", "answer": "allow", "answers": null, "message": null });
+        let allow = dispatch_call(&ctx, "session_answer", args, None, None, Some(named));
+        assert!(!allow.ok && allow.error.as_deref().unwrap_or("").contains("can only deny"), "{allow:?}");
+        drop(view);
+        crate::views::test_gone(named);
     }
 
     /// The merge box's acts are asked for only by Codealong's own window (calls.rs `app_only`): not
