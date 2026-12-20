@@ -72,7 +72,7 @@ pub use queue::{ack_returned, drop_stale_reviews, glance as glance_batched, mark
 pub(crate) use queue::format_batch;
 use queue::HeldPrompt;
 pub use release::{can_close, can_hibernate, can_release, can_release_later, cancel_close_when_idle, close, close_when_idle, delete_held, is_live, release, send_live_if};
-pub(crate) use release::{adapter_pid, KeepWorktree};
+pub(crate) use release::{adapter_pid, live_adapters, KeepWorktree};
 #[cfg(test)]
 pub(crate) use release::{with_held_running_for_test, with_unloaded_hosted_for_test};
 #[cfg(test)]
@@ -3777,6 +3777,19 @@ done"#
         let said = heard(dir);
         cleanup_session(&a.name, &key, dir);
         said
+    }
+
+    /// A stand-in adapter made `account`'s, as `stand_in`, with the sessions `keys` loaded on it,
+    /// for a test outside acp of what goes by the adapter a session runs in. Its process id.
+    /// `cleanup_session` takes each away.
+    pub(crate) fn hosting(account: &str, keys: &[&str], script: &str, dir: &Path) -> u32 {
+        init(|_| {});
+        let ag = stand_in(account, script, dir);
+        for key in keys {
+            let id = key.rsplit(':').next().unwrap_or(key);
+            state().sessions.insert(key.to_string(), Hosted { account: account.into(), id: id.into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() });
+        }
+        ag.client.pid()
     }
 
     /// A stand-in adapter, made `account`'s process: `script` runs in sh with the file to keep

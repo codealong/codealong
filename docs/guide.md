@@ -4406,7 +4406,11 @@ last a variable an agent could set itself, which a hook may refuse) and answers 
 harness and sign-in (`email`, `organization`, `organizationName`, `plan`, `commercial`, `verified`,
 `asOf`), the routing groups it's in (a boundary only while its sign-in qualifies), and with
 `--group` whether it's in that one (`inGroup`; never for a session found by the variable alone,
-so a hook that goes by the exit code doesn't let one in). A provider that turns a sign-in down (expired,
+so a hook that goes by the exit code doesn't let one in). A hook in a session Codealong runs may not
+say which session it's in (Codex runs every thread's hooks without its ID, under the one adapter
+an account's sessions share): there the answer is the account whose adapter it runs under, which
+runs that account's sessions alone, found by its `process`, with the `session` named only when one
+of them is in a turn. A provider that turns a sign-in down (expired,
 signed out, the workspace not its own) ends a kept answer at once; one that can't be reached
 leaves the last answer standing for up to an hour. It
 exits 0 when a session runs it and it's in the group (or no group was asked about), 1 when it

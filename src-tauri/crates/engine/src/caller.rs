@@ -6,7 +6,8 @@
 //! (`making_call_with`); the session at the socket's other end, for what the windows' calls may do
 //! (`caller_session_for_pid`); and the session that may page you (`paging_caller`). Then `account
 //! check`'s answer: that session's account, its sign-in and its routing groups
-//! (`account_check_on`), which a guard hook goes by before every command.
+//! (`account_check_on`), which a guard hook goes by before every command; where no session is
+//! found, the account whose ACP adapter the command runs under (`adapter_caller`).
 //!
 //! The server decides these; the command asks it and prints the answer (cli/whoami.rs,
 //! cli/account.rs), and with no server goes by the same rules over the files itself. What each
@@ -297,8 +298,11 @@ fn runs_command(call: &str, args: &[String]) -> bool {
 pub(crate) struct AccountCheck {
     /// A session runs the command.
     pub(crate) found: bool,
-    /// How it was found, as `whoami` says: `process`, `record` or `environment`.
+    /// How it was found, as `whoami` says: `process`, `record` or `environment`. `process` also
+    /// covers a command under the ACP adapter Codealong runs an account's sessions in.
     pub(crate) how: Option<String>,
+    /// The session, where it's known: under an adapter that runs several sessions, it's named
+    /// only when it's the one of them in a turn.
     pub(crate) session: Option<String>,
     pub(crate) account: Option<String>,
     pub(crate) harness: Option<String>,
@@ -341,9 +345,44 @@ pub(crate) fn account_check_on_with(engine: &crate::engine::Handle, cfg: &Config
         now_ms(),
     );
     let found = me.0.as_deref().and_then(|k| account_of_session_with(&board, archived.iter().map(|(_, s)| s), k));
+    // Only a session found by its process or its record is surer than the adapter's account.
+    let by_adapter = if matches!(me.1, Some("process" | "record")) {
+        None
+    } else {
+        let server = std::process::id();
+        let chain: Vec<u32> = chain_with_refresh(pid, chain_of, procs::refresh_snapshot).iter().map(|(p, _)| *p).take_while(|p| *p != server).collect();
+        let live: Vec<&Session> = sessions_once(&board.lanes).into_iter().map(|(s, _)| s).chain(archived.iter().map(|(_, s)| s)).filter(|s| s.live).collect();
+        adapter_caller(&chain, &crate::acp::live_adapters(), &live, crate::acp::adapter_pid, now_ms())
+    };
     // What finding the session took comes off the provider's time.
     let left = CHECK_BUDGET.saturating_sub(asked.elapsed()).min(PROVIDER_WAIT);
-    account_check_for(cfg, me, found, group, |a| crate::signin::current_within(a, now_ms(), left))
+    let sign_in = |a: &crate::config::AccountCfg| crate::signin::current_within(a, now_ms(), left);
+    match by_adapter {
+        Some((account, session)) => account_check_under_adapter(cfg, &account, session, group, sign_in),
+        None => account_check_for(cfg, me, found, group, sign_in),
+    }
+}
+
+/// The account whose ACP adapter runs the command, given the command's processes up to
+/// Codealong's server (`chain`, the command first), each live adapter's process and account, and
+/// the session it's for where that can be told. Codex runs every thread's hooks under the one
+/// app-server its adapter shares among the account's sessions, with no thread ID in their
+/// environment, so a guard hook's `account check` in a session Codealong runs found no session and
+/// refused every command that needed a work sign-in (2026-12-19). An adapter is one account's, so
+/// the account is sure; the session is named only when it's the one loaded on that adapter in a
+/// turn. A chain under no adapter, or under two, has no answer here.
+fn adapter_caller(chain: &[u32], adapters: &[(u32, String)], live: &[&Session], adapter_of: impl Fn(&str) -> Option<u32>, now: i64) -> Option<(String, Option<String>)> {
+    let mut above = chain.iter().skip(1).flat_map(|p| adapters.iter().filter(move |(a, _)| a == p));
+    let (pid, account) = above.next()?;
+    if above.next().is_some() {
+        return None;
+    }
+    let mut running = live.iter().filter(|s| s.hosted && &s.account == account && adapter_of(&s.key) == Some(*pid) && may_run_this(s, now));
+    let session = match (running.next(), running.next()) {
+        (Some(s), None) => Some(s.key.clone()),
+        _ => None,
+    };
+    Some((account.clone(), session))
 }
 
 /// `account check`'s answer from a board and `extra` extracted archived sessions, the provider
@@ -375,25 +414,51 @@ pub(crate) fn account_of_session_with<'a>(board: &'a Board, extra: impl IntoIter
 /// where the board has it (`found`), and how to read a sign-in. A session found by the variable
 /// alone isn't on the board yet: its key names its account.
 pub(crate) fn account_check_for(cfg: &Config, me: (Option<String>, Option<&'static str>), found: Option<(String, String)>, group: Option<&str>, sign_in_of: impl Fn(&crate::config::AccountCfg) -> crate::signin::SignIn) -> std::result::Result<AccountCheck, String> {
-    let asked = match group {
-        Some(name) => Some(cfg.routing.groups.iter().find(|g| g.name.trim() == name.trim()).ok_or_else(|| format!("There's no routing group named {name:?} in config.toml."))?),
-        None => None,
-    };
+    let asked = group_asked(cfg, group)?;
     let (Some(key), how) = me else {
-        return Ok(AccountCheck { in_group: asked.map(|_| false), ..AccountCheck::default() });
+        return Ok(nobody(asked));
     };
     let (account, harness) = found.unwrap_or_else(|| {
         let mut parts = key.splitn(3, ':');
         let harness = parts.next().unwrap_or_default().to_string();
         (parts.next().unwrap_or_default().to_string(), harness)
     });
+    Ok(check_of(cfg, asked, Some(key), how, account, harness, sign_in_of))
+}
+
+/// `account check`'s answer for a command under `account`'s ACP adapter (`adapter_caller`), found
+/// by its process, naming `session` where it's known. An account config.toml doesn't have is one
+/// Codealong can't say the harness or sign-in of, so it's no answer.
+fn account_check_under_adapter(cfg: &Config, account: &str, session: Option<String>, group: Option<&str>, sign_in_of: impl Fn(&crate::config::AccountCfg) -> crate::signin::SignIn) -> std::result::Result<AccountCheck, String> {
+    let asked = group_asked(cfg, group)?;
+    let Some(configured) = cfg.accounts.iter().find(|a| a.name == account) else {
+        return Ok(nobody(asked));
+    };
+    Ok(check_of(cfg, asked, session, Some("process"), account.to_string(), configured.harness.clone(), sign_in_of))
+}
+
+/// The routing group `account check` was asked about, which config.toml must have.
+fn group_asked<'c>(cfg: &'c Config, group: Option<&str>) -> std::result::Result<Option<&'c crate::config::RoutingGroupCfg>, String> {
+    match group {
+        Some(name) => Ok(Some(cfg.routing.groups.iter().find(|g| g.name.trim() == name.trim()).ok_or_else(|| format!("There's no routing group named {name:?} in config.toml."))?)),
+        None => Ok(None),
+    }
+}
+
+/// `account check`'s answer when no session runs the command.
+fn nobody(asked: Option<&crate::config::RoutingGroupCfg>) -> AccountCheck {
+    AccountCheck { in_group: asked.map(|_| false), ..AccountCheck::default() }
+}
+
+/// `account check`'s answer for a command run on `account`, found as `how` says.
+fn check_of(cfg: &Config, asked: Option<&crate::config::RoutingGroupCfg>, session: Option<String>, how: Option<&'static str>, account: String, harness: String, sign_in_of: impl Fn(&crate::config::AccountCfg) -> crate::signin::SignIn) -> AccountCheck {
     let configured = cfg.accounts.iter().find(|a| a.name == account);
     let sign_in = configured.map(sign_in_of);
     let qualifies = sign_in.as_ref().is_some_and(|s| s.qualifies());
-    Ok(AccountCheck {
+    AccountCheck {
         found: true,
         how: how.map(str::to_string),
-        session: Some(key),
+        session,
         groups: if configured.is_some() { crate::boundary::groups_of(cfg, &account, qualifies) } else { Vec::new() },
         // Found by the variable alone, which an agent can set, it's in no group: a hook that goes
         // by the exit code never lets it in.
@@ -401,7 +466,7 @@ pub(crate) fn account_check_for(cfg: &Config, me: (Option<String>, Option<&'stat
         account: Some(account),
         harness: Some(harness),
         sign_in,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -648,5 +713,82 @@ pub(crate) mod tests {
         let none = account_check_for(&cfg, (None, None), None, Some("authorized"), signed(true)).unwrap();
         assert!(!none.found && none.session.is_none());
         assert!(account_check_for(&cfg, me(), found(), Some("reviewers"), signed(true)).is_err(), "a group config.toml doesn't have");
+    }
+
+    /// A Codex session Codealong ran had its guard hook refuse every command that needed a work
+    /// sign-in: Codex runs a thread's hooks under the app-server its adapter shares among the
+    /// account's sessions, with no thread ID, so `account check` found no session (2026-12-19).
+    /// The adapter is one account's, which is the answer; the session is named only when it's the
+    /// one on that adapter in a turn.
+    #[test]
+    fn a_command_under_an_accounts_adapter_is_on_that_account() {
+        let now = 10 * RUNNING_MS;
+        let hosted = |account: &str, id: &str, status: Status| Session { hosted: true, live: true, status, last_activity: 0, ..Session::new(Harness::Codex, account, id) };
+        let (busy, quiet, other) = (hosted("codex-work", "busy", Status::Working), hosted("codex-work", "quiet", Status::Idle), hosted("codex", "other", Status::Working));
+        // This command, the guard's node, the hook's shell, the shared codex app-server, codex-acp.
+        let chain = [50, 51, 52, 53, 54];
+        let adapters = [(54, "codex-work".to_string()), (70, "codex".to_string())];
+        let on = |key: &str| Some(if key.ends_with(":other") { 70 } else { 54 });
+        let caller = |chain: &[u32], live: &[&Session]| adapter_caller(chain, &adapters, live, on, now);
+        let account = |session: Option<&Session>| Some(("codex-work".to_string(), session.map(|s| s.key.clone())));
+        assert_eq!(caller(&chain, &[&busy, &quiet, &other]), account(Some(&busy)));
+        // Two of its sessions in a turn: the account, and no session.
+        let also = hosted("codex-work", "also", Status::Needs);
+        assert_eq!(caller(&chain, &[&busy, &also, &quiet]), account(None));
+        // None on the board yet, or none loaded on that adapter: the adapter still says the account.
+        assert_eq!(caller(&chain, &[]), account(None));
+        assert_eq!(adapter_caller(&chain, &adapters, &[&busy], |_| None, now), account(None));
+        // Under no adapter (a terminal), or with only the command itself an adapter's pid, no answer.
+        assert_eq!(caller(&[50, 51, 52], &[&busy]), None);
+        assert_eq!(caller(&[54, 51, 52], &[&busy]), None);
+        // Under two adapters, or one process that two accounts' adapters claim, no answer.
+        assert_eq!(caller(&[50, 54, 70], &[&busy]), None);
+        assert_eq!(adapter_caller(&chain, &[(54, "codex-work".into()), (54, "codex".into())], &[&busy], on, now), None);
+
+        // Found so, it's found by its process, which a guard hook takes, and it's in the account's groups.
+        let cfg = boundary_cfg();
+        let c = account_check_under_adapter(&cfg, "claude-work", None, Some("authorized"), signed(true)).unwrap();
+        assert!(c.found && c.how.as_deref() == Some("process") && c.session.is_none() && c.in_group == Some(true));
+        assert_eq!((c.account.as_deref(), c.harness.as_deref()), (Some("claude-work"), Some("claude")));
+        assert_eq!(account_check_under_adapter(&cfg, "claude-work", None, Some("authorized"), signed(false)).unwrap().in_group, Some(false));
+        // An account config.toml doesn't have can't be said of.
+        let gone = account_check_under_adapter(&cfg, "elsewhere", Some("codex:elsewhere:a".into()), Some("authorized"), signed(true)).unwrap();
+        assert!(!gone.found && gone.in_group == Some(false));
+    }
+
+    /// `account check` as the server answers it for a hook in a session Codealong runs: the
+    /// command's processes climb to its account's adapter, and nothing in them names the session.
+    #[test]
+    #[cfg_attr(windows, ignore = "Git Bash starts a background job by fork and exec, whose Windows parent is gone by then, so nothing climbs to its shell")]
+    fn account_check_answers_a_hook_under_a_hosted_sessions_adapter() {
+        let dir = crate::store::test_dir("caller-adapter-hook");
+        let account = "test-caller-adapter";
+        let (busy, quiet) = (Session::key_for(Harness::Codex, account, "busy"), Session::key_for(Harness::Codex, account, "quiet"));
+        let hook_pid = dir.join("hook-pid");
+        let script = format!("sleep 30 & echo {} > '{}'; while IFS= read -r line; do :; done", crate::procs::LAST_PID, hook_pid.display());
+        let adapter = crate::acp::tests::hosting(account, &[&busy, &quiet], &script, &dir);
+        crate::acp::tests::wait_until("the hook started", 10, || std::fs::read_to_string(&hook_pid).is_ok_and(|s| s.ends_with('\n')));
+        let hook: u32 = std::fs::read_to_string(&hook_pid).unwrap().trim().parse().unwrap();
+        crate::acp::tests::wait_until("the hook under its adapter", 10, || chain_of(hook).iter().any(|(p, _)| *p == adapter));
+
+        let mut cfg = boundary_cfg();
+        cfg.accounts.push(crate::config::AccountCfg { name: account.into(), harness: "codex".into(), home: format!("/nonexistent/{account}"), ..cfg.accounts[0].clone() });
+        let check = |busy_status: Status| {
+            let at = |key: &str, status: Status| Session { hosted: true, live: true, status, last_activity: 0, ..Session::new(Harness::Codex, account, key.rsplit(':').next().unwrap()) };
+            let board = Board { lanes: vec![crate::fixtures::lane("/w", vec![at(&busy, busy_status), at(&quiet, Status::Working)])], ..Board::default() };
+            account_check_on_with(&crate::engine::Handle::for_tests_extracted(board), &cfg, hook, &["account".into(), "check".into()], None, None).unwrap()
+        };
+        let one = check(Status::Idle);
+        assert!(one.found, "a hook under the account's adapter isn't a person's terminal");
+        assert_eq!((one.how.as_deref(), one.account.as_deref(), one.harness.as_deref()), (Some("process"), Some(account), Some("codex")));
+        assert_eq!(one.session.as_deref(), Some(quiet.as_str()), "the one session on the adapter in a turn");
+        assert!(one.sign_in.is_some());
+        let both = check(Status::Working);
+        assert!(both.found && both.session.is_none() && both.account.as_deref() == Some(account));
+        // Nor is the adapter's own pid a command under it.
+        assert!(!account_check_on_with(&crate::engine::Handle::for_tests_extracted(Board::default()), &cfg, adapter, &[], None, None).unwrap().found);
+
+        crate::acp::tests::cleanup_session(account, &busy, &dir);
+        crate::acp::tests::cleanup_session(account, &quiet, &dir);
     }
 }

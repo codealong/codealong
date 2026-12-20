@@ -194,7 +194,12 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   another Codex instead, which Codealong doesn't set. The session id is the thread id, and the
   rollout is an ordinary one with `originator: "codealong"`. The board gives such a session no
   process; its commands carry the thread's ID in `CODEX_THREAD_ID`, which is how the `codealong`
-  command run there finds its session however it was run (`caller.rs` `hosted_above`). With
+  command run there finds its session however it was run (`caller.rs` `hosted_above`). Its hooks
+  don't: the app-server runs every thread's hooks as its own children with no thread ID (a guard
+  hook's `codealong account check` found no session in 19 to 49 ms, 2026-12-19), and one app-server
+  serves all the account's sessions, so `account check` answers with the account whose adapter the
+  hook runs under and names the session only when it's the one on that adapter in a turn
+  (`caller.rs` `adapter_caller`, `acp::live_adapters`). With
   `approvals_reviewer = "auto_review"` in config.toml it doesn't ask: its reviewer model decides.
   Its `mode` config option offers `read-only`, `workspace-write`, `agent` ("Auto review", default),
   `agent-full-access`, plus custom permission profiles grouped as `SessionConfigSelectGroup`
