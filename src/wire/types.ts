@@ -1438,10 +1438,6 @@ may: BotMay, createdAt: number, updatedAt: number,
  */
 createdBy?: string | null, };
 
-/**
- * What a bot said along a turn of yours, before the turn's last words (`BotEntry::along`). A
- * device that doesn't say `proto::BOT_ALONG` gets the answers as replies and no updates.
- */
 export type BotAlong = "answer" | "update";
 
 export type BotAsk = { 
