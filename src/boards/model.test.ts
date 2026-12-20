@@ -66,6 +66,12 @@ describe('a project’s boards', () => {
 });
 
 describe('applyOp', () => {
+  it('pins a board to the sidebar and unpins it, as the engine does', () => {
+    const pinned = applyOp([named('b-1', 'Release'), named('b-2', 'Later')], { op: 'pin', id: 'b-1', pinned: true }, NOW);
+    expect(pinned.map((b) => [b.id, !!b.pinned])).toEqual([['b-1', true], ['b-2', false]]);
+    expect(applyOp(pinned, { op: 'pin', id: 'b-1', pinned: false }, NOW)[0].pinned).toBe(false);
+  });
+
   it('makes a change as the engine makes it, and none to a board that isn’t there', () => {
     const one = applyOp([named('b-1', 'Release')], { op: 'add', id: 'b-1', cards: ['todo:t-1'] }, NOW);
     expect(one).toEqual([{ ...named('b-1', 'Release'), added: ['todo:t-1'], addedAt: { 'todo:t-1': NOW } }]);
