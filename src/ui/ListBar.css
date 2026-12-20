@@ -26,20 +26,6 @@
   min-width: 0;
 }
 
-/* When Todo has extra filters or a long View summary, keep the switch
-   on the first line. Let the chips wrap and give Find its own line. */
-.ca-listbar:has(> .ca-todo-scope):has(.ca-listfilters, .ca-viewmenu-said) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-}
-.ca-listbar:has(> .ca-todo-scope) .ca-listtools {
-  flex-wrap: wrap;
-  row-gap: var(--space-1);
-  padding-block: 2px;
-}
-.ca-listbar:has(> .ca-todo-scope) .ca-listfind { grid-area: 2 / 1 / auto / -1; }
-
 /* The View button (`ViewMenu`): quiet, as the ghost buttons are, naming after "View" whatever of
    the view's settings isn't at its default, a shade quieter than the word. */
 .ca-viewmenu {

@@ -41,7 +41,7 @@ import { CanvasHost } from './CanvasHost';
 import type { GroupActs } from './Groups';
 import { KanbanView } from './KanbanView';
 import { PeopleFilter, TeammateRows } from './TeamSessions';
-import { TeamPullsButton, TodoScope } from './ProjectTeam';
+import { TeamPullsButton } from './ProjectTeam';
 import { byWords, ListBar, ListFind, ListTools, rowsSetting, ViewMenu, viewSetting } from './ListBar';
 import type { Drill } from './MainPanel';
 import { snoozedPinsOf } from './PinnedSection';
@@ -419,7 +419,6 @@ export function MainBoardList(p: MainBoardListProps) {
               }}
             />
           )}
-          {view === 'todo' && <TodoScope />}
           {/* With a bot, the + on the bots' band makes the next one (BotsBand.tsx). */}
           {view === 'sessions' && botFaceRows.length === 0 && <NewBotButton />}
           {view === 'sessions' && <PeopleFilter team={lists.teammates} />}
