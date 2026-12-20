@@ -59,7 +59,7 @@ fn user_only(c: &Ctx, refused: &str) -> Result<(), String> {
 fn app_only(c: &Ctx, refused: &str) -> Result<(), String> {
     user_only(c, refused)?;
     match c.caller {
-        Caller::Pid(pid) if !crate::views::list().iter().any(|v| v.pid == pid && v.window) => Err(refused.into()),
+        Caller::Pid(pid) if !crate::views::is_window(pid) => Err(refused.into()),
         _ => Ok(()),
     }
 }

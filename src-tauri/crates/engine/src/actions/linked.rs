@@ -218,7 +218,7 @@ fn request(c: &crate::calls::Ctx, op: &mut Op, live: bool, now: bool) -> Option<
     *id = own.to_owned();
     let window = match c.caller {
         crate::calls::Caller::User => true,
-        crate::calls::Caller::Pid(pid) => crate::views::list().iter().any(|v| v.pid == pid),
+        crate::calls::Caller::Pid(pid) => crate::views::is_window(pid),
         _ => false,
     };
     if !window { return Some(Err("Write to the bot in its window.".into())) }
@@ -298,5 +298,33 @@ mod tests {
         let read: Desktop = typed(wire).unwrap();
         assert!(read.live && read.now);
         assert_eq!(ask.op, read.op);
+    }
+
+    /// A bot on another machine is written to only from Codealong's own window, as the server sees
+    /// it (`views::is_window`): a process connected as a view the server didn't see as this
+    /// build's app is told to write in the bot's window, and never reaches the other machine.
+    #[test]
+    fn a_bot_elsewhere_is_written_to_only_from_a_window_the_server_saw() {
+        let _t = crate::views::test_turn();
+        let app = crate::procs::parent_pid(std::process::id()).expect("the test's runner");
+        let ctx = crate::calls::Ctx { engine: Handle::over(crate::model::Board::default()), peers: crate::peers::Peers::for_tests(), reviews: Default::default(), caller: crate::calls::Caller::Pid(app) };
+        let connected = |window: bool| {
+            let (server, client) = crate::os::sock::UnixStream::pair().unwrap();
+            std::thread::spawn(move || crate::views::serve(server, crate::views::Info { pid: app, since: 1, window, ..Default::default() }, Vec::new));
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !crate::views::list().iter().any(|v| v.pid == app) && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            client
+        };
+        let refused = "Write to the bot in its window.";
+        let seen_not = connected(false);
+        assert_eq!(remote_send(&ctx, "@mini:b".into(), "Hello".into(), false).unwrap_err(), refused);
+        drop(seen_not);
+        crate::views::test_gone(app);
+        let window = connected(true);
+        assert_ne!(remote_send(&ctx, "@mini:b".into(), "Hello".into(), false).unwrap_err(), refused);
+        drop(window);
+        crate::views::test_gone(app);
     }
 }

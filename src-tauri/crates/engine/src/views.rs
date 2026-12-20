@@ -228,6 +228,12 @@ pub fn list() -> Vec<Info> {
     views().lock().map(|v| v.views.iter().filter(|view| alive(view.info.pid)).map(|view| view.info.clone()).collect()).unwrap_or_default()
 }
 
+/// Whether the process `pid` is one of Codealong's own windows: an app connected as a view, as the
+/// server saw it (`seen_as_app`), not by what it says. What every check for a window asks.
+pub fn is_window(pid: u32) -> bool {
+    list().iter().any(|v| v.pid == pid && v.window)
+}
+
 /// Serves a view on its connection until it goes: `first` (computed outside the global views lock),
 /// then whatever is emitted.
 pub fn serve(stream: UnixStream, info: Info, first: impl FnOnce() -> Vec<Arc<str>>) {
