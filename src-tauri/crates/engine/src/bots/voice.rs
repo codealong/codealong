@@ -796,6 +796,8 @@ impl Voice {
                 if in_turn {
                     if self.working.insert(s.key.clone()) {
                         jobs.push(Job::Hush { key: s.key.clone() });
+                        // A turn just begun has said nothing yet: its first look comes as later ones do.
+                        self.along.insert(s.key.clone(), (board.generated_at, s.last_activity));
                     }
                     // What it says along a turn of yours goes in as it's said, not once the turn's
                     // over: a look every so often, once it's done something since the last.

@@ -130,8 +130,7 @@ fn a_look_reads_a_bots_session_as_its_turns_end_and_notes_one_taking_over() {
     let mut v = Voice::default();
     let new_here = |_: &str, _: &str, _: u32| Known::Nothing;
     assert!(v.due(&board(vec![bot_session("k1", 1, Status::Idle, 1_000)]), new_here, |_| None).is_empty(), "what it did before isn't read");
-    assert_eq!(v.due(&board(vec![bot_session("k1", 1, Status::Working, 2_000)]), new_here, |_| None), vec![Job::Hush { key: "k1".into() }, Job::Along { bot: "b-1".into(), key: "k1".into(), n: 1, from: 1_000 }]);
-    v.looked("k1", None);
+    assert_eq!(v.due(&board(vec![bot_session("k1", 1, Status::Working, 2_000)]), new_here, |_| None), vec![Job::Hush { key: "k1".into() }]);
     let ended = board(vec![bot_session("k1", 1, Status::Unread, 3_000)]);
     assert_eq!(v.due(&ended, new_here, |_| None), vec![Job::Read { bot: "b-1".into(), key: "k1".into(), n: 1, from: 1_000, last: 3_000, failed: false, still_queued: HashSet::new(), board_at: 0 }]);
     assert!(v.due(&ended, new_here, |_| None).is_empty(), "once while it's read");
@@ -202,6 +201,7 @@ fn a_turn_of_yours_keeps_its_answers_to_what_you_sent_into_it_and_its_updates() 
         item(1_600, "agent", "Notarizing."),
         item(1_700, "tool", "Bash · `xcrun notarytool wait`"),
         item(1_750, "agent", "—"),
+        item(1_760, "tool", "Bash · `xcrun stapler staple`"),
         item(1_800, "you", "Ping me when it's out."),
         item(1_850, "tool", "Bash · `gh release view`"),
         item(1_900, "agent", "It's out: 0.4.0."),
@@ -228,12 +228,13 @@ fn a_turn_of_yours_keeps_its_answers_to_what_you_sent_into_it_and_its_updates() 
     assert_eq!(closing(&items, &yours, &[], "k", 1, false).iter().map(|e| e.at).collect::<Vec<_>>(), [1_900, 5_300]);
 
     // While it goes on, a look along it adds what something came after, and closes nothing.
-    let going = &items[..9];
+    let going = &items[..7];
+    assert_eq!(going.last().map(|i| i.at), Some(1_500));
     let open = read_turns(going, &yours[..2], &[], "k", 1, false, None, true);
     assert_eq!(open.iter().map(|e| (e.along, e.text.as_str())).collect::<Vec<_>>(), [(Some(Along::Update), "On it: building first."), (Some(Along::Answer), "About two minutes.")]);
     // Words with nothing after them yet may still be being written.
-    let open = read_turns(&items[..8], &yours[..2], &[], "k", 1, false, None, true);
-    assert_eq!(open.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), ["On it: building first.", "About two minutes."]);
+    let open = read_turns(&items[..6], &yours[..2], &[], "k", 1, false, None, true);
+    assert_eq!(open.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), ["On it: building first."]);
     // Turns that ended before the one going on are left to the look once it's over.
     let open = read_turns(&items, &yours, &[], "k", 1, false, None, true);
     assert!(open.is_empty(), "{open:?}");
@@ -281,23 +282,28 @@ fn a_look_along_a_turn_writes_what_it_said_once() {
     assert_eq!(last_turn_kind(&log[..4], "k", 1), None);
 }
 
-/// While its turn goes on, a bot's session is looked along every so often, once it's done
-/// something since the last look; never while another look goes on, and not once it's over,
-/// when it's read as before.
+/// While its turn goes on, a bot's session is looked along every so often, from a while after
+/// it began, once it's done something since the last look; never while another look goes on, and
+/// not once it's over, when it's read as before.
 #[test]
 fn a_bots_turn_is_looked_along_every_so_often_as_it_goes_on() {
     let mut v = Voice::default();
     let read_to = |_: &str, _: &str, _: u32| Known::Read(1_000);
     let at = |status: Status, last: i64, generated_at: i64| Board { generated_at, ..board(vec![bot_session("k1", 1, status, last)]) };
     let along = |from: i64| Job::Along { bot: "b-1".into(), key: "k1".into(), n: 1, from };
-    assert_eq!(v.due(&at(Status::Working, 2_000, 50_000), read_to, |_| None), vec![Job::Hush { key: "k1".into() }, along(1_000)]);
-    assert!(v.due(&at(Status::Working, 3_000, 51_000), read_to, |_| None).is_empty(), "once while it's read");
-    v.looked("k1", None);
-    assert!(v.due(&at(Status::Working, 3_000, 55_000), read_to, |_| None).is_empty(), "not again so soon");
+    assert_eq!(v.due(&at(Status::Working, 2_000, 50_000), read_to, |_| None), vec![Job::Hush { key: "k1".into() }], "a turn just begun has said nothing");
+    assert!(v.due(&at(Status::Working, 3_000, 55_000), read_to, |_| None).is_empty(), "not so soon");
     assert_eq!(v.due(&at(Status::Working, 3_000, 60_000), read_to, |_| None), vec![along(1_000)]);
+    assert!(v.due(&at(Status::Working, 4_000, 75_000), read_to, |_| None).is_empty(), "once while it's read");
     v.looked("k1", None);
-    assert!(v.due(&at(Status::Working, 3_000, 90_000), read_to, |_| None).is_empty(), "nothing done since");
-    assert!(matches!(&v.due(&at(Status::Unread, 4_000, 91_000), read_to, |_| None)[..], [Job::Read { from: 1_000, last: 4_000, .. }]));
+    assert!(v.due(&at(Status::Working, 4_000, 65_000), read_to, |_| None).is_empty(), "not again so soon");
+    assert_eq!(v.due(&at(Status::Working, 4_000, 75_000), read_to, |_| None), vec![along(1_000)]);
+    v.looked("k1", None);
+    assert!(v.due(&at(Status::Working, 4_000, 99_000), read_to, |_| None).is_empty(), "nothing done since");
+    assert!(matches!(&v.due(&at(Status::Unread, 5_000, 99_500), read_to, |_| None)[..], [Job::Read { from: 1_000, last: 5_000, .. }]));
+    // The next turn's first look comes a while after it begins, too.
+    v.looked("k1", Some(5_000));
+    assert_eq!(v.due(&at(Status::Working, 6_000, 100_000), read_to, |_| None), vec![Job::Hush { key: "k1".into() }]);
 }
 
 #[test]
