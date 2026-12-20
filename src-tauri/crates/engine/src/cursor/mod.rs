@@ -906,45 +906,6 @@ impl crate::harness::Adapter for Cursor {
         "Cursor"
     }
 
-    /// The app's sign-in (by the email beside its tokens), the command line's file, or its macOS
-    /// keychain item. Reads no secret.
-    fn signed_in(&self, home: &Path) -> (bool, Option<String>) {
-        let email = app_email(home);
-        (email.is_some() || auth::file_signed_in(home) || auth::cli_store_has(home), email)
-    }
-
-    /// The command line signs in with `login`; without it, the app does from its own window.
-    fn sign_in_command(&self, account: &AccountCfg) -> String {
-        if self.missing_cli(account, &crate::util::home()).is_none() {
-            format!("{} login", cli_command(account))
-        } else {
-            "open -a Cursor".to_string()
-        }
-    }
-
-    fn installed(&self, home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
-        crate::detect::app("Cursor.app").is_some() || on_path(CLI) || crate::detect::is_executable(&home.join(".local/bin").join(CLI))
-    }
-
-    /// The app needs none: only its command line starts chats from Codealong.
-    fn missing_cli(&self, account: &AccountCfg, home: &Path) -> Option<&'static str> {
-        crate::harness::missing_program(cli_command(account), CLI, home, || cli_installed(home))
-    }
-
-    fn cli_unavailable(&self, account: &AccountCfg, home: &Path) -> Option<String> {
-        auth::cli_unavailable(account, home)
-    }
-
-    fn folder_use(&self, dir: &Path) -> crate::harness::FolderUse {
-        let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("chats")).into_iter().flatten().flatten().map(|e| e.path()).collect();
-        if let Some(db) = app_db(dir) {
-            files.push(PathBuf::from(format!("{}-wal", db.display())));
-            files.push(db);
-        }
-        let has_data = files.iter().any(|p| p.is_dir() || (p.is_file() && !file_name(p).ends_with("-wal")));
-        crate::harness::FolderUse { has_data, last_used: files.iter().filter_map(|p| crate::util::mtime_ms(p)).max(), signed_in: auth::file_signed_in(dir) }
-    }
-
     /// The command line starts a chat in a terminal; the app only in its own window, so without
     /// the command line (`missing_cli`) there's nowhere (start.rs `places_of`).
     fn places(&self, _account: &AccountCfg, _home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
@@ -974,45 +935,6 @@ impl crate::harness::Adapter for Cursor {
 
     fn app_bundle(&self, action: &str) -> Option<&'static str> {
         (action == "cursor").then_some(APP_BUNDLE_ID)
-    }
-
-    /// Every chat's transcript, the app's and the command line's alike.
-    fn search_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String, i64)> {
-        let Ok(projects) = std::fs::read_dir(account.home_path().join("projects")) else { return Vec::new() };
-        let mut out = Vec::new();
-        for p in projects.flatten() {
-            let Ok(chats) = std::fs::read_dir(p.path().join("agent-transcripts")) else { continue };
-            for chat in chats.flatten() {
-                let id = file_name(&chat.path());
-                let path = chat.path().join(format!("{id}.jsonl"));
-                if let Some(at) = crate::util::mtime_ms(&path).filter(|at| *at >= since) {
-                    out.push((path, Session::key_for(Harness::Cursor, &account.name, &id), at));
-                }
-            }
-        }
-        out
-    }
-
-    /// As any harness read through its prose, but for what Cursor itself puts to its agent as a
-    /// background task of its ends (`TASK_ENDED`), which is the session's own doing.
-    fn turn_step(&self, line: &[u8], state: &mut crate::turns::State) -> Option<crate::turns::Came> {
-        let (at, you, text) = self.prose(line)?;
-        let came = crate::turns::from_prose(state, at, you, &text)?;
-        Some(if text.trim_start().starts_with(TASK_ENDED) { crate::turns::Came { source: crate::turns::Source::Itself, kind: "task", text: String::new(), ..came } } else { came })
-    }
-
-    /// What you asked, and what the agent said.
-    fn prose(&self, raw: &[u8]) -> Option<(i64, bool, String)> {
-        if memchr::memmem::find(raw, br#""type":"text""#).is_none() {
-            return None;
-        }
-        let v: Value = serde_json::from_slice(raw).ok()?;
-        let said = match line(&v)? {
-            Line::You { text, at } => (at.unwrap_or(0), true, text),
-            Line::Agent { text, .. } => (0, false, text),
-            Line::TurnEnded { .. } => return None,
-        };
-        (!said.2.is_empty()).then_some(said)
     }
 
     /// Codealong picks a new chat's id (`--new-session-id`, which takes a v4 UUID, as Codealong's
@@ -1049,34 +971,6 @@ impl crate::harness::Adapter for Cursor {
 
     fn makes_worktrees(&self) -> bool {
         true
-    }
-
-    fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
-        let home = account.home_path();
-        let cli = home.join("cli-config.json");
-        Some(if cli.is_file() { cli } else { home })
-    }
-
-    fn session_cwds(&self, home: &Path, since: i64) -> Vec<String> {
-        let app = app_db(home).and_then(|p| crate::harness::open_database(&p)).and_then(|db| read_app_chats(&db, since, &HashSet::new()).ok()).unwrap_or_default();
-        let cli = read_cli_chats(home, since, &HashSet::new(), &mut Metas::new()).into_iter().map(|c| Chat { cwd: cli_cwd(&c), ..c });
-        app.into_iter().chain(cli).filter_map(|c| c.cwd).collect()
-    }
-
-    /// The servers in its folder's `mcp.json` (`mcpServers`), which the app and its command line
-    /// share. A server turned off in the app's settings is kept in its state database, not there,
-    /// so it's listed still.
-    fn mcp(&self, account: &AccountCfg) -> crate::mcp::Mcp {
-        let file = account.home_path().join("mcp.json");
-        match crate::mcp::json_file(&file) {
-            Ok(v) => crate::mcp::Mcp::new(account, v.map(|v| crate::mcp::servers_in(&v["mcpServers"], &crate::util::tilde(&file))).unwrap_or_default(), None),
-            Err(why) => crate::mcp::Mcp::new(account, Vec::new(), Some(why)),
-        }
-    }
-
-    /// In the same `mcp.json`, as `{command, args}` under `mcpServers`.
-    fn install_mcp_server(&self, account: &AccountCfg, server: &crate::mcp::Own, on: bool) -> anyhow::Result<bool> {
-        crate::mcp::put_own_in(&account.home_path().join("mcp.json"), &["mcpServers"], server, on.then(|| server.entry()).as_ref())
     }
 
     fn records(&self, account: &AccountCfg, s: &Session) -> Vec<PathBuf> {
@@ -1336,7 +1230,58 @@ impl crate::harness::Models for Cursor {
     }
 }
 
-impl crate::harness::Accounts for Cursor {}
+impl crate::harness::Accounts for Cursor {
+    /// The app's sign-in (by the email beside its tokens), the command line's file, or its macOS
+    /// keychain item. Reads no secret.
+    fn signed_in(&self, home: &Path) -> (bool, Option<String>) {
+        let email = app_email(home);
+        (email.is_some() || auth::file_signed_in(home) || auth::cli_store_has(home), email)
+    }
+
+    /// The command line signs in with `login`; without it, the app does from its own window.
+    fn sign_in_command(&self, account: &AccountCfg) -> String {
+        if self.missing_cli(account, &crate::util::home()).is_none() {
+            format!("{} login", cli_command(account))
+        } else {
+            "open -a Cursor".to_string()
+        }
+    }
+
+    fn installed(&self, home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
+        crate::detect::app("Cursor.app").is_some() || on_path(CLI) || crate::detect::is_executable(&home.join(".local/bin").join(CLI))
+    }
+
+    /// The app needs none: only its command line starts chats from Codealong.
+    fn missing_cli(&self, account: &AccountCfg, home: &Path) -> Option<&'static str> {
+        crate::harness::missing_program(cli_command(account), CLI, home, || cli_installed(home))
+    }
+
+    fn cli_unavailable(&self, account: &AccountCfg, home: &Path) -> Option<String> {
+        auth::cli_unavailable(account, home)
+    }
+
+    fn folder_use(&self, dir: &Path) -> crate::harness::FolderUse {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("chats")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        if let Some(db) = app_db(dir) {
+            files.push(PathBuf::from(format!("{}-wal", db.display())));
+            files.push(db);
+        }
+        let has_data = files.iter().any(|p| p.is_dir() || (p.is_file() && !file_name(p).ends_with("-wal")));
+        crate::harness::FolderUse { has_data, last_used: files.iter().filter_map(|p| crate::util::mtime_ms(p)).max(), signed_in: auth::file_signed_in(dir) }
+    }
+
+    fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
+        let home = account.home_path();
+        let cli = home.join("cli-config.json");
+        Some(if cli.is_file() { cli } else { home })
+    }
+
+    fn session_cwds(&self, home: &Path, since: i64) -> Vec<String> {
+        let app = app_db(home).and_then(|p| crate::harness::open_database(&p)).and_then(|db| read_app_chats(&db, since, &HashSet::new()).ok()).unwrap_or_default();
+        let cli = read_cli_chats(home, since, &HashSet::new(), &mut Metas::new()).into_iter().map(|c| Chat { cwd: cli_cwd(&c), ..c });
+        app.into_iter().chain(cli).filter_map(|c| c.cwd).collect()
+    }
+}
 
 impl crate::harness::Skills for Cursor {
     /// `~/.cursor/skills`, in your home whatever folder the account is kept in: the app and the
@@ -1366,8 +1311,65 @@ impl crate::harness::Skills for Cursor {
     }
 }
 
-impl crate::harness::Installing for Cursor {}
-impl crate::harness::Search for Cursor {}
+impl crate::harness::Installing for Cursor {
+    /// The servers in its folder's `mcp.json` (`mcpServers`), which the app and its command line
+    /// share. A server turned off in the app's settings is kept in its state database, not there,
+    /// so it's listed still.
+    fn mcp(&self, account: &AccountCfg) -> crate::mcp::Mcp {
+        let file = account.home_path().join("mcp.json");
+        match crate::mcp::json_file(&file) {
+            Ok(v) => crate::mcp::Mcp::new(account, v.map(|v| crate::mcp::servers_in(&v["mcpServers"], &crate::util::tilde(&file))).unwrap_or_default(), None),
+            Err(why) => crate::mcp::Mcp::new(account, Vec::new(), Some(why)),
+        }
+    }
+
+    /// In the same `mcp.json`, as `{command, args}` under `mcpServers`.
+    fn install_mcp_server(&self, account: &AccountCfg, server: &crate::mcp::Own, on: bool) -> anyhow::Result<bool> {
+        crate::mcp::put_own_in(&account.home_path().join("mcp.json"), &["mcpServers"], server, on.then(|| server.entry()).as_ref())
+    }
+}
+
+impl crate::harness::Search for Cursor {
+    /// Every chat's transcript, the app's and the command line's alike.
+    fn search_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String, i64)> {
+        let Ok(projects) = std::fs::read_dir(account.home_path().join("projects")) else { return Vec::new() };
+        let mut out = Vec::new();
+        for p in projects.flatten() {
+            let Ok(chats) = std::fs::read_dir(p.path().join("agent-transcripts")) else { continue };
+            for chat in chats.flatten() {
+                let id = file_name(&chat.path());
+                let path = chat.path().join(format!("{id}.jsonl"));
+                if let Some(at) = crate::util::mtime_ms(&path).filter(|at| *at >= since) {
+                    out.push((path, Session::key_for(Harness::Cursor, &account.name, &id), at));
+                }
+            }
+        }
+        out
+    }
+
+    /// As any harness read through its prose, but for what Cursor itself puts to its agent as a
+    /// background task of its ends (`TASK_ENDED`), which is the session's own doing.
+    fn turn_step(&self, line: &[u8], state: &mut crate::turns::State) -> Option<crate::turns::Came> {
+        let (at, you, text) = self.prose(line)?;
+        let came = crate::turns::from_prose(state, at, you, &text)?;
+        Some(if text.trim_start().starts_with(TASK_ENDED) { crate::turns::Came { source: crate::turns::Source::Itself, kind: "task", text: String::new(), ..came } } else { came })
+    }
+
+    /// What you asked, and what the agent said.
+    fn prose(&self, raw: &[u8]) -> Option<(i64, bool, String)> {
+        if memchr::memmem::find(raw, br#""type":"text""#).is_none() {
+            return None;
+        }
+        let v: Value = serde_json::from_slice(raw).ok()?;
+        let said = match line(&v)? {
+            Line::You { text, at } => (at.unwrap_or(0), true, text),
+            Line::Agent { text, .. } => (0, false, text),
+            Line::TurnEnded { .. } => return None,
+        };
+        (!said.2.is_empty()).then_some(said)
+    }
+}
+
 impl crate::harness::Ledger for Cursor {}
 impl crate::harness::Links for Cursor {}
 impl crate::harness::Chrome for Cursor {}
@@ -1384,7 +1386,7 @@ pub(super) fn app_email(home: &Path) -> Option<String> {
 mod tests {
     use super::*;
     use super::usage::*;
-    use crate::harness::{Adapter as _, Models as _, Resuming as _, Skills as _, Switching as _};
+    use crate::harness::{Adapter as _, Installing as _, Models as _, Resuming as _, Search as _, Skills as _, Switching as _};
     use serde_json::json;
 
     /// The app's tables as 3.22 makes them, with a chat in each state: one generating with a

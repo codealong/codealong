@@ -97,107 +97,6 @@ impl crate::harness::Adapter for Codex {
         lower.contains("codex") || (email_domains && lower.contains("@openai.com"))
     }
 
-    /// Its sign-in is `auth.json` in its folder.
-    fn signed_in(&self, home: &Path) -> (bool, Option<String>) {
-        (has_sign_in(home), None)
-    }
-
-    /// Codex wants its folder to exist before it will use it.
-    fn sign_in_command(&self, account: &crate::config::AccountCfg) -> String {
-        format!("mkdir -p {} && {} login", account.home, codex_cli(account.command()))
-    }
-
-    /// Device-code sign-in (`login --device-auth`): it prints a page of OpenAI's and a one-time
-    /// code to enter there, and signs in by itself once you have, printing "Successfully logged
-    /// in" and ending 0 (0.173.0). Plain `login` waits for a browser on this machine
-    /// (`localhost`). The code lasts 15 minutes (signinrun.rs `LASTS_MS`).
-    fn remote_sign_in(&self) -> Option<crate::signinrun::Remote> {
-        Some(crate::signinrun::Remote { command: |a| format!("{} --device-auth", crate::harness::Adapter::sign_in_command(&Codex, a)), env: &[], read: device_code })
-    }
-
-    /// `auth.json`'s token's claims.
-    fn local_sign_in(&self, account: &crate::config::AccountCfg) -> Option<crate::signin::Local> {
-        signin::local(account)
-    }
-
-    /// The account OpenAI lists for the token.
-    fn verify_sign_in(&self, account: &crate::config::AccountCfg) -> std::result::Result<crate::signin::Said, crate::signin::NotSaid> {
-        signin::verify(account)
-    }
-
-    /// Its ChatGPT apps, its config.toml's servers and its plugins'.
-    fn mcp(&self, account: &crate::config::AccountCfg) -> crate::mcp::Mcp {
-        mcp::read(account)
-    }
-
-    fn chrome_status(&self, account: &crate::config::AccountCfg, home: &Path, env: &crate::chrome::Env) -> Option<crate::model::ChromeStatus> {
-        Some(mcp::chrome_status(account, home, env))
-    }
-
-    fn setup_chrome(&self, account: &crate::config::AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<(String, bool)> {
-        mcp::setup_chrome(account, kind)
-    }
-
-    fn browser_events(&self, line: &str, _scope: &str) -> Vec<crate::chrometabs::Event> {
-        let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
-        let Some(p) = v.get("payload") else { return Vec::new() };
-        let at = v.get("timestamp").and_then(Value::as_str).and_then(crate::util::parse_rfc3339_ms).unwrap_or(0);
-        match (v.get("type").and_then(Value::as_str), p.get("type").and_then(Value::as_str)) {
-            (Some("event_msg"), Some("item_completed")) => {
-                let Some(it) = p.get("item").filter(|i| i.get("type").and_then(Value::as_str) == Some("McpToolCall")) else {
-                    return Vec::new();
-                };
-                let server = it.get("server").and_then(Value::as_str).map(String::from);
-                let tool = it.get("tool").and_then(Value::as_str).unwrap_or("").to_string();
-                let args = it.get("arguments").cloned().unwrap_or(Value::Null);
-                let Some(res) = it.get("result") else { return Vec::new() };
-                let is_error = res.get("isError").and_then(Value::as_bool) == Some(true);
-                let text = res.get("content").and_then(crate::chrometabs::text_from_content).unwrap_or_default();
-                let id = it.get("call_id").or_else(|| it.get("id")).and_then(Value::as_str).map(String::from);
-                let done_at = p.get("completed_at_ms").and_then(Value::as_i64).unwrap_or(at);
-                vec![crate::chrometabs::Event::Complete { id, server, tool, args, text, is_error, succeeded: !is_error, at: done_at }]
-            }
-            (Some("response_item"), Some("function_call" | "custom_tool_call")) => {
-                let Some(call_id) = p.get("call_id").and_then(Value::as_str) else { return Vec::new() };
-                let tool = p.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-                let server = p.get("namespace").and_then(Value::as_str).map(String::from);
-                let raw_args = p.get("arguments").or_else(|| p.get("input")).unwrap_or(&Value::Null);
-                let args = match raw_args {
-                    Value::String(s) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| Value::String(s.clone())),
-                    other => other.clone(),
-                };
-                vec![crate::chrometabs::Event::Call { id: call_id.to_string(), server, tool, args }]
-            }
-            (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
-                let Some(call_id) = p.get("call_id").and_then(Value::as_str) else { return Vec::new() };
-                let text = p.get("output").and_then(crate::chrometabs::text_from_content).unwrap_or_default();
-                // `function_call_output` carries no structured `isError` boolean; `chrometabs`
-                // checks error patterns and requires positive confirmation before fallback URLs.
-                vec![crate::chrometabs::Event::Result { id: call_id.to_string(), text, is_error: false, succeeded: false, at }]
-            }
-            _ => Vec::new(),
-        }
-    }
-
-    fn installed(&self, _home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
-        on_path("codex") || codex_app_cli().is_some()
-    }
-
-    /// The CLI inside the Codex app counts (`codex_cli`). Another home than yours (a test's)
-    /// isn't looked into: the PATH and the app are this Mac's.
-    fn missing_cli(&self, account: &crate::config::AccountCfg, home: &Path) -> Option<&'static str> {
-        crate::harness::missing_program(account.command(), "codex", home, || home != crate::util::home() || self.installed(home, &crate::detect::on_user_path))
-    }
-
-    fn folder_use(&self, dir: &Path) -> crate::harness::FolderUse {
-        let sessions = dir.join("sessions");
-        crate::harness::FolderUse {
-            has_data: sessions.is_dir() || dir.join("auth.json").is_file(),
-            last_used: [dir.join("session_index.jsonl"), latest_day(&sessions).unwrap_or_default()].iter().filter_map(|p| mtime_ms(p)).max(),
-            signed_in: false,
-        }
-    }
-
     fn acp(&self) -> Option<&dyn crate::harness::Acp> {
         Some(self)
     }
@@ -206,10 +105,6 @@ impl crate::harness::Adapter for Codex {
     fn places(&self, account: &crate::config::AccountCfg, home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
         use crate::start::Place;
         Ok(if crate::util::expand_in(&account.home, home) == home.join(".codex") { vec![Place::Codealong, Place::CodexApp, Place::Terminal, Place::Background] } else { vec![Place::Codealong, Place::Terminal, Place::Background] })
-    }
-
-    fn session_cwds(&self, home: &Path, since: i64) -> Vec<String> {
-        crate::util::parallel_map(rollout_files(home, since, &HashSet::new()), |(p, _)| read_first_line(&p, 4 * 1024 * 1024).and_then(|l| parse_meta(&l)).map(|m| m.cwd))
     }
 
     /// Its rollout, by the id in the file name, archived or not.
@@ -346,17 +241,6 @@ impl crate::harness::Adapter for Codex {
         })
     }
 
-    /// Codex's `PermissionRequest` and `SessionStart` hooks (hook.rs), trusted as Codex trusts one it
-    /// was asked about.
-    fn install_prompt_hook(&self, account: &crate::config::AccountCfg, codealong: &mut dyn FnMut() -> anyhow::Result<PathBuf>) -> anyhow::Result<bool> {
-        hook::install(&account.home_path(), &codealong()?)
-    }
-
-    /// `[mcp_servers.<name>]` in its config.toml (mcp.rs `put_own`).
-    fn install_mcp_server(&self, account: &crate::config::AccountCfg, server: &crate::mcp::Own, on: bool) -> anyhow::Result<bool> {
-        mcp::put_own(&account.home_path(), server, on)
-    }
-
     /// Only the app keeps a queue a thread's session lists (queue.rs); its Steer, through the
     /// window that runs the thread (`ipc::steer_queued`).
     fn steer_queued(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str) -> anyhow::Result<String> {
@@ -420,32 +304,6 @@ impl crate::harness::Adapter for Codex {
         (action == "codex").then_some(APP_BUNDLE_ID)
     }
 
-    fn search_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String, i64)> {
-        let files = rollout_files(&account.home_path(), since, &HashSet::new());
-        files.into_iter().filter_map(|(p, m)| thread_id_of(&p).map(|id| (p, Session::key_for(Harness::Codex, &account.name, &id), m))).collect()
-    }
-
-    /// Archived threads' rollouts too, as the ledger reads their calls: a review or a helper is
-    /// archived once it's done, and its turns are as much the work's as any.
-    fn turn_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String)> {
-        let written = |p: &PathBuf| since <= 0 || crate::util::mtime_ms(p).is_some_and(|m| m >= since);
-        rollout::all_rollouts(&account.home_path()).into_iter().filter(written).filter_map(|p| thread_id_of(&p).map(|id| (p, Session::key_for(Harness::Codex, &account.name, &id)))).collect()
-    }
-
-    fn turn_step(&self, line: &[u8], state: &mut crate::turns::State) -> Option<crate::turns::Came> {
-        turns::turn_step(line, state)
-    }
-
-    fn prose(&self, line: &[u8]) -> Option<(i64, bool, String)> {
-        let has = |needle: &[u8]| memchr::memmem::find(line, needle).is_some();
-        if !has(b"agent_message") && !has(b"user_message") && !has(b"AgentMessage") && !has(b"UserMessage") {
-            return None;
-        }
-        let v: Value = serde_json::from_slice(line).ok()?;
-        let at = v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0);
-        prose_of(&v).map(|(you, t)| (at, you, t))
-    }
-
     // ---- Starting a thread ----
 
     /// Trusts the folder for the account (`trust::trust_folder`): in a folder it has no answer
@@ -456,10 +314,6 @@ impl crate::harness::Adapter for Codex {
         if let Err(e) = trust::trust_folder(&account.home_path().join("config.toml"), folder, &crate::util::home()) {
             eprintln!("Couldn't trust {} for {}: {e:#}", crate::util::tilde(folder), account.name);
         }
-    }
-
-    fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
-        Some(account.home_path().join("config.toml"))
     }
 
     /// Codex picks its own thread id. Its images go with `-i`, which takes several, so `--`
@@ -914,7 +768,62 @@ impl crate::harness::Starting for Codex {
     }
 }
 
-impl crate::harness::Accounts for Codex {}
+impl crate::harness::Accounts for Codex {
+    /// Its sign-in is `auth.json` in its folder.
+    fn signed_in(&self, home: &Path) -> (bool, Option<String>) {
+        (has_sign_in(home), None)
+    }
+
+    /// Codex wants its folder to exist before it will use it.
+    fn sign_in_command(&self, account: &crate::config::AccountCfg) -> String {
+        format!("mkdir -p {} && {} login", account.home, codex_cli(account.command()))
+    }
+
+    /// Device-code sign-in (`login --device-auth`): it prints a page of OpenAI's and a one-time
+    /// code to enter there, and signs in by itself once you have, printing "Successfully logged
+    /// in" and ending 0 (0.173.0). Plain `login` waits for a browser on this machine
+    /// (`localhost`). The code lasts 15 minutes (signinrun.rs `LASTS_MS`).
+    fn remote_sign_in(&self) -> Option<crate::signinrun::Remote> {
+        Some(crate::signinrun::Remote { command: |a| format!("{} --device-auth", crate::harness::Accounts::sign_in_command(&Codex, a)), env: &[], read: device_code })
+    }
+
+    /// `auth.json`'s token's claims.
+    fn local_sign_in(&self, account: &crate::config::AccountCfg) -> Option<crate::signin::Local> {
+        signin::local(account)
+    }
+
+    /// The account OpenAI lists for the token.
+    fn verify_sign_in(&self, account: &crate::config::AccountCfg) -> std::result::Result<crate::signin::Said, crate::signin::NotSaid> {
+        signin::verify(account)
+    }
+
+    fn installed(&self, _home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
+        on_path("codex") || codex_app_cli().is_some()
+    }
+
+    /// The CLI inside the Codex app counts (`codex_cli`). Another home than yours (a test's)
+    /// isn't looked into: the PATH and the app are this Mac's.
+    fn missing_cli(&self, account: &crate::config::AccountCfg, home: &Path) -> Option<&'static str> {
+        crate::harness::missing_program(account.command(), "codex", home, || home != crate::util::home() || self.installed(home, &crate::detect::on_user_path))
+    }
+
+    fn folder_use(&self, dir: &Path) -> crate::harness::FolderUse {
+        let sessions = dir.join("sessions");
+        crate::harness::FolderUse {
+            has_data: sessions.is_dir() || dir.join("auth.json").is_file(),
+            last_used: [dir.join("session_index.jsonl"), latest_day(&sessions).unwrap_or_default()].iter().filter_map(|p| mtime_ms(p)).max(),
+            signed_in: false,
+        }
+    }
+
+    fn session_cwds(&self, home: &Path, since: i64) -> Vec<String> {
+        crate::util::parallel_map(rollout_files(home, since, &HashSet::new()), |(p, _)| read_first_line(&p, 4 * 1024 * 1024).and_then(|l| parse_meta(&l)).map(|m| m.cwd))
+    }
+
+    fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
+        Some(account.home_path().join("config.toml"))
+    }
+}
 
 impl crate::harness::Skills for Codex {
     fn skills_dir(&self, account: &crate::config::AccountCfg) -> Option<PathBuf> {
@@ -941,8 +850,51 @@ impl crate::harness::Skills for Codex {
     }
 }
 
-impl crate::harness::Installing for Codex {}
-impl crate::harness::Search for Codex {}
+impl crate::harness::Installing for Codex {
+    /// Its ChatGPT apps, its config.toml's servers and its plugins'.
+    fn mcp(&self, account: &crate::config::AccountCfg) -> crate::mcp::Mcp {
+        mcp::read(account)
+    }
+
+    /// Codex's `PermissionRequest` and `SessionStart` hooks (hook.rs), trusted as Codex trusts one it
+    /// was asked about.
+    fn install_prompt_hook(&self, account: &crate::config::AccountCfg, codealong: &mut dyn FnMut() -> anyhow::Result<PathBuf>) -> anyhow::Result<bool> {
+        hook::install(&account.home_path(), &codealong()?)
+    }
+
+    /// `[mcp_servers.<name>]` in its config.toml (mcp.rs `put_own`).
+    fn install_mcp_server(&self, account: &crate::config::AccountCfg, server: &crate::mcp::Own, on: bool) -> anyhow::Result<bool> {
+        mcp::put_own(&account.home_path(), server, on)
+    }
+}
+
+impl crate::harness::Search for Codex {
+    fn search_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String, i64)> {
+        let files = rollout_files(&account.home_path(), since, &HashSet::new());
+        files.into_iter().filter_map(|(p, m)| thread_id_of(&p).map(|id| (p, Session::key_for(Harness::Codex, &account.name, &id), m))).collect()
+    }
+
+    /// Archived threads' rollouts too, as the ledger reads their calls: a review or a helper is
+    /// archived once it's done, and its turns are as much the work's as any.
+    fn turn_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String)> {
+        let written = |p: &PathBuf| since <= 0 || crate::util::mtime_ms(p).is_some_and(|m| m >= since);
+        rollout::all_rollouts(&account.home_path()).into_iter().filter(written).filter_map(|p| thread_id_of(&p).map(|id| (p, Session::key_for(Harness::Codex, &account.name, &id)))).collect()
+    }
+
+    fn turn_step(&self, line: &[u8], state: &mut crate::turns::State) -> Option<crate::turns::Came> {
+        turns::turn_step(line, state)
+    }
+
+    fn prose(&self, line: &[u8]) -> Option<(i64, bool, String)> {
+        let has = |needle: &[u8]| memchr::memmem::find(line, needle).is_some();
+        if !has(b"agent_message") && !has(b"user_message") && !has(b"AgentMessage") && !has(b"UserMessage") {
+            return None;
+        }
+        let v: Value = serde_json::from_slice(line).ok()?;
+        let at = v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0);
+        prose_of(&v).map(|(you, t)| (at, you, t))
+    }
+}
 
 impl crate::harness::Ledger for Codex {
     fn records_tokens(&self) -> bool {
@@ -962,7 +914,57 @@ impl crate::harness::Ledger for Codex {
 }
 
 impl crate::harness::Links for Codex {}
-impl crate::harness::Chrome for Codex {}
+
+impl crate::harness::Chrome for Codex {
+    fn chrome_status(&self, account: &crate::config::AccountCfg, home: &Path, env: &crate::chrome::Env) -> Option<crate::model::ChromeStatus> {
+        Some(mcp::chrome_status(account, home, env))
+    }
+
+    fn setup_chrome(&self, account: &crate::config::AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<(String, bool)> {
+        mcp::setup_chrome(account, kind)
+    }
+
+    fn browser_events(&self, line: &str, _scope: &str) -> Vec<crate::chrometabs::Event> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
+        let Some(p) = v.get("payload") else { return Vec::new() };
+        let at = v.get("timestamp").and_then(Value::as_str).and_then(crate::util::parse_rfc3339_ms).unwrap_or(0);
+        match (v.get("type").and_then(Value::as_str), p.get("type").and_then(Value::as_str)) {
+            (Some("event_msg"), Some("item_completed")) => {
+                let Some(it) = p.get("item").filter(|i| i.get("type").and_then(Value::as_str) == Some("McpToolCall")) else {
+                    return Vec::new();
+                };
+                let server = it.get("server").and_then(Value::as_str).map(String::from);
+                let tool = it.get("tool").and_then(Value::as_str).unwrap_or("").to_string();
+                let args = it.get("arguments").cloned().unwrap_or(Value::Null);
+                let Some(res) = it.get("result") else { return Vec::new() };
+                let is_error = res.get("isError").and_then(Value::as_bool) == Some(true);
+                let text = res.get("content").and_then(crate::chrometabs::text_from_content).unwrap_or_default();
+                let id = it.get("call_id").or_else(|| it.get("id")).and_then(Value::as_str).map(String::from);
+                let done_at = p.get("completed_at_ms").and_then(Value::as_i64).unwrap_or(at);
+                vec![crate::chrometabs::Event::Complete { id, server, tool, args, text, is_error, succeeded: !is_error, at: done_at }]
+            }
+            (Some("response_item"), Some("function_call" | "custom_tool_call")) => {
+                let Some(call_id) = p.get("call_id").and_then(Value::as_str) else { return Vec::new() };
+                let tool = p.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                let server = p.get("namespace").and_then(Value::as_str).map(String::from);
+                let raw_args = p.get("arguments").or_else(|| p.get("input")).unwrap_or(&Value::Null);
+                let args = match raw_args {
+                    Value::String(s) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| Value::String(s.clone())),
+                    other => other.clone(),
+                };
+                vec![crate::chrometabs::Event::Call { id: call_id.to_string(), server, tool, args }]
+            }
+            (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
+                let Some(call_id) = p.get("call_id").and_then(Value::as_str) else { return Vec::new() };
+                let text = p.get("output").and_then(crate::chrometabs::text_from_content).unwrap_or_default();
+                // `function_call_output` carries no structured `isError` boolean; `chrometabs`
+                // checks error patterns and requires positive confirmation before fallback URLs.
+                vec![crate::chrometabs::Event::Result { id: call_id.to_string(), text, is_error: false, succeeded: false, at }]
+            }
+            _ => Vec::new(),
+        }
+    }
+}
 
 /// codex-acp (`.claude/rules/acp.md`).
 impl crate::harness::Acp for Codex {
@@ -1240,7 +1242,7 @@ mod tests {
         let link = device_code(printed).expect("both are out");
         assert_eq!((link.url.as_str(), link.code.as_deref(), link.paste), ("https://auth.openai.com/codex/device", Some("JB0K-TOE3M"), false));
         assert_eq!(device_code("1. Open this link in your browser\n   https://auth.openai.com/codex/device\n"), None, "not before the code is out");
-        let remote = crate::harness::Adapter::remote_sign_in(&Codex).expect("Codex signs in from elsewhere");
+        let remote = crate::harness::Accounts::remote_sign_in(&Codex).expect("Codex signs in from elsewhere");
         let account = crate::config::AccountCfg { name: "codex2".into(), harness: "codex".into(), home: "~/.codex2".into(), command: Some("CODEX_HOME=~/.codex2 codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         assert!((remote.command)(&account).ends_with("login --device-auth"), "{}", (remote.command)(&account));
     }

@@ -1330,56 +1330,12 @@ impl crate::harness::Adapter for OpenCode {
         lower.contains("opencode")
     }
 
-    fn signed_in(&self, home: &Path) -> (bool, Option<String>) {
-        crate::opencode::signed_in(home)
-    }
-
-    fn local_sign_in(&self, account: &crate::config::AccountCfg) -> Option<crate::signin::Local> {
-        let (ok, email) = crate::opencode::signed_in(&account.home_path());
-        ok.then_some(email).and_then(crate::signin::local_email)
-    }
-
-    /// It signs in to the providers you bring, not to an account of its own.
-    fn sign_in_note(&self, home: &Path) -> Option<String> {
-        crate::opencode::sign_in_note(home)
-    }
-
-    fn sign_in_command(&self, account: &crate::config::AccountCfg) -> String {
-        format!("{} auth login", account.command())
-    }
-
-    fn installed(&self, home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
-        on_path("opencode") || crate::detect::is_executable(&home.join(".opencode/bin/opencode"))
-    }
-
-    /// Another home than yours (a test's) isn't looked into: the PATH is this Mac's.
-    fn missing_cli(&self, account: &crate::config::AccountCfg, home: &Path) -> Option<&'static str> {
-        crate::harness::missing_program(account.command(), "opencode", home, || home != crate::util::home() || self.installed(home, &crate::detect::on_user_path))
-    }
-
-    fn folder_use(&self, dir: &Path) -> crate::harness::FolderUse {
-        crate::harness::FolderUse {
-            has_data: dir.join("opencode.db").is_file(),
-            last_used: [dir.join("opencode.db"), dir.join("opencode.db-wal")].iter().filter_map(|p| crate::util::mtime_ms(p)).max(),
-            signed_in: false,
-        }
-    }
-
     fn acp(&self) -> Option<&dyn crate::harness::Acp> {
         Some(self)
     }
 
     fn places(&self, _account: &crate::config::AccountCfg, _home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
         Ok(vec![crate::start::Place::Codealong, crate::start::Place::Terminal, crate::start::Place::Background])
-    }
-
-    /// Its messages are rows in its database.
-    fn said(&self, account: &AccountCfg, since: i64, after: i64) -> Vec<Said> {
-        read_prose(&account.home_path(), since, after)
-    }
-
-    fn said_once(&self, account: &AccountCfg, after: i64) -> Vec<Said> {
-        read_prose_once(&account.home_path(), after)
     }
 
     /// A terminal showing it is focused; otherwise `opencode --session` opens a new one, which
@@ -1409,46 +1365,8 @@ impl crate::harness::Adapter for OpenCode {
         crate::harness::Typed { input, env, key: None }
     }
 
-    fn session_cwds(&self, home: &Path, since: i64) -> Vec<String> {
-        read_sessions(home, since, &HashSet::new()).into_iter().map(|r| r.directory).collect()
-    }
-
-    /// The servers in its config's `mcp.servers` (`disabled: true` or `enabled: false` turning one
-    /// off), and those an older config keeps as `mcp`'s own entries, which 2.0.16 still takes in,
-    /// whatever the account: `config.json`, `opencode.json` and `opencode.jsonc` in
-    /// `~/.config/opencode`, each read over the one before (2.0.16's bundle).
-    fn mcp(&self, account: &AccountCfg) -> crate::mcp::Mcp {
-        let dir = crate::util::home().join(".config/opencode");
-        let mut servers = serde_json::Map::new();
-        let mut notes = Vec::new();
-        for file in ["config.json", "opencode.json", "opencode.jsonc"].map(|f| dir.join(f)) {
-            let Ok(text) = std::fs::read_to_string(&file) else { continue };
-            match serde_json::from_str::<Value>(&without_comments(&text)) {
-                Ok(v) => servers.extend(mcp_servers(&v["mcp"])),
-                Err(_) if text.trim().is_empty() => {}
-                Err(_) => notes.push(format!("{} doesn't parse", crate::util::tilde(&file))),
-            }
-        }
-        let from = crate::util::tilde(&dir);
-        crate::mcp::Mcp::new(account, crate::mcp::servers_in(&Value::Object(servers), &from), (!notes.is_empty()).then(|| notes.join("; ")))
-    }
-
-    /// In `~/.config/opencode/opencode.json`, whatever the account (`put_mcp_server`).
-    fn install_mcp_server(&self, _account: &AccountCfg, server: &crate::mcp::Own, on: bool) -> anyhow::Result<bool> {
-        put_mcp_server(&crate::util::home().join(".config/opencode"), server, on)
-    }
-
     fn records(&self, account: &crate::config::AccountCfg, _s: &crate::model::Session) -> Vec<PathBuf> {
         vec![account.home_path().join("opencode.db")]
-    }
-
-    fn settings_path(&self, _account: &AccountCfg) -> Option<PathBuf> {
-        let dir = crate::util::home().join(".config/opencode");
-        ["opencode.jsonc", "opencode.json", "config.json"]
-            .into_iter()
-            .map(|f| dir.join(f))
-            .find(|p| p.is_file())
-            .or_else(|| Some(dir.join("opencode.json")))
     }
 
     /// Its service takes prompts for any session, whichever terminal shows it.
@@ -1627,7 +1545,56 @@ impl crate::harness::Archiving for OpenCode {}
 impl crate::harness::Schedules for OpenCode {}
 impl crate::harness::Starting for OpenCode {}
 impl crate::harness::Models for OpenCode {}
-impl crate::harness::Accounts for OpenCode {}
+
+impl crate::harness::Accounts for OpenCode {
+    fn signed_in(&self, home: &Path) -> (bool, Option<String>) {
+        crate::opencode::signed_in(home)
+    }
+
+    fn local_sign_in(&self, account: &crate::config::AccountCfg) -> Option<crate::signin::Local> {
+        let (ok, email) = crate::opencode::signed_in(&account.home_path());
+        ok.then_some(email).and_then(crate::signin::local_email)
+    }
+
+    /// It signs in to the providers you bring, not to an account of its own.
+    fn sign_in_note(&self, home: &Path) -> Option<String> {
+        crate::opencode::sign_in_note(home)
+    }
+
+    fn sign_in_command(&self, account: &crate::config::AccountCfg) -> String {
+        format!("{} auth login", account.command())
+    }
+
+    fn installed(&self, home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
+        on_path("opencode") || crate::detect::is_executable(&home.join(".opencode/bin/opencode"))
+    }
+
+    /// Another home than yours (a test's) isn't looked into: the PATH is this Mac's.
+    fn missing_cli(&self, account: &crate::config::AccountCfg, home: &Path) -> Option<&'static str> {
+        crate::harness::missing_program(account.command(), "opencode", home, || home != crate::util::home() || self.installed(home, &crate::detect::on_user_path))
+    }
+
+    fn folder_use(&self, dir: &Path) -> crate::harness::FolderUse {
+        crate::harness::FolderUse {
+            has_data: dir.join("opencode.db").is_file(),
+            last_used: [dir.join("opencode.db"), dir.join("opencode.db-wal")].iter().filter_map(|p| crate::util::mtime_ms(p)).max(),
+            signed_in: false,
+        }
+    }
+
+    fn session_cwds(&self, home: &Path, since: i64) -> Vec<String> {
+        read_sessions(home, since, &HashSet::new()).into_iter().map(|r| r.directory).collect()
+    }
+
+    fn settings_path(&self, _account: &AccountCfg) -> Option<PathBuf> {
+        let dir = crate::util::home().join(".config/opencode");
+        ["opencode.jsonc", "opencode.json", "config.json"]
+            .into_iter()
+            .map(|f| dir.join(f))
+            .find(|p| p.is_file())
+            .or_else(|| Some(dir.join("opencode.json")))
+    }
+}
 
 impl crate::harness::Limits for OpenCode {
     fn no_limits(&self, _account: &AccountCfg) -> Option<&'static str> {
@@ -1649,8 +1616,43 @@ impl crate::harness::Skills for OpenCode {
     }
 }
 
-impl crate::harness::Installing for OpenCode {}
-impl crate::harness::Search for OpenCode {}
+impl crate::harness::Installing for OpenCode {
+    /// The servers in its config's `mcp.servers` (`disabled: true` or `enabled: false` turning one
+    /// off), and those an older config keeps as `mcp`'s own entries, which 2.0.16 still takes in,
+    /// whatever the account: `config.json`, `opencode.json` and `opencode.jsonc` in
+    /// `~/.config/opencode`, each read over the one before (2.0.16's bundle).
+    fn mcp(&self, account: &AccountCfg) -> crate::mcp::Mcp {
+        let dir = crate::util::home().join(".config/opencode");
+        let mut servers = serde_json::Map::new();
+        let mut notes = Vec::new();
+        for file in ["config.json", "opencode.json", "opencode.jsonc"].map(|f| dir.join(f)) {
+            let Ok(text) = std::fs::read_to_string(&file) else { continue };
+            match serde_json::from_str::<Value>(&without_comments(&text)) {
+                Ok(v) => servers.extend(mcp_servers(&v["mcp"])),
+                Err(_) if text.trim().is_empty() => {}
+                Err(_) => notes.push(format!("{} doesn't parse", crate::util::tilde(&file))),
+            }
+        }
+        let from = crate::util::tilde(&dir);
+        crate::mcp::Mcp::new(account, crate::mcp::servers_in(&Value::Object(servers), &from), (!notes.is_empty()).then(|| notes.join("; ")))
+    }
+
+    /// In `~/.config/opencode/opencode.json`, whatever the account (`put_mcp_server`).
+    fn install_mcp_server(&self, _account: &AccountCfg, server: &crate::mcp::Own, on: bool) -> anyhow::Result<bool> {
+        put_mcp_server(&crate::util::home().join(".config/opencode"), server, on)
+    }
+}
+
+impl crate::harness::Search for OpenCode {
+    /// Its messages are rows in its database.
+    fn said(&self, account: &AccountCfg, since: i64, after: i64) -> Vec<Said> {
+        read_prose(&account.home_path(), since, after)
+    }
+
+    fn said_once(&self, account: &AccountCfg, after: i64) -> Vec<Said> {
+        read_prose_once(&account.home_path(), after)
+    }
+}
 
 impl crate::harness::Ledger for OpenCode {
     fn records_tokens(&self) -> bool {

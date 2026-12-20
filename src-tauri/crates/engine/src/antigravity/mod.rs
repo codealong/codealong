@@ -918,41 +918,6 @@ impl crate::harness::Adapter for Antigravity {
         lower.contains("antigravity") || (email_domains && lower.contains("gemini"))
     }
 
-    /// The sign-in is mirrored in `antigravity-oauth-token`, in the keychain, or from before in
-    /// `jetski-standalone-oauth-token`; no keychain secret is read here.
-    fn signed_in(&self, home: &Path) -> (bool, Option<String>) {
-        signed_in_info(home)
-    }
-
-    /// Reads the signed-in email from `antigravity-oauth-token` alone, without touching the OS
-    /// keychain.
-    fn local_sign_in(&self, account: &AccountCfg) -> Option<crate::signin::Local> {
-        crate::signin::local_email(local_oauth_email(&account.home_path()))
-    }
-
-    /// The command line signs in as it starts; without it, the app does from its own window.
-    fn sign_in_command(&self, account: &AccountCfg) -> String {
-        if has_cli(account, &crate::util::home()) {
-            cli_command(account).to_string()
-        } else {
-            "open -a Antigravity".to_string()
-        }
-    }
-
-    fn installed(&self, home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
-        crate::detect::app("Antigravity.app").is_some() || on_path(CLI) || crate::detect::is_executable(&home.join(".local/bin").join(CLI))
-    }
-
-    /// The app needs none: only its command line starts conversations from Codealong.
-    fn missing_cli(&self, account: &AccountCfg, home: &Path) -> Option<&'static str> {
-        missing_cli(account, home)
-    }
-
-    fn folder_use(&self, dir: &Path) -> crate::harness::FolderUse {
-        let files: Vec<PathBuf> = folders(dir).iter().flat_map(|f| [f.path.join(SUMMARIES), f.path.join(format!("{SUMMARIES}-wal"))]).collect();
-        crate::harness::FolderUse { has_data: files.iter().any(|p| p.is_file() && !file_name(p).ends_with("-wal")), last_used: files.iter().filter_map(|p| crate::util::mtime_ms(p)).max(), signed_in: false }
-    }
-
     fn acp(&self) -> Option<&dyn crate::harness::Acp> {
         Some(self)
     }
@@ -991,35 +956,6 @@ impl crate::harness::Adapter for Antigravity {
         (action == "antigravity").then_some(APP_BUNDLE_ID)
     }
 
-    /// Each conversation's transcript, in both folders.
-    fn search_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String, i64)> {
-        let rows = folders(&account.home_path()).into_iter().flat_map(|f| read_conversations(&f, since, &HashSet::new())).filter(|c| !side::is_hidden(&c.id));
-        rows.filter_map(|c| Some((transcript_file(&c.dir, &c.id)?, Session::key_for(Harness::Antigravity, &account.name, &c.id), c.last_modified))).collect()
-    }
-
-    /// What you asked, and what the agent replied.
-    fn prose(&self, line: &[u8]) -> Option<(i64, bool, String)> {
-        let has = |needle: &[u8]| memchr::memmem::find(line, needle).is_some();
-        if !has(br#""type":"USER_INPUT""#) && !has(br#""type":"PLANNER_RESPONSE""#) {
-            return None;
-        }
-        let v: Value = serde_json::from_slice(line).ok()?;
-        let s = step(&v)?;
-        let text = match (s.source, s.kind) {
-            ("USER_EXPLICIT", "USER_INPUT") => request_of(s.content),
-            ("MODEL", "PLANNER_RESPONSE") => s.content.trim(),
-            _ => "",
-        };
-        (!text.is_empty()).then(|| (s.at, s.kind == "USER_INPUT", text.to_string()))
-    }
-
-    fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
-        let home = account.home_path();
-        cli_settings(&home)
-            .or_else(|| folders(&home).into_iter().find(|f| f.cli).map(|f| f.path.join("settings.json")))
-            .or(Some(home))
-    }
-
     /// `agy -i <prompt>` opens its terminal UI on a prompt (checked on 1.2.14); it names the
     /// conversation itself. Attachments go as paths, their folders added (`--add-dir`, once
     /// each) so it reads them without asking.
@@ -1046,44 +982,6 @@ impl crate::harness::Adapter for Antigravity {
         }
         input.push('\n');
         crate::harness::Typed { input, env, key: None }
-    }
-
-    fn session_cwds(&self, home: &Path, since: i64) -> Vec<String> {
-        folders(home).iter().flat_map(|f| read_conversations(f, since, &HashSet::new())).filter(|c| !side::is_hidden(&c.id)).filter_map(|c| c.cwd).collect()
-    }
-
-    /// The servers in `mcp_config.json` (`mcpServers`, `disabled: true` turning one off), which
-    /// the app and `agy` share in `~/.gemini/config`; before that folder, the app kept it in its
-    /// own folder.
-    fn mcp(&self, account: &AccountCfg) -> crate::mcp::Mcp {
-        let file = mcp_config_file(&account.home_path(), &crate::util::home());
-        match crate::mcp::json_file(&file) {
-            Ok(v) => {
-                let playwright_non_chrome = v.as_ref().is_some_and(|v| crate::chrome::playwright_targets_non_chrome(&v["mcpServers"]));
-                let mut out = crate::mcp::Mcp::new(account, v.map(|v| crate::mcp::servers_in(&v["mcpServers"], &crate::util::tilde(&file))).unwrap_or_default(), None);
-                out.playwright_non_chrome = playwright_non_chrome;
-                out
-            }
-            Err(why) => crate::mcp::Mcp::new(account, Vec::new(), Some(why)),
-        }
-    }
-
-    fn chrome_status(&self, account: &AccountCfg, home: &Path, env: &crate::chrome::Env) -> Option<crate::model::ChromeStatus> {
-        let acct_home = crate::util::expand_in(&account.home, home);
-        Some(antigravity_chrome_status(&acct_home, home, env))
-    }
-
-    fn setup_chrome(&self, account: &AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<(String, bool)> {
-        setup_antigravity_chrome(account, kind)
-    }
-
-    /// In the same `mcp_config.json`, as `{command, args}` under `mcpServers`.
-    fn install_mcp_server(&self, account: &AccountCfg, server: &crate::mcp::Own, on: bool) -> anyhow::Result<bool> {
-        put_mcp_server(&account.home_path(), &crate::util::home(), server, on)
-    }
-
-    fn browser_events(&self, line: &str, scope: &str) -> Vec<crate::chrometabs::Event> {
-        transcript::browser_events(line, scope)
     }
 
     fn records(&self, account: &AccountCfg, s: &Session) -> Vec<PathBuf> {
@@ -1270,7 +1168,54 @@ impl crate::harness::Forks for Antigravity {}
 impl crate::harness::Archiving for Antigravity {}
 impl crate::harness::Schedules for Antigravity {}
 impl crate::harness::Starting for Antigravity {}
-impl crate::harness::Accounts for Antigravity {}
+
+impl crate::harness::Accounts for Antigravity {
+    /// The sign-in is mirrored in `antigravity-oauth-token`, in the keychain, or from before in
+    /// `jetski-standalone-oauth-token`; no keychain secret is read here.
+    fn signed_in(&self, home: &Path) -> (bool, Option<String>) {
+        signed_in_info(home)
+    }
+
+    /// Reads the signed-in email from `antigravity-oauth-token` alone, without touching the OS
+    /// keychain.
+    fn local_sign_in(&self, account: &AccountCfg) -> Option<crate::signin::Local> {
+        crate::signin::local_email(local_oauth_email(&account.home_path()))
+    }
+
+    /// The command line signs in as it starts; without it, the app does from its own window.
+    fn sign_in_command(&self, account: &AccountCfg) -> String {
+        if has_cli(account, &crate::util::home()) {
+            cli_command(account).to_string()
+        } else {
+            "open -a Antigravity".to_string()
+        }
+    }
+
+    fn installed(&self, home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
+        crate::detect::app("Antigravity.app").is_some() || on_path(CLI) || crate::detect::is_executable(&home.join(".local/bin").join(CLI))
+    }
+
+    /// The app needs none: only its command line starts conversations from Codealong.
+    fn missing_cli(&self, account: &AccountCfg, home: &Path) -> Option<&'static str> {
+        missing_cli(account, home)
+    }
+
+    fn folder_use(&self, dir: &Path) -> crate::harness::FolderUse {
+        let files: Vec<PathBuf> = folders(dir).iter().flat_map(|f| [f.path.join(SUMMARIES), f.path.join(format!("{SUMMARIES}-wal"))]).collect();
+        crate::harness::FolderUse { has_data: files.iter().any(|p| p.is_file() && !file_name(p).ends_with("-wal")), last_used: files.iter().filter_map(|p| crate::util::mtime_ms(p)).max(), signed_in: false }
+    }
+
+    fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
+        let home = account.home_path();
+        cli_settings(&home)
+            .or_else(|| folders(&home).into_iter().find(|f| f.cli).map(|f| f.path.join("settings.json")))
+            .or(Some(home))
+    }
+
+    fn session_cwds(&self, home: &Path, since: i64) -> Vec<String> {
+        folders(home).iter().flat_map(|f| read_conversations(f, since, &HashSet::new())).filter(|c| !side::is_hidden(&c.id)).filter_map(|c| c.cwd).collect()
+    }
+}
 
 impl crate::harness::Skills for Antigravity {
     fn skills_dir(&self, _account: &AccountCfg) -> Option<PathBuf> {
@@ -1278,8 +1223,52 @@ impl crate::harness::Skills for Antigravity {
     }
 }
 
-impl crate::harness::Installing for Antigravity {}
-impl crate::harness::Search for Antigravity {}
+impl crate::harness::Installing for Antigravity {
+    /// The servers in `mcp_config.json` (`mcpServers`, `disabled: true` turning one off), which
+    /// the app and `agy` share in `~/.gemini/config`; before that folder, the app kept it in its
+    /// own folder.
+    fn mcp(&self, account: &AccountCfg) -> crate::mcp::Mcp {
+        let file = mcp_config_file(&account.home_path(), &crate::util::home());
+        match crate::mcp::json_file(&file) {
+            Ok(v) => {
+                let playwright_non_chrome = v.as_ref().is_some_and(|v| crate::chrome::playwright_targets_non_chrome(&v["mcpServers"]));
+                let mut out = crate::mcp::Mcp::new(account, v.map(|v| crate::mcp::servers_in(&v["mcpServers"], &crate::util::tilde(&file))).unwrap_or_default(), None);
+                out.playwright_non_chrome = playwright_non_chrome;
+                out
+            }
+            Err(why) => crate::mcp::Mcp::new(account, Vec::new(), Some(why)),
+        }
+    }
+
+    /// In the same `mcp_config.json`, as `{command, args}` under `mcpServers`.
+    fn install_mcp_server(&self, account: &AccountCfg, server: &crate::mcp::Own, on: bool) -> anyhow::Result<bool> {
+        put_mcp_server(&account.home_path(), &crate::util::home(), server, on)
+    }
+}
+
+impl crate::harness::Search for Antigravity {
+    /// Each conversation's transcript, in both folders.
+    fn search_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String, i64)> {
+        let rows = folders(&account.home_path()).into_iter().flat_map(|f| read_conversations(&f, since, &HashSet::new())).filter(|c| !side::is_hidden(&c.id));
+        rows.filter_map(|c| Some((transcript_file(&c.dir, &c.id)?, Session::key_for(Harness::Antigravity, &account.name, &c.id), c.last_modified))).collect()
+    }
+
+    /// What you asked, and what the agent replied.
+    fn prose(&self, line: &[u8]) -> Option<(i64, bool, String)> {
+        let has = |needle: &[u8]| memchr::memmem::find(line, needle).is_some();
+        if !has(br#""type":"USER_INPUT""#) && !has(br#""type":"PLANNER_RESPONSE""#) {
+            return None;
+        }
+        let v: Value = serde_json::from_slice(line).ok()?;
+        let s = step(&v)?;
+        let text = match (s.source, s.kind) {
+            ("USER_EXPLICIT", "USER_INPUT") => request_of(s.content),
+            ("MODEL", "PLANNER_RESPONSE") => s.content.trim(),
+            _ => "",
+        };
+        (!text.is_empty()).then(|| (s.at, s.kind == "USER_INPUT", text.to_string()))
+    }
+}
 
 impl crate::harness::Ledger for Antigravity {
     fn records_tokens(&self) -> bool {
@@ -1300,7 +1289,21 @@ impl crate::harness::Ledger for Antigravity {
 }
 
 impl crate::harness::Links for Antigravity {}
-impl crate::harness::Chrome for Antigravity {}
+
+impl crate::harness::Chrome for Antigravity {
+    fn chrome_status(&self, account: &AccountCfg, home: &Path, env: &crate::chrome::Env) -> Option<crate::model::ChromeStatus> {
+        let acct_home = crate::util::expand_in(&account.home, home);
+        Some(antigravity_chrome_status(&acct_home, home, env))
+    }
+
+    fn setup_chrome(&self, account: &AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<(String, bool)> {
+        setup_antigravity_chrome(account, kind)
+    }
+
+    fn browser_events(&self, line: &str, scope: &str) -> Vec<crate::chrometabs::Event> {
+        transcript::browser_events(line, scope)
+    }
+}
 
 /// `agy acp` (antigravity/acp.rs).
 impl crate::harness::Acp for Antigravity {
@@ -2807,7 +2810,7 @@ mod tests {
 
     #[test]
     fn an_account_with_a_command_of_its_own_has_its_quotas_read() {
-        use crate::harness::{Adapter as _, Limits as _};
+        use crate::harness::{Accounts as _, Limits as _};
         let account = AccountCfg { name: "agy".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: Some("/opt/agy/bin/agy".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         assert!(Antigravity.polls_usage(&account) && Antigravity.no_limits(&account).is_none());
         // And it signs in with that command, whatever's installed.
@@ -2902,7 +2905,7 @@ mod tests {
 
     #[test]
     fn search_reads_what_was_asked_and_replied() {
-        use crate::harness::Adapter as _;
+        use crate::harness::Search as _;
         let said: Vec<(bool, String)> = LINES.iter().filter_map(|l| Antigravity.prose(l.as_bytes())).map(|(_, you, text)| (you, text)).collect();
         // Your request without what Antigravity wraps it in, and the replies; no calls, results or notes.
         assert_eq!(said, [(true, "Count the lines, then fix notes.txt".to_string()), (false, "Counting first.".to_string()), (false, "Done: one line, and **notes.txt** is fixed.".to_string())]);
@@ -3154,7 +3157,7 @@ mod tests {
 
     #[test]
     fn hidden_side_conversations_stay_off_board_search_cwds_tokens_and_processes() {
-        use crate::harness::Adapter;
+        use crate::harness::{Accounts, Search};
         let root = crate::fixtures::scratch("agy-side-filter");
         let dir = root.join(CLI_DIR);
         std::fs::create_dir_all(dir.join("brain/keep1/.system_generated/logs")).unwrap();

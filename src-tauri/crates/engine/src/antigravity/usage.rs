@@ -346,7 +346,7 @@ impl crate::harness::Training for Antigravity {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::Adapter as _;
+    use crate::harness::Accounts as _;
     use serde_json::json;
 
     /// What Google let through (2026-10-13), with the app's version as tauri.conf.json gives it,

@@ -1,12 +1,119 @@
 //! Its accounts: finding them on this Mac, whether it's installed and signed in, and setting up a
 //! new one. Asked by detect.rs, usage.rs, signin.rs, signinrun.rs, setup.rs.
 //!
-//! A capability of every harness's adapter (`Adapter` extends it). Its methods are still on
-//! `Adapter` until they move here, as .claude/rules/adding-a-harness.md lists them; a new one goes
-//! here.
+//! A capability of every harness's adapter (`Adapter` extends it).
 
-use super::Base;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Result};
+
+use super::{Base, FolderUse};
+use crate::config::{AccountCfg, Config};
 
 /// Its accounts: finding them on this Mac, whether it's installed and signed in, and setting up a
 /// new one.
-pub trait Accounts: Base {}
+pub trait Accounts: Base {
+    /// Additional account folders besides `spec().default_dir` and `spec().siblings`, each with
+    /// an optional suggested account name, for harnesses that keep several accounts under one
+    /// root (Aside's `~/.aside/accounts.json` → `~/.aside/u/<id>`).
+    fn extra_dirs(&self, _home: &Path) -> Vec<(PathBuf, Option<String>)> {
+        Vec::new()
+    }
+
+    /// Whether an account kept in `home` is signed in, and the email it's for when its files say
+    /// (Settings › Accounts). Reads no secret.
+    fn signed_in(&self, _home: &Path) -> (bool, Option<String>) {
+        (false, None)
+    }
+
+    /// What Settings says of an account's sign-in in place of an email, for a harness that's
+    /// signed in to other providers rather than to an account of its own: which ones, or that it
+    /// runs only models that need none. None says the email, or "Signed in".
+    fn sign_in_note(&self, _home: &Path) -> Option<String> {
+        None
+    }
+
+    /// What signs an account in, typed into a new terminal.
+    fn sign_in_command(&self, account: &AccountCfg) -> String {
+        account.command().to_string()
+    }
+
+    /// How an account is signed in for you at another device (signinrun.rs): a command that
+    /// prints a page for a browser anywhere, and how to read it. None where its sign-in can't be.
+    fn remote_sign_in(&self) -> Option<crate::signinrun::Remote> {
+        None
+    }
+
+    /// Accounts synthesized from a non-subscription integration's own config and profile registry
+    /// (e.g., `[aside]` + `~/.aside/accounts.json`), appended for session readers, transcript
+    /// search, helper linking, and the token ledger without showing in Settings › Accounts.
+    fn managed_accounts(&self, _cfg: &Config, _home: &Path) -> Vec<AccountCfg> {
+        Vec::new()
+    }
+
+    /// Whether it's on this Mac: `on_path` says whether a command is on the PATH, and `home` is
+    /// yours, where installers put their own copies.
+    fn installed(&self, _home: &Path, _on_path: &dyn Fn(&str) -> bool) -> bool {
+        false
+    }
+
+    /// Its command line's program, when `account` starts sessions with it and it isn't on this
+    /// Mac (`missing_program`; `home` is yours): `places` offers nothing that needs it, and
+    /// Settings › Accounts says so and offers a session that installs it (src/agentTasks.ts).
+    /// None when it's there, or the account runs a command of your own.
+    fn missing_cli(&self, _account: &AccountCfg, _home: &Path) -> Option<&'static str> {
+        None
+    }
+
+    /// Why `account`'s command line is installed on this Mac (`home` is yours) but can't start
+    /// sessions Codealong reads right now: `start::places_of` leaves out places that run it,
+    /// `engine/open.rs` refuses to resume in a terminal, `usage::describe_in` marks the account
+    /// not signed in, and `start::cli_unavailable_notices` surfaces the reason on the board until
+    /// the CLI works again. Must be a fast filesystem check (never spawn a shell, as board publish
+    /// calls it) and return `None` when the command line isn't installed.
+    fn cli_unavailable(&self, _account: &AccountCfg, _home: &Path) -> Option<String> {
+        None
+    }
+
+    /// What its folder `dir` holds, for finding its accounts on this Mac (detect.rs).
+    fn folder_use(&self, _dir: &Path) -> FolderUse {
+        FolderUse::default()
+    }
+
+    /// Whether a new account can take another's settings (`copy_settings`): Settings › Accounts
+    /// offers it only then.
+    fn copies_settings(&self) -> bool {
+        false
+    }
+
+    /// Copies what you made yourself in `from`'s folder (its settings, instructions, skills…)
+    /// into `to`'s, a new account of the same harness, as Settings › Accounts adds it, replacing
+    /// nothing that's there. Its sign-in, sessions and history stay where they are.
+    fn copy_settings(&self, _from: &AccountCfg, to: &AccountCfg) -> Result<()> {
+        bail!("{} can't take another account's settings.", to.name)
+    }
+
+    /// The harness's native settings file (or folder, where the harness has no single settings
+    /// file) for this account, opened by Settings › Accounts' Open settings button.
+    fn settings_path(&self, _account: &AccountCfg) -> Option<PathBuf> {
+        None
+    }
+
+    /// The folders an account's sessions worked in since `since`, for the projects a first run
+    /// sets up.
+    fn session_cwds(&self, _home: &Path, _since: i64) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Who the account is signed in as and on what plan, from its own files alone (signin.rs):
+    /// fast, asked before every command a guard hook checks. None where Codealong can't read it
+    /// cheaply from local files (never touch the OS keychain here).
+    fn local_sign_in(&self, _account: &AccountCfg) -> Option<crate::signin::Local> {
+        None
+    }
+
+    /// The same, asked of its provider with the account's own sign-in. It can take seconds.
+    fn verify_sign_in(&self, account: &AccountCfg) -> std::result::Result<crate::signin::Said, crate::signin::NotSaid> {
+        Err(crate::signin::NotSaid::Refused(format!("Codealong can't ask {}'s provider about its sign-in", account.name)))
+    }
+}
