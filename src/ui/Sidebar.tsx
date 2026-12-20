@@ -17,7 +17,8 @@ import type { SavedView } from '../savedViews';
 import type { DevicesView, LabelColor, Status } from '../types';
 import { cx, Icon, NavItem, PickChip, Seg, StatusGlyph } from './primitives';
 import { LabelDot } from './TodoBits';
-import { TeamNav, useTeamBadge, useTeamRowLit } from './ProjectTeam';
+import { TeamNav, useTeamBadge, useTeamRowLit, useTeamTodosShown } from './ProjectTeam';
+import { viewLit } from '../sideLists';
 import { SidebarUpdate } from './Updates';
 import { joinKeys, keysIn, platform } from '../platform';
 
@@ -212,8 +213,8 @@ export function Sidebar(props: SidebarProps) {
 }
 
 function Open(p: SidebarProps) {
-  // One row is lit at a time: Team's while it shows, unless a row under it is.
-  const teamRowLit = useTeamRowLit();
+  // One row is lit at a time: Team's while it shows, unless a row under it is (sideLists.ts `viewLit`).
+  const team = { rowLit: useTeamRowLit(), todos: useTeamTodosShown() };
   return (
     <nav className="ca-side" aria-label="Sidebar">
       <div className="ca-side-scroll">
@@ -222,7 +223,7 @@ function Open(p: SidebarProps) {
           v.id === 'dashboards' && p.dashboards ? (
             <SideDashboardsList key={v.id} v={v} d={p.dashboards} active={p.view === 'dashboards'} loading={p.loading} />
           ) : v.id !== 'board' ? (
-            <NavItem key={v.id} icon={v.icon} label={v.label} count={v.count === '' || p.loading ? undefined : (v.count as number)} badge={v.badge} badgeTitle={v.badgeTitle} kbd={v.kbd} active={p.view === v.id && !(v.id === 'team' && teamRowLit)} title={keysIn('⌃Tab goes to the next view')} onClick={() => p.onView(v.id)} />
+            <NavItem key={v.id} icon={v.icon} label={v.label} count={v.count === '' || p.loading ? undefined : (v.count as number)} badge={v.badge} badgeTitle={v.badgeTitle} kbd={v.kbd} active={viewLit(v.id, p.view, team)} title={keysIn('⌃Tab goes to the next view')} onClick={() => p.onView(v.id)} />
           ) : (
             <SideBoardsList key={v.id} v={v} p={p} />
           ),
@@ -422,13 +423,15 @@ function DeviceRow({ lead, name, sub, title, needs, away, active, onClick }: { l
 }
 
 function Rail(p: SidebarProps) {
+  // The rail has no rows under Team: its icon is lit while Team shows, but for the team's todos.
+  const team = { rowLit: false, todos: useTeamTodosShown() };
   const showDevices = !!p.devices?.enabled && p.devices.devices.length > 0;
   const needs = p.loading ? 0 : (p.statuses.find((s) => s.id === 'needs')?.count ?? 0);
   const filtered = p.filters.length > 0;
   return (
     <nav className="ca-rail" aria-label="Sidebar">
       {p.views.map((v) => (
-        <RailButton key={v.id} icon={v.icon} label={`${v.label}${v.kbd ? ` (${joinKeys(v.kbd)})` : ''}${v.id === 'prs' && v.badge ? ` · ${v.badgeTitle}` : ''}`} active={p.view === v.id} badge={v.id === 'sessions' ? needs : v.badge} onClick={() => p.onView(v.id)} />
+        <RailButton key={v.id} icon={v.icon} label={`${v.label}${v.kbd ? ` (${joinKeys(v.kbd)})` : ''}${v.id === 'prs' && v.badge ? ` · ${v.badgeTitle}` : ''}`} active={viewLit(v.id, p.view, team)} badge={v.id === 'sessions' ? needs : v.badge} onClick={() => p.onView(v.id)} />
       ))}
       {p.view !== 'team' && showDevices && p.devices && (
         <>

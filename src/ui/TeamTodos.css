@@ -1,0 +1,111 @@
+.ca-joint {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+.ca-joint-list, .ca-joint-details {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+}
+.ca-joint-list { flex-grow: 1.16; container: todo-list / inline-size; }
+.ca-joint-details { border-left: 1px solid var(--line); }
+.ca-joint-bar, .ca-joint-add, .ca-joint-item, .ca-joint-item > button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.ca-joint-bar, .ca-joint-add, .ca-joint-list > p {
+  flex: none;
+  padding: var(--space-2) var(--space-3);
+  color: var(--ink-3);
+  font: var(--type-meta);
+}
+.ca-joint-bar { min-height: 46px; flex-wrap: wrap; }
+.ca-joint-bar .ca-team-project { max-width: 48%; }
+.ca-joint-list > p { border: 0; border-top: 1px solid var(--line); margin: 0; }
+.ca-joint-add { flex-wrap: wrap; }
+.ca-joint-add input:not([type="checkbox"]) { flex: 1; border: 0; padding-inline: 0; }
+.ca-joint-add select, .ca-joint-bar select { max-width: 38%; }
+/* Both lists keep the same switch at the end of their toolbar. Only the
+   filters move down when the detail pane leaves too little room. */
+.ca-todo-scope { flex: none; margin-left: auto; }
+.ca-joint-bar:has(> .ca-todo-scope) { min-height: 0; padding-block: 3px; flex-wrap: nowrap; }
+@container todo-list (max-width: 507px) {
+  .ca-joint-bar:has(> .ca-todo-scope) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ca-joint-bar:has(> .ca-todo-scope) > .ca-todo-scope { grid-row: 1; grid-column: 2; justify-self: end; }
+  .ca-joint-bar:has(> .ca-todo-scope) select { grid-row: 2; max-width: 100%; }
+  .ca-joint-bar:has(> .ca-todo-scope) select:only-of-type { grid-column: 1 / -1; }
+}
+.ca-joint-rows, .ca-joint-content { flex: 1; overflow: auto; min-height: 0; }
+.ca-joint-rows .ca-label {
+  padding: var(--space-4) var(--space-3) var(--space-1);
+}
+.ca-joint-summaries { padding: var(--space-3); color: var(--ink-3); font: var(--type-meta); }
+.ca-joint-summaries summary { cursor: pointer; }
+.ca-joint-item .ca-plan-state { flex-shrink: 0; }
+.ca-joint-item { margin-inline: var(--space-1); padding: 0 var(--space-2); min-height: 40px; border-radius: var(--radius-sm); }
+.ca-joint-item:hover { background: var(--surface-hover); }
+.ca-joint-item.is-current { background: var(--unread-tint); }
+.ca-joint-item > button, .ca-joint-item > button[aria-pressed="true"], .ca-joint-text {
+  flex: 1;
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  text-align: left;
+  padding: var(--space-2) 0;
+}
+.ca-joint-item button > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  font: var(--type-body-strong);
+}
+.ca-joint-item.is-done button > strong { color: var(--ink-3); text-decoration: line-through; }
+.ca-joint-item .ca-team-project { max-width: 34%; font: var(--type-caption); }
+.ca-joint .ca-team-face, .ca-joint-vacant {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 21px;
+  height: 21px;
+  font: var(--type-caption-strong);
+}
+.ca-joint-vacant { color: var(--ink-3); }
+.ca-joint-hidden { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.ca-joint-content { padding: var(--space-4); color: var(--ink-3); font: var(--type-meta); }
+.ca-joint-content > * + * { margin-top: var(--space-5); }
+.ca-joint-content .ca-team-line { margin-top: var(--space-2); }
+.ca-joint-content .ca-team-line > span { overflow-wrap: anywhere; }
+.ca-joint-text {
+  display: block;
+  width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--type-body);
+}
+.ca-joint-text.is-title { font: var(--type-heading-lg); padding-top: 0; }
+.ca-joint-text .ca-icon { color: var(--ink-3); }
+.ca-joint-field { overflow-wrap: anywhere; }
+.ca-joint-field :is(input, textarea) { width: 100%; resize: vertical; box-sizing: border-box; }
+.ca-joint-details .ca-joint-back { display: none; }
+@container board (max-width: 735px) {
+  .ca-joint:not(.has-selection) .ca-joint-details, .ca-joint.has-selection .ca-joint-list { display: none; }
+  .ca-joint-details .ca-joint-back { display: inline-flex; }
+  .ca-joint-details { border: none; }
+}
+
+.ca-plan-state { display: block; margin-top: var(--space-1); font: var(--type-caption); color: var(--ink-3); }
+.ca-plan-state.is-started { color: var(--unread); }
+@container board (max-width: 540px) {
+  .ca-joint-bar { flex-wrap: wrap; height: auto; }
+  .ca-joint-bar select { max-width: 45%; }
+}

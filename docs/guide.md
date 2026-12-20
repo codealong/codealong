@@ -2644,6 +2644,10 @@ inside their app: yours (`[apps] editor`) when it's one of them, else the first 
 
 ### Todo
 
+When a project has a team, use the switch at the top right of the todo list to choose
+**Personal** for your own todos or **Team** for the [team's shared list](#team-todos).
+The shortcuts and agent actions below apply to personal todos.
+
 Work you mean to hand an agent. Each todo has a title, a description that can hold screenshots and
 any other files (paste, drop or attach them; files copied in the Finder paste too) and reads as
 Markdown, as it will as the prompt that starts its session (its headings, lists, code and bold drawn
@@ -6948,7 +6952,7 @@ dialog keeps the conversation and any open thread in place.
    Keep this computer online while inviting people. Its server works with the window closed.
 2. In **Team settings › Members**, pick **Invite person**, create an invitation and send the code privately. A code works
    once, for ten minutes. A replacement invalidates the previous unused code. By default a
-   viewer can see shared work and chat in channels and direct messages. Tick **Also allow
+   viewer can see shared work, edit team todos and chat in channels and direct messages. Tick **Also allow
    session and PR comments** for someone who will review work with you.
 3. The other person chooses their local project, opens **Team**, picks **Join with a
    code**, gives their name and pastes the code. Compare the start of their identity with the
@@ -7139,11 +7143,50 @@ session.” Open its link to see the session and discussion. The command reports
 message is queued. Delivery can wait for the computers to reconnect. A link grants no
 additional access. Conversation text still loads on demand if shared, and files stay local.
 
+### Team todos
+
+Choose **Team** in the switch at the top right of **Todo**. Everyone on that team, including viewers,
+can add, edit, assign, finish and reopen items in one project list. From **All projects**,
+filter the list by project or pick the destination beside **New team todo**. Select a row
+to edit its title or description, change its status or choose an assignee. **Assign to me**
+works from any of your linked computers.
+
+Use **Everyone** in the team's todos to filter by assignee. In All projects, **Me**
+covers your memberships. Codealong combines teammates across projects locally when
+their verified computers overlap. Different computers without a common link appear
+separately. Matching names never merge assignments.
+
+After the creator and member sync their identities, assignments follow the person through
+comment permission changes and replacement computers. Earlier assignments to their active
+membership are included. While a person is absent the list shows **Needs reassignment**.
+If they rejoin and prove the same identity, any tasks still assigned to them return.
+Older versions and members who have yet to prove an identity use the current admission
+only. A new admission or an offline role change can invalidate those assignments. Update
+both computers and let them sync before replacing one.
+
+Open team todos are grouped by assignee across the selected projects. Choose the project
+and assignee when adding a todo, or leave it unassigned. Each project keeps its own
+membership. Linked computers represent one person. On offline teams, any member can
+edit the same todo offline. Independent field changes merge when computers reconnect.
+
+Your personal todos stay separate. Publishing **Project todo titles and completion** still
+shows read-only summaries under **Todo → Team → Shared personal todos**. Creating a team todo shares only what you
+enter in the team list. Assignment gives no additional access to sessions, worktrees or
+computers and starts no agent.
+
+Team todos use the project's discussion history. In an offline team, members can change
+them while disconnected. In a hosted team, queued edits wait for the host. Edits to
+different fields merge independently. If two people edit the same field offline, all
+copies settle on the same version when they sync. New members can see earlier edits.
+Use a build with team todos on each computer to plan together.
+
 ### Discuss work
 
 - Type **@** to choose a teammate. A unique first name or full name works regardless of
   capitalization. **Tab** completes a name. Channels, replies, session and PR discussions
   deliver mentions to **Team › Mentions**. A direct message can only mention its recipient.
+  A new mention in a team todo title or description also posts that field to **#general**.
+  Assignment is separate.
 - In a published session's agent prompt, **Draft in team discussion** copies the text into
   an editable discussion draft. Review it and choose **Send** there to notify the people
   you mentioned. Sending to the agent alone never creates a team message. The ordinary
