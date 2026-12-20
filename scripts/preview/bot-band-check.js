@@ -1,10 +1,10 @@
 // Checks the bots' band in Sessions (BotsBand.tsx, bots.ts `botsListedRows`): it leads the list
 // with each bot's face in your order and what it stands at; as a window starts, only the active
 // bots are listed in rows under it (Security obligations, at work, and not Release captain, who has
-// no session); its filter lists every bot and back; its caret folds the rows away, leaving the
-// faces; a face opens its bot whether its row is listed or not, and is ringed while its bot is
-// open; resting on a face shows a card of where it stands and its helpers; the + makes a bot, and
-// the View bar has no New bot of its own while there are bots.
+// no session); Show 1 idle on its heading lists every bot and Hide idle puts it away again; its
+// caret folds the rows away, leaving the faces; a face opens its bot whether its row is listed or
+// not, and is ringed while its bot is open; resting on a face shows a card of where it stands and
+// its helpers; the + makes a bot, and the View bar has no New bot of its own while there are bots.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-band-check.js
 (function () {
   window.__BOTS__ = {};
@@ -17,14 +17,15 @@
     .then(function () {
       check('the faces go in the bots’ order, each saying where it stands', labels() === 'Release captain, no session | Security obligations, working', labels());
       check('only the active bot is listed in a row', !rowOf('bot:b-rel'));
-      check('its filter is on', q('.ca-botsband-filter').getAttribute('aria-pressed') === 'true');
+      var link = q('.ca-botsband-idle');
+      check('a link on its heading shows the idle one, as Pinned’s shows its snoozed pins', !!link && link.textContent === 'Show 1 idle' && link.getAttribute('aria-expanded') === 'false', link ? link.textContent : 'no link');
       check('the View bar has no New bot while there are bots', !q('.ca-listbar-newbot'));
-      q('.ca-botsband-filter').click();
+      q('.ca-botsband-idle').click();
       return until(function () { return rowOf('bot:b-rel'); }, 3000, 'every bot listed');
     })
     .then(function () {
-      check('with the filter off, every bot is listed', !!rowOf('claude:claude:api-openapi'));
-      q('.ca-botsband-filter').click();
+      check('shown, every bot is listed, and the link hides them again', !!rowOf('claude:claude:api-openapi') && q('.ca-botsband-idle').textContent === 'Hide idle');
+      q('.ca-botsband-idle').click();
       return until(function () { return !rowOf('bot:b-rel'); }, 3000, 'only the active bots again');
     })
     .then(function () {

@@ -1,14 +1,15 @@
 // The band the bots lead Sessions with (SessionsView.tsx): a section heading of their own, its
 // fold caret on the left as every heading's is, then each bot's face in your order (bots.ts
 // `useBotOrder`) with its status at the corner (bots.ts `botBadge`), and a dashed + after them
-// that makes one (BotDialog.tsx); at its right end, the filter that lists the bots in rows under
-// it, only the active ones (until you ask for more) or every one (bots.ts `BotsShown`). A face's
+// that makes one (BotDialog.tsx); at its right end, a link that shows the idle bots' rows under it
+// or hides them again, as Pinned's shows its snoozed pins: only the active ones are listed until you
+// ask for every one (bots.ts `BotsShown`). A face's
 // click opens its bot as its row's would, listed or not; its right-click has its row's menu;
 // resting on it shows a card of where it stands, what it last said and its helpers
 // (HoverCard.tsx); dragged out of the window, it pins the bot to the desktop (DesktopBot.tsx).
 // With no bot there's no band, and New bot is in the View bar.
 
-import { botBadge, botPin, type BotsShown } from '../bots';
+import { botBadge, botPin, idleBots, type BotsShown } from '../bots';
 import { openBotDialog } from '../botDialog';
 import { agoPhrase, duration } from '../format';
 import { helperStands } from '../lanes';
@@ -64,18 +65,25 @@ export function BotsBand({ bots, under, shown, onShown, folded, onToggle, empty,
           <Icon name="plus" size={16} />
         </button>
       </div>
-      <button
-        type="button"
-        className={cx('ca-botsband-filter', active && 'is-on')}
-        aria-pressed={active}
-        aria-label="List only the active bots"
-        title={active ? 'Listing the bots that need you or are working: click to list every bot' : 'Listing every bot: click to list only the ones that need you or are working'}
-        onClick={() => onShown(active ? 'all' : 'active')}
-      >
-        <Icon name="filter" size={14} />
-      </button>
+      {!folded && <IdleBotsToggle idle={idleBots(bots, under)} shown={!active} onToggle={() => onShown(active ? 'all' : 'active')} />}
       {drag.ghost}
     </div>
+  );
+}
+
+/** How many bots are idle, and a link to list their rows or hide them again, as Pinned's for its
+ *  snoozed pins (PinnedSection.tsx); none with no idle bot. Its tooltip names each. */
+function IdleBotsToggle({ idle, shown, onToggle }: { idle: readonly SessionItem[]; shown: boolean; onToggle: () => void }) {
+  if (idle.length === 0) return null;
+  const one = idle.length === 1;
+  const said = shown ? `listed until you hide ${one ? 'it' : 'them'}` : `out of sight until ${one ? 'it needs' : 'one needs'} you, it’s your turn or it works`;
+  const title = `${idle.length} idle ${one ? 'bot' : 'bots'}, ${said}:\n${idle.map((r) => nameOf(r.session)).join('\n')}`;
+  return (
+    <span className="ca-bay-action ca-bay-hint">
+      <button type="button" className="ca-linkbtn ca-botsband-idle" aria-expanded={shown} title={title} onClick={onToggle}>
+        {shown ? 'Hide idle' : `Show ${idle.length} idle`}
+      </button>
+    </span>
   );
 }
 

@@ -236,6 +236,13 @@ export function botsListedRows(rows: readonly SessionItem[], under: (key: string
   return rows.filter((r) => !r.session.bot || botActive(r.session, (under(r.session.key) ?? []).map((h) => h.session)));
 }
 
+/** The bots only the active ones' rows leave out (`botsListedRows`): the idle ones, and those with
+ *  no session, which the link at the band's right end shows or hides (BotsBand.tsx). */
+export function idleBots(rows: readonly SessionItem[], under: (key: string) => readonly SessionItem[] | undefined): SessionItem[] {
+  const listed = new Set(botsListedRows(rows, under, 'active').map((r) => r.key));
+  return rows.filter((r) => !listed.has(r.key));
+}
+
 /** The bots whose faces lead Sessions (BotsBand.tsx): every bot's row of those that lead it
  *  (orchestrators.ts `leadRows`), each bot once, so one whose session keeps watch over this project
  *  from another has its face, and its filter, here too. */

@@ -1,6 +1,6 @@
 /* The bots' band (BotsBand.tsx): a section heading of their own, as tall as their faces, on the
    list's ground like the other headings. Its caret sits where theirs does, the faces after it,
-   the filter at its right end. */
+   the link that shows the idle ones at its right end. */
 .ca-bay.ca-botsband { height: auto; min-height: 52px; gap: var(--space-1); }
 .ca-botsband .ca-botsband-fold { flex: none; width: 18px; }
 span.ca-botsband-fold { flex: none; width: 18px; height: 100%; }
@@ -24,12 +24,6 @@ span.ca-botsband-fold { flex: none; width: 18px; height: 100%; }
 .ca-botsband-new { display: inline-grid; place-items: center; flex: none; width: 34px; height: 34px; box-sizing: border-box; padding: 0; border: 1.5px dashed var(--line-strong); border-radius: var(--radius-md); background: transparent; color: var(--ink-3); opacity: 0.75; transition: opacity var(--dur-fast) ease-out; }
 .ca-botsband-new:hover { opacity: 1; background: var(--surface-hover); }
 .ca-botsband-new:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-
-/* The filter: on, the rows list only the active bots. */
-.ca-botsband-filter { display: inline-grid; place-items: center; flex: none; align-self: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-3); }
-.ca-botsband-filter:hover { color: var(--ink-2); }
-.ca-botsband-filter.is-on { background: var(--surface); box-shadow: 0 0 0 1px var(--line); color: var(--ink); }
-.ca-botsband-filter:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* A face's card: where it stands, what it last said, and its helpers. */
 .ca-botcard-name { font: var(--type-body-strong); color: var(--ink); }

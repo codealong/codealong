@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botOfItem, botUnsaved, botActive, botBadge, botFaces, botMenu, botPin, botOfStandIn, botsListedRows, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, openPrsBySession, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
+import { botOfItem, botUnsaved, botActive, botBadge, botFaces, botMenu, botPin, botOfStandIn, botsListedRows, idleBots, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, openPrsBySession, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
 import { sessionDesktopItem, sessionPin } from './menus/shared';
 import { ALL_PROJECTS } from './quick';
 import { board, devicesView, lane, prItem, session } from './testing/fixtures';
@@ -211,6 +211,8 @@ describe('the bots listed under their band', () => {
     expect(botActive(quiet.session)).toBe(false);
     // While a search is on every bot is listed, so a helper it finds under an idle one shows.
     expect(botsListedRows(rows, under, 'active', true).map((r) => r.session.key)).toEqual(['quiet', 'busy', 'asking', 'orch']);
+    // The link on the band shows or hides the rest: the idle bots alone, never an orchestrator.
+    expect(idleBots(rows, under).map((r) => r.session.key)).toEqual(['quiet']);
   });
 
   it('shows every bot’s face once, and none for a session that’s no bot’s', () => {
