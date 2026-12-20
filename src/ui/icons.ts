@@ -183,8 +183,7 @@ export const ICONS: Record<string, string[]> = {
  ],
  "arrow-up": [
   "M12 5l0 14",
-  "M18 11l-6 -6",
-  "M6 11l6 -6"
+  "M6 11l6 -6l6 6"
  ],
  "arrow-up-right": [
   "M17 7l-10 10",

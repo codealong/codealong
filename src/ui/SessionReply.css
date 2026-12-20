@@ -190,16 +190,21 @@
 .ca-composer-send-split.is-disabled {
   background: var(--surface-sunken);
 }
+/* Opaque halves on even dimensions keep WebKit from compositing SVG strokes over a transparent
+   button layer at half-pixel offsets (which leaves a 1px cutout on the arrow until repainted). */
 .ca-composer-send-split .ca-composer-send {
-  background: transparent;
+  background: var(--fill-strong);
+}
+.ca-composer-send-split .ca-composer-send:disabled {
+  background: var(--surface-sunken);
 }
 .ca-composer-send-split .ca-composer-send.is-split-main {
-  width: 25px;
+  width: 26px;
   padding-left: 2px;
   border-radius: var(--radius-pill) 0 0 var(--radius-pill);
 }
 .ca-composer-send-split .ca-composer-send.is-split-caret {
-  width: 19px;
+  width: 20px;
   padding-right: 2px;
   border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
   box-shadow: inset 1px 0 0 color-mix(in srgb, currentColor 22%, transparent);
@@ -207,7 +212,7 @@
 .ca-composer-send-split .ca-composer-send:hover:not(:disabled),
 .ca-composer-send-split.is-open .ca-composer-send.is-split-caret {
   opacity: 1;
-  background: color-mix(in srgb, var(--on-fill-strong) 14%, transparent);
+  background: color-mix(in srgb, var(--fill-strong) 86%, var(--on-fill-strong));
 }
 .ca-send-menu.ca-menu {
   top: auto;
