@@ -317,7 +317,7 @@ fn cli_unavailable_for(account: &crate::config::AccountCfg, home: &Path, program
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::Adapter as _;
+    use crate::harness::Accounts as _;
     use crate::os::as_if;
     use rusqlite::Connection;
     use serde_json::json;

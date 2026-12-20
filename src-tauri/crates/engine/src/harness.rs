@@ -91,13 +91,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
         false
     }
 
-    /// Additional account folders besides `spec().default_dir` and `spec().siblings`, each with
-    /// an optional suggested account name, for harnesses that keep several accounts under one
-    /// root (Aside's `~/.aside/accounts.json` → `~/.aside/u/<id>`).
-    fn extra_dirs(&self, _home: &Path) -> Vec<(PathBuf, Option<String>)> {
-        Vec::new()
-    }
-
     /// The files or databases the harness keeps the session in, most specific first.
     fn records(&self, account: &AccountCfg, session: &Session) -> Vec<PathBuf>;
 
@@ -223,23 +216,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
         false
     }
 
-    /// Puts Codealong's hook in an account, which hands it the account's permission prompts as
-    /// they come up, where its harness runs such hooks and Codealong doesn't go in as a plugin
-    /// (Codex's `PermissionRequest`, codex/hook.rs), or brings it up to date; `codealong` gives
-    /// the command it runs, made ready as it's asked. Whether it changed anything; false where
-    /// there's no such hook.
-    fn install_prompt_hook(&self, _account: &AccountCfg, _codealong: &mut dyn FnMut() -> Result<PathBuf>) -> Result<bool> {
-        Ok(false)
-    }
-
-    /// Puts Codealong's own MCP server among those an account's agents have everywhere, where
-    /// Codealong doesn't go in as a plugin (install.rs `devtools_mcp`), or takes it out (`on`
-    /// false); one of that name someone else wrote stays (mcp.rs `Own`). Whether it changed
-    /// anything; false where Codealong doesn't know where the harness keeps them.
-    fn install_mcp_server(&self, _account: &AccountCfg, _server: &crate::mcp::Own, _on: bool) -> Result<bool> {
-        Ok(false)
-    }
-
     /// What the session waits on you to allow, if anything. Only asked of sessions that need you.
     fn pending(&self, _ctx: &Ctx, _session: &Session) -> Option<Pending> {
         None
@@ -317,91 +293,11 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
 
     // ---- The account, besides its sessions ----
 
-    /// Whether an account kept in `home` is signed in, and the email it's for when its files say
-    /// (Settings › Accounts). Reads no secret.
-    fn signed_in(&self, _home: &Path) -> (bool, Option<String>) {
-        (false, None)
-    }
-
-    /// What Settings says of an account's sign-in in place of an email, for a harness that's
-    /// signed in to other providers rather than to an account of its own: which ones, or that it
-    /// runs only models that need none. None says the email, or "Signed in".
-    fn sign_in_note(&self, _home: &Path) -> Option<String> {
-        None
-    }
-
-    /// What signs an account in, typed into a new terminal.
-    fn sign_in_command(&self, account: &AccountCfg) -> String {
-        account.command().to_string()
-    }
-
-    /// How an account is signed in for you at another device (signinrun.rs): a command that
-    /// prints a page for a browser anywhere, and how to read it. None where its sign-in can't be.
-    fn remote_sign_in(&self) -> Option<crate::signinrun::Remote> {
-        None
-    }
-
     /// Whether this harness's accounts are user-configured coding subscriptions (`[[accounts]]`,
     /// Settings › Accounts, Setup). Companion app integrations like Aside manage their own
     /// profiles (`managed_accounts`) outside `[[accounts]]`.
     fn is_account(&self) -> bool {
         true
-    }
-
-    /// Accounts synthesized from a non-subscription integration's own config and profile registry
-    /// (e.g., `[aside]` + `~/.aside/accounts.json`), appended for session readers, transcript
-    /// search, helper linking, and the token ledger without showing in Settings › Accounts.
-    fn managed_accounts(&self, _cfg: &Config, _home: &Path) -> Vec<AccountCfg> {
-        Vec::new()
-    }
-
-    /// Whether it's on this Mac: `on_path` says whether a command is on the PATH, and `home` is
-    /// yours, where installers put their own copies.
-    fn installed(&self, _home: &Path, _on_path: &dyn Fn(&str) -> bool) -> bool {
-        false
-    }
-
-    /// Its command line's program, when `account` starts sessions with it and it isn't on this
-    /// Mac (`missing_program`; `home` is yours): `places` offers nothing that needs it, and
-    /// Settings › Accounts says so and offers a session that installs it (src/agentTasks.ts).
-    /// None when it's there, or the account runs a command of your own.
-    fn missing_cli(&self, _account: &AccountCfg, _home: &Path) -> Option<&'static str> {
-        None
-    }
-
-    /// Why `account`'s command line is installed on this Mac (`home` is yours) but can't start
-    /// sessions Codealong reads right now: `start::places_of` leaves out places that run it,
-    /// `engine/open.rs` refuses to resume in a terminal, `usage::describe_in` marks the account
-    /// not signed in, and `start::cli_unavailable_notices` surfaces the reason on the board until
-    /// the CLI works again. Must be a fast filesystem check (never spawn a shell, as board publish
-    /// calls it) and return `None` when the command line isn't installed.
-    fn cli_unavailable(&self, _account: &AccountCfg, _home: &Path) -> Option<String> {
-        None
-    }
-
-    /// What its folder `dir` holds, for finding its accounts on this Mac (detect.rs).
-    fn folder_use(&self, _dir: &Path) -> FolderUse {
-        FolderUse::default()
-    }
-
-    /// Whether a new account can take another's settings (`copy_settings`): Settings › Accounts
-    /// offers it only then.
-    fn copies_settings(&self) -> bool {
-        false
-    }
-
-    /// Copies what you made yourself in `from`'s folder (its settings, instructions, skills…)
-    /// into `to`'s, a new account of the same harness, as Settings › Accounts adds it, replacing
-    /// nothing that's there. Its sign-in, sessions and history stay where they are.
-    fn copy_settings(&self, _from: &AccountCfg, to: &AccountCfg) -> Result<()> {
-        bail!("{} can't take another account's settings.", to.name)
-    }
-
-    /// Whether Codealong goes into an account as a plugin of the harness's own rather than a
-    /// copy of its skill (install.rs): one that carries the skill, the `codealong` command and
-    /// the hooks that hand a session its todo.
-    fn installs_plugin(&self) -> bool {
-        false
     }
 
     /// Its Agent Client Protocol adapter, through which Codealong runs its sessions itself
@@ -418,51 +314,7 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
 
     // ---- Searching what was said (search.rs) ----
 
-    /// An account's session records that are files of lines, each with its session's key and
-    /// when it last wrote: search reads them whole once, then on from where it stopped.
-    fn search_files(&self, _account: &AccountCfg, _since: i64) -> Vec<(PathBuf, String, i64)> {
-        Vec::new()
-    }
-
-    /// The prose on one line of such a record, if it has any: when, whether it's yours, and
-    /// the text. Tool calls and their output stay out: they're most of a record and would match
-    /// nearly anything, so a line that can hold no prose is passed over before it's parsed.
-    fn prose(&self, _line: &[u8]) -> Option<(i64, bool, String)> {
-        None
-    }
-
-    /// Its records of what came in to each session, for turns.rs: files of lines that only
-    /// grow, written since `since`, each with its session's key. The ones search reads, unless
-    /// the harness keeps some of its sessions' records where search doesn't look.
-    fn turn_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String)> {
-        self.search_files(account, since).into_iter().map(|(path, key, _)| (path, key)).collect()
-    }
-
-    /// What one line of a record `turn_files` lists says came in to its session from outside
-    /// its agent, and who from, for turns.rs; `state` carries what earlier lines said (what the
-    /// agent last said, a stop, a turn under way) from line to line and from one read to the
-    /// next. Without a reader of its own a harness is read through its `prose`, where the line
-    /// Codealong leads a message with tells an agent's and its own from yours
-    /// (`turns::from_prose`).
-    fn turn_step(&self, line: &[u8], state: &mut crate::turns::State) -> Option<crate::turns::Came> {
-        let (at, you, text) = self.prose(line)?;
-        crate::turns::from_prose(state, at, you, &text)
-    }
-
-    /// What was said, in sessions active since `since`, in the messages written after
-    /// `after`, where the harness keeps them in a database rather than files.
-    fn said(&self, _account: &AccountCfg, _since: i64, _after: i64) -> Vec<Said> {
-        Vec::new()
-    }
-
     // ---- What each model call used (ledger.rs) ----
-
-    /// What was said in the messages written after `after`, each message once, for turns.rs:
-    /// `said` over every session, unless the harness keeps a message in more than one place (a
-    /// fork's copies), where it's the session's that had it first.
-    fn said_once(&self, account: &AccountCfg, after: i64) -> Vec<Said> {
-        self.said(account, 0, after)
-    }
 
     // ---- Its records read as text, for where sessions worked and the PRs they made ----
 
@@ -534,12 +386,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
 
     // ---- Starting a session (start.rs) ----
 
-    /// The harness's native settings file (or folder, where the harness has no single settings
-    /// file) for this account, opened by Settings › Accounts' Open settings button.
-    fn settings_path(&self, _account: &AccountCfg) -> Option<PathBuf> {
-        None
-    }
-
     /// Whether its command line makes a new worktree for a session when asked.
     fn makes_worktrees(&self) -> bool {
         false
@@ -581,31 +427,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
     /// otherwise stop to ask about it: the folder it runs in, a chat's own folder for a chat.
     fn before_start(&self, _account: &AccountCfg, _folder: &Path) {}
 
-    /// Applies an account's configured `chrome_profile` to the harness's own state where the
-    /// harness drives a Chrome browser (e.g. Claude Code's `chromeExtension.pairedDeviceId` for
-    /// Claude in Chrome). Returns `true` when the harness state was updated.
-    fn sync_chrome_profile(&self, _account: &AccountCfg) -> Result<bool> {
-        Ok(false)
-    }
-
-    /// Chrome browser automation readiness for `account`, shown in Settings › Accounts.
-    fn chrome_status(&self, _account: &AccountCfg, _home: &Path, _env: &crate::chrome::Env) -> Option<crate::model::ChromeStatus> {
-        None
-    }
-
-    /// Runs a one-click Chrome setup action from Settings › Accounts (`ChromeSetupKind`).
-    /// Returns `(note, mcp_changed)` so the engine only rereads MCP servers when config changed.
-    fn setup_chrome(&self, _account: &AccountCfg, _kind: crate::model::ChromeSetupKind) -> Result<(String, bool)> {
-        bail!("{} has no Chrome setup action.", self.harness().word())
-    }
-
-    /// Decodes one transcript line from this harness into harness-neutral browser events for
-    /// `chrometabs`. `scope` uniquely identifies the transcript file so step indices in nested
-    /// subagents never collide with their parent.
-    fn browser_events(&self, _line: &str, _scope: &str) -> Vec<crate::chrometabs::Event> {
-        Vec::new()
-    }
-
     /// What a new terminal types to start a session (`Place::Terminal`).
     fn start_in_terminal(&self, account: &AccountCfg, _ask: &StartAsk) -> Typed {
         Typed { input: format!("{}\n", account.command()), env: Vec::new(), key: None }
@@ -642,30 +463,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
     /// anywhere else adds one there.
     fn app_projects(&self, _account: &AccountCfg) -> Vec<String> {
         Vec::new()
-    }
-
-    /// The folders an account's sessions worked in since `since`, for the projects a first run
-    /// sets up.
-    fn session_cwds(&self, _home: &Path, _since: i64) -> Vec<String> {
-        Vec::new()
-    }
-
-    /// Who the account is signed in as and on what plan, from its own files alone (signin.rs):
-    /// fast, asked before every command a guard hook checks. None where Codealong can't read it
-    /// cheaply from local files (never touch the OS keychain here).
-    fn local_sign_in(&self, _account: &AccountCfg) -> Option<crate::signin::Local> {
-        None
-    }
-
-    /// The same, asked of its provider with the account's own sign-in. It can take seconds.
-    fn verify_sign_in(&self, account: &AccountCfg) -> std::result::Result<crate::signin::Said, crate::signin::NotSaid> {
-        Err(crate::signin::NotSaid::Refused(format!("Codealong can't ask {}'s provider about its sign-in", account.name)))
-    }
-
-    /// The MCP servers the account's agents have wherever they run: its provider's connectors,
-    /// its settings' servers and its plugins' (mcp.rs). It can take seconds.
-    fn mcp(&self, account: &AccountCfg) -> crate::mcp::Mcp {
-        crate::mcp::Mcp::unknown(account, format!("Codealong can't read {}'s MCP servers yet.", self.harness().word()))
     }
 
     /// The folder the harness keeps the sessions it starts without a folder of yours in (an
@@ -1601,7 +1398,20 @@ mod tests {
         impl Schedules for Stub {}
         impl Starting for Stub {}
         impl Models for Stub {}
-        impl Accounts for Stub {}
+        impl Accounts for Stub {
+            fn signed_in(&self, _home: &Path) -> (bool, Option<String>) {
+                panic!("default local_sign_in must stay free of signed_in / keychain calls");
+            }
+            fn sign_in_command(&self, _account: &AccountCfg) -> String {
+                String::new()
+            }
+            fn installed(&self, _home: &Path, _on_path: &dyn Fn(&str) -> bool) -> bool {
+                false
+            }
+            fn folder_use(&self, _home: &Path) -> FolderUse {
+                FolderUse::default()
+            }
+        }
         impl Limits for Stub {}
         impl Training for Stub {}
         impl Skills for Stub {}
@@ -1619,18 +1429,6 @@ mod tests {
             }
             fn targets(&self, _session: &Session, _opens: &Opens) -> Vec<Target> {
                 Vec::new()
-            }
-            fn signed_in(&self, _home: &Path) -> (bool, Option<String>) {
-                panic!("default local_sign_in must stay free of signed_in / keychain calls");
-            }
-            fn sign_in_command(&self, _account: &AccountCfg) -> String {
-                String::new()
-            }
-            fn installed(&self, _home: &Path, _on_path: &dyn Fn(&str) -> bool) -> bool {
-                false
-            }
-            fn folder_use(&self, _home: &Path) -> FolderUse {
-                FolderUse::default()
             }
             fn reader(&self, _wake: Wake) -> Box<dyn Reader> {
                 unreachable!()

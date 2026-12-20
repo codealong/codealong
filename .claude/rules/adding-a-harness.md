@@ -116,7 +116,7 @@ lists, a subject each). Adding one:
      `place_bundle` (which app a place of its own is, by bundle ID, to bring it forward);
    - `Models`: `models`, `takes_model`, `offers_model`, `efforts`, `effort_for`,
      `default_model`, `default_effort`;
-   - `Accounts` (*on Adapter*): `installed`, `missing_cli`, `cli_unavailable`, `signed_in`,
+   - `Accounts`: `installed`, `missing_cli`, `cli_unavailable`, `signed_in`,
      `sign_in_note`, `local_sign_in`, `verify_sign_in` (signin.rs), `sign_in_command`,
      `remote_sign_in`, `folder_use`, `extra_dirs`, `managed_accounts`, `copies_settings` with
      `copy_settings` (what a new account takes from another's folder), `settings_path`, and
@@ -129,10 +129,10 @@ lists, a subject each). Adding one:
    - `Skills` (skills.rs): `worktree_skills` and `account_skills` (the folders it reads
      them from), `builtin_skills` (the ones its program holds), `skill_mention` (how a prompt runs
      one by name), `skill_uses`, and `skills_dir` (where install.rs puts Codealong's);
-   - `Installing` (*on Adapter*): `installs_plugin` (Codealong goes in as a plugin, not a skill
+   - `Installing`: `installs_plugin` (Codealong goes in as a plugin, not a skill
      copy), `install_prompt_hook`, `install_mcp_server`, and `mcp` (the MCP servers its agents
      have, mcp.rs);
-   - `Search` (*on Adapter*): search (search.rs), `search_files` and `prose` for records that are
+   - `Search`: search (search.rs), `search_files` and `prose` for records that are
      files of lines, `said` for messages kept in a database; and analytics (turns.rs,
      `[experimental] analytics`), `turn_files` and `turn_step` (what came in to each session and
      who from; by default the files search reads, through `prose`), and `said_once` (what was said,
@@ -150,7 +150,7 @@ lists, a subject each). Adding one:
      already, `child_needles` with `children_in` and `link_children` (sessions of its own that
      another session's agent started by running its command, linked to that session as its
      helpers);
-   - `Chrome` (*on Adapter*): `sync_chrome_profile`, `chrome_status`, `setup_chrome`, and
+   - `Chrome`: `sync_chrome_profile`, `chrome_status`, `setup_chrome`, and
      `browser_events` (the browser calls in its records, for chrometabs.rs);
    - `Pictures`, an adapter's to have or not (`pictures`, none where it can't draw), for session
      emblems (emblems.rs): `draws_on` (`DrawsOn`) with `draw`, one picture from its own image

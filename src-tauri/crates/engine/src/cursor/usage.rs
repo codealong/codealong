@@ -2,7 +2,7 @@
 
 use super::*;
 use super::{app_db, auth, Cursor};
-use crate::harness::Adapter as _;
+use crate::harness::Accounts as _;
 use crate::config::AccountCfg;
 use crate::util::file_name;
 
@@ -61,7 +61,7 @@ pub(super) fn stop_privacy(account: &AccountCfg) -> anyhow::Result<()> {
 /// plan's name from `GetPlanInfo` (`planInfo.planName`, `Pro+`). Blocks for a second or so;
 /// call it off the engine thread.
 pub(super) fn read_usage(account: &AccountCfg, now: i64) -> crate::model::Usage {
-    use crate::harness::Adapter as _;
+    use crate::harness::Accounts as _;
     let home = account.home_path();
     read_usage_with(
         account,

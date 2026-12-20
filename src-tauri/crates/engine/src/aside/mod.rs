@@ -249,10 +249,6 @@ fn cli_installed(user_home: &Path) -> bool {
 }
 
 impl crate::harness::Adapter for Aside {
-    fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
-        Some(account.home_path())
-    }
-
     fn peer_capability(&self) -> Option<&'static str> {
         Some(codealong_peer::proto::ASIDE)
     }
@@ -269,10 +265,6 @@ impl crate::harness::Adapter for Aside {
         &SPEC
     }
 
-    fn extra_dirs(&self, user_home: &Path) -> Vec<(PathBuf, Option<String>)> {
-        extra_account_dirs(user_home)
-    }
-
     fn app(&self) -> &'static str {
         "Aside"
     }
@@ -281,47 +273,6 @@ impl crate::harness::Adapter for Aside {
 
     fn is_account(&self) -> bool {
         false
-    }
-
-    fn managed_accounts(&self, cfg: &crate::config::Config, user_home: &Path) -> Vec<AccountCfg> {
-        configured_accounts_in(user_home, &cfg.aside, &cfg.accounts)
-    }
-
-    fn installed(&self, user_home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
-        is_installed_in(user_home, on_path)
-    }
-
-    fn signed_in(&self, dir: &Path) -> (bool, Option<String>) {
-        let Some(id) = db::account_id(dir) else { return (false, None) };
-        let Some(root) = db::aside_root(dir) else { return (false, None) };
-        let Some(acct) = db::read_accounts(&root).into_iter().find(|a| a.id == id) else { return (false, None) };
-        (acct.is_signed_in(), acct.email)
-    }
-
-    fn local_sign_in(&self, account: &AccountCfg) -> Option<crate::signin::Local> {
-        let (ok, email) = self.signed_in(&account.home_path());
-        ok.then_some(email).and_then(crate::signin::local_email)
-    }
-
-    fn sign_in_command(&self, _account: &AccountCfg) -> String {
-        if cli_installed(&home()) { format!("{CLI} login") } else { "open -a Aside".to_string() }
-    }
-
-    fn folder_use(&self, dir: &Path) -> FolderUse {
-        let db_path = dir.join("state.db");
-        let wal_path = dir.join("state.db-wal");
-        let sessions_dir = dir.join("sessions");
-        let mut times: Vec<i64> = [&db_path, &wal_path].iter().filter_map(|p| mtime_ms(p)).collect();
-        if let Ok(entries) = std::fs::read_dir(&sessions_dir) {
-            for e in entries.flatten() {
-                if let Some(t) = mtime_ms(&e.path().join("messages.jsonl")).or_else(|| mtime_ms(&e.path())) {
-                    times.push(t);
-                }
-            }
-        }
-        let has_data = db::has_sessions(dir);
-        let (signed_in, _) = self.signed_in(dir);
-        FolderUse { has_data, last_used: times.into_iter().max(), signed_in }
     }
 
     fn chats(&self) -> Option<(PathBuf, &'static str)> {
@@ -372,27 +323,6 @@ impl crate::harness::Adapter for Aside {
         !is_retained(&session.key)
     }
 
-    fn search_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String, i64)> {
-        let Ok(entries) = std::fs::read_dir(account.home_path().join("sessions")) else { return Vec::new() };
-        let mut out = Vec::new();
-        for e in entries.flatten() {
-            let path = e.path().join("messages.jsonl");
-            let Some(id) = transcript::id_from_path(&path) else { continue };
-            if let Some(at) = mtime_ms(&path).filter(|at| *at >= since) {
-                out.push((path, Session::key_for(Harness::Aside, &account.name, &id), at));
-            }
-        }
-        out
-    }
-
-    fn prose(&self, raw: &[u8]) -> Option<(i64, bool, String)> {
-        transcript::prose(raw)
-    }
-
-    fn session_cwds(&self, dir: &Path, since: i64) -> Vec<String> {
-        db::read_sessions(dir, since, &HashSet::new()).into_iter().map(|r| r.cwd).filter(|c| !c.is_empty()).collect()
-    }
-
     fn reader(&self, _wake: Wake) -> Box<dyn crate::harness::Reader> {
         Box::new(Reader::new())
     }
@@ -416,7 +346,61 @@ impl crate::harness::Renaming for Aside {}
 impl crate::harness::Schedules for Aside {}
 impl crate::harness::Starting for Aside {}
 impl crate::harness::Models for Aside {}
-impl crate::harness::Accounts for Aside {}
+
+impl crate::harness::Accounts for Aside {
+    fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
+        Some(account.home_path())
+    }
+
+    fn extra_dirs(&self, user_home: &Path) -> Vec<(PathBuf, Option<String>)> {
+        extra_account_dirs(user_home)
+    }
+
+    fn managed_accounts(&self, cfg: &crate::config::Config, user_home: &Path) -> Vec<AccountCfg> {
+        configured_accounts_in(user_home, &cfg.aside, &cfg.accounts)
+    }
+
+    fn installed(&self, user_home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
+        is_installed_in(user_home, on_path)
+    }
+
+    fn signed_in(&self, dir: &Path) -> (bool, Option<String>) {
+        let Some(id) = db::account_id(dir) else { return (false, None) };
+        let Some(root) = db::aside_root(dir) else { return (false, None) };
+        let Some(acct) = db::read_accounts(&root).into_iter().find(|a| a.id == id) else { return (false, None) };
+        (acct.is_signed_in(), acct.email)
+    }
+
+    fn local_sign_in(&self, account: &AccountCfg) -> Option<crate::signin::Local> {
+        let (ok, email) = self.signed_in(&account.home_path());
+        ok.then_some(email).and_then(crate::signin::local_email)
+    }
+
+    fn sign_in_command(&self, _account: &AccountCfg) -> String {
+        if cli_installed(&home()) { format!("{CLI} login") } else { "open -a Aside".to_string() }
+    }
+
+    fn folder_use(&self, dir: &Path) -> FolderUse {
+        let db_path = dir.join("state.db");
+        let wal_path = dir.join("state.db-wal");
+        let sessions_dir = dir.join("sessions");
+        let mut times: Vec<i64> = [&db_path, &wal_path].iter().filter_map(|p| mtime_ms(p)).collect();
+        if let Ok(entries) = std::fs::read_dir(&sessions_dir) {
+            for e in entries.flatten() {
+                if let Some(t) = mtime_ms(&e.path().join("messages.jsonl")).or_else(|| mtime_ms(&e.path())) {
+                    times.push(t);
+                }
+            }
+        }
+        let has_data = db::has_sessions(dir);
+        let (signed_in, _) = self.signed_in(dir);
+        FolderUse { has_data, last_used: times.into_iter().max(), signed_in }
+    }
+
+    fn session_cwds(&self, dir: &Path, since: i64) -> Vec<String> {
+        db::read_sessions(dir, since, &HashSet::new()).into_iter().map(|r| r.cwd).filter(|c| !c.is_empty()).collect()
+    }
+}
 
 impl crate::harness::Limits for Aside {
     fn no_limits(&self, _account: &AccountCfg) -> Option<&'static str> {
@@ -427,7 +411,25 @@ impl crate::harness::Limits for Aside {
 impl crate::harness::Training for Aside {}
 impl crate::harness::Skills for Aside {}
 impl crate::harness::Installing for Aside {}
-impl crate::harness::Search for Aside {}
+
+impl crate::harness::Search for Aside {
+    fn search_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String, i64)> {
+        let Ok(entries) = std::fs::read_dir(account.home_path().join("sessions")) else { return Vec::new() };
+        let mut out = Vec::new();
+        for e in entries.flatten() {
+            let path = e.path().join("messages.jsonl");
+            let Some(id) = transcript::id_from_path(&path) else { continue };
+            if let Some(at) = mtime_ms(&path).filter(|at| *at >= since) {
+                out.push((path, Session::key_for(Harness::Aside, &account.name, &id), at));
+            }
+        }
+        out
+    }
+
+    fn prose(&self, raw: &[u8]) -> Option<(i64, bool, String)> {
+        transcript::prose(raw)
+    }
+}
 
 impl crate::harness::Links for Aside {
     /// Aside sessions other agents start by running `aside` (child.rs).

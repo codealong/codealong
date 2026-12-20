@@ -58,7 +58,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::config::AccountCfg;
-use crate::harness::{Applied, Look, NewLines};
+use crate::harness::{Applied, Chrome as _, Look, NewLines};
 use crate::model::{Harness, OriginHow, Session, SessionOrigin};
 use crate::procs;
 use crate::transcript::Item;
@@ -150,75 +150,6 @@ impl crate::harness::Adapter for ClaudeCode {
         &SPEC
     }
 
-    /// The keychain holds its sign-in (only whether it does is asked), and its state file the
-    /// email.
-    fn signed_in(&self, home: &Path) -> (bool, Option<String>) {
-        (usage::claude_signed_in(home), signed_in_as(home))
-    }
-
-    /// `auth login`, which only signs in and then ends, where the bare command would start a
-    /// session that, with a sign-in still kept but turned down (revoked, or past renewing), asks
-    /// for none until a prompt fails and you type `/login`. It fills in the email the account last
-    /// signed in with where its state file still has it (`--email`, 2.1.327's help). Its
-    /// background service names it too: "headless daemon cannot complete OAuth —
-    /// run `claude auth login` to refresh" (`daemon.log`). The account's command, a script that
-    /// sets its folder (`CLAUDE_CONFIG_DIR`), takes it through to Claude Code as it takes a
-    /// session's arguments.
-    fn sign_in_command(&self, account: &AccountCfg) -> String {
-        // Not `signed_in`, which asks the keychain too, a wait of seconds when it's locked.
-        let email = signed_in_as(&account.home_path()).map(|e| format!(" --email {}", crate::util::sh_quote(&e))).unwrap_or_default();
-        format!("{} auth login{email}", account.command())
-    }
-
-    /// `auth login`, as `sign_in_command` types it, with `BROWSER=true`, which opens nothing here
-    /// (Claude Code's own background service sets it the same): it prints the page instead, whose
-    /// sign-in ends on a page of Anthropic's that shows a code to paste back at its "Paste code
-    /// here if prompted" rather than on this machine (`localhost`), so a browser anywhere can sign
-    /// it in. It prints "Login successful." and ends 0 once signed in, and "Couldn't log in: …"
-    /// and 1 for a code turned down (2.1.335).
-    fn remote_sign_in(&self) -> Option<crate::signinrun::Remote> {
-        Some(crate::signinrun::Remote { command: |a| crate::harness::Adapter::sign_in_command(&ClaudeCode, a), env: &[("BROWSER", "true")], read: remote_link })
-    }
-
-    fn installed(&self, home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
-        on_path("claude") || crate::detect::is_executable(&home.join(".local/bin/claude")) || crate::detect::is_executable(&home.join(".claude/local/claude"))
-    }
-
-    /// The Claude app runs Claude Code of its own, and Codealong's own sessions claude-agent-acp,
-    /// so only the terminal and the background need `claude`. Another home than yours (a test's)
-    /// isn't looked into: the PATH is this Mac's.
-    fn missing_cli(&self, account: &crate::config::AccountCfg, home: &Path) -> Option<&'static str> {
-        crate::harness::missing_program(account.command(), "claude", home, || home != crate::util::home() || self.installed(home, &crate::detect::on_user_path))
-    }
-
-    fn folder_use(&self, dir: &Path) -> crate::harness::FolderUse {
-        let projects = dir.join("projects");
-        let mut paths = vec![dir.join("history.jsonl"), dir.join("sessions")];
-        paths.extend(std::fs::read_dir(&projects).into_iter().flatten().flatten().map(|e| e.path()));
-        crate::harness::FolderUse {
-            has_data: projects.is_dir() || dir.join("history.jsonl").is_file(),
-            last_used: paths.iter().filter_map(|p| mtime_ms(p)).max(),
-            // Claude Code keeps sign-ins in the keychain on a Mac, and in the folder elsewhere.
-            signed_in: dir.join(".credentials.json").is_file(),
-        }
-    }
-
-    fn copies_settings(&self) -> bool {
-        true
-    }
-
-    /// claude/seed.rs: settings.json, CLAUDE.md, its skills, commands, agents and the like, and
-    /// the MCP servers added for every folder.
-    fn copy_settings(&self, from: &crate::config::AccountCfg, to: &crate::config::AccountCfg) -> anyhow::Result<()> {
-        seed::copy(&from.home_path(), &to.home_path())
-    }
-
-    /// Codealong's plugin (`claude plugin`): its skill, its `bin/codealong` on the Bash tool's
-    /// PATH, and the hooks that hand a session its todo.
-    fn installs_plugin(&self) -> bool {
-        true
-    }
-
     fn acp(&self) -> Option<&dyn crate::harness::Acp> {
         Some(self)
     }
@@ -231,10 +162,6 @@ impl crate::harness::Adapter for ClaudeCode {
         } else {
             vec![Place::Codealong, Place::Terminal, Place::Background]
         })
-    }
-
-    fn session_cwds(&self, home: &Path, since: i64) -> Vec<String> {
-        crate::util::parallel_map(transcript_files(home, since, &HashSet::new()), |(p, _)| transcript_cwd(&p))
     }
 
     /// Its transcript, looked up by id under every project folder: for a job that has written
@@ -572,32 +499,6 @@ impl crate::harness::Adapter for ClaudeCode {
         (action == "claude-app").then_some(app::BUNDLE_ID)
     }
 
-    fn search_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String, i64)> {
-        let files = transcript_files(&account.home_path(), since, &HashSet::new());
-        files
-            .into_iter()
-            .map(|(p, m)| {
-                let key = Session::key_for(Harness::Claude, &account.name, file_name(&p).trim_end_matches(".jsonl"));
-                (p, key, m)
-            })
-            .collect()
-    }
-
-    fn turn_step(&self, line: &[u8], state: &mut crate::turns::State) -> Option<crate::turns::Came> {
-        turns::turn_step(line, state)
-    }
-
-    /// What you typed, and what the agent replied.
-    fn prose(&self, line: &[u8]) -> Option<(i64, bool, String)> {
-        let has = |needle: &[u8]| memchr::memmem::find(line, needle).is_some();
-        if !has(br#""type":"user""#) && !has(br#""type":"assistant""#) {
-            return None;
-        }
-        let v: Value = serde_json::from_slice(line).ok()?;
-        let at = v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0);
-        typed_text(&v).map(|t| (at, true, t)).or_else(|| reply_text(&v).map(|t| (at, false, t)))
-    }
-
     /// Typed text goes through the same path as a prompt argument: `@"<path>"` attaches a file.
     fn typed_attachments(&self) -> crate::attachments::Style {
         crate::attachments::Style::Mention
@@ -688,10 +589,6 @@ impl crate::harness::Adapter for ClaudeCode {
 
     // ---- Starting a session ----
 
-    fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
-        Some(account.home_path().join("settings.json"))
-    }
-
     /// `-w/--worktree` makes one and chooses its folder, branch and base itself (or a repo's
     /// WorktreeCreate hook does).
     fn makes_worktrees(&self) -> bool {
@@ -750,51 +647,6 @@ impl crate::harness::Adapter for ClaudeCode {
         if let Err(e) = self.sync_chrome_profile(account) {
             eprintln!("Couldn't pair Chrome profile for {}: {e:#}", account.name);
         }
-    }
-
-    fn sync_chrome_profile(&self, account: &AccountCfg) -> anyhow::Result<bool> {
-        let Some(wanted) = account.chrome_profile.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
-            return Ok(false);
-        };
-        let Ok(profile) = crate::chrome::resolve(wanted) else { return Ok(false) };
-        if profile.browser != crate::chrome::Browser::Chrome {
-            return Ok(false);
-        }
-        sync_chrome_profile_in(&account.home_path(), &profile, &crate::chrome::data_dir())
-    }
-
-    fn chrome_status(&self, account: &AccountCfg, home: &Path, env: &crate::chrome::Env) -> Option<crate::model::ChromeStatus> {
-        let acct_home = crate::util::expand_in(&account.home, home);
-        Some(claude_chrome_status(account.chrome_profile.as_deref(), &acct_home, env))
-    }
-
-    fn setup_chrome(&self, account: &AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<(String, bool)> {
-        setup_claude_chrome(account, kind)
-    }
-
-    fn browser_events(&self, line: &str, _scope: &str) -> Vec<crate::chrometabs::Event> {
-        let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
-        let Some(parts) = v.pointer("/message/content").and_then(Value::as_array) else { return Vec::new() };
-        let at = v.get("timestamp").and_then(Value::as_str).and_then(crate::util::parse_rfc3339_ms).unwrap_or(0);
-        let mut out = Vec::new();
-        for p in parts {
-            match p.get("type").and_then(Value::as_str) {
-                Some("tool_use") => {
-                    let Some(tool) = p.get("name").and_then(Value::as_str) else { continue };
-                    let id = p.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-                    let args = p.get("input").cloned().unwrap_or(Value::Null);
-                    out.push(crate::chrometabs::Event::Call { id, server: None, tool: tool.to_string(), args });
-                }
-                Some("tool_result") => {
-                    let Some(id) = p.get("tool_use_id").and_then(Value::as_str) else { continue };
-                    let text = p.get("content").and_then(crate::chrometabs::text_from_content).unwrap_or_default();
-                    let is_error = p.get("is_error").and_then(Value::as_bool) == Some(true);
-                    out.push(crate::chrometabs::Event::Result { id: id.to_string(), text, is_error, succeeded: !is_error, at });
-                }
-                _ => {}
-            }
-        }
-        out
     }
 
     /// Claude Code takes `session_id` as its own (`--session-id`), so the board knows the
@@ -860,21 +712,6 @@ impl crate::harness::Adapter for ClaudeCode {
         crate::launch::open_url(link)?;
         let message = if ask.prompt.trim().is_empty() { format!("A new Claude app session is open in {lane}.") } else { "Your prompt is waiting in a new Claude app session. Send it from there.".to_string() };
         Ok(crate::start::Started { key: None, message: Some(message) })
-    }
-
-    /// The state file's `oauthAccount`.
-    fn local_sign_in(&self, account: &AccountCfg) -> Option<crate::signin::Local> {
-        signin::local(account)
-    }
-
-    /// Anthropic's profile of the sign-in.
-    fn verify_sign_in(&self, account: &AccountCfg) -> Result<crate::signin::Said, crate::signin::NotSaid> {
-        signin::verify(account)
-    }
-
-    /// Its claude.ai connectors, its own servers and its plugins'.
-    fn mcp(&self, account: &AccountCfg) -> crate::mcp::Mcp {
-        mcp::read(account)
     }
 
     fn reader(&self, _wake: crate::harness::Wake) -> Box<dyn crate::harness::Reader> {
@@ -949,9 +786,129 @@ impl crate::harness::Models for ClaudeCode {
     }
 }
 
-impl crate::harness::Accounts for ClaudeCode {}
-impl crate::harness::Installing for ClaudeCode {}
-impl crate::harness::Search for ClaudeCode {}
+impl crate::harness::Accounts for ClaudeCode {
+    /// The keychain holds its sign-in (only whether it does is asked), and its state file the
+    /// email.
+    fn signed_in(&self, home: &Path) -> (bool, Option<String>) {
+        (usage::claude_signed_in(home), signed_in_as(home))
+    }
+
+    /// `auth login`, which only signs in and then ends, where the bare command would start a
+    /// session that, with a sign-in still kept but turned down (revoked, or past renewing), asks
+    /// for none until a prompt fails and you type `/login`. It fills in the email the account last
+    /// signed in with where its state file still has it (`--email`, 2.1.327's help). Its
+    /// background service names it too: "headless daemon cannot complete OAuth —
+    /// run `claude auth login` to refresh" (`daemon.log`). The account's command, a script that
+    /// sets its folder (`CLAUDE_CONFIG_DIR`), takes it through to Claude Code as it takes a
+    /// session's arguments.
+    fn sign_in_command(&self, account: &AccountCfg) -> String {
+        // Not `signed_in`, which asks the keychain too, a wait of seconds when it's locked.
+        let email = signed_in_as(&account.home_path()).map(|e| format!(" --email {}", crate::util::sh_quote(&e))).unwrap_or_default();
+        format!("{} auth login{email}", account.command())
+    }
+
+    /// `auth login`, as `sign_in_command` types it, with `BROWSER=true`, which opens nothing here
+    /// (Claude Code's own background service sets it the same): it prints the page instead, whose
+    /// sign-in ends on a page of Anthropic's that shows a code to paste back at its "Paste code
+    /// here if prompted" rather than on this machine (`localhost`), so a browser anywhere can sign
+    /// it in. It prints "Login successful." and ends 0 once signed in, and "Couldn't log in: …"
+    /// and 1 for a code turned down (2.1.335).
+    fn remote_sign_in(&self) -> Option<crate::signinrun::Remote> {
+        Some(crate::signinrun::Remote { command: |a| crate::harness::Accounts::sign_in_command(&ClaudeCode, a), env: &[("BROWSER", "true")], read: remote_link })
+    }
+
+    fn installed(&self, home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
+        on_path("claude") || crate::detect::is_executable(&home.join(".local/bin/claude")) || crate::detect::is_executable(&home.join(".claude/local/claude"))
+    }
+
+    /// The Claude app runs Claude Code of its own, and Codealong's own sessions claude-agent-acp,
+    /// so only the terminal and the background need `claude`. Another home than yours (a test's)
+    /// isn't looked into: the PATH is this Mac's.
+    fn missing_cli(&self, account: &crate::config::AccountCfg, home: &Path) -> Option<&'static str> {
+        crate::harness::missing_program(account.command(), "claude", home, || home != crate::util::home() || self.installed(home, &crate::detect::on_user_path))
+    }
+
+    fn folder_use(&self, dir: &Path) -> crate::harness::FolderUse {
+        let projects = dir.join("projects");
+        let mut paths = vec![dir.join("history.jsonl"), dir.join("sessions")];
+        paths.extend(std::fs::read_dir(&projects).into_iter().flatten().flatten().map(|e| e.path()));
+        crate::harness::FolderUse {
+            has_data: projects.is_dir() || dir.join("history.jsonl").is_file(),
+            last_used: paths.iter().filter_map(|p| mtime_ms(p)).max(),
+            // Claude Code keeps sign-ins in the keychain on a Mac, and in the folder elsewhere.
+            signed_in: dir.join(".credentials.json").is_file(),
+        }
+    }
+
+    fn copies_settings(&self) -> bool {
+        true
+    }
+
+    /// claude/seed.rs: settings.json, CLAUDE.md, its skills, commands, agents and the like, and
+    /// the MCP servers added for every folder.
+    fn copy_settings(&self, from: &crate::config::AccountCfg, to: &crate::config::AccountCfg) -> anyhow::Result<()> {
+        seed::copy(&from.home_path(), &to.home_path())
+    }
+
+    fn session_cwds(&self, home: &Path, since: i64) -> Vec<String> {
+        crate::util::parallel_map(transcript_files(home, since, &HashSet::new()), |(p, _)| transcript_cwd(&p))
+    }
+
+    fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
+        Some(account.home_path().join("settings.json"))
+    }
+
+    /// The state file's `oauthAccount`.
+    fn local_sign_in(&self, account: &AccountCfg) -> Option<crate::signin::Local> {
+        signin::local(account)
+    }
+
+    /// Anthropic's profile of the sign-in.
+    fn verify_sign_in(&self, account: &AccountCfg) -> Result<crate::signin::Said, crate::signin::NotSaid> {
+        signin::verify(account)
+    }
+}
+
+impl crate::harness::Installing for ClaudeCode {
+    /// Codealong's plugin (`claude plugin`): its skill, its `bin/codealong` on the Bash tool's
+    /// PATH, and the hooks that hand a session its todo.
+    fn installs_plugin(&self) -> bool {
+        true
+    }
+
+    /// Its claude.ai connectors, its own servers and its plugins'.
+    fn mcp(&self, account: &AccountCfg) -> crate::mcp::Mcp {
+        mcp::read(account)
+    }
+}
+
+impl crate::harness::Search for ClaudeCode {
+    fn search_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String, i64)> {
+        let files = transcript_files(&account.home_path(), since, &HashSet::new());
+        files
+            .into_iter()
+            .map(|(p, m)| {
+                let key = Session::key_for(Harness::Claude, &account.name, file_name(&p).trim_end_matches(".jsonl"));
+                (p, key, m)
+            })
+            .collect()
+    }
+
+    fn turn_step(&self, line: &[u8], state: &mut crate::turns::State) -> Option<crate::turns::Came> {
+        turns::turn_step(line, state)
+    }
+
+    /// What you typed, and what the agent replied.
+    fn prose(&self, line: &[u8]) -> Option<(i64, bool, String)> {
+        let has = |needle: &[u8]| memchr::memmem::find(line, needle).is_some();
+        if !has(br#""type":"user""#) && !has(br#""type":"assistant""#) {
+            return None;
+        }
+        let v: Value = serde_json::from_slice(line).ok()?;
+        let at = v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0);
+        typed_text(&v).map(|t| (at, true, t)).or_else(|| reply_text(&v).map(|t| (at, false, t)))
+    }
+}
 
 impl crate::harness::Ledger for ClaudeCode {
     fn records_tokens(&self) -> bool {
@@ -977,7 +934,53 @@ impl crate::harness::Ledger for ClaudeCode {
 }
 
 impl crate::harness::Links for ClaudeCode {}
-impl crate::harness::Chrome for ClaudeCode {}
+
+impl crate::harness::Chrome for ClaudeCode {
+    fn sync_chrome_profile(&self, account: &AccountCfg) -> anyhow::Result<bool> {
+        let Some(wanted) = account.chrome_profile.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(false);
+        };
+        let Ok(profile) = crate::chrome::resolve(wanted) else { return Ok(false) };
+        if profile.browser != crate::chrome::Browser::Chrome {
+            return Ok(false);
+        }
+        sync_chrome_profile_in(&account.home_path(), &profile, &crate::chrome::data_dir())
+    }
+
+    fn chrome_status(&self, account: &AccountCfg, home: &Path, env: &crate::chrome::Env) -> Option<crate::model::ChromeStatus> {
+        let acct_home = crate::util::expand_in(&account.home, home);
+        Some(claude_chrome_status(account.chrome_profile.as_deref(), &acct_home, env))
+    }
+
+    fn setup_chrome(&self, account: &AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<(String, bool)> {
+        setup_claude_chrome(account, kind)
+    }
+
+    fn browser_events(&self, line: &str, _scope: &str) -> Vec<crate::chrometabs::Event> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
+        let Some(parts) = v.pointer("/message/content").and_then(Value::as_array) else { return Vec::new() };
+        let at = v.get("timestamp").and_then(Value::as_str).and_then(crate::util::parse_rfc3339_ms).unwrap_or(0);
+        let mut out = Vec::new();
+        for p in parts {
+            match p.get("type").and_then(Value::as_str) {
+                Some("tool_use") => {
+                    let Some(tool) = p.get("name").and_then(Value::as_str) else { continue };
+                    let id = p.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                    let args = p.get("input").cloned().unwrap_or(Value::Null);
+                    out.push(crate::chrometabs::Event::Call { id, server: None, tool: tool.to_string(), args });
+                }
+                Some("tool_result") => {
+                    let Some(id) = p.get("tool_use_id").and_then(Value::as_str) else { continue };
+                    let text = p.get("content").and_then(crate::chrometabs::text_from_content).unwrap_or_default();
+                    let is_error = p.get("is_error").and_then(Value::as_bool) == Some(true);
+                    out.push(crate::chrometabs::Event::Result { id: id.to_string(), text, is_error, succeeded: !is_error, at });
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+}
 
 /// claude-agent-acp (`.claude/rules/acp.md`).
 impl crate::harness::Acp for ClaudeCode {
@@ -1414,7 +1417,7 @@ mod tests {
         let link = remote_link(&printed).expect("the page is out");
         assert_eq!((link.url.as_str(), link.code, link.paste), ("https://claude.ai/oauth/authorize?code=true&client_id=c", None, true));
         assert_eq!(remote_link("Opening browser to sign in…\nhttps://claude.ai/settings"), None, "only the sign-in page");
-        let remote = crate::harness::Adapter::remote_sign_in(&ClaudeCode).expect("Claude Code signs in from elsewhere");
+        let remote = crate::harness::Accounts::remote_sign_in(&ClaudeCode).expect("Claude Code signs in from elsewhere");
         assert_eq!(remote.env, &[("BROWSER", "true")], "it opens no browser here");
     }
 
@@ -2025,7 +2028,7 @@ mod tests {
 
     #[test]
     fn signing_in_runs_auth_login_with_the_email_it_last_signed_in_with() {
-        use crate::harness::Adapter as _;
+        use crate::harness::Accounts as _;
         let home = crate::fixtures::scratch("sign-in");
         let account = AccountCfg { name: "claude2".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: Some("claude2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         assert_eq!(ClaudeCode.sign_in_command(&account), "claude2 auth login");
