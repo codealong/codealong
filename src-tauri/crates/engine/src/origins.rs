@@ -2583,6 +2583,7 @@ mod tests {
             to: "claude:one:x".into(),
             title: "X".into(),
             by: crate::outbox::By::Agent,
+            bounce: None,
             from: Some("claude:one:helper".into()),
             text: "hi".into(),
             now: false,

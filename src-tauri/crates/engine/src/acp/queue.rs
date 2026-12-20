@@ -2812,6 +2812,7 @@ done
             to: key.into(),
             title: "Hosted".into(),
             by: crate::outbox::By::Agent,
+            bounce: None,
             from: Some("claude:other:sender".into()),
             text: "agent update".into(),
             now: false,

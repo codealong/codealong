@@ -1110,13 +1110,19 @@ fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Con
             return wake(engine, board, cfg, session, woken, &msg);
         }
     }
+    // Codealong's own messages never wake a stopped session (`codealong_routes` drops Resume and
+    // clipboard-only routes), so check reachability before `ensure_not_waiting`: otherwise a
+    // stopped or clipboard-only session with an overlaid prompt card (such as a boundary-group ask
+    // on a stale board snapshot right after it was answered) returns `WaitsOnItsUser`, tricking the
+    // outbox into holding an unreachable message that can only fail every retry.
+    if *sender == Sender::Codealong {
+        routes = codealong_routes(session, routes)?;
+    }
     if !has_past {
         ensure_not_waiting(session, sender)?;
     }
     if msg.from_agent() {
         routes = agent_routes(session, routes)?;
-    } else if *sender == Sender::Codealong {
-        routes = codealong_routes(session, routes)?;
     } else if for_its_shell {
         routes = shell_routes(adapter, routes);
         if routes.is_empty() {
@@ -2916,5 +2922,41 @@ mod tests {
         assert!(cross_msg.text.starts_with("[Codealong · message from another session, not your user"), "archived source attribution names no harness or account: {}", cross_msg.text);
         assert!(!cross_msg.text.contains("Codex on personal"), "must not mix destination harness/account into the original's attribution: {}", cross_msg.text);
         assert_eq!(sender_key_of(&cross_msg.text), Some(codex_copy.key.as_str()));
+    }
+
+    #[test]
+    fn codealong_send_to_unreachable_waiting_session_does_not_return_waits_on_its_user() {
+        let cfg = Config {
+            accounts: vec![
+                crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "/nonexistent/claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None },
+                crate::config::AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "/nonexistent/agy".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None },
+            ],
+            ..Config::default()
+        };
+        let stopped = Session {
+            title: "Ops watcher".into(),
+            excerpt: Some("Send to “Build worker” · leaves authorized".into()),
+            ..session(Harness::Claude, Surface::Cli, Status::Needs, false, None)
+        };
+        let err = deliver(None, &board_with(stopped.clone()), &cfg, &stopped.key, "Your user let your message out: it was sent.", &Sender::Codealong, false).unwrap_err();
+        assert!(!err.is::<WaitsOnItsUser>(), "stopped session must not return WaitsOnItsUser: {err:#}");
+        assert!(err.to_string().contains("isn't running anywhere Codealong can send to"), "{err:#}");
+
+        let clipboard = Session {
+            title: "Desktop app".into(),
+            ..session(Harness::Antigravity, Surface::App, Status::Needs, true, None)
+        };
+        let err = deliver(None, &board_with(clipboard.clone()), &cfg, &clipboard.key, "Notice.", &Sender::Codealong, false).unwrap_err();
+        assert!(!err.is::<WaitsOnItsUser>(), "clipboard-only session must not return WaitsOnItsUser: {err:#}");
+        assert!(err.to_string().contains("isn't running anywhere Codealong can send to"), "{err:#}");
+
+        // A live reachable session waiting on its user still returns `WaitsOnItsUser` so the
+        // outbox holds the Codealong notice until the prompt clears.
+        let live_waiting = Session {
+            title: "Live watcher".into(),
+            ..session(Harness::Claude, Surface::Cli, Status::Needs, true, Some(42))
+        };
+        let err = deliver(None, &board_with(live_waiting.clone()), &cfg, &live_waiting.key, "Your user let your message out: it was sent.", &Sender::Codealong, false).unwrap_err();
+        assert!(err.is::<WaitsOnItsUser>(), "live waiting session should still return WaitsOnItsUser: {err:#}");
     }
 }
