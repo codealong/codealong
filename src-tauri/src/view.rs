@@ -119,7 +119,7 @@ struct Event<'a> {
 /// which the `codealong` command brings it forward by; `since` when it opened.
 pub fn info(bundle: Option<String>, since: i64) -> views::Info {
     let exe = serve::this_binary().map(|p| p.to_string_lossy().into_owned());
-    views::Info { pid: std::process::id(), version: env!("CARGO_PKG_VERSION").to_string(), engine: serve::ENGINE.to_string(), bundle, since, exe, board_push: true }
+    views::Info { pid: std::process::id(), version: env!("CARGO_PKG_VERSION").to_string(), engine: serve::ENGINE.to_string(), bundle, since, exe, board_push: true, window: false }
 }
 
 /// The last app opened wins, as it always has: one connected to the server is asked to quit, and

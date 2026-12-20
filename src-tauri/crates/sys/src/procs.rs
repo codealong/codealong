@@ -1345,6 +1345,15 @@ pub mod stand_in {
 
 #[cfg(test)]
 mod tests {
+    /// What the OS says a process runs is the same file `this_binary` names for it, which is how
+    /// the server knows a view is this build's app (views.rs `seen_as_app`).
+    #[test]
+    fn the_os_says_a_process_runs_the_file_it_names_for_itself() {
+        assert_eq!(crate::os::procs::exe_of(std::process::id()), super::this_binary());
+        assert!(super::this_binary().is_some());
+        assert_eq!(crate::os::procs::exe_of(u32::MAX - 1), None, "no such process");
+    }
+
     #[test]
     fn reads_what_ps_lists_as_processes() {
         use super::{ps_lines, PsLine};

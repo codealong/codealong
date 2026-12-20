@@ -392,6 +392,22 @@ fn unicode_string(p: &Process, at: usize) -> Option<String> {
     let wide: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_ne_bytes([c[0], c[1]])).collect();
     Some(String::from_utf16_lossy(&wide))
 }
+/// The file a process runs (`QueryFullProcessImageNameW`), canonical as `this_binary` is: what it
+/// runs whatever it says of itself. None once it's gone, or where Windows won't say.
+pub fn exe_of(pid: u32) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Threading::{QueryFullProcessImageNameW, PROCESS_NAME_WIN32};
+    let p = Process::open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
+    let mut wide = vec![0u16; 32_768];
+    let mut len = wide.len() as u32;
+    // SAFETY: the handle is open; the call writes at most `len` characters and sets `len` to them.
+    let ok = unsafe { QueryFullProcessImageNameW(p.0, PROCESS_NAME_WIN32, wide.as_mut_ptr(), &mut len) } != 0;
+    if !ok || len == 0 {
+        return None;
+    }
+    dunce::canonicalize(std::ffi::OsString::from_wide(&wide[..len as usize])).ok()
+}
+
 
 pub fn cwd_of(pid: u32) -> Option<PathBuf> {
     let (p, params) = parameters(pid)?;

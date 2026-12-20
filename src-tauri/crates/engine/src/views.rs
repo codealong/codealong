@@ -42,6 +42,24 @@ pub struct Info {
     /// of a full `board` snapshot on every publish.
     #[serde(default)]
     pub board_push: bool,
+    /// Whether the server saw for itself that it's this build's app (`seen_as_app`), which makes
+    /// it one of Codealong's own windows (calls.rs `app_only`). Never taken from what it sends.
+    #[serde(skip)]
+    pub window: bool,
+}
+
+/// Whether the process at the other end of a view's connection (`peer`, as the OS says) is the
+/// one the view names and runs this build's app: the file the OS says it runs, compared as
+/// `serve::same_build` compares what an app says of itself. What it sends can't make it so, and
+/// where the OS says neither, it isn't. It doesn't stop a process that gets Codealong's own
+/// binary to speak for it.
+pub fn seen_as_app(peer: Option<u32>, view: &Info) -> bool {
+    seen_with(peer, view, crate::os::procs::exe_of)
+}
+
+fn seen_with(peer: Option<u32>, view: &Info, exe_of: impl Fn(u32) -> Option<std::path::PathBuf>) -> bool {
+    let Some(pid) = peer.filter(|&p| p == view.pid) else { return false };
+    exe_of(pid).is_some_and(|exe| crate::serve::same_build(Some(&view.engine), exe.to_str()))
 }
 
 /// Whether a view is of another build than this server's: another app replaced its server with
@@ -294,7 +312,10 @@ fn serve_inner(
         }
         let id = v.next;
         v.next += 1;
-        eprintln!("A view connected: pid {}, {} ({})", info.pid, info.version, info.engine);
+        // Whether it's taken for one of Codealong's own windows, which a refusal of an Allow or a
+        // merge in the app would come down to.
+        let seen = if info.window { "one of this build's windows" } else { "not seen as this build's app" };
+        eprintln!("A view connected: pid {}, {} ({}), {seen}", info.pid, info.version, info.engine);
         v.views.push(View { id, info, tx, board: board.clone() });
         (id, first_snapshot, first_devices)
     };
@@ -496,6 +517,28 @@ mod tests {
             v.latest_devices = None;
         }
         guard
+    }
+
+    /// A view is one of Codealong's own windows only where the server sees it is: the process at
+    /// the other end is the one it names, and the OS says it runs this build's binary. A view that
+    /// names another process, runs another binary or another build, or whose process the OS can't
+    /// say, isn't, whatever it sends.
+    #[test]
+    fn a_view_is_codealongs_own_window_only_as_the_server_sees_it() {
+        let me = std::process::id();
+        let app = Info { pid: me, engine: crate::serve::ENGINE.into(), ..Default::default() };
+        let this = |_: u32| crate::serve::this_binary();
+        assert!(seen_with(Some(me), &app, this), "this build's app");
+        assert!(seen_as_app(Some(me), &app), "as the OS says this process runs");
+        assert!(!seen_with(Some(me + 1), &app, this), "a view that names another process");
+        assert!(!seen_with(None, &app, this), "a connection whose process the OS can't say");
+        assert!(!seen_with(Some(me), &app, |_| Some(std::path::PathBuf::from("/usr/bin/nc"))), "another binary");
+        assert!(!seen_with(Some(me), &app, |_| None), "a process the OS can't say what it runs");
+        let other_build = Info { engine: "0000000000000000".into(), ..app.clone() };
+        assert!(!seen_with(Some(me), &other_build, this), "another build of the app");
+        // Nothing it sends makes it one.
+        let claimed: Info = serde_json::from_value(json!({ "pid": me, "engine": crate::serve::ENGINE, "window": true })).unwrap();
+        assert!(!claimed.window);
     }
 
     /// A view connected, once the server holds it: another of the same app's may be held already.

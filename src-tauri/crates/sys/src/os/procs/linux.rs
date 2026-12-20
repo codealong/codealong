@@ -472,6 +472,12 @@ pub fn open_files(pid: u32) -> Option<Vec<PathBuf>> {
     let fds = std::fs::read_dir(format!("/proc/{pid}/fd")).ok()?;
     Some(fds.flatten().filter_map(|fd| std::fs::read_link(fd.path()).ok()).filter(|p| p.is_absolute()).collect())
 }
+/// The file a process runs, from `/proc/<pid>/exe`, canonical as `this_binary` is: what it runs
+/// whatever it says of itself. None once it's gone, or once its file was replaced (` (deleted)`).
+pub fn exe_of(pid: u32) -> Option<PathBuf> {
+    dunce::canonicalize(std::fs::read_link(format!("/proc/{pid}/exe")).ok()?).ok()
+}
+
 
 pub fn cwd_of(pid: u32) -> Option<PathBuf> {
     std::fs::read_link(format!("/proc/{pid}/cwd")).ok().filter(|p| !p.as_os_str().is_empty())
