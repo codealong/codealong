@@ -4377,7 +4377,9 @@ members = [{ account = "claude-work" }]
     to reply, and its sender is told it went (or that it goes once the session it's for has
     answered a prompt it waits on). One that can't be sent, to a session Codealong can't reach,
     stays held, and you're told why. Deny drops it. It's held whatever its sender
-    does meanwhile, and only its words go, not a way to read the rest.
+    does meanwhile, and only its words go, not a way to read the rest. One for a session archived
+    before you answer (a helper its parent marked done, say) goes, since Codealong sends an
+    archived session nothing, and its sender is told it wasn't sent.
 - **Decision models.** `decisions` names the one decision model that may read the group's
   sessions (see *Decision models*): one of the `[[decisions.models]]`, or `"none"`, which keeps
   them out of every model's reads of each turn and out of what the quick panel shows a model of

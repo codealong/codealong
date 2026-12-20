@@ -20,7 +20,10 @@
 //! Codealong's name, saying whose it is and that you let it out, and once it's gone (or waits in
 //! the outbox for the turn of the session it's for) its sender is told; one that couldn't go stays
 //! held, and you're told why. Deny drops it, and its sender is told that. It's held whatever its
-//! session does meanwhile.
+//! session does meanwhile, but not once the session it's for is archived, as a helper is when its
+//! parent marks it done: Codealong sends an archived session nothing (send.rs `waking`), so Send
+//! could only fail. It goes as the next board comes (`on_board`), or as you send it, and its
+//! sender is told.
 //!
 //! Either way the session that asked waits on you once the turn it asked in has ended (`overlay`),
 //! with a card naming the session across the boundary and the group (`Pending::read`,
@@ -164,6 +167,15 @@ impl Store {
         Some(a)
     }
 
+    /// Takes out the messages held for a session `gone` says was archived, which can't be sent
+    /// (`on_board`), for their senders to be told. An ask to read one stays: an archived
+    /// session's conversation is there to read.
+    pub fn unsendable(&mut self, gone: impl Fn(&str) -> bool) -> Vec<Ask> {
+        let (unsent, kept): (Vec<Ask>, Vec<Ask>) = std::mem::take(&mut self.asks).into_iter().partition(|a| a.text.is_some() && gone(&a.key));
+        self.asks = kept;
+        unsent
+    }
+
     /// Drops what no longer stands: asks a day old, whose session was archived, or an ask to read
     /// its session moved on from, and what was allowed a session since archived (`archived` says
     /// which are). Whether it changed.
@@ -196,6 +208,11 @@ impl Ask {
         let crossing = Some(api::Crossing { key: self.key.clone(), title: self.title.clone(), group: self.group.clone() });
         let (read, leaves) = if self.text.is_some() { (None, crossing) } else { (crossing, None) };
         api::Pending { id: self.id.clone(), label: self.label(), input: self.text.clone(), read, leaves, ..api::Pending::default() }
+    }
+
+    /// What the sender of a message held for a session since archived is told (`unsendable`).
+    fn unsent(&self) -> String {
+        format!("Your message to {} ({}) wasn't sent: it was archived before your user let it out of the boundary group {}.", quoted(&self.title), self.key, self.group)
     }
 
     /// The message as the session it's sent to gets it, from Codealong: whose it is, and that you
@@ -334,6 +351,40 @@ pub fn pending_for(board: &Board, key: &str) -> Option<api::Pending> {
     st.first_for(key, s, now_ms()).map(Ask::pending)
 }
 
+/// Whether the session `key` was archived: on `board` still, or put away with the rest
+/// (archived.rs).
+fn archived_in(board: &Board, archived: &crate::archived::ArchivedIndex, key: &str) -> bool {
+    archived.contains(key) || board.session(key).is_some_and(|(_, s)| s.archived)
+}
+
+/// Drops, as each board comes (serve.rs `LetOutAutomation`), the messages held for a session since
+/// archived (`Store::unsendable`), so their cards don't offer you a Send that can only fail, and
+/// tells each sender, where it's still live (wakeask.rs `notify_live_sender`).
+pub fn on_board(engine: &Handle, board: &Board) {
+    if !runs() || board.loading {
+        return;
+    }
+    let unsent = {
+        let mut st = store().lock().unwrap_or_else(|e| e.into_inner());
+        if !st.asks.iter().any(|a| a.text.is_some()) {
+            return;
+        }
+        let archived = engine.archived();
+        let unsent = st.unsendable(|k| archived_in(board, &archived, k));
+        if unsent.is_empty() {
+            return;
+        }
+        if let Err(e) = save(&st) {
+            eprintln!("Couldn't save let-out.json: {e:#}");
+        }
+        unsent
+    };
+    engine.hosted_changed();
+    for a in unsent {
+        crate::wakeask::notify_live_sender(engine, Some(&a.asker), a.unsent());
+    }
+}
+
 /// Lays what `s` asks to let out over it once the turn it asked in has ended
 /// (`board::apply_boundary_ask`).
 pub fn overlay(s: &mut Session) {
@@ -419,9 +470,15 @@ fn answer_with(engine: &Handle, c: &Call, key: &str, id: &str, answer: api::Answ
 
 /// Sends on the message `a` of the session `key` once you've let it out, and only then tells its
 /// sender it went. One that couldn't go is held again, for you to send or deny once more; one that
-/// may have arrived isn't, lest it arrive twice.
+/// may have arrived isn't, lest it arrive twice; nor one for a session since archived, which
+/// Codealong never sends to (a card from before `on_board` dropped it).
 fn relay(engine: &Handle, says: &impl Says, key: &str, a: &Ask, text: &str) -> Result<Value, String> {
     let (q, to, group) = (quoted(&a.title), a.key.as_str(), a.group.as_str());
+    let (board, archived) = engine.snapshot();
+    if archived_in(&board, &archived, to) {
+        says.tell(engine, key, a.unsent());
+        return Err(format!("{q} was archived, so the message wasn't sent, and it isn't held any more."));
+    }
     let (said, went) = match says.relay(engine, to, &a.relayed(text)) {
         Ok(SendOutcome::Sent(_)) => (format!("Sent it to {q}."), "it was sent".to_string()),
         Ok(SendOutcome::Held(held)) => (held.message, format!("it's sent once {q} has answered the prompt it waits on")),
@@ -558,6 +615,23 @@ mod tests {
         let a = st.answer(SECRET, "letout-1", true, 7_000).unwrap();
         assert_eq!(a.text.as_deref(), Some("The review found two issues."));
         assert!(st.grants.is_empty() && !st.lets(READER, SECRET) && !st.lets(SECRET, READER));
+    }
+
+    /// A message held for a session since archived can't be sent, so it's taken out for its
+    /// sender to be told; one for another session stays, and so does an ask to read the archived
+    /// one, whose conversation is still there to read.
+    #[test]
+    fn a_message_for_a_session_since_archived_is_taken_out() {
+        let mut st = Store::default();
+        st.ask(message("1", SECRET, READER, "Use the boiler page.", 1_000));
+        st.ask(message("2", SECRET, "agy:antigravity:r2", "And the fan's.", 1_100));
+        st.ask(ask("3", "agy:antigravity:r3", READER, 1_200));
+        let unsent = st.unsendable(|k| k == READER);
+        assert_eq!(unsent.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["letout-1"]);
+        assert_eq!(st.asks.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["letout-2", "letout-3"]);
+        let told = unsent[0].unsent();
+        assert!(told.starts_with("Your message to “Multi-file skills” (agy:antigravity:r1) wasn't sent: it was archived") && told.ends_with("boundary group authorized."), "{told}");
+        assert!(st.unsendable(|_| false).is_empty());
     }
 
     #[test]
@@ -750,6 +824,25 @@ mod tests {
         assert_eq!(tells.len(), 1, "nothing sent on");
         assert_eq!(tells[0].0, SECRET);
         assert!(tells[0].1.contains("it wasn't sent"), "{}", tells[0].1);
+
+        // Held for a session archived before you answer (a helper its parent marked done), it
+        // can't go: Send on a card from before says so, holding it no more, and the next board
+        // drops the rest unsent, so no card offers a Send that can only fail.
+        let from_secret = crate::send::Sender::Agent(Some(SECRET.into()));
+        for text in ["Use the boiler page.", "And the fan's."] {
+            crate::outbox::send_or_hold_outcome(&engine, OTHER_READER, text, from_secret.clone(), false).unwrap();
+        }
+        let p = pending_for(&engine.board(), SECRET).unwrap();
+        engine.archive(OTHER_READER, true).unwrap();
+        let e = answer(SECRET, &p.id, &From::Phone, true).unwrap_err();
+        assert!(e.contains("was archived") && !e.contains("held for you still"), "{e}");
+        let tells = says.take();
+        assert_eq!(tells.len(), 1, "nothing sent on");
+        assert!(tells[0].0 == SECRET && tells[0].1.contains("wasn't sent: it was archived"), "{tells:?}");
+        assert!(pending_for(&engine.board(), SECRET).is_some_and(|q| q.id != p.id), "the other waits for the next board");
+        on_board(&engine, &engine.board());
+        assert!(pending_for(&engine.board(), SECRET).is_none());
+        assert!(kept().asks.is_empty(), "nor kept for the next server");
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }
 }
