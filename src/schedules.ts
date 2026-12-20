@@ -214,6 +214,17 @@ export interface ScheduleSection {
   rows: ScheduleItem[];
 }
 
+/** The section with a heading that folds which schedule `id` is listed in: One-off, Paused, or Kept
+ *  by their harnesses (`harness`, by its key). None for one that goes on running, under no
+ *  heading, or a finished one, which Finished shows on its own; none for no schedule. Selected, or
+ *  moved into it while it's folded, it opens: the schedule selected never folds away. */
+export function foldingSectionOf(sections: readonly ScheduleSection[], harness: readonly { key: string }[], id: string | null): 'oneOff' | 'paused' | 'harness' | null {
+  if (id == null) return null;
+  if (harness.some((h) => h.key === id)) return 'harness';
+  const at = sections.find((x) => x.rows.some((r) => r.id === id))?.id;
+  return at === 'oneOff' || at === 'paused' ? at : null;
+}
+
 /** What the Schedules view lists, in order: its sections, and grouped by project, repo, worktree
  *  or bot (groups.ts) when the view is, the pinned groups first with the ones that go on running,
  *  and the one-offs, the paused and the finished each grouped among themselves. */

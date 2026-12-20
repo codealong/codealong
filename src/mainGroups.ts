@@ -41,6 +41,7 @@ export interface GroupViewControls {
   onPlace?: (key: string, index: number) => void;
   sectionFolded?: (id: string) => boolean;
   onFoldSection?: (id: string) => void;
+  onOpenSection?: (id: string) => void;
 }
 
 /** Convenience wrapper wiring `GroupPrefs` collapse & reorder into `groupActsOf` for one view. */
@@ -61,6 +62,7 @@ export function viewGroupActs(
     onPlace: placeGroupFor(prefs, by, grouped),
     sectionFolded: (id) => prefs.isCollapsed(view, { fold: sectionFold(id) }),
     onFoldSection: onCollapse && ((id) => onCollapse({ fold: sectionFold(id) })),
+    onOpenSection: (id) => prefs.uncollapse(view, sectionFold(id)),
   });
 }
 
@@ -116,6 +118,7 @@ export function groupActsOf(has: GroupsHas, rows: boolean, controls: GroupViewCo
     onPlace: controls.onPlace,
     sectionFolded: controls.sectionFolded,
     onFoldSection: controls.onFoldSection,
+    onOpenSection: controls.onOpenSection,
     ...(rows && {
       // What's on another device has no card here; a repo or project has none.
       desktop: (g: { lane: Lane | null }) => (g.lane && !g.lane.device ? { ref: 'worktree' as const, key: g.lane.id } : null),

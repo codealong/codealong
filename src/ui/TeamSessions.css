@@ -11,6 +11,7 @@
 .ca-shared-text strong { font: var(--type-label); color: var(--ink-2); }
 
 /* In the bar over the list, at its end, across from the View menu: after New bot where that's
-   there, which goes to the end too (ListBar.css), rather than splitting the room with it. */
-.ca-listbar > .ca-session-people { margin-left: auto; padding: 0; border-bottom: 0; overflow: visible; }
+   there, which goes to the end too (ListBar.css), rather than splitting the room with it. With
+   more teammates than the list is wide, it takes a line of its own and scrolls, as its strip did. */
+.ca-listbar > .ca-session-people { flex: 0 1 auto; min-width: 0; margin-left: auto; padding: 0; border-bottom: 0; }
 .ca-listbar-newbot ~ .ca-session-people { margin-left: var(--space-2); }

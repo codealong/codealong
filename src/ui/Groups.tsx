@@ -41,6 +41,8 @@ export interface GroupActs {
   sectionFolded?: (id: string) => boolean;
   /** Folds or opens a section; omitted while searching, which opens every one. */
   onFoldSection?: (id: string) => void;
+  /** Opens a section, for a row selected in it while it's folded. */
+  onOpenSection?: (id: string) => void;
   /** What a worktree heading pins to the desktop when dragged out of the window. */
   desktop?: (g: AnyGroup) => DesktopPinned | null;
   /** The worktrees picked together, by id (Sessions). */

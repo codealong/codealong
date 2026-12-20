@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_PROJECTS } from './quick';
-import { asksRunsOn, blankSchedule, doesWords, fireCommand, firstSchedule, newScheduleFolder, nextWords, OUTCOME_TONE, OUTCOME_WORD, preferOptions, runClock, runDay, runReason, runsOnce, scheduleBySession, type ScheduleGrouping, scheduleLane, scheduleLanes, scheduleListing, scheduleOf, scheduleProject, scheduleRowLabel, scheduleSections, scheduleSessions, type ScheduleSort, sessionFolder, waitingRunsFor } from './schedules';
+import { asksRunsOn, blankSchedule, doesWords, fireCommand, firstSchedule, foldingSectionOf, newScheduleFolder, nextWords, OUTCOME_TONE, OUTCOME_WORD, preferOptions, runClock, runDay, runReason, runsOnce, scheduleBySession, type ScheduleGrouping, scheduleLane, scheduleLanes, scheduleListing, scheduleOf, scheduleProject, scheduleRowLabel, scheduleSections, scheduleSessions, type ScheduleSort, sessionFolder, waitingRunsFor } from './schedules';
 import * as fx from './testing/fixtures';
 import type { BotItem, DevicesView, Schedule, ScheduleItem } from './types';
 
@@ -364,6 +364,22 @@ describe('schedules', () => {
     expect(newScheduleFolder(lanes, ALL_PROJECTS, { ...atlas }, [])).toBe('/w/atlas');
     expect(newScheduleFolder(lanes, ALL_PROJECTS, null, [])).toBe('');
     expect(newScheduleFolder(lanes, 'Northwind', chats, [])).toBe('/w/app');
+  });
+});
+
+describe('foldingSectionOf', () => {
+  it('names the folding section a schedule is listed in: One-off, Paused or a harness’s, never one without a heading of its own', () => {
+    const sections = [
+      { id: 'active' as const, rows: [item({ id: 's-run' })] },
+      { id: 'oneOff' as const, rows: [item({ id: 's-once' })] },
+      { id: 'paused' as const, rows: [item({ id: 's-off' })] },
+      { id: 'finished' as const, rows: [item({ id: 's-done' })] },
+    ];
+    const harness = [{ key: 'claude:loop' }];
+    expect(['s-once', 's-off', 'claude:loop'].map((id) => foldingSectionOf(sections, harness, id))).toEqual(['oneOff', 'paused', 'harness']);
+    // Running ones have no heading, and Finished shows on its own.
+    expect(['s-run', 's-done', 's-gone'].map((id) => foldingSectionOf(sections, harness, id))).toEqual([null, null, null]);
+    expect(foldingSectionOf(sections, harness, null)).toBeNull();
   });
 });
 
