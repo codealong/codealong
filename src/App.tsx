@@ -441,6 +441,7 @@ export function App() {
     pickProject,
     setView,
     listsTodos: view === 'todo' || view === 'kanban',
+    onTodo: view === 'todo',
     clearFilters,
     setQuery,
     onDesktop,
