@@ -155,6 +155,11 @@
 .ca-listbar-end + .ca-listbar-newbot {
   margin-left: 0;
 }
+/* What adds to the list (New todo, New schedule): at the strip's end, as New bot is, never a line
+   of the list's own. */
+.ca-listbar-add {
+  margin-left: auto;
+}
 
 /* The find takes the rest of the strip, after the view's tools. Its field sits on the strip's
    sunken ground: raised, with a line. */

@@ -2653,7 +2653,8 @@ Ready, Waiting and Done, or, sorted by when they were added (Sort, in View over 
 done under the day each was added, the newest first, with Done still last; your order is kept
 for when they're sorted by status again. Each heading's caret folds its todos, and they stay folded
 across launches until it opens them or a search does; Done and Archived are folded each launch
-until their carets open them. Add one in the box at the top (`n`), reorder by dragging
+until their carets open them. Add one with New todo at the end of the bar over the list (`n`),
+which opens a box at the top of it until you leave it empty or press Escape, reorder by dragging
 or with ⌃⌘↑ ⌃⌘↓,
 mark one done with `x`. A todo under way is In review once its work waits on your verdict: while
 its PR is open and not a draft (approved or with changes asked for too), or merged and the todo
@@ -2737,7 +2738,7 @@ comes or something happens:
 every weekday at 9, every two hours, whenever a deploy goes out, when a PR merges or a todo is
 ready. The Schedules view (⇧⌘L) lists the project's (under All projects, every one on this machine),
 each saying when it runs, what it does and when next, and a mark when it can't run as it is or its
-last run failed; New schedule… at the top of the list makes one, in the worktree selected, else
+last run failed; New schedule at the end of the bar over the list makes one, in the worktree selected, else
 where the quick panel would start. A schedule is in its worktree's project, else in the project
 of the session it sends to, or of the bot it wakes (where that bot starts its sessions); one that
 starts a chat of its own, or wakes a bot in a chat of its own, is in none, and only All projects
@@ -7795,7 +7796,7 @@ bot "…"), and its panel names the bot, a click from its session, and what happ
 or has no session; while the bot's schedules are paused, each of its runs is skipped, its runs saying
 so, and its times that pass aren't run once they're resumed, but Run now still reaches the bot; an
 orchestrator whose bot's schedules are paused is off (All projects' keeps watch over its sessions
-meanwhile), and starting it again resumes them; New schedule… has Wakes a bot beside the other things a schedule does. The quick
+meanwhile), and starting it again resumes them; New schedule's dialog has Wakes a bot beside the other things a schedule does. The quick
 panel finds a bot's session by the bot's name or `bot:<slug>` among the sessions it finds, and its
 suggestions send what you type to a bot when it's for that bot (see *Suggestions in the quick panel*).
 

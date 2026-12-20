@@ -211,7 +211,7 @@
       return until(function () { return !q('.ca-scheddlg'); }, 3000, 'the dialog to close');
     })
     .then(function () {
-      q('.ca-schednew').click();
+      q('.ca-listbar-add').click();
       return until(function () { return q('.ca-scheddlg'); }, 3000, 'the dialog');
     })
     .then(function () {
@@ -258,7 +258,7 @@
       return until(function () { return !q('.ca-scheddlg'); }, 3000, 'the dialog to close');
     })
     .then(function () {
-      q('.ca-schednew').click();
+      q('.ca-listbar-add').click();
       return until(function () { return q('.ca-scheddlg'); }, 3000, 'the dialog again');
     })
     .then(function () {

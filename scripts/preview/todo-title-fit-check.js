@@ -1,4 +1,5 @@
-// Checks that New todo sits flush under the View strip with no gap or second top line, and that a
+// Checks that New todo is in the View strip, opening the box flush under it only while you add one
+// (Escape puts it away empty), and that a
 // todo's title in its panel (TodoPanel.tsx `TitleField`) shows every line it wraps
 // to, as typed and when the field narrows with the words unchanged: the chevron comes in beside it
 // as the first worktree or session is linked, so the field fits itself to its width, not only to
@@ -17,11 +18,18 @@
   until(function () { return row('Cut the board push size'); }, 20000, 'the sample todo with nothing linked')
     .then(function (r) {
       var bar = q('.ca-board > .ca-listbar');
-      var add = q('.ca-todonew');
-      var gap = Math.abs(add.getBoundingClientRect().top - bar.getBoundingClientRect().bottom);
-      check('New todo sits flush under the strip with no gap or second top line', gap <= 1 && getComputedStyle(add).borderTopWidth === '0px', 'gap=' + gap + ', borderTop=' + getComputedStyle(add).borderTopWidth);
-      r.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
-      return until(function () { var f = field(); return f && f.value.indexOf('Cut the board push size') === 0 && f; }, 6000, 'its title');
+      var add = q('.ca-listbar-add', bar);
+      check('New todo is in the strip, with no box in the list until it opens one', !!add && add.textContent === 'New todo' && !q('.ca-todonew'), add ? add.textContent : 'no button');
+      add.click();
+      return until(function () { return q('.ca-todonew'); }, 3000, 'the box').then(function (box) {
+        var gap = Math.abs(box.getBoundingClientRect().top - bar.getBoundingClientRect().bottom);
+        check('opened, the box sits flush under the strip with the caret in it', gap <= 1 && document.activeElement === q('input', box), 'gap=' + gap);
+        q('input', box).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        return until(function () { return !q('.ca-todonew'); }, 3000, 'the empty box put away');
+      }).then(function () {
+        r.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+        return until(function () { var f = field(); return f && f.value.indexOf('Cut the board push size') === 0 && f; }, 6000, 'its title');
+      });
     })
     .then(function (f) {
       f.focus();
