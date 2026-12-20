@@ -448,7 +448,7 @@ impl Screen {
         let size_cell = Rc::new(Cell::new(size));
         let dark = Rc::new(Cell::new(false));
         let noted = Rc::new(RefCell::new(Noted::default()));
-        term.set_scrollback_max_lines(Some(SCROLLBACK_LINES))?.set_terminfo_name(TERM)?;
+        term.set_scrollback_max_lines(Some(SCROLLBACK_LINES))?.set_terminfo_name(TERM.as_bytes())?;
         // A snapshot taken partway through a sequence needs the part already read (`snapshot`).
         term.set_continuation_max_bytes(CONTINUATION_BYTES)?;
         term.resize(size.cols, size.rows, u32::from(size.cell_width), u32::from(size.cell_height))?;
@@ -777,7 +777,7 @@ impl Screen {
     /// Whether a selection is being dragged past the top or bottom, which scrolls the view on
     /// (`autoscroll`) for as long as the button's held there, as in Ghostty.
     pub fn autoscrolling(&self) -> bool {
-        self.selecting && self.dragged_at.is_some() && matches!(self.gesture.autoscroll(&self.term), Ok(Autoscroll::Up | Autoscroll::Down))
+        self.selecting && self.dragged_at.is_some() && matches!(self.gesture.query(&self.term).autoscroll(), Ok(Autoscroll::Up | Autoscroll::Down))
     }
 
     /// Scrolls the view toward where a selection is being dragged past the top or bottom, and
@@ -819,7 +819,7 @@ impl Screen {
     /// screen, nor before something was typed), and this isn't as soon after it as a double-click.
     fn extends(&self, since: Duration) -> bool {
         let soon = self.pressed_at.is_some_and(|at| since.saturating_sub(at) <= CLICK_INTERVAL);
-        !soon && matches!(self.gesture.anchor(&self.term), Ok(Some(_)))
+        !soon && matches!(self.gesture.query(&self.term).anchor(), Ok(Some(_)))
     }
 
     /// Takes the selection being made on to the pointer at `x`, `y`. Past the top or bottom (the

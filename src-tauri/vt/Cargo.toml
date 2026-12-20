@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Codealong's terminal emulator wrapper over libghostty-vt: screen frames, key encoding and query stripping."
 edition = "2021"
 license = "Apache-2.0"
-rust-version = "1.96"
+rust-version = "1.100"
 publish = false
 
 # No doc tests, matching the other workspace crates.
@@ -19,7 +19,8 @@ ts-bindings = ["dep:ts-rs"]
 # its build compiles from Ghostty's source with Zig (docs/development.md says which). Pinned to a
 # revision of the Rust bindings, which have no release on 1.0 yet; a newer one is taken on
 # purpose, with `cargo test -p codealong-vt` and `cargo test -p codealong-terminals` run against it. They need
-# Rust 1.96, hence rust-version.
-libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "675952476a348431c333f1c9013e18cfe5e0c640", features = ["vendored"] }
+# Rust 1.100, though they say 1.96 (error.rs takes an `Infallible` for any type, which only that
+# version lets it), hence rust-version here and in the crates built on this one.
+libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50de3415da4fe3c473f3a10951347a268c87", features = ["vendored"] }
 serde = { workspace = true }
 ts-rs = { workspace = true, optional = true }
