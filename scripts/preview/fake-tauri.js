@@ -1024,6 +1024,8 @@ function calendarSample() {
 function listeningSample(key) {
   var out = {};
   out[key] = { id: 'sample', startedAt: Date.now() - 247e3, role: 'coach', mic: true, playback: true, transcript: '/Users/me/Library/Application Support/Codealong/listenings/sample/transcript.md', notes: '/Users/me/Library/Application Support/Codealong/listenings/sample/notes.md', cue: 'Ask what “by Q3” means for them: a signed order, or live?\nThey haven’t named a budget owner yet.', cueAt: Date.now() - 4e3 };
+  // Heard with another Mac's ear (farear.rs), when a check or an init script named that Mac.
+  if (window.__HEARD_ON__) out[key].heardOn = window.__HEARD_ON__;
   return out;
 }
 // What a listening session's conversation holds (listen.rs `brief`, `news`): that it began, what

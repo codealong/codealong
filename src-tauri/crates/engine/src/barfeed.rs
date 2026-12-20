@@ -743,7 +743,7 @@ mod tests {
         assert_eq!(feed(elsewhere.beside(&b)).items.len(), 1);
         // A session there that hears with this Mac's ear (farear.rs) is hearing here, in the
         // recording light, whether or not the bar lists that Mac's sessions.
-        b.listenings.insert("@abc:i".into(), Glance { id: "l".into(), started_at: NOW - 60, ..Glance::default() });
+        b.listenings.insert("@abc:i".into(), crate::listen::Glance { id: "l".into(), started_at: NOW - 60, ..Default::default() });
         let hearing: Vec<(String, String)> = feed(elsewhere.beside(&b)).listenings.into_iter().map(|l| (l.key, l.lane_id)).collect();
         assert_eq!(hearing, vec![("@abc:i".to_string(), "@abc:/a".to_string())]);
     }
