@@ -106,10 +106,19 @@
       check('quiet again, it lies down', true);
       // Hidden, it keeps count but draws nothing; shown again, it draws at once, not at its next
       // tick, which a quiet that began while it was hidden would never come to.
+      // Gone by the loudness said, not by a time: the wave ticks on the same clock as what's said
+      // here, so a busy page that holds one back holds the other back too.
       Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return true; } });
-      var tick = setInterval(function () { window.__emit('hearing-level', { session: key, who: 'Them', level: 0.08 }); }, 100);
-      return new Promise(function (resolve) { setTimeout(resolve, 600); }).then(function () {
-        clearInterval(tick);
+      var said = 0;
+      return new Promise(function (resolve) {
+        var tick = setInterval(function () {
+          window.__emit('hearing-level', { session: key, who: 'Them', level: 0.08 });
+          if (++said === 6) {
+            clearInterval(tick);
+            resolve();
+          }
+        }, 100);
+      }).then(function () {
         var hidden = latest();
         delete document.hidden;
         document.dispatchEvent(new Event('visibilitychange'));
