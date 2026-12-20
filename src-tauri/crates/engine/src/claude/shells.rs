@@ -13,6 +13,8 @@ use serde_json::Value;
 
 use crate::procs;
 use crate::util::{mtime_ms, parse_rfc3339_ms};
+use super::{wakeups, ClaudeCode};
+use crate::harness::Adapter as _;
 
 /// How close a finished subagent's Bash/Monitor call timestamp must be to a child shell's process
 /// start time for the two to match.
@@ -174,6 +176,41 @@ pub(super) fn eval_command(cmdline: &str) -> Option<String> {
     let inner = rest.rsplit_once("' < /dev/null").map(|(c, _)| c).unwrap_or(rest);
     Some(inner.replace("'\"'\"'", "'").replace("'\\''", "'")).filter(|c| !c.trim().is_empty())
 }
+
+impl crate::harness::Processes for ClaudeCode {
+    /// Its Bash tool's shells run the command as `eval '<command>'` (shells.rs).
+    fn shell_script(&self, cmdline: &str) -> Option<String> {
+        eval_command(cmdline)
+    }
+
+    /// Its Bash tool's shells, background ones included, are the session process's children.
+    fn runs_its_commands(&self) -> bool {
+        true
+    }
+
+    /// Set in its Bash tool's shells and kept by what they start: an eval's driver an agent
+    /// started on its own (`start_new_session`) and left to launchd still had it, and so did
+    /// each `claude -p` its judge ran (2.1.296).
+    fn session_var(&self) -> Option<&'static str> {
+        Some("CLAUDE_CODE_SESSION_ID")
+    }
+
+    /// The background service (`claude daemon run`) keeps spare processes ready for the next
+    /// job, each in a pty host of its own (`claude bg-pty-host --bg-pty-host <sock> … --bg-spare
+    /// <sock>`, its spare `claude bg-spare --bg-spare <sock>`), and a job runs in a spare it
+    /// claimed. With the service gone, launchd is their parent, and nothing claims them again
+    /// (2.1.296).
+    fn leftover(&self, command: &str) -> bool {
+        command.split_whitespace().any(|w| w == "--bg-spare" || w == "--bg-pty-host")
+    }
+
+    /// A loop's next tick or a check it scheduled (`ScheduleWakeup`, `CronCreate`), which its
+    /// process holds, by every transcript it has: wakeups.rs.
+    fn wakes_at(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, since: i64, now: i64) -> Option<i64> {
+        wakeups::next_wakeup(&self.records(ctx.account, s), since, now)
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

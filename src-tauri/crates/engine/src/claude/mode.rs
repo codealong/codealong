@@ -9,6 +9,9 @@ use serde_json::Value;
 use super::registry::RegistryEntry;
 use crate::model::{ModeKind, SessionMode};
 use crate::util::scan_lines_back;
+use super::{live_mode, ClaudeCode};
+use super::registry::session_entry;
+use crate::config::AccountCfg;
 
 /// How far back a transcript is read for the mode its latest prompt went in.
 const MODE_SCAN: u64 = 8 * 1024 * 1024;
@@ -245,6 +248,18 @@ fn line_mode(line: &str) -> Option<String> {
     }
     serde_json::from_str::<Value>(line).ok()?.get("permissionMode")?.as_str().map(str::to_string)
 }
+
+impl crate::harness::Permissions for ClaudeCode {
+    fn skips_permission_prompts(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> bool {
+        let registry = session_entry(&ctx.account.home_path(), s);
+        registry.is_some() && live_mode(ctx.account, s, registry.as_ref()).as_deref() == Some("bypassPermissions")
+    }
+
+    fn starts_skipping_permissions(&self, account: &AccountCfg, cwd: &Path, _place: crate::start::Place) -> bool {
+        crate::claude::mode::starts_skipping_permissions(&account.home_path(), cwd, &words(account.command.as_deref().unwrap_or("")))
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

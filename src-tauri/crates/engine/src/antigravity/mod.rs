@@ -961,76 +961,6 @@ impl crate::harness::Adapter for Antigravity {
     fn acp(&self) -> Option<&dyn crate::harness::Acp> {
         Some(self)
     }
-    fn starts_skipping_permissions(&self, account: &AccountCfg, _cwd: &Path, _place: crate::start::Place) -> bool { acp::starts_skipping_permissions(account) }
-    fn unconditionally_skips_permissions(&self, account: &AccountCfg, _place: crate::start::Place) -> bool {
-        account.command.as_deref().is_some_and(|cmd| {
-            cmd.split_whitespace().any(|w| matches!(w, "--dangerously-skip-permissions" | "--yolo" | "always-proceed" | "--mode=always-proceed"))
-        })
-    }
-    /// A session that always proceeds, as its steps say, or one Codealong runs in its default mode
-    /// under settings that always proceed there (`effective_skips_permissions`): a message it sends
-    /// claims that, as a Claude Code session's in Bypass does (send.rs `Message`).
-    fn skips_permission_prompts(&self, ctx: &crate::harness::Ctx, session: &Session) -> bool {
-        self.effective_skips_permissions(ctx, session) == Some(true)
-    }
-    fn effective_skips_permissions(&self, ctx: &crate::harness::Ctx, session: &Session) -> Option<bool> {
-        let mode = session.mode.as_ref().filter(|m| !m.expected)?;
-        if mode.kind == crate::model::ModeKind::Skips {
-            return Some(true);
-        }
-        // Hosted Antigravity auto-allows in `acp::auto_allows` ONLY when the loaded ACP worker's
-        // confirmed `"mode"` option equals `"default"`. Distinguish:
-        // - `Some((true, Some("default")))`: loaded in default mode -> use `default_mode_skips`
-        // - `Some((true, _))`: loaded in non-default or with no mode option -> `auto_allows` asks
-        // - `Some((false, _))`: unloaded remembered session (options empty until resume) -> stay
-        //   `None` (`Unknown`) unless `default_mode_skips` is affirmatively `Some(false)`!
-        if session.hosted {
-            match crate::acp::mode_state(&session.key) {
-                Some((true, Some(m))) if m == "default" => return acp::default_mode_skips(&ctx.account.home_path()),
-                Some((true, _)) => {}
-                Some((false, _)) => {
-                    if acp::default_mode_skips(&ctx.account.home_path()) != Some(false) {
-                        return None;
-                    }
-                }
-                None if mode.id == "default" => return acp::default_mode_skips(&ctx.account.home_path()),
-                None => {}
-            }
-        }
-        match mode.kind {
-            crate::model::ModeKind::Plan
-            | crate::model::ModeKind::ReadOnly
-            | crate::model::ModeKind::Asks
-            | crate::model::ModeKind::Edits
-            | crate::model::ModeKind::Auto => Some(false),
-            crate::model::ModeKind::Skips => Some(true),
-            crate::model::ModeKind::Other => None,
-        }
-    }
-    fn effective_skips_permissions_without_account(&self, session: &Session) -> Option<bool> {
-        let mode = session.mode.as_ref().filter(|m| !m.expected)?;
-        if mode.kind == crate::model::ModeKind::Skips {
-            return Some(true);
-        }
-        if session.hosted {
-            match crate::acp::mode_state(&session.key) {
-                Some((true, Some(m))) if m == "default" => return None,
-                Some((true, _)) => {}
-                Some((false, _)) => return None,
-                None if mode.id == "default" => return None,
-                None => {}
-            }
-        }
-        match mode.kind {
-            crate::model::ModeKind::Plan
-            | crate::model::ModeKind::ReadOnly
-            | crate::model::ModeKind::Asks
-            | crate::model::ModeKind::Edits
-            | crate::model::ModeKind::Auto => Some(false),
-            crate::model::ModeKind::Skips => Some(true),
-            crate::model::ModeKind::Other => None,
-        }
-    }
     fn pictures(&self) -> Option<&dyn crate::harness::Pictures> {
         Some(self)
     }
@@ -1158,11 +1088,6 @@ impl crate::harness::Adapter for Antigravity {
         folders(home).iter().flat_map(|f| read_conversations(f, since, &HashSet::new())).filter(|c| !side::is_hidden(&c.id)).filter_map(|c| c.cwd).collect()
     }
 
-    /// `CLOUD_CODE`'s host, where `agy` sends the model's requests (its error notes name it).
-    fn api_address(&self) -> Option<&'static str> {
-        Some("daily-cloudcode-pa.googleapis.com:443")
-    }
-
     /// The quotas are read through the command line (`read_usage`); without it they're only
     /// in the app.
     fn no_limits(&self, account: &AccountCfg) -> Option<&'static str> {
@@ -1236,63 +1161,6 @@ impl crate::harness::Adapter for Antigravity {
             (Surface::Cli, None, true) => Vec::new(),
             _ => vec![OnClipboard.into()],
         }
-    }
-
-    /// `agy --conversation <id> -i <prompt>` goes on with a conversation in its terminal UI, on
-    /// the prompt (checked on 1.2.14).
-    /// On the model asked for, as a start is, and without a prompt it opens on the
-    /// conversation and waits for one.
-    fn resume(&self, account: &AccountCfg, s: &Session, ask: &crate::harness::StartAsk) -> anyhow::Result<(String, Vec<(String, String)>)> {
-        use crate::start::{FILES_VAR, IMAGES_VAR, PROMPT_VAR};
-        let (has_images, _) = crate::attachments::kinds(ask.prompt);
-        let has_files = crate::attachments::uses_files_dir(ask.prompt, ask.files_dir);
-        let prompt = crate::attachments::expand_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Path).trim().to_string();
-        let mut input = format!("{} --conversation {}", cli_command(account), s.id);
-        let mut env = Vec::new();
-        for (has, var, dir) in [(has_images, IMAGES_VAR, ask.images_dir), (has_files, FILES_VAR, ask.files_dir)] {
-            if has {
-                input.push_str(&format!(" --add-dir \"${var}\""));
-                env.push((var.to_string(), dir.to_string_lossy().to_string()));
-            }
-        }
-        if let Some(m) = ask.model {
-            input.push_str(&format!(" --model '{m}'"));
-        }
-        if !prompt.is_empty() {
-            input.push_str(&format!(" -i \"${PROMPT_VAR}\""));
-            env.push((PROMPT_VAR.to_string(), prompt));
-        }
-        input.push('\n');
-        Ok((input, env))
-    }
-
-    /// A terminal, one behind your windows, or Codealong (`agy acp` `session/resume`).
-    fn resumes_in(&self, place: crate::start::Place) -> bool {
-        use crate::start::Place;
-        matches!(place, Place::Terminal | Place::Background | Place::Codealong)
-    }
-
-    /// Commands `agy` runs carry the conversation's ID here (`caller.rs` `hosted_above`).
-    fn session_var(&self) -> Option<&'static str> {
-        Some("ANTIGRAVITY_CONVERSATION_ID")
-    }
-
-    fn mode(&self, id: &str) -> Option<SessionMode> {
-        match id {
-            "default" => Some(SessionMode::new(ModeKind::Asks, "Default", "Asks as its tool permission setting says.")),
-            other => session_mode(None, Some(other)),
-        }
-    }
-
-    /// Its terminal UI's own log, which writes each switch of its agent mode as it takes it
-    /// (`Said::agent_mode`), read on from where it was each time.
-    fn mode_said(&self, _ctx: &Ctx, s: &Session) -> Option<Box<dyn FnMut() -> Option<String>>> {
-        let pid = s.pid?;
-        let mut log = own_log(&open_logs(&procs::open_files(pid)?), pid).and_then(LogRead::new)?;
-        Some(Box::new(move || {
-            log.read_on();
-            log.said.agent_mode.clone()
-        }))
     }
 
     /// What its step waits on you to allow, or the questions it asks. The command line's terminal
@@ -1395,11 +1263,69 @@ impl crate::harness::Base for Antigravity {
 
 impl crate::harness::Approvals for Antigravity {}
 impl crate::harness::Sending for Antigravity {}
-impl crate::harness::Resuming for Antigravity {}
-impl crate::harness::Switching for Antigravity {}
+
+impl crate::harness::Resuming for Antigravity {
+    /// `CLOUD_CODE`'s host, where `agy` sends the model's requests (its error notes name it).
+    fn api_address(&self) -> Option<&'static str> {
+        Some("daily-cloudcode-pa.googleapis.com:443")
+    }
+
+    /// `agy --conversation <id> -i <prompt>` goes on with a conversation in its terminal UI, on
+    /// the prompt (checked on 1.2.14).
+    /// On the model asked for, as a start is, and without a prompt it opens on the
+    /// conversation and waits for one.
+    fn resume(&self, account: &AccountCfg, s: &Session, ask: &crate::harness::StartAsk) -> anyhow::Result<(String, Vec<(String, String)>)> {
+        use crate::start::{FILES_VAR, IMAGES_VAR, PROMPT_VAR};
+        let (has_images, _) = crate::attachments::kinds(ask.prompt);
+        let has_files = crate::attachments::uses_files_dir(ask.prompt, ask.files_dir);
+        let prompt = crate::attachments::expand_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Path).trim().to_string();
+        let mut input = format!("{} --conversation {}", cli_command(account), s.id);
+        let mut env = Vec::new();
+        for (has, var, dir) in [(has_images, IMAGES_VAR, ask.images_dir), (has_files, FILES_VAR, ask.files_dir)] {
+            if has {
+                input.push_str(&format!(" --add-dir \"${var}\""));
+                env.push((var.to_string(), dir.to_string_lossy().to_string()));
+            }
+        }
+        if let Some(m) = ask.model {
+            input.push_str(&format!(" --model '{m}'"));
+        }
+        if !prompt.is_empty() {
+            input.push_str(&format!(" -i \"${PROMPT_VAR}\""));
+            env.push((PROMPT_VAR.to_string(), prompt));
+        }
+        input.push('\n');
+        Ok((input, env))
+    }
+
+    /// A terminal, one behind your windows, or Codealong (`agy acp` `session/resume`).
+    fn resumes_in(&self, place: crate::start::Place) -> bool {
+        use crate::start::Place;
+        matches!(place, Place::Terminal | Place::Background | Place::Codealong)
+    }
+}
+
+impl crate::harness::Switching for Antigravity {
+    fn mode(&self, id: &str) -> Option<SessionMode> {
+        match id {
+            "default" => Some(SessionMode::new(ModeKind::Asks, "Default", "Asks as its tool permission setting says.")),
+            other => session_mode(None, Some(other)),
+        }
+    }
+
+    /// Its terminal UI's own log, which writes each switch of its agent mode as it takes it
+    /// (`Said::agent_mode`), read on from where it was each time.
+    fn mode_said(&self, _ctx: &Ctx, s: &Session) -> Option<Box<dyn FnMut() -> Option<String>>> {
+        let pid = s.pid?;
+        let mut log = own_log(&open_logs(&procs::open_files(pid)?), pid).and_then(LogRead::new)?;
+        Some(Box::new(move || {
+            log.read_on();
+            log.said.agent_mode.clone()
+        }))
+    }
+}
+
 impl crate::harness::Stopping for Antigravity {}
-impl crate::harness::Processes for Antigravity {}
-impl crate::harness::Permissions for Antigravity {}
 impl crate::harness::Forks for Antigravity {}
 impl crate::harness::Archiving for Antigravity {}
 impl crate::harness::Schedules for Antigravity {}
@@ -2759,7 +2685,7 @@ mod tests {
 
     #[test]
     fn starts_and_resumes_in_its_terminal_ui() {
-        use crate::harness::Adapter as _;
+        use crate::harness::{Adapter as _, Resuming as _};
         let a = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let ask = |prompt: &'static str, model: Option<&'static str>| crate::harness::StartAsk { prompt, session_id: "unused", model, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
         // With nothing to say it only opens; it names the conversation itself.
@@ -3405,7 +3331,7 @@ mod tests {
 
     #[test]
     fn acp_adapter_wires_places_command_modes_and_session_var() {
-        use crate::harness::Adapter;
+        use crate::harness::{Adapter, Processes, Resuming, Switching};
         use crate::start::Place;
         assert_eq!(cli_args("agy acp"), None);
         assert_eq!(cli_args("/Users/me/.local/bin/agy acp --process-per-session --log-file /tmp/agy-acp.log"), None);
@@ -3543,7 +3469,7 @@ mod tests {
 
     #[test]
     fn hosted_default_mode_side_skips_permissions_when_settings_always_proceed() {
-        use crate::harness::{Adapter, Sides};
+        use crate::harness::{Sides, Switching};
         let dir = crate::fixtures::scratch("agy-side-hosted-default");
         let app_home = dir.join(APP_DIR);
         let cli_home = dir.join(CLI_DIR);

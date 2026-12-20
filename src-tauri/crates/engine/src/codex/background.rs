@@ -28,6 +28,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::util::{parse_rfc3339_ms, scan_lines_back};
+use super::{record, Codex};
 
 /// Most commands kept running per thread: each ends with an `item_completed`, so any past a
 /// few are ones whose end was never read.
@@ -363,6 +364,39 @@ fn js_string(s: &str) -> Option<String> {
     }
     None
 }
+
+impl crate::harness::Processes for Codex {
+    /// A terminal's thread runs its commands under that terminal's `codex`; the app's threads
+    /// have no process of their own.
+    fn runs_its_commands(&self) -> bool {
+        true
+    }
+
+    /// Set to the thread's ID in the environment of every command a thread runs, beside
+    /// `CODEX_SESSION_ID` with the same value, with whatever its app-server was started with
+    /// (0.156.1, the build codex-acp runs, 2026-10-27). It's how the `codealong` command finds
+    /// a thread Codealong runs that ran it through a wrapper (a script, `python3 -` calling
+    /// `subprocess.run`), whose call in the rollout isn't the `codealong` command.
+    fn session_var(&self) -> Option<&'static str> {
+        Some("CODEX_THREAD_ID")
+    }
+
+    /// A command runs in its own shell, `/bin/zsh -c <command>` (`-lc` for a login shell), or in
+    /// the shell's place where it's one plain command (procs.rs `shell_script`).
+    fn shell_script(&self, cmdline: &str) -> Option<String> {
+        Some(crate::procs::shell_script(cmdline))
+    }
+
+    /// The last of what a command left running in a background terminal printed, as the agent
+    /// read it: its record keeps each result's output, and the whole of it once it ended
+    /// (background.rs `output_of`).
+    fn task_output(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, task: &crate::model::BackgroundTask) -> anyhow::Result<String> {
+        let text = output_of(&record(self, ctx, s)?, &task.id);
+        let tail = text.char_indices().rev().nth(crate::harness::TASK_OUTPUT_BYTES as usize).map_or(text.as_str(), |(i, _)| &text[i..]);
+        Ok(crate::util::terminal_text(tail))
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

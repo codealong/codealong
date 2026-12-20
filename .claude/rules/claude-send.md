@@ -57,7 +57,7 @@ Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` 
   (`/model` with no name) saved the pick as the default for new sessions too; in 2.1.299 both
   save it ("Set model to Opus 5.5 and saved as your default for new sessions", settings.json's
   `model`). What each writes to the transcript, and the model a reply names (without its context
-  size): `claude/mod.rs` (`model_command`), `claude/transcript.rs` (`model_set`).
+  size): `claude/switch.rs` (`model_command`), `claude/transcript.rs` (`model_set`).
 - `/model <name>` and `/effort <level>` typed into a session whose conversation is cached ask
   first ("Switch model?", "Change effort level?", Yes picked; Return takes it) and write their
   outcome to the transcript only once that's answered; `/effort` saves low to xhigh as the
@@ -78,7 +78,7 @@ Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` 
   transcript, during the turn or after; they still save the default, settings.json being written
   again even with nothing in it changed, and `/effort max` writes nothing. `/effort` asked no
   question, mid-turn or between turns. Return in an empty box mid-turn does nothing. All in tmux,
-  2026-11-10: `claude/switch.rs` (`typed`), `claude/mod.rs` (`switches_mid_turn`). A background
+  2026-11-10: `claude/switch.rs` (`typed`, `switches_mid_turn`). A background
   job's through its service's `reply` mid-turn wasn't tried. By 2.1.322's code (not tried): a
   level over the model's cap is set to the cap and saves no default, and with
   `CLAUDE_CODE_EFFORT_LEVEL` naming another level (`auto` and `unset` too) nothing is set in the

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use super::{file_name, log_begun, Conversation, Reader, CLI};
 use crate::harness::Look;
 use crate::procs;
+use super::Antigravity;
 
 /// An `agy` process on this Mac.
 #[derive(Debug, Clone, PartialEq)]
@@ -154,6 +155,14 @@ impl Reader {
         Some((p.pid, command_under(look.ps.all(), p.pid)?))
     }
 }
+
+impl crate::harness::Processes for Antigravity {
+    /// Commands `agy` runs carry the conversation's ID here (`caller.rs` `hosted_above`).
+    fn session_var(&self) -> Option<&'static str> {
+        Some("ANTIGRAVITY_CONVERSATION_ID")
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

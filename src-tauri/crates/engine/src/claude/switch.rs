@@ -16,6 +16,11 @@ use crate::jsonedit::Node;
 use crate::model::Session;
 
 use super::registry::{RegistryEntry, DIALOG_OPEN};
+use super::ClaudeCode;
+use super::pending::press_in_job_of;
+use super::reader::transcripts_named;
+use super::mode::session_mode;
+use super::registry::session_entry;
 
 /// How long Claude Code is given to write what a switch did before its question is taken to be
 /// up, and then to write it once the question is answered; a test's stand-in writes at once.
@@ -311,6 +316,49 @@ fn with_defaults_of(text: &str, before: &Value, saved: &Value, to: Switch) -> Re
     }
     Ok(Some(out))
 }
+
+impl crate::harness::Switching for ClaudeCode {
+    /// Through its account's service, in one attach: a Haiku job took Shift+Tab that way, its
+    /// footer going from Bypass to "auto mode on", then two more to "accept edits on", and its
+    /// next prompt was written `acceptEdits` (2.1.325, 2026-11-13).
+    fn press_in_job(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, keys: &[crate::launch::Key]) -> Option<anyhow::Result<()>> {
+        s.attach_command.as_ref()?;
+        let home = ctx.account.home_path();
+        Some(session_entry(&home, s).ok_or_else(|| anyhow::anyhow!("It isn't running any more.")).and_then(|r| press_in_job_of(&home, &r, keys)))
+    }
+
+    /// `/model <name>` switches the session alone; its picker, `/model` with no name, saves the
+    /// pick as the default for new sessions too (2.1.280: "Set model to `opus[1m]
+    /// (claude-opus-5-5[1m])`" against "… and saved as your default for new sessions").
+    fn model_command(&self) -> Option<&'static str> {
+        Some("/model")
+    }
+
+    /// `/effort <level>` sets the session's level, and saves low to xhigh as the account's
+    /// default for its model too, which `type_switch` puts back (2.1.299).
+    fn effort_command(&self) -> Option<&'static str> {
+        Some("/effort")
+    }
+
+    /// Both are commands its terminal runs at once while a turn runs, rather than holding them
+    /// for after it as it holds a prompt (`immediate`, 2.1.322), and the turn's next step goes
+    /// on the model and level they set: switch.rs (`typed`) says what they show and save then.
+    fn switches_mid_turn(&self) -> bool {
+        true
+    }
+
+    fn mode(&self, id: &str) -> Option<crate::model::SessionMode> {
+        session_mode(id)
+    }
+
+    /// The question Claude Code asks before a switch, answered, and the defaults `/model` and
+    /// `/effort` saved put back: `switch::typed`. What the command says is in the session's own
+    /// transcript, not one whose conversation it `continues`.
+    fn type_switch(&self, account: &crate::config::AccountCfg, session: &crate::model::Session, to: crate::harness::Switch, text: &str, typ: &mut dyn FnMut(&str) -> anyhow::Result<bool>) -> anyhow::Result<Option<crate::harness::Switched>> {
+        typed(account, session, &|| transcripts_named(&account.home_path(), &session.id), to, text, typ)
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

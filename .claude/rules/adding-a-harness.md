@@ -77,30 +77,30 @@ lists, a subject each). Adding one:
      way of its own that does (`Delivery::shell_command`); and what it holds until the turn ends:
      `queued_as`, `steer_queued`, `remove_queued` and `steer_queued_stops`; and in its trait
      already, `reply_shown` (a batch of a reply its hook hands the server as it's written);
-   - `Resuming` (*on Adapter*): `resume` (what a new terminal types to go on with it), `resume_typed`
+   - `Resuming`: `resume` (what a new terminal types to go on with it), `resume_typed`
      (`Session::resume_command` unless the harness types another) with `resume_env`, `resumes_in`
      (where it can go on), `app_way` (its app's way), and `api_address` (where its requests go,
      which reconnect.rs waits to reach after a lost connection);
-   - `Switching` (*on Adapter*), a running session: `model_command` and `effort_command` (typed
+   - `Switching`, a running session: `model_command` and `effort_command` (typed
      into its terminal), `switches_mid_turn` (whether those take effect mid-turn rather than
      waiting for the turn), `type_switch`, `mode`, `mode_said`, `mode_picker` (the modes Shift+Tab
      steps through) and `press_in_job` (keys pressed in a background job's terminal UI, which has
      no tab to press them in);
-   - `Stopping` (*on Adapter*): `stop`, `interrupts` and `interrupt`, and `exit_command` (an exit
+   - `Stopping`: `stop`, `interrupts` and `interrupt`, and `exit_command` (an exit
      that cleans up the worktree it made, with `Session::own_worktree`; `exit_keep` where it asks
      whether to keep it first, which Mark as done answers Keep before removing the worktree
      itself);
-   - `Processes` (*on Adapter*): `runs_its_commands`, `session_var` (the variable its commands are
+   - `Processes`: `runs_its_commands`, `session_var` (the variable its commands are
      given the session's ID in), `wakes_at` (a wakeup it scheduled in its own process, which
      `codealong hygiene` keeps it for), `leftover`, and what it left running in the background
      (`Session::tasks`, which its reader fills): `task_output` (the last of what one printed; by
      default the file `BackgroundTask::output` names), and `stop_task`, which by default ends the
      shell running it, found by `shell_script` (what a shell of its runs, by its command line) and
      `session_var`;
-   - `Permissions` (*on Adapter*): `skips_permission_prompts`, `starts_skipping_permissions`,
+   - `Permissions`: `skips_permission_prompts`, `starts_skipping_permissions`,
      `unconditionally_skips_permissions`, `effective_skips_permissions` and
      `effective_skips_permissions_without_account`;
-   - `Forks` (*on Adapter*): `fork`, `fork_background`, `supports_edit_from` with `fork_from` (a copy
+   - `Forks`: `fork`, `fork_background`, `supports_edit_from` with `fork_from` (a copy
      from before a prompt of yours, Edit from here);
    - `Sides`: `side` and `supports_fresh_side` with `fresh_side` (a throwaway
      conversation of a session's, or one of its own about a PR);

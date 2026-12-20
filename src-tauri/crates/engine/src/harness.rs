@@ -24,10 +24,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{bail, Result};
 
 use crate::config::{AccountCfg, Config};
-use crate::model::{BackgroundTask, Harness, Session, Target, Usage};
+use crate::model::{Harness, Session, Target, Usage};
 
 /// How much of the end of a background command's output is read for its list (`Adapter::task_output`).
 pub const TASK_OUTPUT_BYTES: u64 = 16 * 1024;
@@ -224,142 +224,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
         false
     }
 
-    /// What a new terminal types to go on with a session that isn't running (`start::resume`),
-    /// on the prompt, model and effort `ask` has where there are any, and the environment that
-    /// carries the prompt: typed through the shell, as a new session's is, so no quoting of
-    /// yours can break the command. `ask.session_id` is the session's own.
-    fn resume(&self, _account: &AccountCfg, _session: &Session, _ask: &StartAsk) -> Result<(String, Vec<(String, String)>)> {
-        bail!("{} can't go on with a session from a prompt.", self.harness().word())
-    }
-
-    /// What a new terminal types to open a session that isn't running, as a click on it does:
-    /// the command that resumes it (`Session::resume_command`), which its header shows and its
-    /// menu copies for you to run yourself, unless the harness opens it otherwise when Codealong
-    /// does.
-    fn resume_typed(&self, _account: &AccountCfg, session: &Session) -> Option<String> {
-        session.resume_command.clone()
-    }
-
-    /// Extra environment variables for `resume_typed` when Codealong opens a stopped session in a
-    /// terminal (`engine/open.rs`), e.g. suppressing Claude Code's account-mismatch dialog on a
-    /// session Codealong moved from another account.
-    fn resume_env(&self, _account: &AccountCfg, _session: &Session) -> Vec<(String, String)> {
-        Vec::new()
-    }
-
-    /// Of the places its accounts start sessions in, the ones a session of its that isn't
-    /// running can go on in (`start::resume`): a terminal, where `resume` says what to type
-    /// (Background then a terminal behind your windows, or the background service where there's
-    /// one: `resume_in_background`), its app (`app_way`), and Codealong, whose adapter loads a
-    /// session by its ID (acp.rs).
-    fn resumes_in(&self, _place: crate::start::Place) -> bool {
-        false
-    }
-
-    /// The way its app goes on with a session that isn't running (`resumes_in` its app): the app
-    /// opens it, and takes the prompt the way it takes one, when there is one.
-    fn app_way(&self) -> Option<crate::send::Route> {
-        None
-    }
-
-    /// The command that, typed into a running session's terminal with one of `models` after it,
-    /// switches that session to the model, and only that session (`send::switch_model`). None
-    /// where there's no such command.
-    fn model_command(&self) -> Option<&'static str> {
-        None
-    }
-
-    /// The command that, typed into a running session's terminal with one of `efforts` after it,
-    /// sets that session's effort level, and only that session's (`send::switch_effort`). None
-    /// where there's no such command.
-    fn effort_command(&self) -> Option<&'static str> {
-        None
-    }
-
-    /// Whether `model_command` and `effort_command`, typed into a running session's terminal
-    /// while its turn runs, take effect at once, for the turn's next step, where another
-    /// harness's would wait for the turn as a prompt does (`send::switch`).
-    fn switches_mid_turn(&self) -> bool {
-        false
-    }
-
-    /// One of its modes, by the id its records and its ACP agent give it (Claude Code's
-    /// `acceptEdits`), named as its own windows name it. None for one it doesn't know, which a
-    /// session Codealong runs names in its agent's words (acp.rs `overlay`).
-    fn mode(&self, _id: &str) -> Option<crate::model::SessionMode> {
-        None
-    }
-
-    /// What reads the mode a running session's terminal UI is in, by its id among
-    /// `Session::modes`, afresh each time it's called, where the harness writes it as it
-    /// switches (Antigravity's log): a switch with Shift+Tab sees each press through by it
-    /// (cycle.rs). None where nothing says until later (Claude Code writes its mode with the
-    /// next prompt), and a switch goes by the order of its modes instead.
-    fn mode_said(&self, _ctx: &Ctx, _session: &Session) -> Option<Box<dyn FnMut() -> Option<String>>> {
-        None
-    }
-
-    /// Where a running session's terminal UI lists its modes under a command, numbered (Codex's
-    /// `/permissions`): the command and the ids of the modes it lists, in its order, as its
-    /// harness has them now for that session, which may leave out one of `Session::modes`. A
-    /// switch types the command and presses the mode's number (cycle.rs), where the others step
-    /// through their modes with Shift+Tab. None where there's no such list; an error where there
-    /// is one and it can't be told what it holds, which then isn't typed.
-    fn mode_picker(&self, _ctx: &Ctx, _session: &Session) -> Option<Result<ModePicker>> {
-        None
-    }
-
-    /// Presses `keys`, a moment apart, in the terminal UI of a running session that has no tab of
-    /// its own (a background job, `Session::attach_command`), the way its harness reaches it
-    /// there (Claude Code's service, as `claude attach` types): a mode switch's Shift+Tab
-    /// (cycle.rs). None where its harness has no such way; a session in a tab has its keys
-    /// pressed there (`launch::terminal_host`). Its reader lists a job's modes only where this
-    /// reaches it.
-    fn press_in_job(&self, _ctx: &Ctx, _session: &Session, _keys: &[crate::launch::Key]) -> Option<Result<()>> {
-        None
-    }
-
-    /// Types a switch (`model_command` or `effort_command`, and the value: `text`) into a running
-    /// session's terminal by `typ`, which answers whether it went in, and sees it through: a
-    /// question the harness asks before it takes the switch is answered, and what it keeps of the
-    /// switch beyond the session is put back. Answers what it came to, or None when it couldn't be
-    /// typed. The default only types it.
-    fn type_switch(&self, _account: &AccountCfg, _session: &Session, to: Switch, text: &str, typ: &mut dyn FnMut(&str) -> Result<bool>) -> Result<Option<Switched>> {
-        Ok(typ(text)?.then(|| Switched::On(to.value().to_string())))
-    }
-
-    /// The command that, typed into a running session's terminal, ends it the harness's own way,
-    /// cleaning up the worktree it made for it (`Session::own_worktree`), where a hangup would
-    /// leave that behind. Mark as done types it for a session with such a worktree
-    /// (`idle::ending`). None where there's no such command.
-    fn exit_command(&self) -> Option<&'static str> {
-        None
-    }
-
-    /// Answers the question its exit command, typed into `s`, asks about the worktree `s` holds
-    /// by keeping it, as Mark as done does (`idle::exit`): keeping loses nothing, and Codealong
-    /// then removes the worktree itself where its own check finds nothing in it would be lost
-    /// (cleanup.rs `after_end`), since what the harness asks about doesn't say. Err where it
-    /// isn't asking that, or can't be answered from here.
-    fn exit_keep(&self, _ctx: &Ctx, _s: &Session) -> Result<()> {
-        bail!("{} doesn't ask about a worktree as it exits.", self.harness().word())
-    }
-
-    /// Whether a process found with no parent left (launchd's) is one the harness keeps in the
-    /// background for its sessions, of no use once what started it has gone: `codealong hygiene`
-    /// ends it, unless a live session runs under it.
-    fn leftover(&self, _command: &str) -> bool {
-        false
-    }
-
-    /// The next time after `now` the session wakes itself, by something it scheduled inside its
-    /// own process, which started at `since` (a loop's next tick, a check at a time), that ending
-    /// the process would lose: `codealong hygiene` keeps the process until then. None where
-    /// nothing such is to come, or the harness has no such thing.
-    fn wakes_at(&self, _ctx: &Ctx, _session: &Session, _since: i64, _now: i64) -> Option<i64> {
-        None
-    }
-
     /// Puts Codealong's hook in an account, which hands it the account's permission prompts as
     /// they come up, where its harness runs such hooks and Codealong doesn't go in as a plugin
     /// (Codex's `PermissionRequest`, codex/hook.rs), or brings it up to date; `codealong` gives
@@ -375,47 +239,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
     /// anything; false where Codealong doesn't know where the harness keeps them.
     fn install_mcp_server(&self, _account: &AccountCfg, _server: &crate::mcp::Own, _on: bool) -> Result<bool> {
         Ok(false)
-    }
-
-    /// The last of what a command the session left running in the background printed
-    /// (`Session::tasks`), as a terminal would show it: by default from the file its harness
-    /// writes it to (`BackgroundTask::output`).
-    fn task_output(&self, _ctx: &Ctx, _session: &Session, task: &BackgroundTask) -> Result<String> {
-        let path = task.output.as_deref().ok_or_else(|| anyhow!("{} keeps no output for that command.", self.harness().word()))?;
-        let len = std::fs::metadata(path).map_err(|_| anyhow!("Its output is gone: {} kept it in {}.", self.harness().word(), crate::util::tilde(Path::new(path))))?.len();
-        // To the very end: a prompt, or a progress bar redrawn with carriage returns, has no
-        // newline yet. A start partway through a line leaves that line out.
-        let from = len.saturating_sub(TASK_OUTPUT_BYTES);
-        let read = crate::util::read_range(Path::new(path), from, len).ok_or_else(|| anyhow!("Its output couldn't be read."))?;
-        let whole = if from == 0 { read.as_str() } else { read.split_once('\n').map_or("", |(_, rest)| rest) };
-        Ok(crate::util::terminal_text(whole))
-    }
-
-    /// Stops a command the session left running in the background (`Session::tasks`): the process
-    /// running it (`shell_script`) that's a child of the session's own process, or one whose
-    /// environment names the session and no other (`session_var`; macOS doesn't give another process the
-    /// environment of its own programs, `/bin/zsh` among them, so that finds only a command a
-    /// shell handed on to a program of its own, `node`, say), and what that started, for its
-    /// harness to tell the agent it ended. Only one may run it: two running the same command
-    /// can't be told apart, and neither is guessed at. Returns what happened, in a sentence.
-    fn stop_task(&self, _ctx: &Ctx, session: &Session, task: &BackgroundTask) -> Result<String> {
-        if task.ended_at.is_some() {
-            bail!("That command has already ended.");
-        }
-        let command = task.command.trim();
-        if command.is_empty() {
-            bail!("{} didn't record that command, so Codealong can't tell which process runs it.", self.harness().word());
-        }
-        let table = crate::hygiene::processes()?;
-        let named = |pid: u32| crate::procs::environment(pid).is_some_and(|env| names_only(&env, self.harness(), &session.id));
-        let shell = task_shell(&table, session.pid, command, |c| self.shell_script(c), named)?;
-        Ok(crate::hygiene::stopped(&crate::hygiene::end_tree(&table, shell)))
-    }
-
-    /// The command a shell the harness runs a command in is running, by the shell's command line
-    /// as `ps` gives it; None for any other process. What `stop_task` finds a command by.
-    fn shell_script(&self, _cmdline: &str) -> Option<String> {
-        None
     }
 
     /// What the session waits on you to allow, if anything. Only asked of sessions that need you.
@@ -466,20 +289,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
         None
     }
 
-    /// Whether the commands a session runs are children of its process (`Session.pid`), so
-    /// that a command without that process above it isn't the session's. Not so where tools
-    /// run in a service that serves every session.
-    fn runs_its_commands(&self) -> bool {
-        false
-    }
-
-    /// The environment variable its sessions give the commands they run, set to the session's
-    /// ID, which whatever those start inherits: a process that has left the session's tree
-    /// still says which session started it (`started_under`).
-    fn session_var(&self) -> Option<&'static str> {
-        None
-    }
-
     /// Whether the session, which isn't running, would hold another agent's message for its
     /// user if it ran, by the mode its files say it last ran in: a message from a sender that
     /// doesn't skip permission prompts, to one that does. It's resumed on such a message only
@@ -488,102 +297,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
     /// holds none.
     fn would_hold_messages(&self, _ctx: &Ctx, _session: &Session) -> bool {
         self.takes_messages()
-    }
-
-    /// Whether the live session skips permission prompts, as its own files say. A message it
-    /// sends another session through Codealong may then claim that, as Claude Code's own
-    /// messages between sessions claim their sender's permission class (send.rs). False when
-    /// Codealong can't tell.
-    fn skips_permission_prompts(&self, _ctx: &Ctx, _session: &Session) -> bool {
-        false
-    }
-
-    /// Whether a new session started on `account` in `cwd` at `place` would start skipping
-    /// permission prompts by default (via its configured wrapper command flags or account/repo
-    /// settings), used to require user confirmation when an agent asks to move from a non-bypass
-    /// session (agentmove.rs).
-    fn starts_skipping_permissions(&self, _account: &AccountCfg, _cwd: &Path, _place: crate::start::Place) -> bool {
-        false
-    }
-
-    /// Whether the adapter's configured launcher command (`account.command`) unconditionally
-    /// bypasses permissions regardless of destination-worktree settings or config files — never
-    /// reads relative paths or account defaults that a destination worktree could override.
-    fn unconditionally_skips_permissions(&self, _account: &AccountCfg, _place: crate::start::Place) -> bool {
-        false
-    }
-
-    /// Effective permission-bypass classification of a published session for handover fencing:
-    /// `Some(true)` = confirmed skipping permissions / full access,
-    /// `Some(false)` = confirmed not skipping permissions,
-    /// `None` = unknown (unconfirmed predicted mode, unrecognized custom mode, or missing record).
-    /// Harnesses whose display `SessionMode` can mask underlying permissions (such as Codex `Plan`
-    /// over `danger-full-access` or `workspace-write` + `never` shown as `Other`) override this.
-    fn effective_skips_permissions(&self, ctx: &Ctx, session: &Session) -> Option<bool> {
-        if self.skips_permission_prompts(ctx, session) {
-            return Some(true);
-        }
-        self.effective_skips_permissions_without_account(session)
-    }
-
-    /// Fallback effective permission classification when the session's account has been removed
-    /// from `config.toml`: inspects ONLY fields on `session` itself and never touches disk or
-    /// relative paths. Harnesses whose display `SessionMode` can mask underlying bypass behavior
-    /// (Codex `Plan`, hosted Antigravity `default`) return `None` when account files are absent.
-    fn effective_skips_permissions_without_account(&self, session: &Session) -> Option<bool> {
-        let mode = session.mode.as_ref().filter(|m| !m.expected)?;
-        match mode.kind {
-            crate::model::ModeKind::Skips => Some(true),
-            crate::model::ModeKind::Plan
-            | crate::model::ModeKind::ReadOnly
-            | crate::model::ModeKind::Asks
-            | crate::model::ModeKind::Edits
-            | crate::model::ModeKind::Auto => Some(false),
-            crate::model::ModeKind::Other => None,
-        }
-    }
-
-    /// A copy of the session's conversation as far as it's written, to go on with in a new
-    /// terminal while the session itself carries on: what to type there. `name`, when given, titles
-    /// the copy where the harness accepts one (`board::fork_title`). A harness that copies through
-    /// a service has made the copy by the time this returns.
-    fn fork(&self, _ctx: &Ctx, _session: &Session, _name: Option<&str>) -> Result<Typed> {
-        bail!("{} can't fork a session.", self.harness().word())
-    }
-
-    /// A copy of the session's conversation as far as it's written that goes on with no window
-    /// coming forward: a background job, or a session a service or Codealong runs. It starts in
-    /// `cwd` on `prompt`, when that isn't empty (attachments not yet expanded), and otherwise
-    /// waits for one. `name`, when given, titles the copy where the harness accepts one
-    /// (`board::fork_title`). Returns the copy's key, when the harness has said it.
-    fn fork_background(&self, _ctx: &Ctx, _session: &Session, _cwd: &Path, _prompt: &str, _name: Option<&str>) -> Result<Option<String>> {
-        bail!("{} can't fork a session in the background.", self.harness().word())
-    }
-
-    /// Whether `fork_from` (Edit from here) is supported for this harness.
-    fn supports_edit_from(&self) -> bool {
-        false
-    }
-
-    /// What Edit from here does: a copy of the session's conversation up to just before your
-    /// prompt at `cursor` (its item's `cursor` in `conversation`), going on with no window coming
-    /// forward in `cwd` on `prompt`, your edit of that prompt. `name`, when given, titles the copy
-    /// where the harness accepts one (`board::fork_title`). The session itself is left as it
-    /// is, and so are the files: only the conversation goes back. Returns the copy's key, when the
-    /// harness has said it. A prompt with nothing of the agent's before it can't be gone back to
-    /// this way: the copy would have nothing in it. `src/harness.ts` `EDITS` lists the harnesses
-    /// that have one. Rewind to this question goes back the same way from your answers to a
-    /// call's questions (its result's `cursor`), `prompt` being your new answers: the copy has the
-    /// call that asked, without its result.
-    fn fork_from(&self, _ctx: &Ctx, _session: &Session, _cwd: &Path, _cursor: u64, _prompt: &str, _name: Option<&str>) -> Result<Option<String>> {
-        bail!("{} can't fork a session from an earlier message.", self.harness().word())
-    }
-
-    /// Where its sessions' requests go, as `host:port`: a session whose turn a lost connection
-    /// ended (`Session::connection_lost`) is told to carry on once this can be reached
-    /// (reconnect.rs). None where its sessions are never marked so.
-    fn api_address(&self) -> Option<&'static str> {
-        None
     }
 
     /// Its sessions can move to another of its accounts (`move_to`), which a session stopped at
@@ -601,25 +314,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
     /// can't.
     fn pictures(&self) -> Option<&dyn Pictures> {
         None
-    }
-
-    /// Ends a live session that has no terminal of its own (a background job), keeping its
-    /// conversation to resume later. A session in a terminal closes with its tab (idle.rs).
-    /// Returns what happened, in a sentence.
-    fn stop(&self, _ctx: &Ctx, _session: &Session) -> Result<String> {
-        bail!("Codealong can't close this {} session; close it where it runs.", self.harness().word())
-    }
-
-    /// Whether `interrupt` can reach the session where it runs, asked of every session whose
-    /// turn is running each time the board is put together, so it only looks, cheaply.
-    fn interrupts(&self, _ctx: &Ctx, _session: &Session) -> bool {
-        false
-    }
-
-    /// Stops the turn the session is taking, as its own Stop or Escape would, and leaves the
-    /// session running. Returns what happened, in a sentence.
-    fn interrupt(&self, _ctx: &Ctx, _session: &Session) -> Result<String> {
-        bail!("Codealong can't stop this {} session; open it to stop it there.", self.harness().word())
     }
 
     // ---- The account, besides its sessions ----
@@ -1651,7 +1345,7 @@ pub fn find_with<'a>(board: &'a crate::model::Board, archived: &'a crate::archiv
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Status, Surface};
+    use crate::model::{BackgroundTask, Status, Surface};
 
     /// A capability an adapter has or hasn't is had by just the harnesses whose predicate said
     /// yes before it was one: Claude Code moves sessions, to another account and to another

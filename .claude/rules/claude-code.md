@@ -121,10 +121,10 @@ over all seven. Before changing one of them, read the file that names it below; 
   `dispatch.source: "spare"` with an empty `seed.intent`. Each spare runs in a pty host of its
   own under the service, and a job runs in the spare it claimed (the session's pid is that
   `claude bg-spare` process); with the service gone they're launchd's, and nothing claims them
-  again: `claude/mod.rs` (`leftover`), which `codealong hygiene` ends.
+  again: `claude/shells.rs` (`leftover`), which `codealong hygiene` ends.
 - A Bash call's shell, a background one too, is a child of the session's process, which is how
   the `codealong` command finds its session; a terminal keeps `CODEALONG_SESSION` after its
-  session ends: `claude/mod.rs` (`runs_its_commands`), `cli/whoami.rs` (`find_me`). The call is
+  session ends: `claude/shells.rs` (`runs_its_commands`), `cli/whoami.rs` (`find_me`). The call is
   usually in the transcript before its command runs (`open_calls`), but not always: in a long
   session Codealong ran over ACP (2.1.280, a 20 MB transcript), commands that ran within about
   130 ms of their call's stamp read the transcript before the call was there, while one that
