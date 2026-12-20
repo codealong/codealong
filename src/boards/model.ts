@@ -242,6 +242,9 @@ export function applyOp(boards: BoardDoc[], op: BoardOp, now: number): BoardDoc[
     case 'order':
       next = { ...b, order: [...new Set(op.order)] };
       break;
+    case 'pin':
+      next = { ...b, pinned: op.pinned };
+      break;
   }
   return boards.map((x, i) => (i === at ? next : x));
 }
