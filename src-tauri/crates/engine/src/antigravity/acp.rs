@@ -8,6 +8,8 @@ use std::time::{Duration, SystemTime};
 use serde_json::Value;
 
 use crate::config::AccountCfg;
+use super::Antigravity;
+use crate::model::Session;
 
 /// How long a worker's log stays after its last line. Each session's worker writes a log of its
 /// own, `<log-file>.<pid>`, which nothing else removes: 196 of them in five days here
@@ -175,6 +177,80 @@ pub(super) fn starts_skipping_permissions(account: &AccountCfg) -> bool {
         Some(_) => false,
     }
 }
+
+impl crate::harness::Permissions for Antigravity {
+    fn starts_skipping_permissions(&self, account: &AccountCfg, _cwd: &Path, _place: crate::start::Place) -> bool { crate::antigravity::acp::starts_skipping_permissions(account) }
+    fn unconditionally_skips_permissions(&self, account: &AccountCfg, _place: crate::start::Place) -> bool {
+        account.command.as_deref().is_some_and(|cmd| {
+            cmd.split_whitespace().any(|w| matches!(w, "--dangerously-skip-permissions" | "--yolo" | "always-proceed" | "--mode=always-proceed"))
+        })
+    }
+    /// A session that always proceeds, as its steps say, or one Codealong runs in its default mode
+    /// under settings that always proceed there (`effective_skips_permissions`): a message it sends
+    /// claims that, as a Claude Code session's in Bypass does (send.rs `Message`).
+    fn skips_permission_prompts(&self, ctx: &crate::harness::Ctx, session: &Session) -> bool {
+        self.effective_skips_permissions(ctx, session) == Some(true)
+    }
+    fn effective_skips_permissions(&self, ctx: &crate::harness::Ctx, session: &Session) -> Option<bool> {
+        let mode = session.mode.as_ref().filter(|m| !m.expected)?;
+        if mode.kind == crate::model::ModeKind::Skips {
+            return Some(true);
+        }
+        // Hosted Antigravity auto-allows in `acp::auto_allows` ONLY when the loaded ACP worker's
+        // confirmed `"mode"` option equals `"default"`. Distinguish:
+        // - `Some((true, Some("default")))`: loaded in default mode -> use `default_mode_skips`
+        // - `Some((true, _))`: loaded in non-default or with no mode option -> `auto_allows` asks
+        // - `Some((false, _))`: unloaded remembered session (options empty until resume) -> stay
+        //   `None` (`Unknown`) unless `default_mode_skips` is affirmatively `Some(false)`!
+        if session.hosted {
+            match crate::acp::mode_state(&session.key) {
+                Some((true, Some(m))) if m == "default" => return default_mode_skips(&ctx.account.home_path()),
+                Some((true, _)) => {}
+                Some((false, _)) => {
+                    if default_mode_skips(&ctx.account.home_path()) != Some(false) {
+                        return None;
+                    }
+                }
+                None if mode.id == "default" => return default_mode_skips(&ctx.account.home_path()),
+                None => {}
+            }
+        }
+        match mode.kind {
+            crate::model::ModeKind::Plan
+            | crate::model::ModeKind::ReadOnly
+            | crate::model::ModeKind::Asks
+            | crate::model::ModeKind::Edits
+            | crate::model::ModeKind::Auto => Some(false),
+            crate::model::ModeKind::Skips => Some(true),
+            crate::model::ModeKind::Other => None,
+        }
+    }
+    fn effective_skips_permissions_without_account(&self, session: &Session) -> Option<bool> {
+        let mode = session.mode.as_ref().filter(|m| !m.expected)?;
+        if mode.kind == crate::model::ModeKind::Skips {
+            return Some(true);
+        }
+        if session.hosted {
+            match crate::acp::mode_state(&session.key) {
+                Some((true, Some(m))) if m == "default" => return None,
+                Some((true, _)) => {}
+                Some((false, _)) => return None,
+                None if mode.id == "default" => return None,
+                None => {}
+            }
+        }
+        match mode.kind {
+            crate::model::ModeKind::Plan
+            | crate::model::ModeKind::ReadOnly
+            | crate::model::ModeKind::Asks
+            | crate::model::ModeKind::Edits
+            | crate::model::ModeKind::Auto => Some(false),
+            crate::model::ModeKind::Skips => Some(true),
+            crate::model::ModeKind::Other => None,
+        }
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

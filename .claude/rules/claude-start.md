@@ -27,7 +27,7 @@ under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launc
   agent started with `start_new_session` was launchd's once its launcher returned, and it and
   every `claude -p` its judge ran (named `cwd-xx` from the judge's `cwd` folder) still named
   the agent's session, which is how a headless run no session is above is found to be one's
-  (`claude/mod.rs` `session_var`, `engine/sessions.rs` `with_run_origins`). An inherited
+  (`claude/shells.rs` `session_var`, `engine/sessions.rs` `with_run_origins`). An inherited
   `CLAUDE_CODE_ENTRYPOINT=cli` didn't keep such a run from being `sdk-cli` (2.1.296,
   2026-10-14).
 - Starting with `--session-id`, attaching files with `@"<path>"` mentions in the prompt (up to
@@ -60,7 +60,7 @@ under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launc
 - A copy that goes only as far as a point in the conversation (Edit from here):
   `--resume-session-at <uuid>` (and `--resume-drops-turn`) is for print mode only, and ignored
   elsewhere, `--bg` too (2.1.305's help), so the Agent SDK's `forkSession(id, {dir,
-  upToMessageId})` writes the copy, through claude-agent-acp: `claude/mod.rs` (`fork_from`),
+  upToMessageId})` writes the copy, through claude-agent-acp: `claude/start.rs` (`fork_from`),
   `claude/conversation.rs` (`fork_point_before`), `acp.rs` (`fork_point`). It copies the chain through
   that line with new uuids, each line marked `forkedFrom: {sessionId, messageUuid}`, titles it
   "<title> (fork)", leaves the file-history snapshots behind, and finds the transcript by the
@@ -74,7 +74,7 @@ under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launc
   before this call's result was recorded, so its outcome is unknown…]", then an assistant line
   "No response requested.", and the agent still has the call's questions in mind: asked to ask
   them again under `-p`, where it has no `AskUserQuestion`, it listed all three with their choices
-  (2.1.326, Haiku 5.5, 2026-11-17): `claude/mod.rs` (`fork_from`).
+  (2.1.326, Haiku 5.5, 2026-11-17): `claude/start.rs` (`fork_from`).
 - `--resume <id>` run in another folder goes on as the same session, its transcript staying in
   the first folder's project with the new folder on its lines, and `--bg --resume <id>` keeps
   the ID only for a session no background job has had, copying one that has into a new job

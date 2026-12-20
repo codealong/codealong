@@ -11,6 +11,11 @@ use crate::model::{Harness, Session};
 
 use super::transcript::transcript_cwd;
 use super::{home_of_account, moved_across_accounts, resume_args, resume_job_from, teardown, ClaudeCode};
+use super::{conversation, name_fork_transcript, record, resume_from, shell_word};
+use super::app;
+use super::{exiting, keys_reach};
+use super::pending::press_in;
+use super::registry::session_entry;
 
 /// The models a start can ask for, as `--model` takes them: aliases for the newest
 /// model of each family, the way Claude Code's own `/model` picker offers them (2.1.282 knows
@@ -604,6 +609,157 @@ impl crate::harness::Background for ClaudeCode {
     }
 }
 
+impl crate::harness::Forks for ClaudeCode {
+    fn fork(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, name: Option<&str>) -> anyhow::Result<crate::harness::Typed> {
+        let mut typed = fork_as(ctx.account, &shell_word(&resume_from(ctx.account, s)), &crate::start::new_session_id(), "", name, None, None);
+        if moved_across_accounts(ctx.account, s, home_of_account) {
+            typed.env.push(disable_account_dialog_env());
+        }
+        Ok(typed)
+    }
+
+    /// A background job under the account's service, whichever way the session runs: Claude
+    /// Code copies the conversation from its transcript (`fork_command`).
+    fn fork_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
+        let moved = moved_across_accounts(ctx.account, s, home_of_account);
+        let command = fork_command(ctx.account, &shell_word(&resume_from(ctx.account, s)), prompt, name, None, None, &bg_env(ctx.env, moved));
+        let extra = moved.then_some((DISABLE_ACCOUNT_DIALOG_VAR, "1"));
+        let (_, id) = start_background_env(ctx.account, cwd, &command, extra.as_slice())?;
+        Ok(id.map(|id| Session::key_for(Harness::Claude, &ctx.account.name, &id)))
+    }
+
+    /// Codealong runs the copy (claude-agent-acp), whose SDK writes it without running a turn,
+    /// cut at the last message before your prompt (`conversation::fork_point_before`); before your
+    /// answers to an `AskUserQuestion`, at the message that asked. Claude Code, resuming a copy
+    /// whose last call has no result, gives it one, "[Tool call interrupted: the session ended
+    /// before this call's result was recorded…]", and the agent goes on with the call's questions
+    /// in mind (2.1.326, Haiku 5.5, 2026-11-17). Rewind to this question asks you for the answers
+    /// first, and the copy goes on with them rather than asking again. A
+    /// background job can't cut one: `--resume-session-at` is for print mode only (2.1.305's
+    /// help). The copy goes on in the folder its transcript was started in, which is where the
+    /// SDK looks for the transcript, as `--resume` does. What's copied is the transcript the
+    /// conversation was read from, which for a copy not yet written is the one it continues.
+    /// A point the adapter doesn't find is refused before anything is copied, and said in words
+    /// of what it was: a cut anywhere else would leave out what came between, a call's result or
+    /// a prompt of yours, with nothing to say so.
+    fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, cursor: u64, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
+        let path = record(self, ctx, s)?;
+        let through = conversation::fork_point_before(&path, cursor)?.ok_or_else(|| crate::harness::nothing_before(Harness::Claude))?;
+        let cwd = transcript_cwd(&path).map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(|| cwd.to_path_buf());
+        let id = path.file_stem().and_then(|n| n.to_str()).unwrap_or(&s.id);
+        let dir = path.parent();
+        let title = name.map(str::trim).filter(|t| !t.is_empty());
+        let key = match crate::acp::fork(ctx.account, id, &cwd, &conversation::resent(&path, cursor, prompt), Some(&through), title, |copy_id| {
+            // Fallback when session/set_title is refused or times out: stamp custom-title onto the
+            // forked transcript before the first prompt is sent.
+            if let (Some(dir), Some(title)) = (dir, title) {
+                name_fork_transcript(dir, copy_id, title);
+            }
+        }) {
+            // claude-agent-acp 0.81.2 answers "Invalid params: Fork point message <id> was not
+            // found in session <id>" (checked 2026-10-20).
+            Err(e) if e.to_string().contains(&format!("{through} was not found")) => Err(anyhow::anyhow!(
+                "Claude Code can't go back to just before that message: what comes before it isn't in the conversation as the session has it now. It's on a part the session went back from, or comes after a message sent while the agent worked that it hasn't answered yet. Edit another message instead."
+            )),
+            got => got,
+        }?;
+        Ok(Some(key))
+    }
+
+    fn supports_edit_from(&self) -> bool { true }
+}
+
+impl crate::harness::Resuming for ClaudeCode {
+    /// Anthropic's API, which a Claude.ai sign-in uses. An account sent elsewhere
+    /// (`ANTHROPIC_BASE_URL`, Bedrock, Vertex) is tried here all the same: a Mac that reaches
+    /// one after a sleep reaches the other.
+    fn api_address(&self) -> Option<&'static str> {
+        Some("api.anthropic.com:443")
+    }
+
+    /// What a window types to resume it in a terminal: a bot's session now goes on with its own
+    /// tools (bots/tools.rs), as a resume from Codealong does; any other as its record says.
+    fn resume_typed(&self, account: &AccountCfg, s: &Session) -> Option<String> {
+        let Some(tools) = crate::bots::tools::BotTools::of(s) else { return s.resume_command.clone() };
+        s.resume_command.as_ref()?;
+        Some(claude_resume_input(account, &resume_args(account, s, home_of_account), "", None, None, Some(&tools)).0.trim_end().to_string())
+    }
+
+    fn resume_env(&self, account: &AccountCfg, s: &Session) -> Vec<(String, String)> {
+        if moved_across_accounts(account, s, home_of_account) {
+            vec![disable_account_dialog_env()]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn resume(&self, account: &AccountCfg, s: &Session, ask: &crate::harness::StartAsk) -> anyhow::Result<(String, Vec<(String, String)>)> {
+        let (input, mut env) = claude_resume_input(account, &resume_args(account, s, home_of_account), ask.prompt, ask.model, ask.effort, ask.tools);
+        if moved_across_accounts(account, s, home_of_account) {
+            env.push(disable_account_dialog_env());
+        }
+        Ok((input, env))
+    }
+
+    /// A terminal, the background service, the Claude app (`claude://resume` takes a session
+    /// the command line started) and Codealong (the ACP session is the Claude session).
+    fn resumes_in(&self, place: crate::start::Place) -> bool {
+        use crate::start::Place;
+        matches!(place, Place::Terminal | Place::Background | Place::ClaudeApp | Place::Codealong)
+    }
+
+    fn app_way(&self) -> Option<crate::send::Route> {
+        Some(app::InApp.into())
+    }
+}
+
+impl crate::harness::Stopping for ClaudeCode {
+    /// A background job stops under its account's service, which keeps the conversation
+    /// (`claude stop <job>`).
+    fn stop(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<String> {
+        let Some(command) = s.attach_command.as_deref().and_then(|attach| stop_command(ctx.account, attach)) else {
+            anyhow::bail!("It isn't a background job, so it closes with its terminal.");
+        };
+        command.run(std::time::Duration::from_secs(30)).map_err(|why| anyhow::anyhow!("Couldn't stop the job: {why}"))?;
+        Ok(format!("Stopped “{}”. Its conversation is kept and resumes like any other.", s.title))
+    }
+
+    /// Escape, Claude Code's own interrupt: pressed in the terminal it runs in, or, for a
+    /// background job, through its account's service.
+    fn interrupts(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> bool {
+        keys_reach(ctx, s)
+    }
+
+    /// Presses Escape only while its own record says a turn is running: busy, or waiting on a
+    /// prompt, which Escape answers No to, ending the turn. With nothing running, an Escape would
+    /// go to whatever the terminal shows then (two in a row open Claude Code's rewind).
+    fn interrupt(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<String> {
+        let home = ctx.account.home_path();
+        let registry = session_entry(&home, s).ok_or_else(|| anyhow::anyhow!("It isn't running any more."))?;
+        if !matches!(registry.status.as_str(), "busy" | "waiting") {
+            anyhow::bail!("Its turn has already ended.");
+        }
+        press_in(&home, s, &registry, crate::launch::Key::Escape, "Open it to stop it there.")?;
+        Ok(format!("Stopped “{}”.", s.title))
+    }
+
+    /// `/exit` asks what to do with the worktree the session made, or removes it when nothing in
+    /// it would be lost, before the process ends (`transcript::own_worktree`).
+    fn exit_command(&self) -> Option<&'static str> {
+        Some("/exit")
+    }
+
+    /// `/exit` asks of commits counted from where the worktree started, pushed and landed ones
+    /// too, of every worktree a `WorktreeCreate` hook made, clean or not, and of one whose HEAD
+    /// went on to another branch: answered by its dialog's Keep (`exiting::keep`).
+    fn exit_keep(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<()> {
+        exiting::keep(ctx, s)
+    }
+}
+
+
+
+
 
 
 #[cfg(test)]
@@ -776,7 +932,7 @@ mod tests {
 
     #[test]
     fn moves_a_session_by_resuming_its_transcript_under_the_other_account() {
-        use crate::harness::{Adapter, MovesAccounts};
+        use crate::harness::{MovesAccounts, Resuming};
         let home = crate::fixtures::scratch("move");
         let id = "4f1c2a9e-0b7d-4e21-9c55-1a2b3c4d5e6f";
         // Resumed from another folder once, it has a transcript in each; the later one goes on.
@@ -911,7 +1067,7 @@ mod tests {
 
     #[test]
     fn suppresses_account_dialog_only_on_sessions_moved_from_another_account() {
-        use crate::harness::{Adapter, MovesFolders, StartAsk};
+        use crate::harness::{Forks, MovesFolders, Resuming, StartAsk};
         use crate::model::{OriginHow, SessionOrigin};
         let home = crate::fixtures::scratch("moved-resume-env");
         let a = AccountCfg { name: "claude-work2".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };

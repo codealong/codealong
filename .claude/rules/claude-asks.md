@@ -71,7 +71,7 @@ under `src-tauri/crates/engine/src/`.
   its own footer shows ("⏵⏵ auto mode on (shift+tab to cycle)"), several in one attach too, and
   writes the mode with its next prompt as a terminal does (a Haiku job on 2.1.325, Bypass by the
   account's `defaultMode`, went to Auto, then two more to Accept edits, and its next prompt was
-  written `acceptEdits`; 2026-11-13): `claude/mod.rs` (`press_in_job`). Its process is a spare's,
+  written `acceptEdits`; 2026-11-13): `claude/switch.rs` (`press_in_job`). Its process is a spare's,
   whose command line names no flag, so what it was started with is the roster's
   `dispatch.launch.args`, or `flagArgs` for one the service resumed (`mode: "resume"`, the
   resume's options without its own: `--model opus -- <prompt>`), each argument whole, a prompt

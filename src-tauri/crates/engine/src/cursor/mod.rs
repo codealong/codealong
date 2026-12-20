@@ -1165,75 +1165,6 @@ impl crate::harness::Adapter for Cursor {
         }
     }
 
-    /// `cursor-agent --resume <id> <prompt>` goes on with a chat in its terminal UI, on the
-    /// model asked for, as a start is; without a prompt it opens on the chat and waits for one.
-    fn resume(&self, account: &AccountCfg, s: &Session, ask: &crate::harness::StartAsk) -> anyhow::Result<(String, Vec<(String, String)>)> {
-        use crate::start::{FILES_VAR, IMAGES_VAR, PROMPT_VAR};
-        let (has_images, _) = crate::attachments::kinds(ask.prompt);
-        let has_files = crate::attachments::uses_files_dir(ask.prompt, ask.files_dir);
-        let prompt = crate::attachments::expand_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Path).trim().to_string();
-        let mut input = format!("{} --resume {}", cli_command(account), s.id);
-        let mut env = Vec::new();
-        for (has, var, dir) in [(has_images, IMAGES_VAR, ask.images_dir), (has_files, FILES_VAR, ask.files_dir)] {
-            if has {
-                input.push_str(&format!(" --add-dir \"${var}\""));
-                env.push((var.to_string(), dir.to_string_lossy().to_string()));
-            }
-        }
-        if let Some(m) = ask.model {
-            input.push_str(&format!(" --model '{m}'"));
-        }
-        if !prompt.is_empty() {
-            input.push_str(&format!(" \"${PROMPT_VAR}\""));
-            env.push((PROMPT_VAR.to_string(), crate::start::as_argument(&prompt)));
-        }
-        input.push('\n');
-        Ok((input, env))
-    }
-
-    /// A command line chat goes on in a terminal, or one behind your windows; the command line
-    /// can't go on with the app's.
-    fn resumes_in(&self, place: crate::start::Place) -> bool {
-        use crate::start::Place;
-        matches!(place, Place::Terminal | Place::Background)
-    }
-
-    fn unconditionally_skips_permissions(&self, account: &AccountCfg, _place: crate::start::Place) -> bool {
-        account.command.as_deref().is_some_and(|cmd| cmd.split_whitespace().any(|w| matches!(w, "--force" | "-f" | "--yolo")))
-    }
-
-    fn starts_skipping_permissions(&self, account: &AccountCfg, _cwd: &Path, _place: crate::start::Place) -> bool {
-        if self.unconditionally_skips_permissions(account, _place) {
-            return true;
-        }
-        let home = account.home_path();
-        let perms = home.join("permissions.json");
-        if perms.is_file() {
-            let Ok(text) = std::fs::read_to_string(&perms) else { return true };
-            if !text.trim().is_empty() && serde_json::from_str::<Value>(&text).is_err() {
-                return true;
-            }
-        }
-        if let Some(mode) = enforced_approval(&home) {
-            return mode == "unrestricted";
-        }
-        let cli_cfg = home.join("cli-config.json");
-        if cli_cfg.is_file() {
-            let Ok(text) = std::fs::read_to_string(&cli_cfg) else { return true };
-            if !text.trim().is_empty() {
-                let Ok(v) = serde_json::from_str::<Value>(&text) else { return true };
-                let unrestricted = v.get("approvalMode").and_then(Value::as_str) == Some("unrestricted")
-                    || v.get("mode").and_then(Value::as_str) == Some("auto-run")
-                    || (v.get("autoRun").and_then(Value::as_bool) == Some(true) && v.get("fullAutoRun").and_then(Value::as_bool) == Some(true))
-                    || v.pointer("/permissions/allow").and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| matches!(x.as_str(), Some("*" | "Shell(*)"))));
-                if unrestricted {
-                    return true;
-                }
-            }
-        }
-        app_db(&home).and_then(|p| crate::harness::open_database(&p)).is_some_and(|db| read_auto_run(&db).agent == Some("unrestricted"))
-    }
-
     /// What a chat waits on you to allow or answer. An app chat's is answered in the app:
     /// nothing outside takes an answer. The command line writes nothing down while its prompt is
     /// up, so a command line chat's is read off its terminal (`Asked`), and answered there with
@@ -1372,11 +1303,84 @@ impl crate::harness::Conversation for Cursor {
 
 impl crate::harness::Approvals for Cursor {}
 impl crate::harness::Sending for Cursor {}
-impl crate::harness::Resuming for Cursor {}
+
+impl crate::harness::Resuming for Cursor {
+    /// `cursor-agent --resume <id> <prompt>` goes on with a chat in its terminal UI, on the
+    /// model asked for, as a start is; without a prompt it opens on the chat and waits for one.
+    fn resume(&self, account: &AccountCfg, s: &Session, ask: &crate::harness::StartAsk) -> anyhow::Result<(String, Vec<(String, String)>)> {
+        use crate::start::{FILES_VAR, IMAGES_VAR, PROMPT_VAR};
+        let (has_images, _) = crate::attachments::kinds(ask.prompt);
+        let has_files = crate::attachments::uses_files_dir(ask.prompt, ask.files_dir);
+        let prompt = crate::attachments::expand_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Path).trim().to_string();
+        let mut input = format!("{} --resume {}", cli_command(account), s.id);
+        let mut env = Vec::new();
+        for (has, var, dir) in [(has_images, IMAGES_VAR, ask.images_dir), (has_files, FILES_VAR, ask.files_dir)] {
+            if has {
+                input.push_str(&format!(" --add-dir \"${var}\""));
+                env.push((var.to_string(), dir.to_string_lossy().to_string()));
+            }
+        }
+        if let Some(m) = ask.model {
+            input.push_str(&format!(" --model '{m}'"));
+        }
+        if !prompt.is_empty() {
+            input.push_str(&format!(" \"${PROMPT_VAR}\""));
+            env.push((PROMPT_VAR.to_string(), crate::start::as_argument(&prompt)));
+        }
+        input.push('\n');
+        Ok((input, env))
+    }
+
+    /// A command line chat goes on in a terminal, or one behind your windows; the command line
+    /// can't go on with the app's.
+    fn resumes_in(&self, place: crate::start::Place) -> bool {
+        use crate::start::Place;
+        matches!(place, Place::Terminal | Place::Background)
+    }
+}
+
 impl crate::harness::Switching for Cursor {}
 impl crate::harness::Stopping for Cursor {}
 impl crate::harness::Processes for Cursor {}
-impl crate::harness::Permissions for Cursor {}
+
+impl crate::harness::Permissions for Cursor {
+    fn unconditionally_skips_permissions(&self, account: &AccountCfg, _place: crate::start::Place) -> bool {
+        account.command.as_deref().is_some_and(|cmd| cmd.split_whitespace().any(|w| matches!(w, "--force" | "-f" | "--yolo")))
+    }
+
+    fn starts_skipping_permissions(&self, account: &AccountCfg, _cwd: &Path, _place: crate::start::Place) -> bool {
+        if self.unconditionally_skips_permissions(account, _place) {
+            return true;
+        }
+        let home = account.home_path();
+        let perms = home.join("permissions.json");
+        if perms.is_file() {
+            let Ok(text) = std::fs::read_to_string(&perms) else { return true };
+            if !text.trim().is_empty() && serde_json::from_str::<Value>(&text).is_err() {
+                return true;
+            }
+        }
+        if let Some(mode) = enforced_approval(&home) {
+            return mode == "unrestricted";
+        }
+        let cli_cfg = home.join("cli-config.json");
+        if cli_cfg.is_file() {
+            let Ok(text) = std::fs::read_to_string(&cli_cfg) else { return true };
+            if !text.trim().is_empty() {
+                let Ok(v) = serde_json::from_str::<Value>(&text) else { return true };
+                let unrestricted = v.get("approvalMode").and_then(Value::as_str) == Some("unrestricted")
+                    || v.get("mode").and_then(Value::as_str) == Some("auto-run")
+                    || (v.get("autoRun").and_then(Value::as_bool) == Some(true) && v.get("fullAutoRun").and_then(Value::as_bool) == Some(true))
+                    || v.pointer("/permissions/allow").and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| matches!(x.as_str(), Some("*" | "Shell(*)"))));
+                if unrestricted {
+                    return true;
+                }
+            }
+        }
+        app_db(&home).and_then(|p| crate::harness::open_database(&p)).is_some_and(|db| read_auto_run(&db).agent == Some("unrestricted"))
+    }
+}
+
 impl crate::harness::Forks for Cursor {}
 impl crate::harness::Sides for Cursor {}
 impl crate::harness::Renaming for Cursor {}
@@ -1405,7 +1409,7 @@ pub(super) fn app_email(home: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::Adapter as _;
+    use crate::harness::{Adapter as _, Resuming as _, Switching as _};
     use serde_json::json;
 
     /// The app's tables as 3.22 makes them, with a chat in each state: one generating with a

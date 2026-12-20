@@ -18,7 +18,7 @@ use crate::side::{Dialect, Event, Recipe, Steer};
 use crate::util::truncate;
 use super::{folder_of, turn_mode, turn_model, Antigravity};
 use crate::harness::Ctx;
-use crate::harness::Adapter as _;
+use crate::harness::Permissions as _;
 
 /// How much of the end of a session's transcript to read when seeding a side copy.
 const TRANSCRIPT_READ_BYTES: u64 = 512 * 1024;

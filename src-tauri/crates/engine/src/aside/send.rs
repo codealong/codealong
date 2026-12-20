@@ -22,6 +22,8 @@ use crate::send::{Delivery, Own, Sent, Way};
 
 use super::db::{self, ArchiveState};
 use super::Aside;
+use super::is_retained;
+use crate::harness::Ctx;
 
 const FAST_TIMEOUT: Duration = Duration::from_secs(15);
 const RESUME_WAIT: &str = "2s";
@@ -226,6 +228,17 @@ impl crate::harness::Archiving for Aside {
         true
     }
 }
+
+impl crate::harness::Stopping for Aside {
+    fn interrupts(&self, _ctx: &Ctx, session: &Session) -> bool {
+        !is_retained(&session.key)
+    }
+
+    fn interrupt(&self, ctx: &Ctx, session: &Session) -> Result<String> {
+        crate::aside::send::interrupt(ctx.account, session)
+    }
+}
+
 
 
 #[cfg(test)]

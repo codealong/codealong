@@ -243,13 +243,6 @@ impl crate::harness::Adapter for Codex {
         Some(self)
     }
 
-    /// Where an account signed in with ChatGPT asks. One with an API key or a provider of its own
-    /// asks elsewhere, and goes by this too, as a sign that the machine is online. Not
-    /// `api.openai.com`, which answered on 2026-12-18 while this one still didn't resolve.
-    fn api_address(&self) -> Option<&'static str> {
-        Some("chatgpt.com:443")
-    }
-
     /// In Codealong by default; the Codex app also runs the account in `~/.codex`.
     fn places(&self, account: &crate::config::AccountCfg, home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
         use crate::start::Place;
@@ -291,43 +284,6 @@ impl crate::harness::Adapter for Codex {
             _ => vec![ipc::InApp.into()],
         }
     }
-
-    /// A terminal's thread runs its commands under that terminal's `codex`; the app's threads
-    /// have no process of their own.
-    fn runs_its_commands(&self) -> bool {
-        true
-    }
-
-    /// Set to the thread's ID in the environment of every command a thread runs, beside
-    /// `CODEX_SESSION_ID` with the same value, with whatever its app-server was started with
-    /// (0.156.1, the build codex-acp runs, 2026-10-27). It's how the `codealong` command finds
-    /// a thread Codealong runs that ran it through a wrapper (a script, `python3 -` calling
-    /// `subprocess.run`), whose call in the rollout isn't the `codealong` command.
-    fn session_var(&self) -> Option<&'static str> {
-        Some("CODEX_THREAD_ID")
-    }
-
-    /// `codex fork <id>` opens its terminal UI on a copy of the thread, an app's thread too.
-    /// Codex picks the copy's id, so it shows on the board once it's written.
-    fn fork(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _name: Option<&str>) -> anyhow::Result<crate::harness::Typed> {
-        Ok(fork_of(ctx.account, &s.id))
-    }
-
-    /// Codex has no background of its own: Codealong runs the copy over the account's ACP
-    /// adapter, which forks the thread through its app-server (`acp::fork`).
-    fn fork_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
-        crate::acp::fork(ctx.account, &s.id, cwd, prompt, None, name, |copy_id| name_fork(ctx.account, copy_id, name)).map(Some)
-    }
-
-    /// The copy goes through the turn before your prompt's, so through the last of its items the
-    /// rollout recorded (`rollout::item_before_turn`), and Codealong runs it as it runs a
-    /// background fork. A prompt sent into a turn already running goes back to that turn's start.
-    fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, cursor: u64, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
-        let through = rollout::item_before_turn(&record(self, ctx, s)?, cursor)?.ok_or_else(|| crate::harness::nothing_before(Harness::Codex))?;
-        crate::acp::fork(ctx.account, &s.id, cwd, prompt, Some(&through), name, |copy_id| name_fork(ctx.account, copy_id, name)).map(Some)
-    }
-
-    fn supports_edit_from(&self) -> bool { true }
     fn pictures(&self) -> Option<&dyn crate::harness::Pictures> {
         Some(self)
     }
@@ -343,21 +299,6 @@ impl crate::harness::Adapter for Codex {
             (crate::model::Surface::Cli, None) => false,
             _ => ctx.account.home_path().join("ipc/ipc.sock").exists(),
         }
-    }
-
-    /// A command runs in its own shell, `/bin/zsh -c <command>` (`-lc` for a login shell), or in
-    /// the shell's place where it's one plain command (procs.rs `shell_script`).
-    fn shell_script(&self, cmdline: &str) -> Option<String> {
-        Some(crate::procs::shell_script(cmdline))
-    }
-
-    /// The last of what a command left running in a background terminal printed, as the agent
-    /// read it: its record keeps each result's output, and the whole of it once it ended
-    /// (background.rs `output_of`).
-    fn task_output(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, task: &crate::model::BackgroundTask) -> anyhow::Result<String> {
-        let text = background::output_of(&record(self, ctx, s)?, &task.id);
-        let tail = text.char_indices().rev().nth(crate::harness::TASK_OUTPUT_BYTES as usize).map_or(text.as_str(), |(i, _)| &text[i..]);
-        Ok(crate::util::terminal_text(tail))
     }
 
     /// The approval Codex's hook handed over that the thread's turn waits on (asks.rs), which its
@@ -457,27 +398,6 @@ impl crate::harness::Adapter for Codex {
         mcp::put_own(&account.home_path(), server, on)
     }
 
-    /// Its terminal UI lists the permissions under `/permissions`, numbered, and a number picks
-    /// one at once, with no question after (0.162.1 in tmux, 2026-10-24). The session's modes are
-    /// that list as the reader can vouch the terminal UI read it as it started
-    /// (`Reader::vouched`), Approve for me at 2 or not there, since a wrong guess would pick Full
-    /// Access in its place. Not where Codex has managed requirements, which can take entries out
-    /// of the list.
-    fn mode_picker(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<anyhow::Result<crate::harness::ModePicker>> {
-        let listed = appserver::has_requirements(&ctx.account.home_path()).and_then(|required| match required {
-            false => Ok(rollout::PICKED.iter().map(|(id, ..)| *id).filter(|id| s.modes.iter().any(|m| m.id == *id)).collect()),
-            true => anyhow::bail!("Codex has managed requirements for this account, which can take permissions out of its /permissions list, so Codealong doesn't pick from it by number: switch them in its terminal."),
-        });
-        Some(listed.map(|listed| crate::harness::ModePicker { command: "/permissions", listed }))
-    }
-
-    /// A pick is written to the rollout as it takes (`thread_settings_applied`), so a switch
-    /// sees it there within moments.
-    fn mode_said(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<Box<dyn FnMut() -> Option<String>>> {
-        let path = record(self, ctx, s).ok()?;
-        Some(Box::new(move || rollout::mode_at_end(&path, MODE_TAIL)))
-    }
-
     /// Only the app keeps a queue a thread's session lists (queue.rs); its Steer, through the
     /// window that runs the thread (`ipc::steer_queued`).
     fn steer_queued(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str) -> anyhow::Result<String> {
@@ -499,65 +419,6 @@ impl crate::harness::Adapter for Codex {
             anyhow::bail!("Codex doesn't hold that message for {title} any more: it went, or was taken out.");
         }
         Ok(crate::harness::Unqueued { message: format!("Took it out of what Codex holds for {title}: it won't be sent."), requeued: Vec::new() })
-    }
-
-    /// The app's own Stop, through its windows' socket; Escape in a terminal, the key its
-    /// terminal UI stops a turn with.
-    fn interrupts(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> bool {
-        match (s.surface, s.pid) {
-            (crate::model::Surface::Cli, Some(pid)) => crate::launch::terminal_kind(pid).is_some_and(|k| k.presses_keys()),
-            (crate::model::Surface::Cli, None) => false,
-            _ => ctx.account.home_path().join("ipc/ipc.sock").exists(),
-        }
-    }
-
-    fn interrupt(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<String> {
-        match (s.surface, s.pid) {
-            (crate::model::Surface::Cli, Some(pid)) => {
-                let Some(host) = crate::launch::terminal_host(pid, Path::new(&s.cwd))? else {
-                    anyhow::bail!("It isn't in a terminal Codealong can press keys in ({}). Open it to stop it there.", crate::launch::presses_keys_in());
-                };
-                crate::launch::press_key(&host, crate::launch::Key::Escape)?;
-            }
-            (crate::model::Surface::Cli, None) => anyhow::bail!("It isn't running any more."),
-            _ => codex_interrupt_turn(&ctx.account.home_path(), &s.id)?,
-        }
-        Ok(format!("Stopped “{}”.", s.title))
-    }
-
-    /// `codex resume -i <image>… -- <id> <prompt>`; its other files go as paths, and `--` keeps a
-    /// prompt that starts with a dash from reading as an option. On the model and effort asked
-    /// for, as a start is (`tuned`), and without a prompt it opens on the thread and waits for one.
-    fn resume(&self, account: &AccountCfg, s: &Session, ask: &crate::harness::StartAsk) -> anyhow::Result<(String, Vec<(String, String)>)> {
-        let (prompt, images) = crate::attachments::take_images_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Path);
-        let prompt = prompt.trim();
-        let mut input = format!("{} resume{}", terminal_ui(account), tuned(ask));
-        for p in &images {
-            input.push_str(&format!(" -i {}", crate::util::sh_quote(&p.to_string_lossy())));
-        }
-        if prompt.is_empty() {
-            return Ok((format!("{input} -- {}\n", s.id), Vec::new()));
-        }
-        let input = format!("{input} -- {} \"${}\"\n", s.id, crate::start::PROMPT_VAR);
-        Ok((input, vec![(crate::start::PROMPT_VAR.to_string(), prompt.to_string())]))
-    }
-
-    /// Its resume command without the update offer, as every terminal UI Codealong opens
-    /// (`terminal_ui`); the one its header shows and its menu copies is plain, for Codex you run
-    /// yourself.
-    fn resume_typed(&self, account: &AccountCfg, s: &Session) -> Option<String> {
-        s.resume_command.as_ref().map(|_| format!("{} resume {}", terminal_ui(account), s.id))
-    }
-
-    /// A terminal (Background one behind your windows), the Codex app, which reads the same
-    /// threads for the account it runs, and Codealong (codex-acp loads a thread by its ID).
-    fn resumes_in(&self, place: crate::start::Place) -> bool {
-        use crate::start::Place;
-        matches!(place, Place::Terminal | Place::Background | Place::CodexApp | Place::Codealong)
-    }
-
-    fn app_way(&self) -> Option<crate::send::Route> {
-        Some(ipc::InApp.into())
     }
 
     fn app(&self) -> &'static str {
@@ -656,152 +517,6 @@ impl crate::harness::Adapter for Codex {
     /// The models its own `/model` picker offers the account (models.rs).
     fn models(&self, account: &AccountCfg) -> Vec<crate::start::ModelOption> {
         models::listed(&account.home_path())
-    }
-
-    fn starts_skipping_permissions(&self, account: &AccountCfg, cwd: &Path, _place: crate::start::Place) -> bool {
-        let mut cmd_profile: Option<String> = None;
-        let mut cmd_sandbox: Option<String> = None;
-        if let Some(cmd) = account.command.as_deref() {
-            let mut words = cmd.split_whitespace().peekable();
-            while let Some(w) = words.next() {
-                if matches!(w, "--dangerously-bypass-approvals-and-sandbox" | "--yolo") {
-                    return true;
-                }
-                if let Some(s) = w.strip_prefix("--sandbox=").or_else(|| w.strip_prefix("-s=")) {
-                    cmd_sandbox = Some(s.to_string());
-                } else if matches!(w, "--sandbox" | "-s") {
-                    let Some(val) = words.next() else { return true };
-                    cmd_sandbox = Some(val.to_string());
-                } else if let Some(s) = w.strip_prefix("-s").filter(|s| !s.is_empty()) {
-                    cmd_sandbox = Some(s.to_string());
-                } else if let Some(p) = w.strip_prefix("--profile=").or_else(|| w.strip_prefix("-p=")) {
-                    cmd_profile = Some(p.to_string());
-                } else if matches!(w, "-p" | "--profile") {
-                    let Some(val) = words.next() else { return true };
-                    cmd_profile = Some(val.to_string());
-                } else if let Some(p) = w.strip_prefix("-p").filter(|p| !p.is_empty()) {
-                    cmd_profile = Some(p.to_string());
-                } else {
-                    let kv = w
-                        .strip_prefix("--config=")
-                        .or_else(|| w.strip_prefix("-c="))
-                        .map(str::to_string)
-                        .or_else(|| matches!(w, "-c" | "--config").then(|| words.next().unwrap_or("").to_string()))
-                        .or_else(|| w.strip_prefix("-c").filter(|s| !s.is_empty()).map(str::to_string));
-                    if let Some(kv) = kv {
-                        let Some((k, v)) = kv.split_once('=') else { return true };
-                        let k = k.trim();
-                        let v = v.trim().trim_matches('"').trim_matches('\'');
-                        if k == "profile" {
-                            if v.is_empty() { return true; }
-                            cmd_profile = Some(v.to_string());
-                        } else if k == "sandbox_mode" {
-                            if v.is_empty() { return true; }
-                            cmd_sandbox = Some(v.to_string());
-                        } else if k.contains("sandbox") || k.contains("profile") {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        if cmd_sandbox.as_deref() == Some("danger-full-access") {
-            return true;
-        }
-        // Parse account config, then project `.codex/config.toml` overriding it.
-        let mut configs = Vec::new();
-        for path in [account.home_path().join("config.toml"), cwd.join(".codex/config.toml")] {
-            if !path.is_file() {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(&path) else { return true };
-            if text.trim().is_empty() {
-                continue;
-            }
-            let Ok(config) = toml::from_str::<toml::Table>(&text) else { return true };
-            configs.push(config);
-        }
-        let effective_profile = cmd_profile.or_else(|| {
-            configs.iter().rev().find_map(|c| c.get("profile").and_then(|p| p.as_str()).map(String::from))
-        });
-        let effective_sandbox = cmd_sandbox
-            .or_else(|| {
-                let p = effective_profile.as_deref()?;
-                configs.iter().rev().find_map(|c| c.get("profiles")?.get(p)?.get("sandbox_mode")?.as_str().map(String::from))
-            })
-            .or_else(|| configs.iter().rev().find_map(|c| c.get("sandbox_mode")?.as_str().map(String::from)));
-        effective_sandbox.as_deref() == Some("danger-full-access")
-    }
-
-    fn unconditionally_skips_permissions(&self, account: &AccountCfg, place: crate::start::Place) -> bool {
-        // Hosted `codex-acp` (`Place::Codealong`) launches `codex-acp` directly without passing
-        // terminal `account.command` flags, so terminal flags never establish hosted bypass.
-        if place == crate::start::Place::Codealong {
-            return false;
-        }
-        let Some(cmd) = account.command.as_deref() else { return false };
-        let mut words = cmd.split_whitespace();
-        while let Some(w) = words.next() {
-            if matches!(w, "--dangerously-bypass-approvals-and-sandbox" | "--yolo") {
-                return true;
-            }
-            if let Some(s) = w.strip_prefix("--sandbox=").or_else(|| w.strip_prefix("-s=")) {
-                if s == "danger-full-access" {
-                    return true;
-                }
-            } else if matches!(w, "--sandbox" | "-s") {
-                if words.next() == Some("danger-full-access") {
-                    return true;
-                }
-            } else if let Some(kv) = w
-                .strip_prefix("--config=")
-                .or_else(|| w.strip_prefix("-c="))
-                .map(str::to_string)
-                .or_else(|| matches!(w, "-c" | "--config").then(|| words.next().unwrap_or("").to_string()))
-            {
-                if let Some((k, v)) = kv.split_once('=') {
-                    let v = v.trim().trim_matches('"').trim_matches('\'');
-                    if k.trim() == "sandbox_mode" && v == "danger-full-access" {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
-    }
-
-    /// A thread whose latest turn ran with full access, as its rollout says
-    /// (`effective_skips_permissions`), whatever its approval policy, as Codealong takes full
-    /// access everywhere: a message it sends claims that, as a Claude Code session's in Bypass
-    /// does (send.rs `Message`). Full access that still asks before untrusted commands
-    /// (`untrusted`) claims it too; Codex's own Full Access asks for nothing (`never`).
-    fn skips_permission_prompts(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> bool {
-        self.effective_skips_permissions(ctx, s) == Some(true)
-    }
-
-    fn effective_skips_permissions(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<bool> {
-        if let Ok(path) = record(self, ctx, s) {
-            match rollout::effective_skips_permissions(&path, MODE_TAIL) {
-                rollout::PermissionVerdict::Known(verdict) => return Some(verdict),
-                rollout::PermissionVerdict::Unknown => return None,
-                rollout::PermissionVerdict::Missing => {}
-            }
-        }
-        self.effective_skips_permissions_without_account(s)
-    }
-
-    fn effective_skips_permissions_without_account(&self, s: &crate::model::Session) -> Option<bool> {
-        // Without rollout evidence, never assume Codex `Plan` is non-skipping because `named_mode`
-        // displays `Plan` even over `danger-full-access`.
-        let mode = s.mode.as_ref().filter(|m| !m.expected)?;
-        match mode.kind {
-            crate::model::ModeKind::Skips => Some(true),
-            crate::model::ModeKind::ReadOnly
-            | crate::model::ModeKind::Asks
-            | crate::model::ModeKind::Edits
-            | crate::model::ModeKind::Auto => Some(false),
-            crate::model::ModeKind::Plan | crate::model::ModeKind::Other => None,
-        }
     }
 
     fn takes_model(&self) -> bool {
@@ -962,12 +677,271 @@ impl crate::harness::Approvals for Codex {
 }
 
 impl crate::harness::Sending for Codex {}
-impl crate::harness::Resuming for Codex {}
-impl crate::harness::Switching for Codex {}
-impl crate::harness::Stopping for Codex {}
-impl crate::harness::Processes for Codex {}
-impl crate::harness::Permissions for Codex {}
-impl crate::harness::Forks for Codex {}
+
+impl crate::harness::Resuming for Codex {
+    /// Where an account signed in with ChatGPT asks. One with an API key or a provider of its own
+    /// asks elsewhere, and goes by this too, as a sign that the machine is online. Not
+    /// `api.openai.com`, which answered on 2026-12-18 while this one still didn't resolve.
+    fn api_address(&self) -> Option<&'static str> {
+        Some("chatgpt.com:443")
+    }
+
+    /// `codex resume -i <image>… -- <id> <prompt>`; its other files go as paths, and `--` keeps a
+    /// prompt that starts with a dash from reading as an option. On the model and effort asked
+    /// for, as a start is (`tuned`), and without a prompt it opens on the thread and waits for one.
+    fn resume(&self, account: &AccountCfg, s: &Session, ask: &crate::harness::StartAsk) -> anyhow::Result<(String, Vec<(String, String)>)> {
+        let (prompt, images) = crate::attachments::take_images_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Path);
+        let prompt = prompt.trim();
+        let mut input = format!("{} resume{}", terminal_ui(account), tuned(ask));
+        for p in &images {
+            input.push_str(&format!(" -i {}", crate::util::sh_quote(&p.to_string_lossy())));
+        }
+        if prompt.is_empty() {
+            return Ok((format!("{input} -- {}\n", s.id), Vec::new()));
+        }
+        let input = format!("{input} -- {} \"${}\"\n", s.id, crate::start::PROMPT_VAR);
+        Ok((input, vec![(crate::start::PROMPT_VAR.to_string(), prompt.to_string())]))
+    }
+
+    /// Its resume command without the update offer, as every terminal UI Codealong opens
+    /// (`terminal_ui`); the one its header shows and its menu copies is plain, for Codex you run
+    /// yourself.
+    fn resume_typed(&self, account: &AccountCfg, s: &Session) -> Option<String> {
+        s.resume_command.as_ref().map(|_| format!("{} resume {}", terminal_ui(account), s.id))
+    }
+
+    /// A terminal (Background one behind your windows), the Codex app, which reads the same
+    /// threads for the account it runs, and Codealong (codex-acp loads a thread by its ID).
+    fn resumes_in(&self, place: crate::start::Place) -> bool {
+        use crate::start::Place;
+        matches!(place, Place::Terminal | Place::Background | Place::CodexApp | Place::Codealong)
+    }
+
+    fn app_way(&self) -> Option<crate::send::Route> {
+        Some(ipc::InApp.into())
+    }
+}
+
+impl crate::harness::Switching for Codex {
+    /// Its terminal UI lists the permissions under `/permissions`, numbered, and a number picks
+    /// one at once, with no question after (0.162.1 in tmux, 2026-10-24). The session's modes are
+    /// that list as the reader can vouch the terminal UI read it as it started
+    /// (`Reader::vouched`), Approve for me at 2 or not there, since a wrong guess would pick Full
+    /// Access in its place. Not where Codex has managed requirements, which can take entries out
+    /// of the list.
+    fn mode_picker(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<anyhow::Result<crate::harness::ModePicker>> {
+        let listed = appserver::has_requirements(&ctx.account.home_path()).and_then(|required| match required {
+            false => Ok(rollout::PICKED.iter().map(|(id, ..)| *id).filter(|id| s.modes.iter().any(|m| m.id == *id)).collect()),
+            true => anyhow::bail!("Codex has managed requirements for this account, which can take permissions out of its /permissions list, so Codealong doesn't pick from it by number: switch them in its terminal."),
+        });
+        Some(listed.map(|listed| crate::harness::ModePicker { command: "/permissions", listed }))
+    }
+
+    /// A pick is written to the rollout as it takes (`thread_settings_applied`), so a switch
+    /// sees it there within moments.
+    fn mode_said(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<Box<dyn FnMut() -> Option<String>>> {
+        let path = record(self, ctx, s).ok()?;
+        Some(Box::new(move || rollout::mode_at_end(&path, MODE_TAIL)))
+    }
+}
+
+impl crate::harness::Stopping for Codex {
+    /// The app's own Stop, through its windows' socket; Escape in a terminal, the key its
+    /// terminal UI stops a turn with.
+    fn interrupts(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> bool {
+        match (s.surface, s.pid) {
+            (crate::model::Surface::Cli, Some(pid)) => crate::launch::terminal_kind(pid).is_some_and(|k| k.presses_keys()),
+            (crate::model::Surface::Cli, None) => false,
+            _ => ctx.account.home_path().join("ipc/ipc.sock").exists(),
+        }
+    }
+
+    fn interrupt(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<String> {
+        match (s.surface, s.pid) {
+            (crate::model::Surface::Cli, Some(pid)) => {
+                let Some(host) = crate::launch::terminal_host(pid, Path::new(&s.cwd))? else {
+                    anyhow::bail!("It isn't in a terminal Codealong can press keys in ({}). Open it to stop it there.", crate::launch::presses_keys_in());
+                };
+                crate::launch::press_key(&host, crate::launch::Key::Escape)?;
+            }
+            (crate::model::Surface::Cli, None) => anyhow::bail!("It isn't running any more."),
+            _ => codex_interrupt_turn(&ctx.account.home_path(), &s.id)?,
+        }
+        Ok(format!("Stopped “{}”.", s.title))
+    }
+}
+
+impl crate::harness::Permissions for Codex {
+    fn starts_skipping_permissions(&self, account: &AccountCfg, cwd: &Path, _place: crate::start::Place) -> bool {
+        let mut cmd_profile: Option<String> = None;
+        let mut cmd_sandbox: Option<String> = None;
+        if let Some(cmd) = account.command.as_deref() {
+            let mut words = cmd.split_whitespace().peekable();
+            while let Some(w) = words.next() {
+                if matches!(w, "--dangerously-bypass-approvals-and-sandbox" | "--yolo") {
+                    return true;
+                }
+                if let Some(s) = w.strip_prefix("--sandbox=").or_else(|| w.strip_prefix("-s=")) {
+                    cmd_sandbox = Some(s.to_string());
+                } else if matches!(w, "--sandbox" | "-s") {
+                    let Some(val) = words.next() else { return true };
+                    cmd_sandbox = Some(val.to_string());
+                } else if let Some(s) = w.strip_prefix("-s").filter(|s| !s.is_empty()) {
+                    cmd_sandbox = Some(s.to_string());
+                } else if let Some(p) = w.strip_prefix("--profile=").or_else(|| w.strip_prefix("-p=")) {
+                    cmd_profile = Some(p.to_string());
+                } else if matches!(w, "-p" | "--profile") {
+                    let Some(val) = words.next() else { return true };
+                    cmd_profile = Some(val.to_string());
+                } else if let Some(p) = w.strip_prefix("-p").filter(|p| !p.is_empty()) {
+                    cmd_profile = Some(p.to_string());
+                } else {
+                    let kv = w
+                        .strip_prefix("--config=")
+                        .or_else(|| w.strip_prefix("-c="))
+                        .map(str::to_string)
+                        .or_else(|| matches!(w, "-c" | "--config").then(|| words.next().unwrap_or("").to_string()))
+                        .or_else(|| w.strip_prefix("-c").filter(|s| !s.is_empty()).map(str::to_string));
+                    if let Some(kv) = kv {
+                        let Some((k, v)) = kv.split_once('=') else { return true };
+                        let k = k.trim();
+                        let v = v.trim().trim_matches('"').trim_matches('\'');
+                        if k == "profile" {
+                            if v.is_empty() { return true; }
+                            cmd_profile = Some(v.to_string());
+                        } else if k == "sandbox_mode" {
+                            if v.is_empty() { return true; }
+                            cmd_sandbox = Some(v.to_string());
+                        } else if k.contains("sandbox") || k.contains("profile") {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        if cmd_sandbox.as_deref() == Some("danger-full-access") {
+            return true;
+        }
+        // Parse account config, then project `.codex/config.toml` overriding it.
+        let mut configs = Vec::new();
+        for path in [account.home_path().join("config.toml"), cwd.join(".codex/config.toml")] {
+            if !path.is_file() {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else { return true };
+            if text.trim().is_empty() {
+                continue;
+            }
+            let Ok(config) = toml::from_str::<toml::Table>(&text) else { return true };
+            configs.push(config);
+        }
+        let effective_profile = cmd_profile.or_else(|| {
+            configs.iter().rev().find_map(|c| c.get("profile").and_then(|p| p.as_str()).map(String::from))
+        });
+        let effective_sandbox = cmd_sandbox
+            .or_else(|| {
+                let p = effective_profile.as_deref()?;
+                configs.iter().rev().find_map(|c| c.get("profiles")?.get(p)?.get("sandbox_mode")?.as_str().map(String::from))
+            })
+            .or_else(|| configs.iter().rev().find_map(|c| c.get("sandbox_mode")?.as_str().map(String::from)));
+        effective_sandbox.as_deref() == Some("danger-full-access")
+    }
+
+    fn unconditionally_skips_permissions(&self, account: &AccountCfg, place: crate::start::Place) -> bool {
+        // Hosted `codex-acp` (`Place::Codealong`) launches `codex-acp` directly without passing
+        // terminal `account.command` flags, so terminal flags never establish hosted bypass.
+        if place == crate::start::Place::Codealong {
+            return false;
+        }
+        let Some(cmd) = account.command.as_deref() else { return false };
+        let mut words = cmd.split_whitespace();
+        while let Some(w) = words.next() {
+            if matches!(w, "--dangerously-bypass-approvals-and-sandbox" | "--yolo") {
+                return true;
+            }
+            if let Some(s) = w.strip_prefix("--sandbox=").or_else(|| w.strip_prefix("-s=")) {
+                if s == "danger-full-access" {
+                    return true;
+                }
+            } else if matches!(w, "--sandbox" | "-s") {
+                if words.next() == Some("danger-full-access") {
+                    return true;
+                }
+            } else if let Some(kv) = w
+                .strip_prefix("--config=")
+                .or_else(|| w.strip_prefix("-c="))
+                .map(str::to_string)
+                .or_else(|| matches!(w, "-c" | "--config").then(|| words.next().unwrap_or("").to_string()))
+            {
+                if let Some((k, v)) = kv.split_once('=') {
+                    let v = v.trim().trim_matches('"').trim_matches('\'');
+                    if k.trim() == "sandbox_mode" && v == "danger-full-access" {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// A thread whose latest turn ran with full access, as its rollout says
+    /// (`effective_skips_permissions`), whatever its approval policy, as Codealong takes full
+    /// access everywhere: a message it sends claims that, as a Claude Code session's in Bypass
+    /// does (send.rs `Message`). Full access that still asks before untrusted commands
+    /// (`untrusted`) claims it too; Codex's own Full Access asks for nothing (`never`).
+    fn skips_permission_prompts(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> bool {
+        self.effective_skips_permissions(ctx, s) == Some(true)
+    }
+
+    fn effective_skips_permissions(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<bool> {
+        if let Ok(path) = record(self, ctx, s) {
+            match rollout::effective_skips_permissions(&path, MODE_TAIL) {
+                rollout::PermissionVerdict::Known(verdict) => return Some(verdict),
+                rollout::PermissionVerdict::Unknown => return None,
+                rollout::PermissionVerdict::Missing => {}
+            }
+        }
+        self.effective_skips_permissions_without_account(s)
+    }
+
+    fn effective_skips_permissions_without_account(&self, s: &crate::model::Session) -> Option<bool> {
+        // Without rollout evidence, never assume Codex `Plan` is non-skipping because `named_mode`
+        // displays `Plan` even over `danger-full-access`.
+        let mode = s.mode.as_ref().filter(|m| !m.expected)?;
+        match mode.kind {
+            crate::model::ModeKind::Skips => Some(true),
+            crate::model::ModeKind::ReadOnly
+            | crate::model::ModeKind::Asks
+            | crate::model::ModeKind::Edits
+            | crate::model::ModeKind::Auto => Some(false),
+            crate::model::ModeKind::Plan | crate::model::ModeKind::Other => None,
+        }
+    }
+}
+
+impl crate::harness::Forks for Codex {
+    /// `codex fork <id>` opens its terminal UI on a copy of the thread, an app's thread too.
+    /// Codex picks the copy's id, so it shows on the board once it's written.
+    fn fork(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _name: Option<&str>) -> anyhow::Result<crate::harness::Typed> {
+        Ok(fork_of(ctx.account, &s.id))
+    }
+
+    /// Codex has no background of its own: Codealong runs the copy over the account's ACP
+    /// adapter, which forks the thread through its app-server (`acp::fork`).
+    fn fork_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
+        crate::acp::fork(ctx.account, &s.id, cwd, prompt, None, name, |copy_id| name_fork(ctx.account, copy_id, name)).map(Some)
+    }
+
+    /// The copy goes through the turn before your prompt's, so through the last of its items the
+    /// rollout recorded (`rollout::item_before_turn`), and Codealong runs it as it runs a
+    /// background fork. A prompt sent into a turn already running goes back to that turn's start.
+    fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, cursor: u64, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
+        let through = rollout::item_before_turn(&record(self, ctx, s)?, cursor)?.ok_or_else(|| crate::harness::nothing_before(Harness::Codex))?;
+        crate::acp::fork(ctx.account, &s.id, cwd, prompt, Some(&through), name, |copy_id| name_fork(ctx.account, copy_id, name)).map(Some)
+    }
+
+    fn supports_edit_from(&self) -> bool { true }
+}
 
 impl crate::harness::Renaming for Codex {
     fn rename_support(&self) -> crate::harness::RenameSupport { crate::harness::RenameSupport::LiveOnly }
@@ -1589,7 +1563,7 @@ mod tests {
     #[test]
     fn its_terminal_ui_opens_without_the_update_offer_and_is_still_known() {
         let a = crate::config::AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: Some("codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        use crate::harness::Adapter;
+        use crate::harness::{Adapter, Resuming};
         let ask = crate::harness::StartAsk { prompt: "Review the branch", session_id: "unused", model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
         let start = Codex.start_in_terminal(&a, &ask);
         assert_eq!(start.input, "codex -c check_for_update_on_startup=false -- \"$CODEALONG_PROMPT\"\n");
@@ -1613,7 +1587,7 @@ mod tests {
     #[test]
     fn starts_and_resumes_on_the_model_and_effort_asked_for() {
         let a = crate::config::AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: Some("codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        use crate::harness::Adapter;
+        use crate::harness::{Adapter, Resuming};
         let ask = crate::harness::StartAsk { prompt: "Review the branch", session_id: "unused", model: Some("gpt-6-sol"), effort: Some("xhigh"), worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
         let start = Codex.start_in_terminal(&a, &ask);
         assert_eq!(start.input, "codex -c check_for_update_on_startup=false -m 'gpt-6-sol' -c 'model_reasoning_effort=\"xhigh\"' -- \"$CODEALONG_PROMPT\"\n");

@@ -1478,10 +1478,6 @@ impl crate::harness::Adapter for OpenCode {
         vec![Posted.into()]
     }
 
-    fn starts_skipping_permissions(&self, account: &AccountCfg, cwd: &Path, _place: crate::start::Place) -> bool {
-        starts_skipping_in(account, cwd, &crate::util::home())
-    }
-
     fn pending(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<crate::harness::Pending> {
         let svc = service(&ctx.account.home_path())?;
         // OpenCode takes "always" for any request it asks about.
@@ -1507,55 +1503,11 @@ impl crate::harness::Adapter for OpenCode {
         let label = reply(ctx, s, id, serde_json::json!({ "decision": "reject", "message": words.trim() }))?;
         Ok(Some(format!("Denied {label}, and told it what to do instead.")))
     }
-
-    /// Its command line can't fork, but its service can: the copy is a session of its own
-    /// (no parent), named "<title> (fork #1)", which the terminal UI then opens.
-    fn fork(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _name: Option<&str>) -> anyhow::Result<crate::harness::Typed> {
-        let (_, id) = fork_in_service(ctx.account, s, None)?;
-        Ok(fork_into(ctx.account, &id))
-    }
-
-    /// The service makes the copy and runs it, as it runs every session: the prompt goes to it
-    /// as a message sent to a session does, and a terminal can open it later.
-    fn fork_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _cwd: &Path, prompt: &str, _name: Option<&str>) -> anyhow::Result<Option<String>> {
-        let (svc, id) = fork_in_service(ctx.account, s, None)?;
-        prompt_fork(&svc, s, &id, prompt)?;
-        Ok(Some(Session::key_for(Harness::Opencode, &ctx.account.name, &id)))
-    }
-
-    fn supports_edit_from(&self) -> bool { true }
     fn takes_between_steps(&self) -> bool { true }
-    /// The service copies what came before your prompt's message (`fork` with `before`), and the
-    /// copy goes on as a background fork does.
-    fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _cwd: &Path, cursor: u64, prompt: &str, _name: Option<&str>) -> anyhow::Result<Option<String>> {
-        let db = open(&ctx.account.home_path().join("opencode.db")).ok_or_else(|| anyhow::anyhow!("Codealong couldn't read OpenCode's database."))?;
-        let before = message_before(&db, &s.id, cursor)?.ok_or_else(|| crate::harness::nothing_before(Harness::Opencode))?;
-        let (svc, id) = fork_in_service(ctx.account, s, Some(&before))?;
-        prompt_fork(&svc, s, &id, prompt)?;
-        Ok(Some(Session::key_for(Harness::Opencode, &ctx.account.name, &id)))
-    }
-
-    /// Its service runs every session's turns, whichever terminal shows it, and stops one as its
-    /// terminal UI's Escape does.
-    fn interrupts(&self, ctx: &crate::harness::Ctx, _s: &crate::model::Session) -> bool {
-        service(&ctx.account.home_path()).is_some()
-    }
-
     /// Its service takes a prompt for the running turn (`delivery: "steer"`) as well as after it
     /// (`queue`).
     fn steers(&self, ctx: &crate::harness::Ctx, _s: &crate::model::Session) -> bool {
         service(&ctx.account.home_path()).is_some()
-    }
-
-    /// Stops the run without `resume`, which would go straight on with a message steering it:
-    /// a Stop leaves the session waiting for you.
-    fn interrupt(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<String> {
-        let svc = service(&ctx.account.home_path()).ok_or_else(|| anyhow::anyhow!("OpenCode's service isn't running, so Codealong can't reach {}.", s.title))?;
-        let got = post(&svc, &format!("/api/session/{}/interrupt", urlencoding::encode(&s.id)), &serde_json::json!({}))?;
-        if !interrupted(&got) {
-            anyhow::bail!("OpenCode says {} wasn't running anything.", s.title);
-        }
-        Ok(format!("Stopped “{}”.", s.title))
     }
 
     /// Every session and message is a row of `opencode.db`.
@@ -1620,10 +1572,62 @@ impl crate::harness::Approvals for OpenCode {}
 impl crate::harness::Sending for OpenCode {}
 impl crate::harness::Resuming for OpenCode {}
 impl crate::harness::Switching for OpenCode {}
-impl crate::harness::Stopping for OpenCode {}
+
+impl crate::harness::Stopping for OpenCode {
+    /// Its service runs every session's turns, whichever terminal shows it, and stops one as its
+    /// terminal UI's Escape does.
+    fn interrupts(&self, ctx: &crate::harness::Ctx, _s: &crate::model::Session) -> bool {
+        service(&ctx.account.home_path()).is_some()
+    }
+
+    /// Stops the run without `resume`, which would go straight on with a message steering it:
+    /// a Stop leaves the session waiting for you.
+    fn interrupt(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<String> {
+        let svc = service(&ctx.account.home_path()).ok_or_else(|| anyhow::anyhow!("OpenCode's service isn't running, so Codealong can't reach {}.", s.title))?;
+        let got = post(&svc, &format!("/api/session/{}/interrupt", urlencoding::encode(&s.id)), &serde_json::json!({}))?;
+        if !interrupted(&got) {
+            anyhow::bail!("OpenCode says {} wasn't running anything.", s.title);
+        }
+        Ok(format!("Stopped “{}”.", s.title))
+    }
+}
+
 impl crate::harness::Processes for OpenCode {}
-impl crate::harness::Permissions for OpenCode {}
-impl crate::harness::Forks for OpenCode {}
+
+impl crate::harness::Permissions for OpenCode {
+    fn starts_skipping_permissions(&self, account: &AccountCfg, cwd: &Path, _place: crate::start::Place) -> bool {
+        starts_skipping_in(account, cwd, &crate::util::home())
+    }
+}
+
+impl crate::harness::Forks for OpenCode {
+    /// Its command line can't fork, but its service can: the copy is a session of its own
+    /// (no parent), named "<title> (fork #1)", which the terminal UI then opens.
+    fn fork(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _name: Option<&str>) -> anyhow::Result<crate::harness::Typed> {
+        let (_, id) = fork_in_service(ctx.account, s, None)?;
+        Ok(fork_into(ctx.account, &id))
+    }
+
+    /// The service makes the copy and runs it, as it runs every session: the prompt goes to it
+    /// as a message sent to a session does, and a terminal can open it later.
+    fn fork_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _cwd: &Path, prompt: &str, _name: Option<&str>) -> anyhow::Result<Option<String>> {
+        let (svc, id) = fork_in_service(ctx.account, s, None)?;
+        prompt_fork(&svc, s, &id, prompt)?;
+        Ok(Some(Session::key_for(Harness::Opencode, &ctx.account.name, &id)))
+    }
+
+    fn supports_edit_from(&self) -> bool { true }
+    /// The service copies what came before your prompt's message (`fork` with `before`), and the
+    /// copy goes on as a background fork does.
+    fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _cwd: &Path, cursor: u64, prompt: &str, _name: Option<&str>) -> anyhow::Result<Option<String>> {
+        let db = open(&ctx.account.home_path().join("opencode.db")).ok_or_else(|| anyhow::anyhow!("Codealong couldn't read OpenCode's database."))?;
+        let before = message_before(&db, &s.id, cursor)?.ok_or_else(|| crate::harness::nothing_before(Harness::Opencode))?;
+        let (svc, id) = fork_in_service(ctx.account, s, Some(&before))?;
+        prompt_fork(&svc, s, &id, prompt)?;
+        Ok(Some(Session::key_for(Harness::Opencode, &ctx.account.name, &id)))
+    }
+}
+
 impl crate::harness::Sides for OpenCode {}
 
 impl crate::harness::Renaming for OpenCode {

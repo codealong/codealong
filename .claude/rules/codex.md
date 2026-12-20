@@ -109,7 +109,7 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   `pr_made`). Scripts don't `cd`, and many run outside the thread's own folder.
 - The app runs every thread's commands under its one `codex app-server` process, so `codealong`
   finds the thread that runs it by the calls with no output yet at the end of a rollout:
-  `codex/conversation.rs` (`open_calls`, `call_items`), `codex/mod.rs` (`runs_its_commands`).
+  `codex/conversation.rs` (`open_calls`, `call_items`), `codex/background.rs` (`runs_its_commands`).
   The app's `exec` tool's `input` is JavaScript holding the command in a string literal
   (`tools.exec_command({cmd:\"…\"})`); a `function_call`'s `arguments` are JSON.
 - Background terminals, a command still running when its `exec_command` call returned (the TUI's

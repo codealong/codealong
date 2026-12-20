@@ -376,14 +376,6 @@ impl crate::harness::Adapter for Aside {
         !is_retained(&session.key)
     }
 
-    fn interrupts(&self, _ctx: &Ctx, session: &Session) -> bool {
-        !is_retained(&session.key)
-    }
-
-    fn interrupt(&self, ctx: &Ctx, session: &Session) -> Result<String> {
-        send::interrupt(ctx.account, session)
-    }
-
     fn records_tokens(&self) -> bool {
         true
     }
@@ -432,7 +424,6 @@ impl crate::harness::Approvals for Aside {}
 impl crate::harness::Sending for Aside {}
 impl crate::harness::Resuming for Aside {}
 impl crate::harness::Switching for Aside {}
-impl crate::harness::Stopping for Aside {}
 impl crate::harness::Processes for Aside {}
 impl crate::harness::Permissions for Aside {}
 impl crate::harness::Forks for Aside {}
