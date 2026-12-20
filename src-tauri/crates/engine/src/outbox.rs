@@ -54,8 +54,20 @@ pub enum By {
     Agent,
     /// The session's own side conversation (`Sender::Side`).
     Side,
-    /// Codealong, telling the session that sent a held message why it didn't go.
+    /// Codealong itself: a message held while the target waited on its user
+    /// (`send_or_hold_codealong`), or a bounce telling a sender why its held message wasn't sent
+    /// (`bounce`).
     Codealong,
+}
+
+/// What a `By::Codealong` bounce queued by `dropped_with` / `dropped_uncertain_with` reports back
+/// to the original sender, so a notice if the bounce itself drops describes it accurately instead
+/// of claiming every `By::Codealong` message was an unsent-message bounce.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Bounce {
+    Unsent,
+    Uncertain,
 }
 
 /// A message held for a session.
@@ -69,6 +81,10 @@ pub struct Held {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
     pub by: By,
+    /// For `By::Codealong` bounces created when an earlier held message dropped or had uncertain
+    /// delivery; `None` for ordinary Codealong messages held via `send_or_hold_codealong`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounce: Option<Bounce>,
     /// Who sent it: for `By::Agent`, the ORIGINAL sending session's key (never rewritten when the
     /// sender moves, so permission checks in `send::Message::new` stay bound to the original
     /// sender while `origins` resolves the current reply/notice address); for `By::Side`, the side
@@ -666,15 +682,17 @@ impl Outbox {
         let to = if h.title.trim().is_empty() { format!("the session {}", h.to) } else { quoted(&h.title) };
         let ago = crate::util::ago_words(h.at, now);
         eprintln!("Codealong dropped a message held for {} since {}: {why}", h.to, h.at);
-        self.dropped.push(match h.by {
-            By::Codealong => format!("Codealong couldn't tell {to} that a message it sent wasn't sent: {why}."),
+        self.dropped.push(match (&h.by, h.bounce) {
+            (By::Codealong, Some(Bounce::Unsent)) => format!("Codealong couldn't tell {to} that a message it sent wasn't sent: {why}."),
+            (By::Codealong, Some(Bounce::Uncertain)) => format!("Codealong couldn't tell {to} that delivery of a message it sent was uncertain: {why}."),
+            (By::Codealong, None) => format!("A message from Codealong for {to}, held from {ago} while it waited on you, wasn't sent: {why}."),
             _ => format!("A message for {to}, held from {ago} while it waited on you, wasn't sent: {why}."),
         });
         let Some(notify) = sender_notice_target(origins, h) else { return };
         let said = crate::util::clip(&h.text, 300);
         let text = format!("Your message to {to} ({}), sent {ago} while it waited on its user to answer a prompt, wasn't sent: {why}. It began: “{said}”", h.to);
         let leg_id = Some(origins.current_leg_id(&notify));
-        self.held.push(Held { id: next_id(now), to: notify, title: String::new(), by: By::Codealong, from: None, text, now: false, fyi: false, at: now, failures: 0, next_at: 0, attempted: false, leg_id, legacy_leg: None, legacy_deferred_to: None });
+        self.held.push(Held { id: next_id(now), to: notify, title: String::new(), by: By::Codealong, bounce: Some(Bounce::Unsent), from: None, text, now: false, fyi: false, at: now, failures: 0, next_at: 0, attempted: false, leg_id, legacy_leg: None, legacy_deferred_to: None });
     }
 
     /// Like `dropped_with`, for a message already marked `attempted` when a previous server stopped
@@ -696,7 +714,7 @@ impl Outbox {
             None => format!("Your message to {to} ({}), sent {ago}, was already being sent when Codealong stopped or couldn't save, so delivery is uncertain and Codealong didn't send it a second time. Check {to} before resending. It began: “{said}”", h.to),
         };
         let leg_id = Some(origins.current_leg_id(&notify));
-        self.held.push(Held { id: next_id(now), to: notify, title: String::new(), by: By::Codealong, from: None, text, now: false, fyi: false, at: now, failures: 0, next_at: 0, attempted: false, leg_id, legacy_leg: None, legacy_deferred_to: None });
+        self.held.push(Held { id: next_id(now), to: notify, title: String::new(), by: By::Codealong, bounce: Some(Bounce::Uncertain), from: None, text, now: false, fyi: false, at: now, failures: 0, next_at: 0, attempted: false, leg_id, legacy_leg: None, legacy_deferred_to: None });
     }
 
     /// What was dropped since it was last asked, a sentence each.
@@ -1160,7 +1178,7 @@ fn hold_codealong_on_wait(
     let Some(waits) = e.downcast_ref::<WaitsOnItsUser>() else { return false };
     let target = if waits.to.is_empty() { to.to_string() } else { waits.to.clone() };
     let leg_id = before_origins.and_then(|o| o.current_leg_id_checked(&target)).or_else(|| now_origins.current_leg_id_checked(&target));
-    let h = Held { id: next_id(at), to: target, title: waits.title.clone(), by: By::Codealong, from: None, text: text.to_string(), now: false, fyi: false, at, failures: 0, next_at: 0, attempted: false, leg_id, legacy_leg: None, legacy_deferred_to: None };
+    let h = Held { id: next_id(at), to: target, title: waits.title.clone(), by: By::Codealong, bounce: None, from: None, text: text.to_string(), now: false, fyi: false, at, failures: 0, next_at: 0, attempted: false, leg_id, legacy_leg: None, legacy_deferred_to: None };
     let holding = out.hold_with(now_origins, h);
     if holding == Holding::Held && save_fn(out).is_err() {
         out.held.pop();
@@ -1215,7 +1233,7 @@ pub fn send_or_hold_outcome(engine: &Handle, key: &str, text: &str, sender: Send
     let leg_id = Some(initial_hold_leg_id(before_origins.as_ref().map(|o| o.as_ref()), &to, &title)?);
     let at = crate::util::now_ms();
     let told = sender_told(&by, &from);
-    let h = Held { id: next_id(at), to: to.clone(), title: title.clone(), by, from, text: text.to_string(), now, fyi, at, failures: 0, next_at: 0, attempted: false, leg_id, legacy_leg: None, legacy_deferred_to: None };
+    let h = Held { id: next_id(at), to: to.clone(), title: title.clone(), by, bounce: None, from, text: text.to_string(), now, fyi, at, failures: 0, next_at: 0, attempted: false, leg_id, legacy_leg: None, legacy_deferred_to: None };
     let holding = {
         let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
         let holding = out.hold_with(&now_origins, h);
@@ -1594,7 +1612,7 @@ mod tests {
     }
 
     fn held(text: &str, at: i64) -> Held {
-        Held { id: format!("{text}@{at}"), to: TO.into(), title: "Fix the build".into(), by: By::Agent, from: Some(FROM.into()), text: text.into(), now: false, fyi: false, at, failures: 0, next_at: 0, attempted: false, leg_id: None, legacy_leg: None, legacy_deferred_to: None }
+        Held { id: format!("{text}@{at}"), to: TO.into(), title: "Fix the build".into(), by: By::Agent, bounce: None, from: Some(FROM.into()), text: text.into(), now: false, fyi: false, at, failures: 0, next_at: 0, attempted: false, leg_id: None, legacy_leg: None, legacy_deferred_to: None }
     }
 
     fn ids(due: &[Held]) -> Vec<&str> {
@@ -2583,5 +2601,35 @@ mod tests {
         let due = out.due_with(&origins, &idle, NOW + 20);
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].text, "Declined.");
+    }
+
+    #[test]
+    fn dropped_codealong_message_distinguishes_bounces_from_held_notices() {
+        let origins = Origins::default();
+        let mut out = Outbox::default();
+        let waits = Err(WaitsOnItsUser { to: TO.into(), title: "Watcher".into(), agent: false }.into());
+        assert!(hold_codealong_on_wait(&mut out, Some(&origins), &origins, TO, "Your user let your message out: it was sent.", NOW, &waits, |_| Ok(())));
+        let id = out.held[0].id.clone();
+        for _ in 0..TRIES {
+            out.went_with(&origins, &id, Went::Failed("gone".into()), NOW + 1_000);
+            out.held.iter_mut().for_each(|h| h.next_at = 0);
+        }
+        let dropped = out.take_dropped();
+        assert_eq!(dropped.len(), 1);
+        assert!(dropped[0].starts_with("A message from Codealong for “Watcher”, held from "), "{dropped:?}");
+        assert!(dropped[0].ends_with(" while it waited on you, wasn't sent: gone."), "{dropped:?}");
+        assert!(!dropped[0].contains("that a message it sent wasn't sent"), "{dropped:?}");
+
+        // An uncertain-delivery bounce that later fails says delivery was uncertain, not unsent.
+        out.hold_with(&origins, held("deploy check", NOW));
+        let agent_id = out.held[0].id.clone();
+        out.went_with(&origins, &agent_id, Went::Uncertain("pipe closed".into()), NOW + 1_000);
+        let _ = out.take_dropped();
+        let bounce_id = out.held[0].id.clone();
+        for _ in 0..TRIES {
+            out.went_with(&origins, &bounce_id, Went::Failed("gone".into()), NOW + 2_000);
+            out.held.iter_mut().for_each(|h| h.next_at = 0);
+        }
+        assert_eq!(out.take_dropped(), ["Codealong couldn't tell the session claude:claude2:from that delivery of a message it sent was uncertain: gone."]);
     }
 }
