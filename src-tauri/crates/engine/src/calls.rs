@@ -653,7 +653,10 @@ calls! {
     }
 
     /// Answers an open question (`pending_id`) with a message held in Codealong's outbox (`held_id`).
+    /// Only Codealong's own windows ask it (`app_only`), as the command may not: answering a
+    /// question is its user's to do. Another device's Use as answer comes as a device's request.
     fn session_use_held(c, key: String, pending_id: String, held_id: String, pending_instance: Option<i64>) -> Result<String, String> {
+        app_only(c, actions::HELD_IS_ITS_USERS)?;
         let said = actions::run(&c.engine, &c.peers, api::SESSION_USE_HELD, &key, actions::params::UseHeld { pending_id, pending_instance, held_id, ..Default::default() })?;
         Ok(said.as_str().unwrap_or_default().to_string())
     }
@@ -1998,6 +2001,48 @@ mod tests {
         assert_eq!(start(&window), gone);
         assert_eq!(link(&window, true), not_asking);
         drop(client);
+        crate::views::test_gone(app);
+    }
+
+    /// A held message is used as an answer only from Codealong's own windows: an agent's session,
+    /// a process that isn't a window and a view the server didn't see as this build's app are
+    /// refused in the command's words, before anything is looked for.
+    #[test]
+    fn a_held_message_answers_a_question_only_from_codealongs_window() {
+        let _t = crate::views::test_turn();
+        let ctx = |board: model::Board, caller: Caller| Ctx { engine: engine::Handle::over(board), peers: peers::Peers::for_tests(), reviews: Default::default(), caller };
+        let used = |c: &Ctx| call(c, "session_use_held", serde_json::json!({ "key": "claude:claude:gone", "pendingId": "ask-1", "heldId": "h1", "pendingInstance": null })).expect("a call the server knows").unwrap_err();
+        let mut agent = crate::fixtures::session("claude:claude:agent");
+        agent.live = true;
+        agent.pid = Some(std::process::id());
+        let app = crate::procs::parent_pid(std::process::id()).expect("the test's runner");
+        let refused = [
+            ctx(model::Board { lanes: vec![crate::fixtures::lane("/r/app", vec![agent])], ..Default::default() }, Caller::Pid(std::process::id())),
+            ctx(model::Board::default(), Caller::Agent("claude:claude:agent".into())),
+            // This test's own process, connected as no app's view.
+            ctx(model::Board::default(), Caller::Pid(std::process::id())),
+        ];
+        for c in &refused {
+            assert_eq!(used(c), actions::HELD_IS_ITS_USERS, "{:?}", c.caller);
+        }
+        let connected = |window: bool| {
+            let (server, client) = crate::os::sock::UnixStream::pair().unwrap();
+            std::thread::spawn(move || crate::views::serve(server, crate::views::Info { pid: app, since: 1, window, ..Default::default() }, Vec::new));
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !crate::views::list().iter().any(|v| v.pid == app) && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            client
+        };
+        // A view the server didn't see as this build's app (views.rs `seen_as_app`).
+        let unseen = connected(false);
+        assert_eq!(used(&ctx(model::Board::default(), Caller::Pid(app))), actions::HELD_IS_ITS_USERS);
+        drop(unseen);
+        crate::views::test_gone(app);
+        // Codealong's own window gets past it, to the session it names.
+        let window = connected(true);
+        assert_ne!(used(&ctx(model::Board::default(), Caller::Pid(app))), actions::HELD_IS_ITS_USERS);
+        drop(window);
         crate::views::test_gone(app);
     }
 }
