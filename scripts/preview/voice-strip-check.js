@@ -5,7 +5,8 @@
 // stands up (`is-heard`), lying down again once they settle; a height that stays whatever comes in;
 // as wide as the message box under it, with the panel beside the list and expanded to the window,
 // the box raised off the conversation on a shadow as the card is, neither with an outline; Notes,
-// which shows the notes it keeps; and Stop, which asks the engine to stop its listening.
+// which shows the notes it keeps; a panel too short for it all scrolling as a whole, rather than
+// cutting the box and Stop off at its foot; and Stop, which asks the engine to stop its listening.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/voice-strip-check.js
 (function () {
   // The made-up Mac's session that Security obligations, a bot, works in (fake-tauri.js `withBots`).
@@ -20,7 +21,8 @@
   var captions = function () { return all('.ca-live-line:not(.is-live):not(.is-aside)', strip()).map(function (l) { return l.textContent; }); };
   var saying = function () { return all('.ca-live-line.is-live', strip()).map(function (l) { return l.textContent; }).join(' | '); };
   var heard = function () { return strip().classList.contains('is-heard'); };
-  var hearing = function (h) { window.__emit('hearing', Object.assign({ session: key }, h)); return wait(80); };
+  // What's heard, then until the strip draws what it should show for it.
+  var hearing = function (h, shown, what) { window.__emit('hearing', Object.assign({ session: key }, h)); return until(shown, 2000, what); };
   var height = 0;
   var field = function () { return q('.ca-sessinsp .ca-composer > .ca-composer-field'); };
   // How far the card's sides are from the box's, in px: none, as the cards docked over it.
@@ -54,17 +56,20 @@
     })
     .then(function () {
       check('how long it’s listened goes on by the second', true);
-      return hearing({ who: 'Them', text: 'and one more' });
+      return hearing({ who: 'Them', text: 'and one more' }, function () { return saying() === 'and one more'; }, 'the words being said');
     })
     .then(function () {
       check('words being said are a line of their own, and the wave stands up', saying() === 'and one more' && heard(), saying() + ' / ' + heard());
-      return hearing({ line: 9, said: '[14:05:00] Them: And one more thing.' });
+      return hearing({ line: 9, said: '[14:05:00] Them: And one more thing.' }, function () { return captions().pop() === 'And one more thing.'; }, 'the words settled');
     })
     .then(function () {
       check('settled, they’re a caption, and the wave lies down again', saying() === '' && captions().pop() === 'And one more thing.' && !heard(), captions().join(' / ') + ' / ' + heard());
       var more = Promise.resolve();
       for (var n = 10; n < 20; n++) {
-        (function (n) { more = more.then(function () { return hearing({ line: n, said: '[14:05:' + n + '] You: Line ' + n + ' of what was said, long enough that it goes onto a second line in a strip as narrow as this one.' }); }); })(n);
+        (function (n) {
+          var said = 'Line ' + n + ' of what was said, long enough that it goes onto a second line in a strip as narrow as this one.';
+          more = more.then(function () { return hearing({ line: n, said: '[14:05:' + n + '] You: ' + said }, function () { return captions().pop() === said; }, 'line ' + n); });
+        })(n);
       }
       return more;
     })
@@ -87,6 +92,18 @@
     })
     .then(function (notes) {
       check('Notes shows the notes it keeps', notes.textContent.indexOf('Northwind renewal') >= 0 && q('.ca-live-btn[aria-label="Notes"]', strip()).getAttribute('aria-pressed') === 'true', notes.textContent.slice(0, 80));
+      // A panel (or the notch's card) too short for its header, the card with its notes open and
+      // the box: it scrolls as a whole, and its foot, the box and Stop, can be scrolled to.
+      var panel = q('.ca-insp.ca-sessinsp');
+      panel.style.flex = 'none';
+      panel.style.height = '420px';
+      panel.scrollTop = panel.scrollHeight;
+      var p = panel.getBoundingClientRect();
+      var inside = function (el) { var r = el.getBoundingClientRect(); return r.top >= p.top - 1 && r.bottom <= p.bottom + 1; };
+      check('too short for it all, it scrolls as a whole, the box and Stop in reach', getComputedStyle(panel).overflowY === 'auto' && inside(field()) && inside(q('.ca-live-btn.is-stop', strip())), getComputedStyle(panel).overflowY + ', box ' + Math.round(field().getBoundingClientRect().bottom) + ' / ' + Math.round(p.bottom));
+      panel.style.flex = '';
+      panel.style.height = '';
+      panel.scrollTop = 0;
       q('.ca-live-btn.is-stop', strip()).click();
       return until(function () { var l = last('listen'); return l && l.on === false; }, 2000, 'the engine asked to stop');
     })

@@ -43,12 +43,13 @@
 .ca-reply .ca-sessinsp-head {
   padding: 10px 12px 8px;
 }
-/* A card or panel too short for its header, the questions or turn-blocker card over the message
-   box, and the message box itself scrolls as a whole, rather than cutting the message box off at
-   its foot. In a card, scrolling lives on `.ca-reply-scroll` so `.ca-reply` stays a non-scrolling
+/* A card or panel too short for its header, the questions, turn-blocker or listening card over the
+   message box (a listening's with its notes open and its Stop at its foot, Listening.css), and the
+   message box itself scrolls as a whole, rather than cutting the message box off at its foot. In
+   a card, scrolling lives on `.ca-reply-scroll` so `.ca-reply` stays a non-scrolling
    `position: relative` host for `.ca-scrim` dialogs. */
-.ca-reply-scroll:has(> .ca-composer.is-questions, > .ca-blocker-stack),
-.ca-insp.ca-sessinsp:has(> .ca-composer.is-questions, > .ca-blocker-stack) {
+.ca-reply-scroll:has(> .ca-composer.is-questions, > .ca-blocker-stack, > .ca-live),
+.ca-insp.ca-sessinsp:has(> .ca-composer.is-questions, > .ca-blocker-stack, > .ca-live) {
   overflow: hidden auto;
 }
 /* A dialog the card opens (Move to another account, MoveAccount.tsx) covers the card rather than
