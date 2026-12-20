@@ -8,6 +8,10 @@
 //!   bot sends even your words with Codealong's line (runner.rs `sender_for`);
 //! - its reply to each turn of yours: its last words in that turn, which a window shows as they're
 //!   written while the turn goes on;
+//! - what it said along a turn of yours before those (`Entry::along`): its answer to each message
+//!   you sent into the turn while it went on, and its other updates on the way, which a window
+//!   folds. These go in as they're said, a look reading the turn every so often while it goes on
+//!   (`Job::Along`), so what a window showed as it was written is still there once it's moved on;
 //! - what it says by itself (`codealong bot say`), which is how a turn you didn't start speaks;
 //! - a note of each turn you didn't start, with what woke it and its last words in brief, which a
 //!   window folds away unless the turn failed;
@@ -41,11 +45,13 @@ const PAGES: usize = 10;
 const SLACK_MS: i64 = 2_000;
 /// How much of its last words a turn's note keeps.
 const NOTE_CHARS: usize = 240;
+/// How often a turn going on is read for what it's said along the way (`Job::Along`), at most.
+const ALONG_EVERY: i64 = 10_000;
 
 // What a bot's conversation and status line are, as its windows and your other devices read them,
 // are codealong-peer's (peer/types/src/bots.rs): kept here in those shapes, under the names this
 // module has always given them.
-pub use codealong_peer::bots::{legacy_ask_key as legacy_key, BotAsk as OpenAsk, BotConversation as Conversation, BotEntry as Entry, BotEntryKind as Kind, BotStatusLine as StatusLine};
+pub use codealong_peer::bots::{legacy_ask_key as legacy_key, BotAlong as Along, BotAsk as OpenAsk, BotConversation as Conversation, BotEntry as Entry, BotEntryKind as Kind, BotStatusLine as StatusLine};
 
 /// A bot's conversation, where `support` is Codealong's data folder.
 /// A bot's conversation and its status line, in its folder.
@@ -233,46 +239,93 @@ pub fn set_status_in(support: &Path, id: &str, status: &StatusLine) -> Result<()
 /// closed by its reply; any other is closed by a note of what woke it. `failed` says the last of
 /// them ended in an error.
 pub fn closing(items: &[Item], yours: &[(i64, String)], posts: &[i64], session: &str, n: u32, failed: bool) -> Vec<Entry> {
-    closing_with(items, yours, posts, session, n, failed, None)
+    read_turns(items, yours, posts, session, n, failed, None, false).into_iter().filter(|e| e.along.is_none()).collect()
 }
 
-/// Like `closing`, also handling a promptless continuation at the start of `items` (a background
-/// shell or agent waking Claude Code via `<task-notification>`, which makes no prompt item) when
-/// `prior` names the kind of the last turn already logged for this session (`Kind::Reply` or
-/// `Kind::Turn`).
-fn closing_with(items: &[Item], yours: &[(i64, String)], posts: &[i64], session: &str, n: u32, failed: bool, prior: Option<Kind>) -> Vec<Entry> {
+/// What a look at `items` adds, as `closing` says, with what each turn of yours said along the
+/// way before its last words (`along`), oldest first. A promptless continuation at the start of
+/// `items` (a background shell or agent waking Claude Code via `<task-notification>`, which makes
+/// no prompt item) is closed too when `prior` names the kind of the last turn already logged for
+/// this session (`Kind::Reply` or `Kind::Turn`). With `open`, the last turn is still going on, and
+/// only what it's said along the way goes in, of that only what something came after (a call, a
+/// note), the rest perhaps still being written: nothing is closed, the turns before it being the
+/// end of the turn's look's (`take_in_seen`), which knows what you sent that waited in a queue.
+#[allow(clippy::too_many_arguments)]
+fn read_turns(items: &[Item], yours: &[(i64, String)], posts: &[i64], session: &str, n: u32, failed: bool, prior: Option<Kind>, open: bool) -> Vec<Entry> {
     let first_prompt = items.iter().position(is_prompt).unwrap_or(items.len());
     let turns = turns(&items[first_prompt..]);
     let mut out = Vec::new();
-    if let Some(entry) = prior.and_then(|kind| continuation(&items[..first_prompt], posts, session, n, failed && turns.is_empty(), kind)) {
+    if let Some(entry) = prior.filter(|_| !open).and_then(|kind| continuation(&items[..first_prompt], posts, session, n, failed && turns.is_empty(), kind)) {
         out.push(entry);
     }
     let mut unheard = yours.iter().peekable();
     let last = turns.len().saturating_sub(1);
-    out.extend(turns.iter().enumerate().map(|(i, t)| {
+    for (i, t) in turns.iter().enumerate() {
+        let going_on = open && i == last;
         let began = t.prompts[0].at;
         let asked = t.prompts.iter().map(|p| p.at).max().unwrap_or(began);
         let ended = t.done.last().map_or(asked, |d| d.at.max(asked));
-        let mut heard = None;
         let claimed_later = |y: i64, text: &str| {
             !t.prompts.iter().any(|p| y <= p.at + SLACK_MS && holds(&p.text, text))
                 && turns[i + 1..].iter().any(|later| later.prompts.iter().any(|p| y <= p.at + SLACK_MS && holds(&p.text, text)))
         };
-        while let Some((y, _)) = unheard.next_if(|(y, text)| takes(t, *y, text) && !claimed_later(*y, text)) {
-            heard = Some(*y);
+        let mut taken = Vec::new();
+        while let Some(y) = unheard.next_if(|(y, text)| takes(t, *y, text) && !claimed_later(*y, text)) {
+            taken.push(y);
         }
-        let words = t.done.iter().rev().find(|d| d.kind == "agent").map(|d| d.text.trim().to_string()).unwrap_or_default();
+        if open && !going_on {
+            continue;
+        }
+        let heard = taken.last().map(|(y, _)| *y);
+        let last_words = t.done.iter().rev().find(|d| d.kind == "agent").copied();
+        out.extend(along(t, &taken, if going_on { None } else { last_words }, going_on, session, n));
+        if going_on {
+            continue;
+        }
+        let words = last_words.map(|d| d.text.trim().to_string()).unwrap_or_default();
         let made = posts.iter().filter(|&&p| p + SLACK_MS >= began && p <= ended + SLACK_MS).count() as u32;
         let base = Entry { at: ended, session: session.to_string(), n, from: Some(began), to: Some(ended), failed: failed && i == last, posts: made, ..Entry::default() };
-        match heard {
+        out.push(match heard {
             Some(_) => Entry { kind: Kind::Reply, text: words, heard, ..base },
             // A dash in a turn you didn't start says nothing (an orchestrator's run with nothing
             // new answered with one, as it was once asked to: listen.rs `says_nothing`); your
             // reply is what it said, whatever it was.
             None => Entry { kind: Kind::Turn, text: if crate::listen::says_nothing(&words) { String::new() } else { brief(&words) }, cause: woke_by(&t.prompts), ..base },
-        }
-    }));
+        });
+    }
     out
+}
+
+/// What turn `t` said along the way once it had taken the first of what you sent (`taken`, oldest
+/// first, each found by the prompt it came in as), before its last words (`last`, which close it):
+/// for each message that came while the turn went on, its first words after it, before the next
+/// prompt, are its answer (`Along::Answer`); anything else it said is an update on the way
+/// (`Along::Update`). A dash says nothing. In a turn still going on (`open`), only words something
+/// came after go in: the last may still be being written.
+fn along(t: &Turn, taken: &[&(i64, String)], last: Option<&Item>, open: bool, session: &str, n: u32) -> Vec<Entry> {
+    let all = &t.all;
+    let mut yours = Vec::new();
+    let mut next = 0;
+    for (y, text) in taken.iter().map(|m| (m.0, m.1.as_str())) {
+        if let Some(i) = (next..all.len()).find(|&i| is_prompt(all[i]) && y <= all[i].at + SLACK_MS && answers(all[i], text)) {
+            yours.push(i);
+            next = i + 1;
+        }
+    }
+    let Some(&first) = yours.first() else { return Vec::new() };
+    let answered: HashSet<usize> = yours
+        .iter()
+        .filter(|&&i| all[..i].iter().any(|it| !is_prompt(it)))
+        .filter_map(|&i| (i + 1..all.len()).take_while(|&j| !is_prompt(all[j])).find(|&j| all[j].kind == "agent"))
+        .collect();
+    (first + 1..all.len())
+        .filter(|&j| all[j].kind == "agent" && !last.is_some_and(|l| std::ptr::eq(l, all[j])) && (!open || j + 1 < all.len()))
+        .filter_map(|j| {
+            let text = all[j].text.trim();
+            let kind = if answered.contains(&j) { Along::Answer } else { Along::Update };
+            (!text.is_empty() && !crate::listen::says_nothing(text)).then(|| Entry { kind: Kind::Reply, at: all[j].at, text: text.to_string(), session: session.to_string(), n, along: Some(kind), ..Entry::default() })
+        })
+        .collect()
 }
 
 /// Closes leading non-prompt items (`leading`) as a continuation of `prior` when they contain
@@ -292,13 +345,15 @@ fn continuation(leading: &[Item], posts: &[i64], session: &str, n: u32, failed: 
 
 /// Kind of the last turn (`Reply` or `Turn`) recorded in `log` for session `(key, n)`.
 fn last_turn_kind(log: &[Entry], key: &str, n: u32) -> Option<Kind> {
-    log.iter().rev().find(|e| same_session(e, key, n) && matches!(e.kind, Kind::Reply | Kind::Turn)).map(|e| e.kind)
+    log.iter().rev().find(|e| same_session(e, key, n) && e.along.is_none() && matches!(e.kind, Kind::Reply | Kind::Turn)).map(|e| e.kind)
 }
 
-/// One turn of a session's record: the prompts that began it, and what the agent did.
+/// One turn of a session's record: the prompts that began it, and what the agent did; and all of
+/// it in the record's order (`all`), the prompts it took in while it went on among what it did.
 struct Turn<'a> {
     prompts: Vec<&'a Item>,
     done: Vec<&'a Item>,
+    all: Vec<&'a Item>,
 }
 
 fn is_prompt(it: &Item) -> bool {
@@ -367,9 +422,15 @@ fn turns(items: &[Item]) -> Vec<Turn<'_>> {
     for it in items {
         let prompt = is_prompt(it);
         match out.last_mut() {
-            Some(t) if prompt && (t.done.is_empty() || it.queued || at_work(&t.done)) => t.prompts.push(it),
-            Some(t) if !prompt => t.done.push(it),
-            _ if prompt => out.push(Turn { prompts: vec![it], done: Vec::new() }),
+            Some(t) if prompt && (t.done.is_empty() || it.queued || at_work(&t.done)) => {
+                t.prompts.push(it);
+                t.all.push(it);
+            }
+            Some(t) if !prompt => {
+                t.done.push(it);
+                t.all.push(it);
+            }
+            _ if prompt => out.push(Turn { prompts: vec![it], done: Vec::new(), all: vec![it] }),
             _ => {}
         }
     }
@@ -461,6 +522,9 @@ pub enum Job {
     /// `board_at` let `take_in` reconcile durable non-hosted queued entries against real
     /// transcript prompts (distinguishing actual delivery from native removal like `popAll`).
     Read { bot: String, key: String, n: u32, from: i64, last: i64, failed: bool, still_queued: HashSet<String>, board_at: i64 },
+    /// Its turn goes on: read what it's said along the way since `from` into its conversation
+    /// (`take_along`), closing nothing.
+    Along { bot: String, key: String, n: u32, from: i64 },
     /// Session `key` took over for the bot, said as `text` (`took_over_words`).
     TookOver { bot: String, key: String, n: u32, at: i64, text: String },
 }
@@ -669,6 +733,9 @@ pub struct Voice {
     read: HashMap<String, i64>,
     /// Sessions being read now.
     reading: HashSet<String>,
+    /// When each bot session in a turn was last read along the way (`Job::Along`), by the board's
+    /// clock, and how far it had got then (its last activity), by its key.
+    along: HashMap<String, (i64, i64)>,
 }
 
 impl Voice {
@@ -730,9 +797,17 @@ impl Voice {
                     if self.working.insert(s.key.clone()) {
                         jobs.push(Job::Hush { key: s.key.clone() });
                     }
+                    // What it says along a turn of yours goes in as it's said, not once the turn's
+                    // over: a look every so often, once it's done something since the last.
+                    let due = self.along.get(&s.key).is_none_or(|&(at, last)| s.last_activity > last && board.generated_at - at >= ALONG_EVERY);
+                    if s.last_activity > read && due && self.reading.insert(s.key.clone()) {
+                        self.along.insert(s.key.clone(), (board.generated_at, s.last_activity));
+                        jobs.push(Job::Along { bot: bot.id.clone(), key: s.key.clone(), n: bot.n, from: read });
+                    }
                     continue;
                 }
                 self.working.remove(&s.key);
+                self.along.remove(&s.key);
                 if (s.last_activity <= read && !queued_vanished) || !self.reading.insert(s.key.clone()) {
                     continue;
                 }
@@ -773,10 +848,10 @@ pub fn run(engine: &crate::engine::Handle, voice: &Mutex<Voice>, jobs: Vec<Job>)
         // A delayed transcript read must finish before a move snapshots the log, or skip
         // the old copy after the snapshot. Hushing doesn't write to the bot folder.
         let _guard = match &job {
-            Job::Read { bot, .. } | Job::TookOver { bot, .. } => {
+            Job::Read { bot, .. } | Job::Along { bot, .. } | Job::TookOver { bot, .. } => {
                 let Ok(guard) = super::home::lock(&support) else { continue };
                 if super::home::can_post(&support, bot).is_err() {
-                    if let Job::Read { key, .. } = &job {
+                    if let Job::Read { key, .. } | Job::Along { key, .. } = &job {
                         voice.lock().unwrap_or_else(|e| e.into_inner()).looked(key, None);
                     }
                     continue;
@@ -798,6 +873,11 @@ pub fn run(engine: &crate::engine::Handle, voice: &Mutex<Voice>, jobs: Vec<Job>)
             Job::Read { bot, key, n, from, last, failed, still_queued, board_at } => {
                 let to = look(engine, &support, &bot, &key, n, from, last, failed, &still_queued, board_at).map(|to| to.max(last));
                 voice.lock().unwrap_or_else(|e| e.into_inner()).looked(&key, to);
+            }
+            Job::Along { bot, key, n, from } => {
+                look_along(engine, &support, &bot, &key, n, from);
+                // Read no further: the look once the turn's over reads it whole.
+                voice.lock().unwrap_or_else(|e| e.into_inner()).looked(&key, None);
             }
         }
     }
@@ -855,6 +935,15 @@ fn look(engine: &crate::engine::Handle, support: &Path, bot: &str, key: &str, n:
     Some(to)
 }
 
+/// A look along a turn of session `key` going on (`Job::Along`).
+fn look_along(engine: &crate::engine::Handle, support: &Path, bot: &str, key: &str, n: u32, from: i64) {
+    let Ok(cfg) = crate::config::current() else { return };
+    let archived = engine.archived();
+    if let Err(e) = take_along(support, bot, key, n, from, pages(|f| engine.read(f), &archived, &cfg, key)) {
+        eprintln!("codealong: {e:#}");
+    }
+}
+
 /// Session `key`'s pages as its bot reads them, `on` reading by the board: back past a copy's
 /// start into the session it was copied from (`page_with`), since a copy goes on from where its
 /// original was read (`Voice::due`), and the original's record can hold the prompt of a turn the
@@ -875,6 +964,29 @@ fn awaiting_entries(log: &[Entry]) -> impl Iterator<Item = &Entry> {
 /// would otherwise stand before what you wrote after it, which `closing` takes in order.
 fn awaiting(log: &[Entry]) -> Vec<(i64, String)> {
     awaiting_entries(log).map(|e| (e.at, e.text.clone())).collect()
+}
+
+/// Leaves out of `entries` what a look along its turn put in the log already (`take_along`).
+fn unsaid(entries: &mut Vec<Entry>, log: &[Entry], key: &str, n: u32) {
+    let said: HashSet<(i64, &str)> = log.iter().filter(|e| e.along.is_some() && same_session(e, key, n)).map(|e| (e.at, e.text.as_str())).collect();
+    entries.retain(|e| e.along.is_none() || !said.contains(&(e.at, e.text.as_str())));
+}
+
+/// Reads what session `key` has said along the turn it's taking, of what it recorded since `from`,
+/// `read` reading its pages, into bot `bot`'s conversation, leaving the turn and any before it to
+/// be closed once it's over (`take_in_seen`, which reads from `from` again). Only while something
+/// you wrote is still to be answered: a turn that isn't yours says nothing along the way. Its
+/// session stays quiet: it's at work, and the look once the turn's over says whether it spoke.
+fn take_along(support: &Path, bot: &str, key: &str, n: u32, from: i64, read: impl FnMut(Option<u64>) -> Result<crate::transcript::Page>) -> Result<()> {
+    let log = read_in(support, bot);
+    let yours = awaiting(&log);
+    if yours.is_empty() {
+        return Ok(());
+    }
+    let items = since(read, from).context("couldn't read a bot's session for its conversation")?;
+    let mut entries = read_turns(&items, &yours, &[], key, n, false, None, true);
+    unsaid(&mut entries, &log, key, n);
+    append_in(support, bot, &entries).context("couldn't write a bot's conversation")
 }
 
 /// Reads session `key`'s turns since `from`, `read` reading its pages, into bot `bot`'s
@@ -934,7 +1046,8 @@ fn take_in_seen(
     yours.sort_by_key(|(at, _)| *at);
     let posts: Vec<i64> = log.iter().filter(|e| matches!(e.kind, Kind::Post | Kind::Ask) && same_session(e, key, n)).map(|e| e.at).collect();
     let prior = last_turn_kind(&log, key, n);
-    let closed = closing_with(&items, &yours, &posts, key, n, failed, prior);
+    let mut closed = read_turns(&items, &yours, &posts, key, n, failed, prior, false);
+    unsaid(&mut closed, &log, key, n);
     // An earlier reply or post you haven't seen yet must survive a subsequent `Job::Hush` even if
     // the woken turn says nothing or records no new items. Writing to the bot or dismissing its
     // ask (empty `session`, unlike a bot's own withdrawal) means you've dealt with what came

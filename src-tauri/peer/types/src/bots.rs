@@ -131,6 +131,24 @@ pub struct BotEntry {
     /// without it shows the words.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ran: Option<api::Ran>,
+    /// What a `Reply` said along a turn of yours before its last words, which close it (none on
+    /// those): what it answered a message you sent into the turn, or another update on the way.
+    /// It isn't a turn's close: it reads nothing on (`to`) and answers nothing (`heard`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub along: Option<BotAlong>,
+}
+
+/// What a bot said along a turn of yours, before the turn's last words (`BotEntry::along`). A
+/// device that doesn't say `proto::BOT_ALONG` gets the answers as replies and no updates.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case")]
+pub enum BotAlong {
+    /// Its first words after a message of yours that came while the turn went on: that
+    /// message's answer, shown under it.
+    Answer,
+    /// Anything else it said on the way, which a window folds.
+    Update,
 }
 
 /// A PR that one choice of a bot's ask merges when you pick it (`codealong bot ask`, a choice's

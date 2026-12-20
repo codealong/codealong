@@ -678,7 +678,8 @@ function withExperiments(board) {
   // `{ drawn: true }` has its face drawn (`Bot::drawn`), a picture of scripts/preview/emblems/
   // (PREVIEW_EMBLEMS=drawn puts them with the kept images), `{ waiting: true }` has an alert
   // sent to it wait for its session's turn to end (runner.rs `Queued`), `{ started: true }` gives
-  // it a session it started as one of yours, and `{ asks: true }` a fourth helper that asks you.
+  // it a session it started as one of yours, `{ asks: true }` a fourth helper that asks you, and
+  // `{ along: true }` its conversation what it said along a turn of yours (`botSaid`).
   if (window.__BOTS__) out = withBots(out, window.__BOTS__);
   // The meeting on offer (meetings.rs `Offer`), and the one counted down to before its offer
   // (`counting_down`), when a check or an init script set them.
@@ -779,7 +780,7 @@ function withBots(out, opts) {
       status: { line: '2 at work · 1 asks you · a PR to review · next sweep 9:00', at: now - 5 * min, session: key }, said: now - min,
     },
   ]);
-  window.__BOT_SAID__ = opts.atWork ? botSaid(key, now).slice(0, -1) : botSaid(key, now);
+  window.__BOT_SAID__ = opts.atWork ? botSaid(key, now, opts.along).slice(0, -1) : botSaid(key, now, opts.along);
   // With `asking`, two open asks (a single-question ask and a multi-question ask, bots/voice.rs
   // `open_asks`), which the engine lays over its session (board/overlays.rs `apply_bot_asks`).
   if (opts.asking) {
@@ -930,8 +931,11 @@ var MERGE_HEAD = '4c1d9e2a7b3f5c8d0e1f2a3b4c5d6e7f8091a2b3';
 
 // Security obligations' conversation (`bot_conversation`, bots/voice.rs `Entry`): a question of
 // yours that session 13 answered, session 14 taking over, a post about the helpers it started, three quiet turns, a question of yours and its
-// reply, a turn that failed, a post about a PR, and a question it's answering now.
-function botSaid(key, now) {
+// reply, a turn that failed, a post about a PR, and a question it's answering now. With `along`,
+// what it said on the way through the turn of that reply (voice.rs `along`): two updates, a
+// message you sent into the turn and its answer to it, and another update, in the order the log
+// has them, the turn's reply hearing the message.
+function botSaid(key, now, along) {
   var min = 60e3;
   var at = function (m) { return now - m * min; };
   var of = { session: key, n: 14 };
@@ -947,7 +951,7 @@ function botSaid(key, now) {
     entry('turn', 260, { from: at(261), cause: 'Your helper “Check branch protection on every repo”', text: 'It reported 9 of 11 repos done, and it’s still at work.' }),
     entry('turn', 215, { from: at(216), cause: 'A message from another session', text: '**Noted:** the `lodash` patch waits on its CI image.' }),
     entry('you', 182, { text: 'Is anything due this month that nothing will start?' }),
-    entry('reply', 181, { from: at(182), heard: at(182), text: 'One: the session-signing key rotation is due 12-27 and nothing starts it. I’ve added it to the weekday sweep, so a helper starts on it a week ahead, on 12-20. Everything else due this month has a helper or a schedule on it.' }),
+    entry('reply', 181, { from: at(182), heard: at(along ? 181.6 : 182), text: 'One: the session-signing key rotation is due 12-27 and nothing starts it. I’ve added it to the weekday sweep, so a helper starts on it a week ahead, on 12-20. Everything else due this month has a helper or a schedule on it.' }),
     entry('turn', 120, { from: at(122), cause: 'Weekday sweep', failed: true, text: 'gh: API rate limit exceeded for the installation.' }),
     entry('turn', 60, { from: at(61), cause: 'Your helper “Rotate the staging API keys”', posts: 1 }),
     entry('post', 61, { text: 'The staging API keys are rotated: the new keys are in the vault, the old ones are revoked, and staging deploys pass with them. Its PR waits on your review.', about: ['https://github.com/northwind/api/pull/61'] }),
@@ -959,7 +963,13 @@ function botSaid(key, now) {
     }),
     entry('reply', 29, { from: at(30), heard: at(30), text: 'That’s the `lodash` advisory the patch waits on. Its CI image lands tonight, and its helper runs the audit again once it has.' }),
     entry('you', 1, { text: 'What’s left before Friday?' }),
-  ].sort(function (a, b) { return a.at - b.at; });
+  ].concat(along ? [
+    entry('reply', 181.9, { along: 'update', text: 'I’ll check the obligations list against the schedules.' }),
+    entry('reply', 181.8, { along: 'update', text: 'Nine are due this month. Checking which have a schedule or a helper on them.' }),
+    entry('you', 181.6, { text: 'Include the infra repo’s too.' }),
+    entry('reply', 181.5, { along: 'answer', text: 'Will do: the infra repo has two due this month, so I’ll check both.' }),
+    entry('reply', 181.3, { along: 'update', text: 'The infra repo’s two have a schedule on each.' }),
+  ] : []).sort(function (a, b) { return a.at - b.at; });
 }
 
 // Session 14's record, as its panel shows it once Session is pressed: your question and its reply

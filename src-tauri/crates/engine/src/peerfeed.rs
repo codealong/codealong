@@ -491,6 +491,15 @@ pub fn peer_items_as_notes(page: &mut serde_json::Value) {
     }
 }
 
+/// A bot's conversation page for a device from before `proto::BOT_ALONG`, which would show what a
+/// bot said on the way through a turn of yours as replies, one under another: the answers to what
+/// you sent into the turn stay, and the updates go.
+pub fn bot_conversation_without_updates(page: &mut serde_json::Value) {
+    use serde_json::Value;
+    let Some(entries) = page.get_mut("entries").and_then(Value::as_array_mut) else { return };
+    entries.retain(|e| e.get("along").and_then(Value::as_str) != Some("update"));
+}
+
 /// A bot's conversation page for a device from before `proto::BOT_ASKS`, which can't deserialize
 /// `BotEntryKind::Dismiss` and reads only `text` + `choices` on `ask` entries.
 pub fn bot_conversation_for_older(page: &mut serde_json::Value) {
@@ -1380,6 +1389,21 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0]["text"], "Sweep");
         assert_eq!(entries[0]["choices"], serde_json::json!(["Now", "Later"]));
+
+        // One without proto::BOT_ALONG gets the answers to what you sent into a turn as replies,
+        // and none of the updates on the way, which it would show as replies one under another.
+        let mut along_page = serde_json::json!({
+            "start": 0,
+            "entries": [
+                { "kind": "you", "at": 1, "text": "ETA?" },
+                { "kind": "reply", "at": 2, "text": "Two minutes.", "along": "answer" },
+                { "kind": "reply", "at": 3, "text": "Running the tests.", "along": "update" },
+                { "kind": "reply", "at": 4, "text": "Done.", "to": 4, "heard": 1 }
+            ]
+        });
+        bot_conversation_without_updates(&mut along_page);
+        let texts: Vec<&str> = along_page["entries"].as_array().unwrap().iter().map(|e| e["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, ["ETA?", "Two minutes.", "Done."]);
 
         // A device that draws no pictures gets no faces.
         let cards = Outbox::for_device_trusted(&without(EMBLEM_PICTURES), true).next(&snap).unwrap().bots.unwrap();

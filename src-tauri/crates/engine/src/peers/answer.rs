@@ -110,6 +110,9 @@ impl Inner {
             if method == codealong_peer::api::BOT_CONVERSATION && !knows.iter().any(|k| k == peerproto::BOT_ASKS) {
                 peerfeed::bot_conversation_for_older(v);
             }
+            if method == codealong_peer::api::BOT_CONVERSATION && !knows.iter().any(|k| k == peerproto::BOT_ALONG) {
+                peerfeed::bot_conversation_without_updates(v);
+            }
         }
         if acts {
             audit(&them, short_of(from), method, &about, &got, started.elapsed());

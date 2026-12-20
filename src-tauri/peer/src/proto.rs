@@ -186,6 +186,9 @@ pub const ARCHIVED: &str = "archived";
 pub const ARCHIVED_HINTS: &str = "archived-hints";
 pub const BOTS: &str = "bots";
 pub const BOT_ASKS: &str = "bot-asks";
+/// Reads what a bot said along a turn of yours (`bots::BotEntry::along`): a device that doesn't say
+/// it is sent the answers as plain replies and none of the updates, which it would show as replies.
+pub const BOT_ALONG: &str = "bot-along";
 /// This machine answers a phone's todo-list and todo-change requests.
 pub const TODO_LIST: &str = "todo-list";
 pub const TERMINALS: &str = "terminals";
@@ -232,7 +235,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 36] = [HTML_ASSETS, EARS, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN];
+pub const KNOWS: [&str; 37] = [HTML_ASSETS, EARS, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

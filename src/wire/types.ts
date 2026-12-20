@@ -1438,6 +1438,12 @@ may: BotMay, createdAt: number, updatedAt: number,
  */
 createdBy?: string | null, };
 
+/**
+ * What a bot said along a turn of yours, before the turn's last words (`BotEntry::along`). A
+ * device that doesn't say `proto::BOT_ALONG` gets the answers as replies and no updates.
+ */
+export type BotAlong = "answer" | "update";
+
 export type BotAsk = { 
 /**
  * Stable ID (`ask-<hex>`) for new asks; empty for legacy asks addressed by `at`.
@@ -1565,7 +1571,13 @@ merge?: AskMerge | null,
  * words as a page is cut (the engine's voice.rs `page_of`), never kept in the log. A device
  * without it shows the words.
  */
-ran?: Ran | null, };
+ran?: Ran | null, 
+/**
+ * What a `Reply` said along a turn of yours before its last words, which close it (none on
+ * those): what it answered a message you sent into the turn, or another update on the way.
+ * It isn't a turn's close: it reads nothing on (`to`) and answers nothing (`heard`).
+ */
+along?: BotAlong | null, };
 
 export type BotEntryKind = "you" | "reply" | "post" | "turn" | "took-over" | "ask" | "dismiss";
 
