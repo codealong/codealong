@@ -655,8 +655,12 @@ fn sign_in_is_yours(_: &Value) -> Result<(), String> {
     Err("An account is signed in by its user, in Settings › Accounts: whoever signs in on its page is who the account is then.".into())
 }
 
+/// What the command is told of a held message, and what isn't one of Codealong's windows is told
+/// as it asks the server to use one (calls.rs `session_use_held`).
+pub(crate) const HELD_IS_ITS_USERS: &str = "Held messages are for the session's user to answer or discard, in Codealong's windows.";
+
 fn held_is_its_users(_: &Value) -> Result<(), String> {
-    Err("Held messages are for the session's user to answer or discard, in Codealong's windows.".into())
+    Err(HELD_IS_ITS_USERS.into())
 }
 
 /// Deleting a session throws its conversation away for good, so it's its user's alone, asked in
