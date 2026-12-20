@@ -435,6 +435,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
   }, [autoFocus]);
 
   const { sideRun, canStop, stopping, stop, stopsAgain, setEscaped } = useStopControl(s, aside, setNote);
+  const sendMenuOpen = useRef(false);
 
   // Where the caret is, for the `/name` being typed there; moved as the text is typed, the
   // caret moved, or a name finished.
@@ -943,8 +944,9 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
             }
             // While its turn can be stopped, a second Escape stops it, and the first keeps the
             // keyboard here (the window's Escape skips a key taken), saying so. One held down
-            // repeats, which is still one press.
-            if (e.key === 'Escape' && canStop && !stopping && !e.nativeEvent.isComposing) {
+            // repeats, which is still one press. When the split Send menu is open, let Escape
+            // dismiss the menu first rather than arming or triggering Stop.
+            if (e.key === 'Escape' && canStop && !stopping && !sendMenuOpen.current && !e.nativeEvent.isComposing) {
               e.preventDefault();
               if (e.repeat) return;
               if (stopsAgain) {
@@ -1110,6 +1112,9 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
               }}
               onSendNow={() => send(true)}
               onMenuClose={() => box.current?.focus()}
+              onMenuOpenChange={(open) => {
+                sendMenuOpen.current = open;
+              }}
             />
           </div>
         </div>

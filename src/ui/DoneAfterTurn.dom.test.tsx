@@ -302,4 +302,37 @@ describe('Done after turn workflow', () => {
     });
     expect(el.querySelector('.ca-send-menu')).toBeNull();
   });
+
+  it('lets Escape dismiss the open Send menu on a stoppable working session without arming Stop or cancelling', async () => {
+    const s = fx.session({ key: 'claude:claude:d9', status: 'working', live: true, stoppable: true });
+    const el = renderSession(s);
+    await settle();
+
+    const box = typeInBox(el, 'Follow-up task');
+    box.focus();
+    const caret = el.querySelector<HTMLButtonElement>('button[aria-label="More send options"]')!;
+    act(() => {
+      caret.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+      caret.dispatchEvent(new MouseEvent('click', { button: 0, detail: 1, bubbles: true, cancelable: true }));
+    });
+    expect(el.querySelector('.ca-send-menu')).not.toBeNull();
+    expect(document.activeElement).toBe(box);
+
+    // First Escape while the menu is open closes the menu without arming Stop or cancelling.
+    act(() => {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(el.querySelector('.ca-send-menu')).toBeNull();
+    expect(el.querySelector('.ca-composer-note.is-attn')).toBeNull();
+    expect(engine.calls.filter((c) => c.cmd === 'session_cancel')).toHaveLength(0);
+
+    // Second Escape (now with menu closed) arms Stop, and still does not cancel yet.
+    act(() => {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(el.querySelector('.ca-composer-note.is-attn')?.textContent).toContain('Esc again stops');
+    expect(engine.calls.filter((c) => c.cmd === 'session_cancel')).toHaveLength(0);
+  });
 });

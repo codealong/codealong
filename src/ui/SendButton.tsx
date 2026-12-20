@@ -3,7 +3,7 @@
 // pill (`[ ↑ | ▾ ]`) whose caret opens secondary send modes (Send and mark done `⌥⌘⏎`, Send and
 // next `⌘⏎`, Send now `⌃⏎`) upward over the conversation without adding vertical height.
 
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useVoice } from '../listening';
 import { chordKeys, REPLY_CHORDS } from '../menus';
 import { keysIn } from '../platform';
@@ -38,12 +38,16 @@ export interface SendButtonProps {
   onSendDone?: () => void;
   onSendNow?: () => void;
   onMenuClose?: () => void;
+  /** Called synchronously after commit whenever the split Send menu opens or closes. */
+  onMenuOpenChange?: (open: boolean) => void;
 }
 
-export function SendButton({ stopButton, stopping, onStop, single, disabled, title, canSendDone, canSendNow, hasNext, onSend, onSendNext, onSendDone, onSendNow, onMenuClose }: SendButtonProps) {
+export function SendButton({ stopButton, stopping, onStop, single, disabled, title, canSendDone, canSendNow, hasNext, onSend, onSendNext, onSendDone, onSendNow, onMenuClose, onMenuOpenChange }: SendButtonProps) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const toggledOnDown = useRef(false);
+  const onMenuOpenChangeRef = useRef(onMenuOpenChange);
+  onMenuOpenChangeRef.current = onMenuOpenChange;
   const showSplit = canSendDone || canSendNow || hasNext;
   const canShowMenu = !stopButton && !single && showSplit && !disabled;
   const menuOpen = open && canShowMenu;
@@ -52,6 +56,10 @@ export function SendButton({ stopButton, stopping, onStop, single, disabled, tit
   useEffect(() => {
     if (!canShowMenu && open) setOpen(false);
   }, [canShowMenu, open]);
+  useLayoutEffect(() => {
+    onMenuOpenChangeRef.current?.(menuOpen);
+    return () => onMenuOpenChangeRef.current?.(false);
+  }, [menuOpen]);
   // Outside clicks dismiss without stealing focus back to the box; Escape returns focus.
   useDismiss(wrapRef, () => setOpen(false), { when: menuOpen, keys: 'none' });
   useEscape(() => {
