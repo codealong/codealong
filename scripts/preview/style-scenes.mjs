@@ -176,7 +176,7 @@ export function scenes(board) {
     { name: 'todo-due', view: 'todo', todos: all.todos, steps: [`const r = await sd.waitFor('.ca-todorow'); r.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));`, first('.ca-duenote-show, .ca-duepick-anchor button')] },
     { name: 'todo-wait', view: 'todo', todos: all.todos, steps: [`const r = await sd.waitFor('.ca-todorow'); r.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));`, first('.ca-waitpick-anchor button')] },
     { name: 'todo-several', view: 'todo', todos: all.todos, steps: [`const rows = [...document.querySelectorAll('.ca-todorow')]; rows[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); rows[2].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, metaKey: true }));`] },
-    { name: 'todo-compose', view: 'todo', todos: all.todos, steps: [`await sd.type('.ca-todonew textarea, .ca-todonew input', 'Write the release notes #docs');`, `const b = sd.byText('.ca-linkbtn', 'done'); if (b) b.click();`] },
+    { name: 'todo-compose', view: 'todo', todos: all.todos, steps: [`await sd.click('.ca-listbar-add');`, `await sd.type('.ca-todonew textarea, .ca-todonew input', 'Write the release notes #docs');`, `const b = sd.byText('.ca-linkbtn', 'done'); if (b) b.click();`] },
     { name: 'canvas', view: 'canvas' },
     // Settings, a pane at a time, and the other sheets.
     { name: 'settings-general', view: 'sessions', steps: settings('General') },
