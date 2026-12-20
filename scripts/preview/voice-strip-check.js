@@ -3,7 +3,8 @@
 // what, and for how long on a clock that goes on by the second; what's heard as captions, with
 // neither when nor who said it, the words still being said in a line of their own; a wave of how
 // loud it is, a line along its middle while nothing's heard, standing up green for the others and
-// blue for you, lying down again once it's quiet; the dot that says it's on, not cut off; a height
+// blue for you, lying down again once it's quiet, and drawn where things stand as soon as its window
+// shows again after being hidden; the dot that says it's on, not cut off; a height
 // that stays whatever comes in;
 // as wide as the message box under it, with the panel beside the list and expanded to the window,
 // the box raised off the conversation on a shadow as the card is, neither with an outline; Notes,
@@ -103,6 +104,21 @@
     })
     .then(function () {
       check('quiet again, it lies down', true);
+      // Hidden, it keeps count but draws nothing; shown again, it draws at once, not at its next
+      // tick, which a quiet that began while it was hidden would never come to.
+      Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return true; } });
+      var tick = setInterval(function () { window.__emit('hearing-level', { session: key, who: 'Them', level: 0.08 }); }, 100);
+      return new Promise(function (resolve) { setTimeout(resolve, 600); }).then(function () {
+        clearInterval(tick);
+        var hidden = latest();
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+        check('hidden, it draws nothing; shown again, it draws where things stand at once', hidden === 'field' && latest() === 'green', hidden + ' then ' + latest());
+        window.__emit('hearing-level', { session: key, who: 'Them', level: 0 });
+        return until(function () { return latest() === 'field'; }, 3000, 'the wave lying down again');
+      });
+    })
+    .then(function () {
       var more = Promise.resolve();
       for (var n = 10; n < 20; n++) {
         (function (n) {
