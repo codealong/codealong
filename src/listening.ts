@@ -306,15 +306,17 @@ export interface WaveColumn {
 export type Loudnesses = ReadonlyMap<string, { level: number; at: number }>;
 
 /** The wave's column for now: the louder source's. One not heard of for a while counts as quiet,
- *  whether it went quiet (said once, listen.rs `loud_enough`) or its word on it was lost. */
+ *  whether it went quiet (said once, listen.rs `loud_enough`) or its word on it was lost. Which is
+ *  louder goes by what was heard, not by how tall each would stand: both stand all the way up once
+ *  they're loud enough. */
 export function waveColumn(heard: Loudnesses, now: number): WaveColumn {
   const of = (who: string) => {
     const h = heard.get(who);
-    return h && now - h.at <= 3 * WAVE_TICK_MS ? loudnessShown(h.level) : 0;
+    return h && now - h.at <= 3 * WAVE_TICK_MS ? h.level : 0;
   };
   const you = of('You');
   const them = of('Them');
-  return { height: Math.max(you, them), mine: you > them };
+  return { height: loudnessShown(Math.max(you, them)), mine: you > them };
 }
 
 /** What was heard by now, the latest last, with `next` after it: as many as `room` keeps. */

@@ -5518,9 +5518,9 @@ latest lines, whether or not the session has been told of them yet, and under th
 said right now, a line for each speaker when you talk at once. The captions are three lines high from the
 start, the latest at the bottom and the older going up out of sight, so neither the card nor the
 conversation above it moves as words come in. Below them is a wave of dots showing how loud the
-last half minute or so has been, a column for each tenth of a second, the latest at the right:
-green where the others were the louder, blue where you were, and a line along its middle while
-nothing is heard. So you can see the call is being heard even before any words come. On it are
+last ten seconds or so have been (more when the window is wider), a column for each tenth of a
+second, the latest at the right: green where the others were the louder, blue where you were, and
+a line along its middle while nothing is heard. So you can see the call is being heard even before any words come. On it are
 Notes, which shows the notes the session keeps, and the red Stop. Its row wears a Listening chip, and its status is a recording light
 wherever the session shows (its row, its card, its panel's header), in place of the working and
 idle glyphs it would change between every few seconds; one that needs you, or failed, still says
