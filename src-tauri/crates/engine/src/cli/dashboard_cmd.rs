@@ -146,6 +146,18 @@ pub(super) enum DashboardCmd {
         #[command(flatten)]
         at: DashAt,
     },
+    /// Pin a dashboard to your user's sidebar, which then lists it whatever view shows. One that isn't pinned is listed there only while the Dashboards view shows: a dashboard made with `dashboard new` isn't, one your user makes in the app is. Pin one only when your user asks.
+    Pin {
+        dashboard: String,
+        #[command(flatten)]
+        at: DashAt,
+    },
+    /// Unpin a dashboard, so your user's sidebar lists it only while the Dashboards view shows.
+    Unpin {
+        dashboard: String,
+        #[command(flatten)]
+        at: DashAt,
+    },
     /// What each kind of section holds, as JSON `put` takes, with an example of each.
     Schema,
 }
@@ -221,7 +233,7 @@ pub(super) fn dashboard(cmd: DashboardCmd, c: &mut Client, json: bool) -> Result
         DashboardCmd::New { name, at, keeper } => {
             let project = dash_project(c, &at)?.ok_or_else(|| anyhow!("Give --project: this folder isn't in a worktree of a project."))?;
             let keeper = keeper_of(&keeper)?;
-            let out = apply_dash(c, Op::Create { name, project, keeper })?;
+            let out = apply_dash(c, Op::Create { name, project, keeper, pinned: false })?;
             let d = out.dashboard.ok_or_else(|| anyhow!("The dashboard wasn't made."))?;
             say(json, &d, format!("Made the dashboard {} in {} ({}).\n", d.name, d.project, d.id))
         }
@@ -292,11 +304,20 @@ pub(super) fn dashboard(cmd: DashboardCmd, c: &mut Client, json: bool) -> Result
             let out = apply_dash(c, Op::Delete { id: d.id.clone() })?;
             say(json, &out, format!("Deleted the dashboard {} from {}.\n", d.name, d.project))
         }
+        DashboardCmd::Pin { dashboard, at } => pin_dash(c, &dashboard, &at, true, json),
+        DashboardCmd::Unpin { dashboard, at } => pin_dash(c, &dashboard, &at, false, json),
         DashboardCmd::Schema => {
             print!("{SCHEMA}");
             Ok(())
         }
     }
+}
+
+fn pin_dash(c: &mut Client, dashboard: &str, at: &DashAt, pinned: bool, json: bool) -> Result<()> {
+    let d = find_dash(c, dashboard, at)?;
+    let out = apply_dash(c, Op::Pin { id: d.id.clone(), pinned })?;
+    let line = if pinned { format!("Pinned {} to the sidebar.\n", d.name) } else { format!("Unpinned {}: the sidebar lists it while the Dashboards view shows.\n", d.name) };
+    say(json, &out, line)
 }
 
 /// Dashboards are an experiment: while it's off the app shows none, so a command that wrote one
@@ -638,7 +659,7 @@ mod tests {
     use super::*;
 
     fn dash(id: &str, name: &str, project: &str) -> Dashboard {
-        Dashboard { id: id.into(), name: name.into(), project: project.into(), keeper: None, sections: vec![], created_at: 0, updated_at: 0, extra: Default::default() }
+        Dashboard { id: id.into(), name: name.into(), project: project.into(), keeper: None, sections: vec![], created_at: 0, updated_at: 0, pinned: false, extra: Default::default() }
     }
 
     #[test]

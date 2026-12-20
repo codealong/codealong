@@ -19,16 +19,20 @@ import { ALL_PROJECTS } from '../quick';
 import { errorText } from '../report';
 import type { Board, BotItem, Dashboard, DashListed, DashOp, DashSection, ProjectSummary, ScheduleItem } from '../types';
 import { dashboardMenu } from './menus';
-import { linkOf, refreshMessage } from './model';
+import { linkOf, refreshMessage, sideDashboardsOf } from './model';
 import { followPrLink } from '../ui/PrLink';
 import { useDashboards, type DashboardsHandle } from './useDashboards';
 
 /** A dialog the view asked for. */
 export type DashAsking = { kind: 'new' } | { kind: 'rename'; d: DashListed } | { kind: 'delete'; d: DashListed } | { kind: 'remove'; dashboard: string; s: DashSection };
 
-/** The dashboards under the Dashboards view in the sidebar. */
+/** The dashboards under the Dashboards view in the sidebar (model.ts `sideDashboardsOf`). */
 export interface SideDashboards {
   items: { id: string; name: string; note?: string; flagged: number; stale: number }[];
+  /** How many there are, listed or not, for the view's count. */
+  count: number;
+  /** How many items are flagged for you in the dashboards it doesn't list, for the view's row. */
+  flagged: number;
   /** The one the view shows, while it shows. */
   shown: string | null;
   /** Shows one, or with none the view. */
@@ -132,6 +136,8 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
         },
         create: () => ask({ kind: 'new' }),
         rename: (x) => ask({ kind: 'rename', d: x }),
+        // An unpinned one leaves the sidebar but while Dashboards shows, which the toast says.
+        pin: (x, pinned) => void apply({ op: 'pin', id: x.id, pinned }, pinned ? undefined : `Unpinned ${x.name}: the sidebar lists it while Dashboards shows.`),
         move: (x, project) => void apply({ op: 'project', id: x.id, project }, `Moved ${x.name} to ${project}.`),
         refresh: (x) => refresh(x),
         remove: (x) => ask({ kind: 'delete', d: x }),
@@ -158,7 +164,7 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
   const start = (prompt: string, of: Dashboard) => void showQuick({ prompt, project: of.project === ALL_PROJECTS ? null : of.project, opener: windowLabel() }).catch(failed);
 
   const side: SideDashboards = {
-    items: dash.listed.map((d) => ({ id: d.id, name: d.name, note: d.project !== i.current ? d.project : undefined, flagged: d.flagged, stale: d.stale })),
+    ...sideDashboardsOf(dash.listed, { current: i.current, showing: i.view === 'dashboards' }),
     shown: i.view === 'dashboards' ? dash.shownId : null,
     onPick: (id) => {
       if (id) dash.pick(id);

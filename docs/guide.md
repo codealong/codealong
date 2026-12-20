@@ -2986,7 +2986,12 @@ project, as the Kanban and Canvas did before there were boards), and Or start a 
 board, which makes one named Working set that takes in everything and shows it on the Map. In the
 sidebar the project's
 boards go under Board, which shows the one you showed last, with New board under them while a
-board shows; a board's right-click (or the menu on its name at the top) makes a new one, changes
+board shows. While another view shows, the sidebar lists only the boards pinned to it: a board you
+make in the app starts pinned, one an agent makes with `codealong board new` doesn't, and Pin to
+sidebar or Unpin from sidebar in a board's right-click changes it (`codealong board pin` and
+`unpin` too). The Board view's keys are said beside the board it shows, or beside Board while that
+one isn't listed. A board's right-click (or the menu on its name at the top) also lists every board
+to show, makes a new one, changes
 what it takes in, renames it, moves it to another project or to All projects (Move to project ›, as
 a todo's menu moves a todo; `codealong board project` too), puts its Kanban back on the stages, or
 deletes it, which leaves what was on it as it was. Until 2026-10-22 every project had a board of
@@ -3228,8 +3233,12 @@ A dashboard is a page in a project that your agents, schedules and scripts keep 
 to read: a security dashboard's headline numbers, its open vulnerabilities, the obligations coming
 up, what happened lately. A project has the dashboards made in it, as it has its boards, and All
 projects lists every project's after its own; in the sidebar they go under Dashboards, each with
-a count of its items flagged for you. Flagged items count there and nowhere else: a dashboard never
-puts anything in what waits on you. New dashboard… (in the sidebar while the view shows, in a
+a count of its items flagged for you. While another view shows, the sidebar lists only the
+dashboards pinned to it (one you make in the app starts pinned, one an agent makes with `codealong
+dashboard new` doesn't; Pin to sidebar or Unpin from sidebar in its right-click, or `codealong
+dashboard pin` and `unpin`), and the items flagged in the ones it leaves out count on Dashboards
+itself. A pin is this Mac's: another computer's copy of a dashboard isn't pinned there. Flagged
+items count there and nowhere else: a dashboard never puts anything in what waits on you. New dashboard… (in the sidebar while the view shows, in a
 dashboard's menu, or `codealong dashboard new`) makes one, and a dashboard's menu (right-click it
 in the sidebar, or ⋯ on its bar) shows another, refreshes it, renames it, moves it to another
 project or deletes it.

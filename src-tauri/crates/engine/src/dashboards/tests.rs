@@ -11,7 +11,7 @@ fn dir(name: &str) -> PathBuf {
 }
 
 fn made(dir: &Path, name: &str) -> String {
-    apply_in(dir, Op::Create { name: name.into(), project: "Northwind".into(), keeper: None }, T0).unwrap().id
+    apply_in(dir, Op::Create { name: name.into(), project: "Northwind".into(), keeper: None, pinned: false }, T0).unwrap().id
 }
 
 fn session(key: &str) -> Writer {
@@ -31,12 +31,31 @@ fn content_of(dir: &Path, id: &str, section: &str) -> Content {
 }
 
 #[test]
+fn a_dashboard_is_pinned_as_it_was_made_or_by_hand_without_seeming_written() {
+    let d = dir("pin");
+    let id = made(&d, "Security");
+    assert!(!get_in(&d, &id).unwrap().pinned);
+    let made_pinned = apply_in(&d, Op::Create { name: "Release".into(), project: "Northwind".into(), keeper: None, pinned: true }, T0).unwrap();
+    assert!(made_pinned.dashboard.unwrap().pinned);
+    let pin = |pinned: bool, at: i64| apply_in(&d, Op::Pin { id: id.clone(), pinned }, at).unwrap();
+    assert!(pin(true, T0 + HOUR).dashboard.unwrap().pinned);
+    let kept = get_in(&d, &id).unwrap();
+    assert!(kept.pinned && kept.listed(T0).pinned);
+    // Pinning it isn't writing it: it's as fresh as it was.
+    assert_eq!(kept.updated_at, T0);
+    assert!(!pin(false, T0 + 2 * HOUR).dashboard.unwrap().pinned);
+    assert!(!std::fs::read_to_string(file_in(&d, &id)).unwrap().contains("pinned"));
+    // The command's JSON says it either way.
+    assert!(serde_json::to_string(&kept.listed(T0)).unwrap().contains("\"pinned\":true"));
+}
+
+#[test]
 fn only_create_makes_a_dashboard_and_a_name_is_its_projects_alone() {
     let d = dir("create");
     let id = made(&d, "Security");
-    let again = apply_in(&d, Op::Create { name: "security".into(), project: "Northwind".into(), keeper: None }, T0);
+    let again = apply_in(&d, Op::Create { name: "security".into(), project: "Northwind".into(), keeper: None, pinned: false }, T0);
     assert!(again.unwrap_err().to_string().contains("has a dashboard called security already"));
-    apply_in(&d, Op::Create { name: "Security".into(), project: "Atlas".into(), keeper: None }, T0).unwrap();
+    apply_in(&d, Op::Create { name: "Security".into(), project: "Atlas".into(), keeper: None, pinned: false }, T0).unwrap();
     // A write to a dashboard that isn't there is turned down, saying how to make one.
     let missing = put(&d, "d-nothere", "summary", note("hi"), Writer::You, T0).unwrap_err().to_string();
     assert!(missing.contains("There's no dashboard d-nothere") && missing.contains("codealong dashboard new"), "{missing}");
@@ -162,7 +181,7 @@ fn what_doesnt_fit_is_turned_down_saying_what_to_change() {
 fn the_list_counts_flagged_items_and_stale_sections_and_all_projects_lists_every_one() {
     let d = dir("list");
     let id = made(&d, "Security");
-    apply_in(&d, Op::Create { name: "Release health".into(), project: "Atlas".into(), keeper: None }, T0).unwrap();
+    apply_in(&d, Op::Create { name: "Release health".into(), project: "Atlas".into(), keeper: None, pinned: false }, T0).unwrap();
     let flagged = |flag| Item { id: String::new(), title: "A".into(), sub: None, detail: None, severity: None, status: None, tone: None, due: None, since: None, group: None, tags: vec![], links: vec![], flag, log: vec![] };
     let body = Body { title: String::new(), width: Width::Auto, source: None, stale_after: Some("26h".into()), content: Content::Items { items: vec![flagged(true), flagged(true), flagged(false)], group_by: GroupBy::None } };
     put(&d, &id, "vulns", body, Writer::You, T0).unwrap();
@@ -233,7 +252,7 @@ fn a_file_that_doesnt_read_is_never_written_over_and_stops_names_being_given_out
     std::fs::write(d.join("d-broken.json"), "{ not json").unwrap();
     let scan = scan_in(&d);
     assert_eq!((scan.dashboards.len(), scan.unread.len()), (1, 1));
-    let refused = apply_in(&d, Op::Create { name: "Release".into(), project: "Northwind".into(), keeper: None }, T0).unwrap_err().to_string();
+    let refused = apply_in(&d, Op::Create { name: "Release".into(), project: "Northwind".into(), keeper: None, pinned: false }, T0).unwrap_err().to_string();
     assert!(refused.contains("dashboards/d-broken.json doesn't read"), "{refused}");
     assert_eq!(std::fs::read_to_string(d.join("d-broken.json")).unwrap(), "{ not json");
     let notices = notices_of(&seen_in(scan_in(&d), Ok(keepers::Asks::default()), T0), &crate::bots::File::default(), T0);

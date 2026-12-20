@@ -28,6 +28,7 @@ fn portable(mut d: Dashboard) -> Result<Dashboard> {
     check::name(&d.name)?;
     anyhow::ensure!(d.sections.len() <= check::MOST_SECTIONS, "Too many dashboard sections.");
     d.keeper = None;
+    d.pinned = false;
     d.extra.clear();
     for s in &mut d.sections {
         check::section_id(&s.id)?;
@@ -346,7 +347,7 @@ mod tests {
     #[test]
     fn a_portable_page_cannot_run_a_keeper_leak_history_or_load_html() {
         let mut page: Dashboard = serde_json::from_value(serde_json::json!({
-            "id":"d-1", "name":"Status", "project":"Example", "keeper":{"kind":"bot","id":"private"},
+            "id":"d-1", "name":"Status", "project":"Example", "keeper":{"kind":"bot","id":"private"}, "pinned":true,
             "private":"unknown", "sections":[{
                 "id":"part", "title":"Section", "source":"private",
                 "content":{"kind":"custom", "html":"private", "data":"private"},
@@ -358,6 +359,8 @@ mod tests {
         let out = portable(page).unwrap();
         assert!(matches!(out.sections[0].body.content, Content::Note{ .. }));
         assert!(!serde_json::to_string(&out).unwrap().contains("private"));
+        // Where its maker lists it is theirs: another computer lists its copy as it likes.
+        assert!(!out.pinned);
     }
 
     #[test]

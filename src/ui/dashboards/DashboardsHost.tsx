@@ -231,7 +231,8 @@ function Asked({ v, d, onClose }: { v: DashboardsView; d: Dashboard | null; onCl
           done="Make it"
           onClose={onClose}
           onSave={(name) =>
-            void v.dash.apply({ op: 'create', name, project: v.project, keeper: null }).then(
+            // One you make here is pinned to the sidebar; one an agent makes with the command isn't.
+            void v.dash.apply({ op: 'create', name, project: v.project, keeper: null, pinned: true }).then(
               (r) => r && v.side.onPick(r.id),
               (e: unknown) => v.toast(errorText(e)),
             )

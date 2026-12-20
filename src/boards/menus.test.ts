@@ -39,6 +39,7 @@ describe('a board’s menu', () => {
     show: (id) => void did.push(`show ${id}`),
     create: () => void did.push('new board'),
     settings: (b) => void did.push(`settings of ${b.name}`),
+    pin: (b, pinned) => void did.push(`${pinned ? 'pin' : 'unpin'} ${b.name}`),
     move: (b, project) => void did.push(`move ${b.name} to ${project}`),
     stages: (b) => void did.push(`stages for ${b.name}`),
     remove: (b) => void did.push(`delete ${b.name}`),
@@ -46,7 +47,7 @@ describe('a board’s menu', () => {
   });
 
   it('lists the project’s boards with the one showing checked, a new one, and the board’s own items', () => {
-    expect(labels(boardMenu(launch, can()))).toEqual(['✓ Launch', 'Site · Atlas', '-', 'New board…', 'Settings of Launch…', 'Move to project ›', '-', 'Delete Launch']);
+    expect(labels(boardMenu(launch, can()))).toEqual(['✓ Launch', 'Site · Atlas', '-', 'New board…', 'Settings of Launch…', 'Pin to sidebar', 'Move to project ›', '-', 'Delete Launch']);
     // None is checked while another view shows.
     expect(labels(boardMenu(launch, can({ showing: null }))).slice(0, 2)).toEqual(['Launch', 'Site · Atlas']);
   });
@@ -54,6 +55,14 @@ describe('a board’s menu', () => {
   it('is the Board view’s with no board: the boards and a new one, or only a new one', () => {
     expect(labels(boardMenu(null, can()))).toEqual(['✓ Launch', 'Site · Atlas', '-', 'New board…']);
     expect(labels(boardMenu(null, can({ boards: [], showing: null })))).toEqual(['New board…']);
+  });
+
+  it('pins a board to the sidebar, or unpins one that is', () => {
+    item(boardMenu(launch, can()), 'Pin to sidebar').run();
+    const pinned = { ...launch, pinned: true };
+    expect(labels(boardMenu(pinned, can()))).not.toContain('Pin to sidebar');
+    item(boardMenu(pinned, can()), 'Unpin from sidebar').run();
+    expect(did).toEqual(['pin Launch', 'unpin Launch']);
   });
 
   it('offers a board with columns of its own the stages back', () => {

@@ -275,7 +275,7 @@ mod tests {
     }
 
     fn made(support: &Path, name: &str, keeper: Option<Keeper>) -> String {
-        apply_in(&support.join("dashboards"), Op::Create { name: name.into(), project: "Northwind".into(), keeper }, T0).unwrap().id
+        apply_in(&support.join("dashboards"), Op::Create { name: name.into(), project: "Northwind".into(), keeper, pinned: false }, T0).unwrap().id
     }
 
     fn by_bot(id: &str) -> Option<Keeper> {

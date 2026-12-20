@@ -483,6 +483,12 @@ pub struct Dashboard {
     /// When a section of it was last written, or it was made.
     #[serde(default)]
     pub updated_at: i64,
+    /// Listed in the sidebar whatever view shows; one that isn't is listed only while the
+    /// Dashboards view shows. One made in the app starts pinned, one made by `codealong dashboard
+    /// new` doesn't. This Mac's own: a copy on another never is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>"))]
+    pub pinned: bool,
     /// What a newer build wrote that this one doesn't know.
     #[serde(flatten)]
     #[cfg_attr(feature = "ts-bindings", ts(skip))]
@@ -501,6 +507,7 @@ impl Dashboard {
             name: self.name.clone(),
             project: self.project.clone(),
             keeper: self.keeper.clone(),
+            pinned: self.pinned,
             updated_at: self.updated_at,
             sections: self.sections.len() as u32,
             flagged: self.sections.iter().map(Section::flagged).sum::<usize>() as u32,
@@ -520,6 +527,8 @@ pub struct Listed {
     pub project: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keeper: Option<Keeper>,
+    #[serde(default)]
+    pub pinned: bool,
     pub updated_at: i64,
     pub sections: u32,
     /// How many of its items are flagged for you.
@@ -536,7 +545,14 @@ pub struct Listed {
 pub enum Op {
     /// A new dashboard, with no sections yet. A name another dashboard of its project has is
     /// turned down.
-    Create { name: String, project: String, keeper: Option<Keeper> },
+    Create {
+        name: String,
+        project: String,
+        keeper: Option<Keeper>,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+        pinned: bool,
+    },
     Rename { id: String, name: String },
     /// Moves it to another project, or to All projects.
     Project { id: String, project: String },
@@ -558,13 +574,15 @@ pub enum Op {
     Restore { id: String, section: String, version: Option<u64> },
     /// The order of its sections; the ones it leaves out go after, as they were.
     Order { id: String, sections: Vec<String> },
+    /// Pins it to the sidebar, or unpins it.
+    Pin { id: String, pinned: bool },
 }
 
 impl Op {
     fn dashboard(&self) -> &str {
         match self {
             Op::Create { .. } => "",
-            Op::Rename { id, .. } | Op::Project { id, .. } | Op::Delete { id } | Op::Keeper { id, .. } | Op::Put { id, .. } | Op::Stat { id, .. } | Op::Log { id, .. } | Op::Remove { id, .. } | Op::Restore { id, .. } | Op::Order { id, .. } => id,
+            Op::Rename { id, .. } | Op::Project { id, .. } | Op::Delete { id } | Op::Keeper { id, .. } | Op::Put { id, .. } | Op::Stat { id, .. } | Op::Log { id, .. } | Op::Remove { id, .. } | Op::Restore { id, .. } | Op::Order { id, .. } | Op::Pin { id, .. } => id,
         }
     }
 }
@@ -692,8 +710,8 @@ pub fn apply(op: Op, now: i64) -> Result<Applied> {
 }
 
 pub(crate) fn apply_in(dir: &Path, op: Op, now: i64) -> Result<Applied> {
-    if let Op::Create { name, project, keeper } = op {
-        return create_in(dir, &name, &project, keeper, now);
+    if let Op::Create { name, project, keeper, pinned } = op {
+        return create_in(dir, &name, &project, keeper, pinned, now);
     }
     let id = op.dashboard().to_string();
     check::id(&id)?;
@@ -730,7 +748,7 @@ pub(crate) fn apply_in(dir: &Path, op: Op, now: i64) -> Result<Applied> {
     Ok(Applied { project: d.project.clone(), dashboard: Some(d), id, left, replaced })
 }
 
-fn create_in(dir: &Path, name: &str, project: &str, keeper: Option<Keeper>, now: i64) -> Result<Applied> {
+fn create_in(dir: &Path, name: &str, project: &str, keeper: Option<Keeper>, pinned: bool, now: i64) -> Result<Applied> {
     let name = check::name(name)?;
     if project.trim().is_empty() {
         bail!("A dashboard is in a project, or in All projects.");
@@ -740,7 +758,7 @@ fn create_in(dir: &Path, name: &str, project: &str, keeper: Option<Keeper>, now:
     name_free(dir, &name, project, "")?;
     // An id another dashboard has would write over it.
     let id = std::iter::repeat_with(new_id).find(|id| !file_in(dir, id).exists()).unwrap_or_default();
-    let d = Dashboard { id: id.clone(), name, project: project.to_string(), keeper, sections: vec![], created_at: now, updated_at: now, extra: Map::new() };
+    let d = Dashboard { id: id.clone(), name, project: project.to_string(), keeper, sections: vec![], created_at: now, updated_at: now, pinned, extra: Map::new() };
     let path = file_in(dir, &id);
     let _lock = store::lock(&path)?;
     store::save(&path, &d)?;
@@ -776,6 +794,11 @@ fn change(d: &mut Dashboard, op: Op, now: i64) -> Result<Option<Written>> {
     let mut replaced = None;
     match op {
         Op::Create { .. } | Op::Delete { .. } => {}
+        // Where it's listed isn't a write of it: when it was last written stays as it was.
+        Op::Pin { pinned, .. } => {
+            d.pinned = pinned;
+            return Ok(None);
+        }
         Op::Rename { name, .. } => d.name = check::name(&name)?,
         Op::Project { project, .. } => d.project = project,
         Op::Keeper { keeper, .. } => d.keeper = keeper,

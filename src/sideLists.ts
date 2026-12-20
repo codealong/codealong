@@ -66,13 +66,13 @@ export function sideViewsOf(views: readonly { id: View; label: string; icon: str
 }
 
 /** The project's boards under the Board view (under All projects, every project's, each saying
- *  its project). The one the view shows has the view's keys beside it, which go back to it, and
- *  its count while it shows. */
+ *  its project): every one while the view shows, else the ones pinned to the sidebar. The one the
+ *  view shows has the view's keys beside it, which go back to it, and its count while it shows. */
 export function sideBoardsOf(
   boards: readonly BoardDoc[],
   has: { current: string; labels: Label[]; shown: string | undefined; showing: boolean; count: number | string; layoutShown: BoardLayout },
 ): SideBoard[] {
-  return boards.map((b) => ({
+  return boards.filter((b) => has.showing || b.pinned).map((b) => ({
     id: b.id,
     name: b.name,
     project: b.project !== has.current ? b.project : undefined,
