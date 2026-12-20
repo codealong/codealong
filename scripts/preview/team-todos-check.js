@@ -141,5 +141,20 @@
   check('filters and Find wrap without moving the switch', rightOf(personal, '.ca-viewmenu-btn') &&
     personal.querySelector('.ca-listfind').getBoundingClientRect().top >= personal.querySelector('[aria-label="Todo list"]').getBoundingClientRect().bottom &&
     personal.scrollWidth <= personal.clientWidth);
+  // Team's own row is the way back to its own pages: from the team's todos, and after Personal.
+  function teamRow() {return all('.ca-side .ca-nav').find(function (b) {return (b.querySelector('.ca-nav-label') || b).textContent.trim() === 'Team';});}
+  q('[aria-label="Todo list"] button:last-child').click();
+  await waitFor('.ca-joint');
+  teamRow().click();
+  await waitFor(function () {return !q('.ca-joint') && lit() === 'Inbox';});
+  check('Team from the team’s todos opens its Inbox, lit under Team', !!q('.ca-team-inbox') && lit() === 'Inbox');
+  all('.ca-side .ca-nav').find(function (b) {return (b.querySelector('.ca-nav-label') || b).textContent.trim() === 'Todo';}).click();
+  (await waitFor('[aria-label="Todo list"] button:last-child')).click();
+  await waitFor('.ca-joint');
+  q('[aria-label="Todo list"] button:first-child').click();
+  await waitFor('.ca-todonew');
+  teamRow().click();
+  await waitFor(function () {return !!q('.ca-team-inbox');});
+  check('Team after going back to Personal opens its Inbox, not the team’s todos', !q('.ca-joint') && lit() === 'Inbox');
   done();
 })().catch(stopped);
