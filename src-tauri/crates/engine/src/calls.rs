@@ -967,8 +967,11 @@ calls! {
 
     /// Answers what the terminal of a start that hasn't made its session waits on with one of the
     /// choices its line showed (starting.rs `answer`): what the screen `asked`, and the choice's
-    /// `number` and words (`said`), so a screen that moved on since isn't answered blind.
+    /// `number` and words (`said`), so a screen that moved on since isn't answered blind. Only
+    /// Codealong's own windows answer it (`app_only`): a choice there can trust a folder or its
+    /// hooks, which an agent mustn't do for itself.
     fn start_answer(c, at: i64, asked: String, number: u8, said: String) -> Result<(), String> {
+        app_only(c, "A start's screen is answered only by your click in Codealong's own window, or in its tab.")?;
         let (pid, lane, _) = started(c, at)?;
         let pid = pid.ok_or("Codealong hasn't found its terminal. Answer it in its tab.")?;
         starting::answer(pid, std::path::Path::new(&lane), &asked, number, &said).map_err(words)?;
@@ -1093,7 +1096,13 @@ calls! {
         c.peers.link(&key)
     }
 
+    /// Your answer to a device asking to link. Only you say yes, in Codealong or with `codealong
+    /// devices answer` in your own terminal (`user_only`): a linked device can act on your sessions.
+    /// Anyone may say no.
     fn answer_link(c, key: String, accept: bool) -> Result<(), String> {
+        if accept {
+            user_only(c, "Only your user links a device: in Codealong, or with `codealong devices answer` in their own terminal.")?;
+        }
         c.peers.answer_link(&key, accept)
     }
 
@@ -1930,6 +1939,56 @@ mod tests {
             assert_eq!(ask(&window, answer, answers.clone(), None), looked_for, "{answer} from the window");
         }
         assert_eq!(ask(&window, "deny", Value::Null, Some("Do it this way")), looked_for);
+        drop(client);
+        crate::views::test_gone(app);
+    }
+
+    /// A start's screen (trusting a folder, or its hooks) is answered only by Codealong's own
+    /// windows, and a device is linked only by its user, in Codealong or their own terminal; no
+    /// is said to a link from anywhere. Each refused before anything is looked for.
+    #[test]
+    fn a_starts_screen_is_answered_in_codealong_and_a_link_is_made_by_its_user() {
+        let _t = crate::views::test_turn();
+        let ctx = |board: model::Board, caller: Caller| Ctx { engine: engine::Handle::over(board), peers: peers::Peers::for_tests(), reviews: Default::default(), caller };
+        let start = |c: &Ctx| call(c, "start_answer", serde_json::json!({ "at": 1, "asked": "Trust this folder?", "number": 1, "said": "Trust and continue" })).expect("a call the server knows").unwrap_err();
+        let link = |c: &Ctx, accept: bool| call(c, "answer_link", serde_json::json!({ "key": "k", "accept": accept })).expect("a call the server knows").unwrap_err();
+        let gone = "It has made its session, or was stopped.";
+        let not_asking = "That device isn't asking any more.";
+        let mut agent = crate::fixtures::session("claude:claude:agent");
+        agent.live = true;
+        agent.pid = Some(std::process::id());
+        let by_agent = [
+            ctx(model::Board { lanes: vec![crate::fixtures::lane("/r/app", vec![agent])], ..Default::default() }, Caller::Pid(std::process::id())),
+            ctx(model::Board::default(), Caller::Agent("claude:claude:agent".into())),
+        ];
+        // This test's own process, connected as no app's view: your own terminal, or a script.
+        let terminal = ctx(model::Board::default(), Caller::Pid(std::process::id()));
+        let unverified = ctx(model::Board::default(), Caller::Unverified);
+
+        for c in by_agent.iter().chain([&terminal]) {
+            assert!(start(c).contains("only by your click in Codealong's own window"), "{:?}", c.caller);
+        }
+        assert!(start(&unverified).contains("Couldn't verify caller process"));
+        for c in by_agent.iter().chain([&terminal, &unverified]) {
+            assert_eq!(link(c, false), not_asking, "no, from {:?}", c.caller);
+        }
+        for c in &by_agent {
+            assert!(link(c, true).contains("Only your user links a device"), "{:?}", c.caller);
+        }
+        assert!(link(&unverified, true).contains("Couldn't verify caller process"));
+        assert_eq!(link(&terminal, true), not_asking, "yes, from your own terminal");
+
+        // Codealong's own window, which the server saw is this build's app (views.rs `seen_as_app`).
+        let app = crate::procs::parent_pid(std::process::id()).expect("the test's runner");
+        let (server, client) = crate::os::sock::UnixStream::pair().unwrap();
+        std::thread::spawn(move || crate::views::serve(server, crate::views::Info { pid: app, since: 1, window: true, ..Default::default() }, Vec::new));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !crate::views::list().iter().any(|v| v.pid == app) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let window = ctx(model::Board::default(), Caller::Pid(app));
+        assert_eq!(start(&window), gone);
+        assert_eq!(link(&window, true), not_asking);
         drop(client);
         crate::views::test_gone(app);
     }
