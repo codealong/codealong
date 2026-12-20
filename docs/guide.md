@@ -115,7 +115,7 @@ whichever setting isn't as it starts (View · by repo · two lines), so how the 
 without opening it. After it, each filter narrowing the list (devices, age, statuses, agents,
 repos, labels and authors) is a chip, whose × takes it off, and with several, Clear takes them all
 off, so a narrowed list never looks whole. Board has a View of its own, with what narrows it alone.
-Each list keeps its own choices. On
+Dashboards and Team have no View: nothing narrows them. Each list keeps its own choices. On
 one line a row leads with its title, then what it's doing or says while there's room, then its
 chips at the line's end, the last of them giving way first, then the title.
 
