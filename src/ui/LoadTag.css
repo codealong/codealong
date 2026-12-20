@@ -33,8 +33,7 @@
   color: var(--alert);
   font: var(--type-meta-strong);
 }
-/* Otherwise a gauge alone, as quiet as the refresh button beside it, amber while the machine is
-   busy or its disk getting full. */
+/* Otherwise a gauge alone, amber while the machine is busy or its disk getting full. */
 .ca-load.is-bar.is-quiet {
   width: 22px;
   padding: 0;

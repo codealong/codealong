@@ -3491,8 +3491,8 @@ couldn't be reached and a PR says so, or something looks out of date. Codealong 
 your PRs again (unless it just did), and a PR's details, its merge box, your review of it and its
 agent's reviews are read again, as is a conversation or what changed since your last review when
 they couldn't be read, and what's new in a conversation; what was read stays up until the new read
-comes, and stays when that fails too, the PR's details saying why. The main window and the project windows read plan usage again too, as the
-usage bar's button does, and fetch projects' organization avatars again. On a session or PR in the notch, the peek, a kept session and the waiting
+comes, and stays when that fails too, the PR's details saying why. The main window and the project windows also read plan usage
+and fetch projects' organization avatars again. On a session or PR in the notch, the peek, a kept session and the waiting
 window ⌘R does the same for what the card shows, and so does View › Reload with the waiting window
 in front. A session's own network errors are the agent's,
 from its own turn, which a reload doesn't change (*Network errors*).
@@ -3658,7 +3658,7 @@ and a profile that browser doesn't have opens them in the default browser (`code
 Each card lists the MCP servers its agents have wherever they run: the first three, then **+N**,
 which shows the rest (**Fewer** folds them again), each saying on hover where it comes from and how
 many tools it has where that's known. They're read at launch, every hour, when an account signs in
-and when you click the usage bar's refresh, and nothing is started to read them:
+and when you reload the main window (⌘R). Codealong starts no agents to read them.
 
 - Claude Code: the claude.ai connectors the account has connected (as Claude Code asks for them
   when a session starts, so one added in claude.ai but never connected isn't listed), the servers
@@ -6476,8 +6476,9 @@ Antigravity and Cursor don't say, so their print runs are sessions like any othe
 
 ### Usage
 
-**Usage** for every account in the window's status bar, along its foot: weekly limits, 5-hour
-limits where the plan has them, per-model limits such as Fable, and time to reset. Hovering an
+The status bar along the foot of the window shows each account's weekly limits, 5-hour limits
+where the plan has them, per-model limits such as Fable, and time to reset. Usage updates
+automatically. To read it again now, press ⌘R (Ctrl+R on Linux and Windows). Hovering an
 account's chip shows its signed-in email under its name and plan (and in the chip's tooltip when
 closed), for every harness. When they don't all fit, each account shows
 the limit it's closest to running out of and the rest on hover; when those don't fit either, that
@@ -6545,10 +6546,9 @@ in, every couple of seconds.
 
 Each account's provider may be allowed to train its models on what the account sends. Codealong
 asks every provider where it keeps that setting, at launch, every hour, when an account signs in
-and when you click the bar's refresh, and an account whose provider may train on it, or where
-nothing's been chosen yet,
-has its chip in amber with a crossed-out shield. Its card, on hover, says which setting it is and
-when it was read, and stays up while the pointer is on it: **Turn off training** turns it off from
+and when you reload the main window (⌘R). An account whose provider may train on it, or where
+nothing's been chosen yet, has its chip in amber with a crossed-out shield. Its card, on hover,
+says which setting it is and when it was read, and stays up while the pointer is on it: **Turn off training** turns it off from
 Codealong and reads it back to check (a toast says how it went), and **Open settings** opens the
 provider's page for it. A click on the chip still opens the Analytics window. Settings › Accounts says
 where every account stands (*Not trained on*, *Training on*) and offers the same.
@@ -6574,7 +6574,7 @@ where every account stands (*Not trained on*, *Training on*) and offers the same
 
 Some providers grant resets: each puts a plan's usage limits back to empty before they'd reset
 by themselves, and runs out after a while. Codealong reads what each account holds at launch,
-every hour, when an account signs in and when you click the bar's refresh. An account that holds
+every hour, when an account signs in and when you reload the main window (⌘R). An account that holds
 a reset has a card on hover that says how many, what kind and when the first expires, however
 much of its limits it has used. Once one of its limits is close to running out (at warning or
 critical, or at least 75% used), its chip has a counterclockwise clock too, and the card offers

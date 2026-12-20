@@ -1,7 +1,6 @@
 // ⌘R reloads what a window shows, as a browser's reload does, but keeps your place in it: the
 // engine asks GitHub about the PRs again now (`refresh`, unless it just did), and the board's
-// windows, which show plan usage, have it read usage again as the usage bar's button does. What
-// the window read for itself of what it shows is read again: a PR's details, how it merges and
+// windows have it read plan usage again. The window also reads a PR's details, how it merges and
 // your review of it on GitHub, the agent's reviews of it, and what failed to read (what changed
 // since your review, a conversation). The page itself isn't reloaded: the windows that float are
 // told what to show only as it changes, and a reloaded one would forget it.

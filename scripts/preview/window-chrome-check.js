@@ -5,13 +5,13 @@
 // dark (no line of the card's own), the panel's line between it and the board, and none when the
 // panel takes the window. Settings, Analytics and the GitHub link are
 // icons at the sidebar's foot, named for the keyboard and screen readers, with the theme switch
-// after them, and the rail the sidebar folds to has the three; the status bar ends with Refresh,
-// or with the heartbeat after it while that experiment's on (pulse-check.js), with no Accounts; a chip names a model's own limit only beside its others, and says how long
+// after them, and the rail the sidebar folds to has the three. The status bar has no Refresh or
+// Accounts button. A chip names a model's own limit only beside its others and says how long
 // until each limit resets, with a clock once it's over 70%, a flagged chip's card naming them all.
 // A click on the GitHub link opens Codealong's repo, and one on Analytics opens its window. While
 // the board is read there's no panel, and the board alone rounds all four corners. At the window's
-// least width (980) the grid and its gutter fit, and the status bar's end keeps Refresh in the
-// window beside notices, a meeting and the machine's load.
+// least width (980) the grid and its gutter fit, and the status bar's end keeps notices in the
+// window beside a meeting and the machine's load.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/window-chrome-check.js
 // @fixture-run: PREVIEW_GLASS=1 scripts/preview.sh sessions '' scripts/preview/window-chrome-check.js
 // @fixture-run: PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/window-chrome-check.js
@@ -44,11 +44,12 @@
     var kids = Array.prototype.filter.call(body.children, function (c) { return c.getBoundingClientRect().width > 0; });
     var right = Math.max.apply(null, kids.map(function (c) { return c.getBoundingClientRect().right; }));
     check('at its least width the board, the panel and the gutter fit the window', body.scrollWidth <= body.clientWidth && right <= window.innerWidth - 4, 'children reach ' + Math.round(right) + ' of ' + window.innerWidth + ', scroll ' + body.scrollWidth + ' of ' + body.clientWidth);
-    var refresh = q('.ca-statusbar-end button[aria-label="Refresh usage"]').getBoundingClientRect();
+    var notices = q('.ca-statusbar-end .ca-notice');
     // Crowded (window-chrome-crowded-init.js): the notices and a meeting with a long name.
     var meeting = q('.ca-statusbar-end .ca-meeting.is-line');
-    check('the bar is crowded: notices and a meeting beside Refresh', !!q('.ca-statusbar-end .ca-notice') && !!meeting, 'notice ' + !!q('.ca-statusbar-end .ca-notice') + ', meeting ' + !!meeting);
-    check('and Refresh stays in the window', refresh.right <= window.innerWidth && refresh.left >= q('.ca-statusbar').getBoundingClientRect().left, Math.round(refresh.left) + '–' + Math.round(refresh.right) + ' of ' + window.innerWidth);
+    check('the bar is crowded with notices and a meeting', !!notices && !!meeting, 'notice ' + !!notices + ', meeting ' + !!meeting);
+    var r = notices && notices.getBoundingClientRect();
+    check('and notices stay in the window', !!r && r.right <= window.innerWidth && r.left >= q('.ca-statusbar-end').getBoundingClientRect().left, JSON.stringify(r));
     // What's cut is cut at the left; nothing it shows spills over what's beside it.
     var hits = all('.ca-statusbar-end button').filter(function (b) {
       var r = b.getBoundingClientRect();
@@ -123,10 +124,8 @@
 
     if (window.innerWidth <= 1000) narrow();
     var end = q('.ca-statusbar-end');
-    var corner = end.lastElementChild;
-    var refresh = corner && corner.classList.contains('ca-pulse') ? corner.previousElementSibling : corner;
-    check('the status bar ends with Refresh, or the heartbeat after it', !!refresh && refresh.getAttribute('aria-label') === 'Refresh usage' && (corner === refresh || !!window.__PREVIEW_HEARTBEAT__), corner && corner.outerHTML.slice(0, 120));
-    check('with no Accounts, Analytics, Settings or theme there', !end.querySelector('[aria-label="Accounts"], [aria-label="Analytics"], [aria-label="Settings"], .ca-theme'), end.innerHTML.slice(0, 200));
+    check('no refresh button in the status bar', !foot.querySelector('[aria-label="Refresh usage"]'), end.innerHTML.slice(0, 200));
+    check('no Accounts, Analytics, Settings or theme there', !end.querySelector('[aria-label="Accounts"], [aria-label="Analytics"], [aria-label="Settings"], .ca-theme'), end.innerHTML.slice(0, 200));
 
     // A model's own limit is named (its sparkle and name) only beside the chip's other limits.
     var lone = 0, beside = 0;
