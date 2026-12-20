@@ -152,11 +152,12 @@ function LiveFace({ session }: { session: Session }) {
   );
 }
 
-/** The wave under the captions: how loud it's been over the last half minute or so, a column of
- *  dots each tenth of a second standing as tall as the louder of you and everyone else was, in the
- *  color the transcript says each in (blue for you, the green of hearing for them), the latest at
- *  the right; a line of dots along its middle while nothing is heard. Drawn on a canvas a tick at a
- *  time, outside React, and not at all while the window is hidden or there's been nothing to draw. */
+/** The wave under the captions: how loud it's been lately (ten seconds or so across a strip of the
+ *  usual width), a column of dots each tenth of a second standing as tall as the louder of you and
+ *  everyone else was, in the color the transcript says each in (blue for you, the green of hearing
+ *  for them), the latest at the right; a line of dots along its middle while nothing is heard.
+ *  Drawn on a canvas a tick at a time, outside React, and not at all while the window is hidden or
+ *  there's been nothing to draw. */
 function Wave({ session }: { session: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -177,10 +178,15 @@ function Wave({ session }: { session: string }) {
     }, WAVE_TICK_MS);
     const sized = new ResizeObserver(() => drawWave(el, columns));
     sized.observe(el);
+    // Hidden, it keeps count but doesn't draw: shown again, it draws where things stand, which a
+    // quiet that began while it was hidden wouldn't make it do.
+    const shown = () => void (!document.hidden && drawWave(el, columns));
+    document.addEventListener('visibilitychange', shown);
     return () => {
       off();
       window.clearInterval(tick);
       sized.disconnect();
+      document.removeEventListener('visibilitychange', shown);
     };
   }, [session]);
   return <canvas ref={canvas} className="ca-live-wave" aria-hidden="true" />;

@@ -243,6 +243,12 @@ describe('the wave on a listening’s strip', () => {
     expect(waveColumn(heard, 1000)).toEqual({ height: loudnessShown(0.05), mine: true });
     expect(waveColumn(new Map([...heard, ['Them', { level: 0.4, at: 1000 }]]), 1000)).toEqual({ height: 1, mine: false });
     expect(waveColumn(heard, 1000 + 4 * WAVE_TICK_MS)).toEqual({ height: 0, mine: false });
+    // Both loud enough to stand all the way up: still the louder one's.
+    const loud = new Map([
+      ['You', { level: 0.45, at: 1000 }],
+      ['Them', { level: 0.32, at: 1000 }],
+    ]);
+    expect(waveColumn(loud, 1000)).toEqual({ height: 1, mine: true });
     expect(waveColumn(new Map(), 0)).toEqual({ height: 0, mine: false });
   });
 
