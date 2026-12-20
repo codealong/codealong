@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Headless engine, harness readers, board rules, automations, server and CLI for Codealong."
 edition = "2021"
 license = "Apache-2.0"
-rust-version = "1.96"
+rust-version = "1.100"
 publish = false
 
 # No doc tests, matching the other workspace crates.

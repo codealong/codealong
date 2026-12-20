@@ -24,7 +24,7 @@ server and the app*, below).
 ## Requirements
 
 - macOS 13 or later, with Xcode's command line tools (`xcode-select --install`)
-- Rust 1.96 or later (`rustup`) and Node 22.13 or later
+- Rust 1.100 or later (`rustup`) and Node 22.13 or later
 - Zig 0.17 (`brew install zig`), which builds Ghostty's terminal library for Codealong's own
   terminals (*Ghostty's terminal library*, below)
 - `gh` signed in (`gh auth login`) for PRs

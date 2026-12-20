@@ -10,7 +10,7 @@ paths:
 
 What Ghostty's terminal library does that `codealong-terminals` (`src-tauri/crates/terminals/src/lib.rs`) and `src/ui/terminal/` rely on, from the
 `libghostty-vt` crate at the revision `src-tauri/vt/Cargo.toml` pins (libghostty-vt 1.1.0, Ghostty's
-`vt-1.1.0` tag, 58deb5fb, which needs Zig 0.17.0; the crate needs Rust 1.96), its examples
+`vt-1.1.0` tag, 58deb5fb, which needs Zig 0.17.0; the crate needs Rust 1.100, though it says 1.96), its examples
 (`example/`) and its book (`book-src/`, the best map of the API), checked by `scripts/cargo.sh test -p codealong-vt`
 and `scripts/cargo.sh test -p codealong-terminals` (2026-12-19). How to take a newer revision: `docs/development.md` (*Ghostty's terminal library*).
 

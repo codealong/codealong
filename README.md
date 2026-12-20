@@ -257,7 +257,7 @@ build it yourself? See [Building from source](#building-from-source).
 Download an `.AppImage`, `.deb` or `.rpm` (x86_64 or aarch64) from the
 [latest release](https://github.com/codealong/codealong/releases/latest); each is signed for
 automatic updates (`.deb` and `.rpm` install updates when you choose *Restart to update*). Or build
-it from source, under X11. You need Rust 1.96 or later, Node
+it from source, under X11. You need Rust 1.100 or later, Node
 22.13 or later (not 23), and Zig 0.17.0; Zig builds the Ghostty terminal library Codealong uses.
 On Ubuntu 24.04 and Linux Mint 22.x, install the system packages Tauri needs:
 
@@ -1290,7 +1290,7 @@ npm install
 npm run tauri dev
 ```
 
-You'll need Rust 1.96 or later (`rustup`) and Node 22.13 or later (not 23), with Xcode's command line tools
+You'll need Rust 1.100 or later (`rustup`) and Node 22.13 or later (not 23), with Xcode's command line tools
 on macOS, or on Linux the packages [On Linux](#on-linux) names. Builds go to `codealong-target`, a
 folder beside the clone, which every checkout and worktree of it shares. A development build uses
 the same settings and todos as an installed Codealong, and quits it while it runs.
