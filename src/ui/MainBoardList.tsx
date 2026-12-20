@@ -422,10 +422,10 @@ export function MainBoardList(p: MainBoardListProps) {
           {view === 'todo' && <TodoScope />}
           {/* With a bot, the + on the bots' band makes the next one (BotsBand.tsx). */}
           {view === 'sessions' && botFaceRows.length === 0 && <NewBotButton />}
+          {view === 'sessions' && <PeopleFilter team={lists.teammates} />}
           {(view === 'kanban' || view === 'canvas') && shownBoard && <BoardPanelToggle open={!boardPanelHidden} onToggle={() => setBoardPanelHidden((h) => !h)} />}
         </ListBar>
       )}
-      {view === 'sessions' && !loading && <PeopleFilter team={lists.teammates} />}
       <div className="ca-board-body">
         {devices?.asks.map((a) => (
           <div key={a.key} className="ca-device-banner" role="alert">

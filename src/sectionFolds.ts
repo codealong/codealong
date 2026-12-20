@@ -1,6 +1,6 @@
 // Collapsible sections in the Sessions view (ui/SessionsView.tsx): Orchestrators, Listening,
-// Pinned, Needs you, Your turn, Working, Snoozed, Idle, and Archived. Day dividers in Started sort
-// (`NON_FOLDABLE_SECTIONS`) are plain headers and don't fold. Ambient sections
+// Pinned, Needs you, Your turn, Working, Snoozed, Idle, the days in Started sort, and Archived,
+// every heading with a caret that folds it, as every list's does. Ambient sections
 // (`PERSISTED_SECTION_FOLDS`) remember their state across launches via stored.ts; urgent sections
 // (Needs you, Your turn, Listening) start open each launch; Done & Archived starts folded each
 // launch (`showArchived`). While a search query is active, folded active sections open temporarily
@@ -10,7 +10,6 @@
 // out of sight each launch until the chip on its heading opens them (`START_FOLDED`).
 
 import { useCallback, useMemo, useState } from 'react';
-import { DAYS } from './days';
 import { groupsOf } from './groups';
 import { strings, useStored } from './stored';
 import { pinsListed, type ListRow } from './boardLists';
@@ -21,9 +20,6 @@ export const SESSION_FOLDS_KEY = 'codealong.sessionFolds';
 /** The fixed ambient sections whose collapsed state is remembered across launches. Urgent bays
  *  (`needs`, `unread`, `listening`) start open each launch. */
 export const PERSISTED_SECTION_FOLDS: ReadonlySet<string> = new Set(['orchestrators', 'pinned', 'working', 'snoozed', 'idle']);
-
-/** Chronological day headings (Started sort) act as dividers rather than collapsible groups. */
-const NON_FOLDABLE_SECTIONS: ReadonlySet<string> = new Set(DAYS.map((d) => d.id));
 
 /** The snoozed pins in Sessions' Pinned (boardLists.ts `asleepPins`), and in the PRs view's. */
 export const SNOOZED_PINS = 'snoozedPins';
@@ -71,10 +67,9 @@ export interface SessionSectionParts {
 
 /** Whether section `id` is currently folded. Searching temporarily opens active sections so
  *  matches aren't hidden, Done & Archived on its Done ones (`SessionSectionParts.archived`, which
- *  `showArchived` makes all of them); day dividers never fold. */
+ *  `showArchived` makes all of them). */
 export function isSectionFolded(id: string, folded: ReadonlySet<string>, showArchived: boolean, searching: boolean): boolean {
   if (id === 'archived') return !showArchived && !searching;
-  if (NON_FOLDABLE_SECTIONS.has(id)) return false;
   return !searching && folded.has(id);
 }
 
@@ -155,13 +150,13 @@ export interface SectionFolds {
   isFolded: (id: string) => boolean;
   toggle: (id: string) => void;
   /** Click handler for section `id`'s header, or undefined when the section can't toggle right
-   *  now (day dividers, and active sections while searching; Archived still toggles). */
+   *  now (active sections while searching; Archived still toggles). */
   toggleFor: (id: string) => (() => void) | undefined;
   unfold: (id: string) => void;
 }
 
 /** Fold state for the Sessions view's sections: persisted for ambient sections, ephemeral for
- *  urgent sections, non-foldable for day dividers, and default-folded for Archived and the snoozed
+ *  urgent sections and the days, and default-folded for Archived and the snoozed
  *  pins (the PRs view's too). */
 export function useSectionFolds(searching: boolean): SectionFolds {
   const [persisted, setPersisted] = useStored(SESSION_FOLDS_KEY, strings, [] as string[]);
@@ -201,7 +196,7 @@ export function useSectionFolds(searching: boolean): SectionFolds {
     (id: string) => {
       if (id === 'archived') {
         setShowArchived((s) => !s);
-      } else if (searching || NON_FOLDABLE_SECTIONS.has(id)) {
+      } else if (searching) {
         return;
       } else if (FOLDED_IN[id] && (foldedSet.has(id) || foldedSet.has(FOLDED_IN[id]))) {
         // Out of sight, as the section it's in is, it opens with it.
@@ -219,7 +214,7 @@ export function useSectionFolds(searching: boolean): SectionFolds {
     [searching, setPersisted, foldedSet, unfold],
   );
 
-  const toggleFor = useCallback((id: string) => (!NON_FOLDABLE_SECTIONS.has(id) && (!searching || id === 'archived') ? () => toggle(id) : undefined), [searching, toggle]);
+  const toggleFor = useCallback((id: string) => (!searching || id === 'archived' ? () => toggle(id) : undefined), [searching, toggle]);
 
   return { showArchived, setShowArchived, isFolded, toggle, toggleFor, unfold };
 }

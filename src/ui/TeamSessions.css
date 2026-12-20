@@ -9,3 +9,8 @@
 .ca-shared-row button { display: flex; width: 100%; align-items: center; text-align: left; cursor: pointer; gap: var(--space-3); background: none; border: none; padding: var(--space-2) var(--space-3); font: var(--type-meta); color: var(--ink-3); }
 .ca-shared-text { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: var(--space-1); color: var(--ink); }
 .ca-shared-text strong { font: var(--type-label); color: var(--ink-2); }
+
+/* In the bar over the list, at its end, across from the View menu: after New bot where that's
+   there, which goes to the end too (ListBar.css), rather than splitting the room with it. */
+.ca-listbar > .ca-session-people { margin-left: auto; padding: 0; border-bottom: 0; overflow: visible; }
+.ca-listbar-newbot ~ .ca-session-people { margin-left: var(--space-2); }

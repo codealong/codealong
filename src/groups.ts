@@ -225,3 +225,22 @@ export function groupRows<S extends { id: string; rows: unknown[] }>(sections: S
 export function groupsOf<S, R>(g: Grouped<S, R>): ListGroup<R>[] {
   return [...g.groups, ...g.apart.flatMap((s) => s.groups)];
 }
+
+/**
+ * A list's rows as they show, top to bottom, which the keyboard goes through. Ungrouped, every
+ * section's but those folded under their headings (`shut`). Grouped, the sections' headings give
+ * way to the groups': every group's rows but those collapsed under theirs (`collapsed`), then each
+ * section kept apart at the bottom, which keeps its heading, unless it's shut.
+ */
+export function rowsShown<S extends { id: string; rows: R[] }, R>(sections: readonly S[], grouped: Grouped<S, R> | null, shut: (id: string) => boolean, collapsed: (g: ListGroup<R>) => boolean): R[] {
+  if (!grouped) return sections.flatMap((s) => (shut(s.id) ? [] : s.rows));
+  const open = (gs: readonly ListGroup<R>[]) => gs.flatMap((g) => (collapsed(g) ? [] : g.rows));
+  return [...open(grouped.groups), ...grouped.apart.flatMap((s) => (shut(s.id) ? [] : open(s.groups)))];
+}
+
+/** The section whose heading lists row `key`, to open when it's selected out of sight: none for
+ *  one in no section, or in one whose heading gives way to the groups' (`rowsShown`). */
+export function sectionHolding<S extends { id: string; rows: readonly { key: string }[] }>(sections: readonly S[], grouped: Pick<Grouped<S, unknown>, 'apart'> | null, key: string): string | null {
+  const headed = grouped ? sections.filter((s) => grouped.apart.some((a) => a.id === s.id)) : sections;
+  return headed.find((s) => s.rows.some((r) => r.key === key))?.id ?? null;
+}

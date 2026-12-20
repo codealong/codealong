@@ -21,11 +21,11 @@
       check('which counts them', count() === '2', count());
       check('and is folded', titles(fold()).length === 0, titles(fold()).join(' | '));
       check('they are in no other section', !row(shelved) && !row('Fix the scroll jump'));
-      q('.ca-todo-archived .ca-linkbtn').click();
+      q('.ca-todo-archived .ca-bay-toggle').click();
       return until(function () { return titles(fold()).length > 0; }, 3000, 'the archived rows');
     })
     .then(function () {
-      check('Show lists them, the latest archived first', titles(fold()).join(' | ') === shelved + ' | Fix the scroll jump in long conversations', titles(fold()).join(' | '));
+      check('its heading opens on them, the latest archived first', titles(fold()).join(' | ') === shelved + ' | Fix the scroll jump in long conversations', titles(fold()).join(' | '));
       select(row(shelved, fold()));
       return until(function () { return q('.ca-todoinsp'); }, 6000, 'its panel');
     })

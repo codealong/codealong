@@ -33,7 +33,7 @@ export function TeammateRows({team, now}: {team: Team; now: number}) {
   while (rows[limit]?.depth) limit++;
   if (!rows.length || !open) return null;
   return <>
-    <SectionHeader icon="users" label="Teammates" count={rows.length} folded={folded} onToggle={() => setFolded(!folded)} />
+    <SectionHeader label="Teammates" count={rows.length} folded={folded} onToggle={() => setFolded(!folded)} />
     {!folded && (mine && !more ? rows.slice(0, limit) : rows).map(({key, publisher, lane, session, depth}) => {
       const {room, owner, name, project, offline} = publisher;
       const title = session.title || 'Shared session';

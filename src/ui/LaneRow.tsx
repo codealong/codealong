@@ -9,7 +9,7 @@
 import { REUSE_WORDS } from '../reusable';
 import { DeviceBadge } from './DeviceBadge';
 import { looseEqual, memoRow } from './memoRow';
-import { useContext, type CSSProperties, type ReactNode } from 'react';
+import { type CSSProperties, type ReactNode } from 'react';
 import { absolute, ago, agoPhrase, duration, elapsedShort, middleTruncate, untilShort } from '../format';
 import { branchLabel, foldWords, helperLine, isDone, listedStatus, raisedBy, rowPrsOf, sideTitle, snoozedApart, startedOf, waitingHelpersWords, waitingOnHelpers, workingSince, worktreeName, type Fold, type Placed } from '../lanes';
 import { startingState, startingTitle } from '../lineage';
@@ -28,7 +28,7 @@ import { PeerChatterChip } from './PeerTalkBits';
 import { HelpersCard, type HelperActions } from './HelpersCard';
 import { useHoverCard } from './HoverCard';
 import { PreviewChip } from './PreviewBits';
-import { ProjectIcon, ProjectIcons, ProjectPrefix, useProjectAvatar } from './ProjectSaid';
+import { ProjectPrefix } from './ProjectSaid';
 import { LabelChip, TodoChips } from './TodoBits';
 import { cmd } from '../platform';
 import { useListening } from '../listening';
@@ -137,14 +137,13 @@ interface WorktreeHeadProps {
 
 /**
  * A worktree heading its rows (sessions, PRs, todos), on one line: chevron toggle, its project
- * avatar/prefix, its name, count, where it is (its device, its repo and branch), whether new work
+ * prefix, its name, count, where it is (its device, its repo and branch), whether new work
  * can start there, Jev's read, its app and its PR; at the end where it stands against the default
  * branch, lines then commits. Short of room the repo and branch give way first, then the chips
  * from the end. Selected, its panel shows; a double-click opens its most recent session.
  */
 function WorktreeHeadView({ lane, now, count, collapsed = false, onCollapse, role, domId, selected, picked, onSelect, onOpen, onOpenTarget, onMenu, onPrMenu, onPrShow, onPrOpen, drag }: WorktreeHeadProps) {
   const { sub, branch } = laneSub(lane);
-  const avatar = useProjectAvatar(lane.project);
   const name = worktreeName(lane);
   return (
     <Row
@@ -163,12 +162,7 @@ function WorktreeHeadView({ lane, now, count, collapsed = false, onCollapse, rol
       <GroupToggle collapsed={collapsed} label={name} onCollapse={onCollapse} />
       <div className="ca-seg ca-seg-main" title={`${lane.path}. Double-click to open its most recent session.`}>
         <div className="ca-grouphead-line">
-          {avatar && (
-            <span className="ca-grouphead-icon" aria-hidden="true">
-              <ProjectIcon src={avatar} size={14} />
-            </span>
-          )}
-          <ProjectPrefix project={lane.project} beside={[lane.repo, name]} withIcon={!avatar} />
+          <ProjectPrefix project={lane.project} beside={[lane.repo, name]} withIcon={false} />
           <span className="ca-grouphead-name">{name}</span>
           <span className="ca-grouphead-count">{count}</span>
           {/* Its device stands on its own: what's beside it gives way, and it doesn't. */}
@@ -194,20 +188,15 @@ function WorktreeHeadView({ lane, now, count, collapsed = false, onCollapse, rol
 
 export const WorktreeHead = memoRow(WorktreeHeadView);
 
-/** A repo heading its rows: chevron toggle, org avatar (or book icon), its name, count, and its
- *  slug on GitHub where that says more. Clicking toggles collapse; dragging reorders groups. */
+/** A repo heading its rows: chevron toggle, its name, count, and its slug on GitHub where that
+ *  says more. Clicking toggles collapse; dragging reorders groups. */
 function RepoHeadView({ repo, count, collapsed = false, onCollapse, onMenu, drag }: { repo: RepoName; count: number; collapsed?: boolean; onCollapse?: () => void; onMenu?: () => void; drag?: DragProps }) {
   const { name, slug, project } = repo;
-  const avatar = useProjectAvatar(project);
-  const fallback = <Icon name="book" size={14} />;
   return (
     <Row role="heading" level={4} className={cx('ca-lane', 'ca-grouphead', 'is-repo-head', collapsed && 'is-collapsed', !!onCollapse && 'is-collapsible')} drag={drag} onClick={onCollapse} onMenu={onMenu}>
       <GroupToggle collapsed={collapsed} label={name} onCollapse={onCollapse} />
       <div className="ca-seg ca-seg-main" title={slug ?? name}>
         <div className="ca-grouphead-line">
-          <span className="ca-grouphead-icon" aria-hidden="true">
-            {avatar ? <ProjectIcon src={avatar} size={14} fallback={fallback} /> : fallback}
-          </span>
           <ProjectPrefix project={project} beside={[name]} withIcon={false} />
           <span className="ca-grouphead-name">{name}</span>
           <span className="ca-grouphead-count">{count}</span>
@@ -220,19 +209,14 @@ function RepoHeadView({ repo, count, collapsed = false, onCollapse, onMenu, drag
 
 export const RepoHead = memoRow(RepoHeadView);
 
-/** A project heading its rows: chevron toggle, org avatar (or stack icon), its name, and count.
+/** A project heading its rows: chevron toggle, its name, and count.
  *  Clicking toggles collapse; dragging reorders groups. */
 function ProjectHeadView({ project, count, collapsed = false, onCollapse, drag }: { project: string; count: number; collapsed?: boolean; onCollapse?: () => void; drag?: DragProps }) {
-  const icon = useContext(ProjectIcons).get(project);
-  const fallback = <Icon name="stack" size={14} />;
   return (
     <Row role="heading" level={4} className={cx('ca-lane', 'ca-grouphead', 'is-project-head', collapsed && 'is-collapsed', !!onCollapse && 'is-collapsible')} drag={drag} onClick={onCollapse}>
       <GroupToggle collapsed={collapsed} label={project} onCollapse={onCollapse} />
       <div className="ca-seg ca-seg-main" title={project}>
         <div className="ca-grouphead-line">
-          <span className="ca-grouphead-icon" aria-hidden="true">
-            <ProjectIcon src={icon} size={14} fallback={fallback} />
-          </span>
           <span className="ca-grouphead-name">{project}</span>
           <span className="ca-grouphead-count">{count}</span>
         </div>
@@ -243,17 +227,14 @@ function ProjectHeadView({ project, count, collapsed = false, onCollapse, drag }
 
 export const ProjectHead = memoRow(ProjectHeadView);
 
-/** A bot heading the schedules that wake it (Schedules grouped by bot): chevron toggle, its face
- *  (else a robot), its name, and count. Clicking toggles collapse; dragging reorders groups. */
+/** A bot heading the schedules that wake it (Schedules grouped by bot): chevron toggle, its name,
+ *  and count. Clicking toggles collapse; dragging reorders groups. */
 function BotHeadView({ bot, count, collapsed = false, onCollapse, drag }: { bot: GroupBot; count: number; collapsed?: boolean; onCollapse?: () => void; drag?: DragProps }) {
   return (
     <Row role="heading" level={4} className={cx('ca-lane', 'ca-grouphead', 'is-bot-head', collapsed && 'is-collapsed', !!onCollapse && 'is-collapsible')} drag={drag} onClick={onCollapse}>
       <GroupToggle collapsed={collapsed} label={bot.name} onCollapse={onCollapse} />
       <div className="ca-seg ca-seg-main" title={`The bot ${bot.name}`}>
         <div className="ca-grouphead-line">
-          <span className="ca-grouphead-icon" aria-hidden="true">
-            {bot.face ? <SessionEmblem emblem={bot.face} of={bot.id} size={14} /> : <Icon name="robot" size={14} />}
-          </span>
           <span className="ca-grouphead-name">{bot.name}</span>
           <span className="ca-grouphead-count">{count}</span>
         </div>

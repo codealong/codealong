@@ -33,7 +33,7 @@
       var gs = groups();
       var sec = gs.filter(function (g) { return g.name === 'Security obligations'; })[0];
       check('grouped by bot, the bot heads the schedules that wake it', !!sec && sec.rows.slice().sort().join(' | ') === 'Vulnerability scan | Weekday sweep', gs.map(function (g) { return g.name + ': ' + g.rows.join(', '); }).join(' / '));
-      check('its heading wears its face', !!sec && sec.head.classList.contains('is-bot-head') && !!sec.head.querySelector('.ca-grouphead-icon .ca-emblem'), sec ? sec.head.outerHTML.slice(0, 300) : 'no heading');
+      check('its heading names it as every heading does, with no face', !!sec && sec.head.classList.contains('is-bot-head') && !sec.head.querySelector('.ca-emblem'), sec ? sec.head.outerHTML.slice(0, 300) : 'no heading');
       var rest = gs.filter(function (g) { return g.name !== 'Security obligations'; });
       check('the ones that wake no bot are under No bot, last', rest.every(function (g, i) { return g.name === 'No bot' && i === rest.length - 1; }), rest.map(function (g) { return g.name; }).join(', '));
       check('and no session is set in under a schedule’s row', !q('.ca-schedlist .ca-lane.is-nested'), '');

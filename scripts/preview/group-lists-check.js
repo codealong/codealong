@@ -115,8 +115,7 @@
       var fold = all('.ca-bayblock', list()).filter(function (b) { return /^(Merged & closed|Done)/i.test((q('.ca-bay', b) || {}).textContent || ''); })[0];
       if (!fold) return void note('nothing merged, closed or done, so the folded section went unchecked');
       check('the folded section lists nothing until shown', all(ROW, fold).length === 0);
-      var show = all('button', fold).filter(function (b) { return b.textContent === 'Show'; })[0];
-      show.click();
+      q('.ca-bay-toggle', fold).click();
       return wait(200).then(function () {
         var shown = all(ROW, fold);
         check('shown, its rows are under its own headings', shown.length > 0 && shown.every(function (r) { return !!r.closest('.ca-group') && r.closest('.ca-bayblock') === fold; }), shown.length + ' rows');

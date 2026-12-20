@@ -31,9 +31,12 @@
   box-shadow: inset 0 0 0 2px var(--focus);
 }
 
+/* A column's head keeps its label in the middle, at the column's own edge: a list's heading sits
+   lower and further in, over rows set in from the page's edges (rows.css .ca-bay). */
 .ca-kb-head {
   flex: none;
   height: 32px;
+  padding: 0 var(--space-3);
 }
 .ca-kb-fold {
   margin-left: auto;

@@ -147,7 +147,7 @@ describe('sessionSections', () => {
     const sections = sessionSections(rows, 'status', now);
     expect(heads(sections)).toEqual(['Needs you blocked', 'Working busy', 'Snoozed later', 'Idle today,old']);
     // What wants you, runs or is idle heads as a bay does; Snoozed as a section.
-    expect(sections.map((s) => s.bay ?? s.icon ?? null)).toEqual(['needs', 'working', 'zzz', 'idle']);
+    expect(sections.map((s) => s.bay ?? s.id)).toEqual(['needs', 'working', 'snoozed', 'idle']);
     expect(keys(sortSessions(rows, 'status', now))).toEqual(sections.flatMap((s) => keys(s.rows)));
   });
 

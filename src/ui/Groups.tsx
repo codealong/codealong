@@ -36,6 +36,11 @@ export interface GroupActs {
   onCollapse?: (g: AnyGroup) => void;
   /** Reorders a dragged group heading to insertion point `index` among the groups showing. */
   onPlace?: (key: string, index: number) => void;
+  /** Whether a section of the list (Pinned, a status's, a day's) is folded under its heading, in
+   *  PRs, Todo and Schedules (groupPrefs.ts `sectionFold`). */
+  sectionFolded?: (id: string) => boolean;
+  /** Folds or opens a section; omitted while searching, which opens every one. */
+  onFoldSection?: (id: string) => void;
   /** What a worktree heading pins to the desktop when dragged out of the window. */
   desktop?: (g: AnyGroup) => DesktopPinned | null;
   /** The worktrees picked together, by id (Sessions). */

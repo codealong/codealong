@@ -11,7 +11,7 @@ import type { useBoards } from './boards/useBoards';
 import { openBotDialog } from './botDialog';
 import type { DeviceFilter } from './devices';
 import { groupsOf } from './groups';
-import { groupFoldsHolding, sessionGroupFoldsHolding, type useGroupPrefs } from './groupPrefs';
+import { groupFoldsHolding, sectionFoldHolding, sessionGroupFoldsHolding, type useGroupPrefs } from './groupPrefs';
 import { homeOf, type BoardRow } from './lanes';
 import { useLatest } from './latest';
 import type { useMainPrefs } from './mainPrefs';
@@ -338,9 +338,10 @@ export function useMainReveal(deps: MainRevealDeps) {
 
   const { loading, selectedKey, visible, prefs, lists, groupPrefs, setOpenGroups, setOpenPrGroups, setOpenTodoGroups, unfoldSessionRow } = deps;
   const { view, sessionGroup, sessionStarted, prGroup, todoGroup } = prefs;
-  const { homes, lanes, groupedSecs, groupedPrs, groupedTodos } = lists;
+  const { homes, lanes, groupedSecs, groupedPrs, groupedTodos, pinnedPrRows, prSecs, todoSecs } = lists;
 
-  // A row selected where its group folds or collapses it away opens its group, once as selected.
+  // A row selected where its group or its section folds or collapses it away opens them, once as
+  // selected. Merged & closed, Done and Archived open as the reveal says (`setShowDonePrs`).
   useEffect(() => {
     const ask = `${selectedKey}#${revealed}#${view}:${view === 'prs' ? prGroup : view === 'todo' ? todoGroup : `${sessionGroup}:${sessionStarted}`}`;
     if (loading || !selectedKey || unfoldedFor.current === ask) return;
@@ -352,15 +353,25 @@ export function useMainReveal(deps: MainRevealDeps) {
       set((o) => (folds.every((k) => o.has(k)) ? o : new Set([...o, ...folds])));
       setScrollTo(selectedKey);
     };
+    const openSection = (v: string, fold: string | null) => {
+      if (!fold) return;
+      groupPrefs.uncollapse(v, fold);
+      setScrollTo(selectedKey);
+    };
     if (view === 'sessions') {
       const chainKeys = () => {
         const home = homes.get(selectedKey.split('::')[1] ?? '');
         return home ? chainOf(sessionItemOf(home), sessionItemsOf(lanes), sessionStarted === 'under').map((r) => r.key) : [];
       };
       openFolds('sessions', setOpenGroups, sessionGroupFoldsHolding(groupedSecs, selectedKey, chainKeys));
-    } else if (view === 'prs') openFolds('prs', setOpenPrGroups, groupFoldsHolding(groupedPrs, selectedKey));
-    else if (view === 'todo') openFolds('todo', setOpenTodoGroups, groupFoldsHolding(groupedTodos, selectedKey));
-  }, [loading, selectedKey, revealed, visible, view, sessionGroup, sessionStarted, prGroup, todoGroup, homes, lanes, groupedSecs, groupedPrs, groupedTodos, groupPrefs, setOpenGroups, setOpenPrGroups, setOpenTodoGroups]);
+    } else if (view === 'prs') {
+      openFolds('prs', setOpenPrGroups, groupFoldsHolding(groupedPrs, selectedKey));
+      openSection('prs', sectionFoldHolding(prSecs, groupedPrs, selectedKey, pinnedPrRows));
+    } else if (view === 'todo') {
+      openFolds('todo', setOpenTodoGroups, groupFoldsHolding(groupedTodos, selectedKey));
+      openSection('todo', sectionFoldHolding(todoSecs, groupedTodos, selectedKey));
+    }
+  }, [loading, selectedKey, revealed, visible, view, sessionGroup, sessionStarted, prGroup, todoGroup, homes, lanes, groupedSecs, groupedPrs, groupedTodos, pinnedPrRows, prSecs, todoSecs, groupPrefs, setOpenGroups, setOpenPrGroups, setOpenTodoGroups]);
 
   // A revealed session's section or group opens after filters and age widen to list it (`pendingUnfold`).
   useEffect(() => {

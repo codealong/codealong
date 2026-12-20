@@ -426,9 +426,6 @@ interface PrsViewProps {
   onUnpin: (key: string) => void;
 }
 
-/** The status headings' icons; the days' have none, as in Sessions. */
-const SECTION_ICON: Partial<Record<PrSection['id'], string>> = { requested: 'eye', ready: 'circle-check', work: 'tool', agent: 'hourglass', fixing: 'refresh', working: 'code', mine: 'user', others: 'pr', waiting: 'clock', drafts: 'pr-draft', unasked: 'pr', snoozed: 'zzz', done: 'merge' };
-
 export function PrsView(props: PrsViewProps) {
   const { pinned, snoozedPins, sections, groups, groupActs, sort, onShowRepo, lines, now, selectedKey, picked, domId, showDone, onToggleDone, onSelect, onOpen, onOpenSession, onContextMenu, onPlacePinned, onUnpin } = props;
   const byKey = (key: string) => pinned.find((r) => r.pr.key === key) ?? (groups ? groupsOf(groups).flatMap((g) => g.rows) : sections.flatMap((s) => s.rows)).find((r) => r.pr.key === key);
@@ -463,21 +460,15 @@ export function PrsView(props: PrsViewProps) {
       section={section}
     />
   );
-  /** A section's heading, with Merged & closed's way to show or hide its PRs. */
-  const header = (s: { id: PrSection['id']; label: string }, count: number) => (
-    <SectionHeader
-      icon={SECTION_ICON[s.id]}
-      label={s.label}
-      count={count}
-      hint={
-        s.id === 'done' && (
-          <button type="button" className="ca-linkbtn" aria-expanded={showDone} onClick={onToggleDone}>
-            {showDone ? 'Hide' : 'Show'}
-          </button>
-        )
-      }
-    />
-  );
+  // A section folds under its heading as a group does (groupPrefs.ts `sectionFold`), and Merged &
+  // closed as it always has: out of sight each launch until you open it. Searching opens the rest.
+  const shut = (id: PrSection['id'] | 'pinned') => (id === 'done' ? !showDone : !!groupActs?.sectionFolded?.(id));
+  const foldFor = (id: PrSection['id'] | 'pinned') => {
+    const fold = groupActs?.onFoldSection;
+    return id === 'done' ? onToggleDone : fold && (() => fold(id));
+  };
+  /** A section's heading, which folds it. */
+  const header = (s: { id: PrSection['id']; label: string }, count: number) => <SectionHeader label={s.label} count={count} folded={shut(s.id)} onToggle={foldFor(s.id)} />;
   const allGroups = groups ? groupsOf(groups) : [];
   const groupDrag = useGroupDrag(allGroups, groupActs);
   const reorderCount = groups ? groups.groups.filter((g) => g.key !== '').length : 0;
@@ -491,7 +482,7 @@ export function PrsView(props: PrsViewProps) {
     <>
       {/* The first pin lands at the top of the list. */}
       {pinned.length === 0 && drag.dropIndex === 0 && <div className="ca-dropline" />}
-      {(pinned.length > 0 || snoozedPins) && <PinnedSection items={pinned} row={row} snoozed={snoozedPins} />}
+      {(pinned.length > 0 || snoozedPins) && <PinnedSection items={pinned} row={row} snoozed={snoozedPins} folded={shut('pinned')} onToggle={foldFor('pinned')} />}
       {drag.ghost}
       {groupDrag.ghost}
       {groups && groupActs ? (
@@ -500,7 +491,7 @@ export function PrsView(props: PrsViewProps) {
           {groups.apart.map((s) => (
             <section key={s.id} className="ca-bayblock">
               {header(s, s.count)}
-              {(s.id !== 'done' || showDone) && <div className="ca-bay-lanes">{s.groups.map((g) => group(g, groupActs, null, s.id))}</div>}
+              {!shut(s.id) && <div className="ca-bay-lanes">{s.groups.map((g) => group(g, groupActs, null, s.id))}</div>}
             </section>
           ))}
         </>
@@ -508,7 +499,7 @@ export function PrsView(props: PrsViewProps) {
         sections.map((s) => (
           <section key={s.id} className="ca-bayblock">
             {header(s, s.rows.length)}
-            {(s.id !== 'done' || showDone) && <div className="ca-bay-lanes">{s.rows.map((r) => row(r, null, undefined, s.id))}</div>}
+            {!shut(s.id) && <div className="ca-bay-lanes">{s.rows.map((r) => row(r, null, undefined, s.id))}</div>}
           </section>
         ))
       )}

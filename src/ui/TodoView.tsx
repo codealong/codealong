@@ -20,7 +20,7 @@ import { groupOptions, groupsOf, noneLabel, placeIn, type Grouped, type Place, t
 import { selectHow, type SelectHow } from '../picks';
 import { todoRowLanes, todoRowSessions } from '../rowSignal';
 import { attachmentsIn, blockedBy, itemSection, SECTION_WORD, statusSection, todoPr, type TodoItem, type TodoSection, type TodoSectionId, type TodoSort } from '../todos';
-import type { Label, Lane, Pr, Session, Todo, TodoHint, TodoStatus } from '../types';
+import type { Label, Lane, Pr, Session, Todo, TodoHint } from '../types';
 import { Chip, cx, HarnessChip, Icon, Kbd, MoreChip, PrChip, ReorderHint, Row, SectionHeader, WorktreeChip } from './primitives';
 import { rowsOptions, type RowLines } from './ListBar';
 import { ProjectSaidHere, ProjectShown, ProjectTag } from './ProjectSaid';
@@ -301,20 +301,6 @@ interface TodoViewProps {
   hints?: Record<string, TodoHint>;
 }
 
-/** Each section's box: its todos' status, dashed for Waiting, filled for In review. */
-const SECTION_STATUS: Record<TodoSectionId, TodoStatus> = { 'in-progress': 'in-progress', review: 'in-progress', ready: 'todo', waiting: 'todo', done: 'done', archived: 'done' };
-
-function SectionHead({ id, count, hint }: { id: TodoSectionId; count: number; hint?: ReactNode }) {
-  return (
-    <div className="ca-bay ca-bay--section" role="heading" aria-level={3}>
-      <TodoGlyph status={SECTION_STATUS[id]} waiting={id === 'waiting'} review={id === 'review'} size={11} title="" />
-      <span>{SECTION_WORD[id]}</span>
-      <span className="ca-bay-count">{count}</span>
-      {hint && <span className="ca-bay-action ca-bay-hint">{hint}</span>}
-    </div>
-  );
-}
-
 /** A todo's row, as every section lists it: `section` is the one it's listed in, `drag` how it's
  *  dragged, and `under` the worktree whose heading it's under. */
 function todoRow(props: TodoViewProps, r: TodoItem, section: TodoSectionId, drag: DragProps, under?: string) {
@@ -345,21 +331,26 @@ function todoRow(props: TodoViewProps, r: TodoItem, section: TodoSectionId, drag
 }
 
 /** A status's section, in your order, or a day's, sorted by when added, where each todo's box
- *  still says its status and nothing is reordered. */
+ *  still says its status and nothing is reordered. Its heading folds it, as a group's does
+ *  (groupPrefs.ts `sectionFold`); searching opens it. */
 function Section({ section, count, props }: { section: Pick<TodoSection, 'id' | 'label'> & { rows: TodoItem[] }; count: number; props: TodoViewProps }) {
-  const { todos, canReorder, onMove } = props;
+  const { todos, canReorder, onMove, groupActs } = props;
   const status = statusSection(section.id) ? section.id : null;
   const rows = section.rows;
   const drag = useTodoDrag(rows, status ? (id, index) => onMove(status, id, index) : undefined);
   const draggable = !!status && canReorder && rows.length > 1;
   const hint = draggable ? <ReorderHint hover /> : undefined;
   const sectionOf = (r: TodoItem) => status ?? itemSection(r, todos);
+  const folded = !!groupActs?.sectionFolded?.(section.id);
+  const fold = groupActs?.onFoldSection;
   return (
     <section className="ca-bayblock">
-      {status ? <SectionHead id={status} count={count} hint={hint} /> : <SectionHeader label={section.label} count={count} />}
-      <div className="ca-bay-lanes" data-drag-list>
-        {rows.map((r, i) => todoRow(props, r, sectionOf(r), drag.rowProps(r.todo.id, draggable ? i : null, rows.length)))}
-      </div>
+      <SectionHeader label={status ? SECTION_WORD[status] : section.label} count={count} hint={folded ? undefined : hint} folded={folded} onToggle={fold && (() => fold(section.id))} />
+      {!folded && (
+        <div className="ca-bay-lanes" data-drag-list>
+          {rows.map((r, i) => todoRow(props, r, sectionOf(r), drag.rowProps(r.todo.id, draggable ? i : null, rows.length)))}
+        </div>
+      )}
       {drag.ghost}
     </section>
   );
@@ -416,15 +407,7 @@ export function TodoView(props: TodoViewProps) {
       )}
       {done && (
         <section className="ca-bayblock ca-todo-done">
-          <SectionHead
-            id="done"
-            count={groupedDone ? groupedDone.count : doneRows.length}
-            hint={
-              <button type="button" className="ca-linkbtn" aria-expanded={showDone} onClick={onToggleDone}>
-                {showDone ? 'Hide' : 'Show'}
-              </button>
-            }
-          />
+          <SectionHeader label={SECTION_WORD.done} count={groupedDone ? groupedDone.count : doneRows.length} folded={!showDone} onToggle={onToggleDone} />
           {showDone && (
             <div className="ca-bay-lanes">
               {groupedDone && groupActs
@@ -441,16 +424,7 @@ export function TodoView(props: TodoViewProps) {
       )}
       {archivedRows.length > 0 && (
         <section className="ca-bayblock ca-todo-archived">
-          <SectionHeader
-            icon="archive"
-            label={SECTION_WORD.archived}
-            count={archivedRows.length}
-            hint={
-              <button type="button" className="ca-linkbtn" aria-expanded={showArchived} onClick={onToggleArchived}>
-                {showArchived ? 'Hide' : 'Show'}
-              </button>
-            }
-          />
+          <SectionHeader label={SECTION_WORD.archived} count={archivedRows.length} folded={!showArchived} onToggle={onToggleArchived} />
           {showArchived && <div className="ca-bay-lanes">{archivedRows.map((r) => todoRow(props, r, 'archived', archivedDrag.rowProps(r.todo.id, null, 0)))}</div>}
           {archivedDrag.ghost}
         </section>

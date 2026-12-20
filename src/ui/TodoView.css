@@ -39,21 +39,22 @@
   opacity: 0.8;
 }
 
-/* The box that adds todos, at the top of the list. */
+/* The box that adds todos, at the top of the list: set in and rounded as the rows are (rows.css
+   .ca-lane), with no line under it. */
 .ca-todonew {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   height: 40px;
+  margin: 0 var(--space-2);
   padding: 0 var(--space-3) 0 11px;
+  border-radius: var(--radius-md);
   background: var(--surface);
-  border-bottom: 1px solid var(--line);
   color: var(--ink-3);
 }
-/* When a device-link banner sits between the strip and the box, give it room and a top line. */
+/* When a device-link banner sits between the strip and the box, give it room. */
 .ca-device-banner + .ca-todonew {
   margin-top: var(--space-2);
-  border-top: 1px solid var(--line);
 }
 .ca-todonew:focus-within {
   box-shadow: inset 0 0 0 2px var(--focus);

@@ -164,7 +164,6 @@ export interface SessionSection {
   id: string;
   label: string;
   bay?: Bay;
-  icon?: string;
   rows: SessionItem[];
 }
 
@@ -245,7 +244,7 @@ export function sessionSections(rows: SessionItem[], sort: SessionSort, now: num
   const ranked = top.map((r) => ({ ...r, session: lead(r), row: r }));
   const rowsOf = (rs: typeof ranked) => rs.map((r) => r.row);
   const attention = ATTENTION.map(({ bay, statuses }) => ({ id: bay, label: BAY_WORD[bay], bay, rows: rowsOf(ranked.filter(inGroup(statuses)).sort(byGroupTime)) }));
-  const snoozed = { id: 'snoozed', label: 'Snoozed', icon: 'zzz', rows: rowsOf(ranked.filter((r) => snoozedApart(r.session)).sort(bySnooze)) };
+  const snoozed = { id: 'snoozed', label: 'Snoozed', rows: rowsOf(ranked.filter((r) => snoozedApart(r.session)).sort(bySnooze)) };
   const idle: SessionSection = { id: 'idle', label: BAY_WORD.idle, bay: 'idle', rows: rowsOf(ranked.filter((r) => !snoozedApart(r.session) && !ATTENTION.some((g) => g.statuses.includes(listedStatus(r.session)))).sort((a, b) => bySession(a.session, b.session))) };
   return [...attention, snoozed, idle].filter((s) => s.rows.length > 0).map(withHelpers);
 }
@@ -366,10 +365,10 @@ export function SessionsBar({ sort, onSort, group, plainGroup, onGroup, started,
 }
 
 /** The heading over the bots and orchestrators that lead Sessions: Bots once a bot is among them. */
-function leadsHead(rows: readonly SessionItem[]): { icon: string; label: string } {
+function leadsHead(rows: readonly SessionItem[]): { label: string } {
   const one = rows.length === 1;
-  if (rows.some((r) => r.session.bot)) return { icon: 'robot', label: one ? 'Bot' : 'Bots' };
-  return { icon: 'compass', label: one ? 'Orchestrator' : 'Orchestrators' };
+  if (rows.some((r) => r.session.bot)) return { label: one ? 'Bot' : 'Bots' };
+  return { label: one ? 'Orchestrator' : 'Orchestrators' };
 }
 
 /** Whether a leading row leaves out where it works: a lone orchestrator's, which keeps watch from a
@@ -580,7 +579,7 @@ function ArchivedSection({ archived, doneOnly, count, hasMore, loading, loadingM
   );
   return (
     <section className="ca-bayblock ca-archived">
-      <SectionHeader icon="archive" label="Done & Archived" count={total} folded={shut} onToggle={onToggle} />
+      <SectionHeader label="Done & Archived" count={total} folded={shut} onToggle={onToggle} />
       {!shut && (
         <div className="ca-bay-lanes">
           {loading && archived.length === 0 ? (
@@ -806,7 +805,7 @@ export function SessionsView(props: SessionsViewProps) {
         // the pins: it keeps its place here while it hears, and goes out of the window to the
         // desktop as any row does.
         <section className="ca-bayblock ca-listening">
-          <SectionHeader icon="microphone" label="Listening" count={listening.length} folded={isFolded('listening')} onToggle={toggleSection('listening')} />
+          <SectionHeader label="Listening" count={listening.length} folded={isFolded('listening')} onToggle={toggleSection('listening')} />
           {!isFolded('listening') && <div className="ca-bay-lanes">{listening.map((r) => family(r, topHelpers?.get(r.session.key) ?? [], null, listedRow))}</div>}
         </section>
       )}
@@ -831,7 +830,7 @@ export function SessionsView(props: SessionsViewProps) {
               const f = isFolded(s.id);
               return (
                 <section key={s.id} className="ca-bayblock">
-                  {s.bay ? <BayHeader bay={s.bay} count={s.rows.length} folded={f} onToggle={toggleSection(s.id)} /> : <SectionHeader icon={s.icon} label={s.label} count={s.rows.length} folded={f} onToggle={toggleSection(s.id)} />}
+                  {s.bay ? <BayHeader bay={s.bay} count={s.rows.length} folded={f} onToggle={toggleSection(s.id)} /> : <SectionHeader label={s.label} count={s.rows.length} folded={f} onToggle={toggleSection(s.id)} />}
                   {!f && <div className="ca-bay-lanes">{familiesOf(s.rows).map(({ head, kids }) => family(head, kids, null, listedRow))}</div>}
                 </section>
               );

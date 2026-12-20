@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { GROUP_SHOWN, groupRows, groupsOf, noneLabel, placeIn, reorderGroup, type GroupOptions } from './groups';
-import { groupCollapseKey, groupOrdersCodec, isGroupCollapsed } from './groupPrefs';
+import { GROUP_SHOWN, groupRows, groupsOf, noneLabel, placeIn, reorderGroup, rowsShown, sectionHolding, type GroupOptions } from './groups';
+import { groupCollapseKey, groupOrdersCodec, isGroupCollapsed, sectionFold, sectionFoldHolding } from './groupPrefs';
 import * as fx from './testing/fixtures';
 import type { Lane } from './types';
 import { prPlace, type PrRowItem } from './ui/PrsView';
@@ -105,6 +105,52 @@ describe('groupRows', () => {
     expect(noneLabel('project', 'No worktree here')).toBe('No project');
     expect(noneLabel('repo', 'No worktree here')).toBe('No repo');
     expect(noneLabel('worktree', 'No worktree here')).toBe('No worktree here');
+  });
+});
+
+describe('rowsShown & sectionHolding', () => {
+  const alpha = lane('/r/alpha');
+  const beta = lane('/r/beta');
+  const sections = [
+    { id: 'requested', rows: [item('a1', alpha), item('b1', beta)] },
+    { id: 'waiting', rows: [item('a2', alpha)] },
+    { id: 'done', rows: [item('b3', beta)] },
+  ];
+  const never = () => false;
+
+  it('leaves out what a folded heading holds: a section ungrouped, a group or a section kept apart grouped', () => {
+    expect(keysOf(rowsShown(sections, null, never, never))).toEqual(['a1', 'b1', 'a2', 'b3']);
+    expect(keysOf(rowsShown(sections, null, (id) => id === 'waiting', never))).toEqual(['a1', 'b1', 'b3']);
+    const grouped = groupRows(sections, 'worktree', (r) => placeIn(r.lane, 'worktree'), opts({ apart: (id) => id === 'done' }));
+    // Grouped, the sections' headings give way to the groups', so folding one of them hides nothing.
+    expect(keysOf(rowsShown(sections, grouped, (id) => id === 'waiting', never))).toEqual(['a1', 'a2', 'b1', 'b3']);
+    expect(keysOf(rowsShown(sections, grouped, never, (g) => g.key === '/r/alpha'))).toEqual(['b1', 'b3']);
+    expect(keysOf(rowsShown(sections, grouped, (id) => id === 'done', never))).toEqual(['a1', 'a2', 'b1']);
+  });
+
+  it('finds the section whose heading lists a row, grouped only among the ones kept apart', () => {
+    expect(sectionHolding(sections, null, 'a2')).toBe('waiting');
+    expect(sectionHolding(sections, null, 'zz')).toBeNull();
+    const grouped = groupRows(sections, 'worktree', (r) => placeIn(r.lane, 'worktree'), opts({ apart: (id) => id === 'done' }));
+    expect(sectionHolding(sections, grouped, 'a2')).toBeNull();
+    expect(sectionHolding(sections, grouped, 'b3')).toBe('done');
+  });
+
+  it('opens a pin’s Pinned, or its section, but leaves what folds on a show of its own to the reveal', () => {
+    expect(sectionFoldHolding(sections, null, 'a2')).toBe(sectionFold('waiting'));
+    expect(sectionFoldHolding(sections, null, 'p1', [{ key: 'p1' }])).toBe(sectionFold('pinned'));
+    // Merged & closed, Done and Archived open as the reveal says (useMainReveal.ts `setShowDonePrs`).
+    expect(sectionFoldHolding(sections, null, 'b3')).toBeNull();
+    expect(sectionFoldHolding(sections, null, 'zz')).toBeNull();
+  });
+
+  it('keeps a section’s fold apart from any group’s, per view', () => {
+    const collapsed = new Set([groupCollapseKey('prs', sectionFold('waiting'))]);
+    expect(isGroupCollapsed('prs', sectionFold('waiting'), collapsed, false)).toBe(true);
+    expect(isGroupCollapsed('todo', sectionFold('waiting'), collapsed, false)).toBe(false);
+    expect(isGroupCollapsed('prs', 'waiting', collapsed, false)).toBe(false);
+    // A search opens it, as it opens every group.
+    expect(isGroupCollapsed('prs', sectionFold('waiting'), collapsed, true)).toBe(false);
   });
 });
 

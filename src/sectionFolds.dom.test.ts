@@ -12,7 +12,7 @@ describe('useSectionFolds', () => {
     window.localStorage.clear();
   });
 
-  it('persists ambient sections across mounts, keeps urgent bays and Archived ephemeral, and leaves day dividers non-foldable', () => {
+  it('persists ambient sections across mounts, and keeps urgent bays, the days and Archived ephemeral', () => {
     const first = mountHook((searching: boolean) => useSectionFolds(searching), false);
 
     expect(first.current.isFolded('working')).toBe(false);
@@ -21,8 +21,8 @@ describe('useSectionFolds', () => {
     expect(first.current.isFolded('archived')).toBe(true);
     expect(first.current.showArchived).toBe(false);
     expect(first.current.toggleFor('idle')).toBeTypeOf('function');
-    expect(first.current.toggleFor('today')).toBeUndefined();
-    expect(first.current.toggleFor('yesterday')).toBeUndefined();
+    expect(first.current.toggleFor('today')).toBeTypeOf('function');
+    expect(first.current.toggleFor('yesterday')).toBeTypeOf('function');
 
     act(() => {
       first.current.toggle('working');
@@ -37,14 +37,14 @@ describe('useSectionFolds', () => {
     expect(first.current.isFolded('orchestrators')).toBe(true);
     expect(first.current.isFolded('idle')).toBe(true);
     expect(first.current.isFolded('needs')).toBe(true);
-    expect(first.current.isFolded('today')).toBe(false);
+    expect(first.current.isFolded('today')).toBe(true);
     expect(first.current.isFolded('archived')).toBe(false);
     expect(first.current.showArchived).toBe(true);
     expect(JSON.parse(window.localStorage.getItem(SESSION_FOLDS_KEY) ?? '[]')).toEqual(['working', 'orchestrators', 'idle']);
 
     first.unmount();
 
-    // Fresh mount: ambient folds stay folded; urgent and Archived reset to defaults.
+    // Fresh mount: ambient folds stay folded; urgent ones, the days and Archived reset to defaults.
     const second = mountHook((searching: boolean) => useSectionFolds(searching), false);
     expect(second.current.isFolded('working')).toBe(true);
     expect(second.current.isFolded('orchestrators')).toBe(true);

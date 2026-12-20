@@ -47,7 +47,7 @@
   // Merged & closed is folded until shown.
   var tries = 0;
   var show = setInterval(function () {
-    var button = Array.prototype.find.call(document.querySelectorAll('button.ca-linkbtn[aria-expanded="false"]'), function (b) { return b.textContent === 'Show'; });
+    var button = Array.prototype.find.call(document.querySelectorAll('button.ca-bay-toggle[aria-expanded="false"]'), function (b) { return /^Merged & closed/.test(b.textContent); });
     if (button) button.click();
     if (button || ++tries > 100) clearInterval(show);
   }, 50);

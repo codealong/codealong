@@ -43,7 +43,7 @@ export function PinnedSection<T>({ items, row, folded, onToggle, snoozed }: Pinn
   const hint = toggle ?? (folded || items.length < 2 ? undefined : <ReorderHint hover />);
   return (
     <section className="ca-bayblock ca-pinned">
-      <SectionHeader icon="pinned" label="Pinned" count={items.length + away} hint={hint} folded={folded} onToggle={onToggle} />
+      <SectionHeader label="Pinned" count={items.length + away} hint={hint} folded={folded} onToggle={onToggle} />
       {!folded && <div className="ca-bay-lanes">{items.map((item, index) => row(item, index))}</div>}
     </section>
   );
