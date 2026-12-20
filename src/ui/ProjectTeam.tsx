@@ -186,8 +186,7 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   const [mask, setMask] = useState('');
   const [saved, setSaved] = useState(new Map<string, string[]>());
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const fold = useMemo(() => (room: string, open: boolean) =>
-    setFolds((m) => m.get(room) === open ? m : new Map(m).set(room, open)), []);
+  const fold = useMemo(() => (room: string, open: boolean) => setFolds((m) => new Map(m).set(room, open)), []);
   const [drafts] = useState(() => new TeamDrafts());
   const scroll = useRef(0);
   const covered = !!settings || !!overlay || adding || pulls;
