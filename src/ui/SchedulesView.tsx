@@ -74,7 +74,6 @@ export interface SchedulesViewProps {
   onMenu: (item: ScheduleItem) => void;
   /** Opens a harness's schedule where it lives: its link, else its session. */
   onOpenHarness: (h: HarnessSchedule) => void;
-  onNew: () => void;
 }
 
 /** A row's element id, from its schedule's. */
@@ -113,7 +112,7 @@ function FoldingSection({ label, count, hint, folded, onFold, rows }: { label: s
 }
 
 export function SchedulesView(props: SchedulesViewProps) {
-  const { listing, groupActs, sort, slim, harnessItems, problem, now, selectedId, sessionShown, sessionTitle, botName, showFinished, onToggleFinished, onSelect, onEdit, onMenu, onOpenHarness, onNew } = props;
+  const { listing, groupActs, sort, slim, harnessItems, problem, now, selectedId, sessionShown, sessionTitle, botName, showFinished, onToggleFinished, onSelect, onEdit, onMenu, onOpenHarness } = props;
   const list = useRef<HTMLDivElement>(null);
   const { grouped } = listing;
   const allGroups = grouped ? groupsOf(grouped) : [];
@@ -294,10 +293,6 @@ export function SchedulesView(props: SchedulesViewProps) {
     grouped ? groupsIn(id).map((g, i) => groupBlock(g, id === 'active' && g.key ? i : null)) : section(id).map(scheduleRow);
   return (
     <>
-      <button type="button" className="ca-schednew" onClick={onNew}>
-        <Icon name="plus" size={14} />
-        <span>New schedule…</span>
-      </button>
       {problem && (
         <div className="ca-schedproblem" role="alert">
           <Icon name="alert" size={14} />

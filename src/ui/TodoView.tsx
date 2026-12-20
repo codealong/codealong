@@ -70,10 +70,13 @@ interface ComposerProps {
   onCreate: (title: string) => void;
   /** Where it goes, when that isn't the project showing. */
   where: string | null;
+  /** Left with nothing in it, or put away with Escape: the Todo list hides it again. */
+  onLeave?: () => void;
 }
 
-/** The box at the top of the list. Return adds the todo and keeps the box for the next one. */
-export const TodoComposer = forwardRef<HTMLInputElement, ComposerProps>(function TodoComposer({ value, onChange, context, onClearContext, onCreate, where }, ref) {
+/** The box at the top of the list, while you add one. Return adds the todo and keeps the box for
+ *  the next one. */
+export const TodoComposer = forwardRef<HTMLInputElement, ComposerProps>(function TodoComposer({ value, onChange, context, onClearContext, onCreate, where, onLeave }, ref) {
   return (
     <form
       className="ca-todonew"
@@ -90,12 +93,16 @@ export const TodoComposer = forwardRef<HTMLInputElement, ComposerProps>(function
         placeholder={context ? 'What needs doing there?' : 'New todo'}
         aria-label="New todo"
         spellCheck
+        onBlur={() => {
+          if (!value.trim() && !context) onLeave?.();
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             e.preventDefault();
             e.stopPropagation();
             onChange('');
             onClearContext();
+            onLeave?.();
             e.currentTarget.blur();
           }
         }}
@@ -294,7 +301,9 @@ interface TodoViewProps {
   onToggleDone: () => void;
   showArchived: boolean;
   onToggleArchived: () => void;
+  /** The box that adds one, shown at the top while you add one (`adding`: New todo or N). */
   composer: ReactNode;
+  adding: boolean;
   /** What to say when there's nothing to show. */
   empty: ReactNode;
   /** Todos Jev says look done, by id. */
@@ -367,7 +376,7 @@ function useTodoDrag(rows: TodoItem[], onMove?: (id: string, index: number) => v
 }
 
 export function TodoView(props: TodoViewProps) {
-  const { sections, groups, groupActs, todos, now, showDone, onToggleDone, showArchived, onToggleArchived, composer, empty } = props;
+  const { sections, groups, groupActs, todos, now, showDone, onToggleDone, showArchived, onToggleArchived, composer, adding, empty } = props;
   const open = sections.filter((s) => s.id !== 'done' && s.id !== 'archived');
   const done = sections.find((s) => s.id === 'done');
   const groupedDone = groups?.apart.find((s) => s.id === 'done');
@@ -382,7 +391,7 @@ export function TodoView(props: TodoViewProps) {
   const archivedDrag = useTodoDrag(archivedRows);
   return (
     <>
-      {composer}
+      {adding && composer}
       {sections.length === 0 && <div className="ca-board-empty">{empty}</div>}
       {groups && groupActs ? (
         <>

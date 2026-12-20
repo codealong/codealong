@@ -407,6 +407,7 @@ describe('PRs, Todo, and Schedules row cleanups', () => {
         showArchived={false}
         onToggleArchived={() => {}}
         composer={null}
+        adding={false}
         empty={null}
       />,
     );
@@ -428,7 +429,6 @@ describe('PRs, Todo, and Schedules row cleanups', () => {
         onEdit={() => {}}
         onMenu={() => {}}
         onOpenHarness={() => {}}
-        onNew={() => {}}
       />,
     );
     try {
@@ -645,7 +645,6 @@ describe('SchedulesView orchestrator display and search parity', () => {
         onEdit={() => {}}
         onMenu={() => {}}
         onOpenHarness={() => {}}
-        onNew={() => {}}
       />,
     );
     try {

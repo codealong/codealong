@@ -77,6 +77,14 @@ export function useTodoView(input: TodoViewInput) {
   const [composer, setComposer] = useState<{ text: string; context: ComposerContext | null }>({ text: '', context: null });
   const composerRef = useRef<HTMLInputElement>(null);
   const [composerFocus, setComposerFocus] = useState(0);
+  // Whether the box shows at the top of the Todo list: only while you add one, from New todo in the
+  // bar over the list or N, until it's left empty. A board's column shows its own always.
+  const [composerOpen, setComposerOpen] = useState(false);
+  /** Shows the box and puts the caret in it. */
+  const openComposer = useCallback(() => {
+    setComposerOpen(true);
+    setComposerFocus((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     if (composerFocus === 0) return;
@@ -144,7 +152,7 @@ export function useTodoView(input: TodoViewInput) {
     setView('todo');
     clearFilters();
     setComposer({ text: title, context });
-    setComposerFocus((n) => n + 1);
+    openComposer();
   };
 
   const setTodoStatus = (t: Todo, status: TodoStatus) => runTodo({ op: 'update', id: t.id, patch: { status } });
@@ -361,7 +369,7 @@ export function useTodoView(input: TodoViewInput) {
     if (chordMod(e)) return false;
     if (key === 'n' && !e.altKey) {
       e.preventDefault();
-      setComposerFocus((n) => n + 1);
+      openComposer();
       return true;
     }
     if (selected?.kind !== 'todo') return false;
@@ -427,6 +435,9 @@ export function useTodoView(input: TodoViewInput) {
     composer,
     setComposer,
     composerRef,
+    composerOpen,
+    openComposer,
+    closeComposer: () => setComposerOpen(false),
     createTodo,
     selectTodoRow,
     showTodo,

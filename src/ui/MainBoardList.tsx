@@ -121,6 +121,24 @@ export interface MainBoardListProps {
   setShowArchivedTodos: (v: boolean) => void;
 }
 
+/** What adds to a list, at the end of the strip over it, as New bot is over Sessions, never a line
+ *  of the list's own: New todo, which opens the box at the top of Todo, and
+ *  New schedule. None over the other lists. */
+function ListAdd({ view, onTodo, onSchedule }: { view: string; onTodo: () => void; onSchedule: () => void }) {
+  if (view === 'todo')
+    return (
+      <Button variant="ghost" size="sm" icon="plus" className="ca-listbar-add" title="New todo (N)" onClick={onTodo}>
+        New todo
+      </Button>
+    );
+  if (view !== 'schedules') return null;
+  return (
+    <Button variant="ghost" size="sm" icon="plus" className="ca-listbar-add" title="New schedule: a session it starts, or a message it sends, at the times you give it" onClick={onSchedule}>
+      New schedule
+    </Button>
+  );
+}
+
 export function MainBoardList(p: MainBoardListProps) {
   const {
     boardRef,
@@ -313,6 +331,7 @@ export function MainBoardList(p: MainBoardListProps) {
         if (view === 'kanban' && shownBoard && !takesAll(shownBoard.rule)) void applyBoard({ op: 'add', id: shownBoard.id, cards: [`todo:${id}`] });
       }}
       where={current !== ALL_PROJECTS ? null : todoProject !== ALL_PROJECTS ? todoProject : todoView.composer.context?.worktree ? (laneById.get(todoView.composer.context.worktree)?.project ?? null) : 'no project'}
+      onLeave={todoView.closeComposer}
     />
   );
 
@@ -424,6 +443,7 @@ export function MainBoardList(p: MainBoardListProps) {
               <TeamPullsChoice />
             </Whose>
           )}
+          <ListAdd view={view} onTodo={todoView.openComposer} onSchedule={newSchedule} />
           {/* With a bot, the + on the bots' band makes the next one (BotsBand.tsx). */}
           {view === 'sessions' && botFaceRows.length === 0 && <NewBotButton />}
           {view === 'sessions' && <PeopleFilter team={lists.teammates} />}
@@ -534,7 +554,6 @@ export function MainBoardList(p: MainBoardListProps) {
             onOpenHarness={openHarness}
             onEdit={(item) => setScheduleEdit(scheduleOf(item))}
             onMenu={scheduleMenu}
-            onNew={newSchedule}
           />
         )}
         {view !== 'canvas' && view !== 'schedules' && !(view === 'kanban' && !shownBoard) && !loading && (
@@ -633,6 +652,7 @@ export function MainBoardList(p: MainBoardListProps) {
                 showArchived={showArchivedTodos}
                 onToggleArchived={() => setShowArchivedTodos(!showArchivedTodos)}
                 composer={todoComposer}
+                adding={todoView.composerOpen}
                 empty={
                   projectTodos.length === 0
                     ? 'No todos yet. Add work you mean to hand an agent: a title, labels, screenshots. When it’s time, start a session from it, and the session is linked to it.'

@@ -1,34 +1,6 @@
-/* The Schedules view (SchedulesView.tsx): the box that makes one, the rows (rows.css .is-item),
-   and what's wrong with the schedules' files, which the panel says of one schedule too. */
-
-.ca-schednew {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: calc(100% - 2 * var(--space-2));
-  height: 40px;
-  margin: 0 var(--space-2);
-  padding: 0 var(--space-3) 0 11px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  color: var(--ink-3);
-  font: var(--type-body);
-  text-align: left;
-  cursor: pointer;
-}
-/* When a device-link banner sits between the strip and the box, give it room. */
-.ca-device-banner + .ca-schednew {
-  margin-top: var(--space-2);
-}
-.ca-schednew:hover {
-  background: var(--surface-hover);
-  color: var(--ink-2);
-}
-.ca-schednew:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px var(--focus);
-}
+/* The Schedules view (SchedulesView.tsx): the rows (rows.css .is-item), and what's wrong with the
+   schedules' files, which the panel says of one schedule too. New schedule is in the bar over the
+   list (ListBar.css .ca-listbar-add). */
 
 .ca-schedlist {
   outline: none;
