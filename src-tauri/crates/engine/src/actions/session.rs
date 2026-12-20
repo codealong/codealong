@@ -511,8 +511,9 @@ pub(super) fn side_ask(engine: &Handle, c: &Call) -> Result<Value, String> {
 /// A fork told what was said in a side conversation needs a Mac that knows to: one from before
 /// would fork without it, and the copy would start on what to do with none of what it was about.
 pub(super) fn fork_with_side(params: &Value) -> Option<(&'static str, &'static str)> {
-    if params.get("point").is_some_and(|p| !p.is_null()) {
-        return Some((codealong_peer::proto::FORK_POINT, "to fork here. Its version would copy the whole conversation."));
+    if let Some(point) = params.get("point").filter(|p| !p.is_null()) {
+        let why = if point["kind"] == "latest" { "to open the copy in Codealong." } else { "to fork here. Its version would copy the whole conversation." };
+        return Some((codealong_peer::proto::FORK_POINT, why));
     }
     params.get("side").is_some_and(|s| !s.is_null()).then_some((codealong_peer::proto::SIDE_FORK, "to fork from a side conversation from here: its version would fork without what was said there."))
 }

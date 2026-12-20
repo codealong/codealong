@@ -182,7 +182,8 @@ describe('messageFork', () => {
   });
 
   it('names the full turn for progress updates and waits for the current turn to finish', () => {
-    const update = step('agent', { forkAfterTurn: true, at: 11 });
+    const update = step('agent', { forkAfterTurn: true, id: 'update', at: 11 });
+    expect(messageFork({ ...update, id: undefined }, false, s, fork)).toBeUndefined();
     expect(messageFork(update, false, s, fork)).toMatchObject({ label: 'Fork after this turn', enabled: false });
     expect(messageFork({ ...update, at: 9 }, false, s, fork)?.enabled).toBe(true);
     expect(messageFork({ ...update, at: 0 }, false, s, fork)?.enabled).toBe(false);
