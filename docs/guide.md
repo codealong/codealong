@@ -2545,7 +2545,7 @@ approved which commit: a repo that doesn't dismiss approvals when commits come g
 them, so GitHub would still let you merge commits no reviewer approved (the merge box still shows
 GitHub's Ready to merge, with the stale-approval note beneath it). One approval of the commit it's
 at is enough to clear it, yours given here at once.
-Rows that are your move are marked at the left edge, as a session that needs you is: amber for a review asked of you or
+Rows that are your move are marked at the left edge (a session that needs you isn't: its diamond says so): amber for a review asked of you or
 something to fix (not changes asked for whose reviewer is asked to look again: Re-review asked), red for failing checks, green for your PRs that are ready to merge. On one line a
 PR's row is its number and title, its labels as they fit, then its repo's chip, its pills and its
 size at the line's end (on a narrow list the size gives way, then the pills say less); on two lines
