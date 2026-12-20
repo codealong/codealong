@@ -1365,11 +1365,6 @@ impl crate::harness::Adapter for OpenCode {
         }
     }
 
-    /// It reads `~/.config/opencode/skills` (and Claude Code's folders too).
-    fn skills_dir(&self, _account: &crate::config::AccountCfg) -> Option<PathBuf> {
-        Some(crate::util::home().join(".config/opencode/skills"))
-    }
-
     fn acp(&self) -> Option<&dyn crate::harness::Acp> {
         Some(self)
     }
@@ -1385,14 +1380,6 @@ impl crate::harness::Adapter for OpenCode {
 
     fn said_once(&self, account: &AccountCfg, after: i64) -> Vec<Said> {
         read_prose_once(&account.home_path(), after)
-    }
-
-    fn records_tokens(&self) -> bool {
-        true
-    }
-
-    fn token_uses_since(&self, account: &AccountCfg, after: i64) -> std::result::Result<(Vec<crate::ledger::TokenUse>, i64), String> {
-        token_uses(&account.home_path(), &account.name, after)
     }
 
     /// A terminal showing it is focused; otherwise `opencode --session` opens a new one, which
@@ -1424,15 +1411,6 @@ impl crate::harness::Adapter for OpenCode {
 
     fn session_cwds(&self, home: &Path, since: i64) -> Vec<String> {
         read_sessions(home, since, &HashSet::new()).into_iter().map(|r| r.directory).collect()
-    }
-
-    fn no_limits(&self, _account: &AccountCfg) -> Option<&'static str> {
-        Some("OpenCode bills the provider you bring, so it has no plan limits to show.")
-    }
-
-    /// The provider it sends your work to keeps that setting, not OpenCode.
-    fn training(&self, account: &AccountCfg) -> crate::training::Training {
-        crate::training::Training::unknown(account, "OpenCode sends your work to the providers it's signed in to, and each one's own settings say whether it trains on it.")
     }
 
     /// The servers in its config's `mcp.servers` (`disabled: true` or `enabled: false` turning one
@@ -1650,12 +1628,40 @@ impl crate::harness::Schedules for OpenCode {}
 impl crate::harness::Starting for OpenCode {}
 impl crate::harness::Models for OpenCode {}
 impl crate::harness::Accounts for OpenCode {}
-impl crate::harness::Limits for OpenCode {}
-impl crate::harness::Training for OpenCode {}
-impl crate::harness::Skills for OpenCode {}
+
+impl crate::harness::Limits for OpenCode {
+    fn no_limits(&self, _account: &AccountCfg) -> Option<&'static str> {
+        Some("OpenCode bills the provider you bring, so it has no plan limits to show.")
+    }
+}
+
+impl crate::harness::Training for OpenCode {
+    /// The provider it sends your work to keeps that setting, not OpenCode.
+    fn training(&self, account: &AccountCfg) -> crate::training::Training {
+        crate::training::Training::unknown(account, "OpenCode sends your work to the providers it's signed in to, and each one's own settings say whether it trains on it.")
+    }
+}
+
+impl crate::harness::Skills for OpenCode {
+    /// It reads `~/.config/opencode/skills` (and Claude Code's folders too).
+    fn skills_dir(&self, _account: &crate::config::AccountCfg) -> Option<PathBuf> {
+        Some(crate::util::home().join(".config/opencode/skills"))
+    }
+}
+
 impl crate::harness::Installing for OpenCode {}
 impl crate::harness::Search for OpenCode {}
-impl crate::harness::Ledger for OpenCode {}
+
+impl crate::harness::Ledger for OpenCode {
+    fn records_tokens(&self) -> bool {
+        true
+    }
+
+    fn token_uses_since(&self, account: &AccountCfg, after: i64) -> std::result::Result<(Vec<crate::ledger::TokenUse>, i64), String> {
+        token_uses(&account.home_path(), &account.name, after)
+    }
+}
+
 impl crate::harness::Links for OpenCode {}
 impl crate::harness::Chrome for OpenCode {}
 

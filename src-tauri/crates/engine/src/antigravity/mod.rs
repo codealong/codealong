@@ -28,7 +28,6 @@ mod usage;
 
 pub use transcript::{conversation_items, tail, token_use, transcript_file, Call, OnClipboard, Tail};
 pub use tui::Said;
-pub use usage::read_usage;
 use transcript::*;
 use tui::*;
 use usage::*;
@@ -954,10 +953,6 @@ impl crate::harness::Adapter for Antigravity {
         crate::harness::FolderUse { has_data: files.iter().any(|p| p.is_file() && !file_name(p).ends_with("-wal")), last_used: files.iter().filter_map(|p| crate::util::mtime_ms(p)).max(), signed_in: false }
     }
 
-    fn skills_dir(&self, _account: &AccountCfg) -> Option<PathBuf> {
-        Some(crate::util::home().join(".gemini/config/skills"))
-    }
-
     fn acp(&self) -> Option<&dyn crate::harness::Acp> {
         Some(self)
     }
@@ -1002,22 +997,6 @@ impl crate::harness::Adapter for Antigravity {
         rows.filter_map(|c| Some((transcript_file(&c.dir, &c.id)?, Session::key_for(Harness::Antigravity, &account.name, &c.id), c.last_modified))).collect()
     }
 
-    fn records_tokens(&self) -> bool {
-        true
-    }
-
-    fn token_files(&self, account: &AccountCfg) -> Vec<crate::ledger::TokenFile> {
-        token_files_for(account)
-    }
-
-    fn token_use(&self, line: &[u8], state: &mut crate::ledger::TokenState) -> Option<crate::ledger::TokenUse> {
-        token_use(line, state)
-    }
-
-    fn token_model(&self, path: &Path) -> Option<String> {
-        token_model_for(path)
-    }
-
     /// What you asked, and what the agent replied.
     fn prose(&self, line: &[u8]) -> Option<(i64, bool, String)> {
         let has = |needle: &[u8]| memchr::memmem::find(line, needle).is_some();
@@ -1032,21 +1011,6 @@ impl crate::harness::Adapter for Antigravity {
             _ => "",
         };
         (!text.is_empty()).then(|| (s.at, s.kind == "USER_INPUT", text.to_string()))
-    }
-
-    /// The models `agy models` lists, which its `--model` takes.
-    fn models(&self, account: &AccountCfg) -> Vec<crate::start::ModelOption> {
-        models(cli_command(account), &account.home_path())
-    }
-
-    fn takes_model(&self) -> bool {
-        true
-    }
-
-    /// The one `/model` saved in the command line's settings (`acp::settings_model`), which
-    /// says which of its limits a start with no model named spends.
-    fn default_model(&self, account: &AccountCfg) -> Option<String> {
-        acp::settings_model(&account.home_path(), || self.models(account))
     }
 
     fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
@@ -1086,30 +1050,6 @@ impl crate::harness::Adapter for Antigravity {
 
     fn session_cwds(&self, home: &Path, since: i64) -> Vec<String> {
         folders(home).iter().flat_map(|f| read_conversations(f, since, &HashSet::new())).filter(|c| !side::is_hidden(&c.id)).filter_map(|c| c.cwd).collect()
-    }
-
-    /// The quotas are read through the command line (`read_usage`); without it they're only
-    /// in the app.
-    fn no_limits(&self, account: &AccountCfg) -> Option<&'static str> {
-        (!has_cli(account, &crate::util::home())).then_some("Antigravity shows its quotas in the app. With its command line, agy, installed, Codealong shows them here.")
-    }
-
-    fn polls_usage(&self, account: &AccountCfg) -> bool {
-        has_cli(account, &crate::util::home())
-    }
-
-    fn read_usage(&self, account: &AccountCfg, now: i64) -> crate::model::Usage {
-        read_usage(account, now)
-    }
-
-    /// Enable Telemetry, in the account's settings on Google's servers, which the app and `agy`
-    /// share.
-    fn training(&self, account: &AccountCfg) -> crate::training::Training {
-        read_telemetry(account)
-    }
-
-    fn stop_training(&self, account: &AccountCfg) -> anyhow::Result<()> {
-        stop_telemetry(account)
     }
 
     /// The servers in `mcp_config.json` (`mcpServers`, `disabled: true` turning one off), which
@@ -1330,14 +1270,35 @@ impl crate::harness::Forks for Antigravity {}
 impl crate::harness::Archiving for Antigravity {}
 impl crate::harness::Schedules for Antigravity {}
 impl crate::harness::Starting for Antigravity {}
-impl crate::harness::Models for Antigravity {}
 impl crate::harness::Accounts for Antigravity {}
-impl crate::harness::Limits for Antigravity {}
-impl crate::harness::Training for Antigravity {}
-impl crate::harness::Skills for Antigravity {}
+
+impl crate::harness::Skills for Antigravity {
+    fn skills_dir(&self, _account: &AccountCfg) -> Option<PathBuf> {
+        Some(crate::util::home().join(".gemini/config/skills"))
+    }
+}
+
 impl crate::harness::Installing for Antigravity {}
 impl crate::harness::Search for Antigravity {}
-impl crate::harness::Ledger for Antigravity {}
+
+impl crate::harness::Ledger for Antigravity {
+    fn records_tokens(&self) -> bool {
+        true
+    }
+
+    fn token_files(&self, account: &AccountCfg) -> Vec<crate::ledger::TokenFile> {
+        token_files_for(account)
+    }
+
+    fn token_use(&self, line: &[u8], state: &mut crate::ledger::TokenState) -> Option<crate::ledger::TokenUse> {
+        token_use(line, state)
+    }
+
+    fn token_model(&self, path: &Path) -> Option<String> {
+        token_model_for(path)
+    }
+}
+
 impl crate::harness::Links for Antigravity {}
 impl crate::harness::Chrome for Antigravity {}
 
@@ -1356,7 +1317,7 @@ impl crate::harness::Acp for Antigravity {
     }
 
     fn start_model(&self, account: &AccountCfg) -> Option<String> {
-        crate::harness::Adapter::default_model(self, account)
+        crate::harness::Models::default_model(self, account)
     }
 
     fn resumed_model(&self, home: &Path, id: &str) -> Option<String> {
@@ -2846,7 +2807,7 @@ mod tests {
 
     #[test]
     fn an_account_with_a_command_of_its_own_has_its_quotas_read() {
-        use crate::harness::Adapter as _;
+        use crate::harness::{Adapter as _, Limits as _};
         let account = AccountCfg { name: "agy".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: Some("/opt/agy/bin/agy".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         assert!(Antigravity.polls_usage(&account) && Antigravity.no_limits(&account).is_none());
         // And it signs in with that command, whatever's installed.

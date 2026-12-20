@@ -15,6 +15,7 @@ use super::usage::{read_sign_in, request, sign_in_fix, Fetch};
 use crate::config::AccountCfg;
 use crate::training::{State, Training};
 use crate::util::now_ms;
+use super::ClaudeCode;
 
 const SETTINGS_URL: &str = "https://api.anthropic.com/api/oauth/account/settings";
 /// Where a person changes it by hand.
@@ -66,6 +67,18 @@ pub fn stop(account: &AccountCfg) -> Result<()> {
         Err(Fetch::Failed(why)) => bail!("Couldn't change {}'s privacy settings: {why}.", account.name),
     }
 }
+
+impl crate::harness::Training for ClaudeCode {
+    /// Help improve Claude, in the account's privacy settings.
+    fn training(&self, account: &AccountCfg) -> crate::training::Training {
+        read(account)
+    }
+
+    fn stop_training(&self, account: &AccountCfg) -> anyhow::Result<()> {
+        stop(account)
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

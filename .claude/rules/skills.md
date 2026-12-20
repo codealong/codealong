@@ -18,12 +18,12 @@ by name, and how `claude plugin` installs Codealong's plugin, moved from CLAUDE.
 facts (from the harnesses' docs, 2026-09-24, and their code and runs on this Mac). Paths are
 under `src-tauri/crates/engine/src/` unless they start with `plugin/`.
 
-- Each harness's personal skills folder: its adapter's `skills_dir` (`claude/mod.rs`,
+- Each harness's personal skills folder: its adapter's `skills_dir` (`claude/skills.rs`,
   `codex/mod.rs`, `opencode/mod.rs`, `antigravity/mod.rs`, `cursor/mod.rs`). Why the skill is copied rather than linked:
   `install.rs` (header).
 - Where Claude Code finds the skills and commands a prompt can run by name (`/name args`, as a
   first prompt too), and how often each ran: `claude/skills.rs` (header, `plugins`, `plugin_dirs`,
-  `uses`), `claude/mod.rs` (`skill_mention`), and the frontmatter `skills.rs` reads (`Skill`:
+  `uses`, `skill_mention`), and the frontmatter `skills.rs` reads (`Skill`:
   `argument-hint`, `user-invocable`, `disable-model-invocation`). Not there (2.1.289): it reads
   a `.claude` folder in the session's folder and those above it, not `.agents/skills`, and
   `skillUsage` has no repo.

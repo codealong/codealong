@@ -440,7 +440,7 @@ mod tests {
             "planUsage": { "autoPercentUsed": 2.0, "apiPercentUsed": 5.0, "totalPercentUsed": 3.0 }
         });
         // 1. Plaintext app token accepted: desktop email is attributed.
-        let app_used = super::super::read_usage_with(
+        let app_used = super::super::usage::read_usage_with(
             &account,
             1_000,
             || ask_tokens(None, Some(AppToken::Plain("valid-app".into())), || Some("cli-jwt".into()), |_| Ok(usage_reply.clone())),
@@ -451,7 +451,7 @@ mod tests {
         assert_eq!(app_used.signed_in_as.as_ref().and_then(|w| w.email.as_deref()), Some("personal@example.com"));
 
         // 2. Expired plaintext app token falls through to CLI keychain token: omit desktop email.
-        let cli_fallback = super::super::read_usage_with(
+        let cli_fallback = super::super::usage::read_usage_with(
             &account,
             1_000,
             || {
@@ -467,7 +467,7 @@ mod tests {
         assert_eq!(cli_fallback.plan.as_deref(), Some("Team"));
 
         // 3. auth.json CLI token answered first: omit desktop email.
-        let file_used = super::super::read_usage_with(
+        let file_used = super::super::usage::read_usage_with(
             &account,
             1_000,
             || ask_tokens(Some("file-cli".into()), Some(AppToken::Plain("valid-app".into())), || None, |_| Ok(usage_reply.clone())),
@@ -575,7 +575,7 @@ mod tests {
             "planUsage": { "autoPercentUsed": 2.0, "apiPercentUsed": 5.0, "totalPercentUsed": 3.0 }
         });
         let mut plan_tok = String::new();
-        let ok = super::super::read_usage_with(
+        let ok = super::super::usage::read_usage_with(
             &account,
             1_000,
             || Ok(DashboardReply { value: usage_reply, token: "cli-jwt".into(), source: TokenSource::Cli }),
@@ -592,14 +592,14 @@ mod tests {
         assert!(!ok.meters.is_empty());
         assert_eq!(ok.signed_in_as, None);
 
-        let with_cli = super::super::read_usage_with(&account, 1_000, || Err(TokenErr::Missing { app_encrypted: true }), |_| unreachable!(), || true, || None);
+        let with_cli = super::super::usage::read_usage_with(&account, 1_000, || Err(TokenErr::Missing { app_encrypted: true }), |_| unreachable!(), || true, || None);
         assert!(with_cli.needs_sign_in && !with_cli.no_limits);
         assert!(with_cli.error.as_deref().unwrap().contains("cursor-agent login"));
 
-        let without_cli = super::super::read_usage_with(&account, 1_000, || Err(TokenErr::Missing { app_encrypted: true }), |_| unreachable!(), || false, || None);
+        let without_cli = super::super::usage::read_usage_with(&account, 1_000, || Err(TokenErr::Missing { app_encrypted: true }), |_| unreachable!(), || false, || None);
         assert!(!without_cli.needs_sign_in && without_cli.no_limits, "no stuck sign-in alert when only the encrypted app is installed");
 
-        let signed_out = super::super::read_usage_with(&account, 1_000, || Err(TokenErr::Missing { app_encrypted: false }), |_| unreachable!(), || true, || None);
+        let signed_out = super::super::usage::read_usage_with(&account, 1_000, || Err(TokenErr::Missing { app_encrypted: false }), |_| unreachable!(), || true, || None);
         assert!(signed_out.needs_sign_in && signed_out.error.as_deref() == Some("Not signed in to Cursor"));
 
         let _ = std::fs::remove_dir_all(account.home_path());

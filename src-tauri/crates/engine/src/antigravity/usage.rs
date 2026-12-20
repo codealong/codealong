@@ -1,6 +1,8 @@
 //! Antigravity sign-in detection, plan usage meters, and Cloud Code telemetry.
 
 use super::*;
+use super::{has_cli, Antigravity};
+use crate::config::AccountCfg;
 
 /* ---- The sign-in and plan usage ---- */
 
@@ -310,6 +312,36 @@ pub(super) fn stop_telemetry(account: &AccountCfg) -> anyhow::Result<()> {
     cloud_code(&token, "setUserSettings", &body).map_err(|why| anyhow::anyhow!("Couldn't turn off Enable Telemetry for {}: {why}.", account.name))?;
     Ok(())
 }
+
+impl crate::harness::Limits for Antigravity {
+    /// The quotas are read through the command line (`read_usage`); without it they're only
+    /// in the app.
+    fn no_limits(&self, account: &AccountCfg) -> Option<&'static str> {
+        (!has_cli(account, &crate::util::home())).then_some("Antigravity shows its quotas in the app. With its command line, agy, installed, Codealong shows them here.")
+    }
+
+    fn polls_usage(&self, account: &AccountCfg) -> bool {
+        has_cli(account, &crate::util::home())
+    }
+
+    fn read_usage(&self, account: &AccountCfg, now: i64) -> crate::model::Usage {
+        read_usage(account, now)
+    }
+}
+
+impl crate::harness::Training for Antigravity {
+    /// Enable Telemetry, in the account's settings on Google's servers, which the app and `agy`
+    /// share.
+    fn training(&self, account: &AccountCfg) -> crate::training::Training {
+        read_telemetry(account)
+    }
+
+    fn stop_training(&self, account: &AccountCfg) -> anyhow::Result<()> {
+        stop_telemetry(account)
+    }
+}
+
+
 
 #[cfg(test)]
 mod tests {

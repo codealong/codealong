@@ -1,6 +1,10 @@
 //! Cursor privacy mode and plan usage readings.
 
 use super::*;
+use super::{app_db, auth, Cursor};
+use crate::harness::Adapter as _;
+use crate::config::AccountCfg;
+use crate::util::file_name;
 
 /* ---- Privacy Mode ---- */
 
@@ -192,5 +196,36 @@ pub(super) fn usage_meters(v: &Value, display: UsageDisplay) -> Vec<crate::model
         out.push(meter("spend", "On-demand", "On-demand spend", used / limit * 100.0, None));
     }
     out
+}
+
+impl crate::harness::Limits for Cursor {
+    /// Usage is asked of Cursor's servers with the app's sign-in or the command line's (`auth.json`
+    /// or the OS secret store).
+    fn no_limits(&self, account: &AccountCfg) -> Option<&'static str> {
+        (!self.polls_usage(account)).then_some("Codealong reads Cursor's usage with Cursor's sign-in, which this account doesn't have.")
+    }
+
+    fn polls_usage(&self, account: &AccountCfg) -> bool {
+        let home = account.home_path();
+        app_db(&home).is_some_and(|db| db.is_file())
+            || auth::auth_file_paths(&home).iter().any(|p| p.is_file())
+            || (file_name(&home) == ".cursor" && self.missing_cli(account, &crate::util::home()).is_none())
+    }
+
+    fn read_usage(&self, account: &AccountCfg, now: i64) -> crate::model::Usage {
+        read_usage(account, now)
+    }
+}
+
+impl crate::harness::Training for Cursor {
+    /// Privacy Mode, in the account's settings on Cursor's servers.
+    fn training(&self, account: &AccountCfg) -> crate::training::Training {
+        read_privacy(account)
+    }
+
+    /// Turns Privacy Mode on, as Cursor's Settings does.
+    fn stop_training(&self, account: &AccountCfg) -> anyhow::Result<()> {
+        stop_privacy(account)
+    }
 }
 

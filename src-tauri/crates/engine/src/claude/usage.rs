@@ -17,6 +17,7 @@ use crate::model::{Meter, Usage};
 use crate::os::{self, Os};
 use crate::usage::{loading, severity, title};
 use crate::util::{code, home, parse_rfc3339_ms};
+use super::ClaudeCode;
 
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 /// A locked keychain can hold `security` at a prompt; don't wait on it forever.
@@ -254,6 +255,25 @@ pub fn claude_meters(v: &Value) -> Vec<Meter> {
     }
     out
 }
+
+impl crate::harness::Limits for ClaudeCode {
+    /// The endpoint behind its `/usage`, which turns away calls that come often.
+    fn polls_usage(&self, _account: &AccountCfg) -> bool {
+        true
+    }
+
+    fn read_usage(&self, account: &AccountCfg, now: i64) -> Usage {
+        claude(account, now)
+    }
+
+    /// Claude Code's `/limit-reset` has resets of its own, but the usage endpoint offers them
+    /// only to Claude Code and claude.ai: asked by Codealong, it answers `ineligible_reason:
+    /// "surface"` (claude-code.md).
+    fn resets(&self, account: &AccountCfg) -> crate::resets::Resets {
+        crate::resets::Resets::none(account, "Anthropic offers Claude Code's limit resets only to Claude Code: run /limit-reset in one of the account's sessions.")
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

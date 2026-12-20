@@ -114,19 +114,19 @@ lists, a subject each). Adding one:
      `start_in_app` with `app_takes_model`, `app_projects`, `makes_worktrees`, `names_at_start`,
      `isolates`, `setup_worktree`, `teardown`, `before_start`; and in its trait already,
      `place_bundle` (which app a place of its own is, by bundle ID, to bring it forward);
-   - `Models` (*on Adapter*): `models`, `takes_model`, `offers_model`, `efforts`, `effort_for`,
+   - `Models`: `models`, `takes_model`, `offers_model`, `efforts`, `effort_for`,
      `default_model`, `default_effort`;
    - `Accounts` (*on Adapter*): `installed`, `missing_cli`, `cli_unavailable`, `signed_in`,
      `sign_in_note`, `local_sign_in`, `verify_sign_in` (signin.rs), `sign_in_command`,
      `remote_sign_in`, `folder_use`, `extra_dirs`, `managed_accounts`, `copies_settings` with
      `copy_settings` (what a new account takes from another's folder), `settings_path`, and
      `session_cwds` (first run's projects);
-   - `Limits` (*on Adapter*): `no_limits`, `polls_usage` with `read_usage` for usage asked from
+   - `Limits`: `no_limits`, `polls_usage` with `read_usage` for usage asked from
      somewhere slow, and `resets` with `use_reset` for the limit resets its provider grants
      (resets.rs);
-   - `Training` (*on Adapter*): `training` with `stop_training` for whether its provider may train
+   - `Training`: `training` with `stop_training` for whether its provider may train
      on what the account sends (training.rs);
-   - `Skills` (*on Adapter*, skills.rs): `worktree_skills` and `account_skills` (the folders it reads
+   - `Skills` (skills.rs): `worktree_skills` and `account_skills` (the folders it reads
      them from), `builtin_skills` (the ones its program holds), `skill_mention` (how a prompt runs
      one by name), `skill_uses`, and `skills_dir` (where install.rs puts Codealong's);
    - `Installing` (*on Adapter*): `installs_plugin` (Codealong goes in as a plugin, not a skill
@@ -137,7 +137,7 @@ lists, a subject each). Adding one:
      `[experimental] analytics`), `turn_files` and `turn_step` (what came in to each session and
      who from; by default the files search reads, through `prose`), and `said_once` (what was said,
      each message once where a fork's copies repeat it);
-   - `Ledger` (*on Adapter*, ledger.rs): `records_tokens`, then `token_files`, `token_use` and (when
+   - `Ledger` (ledger.rs): `records_tokens`, then `token_files`, `token_use` and (when
      older records omit the model per line) `token_model` for records that are files of lines,
      `token_uses_since` for calls kept in a database, each call named the same in every record
      that copies it;

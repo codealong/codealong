@@ -324,10 +324,6 @@ impl crate::harness::Adapter for Aside {
         FolderUse { has_data, last_used: times.into_iter().max(), signed_in }
     }
 
-    fn no_limits(&self, _account: &AccountCfg) -> Option<&'static str> {
-        Some("Aside uses the model providers and subscriptions you connect in Aside, so it has no plan limits of its own.")
-    }
-
     fn chats(&self) -> Option<(PathBuf, &'static str)> {
         Some((home().join(".aside/u"), "Aside chats"))
     }
@@ -376,18 +372,6 @@ impl crate::harness::Adapter for Aside {
         !is_retained(&session.key)
     }
 
-    fn records_tokens(&self) -> bool {
-        true
-    }
-
-    fn token_files(&self, account: &AccountCfg) -> Vec<crate::ledger::TokenFile> {
-        ledger::token_files(account)
-    }
-
-    fn token_use(&self, line: &[u8], state: &mut crate::ledger::TokenState) -> Option<crate::ledger::TokenUse> {
-        ledger::token_use(line, state)
-    }
-
     fn search_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String, i64)> {
         let Ok(entries) = std::fs::read_dir(account.home_path().join("sessions")) else { return Vec::new() };
         let mut out = Vec::new();
@@ -433,12 +417,17 @@ impl crate::harness::Schedules for Aside {}
 impl crate::harness::Starting for Aside {}
 impl crate::harness::Models for Aside {}
 impl crate::harness::Accounts for Aside {}
-impl crate::harness::Limits for Aside {}
+
+impl crate::harness::Limits for Aside {
+    fn no_limits(&self, _account: &AccountCfg) -> Option<&'static str> {
+        Some("Aside uses the model providers and subscriptions you connect in Aside, so it has no plan limits of its own.")
+    }
+}
+
 impl crate::harness::Training for Aside {}
 impl crate::harness::Skills for Aside {}
 impl crate::harness::Installing for Aside {}
 impl crate::harness::Search for Aside {}
-impl crate::harness::Ledger for Aside {}
 
 impl crate::harness::Links for Aside {
     /// Aside sessions other agents start by running `aside` (child.rs).
