@@ -428,7 +428,7 @@ fn follow(from: &str, listening: &str, session: &str) -> bool {
 /// What Mac `from` showed its windows of its `listening`, which this Mac's ear is lent for: shown
 /// here, under the key its session has here.
 fn shown_here(from: &str, listening: &str, event: &str, mut payload: Value) {
-    if event != listen::HEARING && event != listen::NOTES_WRITTEN {
+    if ![listen::HEARING, listen::LEVEL, listen::NOTES_WRITTEN].contains(&event) {
         return;
     }
     let Some(session) = payload.get("session").and_then(Value::as_str).map(str::to_string) else { return };

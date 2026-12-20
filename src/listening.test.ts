@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { asCue, ASK, askProblem, CAPTIONS_KEPT, captionsHearing, clock, cuesYou, heardLine, hearingNow, hearingShows, hears, LISTEN_KEPT, listenKept, macSays, NO_CAPTIONS, noteVoice, nowAsk, nowMeeting, nowPlaceholder, nowRow, saysNothing, settledGone, toldIn, voiceNow, withLines, type Captions } from './listening';
+import { asCue, ASK, askProblem, CAPTIONS_KEPT, captionsHearing, clock, cuesYou, heardLine, hearingNow, hearingShows, hears, LISTEN_KEPT, listenKept, loudnessShown, macSays, NO_CAPTIONS, noteVoice, nowAsk, nowMeeting, nowPlaceholder, nowRow, saysNothing, settledGone, toldIn, voiceNow, WAVE_TICK_MS, waveColumn, waveWith, withLines, type Captions } from './listening';
 import * as fx from './testing/fixtures';
 import type { ListeningGlance, MeetingAhead } from './types';
 
@@ -219,6 +219,40 @@ describe('a listening, in words', () => {
     expect(askProblem({ ...ASK, mic: false, system: false })).toBe('Pick something to listen to: the microphone, this Mac’s audio, or both.');
     expect(askProblem({ ...ASK, role: 'custom' })).toBe('Say what the session should do with what it hears.');
     expect(askProblem({ ...ASK, role: 'custom', prompt: 'Count the ums.' })).toBeNull();
+  });
+});
+
+describe('the wave on a listening’s strip', () => {
+  it('stands as loud as what’s heard sounds: nothing for a quiet room, all the way for talk up close', () => {
+    expect(loudnessShown(0)).toBe(0);
+    expect(loudnessShown(0.0015)).toBe(0);
+    expect(loudnessShown(0.32)).toBe(1);
+    expect(loudnessShown(0.6)).toBe(1);
+    // Ten times as loud is a step up, not ten: it goes by decibels.
+    const talk = loudnessShown(0.03);
+    expect(talk).toBeGreaterThan(0.4);
+    expect(talk).toBeLessThan(0.7);
+    expect(loudnessShown(0.003)).toBeLessThan(talk);
+  });
+
+  it('draws the louder of you and everyone else, and one not heard of for a while as quiet', () => {
+    const heard = new Map([
+      ['You', { level: 0.05, at: 1000 }],
+      ['Them', { level: 0.01, at: 1000 }],
+    ]);
+    expect(waveColumn(heard, 1000)).toEqual({ height: loudnessShown(0.05), mine: true });
+    expect(waveColumn(new Map([...heard, ['Them', { level: 0.4, at: 1000 }]]), 1000)).toEqual({ height: 1, mine: false });
+    expect(waveColumn(heard, 1000 + 4 * WAVE_TICK_MS)).toEqual({ height: 0, mine: false });
+    expect(waveColumn(new Map(), 0)).toEqual({ height: 0, mine: false });
+  });
+
+  it('keeps as many columns as it has room for, the latest last', () => {
+    const at = (height: number) => ({ height, mine: false });
+    let w = waveWith([], at(0.1), 3);
+    w = waveWith(w, at(0.2), 3);
+    w = waveWith(w, at(0.3), 3);
+    w = waveWith(w, at(0.4), 3);
+    expect(w.map((c) => c.height)).toEqual([0.2, 0.3, 0.4]);
   });
 });
 

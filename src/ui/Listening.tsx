@@ -5,17 +5,17 @@
 //   of it, in turn; that its listening began and ended are a line each.
 // - `LiveStrip`: over its box while it hears, drawn as a call is: who listens (its face, a bot's
 //   among them, and its name), that it's listening and to what, for how long; what's heard as
-//   captions over a dotted wave that swells while words are being said (the latest lines and the
-//   words being said right now, without who said them); its notes, and Stop.
+//   captions (the latest lines and the words being said right now, without who said them) over a
+//   dotted wave of how loud it's been; its notes, and Stop.
 // - `ListeningChip`: on its row.
 // - `ListenHost`: the dialog a session's Listen… opens, which the board's windows show; any other
 //   window hands the asking to the main window, which has the room for it.
 // - `ListenChoices`: what a listening does and hears, to pick, in that dialog and in the quick
 //   panel set to listen (Quick.tsx).
 
-import { useEffect, useState, type ReactNode } from 'react';
-import { askMainToListen, hearingStatus, listeningOf, onHearing, onListenAsk, onListeningNotes, startListening, stopListening } from '../api';
-import { ASK, askProblem, captionsHearing, clock, heardLine, hears, macSays, NO_CAPTIONS, onAskedToListen, ROLES, settledGone, SETTLING_MS, withLines, type Captions, type HeardLine, type ListenAsked, type Told as ToldWhat } from '../listening';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { askMainToListen, hearingStatus, listeningOf, onHearing, onHearingLevel, onListenAsk, onListeningNotes, startListening, stopListening } from '../api';
+import { ASK, askProblem, captionsHearing, clock, heardLine, hears, macSays, NO_CAPTIONS, onAskedToListen, ROLES, settledGone, SETTLING_MS, WAVE_TICK_MS, waveColumn, waveWith, withLines, type Captions, type HeardLine, type ListenAsked, type Told as ToldWhat, type WaveColumn } from '../listening';
 import { errorText } from '../report';
 import { below, showContextMenu } from '../contextMenu';
 import { hearingNamed, hearingSays } from '../said';
@@ -152,22 +152,84 @@ function LiveFace({ session }: { session: Session }) {
   );
 }
 
-/** The dotted wave under the captions: two swells drifting across a fixed field of dots, and the
- *  line along the front one's crest. It's drawn by the window system alone (Listening.css), so a
- *  busy page doesn't make it stutter and draws nothing for it; what moves it is whether words are
- *  being said (`is-heard` on the strip), since the engine sends the words and not the sound. */
-function Wave() {
-  return (
-    <div className="ca-live-wave" aria-hidden="true">
-      <div className="ca-live-swell">
-        <div className="ca-live-dots">
-          <span className="ca-live-crest is-back" />
-          <span className="ca-live-crest is-front" />
-        </div>
-        <span className="ca-live-crestline" />
-      </div>
-    </div>
-  );
+/** The wave under the captions: how loud it's been over the last half minute or so, a column of
+ *  dots each tenth of a second standing as tall as the louder of you and everyone else was, in the
+ *  color the transcript says each in (blue for you, the green of hearing for them), the latest at
+ *  the right; a line of dots along its middle while nothing is heard. Drawn on a canvas a tick at a
+ *  time, outside React, and not at all while the window is hidden or there's been nothing to draw. */
+function Wave({ session }: { session: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const el = canvas.current;
+    if (!el) return;
+    const heard = new Map<string, { level: number; at: number }>();
+    let columns: WaveColumn[] = [];
+    const off = onHearingLevel((l) => {
+      if (l.session === session) heard.set(l.who, { level: l.level, at: Date.now() });
+    });
+    drawWave(el, columns);
+    const tick = window.setInterval(() => {
+      const next = waveColumn(heard, Date.now());
+      // Quiet on quiet draws nothing new: a strip left listening to silence costs nothing.
+      if (next.height === 0 && columns.every((c) => c.height === 0)) return;
+      columns = waveWith(columns, next, WAVE_ROOM);
+      if (!document.hidden) drawWave(el, columns);
+    }, WAVE_TICK_MS);
+    const sized = new ResizeObserver(() => drawWave(el, columns));
+    sized.observe(el);
+    return () => {
+      off();
+      window.clearInterval(tick);
+      sized.disconnect();
+    };
+  }, [session]);
+  return <canvas ref={canvas} className="ca-live-wave" aria-hidden="true" />;
+}
+
+/** The wave's dots: their pitch, their radius, and the most columns it keeps, for a strip as wide
+ *  as the widest window. */
+const DOT_PITCH = 5;
+const DOT_R = 1.1;
+const WAVE_ROOM = 800;
+
+function drawWave(el: HTMLCanvasElement, columns: readonly WaveColumn[]) {
+  const ctx = el.getContext('2d');
+  if (!ctx) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = el.clientWidth;
+  const h = el.clientHeight;
+  if (el.width !== Math.round(w * dpr) || el.height !== Math.round(h * dpr)) {
+    el.width = Math.round(w * dpr);
+    el.height = Math.round(h * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const style = getComputedStyle(el);
+  const field = style.getPropertyValue('--line').trim();
+  const theirs = style.getPropertyValue('--hearing-solid').trim();
+  const yours = style.getPropertyValue('--unread').trim();
+  const mid = Math.round(h / 2);
+  const rows = Math.floor((h / 2 - DOT_R - 1) / DOT_PITCH);
+  const across = Math.floor(w / DOT_PITCH);
+  const dot = (x: number, y: number) => {
+    ctx.beginPath();
+    ctx.arc(x, y, DOT_R, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  for (let i = 0; i < across; i++) {
+    const x = w - DOT_PITCH / 2 - i * DOT_PITCH;
+    const col = columns[columns.length - 1 - i];
+    const lit = col ? Math.round(col.height * rows) : 0;
+    for (let r = -rows; r <= rows; r++) {
+      const y = mid + r * DOT_PITCH;
+      const on = Math.abs(r) <= lit;
+      ctx.fillStyle = on ? (col?.mine ? yours : theirs) : field;
+      // The middle row is the line the wave stands on; the lit dots thin out towards its tips.
+      ctx.globalAlpha = on ? (lit === 0 ? 0.45 : 1 - (0.55 * Math.abs(r)) / (rows + 1)) : 1;
+      dot(x, y);
+    }
+  }
+  ctx.globalAlpha = 1;
 }
 
 function Strip({ session, listening }: { session: Session; listening: ListeningGlance }) {
@@ -190,7 +252,7 @@ function Strip({ session, listening }: { session: Session; listening: ListeningG
   };
   const quiet = captions.lines.length === 0 && captions.saying.size === 0;
   return (
-    <section className={cx('ca-live', captions.saying.size > 0 && 'is-heard')} aria-label="Listening">
+    <section className="ca-live" aria-label="Listening">
       <header className="ca-live-head">
         <LiveFace session={session} />
         <div className="ca-live-who">
@@ -228,7 +290,7 @@ function Strip({ session, listening }: { session: Session; listening: ListeningG
         </ol>
       </div>
       <div className="ca-live-stage">
-        <Wave />
+        <Wave session={sessionKey} />
         <div className="ca-live-controls">
           {notes !== null && (
             <button type="button" className="ca-live-btn" aria-label="Notes" title={showNotes ? 'Hide its notes' : 'Show the notes it keeps'} aria-pressed={showNotes} onClick={() => setShowNotes(!showNotes)}>
