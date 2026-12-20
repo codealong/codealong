@@ -26,11 +26,11 @@
   min-width: 0;
 }
 
-/* When Todo has extra filters or a long View summary, keep the switch
+/* When Todo has extra filters or a long View summary, keep New todo and the switch
    on the first line. Let the chips wrap and give Find its own line. */
 .ca-listbar:has(> .ca-todo-scope):has(.ca-listfilters, .ca-viewmenu-said) {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: start;
 }
 .ca-listbar:has(> .ca-todo-scope) .ca-listtools {

@@ -62,7 +62,7 @@
   check('same teammate across projects', !!row('offline') && !!row('onboarding'));
   choose('Filter by assignee', '');
   await rows(8);
-  check('switch from personal to Team shows all joined lists', !!row('offline') && !!row('onboarding') && !q('.ca-todonew'));
+  check('switch from personal to Team shows all joined lists', !!row('offline') && !!row('onboarding') && !q('.ca-listbar-add'));
   check('same person on two computers appears once', q('[aria-label="Assign team todo"]').options.length === 3);
   check('expired identity asks for reassignment', !!row('sign-in').querySelector('[title="Needs reassignment"]'));
   q('[aria-label="Edit team todo title"]').click();
@@ -127,7 +127,7 @@
   await waitFor(function () {return q('[aria-label="Assign new todo"]')?.value === 'north-sam';});
   check('the next title follows the new filter after saving', !q('[aria-label="New team todo"]').value);
   q('[aria-label="Todo list"] button:first-child').click();
-  await waitFor('.ca-todonew');
+  await waitFor('.ca-listbar-add');
   check('personal todos untouched', !q('.ca-joint') && !document.body.textContent.includes('Review the preview'));
   var personal = q('.ca-listbar');
   check('Personal has View on the left and the switch on the right', rightOf(personal, '.ca-viewmenu-btn'));
@@ -152,7 +152,7 @@
   (await waitFor('[aria-label="Todo list"] button:last-child')).click();
   await waitFor('.ca-joint');
   q('[aria-label="Todo list"] button:first-child').click();
-  await waitFor('.ca-todonew');
+  await waitFor('.ca-listbar-add');
   teamRow().click();
   await waitFor(function () {return !!q('.ca-team-inbox');});
   check('Team after going back to Personal opens its Inbox, not the team’s todos', !q('.ca-joint') && lit() === 'Inbox');
