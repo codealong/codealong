@@ -123,5 +123,22 @@
   Array.from(card.querySelectorAll('button')).find(function (b) {return b.textContent === 'Team settings';}).click();
   await waitFor('.ca-team-settings');
   check('Settings shortcut names the correct team', q('.ca-team-settings .ca-dialog-head').textContent.includes('Northwind'));
+  // One sidebar row is lit at a time, and folding the group that holds the open chat lights Team's.
+  function lit() { return all('.ca-side .ca-nav.is-active').map(function (b) {return (b.querySelector('.ca-nav-label') || b).textContent.trim();}).join(); }
+  button('Inbox', '.ca-side').click();
+  await waitFor(function () {return lit() === 'Inbox';});
+  check('one sidebar row lit: Inbox, not Team too', lit() === 'Inbox');
+  var chat = q('.ca-side .ca-team-chat');
+  var name = chat.querySelector('.ca-nav-label').textContent.trim();
+  chat.click();
+  await waitFor(function () {return lit() === name;});
+  var head = chat.previousElementSibling;
+  while (head && !head.classList.contains('ca-team-fold')) head = head.previousElementSibling;
+  head.querySelector('button[aria-expanded]').click();
+  await waitFor(function () {return lit() === 'Team';});
+  check('folding the group of the open chat lights Team', lit() === 'Team');
+  head.querySelector('button[aria-expanded]').click();
+  await waitFor(function () {return lit() === name;});
+  check('opening it again lights the chat', lit() === name);
   done();
 })().catch(stopped);
