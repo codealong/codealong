@@ -82,6 +82,13 @@ export function sideBoardsOf(
   }));
 }
 
+/** Whether a view's row in the sidebar is lit: the view's own while it shows, but Team's only while
+ *  no row under it is, and Todo's while Team shows the team's todos, which Todo's switch opens. */
+export function viewLit(id: string, view: string, team: { rowLit: boolean; todos: boolean }): boolean {
+  if (view === 'team' && team.todos) return id === 'todo';
+  return view === id && !(id === 'team' && team.rowLit);
+}
+
 /** The statuses the sidebar narrows a view to, with how many of each there are. */
 export function sideStatusesOf(counts: { needs: number; unread: number; working: number; review: number; work: number }): SideStatus[] {
   return [

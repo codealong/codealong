@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FacetId, FacetOption } from './boardLists';
 import type { BoardDoc } from './boards/model';
 import { VIEWS, viewsFor } from './mainViews';
-import { ageAppliesIn, listFiltersOf, pickNamesOf, sideBoardsOf, sideFacetsOf, sideFiltersOf, sideStatusesOf, sideViewsOf, viewSuggestionOf, type FiltersOn, type ViewCounts } from './sideLists';
+import { ageAppliesIn, viewLit, listFiltersOf, pickNamesOf, sideBoardsOf, sideFacetsOf, sideFiltersOf, sideStatusesOf, sideViewsOf, viewSuggestionOf, type FiltersOn, type ViewCounts } from './sideLists';
 
 const counts: ViewCounts = { sessions: 12, todos: 4, schedules: 2, prs: 5, prsComing: false, requested: 0 };
 const NO_OPTIONS: Record<FacetId, FacetOption[]> = { agents: [], sessionLabels: [], repos: [], prLabels: [], authors: [], labels: [] };
@@ -60,6 +60,17 @@ describe('the sidebar’s views', () => {
     expect([prs({ requested: 2 }).badge, prs({ requested: 2 }).badgeTitle]).toEqual([2, '2 want your review']);
     // Only the PRs view has a badge.
     expect(sideViewsOf(VIEWS, 'kanban', { ...counts, requested: 2 })[0].badge).toBeUndefined();
+  });
+});
+
+describe('which view the sidebar lights', () => {
+  it('lights the view showing, Team only while no row under it is, and Todo for the team’s todos', () => {
+    const none = { rowLit: false, todos: false };
+    expect(['sessions', 'todo', 'team'].filter((id) => viewLit(id, 'sessions', none))).toEqual(['sessions']);
+    expect(viewLit('team', 'team', none)).toBe(true);
+    expect(viewLit('team', 'team', { ...none, rowLit: true })).toBe(false);
+    // Todo's Team switch shows the team's todos in Team: Todo stays lit, and Team doesn't.
+    expect(['todo', 'team'].filter((id) => viewLit(id, 'team', { rowLit: true, todos: true }))).toEqual(['todo']);
   });
 });
 

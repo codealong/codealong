@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TeamActivity, TeamMessage, TeamTopic, TeamView } from './types';
-import { audience, canPost, computers, contact, draftFrom, inboxRows, messagesFor, mine, online, people, person, groupOpen, sessionOf, sideChats, teamRowLit, topicKey, teamPresence, threadsOf, unreadFor, workOf } from './team';
+import { assigneeChoices, audience, canPost, computers, contact, draftFrom, inboxRows, messagesFor, mine, online, people, person, groupOpen, sessionOf, sideChats, teamRowLit, topicKey, teamPresence, threadsOf, unreadFor, workOf } from './team';
 
 function checkout(member: string, repo = 'example/web'): TeamActivity {
   return {
@@ -13,6 +13,36 @@ function checkout(member: string, repo = 'example/web'): TeamActivity {
 }
 
 describe('project identity', () => {
+  it('does not collapse separate assignments because another project linked the two computers', () => {
+    const a = view(), b = view();
+    a.room = 'a'; b.room = 'b';
+    a.identity = {owners: {c: 'b'}, requests: [], requesting: null, verified: {b: 'one', c: 'one'}};
+    b.identity = {owners: {}, requests: [], requesting: null, verified: {b: 'two', c: 'three'}};
+    a.todoPeople = {b: 'one'}; b.todoPeople = {b: 'two', c: 'three'};
+    const groups = assigneeChoices([{view: a, project: 'A'}, {view: b, project: 'B'}]);
+    expect([...groups.values()].map((g) => g.assignees.get('b'))).toEqual(['two', 'three']);
+  });
+  it('keeps the assignee when different verified computers represent one person', () => {
+    const a = view(), b = view();
+    a.room = 'a'; b.room = 'b';
+    a.identity = {owners: {c: 'b'}, requests: [], requesting: null, verified: {b: 'one', c: 'one'}};
+    b.identity = {owners: {b: 'c'}, requests: [], requesting: null, verified: {b: 'two', c: 'two'}};
+    a.todoPeople = {b: 'one'}; b.todoPeople = {c: 'two'};
+    const groups = assigneeChoices([{view: a, project: 'A'}, {view: b, project: 'B'}]);
+    expect([...groups.values()].map((g) => [...g.assignees])).toEqual([[['a', 'one'], ['b', 'two']]]);
+  });
+  it('can filter by a person across teams without matching display names or mixing up room tokens', () => {
+    const rooms = [view(), view(), view()].map((v, i) => {
+      v.room += i;
+      v.identity = {owners: {}, requests: [], requesting: null, verified: i === 2 ? {} : {b: 'alias' + i}};
+      v.todoPeople = {a: 'mine' + i, b: 'alias' + i};
+      return {view: v, project: v.room};
+    });
+    const options = assigneeChoices(rooms);
+    expect(options.size).toBe(3);
+    expect([...options.get('me')!.assignees.values()]).toEqual(['mine0', 'mine1', 'mine2']);
+    expect([...options.get('b')!.assignees.values()]).toEqual(['alias0', 'alias1']);
+  });
   it('follows returning members for mentions and old posts but pins each new private audience', () => {
     const v = view();
     v.identity = {owners: {c: 'b'}, requesting: null, requests: [], former: {gone: 'Former'},

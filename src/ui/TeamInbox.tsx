@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import { inboxFilters, inboxRows, mine, pending, people, person, topicLabel, type InboxFilter, type TeamList } from '../team';
 import type { TeamTopic } from '../types';
 import { Button, cx, Dialog, Icon, Row, Seg } from './primitives';
+import { TeamTodos } from './TeamTodos';
 import { Face, ProjectTag, type RoomProps } from './ProjectTeam';
 import { TeamRoom } from './TeamRoom';
 
@@ -39,6 +40,7 @@ export function TeamContent(props: Content) {
       {p} · Waiting for the host <Button size="sm" onClick={() => manage(p)}>View request</Button>
     </div>)}
     {current ? <TeamRoom {...current} key={current.view.room} /> :
+      rooms.length && props.list === 'todos' ? <TeamTodos rooms={rooms} all={all} mask={props.mask} setMask={props.setMask} /> :
       rooms.length ? <OverviewPage {...props} /> :
       <div className="ca-team-setup">{setup ?? <div className="ca-team-page">
         {loading ? <p>Loading…</p> : <>
@@ -51,7 +53,7 @@ export function TeamContent(props: Content) {
   </>;
 }
 
-const titles = {inbox: 'Inbox', threads: 'Threads'};
+const titles = {todos: 'Team todos', inbox: 'Inbox', threads: 'Threads'};
 
 function OverviewPage({rooms, all, list, filter, setFilter, mask, setMask, scroll, pick}: Overview) {
   const restricted = all && !!mask;
