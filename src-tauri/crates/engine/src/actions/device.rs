@@ -300,15 +300,49 @@ pub(super) fn listen_now(engine: &Handle, c: &Call) -> Result<Value, String> {
 /// Starts or ends a session's listening: the listening as it is now. A meeting's that you end
 /// moments after it began, with nothing heard, was started by mistake, and is put away with its
 /// session (meetings.rs `put_away`).
+///
+/// Asked by another Mac, the session hears with that Mac's ear (farear.rs): it's where you are.
+/// A phone has none to lend, and is told so.
 pub(super) fn listen(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Listen = c.read()?;
     let key = c.session()?;
-    let listening = if p.on { crate::listen::start(engine, key, &p.ask) } else { crate::listen::stop(key) }.map_err(words)?;
+    let ear = match c.from {
+        From::Device if p.on && !p.device.is_empty() => Some(p.device.as_str()),
+        From::Device if p.on => return Err("The Mac that asked didn't say which it is: update Codealong there.".into()),
+        From::Phone if p.on => return Err("A session hears with the Mac you're at: have it listen from there.".into()),
+        _ => None,
+    };
+    let listening = if p.on { crate::listen::start(engine, key, &p.ask, ear) } else { crate::listen::stop(key) }.map_err(words)?;
     // Done with as it ended (`listen::stop`), so its session was never told to finish up.
     if !p.on && listening.done && crate::meetings::stray(&listening) {
         crate::meetings::put_away(engine, &listening);
     }
     serde_json::to_value(listening).map_err(|e| e.to_string())
+}
+
+/// Hears for a listening of the Mac that asks, with this Mac's ear as the windows here lent it
+/// (farear.rs `on_start`).
+pub(super) fn ear_start(_: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::EarStart = c.read()?;
+    if !matches!(c.from, From::Device) || p.device.is_empty() {
+        return Err("Only another Mac whose session listens asks for this Mac's ear.".into());
+    }
+    crate::farear::on_start(&p.device, &p).map(|()| Value::Null)
+}
+
+/// Stops hearing for a listening of the Mac that asks (farear.rs `on_stop`).
+pub(super) fn ear_stop(_: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::EarStop = c.read()?;
+    if !matches!(c.from, From::Device) || p.device.is_empty() {
+        return Err("Only another Mac whose session listens has this Mac's ear stop.".into());
+    }
+    crate::farear::on_stop(&p.device, &p);
+    Ok(Value::Null)
+}
+
+/// Where a session's listening stands (listen.rs `tail`), for a window at another Mac.
+pub(super) fn listening_tail(_: &Handle, c: &Call) -> Result<Value, String> {
+    to_value(crate::listen::tail(c.session()?))
 }
 
 pub(super) fn set_reusable(engine: &Handle, c: &Call) -> Result<Value, String> {

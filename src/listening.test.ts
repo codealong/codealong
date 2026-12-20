@@ -198,6 +198,15 @@ describe('a listening, in words', () => {
     expect(hears(glance({ apps: ['us.example.meet'] }), { 'us.example.meet': 'Meet' })).toBe('You and Meet');
   });
 
+  it('says which Mac hears, when that is another than the one whose session listens', () => {
+    // The session's Mac shows it heard at the Mac you're at (the engine's farear.rs).
+    expect(hears(glance({ heardOn: 'Studio' }))).toBe('You and Studio’s audio');
+    expect(hears(glance({ heardOn: 'Studio', speakers: true }))).toBe('You and Studio’s audio, on speakers');
+    expect(hears(glance({ heardOn: 'Studio', playback: false }))).toBe('Your microphone, on Studio');
+    expect(hears(glance({ heardOn: 'Studio', mic: false }))).toBe('Studio’s audio');
+    expect(hears(glance({ heardOn: 'Studio', apps: ['us.example.meet'] }), { 'us.example.meet': 'Meet' })).toBe('You and Meet, on Studio');
+  });
+
   it('says how long it has gone on', () => {
     expect(clock(0)).toBe('0:00');
     expect(clock(247_000)).toBe('4:07');

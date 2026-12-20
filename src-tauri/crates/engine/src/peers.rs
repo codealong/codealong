@@ -769,6 +769,27 @@ impl Peers {
         st.conns.iter().find(|(key, _)| short_of(key) == short).map(|(_, c)| c.knows.iter().any(|k| k == word))
     }
 
+    /// Which connection a linked device, by its short id, is on now (its serial): another once it
+    /// was lost and came back, which knows nothing of what was asked on the one before. None while
+    /// it isn't connected.
+    pub fn serial(&self, short: &str) -> Option<u64> {
+        let st = self.0.lock();
+        st.conns.iter().find(|(key, _)| short_of(key) == short).map(|(_, c)| c.serial)
+    }
+
+    /// Hands a linked Mac, by its short id, a step of a listening heard at one of the two for a
+    /// session on the other (farear.rs, `Msg::Ears`), in order with what's asked and answered on
+    /// the connection: whether it went. It doesn't while that Mac isn't connected or linked, or
+    /// doesn't say it knows `EARS`.
+    pub fn ears(&self, short: &str, ears: codealong_peer::ears::Ears) -> bool {
+        let st = self.0.lock();
+        let Some((key, conn)) = st.conns.iter().find(|(key, _)| short_of(key) == short) else { return false };
+        if !Inner::is_linked(&st, key) || !conn.knows.iter().any(|k| k == peerproto::EARS) {
+            return false;
+        }
+        conn.tx.send(Msg::Ears(ears)).is_ok()
+    }
+
     /// Asks a linked device, by its short id, to run a request, and waits for its answer.
     pub fn ask(&self, short: &str, method: &str, params: Value, timeout: Duration) -> std::result::Result<Value, String> {
         let inner = &self.0;
@@ -1628,6 +1649,13 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Out, running: &Arc<At
             }
             return;
         }
+        // A listening heard at one of the two Macs for a session on the other (farear.rs).
+        Msg::Ears(ears) => {
+            if Inner::is_linked(&inner.lock(), key) {
+                crate::farear::arrived(short_of(key), ears);
+            }
+            return;
+        }
         // A side conversation asked about here, of a session there.
         Msg::Side(mut side) => {
             let linked = Inner::is_linked(&inner.lock(), key);
@@ -2350,6 +2378,40 @@ mod tests {
     /// and closing one need remote control here, from a Mac that says its command never asks for
     /// them (`proto::MAC_TERMINALS`). One from before, which would pass on what an agent asked, is
     /// told to update.
+    #[test]
+    fn what_one_macs_ear_hears_goes_in_order_to_the_mac_whose_session_listens() {
+        use crate::ear::Event;
+        use codealong_peer::ears::Ears;
+        let mini = device("Mini", vec![]);
+        let book = device("Book", vec![]);
+        join(&book, &mini);
+        link(&book, &mini);
+        let (mini_short, book_short) = (short_of(&key_of(&mini)).to_string(), short_of(&key_of(&book)).to_string());
+        until("the Mini's hello", || book.peers.knows(&mini_short, peerproto::EARS) == Some(true));
+        // A session on the Mini hears with the Book's ear (farear.rs): what the Book hears goes
+        // there as it's heard, in the order heard.
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = heard.clone();
+        crate::farear::hear_from(&book_short, "l-ears", "claude:claude:s2", move |e| kept.lock().unwrap().push(e));
+        let events = [
+            Event::Partial { source: "Them".into(), text: "and one".into() },
+            Event::Partial { source: "Them".into(), text: String::new() },
+            Event::Final { source: "Them".into(), text: "And one more thing.".into(), at: 1_000, until: 2_000 },
+        ];
+        let handed = |e: &Event| Ears::Heard { listening: "l-ears".into(), events: vec![serde_json::to_value(e).unwrap()] };
+        for e in &events {
+            assert!(book.peers.ears(&mini_short, handed(e)));
+        }
+        until("what the Book heard, at the Mini", || heard.lock().unwrap().len() == events.len());
+        assert_eq!(*heard.lock().unwrap(), events.to_vec());
+        // Only what the Mac it hears with hands over is taken.
+        crate::farear::arrived("0000000000", handed(&events[0]));
+        assert_eq!(heard.lock().unwrap().len(), events.len());
+        // A Mac that doesn't say it knows how is handed nothing.
+        book.peers.0.lock().conns.get_mut(&key_of(&mini)).unwrap().knows.retain(|w| w != peerproto::EARS);
+        assert!(!book.peers.ears(&mini_short, handed(&events[0])));
+    }
+
     #[test]
     fn another_macs_windows_watch_a_terminal_here_and_type_into_it() {
         let mini = device("Mini", vec![lane("/Users/sam/app", vec![session("claude:claude:s2", Status::Needs)])]);

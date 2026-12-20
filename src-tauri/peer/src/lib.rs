@@ -19,7 +19,7 @@
 // build on the crate don't set it.
 const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 
-pub use codealong_peer_types::{api, bots, glance, lane, load, model, pr, schedules, side, terminal, usage};
+pub use codealong_peer_types::{api, bots, ears, glance, lane, load, model, pr, schedules, side, terminal, usage};
 
 pub mod client;
 pub mod dashboards;

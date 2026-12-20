@@ -171,12 +171,16 @@ export function macSays(status: HearingStatus['status'] | undefined, ask: Pick<L
   return asks.length ? `macOS will ask whether Codealong may ${asks.join(', and whether it may ')}.` : '';
 }
 
-/** What a listening hears, in a few words: "You and this Mac’s audio". */
-export function hears(l: Pick<ListeningGlance, 'mic' | 'playback' | 'apps' | 'speakers'>, names: Record<string, string> = {}): string {
-  const them = l.apps?.length ? l.apps.map((a) => names[a] ?? a).join(', ') : 'this Mac’s audio';
+/** What a listening hears, in a few words: "You and this Mac’s audio". One that hears with
+ *  another Mac's ear (`heardOn`, the engine's farear.rs) says which: "You and Studio’s audio". */
+export function hears(l: Pick<ListeningGlance, 'mic' | 'playback' | 'apps' | 'speakers' | 'heardOn'>, names: Record<string, string> = {}): string {
+  const apps = !!l.apps?.length;
+  const them = apps ? l.apps!.map((a) => names[a] ?? a).join(', ') : l.heardOn ? `${l.heardOn}’s audio` : 'this Mac’s audio';
+  // Which Mac's microphone, or its apps, where that isn't said already.
+  const on = l.heardOn && (apps || !l.playback) ? `, on ${l.heardOn}` : '';
   // On speakers, as it was heard to be: the microphone hears the others too.
-  if (l.mic && l.playback) return `You and ${them}${l.speakers ? ', on speakers' : ''}`;
-  return l.mic ? 'Your microphone' : them.charAt(0).toUpperCase() + them.slice(1);
+  if (l.mic && l.playback) return `You and ${them}${on}${l.speakers ? ', on speakers' : ''}`;
+  return l.mic ? `Your microphone${on}` : `${them.charAt(0).toUpperCase()}${them.slice(1)}${on}`;
 }
 
 /** How long something has gone on, as a clock: "4:07", "1:02:45". */

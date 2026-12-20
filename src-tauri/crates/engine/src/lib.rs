@@ -92,6 +92,7 @@ mod insights;
 pub mod install;
 mod jev;
 mod job_sweep;
+pub mod farear;
 pub mod ledger;
 mod letout;
 mod limits;

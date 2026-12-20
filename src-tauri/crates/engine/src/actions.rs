@@ -60,7 +60,7 @@ pub const CLOSE: &str = "session-close";
 pub const OPEN: &str = "open-target";
 pub const PREVIEW: &str = "worktree-preview";
 pub const REUSABLE: &str = "worktree-reusable";
-pub const LISTEN: &str = "session-listen";
+pub const LISTEN: &str = api::SESSION_LISTEN;
 pub const HEARING: &str = "hearing";
 pub const MEETING: &str = "meeting";
 pub const LISTEN_NOW: &str = "listen-now";
@@ -181,6 +181,34 @@ pub mod params {
     pub struct Listen {
         pub on: bool,
         pub ask: crate::listen::Ask,
+        /// The Mac that asked, by its short id, as the connection it asked on says (peers.rs
+        /// `answer`): its ear is the one the session hears with (farear.rs). Empty when asked here.
+        #[serde(skip_serializing_if = "String::is_empty")]
+        pub device: String,
+    }
+
+    /// `ear-start`: hears for listening `listening` of session `key` on the Mac that asks
+    /// (`device`, as for `Listen`), with this Mac's ear as it was lent for it (farear.rs), `hints`
+    /// the words likely to be said.
+    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+    #[serde(default)]
+    pub struct EarStart {
+        pub listening: String,
+        pub key: String,
+        pub hints: Vec<String>,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        pub device: String,
+    }
+
+    /// `ear-stop`: stops hearing for listening `listening` of the Mac that asks (`device`), and
+    /// with `done` forgets the ear was lent for it.
+    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+    #[serde(default)]
+    pub struct EarStop {
+        pub listening: String,
+        pub done: bool,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        pub device: String,
     }
 
     /// `meeting`: takes the meeting on offer (meetings.rs), by its id, with a session that
@@ -463,10 +491,17 @@ const REQUESTS: &[Request] = &[
     Request { name: api::TERMINAL_CLOSE, here: terminals::terminal_close, command: terminals::terminal_is_yours, knows: from_a_mac, ..ANY },
     // Which blocks with no language get Run, on a device that shows this one's sessions.
     Request { name: api::SHELL_COMMANDS, here: |_, _| to_value(crate::runcode::commands()), ..ANY },
-    // A session listens through the microphone and the audio of the Mac it runs on, which are
-    // its user's to turn on, at that Mac: the command may end a listening, and start one only on
-    // a recording.
-    Request { name: LISTEN, only_here: Some("A session listens on the Mac it runs on; have it listen there."), here: listen, command: listening_is_yours, ..ANY },
+    // A session listens through the microphone and the audio of the Mac it runs on, or of the
+    // Mac it's asked from (farear.rs), which are its user's to turn on, at that Mac: the command
+    // may end a listening, and start one only on a recording. Starting one waits on macOS asking
+    // whether the microphone may be used.
+    Request { name: LISTEN, here: listen, command: listening_is_yours, knows: ears, wait: Some(Duration::from_secs(150)), ..ANY },
+    // A Mac whose session listens with this Mac's ear asks for it, and has it stop (farear.rs).
+    // The windows here lend it for one listening; nothing else does, the command least of all.
+    Request { name: api::EAR_START, here: ear_start, command: in_windows_only, knows: ears, wait: Some(Duration::from_secs(150)), ..ANY },
+    Request { name: api::EAR_STOP, here: ear_stop, command: in_windows_only, knows: ears, ..ANY },
+    // Where a listening stands, for a window at another Mac that shows it.
+    Request { name: api::LISTENING_TAIL, here: listening_tail, knows: ears, ..ANY },
     // What this Mac can hear with, about no session: asked of the server, whose hearing it is.
     Request { name: HEARING, only_here: Some("What a Mac can hear with is asked on that Mac."), here: hearing, ..ANY },
     // A meeting in your calendar is taken, or passed on, at this Mac: taking one turns on its
@@ -564,6 +599,18 @@ fn listening_is_yours(params: &Value) -> Result<(), String> {
         return Err("Listening through this Mac's microphone or to what it plays is its user's to start, in Codealong's windows. The command can have a session hear a recording (--file), and end a listening.".into());
     }
     Ok(())
+}
+
+/// The command never asks another Mac for its ear, nor has it stop: a listening that hears with
+/// it does (farear.rs).
+fn in_windows_only(_: &Value) -> Result<(), String> {
+    Err("Another Mac's ear is asked for by the listening that hears with it, never by the command: it turns on that Mac's microphone.".into())
+}
+
+/// What a Mac must say to be asked about a listening with its ear, or another's
+/// (`proto::EARS`): one from before hears only for its own sessions.
+fn ears(_: &Value) -> Option<(&'static str, &'static str)> {
+    Some((codealong_peer::proto::EARS, "to listen with another Mac's ear."))
 }
 
 fn in_windows(_: &Value) -> Result<(), String> {
@@ -671,6 +718,12 @@ pub fn run_as(engine: &Handle, peers: &Peers, from: &From, name: &str, on: On, p
     if let (Some(device), own) = on.split() {
         if matches!(name, api::HELPER_START | api::AGENT_MESSAGE | api::HELPER_DONE) {
             return linked::forward(engine, peers, req, from, device, own, params);
+        }
+        // A session on another Mac listens with this Mac's ear (farear.rs): lent before that
+        // Mac is asked, and taken back if it doesn't listen; ending it, this Mac stops hearing
+        // first, whatever that Mac says.
+        if name == LISTEN {
+            return crate::farear::listen_there(device, own, params, |params| ask_there(peers, req, from, device, own, params));
         }
     }
     if on.split().0.is_none() {

@@ -322,6 +322,8 @@ pub fn start() -> Result<Ctx, String> {
     // The sessions that listen (listen.rs): the ones that were listening are taken up again, and
     // each is told what's new as it's heard.
     listen::spawn(engine.clone());
+    // Ears lent to your other Macs' listenings and borrowed from them (farear.rs).
+    crate::farear::start(engine.clone(), peers.clone());
     // The meetings in your calendar (meetings.rs): one about to start is offered, to take its notes.
     meetings::spawn(engine.clone());
     // The dashboards bots keep (dashboards/keepers.rs): a section out of date is asked of its bot,

@@ -139,8 +139,10 @@ pub fn stopped(last_words: &[String]) -> String {
     }
 }
 
-/// Something the helper said.
-#[derive(Debug, Clone, PartialEq)]
+/// Something the helper said. It goes to another Mac as it writes itself here, when that Mac's
+/// session listens with this Mac's ear (farear.rs).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum Event {
     /// The words a source is in the middle of, as the model has them so far: they change until
     /// they're settled, and are empty once they are.

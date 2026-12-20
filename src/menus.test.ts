@@ -8,13 +8,14 @@ import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
 import { CARRY_ON_LIMIT, carryOnIn, deletable, chordLetter, chordSigns, chorded, CHORDS, DONE_HOLD_MS, SESSION_CAN, SUGGESTION_CHORDS, suggestionChord, doneLabel, doneTitle, fileMenu, keptImageMenu, keyed, laneActions, laneMenu, lanesActions, lanesMenu, mergesWith, prMenu, prsActions, prsMenu, repoMenu, sessionActions, sessionMenu, sessionsActions, sessionsMenu, todoMenu, todoPanelMenu, todosMenu, toggleWaiting, TRY_AGAIN, linkMenu, unfinishedHelpers, helpersChosen, type CanPlace, type DoneHelpersAsk, type MergeDoneAsk, type SessionCan, type SessionsCan, type TodoEdit } from './menus';
 import type { MergeForm } from './merge';
 import { openLabel } from './open';
+import { noteVoice } from './listening';
 import { setPlatform } from './platform';
 import type { Report } from './report';
 import { rememberResumed, resumedIn } from './start';
 import { startAccountsNow } from './startAccounts';
 import * as fx from './testing/fixtures';
 import type { TodoOp } from './todos';
-import type { Label, Lane, PrItem, Session, Todo } from './types';
+import type { Label, Lane, ListeningGlance, PrItem, Session, Todo } from './types';
 
 // What the engine says to Mark as done: done, unless a test says otherwise.
 vi.mock('./ahead', async (original) => ({ ...(await original<typeof import('./ahead')>()), doneAhead: vi.fn(), labelAhead: vi.fn(() => Promise.resolve()), quietAhead: vi.fn(() => Promise.resolve()), raiseAhead: vi.fn(() => Promise.resolve()), asideAhead: vi.fn(() => Promise.resolve()), seenAhead: vi.fn(() => Promise.resolve()) }));
@@ -299,6 +300,25 @@ describe('sessionMenu', () => {
     expect(sessionActions(lane(), own, base).editBot).toBeUndefined();
     expect(sessionActions(lane({ device: { short: 'mini', name: 'Mini' } as Lane['device'] }), own, { ...base, editBot }).editBot).toBeUndefined();
     expect(sessionActions(lane(), session(), { ...base, editBot }).editBot).toBeUndefined();
+  });
+
+  it('has a session on another Mac listen with this Mac’s ear, and stops it hearing', () => {
+    const remote = lane({ id: '@mini:/r/api', device: { short: 'mini', name: 'Mini' } as Lane['device'] });
+    const there = session({ key: '@mini:claude:c:1' });
+    const voice = (listenings: Record<string, ListeningGlance>) => noteVoice({ experimental: { boards: false, voice: true }, listenings });
+    try {
+      voice({});
+      expect(labels(sessionMenu(remote, there, base))).toContain('Listen…');
+      // Hearing with this Mac's ear, the board here lists it under the key it has here (the
+      // engine's farear.rs), so its menu stops it.
+      voice({ [there.key]: { id: 'l1', startedAt: 1, role: 'notes', mic: true, playback: true, transcript: '', notes: '', cueAt: 0 } as ListeningGlance });
+      expect(labels(sessionMenu(remote, there, base))).toContain('Stop listening');
+      // Not a teammate's session shown here, whose Mac isn't yours.
+      voice({});
+      expect(labels(sessionMenu(remote, { ...there, visitor: 'Dana' }, base))).not.toContain('Listen…');
+    } finally {
+      noteVoice({});
+    }
   });
 
   it('shows a bot’s session, or its conversation again, and its earlier sessions, from its current session’s menu', () => {

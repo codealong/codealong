@@ -430,7 +430,9 @@ pub fn feed(shown: Shown) -> BarFeed {
             let mut listenings: Vec<BarListening> = board
                 .listenings
                 .iter()
-                .filter_map(|(key, l)| match (&l.starting, board.session(key)) {
+                // A session on another Mac that hears with this one's ear (farear.rs) is on the bar
+                // as hearing, whether or not the bar shows that Mac's sessions.
+                .filter_map(|(key, l)| match (&l.starting, shown.session(key)) {
                     // Started ahead of its session, which is on its way: it's hearing all the same.
                     (Some(name), _) => Some(BarListening { key: String::new(), lane_id: String::new(), title: name.clone(), listening: l.clone() }),
                     (None, Some((lane, s))) => Some(BarListening { key: key.clone(), lane_id: lane.id.clone(), title: s.title.clone(), listening: l.clone() }),
@@ -739,6 +741,11 @@ mod tests {
         assert_eq!(off.logo_status, LogoStatus::Working);
         b.devices = crate::config::DevicesCfg { enabled: false, ..Default::default() };
         assert_eq!(feed(elsewhere.beside(&b)).items.len(), 1);
+        // A session there that hears with this Mac's ear (farear.rs) is hearing here, in the
+        // recording light, whether or not the bar lists that Mac's sessions.
+        b.listenings.insert("@abc:i".into(), Glance { id: "l".into(), started_at: NOW - 60, ..Glance::default() });
+        let hearing: Vec<(String, String)> = feed(elsewhere.beside(&b)).listenings.into_iter().map(|l| (l.key, l.lane_id)).collect();
+        assert_eq!(hearing, vec![("@abc:i".to_string(), "@abc:/a".to_string())]);
     }
 
     #[test]

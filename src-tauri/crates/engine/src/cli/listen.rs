@@ -226,7 +226,7 @@ pub(super) fn listen(cmd: ListenCmd, c: &mut Client, json: bool) -> Result<()> {
             }
             let ask = Ask { file: Some(path.to_string_lossy().into_owned()), paced: at_speed, role, start: start_sessions, prompt: prompt.unwrap_or_default(), ..Ask::default() };
             let me = find_me(c)?.0;
-            let l: Listening = serde_json::from_value(c.act(actions::LISTEN, &key, params::Listen { on: true, ask }, me)?)?;
+            let l: Listening = serde_json::from_value(c.act(actions::LISTEN, &key, params::Listen { on: true, ask, ..Default::default() }, me)?)?;
             if json {
                 return print_json(&l);
             }
@@ -237,7 +237,7 @@ pub(super) fn listen(cmd: ListenCmd, c: &mut Client, json: bool) -> Result<()> {
             needs_server(c)?;
             let key = resolve_session(c, &session)?;
             let me = find_me(c)?.0;
-            let l: Listening = serde_json::from_value(c.act(actions::LISTEN, &key, params::Listen { on: false, ask: Ask::default() }, me)?)?;
+            let l: Listening = serde_json::from_value(c.act(actions::LISTEN, &key, params::Listen { on: false, ask: Ask::default(), ..Default::default() }, me)?)?;
             if json {
                 return print_json(&l);
             }
