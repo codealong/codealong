@@ -1338,9 +1338,10 @@ fn write_json<T: Serialize>(path: &Path, v: &T) {
 /// Capabilities a watching client (`Client`, iOS/iPadOS) advertises in `Msg::Hello`.
 /// A device that only watches runs no schedules and does not yet query archives on demand, so it
 /// opts out of `proto::SCHEDULES` and `proto::ARCHIVED` and continues receiving archived rows
-/// inline on `FeedMsg::lanes`.
+/// inline on `FeedMsg::lanes`. Nor does it fold a bot's updates along a turn yet
+/// (`proto::BOT_ALONG`), which it would show as replies one under another.
 fn watcher_knows() -> Vec<String> {
-    proto::KNOWS.into_iter().filter(|k| !matches!(*k, proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN)).map(String::from).collect()
+    proto::KNOWS.into_iter().filter(|k| !matches!(*k, proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::BOT_ALONG)).map(String::from).collect()
 }
 
 #[cfg(test)]
@@ -1467,5 +1468,6 @@ mod tests {
         assert!(proto::KNOWS.contains(&proto::TODO_LIST));
         assert!(knows.iter().any(|k| k == proto::PRS));
         assert!(knows.iter().any(|k| k == proto::BOTS), "a phone keeps a Mac's bots");
+        assert!(!knows.iter().any(|k| k == proto::BOT_ALONG), "a phone shows a bot's updates as replies");
     }
 }

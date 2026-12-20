@@ -24,6 +24,9 @@ export type BotRow =
   | { kind: 'said'; entry: BotEntry }
   /** Turns in a row that said nothing to you, folded into one line. */
   | { kind: 'quiet'; entries: BotEntry[] }
+  /** What it said on the way through a turn of yours, in a row, folded into one line (voice.rs
+   *  `along`): its answers to what you sent into the turn show as said. */
+  | { kind: 'updates'; entries: BotEntry[] }
   /** An ask in the conversation: open (pointer to the docked tray), answered with your picks,
    *  dismissed, or (for legacy pre-id asks only) superseded by a later legacy ask. */
   | {
@@ -135,14 +138,39 @@ function askState(entry: BotEntry, after: readonly BotEntry[]): Pick<Extract<Bot
   return { status: 'open', answered: null, superseded: false };
 }
 
-/** The rows `entries` show as, oldest first: quiet turns in a row are one row. Targeted answers
- *  stay in the timeline as `you` rows (carrying their ask's questions so `BotConversation` renders
- *  them through the same right-aligned `<YourAnswers>` bubble as agent sessions). */
-export function botRows(entries: readonly BotEntry[]): BotRow[] {
+/** `entries` in the order they happened. The log is in the order they were written, which is
+ *  later for a turn's reply than for what you sent while it went on, and for what a bot said along
+ *  a turn than for what you sent as it said it (voice.rs `take_along`). Entries of the same time
+ *  keep the log's order. */
+export function inTimeOrder(entries: readonly BotEntry[]): BotEntry[] {
+  return entries.map((e, i) => [e, i] as const).sort(([a, i], [b, j]) => a.at - b.at || i - j).map(([e]) => e);
+}
+
+/** Whether `e` is something a turn said along the way that its reply says again: what it said, a
+ *  call after it, was its last words after all (a look along the turn put it in before the turn
+ *  was over). */
+function saidAgain(e: BotEntry, entries: readonly BotEntry[]): boolean {
+  if (!e.along) return false;
+  const words = e.text?.trim();
+  return entries.some((r) => r.kind === 'reply' && !r.along && r.session === e.session && r.text?.trim() === words && r.at >= e.at && (r.from == null || r.from <= e.at));
+}
+
+/** The rows `entries` show as, in the order they happened (`inTimeOrder`): quiet turns in a row
+ *  are one row, and so are a turn's updates on the way. Targeted answers stay in the timeline as
+ *  `you` rows (carrying their ask's questions so `BotConversation` renders them through the same
+ *  right-aligned `<YourAnswers>` bubble as agent sessions). */
+export function botRows(logged: readonly BotEntry[]): BotRow[] {
   const rows: BotRow[] = [];
   const askByKey = new Map<string, BotAsk>();
+  const entries = inTimeOrder(logged);
   for (const [i, entry] of entries.entries()) {
-    if (entry.kind === 'dismiss') continue;
+    if (entry.kind === 'dismiss' || saidAgain(entry, entries)) continue;
+    if (entry.along === 'update') {
+      const last = rows[rows.length - 1];
+      if (last?.kind === 'updates') last.entries.push(entry);
+      else rows.push({ kind: 'updates', entries: [entry] });
+      continue;
+    }
     if (entry.kind === 'ask') {
       const ask = askFromEntry(entry);
       askByKey.set(askKeyOf(entry), ask);

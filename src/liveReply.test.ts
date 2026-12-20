@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LiveReply, recordedOf, recordHas, turnOf, wordsOf, type Schedule } from './liveReply';
+import { latestWords, LiveReply, recordedOf, recordHas, turnOf, wordsOf, type Schedule } from './liveReply';
 import type { TranscriptItem } from './types';
 
 /** A frame that comes when the test says. */
@@ -174,6 +174,16 @@ describe('what the record has of the turn', () => {
     // Only the newest page's.
     const long = [said('agent', 'Long ago.'), ...Array.from({ length: 40 }, () => said('tool', 'Bash · ls'))];
     expect(recordedOf(long)).toEqual([]);
+  });
+
+  it('has the agent’s latest words since the last prompt, whatever it did after them, and none before it says something', () => {
+    // A bot's reply as it's written: what it answered stays as it goes on to its next call.
+    expect(latestWords([said('you', 'ETA?'), said('agent', 'About two minutes.'), said('tool', 'Bash · npm test'), said('result', 'ok')])).toBe('About two minutes.');
+    expect(latestWords([said('you', 'ETA?'), said('agent', 'About two minutes.'), said('tool', 'Bash · ls'), said('agent', 'Done.'), said('tool', 'Bash · git status')])).toBe('Done.');
+    // What it said before what you sent last isn't its answer to it.
+    expect(latestWords([said('agent', 'Running the tests.'), said('you', 'ETA?'), said('tool', 'Bash · ls')])).toBeNull();
+    expect(latestWords([said('agent', 'Running the tests.'), said('codealong', 'PR news.')])).toBeNull();
+    expect(latestWords([said('you', 'Go.'), said('agent', '  '), said('tool', 'Bash · ls')])).toBeNull();
   });
 
   it('is in the turn the last prompt began, by its place in the record', () => {

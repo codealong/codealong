@@ -179,3 +179,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* What it said on the way through a turn of yours, opened: each in full, set in under its line. */
+.ca-botconv-updates {
+  display: grid;
+  gap: var(--space-3);
+  padding-left: 18px;
+}

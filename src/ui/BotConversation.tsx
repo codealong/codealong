@@ -1,9 +1,12 @@
 // A bot's conversation (botConversation.ts), in its panel in place of its session's record: what
-// you wrote, its replies and what it said by itself, the turns something else woke it for folded
-// into a line, and where another of its sessions took over. Its session's record is a step away:
+// you wrote, its replies and what it said by itself, what it said on the way through a turn of
+// yours (its answers to what you sent into it, and its other updates folded into a line), the
+// turns something else woke it for folded into a line, and where another of its sessions took
+// over. Its session's record is a step away:
 // the header's Session shows it, a turn's own button finds the turn's words there (ThreadFind.tsx),
 // and the header's Conversation goes back. While its session works on what you wrote, its reply
-// shows as it's written; while it works on anything else, a line says so; and your messages queued
+// shows as it's written, its latest words staying till newer ones come; while it works on anything
+// else, a line says so; and your messages queued
 // for its turn show below with Send now, Edit and Remove (QueuedMessages.tsx).
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -14,7 +17,7 @@ import { sessionNamed } from '../codealongLinks';
 import { below, showContextMenu } from '../contextMenu';
 import { absolute, agoPhrase, count, duration } from '../format';
 import { waitingOnHelpers } from '../lanes';
-import { LiveReply, wordsOf } from '../liveReply';
+import { latestWords, LiveReply, wordsOf } from '../liveReply';
 import type { BotEntry, BotItem, BotStatusLine, Session, TranscriptItem } from '../types';
 import { BotAskInline } from './BotAsk';
 import { inline, Markdown } from './Markdown';
@@ -108,7 +111,9 @@ export function BotConversation({ bot, session, online, now, onShowSession, answ
     if (el && yours > shownSends.current) el.scrollTop = el.scrollHeight;
     shownSends.current = yours;
   }, [yours]);
-  const rows = botRows(entries);
+  const rows = useMemo(() => botRows(entries), [entries]);
+  // What the conversation shows in full already, which its reply as it's written leaves out.
+  const said = useMemo(() => new Set(entries.flatMap((e) => (e.kind === 'reply' && e.along !== 'update' && e.text ? [wordsOf(e.text)] : []))), [entries]);
   const answering = !!session && answersYou(entries, session);
   const current = (e: BotEntry) => !!session && (e.session === session.key || (e.n != null && e.n === bot.n));
   // A turn of its session now shows in its record, found by its words; one of another session's
@@ -140,7 +145,7 @@ export function BotConversation({ bot, session, online, now, onShowSession, answ
         <Row key={rowKey(r)} row={r} bot={bot} now={now} inSession={inSession} />
       ))}
       {session && showing.map((a) => <Unsaid key={a.id} ahead={a} now={now} sessionKey={session.key} onOpen={session.hosted ? undefined : onOpen} />)}
-      {session?.status === 'working' ? (answering ? <Answering bot={bot} session={session} now={now} onGrow={follow} /> : <AtWork session={session} />) : session && waitingOnHelpers(session) ? <Waiting session={session} onGrow={follow} /> : null}
+      {session?.status === 'working' ? (answering ? <Answering bot={bot} session={session} said={said} now={now} onGrow={follow} /> : <AtWork session={session} />) : session && waitingOnHelpers(session) ? <Waiting session={session} onGrow={follow} /> : null}
       {session && <QueuedMessagesList session={session} queue={queue} now={now} answeredBelow={answeredBelow} />}
     </div>
   );
@@ -148,7 +153,7 @@ export function BotConversation({ bot, session, online, now, onShowSession, answ
 
 const NONE: BotEntry[] = [];
 
-const rowKey = (r: BotRow) => (r.kind === 'quiet' ? `q${r.entries[0].at}` : `${r.kind}${r.entry.at}${r.entry.kind}`);
+const rowKey = (r: BotRow) => (r.kind === 'quiet' || r.kind === 'updates' ? `${r.kind[0]}${r.entries[0].at}` : `${r.kind}${r.entry.at}${r.entry.kind}`);
 
 function Row({ row, bot, now, inSession }: { row: BotRow; bot: BotItem; now: number; inSession: (e: BotEntry) => (() => void) | undefined }) {
   if (row.kind === 'you') {
@@ -161,6 +166,7 @@ function Row({ row, bot, now, inSession }: { row: BotRow; bot: BotItem; now: num
   }
   if (row.kind === 'took-over') return <TookOver entry={row.entry} now={now} />;
   if (row.kind === 'quiet') return <Quiet entries={row.entries} now={now} inSession={inSession} />;
+  if (row.kind === 'updates') return <Updates entries={row.entries} now={now} inSession={inSession} />;
   if (row.kind === 'ask') return <BotAskInline bot={bot} row={row} now={now} />;
   return <BotSaid entry={row.entry} now={now} onShow={row.entry.kind === 'post' ? undefined : inSession(row.entry)} />;
 }
@@ -226,6 +232,35 @@ function Quiet({ entries, now, inSession }: { entries: BotEntry[]; now: number; 
   );
 }
 
+/** What it said on the way through a turn of yours, as one line with the latest of it, open to
+ *  each in full. */
+function Updates({ entries, now, inSession }: { entries: BotEntry[]; now: number; inSession: (e: BotEntry) => (() => void) | undefined }) {
+  const [open, setOpen] = useState(false);
+  const last = entries[entries.length - 1];
+  return (
+    <div className={cx('ca-botconv-quiet', open && 'is-open')}>
+      <button type="button" className="ca-botconv-quiet-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
+        <span className="ca-botconv-quiet-count">{count(entries.length, 'update')}</span>
+        {!open && <span className="ca-botconv-quiet-what">{inline(firstLine(last.text ?? ''))}</span>}
+        <span className="ca-meta" title={absolute(last.at)}>
+          {agoPhrase(last.at, now)}
+        </span>
+      </button>
+      {open && (
+        <div className="ca-botconv-updates">
+          {entries.map((e) => (
+            <BotSaid key={`${e.at}${e.session ?? ''}`} entry={e} now={now} onShow={inSession(e)} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The first line of what it said, for a line that stands for it. */
+const firstLine = (text: string) => text.trim().split('\n')[0];
+
 /** The way to a turn in its session's record, which finds the turn's words there: shown on the
  *  turn under the pointer, as the header's Session shows the whole record. */
 function ShowTurn({ onShow }: { onShow: () => void }) {
@@ -242,9 +277,10 @@ function TookOver({ entry: e, now }: { entry: BotEntry; now: number }) {
   );
 }
 
-/** Its reply to what you wrote, as it's written: the working line, and its words since its last
- *  call, from its record and from what it's writing ahead of that. */
-function Answering({ bot, session: s, now, onGrow }: { bot: BotItem; session: Session; now: number; onGrow: () => void }) {
+/** Its reply to what you wrote, as it's written: the working line, its latest words since the last
+ *  prompt from its record, whatever it's done since, unless the conversation shows them in full
+ *  already (`said`: an answer to what you sent into the turn), and what it's writing ahead of that. */
+function Answering({ bot, session: s, said, now, onGrow }: { bot: BotItem; session: Session; said: ReadonlySet<string>; now: number; onGrow: () => void }) {
   const [reply] = useState(() => new LiveReply());
   const [recorded, setRecorded] = useState<string | null>(null);
   useEffect(() => {
@@ -262,11 +298,11 @@ function Answering({ bot, session: s, now, onGrow }: { bot: BotItem; session: Se
       off();
     };
   }, [s.key, reply]);
-  // What its record has written of the reply so far: its last words, if nothing came after them.
+  // What its record has written of the reply so far: its latest words.
   useEffect(() => {
     let live = true;
     sessionPage(s.key, null).then(
-      (p) => live && setRecorded(lastWords(p.items)),
+      (p) => live && setRecorded(latestWords(p.items)),
       // What it writes ahead of its record still shows.
       () => {},
     );
@@ -276,19 +312,14 @@ function Answering({ bot, session: s, now, onGrow }: { bot: BotItem; session: Se
   }, [s.key, s.lastActivity]);
   useLayoutEffect(onGrow, [recorded, onGrow]);
   const words = useMemo(() => (recorded ? [wordsOf(recorded)] : []), [recorded]);
+  const shown = recorded && !said.has(wordsOf(recorded)) ? recorded : null;
   return (
     <div className="ca-botconv-said is-writing">
       <Working session={s} tips={false} reply={reply} onGrow={onGrow} />
-      {recorded && <Markdown text={recorded} className="ca-thread-agent" />}
+      {shown && <Markdown text={shown} className="ca-thread-agent" />}
       <Writing reply={reply} active recorded={words} now={now} who={bot.name} onShown={onGrow} />
     </div>
   );
-}
-
-/** The agent's words at the end of a turn's record, when nothing (a call, a prompt) came after. */
-function lastWords(items: readonly TranscriptItem[]): string | null {
-  const last = items[items.length - 1];
-  return last?.kind === 'agent' && last.text.trim() ? last.text : null;
 }
 
 /** Its session at work on something you didn't write. */

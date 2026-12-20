@@ -17,7 +17,30 @@ describe('a bot’s conversation', () => {
       entry('turn', 7, { cause: 'Weekday sweep', failed: true }),
       entry('post', 8, { text: 'The keys are rotated.' }),
     ]);
-    expect(rows.map((r) => (r.kind === 'quiet' ? `quiet×${r.entries.length}` : `${r.kind}@${r.entry.at}`))).toEqual(['took-over@1', 'quiet×2', 'you@4', 'said@5', 'quiet×1', 'said@7', 'said@8']);
+    expect(rows.map((r) => (r.kind === 'quiet' || r.kind === 'updates' ? `${r.kind}×${r.entries.length}` : `${r.kind}@${r.entry.at}`))).toEqual(['took-over@1', 'quiet×2', 'you@4', 'said@5', 'quiet×1', 'said@7', 'said@8']);
+  });
+
+  it('shows what it said along a turn of yours where it said it: its answers to what you sent in full, its updates folded, its last words once', () => {
+    // As the log has them: what you sent as you sent it, the replies of an earlier turn and this
+    // one's answers once a look read them, and the turn's reply once it was over.
+    const s = 'codex:w:s';
+    const rows = botRows([
+      entry('you', 100, { text: 'Ship it?' }),
+      entry('you', 300, { text: 'Thoughts?' }),
+      entry('reply', 250, { text: 'Shipped.', heard: 100, from: 110, to: 250, session: s }),
+      entry('reply', 304, { text: 'Move after this task.', along: 'answer', session: s }),
+      entry('reply', 400, { text: 'Tests are running.', along: 'update', session: s }),
+      entry('reply', 450, { text: 'Migrations are done.', along: 'update', session: s }),
+      entry('you', 500, { text: 'ETA?' }),
+      entry('reply', 504, { text: 'Two minutes.', along: 'answer', session: s }),
+      // Said with a call after it, then the turn ended: its reply says it again.
+      entry('reply', 600, { text: 'You can switch now.', along: 'update', session: s }),
+      entry('reply', 610, { text: 'You can switch now.', heard: 500, from: 260, to: 610, session: s }),
+    ]);
+    const shown = rows.map((r) => (r.kind === 'updates' ? `updates:${r.entries.map((e) => e.text).join('|')}` : r.kind === 'quiet' ? 'quiet' : `${r.kind}:${r.entry.text}`));
+    expect(shown).toEqual(['you:Ship it?', 'said:Shipped.', 'you:Thoughts?', 'said:Move after this task.', 'updates:Tests are running.|Migrations are done.', 'you:ETA?', 'said:Two minutes.', 'said:You can switch now.']);
+    // What they answer is still to be answered till the turn's over: its reply heard it.
+    expect(unanswered([entry('you', 300, { text: 'Thoughts?' }), entry('reply', 304, { text: 'Move after this task.', along: 'answer' })]).map((e) => e.at)).toEqual([300]);
   });
 
   it('shows a command you ran for its session as the command and what it printed, and what you wrote as you wrote it', () => {
