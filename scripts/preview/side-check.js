@@ -35,6 +35,11 @@
   // starts on a busy Mac.
   var slowNext = false;
   var release = null;
+  // The session's side conversations as the latest board handed to the window lists them. A
+  // click on one's line in the header goes by its glance there (open or not), which nothing on
+  // the page shows: closing one that's still answering changes nothing the header draws.
+  var glances = [];
+  var glance = function (question) { return glances.filter(function (g) { return g.question === question; })[0]; };
   var real = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = function (cmd) {
     if (cmd === 'side_ask' && failNext) {
@@ -51,6 +56,7 @@
     if (cmd !== 'get_board') return got;
     return got.then(function (b) {
       b.lanes.forEach(function (l) { l.sessions.forEach(function (s) { if (s.key === key) Object.assign(s, calm); }); });
+      glances = (b.sides || {})[key] || [];
       return b;
     });
   };
@@ -208,7 +214,10 @@
       headButton('Close').click();
       await until(function () { return turns().length === 1; }, 5000);
       check('and Close goes back to the open one', turns()[0].indexOf('once more?') === 0 && calls('side_close').length === 1);
-      await until(function () { return more() && more().title.indexOf('why a queue?') >= 0; }, 5000);
+      // The header's Show 1 finished already named 'why a queue?' before this one was asked: the
+      // open one's line comes with the board the engine pushes after, which a busy Mac is slow
+      // to read, so wait for that line as well.
+      await until(function () { return more() && more().title.indexOf('why a queue?') >= 0 && !!sideLine('once more?'); }, 5000);
       check('the header names the open one first, answering', sideLines()[0].textContent.indexOf('once more?') >= 0 && !!sideLines()[0].querySelector('.ca-glyph--working'), sideLines()[0].innerHTML.slice(0, 200));
       more().click();
       await until(function () { return sideLines().length === 2; }, 5000);
@@ -238,6 +247,11 @@
       check('put away, the box has the session’s draft', box().value === '', box().value);
       type(box(), 'for the session');
       await wait(50);
+      // 'once more?' was closed answering: until the board that says so comes, which a busy Mac
+      // is slow to read, its line shows the open one, and there's none now. Once it has come,
+      // the window draws it before a timer set after it runs.
+      await until(function () { var g = glance('once more?'); return g && !g.open; }, 5000);
+      await wait(0);
       sideLines()[0].click();
       await until(aside, 5000);
       check('shown again, it has what was written for the side', box().value === 'where does it run?', box().value);
