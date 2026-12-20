@@ -44,8 +44,14 @@
 # worktree has built again by then, or loses only the head start on its next build of that
 # crate), and the last one goes as anything else does, once it's that many days old.
 #
-# What a crate's build script made is in build/<crate>-<hash>, Ghostty's terminal library among it
-# at 300 to 440 MB a copy, and each version of a crate or of its features leaves another. Cargo only
+# Cargo 1.100 keeps what each step of a build made in a folder of its own, build/<package>/<hash>:
+# a library or a binary is in its out/, where Cargo before it had them all in deps/, and the folder
+# goes whole once nothing has used any of them, by the same ages. A folder both have built in has
+# both, and what the older one left goes as it did.
+#
+# What a crate's build script made is in build/<crate>-<hash>, or in the out/ of its run's folder,
+# which has a run/ too. Ghostty's terminal library is among it at 300 to 440 MB a copy, and each
+# version of a crate or of its features leaves another. Cargo only
 # plainly reads them, so nothing says which are in use, and one that goes while it is has the script
 # run again and every crate over it compiled again. So they go a week after their script last ran
 # (later when asked for more days), and no sooner however far over the folder is.
@@ -59,7 +65,7 @@ if [ "${1:-}" = --if-over ]; then
   exec >>"$target/prune.log" 2>&1
 fi
 exec python3 -I - "$target" "${1:-2}" <<'EOF'
-import fcntl, os, shutil, sys, time
+import fcntl, os, re, shutil, sys, time
 
 target, asked = sys.argv[1:3]
 GB = 2**30
@@ -128,8 +134,8 @@ def size(path):
 
 
 def incremental_found(incremental, now, days):
-    """(folder, the time it must be older than to go) for each of a profile's incremental folders
-    that goes: the one of each crate built in last once it's unread for days, the rest after an hour.
+    """(path, what says it still goes) for each of a profile's incremental folders that does: the one
+    of each crate built in last once it's unread for days, the rest after an hour.
     Rustc writes a new session folder into it on each build, so its own time is its last build's."""
     unread = now - days * 86400
     # Gone once unwritten this long, when another of its crate's was built in after it.
@@ -149,7 +155,7 @@ def incremental_found(incremental, now, days):
         for i, (mtime, path) in enumerate(folders):
             before = unread if i == 0 else superseded
             if mtime < before:
-                found.append((path, before))
+                found.append((path, lambda path, before=before: last_written(path) < before))
     return found
 
 
@@ -159,16 +165,59 @@ def last_written(path):
         return max([os.lstat(path).st_mtime, *(e.stat(follow_symlinks=False).st_mtime for e in it)])
 
 
+def steps(package):
+    """The folders of the steps that built a package, build/<package>/<hash> (Cargo 1.100): none in a
+    build script's build/<crate>-<hash> from before it."""
+    with os.scandir(package) as it:
+        return [e.path for e in it if re.fullmatch(r"[0-9a-f]{16}(\.gone)*", e.name) and e.is_dir(follow_symlinks=False)]
+
+
+def step_goes(step, now, days):
+    """Whether a step's folder goes whole: a build script's run a week after it last ran, and any
+    other once each library and binary it made is stale()."""
+    run = os.path.join(step, "run")
+    if os.path.isdir(run):
+        return max(last_written(step), last_written(run)) < now - max(days, 7) * 86400
+    with os.scandir(os.path.join(step, "out")) as it:
+        made = [(e.path, e.stat(follow_symlinks=False)) for e in it if not e.name.endswith(".rcgu.o")]
+    return all(stale(path, st, now, days) for path, st in made) if made else last_written(step) < now - days * 86400
+
+
 def built_found(build, now, days):
-    """(folder, the time it must be older than to go) for each build script's folder that goes.
-    The script's program, what it printed and when it ran are directly in it."""
+    """(path, what says it still goes) for each thing in a profile's build folder that does: what a
+    build script made, from before Cargo 1.100, whose program, output and time of its last run are
+    directly in its folder; and since, a step's folder, or the object files in it."""
     before = now - max(days, 7) * 86400
     found = []
     with os.scandir(build) as it:
+        packages = [e.path for e in it if e.is_dir(follow_symlinks=False)]
+    for package in packages:
+        try:
+            made = steps(package)
+            # One left empty goes as an old script's does.
+            if not made and last_written(package) < before:
+                found.append((package, lambda path: last_written(path) < before))
+        except OSError:
+            continue
+        for step in made:
+            try:
+                if step_goes(step, now, days):
+                    found.append((step, lambda path: step_goes(path, now, days)))
+                elif not os.path.isdir(os.path.join(step, "run")):
+                    found += files_found(os.path.join(step, "out"), now, days, only=".rcgu.o")
+            except OSError:
+                pass
+    return found
+
+
+def files_found(folder, now, days, only=""):
+    """(path, what says it still goes) for each file in a folder that's stale()."""
+    found = []
+    with os.scandir(folder) as it:
         for e in it:
             try:
-                if e.is_dir(follow_symlinks=False) and last_written(e.path) < before:
-                    found.append((e.path, before))
+                if e.name.endswith(only) and e.is_file(follow_symlinks=False) and stale(e.path, e.stat(follow_symlinks=False), now, days):
+                    found.append((e.path, lambda path: stale(path, os.lstat(path), now, days)))
             except OSError:
                 pass
     return found
@@ -181,8 +230,8 @@ def is_own(folder):
 
 
 def profiles():
-    """Each profile's folder, which has deps and cargo's lock: debug and release at the top, and a
-    target's release a level down."""
+    """Each profile's folder, which has cargo's lock and what it built, in build and, from before
+    Cargo 1.100, deps: debug and release at the top, and a target's release a level down."""
     found, level = [], [target]
     for _ in range(2):
         below = []
@@ -195,7 +244,8 @@ def profiles():
                 p = os.path.join(d, n)
                 if not is_own(p):
                     continue
-                if is_own(os.path.join(p, "deps")) and os.path.exists(os.path.join(p, ".cargo-lock")):
+                built = any(is_own(os.path.join(p, name)) for name in ("deps", "build"))
+                if built and os.path.exists(os.path.join(p, ".cargo-lock")):
                     found.append(p)
                 else:
                     below.append(p)
@@ -214,38 +264,29 @@ def remove_folder(path):
 def prune_profile(profile, days):
     """Deletes what no build has used for that many days from one profile's folder; the bytes."""
     now = time.time()
-    # Found without the lock, which is taken only to check each again and delete it: a file by
-    # stale(), a folder by the time it was found to need to be older than.
+    # Found without the lock, which is taken only to check each again and delete it.
     found = []
-    with os.scandir(os.path.join(profile, "deps")) as it:
-        for e in it:
-            try:
-                if e.is_file(follow_symlinks=False) and stale(e.path, e.stat(follow_symlinks=False), now, days):
-                    found.append((e.path, None))
-            except OSError:
-                pass
-    for name, folders_found in (("incremental", incremental_found), ("build", built_found)):
+    for name, finds in (("deps", files_found), ("incremental", incremental_found), ("build", built_found)):
         folder = os.path.join(profile, name)
         if is_own(folder):
-            found += folders_found(folder, now, days)
+            found += finds(folder, now, days)
     freed = 0
     lock = os.open(os.path.join(profile, ".cargo-lock"), os.O_RDWR)
     try:
         for i in range(0, len(found), BATCH):
             fcntl.flock(lock, fcntl.LOCK_EX)
             try:
-                for path, before in found[i : i + BATCH]:
+                for path, goes in found[i : i + BATCH]:
                     try:
-                        if before is not None:
-                            if last_written(path) < before:
-                                bytes_in = size(path)
-                                remove_folder(path)
-                                freed += bytes_in
+                        if not goes(path):
                             continue
-                        st = os.lstat(path)
-                        if stale(path, st, now, days):
+                        if os.path.isdir(path):
+                            bytes_in = size(path)
+                            remove_folder(path)
+                        else:
+                            bytes_in = os.lstat(path).st_blocks * 512
                             os.unlink(path)
-                            freed += st.st_blocks * 512
+                        freed += bytes_in
                     except OSError:
                         pass
             finally:
