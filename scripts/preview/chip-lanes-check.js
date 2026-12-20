@@ -170,8 +170,11 @@
     if (away.length === 0) note(name + ': no chip wrapped away to focus');
     else check(name + ': focusing a chip that wrapped away scrolls nothing', scrolled.length === 0, scrolled.length + ' of ' + Math.min(away.length, 20) + ' rows');
     if (name === 'Sessions') check('with no account chip, and its account on its status', rows.every(function (r) { return !account(r) && /·/.test(r.querySelector('.ca-seg-glyph').title); }));
-    // Rows hit where they're drawn: the board is a stacking context, so WebKit draws its
-    // positioned rows in its scroller's layer, not each in a layer of its own (App.css).
+  };
+  // Rows hit where they're drawn: the board is a stacking context, so WebKit draws its
+  // positioned rows in its scroller's layer, not each in a layer of its own (App.css). Asked
+  // with the View menu put away, which rightly takes a point over the rows it covers.
+  var pointsFind = function (name, rows) {
     var board = document.querySelector('.ca-board');
     check('the board is a stacking context of its own', board && getComputedStyle(board).isolation === 'isolate');
     var hits = 0;
@@ -226,10 +229,16 @@
       .then(function () {
         oneLine(name, list());
         report('one line');
-        return rightClicks();
+        q('.ca-viewmenu-btn').click();
+        return until(function () { return !q('.ca-viewmenu-pop'); }, 3000, 'View put away');
       })
       .then(function () {
-        rowsButton('Two lines').click();
+        pointsFind(name, list());
+        return rightClicks();
+      })
+      .then(function () { return until(function () { return rowsButton('Two lines'); }, 3000, 'Rows behind View'); })
+      .then(function (twoLinesButton) {
+        twoLinesButton.click();
         return until(function () { return list().length > 0 && list().every(function (r) { return r.classList.contains('is-nested') || !r.classList.contains('is-slim'); }); }, 3000, 'two lines');
       })
       .then(function () { return wait(200); })
