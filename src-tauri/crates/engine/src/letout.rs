@@ -23,7 +23,8 @@
 //! session does meanwhile, but not once the session it's for is archived, as a helper is when its
 //! parent marks it done: Codealong sends an archived session nothing (send.rs `waking`), so Send
 //! could only fail. It goes as the next board comes (`on_board`), or as you send it, and its
-//! sender is told.
+//! sender is told. One that moved to another account, archived where it was, isn't gone: Send
+//! goes to its copy, as Codealong's word does (send.rs `resolve_moved_target`).
 //!
 //! Either way the session that asked waits on you once the turn it asked in has ended (`overlay`),
 //! with a card naming the session across the boundary and the group (`Pending::read`,
@@ -351,10 +352,11 @@ pub fn pending_for(board: &Board, key: &str) -> Option<api::Pending> {
     st.first_for(key, s, now_ms()).map(Ask::pending)
 }
 
-/// Whether the session `key` was archived: on `board` still, or put away with the rest
-/// (archived.rs).
-fn archived_in(board: &Board, archived: &crate::archived::ArchivedIndex, key: &str) -> bool {
-    archived.contains(key) || board.session(key).is_some_and(|(_, s)| s.archived)
+/// Whether the session `key` is gone for a message: archived, on `board` still or put away with
+/// the rest (archived.rs), and not moved to a copy on the board, which a move archives the session
+/// it was made from for, and which Codealong's word goes on to (send.rs `resolve_moved_target`).
+fn gone(board: &Board, archived: &crate::archived::ArchivedIndex, origins: &crate::origins::Store, key: &str) -> bool {
+    (archived.contains(key) || board.session(key).is_some_and(|(_, s)| s.archived)) && origins.moved_to(key, |k| board.session(k).is_some()).is_none()
 }
 
 /// Drops, as each board comes (serve.rs `LetOutAutomation`), the messages held for a session since
@@ -369,8 +371,8 @@ pub fn on_board(engine: &Handle, board: &Board) {
         if !st.asks.iter().any(|a| a.text.is_some()) {
             return;
         }
-        let archived = engine.archived();
-        let unsent = st.unsendable(|k| archived_in(board, &archived, k));
+        let (archived, origins) = (engine.archived(), crate::origins::current());
+        let unsent = st.unsendable(|k| gone(board, &archived, &origins, k));
         if unsent.is_empty() {
             return;
         }
@@ -475,7 +477,7 @@ fn answer_with(engine: &Handle, c: &Call, key: &str, id: &str, answer: api::Answ
 fn relay(engine: &Handle, says: &impl Says, key: &str, a: &Ask, text: &str) -> Result<Value, String> {
     let (q, to, group) = (quoted(&a.title), a.key.as_str(), a.group.as_str());
     let (board, archived) = engine.snapshot();
-    if archived_in(&board, &archived, to) {
+    if gone(&board, &archived, &crate::origins::current(), to) {
         says.tell(engine, key, a.unsent());
         return Err(format!("{q} was archived, so the message wasn't sent, and it isn't held any more."));
     }
@@ -632,6 +634,21 @@ mod tests {
         let told = unsent[0].unsent();
         assert!(told.starts_with("Your message to “Multi-file skills” (agy:antigravity:r1) wasn't sent: it was archived") && told.ends_with("boundary group authorized."), "{told}");
         assert!(st.unsendable(|_| false).is_empty());
+    }
+
+    /// A session moved to another account is archived where it was, and Codealong's word goes on
+    /// to its copy (send.rs `resolve_moved_target`), so a message held for it isn't gone.
+    #[test]
+    fn a_message_for_a_session_that_moved_follows_it() {
+        const COPY: &str = "agy:antigravity2:c1";
+        let mut board = Board { lanes: vec![lane("/tmp/repo", vec![Session { archived: true, ..session(READER) }, session(COPY)])], ..Default::default() };
+        let archived = crate::archived::ArchivedIndex::extract(&mut board);
+        let mut origins = crate::origins::Store::default();
+        assert!(gone(&board, &archived, &origins, READER), "archived, and moved nowhere");
+        assert!(!gone(&board, &archived, &origins, COPY));
+        assert!(!gone(&board, &archived, &origins, "agy:antigravity:r2"), "nor one the board doesn't list yet");
+        origins.record_move(READER, COPY, 10, Some(9));
+        assert!(!gone(&board, &archived, &origins, READER), "its copy has it");
     }
 
     #[test]
