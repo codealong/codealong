@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TeamActivity, TeamMessage, TeamTopic, TeamView } from './types';
-import { audience, planningPeople, canPost, computers, contact, draftFrom, inboxRows, messagesFor, mine, online, people, person, sessionOf, topicKey, teamPresence, threadsOf, unreadFor, workOf } from './team';
+import { audience, planningPeople, canPost, computers, contact, draftFrom, inboxRows, messagesFor, mine, online, people, person, sessionOf, sideChats, teamRowLit, topicKey, teamPresence, threadsOf, unreadFor, workOf } from './team';
 
 function checkout(member: string, repo = 'example/web'): TeamActivity {
   return {
@@ -77,6 +77,20 @@ function view(): TeamView {
 }
 
 describe('one team in a project', () => {
+  it('lists its channels, then a direct message with everyone else', () => {
+    const v = view();
+    expect(sideChats(v).channels.map((c) => c.topic)).toEqual([{kind: 'channel', name: 'general'}]);
+    expect(sideChats(v).direct.map((c) => c.topic)).toEqual([{kind: 'direct', to: 'b'}, {kind: 'direct', to: 'c'}]);
+  });
+  it('lights one sidebar row at a time: one under Team while it lists what shows, else the Team row', () => {
+    const v = view();
+    expect(teamRowLit(undefined)).toBe(true);
+    expect(teamRowLit({view: v, place: {to: {kind: 'channel', name: 'general'}}})).toBe(true);
+    expect(teamRowLit({view: v, place: {to: {kind: 'direct', to: 'c'}}})).toBe(true);
+    expect(teamRowLit({view: v, place: {to: {kind: 'channel', name: 'gone'}}})).toBe(false);
+    expect(teamRowLit({view: v, place: {to: {kind: 'pull', repo: 'example/web', number: 9}}})).toBe(false);
+    expect(teamRowLit({view: v, place: {to: topic}})).toBe(false);
+  });
   it('folds each conversation after filtering and keeps unread threads reachable', () => {
     const v = view();
     const root = message('b', 'root', topic);
