@@ -60,9 +60,10 @@ fn picks(extra: &[impl AsRef<str>], options: &[&str]) -> bool {
 }
 
 /// Whether chrome-devtools-mcp, with arguments `extra`, connects to the Chrome that's open, which
-/// asks you to allow it each time.
+/// asks you to allow it each time. Told not to (`--autoConnect=false`), it starts one of its own.
 pub fn asks_to_connect(extra: &[impl AsRef<str>]) -> bool {
-    picks(extra, &AUTO_CONNECT) || !picks(extra, &PICKS_A_BROWSER)
+    let told_not_to = extra.iter().any(|a| AUTO_CONNECT.iter().any(|p| a.as_ref().strip_prefix(p) == Some("=false")));
+    !told_not_to && (picks(extra, &AUTO_CONNECT) || !picks(extra, &PICKS_A_BROWSER))
 }
 
 /// Pages kept for a session, and calls waiting on their results.
@@ -428,7 +429,7 @@ mod tests {
         for extra in [&[][..], &["--slim"], &["--autoConnect"], &["--auto-connect", "--userDataDir=/Users/me/chrome"]] {
             assert!(asks_to_connect(extra), "{extra:?}");
         }
-        for extra in [&["--isolated"][..], &["--browserUrl=http://127.0.0.1:9333"], &["-w", "ws://127.0.0.1:9333/x"]] {
+        for extra in [&["--isolated"][..], &["--browserUrl=http://127.0.0.1:9333"], &["-w", "ws://127.0.0.1:9333/x"], &["--autoConnect=false"], &["--auto-connect=false"]] {
             assert!(!asks_to_connect(extra), "{extra:?}");
         }
     }

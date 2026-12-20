@@ -5797,9 +5797,9 @@ When it can't start (no Node.js), the call says why, and the next call tries aga
 Once started, it's stopped again when the session has made no browser call for 15 minutes, and
 `codealong browser mcp` answers for it as before; the next call starts another. It's never stopped
 with a call unanswered, however long that takes, nor where it watches its config file or has no tool
-that lists the pages (`-- --slim`). One connected to the Chrome you have open is kept while the
-screen is locked, where Chrome's question for the next one couldn't be answered, so a session that
-drives Chrome overnight goes on with the connection it had. A restart
+that lists the pages (`-- --slim`). On macOS and Windows, one connected to the Chrome you have open
+is kept while the screen is locked, where Chrome's question for the next one couldn't be answered,
+so a session that drives Chrome overnight goes on with the connection it had. A restart
 loses what the old one held: the ids it gave the session's pages and their elements, the console
 messages and network requests it had collected, and a trace or recording under way. Pages in your
 own Chrome stay open; a browser it started itself (`-- --isolated`) closes with it, with its pages
