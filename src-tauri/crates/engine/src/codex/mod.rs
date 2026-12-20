@@ -43,7 +43,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::config::AccountCfg;
-use crate::harness::{Applied, AsksAside as _, Base as _, DatabaseMarks, Look, NewLines};
+use crate::harness::{Applied, Base as _, DatabaseMarks, Look, NewLines};
 use crate::model::{Harness, QueuedMessage, Session, Usage};
 use crate::util::{mtime_ms, parse_rfc3339_ms, read_first_line};
 
@@ -93,18 +93,8 @@ impl crate::harness::Adapter for Codex {
         &SPEC
     }
 
-    fn matches_author_line(&self, lower: &str, email_domains: bool) -> bool {
-        lower.contains("codex") || (email_domains && lower.contains("@openai.com"))
-    }
-
     fn acp(&self) -> Option<&dyn crate::harness::Acp> {
         Some(self)
-    }
-
-    /// In Codealong by default; the Codex app also runs the account in `~/.codex`.
-    fn places(&self, account: &crate::config::AccountCfg, home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
-        use crate::start::Place;
-        Ok(if crate::util::expand_in(&account.home, home) == home.join(".codex") { vec![Place::Codealong, Place::CodexApp, Place::Terminal, Place::Background] } else { vec![Place::Codealong, Place::Terminal, Place::Background] })
     }
 
     /// Its rollout, by the id in the file name, archived or not.
@@ -120,148 +110,12 @@ impl crate::harness::Adapter for Codex {
         }
         out
     }
-
-    /// Its terminal UI runs a prompt led by `!` as a shell command of yours, typed or pasted
-    /// (0.162.1, in tmux, 2026-11-03): "You ran …" with what it printed, recorded as a turn with
-    /// no reply (`conversation::user_shell`). The app has no such way in from outside.
-    fn typed_shell_commands(&self) -> bool {
-        true
-    }
-
-    /// A thread in a terminal is typed into; any other goes through the app.
-    fn routes(&self, _account: &crate::config::AccountCfg, s: &crate::model::Session) -> Vec<crate::send::Route> {
-        // A thread open in a terminal gets it typed there; one made in the CLI and closed
-        // resumes in a new terminal; the app's own go to the app.
-        match (s.surface, s.pid) {
-            (crate::model::Surface::Cli, Some(pid)) => vec![crate::send::Route::Type { pid }],
-            (crate::model::Surface::Cli, None) => vec![crate::send::Route::Resume],
-            _ => vec![ipc::InApp.into()],
-        }
-    }
     fn pictures(&self) -> Option<&dyn crate::harness::Pictures> {
         Some(self)
     }
 
-    /// Its terminal UI sends what's typed into the running turn on Return, and queues it for
-    /// after the turn only on Tab ("Press {key:composer.queue} to queue a message when a task is
-    /// running; otherwise it sends immediately", 0.157.1), so a prompt typed there goes in now
-    /// whichever terminal it's in. The app's own threads take a steer through the window that
-    /// runs them (`ipc::codex_steer_turn`).
-    fn steers(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> bool {
-        match (s.surface, s.pid) {
-            (crate::model::Surface::Cli, Some(pid)) => crate::launch::terminal_kind(pid).is_some(),
-            (crate::model::Surface::Cli, None) => false,
-            _ => ctx.account.home_path().join("ipc/ipc.sock").exists(),
-        }
-    }
-
-    /// The approval Codex's hook handed over that the thread's turn waits on (asks.rs), which its
-    /// terminal UI asks with `y` for Yes and Escape for No (`answer`); where the hook didn't
-    /// give an answerable prompt (Approve for me escalations, multiple asks in one turn, MCP or
-    /// permissions prompts, custom keymaps, or a session started without the hook), falls back to
-    /// reading the active approval overlay off the terminal screen (`screen.rs`). The app asks in
-    /// its own window, which Codealong can't answer in.
-    fn pending(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<crate::harness::Pending> {
-        let from_hook = self.waiting_note(ctx, s).map(|(note, answerable, cwd)| {
-            let cannot = match (s.surface, s.pid) {
-                _ if !answerable => Some("Codex has asked more than once in this turn, and its terminal shows one at a time: answer it there.".to_string()),
-                _ if s.pid.is_some_and(|pid| keys_of_its_own(&ctx.account.home_path(), &cwd, pid)) => Some("Codex's keys may be set up its own way (tui.keymap), so Codealong doesn't press them: answer it in its terminal.".to_string()),
-                (crate::model::Surface::Cli, Some(pid)) if note.keyed() && crate::launch::terminal_kind(pid).is_some_and(|t| t.presses_keys()) => None,
-                (crate::model::Surface::Cli, Some(_)) if note.keyed() => Some(format!("Codex asks in its terminal, which Codealong can't press keys in ({}); answer it there.", crate::launch::presses_keys_in())),
-                (crate::model::Surface::Cli, _) => Some("Codex asks this in its terminal; answer it there.".to_string()),
-                _ => Some("Codex asks in its own window; answer it there.".to_string()),
-            };
-            crate::harness::Pending { id: note.id(), label: note.label(), input: Some(note.whole()), cannot, ..Default::default() }
-        });
-        if from_hook.as_ref().is_some_and(|p| p.cannot.is_none()) {
-            return from_hook;
-        }
-        let turn_open = record(self, ctx, s).ok().and_then(|p| parse_rollout(&p, 0, None)).is_some_and(|(th, _)| th.turn_open);
-        if turn_open {
-            if let Some(p) = screen::pending(s) {
-                return Some(p);
-            }
-        }
-        from_hook.or_else(|| self.asked_aside(ctx, s))
-    }
-
     fn asks_aside(&self) -> Option<&dyn crate::harness::AsksAside> {
         Some(self)
-    }
-
-    /// Its terminal UI's approval prompt, with a key (0.162.1, in tmux, 2026-10-24): `y` is
-    /// "Yes, proceed", and Escape "No, and tell Codex what to do differently", which stops the
-    /// turn. Its other choices (for this command from now on, for the session) aren't offered
-    /// for every request, so they're left to its terminal. Pressed only while the note is still
-    /// the one its turn waits on, as read again after the checks that take time. Screen-read
-    /// prompts (`screen:`) are answered with arrows and Return (`screen::answer`).
-    fn answer(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str, answer: crate::harness::Answer) -> anyhow::Result<String> {
-        if id.starts_with(screen::SCREEN_ID) {
-            return screen::answer(s, id, answer);
-        }
-        use crate::harness::Answer;
-        let (note, answerable, cwd) = self.waiting_note(ctx, s).filter(|(n, ..)| n.id() == id).ok_or_else(|| anyhow::anyhow!("Codex isn't asking that any more."))?;
-        if !answerable {
-            anyhow::bail!("Answer it in Codex's terminal: it has asked more than once in this turn, and Codealong can't tell which a key would answer there.");
-        }
-        let key = match answer {
-            Answer::Allow => crate::launch::Key::Keys("y"),
-            Answer::Deny => crate::launch::Key::Escape,
-            Answer::Always => anyhow::bail!("Codex's prompt is answered here with Allow or Deny only; its other choices are in its terminal."),
-        };
-        let pid = s.pid.filter(|_| s.surface == crate::model::Surface::Cli && note.keyed()).ok_or_else(|| anyhow::anyhow!("Answer it where Codex asks it: Codealong can't from here."))?;
-        if keys_of_its_own(&ctx.account.home_path(), &cwd, pid) || crate::procs::command_line(pid).is_none_or(|c| c.contains("keymap")) {
-            anyhow::bail!("Answer it in Codex's terminal: its keys may be set up its own way (tui.keymap).");
-        }
-        // Codex shows its prompt only once every hook it runs for it has finished.
-        if appserver::other_prompt_hooks(&ctx.account.home_path(), &cwd, hook::MARK).unwrap_or(true) {
-            anyhow::bail!("Answer it in Codex's terminal: another hook runs as Codex asks, and its prompt may not be up yet.");
-        }
-        let Some(host) = crate::launch::terminal_host(pid, Path::new(&s.cwd))? else {
-            anyhow::bail!("Codex's terminal isn't one Codealong can press keys in ({}): answer it there.", crate::launch::presses_keys_in());
-        };
-        // What's above can take seconds, in which the terminal may have moved on: read again
-        // just before the key, which goes only for the one note still up.
-        let still = self.waiting_note(ctx, s).filter(|(n, answerable, _)| n.id() == id && *answerable);
-        let Some((note, ..)) = still else {
-            anyhow::bail!("Codex has moved on since: look at what it asks now.");
-        };
-        // Allowed in its terminal already: its command runs under it, and the key would land in
-        // the box, or answer another prompt. Not so for a command that's running already and
-        // asks to reach a host.
-        if note.network().is_none() && note.command().is_some_and(|c| runs_under(pid, c)) {
-            asks::done(&note);
-            anyhow::bail!("Codex isn't asking that any more: it was allowed in its terminal.");
-        }
-        crate::launch::press_key(&host, key)?;
-        asks::done(&note);
-        Ok(match answer {
-            Answer::Deny => format!("Denied {}; it stops and waits for you.", note.what()),
-            _ => format!("Allowed {}.", note.what()),
-        })
-    }
-
-    /// Only the app keeps a queue a thread's session lists (queue.rs); its Steer, through the
-    /// window that runs the thread (`ipc::steer_queued`).
-    fn steer_queued(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str) -> anyhow::Result<String> {
-        if s.surface == crate::model::Surface::Cli {
-            anyhow::bail!("Codex's terminal holds nothing Codealong can send sooner.");
-        }
-        ipc::steer_queued(&ctx.account.home_path(), s, id)
-    }
-
-    /// Only the app keeps a queue a thread's session lists (queue.rs); its trash, through an
-    /// app-server of Codealong's own, as Send now's delete goes (`appserver::Queue::take_out`).
-    /// The app's windows list the queue again as it changes.
-    fn remove_queued(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str) -> anyhow::Result<crate::harness::Unqueued> {
-        if s.surface == crate::model::Surface::Cli {
-            anyhow::bail!("Codex's terminal holds nothing Codealong can take back.");
-        }
-        let title = crate::send::quoted(&s.title);
-        if !appserver::Queue::open(&ctx.account.home_path())?.take_out(&s.id, id)? {
-            anyhow::bail!("Codex doesn't hold that message for {title} any more: it went, or was taken out.");
-        }
-        Ok(crate::harness::Unqueued { message: format!("Took it out of what Codex holds for {title}: it won't be sent."), requeued: Vec::new() })
     }
 
     fn app(&self) -> &'static str {
@@ -306,115 +160,9 @@ impl crate::harness::Adapter for Codex {
 
     // ---- Starting a thread ----
 
-    /// Trusts the folder for the account (`trust::trust_folder`): in a folder it has no answer
-    /// for, its terminal UI asks first whether to trust it, and a repo it hasn't been run in, or
-    /// any of Codealong's chats (each a folder of its own, in no repo), would stop there. You
-    /// chose the folder, as answering would. A start goes ahead without it, and Codex asks.
-    fn before_start(&self, account: &AccountCfg, folder: &Path) {
-        if let Err(e) = trust::trust_folder(&account.home_path().join("config.toml"), folder, &crate::util::home()) {
-            eprintln!("Couldn't trust {} for {}: {e:#}", crate::util::tilde(folder), account.name);
-        }
-    }
-
-    /// Codex picks its own thread id. Its images go with `-i`, which takes several, so `--`
-    /// ends them before the prompt; other files are paths it can read.
-    fn start_in_terminal(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> crate::harness::Typed {
-        use crate::attachments::{self, Style};
-        let (prompt, images) = attachments::take_images_in(ask.prompt, ask.images_dir, ask.files_dir, Style::Path);
-        let prompt = prompt.trim();
-        let mut input = format!("{}{}", terminal_ui(account), tuned(ask));
-        let mut env = Vec::new();
-        for img in &images {
-            input.push_str(&format!(" -i {}", crate::util::sh_quote(&img.to_string_lossy())));
-        }
-        if !prompt.is_empty() {
-            input.push_str(&format!(" -- \"${}\"", crate::start::PROMPT_VAR));
-            env.push((crate::start::PROMPT_VAR.to_string(), prompt.to_string()));
-        }
-        input.push('\n');
-        crate::harness::Typed { input, env, key: None }
-    }
-
-    /// `codex://threads/new` opens the app's new-thread page with the folder and prompt filled
-    /// in; a folder the app has no project for becomes one.
-    fn app_link(&self, folder: &Path, ask: &crate::harness::StartAsk) -> Option<String> {
-        let prompt = crate::attachments::expand_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Path);
-        Some(crate::start::with_param(format!("codex://threads/new?path={}", urlencoding::encode(&folder.to_string_lossy())), "prompt", prompt.trim()))
-    }
-
-    /// The app's new-thread link only fills a prompt in, so on a prompt Codealong makes the
-    /// thread itself, on the model asked for, and the app, once it has the thread open, runs the
-    /// first turn as if you'd sent it there, at the effort asked for. When that fails the link
-    /// still fills the prompt in: in the thread just made if there is one (`first_turn`, not
-    /// when the turn may have started), else on the new-thread page, where the app's own model is
-    /// picked, as it is for a start with no prompt.
-    fn start_in_app(&self, account: &AccountCfg, lane: &str, folder: &Path, ask: &crate::harness::StartAsk, link: &str) -> anyhow::Result<crate::start::Started> {
-        use crate::start::Started;
-        // What the app picks for itself, said where something else was asked for: the new-thread
-        // page's link carries neither.
-        let unasked = || {
-            let what = match (ask.model.map(|m| crate::start::model_label(self, account, m)), ask.effort) {
-                (Some(m), Some("persistent")) => format!("{m} in persistent mode"),
-                (Some(m), Some(e)) => format!("{m} at {e} effort"),
-                (Some(m), None) => m,
-                (None, Some("persistent")) => "persistent mode".to_string(),
-                (None, Some(e)) => format!("{e} effort"),
-                (None, None) => return String::new(),
-            };
-            format!(" Pick {what} there: the app chooses for a thread it starts.")
-        };
-        if ask.prompt.trim().is_empty() {
-            crate::launch::open_codex(link)?;
-            return Ok(Started { key: None, message: Some(format!("A new Codex thread is open in {lane}.{}", unasked())) });
-        }
-        let home = account.home_path();
-        let text = crate::attachments::expand(ask.prompt.trim(), crate::attachments::Style::Path);
-        let thread = match appserver::new_thread(&home, folder, ask.model) {
-            Ok(t) => t,
-            Err(_) => {
-                crate::launch::open_codex(link)?;
-                return Ok(Started { key: None, message: waiting(&unasked()) });
-            }
-        };
-        // The model the thread was made on (the one asked for, else the account's), which its
-        // first turn names, or the window sends an empty one.
-        let model = thread.model.as_deref().map(|m| (m, ask.effort.or(thread.effort.as_deref())));
-        let went = codex_start_turn(&home, &thread.id, &text, model);
-        first_turn(went, &Session::key_for(Harness::Codex, &account.name, &thread.id), &thread.id, &text, ask.effort)
-    }
-
-    /// Codealong makes the thread a start in the app runs (`start_in_app`), on the model asked
-    /// for, and starts its first turn at the effort asked for.
-    fn app_takes_model(&self) -> bool {
-        true
-    }
-
-    fn app_projects(&self, account: &AccountCfg) -> Vec<String> {
-        app_project_roots(&account.home_path())
-    }
-
     /// A thread the app starts outside a project runs in a folder it makes for it.
     fn chats(&self) -> Option<(PathBuf, &'static str)> {
         Some((chats_dir(), "Codex chats"))
-    }
-
-    /// A call's output is a line of its own, with the call's id.
-    fn output_marks(&self) -> &'static [&'static str] {
-        &["\"type\":\"function_call_output\"", "\"type\":\"custom_tool_call_output\""]
-    }
-
-    /// A command's `workdir` (in a call's arguments, which are JSON in a string), and the `cwd`
-    /// of a `CommandExecution` or of a turn.
-    fn folder_marks(&self) -> &'static [&'static str] {
-        &["\"workdir\":\"", "\\\"workdir\\\":\\\"", "\"cwd\":\"", "\\\"cwd\\\":\\\""]
-    }
-
-    fn pr_needles(&self) -> &'static [&'static str] {
-        &["gh pr create", "\"attach_artifact\""]
-    }
-
-    fn pr_made(&self, line: &str) -> Option<(String, i64)> {
-        rollout::pr_made(line)
     }
 
     fn reader(&self, _wake: crate::harness::Wake) -> Box<dyn crate::harness::Reader> {
@@ -428,18 +176,61 @@ impl crate::harness::Base for Codex {
     }
 }
 
-impl crate::harness::Approvals for Codex {
-    /// The `PermissionRequest` hook Codealong puts in a Codex account (hook.rs), which notes the
-    /// approval for the reader (`note_permission_request`).
-    fn hook_runner(&self, event: &str) -> Option<fn(&Value, &Path)> {
-        match event {
-            "codex-permission-request" => Some(|hook, _home| note_permission_request(hook)),
-            _ => None,
+impl crate::harness::Sending for Codex {
+    /// Its terminal UI runs a prompt led by `!` as a shell command of yours, typed or pasted
+    /// (0.162.1, in tmux, 2026-11-03): "You ran …" with what it printed, recorded as a turn with
+    /// no reply (`conversation::user_shell`). The app has no such way in from outside.
+    fn typed_shell_commands(&self) -> bool {
+        true
+    }
+
+    /// A thread in a terminal is typed into; any other goes through the app.
+    fn routes(&self, _account: &crate::config::AccountCfg, s: &crate::model::Session) -> Vec<crate::send::Route> {
+        // A thread open in a terminal gets it typed there; one made in the CLI and closed
+        // resumes in a new terminal; the app's own go to the app.
+        match (s.surface, s.pid) {
+            (crate::model::Surface::Cli, Some(pid)) => vec![crate::send::Route::Type { pid }],
+            (crate::model::Surface::Cli, None) => vec![crate::send::Route::Resume],
+            _ => vec![ipc::InApp.into()],
         }
     }
-}
 
-impl crate::harness::Sending for Codex {}
+    /// Its terminal UI sends what's typed into the running turn on Return, and queues it for
+    /// after the turn only on Tab ("Press {key:composer.queue} to queue a message when a task is
+    /// running; otherwise it sends immediately", 0.157.1), so a prompt typed there goes in now
+    /// whichever terminal it's in. The app's own threads take a steer through the window that
+    /// runs them (`ipc::codex_steer_turn`).
+    fn steers(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> bool {
+        match (s.surface, s.pid) {
+            (crate::model::Surface::Cli, Some(pid)) => crate::launch::terminal_kind(pid).is_some(),
+            (crate::model::Surface::Cli, None) => false,
+            _ => ctx.account.home_path().join("ipc/ipc.sock").exists(),
+        }
+    }
+
+    /// Only the app keeps a queue a thread's session lists (queue.rs); its Steer, through the
+    /// window that runs the thread (`ipc::steer_queued`).
+    fn steer_queued(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str) -> anyhow::Result<String> {
+        if s.surface == crate::model::Surface::Cli {
+            anyhow::bail!("Codex's terminal holds nothing Codealong can send sooner.");
+        }
+        ipc::steer_queued(&ctx.account.home_path(), s, id)
+    }
+
+    /// Only the app keeps a queue a thread's session lists (queue.rs); its trash, through an
+    /// app-server of Codealong's own, as Send now's delete goes (`appserver::Queue::take_out`).
+    /// The app's windows list the queue again as it changes.
+    fn remove_queued(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str) -> anyhow::Result<crate::harness::Unqueued> {
+        if s.surface == crate::model::Surface::Cli {
+            anyhow::bail!("Codex's terminal holds nothing Codealong can take back.");
+        }
+        let title = crate::send::quoted(&s.title);
+        if !appserver::Queue::open(&ctx.account.home_path())?.take_out(&s.id, id)? {
+            anyhow::bail!("Codex doesn't hold that message for {title} any more: it went, or was taken out.");
+        }
+        Ok(crate::harness::Unqueued { message: format!("Took it out of what Codex holds for {title}: it won't be sent."), requeued: Vec::new() })
+    }
+}
 
 impl crate::harness::Resuming for Codex {
     /// Where an account signed in with ChatGPT asks. One with an API key or a provider of its own
@@ -763,6 +554,99 @@ impl crate::harness::Archiving for Codex {
 
 
 impl crate::harness::Starting for Codex {
+    /// In Codealong by default; the Codex app also runs the account in `~/.codex`.
+    fn places(&self, account: &crate::config::AccountCfg, home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
+        use crate::start::Place;
+        Ok(if crate::util::expand_in(&account.home, home) == home.join(".codex") { vec![Place::Codealong, Place::CodexApp, Place::Terminal, Place::Background] } else { vec![Place::Codealong, Place::Terminal, Place::Background] })
+    }
+
+    /// Trusts the folder for the account (`trust::trust_folder`): in a folder it has no answer
+    /// for, its terminal UI asks first whether to trust it, and a repo it hasn't been run in, or
+    /// any of Codealong's chats (each a folder of its own, in no repo), would stop there. You
+    /// chose the folder, as answering would. A start goes ahead without it, and Codex asks.
+    fn before_start(&self, account: &AccountCfg, folder: &Path) {
+        if let Err(e) = trust::trust_folder(&account.home_path().join("config.toml"), folder, &crate::util::home()) {
+            eprintln!("Couldn't trust {} for {}: {e:#}", crate::util::tilde(folder), account.name);
+        }
+    }
+
+    /// Codex picks its own thread id. Its images go with `-i`, which takes several, so `--`
+    /// ends them before the prompt; other files are paths it can read.
+    fn start_in_terminal(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> crate::harness::Typed {
+        use crate::attachments::{self, Style};
+        let (prompt, images) = attachments::take_images_in(ask.prompt, ask.images_dir, ask.files_dir, Style::Path);
+        let prompt = prompt.trim();
+        let mut input = format!("{}{}", terminal_ui(account), tuned(ask));
+        let mut env = Vec::new();
+        for img in &images {
+            input.push_str(&format!(" -i {}", crate::util::sh_quote(&img.to_string_lossy())));
+        }
+        if !prompt.is_empty() {
+            input.push_str(&format!(" -- \"${}\"", crate::start::PROMPT_VAR));
+            env.push((crate::start::PROMPT_VAR.to_string(), prompt.to_string()));
+        }
+        input.push('\n');
+        crate::harness::Typed { input, env, key: None }
+    }
+
+    /// `codex://threads/new` opens the app's new-thread page with the folder and prompt filled
+    /// in; a folder the app has no project for becomes one.
+    fn app_link(&self, folder: &Path, ask: &crate::harness::StartAsk) -> Option<String> {
+        let prompt = crate::attachments::expand_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Path);
+        Some(crate::start::with_param(format!("codex://threads/new?path={}", urlencoding::encode(&folder.to_string_lossy())), "prompt", prompt.trim()))
+    }
+
+    /// The app's new-thread link only fills a prompt in, so on a prompt Codealong makes the
+    /// thread itself, on the model asked for, and the app, once it has the thread open, runs the
+    /// first turn as if you'd sent it there, at the effort asked for. When that fails the link
+    /// still fills the prompt in: in the thread just made if there is one (`first_turn`, not
+    /// when the turn may have started), else on the new-thread page, where the app's own model is
+    /// picked, as it is for a start with no prompt.
+    fn start_in_app(&self, account: &AccountCfg, lane: &str, folder: &Path, ask: &crate::harness::StartAsk, link: &str) -> anyhow::Result<crate::start::Started> {
+        use crate::start::Started;
+        // What the app picks for itself, said where something else was asked for: the new-thread
+        // page's link carries neither.
+        let unasked = || {
+            let what = match (ask.model.map(|m| crate::start::model_label(self, account, m)), ask.effort) {
+                (Some(m), Some("persistent")) => format!("{m} in persistent mode"),
+                (Some(m), Some(e)) => format!("{m} at {e} effort"),
+                (Some(m), None) => m,
+                (None, Some("persistent")) => "persistent mode".to_string(),
+                (None, Some(e)) => format!("{e} effort"),
+                (None, None) => return String::new(),
+            };
+            format!(" Pick {what} there: the app chooses for a thread it starts.")
+        };
+        if ask.prompt.trim().is_empty() {
+            crate::launch::open_codex(link)?;
+            return Ok(Started { key: None, message: Some(format!("A new Codex thread is open in {lane}.{}", unasked())) });
+        }
+        let home = account.home_path();
+        let text = crate::attachments::expand(ask.prompt.trim(), crate::attachments::Style::Path);
+        let thread = match appserver::new_thread(&home, folder, ask.model) {
+            Ok(t) => t,
+            Err(_) => {
+                crate::launch::open_codex(link)?;
+                return Ok(Started { key: None, message: waiting(&unasked()) });
+            }
+        };
+        // The model the thread was made on (the one asked for, else the account's), which its
+        // first turn names, or the window sends an empty one.
+        let model = thread.model.as_deref().map(|m| (m, ask.effort.or(thread.effort.as_deref())));
+        let went = codex_start_turn(&home, &thread.id, &text, model);
+        first_turn(went, &Session::key_for(Harness::Codex, &account.name, &thread.id), &thread.id, &text, ask.effort)
+    }
+
+    /// Codealong makes the thread a start in the app runs (`start_in_app`), on the model asked
+    /// for, and starts its first turn at the effort asked for.
+    fn app_takes_model(&self) -> bool {
+        true
+    }
+
+    fn app_projects(&self, account: &AccountCfg) -> Vec<String> {
+        app_project_roots(&account.home_path())
+    }
+
     fn place_bundle(&self, place: crate::start::Place) -> Option<&'static str> {
         (place == crate::start::Place::CodexApp).then_some(APP_BUNDLE_ID)
     }
@@ -913,7 +797,30 @@ impl crate::harness::Ledger for Codex {
     }
 }
 
-impl crate::harness::Links for Codex {}
+impl crate::harness::Links for Codex {
+    fn matches_author_line(&self, lower: &str, email_domains: bool) -> bool {
+        lower.contains("codex") || (email_domains && lower.contains("@openai.com"))
+    }
+
+    /// A call's output is a line of its own, with the call's id.
+    fn output_marks(&self) -> &'static [&'static str] {
+        &["\"type\":\"function_call_output\"", "\"type\":\"custom_tool_call_output\""]
+    }
+
+    /// A command's `workdir` (in a call's arguments, which are JSON in a string), and the `cwd`
+    /// of a `CommandExecution` or of a turn.
+    fn folder_marks(&self) -> &'static [&'static str] {
+        &["\"workdir\":\"", "\\\"workdir\\\":\\\"", "\"cwd\":\"", "\\\"cwd\\\":\\\""]
+    }
+
+    fn pr_needles(&self) -> &'static [&'static str] {
+        &["gh pr create", "\"attach_artifact\""]
+    }
+
+    fn pr_made(&self, line: &str) -> Option<(String, i64)> {
+        rollout::pr_made(line)
+    }
+}
 
 impl crate::harness::Chrome for Codex {
     fn chrome_status(&self, account: &crate::config::AccountCfg, home: &Path, env: &crate::chrome::Env) -> Option<crate::model::ChromeStatus> {
@@ -1513,7 +1420,7 @@ mod tests {
     #[test]
     fn its_terminal_ui_opens_without_the_update_offer_and_is_still_known() {
         let a = crate::config::AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: Some("codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        use crate::harness::{Adapter, Resuming};
+        use crate::harness::{Resuming, Starting};
         let ask = crate::harness::StartAsk { prompt: "Review the branch", session_id: "unused", model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
         let start = Codex.start_in_terminal(&a, &ask);
         assert_eq!(start.input, "codex -c check_for_update_on_startup=false -- \"$CODEALONG_PROMPT\"\n");
@@ -1537,7 +1444,7 @@ mod tests {
     #[test]
     fn starts_and_resumes_on_the_model_and_effort_asked_for() {
         let a = crate::config::AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: Some("codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        use crate::harness::{Adapter, Resuming};
+        use crate::harness::{Resuming, Starting};
         let ask = crate::harness::StartAsk { prompt: "Review the branch", session_id: "unused", model: Some("gpt-6-sol"), effort: Some("xhigh"), worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
         let start = Codex.start_in_terminal(&a, &ask);
         assert_eq!(start.input, "codex -c check_for_update_on_startup=false -m 'gpt-6-sol' -c 'model_reasoning_effort=\"xhigh\"' -- \"$CODEALONG_PROMPT\"\n");
@@ -1968,7 +1875,7 @@ mod tests {
 
     #[test]
     fn a_prompt_for_an_app_thread_goes_to_the_app() {
-        use crate::harness::Adapter as _;
+        use crate::harness::Sending as _;
         let account = AccountCfg { name: "codex".into(), harness: "codex".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let s = Session { surface: crate::model::Surface::App, status: crate::model::Status::Working, live: true, ..Session::new(Harness::Codex, "codex", "abc") };
         assert_eq!(Codex.routes(&account, &s), vec![ipc::InApp.into()]);

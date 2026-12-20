@@ -34,7 +34,6 @@ pub const TASK_OUTPUT_BYTES: u64 = 16 * 1024;
 /// What a session waits on you for, and your answer: they go between devices too, so they're in
 /// codealong-peer.
 pub use codealong_peer::api::{Answer, Link, Pending, Question, Requeued, SentFiles, Unqueued};
-use codealong_peer::api::Started;
 
 /// What an adapter gets to work with besides the session: the account it's on, and the
 /// environment a session it starts in its background service takes (session_env.rs), which the
@@ -85,12 +84,6 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
         None
     }
 
-    /// Whether a lowercased `Co-Authored-By:` or `Generated with …` credit line names this
-    /// harness (`github::authored_by`). `email_domains` is true for `Co-Authored-By:` trailers.
-    fn matches_author_line(&self, _lower: &str, _email_domains: bool) -> bool {
-        false
-    }
-
     /// The files or databases the harness keeps the session in, most specific first.
     fn records(&self, account: &AccountCfg, session: &Session) -> Vec<PathBuf>;
 
@@ -101,22 +94,9 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
         None
     }
 
-    /// The ways a prompt can reach the session, best first (`send.rs` tries them in order):
-    /// typed into its terminal, a new terminal that resumes it, or a way of the harness's own,
-    /// a type of its module's that sends by it (`send::Own`). None: Codealong can't send it
-    /// anything, and says to open it.
-    fn routes(&self, _account: &AccountCfg, _session: &Session) -> Vec<crate::send::Route> {
-        Vec::new()
-    }
-
     /// Its app, as a sentence names it, for a session that lives there.
     fn app(&self) -> &'static str {
         self.harness().word()
-    }
-
-    /// The verb phrase used in headlines when a session waits on an approval (`board/headlines.rs`).
-    fn approval_phrase(&self) -> &'static str {
-        "asks for approval"
     }
 
     /// Short app label shown in the UI (`HARNESS_APP`), defaulting to the harness word.
@@ -139,139 +119,12 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
         None
     }
 
-    /// How a prompt typed into the session's terminal names its attachments: as paths it can
-    /// read, or the way the harness itself mentions files.
-    fn typed_attachments(&self) -> crate::attachments::Style {
-        crate::attachments::Style::Path
-    }
-
-    /// Whether a prompt led by `!` typed into the session's terminal runs the rest in its own
-    /// shell, as its box takes one (Claude Code's bash mode, Codex's shell command), rather than
-    /// going to the agent as words: a command of yours for its shell is typed there then
-    /// (`send::shell_routes`).
-    fn typed_shell_commands(&self) -> bool {
-        false
-    }
-
-    /// Whether the session's input box may still hold text of its own, which what's typed
-    /// would be added to: the box is cleared first then.
-    fn clears_before_typing(&self, _account: &AccountCfg, _session: &Session) -> bool {
-        false
-    }
-
-    /// Whether the harness has a way in of its own for another session's message (one of its
-    /// `routes` that `takes_agents`), which tells the session whose it is. An agent's message
-    /// then goes only that way: typed into the terminal it would read as the user's own words.
-    fn takes_messages(&self) -> bool {
-        false
-    }
-
-    /// Whether a running turn takes in a held message between steps (rather than waiting for the
-    /// turn to end).
-    fn takes_between_steps(&self) -> bool {
-        false
-    }
-
-    /// Whether what you send can reach the agent in the turn it's taking at once, rather than
-    /// once the step it's on ends: its box's Send now. Asked of every session whose turn is
-    /// running each time the board is put together, so it only looks, cheaply. `send` carries it
-    /// out by the way the prompt goes: `sends_now_with` where it's typed, the Codex app's steer,
-    /// OpenCode's `steer` delivery.
-    fn steers(&self, _ctx: &Ctx, _session: &Session) -> bool {
-        false
-    }
-
-    /// The keys typed after a prompt in place of Return to send it now (`steers`): characters
-    /// as typing writes them. None where Return already sends it into the running turn.
-    fn sends_now_with(&self) -> Option<&'static str> {
-        None
-    }
-
-    /// The id a message just typed into the session, or handed it, since `since` (ms) went under
-    /// in what its harness holds until the turn ends (`Session::queued`), for the window to show
-    /// it there (`Sent::queued`). None where the harness lists nothing, or didn't hold it. It may
-    /// wait a moment for the harness to write it.
-    fn queued_as(&self, _account: &AccountCfg, _session: &Session, _text: &str, _since: i64) -> Option<String> {
-        None
-    }
-
-    /// Sends a message it holds until the session's turn ends (`id`, one of `Session::queued`)
-    /// into the turn it's taking now, and takes it out of what's held: Send now for a message
-    /// already sent. Says what happened. Only a harness that lists what it holds has any.
-    fn steer_queued(&self, _ctx: &Ctx, session: &Session, _id: &str) -> Result<String> {
-        bail!("{} can't send what it holds for {} any sooner.", self.harness().word(), crate::send::quoted(&session.title))
-    }
-
-    /// Takes a message it holds until the session's turn ends (`id`, one of `Session::queued`)
-    /// out of what's held, so it never goes: Remove beside a message already sent. Says what
-    /// happened, with the others it held that went back in where taking one out took them all.
-    /// Only a harness that lists what it holds has any.
-    fn remove_queued(&self, _ctx: &Ctx, session: &Session, _id: &str) -> Result<Unqueued> {
-        bail!("{} can't take back what it holds for {}.", self.harness().word(), crate::send::quoted(&session.title))
-    }
-
-    /// Whether `steer_queued` stops the step the turn is on, a running command cut short, as a
-    /// stop does, rather than handing the message in beside it: then it goes in stops.log.
-    fn steer_queued_stops(&self) -> bool {
-        false
-    }
-
-    /// What the session waits on you to allow, if anything. Only asked of sessions that need you.
-    fn pending(&self, _ctx: &Ctx, _session: &Session) -> Option<Pending> {
-        None
-    }
-
-    /// Answers the pending request `id`, checking first that it's still the one waiting.
-    /// Returns what happened, in a sentence.
-    fn answer(&self, _ctx: &Ctx, _session: &Session, _id: &str, _answer: Answer) -> Result<String> {
-        bail!("Answer it in {}: Codealong can't answer it from here.", self.harness().word())
-    }
-
-    /// Whether denying the pending request `id` ends the turn, as a stop does, so it goes in
-    /// stops.log: a call's prompt answered No does; something the turn goes on past (a message
-    /// held for you) doesn't.
-    fn deny_stops(&self, _id: &str) -> bool {
-        true
-    }
-
-    /// Denies the pending request `id` and tells it `words` in the same answer, as what to do
-    /// instead, so it goes on with them in the turn it's taking. None where the harness can't
-    /// take words with a deny: actions.rs then denies it and sends them once it no longer waits.
-    fn deny_saying(&self, _ctx: &Ctx, _session: &Session, _id: &str, _words: &str) -> Result<Option<String>> {
-        Ok(None)
-    }
-
-    /// Allows what an automatic review's session `session` waits on, where it's something
-    /// Codealong allows a reviewer itself (autoreview.rs `Job::Allow`): a web search, which a
-    /// review looks things up with, and which Cursor's command line asks about every time.
-    /// Says what it allowed; None when it waits on something else, which stays yours to answer.
-    fn allow_for_review(&self, _ctx: &Ctx, _session: &Session) -> Result<Option<String>> {
-        Ok(None)
-    }
-
-    /// Answers the questions of the pending request `id` (`Pending::questions`): `answers` has
-    /// each answered question's text for a key, and a choice's label, several for a question
-    /// that takes more, or words of your own. Returns what happened, in a sentence.
-    fn answer_questions(&self, _ctx: &Ctx, _session: &Session, _id: &str, _answers: &serde_json::Value) -> Result<String> {
-        bail!("Answer it in {}: Codealong can't answer it from here.", self.harness().word())
-    }
-
     /// Whether its agent asks questions without waiting on them, which your next message
     /// answers (Codex's `request_user_input_async`, codex/aside.rs): its reader says the session
     /// asks you while they're open, and that stands over what Codealong knows of a session it
     /// runs, whose turn may run on or have ended meanwhile (acp.rs `overlay`).
     fn asks_aside(&self) -> Option<&dyn AsksAside> {
         None
-    }
-
-    /// Whether the session, which isn't running, would hold another agent's message for its
-    /// user if it ran, by the mode its files say it last ran in: a message from a sender that
-    /// doesn't skip permission prompts, to one that does. It's resumed on such a message only
-    /// when it wouldn't (send/wake.rs `wakes`), so true wherever Codealong can't tell. A harness
-    /// without a way in for other sessions' messages (`takes_messages`) gets them typed, and
-    /// holds none.
-    fn would_hold_messages(&self, _ctx: &Ctx, _session: &Session) -> bool {
-        self.takes_messages()
     }
 
     /// Its sessions can move to another of its accounts (`move_to`), which a session stopped at
@@ -306,163 +159,19 @@ pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switch
         None
     }
 
-    /// Where an account can start a session, the usual place first, or why it can't (start.rs).
-    /// `home` is yours: an app runs the account in the harness's default folder.
-    fn places(&self, account: &AccountCfg, _home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
-        Err(format!("{} can't start sessions from Codealong.", account.name))
-    }
-
     // ---- Searching what was said (search.rs) ----
 
     // ---- What each model call used (ledger.rs) ----
 
     // ---- Its records read as text, for where sessions worked and the PRs they made ----
 
-    /// Text that marks a line of its records as what a tool gave back, which can name any
-    /// folder: the engine passes over such lines when it looks for the folders sessions worked
-    /// in without parsing them (engine/records.rs).
-    fn output_marks(&self) -> &'static [&'static str] {
-        &[]
-    }
-
-    /// Text on a line of its records that comes right before a folder a command ran in: a field
-    /// of the line, or of a call's arguments. `cd` and `git worktree add` are the engine's own,
-    /// whatever the harness.
-    fn folder_marks(&self) -> &'static [&'static str] {
-        &[]
-    }
-
-    /// Text a line of its records has when it may say the session made or changed a PR
-    /// (`pr_made`) or pushed a branch (`pushed`): the engine decodes only lines with one of
-    /// these, as it reads a whole record once for everything it looks for.
-    fn pr_needles(&self) -> &'static [&'static str] {
-        &[]
-    }
-
-    /// The PR a line of its records says the session made or changed, by its URL, with the
-    /// line's time (prlinks.rs).
-    fn pr_made(&self, _line: &str) -> Option<(String, i64)> {
-        None
-    }
-
-    /// All PRs a line of its records says the session made or changed, by URL and time, with the
-    /// log it came from (`source`) for harnesses whose command and output live on separate lines.
-    fn pr_marks_on(&self, line: &str, _source: &crate::prlinks::Source<'_>) -> Vec<(String, i64)> {
-        self.pr_made(line).into_iter().collect()
-    }
-
-    /// The branch a line of its records says the session pushed to, as the remote names it, with
-    /// the line's time (prlinks.rs `line_push`): how often a session pushed to a PR's branch says
-    /// whether it took the PR over (board.rs `pr_primary`).
-    fn pushed(&self, _line: &str) -> Option<(String, i64)> {
-        None
-    }
-
-    /// All branches a line of its records says the session pushed to, by remote branch name and
-    /// time, with the log it came from (`source`) for harnesses whose command and output live on
-    /// separate lines.
-    fn pushes_on(&self, line: &str, _source: &crate::prlinks::Source<'_>) -> Vec<(String, i64)> {
-        self.pushed(line).into_iter().collect()
-    }
-
-    /// Text a line of its records has when it may say the session made or showed you a page on
-    /// the web (`artifact_made`), read as `pr_needles` are.
-    fn artifact_needles(&self) -> &'static [&'static str] {
-        &[]
-    }
-
-    /// The page on the web a line of its records says the session published, made or opened
-    /// (an artifact Claude Code published), with the line's time (artifacts.rs).
-    fn artifact_made(&self, _line: &str) -> Option<crate::model::Artifact> {
-        None
-    }
-
-    /// Whether a link is to a page a session made, whose URL as its records have it is `made`
-    /// (board.rs `sessions_with_page`): the same address, by default, whatever its query,
-    /// fragment or trailing slash. A harness whose pages have more than one address says so.
-    fn same_page(&self, made: &str, link: &str) -> bool {
-        crate::artifacts::same_address(made, link)
-    }
-
     // ---- Starting a session (start.rs) ----
-
-    /// Whether its command line makes a new worktree for a session when asked.
-    fn makes_worktrees(&self) -> bool {
-        false
-    }
-
-    /// Whether a session it starts at `place` goes by the name it's asked to (`StartAsk::name`)
-    /// from its first line, on its command line or in its app. In Codealong it's its agent's to
-    /// take as a title, whatever this says (acp/start_mode.rs `entitle`). One that doesn't is named
-    /// half a minute after its first prompt (schedules/runner.rs `run_name`).
-    fn names_at_start(&self, _place: crate::start::Place) -> bool {
-        false
-    }
-
-    /// Whether a session of `account` started at `place` in the checkout `folder` moves into a
-    /// worktree of its own before it changes anything there (Claude Code's background jobs), so
-    /// it can start in a checkout that holds other work without joining that work
-    /// (`start::note_isolation`).
-    fn isolates(&self, _account: &AccountCfg, _place: crate::start::Place, _folder: &Path) -> bool {
-        false
-    }
-
-    /// The repo's own worktree creation hook, as the harness's settings in the repo's main
-    /// checkout `main` declare it (Claude Code's `WorktreeCreate` hooks), run as the harness
-    /// would run it there (worktree.rs): none when the repo declares none, Err with why when it
-    /// declares some the account wouldn't run.
-    fn setup_worktree(&self, _ctx: &Ctx, _main: &Path, _name: &str) -> std::result::Result<Vec<crate::cleanup::Hook>, String> {
-        Ok(Vec::new())
-    }
-
-    /// The repo's own teardown for its worktree `worktree`, as the harness's settings in the
-    /// repo's main checkout `main` declare it (Claude Code's `WorktreeRemove` hooks), run as the
-    /// harness would run it there (cleanup.rs): none when the repo declares none, Err with why
-    /// when it declares some the account wouldn't run.
-    fn teardown(&self, _ctx: &Ctx, _main: &Path, _worktree: &Path) -> std::result::Result<Vec<crate::cleanup::Hook>, String> {
-        Ok(Vec::new())
-    }
-
-    /// Gets a folder ready for a session of the account to start in, where the harness would
-    /// otherwise stop to ask about it: the folder it runs in, a chat's own folder for a chat.
-    fn before_start(&self, _account: &AccountCfg, _folder: &Path) {}
-
-    /// What a new terminal types to start a session (`Place::Terminal`).
-    fn start_in_terminal(&self, account: &AccountCfg, _ask: &StartAsk) -> Typed {
-        Typed { input: format!("{}\n", account.command()), env: Vec::new(), key: None }
-    }
 
     /// Whether it has a background service of its own that runs a session with no terminal
     /// (`background_command`, `start_in_background`). Background starts a harness without one
     /// in its terminal, opened behind your windows (start.rs).
     fn background(&self) -> Option<&dyn Background> {
         None
-    }
-
-    /// The link its app opens for a new session in `folder` with the prompt filled in
-    /// (`Place::ClaudeApp`, `Place::CodexApp`).
-    fn app_link(&self, _folder: &Path, _ask: &StartAsk) -> Option<String> {
-        None
-    }
-
-    /// Starts a session in its app from `app_link`'s link, in the worktree the board calls
-    /// `lane`, and says what happened: on the model and effort asked for where
-    /// `app_takes_model`.
-    fn start_in_app(&self, _account: &AccountCfg, _lane: &str, _folder: &Path, _ask: &StartAsk, _link: &str) -> Result<Started> {
-        bail!("{} has no app Codealong can start a session in.", self.harness().word())
-    }
-
-    /// Whether a start in its app takes a model and an effort level (`models`, `efforts`), as
-    /// one that makes the app's session itself can: a link to the app's new-session page takes
-    /// none. A resume there goes as the app's own box sends it, which takes none either.
-    fn app_takes_model(&self) -> bool {
-        false
-    }
-
-    /// The folders its app has as projects, for an account the app runs: a session started
-    /// anywhere else adds one there.
-    fn app_projects(&self, _account: &AccountCfg) -> Vec<String> {
-        Vec::new()
     }
 
     /// The folder the harness keeps the sessions it starts without a folder of yours in (an

@@ -79,7 +79,7 @@ under `src-tauri/crates/engine/src/`.
 - A permission prompt in a terminal (2.1.283, in tmux) and answering it with a key: the
   registry's `waiting` / `permission prompt` (`claude/registry.rs` `PERMISSION_PROMPT`), `1` for
   Yes and Escape for No, pressed only while the registry and the transcript agree the prompt is
-  up for the call you saw: `claude/mod.rs` (`ClaudeCode`, `answer`), `claude/pending.rs` (`waiting_call`). The prompt
+  up for the call you saw: `claude/mod.rs` (`ClaudeCode`), `claude/pending.rs` (`answer`, `waiting_call`). The prompt
   lists `1. Yes`, `2. Yes, and always allow…`, `3. No`, and the digit alone answers it (no
   Return); Escape ends the turn with "Interrupted · What should Claude do instead?". A stray
   digit with no prompt up lands in the input box. A plan's prompt (`ExitPlanMode`, 2.1.292's

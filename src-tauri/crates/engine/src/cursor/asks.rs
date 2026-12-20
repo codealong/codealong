@@ -1,6 +1,12 @@
 //! Cursor CLI terminal permission prompts (`Asked`, screen parsing, and skip/answer tracking).
 
 use super::*;
+use std::path::Path;
+use std::time::Instant;
+use super::Cursor;
+use crate::harness::Ctx;
+use crate::model::{Session, Surface};
+use crate::transcript::clip_input;
 
 /* ---- The command line's permission prompt ---- */
 
@@ -296,6 +302,84 @@ pub(super) fn skip(pid: u32, cwd: &Path, asked: &Asked, words: Option<&str>) -> 
             _ => Ok(()),
         },
         None => press_all(pid, cwd, &[Press::Key(Key::Return)]),
+    }
+}
+
+impl crate::harness::Approvals for Cursor {
+    /// What a chat waits on you to allow or answer. An app chat's is answered in the app:
+    /// nothing outside takes an answer. The command line writes nothing down while its prompt is
+    /// up, so a command line chat's is read off its terminal (`Asked`), and answered there with
+    /// its keys (`answer`).
+    fn pending(&self, ctx: &Ctx, s: &Session) -> Option<crate::harness::Pending> {
+        if s.surface == Surface::Cli {
+            let read_at = Instant::now();
+            let text = screen_in(s.pid?, Path::new(&s.cwd))?;
+            seen(&s.key, &text, read_at);
+            return asked_on(&text).map(|a| a.pending());
+        }
+        let open = self.app_open(ctx.account, s);
+        let c = open.iter().find(|c| c.waits).or(open.first())?.clone();
+        Some(crate::harness::Pending { id: c.id, label: c.label, input: Some(clip_input(&c.input)).filter(|i| !i.is_empty()), cannot: Some("Cursor asks in its own window; answer it there.".into()), ..Default::default() })
+    }
+
+    /// The command line's prompt, with its keys, once it's still the one up: `y` runs it once,
+    /// Tab adds it to the allowlist where the prompt offers that, and `n` skips it
+    /// (`skip`). The turn goes on after a skip, the agent told the call was rejected.
+    fn answer(&self, _ctx: &Ctx, s: &Session, id: &str, answer: crate::harness::Answer) -> anyhow::Result<String> {
+        use crate::harness::Answer;
+        use crate::launch::{press_all, Key, Press};
+        let mut answered = ANSWERING.lock().unwrap_or_else(|e| e.into_inner());
+        let (pid, asked) = asked_now(s, id)?;
+        if !answered.open(&s.key, &asked) {
+            anyhow::bail!("It's still taking the answer it was just given: look again in a moment.");
+        }
+        let cwd = Path::new(&s.cwd);
+        match answer {
+            Answer::Allow => press_all(pid, cwd, &[Press::Key(Key::Keys("y"))])?,
+            Answer::Always if asked.always.is_some() => press_all(pid, cwd, &[Press::Key(Key::Tab)])?,
+            Answer::Always => anyhow::bail!("Cursor's prompt offers no allowing from now on for this: allow it once."),
+            Answer::Deny => skip(pid, cwd, &asked, None)?,
+        }
+        answered.answered(&s.key, &asked, || screen_in(pid, cwd), SETTLE_WAIT);
+        Ok(match answer {
+            Answer::Deny => format!("Skipped {}; it goes on without it.", asked.label()),
+            Answer::Always => format!("Allowed {}, and calls like it from now on.", asked.label()),
+            Answer::Allow => format!("Allowed {}.", asked.label()),
+        })
+    }
+
+    /// A skip goes on with its turn, the agent told the call was rejected.
+    fn deny_stops(&self, _id: &str) -> bool {
+        false
+    }
+
+    /// A command's prompt takes words with its skip; a web search's skips at once, so words for
+    /// it are sent after.
+    fn deny_saying(&self, _ctx: &Ctx, s: &Session, id: &str, words: &str) -> anyhow::Result<Option<String>> {
+        let mut answered = ANSWERING.lock().unwrap_or_else(|e| e.into_inner());
+        let (pid, asked) = asked_now(s, id)?;
+        if !asked.tells {
+            return Ok(None);
+        }
+        if !answered.open(&s.key, &asked) {
+            anyhow::bail!("It's still taking the answer it was just given: look again in a moment.");
+        }
+        let cwd = Path::new(&s.cwd);
+        skip(pid, cwd, &asked, Some(words))?;
+        answered.answered(&s.key, &asked, || screen_in(pid, cwd), SETTLE_WAIT);
+        Ok(Some(format!("Skipped {} and told it what to do instead.", asked.label())))
+    }
+
+    /// A web search, which reviews look things up with: the command line asks before each,
+    /// whatever its approval mode short of Run Everything.
+    fn allow_for_review(&self, _ctx: &Ctx, s: &Session) -> anyhow::Result<Option<String>> {
+        let mut answered = ANSWERING.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(pid) = s.pid.filter(|_| s.surface == Surface::Cli) else { return Ok(None) };
+        let cwd = Path::new(&s.cwd);
+        let Some(asked) = asked_in(pid, cwd).filter(|a| a.searches() && answered.open(&s.key, a)) else { return Ok(None) };
+        crate::launch::press_all(pid, cwd, &[crate::launch::Press::Key(crate::launch::Key::Keys("y"))])?;
+        answered.answered(&s.key, &asked, || screen_in(pid, cwd), SETTLE_WAIT);
+        Ok(Some(format!("Allowed {}.", asked.label())))
     }
 }
 

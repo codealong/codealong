@@ -24,7 +24,7 @@ Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` 
   only says to press it again to exit, which a second within the next second does. Ctrl+L is
   bound to `chat:clearInput` but runs the clear-screen handler and leaves the text; Esc Esc
   clears it but opens the rewind list in an empty box. Whether to clear first is the adapter's
-  (`claude/mod.rs` `clears_before_typing`: an idle session whose box may hold a prompt Claude
+  (`claude/routes.rs` `clears_before_typing`: an idle session whose box may hold a prompt Claude
   Code put back), and `launch::terminal_type_session` presses Ctrl+C.
 - A prompt pasted into a box that would end in an `@` word gets a space, or Return picks from
   the file list instead of sending (2.1.287): `send.rs` (`boxed`, `ends_in_mention`).
@@ -36,7 +36,7 @@ Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` 
   as `launch/tmux.rs` pastes, 2026-10-07); a daemon `reply` led by `!` runs the same way (its
   code takes the reply's mode from its text). What it records, and Run on a `!` block:
   `claude/conversation.rs` (`shell_items`), `send.rs` (`shell_command`, `shell_routes`); ⌥⏎ in a
-  window's box sends one this way (`claude/mod.rs` `typed_shell_commands`). Agents are told to
+  window's box sends one this way (`claude/routes.rs` `typed_shell_commands`). Agents are told to
   write `! <command>` for a command you should run yourself.
 - Another session's message (`origin: {kind: "peer", name, body}`, on an `isMeta` `user` line
   or a `queued_command` attachment), what you send a Claude app session from Codealong, and a
@@ -163,7 +163,7 @@ Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` 
   `toolUseResult.backgroundedToDeliverMessage`, and the prompt goes in a second later as a
   `queued_command` attachment with `origin: {kind: "human"}`. With the box empty it sends the
   prompts already queued, which is what its terminal offers under them ("ctrl+x ctrl+s send
-  now"), and Codealong's Send now on a held message (`claude/mod.rs` `steer_queued`); that stops
+  now"), and Codealong's Send now on a held message (`claude/routes.rs` `steer_queued`); that stops
   the step it's on instead, as Escape does: a running command's result is "User rejected tool use"
   and `[Request interrupted by user for tool use]`, then a `dequeue` and the held prompt as a new
   turn's `user` line (2.1.307, a background job through `attach`, 2026-10-21), where the key after
@@ -189,7 +189,7 @@ Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` 
   (2.1.287): in a terminal session a `now` message sent during a command waited for it to end and
   then started a turn of its own, and a headless `-p --input-format stream-json` run, as the
   Claude app runs Claude Code, ended its turn after the command with no reply and answered the
-  message as a new one (`claude/mod.rs` `steers`). The stream-json `control_request` `{subtype:
+  message as a new one (`claude/routes.rs` `steers`). The stream-json `control_request` `{subtype:
   "interrupt", send_now: true, message_uuid}` (`interrupt_send_now_v1` on `system/init`) is the
   app's send now, and only the process's stdin takes it, so a Claude app session can't be sent to
   now from outside.

@@ -1326,16 +1326,8 @@ impl crate::harness::Adapter for OpenCode {
         &SPEC
     }
 
-    fn matches_author_line(&self, lower: &str, _email_domains: bool) -> bool {
-        lower.contains("opencode")
-    }
-
     fn acp(&self) -> Option<&dyn crate::harness::Acp> {
         Some(self)
-    }
-
-    fn places(&self, _account: &crate::config::AccountCfg, _home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
-        Ok(vec![crate::start::Place::Codealong, crate::start::Place::Terminal, crate::start::Place::Background])
     }
 
     /// A terminal showing it is focused; otherwise `opencode --session` opens a new one, which
@@ -1350,62 +1342,9 @@ impl crate::harness::Adapter for OpenCode {
         vec![o.way(s, action, "terminal", format!("{verb} {term}"), o.who.clone(), true, false)]
     }
 
-    /// OpenCode picks its own session id and takes the prompt as an option; its files go as
-    /// paths, and it has no `--worktree`, `--add-dir` or `--model` Codealong passes.
-    fn start_in_terminal(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> crate::harness::Typed {
-        let prompt = crate::attachments::expand_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Path);
-        let prompt = prompt.trim();
-        let mut input = account.command().to_string();
-        let mut env = Vec::new();
-        if !prompt.is_empty() {
-            input.push_str(&format!(" --prompt \"${}\"", crate::start::PROMPT_VAR));
-            env.push((crate::start::PROMPT_VAR.to_string(), crate::start::as_argument(prompt)));
-        }
-        input.push('\n');
-        crate::harness::Typed { input, env, key: None }
-    }
-
     fn records(&self, account: &crate::config::AccountCfg, _s: &crate::model::Session) -> Vec<PathBuf> {
         vec![account.home_path().join("opencode.db")]
     }
-
-    /// Its service takes prompts for any session, whichever terminal shows it.
-    fn routes(&self, _account: &crate::config::AccountCfg, _s: &crate::model::Session) -> Vec<crate::send::Route> {
-        vec![Posted.into()]
-    }
-
-    fn pending(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<crate::harness::Pending> {
-        let svc = service(&ctx.account.home_path())?;
-        // OpenCode takes "always" for any request it asks about.
-        permission_request(&svc, &s.id).map(|r| crate::harness::Pending { id: r.id, label: r.label, input: r.input, always: true, ..Default::default() })
-    }
-
-    fn answer(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str, answer: crate::harness::Answer) -> anyhow::Result<String> {
-        let decision = match answer {
-            crate::harness::Answer::Allow => "once",
-            crate::harness::Answer::Always => "always",
-            crate::harness::Answer::Deny => "reject",
-        };
-        let label = reply(ctx, s, id, serde_json::json!({ "decision": decision }))?;
-        Ok(match answer {
-            crate::harness::Answer::Allow => format!("Allowed {label}."),
-            crate::harness::Answer::Always => format!("Allowed {label}, and from now on."),
-            crate::harness::Answer::Deny => format!("Denied {label}."),
-        })
-    }
-
-    /// Its reply takes a `message` beside a rejection (2.0.16's API), which the run goes on with.
-    fn deny_saying(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str, words: &str) -> anyhow::Result<Option<String>> {
-        let label = reply(ctx, s, id, serde_json::json!({ "decision": "reject", "message": words.trim() }))?;
-        Ok(Some(format!("Denied {label}, and told it what to do instead.")))
-    }
-    fn takes_between_steps(&self) -> bool { true }
-    /// Its service takes a prompt for the running turn (`delivery: "steer"`) as well as after it
-    /// (`queue`).
-    fn steers(&self, ctx: &crate::harness::Ctx, _s: &crate::model::Session) -> bool {
-        service(&ctx.account.home_path()).is_some()
-    }
-
     /// Every session and message is a row of `opencode.db`.
     fn databases(&self) -> &'static [&'static str] {
         &["opencode.db"]
@@ -1464,8 +1403,47 @@ impl crate::harness::Conversation for OpenCode {
     }
 }
 
-impl crate::harness::Approvals for OpenCode {}
-impl crate::harness::Sending for OpenCode {}
+impl crate::harness::Approvals for OpenCode {
+    fn pending(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<crate::harness::Pending> {
+        let svc = service(&ctx.account.home_path())?;
+        // OpenCode takes "always" for any request it asks about.
+        permission_request(&svc, &s.id).map(|r| crate::harness::Pending { id: r.id, label: r.label, input: r.input, always: true, ..Default::default() })
+    }
+
+    fn answer(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str, answer: crate::harness::Answer) -> anyhow::Result<String> {
+        let decision = match answer {
+            crate::harness::Answer::Allow => "once",
+            crate::harness::Answer::Always => "always",
+            crate::harness::Answer::Deny => "reject",
+        };
+        let label = reply(ctx, s, id, serde_json::json!({ "decision": decision }))?;
+        Ok(match answer {
+            crate::harness::Answer::Allow => format!("Allowed {label}."),
+            crate::harness::Answer::Always => format!("Allowed {label}, and from now on."),
+            crate::harness::Answer::Deny => format!("Denied {label}."),
+        })
+    }
+
+    /// Its reply takes a `message` beside a rejection (2.0.16's API), which the run goes on with.
+    fn deny_saying(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str, words: &str) -> anyhow::Result<Option<String>> {
+        let label = reply(ctx, s, id, serde_json::json!({ "decision": "reject", "message": words.trim() }))?;
+        Ok(Some(format!("Denied {label}, and told it what to do instead.")))
+    }
+}
+
+impl crate::harness::Sending for OpenCode {
+    /// Its service takes prompts for any session, whichever terminal shows it.
+    fn routes(&self, _account: &crate::config::AccountCfg, _s: &crate::model::Session) -> Vec<crate::send::Route> {
+        vec![Posted.into()]
+    }
+    fn takes_between_steps(&self) -> bool { true }
+    /// Its service takes a prompt for the running turn (`delivery: "steer"`) as well as after it
+    /// (`queue`).
+    fn steers(&self, ctx: &crate::harness::Ctx, _s: &crate::model::Session) -> bool {
+        service(&ctx.account.home_path()).is_some()
+    }
+}
+
 impl crate::harness::Resuming for OpenCode {}
 impl crate::harness::Switching for OpenCode {}
 
@@ -1543,7 +1521,28 @@ impl crate::harness::Renaming for OpenCode {
 
 impl crate::harness::Archiving for OpenCode {}
 impl crate::harness::Schedules for OpenCode {}
-impl crate::harness::Starting for OpenCode {}
+
+impl crate::harness::Starting for OpenCode {
+    fn places(&self, _account: &crate::config::AccountCfg, _home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
+        Ok(vec![crate::start::Place::Codealong, crate::start::Place::Terminal, crate::start::Place::Background])
+    }
+
+    /// OpenCode picks its own session id and takes the prompt as an option; its files go as
+    /// paths, and it has no `--worktree`, `--add-dir` or `--model` Codealong passes.
+    fn start_in_terminal(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> crate::harness::Typed {
+        let prompt = crate::attachments::expand_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Path);
+        let prompt = prompt.trim();
+        let mut input = account.command().to_string();
+        let mut env = Vec::new();
+        if !prompt.is_empty() {
+            input.push_str(&format!(" --prompt \"${}\"", crate::start::PROMPT_VAR));
+            env.push((crate::start::PROMPT_VAR.to_string(), crate::start::as_argument(prompt)));
+        }
+        input.push('\n');
+        crate::harness::Typed { input, env, key: None }
+    }
+}
+
 impl crate::harness::Models for OpenCode {}
 
 impl crate::harness::Accounts for OpenCode {
@@ -1664,7 +1663,12 @@ impl crate::harness::Ledger for OpenCode {
     }
 }
 
-impl crate::harness::Links for OpenCode {}
+impl crate::harness::Links for OpenCode {
+    fn matches_author_line(&self, lower: &str, _email_domains: bool) -> bool {
+        lower.contains("opencode")
+    }
+}
+
 impl crate::harness::Chrome for OpenCode {}
 
 /// `opencode acp` (`.claude/rules/opencode.md`).
@@ -2405,7 +2409,7 @@ mod tests {
 
     #[test]
     fn a_prompt_is_posted_to_the_service_queued() {
-        use crate::harness::Adapter as _;
+        use crate::harness::Sending as _;
         let account = AccountCfg { name: "opencode".into(), harness: "opencode".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let s = Session { status: crate::model::Status::Idle, live: true, pid: Some(7), ..Session::new(Harness::Opencode, "opencode", "ses_1") };
         assert_eq!(OpenCode.routes(&account, &s), vec![Posted.into()]);

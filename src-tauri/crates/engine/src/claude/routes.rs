@@ -9,6 +9,15 @@ use super::peer::Message;
 use super::registry::RegistryEntry;
 use crate::model::{Session, Surface};
 use crate::send::Route;
+use std::path::PathBuf;
+use super::{holds_in, keys_reach, live, live_mode, record, transcript, unqueue, ClaudeCode, SEND_NOW};
+use super::conversation::last_prompt_taken_back;
+use super::pending::press_in;
+use crate::harness::Adapter as _;
+use super::daemon::daemon_socket;
+use super::registry::session_entry;
+use crate::config::AccountCfg;
+use serde_json::Value;
 
 /// Claude Code's ways in, best first, from its registry entry and whether its daemon runs.
 /// Pure, so the choice has tests. A live session: its daemon for a background job, its
@@ -35,6 +44,121 @@ pub fn claude_routes(session: &Session, registry: Option<&RegistryEntry>, home: 
     }
     out
 }
+
+impl crate::harness::Sending for ClaudeCode {
+    fn routes(&self, account: &crate::config::AccountCfg, s: &crate::model::Session) -> Vec<crate::send::Route> {
+        let home = account.home_path();
+        // One that isn't running has no registry entry or socket to read: it's resumed, or goes on
+        // in its app. Asked of stopped sessions for every board (nudges.rs `stopped_primaries`).
+        if !s.live {
+            return claude_routes(s, None, &home, None, None);
+        }
+        let registry = session_entry(&home, s);
+        let mode = live_mode(account, s, registry.as_ref());
+        claude_routes(s, registry.as_ref(), &home, daemon_socket(&home).as_deref(), mode)
+    }
+    fn takes_between_steps(&self) -> bool { true }
+
+    /// Its send-now key, typed after the prompt where keys reach it (`sends_now_with`). A
+    /// Claude app session takes messages only on its socket, where `priority: "now"` waits for
+    /// a running command as `next` does, then ends the turn and starts another on the message.
+    fn steers(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> bool {
+        keys_reach(ctx, s)
+    }
+
+    fn sends_now_with(&self) -> Option<&'static str> {
+        Some(SEND_NOW)
+    }
+
+    /// By the `enqueue` its transcript gets as the box takes the message while a turn runs.
+    fn queued_as(&self, account: &crate::config::AccountCfg, s: &crate::model::Session, text: &str, since: i64) -> Option<String> {
+        transcript::queued_as(&self.records(account, s).into_iter().next()?, text, since)
+    }
+
+    /// Its send-now key pressed with nothing in the box, as the hint under what it holds in its
+    /// terminal offers: in the terminal it runs in, or a background job's through its account's
+    /// service. That stops the step it's on as Escape does, a running command cut short, and its
+    /// turn goes on with everything it holds (2.1.307, a background job, 2026-10-21), where the
+    /// key after a prompt typed moves the command to the background instead. Something typed into
+    /// a terminal's box and not sent would go too.
+    fn steer_queued(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str) -> anyhow::Result<String> {
+        if !s.queued.iter().any(|m| m.id == id) {
+            anyhow::bail!("Claude Code doesn't hold that message any more: its turn has taken it in.");
+        }
+        let home = ctx.account.home_path();
+        let registry = session_entry(&home, s).ok_or_else(|| anyhow::anyhow!("It isn't running any more."))?;
+        press_in(&home, s, &registry, crate::launch::Key::Keys(SEND_NOW), "Send it now from there.")?;
+        let held = s.queued.len();
+        Ok(if held > 1 { format!("“{}” takes the {held} messages it held now, stopping the step it was on.", s.title) } else { format!("“{}” takes it now, stopping the step it was on.", s.title) })
+    }
+
+    /// It stops the step the turn is on, as Escape does (`steer_queued`).
+    fn steer_queued_stops(&self) -> bool {
+        true
+    }
+
+    /// ↑ in its box, which gives back everything of yours it holds, emptied with keys that don't
+    /// stop the turn, and the others typed in again (unqueue.rs): in the terminal it runs in, or a
+    /// background job's through its account's service. Only while its turn runs and asks you
+    /// nothing, since a question or a prompt to allow takes ↑ as its own. A draft typed into a
+    /// terminal's box and not sent is emptied with them.
+    fn remove_queued(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str) -> anyhow::Result<crate::harness::Unqueued> {
+        if !s.queued.iter().any(|m| m.id == id) {
+            anyhow::bail!("Claude Code doesn't hold that message any more: its turn has taken it in.");
+        }
+        let home = ctx.account.home_path();
+        let registry = session_entry(&home, s).ok_or_else(|| anyhow::anyhow!("It isn't running any more."))?;
+        match registry.status.as_str() {
+            "busy" => {}
+            "waiting" => anyhow::bail!("{} waits on you in its terminal, which would take ↑ as an answer: answer it first.", crate::send::quoted(&s.title)),
+            _ => anyhow::bail!("Its turn has ended, so it has taken in what it held."),
+        }
+        let way = if s.attach_command.is_some() {
+            let job = registry.job_id.ok_or_else(|| anyhow::anyhow!("Claude Code didn't record which job it is."))?;
+            let socket = daemon_socket(&home).ok_or_else(|| anyhow::anyhow!("Its account's background service isn't running."))?;
+            unqueue::Way::Job { socket, key_file: home.join("daemon/control.key"), job }
+        } else {
+            let pid = s.pid.ok_or_else(|| anyhow::anyhow!("It isn't running any more."))?;
+            let Some(host) = crate::launch::terminal_host(pid, Path::new(&s.cwd))? else {
+                anyhow::bail!("It isn't in a terminal Codealong can press keys in ({}). Take it out there: ↑ brings back what it holds.", crate::launch::presses_keys_in());
+            };
+            unqueue::Way::Tab { host, pid, cwd: PathBuf::from(&s.cwd) }
+        };
+        unqueue::remove(&mut unqueue::Live { path: record(self, ctx, s)?, way }, &s.title, id)
+    }
+
+    /// Typed text goes through the same path as a prompt argument: `@"<path>"` attaches a file.
+    fn typed_attachments(&self) -> crate::attachments::Style {
+        crate::attachments::Style::Mention
+    }
+
+    /// `!` at the start of its box is bash mode, a paste led by one too (.claude/rules/claude-send.md).
+    fn typed_shell_commands(&self) -> bool {
+        true
+    }
+
+    /// A prompt Claude Code took back may be in its input box again, where what's typed would
+    /// be added to it and both go as one prompt.
+    fn clears_before_typing(&self, account: &AccountCfg, s: &Session) -> bool {
+        last_prompt_taken_back(account, s)
+    }
+
+    /// Every live session listens on a socket for other sessions' messages.
+    fn takes_messages(&self) -> bool {
+        true
+    }
+
+    fn would_hold_messages(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> bool {
+        let registry = session_entry(&ctx.account.home_path(), s);
+        holds_in(live_mode(ctx.account, s, registry.as_ref()).as_deref())
+    }
+
+    fn reply_shown(&self, hook: &Value, home: &str) -> bool {
+        live::shown(hook, home);
+        true
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

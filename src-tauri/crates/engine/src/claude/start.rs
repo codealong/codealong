@@ -16,6 +16,9 @@ use super::app;
 use super::{exiting, keys_reach};
 use super::pending::press_in;
 use super::registry::session_entry;
+use super::{start_trusts, trust};
+use super::trust::trust_folder;
+use crate::harness::Chrome as _;
 
 /// The models a start can ask for, as `--model` takes them: aliases for the newest
 /// model of each family, the way Claude Code's own `/model` picker offers them (2.1.282 knows
@@ -757,6 +760,140 @@ impl crate::harness::Stopping for ClaudeCode {
     }
 }
 
+impl crate::harness::Starting for ClaudeCode {
+    /// In Codealong by default; the Claude app runs the account in `~/.claude`.
+    fn places(&self, account: &crate::config::AccountCfg, home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
+        use crate::start::Place;
+        Ok(if crate::util::expand_in(&account.home, home) == home.join(".claude") {
+            vec![Place::Codealong, Place::Terminal, Place::Background, Place::ClaudeApp]
+        } else {
+            vec![Place::Codealong, Place::Terminal, Place::Background]
+        })
+    }
+
+    /// `-w/--worktree` makes one and chooses its folder, branch and base itself (or a repo's
+    /// WorktreeCreate hook does).
+    fn makes_worktrees(&self) -> bool {
+        true
+    }
+
+    /// `--name` on its command line, in a terminal or the background (`start_in_terminal`,
+    /// `background_command`). The Claude app's link takes none, and claude-agent-acp 0.114.0 no
+    /// title (acp/start_mode.rs `entitle`).
+    fn names_at_start(&self, place: crate::start::Place) -> bool {
+        matches!(place, crate::start::Place::Terminal | crate::start::Place::Background)
+    }
+
+    /// A background job is told to call EnterWorktree before its first edit, and its edits in
+    /// the shared checkout are refused until it has, unless the settings say otherwise
+    /// (`start::isolates_in_background`).
+    fn isolates(&self, account: &AccountCfg, place: crate::start::Place, folder: &Path) -> bool {
+        place == crate::start::Place::Background && isolates_in_background(&account.home_path(), folder)
+    }
+
+    /// The repo's `WorktreeCreate` hooks (`teardown::create_hooks`), which Claude Code runs only
+    /// in a folder the account trusts.
+    fn setup_worktree(&self, ctx: &crate::harness::Ctx, main: &Path, name: &str) -> Result<Vec<crate::cleanup::Hook>, String> {
+        let hooks = teardown::create_hooks(main, name);
+        if hooks.is_empty() || trust::trusts(&ctx.account.home_path(), main) {
+            return Ok(hooks);
+        }
+        Err(format!("{} doesn't trust {}, so Codealong won't run its WorktreeCreate hook", ctx.account.name, crate::util::tilde(main)))
+    }
+
+    /// The repo's `WorktreeRemove` hooks (`teardown::remove_hooks`), which Claude Code runs only
+    /// in a folder the account trusts.
+    fn teardown(&self, ctx: &crate::harness::Ctx, main: &Path, worktree: &Path) -> Result<Vec<crate::cleanup::Hook>, String> {
+        let hooks = teardown::remove_hooks(main, worktree);
+        if hooks.is_empty() || trust::trusts(&ctx.account.home_path(), main) {
+            return Ok(hooks);
+        }
+        Err(format!("{} doesn't trust {}, so Claude Code wouldn't run its WorktreeRemove hook", ctx.account.name, crate::util::tilde(main)))
+    }
+
+    /// Trusts the folder for the account (`trust_folder`): Claude Code stops a new session at
+    /// its trust prompt in a folder it hasn't trusted, where the default answer quits, and
+    /// `--bg` refuses to start there. You chose the folder, as answering the prompt would. A
+    /// start goes ahead without it, and Claude Code asks. Codealong's folders of attachments are
+    /// trusted too (`start_trusts`), which a start, resume or fork adds (`--add-dir`) when its
+    /// prompt has any: from 2.1.326 Claude Code checks an added folder as it does the session's,
+    /// `--bg` refusing an untrusted one ("Added folder not trusted") and a terminal start
+    /// stopping at a prompt about it, whose No quits. They hold only what Codealong kept there.
+    fn before_start(&self, account: &AccountCfg, folder: &Path) {
+        let attachments = [crate::attachments::images_dir(), crate::attachments::files_dir()];
+        for f in start_trusts(folder, &crate::config::chats_dir(), attachments) {
+            if let Err(e) = trust_folder(&account.home_path(), &f) {
+                eprintln!("Couldn't trust {} for {}: {e:#}", crate::util::tilde(&f), account.name);
+            }
+        }
+        if let Err(e) = self.sync_chrome_profile(account) {
+            eprintln!("Couldn't pair Chrome profile for {}: {e:#}", account.name);
+        }
+    }
+
+    /// Claude Code takes `session_id` as its own (`--session-id`), so the board knows the
+    /// session the moment it appears. `--worktree` takes an optional name, so it goes first:
+    /// followed by the prompt it would take the prompt as a name. Attachments go as file
+    /// mentions, with their folders added so it can read them without asking; `--add-dir` takes
+    /// several folders, so each comes before `--session-id`, which ends it.
+    /// A schedule's or a bot's session goes by its name (`--name`) from its first line: Claude Code
+    /// writes it as the user's own (`nameSource: "user"`) and never titles it itself (with `--bg`,
+    /// 2.1.346).
+    fn start_in_terminal(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> crate::harness::Typed {
+        use crate::start::{FILES_VAR, IMAGES_VAR, PROMPT_VAR, SESSION_VAR};
+        let (has_images, _) = crate::attachments::kinds(ask.prompt);
+        let has_files = crate::attachments::uses_files_dir(ask.prompt, ask.files_dir);
+        let prompt = crate::attachments::expand_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Mention);
+        let prompt = prompt.trim();
+        let key = Session::key_for(Harness::Claude, &account.name, ask.session_id);
+        let mut input = account.command().to_string();
+        let mut env = Vec::new();
+        if ask.worktree {
+            input.push_str(" --worktree");
+        }
+        for (has, var, dir) in [(has_images, IMAGES_VAR, ask.images_dir), (has_files, FILES_VAR, ask.files_dir)] {
+            if has {
+                input.push_str(&format!(" --add-dir \"${var}\""));
+                env.push((var.to_string(), dir.to_string_lossy().to_string()));
+            }
+        }
+        input.push_str(&name_arg(ask.name));
+        input.push_str(&tools_args(ask.tools));
+        input.push_str(&format!(" --session-id {}", ask.session_id));
+        env.push((SESSION_VAR.to_string(), key.clone()));
+        if let Some(m) = ask.model {
+            input.push_str(&format!(" --model '{m}'"));
+        }
+        if let Some(e) = ask.effort {
+            input.push_str(&format!(" --effort {e}"));
+        }
+        if !prompt.is_empty() {
+            input.push_str(&format!(" \"${PROMPT_VAR}\""));
+            env.push((PROMPT_VAR.to_string(), crate::start::as_argument(prompt)));
+        }
+        input.push('\n');
+        crate::harness::Typed { input, env, key: Some(key) }
+    }
+
+    /// `claude://code/new` opens the Claude app's new-session page with the folder and prompt
+    /// filled in; it takes no model or worktree, which the page has its own choices for.
+    fn app_link(&self, folder: &Path, ask: &crate::harness::StartAsk) -> Option<String> {
+        let prompt = crate::attachments::expand_in(ask.prompt, ask.images_dir, ask.files_dir, crate::attachments::Style::Mention);
+        Some(crate::start::with_param(format!("claude://code/new?folder={}", urlencoding::encode(&folder.to_string_lossy())), "q", prompt.trim()))
+    }
+
+    fn start_in_app(&self, _account: &AccountCfg, lane: &str, _folder: &Path, ask: &crate::harness::StartAsk, link: &str) -> anyhow::Result<crate::start::Started> {
+        crate::launch::open_url(link)?;
+        let message = if ask.prompt.trim().is_empty() { format!("A new Claude app session is open in {lane}.") } else { "Your prompt is waiting in a new Claude app session. Send it from there.".to_string() };
+        Ok(crate::start::Started { key: None, message: Some(message) })
+    }
+
+    fn place_bundle(&self, place: crate::start::Place) -> Option<&'static str> {
+        (place == crate::start::Place::ClaudeApp).then_some(app::BUNDLE_ID)
+    }
+}
+
+
 
 
 
@@ -771,7 +908,7 @@ mod tests {
     /// is as before.
     #[test]
     fn a_named_start_goes_by_its_name_from_the_start() {
-        use crate::harness::{Adapter, Background, StartAsk};
+        use crate::harness::{Background, StartAsk, Starting};
         let a = AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: Some("claude2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let id = "0b7c2a4e-1d2f-4e3a-9b8c-7d6e5f4a3b2c";
         let ask = StartAsk { prompt: "Watch the deploys", session_id: id, model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: Some("Kestrel's watch"), env: &[] };
