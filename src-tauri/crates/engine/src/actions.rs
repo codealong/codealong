@@ -1748,6 +1748,8 @@ mod tests {
         assert_eq!((fork.knows)(&json!({ "prompt": "Do it", "side": "7-1" })).map(|(word, _)| word), Some(codealong_peer::proto::SIDE_FORK));
         assert_eq!((fork.knows)(&json!({ "prompt": "Do it" })), None);
         assert_eq!((fork.knows)(&json!({ "point": { "kind": "before", "cursor": 100 } })).unwrap().0, codealong_peer::proto::FORK_POINT);
+        let latest = (fork.knows)(&json!({ "point": { "kind": "latest" } })).unwrap();
+        assert_eq!(latest, (codealong_peer::proto::FORK_POINT, "to open the copy in Codealong."));
         // What a search found there is named by the keys its sessions have here, and a device
         // slow to answer is left out after a few seconds.
         let search = find(api::SEARCH).unwrap();
@@ -1796,6 +1798,22 @@ mod tests {
         }
         assert_eq!(ask(&Board::default(), &command, api::SESSION_TAG), "Codealong doesn't list that session.");
         assert_eq!(ask(&loading, &From::Here, api::SESSION_TAG), "Codealong doesn't list that session.");
+    }
+
+    #[test]
+    fn a_menu_fork_sends_only_a_first_prompt_and_never_a_side_conversation() {
+        let engine = Handle::for_tests();
+        let key = "claude:claude:atlas";
+        for params in [
+            json!({ "point": { "kind": "first", "cursor": 10 }, "prompt": " " }),
+            json!({ "point": { "kind": "before", "cursor": 20 }, "prompt": "Run it" }),
+            json!({ "point": { "kind": "through", "cursor": 30 }, "side": "7-1" }),
+        ] {
+            let err = local(&engine, &From::Here, api::SESSION_FORK, key, params).unwrap_err();
+            assert_eq!(err, "Only a fork at the first message starts on a prompt.");
+        }
+        let edit = json!({ "cursor": 20, "prompt": "" });
+        assert_eq!(local(&engine, &From::Here, api::SESSION_EDIT, key, edit).unwrap_err(), "Write what the copy should start on.");
     }
 
     #[test]

@@ -25,9 +25,11 @@ fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item>
     if let Some((you, t)) = prose_of(v) {
         let images = if you { prompt_images(v) } else { Vec::new() };
         // An asynchronous question can itself say final_answer while the turn runs on.
-        let fork_after_turn = !you && (v.pointer("/payload/item/phase").and_then(Value::as_str) != Some("final_answer")
+        // Older agent_message events have no id for the adapter to find the turn by.
+        let id = v.pointer("/payload/item/id").and_then(Value::as_str).filter(|id| !you && !id.is_empty()).map(String::from);
+        let fork_after_turn = !you && (id.is_none() || v.pointer("/payload/item/phase").and_then(Value::as_str) != Some("final_answer")
             || v.pointer("/payload/item/delivery").and_then(Value::as_str) == Some("async"));
-        return vec![Item { images, fork_after_turn, ..item(at, if you { "you" } else { "agent" }, t) }];
+        return vec![Item { images, id, fork_after_turn, ..item(at, if you { "you" } else { "agent" }, t) }];
     }
     let sent = sent_images(v);
     if !sent.is_empty() {
@@ -397,6 +399,10 @@ mod tests {
         let update = reply("update", "commentary", "sync");
         let question = reply("question", "final_answer", "async");
         let answer = reply("answer", "final_answer", "sync");
+        let old = serde_json::json!({"type": "event_msg", "payload": {"type": "agent_message", "message": "Done"}});
+        let legacy = conversation_items(&old, 0).remove(0);
+        assert!(legacy.fork_after_turn && legacy.id.is_none());
+        assert_eq!(conversation_items(&update, 0)[0].id.as_deref(), Some("update"));
         assert!(conversation_items(&update, 0)[0].fork_after_turn);
         assert!(conversation_items(&question, 0)[0].fork_after_turn);
         assert!(!conversation_items(&answer, 0)[0].fork_after_turn);

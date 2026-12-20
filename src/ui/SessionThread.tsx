@@ -171,6 +171,8 @@ export function messageFork(it: TranscriptItem, first: boolean, s: Session, fork
   }
   if (it.kind !== 'agent') return;
   if (!it.forkAfterTurn) return { label: 'Fork from here', run: () => fork(it, false) };
+  // A copy through a whole turn needs the recorded item id. Older transcripts have none.
+  if (!it.id) return;
   // A progress update belongs to a whole turn. A question can leave the turn
   // running while the session waits for you. The adapter checks again at fork time.
   const live = s.status === 'working' || (s.status === 'needs' && !s.asks);
