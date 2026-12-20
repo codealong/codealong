@@ -960,8 +960,10 @@ pub(crate) fn retire_session(engine: &Handle, key: &str) -> Result<(), String> {
 }
 
 /// The requests that hand over what a session said: its conversation, what it waits on, what it
-/// printed, the files it sent, a side conversation about it, its terminals' screens.
-pub(crate) const READS_TEXT: [&str; 17] = [api::SESSION_PAGE, api::SESSION_NEWER, api::SESSION_TOOL_OUTPUT, api::SESSION_PENDING, api::SESSION_STREAM, api::SESSION_TASK_OUTPUT, api::SENT_FILE, api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER, HANDOFF, api::SESSION_TERMINALS, api::TERMINAL_WATCH, api::TERMINAL_READ];
+/// printed, the files it sent, a side conversation about it, its terminals' screens, and a
+/// listening's notes and what its session makes of what's heard, which a listening another Mac
+/// started shows that Mac (farear.rs).
+pub(crate) const READS_TEXT: [&str; 19] = [api::SESSION_LISTEN, api::LISTENING_TAIL, api::SESSION_PAGE, api::SESSION_NEWER, api::SESSION_TOOL_OUTPUT, api::SESSION_PENDING, api::SESSION_STREAM, api::SESSION_TASK_OUTPUT, api::SENT_FILE, api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER, HANDOFF, api::SESSION_TERMINALS, api::TERMINAL_WATCH, api::TERMINAL_READ];
 
 /// Turns down, from a session outside a boundary group (boundary.rs), a request that would hand
 /// it what one of the group's sessions said: asked by the `codealong` command, which says which
@@ -3236,7 +3238,9 @@ mod tests {
         // and so must the files a session sent.
         // A session's terminals show what its commands print and ask, so listing and watching them
         // is reading it.
-        for name in [api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER, api::SENT_FILE, api::SESSION_TERMINALS, api::TERMINAL_WATCH] {
+        // A listening with another Mac's ear shows that Mac its notes and what its session says
+        // (farear.rs), and its tail has both: a Mac kept from reading the session has neither.
+        for name in [api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER, api::SENT_FILE, api::SESSION_TERMINALS, api::TERMINAL_WATCH, api::SESSION_LISTEN, api::LISTENING_TAIL] {
             assert!(READS_TEXT.contains(&name), "{name} must be in READS_TEXT");
             let err = boundary_may_read_in(&cfg, &board, &archived, &From::Device, &key).unwrap_err();
             assert!(err.contains("Work"), "{name}: {err}");

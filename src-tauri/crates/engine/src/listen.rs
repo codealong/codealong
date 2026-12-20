@@ -1353,6 +1353,8 @@ fn goes_on_as(id: &str, key: &str) -> Option<Listening> {
         running.session = key.to_string();
         running.moved_at = Some(util::now_ms());
     }
+    // And another Mac whose ear it hears with is shown it under that key (farear.rs).
+    crate::farear::moved(id, key);
     // A meeting's own record says which session took it, so it follows, under the same lock:
     // of two changes of key, the later one's is the record's too.
     let now = update(id, |l| {

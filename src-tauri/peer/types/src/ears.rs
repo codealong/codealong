@@ -18,11 +18,11 @@ pub enum Ears {
     /// itself, in the order heard.
     Heard { listening: String, events: Vec<Value> },
     /// From the Mac whose session listens back to the Mac that hears: an event its windows were
-    /// shown of the listening (`event`, the name they hear it by, and what it carried), whose
-    /// `session` is the key the session has there.
-    Shown { event: String, payload: Value },
-    /// From the Mac whose session listens back to the Mac that hears: where the listening of
-    /// `session` (its key there) stands, as the board there lists it, or None once it's not
+    /// shown of `listening` (`event`, the name they hear it by, and what it carried), whose
+    /// `session` is the key the session has there now: one that went on as a copy has another.
+    Shown { listening: String, event: String, payload: Value },
+    /// From the Mac whose session listens back to the Mac that hears: where `listening`, of
+    /// `session` (its key there now), stands, as the board there lists it, or None once it's not
     /// hearing any more.
-    Glance { session: String, glance: Option<Value> },
+    Glance { listening: String, session: String, glance: Option<Value> },
 }

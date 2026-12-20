@@ -92,7 +92,8 @@ struct Lending {
 /// goes to `on`.
 struct Borrowing {
     device: String,
-    /// The key of the session that listens.
+    /// The key of the session that listens, now: one that went on as a copy has another
+    /// (`moved`).
     session: String,
     on: Arc<Mutex<Box<dyn FnMut(Event) + Send>>>,
 }
@@ -109,8 +110,8 @@ struct State {
     told: HashMap<String, Glance>,
     borrowed: HashMap<String, Borrowing>,
     /// Where each listening here that hears with another Mac's ear stood when that Mac was last
-    /// told, by the Mac and the session's key here.
-    sent: HashMap<(String, String), String>,
+    /// told, by the Mac and the listening, with its session's key then.
+    sent: HashMap<(String, String), (String, String)>,
 }
 
 fn state() -> MutexGuard<'static, State> {
@@ -396,24 +397,52 @@ pub fn glances() -> BTreeMap<String, Glance> {
         .collect()
 }
 
-/// What Mac `from` showed its windows of a listening this Mac's ear is lent for: shown here, under
-/// the session's key here.
-fn shown_here(from: &str, event: &str, mut payload: Value) {
+/// Files the ears lent to Mac `from` for its listening `listening` under `session`, the key its
+/// session has there now: one that went on as a copy under another (listen.rs `goes_on_as`) is
+/// followed. Whether any is lent for it.
+fn rekey(all: &mut [Lent], from: &str, listening: &str, session: &str) -> bool {
+    let mut any = false;
+    for l in all.iter_mut().filter(|l| l.device == from && !l.listening.is_empty() && l.listening == listening) {
+        l.key = session.to_string();
+        any = true;
+    }
+    any
+}
+
+/// Whether this Mac's ear is lent to Mac `from` for its listening `listening`, now of its session
+/// `session`: the key it's lent under, and where it stands, follow the session to that one.
+fn follow(from: &str, listening: &str, session: &str) -> bool {
+    let all = lent();
+    let Some(was) = all.iter().find(|l| l.device == from && !l.listening.is_empty() && l.listening == listening).map(|l| l.key.clone()) else { return false };
+    if was != session && change(|all| rekey(all, from, listening, session)).is_ok() {
+        let mut st = state();
+        if let Some(glance) = st.told.remove(&remote_key(from, &was)) {
+            st.told.insert(remote_key(from, session), glance);
+        }
+        drop(st);
+        changed();
+    }
+    true
+}
+
+/// What Mac `from` showed its windows of its `listening`, which this Mac's ear is lent for: shown
+/// here, under the key its session has here.
+fn shown_here(from: &str, listening: &str, event: &str, mut payload: Value) {
     if event != listen::HEARING && event != listen::NOTES_WRITTEN {
         return;
     }
     let Some(session) = payload.get("session").and_then(Value::as_str).map(str::to_string) else { return };
-    if !lent().iter().any(|l| l.device == from && l.key == session) {
+    if !follow(from, listening, &session) {
         return;
     }
     payload["session"] = Value::String(remote_key(from, &session));
     crate::views::emit(event, &payload);
 }
 
-/// Where Mac `from` says the listening of its session `session` stands, for one this Mac's ear is
-/// lent for.
-fn told_here(from: &str, session: &str, glance: Option<Value>) {
-    if !lent().iter().any(|l| l.device == from && l.key == session) {
+/// Where Mac `from` says its `listening`, of its session `session`, stands, for one this Mac's
+/// ear is lent for.
+fn told_here(from: &str, listening: &str, session: &str, glance: Option<Value>) {
+    if !follow(from, listening, session) {
         return;
     }
     let key = remote_key(from, session);
@@ -514,6 +543,23 @@ impl Drop for Borrowed {
     }
 }
 
+/// Listening `id` here went on with a copy of its session, under `key` (listen.rs `goes_on_as`):
+/// what its windows are shown, and where it stands, go to the Mac whose ear it hears with under
+/// that key, which that Mac follows.
+pub fn moved(id: &str, key: &str) {
+    if let Some(b) = state().borrowed.get_mut(id) {
+        b.session = key.to_string();
+    }
+}
+
+/// Whether the Mac whose ear a listening hears with may be shown what session `key` says: its
+/// notes, its cue. A Mac a boundary group keeps from reading the session isn't (actions.rs
+/// `READS_TEXT`), though it hears.
+fn may_show(board: &crate::model::Board, key: &str) -> bool {
+    let Ok(cfg) = crate::config::current() else { return false };
+    actions::boundary_may_read_in(&cfg, board, &crate::archived::ArchivedIndex::default(), &actions::From::Device, key).is_ok()
+}
+
 /// Tells Mac `device` that listening `id` here, which heard with its ear, has ended, when that ear
 /// isn't hearing for it now: it forgets it was asked. On a thread of its own; whether it went
 /// doesn't matter, since a lent ear is forgotten in time anyway (`LENT_FOR_MS`).
@@ -537,8 +583,8 @@ pub fn arrived(from: &str, ears: Ears) {
                 on(event);
             }
         }
-        Ears::Shown { event, payload } => shown_here(from, &event, payload),
-        Ears::Glance { session, glance } => told_here(from, &session, glance),
+        Ears::Shown { listening, event, payload } => shown_here(from, &listening, &event, payload),
+        Ears::Glance { listening, session, glance } => told_here(from, &listening, &session, glance),
     }
 }
 
@@ -547,37 +593,53 @@ pub fn arrived(from: &str, ears: Ears) {
 pub fn relay<T: Serialize>(event: &str, payload: &T) {
     let Ok(payload) = serde_json::to_value(payload) else { return };
     let Some(session) = payload.get("session").and_then(Value::as_str) else { return };
-    let devices: Vec<String> = state().borrowed.values().filter(|b| b.session == session).map(|b| b.device.clone()).collect();
-    let Some(peers) = peers().filter(|_| !devices.is_empty()) else { return };
-    for device in devices {
-        peers.ears(&device, Ears::Shown { event: event.to_string(), payload: payload.clone() });
+    let (going, engine) = {
+        let st = state();
+        (relaying(&st.borrowed, session), st.engine.clone())
+    };
+    let (Some(peers), Some(engine)) = (peers(), engine) else { return };
+    if going.is_empty() || !may_show(&engine.snapshot().0, session) {
+        return;
+    }
+    for (listening, device) in going {
+        peers.ears(&device, Ears::Shown { listening, event: event.to_string(), payload: payload.clone() });
     }
 }
 
-/// Tells each Mac whose ear a listening here hears with where it stands now, as the board here
-/// lists it (`listenings`, by session key), when that changed since it was last told; and that it
-/// isn't hearing any more, once it's not.
-pub fn relay_glances(listenings: &BTreeMap<String, Glance>) {
+/// The listenings of session `session` here that hear with another Mac's ear, and those Macs.
+fn relaying(borrowed: &HashMap<String, Borrowing>, session: &str) -> Vec<(String, String)> {
+    borrowed.iter().filter(|(_, b)| b.session == session).map(|(id, b)| (id.clone(), b.device.clone())).collect()
+}
+
+/// Tells each Mac whose ear a listening here hears with where it stands now, as `board` lists it
+/// (`Board::listenings`), when that changed since it was last told; and that it isn't hearing any
+/// more, once it's not. A Mac a boundary group keeps from the session is told only that it hears.
+pub fn relay_glances(board: &crate::model::Board) {
     let (going, peers) = {
         let mut st = state();
-        let mut now: HashMap<(String, String), String> = HashMap::new();
-        for b in st.borrowed.values() {
-            if let Some(json) = listenings.get(&b.session).and_then(|g| serde_json::to_string(g).ok()) {
-                now.insert((b.device.clone(), b.session.clone()), json);
+        let mut now: HashMap<(String, String), (String, String)> = HashMap::new();
+        for (id, b) in &st.borrowed {
+            let Some(glance) = board.listenings.get(&b.session) else { continue };
+            let glance = match may_show(board, &b.session) {
+                true => glance.clone(),
+                false => Glance { cue: None, cue_at: 0, ..glance.clone() },
+            };
+            if let Ok(json) = serde_json::to_string(&glance) {
+                now.insert((b.device.clone(), id.clone()), (b.session.clone(), json));
             }
         }
-        let mut going: Vec<(String, String, Option<Value>)> = now
+        let mut going: Vec<(String, String, String, Option<Value>)> = now
             .iter()
-            .filter(|(at, json)| st.sent.get(*at) != Some(*json))
-            .map(|((device, session), json)| (device.clone(), session.clone(), serde_json::from_str(json).ok()))
+            .filter(|(at, told)| st.sent.get(*at) != Some(*told))
+            .map(|((device, id), (session, json))| (device.clone(), id.clone(), session.clone(), serde_json::from_str(json).ok()))
             .collect();
-        going.extend(st.sent.keys().filter(|at| !now.contains_key(*at)).map(|(device, session)| (device.clone(), session.clone(), None)));
+        going.extend(st.sent.iter().filter(|(at, _)| !now.contains_key(*at)).map(|((device, id), (session, _))| (device.clone(), id.clone(), session.clone(), None)));
         st.sent = now;
         (going, st.peers.clone())
     };
     let Some(peers) = peers else { return };
-    for (device, session, glance) in going {
-        peers.ears(&device, Ears::Glance { session, glance });
+    for (device, listening, session, glance) in going {
+        peers.ears(&device, Ears::Glance { listening, session, glance });
     }
 }
 
@@ -591,6 +653,25 @@ pub(crate) fn hear_from(device: &str, id: &str, session: &str, on: impl FnMut(Ev
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_listening_that_goes_on_with_a_copy_of_its_session_is_followed_on_both_macs() {
+        // At the session's Mac: what its windows are shown goes to the Mac whose ear it hears
+        // with, under the key its session has now.
+        hear_from("book000001", "l-moves", "claude:claude:before", |_| {});
+        moved("l-moves", "claude:claude:after");
+        let st = state();
+        assert_eq!(relaying(&st.borrowed, "claude:claude:after"), vec![("l-moves".to_string(), "book000001".to_string())]);
+        assert!(relaying(&st.borrowed, "claude:claude:before").is_empty());
+        drop(st);
+        // At the Mac whose ear it is: the ear lent for that listening is filed under that key,
+        // whatever another Mac says of it, and one not yet asked for isn't taken for it.
+        let lent = |device: &str, key: &str, listening: &str| Lent { device: device.into(), key: key.into(), listening: listening.into(), ..Lent::default() };
+        let mut all = vec![lent("mini000001", "claude:claude:before", "l-moves"), lent("mini000002", "claude:claude:before", "l-moves"), lent("mini000001", "claude:claude:other", "")];
+        assert!(rekey(&mut all, "mini000001", "l-moves", "claude:claude:after"));
+        assert_eq!(all.iter().map(|l| l.key.as_str()).collect::<Vec<_>>(), vec!["claude:claude:after", "claude:claude:before", "claude:claude:other"]);
+        assert!(!rekey(&mut all, "mini000001", "", "claude:claude:after"));
+    }
 
     #[test]
     fn an_event_heard_goes_to_another_mac_and_reads_back_as_it_was() {
