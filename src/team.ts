@@ -270,11 +270,18 @@ export function sideChats(v: TeamView) {
   };
 }
 
+/** Whether a project's group under Team is open in the sidebar under All projects: as it was
+ *  opened or folded by hand, else open while it's the first or holds what shows. */
+export function groupOpen(folds: ReadonlyMap<string, boolean>, room: string, first: boolean, active: boolean) {
+  return folds.get(room) ?? (first || active);
+}
+
 /** Whether the sidebar lights a row under Team: a list's while no room is open, else the open
- *  room's channel or direct message. While one is lit the Team row isn't, as the Board row isn't
- *  while one of its boards shows. */
-export function teamRowLit(room: {view: TeamView; place: {to: Destination}} | undefined) {
+ *  room's channel or direct message, while its group is open to show it (`shown`). While one is
+ *  lit the Team row isn't, as the Board row isn't while one of its boards shows. */
+export function teamRowLit(room: {view: TeamView; place: {to: Destination}} | undefined, shown = true) {
   if (!room) return true;
+  if (!shown) return false;
   const {channels, direct} = sideChats(room.view);
   const key = topicKey(room.place.to);
   return [...channels, ...direct].some((c) => topicKey(c.topic) === key);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TeamActivity, TeamMessage, TeamTopic, TeamView } from './types';
-import { audience, planningPeople, canPost, computers, contact, draftFrom, inboxRows, messagesFor, mine, online, people, person, sessionOf, sideChats, teamRowLit, topicKey, teamPresence, threadsOf, unreadFor, workOf } from './team';
+import { audience, planningPeople, canPost, computers, contact, draftFrom, inboxRows, messagesFor, mine, online, people, person, groupOpen, sessionOf, sideChats, teamRowLit, topicKey, teamPresence, threadsOf, unreadFor, workOf } from './team';
 
 function checkout(member: string, repo = 'example/web'): TeamActivity {
   return {
@@ -90,6 +90,16 @@ describe('one team in a project', () => {
     expect(teamRowLit({view: v, place: {to: {kind: 'channel', name: 'gone'}}})).toBe(false);
     expect(teamRowLit({view: v, place: {to: {kind: 'pull', repo: 'example/web', number: 9}}})).toBe(false);
     expect(teamRowLit({view: v, place: {to: topic}})).toBe(false);
+    // Under All projects, folding the group that holds the open chat hides its row: Team's is lit.
+    expect(teamRowLit({view: v, place: {to: {kind: 'channel', name: 'general'}}}, false)).toBe(false);
+  });
+  it('opens a project’s group under All projects as it was left, else while it’s first or holds what shows', () => {
+    const folds = new Map([['folded', false], ['opened', true]]);
+    expect(groupOpen(folds, 'folded', true, true)).toBe(false);
+    expect(groupOpen(folds, 'opened', false, false)).toBe(true);
+    expect(groupOpen(folds, 'other', true, false)).toBe(true);
+    expect(groupOpen(folds, 'other', false, true)).toBe(true);
+    expect(groupOpen(folds, 'other', false, false)).toBe(false);
   });
   it('folds each conversation after filtering and keeps unread threads reachable', () => {
     const v = view();

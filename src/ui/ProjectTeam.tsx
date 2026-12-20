@@ -11,7 +11,7 @@ import { useLatest } from '../latest';
 import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { ALL_PROJECTS } from '../quick';
 import type { TeamChange, TeamTopic, TeamView } from '../types';
-import { canPost, mine, online, person, personId, pending, sideChats, teamRowLit, topicKey, unreadFor, workOf, type TeamList, type InboxFilter, type OpenTeam } from '../team';
+import { canPost, groupOpen, mine, online, person, personId, pending, sideChats, teamRowLit, topicKey, unreadFor, workOf, type TeamList, type InboxFilter, type OpenTeam } from '../team';
 import { Button, Dialog, Icon, NavItem, Row, Seg } from './primitives';
 import { JoinTeam, TeamMembers } from './TeamMembers';
 import { TeamContent, TeamPicker, type Picker } from './TeamInbox';
@@ -46,6 +46,9 @@ interface Context {
   openSession: (place: Place) => void;
   watch: (p?: string) => void;
   browse: (list: TeamList) => void;
+  /** Which projects' groups under All projects were opened or folded by hand, by room. */
+  folds: ReadonlyMap<string, boolean>;
+  fold: (room: string, open: boolean) => void;
   manage: (p: string, tab?: Tab) => void;
   pulls: () => void;
   setup: () => void;
@@ -182,6 +185,9 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   const [filter, setFilter] = useState<InboxFilter>('All');
   const [mask, setMask] = useState('');
   const [saved, setSaved] = useState(new Map<string, string[]>());
+  const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const fold = useMemo(() => (room: string, open: boolean) =>
+    setFolds((m) => m.get(room) === open ? m : new Map(m).set(room, open)), []);
   const [drafts] = useState(() => new TeamDrafts());
   const scroll = useRef(0);
   const covered = !!settings || !!overlay || adding || pulls;
@@ -278,7 +284,7 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
     waiting={selected.filter((p) => feeds.feeds.get(p)?.view?.waiting)} manage={manage}
     setup={all ? null : setup(scope)} pick={pick} add={() => setAdding(true)} available={available.length > 0} />;
   const picked = rooms.filter((r) => overlay?.rooms.includes(r.view.room));
-  return <Team.Provider value={{all, rooms, current, list, badge, page, watch: feeds.watchSession, browse, manage,
+  return <Team.Provider value={{all, rooms, current, list, badge, page, watch: feeds.watchSession, browse, folds, fold, manage,
     joined: selected.length, show, personal, pulls: () => setPulls(true),
     openSession: (place) => { clear(); feeds.stopTyping(); setPlace(place); show(); },
     available: available.length > 0, setup: () => setAdding(true)}}>
@@ -327,7 +333,9 @@ export function useTeamBadge() {
 /** Whether TeamNav lights one of its rows, so the sidebar leaves the Team row itself unlit. */
 export function useTeamRowLit() {
   const ctx = useContext(Team);
-  return !!ctx && (ctx.all || ctx.rooms.length > 0) && teamRowLit(ctx.current);
+  if (!ctx || !ctx.all && !ctx.rooms.length) return false;
+  const c = ctx.current;
+  return teamRowLit(c, !ctx.all || !c || groupOpen(ctx.folds, c.view.room, ctx.rooms[0] === c, true));
 }
 
 export function Face({view, id, presence}: {view: TeamView; id: string; presence?: boolean}) {
@@ -351,7 +359,7 @@ export function ProjectTag({project}: {project: string}) {
 export function TeamNav() {
   const ctx = useContext(Team);
   if (!ctx || !ctx.all && !ctx.rooms.length) return null;
-  const { rooms, all, list, browse, current } = ctx;
+  const { rooms, all, list, browse, current, folds, fold } = ctx;
   const item = (to: TeamList, label: string, icon: string) =>
     <NavItem className="ca-team-sub" label={label} active={!current && list === to} icon={icon} onClick={() => browse(to)} />;
   return <>
@@ -362,15 +370,17 @@ export function TeamNav() {
     {all && <div className="ca-label ca-side-label ca-team-label">Project teams
       {ctx.available && <Button variant="ghost" size="sm" icon="plus" title="Start or join a team" aria-label="Start or join a team" onClick={ctx.setup} />}
     </div>}
-    {rooms.map((r, i) => <TeamGroup key={r.view.room} room={r} all={all} active={current === r} first={i === 0} />)}
+    {rooms.map((r, i) => <TeamGroup key={r.view.room} room={r} all={all} active={current === r} first={i === 0} folds={folds} fold={fold} />)}
   </>;
 }
 
-function TeamGroup({room, active, all, first}: {room: RoomProps; active: boolean; all: boolean; first: boolean}) {
+function TeamGroup({room, active, all, first, folds, fold}: {room: RoomProps; active: boolean; all: boolean; first: boolean;
+  folds: ReadonlyMap<string, boolean>; fold: (room: string, open: boolean) => void}) {
   const {view: v, project, open, pick, settings} = room;
-  const [expanded, expand] = useState(first || active);
+  const expanded = groupOpen(folds, v.room, first, active);
+  const expand = (open: boolean) => fold(v.room, open);
   const key = active ? topicKey(room.place.to) : '';
-  useEffect(() => { if (key) expand(true); }, [key]);
+  useEffect(() => { if (key) fold(v.room, true); }, [key, fold, v.room]);
   const count = unreadFor(v);
   const chats = sideChats(v);
   const addChannel = v.me === v.host && <Button size="sm" variant="ghost" icon="plus" title="New channel" aria-label={'New channel in ' + project} onClick={() => pick('channel')} />;
