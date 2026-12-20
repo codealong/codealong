@@ -2,7 +2,7 @@
 
 import { emitTo } from '@tauri-apps/api/event';
 import type { ListenAsked } from '../listening';
-import type { CalendarStatus, Hearing, HearingStatus, KeptMeeting, ListenAsk, ListeningTail, MeetingAhead, MeetingFiles, Talk, Talked } from '../types';
+import type { CalendarStatus, Hearing, HearingStatus, KeptMeeting, ListenAsk, ListeningTail, Loudness, MeetingAhead, MeetingFiles, Talk, Talked } from '../types';
 import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
 /** Has a session listen to what `ask` names (listen.rs), on the Mac it runs on. Rejects with why
@@ -89,6 +89,11 @@ export function onListenAsk(cb: (asked: ListenAsked) => void): () => void {
 /** What the listenings hear, as they hear it: every session's, so a window takes its own. */
 export function onHearing(cb: (h: Hearing) => void): () => void {
   return onServerEvent('hearing', cb);
+}
+
+/** How loud each source of every session's listening is, while it's heard: a window takes its own. */
+export function onHearingLevel(cb: (l: Loudness) => void): () => void {
+  return onServerEvent('hearing-level', cb);
 }
 
 /** Calls `cb` with a session's key when the notes its listening keeps were written. */

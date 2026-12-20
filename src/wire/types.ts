@@ -3749,6 +3749,17 @@ commits: Array<string>, commitCount: number,
  */
 stamp: string, };
 
+export type Loudness = { session: string, 
+/**
+ * `YOU` or `THEM`.
+ */
+who: string, 
+/**
+ * The root mean square of its sound over the last tenth of a second, 0 to 1, as the helper
+ * measures it (`ear::Event::Level`).
+ */
+level: number, };
+
 export type MarkdownRead = { "kind": "text", text: string, } | { "kind": "asksFirst" };
 
 export type Mcp = { account: string, 

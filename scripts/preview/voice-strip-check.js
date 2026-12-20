@@ -1,8 +1,10 @@
 // Checks a listening session's strip over its box (ui/Listening.tsx `LiveStrip`), drawn as a call
 // is, here for a bot's session: who listens (the bot's face and name), that it's listening and to
 // what, and for how long on a clock that goes on by the second; what's heard as captions, with
-// neither when nor who said it, the words still being said in a line of their own while the wave
-// stands up (`is-heard`), lying down again once they settle; a height that stays whatever comes in;
+// neither when nor who said it, the words still being said in a line of their own; a wave of how
+// loud it is, a line along its middle while nothing's heard, standing up green for the others and
+// blue for you, lying down again once it's quiet; the dot that says it's on, not cut off; a height
+// that stays whatever comes in;
 // as wide as the message box under it, with the panel beside the list and expanded to the window,
 // the box raised off the conversation on a shadow as the card is, neither with an outline; Notes,
 // which shows the notes it keeps; a panel too short for it all scrolling as a whole, rather than
@@ -20,7 +22,27 @@
   var text = function (sel) { var el = q(sel, strip()); return el ? el.textContent.trim() : ''; };
   var captions = function () { return all('.ca-live-line:not(.is-live):not(.is-aside)', strip()).map(function (l) { return l.textContent; }); };
   var saying = function () { return all('.ca-live-line.is-live', strip()).map(function (l) { return l.textContent; }).join(' | '); };
-  var heard = function () { return strip().classList.contains('is-heard'); };
+  // The wave's latest column, two dots up from its middle (Listening.tsx `drawWave`): what color it
+  // is lit, 'field' when it isn't.
+  var latest = function () {
+    var c = q('canvas.ca-live-wave', strip());
+    var dpr = c.width / c.clientWidth;
+    var x = Math.round((c.clientWidth - 2.5) * dpr);
+    var y = Math.round((Math.round(c.clientHeight / 2) - 10) * dpr);
+    var px = c.getContext('2d').getImageData(x - 1, y - 1, 3, 3).data;
+    var best = [0, 0, 0, 0];
+    for (var i = 0; i < px.length; i += 4) if (px[i + 3] > best[3]) best = [px[i], px[i + 1], px[i + 2], px[i + 3]];
+    if (best[3] < 40) return 'field';
+    if (best[1] > best[0] + 40 && best[1] > best[2]) return 'green';
+    if (best[2] > best[0] + 40 && best[2] > best[1]) return 'blue';
+    return 'field';
+  };
+  // How loud `who` is, said ten times a second as the engine does, until the wave's latest column
+  // is lit as `shown`.
+  var loud = function (who, level, shown, what) {
+    var tick = setInterval(function () { window.__emit('hearing-level', { session: key, who: who, level: level }); }, 100);
+    return until(function () { return latest() === shown; }, 3000, what).then(function (v) { clearInterval(tick); return v; }, function (e) { clearInterval(tick); throw e; });
+  };
   // What's heard, then until the strip draws what it should show for it.
   var hearing = function (h, shown, what) { window.__emit('hearing', Object.assign({ session: key }, h)); return until(shown, 2000, what); };
   var height = 0;
@@ -43,7 +65,11 @@
       check('that it’s listening, and to what', text('.ca-live-title') === 'Listening' && text('.ca-live-hears') === 'You and this Mac’s audio', text('.ca-live-state'));
       check('and for how long', /^4:\d\d$/.test(text('.ca-live-clock')), text('.ca-live-clock'));
       check('what’s heard shows as captions, without when or who said it', captions().join(' / ') === 'Could Dana join us Thursday? / I’ll ask her today.' && !q('.ca-heard-who, .ca-heard-at', strip()), captions().join(' / '));
-      check('with nothing being said, the wave lies low', !heard());
+      check('with nothing heard, the wave is a line along its middle', latest() === 'field', latest());
+      // The dot's ring, 3px round it, isn't cut off by its row.
+      var on = q('.ca-live-on', strip()).getBoundingClientRect();
+      var row = q('.ca-live-state', strip());
+      check('the dot that says it’s on is whole', getComputedStyle(row).overflow === 'visible' && on.left - 3 >= q('.ca-live-who', strip()).getBoundingClientRect().left - 0.5, getComputedStyle(row).overflow + ', ' + on.left);
       check('its notes and Stop are on the wave', !!q('.ca-live-wave', strip()) && !!q('.ca-live-controls .ca-live-btn[aria-label="Notes"]', strip()) && !!q('.ca-live-controls .ca-live-btn.is-stop', strip()));
       check('it’s as wide as the message box under it', offBox() < 1, offBox() + 'px off');
       check('which stands on a shadow, as the card does', getComputedStyle(field()).boxShadow !== 'none' && getComputedStyle(field()).boxShadow === getComputedStyle(strip()).boxShadow, getComputedStyle(field()).boxShadow);
@@ -59,11 +85,24 @@
       return hearing({ who: 'Them', text: 'and one more' }, function () { return saying() === 'and one more'; }, 'the words being said');
     })
     .then(function () {
-      check('words being said are a line of their own, and the wave stands up', saying() === 'and one more' && heard(), saying() + ' / ' + heard());
+      check('words being said are a line of their own', saying() === 'and one more', saying());
       return hearing({ line: 9, said: '[14:05:00] Them: And one more thing.' }, function () { return captions().pop() === 'And one more thing.'; }, 'the words settled');
     })
     .then(function () {
-      check('settled, they’re a caption, and the wave lies down again', saying() === '' && captions().pop() === 'And one more thing.' && !heard(), captions().join(' / ') + ' / ' + heard());
+      check('settled, they’re a caption', saying() === '' && captions().pop() === 'And one more thing.', captions().join(' / '));
+      return loud('Them', 0.08, 'green', 'the wave standing up for the others');
+    })
+    .then(function () {
+      check('the others heard, the wave stands up green', true);
+      return loud('You', 0.08, 'blue', 'the wave standing up for you');
+    })
+    .then(function () {
+      check('you heard, it stands up blue', true);
+      window.__emit('hearing-level', { session: key, who: 'You', level: 0 });
+      return until(function () { return latest() === 'field'; }, 3000, 'the wave lying down');
+    })
+    .then(function () {
+      check('quiet again, it lies down', true);
       var more = Promise.resolve();
       for (var n = 10; n < 20; n++) {
         (function (n) {

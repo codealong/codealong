@@ -583,6 +583,8 @@ struct Running {
     /// Your words being said as the windows show them: without what repeats theirs (echo.rs
     /// `Repeats::shown`), so not always what was heard; None when nothing of yours shows.
     mine_showing: Option<String>,
+    /// How loud each source was last sent as being, yours first (`Loudness`).
+    loudness: [f64; 2],
     /// Whether it hears both you and the others (`hears_both`): its lines are held from the first
     /// words said, so that the first of yours being said are shown without theirs too.
     both: bool,
@@ -751,11 +753,37 @@ pub struct Hearing {
     pub told: Option<u64>,
 }
 
-/// The event the windows hear a listening by, and the one that says its notes were written.
+/// How loud one of a listening's sources is, for the windows that show its session to draw (the
+/// `hearing-level` event): about ten times a second while it's heard, and once more as it goes
+/// quiet, but not while it stays quiet (`loud_enough`).
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct Loudness {
+    pub session: String,
+    /// `YOU` or `THEM`.
+    pub who: String,
+    /// The root mean square of its sound over the last tenth of a second, 0 to 1, as the helper
+    /// measures it (`ear::Event::Level`).
+    pub level: f64,
+}
+
+/// The event the windows hear a listening by, the one that says how loud it is, and the one that
+/// says its notes were written.
 pub const HEARING: &str = "hearing";
+pub const LEVEL: &str = "hearing-level";
 pub const NOTES_WRITTEN: &str = "listening-notes";
 
-/// Shows the windows something of a listening (`HEARING`, `NOTES_WRITTEN`): this Mac's, and the
+/// Under this a source is quiet, about -54 dB: a room's hum through a microphone, or nothing.
+const QUIET: f64 = 0.002;
+
+/// Whether a source's loudness is worth sending, the last sent being `was`: while it isn't quiet,
+/// and once as it goes quiet, so the windows draw quiet from then on without being told again.
+fn loud_enough(was: f64, level: f64) -> bool {
+    level >= QUIET || was >= QUIET
+}
+
+/// Shows the windows something of a listening (`HEARING`, `LEVEL`, `NOTES_WRITTEN`): this Mac's, and the
 /// windows of the Mac whose ear it hears with, when that's another (farear.rs `relay`).
 fn show<T: Serialize>(event: &str, payload: &T) {
     crate::views::emit(event, payload);
@@ -945,6 +973,13 @@ fn heard(id: &str, event: Event) {
         }
         Event::Level { source, level } => {
             let mine = source == YOU;
+            let loud = state().running.get_mut(id).and_then(|r| {
+                let was = std::mem::replace(&mut r.loudness[usize::from(!mine)], level);
+                loud_enough(was, level).then(|| Loudness { session: r.session.clone(), who: source.clone(), level })
+            });
+            if let Some(loud) = loud {
+                show(LEVEL, &loud);
+            }
             say(id, |r| {
                 // Only the Mac's own audio is silent when macOS isn't letting it be heard.
                 if !mine && level > 0.0 && r.silent_since.take().is_some() && r.problem.as_deref().is_some_and(|p| p.contains(SILENT)) {
@@ -1798,6 +1833,17 @@ mod tests {
 
     const IDLE: Option<Hearer> = Some(Hearer { busy: false, live: true });
     const BUSY: Option<Hearer> = Some(Hearer { busy: true, live: true });
+
+    #[test]
+    fn how_loud_a_source_is_goes_to_the_windows_while_its_heard_and_once_as_it_goes_quiet() {
+        // Someone talking, ten times a second.
+        assert!(loud_enough(0.0, 0.04));
+        assert!(loud_enough(0.04, 0.03));
+        // Gone quiet: said once, then not again while it stays so.
+        assert!(loud_enough(0.03, 0.0005));
+        assert!(!loud_enough(0.0005, 0.0007));
+        assert!(!loud_enough(0.0, 0.0));
+    }
 
     #[test]
     fn a_meetings_listening_ends_once_its_time_is_up_and_the_talk_has_stopped() {

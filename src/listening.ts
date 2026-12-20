@@ -280,6 +280,48 @@ function without<V>(m: ReadonlyMap<string, V>, key: string): Map<string, V> {
   return next;
 }
 
+/** How tall the wave stands for a source's loudness (`Loudness.level`, a root mean square), 0 to 1,
+ *  on the decibel scale ears hear by: nothing for what the engine calls quiet, -54 dB (listen.rs
+ *  `QUIET`), all the way at -10 dB, louder than talk, so a voice goes up and down in it. */
+export function loudnessShown(level: number): number {
+  if (level <= 0) return 0;
+  const db = 20 * Math.log10(level);
+  return Math.min(1, Math.max(0, (db - QUIET_DB) / (LOUD_DB - QUIET_DB)));
+}
+const QUIET_DB = -54;
+const LOUD_DB = -10;
+
+/** The wave draws a column a tenth of a second, as often as the engine says how loud each source
+ *  is (ear.rs `Event::Level`). */
+export const WAVE_TICK_MS = 100;
+
+/** One of the wave's columns: how tall it stands, 0 to 1, and whether it's you, through the
+ *  microphone, louder than everyone else. */
+export interface WaveColumn {
+  height: number;
+  mine: boolean;
+}
+
+/** How loud each source was last said to be, and when, by who (`YOU`, `THEM`). */
+export type Loudnesses = ReadonlyMap<string, { level: number; at: number }>;
+
+/** The wave's column for now: the louder source's. One not heard of for a while counts as quiet,
+ *  whether it went quiet (said once, listen.rs `loud_enough`) or its word on it was lost. */
+export function waveColumn(heard: Loudnesses, now: number): WaveColumn {
+  const of = (who: string) => {
+    const h = heard.get(who);
+    return h && now - h.at <= 3 * WAVE_TICK_MS ? loudnessShown(h.level) : 0;
+  };
+  const you = of('You');
+  const them = of('Them');
+  return { height: Math.max(you, them), mine: you > them };
+}
+
+/** What was heard by now, the latest last, with `next` after it: as many as `room` keeps. */
+export function waveWith(columns: readonly WaveColumn[], next: WaveColumn, room: number): WaveColumn[] {
+  return [...columns.slice(Math.max(0, columns.length + 1 - room)), next];
+}
+
 /** What Codealong told a listening session, read back from its conversation. */
 export type Told =
   /** What was heard: lines `from` to `to` of the transcript at `path`, with the lines themselves

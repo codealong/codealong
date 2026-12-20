@@ -239,6 +239,7 @@ fn app_events(collector: &mut Collector<'_>) -> Vec<(&'static str, String)> {
         ("desktop-pins", format!("Array<{}>", collector.collect::<crate::desktop::Pinned>())),
         ("devices", collector.collect::<crate::peers::DevicesView>()),
         ("hearing", collector.collect::<crate::listen::Hearing>()),
+        ("hearing-level", collector.collect::<crate::listen::Loudness>()),
         // Collected into `wire.ts` via `calls!::session_stream` (`acp::Stream`).
         ("hosted-stream", "Stream".to_string()),
         ("kept-keys", "boolean".to_string()),
