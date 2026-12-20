@@ -44,6 +44,7 @@ unused_dependencies = "allow"
 aho-corasick = { workspace = true }
 crypto-common = { version = "0.2", default-features = false, features = ["getrandom"] }
 digest = { version = "0.11", features = ["alloc", "oid", "rand_core"] }
+foldhash = "0.2"
 futures-channel = { version = "0.3", features = ["sink"] }
 futures-io = "0.3"
 futures-util = { version = "0.3", features = ["channel", "io", "sink"] }
@@ -63,6 +64,7 @@ rustls-webpki = { version = "0.103", default-features = false, features = ["ring
 serde = { workspace = true, features = ["alloc", "derive", "rc"] }
 serde_core = { version = "1", default-features = false, features = ["alloc", "rc", "result", "std"] }
 serde_json = { workspace = true, features = ["alloc", "float_roundtrip", "raw_value"] }
+stable_deref_trait = "1"
 subtle = { version = "2", default-features = false, features = ["const-generics"] }
 time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "ring", "tls12"] }
