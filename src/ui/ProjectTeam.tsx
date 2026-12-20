@@ -12,7 +12,7 @@ import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { ALL_PROJECTS } from '../quick';
 import type { TeamChange, TeamTopic, TeamView } from '../types';
 import { canPost, groupOpen, mine, online, person, personId, pending, sideChats, teamRowLit, topicKey, unreadFor, workOf, type TeamList, type InboxFilter, type OpenTeam } from '../team';
-import { Button, Dialog, Icon, NavItem, Row, Seg } from './primitives';
+import { Button, Dialog, Icon, NavItem, Row } from './primitives';
 import { JoinTeam, TeamMembers } from './TeamMembers';
 import { TeamContent, TeamPicker, type Picker } from './TeamInbox';
 import { useTeamFeeds, type Place } from '../useTeamFeeds';
@@ -27,7 +27,6 @@ interface Props {
   children: ReactNode;
   shown: boolean;
   show: () => void;
-  personal: () => void;
   draft: (project: string, key: string | null, text: string) => void;
 }
 
@@ -40,7 +39,6 @@ interface Context {
   list: TeamList;
   joined: number;
   show: () => void;
-  personal: () => void;
   badge: number;
   page: ReactNode;
   openSession: (place: Place) => void;
@@ -58,19 +56,6 @@ const Team = createContext<Context | null>(null);
 
 export function useOpenTeamSession() {
   return useContext(Team)?.openSession;
-}
-
-// Team todos use Team's own page, so personal Todo shortcuts and agent
-// actions cannot operate on a hidden selection while editing shared work.
-export function TodoScope({shared = false}: {shared?: boolean}) {
-  const team = useContext(Team);
-  if (!team || !(team.all ? team.joined : team.rooms.length)) return null;
-  const switchTodos = (scope: string) => {
-    if (scope === 'personal') team.personal();
-    else { team.browse('todos'); team.show(); }
-  };
-  return <Seg className="ca-todo-scope" label="Todo list" options={[{id: 'personal', label: 'Personal'}, {id: 'team', label: 'Team'}]}
-    value={shared ? 'team' : 'personal'} onPick={switchTodos} />;
 }
 
 export function TeamPullsButton() {
@@ -119,7 +104,7 @@ export function TeamButton({ session, project }: { session: string; project: str
   return <Button size="sm" icon="message-circle" onClick={() => room.open(topic)}>Discussion{count ? ' · ' + count : ''}</Button>;
 }
 
-export function ProjectTeam({ project, projects, bots, shown, show, personal, homeOf, onShow, onNew, report, children }: Omit<Props, 'draft'> & {
+export function ProjectTeam({ project, projects, bots, shown, show, homeOf, onShow, onNew, report, children }: Omit<Props, 'draft'> & {
   homeOf: (key: string) => Placed | undefined;
   onShow: (lane: Lane, session: Session) => void;
   onNew: (text: string, project: string) => void;
@@ -135,7 +120,7 @@ export function ProjectTeam({ project, projects, bots, shown, show, personal, ho
   };
   return <ProjectShown.Provider value={project}>
     <ProjectIcons.Provider value={icons}>
-      <Controller shown={shown} show={show} personal={personal} projects={projects} project={project} draft={draft} bots={bots}>{children}</Controller>
+      <Controller shown={shown} show={show} projects={projects} project={project} draft={draft} bots={bots}>{children}</Controller>
     </ProjectIcons.Provider>
   </ProjectShown.Provider>;
 }
@@ -172,7 +157,7 @@ function useActions(feeds: ReturnType<typeof useTeamFeeds>, manage: (project: st
   return { change, busy };
 }
 
-function Controller({ project: scope, projects, children, bots, draft, shown, show, personal }: Props) {
+function Controller({ project: scope, projects, children, bots, draft, shown, show }: Props) {
   const all = scope === ALL_PROJECTS;
   const names = projects.map((p) => p.name).filter((n) => n && n !== ALL_PROJECTS && n !== 'Elsewhere');
   const [overlay, setOverlay] = useState<Overlay>();
@@ -284,7 +269,7 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
     setup={all ? null : setup(scope)} pick={pick} add={() => setAdding(true)} available={available.length > 0} />;
   const picked = rooms.filter((r) => overlay?.rooms.includes(r.view.room));
   return <Team.Provider value={{all, rooms, current, list, badge, page, watch: feeds.watchSession, browse, folds, fold, manage,
-    joined: selected.length, show, personal, pulls: () => setPulls(true),
+    joined: selected.length, show, pulls: () => setPulls(true),
     openSession: (place) => { clear(); feeds.stopTyping(); setPlace(place); show(); },
     available: available.length > 0, setup: () => setAdding(true)}}>
     {children}
@@ -364,8 +349,6 @@ export function TeamNav() {
   return <>
     {item('inbox', 'Inbox', 'inbox')}
     {item('threads', 'Threads', 'message')}
-    {item('todos', 'Todos', 'list-check')}
-    {item('planning', 'Planning', 'chart-bar')}
     {all && <div className="ca-label ca-side-label ca-team-label">Project teams
       {ctx.available && <Button variant="ghost" size="sm" icon="plus" title="Start or join a team" aria-label="Start or join a team" onClick={ctx.setup} />}
     </div>}

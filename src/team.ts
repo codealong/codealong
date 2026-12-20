@@ -27,54 +27,6 @@ export function audience(v: TeamView, to: string) {
   return JSON.stringify(Object.fromEntries(devices.map((d) => [d.id, v.identity!.admissions![d.id]])));
 }
 
-// This join stays on this computer. A verified project endpoint already
-// present in both local rosters can connect two different project aliases.
-// No identity is ever inferred from a name, even when two labels match.
-export function planningPeople(rooms: {view: TeamView; project: string}[]) {
-  // A different linked computer can be the first member in each room.
-  // Connect verified endpoints only within an authenticated person, then
-  // use the same representative across the local set of rooms.
-  const representative = new Map<string, string>();
-  for (const {view} of rooms) {
-    for (const m of people(view)) {
-      const alias = view.identity?.verified?.[m.id];
-      if (!alias) continue;
-      const verified = computers(view, m.id).filter((d) => view.identity?.verified?.[d.id] === alias).map((d) => d.id);
-      if (verified.length < 2) continue;
-      const keys = new Set(verified.map((id) => representative.get(id) ?? id));
-      const first = [...keys].sort()[0];
-      for (const [id, key] of representative) if (keys.has(key)) representative.set(id, first);
-      for (const id of verified) representative.set(id, first);
-    }
-  }
-  // Another room can have a stale link. Never let it collapse two
-  // current choices within one project into a single assignment token.
-  const conflicts = new Set<string>();
-  for (const {view} of rooms) {
-    const seen = new Set<string>();
-    for (const m of people(view)) {
-      const key = representative.get(m.id);
-      if (key && seen.has(key)) conflicts.add(key);
-      if (key) seen.add(key);
-    }
-  }
-  for (const [id, key] of representative) if (conflicts.has(key)) representative.delete(id);
-  const options = new Map<string, {label: string; projects: string[]; assignees: Map<string, string>}>();
-  for (const {view: v, project} of rooms) {
-    for (const member of people(v)) {
-      const token = v.todoPeople?.[member.id];
-      if (!token) continue;
-      const own = mine(v, member.id);
-      const key = own ? 'me' : v.identity?.verified?.[member.id] ? representative.get(member.id) ?? member.id : JSON.stringify([v.room, token]);
-      const group = options.get(key) ?? {label: own ? 'Me' : member.name, projects: [] as string[], assignees: new Map<string, string>()};
-      group.projects.push(project);
-      group.assignees.set(v.room, token);
-      options.set(key, group);
-    }
-  }
-  return options;
-}
-
 export function mine(v: TeamView, id: string) {
   return personId(v, id) === personId(v, v.me);
 }
@@ -143,7 +95,6 @@ export function canPost(view: TeamView, topic: TeamTopic) {
 export function workOf(v: TeamView, member = '', query = '') {
   const trees: { owner: string; tree: ProjectFeed['worktrees'][number] }[] = [];
   const pulls = new Map<string, { repo: string; pr: SharedPull; owners: string[] }>();
-  const tasks: { owner: string; task: ProjectFeed['todos'][number] }[] = [];
   const matches = (s: string) => s.toLowerCase().includes(query.trim().toLowerCase());
   for (const { member: owner, feed } of [...v.active, ...(v.cached ?? [])]) {
     const who = personId(v, owner);
@@ -160,7 +111,6 @@ export function workOf(v: TeamView, member = '', query = '') {
         pulls.set(key, p);
       }
     }
-    for (const task of feed.todos) if (matches(person(v, owner) + ' ' + task.title)) tasks.push({ owner, task });
   }
   trees.sort((a, b) => a.tree.repo.localeCompare(b.tree.repo) || (a.tree.branch ?? '').localeCompare(b.tree.branch ?? ''));
   // Keep separate devices' worktrees even when they have the same branch or session ids.
@@ -170,7 +120,7 @@ export function workOf(v: TeamView, member = '', query = '') {
     if (!repositories.has(name)) repositories.set(name, []);
     repositories.get(name)!.push(row);
   }
-  return { trees, repositories, pulls, tasks };
+  return { trees, repositories, pulls };
 }
 
 export function messagesFor(v: TeamView, t: TeamTopic) {
@@ -260,7 +210,7 @@ function sameConversation(v: TeamView, a: TeamMessage, b: TeamMessage) {
 // open their own thread when a newer read message exists in that channel.
 export const inboxFilters = ['All', 'Unread', 'Mentions', 'Direct', 'Saved'] as const;
 export type InboxFilter = typeof inboxFilters[number];
-export type TeamList = 'inbox' | 'threads' | 'todos' | 'planning';
+export type TeamList = 'inbox' | 'threads';
 
 /** What a room lists under Team in the sidebar: its channels, then a direct message with each other member. */
 export function sideChats(v: TeamView) {
