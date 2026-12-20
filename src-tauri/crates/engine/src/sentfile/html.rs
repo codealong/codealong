@@ -49,8 +49,16 @@ fn inside(root: &Path, name: &str) -> Option<PathBuf> {
     if !local(name) {
         return None;
     }
-    let path = root.join(name);
-    super::readable(&path).ok().filter(|real| *real == path)
+    // Let the filesystem match capitalization and composed accents. Comparing the
+    // spelling of a path with its realpath rejects such matches on macOS.
+    let mut path = root.to_path_buf();
+    for part in name.split('/') {
+        path.push(part);
+        if std::fs::symlink_metadata(&path).ok()?.is_symlink() {
+            return None;
+        }
+    }
+    super::readable(&path).ok().filter(|real| real.starts_with(root))
 }
 
 /// Bound the work to check a reference even if the page has a film embedded in it.
@@ -59,9 +67,9 @@ fn text(path: &Path, limit: u64) -> Option<String> {
     if file.metadata().ok()?.len() > limit {
         return None;
     }
-    let mut text = String::new();
-    file.take(limit + 1).read_to_string(&mut text).ok()?;
-    (text.len() <= limit as usize).then_some(text)
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() <= limit as usize).then(|| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Resolve URLs as the viewer does. A stylesheet may use ../ to get back to the page's
@@ -94,38 +102,80 @@ fn references(doc: &Document, root: &Path, name: &str) -> bool {
             return true;
         }
     }
+    let mut styles = Styles { name, sheets: Vec::new() };
+    for href in doc.select("link[rel~=stylesheet]").iter().filter_map(|e| e.attr("href")) {
+        styles.add(&base, &href);
+    }
     let mut inline = doc.select("[style]").iter().filter_map(|e| e.attr("style")).chain(doc.select("style").iter().map(|e| e.text()));
-    if inline.any(|css| css_names(&mut Parser::new(&css), &base, name)) {
+    if inline.any(|css| styles.names(&mut Parser::new(&css), &base, false)) {
         return true;
     }
-    doc.select("link[rel~=stylesheet]").iter().filter_map(|e| e.attr("href")).take(16).any(|href| {
-        let Some(sheet) = relative(&base, &href).filter(|s| s.to_ascii_lowercase().ends_with(".css")) else { return false };
-        let Some(css) = inside(root, &sheet).and_then(|p| text(&p, 1 << 20)) else { return false };
-        let mut parser = Parser::new(&css);
-        css_names(&mut parser, &base.join(href.trim()).unwrap(), name)
-    })
+    styles.in_sheets(root)
 }
 
-fn css_names(input: &mut Parser<'_>, base: &Url, name: &str) -> bool {
-    while !input.is_exhausted() {
-        if let Ok(raw) = input.try_parse(|i| i.expect_url()) {
-            if relative(base, &raw).as_deref() == Some(name) {
+/// Follow a limited number of stylesheets, including imports. Resolve each reference
+/// from the sheet it's written in, even when two sheets refer back to one another.
+struct Styles<'a> {
+    name: &'a str,
+    sheets: Vec<(String, Url)>,
+}
+
+impl Styles<'_> {
+    fn add(&mut self, base: &Url, raw: &str) {
+        if self.sheets.len() >= 16 {
+            return;
+        }
+        let Some(path) = relative(base, raw) else { return };
+        if path.to_ascii_lowercase().ends_with(".css") && !self.sheets.iter().any(|(s, _)| *s == path) {
+            self.sheets.push((path, base.join(raw.trim()).unwrap()));
+        }
+    }
+
+    fn in_sheets(&mut self, root: &Path) -> bool {
+        let mut next = 0;
+        while let Some((path, base)) = self.sheets.get(next).cloned() {
+            next += 1;
+            let Some(css) = inside(root, &path).and_then(|p| text(&p, 1 << 20)) else { continue };
+            if self.names(&mut Parser::new(&css), &base, false) {
                 return true;
             }
-            continue;
         }
-        if let Ok(Token::CurlyBracketBlock | Token::ParenthesisBlock | Token::Function(_)) = input.next() {
+        false
+    }
+
+    fn names(&mut self, input: &mut Parser<'_>, base: &Url, image_set: bool) -> bool {
+        while !input.is_exhausted() {
+            if let Ok(raw) = input.try_parse(|i| if image_set { i.expect_url_or_string() } else { i.expect_url() }) {
+                if relative(base, &raw).as_deref() == Some(self.name) {
+                    return true;
+                }
+                continue;
+            }
+            let images = match input.next() {
+                Ok(Token::AtKeyword(word)) if word.eq_ignore_ascii_case("import") => {
+                    if let Ok(raw) = input.expect_url_or_string() {
+                        if relative(base, &raw).as_deref() == Some(self.name) {
+                            return true;
+                        }
+                        self.add(base, &raw);
+                    }
+                    continue;
+                }
+                Ok(Token::CurlyBracketBlock | Token::ParenthesisBlock) => false,
+                Ok(Token::Function(f)) => f.eq_ignore_ascii_case("image-set") || f.eq_ignore_ascii_case("-webkit-image-set"),
+                _ => continue,
+            };
             let mut found = false;
             let _ = input.parse_nested_block::<_, _, ()>(|inner| {
-                found = css_names(inner, base, name);
+                found = self.names(inner, base, images);
                 Ok(())
             });
             if found {
                 return true;
             }
         }
+        false
     }
-    false
 }
 
 #[cfg(test)]
@@ -150,6 +200,34 @@ mod tests {
             assert_eq!(data_encoding::BASE64.decode(got.data.as_bytes()).unwrap(), b"cdef", "{name}");
         }
         assert_eq!(asset(&page, "cuts/look.css", 0).unwrap().size, 36);
+    }
+
+    #[test]
+    fn sheets_can_import_each_other_and_only_name_files_in_the_page_folder() {
+        let dir = crate::fixtures::scratch("preview-styles");
+        let page = dir.join("index.html");
+        std::fs::create_dir_all(dir.join("css")).unwrap();
+        std::fs::write(&page, b"<!-- \xe9 --> <style>@import 'css/page.css';</style>").unwrap();
+        std::fs::write(dir.join("css/page.css"), b"/* \xe9 */ @import url(icons.css);").unwrap();
+        std::fs::write(dir.join("css/icons.css"), r#"@import 'page.css'; h1 { background: image-set('../logo.png' 1x); content: 'other.png' }"#).unwrap();
+        std::fs::write(dir.join("logo.png"), "image").unwrap();
+        std::fs::write(dir.join("other.png"), "unused").unwrap();
+        for file in ["css/page.css", "css/icons.css", "logo.png"] {
+            assert!(asset(&page, file, 0).is_ok(), "{file}");
+        }
+        assert!(asset(&page, "other.png", 0).is_err());
+    }
+
+    #[test]
+    fn the_filesystem_decides_whether_a_name_matches() {
+        let dir = crate::fixtures::scratch("preview-names");
+        let page = dir.join("index.html");
+        std::fs::write(&page, "<img src='Logo.png'><img src='caf\u{e9}.png'>").unwrap();
+        std::fs::write(dir.join("logo.png"), "image").unwrap();
+        std::fs::write(dir.join("cafe\u{301}.png"), "image").unwrap();
+        for name in ["Logo.png", "caf\u{e9}.png"] {
+            assert_eq!(asset(&page, name, 0).is_ok(), dir.join(name).is_file());
+        }
     }
 
     #[test]
