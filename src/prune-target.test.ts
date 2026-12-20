@@ -91,6 +91,25 @@ function scriptRun(name: string, ago: number): string {
   return dir;
 }
 
+// What a step of a build left as Cargo 1.100 and later keep it, in build/<package>/<hash>: `files` in
+// its out folder, each last read `ago` seconds before now, or for a build script's run (`ran`) all of
+// it written then.
+function step(pkg: string, hash: string, files: string[], ago: number, { ran = false, exe = false } = {}): string {
+  const dir = join(debug, 'build', pkg, hash.padStart(16, '0'));
+  mkdirSync(join(dir, 'fingerprint'), { recursive: true });
+  mkdirSync(join(dir, 'out'));
+  const paths = files.map((f) => join(dir, 'out', f));
+  if (ran) {
+    mkdirSync(join(dir, 'run'));
+    paths.push(join(dir, 'run', 'invoked.timestamp'));
+  }
+  for (const f of paths) writeFileSync(f, 'x'.repeat(10 * 1024 * 1024), { mode: exe ? 0o755 : 0o644 });
+  // Cargo made the folders when it first built this: a later read or run doesn't write them again.
+  for (const path of [...paths, join(dir, 'fingerprint'), join(dir, 'out'), ...(ran ? [join(dir, 'run')] : []), dir]) age(path, ago);
+  age(join(debug, 'build', pkg), ago);
+  return dir;
+}
+
 test("a crate's incremental folders other than the last built go after an hour, and the last after the days asked", () => {
   const last = incremental('codealong_engine-1a', 300);
   const stillBuilding = incremental('codealong_engine-2b', 20 * 60);
@@ -119,6 +138,43 @@ test("a build script's output goes a week after the script last ran, and no soon
   expect(existsSync(thisWeek)).toBe(true);
   expect(existsSync(old)).toBe(false);
   expect(existsSync(`${old}.gone`)).toBe(false);
+});
+
+// Cargo 1.100 has no deps folder: each library and binary is in a folder of the step that made it.
+test("a profile Cargo 1.100 made is pruned, a step's folder whole once nothing reads what's in it", () => {
+  rmSync(join(debug, 'deps'), { recursive: true });
+  const unread = step('serde', '1a', ['libserde.rlib', 'libserde.rmeta', 'serde.d'], 3 * DAY);
+  const read = step('serde', '2b', ['libserde.rlib', 'libserde.rmeta', 'serde.d'], 30 * DAY);
+  age(join(read, 'out', 'libserde.rlib'), HOUR);
+  const binary = step('codealong-engine', '3c', ['codealong_engine-3c'], 3 * DAY, { exe: true });
+  const oldBinary = step('codealong-engine', '4d', ['codealong_engine-4d'], 15 * DAY, { exe: true });
+
+  prune('2');
+
+  expect(existsSync(unread)).toBe(false);
+  expect(existsSync(`${unread}.gone`)).toBe(false);
+  // In a package's folder no one has written to for a month, what a build still reads stays.
+  expect(existsSync(join(read, 'out', 'libserde.rmeta'))).toBe(true);
+  expect(existsSync(join(read, 'fingerprint'))).toBe(true);
+  expect(existsSync(binary)).toBe(true);
+  expect(existsSync(oldBinary)).toBe(false);
+});
+
+test("in Cargo 1.100's folders a build script's output goes a week after it last ran, and object files after an hour", () => {
+  const thisWeek = step('ghostty-sys', '1a', ['libghostty.a'], 6 * DAY, { ran: true });
+  const old = step('ghostty-sys', '2b', ['libghostty.a'], 8 * DAY, { ran: true });
+  const ranAgain = step('ghostty-sys', '3c', ['libghostty.a'], 30 * DAY, { ran: true });
+  age(join(ranAgain, 'run', 'invoked.timestamp'), DAY);
+  const engine = step('codealong-engine', '4d', ['engine.1a2b.rcgu.o', 'libengine.rlib'], 2 * HOUR);
+  age(join(engine, 'out', 'libengine.rlib'), 60);
+
+  prune('--if-over', { cap: 1 });
+
+  expect(existsSync(join(thisWeek, 'out', 'libghostty.a'))).toBe(true);
+  expect(existsSync(old)).toBe(false);
+  expect(existsSync(join(ranAgain, 'out', 'libghostty.a'))).toBe(true);
+  expect(existsSync(join(engine, 'out', 'engine.1a2b.rcgu.o'))).toBe(false);
+  expect(existsSync(join(engine, 'out', 'libengine.rlib'))).toBe(true);
 });
 
 test('what a link in the build directory leads to is left as it is', () => {
