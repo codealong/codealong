@@ -150,7 +150,7 @@
     })
     .then(function (dlg) {
       check('a new bot has no Its work, nor anything to pause', !q('#ca-botdlg-work-tab', dlg) && !buttonOf(dlg, 'Pause its schedules') && !/Paused/.test(dlg.textContent));
-      check('a new bot’s settings say what a bot is', /under a name of its own/.test((q('.ca-dialog-lede', dlg) || {}).textContent || ''));
+      check('a new bot’s settings say what a bot is', /with a name of its own/.test((q('.ca-dialog-lede', dlg) || {}).textContent || ''));
       type(nameField(), 'Security obligations');
       return until(function () { return shows() === '🛡️'; }, 5000, 'an emoji picked for its name');
     })
