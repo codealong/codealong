@@ -4379,7 +4379,8 @@ members = [{ account = "claude-work" }]
     stays held, and you're told why. Deny drops it. It's held whatever its sender
     does meanwhile, and only its words go, not a way to read the rest. One for a session archived
     before you answer (a helper its parent marked done, say) goes, since Codealong sends an
-    archived session nothing, and its sender is told it wasn't sent.
+    archived session nothing, and its sender is told it wasn't sent. One that moved to another
+    account goes to its copy.
 - **Decision models.** `decisions` names the one decision model that may read the group's
   sessions (see *Decision models*): one of the `[[decisions.models]]`, or `"none"`, which keeps
   them out of every model's reads of each turn and out of what the quick panel shows a model of
