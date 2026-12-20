@@ -353,10 +353,13 @@ pub fn pending_for(board: &Board, key: &str) -> Option<api::Pending> {
 }
 
 /// Whether the session `key` is gone for a message: archived, on `board` still or put away with
-/// the rest (archived.rs), and not moved to a copy on the board, which a move archives the session
+/// the rest (archived.rs), and not moved to a copy that isn't, which a move archives the session
 /// it was made from for, and which Codealong's word goes on to (send.rs `resolve_moved_target`).
+/// A copy the board doesn't list yet counts: a move archives the session it was made from on a
+/// board published before its copy shows (handover.rs `hand_over_leg`).
 fn gone(board: &Board, archived: &crate::archived::ArchivedIndex, origins: &crate::origins::Store, key: &str) -> bool {
-    (archived.contains(key) || board.session(key).is_some_and(|(_, s)| s.archived)) && origins.moved_to(key, |k| board.session(k).is_some()).is_none()
+    let put_away = |k: &str| archived.contains(k) || board.session(k).is_some_and(|(_, s)| s.archived);
+    put_away(key) && origins.moved_to(key, |k| !put_away(k)).is_none()
 }
 
 /// Drops, as each board comes (serve.rs `LetOutAutomation`), the messages held for a session since
@@ -641,14 +644,24 @@ mod tests {
     #[test]
     fn a_message_for_a_session_that_moved_follows_it() {
         const COPY: &str = "agy:antigravity2:c1";
-        let mut board = Board { lanes: vec![lane("/tmp/repo", vec![Session { archived: true, ..session(READER) }, session(COPY)])], ..Default::default() };
-        let archived = crate::archived::ArchivedIndex::extract(&mut board);
+        // The session it was for, archived, beside its copy as the board shows it, if it does.
+        let shown = |copy: Option<Session>| {
+            let mut board = Board { lanes: vec![lane("/tmp/repo", std::iter::once(Session { archived: true, ..session(READER) }).chain(copy).collect())], ..Default::default() };
+            let archived = crate::archived::ArchivedIndex::extract(&mut board);
+            (board, archived)
+        };
         let mut origins = crate::origins::Store::default();
+        let (board, archived) = shown(Some(session(COPY)));
         assert!(gone(&board, &archived, &origins, READER), "archived, and moved nowhere");
         assert!(!gone(&board, &archived, &origins, COPY));
         assert!(!gone(&board, &archived, &origins, "agy:antigravity:r2"), "nor one the board doesn't list yet");
         origins.record_move(READER, COPY, 10, Some(9));
         assert!(!gone(&board, &archived, &origins, READER), "its copy has it");
+        // A move archives the session it was made from on a board before its copy shows.
+        let (board, archived) = shown(None);
+        assert!(!gone(&board, &archived, &origins, READER), "its copy is yet to show");
+        let (board, archived) = shown(Some(Session { archived: true, ..session(COPY) }));
+        assert!(gone(&board, &archived, &origins, READER), "its copy was archived too");
     }
 
     #[test]
