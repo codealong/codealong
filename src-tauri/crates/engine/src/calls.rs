@@ -1433,13 +1433,21 @@ calls! {
     /// Has a session listen (listen.rs) to what `ask` names, or with `on` false ends its
     /// listening: the listening as it is now.
     fn listen(c, key: String, on: bool, ask: Option<crate::listen::Ask>) -> Result<crate::listen::Listening, String> {
-        actions::typed(actions::run(&c.engine, &c.peers, actions::LISTEN, &key, actions::params::Listen { on, ask: ask.unwrap_or_default() })?)
+        actions::typed(actions::run(&c.engine, &c.peers, actions::LISTEN, &key, actions::params::Listen { on, ask: ask.unwrap_or_default(), ..Default::default() })?)
     }
 
     /// Where a session's listening stands (listen.rs `tail`): the listening, what its session
     /// hasn't been told yet and its notes, for a window that starts showing it. Nothing for a
     /// session that never listened.
     fn listening(c, key: String) -> Result<Option<crate::listen::Tail>, String> {
+        // A session on another Mac that hears with this one's ear: as that Mac has it (farear.rs).
+        if crate::peerfeed::split_remote(&key).is_some() {
+            let tail: Option<crate::listen::Tail> = actions::typed(actions::run(&c.engine, &c.peers, codealong_peer::api::LISTENING_TAIL, &key, Value::Null)?)?;
+            return Ok(tail.map(|mut t| {
+                t.listening.session = key.clone();
+                t
+            }));
+        }
         Ok(crate::listen::tail(&key))
     }
 

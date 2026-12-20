@@ -95,6 +95,10 @@ pub enum Msg {
     /// A terminal's screen as it changes, for a device watching it (`api::TERMINAL_WATCH`) that
     /// says it knows `TERMINALS`: a whole frame first, then what changed since the last sent.
     Terminal(crate::terminal::Frame),
+    /// A listening heard at one Mac for a session on another (`ears::Ears`): what the first heard,
+    /// and what the second's windows are shown of it, in order with what's asked and answered on
+    /// the connection. Only to a Mac that says it knows `EARS`.
+    Ears(crate::ears::Ears),
     /// A message from a newer device that this one doesn't know. It's skipped; devices from before
     /// this ended the connection on one, so new messages go only to devices that say they know them.
     #[serde(other)]
@@ -212,6 +216,10 @@ pub const LEDGER_REPORT: &str = "ledger-report-1";
 /// says so, since one from before reads only `file` and finds none.
 pub const SENT_PICTURES: &str = "sent-pictures";
 pub const PERSONAL_TODOS: &str = "personal-todos-1";
+/// A Mac's word that its sessions can listen with another Mac's ear, and it can lend its own
+/// (`api::SESSION_LISTEN`, `api::EAR_START`, `api::EAR_STOP`, `api::LISTENING_TAIL`,
+/// `Msg::Ears`): a Mac asks those only of one that says it, and sends it `Msg::Ears` only then.
+pub const EARS: &str = "ears-1";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum PersonalTodos {
@@ -219,7 +227,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 33] = [PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN];
+pub const KNOWS: [&str; 34] = [EARS, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

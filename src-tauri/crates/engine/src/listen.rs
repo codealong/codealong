@@ -37,8 +37,11 @@
 //! No audio is kept, here or in the helper. A transcript stays in Codealong's files, under
 //! `listenings/<id>/`, beside the notes its session was asked to keep there, until you remove it.
 //!
-//! Only this Mac's sessions listen, and nothing of a listening goes to your other devices: the
-//! board's list of them (`Board::listenings`) is this Mac's own.
+//! Only this Mac's sessions listen. Most hear through this Mac's microphone and audio; one asked
+//! for at another of your Macs, where you are, hears through that Mac's (`Listening::ear_on`,
+//! farear.rs), which hands over what it hears as this Mac's helper would, and is shown the
+//! listening as this Mac's windows are. Nothing else of a listening goes to your other devices:
+//! the board's list of them (`Board::listenings`) is this Mac's own, with the ears it lends.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
@@ -211,6 +214,10 @@ pub struct Listening {
     /// files: a meeting's folder among your meetings (`meetings::folder_for`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    /// The Mac whose ear it hears with, by its short id, when that's another (farear.rs): the
+    /// one it was asked for at, where you are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ear_on: Option<String>,
 }
 
 /// A listening taken from the calendar: the meeting, and the folder its transcript and notes
@@ -525,7 +532,7 @@ fn write(l: &Listening, lines: Vec<Said>) {
                     l.heard_at = util::now_ms();
                 });
                 if let Some(now) = now {
-                    crate::views::emit(HEARING, &Hearing { session: now.session, line: Some(now.lines), said: Some(said.trim_end().to_string()), ..Hearing::default() });
+                    show(HEARING, &Hearing { session: now.session, line: Some(now.lines), said: Some(said.trim_end().to_string()), ..Hearing::default() });
                 }
             }
             Err(e) => say(&l.id, |r| r.problem = Some(format!("Its transcript couldn't be written ({e})."))),
@@ -552,7 +559,7 @@ fn count_lines(transcript: &Path) -> u64 {
 #[derive(Default)]
 struct Running {
     session: String,
-    ear: Option<Ear>,
+    ear: Option<Hears>,
     /// When its helper was started again, lately.
     restarts: Vec<i64>,
     /// When its helper is to be started again, after it stopped by itself.
@@ -615,6 +622,35 @@ impl Running {
             both: hears_both(l),
             ..Running::default()
         }
+    }
+}
+
+/// What a listening hears with: a helper of this Mac's, or another Mac's ear (farear.rs).
+enum Hears {
+    Here(Ear),
+    There(crate::farear::Borrowed),
+}
+
+impl Hears {
+    /// Stops it, once its last words are through `heard`: whether it said it had.
+    fn stop(self) -> bool {
+        match self {
+            Hears::Here(ear) => ear.stop(),
+            Hears::There(ear) => ear.stop(),
+        }
+    }
+
+    /// Stops it for good, its listening ended: another Mac's forgets it was asked for it.
+    fn finish(self) -> bool {
+        match self {
+            Hears::Here(ear) => ear.stop(),
+            Hears::There(ear) => ear.finish(),
+        }
+    }
+
+    /// Another Mac's ear whose Mac was lost since it was asked: it hears nothing any more.
+    fn lost(&self) -> bool {
+        matches!(self, Hears::There(ear) if ear.lost())
     }
 }
 
@@ -719,6 +755,13 @@ pub struct Hearing {
 pub const HEARING: &str = "hearing";
 pub const NOTES_WRITTEN: &str = "listening-notes";
 
+/// Shows the windows something of a listening (`HEARING`, `NOTES_WRITTEN`): this Mac's, and the
+/// windows of the Mac whose ear it hears with, when that's another (farear.rs `relay`).
+fn show<T: Serialize>(event: &str, payload: &T) {
+    crate::views::emit(event, payload);
+    crate::farear::relay(event, payload);
+}
+
 /// What a listening with no session yet is called (`Glance::starting`): its meeting's name, or
 /// that it's a meeting.
 fn starting_name(l: &Listening) -> String {
@@ -757,6 +800,7 @@ pub fn glances() -> BTreeMap<String, Glance> {
                 cue: running.cue.clone(),
                 cue_at: running.cue_at,
                 starting: l.session.is_empty().then(|| starting_name(&l)),
+                heard_on: l.ear_on.as_deref().map(crate::farear::name),
                 id: l.id.clone(),
             };
             Some((l.session, glance))
@@ -767,10 +811,11 @@ pub fn glances() -> BTreeMap<String, Glance> {
 /// Where a session's listening stands, for a window that starts showing it: the listening (the
 /// one that's hearing, else its latest), the lines its session hasn't been told of yet with the
 /// number of the first, and its notes as they are.
-#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "ListeningTail"))]
 #[serde(rename_all = "camelCase")]
+#[serde(default)]
 pub struct Tail {
     pub listening: Listening,
     pub first: u64,
@@ -878,7 +923,7 @@ fn heard(id: &str, event: Event) {
                 }
             }
             for hearing in sent {
-                crate::views::emit(HEARING, &hearing);
+                show(HEARING, &hearing);
             }
         }
         // Punctuation the speech model wrote for a sound it made no words of: nothing said.
@@ -999,9 +1044,13 @@ fn spec(l: &Listening) -> ear::Spec {
     ear::Spec { sources: l.sources.clone(), locale: l.locale.clone(), hints: Vec::new() }
 }
 
-fn start_ear(l: &Listening) -> std::result::Result<Ear, ear::Refused> {
+fn start_ear(l: &Listening) -> std::result::Result<Hears, ear::Refused> {
     let id = l.id.clone();
-    Ear::start(&spec(l), move |event| heard(&id, event))
+    let on = move |event| heard(&id, event);
+    match &l.ear_on {
+        Some(device) => crate::farear::borrow(device, &l.id, &l.session, spec(l).hints, on).map(Hears::There),
+        None => Ear::start(&spec(l), on).map(Hears::Here),
+    }
 }
 
 /// Where the person lets Codealong use the microphone, said with a refusal that it isn't allowed.
@@ -1052,9 +1101,18 @@ fn new_id(now: i64) -> String {
 /// Starts session `key` listening. It returns once Codealong is hearing and the session has been
 /// told what's going on; a session that can't be told (it waits on you at a prompt, it's gone) is
 /// an error, and nothing is left listening.
-pub fn start(engine: &Handle, key: &str, ask: &Ask) -> Result<Listening> {
+///
+/// `ear_on` is the Mac whose ear it hears with, by its short id, when that's another: the one
+/// that asked (farear.rs). Voice is turned on here as well as there, since it's here that the
+/// listening runs.
+pub fn start(engine: &Handle, key: &str, ask: &Ask, ear_on: Option<&str>) -> Result<Listening> {
     let cfg = crate::config::current()?;
-    turned_on(&cfg)?;
+    match ear_on {
+        Some(_) if !cfg.experimental.voice => bail!("Voice is turned off on the Mac this session runs on: turn it on there, in Settings › Experimental."),
+        Some(_) if ask.file.is_some() => bail!("A recording is heard on the Mac whose session listens: have it listen there."),
+        Some(_) => {}
+        None => turned_on(&cfg)?,
+    }
     let sources = ask.sources()?;
     let board = engine.board();
     let Some((_, session)) = board.session(key) else { bail!("That session isn't on the board any more.") };
@@ -1062,7 +1120,7 @@ pub fn start(engine: &Handle, key: &str, ask: &Ask) -> Result<Listening> {
         bail!("{} waits on you to answer something. Answer it first, then have it listen.", send::quoted(&session.title));
     }
     // What its session last said was said before this, and is no cue.
-    let l = begin(&cfg, key, Some(session.reply_tail.clone()), sources, ask, None, || format!("{} is listening already.", send::quoted(&session.title)))?;
+    let l = begin(&cfg, key, Some(session.reply_tail.clone()), sources, ask, None, ear_on, || format!("{} is listening already.", send::quoted(&session.title)))?;
     let l = told(engine, &board, l)?;
     // It's one of your meetings from here, by its session's name (meetings.rs `yours`): said
     // under the file's lock, of the listening as the file has it by now, as `goes_on_as` and
@@ -1080,7 +1138,7 @@ pub fn start_ahead(ask: &Ask, of: Of) -> Result<Listening> {
     let cfg = crate::config::current()?;
     turned_on(&cfg)?;
     let sources = ask.sources()?;
-    let l = begin(&cfg, "", None, sources, ask, Some(of), || "A meeting's session is being started already. Try again once it shows.".to_string())?;
+    let l = begin(&cfg, "", None, sources, ask, Some(of), None, || "A meeting's session is being started already. Try again once it shows.".to_string())?;
     changed();
     Ok(l)
 }
@@ -1170,7 +1228,8 @@ pub fn abandon(id: &str) -> bool {
 /// Files a new listening for session `key` (none yet when it's empty) and starts its helper:
 /// it's hearing when this returns, and its session hasn't been told. `reply` is what its session
 /// last said, when it has one; `taken` says why not, for a session that's listening already.
-fn begin(cfg: &crate::config::Config, key: &str, reply: Option<Option<String>>, sources: Vec<Source>, ask: &Ask, of: Option<Of>, taken: impl FnOnce() -> String) -> Result<Listening> {
+#[allow(clippy::too_many_arguments)]
+fn begin(cfg: &crate::config::Config, key: &str, reply: Option<Option<String>>, sources: Vec<Source>, ask: &Ask, of: Option<Of>, ear_on: Option<&str>, taken: impl FnOnce() -> String) -> Result<Listening> {
     let now = util::now_ms();
     let l = Listening {
         id: new_id(now),
@@ -1185,6 +1244,7 @@ fn begin(cfg: &crate::config::Config, key: &str, reply: Option<Option<String>>, 
         heard_at: now,
         folder: of.as_ref().map(|of| of.folder.to_string_lossy().into_owned()),
         meeting: of.map(|of| of.meeting),
+        ear_on: ear_on.map(str::to_string),
         ..Listening::default()
     };
     std::fs::create_dir_all(l.dir())?;
@@ -1250,7 +1310,7 @@ fn forget(l: &Listening) -> bool {
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    if running.and_then(|r| r.ear).is_some_and(|ear| !ear.stop()) {
+    if running.and_then(|r| r.ear).is_some_and(|ear| !ear.finish()) {
         eprintln!("listening {}: it wasn't taken back, since its helper didn't stop when asked", l.id);
         update(&l.id, |l| {
             if l.ended_at.is_none() {
@@ -1353,9 +1413,17 @@ fn end_when(id: &str, why: Option<String>, still: Option<&dyn Fn(&Listening) -> 
         }
         begin_ending(&mut state, id)?
     };
-    // Outside the lock: the helper's last words come through `heard`, which takes it.
-    if let Some(ear) = running.and_then(|r| r.ear) {
-        ear.stop();
+    // Outside the lock: the helper's last words come through `heard`, which takes it. Another
+    // Mac whose ear isn't hearing for it now is told all the same, so it forgets it was asked.
+    match running.and_then(|r| r.ear) {
+        Some(ear) => {
+            ear.finish();
+        }
+        None => {
+            if let Some((device, l)) = list().into_iter().find(|l| l.id == id).and_then(|l| Some((l.ear_on.clone()?, l))) {
+                crate::farear::done_with(&device, &l.id);
+            }
+        }
     }
     // Before the file says it ended: its last telling counts them.
     write_held(id);
@@ -1490,7 +1558,7 @@ fn look(engine: &Handle) {
                     }
                 });
                 if let Some(after) = after.filter(|_| went.is_ok()) {
-                    crate::views::emit(HEARING, &Hearing { session: after.session, told: Some(after.told), ..Hearing::default() });
+                    show(HEARING, &Hearing { session: after.session, told: Some(after.told), ..Hearing::default() });
                 }
                 if let Ok(Some(key)) = &went {
                     goes_on_as(&l.id, key);
@@ -1552,7 +1620,7 @@ fn written(l: &Listening) {
     let at = std::fs::metadata(l.notes()).and_then(|m| m.modified()).ok();
     let was = state().notes.insert(l.id.clone(), at);
     if was.is_some_and(|was| was != at) {
-        crate::views::emit(NOTES_WRITTEN, &serde_json::json!({ "session": l.session }));
+        show(NOTES_WRITTEN, &serde_json::json!({ "session": l.session }));
     }
 }
 
@@ -1592,11 +1660,22 @@ fn plan(state: &mut State, l: &Listening, now: i64) -> Do {
         return Do::Nothing;
     }
     let running = state.running.entry(l.id.clone()).or_insert_with(|| Running { again_at: Some(now), ..Running::of(l, now) });
+    // Another Mac's ear whose Mac was lost hears nothing any more: it's asked for again, as a
+    // helper that stopped is started again.
+    if running.ear.as_ref().is_some_and(Hears::lost) {
+        drop(running.ear.take());
+        running.again_at = Some(now + 2000);
+    }
     if silent_long(running, now) && running.problem.is_none() {
         running.problem = Some(silent(with_mic(l), &running.may_hear));
         return Do::Silent;
     }
     if running.ear.is_some() || running.again_at.is_none_or(|at| now < at) {
+        return Do::Nothing;
+    }
+    // Until that Mac is back, which is no helper stopping, and isn't counted as one: a listening
+    // that hears nothing for long enough ends by itself (`step`).
+    if l.ear_on.as_deref().is_some_and(|device| !crate::farear::reachable(device)) {
         return Do::Nothing;
     }
     running.restarts.retain(|at| now - at < RESTART_WINDOW_MS);
@@ -1625,7 +1704,7 @@ fn revive(l: &Listening, now: i64) {
             let said = aside(&clock(now), MISSING);
             if append(&l.transcript(), &said).is_ok() {
                 if let Some(after) = update(&l.id, |l| l.lines += 1) {
-                    crate::views::emit(HEARING, &Hearing { session: after.session, line: Some(after.lines), said: Some(said.trim_end().to_string()), ..Hearing::default() });
+                    show(HEARING, &Hearing { session: after.session, line: Some(after.lines), said: Some(said.trim_end().to_string()), ..Hearing::default() });
                 }
             }
             match start_ear(l) {
@@ -1949,6 +2028,14 @@ mod tests {
         let mut state = State::default();
         state.running.insert(l.id.clone(), Running { again_at: Some(NOW), restarts: vec![NOW - 4000, NOW - 3000, NOW - 2000, NOW - 1000, NOW - 500], ..Running::of(&l, NOW) });
         assert_eq!(plan(&mut state, &l, NOW), Do::GiveUp);
+        // One that hears with another Mac's ear (farear.rs) waits while that Mac can't be asked
+        // (there's no link with it here): its being away is no helper dying, and isn't counted.
+        let far = Listening { ear_on: Some("a1b2c3d4e5".into()), ..l.clone() };
+        let mut state = State::default();
+        state.running.insert(far.id.clone(), Running { again_at: Some(NOW), restarts: vec![NOW - 1000], ..Running::of(&far, NOW) });
+        assert_eq!(plan(&mut state, &far, NOW), Do::Nothing);
+        assert_eq!(plan(&mut state, &far, NOW + 60_000), Do::Nothing);
+        assert_eq!(state.running[&far.id].restarts, vec![NOW - 1000]);
         // The Mac's own audio giving nothing at all for a while is said, once.
         let them = Listening { sources: Ask { system: true, ..Ask::default() }.sources().unwrap(), ..hearing() };
         let mut state = State::default();

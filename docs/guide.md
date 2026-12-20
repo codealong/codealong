@@ -5428,6 +5428,21 @@ Tell the session first what you want from the meeting, as you'd tell it anything
 - what it hears: you, through the microphone; and everyone else, from what the Mac plays, or
   only from one app that's playing.
 
+A session on another of your Macs (*Your other devices*) listens the same way, with the ear of the
+Mac you're at, since that's where the meeting is: its *Listen…* asks what to hear here (your
+microphone here, what this Mac plays, or an app playing here), and the session's Mac runs the
+listening as one of its own, with its transcript and notes there, beside the session. This Mac
+hears for another only when its own windows asked: the other Mac asks for this one's ear as the
+listening starts, and is refused one it wasn't lent, and the `codealong` command never lends it.
+What's heard goes to that Mac as it's heard, and only between your own linked Macs; that Mac sends
+back what its windows show of the listening, so the strip, its captions and notes, the cue and the
+recording light are here as they are there, and its strip there says which Mac hears (*You and
+Studio's audio*). Stop here stops this Mac hearing at once, whether or not the other can be told.
+If the two lose each other, this Mac stops hearing, since nothing it heard could reach the session,
+and its strip says so; once they're back, the session's Mac asks again, and the transcript says
+some of what was said is missing. It takes Voice on at both Macs, remote control on at the
+session's (the listening tells its agent what's heard, as sending does), and both updated.
+
 Speakers or headphones isn't asked. On speakers the microphone hears the others too, so what they
 say is heard twice, once from the Mac and once as you; headphones keep the two apart. Codealong
 hears which it is: a microphone that picks up what the Mac plays is never as quiet while the Mac

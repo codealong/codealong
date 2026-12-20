@@ -13,7 +13,7 @@ import * as menus from '../menus';
 import { keysIn } from '../platform';
 import { QUEUE_CHORDS } from '../queue';
 import { QUICK_PLACEHOLDER, shortcutKeys, shortcutLabel } from '../quick';
-import type { BarListening, Board } from '../types';
+import type { BarListening, Board, Lane } from '../types';
 import { ListeningNow } from './Listening';
 import { MeetingCountdown } from './Meeting';
 import { Button, Icon, Kbd, Seg } from './primitives';
@@ -32,6 +32,9 @@ interface Props {
   switcher: ReactNode;
   /** Opens the quick panel, as ⌘K does. */
   onQuick: () => void;
+  /** Your other devices' worktrees: a session there that hears with this Mac's ear (the engine's
+   *  farear.rs) is among those hearing. */
+  elsewhere: Lane[];
   /** Shows a session that's hearing; and Listen now, while voice is on. */
   onShowListening: (l: BarListening) => void;
   onListen: () => void;
@@ -46,10 +49,10 @@ interface Props {
   onImprove: () => void;
 }
 
-export function MainBar({ board, now, sideCollapsed, onToggleSidebar, history, historyTitle, onTravel, switcher, onQuick, onShowListening, onListen, onMeetings, barPlace, onBarPlace, pickedTodos, todoSelected, onNew, onImprove }: Props) {
+export function MainBar({ board, elsewhere, now, sideCollapsed, onToggleSidebar, history, historyTitle, onTravel, switcher, onQuick, onShowListening, onListen, onMeetings, barPlace, onBarPlace, pickedTodos, todoSelected, onNew, onImprove }: Props) {
   // The quick panel's shortcut from any app, which the box in the title bar shows; ⌘K without one.
   const quickKeys = shortcutKeys(board?.quickShortcut);
-  const listenings = hearingNow(board?.lanes ?? [], board?.listenings);
+  const listenings = hearingNow([...(board?.lanes ?? []), ...elsewhere], board?.listenings);
   const voiceOn = !!board?.experimental?.voice;
   const meetingsBtn = voiceOn && (
     <Button

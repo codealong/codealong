@@ -811,13 +811,15 @@ const SESSION_MENU = [
   ['delete'],
 ] as const;
 
-/** A session's Listen…, or Stop listening while it hears: for one of this Mac's that isn't put
- *  away or some session's helper, while voice is turned on (listening.ts, from the board). A
- *  session listens on the Mac it runs on, so another device's has neither. */
+/** A session's Listen…, or Stop listening while it hears: for one that isn't put away or some
+ *  session's helper, while voice is turned on (listening.ts, from the board). One on another of
+ *  your Macs listens with this Mac's ear, where you are (the engine's farear.rs): the board here
+ *  lists its listening under its key too, so it shows as hearing, and Stop listening stops this
+ *  Mac hearing at once. */
 function listenItem(lane: Lane, s: Session, report: Report): MenuAction | undefined {
   const voice = voiceNow();
   if (voice.listenings[s.key]) return { label: 'Stop listening', run: () => void stopListening(s.key).catch((e: unknown) => report.error(errorText(e))) };
-  if (!voice.on || s.archived || s.visitor || s.helper || lane.device) return undefined;
+  if (!voice.on || s.archived || s.visitor || s.helper) return undefined;
   return { label: 'Listen…', run: () => askToListen({ key: s.key, title: s.title, laneId: lane.id }) };
 }
 

@@ -58,4 +58,8 @@ pub struct Glance {
     /// empty one), since it has none yet, and the windows show it as hearing all the same.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub starting: Option<String>,
+    /// The Mac it hears with, by name, when that's another of yours: the one it was asked for at,
+    /// where you are (the engine's farear.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heard_on: Option<String>,
 }

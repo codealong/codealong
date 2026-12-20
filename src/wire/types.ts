@@ -911,7 +911,12 @@ cue?: string, cueAt: number,
  * called until then, its meeting's name. The board lists it under no session's key (an
  * empty one), since it has none yet, and the windows show it as hearing all the same.
  */
-starting?: string, };
+starting?: string, 
+/**
+ * The Mac it hears with, by name, when that's another of yours: the one it was asked for at,
+ * where you are (the engine's farear.rs).
+ */
+heardOn?: string, };
 
 export type BarMode = "off" | "floating" | "notch" | "menubar";
 
@@ -3650,7 +3655,12 @@ meeting?: Meeting,
  * Where its transcript and notes are, when that isn't its own folder among Codealong's
  * files: a meeting's folder among your meetings (`meetings::folder_for`).
  */
-folder?: string, };
+folder?: string, 
+/**
+ * The Mac whose ear it hears with, by its short id, when that's another (farear.rs): the
+ * one it was asked for at, where you are.
+ */
+earOn?: string, };
 
 export type ListeningGlance = { id: string, startedAt: number, role: ListeningRole, 
 /**
@@ -3672,7 +3682,12 @@ cue?: string, cueAt: number,
  * called until then, its meeting's name. The board lists it under no session's key (an
  * empty one), since it has none yet, and the windows show it as hearing all the same.
  */
-starting?: string, };
+starting?: string, 
+/**
+ * The Mac it hears with, by name, when that's another of yours: the one it was asked for at,
+ * where you are (the engine's farear.rs).
+ */
+heardOn?: string, };
 
 export type ListeningRole = "notes" | "coach" | "requests" | "custom";
 

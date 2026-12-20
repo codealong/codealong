@@ -103,6 +103,34 @@ keeps a whole screen for a second window (remote_terminals.rs). Its windows show
 for a Mac with remote control on (terminals.ts `theirsShown`): watching alone is a Read there, but
 a drawer sizes and focuses what it shows, which that Mac would refuse.
 
+## Listening with another Mac's ear
+
+A session on one Mac listens to a meeting heard by another (`crates/engine/src/farear.rs`,
+`peer/types/src/ears.rs`), only between Macs whose hello says `proto::EARS`:
+
+- The Mac you're at lends its ear before it asks (`farear::listen_there`, from `actions::run_as`
+  for `api::SESSION_LISTEN` with a remote key): a grant in `lent-ears.json` for the other Mac and
+  the session's key there. `SESSION_LISTEN` is `Reach::Control` at the session's Mac, whose
+  `answer` stamps `device` from the connection; its listening keeps it as `Listening::ear_on`.
+- The session's Mac asks for the ear with `api::EAR_START` (and `EAR_STOP`, `done` once the
+  listening ends), stamped the same way. They're `Reach::Read`: the gate is the grant, matched by
+  the asking connection's device and the session key, then by listening id once bound. The
+  command can't ask them, nor start a listening through the microphone (`listening_is_yours`).
+- What the ear hears goes as `Msg::Ears(Ears::Heard)`, one per helper event (ear.rs `Event`,
+  serde-tagged), sent straight onto the connection's queue so it stays in order with the `Res`
+  to `EAR_STOP`: the last words are through `listen::heard` before `Borrowed::stop` returns. It's
+  handled on the reader thread, like `Msg::Terminal`.
+- Back the other way go `Ears::Shown` (the `hearing` and `listening-notes` window events, re-keyed
+  `@short:` at the ear's Mac) and `Ears::Glance` (the board's glance, None once it stops), which
+  the ear's Mac lists under the remote key in its own `Board::listenings`. `api::LISTENING_TAIL`
+  reads the tail for a window that starts showing it.
+- Losing each other: the lending Mac stops its ear when a send fails; the borrowing Mac sees the
+  connection's serial change (`Peers::serial`, `Borrowed::lost`) and waits without counting it
+  as a helper dying (`listen::plan`), asking again once `EARS` is known on a new connection. A
+  grant left behind (the listening ended while apart) goes after 9 hours, or with Stop.
+- `peers::tests::what_one_macs_ear_hears_goes_in_order_to_the_mac_whose_session_listens` covers
+  the message between two devices; nothing here has run between two real Macs yet.
+
 ## Moving a bot
 
 `proto::BOT_HOME` gates a control request stamped by the receiving connection. The UI and

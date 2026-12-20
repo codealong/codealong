@@ -1295,6 +1295,8 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Sender<Msg>, msg: Msg
         }
         // This device has no feed to pick up.
         Msg::Have { .. } => return,
+        // A phone hears for no Mac's listening, and has none of its own: it never says `EARS`.
+        Msg::Ears(_) => return,
         Msg::PersonalTodos { .. } | Msg::Dashboards { .. } | Msg::Replica { .. } | Msg::Pong | Msg::Hello { .. } | Msg::Proof { .. } | Msg::Unknown => return,
     }
     drop(st);

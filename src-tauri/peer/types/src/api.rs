@@ -296,6 +296,25 @@ pub const SIDE_UNQUEUE: &str = "side-unqueue";
 /// Sends a queued question immediately in a session's running side conversation (`key`, `id`),
 /// steering or interrupting the active turn and returning the updated `Side`.
 pub const SIDE_STEER: &str = "side-steer";
+/// Has a session (`key`) listen to what `ask` names, or with `on` false ends its listening (the
+/// engine's listen.rs, its `params::Listen`), hearing with the ear of the Mac that asks: that Mac
+/// hears its microphone and what it plays, where you are, and this one runs the listening of its
+/// session (`ears::Ears`). Asked only of a Mac that says it knows `proto::EARS`; one from before
+/// refuses it as a request no device makes.
+pub const SESSION_LISTEN: &str = "session-listen";
+/// From the Mac whose session listens (`SESSION_LISTEN`) to the Mac whose ear it hears with:
+/// start hearing for listening `listening` of session `key`, as asked (`sources`, `locale`,
+/// `hints`), or start again after its helper stopped or the two lost each other. The Mac asked
+/// does only for a listening its own windows asked for, of that Mac's session, and hands what it
+/// hears over as `ears::Ears::Heard`.
+pub const EAR_START: &str = "ear-start";
+/// From the Mac whose session listens to the Mac whose ear it hears with: stop hearing for
+/// listening `listening`, for good (`done`) once it has ended, when that Mac forgets it was asked
+/// for it; for now otherwise. It answers once the last words heard are on their way.
+pub const EAR_STOP: &str = "ear-stop";
+/// Where a session's (`key`) listening stands, as the engine's listen.rs `tail` has it, for a
+/// window at another Mac that starts showing it. Null for a session that never listened.
+pub const LISTENING_TAIL: &str = "listening-tail";
 /// Signs one of the device's accounts in (`params::AccountSignIn`) for you at another device: its
 /// harness's own sign-in runs there, out of sight, and the answer (`SignInRun`) carries the page it
 /// prints for a browser anywhere, where you sign in with the provider. The sign-in is made and kept
@@ -370,7 +389,15 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 91] = [
+pub const REQUESTS: [(&str, Reach); 95] = [
+    // A listening tells its session what's heard, as a prompt would.
+    (SESSION_LISTEN, Reach::Control),
+    // Hearing for a listening on the Mac that asks: the Mac asked turns its microphone on only for
+    // a listening its own windows asked for (the engine's farear.rs), whatever the asking Mac's
+    // settings, so this needs no more of it than a link.
+    (EAR_START, Reach::Read),
+    (EAR_STOP, Reach::Read),
+    (LISTENING_TAIL, Reach::Read),
     (HELPER_DONE, Reach::Control),
     (HELPER_START, Reach::Control),
     (AGENT_MESSAGE, Reach::Control),

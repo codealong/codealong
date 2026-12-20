@@ -894,6 +894,7 @@ export function App() {
     <div className="ca-win ca-win--app">
       <MainBar
         board={board}
+        elsewhere={deviceLanes}
         now={now}
         sideCollapsed={prefs.sideCollapsed || maxed}
         onToggleSidebar={prefs.sidebarToggle(maxed)}
