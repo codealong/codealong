@@ -4,11 +4,15 @@ version = "0.1.0"
 description = "No code: the features Codealong's dependencies are built with, asked for in one place."
 edition = "2021"
 license = "Apache-2.0"
-rust-version = "1.96"
+rust-version = "1.100"
 publish = false
 
 [lib]
 doctest = false
+
+# Every dependency here is one it doesn't use: it names them for their features (below).
+[lints.cargo]
+unused_dependencies = "allow"
 
 # Cargo compiles a crate once for each set of features it's asked for with, and it works the
 # features out again from whichever packages it's told to build. Told to build the engine by
