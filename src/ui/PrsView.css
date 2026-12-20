@@ -4,8 +4,8 @@
 .ca-prrow .ca-lane-headline {
   font: var(--type-body-strong);
 }
-/* A row that's your move (see prFlag) is marked at its left edge, as a session that needs you
-   is: amber for a review asked of you or something to fix, red for failing checks, green for
+/* A row that's your move (see prFlag) is marked at its left edge, which its icon, the PR's state,
+   doesn't say: amber for a review asked of you or something to fix, red for failing checks, green for
    your PRs that GitHub would merge. */
 .ca-prrow.is-flag-attn .ca-seg-glyph {
   box-shadow: inset 2px 0 0 var(--attn-solid);
