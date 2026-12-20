@@ -1277,6 +1277,7 @@ fn build_supervisor(continuer: Arc<Mutex<reconnect::Continuer>>, reviewer: Arc<M
     supervisor.add(AgentMoveAutomation(None));
     supervisor.add(OutboxAutomation(None));
     supervisor.add(WakeAskAutomation(None));
+    supervisor.add(LetOutAutomation);
     supervisor.add(HeldQueueAutomation(Arc::new(Mutex::new(acp::Waited::new()))));
     supervisor.add(UnreadAutomation);
     supervisor.add(PlaceMoveAutomation);
@@ -1580,6 +1581,19 @@ impl automate::Automation for WakeAskAutomation {
             Some(state) => crate::wakeask::tick_on(state, engine, board, util::now_ms()),
             None => crate::wakeask::tick(engine, board, util::now_ms()),
         }
+    }
+}
+
+/// A boundary group's message held for a session since archived goes, and its sender is told
+/// (letout.rs `on_board`).
+struct LetOutAutomation;
+impl automate::Automation for LetOutAutomation {
+    fn name(&self) -> &'static str {
+        "letout"
+    }
+    fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
+        crate::letout::on_board(engine, board);
+        Ok(())
     }
 }
 

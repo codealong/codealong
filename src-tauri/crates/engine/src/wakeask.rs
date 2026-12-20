@@ -751,8 +751,8 @@ fn notify_declined(engine: &Handle, h: &HeldWake) {
 
 /// Tells the sending session why its held wake was declined or expired, ONLY if that sender (or
 /// its moved copy) is still live and unarchived on this Mac so stopped helpers don't generate
-/// failed-delivery notices.
-fn notify_live_sender(engine: &Handle, from: Option<&str>, text: String) {
+/// failed-delivery notices. letout.rs tells the sender of a message it couldn't let out this way too.
+pub(crate) fn notify_live_sender(engine: &Handle, from: Option<&str>, text: String) {
     let Some(from) = from else { return };
     let Some(target) = live_sender(&engine.board(), &crate::origins::current(), from) else { return };
     let engine = engine.clone();
