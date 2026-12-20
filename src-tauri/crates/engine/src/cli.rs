@@ -446,7 +446,7 @@ enum SessionCmd {
         #[arg(allow_hyphen_values = true)]
         name: String,
     },
-    /// Fork a session into a copy that goes on in the background, as /fork in its box in Codealong does: a Claude Code background job, an OpenCode session, or a Codex thread Codealong runs. The session carries on unaware. Given a prompt, the copy starts on it; without one it waits for its first message. With --from, the copy goes only up to just before a prompt of the session's and starts on PROMPT in its place, as Edit from here on a message in Codealong does (Claude Code and Codex copies then run in Codealong). Prints the copy's key when its harness says it at once.
+    /// Fork a session into a copy that goes on in the background, as /fork in its box in Codealong does: a Claude Code background job, an OpenCode session, or a Codex thread Codealong runs. The session carries on unaware. Given a prompt, the copy starts on it; without one it waits for its first message. With --from, the copy goes only up to just before a prompt of the session's and starts on PROMPT in its place. This sends the replacement immediately. Claude Code and Codex copies made with --from run in Codealong. Prints the copy's key when its harness says it at once.
     Fork {
         /// The session: its key, its id, a unique start of its id, or `me`.
         key: String,

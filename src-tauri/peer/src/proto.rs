@@ -171,6 +171,8 @@ pub const SCHEDULES: &str = "schedules";
 pub const SIDES: &str = "sides";
 pub const SIDE_FROM: &str = "side-from";
 pub const SIDE_FORK: &str = "side-fork";
+/// Understands the point a conversation fork must stop at. Older peers copy all of it.
+pub const FORK_POINT: &str = "fork-point";
 /// Supports stopping, steering (sending immediately), and unqueueing side conversation turns
 /// (`api::SIDE_STOP`, `api::SIDE_UNQUEUE`, `api::SIDE_STEER`, and `params::Side::now`).
 pub const SIDE_CONTROLS: &str = "side-controls";
@@ -227,7 +229,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 34] = [EARS, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN];
+pub const KNOWS: [&str; 35] = [EARS, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

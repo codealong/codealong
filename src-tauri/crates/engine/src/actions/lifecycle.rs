@@ -69,6 +69,14 @@ pub(super) fn fork(engine: &Handle, c: &Call) -> Result<Value, String> {
     let board = engine.board();
     let key = c.session()?;
     ensure_fork_not_blocked(&board, key, c.from)?;
+    if let Some(point) = p.point {
+        let first = matches!(point, api::ForkPoint::First { .. });
+        let has_prompt = !p.prompt.trim().is_empty();
+        if p.side.is_some() || first != has_prompt {
+            return Err("Only a fork at the first message starts on a prompt.".into());
+        }
+        return forked(engine, &board, key, crate::start::fork_from(&board, &*cfg()?, key, point, &p.prompt).map_err(words)?);
+    }
     let prompt = match p.side.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
         Some(id) => crate::side::fork_prompt(key, id, &p.prompt).map_err(words)?,
         None => p.prompt,
@@ -103,7 +111,11 @@ pub(super) fn fork_from(engine: &Handle, c: &Call) -> Result<Value, String> {
     let board = engine.board();
     let key = c.session()?;
     ensure_fork_not_blocked(&board, key, c.from)?;
-    forked(engine, &board, key, crate::start::fork_from(&board, &*cfg()?, key, p.cursor, &p.prompt).map_err(words)?)
+    if p.prompt.trim().is_empty() {
+        return Err("Write what the copy should start on.".into());
+    }
+    let point = api::ForkPoint::Before { cursor: p.cursor };
+    forked(engine, &board, key, crate::start::fork_from(&board, &*cfg()?, key, point, &p.prompt).map_err(words)?)
 }
 
 /// Forks it into a new terminal in its folder (`start::fork`).

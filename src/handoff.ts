@@ -7,7 +7,7 @@ import type { MoveOptions } from './api';
 import { HARNESS_WORD, MOVES_ACCOUNTS } from './harness';
 import type { AccountInfo, Harness, Lane, Session, StartPlace } from './types';
 
-/** What a move or edit-from-here resolves to for a window that follows it (`SessionCan.moving`):
+/** What a move or fork resolves to for a window that follows it (`SessionCan.moving`):
  *  - `{ kind: 'key', key }`: the copy's key is known immediately;
  *  - `{ kind: 'origin' }`: the move succeeded asynchronously (e.g. a cross-provider terminal/app
  *    launch) and the copy will appear on the board, named by the session it left (`movedTo`) or

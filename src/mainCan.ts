@@ -5,7 +5,7 @@
 // a todo, pin it, add it to a board, undo an archive, follow a session it moves to its copy).
 
 import type { Dispatch, SetStateAction } from 'react';
-import type { HelperCount, ListRow, RunCount, SideCount } from './boardLists';
+import { sessionItemOf, type HelperCount, type ListRow, type RunCount, type SideCount } from './boardLists';
 import { openBotAttach, openBotDelete, openBotDialog } from './botDialog';
 import { openSessionDelete } from './sessionDelete';
 import type { RefKind } from './canvas/model';
@@ -27,9 +27,11 @@ import type { SettingsSection } from './ui/SettingsDialog';
 import type { Archived } from './ui/Toasts';
 import type { ComposerContext } from './ui/TodoView';
 
-/** A session being followed in Sessions while a move or edit-from-here creates its copy. */
+/** A session being followed in Sessions while a move or fork creates its copy. */
 export interface MovingSession {
   from: SessionItem;
+  /** A fork can come from an unselected row. Wait only while this selection stays put. */
+  fork?: { over: string | undefined; view: View };
   /** Exact key when returned, `'origin'` when matched asynchronously by `origin.key`, or `null`
    *  while the move request is still in flight. */
   to: string | 'origin' | null;
@@ -145,13 +147,18 @@ export function sessionCanOf(has: MainHas, lane: Lane, s: Session, pin: 'session
     doneHelpers: has.doneHelpers,
     // Moved from its panel in Sessions, it stays there until its copy takes its place, rather
     // than the panel going on to the next that waits.
-    moving: (copy) => {
-      if (view !== 'sessions' || selected?.kind !== 'agent' || selected.session.key !== s.key) return;
-      const from = selected;
-      const known = forkOriginKeys(board?.lanes ?? [], s.key);
-      has.setMoving({ from, to: null, known });
+    moving: (copy, reason) => {
+      const shown = view === 'sessions' && selected?.kind === 'agent' && selected.session.key === s.key;
+      if (!shown && !reason) return;
+      const wait: MovingSession = {
+        from: shown ? selected : sessionItemOf({ lane, session: s }),
+        known: forkOriginKeys(board?.lanes ?? [], s.key),
+        to: null,
+        ...(reason && { fork: { over: selected?.key, view } }),
+      };
+      has.setMoving(wait);
       void copy.then((to) =>
-        has.setMoving((m) => (m?.from !== from ? m : to ? { from, to: to.kind === 'key' ? to.key : 'origin', known } : null)),
+        has.setMoving((m) => (m !== wait ? m : to ? { ...wait, to: to.kind === 'key' ? to.key : 'origin' } : null)),
       );
     },
     boards: has.boardItems('session', [s.key]),

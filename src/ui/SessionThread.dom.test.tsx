@@ -151,7 +151,7 @@ describe('SessionThread call left without a result', () => {
 describe('SessionThread copy read on back into the session it was copied from', () => {
   // A copy Claude Code wrote from a compaction on starts there, and its pages go on back into the
   // session it was copied from (transcript.rs `EARLIER`), whose messages come marked as theirs.
-  it('shows what was said before the compaction above it, with Edit from here and Rewind only on the copy’s own', async () => {
+  it('shows what was said before the compaction above it, with Fork from here and Rewind only on the copy’s own', async () => {
     const EARLIER = 2 ** 44;
     const back = EARLIER + 500;
     const before = (n: number) => ({ at: 1_699_999_000_000 + n * 1000, earlier: true });
@@ -194,7 +194,7 @@ describe('SessionThread copy read on back into the session it was copied from', 
           onOpen: () => {},
           fallback: null,
           onMenu: (spec) => menus.push(spec.flatMap((m) => (m === 'separator' ? [] : [m.label]))),
-          onEdit: () => {},
+          onFork: () => {},
           onRewind: () => {},
         }),
       );
@@ -215,9 +215,11 @@ describe('SessionThread copy read on back into the session it was copied from', 
       act(() => said?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
       return menus[0] ?? [];
     };
-    expect(menuOf('Anything new?')).toContain('Edit from here…');
-    expect(menuOf('Now the alerts')).not.toContain('Edit from here…');
-    expect(menuOf('Check the guard')).not.toContain('Edit from here…');
+    expect(menuOf('Nothing new.')).toContain('Fork from here');
+    expect(menuOf('The guard holds.')).not.toContain('Fork from here');
+    expect(menuOf('Anything new?')).toContain('Fork from here');
+    expect(menuOf('Now the alerts')).not.toContain('Fork from here');
+    expect(menuOf('Check the guard')).not.toContain('Fork from here');
     expect(menuOf('Alerts').some((label) => label.startsWith('Rewind'))).toBe(false);
 
     act(() => root.unmount());

@@ -486,12 +486,17 @@ impl crate::harness::Forks for Codex {
         crate::acp::fork(ctx.account, &s.id, cwd, prompt, None, name, |copy_id| name_fork(ctx.account, copy_id, name)).map(Some)
     }
 
-    /// The copy goes through the turn before your prompt's, so through the last of its items the
-    /// rollout recorded (`rollout::item_before_turn`), and Codealong runs it as it runs a
-    /// background fork. A prompt sent into a turn already running goes back to that turn's start.
-    fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, cursor: u64, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
-        let through = rollout::item_before_turn(&record(self, ctx, s)?, cursor)?.ok_or_else(|| crate::harness::nothing_before(Harness::Codex))?;
-        crate::acp::fork(ctx.account, &s.id, cwd, prompt, Some(&through), name, |copy_id| name_fork(ctx.account, copy_id, name)).map(Some)
+    /// Codex copies complete turns. For a prompt keep the previous turn. For a reply
+    /// give the adapter that item's id so it copies through the turn containing it.
+    fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, point: crate::api::ForkPoint, prompt: &str, name: Option<&str>) -> anyhow::Result<Option<String>> {
+        use crate::api::ForkPoint::*;
+        let through = match point {
+            Latest => None,
+            First { .. } => return crate::acp::start_as(ctx.account, cwd, prompt, None, None, None, None, name).map(|(key, _)| Some(key)),
+            Before { cursor } => Some(rollout::item_before_turn(&record(self, ctx, s)?, cursor)?.ok_or_else(|| crate::harness::nothing_before(Harness::Codex))?),
+            Through { cursor } => Some(conversation::reply_id(&record(self, ctx, s)?, cursor)?),
+        };
+        crate::acp::fork(ctx.account, &s.id, cwd, prompt, through.as_deref(), name, |copy_id| name_fork(ctx.account, copy_id, name)).map(Some)
     }
 
     fn supports_edit_from(&self) -> bool { true }

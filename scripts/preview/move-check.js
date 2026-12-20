@@ -58,7 +58,7 @@
       var move = items.filter(function (x) { return x[0] === 'Move to ' + other || x[0] === 'Move to › ' + other; })[0];
       var firstMove = labels.findIndex(function (l) { return l === 'Move to ' + other || l.indexOf('Move to › ') === 0; });
       check('its menu lists Move to ' + other, !!move, labels.join(' | '));
-      check('right after Fork in terminal', firstMove === labels.indexOf('Fork in terminal') + 1, labels.join(' | '));
+      check('right after Fork', firstMove === labels.indexOf('Fork') + 1, labels.join(' | '));
       check('and not its own account', labels.indexOf('Move to ' + picked.account) < 0 && labels.indexOf('Move to › ' + picked.account) < 0);
       if (move) {
         move[1]();

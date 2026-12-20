@@ -48,6 +48,12 @@ import type { useWaitingQueue } from './useWaitingQueue';
 /** How long Sessions waits for a moved session's copy to be listed before letting it go: the
  *  minute its card on the desktop waits too (lib.rs `move_session`). */
 const COPY_WAIT_MS = 60_000;
+
+/** A fork can start from another row's context menu. Follow it unless the user
+ *  changed the selection or left that view while the copy was being made. */
+function leftSource(moving: MovingSession, selected: string | undefined, view: View): boolean {
+  return moving.fork ? selected !== moving.fork.over || view !== moving.fork.view : selected !== moving.from.key;
+}
 const NO_PICKS: readonly string[] = [];
 
 type Row = BoardRow | PrRowItem | TodoItem;
@@ -193,6 +199,7 @@ export interface MainActionsDeps {
   drill: Drill | null;
   setDrill: Dispatch<SetStateAction<Drill | null>>;
   moving: MovingSession | null;
+  setBoxFocus: (key: string) => void;
   setMoving: Dispatch<SetStateAction<MovingSession | null>>;
   activeSessions: SessionItem[];
   unfoldSessionRow: (key: string) => boolean;
@@ -243,6 +250,7 @@ export function useMainActions(deps: MainActionsDeps) {
     drill,
     setDrill,
     moving,
+    setBoxFocus,
     setMoving,
     activeSessions,
     unfoldSessionRow,
@@ -286,7 +294,7 @@ export function useMainActions(deps: MainActionsDeps) {
   const picking = picks.sessions.rows.length > 0;
   useEffect(() => {
     if (!moving) return;
-    if (selected?.key !== moving.from.key || picking) {
+    if (leftSource(moving, selected?.key, view) || picking) {
       setMoving(null);
       return;
     }
@@ -295,15 +303,17 @@ export function useMainActions(deps: MainActionsDeps) {
     if (!copyFound) return;
     setMoving(null);
     const row = activeSessions.find((r) => r.session.key === copyFound.session.key);
-    if (row) {
+    const key = row?.key ?? sessionItemOf(copyFound).key;
+    if (moving.fork) setBoxFocus(key);
+    if (row && view === 'sessions') {
       unfoldSessionRow(row.key);
       setSelectedKey(row.key);
     } else {
       reveal.current({ kind: 'session', laneId: copyFound.lane.id, key: copyFound.session.key });
     }
     // After the reveal, which puts away whatever the panel was showing in the session's place.
-    if (drill?.from === moving.from.key) setDrill({ ...drill, from: row?.key ?? sessionItemOf(copyFound).key });
-  }, [moving, selected?.key, picking, rawLanes, homes, activeSessions, unfoldSessionRow, reveal, drill, setMoving, setSelectedKey, setDrill]);
+    if (drill?.from === moving.from.key) setDrill({ ...drill, from: key });
+  }, [moving, view, setBoxFocus, selected?.key, picking, rawLanes, homes, activeSessions, unfoldSessionRow, reveal, drill, setMoving, setSelectedKey, setDrill]);
 
   useEffect(() => {
     if (!moving?.to) return;

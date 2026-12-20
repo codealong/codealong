@@ -191,6 +191,14 @@ describe('what the main window can do to a session', () => {
     expect(did).toEqual(['again claude:northwind:kestrel', 'again claude:northwind:kestrel', 'error: GitHub refused the merge.']);
   });
 
+  it('follows a fork from a row other than the selected one and remembers where it started', async () => {
+    const selected = sessionItemOf({ lane: app, session: fx.session({ key: 'claude:northwind:atlas' }) });
+    const can = sessionCanOf(has({ selected }), app, kestrel, 'session');
+    can.moving?.(Promise.resolve({ kind: 'key', key: 'copy' }), 'fork');
+    await Promise.resolve();
+    expect(moving).toMatchObject({ from: { session: kestrel }, to: 'copy', fork: { over: selected.key, view: 'sessions' } });
+  });
+
   it('holds a session moved from its panel in Sessions until its copy is known, and no other', async () => {
     const row = sessionItemOf({ lane: app, session: kestrel });
     // Not the one shown, or not in Sessions: nothing is held.

@@ -2089,7 +2089,7 @@ mod tests {
         assert_eq!(info.last_prompt_at, parse_rfc3339_ms("2026-09-24T18:04:01.042Z"));
     }
 
-    /// Edit from here copies a thread through the turn before your prompt's, named by an item of
+    /// Fork from here copies a thread through the turn before your prompt's, named by an item of
     /// it, so a prompt sent into a running turn goes back to that turn's start too.
     #[test]
     fn a_fork_from_your_prompt_goes_through_the_turn_before() {

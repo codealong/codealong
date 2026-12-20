@@ -110,7 +110,7 @@ export const TIPS: readonly Tip[] = [
   { id: 'find', places: CONVERSATION, says: says`${key('Cmd+F')} finds words anywhere in the window, a session's whole conversation among it, from its first prompt on.` },
   { id: 'prompts', places: CONVERSATION, says: says`${key('Cmd+Shift+Up')} and ${key('Cmd+Shift+Down')} bring your previous or next prompt to the top of the conversation.` },
   { id: 'copy-message', places: CONVERSATION, says: says`Right-click a message in a conversation to copy it as it was written, Markdown and all.` },
-  { id: 'edit-from', places: CONVERSATION, says: says`Right-click a prompt of yours, or your answers to questions, to edit or rewind from there in a copy of the session.` },
+  { id: 'edit-from', places: CONVERSATION, says: says`Right-click a prompt or reply to fork the conversation from there. The original stays as it is.` },
   { id: 'turn-folds', places: CONVERSATION, says: says`A finished turn folds its tool calls into one “Worked for 2m” line. Settings › Appearance can show more of them, or only the replies.` },
   { id: 'tool-files', places: CONVERSATION, says: says`Click a file name on a tool call in a conversation to open it; right-click the line for your editor or its path.` },
   { id: 'context', places: CONVERSATION, says: says`The pie beside Send in a session's box says how full its context window is. Point at it for the tokens and, on this machine, what it has cost.` },

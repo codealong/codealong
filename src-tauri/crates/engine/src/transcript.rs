@@ -152,6 +152,9 @@ pub struct Item {
     /// The folder a shell command ran in, when its record says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// A progress update the harness can only copy as part of the whole turn.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub fork_after_turn: bool,
     /// A prompt of yours the session took back before its agent answered, so the agent never
     /// saw it: Claude Code does that when a turn is stopped before any reply (claude/conversation.rs).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -196,7 +199,7 @@ pub struct Item {
     pub images: Vec<Image>,
     /// Said in a session this one was copied from, in what the copy leaves out (`EARLIER`): its
     /// cursor is a place in that session's record, so what's done to a message by its place in
-    /// this one's (Edit from here, Rewind) isn't offered on it.
+    /// this one's (Fork from here, Rewind) isn't offered on it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub earlier: bool,
     /// Where its line starts (or its message number); with `n`, unique in the session.
@@ -786,7 +789,7 @@ fn items_of(line: &[u8], parse: Parse, cursor: u64) -> Vec<Item> {
 }
 
 pub fn item(at: i64, kind: &'static str, text: impl Into<String>) -> Item {
-    Item { at, kind, text: text.into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, output_clipped: false, failed: false, shell: false, cwd: None, withdrawn: false, stop: false, queued: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 0, n: 0 }
+    Item { at, kind, text: text.into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, output_clipped: false, failed: false, shell: false, cwd: None, fork_after_turn: false, withdrawn: false, stop: false, queued: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 0, n: 0 }
 }
 
 /// Reads one line at `cursor` from a JSON-lines record and returns item `n`'s full tool output
@@ -1051,7 +1054,7 @@ mod tests {
     /// A page goes to other devices as it is; the phone app reads it with codealong-peer's `Page`.
     #[test]
     fn pages_read_back_on_other_devices() {
-        let item = |kind: &'static str, id: Option<&str>, output: Option<&str>| Item { at: 7, kind, text: format!("{kind} text"), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: id.map(String::from), input: output.map(|_| "cargo test".to_string()), output: output.map(String::from), output_clipped: false, failed: kind == "result", shell: false, cwd: None, withdrawn: false, stop: false, queued: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 40, n: 2 };
+        let item = |kind: &'static str, id: Option<&str>, output: Option<&str>| Item { at: 7, kind, text: format!("{kind} text"), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: id.map(String::from), input: output.map(|_| "cargo test".to_string()), output: output.map(String::from), output_clipped: false, failed: kind == "result", shell: false, cwd: None, fork_after_turn: false, withdrawn: false, stop: false, queued: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 40, n: 2 };
         let page = Page { items: vec![Item { withdrawn: true, ..item("you", None, None) }, item("agent", None, None), item("tool", Some("t1"), None), item("result", Some("t1"), Some("ok")), item("note", None, None), Item { from: Some("Review the parser".into()), ..item("peer", None, None) }], before: Some(12), after: 900 };
         let theirs: codealong_peer::api::Page = serde_json::from_value(serde_json::to_value(&page).unwrap()).unwrap();
         assert_eq!((theirs.before, theirs.after, theirs.items.len()), (Some(12), 900, 6));
@@ -1621,6 +1624,7 @@ mod tests {
             failed: true,
             shell: true,
             cwd: Some("/tmp/repo".into()),
+            fork_after_turn: true,
             withdrawn: true,
             stop: true,
             queued: true,

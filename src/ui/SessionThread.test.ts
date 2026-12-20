@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { Session, TranscriptItem } from '../types';
 import { itemKey } from '../turnFolds';
 import { peerLabel } from './MessageCard';
-import { callState, editablePrompts, headingsOf, heardOf, readAgain, rowsOf, scrolledUp, type Heard, type ReadFailed } from './SessionThread';
+import { session } from '../testing/fixtures';
+import { callState, messageFork, headingsOf, heardOf, readAgain, rowsOf, scrolledUp, type Heard, type ReadFailed } from './SessionThread';
 
 let at = 0;
 const step = (kind: TranscriptItem['kind'], more: Partial<TranscriptItem> = {}): TranscriptItem => ({ at: 0, kind, text: kind, failed: false, cursor: ++at, n: 0, ...more });
@@ -156,21 +157,36 @@ describe('headingsOf', () => {
   });
 });
 
-describe('editablePrompts', () => {
-  const offered = (items: TranscriptItem[], fromStart: boolean) => items.map((it) => editablePrompts(items, fromStart).has(`${it.cursor}:${it.n}`));
+describe('messageFork', () => {
+  const fork = () => {};
+  const s = session({ status: 'working', statusSince: 10, lastPromptAt: 10 });
 
-  it('offers Edit from here on your prompts with something of the agent’s before them', () => {
-    const items = [step('you'), step('agent'), step('you'), call('a'), step('you', { withdrawn: true }), step('you', { input: 'ls', text: '! ls' }), step('you', { text: ' ' }), step('peer'), step('you')];
-    expect(offered(items, true)).toEqual([false, false, true, false, false, false, false, false, true]);
+  it('opens a dialog for a first prompt or a comment, and forks other messages directly', () => {
+    const prompt = step('you');
+    expect(messageFork(prompt, true, s, fork)?.label).toBe('Fork from here…');
+    expect(messageFork({ ...prompt, link: { url: 'https://example.com', title: 'Draft' } }, false, s, fork)?.label).toBe('Fork from here…');
+    expect(messageFork(prompt, false, s, fork)?.label).toBe('Fork from here');
+    const reply = step('agent');
+    let picked: TranscriptItem | undefined;
+    const action = messageFork(reply, false, s, (it) => { picked = it; });
+    expect(action?.label).toBe('Fork from here');
+    action?.run();
+    expect(picked).toBe(reply);
   });
 
-  it('on the first prompt of a page too, when the page isn’t the session’s start', () => {
-    expect(offered([step('you'), step('agent')], false)).toEqual([true, false]);
+  it('leaves commands, withdrawn prompts, inherited history and unsupported sessions alone', () => {
+    for (const it of [call('a'), step('you', { withdrawn: true }), step('you', { input: 'ls', text: '! ls' }), step('you', { text: ' ' }), step('peer'), step('you', { earlier: true }), step('agent', { earlier: true })]) {
+      expect(messageFork(it, false, s, fork)).toBeUndefined();
+    }
+    expect(messageFork(step('agent'), false, s)).toBeUndefined();
   });
 
-  it('not on one said in the session this one was copied from, but on the copy’s own after it', () => {
-    const items = [step('you', { earlier: true }), step('agent', { earlier: true }), step('you', { earlier: true }), step('note', { text: 'The conversation was compacted here' }), step('agent'), step('you')];
-    expect(offered(items, true)).toEqual([false, false, false, false, false, true]);
+  it('names the full turn for progress updates and waits for the current turn to finish', () => {
+    const update = step('agent', { forkAfterTurn: true, at: 11 });
+    expect(messageFork(update, false, s, fork)).toMatchObject({ label: 'Fork after this turn', enabled: false });
+    expect(messageFork({ ...update, at: 9 }, false, s, fork)?.enabled).toBe(true);
+    expect(messageFork({ ...update, at: 0 }, false, s, fork)?.enabled).toBe(false);
+    expect(messageFork(update, false, session({ status: 'idle' }), fork)?.enabled).toBe(true);
   });
 });
 

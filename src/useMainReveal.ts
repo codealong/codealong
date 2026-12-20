@@ -14,6 +14,7 @@ import { groupsOf } from './groups';
 import { groupFoldsHolding, sectionFoldHolding, sessionGroupFoldsHolding, type useGroupPrefs } from './groupPrefs';
 import { homeOf, type BoardRow } from './lanes';
 import { useLatest } from './latest';
+import { NEW_SESSION_WAIT_MS, listedIn } from './newSession';
 import type { useMainPrefs } from './mainPrefs';
 import { AGES } from './mainViews';
 import type { usePins } from './pins';
@@ -81,6 +82,7 @@ export interface MainRevealDeps {
   pickProject: (name: string) => void;
   focusCanvasIds: (ids: string[]) => void;
   unfoldSessionRow: (key: string) => boolean;
+  setBoxFocus: (key: string) => void;
   openNew: ReturnType<typeof useNewSession>['openNew'];
   showTerminal: (id: string, wait: boolean) => void;
   focusLane: (lane: Lane, row?: { key: string; select: () => void }, moved?: boolean) => void;
@@ -392,7 +394,35 @@ export function useMainReveal(deps: MainRevealDeps) {
     setScrollTo(null);
   }, [scrollTo, selectedKey, visible]);
 
-  return { reveal, setScrollTo };
+  return { reveal: useForkReveal(deps, reveal), setScrollTo };
+}
+
+/** A window with no panel to follow the copy in asks the main window to show it.
+ *  The id can arrive before the board update, including from another device. */
+function useForkReveal(deps: MainRevealDeps, reveal: { current: (r: Reveal) => void }) {
+  const [pending, setPending] = useState<{ key: string; over: string | null } | null>(null);
+  const { board, deviceLanes, selectedKey, setBoxFocus } = deps;
+  useEffect(() => {
+    if (!pending) return;
+    if (pending.over !== selectedKey) return setPending(null);
+    const lane = listedIn([...(board?.lanes ?? []), ...deviceLanes], pending.key);
+    if (!lane) return;
+    setPending(null);
+    reveal.current({ kind: 'session', laneId: lane.id, key: pending.key });
+    setBoxFocus(`${lane.id}::${pending.key}`);
+  }, [board, deviceLanes, pending, reveal, selectedKey, setBoxFocus]);
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(() => setPending(null), NEW_SESSION_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [pending]);
+  return useLatest((r: Reveal) => {
+    if (r.kind === 'fork') setPending({ key: r.key, over: selectedKey });
+    else {
+      setPending(null);
+      reveal.current(r);
+    }
+  });
 }
 
 /** Resolves the lane id for a session or worktree reveal, looking up the session's home lane

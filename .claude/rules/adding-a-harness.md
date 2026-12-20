@@ -99,7 +99,7 @@ lists, a subject each). Adding one:
      `unconditionally_skips_permissions`, `effective_skips_permissions` and
      `effective_skips_permissions_without_account`;
    - `Forks`: `fork`, `fork_background`, `supports_edit_from` with `fork_from` (a copy
-     from before a prompt of yours, Edit from here);
+     from a message in the conversation, Fork from here);
    - `Sides`: `side` and `supports_fresh_side` with `fresh_side` (a throwaway
      conversation of a session's, or one of its own about a PR);
    - `Renaming`: `rename_support` and `name_kept` with `rename`;

@@ -233,7 +233,7 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
 - What came in to a thread and who from, for the analytics (turns.rs): `codex/turns.rs` (module
   header). Not there: recent rollouts write a prompt only as an `item_completed` `UserMessage`
   (136 of them here had a `client_id` on 52, which marks nothing known), and an `AgentMessage`
-  has a `phase`, `commentary` or `final_answer`, which nothing reads. Archived threads' rollouts
+  has a `phase`, `commentary` or `final_answer`, used by Fork from here. Archived threads' rollouts
   are read too (`Codex::turn_files`): a review's or a helper's thread is archived once it's done,
   and without them a week's calls had $476 of $4,129 with no turn (2026-11-11).
 - What each call used, for the token ledger: `codex/rollout.rs` (`token_use`, `all_rollouts`).
@@ -481,10 +481,12 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   `thread/fork` takes `lastTurnId`, the copy going through that turn (not one in progress), and
   `beforeTurnId`, which the published schema leaves out; `thread/revert {threadId,
   beforeTurnId}` cuts a paginated thread's own history there, sends `thread/reverted`, and leaves
-  the files as they are. The TUI's Esc Esc edits a previous message itself. Edit from here forks
+  the files as they are. The TUI's Esc Esc edits a previous message itself. Fork from here forks
   through codex-acp, which copies through the turn holding an item it's named (acp.rs
   `fork_point`), by the ids the rollout's `item_completed` lines give them: `codex/rollout.rs`
-  (`item_before_turn`), `codex/mod.rs` (`fork_from`). Checked on a two-turn `exec` thread,
+  (`item_before_turn`) for a prompt, `codex/conversation.rs` (`reply_id`) for a reply.
+  The window says Fork after this turn on a progress update. Only a `final_answer` without
+  `delivery: "async"` means the reply itself ends the turn. Checked on a two-turn `exec` thread,
   2026-10-20: the copy answered from the turn before the cut.
 - The app's own automations (`<CODEX_HOME>/automations/<id>/automation.toml`, heartbeats and
   crons), their next runs in its database, their links, and that only the app runs them:

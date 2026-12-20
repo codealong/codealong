@@ -2,7 +2,8 @@ import reconnectRs from '../src-tauri/crates/engine/src/reconnect.rs?raw';
 import { botViewOf } from './botConversation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead } from './ahead';
-import { getAccounts, moveSession, moveSessionTo, openInChrome, openUrl, resumeSession, scheduleOp, sendToSession, setPrPrimary, type Done, type MergeDone, NONE_CHOSEN } from './api';
+import { readDraft, writeDraft } from './drafts';
+import { forkConversation, getAccounts, moveSession, moveSessionTo, openInChrome, openUrl, resumeSession, scheduleOp, sendToSession, setPrPrimary, type Done, type MergeDone, NONE_CHOSEN } from './api';
 import type { MoveFollow } from './handoff';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
 import { CARRY_ON_LIMIT, carryOnIn, deletable, chordLetter, chordSigns, chorded, CHORDS, DONE_HOLD_MS, SESSION_CAN, SUGGESTION_CHORDS, suggestionChord, doneLabel, doneTitle, fileMenu, keptImageMenu, keyed, laneActions, laneMenu, lanesActions, lanesMenu, mergesWith, prMenu, prsActions, prsMenu, repoMenu, sessionActions, sessionMenu, sessionsActions, sessionsMenu, todoMenu, todoPanelMenu, todosMenu, toggleWaiting, TRY_AGAIN, linkMenu, unfinishedHelpers, helpersChosen, type CanPlace, type DoneHelpersAsk, type MergeDoneAsk, type SessionCan, type SessionsCan, type TodoEdit } from './menus';
@@ -20,7 +21,7 @@ import type { Label, Lane, ListeningGlance, PrItem, Session, Todo } from './type
 // What the engine says to Mark as done: done, unless a test says otherwise.
 vi.mock('./ahead', async (original) => ({ ...(await original<typeof import('./ahead')>()), doneAhead: vi.fn(), labelAhead: vi.fn(() => Promise.resolve()), quietAhead: vi.fn(() => Promise.resolve()), raiseAhead: vi.fn(() => Promise.resolve()), asideAhead: vi.fn(() => Promise.resolve()), seenAhead: vi.fn(() => Promise.resolve()) }));
 // No accounts to move to, unless a test says otherwise; what a move gives back, as a test says.
-vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), getAccounts: vi.fn(() => Promise.resolve([])), moveSession: vi.fn(), moveSessionTo: vi.fn(), openInChrome: vi.fn(() => Promise.resolve()), openUrl: vi.fn(() => Promise.resolve()), resumeSession: vi.fn(), scheduleOp: vi.fn(() => Promise.resolve(null)), sendToSession: vi.fn(), setPrPrimary: vi.fn(() => Promise.resolve()) }));
+vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), forkConversation: vi.fn(), getAccounts: vi.fn(() => Promise.resolve([])), moveSession: vi.fn(), moveSessionTo: vi.fn(), openInChrome: vi.fn(() => Promise.resolve()), openUrl: vi.fn(() => Promise.resolve()), resumeSession: vi.fn(), scheduleOp: vi.fn(() => Promise.resolve(null)), sendToSession: vi.fn(), setPrPrimary: vi.fn(() => Promise.resolve()) }));
 // No accounts to resume in, unless a test says otherwise.
 vi.mock('./startAccounts', async (original) => ({ ...(await original<typeof import('./startAccounts')>()), startAccountsNow: vi.fn(() => []) }));
 
@@ -63,6 +64,34 @@ const lane = (over: Partial<Lane> = {}): Lane =>
   });
 
 const base: SessionCan = { report, open: noop, terminal: 'Ghostty' };
+
+describe('Fork', () => {
+  it('follows the exact copy with an unsent draft only for a fork before a prompt', async () => {
+    const source = session({ key: 'claude:c:original' });
+    writeDraft(source.key, 'Still writing');
+    const copy = vi.mocked(forkConversation);
+    let result: Promise<MoveFollow> | undefined;
+    const actions = sessionActions(lane(), source, { ...base, moving: (p, reason) => {
+      expect(reason).toBe('fork');
+      result = p;
+    } });
+    for (const point of [{ kind: 'latest' }, { kind: 'before', cursor: 200 }, { kind: 'through', cursor: 300 }, { kind: 'first', cursor: 100 }] as const) {
+      const key = 'claude:c:' + point.kind;
+      copy.mockResolvedValueOnce({ key, message: null });
+      const text = 'Try it\n\n![image](images/0123456789abcdef.png)';
+      if (point.kind === 'latest') actions.fork?.run();
+      else actions.forkAt?.(point, text);
+      expect(copy).toHaveBeenLastCalledWith(source.key, point, point.kind === 'first' ? text : undefined);
+      expect(await result).toEqual({ kind: 'key', key });
+      expect(readDraft(key)).toBe(point.kind === 'before' ? text : '');
+      expect(readDraft(source.key)).toBe('Still writing');
+    }
+    copy.mockResolvedValueOnce({ key: source.key, message: null });
+    actions.forkAt?.({ kind: 'before', cursor: 200 }, 'No copy');
+    expect(await result).toBeNull();
+    expect(readDraft(source.key)).toBe('Still writing');
+  });
+});
 
 describe('carryOnIn', () => {
   it('goes on where the account’s last session did, else in Codealong, else a terminal, as the box would', () => {
@@ -199,7 +228,7 @@ describe('sessionMenu', () => {
       'Respond in Ghostty',
       'Open PR #7 on GitHub',
       'New session here…',
-      'Fork in terminal',
+      'Fork',
       '-',
       'Mark as seen',
       'Move to top',
@@ -368,7 +397,9 @@ describe('sessionMenu', () => {
     expect(has(session({ live: false }), 'Close terminal')).toBe(false);
     expect(has(session({ surface: 'app' }), 'Close terminal')).toBe(false);
     expect(has(session({ harness: 'codex' }), 'Archive in Codex')).toBe(true);
-    expect(has(session({ resumeCommand: null }), 'Fork in terminal')).toBe(false);
+    expect(has(session({ resumeCommand: null }), 'Fork')).toBe(true);
+    expect(has(session({ harness: 'cursor' }), 'Fork')).toBe(false);
+    expect(labels(sessionMenu(lane(), session(), base, 'message'))).not.toContain('Fork');
     expect(has(session({ status: 'working', stoppable: true }), 'Stop turn')).toBe(true);
     expect(has(session(), 'Stop turn')).toBe(false);
     // A helper can be made your own, after Quiet; any other session is yours already.

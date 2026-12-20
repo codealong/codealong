@@ -1747,6 +1747,7 @@ mod tests {
         // Only a Mac that knows to tell the copy what was said on the side is asked to fork from there.
         assert_eq!((fork.knows)(&json!({ "prompt": "Do it", "side": "7-1" })).map(|(word, _)| word), Some(codealong_peer::proto::SIDE_FORK));
         assert_eq!((fork.knows)(&json!({ "prompt": "Do it" })), None);
+        assert_eq!((fork.knows)(&json!({ "point": { "kind": "before", "cursor": 100 } })).unwrap().0, codealong_peer::proto::FORK_POINT);
         // What a search found there is named by the keys its sessions have here, and a device
         // slow to answer is left out after a few seconds.
         let search = find(api::SEARCH).unwrap();
