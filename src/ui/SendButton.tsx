@@ -12,7 +12,7 @@ import { errorText } from '../report';
 import { dropBegunIn, talkedInto, talkInto, talksHere, useGoing } from '../talk';
 import { cx, Icon, Kbd } from './primitives';
 import { Level } from './Said';
-import { useDismiss } from './useDismiss';
+import { useDismiss, useEscape } from './useDismiss';
 
 export interface SendButtonProps {
   /** Turn is running and box is empty: render Stop instead of Send. */
@@ -43,11 +43,21 @@ export interface SendButtonProps {
 export function SendButton({ stopButton, stopping, onStop, single, disabled, title, canSendDone, canSendNow, hasNext, onSend, onSendNext, onSendDone, onSendNow, onMenuClose }: SendButtonProps) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
-  const close = () => {
+  const toggledOnDown = useRef(false);
+  const showSplit = canSendDone || canSendNow || hasNext;
+  const canShowMenu = !stopButton && !single && showSplit && !disabled;
+  const menuOpen = open && canShowMenu;
+  // Reset `open` whenever the split pill becomes unavailable or disabled so a later click on the
+  // caret never toggles stale `true -> false` instead of opening.
+  useEffect(() => {
+    if (!canShowMenu && open) setOpen(false);
+  }, [canShowMenu, open]);
+  // Outside clicks dismiss without stealing focus back to the box; Escape returns focus.
+  useDismiss(wrapRef, () => setOpen(false), { when: menuOpen, keys: 'none' });
+  useEscape(() => {
     setOpen(false);
     onMenuClose?.();
-  };
-  useDismiss(wrapRef, close, { when: open });
+  }, menuOpen);
 
   if (stopButton) {
     return (
@@ -65,7 +75,6 @@ export function SendButton({ stopButton, stopping, onStop, single, disabled, tit
     );
   }
 
-  const showSplit = canSendDone || canSendNow || hasNext;
   if (!showSplit) {
     return (
       <button type="button" className="ca-composer-send" aria-label="Send" title={title} disabled={disabled} onClick={onSend}>
@@ -74,44 +83,68 @@ export function SendButton({ stopButton, stopping, onStop, single, disabled, tit
     );
   }
 
+  const keepFocus = (e: { preventDefault: () => void }) => e.preventDefault();
   const pick = (run?: () => void) => () => {
     setOpen(false);
     run?.();
   };
 
   return (
-    <div ref={wrapRef} className={cx('ca-composer-send-split', disabled && 'is-disabled', open && 'is-open')}>
-      <button type="button" className="ca-composer-send is-split-main" aria-label="Send" title={title} disabled={disabled} onClick={onSend}>
-        <Icon name="arrow-up" size={15} stroke={2} />
+    <div ref={wrapRef} className={cx('ca-composer-send-split', disabled && 'is-disabled', menuOpen && 'is-open')}>
+      <button
+        type="button"
+        className="ca-composer-send is-split-main"
+        aria-label="Send"
+        title={title}
+        disabled={disabled}
+        onMouseDown={keepFocus}
+        onClick={() => {
+          setOpen(false);
+          onSend();
+        }}
+      >
+        <Icon name="arrow-up" size={16} stroke={2} />
       </button>
       <button
         type="button"
         className="ca-composer-send is-split-caret"
         aria-label="More send options"
         aria-haspopup="menu"
-        aria-expanded={open}
+        aria-expanded={menuOpen}
         title={keysIn(canSendDone ? 'More send options: Send and mark done (⌥⌘⏎)' : 'More send options')}
         disabled={disabled}
-        onClick={() => setOpen((was) => !was)}
+        onMouseDown={(e) => {
+          if (disabled || e.button !== 0) return;
+          // Open immediately on press and keep textarea focus so blur/layout shifts or slight
+          // trackpad drift off the caret never swallow the first click.
+          e.preventDefault();
+          toggledOnDown.current = true;
+          setOpen((was) => !was);
+        }}
+        onClick={(e) => {
+          const handled = toggledOnDown.current && e.detail > 0;
+          toggledOnDown.current = false;
+          if (!handled && !disabled) setOpen((was) => !was);
+        }}
       >
-        <Icon name="chevron-down" size={11} stroke={2.2} />
+        <Icon name="chevron-down" size={12} stroke={2} />
       </button>
-      {open && (
+      {menuOpen && (
         <div className="ca-menu ca-send-menu" role="menu" aria-label="Send options">
-          <button type="button" className="ca-menu-item" role="menuitem" onClick={pick(onSend)}>
+          <button type="button" className="ca-menu-item" role="menuitem" onMouseDown={keepFocus} onClick={pick(onSend)}>
             <Icon name="arrow-up" size={14} />
             <span className="ca-menu-label">Send</span>
             <Kbd keys={['⏎']} />
           </button>
           {hasNext && onSendNext && (
-            <button type="button" className="ca-menu-item" role="menuitem" onClick={pick(onSendNext)}>
+            <button type="button" className="ca-menu-item" role="menuitem" onMouseDown={keepFocus} onClick={pick(onSendNext)}>
               <Icon name="arrow-up" size={14} />
               <span className="ca-menu-label">Send and next</span>
               <Kbd keys={chordKeys(REPLY_CHORDS.send)} />
             </button>
           )}
           {canSendDone && onSendDone && (
-            <button type="button" className="ca-menu-item" role="menuitem" onClick={pick(onSendDone)}>
+            <button type="button" className="ca-menu-item" role="menuitem" onMouseDown={keepFocus} onClick={pick(onSendDone)}>
               <Icon name="circle-check" size={14} />
               <span className="ca-menu-label">
                 <span>{hasNext ? 'Send, mark done and next' : 'Send and mark done'}</span>
@@ -121,7 +154,7 @@ export function SendButton({ stopButton, stopping, onStop, single, disabled, tit
             </button>
           )}
           {canSendNow && onSendNow && (
-            <button type="button" className="ca-menu-item" role="menuitem" onClick={pick(onSendNow)}>
+            <button type="button" className="ca-menu-item" role="menuitem" onMouseDown={keepFocus} onClick={pick(onSendNow)}>
               <Icon name="bolt" size={14} />
               <span className="ca-menu-label">
                 <span>Send now</span>

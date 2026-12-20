@@ -246,4 +246,60 @@ describe('Done after turn workflow', () => {
     await settle();
     expect(engine.calls.find((c) => c.cmd === 'set_session_done_after')?.args).toEqual({ key: s.key, armed: true });
   });
+
+  it('opens the split caret on the first mouse press without blurring, and resets open state after send or clear', async () => {
+    const s = fx.session({ key: 'claude:claude:d8', status: 'unread', live: true });
+    const el = renderSession(s);
+    await settle();
+
+    const box = typeInBox(el, 'First message');
+    box.focus();
+    expect(document.activeElement).toBe(box);
+
+    const caret = () => el.querySelector<HTMLButtonElement>('button[aria-label="More send options"]')!;
+    const main = () => el.querySelector<HTMLButtonElement>('button[aria-label="Send"].is-split-main')!;
+
+    // Full mouse sequence (pointerdown -> mousedown -> mouseup -> click with detail: 1) opens on
+    // the first press, does not double-toggle closed on click, and keeps focus in the textarea.
+    act(() => {
+      caret().dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+      caret().dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true, cancelable: true }));
+      caret().dispatchEvent(new MouseEvent('click', { button: 0, detail: 1, bubbles: true, cancelable: true }));
+    });
+    expect(el.querySelector('.ca-send-menu')).not.toBeNull();
+    expect(document.activeElement).toBe(box);
+
+    // Clicking the main Send half while the menu is open closes the menu and resets `open`, so
+    // typing again and pressing the caret opens on the very first press (never needing two clicks).
+    act(() => {
+      main().dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+      main().click();
+    });
+    await settle();
+    expect(el.querySelector('.ca-send-menu')).toBeNull();
+
+    typeInBox(el, 'Second message');
+    act(() => {
+      // Simulate pressing the caret with slight drift (mousedown only, no click).
+      caret().dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+    });
+    expect(el.querySelector('.ca-send-menu')).not.toBeNull();
+
+    // Emptying the box disables the split pill and resets `open` so retyping + pressing opens once.
+    typeInBox(el, '');
+    expect(el.querySelector('.ca-send-menu')).toBeNull();
+    typeInBox(el, 'Third message');
+    act(() => {
+      caret().dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+      caret().dispatchEvent(new MouseEvent('click', { button: 0, detail: 1, bubbles: true, cancelable: true }));
+    });
+    expect(el.querySelector('.ca-send-menu')).not.toBeNull();
+
+    // Pressing the caret again closes it on one click.
+    act(() => {
+      caret().dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+      caret().dispatchEvent(new MouseEvent('click', { button: 0, detail: 1, bubbles: true, cancelable: true }));
+    });
+    expect(el.querySelector('.ca-send-menu')).toBeNull();
+  });
 });
