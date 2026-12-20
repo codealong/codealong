@@ -140,7 +140,11 @@ its words reach the model only where they chose it, and a prompt they keep from 
 All **Real**.
 
 - `--snapshot --answer <session key> <id> <allow|deny|always> [answers to its questions, as JSON]`:
-  answers what it waits on, as the panel's buttons do.
+  answers what it waits on, as the panel's buttons do. It answers in its own process as a linked
+  device does, and isn't held to the command's deny-only (actions.rs `deny_only`) nor to the
+  server's own windows (calls.rs `session_answer`), on purpose: it's how an agent answers an
+  approval on a real session when testing (CLAUDE.md, *Testing against real data*). It can't
+  reach a request the server holds for the plugin's hook (an `ask-` id), which it's told is gone.
 - `--snapshot --send <session key> <text> [--now]`: sends it a message, as another device does;
   `--now` sends it into the turn it's taking, as Send now does.
 - `--snapshot --tell <session key> <text>`: sends it what Codealong sends by itself, as a PR's
