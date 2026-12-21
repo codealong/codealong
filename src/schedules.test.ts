@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_PROJECTS } from './quick';
-import { asksRunsOn, blankSchedule, doesWords, fireCommand, firstSchedule, foldingSectionOf, newScheduleFolder, nextWords, OUTCOME_TONE, OUTCOME_WORD, preferOptions, runClock, runDay, runReason, runsOnce, scheduleBySession, type ScheduleGrouping, scheduleLane, scheduleLanes, scheduleListing, scheduleOf, scheduleProject, scheduleRowLabel, scheduleSections, scheduleSessions, type ScheduleSort, sessionFolder, waitingRunsFor } from './schedules';
+import { asksRunsOn, blankSchedule, doesWords, fireCommand, firstSchedule, foldingSectionOf, newScheduleFolder, nextWords, OUTCOME_TONE, OUTCOME_WORD, preferOptions, runClock, runDay, runReason, runsOnce, scheduleBySession, type ScheduleGrouping, scheduleLane, scheduleLanes, scheduleListing, scheduleOf, scheduleProject, scheduleRowLabel, scheduleSections, scheduleSessions, type ScheduleSort, sessionFolder, unreadIn, unreadKey, unreadName, waitingRunsFor } from './schedules';
 import * as fx from './testing/fixtures';
 import type { BotItem, DevicesView, Schedule, ScheduleItem } from './types';
 
@@ -437,3 +437,18 @@ describe('what waits for a session’s turn to end', () => {
   });
 });
 
+
+describe('schedules this version can’t read', () => {
+  const later = { entry: 2, id: 's-2', name: 'Later', why: 'It’s a kind this version doesn’t know (someday).' };
+  const bare = { entry: 5, why: 'It doesn’t read: invalid type.' };
+  it('keys and names them apart from the schedules it reads', () => {
+    expect([unreadKey(later), unreadKey(bare)]).toEqual(['unread:s-2', 'unread:#5']);
+    expect([unreadName(later), unreadName({ entry: 3, id: 's-3' }), unreadName(bare)]).toEqual(['Later', 's-3', 'Entry 5 of schedules.json']);
+  });
+  it('finds them by name, id or why', () => {
+    expect(unreadIn([later, bare], '')).toEqual([later, bare]);
+    expect(unreadIn([later, bare], 'LATER')).toEqual([later]);
+    expect(unreadIn([later, bare], 'someday')).toEqual([later]);
+    expect(unreadIn([later, bare], 'invalid')).toEqual([bare]);
+  });
+});

@@ -20,7 +20,7 @@ export function BotDeleteDialog({ bot, board, onBack, onDone }: { bot: BotItem; 
   const remove = () => {
     setBusy(true);
     setError(null);
-    deleteBot(b, board.schedules).then(
+    deleteBot(b, board.schedules, board.unreadSchedules).then(
       () => onDone(`Deleted ${b.name}.`),
       (e: unknown) => {
         setBusy(false);
@@ -32,7 +32,7 @@ export function BotDeleteDialog({ bot, board, onBack, onDone }: { bot: BotItem; 
     <Dialog
       className="ca-renamedlg ca-botdelete"
       title={`Delete ${b.name}?`}
-      lede={deleteWords(b, board.schedules)}
+      lede={deleteWords(b, board.schedules, board.unreadSchedules)}
       busy={busy}
       onClose={back}
       onSubmit={remove}

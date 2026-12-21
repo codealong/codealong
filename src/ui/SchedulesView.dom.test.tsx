@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { blankSchedule, scheduleListing } from '../schedules';
-import type { ScheduleItem } from '../types';
+import type { ScheduleItem, UnreadSchedule } from '../types';
 import { SchedulesView, useSelectedSectionOpen } from './SchedulesView';
 
 const NOW = Date.UTC(2026, 9, 20, 12, 0);
@@ -16,7 +16,7 @@ afterEach(() => {
 
 const item = (over: Partial<ScheduleItem>): ScheduleItem => ({ ...blankSchedule('/Users/me/projects/northwind-app'), id: 's-1', name: 'Triage', whenWords: 'Weekdays at 9:00', runs: [], asked: 0, nextAt: NOW + 3_600_000, ...over });
 
-function mount(items: ScheduleItem[], { slim = true, folded = [] as string[], by = 'none' as 'none' | 'flat' } = {}) {
+function mount(items: ScheduleItem[], { slim = true, folded = [] as string[], by = 'none' as 'none' | 'flat', unread = [] as UnreadSchedule[], onSelect = (_id: string) => {} } = {}) {
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
   const none = () => {};
@@ -28,13 +28,14 @@ function mount(items: ScheduleItem[], { slim = true, folded = [] as string[], by
         sort="next"
         slim={slim}
         harnessItems={[]}
+        unreadItems={unread}
         now={NOW}
         selectedId={null}
         sessionShown={false}
         sessionTitle={() => null}
         showFinished={false}
         onToggleFinished={none}
-        onSelect={none}
+        onSelect={onSelect}
         onEdit={none}
         onMenu={none}
         onOpenHarness={none}
@@ -70,6 +71,20 @@ describe('SchedulesView sections', () => {
       ['Triage', null],
       ['Off', null],
     ]);
+  });
+
+  // One in schedules.json this version can't read (schedules/unread.rs) doesn't run: listed first,
+  // under a heading nothing folds, with why and that it doesn't run.
+  it('lists the ones this version can’t read first, under Not run by this version', () => {
+    const picked: string[] = [];
+    const unread = [{ entry: 2, id: 's-2', name: 'Later', why: 'It’s a kind this version doesn’t know (someday).' }];
+    const host = mount([item({ id: 's-run', name: 'Triage' })], { slim: false, folded: ['active', 'unread'], unread, onSelect: (id) => picked.push(id) });
+    const rows = [...host.querySelectorAll('.ca-schedrow')];
+    expect(rows.map((r) => [r.querySelector('.ca-schedrow-name')?.textContent, headingOf(r)?.replace(/\d+.*$/, '')])).toEqual([['Later', 'Not run by this version']]);
+    expect(rows[0].textContent).toContain('It’s a kind this version doesn’t know (someday).');
+    expect(rows[0].querySelector('.ca-schedrow-next')?.textContent).toBe('Not run');
+    act(() => rows[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })));
+    expect(picked).toEqual(['unread:s-2']);
   });
 
   it('folds Repeating away under its heading', () => {

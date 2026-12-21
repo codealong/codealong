@@ -15,9 +15,9 @@ import { SCHEDULE_KEY, SCHEDULE_SESSION_KEY } from './mainPrefs';
 import * as menus from './menus';
 import { ALL_PROJECTS } from './quick';
 import { errorText, type Report } from './report';
-import { blankSchedule, firstSchedule, newScheduleFolder, scheduleListing, scheduleOf, type ScheduleSort } from './schedules';
+import { blankSchedule, firstSchedule, newScheduleFolder, scheduleListing, scheduleOf, unreadIn, unreadKey, unreadName, type ScheduleSort } from './schedules';
 import { textOrNone, useStored } from './stored';
-import type { Board, HarnessSchedule, Lane, Schedule, ScheduleItem } from './types';
+import type { Board, HarnessSchedule, Lane, Schedule, ScheduleItem, UnreadSchedule } from './types';
 
 /** What the window has for it. */
 export interface SchedulesViewInput {
@@ -63,6 +63,10 @@ export function useSchedulesView(input: SchedulesViewInput) {
   const shownHarnessSchedules = useMemo(() => harnessSchedulesIn(harnessItems, allHomes, board?.lanes ?? [], current, query), [harnessItems, allHomes, board?.lanes, current, query]);
   // A harness's schedule selected, by its key, which no schedule of Codealong's has.
   const selectedHarness: HarnessSchedule | null = shownHarnessSchedules.find((h) => h.key === scheduleId) ?? null;
+  // The ones in schedules.json this version can't read (schedules/unread.rs): every project's, and
+  // one selected by its key.
+  const shownUnread = useMemo(() => unreadIn(board?.unreadSchedules ?? [], query), [board?.unreadSchedules, query]);
+  const selectedUnread: UnreadSchedule | null = shownUnread.find((u) => unreadKey(u) === scheduleId) ?? null;
   // As the view lists them (its View menu): sorted, and grouped by project, repo, worktree or
   // bot, the pinned ones first, as the other lists are.
   const scheduleHomes = view === 'schedules' ? allHomes : null;
@@ -82,7 +86,10 @@ export function useSchedulesView(input: SchedulesViewInput) {
       }),
     [shownSchedules, scheduleSort, scheduleGroup, board?.lanes, board?.bots, groupOrder, openScheduleGroups, query, scheduleId, scheduleHomes],
   );
-  const selectedSchedule: ScheduleItem | null = selectedHarness ? null : (shownSchedules.find((x) => x.id === scheduleId) ?? firstSchedule(scheduleListed));
+  const selectedSchedule: ScheduleItem | null = selectedHarness || selectedUnread ? null : (shownSchedules.find((x) => x.id === scheduleId) ?? firstSchedule(scheduleListed));
+  // The row selected, by its key in the list (SchedulesView `Entry`), and what it's called.
+  const selectedKey = selectedHarness?.key ?? (selectedUnread ? unreadKey(selectedUnread) : selectedSchedule?.id) ?? null;
+  const selectedName = selectedHarness?.name ?? (selectedUnread ? unreadName(selectedUnread) : selectedSchedule?.name) ?? '';
   const scheduleSessionShown = !scheduleSession
     ? null
     : selectedHarness
@@ -129,6 +136,11 @@ export function useSchedulesView(input: SchedulesViewInput) {
     if (scheduleId !== x.id && selectedSchedule?.id === x.id) setScheduleId(x.id);
     scheduleDone(scheduleOp({ op: 'pause', id: x.id, paused }));
   };
+  // Deleting is the one change made to one this version can't read; with no id it reads, it's only
+  // deleted by editing the file.
+  const removeUnread = (u: UnreadSchedule) => {
+    if (u.id) scheduleDone(scheduleOp({ op: 'remove', id: u.id }).then(() => setToast(`Deleted “${unreadName(u)}”.`)));
+  };
   const newSchedule = () => setScheduleEdit(blankSchedule(newScheduleFolder(board?.lanes ?? [], current, selectedLane, board?.pinnedWorktrees ?? [])));
   const scheduleMenu = (x: ScheduleItem, at?: { x: number; y: number }) =>
     void showContextMenu(
@@ -154,7 +166,7 @@ export function useSchedulesView(input: SchedulesViewInput) {
   // (MainPanel.tsx `showFromPanel`); one that didn't hide goes once the pointer leaves it.
   const showSessionHere = (key: string) => {
     peekHide().catch(() => {});
-    setScheduleId(selectedHarness?.key ?? selectedSchedule?.id ?? null);
+    setScheduleId(selectedKey);
     setScheduleSession(key);
   };
 
@@ -168,8 +180,13 @@ export function useSchedulesView(input: SchedulesViewInput) {
     projectSchedules,
     shownSchedules,
     shownHarnessSchedules,
+    shownUnread,
     scheduleListed,
     selectedHarness,
+    selectedUnread,
+    selectedKey,
+    selectedName,
+    removeUnread,
     selectedSchedule,
     scheduleSessionShown,
     scheduleRow,

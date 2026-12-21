@@ -41,7 +41,7 @@ import { placeBy, type RepoName } from './groups';
 import { useGroupPrefs } from './groupPrefs';
 import { useBotOrder } from './bots';
 import { FilterChips } from './ui/ListBar';
-import { HarnessSchedulePanel, SchedulePanel } from './ui/SchedulePanel';
+import { HarnessSchedulePanel, SchedulePanel, UnreadSchedulePanel } from './ui/SchedulePanel';
 import type { PlaceActs } from './ui/PanelSession';
 import { useBoardAsks } from './boards/useBoardAsks';
 import { useBoardEdits } from './boards/useBoardEdits';
@@ -474,11 +474,10 @@ export function App() {
   // What the panel beside the list shows, which what a chip or a group's heading shows in its
   // place (`drill`) belongs to: the row selected, and in Schedules the schedule selected or the
   // session shown under it.
-  const scheduleFrom = schedView.selectedHarness ?? schedView.selectedSchedule;
   const panelFrom =
     view === 'schedules'
-      ? scheduleFrom
-        ? `schedule:${schedView.selectedHarness?.key ?? schedView.selectedSchedule?.id}${schedView.scheduleSessionShown ? `/${schedView.scheduleSessionShown.session.key}` : ''}`
+      ? schedView.selectedKey
+        ? `schedule:${schedView.selectedKey}${schedView.scheduleSessionShown ? `/${schedView.scheduleSessionShown.session.key}` : ''}`
         : null
       : view !== 'canvas' && todoView.pickedRows.length === 0
         ? (selected?.key ?? null)
@@ -1107,11 +1106,13 @@ export function App() {
               }
               setCanvasSelection({ kind: 'schedule', id });
             }}
-            scheduleSession={schedView.scheduleSessionShown && (schedView.selectedSchedule || schedView.selectedHarness) ? { ...schedView.scheduleSessionShown, back: { label: schedView.selectedHarness?.name ?? schedView.selectedSchedule?.name ?? '', onBack: () => schedView.setScheduleSession(null) } } : null}
-            scheduleFrom={view === 'schedules' && panelFrom ? { key: panelFrom, label: schedView.scheduleSessionShown?.session.title ?? schedView.selectedHarness?.name ?? schedView.selectedSchedule?.name ?? '' } : null}
+            scheduleSession={schedView.scheduleSessionShown && (schedView.selectedSchedule || schedView.selectedHarness) ? { ...schedView.scheduleSessionShown, back: { label: schedView.selectedName, onBack: () => schedView.setScheduleSession(null) } } : null}
+            scheduleFrom={view === 'schedules' && panelFrom ? { key: panelFrom, label: schedView.scheduleSessionShown?.session.title ?? schedView.selectedName } : null}
             schedulePanel={(places) =>
               schedView.selectedHarness ? (
                 <HarnessSchedulePanel item={schedView.selectedHarness} now={now} sessionOf={(key) => homes.get(key) ?? allHomes.get(key) ?? null} onShowSession={(_lane, s) => schedView.showSessionHere(s.key)} onOpen={() => schedView.openHarness(schedView.selectedHarness!)} />
+              ) : schedView.selectedUnread ? (
+                <UnreadSchedulePanel item={schedView.selectedUnread} botName={(id) => board?.bots?.find((b) => b.id === id)?.name ?? null} onRemove={() => schedView.removeUnread(schedView.selectedUnread!)} />
               ) : (
                 renderSchedulePanel(schedView.selectedSchedule, { ...places, onShowSession: (_lane, s) => schedView.showSessionHere(s.key) })
               )

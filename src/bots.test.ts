@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { archivedBotRows, botOfItem, botUnsaved, botActive, botBadge, botFaces, botMenu, botPin, botOfStandIn, botsListedRows, idleBots, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, openPrsBySession, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
+import { archivedBotRows, botOfItem, botUnsaved, botActive, botBadge, botFaces, botMenu, botPin, botOfStandIn, botsListedRows, idleBots, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, openPrsBySession, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteShown, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
 import { sessionDesktopItem, sessionPin } from './menus/shared';
 import { ALL_PROJECTS } from './quick';
 import { board, devicesView, lane, prItem, session } from './testing/fixtures';
@@ -293,6 +293,15 @@ describe('deleting a bot', () => {
     expect(deleteWords(bot('x'), schedules)).toBe('Its notes stay in its folder.');
     expect(deleteWords(bot('x', { triggers: ['s-1'] }), schedules)).toMatch(/The schedule that wakes it, “Weekday sweep”, is deleted with it\.$/);
     expect(deleteWords(bot('x', { triggers: ['s-1', 's-2'] }), schedules)).toMatch(/The 2 schedules that wake it, “Weekday sweep”, “Watch over Northwind”, are deleted with it\.$/);
+    // Those this version can't read that wake it go too, and are named and asked about with the
+    // rest (schedules/unread.rs); one whose id doesn't read is named alone.
+    const unread = [
+      { entry: 4, id: 's-9', name: 'Later', why: '', bot: 'x' },
+      { entry: 6, why: '', bot: 'x' },
+      { entry: 7, id: 's-8', name: 'Theirs', why: '', bot: 'y' },
+    ];
+    expect(deleteWords(bot('x', { triggers: ['s-1'] }), schedules, unread)).toMatch(/The 3 schedules that wake it, “Weekday sweep”, “Later”, “entry 6”, are deleted with it\.$/);
+    expect(deleteShown(bot('x', { triggers: ['s-1'] }), schedules, unread)).toEqual(['s-1', 's-9']);
   });
 
   it('is offered last in its menu, where the window can ask', () => {

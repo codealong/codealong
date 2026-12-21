@@ -7,7 +7,7 @@ import { resetsPhrase } from './format';
 import { ALL_ROWS, groupRows, groupsOf, placeBy, placeIn, type GroupBy, type Grouped, type Place, type ScheduleGroupBy } from './groups';
 import { homeOf, sessionHomes, type Placed } from './lanes';
 import { ALL_PROJECTS, laneGroups } from './quick';
-import type { BotItem, DevicesView, Lane, Schedule, ScheduleItem, ScheduleOutcome, ScheduleRunsOn, ScheduleWhen } from './types';
+import type { BotItem, DevicesView, Lane, Schedule, ScheduleItem, ScheduleOutcome, ScheduleRunsOn, ScheduleWhen, UnreadSchedule } from './types';
 
 export const OUTCOME_WORD: Record<ScheduleOutcome, string> = {
   started: 'Started',
@@ -490,3 +490,17 @@ export function waitingRunsFor(schedules: readonly ScheduleItem[] | undefined, b
   return out.sort((a, b) => a.at - b.at);
 }
 
+
+/** A schedule in schedules.json this version can't read (schedules/unread.rs), as the list selects
+ *  it: by a key no schedule's id nor a harness's key has. */
+export const unreadKey = (u: Pick<UnreadSchedule, 'id' | 'entry'>) => `unread:${u.id ?? `#${u.entry}`}`;
+
+/** What one this version can't read is called: its name, else its id, else where it is. */
+export const unreadName = (u: Pick<UnreadSchedule, 'id' | 'name' | 'entry'>) => u.name ?? u.id ?? `Entry ${u.entry} of schedules.json`;
+
+/** Those this version can't read that a search finds, by name, id or why: every project's, as
+ *  nothing says which each is in. */
+export function unreadIn(items: readonly UnreadSchedule[], query: string): UnreadSchedule[] {
+  const q = query.trim().toLowerCase();
+  return q ? items.filter((u) => [u.name, u.id, u.why].some((t) => t?.toLowerCase().includes(q))) : [...items];
+}

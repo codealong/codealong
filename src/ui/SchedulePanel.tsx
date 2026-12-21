@@ -12,8 +12,8 @@ import { scheduleSessions } from '../boardLists';
 import { absolute, ago, agoPhrase, tildePath } from '../format';
 import { HARNESS_APP, HARNESS_WORD } from '../harness';
 import type { Placed } from '../lanes';
-import { nextWords, whenIcon } from '../schedules';
-import type { BotItem, HarnessSchedule, Lane, ScheduleItem, Session } from '../types';
+import { nextWords, unreadName, whenIcon } from '../schedules';
+import type { BotItem, HarnessSchedule, Lane, ScheduleItem, Session, UnreadSchedule } from '../types';
 import { DetailsButton, PanelPlaces, useDetailsOpen, type PlaceActs } from './PanelSession';
 import { prPlaces } from './PrsView';
 import { Button, Icon, SessionEmblem, SessionGlyph, cx, headerMenu } from './primitives';
@@ -158,6 +158,39 @@ export function HarnessSchedulePanel({ item: h, now, sessionOf, onShowSession, o
         )}
         {h.prompt && <div className="ca-schedinsp-prompt">{h.prompt}</div>}
       </section>
+      </div>
+    </aside>
+  );
+}
+
+/** One in schedules.json this version can't read (schedules/unread.rs), beside the list: why, that
+ *  it's kept as it is and doesn't run, and deleting it, the one change made to it, which takes its
+ *  id: one whose id doesn't read is deleted by editing the file. */
+export function UnreadSchedulePanel({ item: u, botName, onRemove }: { item: UnreadSchedule; botName?: (id: string) => string | null; onRemove: () => void }) {
+  const bot = u.bot ? (botName?.(u.bot) ?? u.bot) : null;
+  return (
+    <aside className="ca-insp ca-schedinsp" aria-label="Schedule details">
+      <ScheduleStrip of="this schedule" next="Not run by this version" buttons={[{ label: 'Delete', title: u.id ? 'Delete it from schedules.json' : 'Its id doesn’t read: delete it by editing schedules.json', run: u.id ? onRemove : undefined }]} />
+      <div className="ca-insp-body">
+        <header>
+          <div className="ca-insp-title">
+            <Icon name="alert" size={14} />
+            <span>Not run by this version</span>
+          </div>
+          <h3 className="ca-schedinsp-name">{unreadName(u)}</h3>
+          {u.id && u.name && (
+            <div className="ca-schedinsp-meta">
+              <span>{u.id}</span>
+            </div>
+          )}
+        </header>
+        <div className="ca-schedproblem" role="alert">
+          <Icon name="alert" size={14} />
+          <span>{u.why}</span>
+        </div>
+        <p className="ca-schedinsp-note">This version of Codealong can’t read it, so it doesn’t run it. It keeps it in schedules.json as it is, with what’s noted of its runs, and runs your other schedules. A version that reads it runs it again.</p>
+        {bot && <p className="ca-schedinsp-line">It wakes {bot}.</p>}
+        {!u.id && <p className="ca-schedinsp-note">Its id doesn’t read either, so it’s deleted by editing schedules.json, where it’s entry {u.entry}.</p>}
       </div>
     </aside>
   );

@@ -12,14 +12,16 @@
 // one (`SCHEDULE_ROWS`: on one, its name, then when and what it does as one quiet run of words that
 // gives way first, as a todo's or a session's line does, and its chips and next run at the end),
 // and groups them under the projects, repos or worktrees they run in, or the bots they wake
-// (groups.ts, Groups.tsx; schedules.ts `scheduleListing`), each section's among themselves.
+// (groups.ts, Groups.tsx; schedules.ts `scheduleListing`), each section's among themselves. Above
+// them all, under Not run by this version, the ones in schedules.json this version can't read
+// (schedules/unread.rs), which don't run: nothing folds them away.
 
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { ago, absolute } from '../format';
 import { ALL_ROWS, groupOptions, groupsOf, noneLabel, type ListGroup } from '../groups';
 import { HARNESS_WORD } from '../harness';
-import { doesWords, foldingSectionOf, nextWords, OUTCOME_WORD, scheduleRowLabel, whenIcon, type ScheduleListing, type ScheduleSection, type ScheduleSort } from '../schedules';
-import type { HarnessSchedule, ScheduleItem } from '../types';
+import { doesWords, foldingSectionOf, nextWords, OUTCOME_WORD, scheduleRowLabel, unreadKey, unreadName, whenIcon, type ScheduleListing, type ScheduleSection, type ScheduleSort } from '../schedules';
+import type { HarnessSchedule, ScheduleItem, UnreadSchedule } from '../types';
 import { GroupBlock, useGroupDrag, type GroupActs } from './Groups';
 import { rowsOptions, type ListOption } from './ListBar';
 import { Chip, cx, Icon, Row, SectionHeader, SessionEmblem } from './primitives';
@@ -55,6 +57,8 @@ export interface SchedulesViewProps {
   slim: boolean;
   /** The schedules the harnesses keep themselves, as far as the project shows them. */
   harnessItems: HarnessSchedule[];
+  /** The ones in schedules.json this version can't read, which don't run. */
+  unreadItems?: UnreadSchedule[];
   /** Why the schedules' files don't read, while they don't. */
   problem?: string;
   now: number;
@@ -79,8 +83,8 @@ export interface SchedulesViewProps {
 /** A row's element id, from its schedule's. */
 export const scheduleRowId = (id: string) => `schedule-${id}`;
 
-/** One of the list's rows, in order: a schedule, or a harness's. */
-type Entry = { id: string; item?: ScheduleItem; harness?: HarnessSchedule };
+/** One of the list's rows, in order: a schedule, a harness's, or one this version can't read. */
+type Entry = { id: string; item?: ScheduleItem; harness?: HarnessSchedule; unread?: UnreadSchedule };
 
 /**
  * Opens the folded section the selected schedule is in (schedules.ts `foldingSectionOf`), once for
@@ -133,8 +137,35 @@ function LineEnd({ chips, next }: { chips: ReactNode; next: string }) {
   );
 }
 
+/** One this version can't read: what it's called, why it doesn't read, and that it doesn't run. */
+function UnreadRow({ item: u, slim, selected, botName, onSelect }: { item: UnreadSchedule; slim: boolean; selected: boolean; botName?: (id: string) => string | null; onSelect: (id: string) => void }) {
+  const key = unreadKey(u);
+  const kept = <span className="ca-schedrow-does">{u.bot ? `Wakes ${botName?.(u.bot) ?? u.bot}` : 'Kept as it is in schedules.json'}</span>;
+  return (
+    <Row id={scheduleRowId(key)} label={unreadName(u)} selected={selected} className={cx('ca-lane', 'is-item', 'ca-schedrow', 'is-unread', slim && 'is-slim', 'is-problem')} onSelect={() => onSelect(key)}>
+      <div className="ca-seg ca-seg-glyph">
+        <Icon name="alert" size={14} className="ca-schedrow-glyph" />
+      </div>
+      <div className="ca-seg ca-seg-main">
+        <div className="ca-lane-line1">
+          <span className="ca-lane-headline ca-schedrow-name">{unreadName(u)}</span>
+          <ScheduleDetail when={u.why} does={slim ? kept : null} />
+          {slim && <LineEnd chips={null} next="Not run" />}
+        </div>
+        {!slim && (
+          <div className="ca-lane-line2">
+            {kept}
+            <span className="ca-lane-right ca-schedrow-next">Not run</span>
+          </div>
+        )}
+      </div>
+      <div className="ca-seg ca-seg-age" />
+    </Row>
+  );
+}
+
 export function SchedulesView(props: SchedulesViewProps) {
-  const { listing, groupActs, sort, slim, harnessItems, problem, now, selectedId, sessionShown, sessionTitle, botName, showFinished, onToggleFinished, onSelect, onEdit, onMenu, onOpenHarness } = props;
+  const { listing, groupActs, sort, slim, harnessItems, unreadItems = [], problem, now, selectedId, sessionShown, sessionTitle, botName, showFinished, onToggleFinished, onSelect, onEdit, onMenu, onOpenHarness } = props;
   const list = useRef<HTMLDivElement>(null);
   const { grouped } = listing;
   const allGroups = grouped ? groupsOf(grouped) : [];
@@ -156,13 +187,14 @@ export function SchedulesView(props: SchedulesViewProps) {
   const finished = section('finished');
   useSelectedSectionOpen(foldingSectionOf(listing.sections, harnessItems, selectedId), selectedId, groupActs);
   const entries: Entry[] = [
+    ...unreadItems.map((u) => ({ id: unreadKey(u), unread: u })),
     ...drawn(ALL_ROWS),
     ...drawn('active'),
     ...drawn('oneOff'),
     ...drawn('paused'),
     ...(shut('harness') ? [] : harnessItems.map((h) => ({ id: h.key, harness: h }))),
     ...drawn('finished'),
-  ].map((x) => ('harness' in x ? x : { id: x.id, item: x }));
+  ].map((x) => ('harness' in x || 'unread' in x ? x : { id: x.id, item: x }));
   // While a session picked in its panel shows, the arrows go on from its schedule.
   const selectedEntry = entries.find((x) => x.id === selectedId);
   // ↑ ↓ through the schedules; Return changes a schedule, or opens a harness's where it lives. A
@@ -311,7 +343,7 @@ export function SchedulesView(props: SchedulesViewProps) {
           <span>{problem}</span>
         </div>
       )}
-      {listing.sections.every((x) => x.rows.length === 0) && harnessItems.length === 0 ? (
+      {listing.sections.every((x) => x.rows.length === 0) && harnessItems.length === 0 && unreadItems.length === 0 ? (
         <div className="ca-board-empty">
           No schedules yet. A schedule starts a session, or sends one a message, at the times you give it, when a command it runs prints something new, when a PR merges or a todo is ready, or when a script fires it.
         </div>
@@ -326,6 +358,7 @@ export function SchedulesView(props: SchedulesViewProps) {
           aria-activedescendant={selectedEntry && !sessionShown ? scheduleRowId(selectedEntry.id) : undefined}
           onKeyDown={keys}
         >
+          <FoldingSection label="Not run by this version" count={unreadItems.length} hint="It can’t read them, and keeps them as they are" rows={() => unreadItems.map((u) => <UnreadRow key={unreadKey(u)} item={u} slim={slim} selected={unreadKey(u) === selectedId && !sessionShown} botName={botName} onSelect={onSelect} />)} />
           <FoldingSection count={section(ALL_ROWS).length} rows={() => rowsOf(ALL_ROWS)} />
           <FoldingSection label="Repeating" count={section('active').length} hint="Each keeps running until you pause it" folded={shut('active')} onFold={foldFor('active')} rows={() => rowsOf('active')} />
           <FoldingSection label="One-off" count={section('oneOff').length} hint="Each stops after its first run" folded={shut('oneOff')} onFold={foldFor('oneOff')} rows={() => rowsOf('oneOff')} />
