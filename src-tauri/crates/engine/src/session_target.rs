@@ -204,10 +204,6 @@ fn prepare<'a>(cfg: &'a config::Config, request: &'a AppStart, cwd: &'a str) -> 
     prepare_folder(cfg, &request.target, &request.account, cwd, request.model.as_deref(), request.effort.as_deref(), &request.prompt)
 }
 
-pub fn send(board: &model::Board, request: AppStart) -> Result<(), String> {
-    send_with_receipt(board, request).map(|_| ())
-}
-
 /// Sends a validated v1 handoff request from the quick panel and returns any hosted session the
 /// app reported in its receipt so the caller can forward it to the server (`note_hosted_session`).
 pub fn send_with_receipt(board: &model::Board, request: AppStart) -> Result<Option<HostedReceipt>, String> {
