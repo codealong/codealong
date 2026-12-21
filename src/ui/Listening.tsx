@@ -15,7 +15,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { askMainToListen, hearingStatus, listeningOf, onHearing, onHearingLevel, onListenAsk, onListeningNotes, startListening, stopListening } from '../api';
-import { ASK, askProblem, captionsHearing, clock, heardLine, hears, macSays, NO_CAPTIONS, onAskedToListen, ROLES, settledGone, SETTLING_MS, WAVE_KEPT, WAVE_TICK_MS, waveColumn, waveWith, waveAcross, withLines, withRole, type Captions, type HeardLine, type ListenAsked, type Told as ToldWhat, type WaveColumn } from '../listening';
+import { ASK, askProblem, captionsHearing, clock, dotLit, heardLine, hears, macSays, NO_CAPTIONS, onAskedToListen, ROLES, settledGone, SETTLING_MS, WAVE_KEPT, WAVE_TICK_MS, waveAcross, waveColumn, waveEased, waveWith, withLines, withRole, type Captions, type HeardLine, type ListenAsked, type Told as ToldWhat, type WaveColumn } from '../listening';
 import { errorText } from '../report';
 import { below, showContextMenu } from '../contextMenu';
 import { hearingNamed, hearingSays } from '../said';
@@ -184,7 +184,7 @@ function Wave({ session }: { session: string }) {
       const next = waveColumn(heard, Date.now());
       // Quiet on quiet changes nothing: a strip left listening to silence costs nothing.
       if (next.height === 0 && flat()) return;
-      columns = waveWith(columns, next, WAVE_KEPT + 1);
+      columns = waveWith(columns, waveEased(columns[columns.length - 1], next), WAVE_KEPT + 1);
       tickedAt = performance.now();
       moving();
     }, WAVE_TICK_MS);
@@ -256,14 +256,23 @@ function drawWave(el: HTMLCanvasElement, columns: readonly WaveColumn[], phase: 
   for (let i = 0; i < across; i++) {
     const x = left + i * DOT_PITCH;
     const col = wave[i];
-    const lit = Math.round(col.height * rows);
+    const color = col.mine ? yours : theirs;
     for (let r = -rows; r <= rows; r++) {
       const y = mid + r * DOT_PITCH;
-      const on = Math.abs(r) <= lit;
-      ctx.fillStyle = on ? (col.mine ? yours : theirs) : field;
-      // The middle row is the line the wave stands on; the lit dots thin out towards its tips.
-      ctx.globalAlpha = on ? (lit === 0 ? 0.45 : 1 - (0.55 * Math.abs(r)) / (rows + 1)) : 1;
-      dot(x, y);
+      const a = Math.abs(r);
+      // The middle row is the line the wave stands on, faint until something's heard; the lit
+      // dots thin out towards its tips, the one at its tip lit only as far as the column reaches.
+      const lit = a === 0 ? 1 : dotLit(col.height, rows, a);
+      if (lit < 1) {
+        ctx.fillStyle = field;
+        ctx.globalAlpha = 1;
+        dot(x, y);
+      }
+      if (lit > 0) {
+        ctx.fillStyle = color;
+        ctx.globalAlpha = lit * (a === 0 ? 0.45 + 0.55 * dotLit(col.height, rows, 1) : 1 - (0.55 * a) / (rows + 1));
+        dot(x, y);
+      }
     }
   }
   ctx.globalAlpha = 1;
