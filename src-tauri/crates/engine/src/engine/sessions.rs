@@ -541,7 +541,7 @@ impl Engine {
             board::apply_helper(s);
             board::apply_round_to_come(s, to_come.contains(s.key.as_str()));
             board::apply_headless(s);
-            board::apply_listening(s, listenings.contains_key(&s.key));
+            board::apply_listening(s, listenings.get(&s.key).map(|l| l.role));
             board::apply_agent_seen(s, seen.agent_seen_of(&s.key));
             board::apply_side_answer(s, session_sides, seen_at);
             board::apply_aside(s, seen.aside_of(&s.key), session_sides);

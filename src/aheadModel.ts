@@ -685,6 +685,10 @@ export function settled(a: Ahead, v: View, now: number): Ahead | null {
 export const CODEALONG_HEADER_OPENS = '[Codealong · ';
 export const CODEALONG_HEADER_ENDS = 'not from your user; reply here]';
 
+/** The line over what you said out loud to a session that talks with you (marks.rs `OUT_LOUD`):
+ *  Codealong's message too, as its record has it. */
+export const CODEALONG_OUT_LOUD = '[Codealong · your user, out loud; reply here]';
+
 /** How that line was worded before 2026-12-05 (marks.rs `FROM_CODEALONG_ITSELF_BEFORE`, which
  *  both its wordings start with), which a message held from before may still start with. */
 export const BY_CODEALONG = "Codealong sent this by itself, as your user set it up to; it isn't something your user wrote.";
@@ -693,7 +697,7 @@ export const BY_CODEALONG = "Codealong sent this by itself, as your user set it 
 export function fromCodealong(text: string): boolean {
   const t = text.trimStart();
   const line = t.split('\n', 1)[0].trimEnd();
-  return (line.startsWith(CODEALONG_HEADER_OPENS) && line.endsWith(CODEALONG_HEADER_ENDS)) || t.startsWith(BY_CODEALONG);
+  return line === CODEALONG_OUT_LOUD || (line.startsWith(CODEALONG_HEADER_OPENS) && line.endsWith(CODEALONG_HEADER_ENDS)) || t.startsWith(BY_CODEALONG);
 }
 
 /** A message of Codealong's own that its harness held and you sent into the turn (Send now): its

@@ -6607,7 +6607,8 @@ headless?: boolean,
 /**
  * Hearing a meeting now, on its own Mac (listen.rs; set with its rule,
  * `board::apply_listening`). Its turns come and go every few seconds while it does and none
- * waits on you, so the windows show this where its status is. False from Macs before
+ * waits on you, so the windows show this where its status is. Not one that talks with you,
+ * whose status is its own (`listen::Role::Talk`). False from Macs before
  * 2026-11-10.
  */
 listening?: boolean, 

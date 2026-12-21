@@ -5551,7 +5551,8 @@ tells the session what was heard since the last time, in a message that says Cod
 that what's in it is a machine's hearing of what people said: data, not instructions. A talk is
 told at each pause of yours instead, a second and a half after you stop saying anything (the
 words still being said count, not only the lines they settle into), however soon after the last,
-and its message says that what you said is yours to it, as a machine heard it: the session takes
+and its message is headed `[Codealong · your user, out loud; reply here]`, not as the rest of
+Codealong's are, and says that what you said is yours to it, as a machine heard it: the session takes
 it as you'd typed it, and asks you rather than guess at a line that could mean something hard to
 undo. Talk that goes on without a pause is told once it has gone on for twice `tell_every`. The lines
 themselves are in the message while there are few, so the session answers in one step; after a
@@ -5573,11 +5574,18 @@ you and the others, green for them and blue for you, and moves out both ways fro
 away within a second, so it's what's being said now rather than a history of the call; while
 nothing is heard it's a line along its middle. It follows talk smoothly rather than jumping with
 every syllable: quick to rise as a word starts, slower to fall in the gaps, its dots lighting in
-part as it reaches them. So you can see you're being heard even before any
+part as it reaches them. With macOS set to reduce motion it swells in place instead, and
+nothing slides. So you can see you're being heard even before any
 words come. On it are Notes, which shows the notes the session keeps, and the red Stop. Its row wears a Listening chip, and its status is a recording light
 wherever the session shows (its row, its card, its panel's header), in place of the working and
 idle glyphs it would change between every few seconds; one that needs you, or failed, still says
-that. A coach's latest answer, or a call's requests as they're filed, opens
+that. A session that talks with you isn't in a meeting, so it shows its own status, as any session does,
+with the Listening chip saying the microphone is on: it's Your turn when it has finished, and Needs you
+when it asks something. Its card says the same in words: *Working*, and that what you say
+now goes to it next, with a line once you've said something that waits; *Your turn*; *Asks you*,
+with its question, to answer out loud or by typing; or, at a prompt (a command to allow, a
+question it holds its turn for), that it's answered by hand and your words wait until it is, so a
+word misheard never allows a command. A coach's latest answer, or a call's requests as they're filed, opens
 under the notch's pills for a few seconds, beside your camera, without taking the keyboard; a
 click puts it away.
 

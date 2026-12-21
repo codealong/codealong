@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { asCue, ASK, askProblem, CAPTIONS_KEPT, captionsHearing, clock, cuesYou, dotLit, heardLine, hearingNow, hearingShows, hears, LISTEN_KEPT, listenKept, loudnessShown, macSays, NO_CAPTIONS, noteVoice, nowAsk, nowMeeting, nowPlaceholder, nowRow, ROLES, saysNothing, settledGone, toldIn, voiceNow, WAVE_KEPT, WAVE_SPREAD, WAVE_TICK_MS, waveAcross, waveColumn, waveEased, waveWith, withLines, withRole, type Captions, type WaveColumn } from './listening';
+import { asCue, ASK, askProblem, CAPTIONS_KEPT, captionsHearing, clock, cuesYou, dotLit, heardLine, hearingNow, hearingShows, hears, LISTEN_KEPT, listenKept, loudnessShown, macSays, NO_CAPTIONS, noteVoice, nowAsk, nowMeeting, nowPlaceholder, nowRow, ROLES, saysNothing, settledGone, talkShows, toldIn, voiceNow, WAVE_KEPT, WAVE_SPREAD, WAVE_TICK_MS, waveAcross, waveColumn, waveEased, waveWith, withLines, withRole, type Captions, type WaveColumn } from './listening';
 import * as fx from './testing/fixtures';
 import type { ListeningGlance, MeetingAhead } from './types';
 
@@ -249,6 +249,22 @@ describe('a listening, in words', () => {
   });
 });
 
+describe('where a session that talks with you is with it', () => {
+  it('says its status in words for someone talking', () => {
+    expect(talkShows({ status: 'idle', excerpt: null })).toEqual({ is: 'listening', title: 'Listening', says: null, question: null, aside: null });
+    expect(talkShows({ status: 'working', excerpt: null })).toMatchObject({ is: 'working', title: 'Working', says: 'What you say now goes to it next' });
+    expect(talkShows({ status: 'unread', excerpt: null })).toMatchObject({ is: 'turn', title: 'Your turn', says: null });
+    expect(talkShows({ status: 'error', excerpt: null })).toMatchObject({ is: 'failed', title: 'Stopped on an error' });
+  });
+
+  it('says what can be answered out loud, and what has to be by hand', () => {
+    expect(talkShows({ status: 'needs', need: 'reply', excerpt: 'Asks you · Which order should ties sort in?' })).toMatchObject({ title: 'Asks you', says: 'Answer out loud or type', question: 'Which order should ties sort in?', aside: null });
+    for (const need of ['approval', 'question', 'message'] as const) expect(talkShows({ status: 'needs', need, excerpt: 'Asks you · Which?' }), need).toMatchObject({ is: 'needs', says: 'Answer by hand; your words wait', question: null });
+    // At no prompt, what's said still goes to it.
+    expect(talkShows({ status: 'needs', need: 'stuck', excerpt: null })).toMatchObject({ title: 'Needs you', says: null });
+  });
+});
+
 describe('the wave on a listening’s strip', () => {
   it('stands as loud as what’s heard sounds: nothing for a quiet room, all the way for talk up close', () => {
     expect(loudnessShown(0)).toBe(0);
@@ -344,7 +360,7 @@ describe('the wave on a listening’s strip', () => {
     for (let i = 0; i < 12; i++) c = waveEased(c, { height: 0, mine: false });
     // And no one's: the quiet line is the same color all along, whoever spoke last.
     expect(c).toEqual({ height: 0, mine: false });
-    // The first one heard, as it is.
+    // The first one heard rises as any does.
     expect(waveEased(undefined, you(0.5))).toEqual({ height: 0.3, mine: true });
   });
 
@@ -365,9 +381,9 @@ describe('the wave on a listening’s strip', () => {
     let columns: WaveColumn[] = [];
     let before: number[] | null = null;
     let most = 0;
-    // Sixty frames a second for six seconds, as the strip draws it (Listening.tsx `drawWave`).
-    for (let frame = 0; frame < 360; frame++) {
-      const at = (frame * 1000) / 60;
+    // Thirty frames a second for six seconds, as the strip draws it (ListeningWave.tsx).
+    for (let frame = 0; frame < 180; frame++) {
+      const at = (frame * 1000) / 30;
       while (columns.length <= Math.floor(at / WAVE_TICK_MS) && columns.length < levels.length) {
         const next = { height: loudnessShown(levels[columns.length]), mine: true };
         columns = [...columns, waveEased(columns[columns.length - 1], next)];
@@ -377,9 +393,8 @@ describe('the wave on a listening’s strip', () => {
       if (before) most = Math.max(most, lit.reduce((sum, v, i) => sum + Math.abs(v - before![i]), 0));
       before = lit;
     }
-    // Drawn as it was, with each column as loud as it was heard and a dot lit or not, as many as
-    // 112 dots a side changed in a frame.
-    expect(most).toBeLessThan(12);
+    // Each column as loud as it was heard, and a dot lit or not, changed over a hundred at once.
+    expect(most).toBeLessThan(20);
   });
 
   it('lies flat with nothing heard', () => {

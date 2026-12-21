@@ -10,7 +10,7 @@
 import { useSyncExternalStore } from 'react';
 import { homeOf } from './lanes';
 import type { Codec } from './stored';
-import type { BarListening, Board, Hearing, HearingStatus, Lane, ListenAsk, ListeningGlance, ListenRole, MeetingAhead, Status } from './types';
+import type { BarListening, Board, Hearing, HearingStatus, Lane, ListenAsk, ListeningGlance, ListenRole, MeetingAhead, Session, Status } from './types';
 
 /** Voice as the last board had it: whether it's turned on, the key held to talk to what you're
  *  looking at (as config.toml writes it, empty when off), and the sessions hearing now. */
@@ -50,7 +50,8 @@ export function useVoice(): Voice {
 /** Whether a session that's hearing (`Session.listening`) shows that as its status, in place of
  *  its own glyph (ui/primitives.tsx `SessionGlyph`). Its turns come and go every few seconds while it listens,
  *  none of them yours (board.rs `apply_listening`), so working and idle say little of it; that it
- *  waits on you, or that something went wrong, still shows. */
+ *  waits on you, or that something went wrong, still shows. A session that talks with you isn't
+ *  marked so, and shows its own status. */
 export function hearingShows(status: Status): boolean {
   return status !== 'needs' && status !== 'error';
 }
@@ -197,6 +198,57 @@ export function hears(l: Pick<ListeningGlance, 'mic' | 'playback' | 'apps' | 'sp
   // On speakers, as it was heard to be: the microphone hears the others too.
   if (l.mic && l.playback) return `You and ${them}${on}${l.speakers ? ', on speakers' : ''}`;
   return l.mic ? `Your microphone${on}` : `${them.charAt(0).toUpperCase()}${them.slice(1)}${on}`;
+}
+
+/** What the strip of a session that talks with you says of where it is with that
+ *  (ui/Listening.tsx), beside that it listens: its status as any session has it, in words for
+ *  someone talking (asked 2026-12-21). `says` null is what it hears, as any listening's strip
+ *  says; `question` what its reply asks you; `aside` why your words wait. */
+export interface TalkShows {
+  is: 'listening' | 'working' | 'turn' | 'needs' | 'failed';
+  title: string;
+  says: string | null;
+  question: string | null;
+  aside: string | null;
+}
+
+const ASKS_YOU = 'Asks you · ';
+
+export function talkShows(s: Pick<Session, 'status' | 'need' | 'excerpt'>): TalkShows {
+  const at = (is: TalkShows['is'], title: string, over: Partial<TalkShows> = {}): TalkShows => ({ is, title, says: null, question: null, aside: null, ...over });
+  switch (s.status) {
+    case 'working':
+      return at('working', 'Working', { says: 'What you say now goes to it next' });
+    case 'unread':
+      return at('turn', 'Your turn');
+    case 'error':
+      return at('failed', 'Stopped on an error');
+    case 'needs':
+      return needsShows(s, at);
+    default:
+      return at('listening', 'Listening');
+  }
+}
+
+/** One that needs you. What its reply asks can be answered out loud; at a prompt (a call to allow,
+ *  a question it holds its turn for) nothing you say is sent, since it would answer the prompt,
+ *  and a word misheard shouldn't allow a command (listen.rs `Hearer::busy`). */
+function needsShows(s: Pick<Session, 'need' | 'excerpt'>, at: (is: TalkShows['is'], title: string, over?: Partial<TalkShows>) => TalkShows): TalkShows {
+  const byHand = 'Answer by hand; your words wait';
+  switch (s.need) {
+    case 'reply':
+      return at('needs', 'Asks you', { says: 'Answer out loud or type', question: s.excerpt?.startsWith(ASKS_YOU) ? s.excerpt.slice(ASKS_YOU.length) : null });
+    case 'approval':
+      return at('needs', 'Needs approval', { says: byHand, aside: 'Waiting until you allow or deny it' });
+    case 'question':
+      return at('needs', 'Asks you', { says: byHand, aside: 'Waiting until you answer its question' });
+    case 'stuck':
+    case 'input':
+    case 'start':
+      return at('needs', 'Needs you');
+    default:
+      return at('needs', 'Needs you', { says: byHand });
+  }
 }
 
 /** How long something has gone on, as a clock: "4:07", "1:02:45". */
