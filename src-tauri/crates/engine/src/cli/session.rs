@@ -55,6 +55,9 @@ pub(super) struct SessionRow {
     last_prompt_at: i64,
     resume_command: Option<String>,
     attach_command: Option<String>,
+    /// The configured `[apps.session_target]` app that owns this session, when one does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    host_app: Option<String>,
     /// Ids of todos linked to it.
     todos: Vec<String>,
     /// The names of the labels on it (`session label`), in the order they were put on.
@@ -108,6 +111,7 @@ pub(super) fn session_row(s: &Session, lane: &Lane, todos: &[Todo]) -> SessionRo
         last_prompt_at: s.last_prompt_at,
         resume_command: s.resume_command.clone(),
         attach_command: s.attach_command.clone(),
+        host_app: s.host_app.as_ref().map(|a| a.name.clone()),
         todos: todos.iter().filter(|t| t.sessions.contains(&s.key)).map(|t| t.id.clone()).collect(),
         labels: s.labels.iter().map(|l| l.name.clone()).collect(),
         suggestions: s.suggestions.clone(),
@@ -437,7 +441,9 @@ pub(super) fn session_show(c: &mut Client, key: &str, json: bool) -> Result<()> 
     if let Some(n) = r.pr {
         println!("PR: #{n} {} ({})", out.pr_title.clone().unwrap_or_default(), out.pr_state.clone().unwrap_or_default());
     }
-    if let Some(cmd) = &r.resume_command {
+    if let Some(app) = &r.host_app {
+        println!("Runs in: {app}");
+    } else if let Some(cmd) = &r.resume_command {
         println!("Resume: {cmd}");
     }
     for p in &out.records {

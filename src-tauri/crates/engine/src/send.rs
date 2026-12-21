@@ -206,6 +206,9 @@ enum Waking {
 /// account resumes one out of sight (`start::resume_out_of_sight`), each asked only when it's
 /// needed.
 fn waking(session: &Session, account: &AccountCfg, routes: impl FnOnce() -> Vec<Route>, out_of_sight: impl FnOnce() -> Option<Place>) -> Waking {
+    if session.host_app.is_some() {
+        return Waking::Nowhere;
+    }
     if session.live {
         return Waking::Send;
     }
@@ -841,7 +844,7 @@ pub fn pasted_only(way: &Way) -> bool {
 /// The first of the session's ways in that `keep` keeps and that applies, as `send` tries them.
 fn first_way(board: &Board, cfg: &Config, key: &str, keep: impl FnOnce(&dyn crate::harness::Adapter, Vec<Route>) -> Vec<Route>) -> Result<Option<Way>> {
     let (session, account) = crate::harness::find(board, cfg, key)?;
-    if session.hosted {
+    if session.hosted || session.host_app.is_some() {
         return Ok(None);
     }
     let adapter = crate::harness::adapter(session.harness);
@@ -1030,6 +1033,9 @@ fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, 
 #[allow(clippy::too_many_arguments)]
 fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, session_key: &str, text: &str, sender: &Sender, now: bool, held: Held, check_exact: &dyn Fn() -> Result<()>) -> Result<Sent> {
     let (lane, session) = board.session(session_key).ok_or_else(|| anyhow!("That session isn't on the board any more."))?;
+    if let Some(app) = &session.host_app {
+        bail!("{} runs in {}; send messages to it there.", quoted(&session.title), app.name);
+    }
     if let Some(bot) = crate::bots::keeping(board, session_key) {
         crate::bots::available(bot)?;
     }
@@ -1470,6 +1476,9 @@ fn switch(board: &Board, cfg: &Config, key: &str, to: Switch) -> Result<String> 
     let adapter = crate::harness::adapter(session.harness);
     let title = quoted(&session.title);
     let (what, value) = (to.what(), to.value());
+    if let Some(app) = &session.host_app {
+        bail!("{title} runs in {}; switch its {what} there.", app.name);
+    }
     let (taken, command) = match to {
         Switch::Model(model) => (adapter.takes_model() && crate::start::valid_model(model), adapter.model_command()),
         Switch::Effort(effort) => (adapter.efforts().iter().any(|(id, _)| *id == effort), adapter.effort_command()),
@@ -2961,5 +2970,33 @@ mod tests {
         };
         let err = deliver(None, &board_with(live_waiting.clone()), &cfg, &live_waiting.key, "Your user let your message out: it was sent.", &Sender::Codealong, false).unwrap_err();
         assert!(err.is::<WaitsOnItsUser>(), "live waiting session should still return WaitsOnItsUser: {err:#}");
+    }
+
+    #[test]
+    fn host_app_session_refuses_send_wake_way_and_switch() {
+        let cfg = Config {
+            accounts: vec![crate::config::AccountCfg {
+                name: "antigravity".into(),
+                harness: "antigravity".into(),
+                home: "/nonexistent/agy".into(),
+                command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None,
+            }],
+            ..Config::default()
+        };
+        let mut s = Session {
+            title: "Layout audit".into(),
+            status: Status::Idle,
+            live: false,
+            cwd: "/work".into(),
+            ..Session::new(Harness::Antigravity, "antigravity", "s1")
+        };
+        crate::board::apply_host_app(&mut s, crate::model::SessionHostApp { name: "Atlas Desktop".into(), openable: true }, false);
+        let board = board_with(s.clone());
+        assert_eq!(way_in(&board, &cfg, &s.key).unwrap(), None);
+        assert!(!reaches_stopped(&cfg, &s));
+        let err = deliver(None, &board, &cfg, &s.key, "Hello", &Sender::You, false).unwrap_err().to_string();
+        assert!(err.contains("Atlas Desktop"), "{err}");
+        let err = switch(&board, &cfg, &s.key, Switch::Model("gemini")).unwrap_err().to_string();
+        assert!(err.contains("Atlas Desktop"), "{err}");
     }
 }

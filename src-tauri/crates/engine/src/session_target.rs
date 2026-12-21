@@ -1,19 +1,37 @@
-//! One local handoff, from an explicit click in the quick panel or a user's own `codealong start`.
-//! A single line of JSON in each direction. Only the configured app gets a prompt, only for
-//! accounts named for it. It takes over from here and returns its own receipt, not a Codealong
-//! session key. Normal history discovery picks up any session it creates.
+//! A configured local app (`[apps.session_target]` in config.toml): handing off a new session
+//! from the quick panel or `codealong start --in <target>`, discovering which native harness
+//! sessions that app owns (`action: "sessions"`), and bringing the app forward to one of them
+//! (`action: "open"`).
+//!
+//! Every request is a single line of UTF-8 JSON on the app's Unix socket, answered with a single
+//! line of JSON (`{"ok":true,…}` or `{"ok":false,"error":"…"}`). Only accounts listed under
+//! `[apps.session_target] accounts` can be handed off or claimed by that app.
 
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, RwLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{config, model, os::sock::UnixStream, start, util};
+use crate::{config, model, os::sock::UnixStream, start, store, util};
 
 /// Any extra fields the receiving app returned alongside `ok: true` (its own receipt, never a
 /// Codealong session key).
 pub type Receipt = Map<String, Value>;
+
+/// How often Codealong polls `[apps.session_target]`'s socket for hosted sessions while the app
+/// answers `action: "sessions"`.
+const POLL_OK: Duration = Duration::from_secs(5);
+/// Backoff when the socket is closed (app not open) or doesn't answer `action: "sessions"` yet.
+/// A socket appearing or changing its modification time resets this immediately.
+const POLL_RETRY: Duration = Duration::from_secs(30);
+/// Upper bound on a single `action: "sessions"` reply line (512 KiB).
+const MAX_SESSIONS_BYTES: u64 = 512 * 1024;
+/// Upper bound on a launch or `action: "open"` reply line (8 KiB).
+const MAX_SMALL_REPLY_BYTES: u64 = 8192;
 
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -36,6 +54,71 @@ pub struct Launch<'a> {
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub prompt: &'a str,
+}
+
+/// What the target app remembers for one native harness session it owns.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HostedEntry {
+    /// Opaque app-side conversation identifier passed back to `action: "open"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Whether `action: "open"` can open this conversation in the app.
+    #[serde(default)]
+    pub openable: bool,
+    /// Whether the app currently has an active harness session open for it.
+    #[serde(default)]
+    pub live: bool,
+}
+
+/// What the engine overlays onto a session owned by `[apps.session_target]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostedInfo {
+    pub app: model::SessionHostApp,
+    pub live: bool,
+}
+
+/// Result of one background poll of `[apps.session_target]`'s `action: "sessions"`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PollResult {
+    pub socket: String,
+    pub outcome: PollOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PollOutcome {
+    /// Socket answered `ok: true` with the authoritative list of hosted sessions.
+    Sessions(BTreeMap<String, HostedEntry>),
+    /// Socket couldn't be reached (the app isn't open). Previously cached entries stay valid.
+    Unavailable,
+    /// Socket answered `ok: false` or an unreadable reply (e.g. app doesn't implement `sessions`).
+    Unsupported,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct HostedStore {
+    #[serde(default)]
+    socket: String,
+    #[serde(default)]
+    sessions: BTreeMap<String, HostedEntry>,
+}
+
+#[derive(Default)]
+struct Registry {
+    loaded: bool,
+    unreadable: bool,
+    by_socket: HashMap<String, BTreeMap<String, HostedEntry>>,
+}
+
+static HOSTED: OnceLock<RwLock<Registry>> = OnceLock::new();
+
+fn registry() -> &'static RwLock<Registry> {
+    HOSTED.get_or_init(|| RwLock::new(Registry::default()))
+}
+
+fn cache_path() -> PathBuf {
+    config::support_dir().join("session-target-hosted.json")
 }
 
 /// Stable CLI slug for a configured target's name: lowercase ASCII letters and digits joined by `-`.
@@ -120,12 +203,50 @@ pub fn send(board: &model::Board, request: AppStart) -> Result<(), String> {
 
 /// Connects to `target.socket`, writes the validated v1 `launch` request, calls `on_waiting` with
 /// the target's name while waiting for confirmation, and returns the receiving app's receipt.
+/// If the receipt includes a `sessionId`, records it immediately in the hosted-sessions cache.
 pub fn deliver(target: &config::SessionTargetCfg, launch: &Launch<'_>, on_waiting: impl FnOnce(&str)) -> Result<Receipt, String> {
-    let socket = UnixStream::connect(util::expand(&target.socket))
+    let socket_path = expanded_socket(target);
+    let socket = UnixStream::connect(&socket_path)
         .map_err(|_| format!("Open {} on this machine and try again.", target.name))?;
     socket.set_write_timeout(Some(Duration::from_secs(5))).map_err(util::words)?;
     socket.set_read_timeout(Some(Duration::from_secs(180))).map_err(util::words)?;
-    handoff_with(socket, launch, || on_waiting(&target.name)).map_err(|why| format!("{}: {why}", target.name))
+    let receipt = handoff_with(socket, launch, || on_waiting(&target.name)).map_err(|why| format!("{}: {why}", target.name))?;
+    note_launch_receipt(&socket_path.to_string_lossy(), launch, &receipt);
+    Ok(receipt)
+}
+
+fn expanded_socket(target: &config::SessionTargetCfg) -> PathBuf {
+    util::expand(&target.socket)
+}
+
+fn clean_token(raw: &str) -> Option<&str> {
+    let s = raw.trim();
+    if s.is_empty() || s.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    Some(s)
+}
+
+fn clean_session_id(raw: &str) -> Option<&str> {
+    clean_token(raw).filter(|s| !s.contains('|'))
+}
+
+fn note_launch_receipt(socket: &str, launch: &Launch<'_>, receipt: &Receipt) {
+    let Some(sid) = receipt.get("sessionId").and_then(Value::as_str).and_then(clean_session_id) else {
+        return;
+    };
+    let harness = model::Harness::from_config(launch.harness);
+    if harness.config() != launch.harness {
+        return;
+    }
+    let id = receipt.get("id").and_then(Value::as_str).and_then(clean_token).map(str::to_string);
+    let openable = receipt.get("openable").and_then(Value::as_bool).unwrap_or(id.is_some()) && id.is_some();
+    let key = model::Session::key_for(harness, launch.account, sid);
+    let entry = HostedEntry { id, openable, live: true };
+    let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+    ensure_loaded_locked(&mut reg);
+    reg.by_socket.entry(socket.to_string()).or_default().insert(key, entry);
+    save_socket_locked(&reg, socket);
 }
 
 fn handoff_with(mut socket: impl Read + Write, launch: &Launch<'_>, on_waiting: impl FnOnce()) -> Result<Receipt, String> {
@@ -144,7 +265,7 @@ fn handoff_with(mut socket: impl Read + Write, launch: &Launch<'_>, on_waiting: 
     on_waiting();
     let mut reply = String::new();
     let unknown = "No confirmation. Check the other app before trying again.";
-    BufReader::new(socket.take(8192)).read_line(&mut reply).map_err(|_| unknown)?;
+    BufReader::new(socket.take(MAX_SMALL_REPLY_BYTES)).read_line(&mut reply).map_err(|_| unknown)?;
     if !reply.ends_with('\n') {
         return Err(unknown.into());
     }
@@ -152,6 +273,392 @@ fn handoff_with(mut socket: impl Read + Write, launch: &Launch<'_>, on_waiting: 
         Ok(Reply { ok: true, error: None, receipt }) => Ok(receipt),
         Ok(Reply { ok: false, error: Some(why), .. }) if !why.trim().is_empty() => Err(why),
         _ => Err(unknown.into()),
+    }
+}
+
+#[derive(Serialize)]
+struct SessionsRequest {
+    version: u8,
+    action: &'static str,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireSession {
+    harness: String,
+    account: String,
+    session_id: String,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    openable: Option<bool>,
+    #[serde(default)]
+    live: bool,
+}
+
+#[derive(Deserialize)]
+struct SessionsReply {
+    ok: bool,
+    #[serde(default)]
+    sessions: Option<Vec<WireSession>>,
+}
+
+#[derive(Serialize)]
+struct OpenRequest<'a> {
+    version: u8,
+    action: &'static str,
+    id: &'a str,
+}
+
+/// Queries `target.socket` with `{"version":1,"action":"sessions"}` and filters the result to
+/// accounts listed under `[apps.session_target] accounts`. Safe to call on a background thread.
+pub fn query_sessions(target: &config::SessionTargetCfg, accounts: &[config::AccountCfg]) -> PollResult {
+    query_sessions_timeout(target, accounts, Duration::from_secs(3))
+}
+
+fn query_sessions_timeout(target: &config::SessionTargetCfg, accounts: &[config::AccountCfg], read_timeout: Duration) -> PollResult {
+    let path = expanded_socket(target);
+    let socket_key = path.to_string_lossy().into_owned();
+    let Ok(socket) = UnixStream::connect(&path) else {
+        return PollResult { socket: socket_key, outcome: PollOutcome::Unavailable };
+    };
+    let _ = socket.set_write_timeout(Some(Duration::from_secs(2)));
+    let _ = socket.set_read_timeout(Some(read_timeout));
+    let outcome = query_sessions_with(socket, target, accounts);
+    PollResult { socket: socket_key, outcome }
+}
+
+fn query_sessions_with(mut socket: impl Read + Write, target: &config::SessionTargetCfg, accounts: &[config::AccountCfg]) -> PollOutcome {
+    let req = SessionsRequest { version: 1, action: "sessions" };
+    let Ok(mut line) = serde_json::to_vec(&req) else {
+        return PollOutcome::Unsupported;
+    };
+    line.push(b'\n');
+    if socket.write_all(&line).is_err() || socket.flush().is_err() {
+        return PollOutcome::Unavailable;
+    }
+    let mut reply = String::new();
+    if BufReader::new(socket.take(MAX_SESSIONS_BYTES)).read_line(&mut reply).is_err() || !reply.ends_with('\n') {
+        return PollOutcome::Unsupported;
+    }
+    let Ok(SessionsReply { ok: true, sessions: Some(list) }) = serde_json::from_str(&reply) else {
+        return PollOutcome::Unsupported;
+    };
+    PollOutcome::Sessions(filter_sessions(list, target, accounts))
+}
+
+/// Accepts only sessions whose `account` is configured for `target`, whose `harness` matches that
+/// account's configured harness, and whose ids are well-formed.
+fn filter_sessions(list: Vec<WireSession>, target: &config::SessionTargetCfg, accounts: &[config::AccountCfg]) -> BTreeMap<String, HostedEntry> {
+    let allowed: HashMap<&str, model::Harness> = accounts
+        .iter()
+        .filter(|a| target.accounts.iter().any(|name| name == &a.name))
+        .filter_map(|a| {
+            let h = model::Harness::from_config(&a.harness);
+            (h.config() == a.harness).then_some((a.name.as_str(), h))
+        })
+        .collect();
+    let mut out: BTreeMap<String, HostedEntry> = BTreeMap::new();
+    for item in list {
+        let Some(&harness) = allowed.get(item.account.as_str()) else { continue };
+        if item.harness.trim() != harness.config() {
+            continue;
+        }
+        let Some(sid) = clean_session_id(&item.session_id) else { continue };
+        let id = item.id.as_deref().and_then(clean_token).map(str::to_string);
+        let openable = item.openable.unwrap_or(id.is_some()) && id.is_some();
+        let key = model::Session::key_for(harness, &item.account, sid);
+        out.entry(key)
+            .and_modify(|prev| {
+                prev.live |= item.live;
+                if openable && !prev.openable {
+                    prev.id = id.clone();
+                    prev.openable = true;
+                } else if prev.id.is_none() {
+                    prev.id = id.clone();
+                }
+            })
+            .or_insert(HostedEntry { id, openable, live: item.live });
+    }
+    out
+}
+
+/// Validates `[apps.session_target]` and `s.host_app`, then asks the target app over its socket to
+/// bring its window forward to `s`'s conversation.
+pub fn open_hosted(cfg: &config::Config, s: &model::Session) -> Result<(), String> {
+    let Some(target) = cfg.apps.session_target.as_ref() else {
+        return Err("No session target app is configured in config.toml.".into());
+    };
+    let Some(app) = s.host_app.as_ref() else {
+        return Err(format!("That session isn't hosted by {} any more.", target.name));
+    };
+    if !app.openable {
+        return Err(format!("Open “{}” in {}.", s.title, app.name));
+    }
+    open_session(target, &s.key)
+}
+
+/// Asks `target` over its socket to bring its window forward to the conversation for session `key`.
+pub fn open_session(target: &config::SessionTargetCfg, key: &str) -> Result<(), String> {
+    let path = expanded_socket(target);
+    let socket_key = path.to_string_lossy().into_owned();
+    let id = {
+        let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+        ensure_loaded_locked(&mut reg);
+        reg.by_socket
+            .get(&socket_key)
+            .and_then(|map| map.get(key))
+            .filter(|e| e.openable)
+            .and_then(|e| e.id.clone())
+    };
+    let Some(id) = id else {
+        return Err(format!("Open that session in {}.", target.name));
+    };
+    open_id(target, &id)
+}
+
+/// Connects to `target.socket` and sends `{"version":1,"action":"open","id":…}`.
+pub fn open_id(target: &config::SessionTargetCfg, id: &str) -> Result<(), String> {
+    let socket = UnixStream::connect(expanded_socket(target))
+        .map_err(|_| format!("Open {} on this machine and try again.", target.name))?;
+    socket.set_write_timeout(Some(Duration::from_secs(5))).map_err(util::words)?;
+    socket.set_read_timeout(Some(Duration::from_secs(10))).map_err(util::words)?;
+    open_with(socket, id).map_err(|why| format!("{}: {why}", target.name))
+}
+
+fn open_with(mut socket: impl Read + Write, id: &str) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct Reply {
+        ok: bool,
+        #[serde(default)]
+        error: Option<String>,
+    }
+    let req = OpenRequest { version: 1, action: "open", id };
+    let mut line = serde_json::to_vec(&req).map_err(util::words)?;
+    line.push(b'\n');
+    socket.write_all(&line).map_err(util::words)?;
+    socket.flush().map_err(util::words)?;
+    let mut reply = String::new();
+    let unknown = "Couldn't open that session.";
+    BufReader::new(socket.take(MAX_SMALL_REPLY_BYTES)).read_line(&mut reply).map_err(|_| unknown)?;
+    if !reply.ends_with('\n') {
+        return Err(unknown.into());
+    }
+    match serde_json::from_str(&reply) {
+        Ok(Reply { ok: true, error: None }) => Ok(()),
+        Ok(Reply { ok: false, error: Some(why) }) if !why.trim().is_empty() => Err(why),
+        _ => Err(unknown.into()),
+    }
+}
+
+fn load_from(path: &Path) -> Result<Option<HostedStore>, String> {
+    store::read(path, "hosted session target cache").map_err(util::words)
+}
+
+fn save_to(path: &Path, data: &HostedStore) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(data).map_err(util::words)?;
+    store::write_private(path, bytes).map_err(util::words)
+}
+
+fn ensure_loaded_locked(reg: &mut Registry) {
+    if reg.loaded || crate::os::in_tests() {
+        reg.loaded = true;
+        return;
+    }
+    reg.loaded = true;
+    match load_from(&cache_path()) {
+        Ok(Some(data)) if !data.socket.is_empty() => {
+            reg.by_socket.insert(data.socket, data.sessions);
+        }
+        Ok(_) => {}
+        Err(why) => {
+            reg.unreadable = true;
+            eprintln!("Couldn't read session-target-hosted.json: {why}");
+        }
+    }
+}
+
+fn save_socket_locked(reg: &Registry, socket: &str) {
+    if crate::os::in_tests() || reg.unreadable {
+        return;
+    }
+    let data = HostedStore {
+        socket: socket.to_string(),
+        sessions: reg.by_socket.get(socket).cloned().unwrap_or_default(),
+    };
+    if let Err(why) = save_to(&cache_path(), &data) {
+        eprintln!("Couldn't save session-target-hosted.json: {why}");
+    }
+}
+
+/// Loads the persisted cache into memory once (e.g. on engine startup before the first poll).
+pub fn load_cached() {
+    let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+    ensure_loaded_locked(&mut reg);
+}
+
+/// Queries the target app once synchronously with a short timeout (for `--snapshot` and
+/// no-server CLI passes), falling back to the persisted cache if the app is closed.
+pub fn refresh_once(cfg: &config::Config) {
+    if crate::os::in_tests() {
+        return;
+    }
+    load_cached();
+    let Some(target) = cfg.apps.session_target.as_ref() else { return };
+    if target.check(&cfg.accounts).is_err() {
+        return;
+    }
+    let result = query_sessions_timeout(target, &cfg.accounts, Duration::from_secs(1));
+    let _ = apply_poll_result(&result);
+}
+
+/// Applies an authoritative poll result to the in-memory and on-disk store. Returns true if the
+/// hosted session set changed.
+pub fn apply_poll_result(result: &PollResult) -> bool {
+    let PollOutcome::Sessions(entries) = &result.outcome else {
+        return false;
+    };
+    let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+    ensure_loaded_locked(&mut reg);
+    if reg.by_socket.get(&result.socket) == Some(entries) {
+        return false;
+    }
+    reg.by_socket.insert(result.socket.clone(), entries.clone());
+    save_socket_locked(&reg, &result.socket);
+    true
+}
+
+/// The currently known sessions owned by `cfg.apps.session_target`, filtered to accounts still
+/// configured for that target and matching its socket path.
+pub fn hosted_for(cfg: &config::Config) -> HashMap<String, HostedInfo> {
+    let Some(target) = cfg.apps.session_target.as_ref() else {
+        return HashMap::new();
+    };
+    if target.name.trim().is_empty() || target.socket.trim().is_empty() {
+        return HashMap::new();
+    }
+    let socket = expanded_socket(target).to_string_lossy().into_owned();
+    let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+    ensure_loaded_locked(&mut reg);
+    let Some(entries) = reg.by_socket.get(&socket) else {
+        return HashMap::new();
+    };
+    hosted_from_entries(entries, target, &cfg.accounts)
+}
+
+fn hosted_from_entries(entries: &BTreeMap<String, HostedEntry>, target: &config::SessionTargetCfg, accounts: &[config::AccountCfg]) -> HashMap<String, HostedInfo> {
+    let allowed: HashMap<&str, &str> = accounts
+        .iter()
+        .filter(|a| target.accounts.iter().any(|name| name == &a.name))
+        .map(|a| (a.name.as_str(), a.harness.as_str()))
+        .collect();
+    let mut out = HashMap::new();
+    for (key, entry) in entries {
+        let mut parts = key.splitn(3, ':');
+        let (Some(harness), Some(account), Some(id)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        if id.is_empty() || allowed.get(account) != Some(&harness) {
+            continue;
+        }
+        out.insert(
+            key.clone(),
+            HostedInfo {
+                app: model::SessionHostApp { name: target.name.clone(), openable: entry.openable && entry.id.is_some() },
+                live: entry.live,
+            },
+        );
+    }
+    out
+}
+
+/// Existence and mtime of the target socket, so a newly opened or restarted target app triggers an
+/// immediate poll without waiting out backoff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SocketStamp(Option<SystemTime>);
+
+fn socket_stamp(path: &Path) -> SocketStamp {
+    SocketStamp(std::fs::metadata(path).ok().and_then(|m| m.modified().ok()))
+}
+
+/// Polls `[apps.session_target]`'s socket on a schedule (`Engine::read_target_sessions`),
+/// backing off while the app is closed or doesn't implement `action: "sessions"` yet.
+#[derive(Default)]
+pub struct TargetPoll {
+    inflight: bool,
+    last_at: Option<Instant>,
+    last_socket: Option<String>,
+    last_stamp: Option<SocketStamp>,
+    last_ok: bool,
+}
+
+impl TargetPoll {
+    /// Returns the target and accounts to poll if a poll is due now, marking one in flight.
+    pub fn due(&mut self, cfg: &config::Config, now: Instant) -> Option<(config::SessionTargetCfg, Vec<config::AccountCfg>)> {
+        let target = cfg.apps.session_target.as_ref()?;
+        let stamp = socket_stamp(&expanded_socket(target));
+        self.due_with(cfg, now, stamp)
+    }
+
+    fn due_with(&mut self, cfg: &config::Config, now: Instant, stamp: SocketStamp) -> Option<(config::SessionTargetCfg, Vec<config::AccountCfg>)> {
+        let Some(target) = cfg.apps.session_target.as_ref() else {
+            self.last_socket = None;
+            self.last_stamp = None;
+            self.last_at = None;
+            self.last_ok = false;
+            return None;
+        };
+        if self.inflight || target.check(&cfg.accounts).is_err() {
+            return None;
+        }
+        let socket = expanded_socket(target).to_string_lossy().into_owned();
+        let socket_changed = self.last_socket.as_deref() != Some(socket.as_str());
+        let appeared = !socket_changed && stamp.0.is_some() && self.last_stamp != Some(stamp);
+        let interval = if self.last_ok { POLL_OK } else { POLL_RETRY };
+        let elapsed = self.last_at.is_none_or(|t| now.saturating_duration_since(t) >= interval);
+        if !socket_changed && !appeared && !elapsed {
+            return None;
+        }
+        // When the socket file doesn't exist at all, skip spawning a worker until it appears.
+        if stamp.0.is_none() {
+            self.last_socket = Some(socket);
+            self.last_stamp = Some(stamp);
+            self.last_at = Some(now);
+            self.last_ok = false;
+            return None;
+        }
+        self.inflight = true;
+        self.last_socket = Some(socket);
+        self.last_stamp = Some(stamp);
+        Some((target.clone(), cfg.accounts.clone()))
+    }
+
+    /// Completes an in-flight poll. Returns true when the hosted session set changed.
+    pub fn on_read(&mut self, result: Option<PollResult>, now: Instant) -> bool {
+        self.on_read_with(result, now, apply_poll_result)
+    }
+
+    fn on_read_with(&mut self, result: Option<PollResult>, now: Instant, apply: impl FnOnce(&PollResult) -> bool) -> bool {
+        self.inflight = false;
+        self.last_at = Some(now);
+        let Some(result) = result else {
+            self.last_ok = false;
+            return false;
+        };
+        match result.outcome {
+            PollOutcome::Sessions(_) => {
+                self.last_ok = true;
+                apply(&result)
+            }
+            PollOutcome::Unavailable | PollOutcome::Unsupported => {
+                self.last_ok = false;
+                false
+            }
+        }
+    }
+
+    /// Forces an immediate poll on the next tick (e.g. after `[apps.session_target]` changed).
+    pub fn reset(&mut self) {
+        self.last_at = None;
+        self.last_stamp = None;
     }
 }
 
@@ -272,6 +779,173 @@ mod tests {
     }
 
     #[test]
+    fn sessions_query_filters_by_configured_accounts_and_harness_and_parses_openable() {
+        let cfg = config::load_text(r#"
+            [apps.session_target]
+            name = "Atlas Desktop"
+            socket = "~/.atlas/start.sock"
+            accounts = ["antigravity", "work"]
+            [[accounts]]
+            name = "antigravity"
+            harness = "antigravity"
+            home = "~/.gemini/antigravity"
+            [[accounts]]
+            name = "work"
+            harness = "claude"
+            home = "~/.work"
+            [[accounts]]
+            name = "personal"
+            harness = "claude"
+            home = "~/.personal"
+        "#).unwrap();
+        let target = cfg.apps.session_target.as_ref().unwrap();
+        let reply = concat!(
+            r#"{"ok":true,"sessions":["#,
+            r#"{"harness":"antigravity","account":"antigravity","sessionId":"agy-1","id":"thr-1","openable":true,"live":false},"#,
+            r#"{"harness":"claude","account":"work","sessionId":"cl-2","id":"thr-2","live":true},"#,
+            r#"{"harness":"claude","account":"work","sessionId":"cl-3","id":"thr-3","openable":false},"#,
+            r#"{"harness":"claude","account":"work","sessionId":"cl-4","openable":true},"#,
+            r#"{"harness":"claude","account":"personal","sessionId":"cl-unlisted","id":"thr-x"},"#,
+            r#"{"harness":"codex","account":"work","sessionId":"wrong-harness","id":"thr-y"},"#,
+            r#"{"harness":"claude","account":"work","sessionId":"bad|id","id":"thr-z"}"#,
+            "]}\n",
+        );
+        let mut conn = Connection { reply: reply.as_bytes(), sent: Vec::new() };
+        let PollOutcome::Sessions(found) = query_sessions_with(&mut conn, target, &cfg.accounts) else {
+            panic!("expected sessions outcome");
+        };
+        let sent: Value = serde_json::from_str(&String::from_utf8(conn.sent).unwrap()).unwrap();
+        assert_eq!(sent, serde_json::json!({"version": 1, "action": "sessions"}));
+        assert_eq!(found.len(), 4);
+        assert_eq!(found["antigravity:antigravity:agy-1"], HostedEntry { id: Some("thr-1".into()), openable: true, live: false });
+        assert_eq!(found["claude:work:cl-2"], HostedEntry { id: Some("thr-2".into()), openable: true, live: true });
+        assert_eq!(found["claude:work:cl-3"], HostedEntry { id: Some("thr-3".into()), openable: false, live: false });
+        // `openable: true` without an `id` cannot be opened over the socket.
+        assert_eq!(found["claude:work:cl-4"], HostedEntry { id: None, openable: false, live: false });
+        assert!(!found.contains_key("claude:personal:cl-unlisted"));
+        assert!(!found.contains_key("codex:work:wrong-harness"));
+
+        // An app that hasn't implemented `action: "sessions"` yet returns Unsupported cleanly.
+        let mut unsupported = Connection { reply: b"{\"ok\":false,\"error\":\"Expected a folder\"}\n", sent: Vec::new() };
+        assert_eq!(query_sessions_with(&mut unsupported, target, &cfg.accounts), PollOutcome::Unsupported);
+
+        // Missing newline / truncated reply is Unsupported.
+        let mut truncated = Connection { reply: b"{\"ok\":true,\"sessions\":[]}", sent: Vec::new() };
+        assert_eq!(query_sessions_with(&mut truncated, target, &cfg.accounts), PollOutcome::Unsupported);
+    }
+
+    #[test]
+    fn open_request_writes_action_open_and_surfaces_refusal() {
+        let mut ok_conn = Connection { reply: b"{\"ok\":true}\n", sent: Vec::new() };
+        assert_eq!(open_with(&mut ok_conn, "thr-99"), Ok(()));
+        let sent: Value = serde_json::from_str(&String::from_utf8(ok_conn.sent).unwrap()).unwrap();
+        assert_eq!(sent, serde_json::json!({"version": 1, "action": "open", "id": "thr-99"}));
+
+        let mut err_conn = Connection { reply: b"{\"ok\":false,\"error\":\"Thread not found\"}\n", sent: Vec::new() };
+        assert_eq!(open_with(&mut err_conn, "thr-99").unwrap_err(), "Thread not found");
+
+        let mut bad_conn = Connection { reply: b"{\"ok\":true}", sent: Vec::new() };
+        assert_eq!(open_with(&mut bad_conn, "thr-99").unwrap_err(), "Couldn't open that session.");
+    }
+
+    #[test]
+    fn target_poll_paces_ok_retry_and_socket_appearance_on_a_made_up_clock() {
+        let cfg = config::load_text(r#"
+            [apps.session_target]
+            name = "Atlas Desktop"
+            socket = "~/.atlas/start.sock"
+            accounts = ["work"]
+            [[accounts]]
+            name = "work"
+            harness = "claude"
+            home = "~/.work"
+        "#).unwrap();
+        let t0 = Instant::now();
+        let s1 = SocketStamp(Some(SystemTime::UNIX_EPOCH + Duration::from_secs(10)));
+        let s2 = SocketStamp(Some(SystemTime::UNIX_EPOCH + Duration::from_secs(20)));
+        let absent = SocketStamp(None);
+
+        let mut poll = TargetPoll::default();
+        let mut kept: BTreeMap<String, HostedEntry> = BTreeMap::new();
+        let mut apply = |r: &PollResult| match &r.outcome {
+            PollOutcome::Sessions(entries) if kept != *entries => {
+                kept = entries.clone();
+                true
+            }
+            _ => false,
+        };
+        // First tick polls; while in flight, nothing else starts.
+        assert!(poll.due_with(&cfg, t0, s1).is_some());
+        assert!(poll.due_with(&cfg, t0 + Duration::from_secs(60), s1).is_none());
+
+        // Unsupported backs off to POLL_RETRY.
+        let socket = expanded_socket(cfg.apps.session_target.as_ref().unwrap()).to_string_lossy().into_owned();
+        assert!(!poll.on_read_with(Some(PollResult { socket: socket.clone(), outcome: PollOutcome::Unsupported }), t0, &mut apply));
+        assert!(poll.due_with(&cfg, t0 + Duration::from_secs(10), s1).is_none());
+        // Socket mtime changing (app restarted) polls right away without waiting out backoff.
+        assert!(poll.due_with(&cfg, t0 + Duration::from_secs(11), s2).is_some());
+
+        // Successful poll uses the shorter POLL_OK interval.
+        let mut entries = BTreeMap::new();
+        entries.insert("claude:work:abc".into(), HostedEntry { id: Some("thr-1".into()), openable: true, live: false });
+        assert!(poll.on_read_with(Some(PollResult { socket: socket.clone(), outcome: PollOutcome::Sessions(entries.clone()) }), t0 + Duration::from_secs(12), &mut apply));
+        // Same entries again reports no change.
+        assert!(poll.due_with(&cfg, t0 + Duration::from_secs(14), s2).is_none());
+        assert!(poll.due_with(&cfg, t0 + Duration::from_secs(17), s2).is_some());
+        assert!(!poll.on_read_with(Some(PollResult { socket, outcome: PollOutcome::Sessions(entries) }), t0 + Duration::from_secs(17), &mut apply));
+
+        // While the socket doesn't exist, no worker is spawned; once it returns, it polls immediately.
+        assert!(poll.due_with(&cfg, t0 + Duration::from_secs(25), absent).is_none());
+        assert!(poll.due_with(&cfg, t0 + Duration::from_secs(90), absent).is_none());
+        assert!(poll.due_with(&cfg, t0 + Duration::from_secs(91), s2).is_some());
+    }
+
+    #[test]
+    fn cache_file_round_trips_and_refuses_corrupt_json() {
+        let dir = crate::fixtures::scratch("session-target-cache");
+        let path = dir.join("session-target-hosted.json");
+        assert_eq!(load_from(&path).unwrap(), None);
+
+        let mut sessions = BTreeMap::new();
+        sessions.insert("antigravity:antigravity:s1".into(), HostedEntry { id: Some("thr-1".into()), openable: true, live: false });
+        let data = HostedStore { socket: "/Users/me/.atlas/start.sock".into(), sessions };
+        save_to(&path, &data).unwrap();
+        assert_eq!(load_from(&path).unwrap(), Some(data));
+
+        std::fs::write(&path, "{not json").unwrap();
+        assert!(load_from(&path).is_err());
+    }
+
+    #[test]
+    fn launch_receipt_with_session_id_is_recorded_immediately() {
+        let dir = crate::fixtures::scratch("session-target-receipt");
+        let sock = dir.join("start.sock");
+        let cfg = config::load_text(&format!(r#"
+            [apps.session_target]
+            name = "Atlas Desktop"
+            socket = "{}"
+            accounts = ["work"]
+            [[accounts]]
+            name = "work"
+            harness = "claude"
+            home = "~/.work"
+        "#, sock.display())).unwrap();
+        let launch = Launch {
+            version: 1, cwd: "/Users/me/projects/northwind-app", account: "work", harness: "claude",
+            model: None, effort: None, prompt: "Check logs",
+        };
+        let mut receipt = Receipt::new();
+        receipt.insert("sessionId".into(), Value::String("cl-99".into()));
+        receipt.insert("id".into(), Value::String("thr-99".into()));
+        note_launch_receipt(&sock.to_string_lossy(), &launch, &receipt);
+        let hosted = hosted_for(&cfg);
+        assert_eq!(
+            hosted.get("claude:work:cl-99"),
+            Some(&HostedInfo { app: model::SessionHostApp { name: "Atlas Desktop".into(), openable: true }, live: true })
+        );
+    }
+
+    #[test]
     #[cfg(unix)]
     fn prepare_and_deliver_round_trip_over_a_unix_socket_and_report_refusal_verbatim() {
         let dir = crate::fixtures::scratch("session-target-sock");
@@ -299,6 +973,8 @@ mod tests {
             let replies = [
                 "{\"ok\":true,\"receipt\":\"atlas-1\"}\n",
                 "{\"ok\":false,\"error\":\"Declined: wrong branch\"}\n",
+                "{\"ok\":true,\"sessions\":[{\"harness\":\"claude\",\"account\":\"work\",\"sessionId\":\"sess-7\",\"id\":\"thr-7\",\"openable\":true,\"live\":false}]}\n",
+                "{\"ok\":true}\n",
             ];
             let mut seen = Vec::new();
             for reply in replies {
@@ -321,8 +997,18 @@ mod tests {
         let err = deliver(target, &launch, |_| ()).unwrap_err();
         assert_eq!(err, "Atlas Desktop: Declined: wrong branch");
 
+        // Query sessions and open over the same Unix socket.
+        let poll = query_sessions(target, &cfg.accounts);
+        assert!(apply_poll_result(&poll));
+        let hosted = hosted_for(&cfg);
+        assert_eq!(
+            hosted.get("claude:work:sess-7"),
+            Some(&HostedInfo { app: model::SessionHostApp { name: "Atlas Desktop".into(), openable: true }, live: false })
+        );
+        assert_eq!(open_session(target, "claude:work:sess-7"), Ok(()));
+
         let seen = server.join().unwrap();
-        assert_eq!(seen.len(), 2);
+        assert_eq!(seen.len(), 4);
         assert_eq!(seen[0]["version"], 1);
         assert_eq!(seen[0]["cwd"], "/Users/me/projects/northwind-app");
         assert_eq!(seen[0]["account"], "work");
@@ -330,5 +1016,7 @@ mod tests {
         assert_eq!(seen[0]["model"], "sonnet");
         assert_eq!(seen[0]["effort"], "high");
         assert_eq!(seen[0]["prompt"], "Check tests");
+        assert_eq!(seen[2], serde_json::json!({"version": 1, "action": "sessions"}));
+        assert_eq!(seen[3], serde_json::json!({"version": 1, "action": "open", "id": "thr-7"}));
     }
 }

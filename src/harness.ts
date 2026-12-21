@@ -27,10 +27,11 @@ export const HARNESS_EFFORTS: Record<Harness, readonly { readonly id: string; re
 /** Account harnesses that support choosing a default effort level. */
 export const EFFORT_HARNESSES: readonly Harness[] = ACCOUNT_HARNESSES.filter((h) => HARNESS_CAPS[h].efforts.length > 0);
 
-/** Where a session opens: the terminal by name (the one it runs in, else config.toml's), or the
- *  harness's app. */
+/** Where a session opens: the terminal by name (the one it runs in, else config.toml's), its
+ *  configured session-target app, or the harness's app. */
 export function sessionPlace(s: Session, terminal: string): string {
   if (s.hosted) return 'Codealong';
+  if (s.hostApp) return s.hostApp.name;
   return s.surface === 'cli' ? (s.terminal ?? terminal) : HARNESS_APP[s.harness];
 }
 

@@ -11,7 +11,7 @@
   xhr.send();
   var board = JSON.parse(xhr.responseText);
   var picked = null;
-  board.lanes.forEach(function (l) { l.sessions.forEach(function (s) { if (!picked && s.status !== 'needs' && !s.archived && !l.hidden) picked = s; }); });
+  board.lanes.forEach(function (l) { l.sessions.forEach(function (s) { if (!picked && s.status !== 'needs' && !s.archived && !s.hostApp && !l.hidden) picked = s; }); });
   if (!picked) { stopped('no session to peek at'); return; }
   localStorage.setItem('codealong.preview.peek', picked.key);
   localStorage.removeItem('codealong.draft.' + picked.key);

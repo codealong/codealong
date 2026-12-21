@@ -533,6 +533,9 @@ fn shareable_session(s: &crate::model::Session) -> crate::model::Session {
     s.open_target = String::new();
     s.no_open = false;
     s.app_account = false;
+    if let Some(app) = &mut s.host_app {
+        app.openable = false;
+    }
     s
 }
 
@@ -1206,10 +1209,13 @@ mod tests {
 
     #[test]
     fn what_only_works_here_stays_here() {
-        let l = shareable(&lane("/a", vec![session("s1", Status::Working)]));
+        let mut hosted = session("s1", Status::Working);
+        hosted.host_app = Some(crate::model::SessionHostApp { name: "Atlas Desktop".into(), openable: true });
+        let l = shareable(&lane("/a", vec![hosted]));
         assert!(l.targets.is_empty() && l.default_target.is_none());
         let s = &l.sessions[0];
         assert!(s.pid.is_none() && s.resume_command.is_none() && s.attach_command.is_none() && s.open_target.is_empty() && !s.app_account);
+        assert_eq!(s.host_app, Some(crate::model::SessionHostApp { name: "Atlas Desktop".into(), openable: false }));
         assert_eq!(s.title, "Title s1");
     }
 

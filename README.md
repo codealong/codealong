@@ -858,7 +858,10 @@ run_in = "codealong"           # a session's new terminals (⌃`) and the comman
 # (from your own terminal) for these accounts in existing local worktrees or folders.
 # The listening app gets one newline-terminated JSON object with version (1), cwd, account,
 # harness, model, effort and prompt. It answers with {"ok":true} or {"ok":false,"error":"…"}
-# and a newline. Use only a trusted app with a private socket. The pick lasts for one start.
+# and a newline. The same socket can also answer {"version":1,"action":"sessions"} with the
+# native session ids the app owns and {"version":1,"action":"open","id":"…"} to open one, so
+# Codealong marks those sessions with its name and opens them there instead of resuming them in
+# a terminal. Use only a trusted app with a private socket. The pick lasts for one start.
 # [apps.session_target]
 # name = "Atlas Desktop"
 # socket = "~/.atlas/start.sock"

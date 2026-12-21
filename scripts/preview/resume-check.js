@@ -25,7 +25,7 @@
     l.sessions.forEach(function (s) {
       var a = account(s);
       var waits = s.status === 'needs' && !s.asks;
-      if (!picked && !s.live && !s.hosted && !s.archived && !waits && s.surface === 'cli' && !l.hidden && !l.device && a && (a.resumes || []).length > 1 && (a.models || []).length > 1) {
+      if (!picked && !s.live && !s.hosted && !s.hostApp && !s.archived && !waits && s.surface === 'cli' && !l.hidden && !l.device && a && (a.resumes || []).length > 1 && (a.models || []).length > 1) {
         picked = s;
         pickedLane = l;
       }

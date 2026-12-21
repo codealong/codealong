@@ -39,6 +39,7 @@ pub(super) fn snapshot_engine(with_github: bool, with_usage: bool) -> Engine {
     let t = Instant::now();
     let lap = |label: &str, t: &Instant| eprintln!("  {label:<10} {:>6} ms", t.elapsed().as_millis());
     e.load_config();
+    crate::session_target::refresh_once(&e.cfg);
     e.load_state();
     e.load_todos();
     lap("config", &t);
@@ -103,6 +104,7 @@ pub fn light_snapshot_with_occupancy() -> (Board, std::collections::BTreeMap<Str
     let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
     e.passing = true;
     e.load_config();
+    crate::session_target::refresh_once(&e.cfg);
     e.load_state();
     e.load_todos();
     e.scan_sessions();

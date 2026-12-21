@@ -425,6 +425,12 @@ pub struct Session {
     /// and answers what it asks, and opening it shows the panel.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hosted: bool,
+    /// A configured local app (`[apps.session_target]`) owns and runs this session
+    /// (session_target.rs): Codealong shows where it runs, opens it there when the app can, and
+    /// never resumes or sends to it in a terminal. None from Macs before 2026-12-21.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub host_app: Option<SessionHostApp>,
     /// Its turn is running and Codealong can stop it (`harness::stoppable`): a Stop sends its
     /// harness what its own Stop sends, or presses Escape in its terminal.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -675,6 +681,20 @@ pub struct Session {
     /// Empty when there is no recent peer chatter, and from Macs before 2026-11-24.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peers: Vec<PeerTalk>,
+}
+
+/// A configured local app (`[apps.session_target]`) that owns and runs a session
+/// (`Session::host_app`, session_target.rs).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct SessionHostApp {
+    /// The app's configured name (`[apps.session_target] name`), shown on the row and header.
+    pub name: String,
+    /// Whether Codealong can open this conversation in the app over its socket (`action: "open"`).
+    /// False on linked devices, which cannot open a window on this Mac.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub openable: bool,
 }
 
 /// Recent peer-to-peer message activity between this session and another non-helper session
@@ -1056,6 +1076,7 @@ impl Session {
             finished: None,
             asks: false,
             hosted: false,
+            host_app: None,
             stoppable: false,
             steerable: false,
             no_open: false,

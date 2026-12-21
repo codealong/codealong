@@ -940,7 +940,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     if (heard) return <Told key={keyOf(it)} told={heard} />;
     if (undrawn(it)) return null;
     const shown = told.size > 0 && it.kind === 'agent' ? { ...it, text: asCue(it.text) } : it;
-    const again = it.withdrawn && answeredBelow && !it.earlier ? () => putBack(s.key, keyOf(it), it.text, true) : undefined;
+    const again = it.withdrawn && answeredBelow && !s.hostApp && !it.earlier ? () => putBack(s.key, keyOf(it), it.text, true) : undefined;
     // What Codealong or another session sent says who sent it. Yours and the agent's
     // say nothing: your bubble says it's yours, and the header names its account.
     const label = it.kind === 'codealong' ? 'Codealong' : it.kind === 'peer' ? peerLabel(it) : undefined;

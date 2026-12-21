@@ -32,7 +32,7 @@ import { SuggestedPicks, SuggestionNote, useNoteOpen } from './SuggestedReplies'
 export function remoteAnswerWhere(s: Session, deviceName?: string): string | null {
   const on = deviceName ?? (shortOf(s.key) ? 'its device' : null);
   if (!on) return null;
-  const place = s.hosted ? null : s.surface === 'app' ? HARNESS_APP[s.harness] : s.terminal;
+  const place = s.hosted ? null : s.hostApp ? s.hostApp.name : s.surface === 'app' ? HARNESS_APP[s.harness] : s.terminal;
   return place ? `Answer in ${place} on ${on}` : `Answer on ${on}`;
 }
 
@@ -396,7 +396,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   }
   if (!pending) {
     const noOpen = !!remoteWhere || !!s.noOpen;
-    const fallback = remoteWhere ?? (noOpen ? 'Running in another app; answer it there.' : undefined);
+    const fallback = remoteWhere ?? (noOpen ? (s.hostApp ? `Runs in ${s.hostApp.name}; answer it there.` : 'Running in another app; answer it there.') : undefined);
     return (
       <div className="ca-composer is-waiting">
         <span>{note?.text ?? (pending === null ? fallback : undefined)}</span>

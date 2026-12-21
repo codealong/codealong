@@ -29,7 +29,7 @@ export function where(lane: Pick<Lane, 'id' | 'targets'>, target: string): Where
 
 /** How a session's open target reads when its worktree doesn't list it (worktrees list targets
  *  for their first few sessions only), in board.rs's words for it. */
-export function openWords(target: string, terminal: string): string {
+export function openWords(target: string, terminal: string, hostApp?: string): string {
   const how: Record<string, string> = {
     focus: `Show in ${terminal}`,
     attach: `Attach in ${terminal}`,
@@ -40,6 +40,7 @@ export function openWords(target: string, terminal: string): string {
     cursor: 'Open in Cursor',
     aside: 'Open in Aside',
     hosted: 'Show in main window',
+    target: hostApp ? `Open in ${hostApp}` : 'Open',
     chrome: 'Show in Chrome',
   };
   return how[target.split('|')[2]] ?? 'Open';
@@ -62,8 +63,8 @@ function site(url: string): string {
 
 /** How a session opens, in words: its worktree's label for it (Respond in Ghostty), else
  *  `openWords`, in the terminal it runs in, else the one config.toml names (`terminal`). */
-export function openLabel(lane: Pick<Lane, 'targets'>, s: Pick<Session, 'openTarget' | 'terminal'>, terminal: string): string {
-  return lane.targets.find((t) => t.id === s.openTarget)?.label ?? openWords(s.openTarget, s.terminal ?? terminal);
+export function openLabel(lane: Pick<Lane, 'targets'>, s: Pick<Session, 'openTarget' | 'terminal' | 'hostApp'>, terminal: string): string {
+  return lane.targets.find((t) => t.id === s.openTarget)?.label ?? openWords(s.openTarget, s.terminal ?? terminal, s.hostApp?.name);
 }
 
 export interface Opener {

@@ -173,19 +173,21 @@ export function MoreChip({ names, className }: { names: string[]; className?: st
 export function HarnessChip({ session, withStatus = true, named = false, onOpen, onShow, onMenu, hover, inRow = false, className, detail, children }: { session: Session; withStatus?: boolean; named?: boolean; onOpen?: () => void; onShow?: () => void; onMenu?: () => void; hover?: HoverHandlers; inRow?: boolean; className?: string; detail?: string; children?: ReactNode }) {
   const status = archivedShows(session) ? 'Archived' : STATUS_WORD[session.status];
   const said = named ? `${session.title}\n${session.account} (${HARNESS_WORD[session.harness]}) · ${status}` : `${session.account} · ${session.title} · ${status}`;
+  const surfaceIcon = session.hostApp ? 'app' : SURFACE_ICON[session.surface];
+  const canOpen = !session.hostApp || session.hostApp.openable;
   return (
     <Chip
       className={cx(named && 'ca-sesschip', className)}
       title={`${said}${detail ? `\n${detail}` : ''}`}
-      does={onShow ? 'show it, right-click for its menu' : session.hosted ? 'show it in the main window' : `open in ${sessionPlace(session, 'terminal')}`}
-      act={onShow ?? onOpen}
+      does={onShow ? 'show it, right-click for its menu' : !canOpen ? undefined : session.hosted ? 'show it in the main window' : `open in ${sessionPlace(session, 'terminal')}`}
+      act={onShow ?? (canOpen ? onOpen : undefined)}
       inRow={inRow}
       onMenu={onMenu}
       hover={hover}
     >
       {withStatus && <SessionGlyph s={session} size={10} />}
       {/* Named, the chip stands for the session: its emblem, where it has one, says which. */}
-      {named && session.emblem ? <SessionEmblem emblem={session.emblem} of={session.key} size={14} /> : <Icon name={SURFACE_ICON[session.surface]} size={12} />}
+      {named && session.emblem ? <SessionEmblem emblem={session.emblem} of={session.key} size={14} /> : <Icon name={surfaceIcon} size={12} />}
       {named ? <span className="ca-sesschip-title">{session.title}</span> : <span>{session.account}</span>}
       {children}
     </Chip>
@@ -198,7 +200,7 @@ export function HarnessChip({ session, withStatus = true, named = false, onOpen,
 export function AccountLabel({ session, small = false }: { session: Session; small?: boolean }) {
   return (
     <span className={cx('ca-account', small && 'is-small')} title={`Its account: ${session.account} (${HARNESS_WORD[session.harness]})`}>
-      <Icon name={SURFACE_ICON[session.surface]} size={small ? 11 : 12} />
+      <Icon name={session.hostApp ? 'app' : SURFACE_ICON[session.surface]} size={small ? 11 : 12} />
       <span className="ca-account-name">{session.account}</span>
     </span>
   );
