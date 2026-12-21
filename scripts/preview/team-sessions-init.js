@@ -93,7 +93,11 @@
       window.teamPosts.push(args);
       if (args.change.kind === 'seen') views[args.project].unread = views[args.project].unread.filter(function (id) { return args.change.ids.indexOf(id) < 0; });
       if (args.change.kind === 'post') {
-        views[args.project].messages.push({id: 'c' + (views[args.project].messages.length + 1), author: 'me', at: Date.now(), post: args.change.post});
+        // A post takes a moment to go, as a team's host takes it.
+        return wait(400).then(function () {
+          views[args.project].messages.push({id: 'c' + (views[args.project].messages.length + 1), author: 'me', at: Date.now(), post: args.change.post});
+          return null;
+        });
       }
       return null;
     }

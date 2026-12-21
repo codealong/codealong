@@ -87,7 +87,7 @@ export interface TeammateReveal {
   setAge: (age: Age) => void;
   /** The sessions whose helpers are listed under them (mainPrefs.ts). */
   setHelpersShownList: (f: (shown: string[]) => string[]) => void;
-  /** The rows Sessions lists now, by key. */
+  /** Every row Sessions lists now, folded away or not, by key (sectionFolds.ts `activeSessionRows`). */
   listed: readonly { key: string }[];
   select: (key: string) => void;
   report: (message: string) => void;
@@ -99,8 +99,8 @@ const REVEAL_WAIT_MS = 15_000;
 
 /** A teammate's session shown from elsewhere (Team, where what's said about it led), once its lanes
  *  are read and its person picked: the age filter widened as far as it needs, the helpers it's
- *  under opened, and its row selected and in view once Sessions lists it. One that isn't listed in
- *  time (no longer shared, say) is said so. */
+ *  under opened, and its row selected once Sessions lists it, its section or group opening for it
+ *  (`select`). One that isn't listed in time (no longer shared, say) is said so. */
 export function useTeammateReveal(team: ReturnType<typeof useTeammates>, how: TeammateReveal) {
   const { revealed, revealDone, pending } = team;
   const ask = useLatest(how);

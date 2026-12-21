@@ -111,14 +111,17 @@ export function TeamSettingsButton({project}: {project: string}) {
 // click posts, the text alone, and the box is cleared once it went.
 export function usePromptMentions(project: string | undefined, session: string, text: string, edit: (body: string) => void) {
   const found = useSessionRoom(text.includes('@') ? session : '', project ?? '');
+  const typed = useLatest(text);
   const v = found?.room.view;
   const usable = found && v && canPost(v, found.topic) ? found : undefined;
   const mentions = useTeamMentions(usable?.room.view, text, edit);
   const share = usable && mentions.ids.length > 0 && <Button size="sm" icon="message-circle" disabled={usable.room.busy}
     title="Post this as a comment on this session for your team, not to its agent: the people named are told."
     onClick={async () => {
-      const post = {topic: usable.topic, action: 'discuss' as const, body: text.trim(), mention: mentions.ids, link: null, reply: null, anchor: null};
-      if (await usable.room.change({kind: 'post', post}) !== false) edit('');
+      const sent = text;
+      const post = {topic: usable.topic, action: 'discuss' as const, body: sent.trim(), mention: mentions.ids, link: null, reply: null, anchor: null};
+      // What's typed while it posts stays: the box is cleared only of what went.
+      if (await usable.room.change({kind: 'post', post}) !== false && typed.current === sent) edit('');
     }}>Comment for the team · {mentions.ids.map((id) => '@' + person(usable.room.view, id)).join(', ')}</Button>;
   return {...mentions, share};
 }
