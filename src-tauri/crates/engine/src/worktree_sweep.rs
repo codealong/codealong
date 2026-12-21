@@ -261,7 +261,7 @@ enum Tried {
 fn try_removing(engine: &Handle, cfg: &Config, worktree: &str) -> Tried {
     let (board, archived) = engine.snapshot();
     // The session may itself have moved away from the bot's configured worktree.
-    if let Some((_, s)) = archived.iter().find(|(lane, s)| lane.id == worktree && s.visitor.is_none() && crate::bots::archived_bot_keeps(&board, s)) {
+    if let Some((_, s)) = archived.iter().find(|(lane, s)| lane.id == worktree && s.visitor.is_none() && crate::bots::archived_bot_keeps(&board.bots, s)) {
         return Tried::Kept(format!("an archived bot keeps “{}” there", s.title));
     }
     match crate::cleanup::plan(&board, &archived, cfg, worktree, None) {

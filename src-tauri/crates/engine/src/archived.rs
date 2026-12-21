@@ -179,6 +179,9 @@ pub struct ArchivedPage {
 /// Internal archived session entry referencing deduplicated lane metadata in `ArchivedIndex::lanes`.
 #[derive(Clone, Debug)]
 struct Entry {
+    // A bot put away for later keeps its thread for reads by key and cleanup guards.
+    // It belongs to the bot's row, never to the list of sessions you can unarchive.
+    kept_by_bot: bool,
     lane_id: String,
     session: Session,
 }
@@ -220,8 +223,11 @@ impl ArchivedIndex {
                 if s.archived {
                     if s.visitor.is_none() {
                         has_own_archived = true;
-                        *counts.entry(lane_project.clone()).or_insert(0) += 1;
-                        entries.push(Entry { lane_id: lane_id.clone(), session: s });
+                        let kept_by_bot = crate::bots::archived_bot_keeps(&board.bots, &s);
+                        if !kept_by_bot {
+                            *counts.entry(lane_project.clone()).or_insert(0) += 1;
+                        }
+                        entries.push(Entry { lane_id: lane_id.clone(), session: s, kept_by_bot });
                     }
                 } else {
                     kept.push(s);
@@ -250,8 +256,11 @@ impl ArchivedIndex {
             lanes.insert(lane_id.clone(), clone_lane_header(lane));
             for s in &lane.sessions {
                 if s.archived && s.visitor.is_none() {
-                    *counts.entry(lane_project.clone()).or_insert(0) += 1;
-                    entries.push(Entry { lane_id: lane_id.clone(), session: s.clone() });
+                    let kept_by_bot = crate::bots::archived_bot_keeps(&board.bots, s);
+                    if !kept_by_bot {
+                        *counts.entry(lane_project.clone()).or_insert(0) += 1;
+                    }
+                    entries.push(Entry { lane_id: lane_id.clone(), session: s.clone(), kept_by_bot });
                 }
             }
         }
@@ -278,7 +287,7 @@ impl ArchivedIndex {
             let lane_id = entry.lane.id.clone();
             *counts.entry(count_key(&entry.lane).to_string()).or_insert(0) += 1;
             lanes.entry(lane_id.clone()).or_insert_with(|| clone_lane_header(&entry.lane));
-            out.push(Entry { lane_id, session: entry.session });
+            out.push(Entry { lane_id, session: entry.session, kept_by_bot: false });
         }
         Self::finish(lanes, out, counts)
     }
@@ -290,6 +299,7 @@ impl ArchivedIndex {
         let mut lane_last_activity: BTreeMap<String, i64> = BTreeMap::new();
         for (i, e) in entries.iter().enumerate() {
             by_key.insert(e.session.key.clone(), i);
+            if e.kept_by_bot { continue; }
             *lane_counts.entry(e.lane_id.clone()).or_insert(0) += 1;
             lane_last_activity
                 .entry(e.lane_id.clone())
@@ -488,7 +498,7 @@ impl ArchivedIndex {
         let sort_by_prompt = q.sort_by == Some(ArchivedSort::LastPromptAt);
 
         let matches_entry = |e: &Entry| -> bool {
-            if sendable_only && e.session.unattended() {
+            if e.kept_by_bot || (sendable_only && e.session.unattended()) {
                 return false;
             }
             if !lane_ids.is_empty() && !lane_ids.contains(e.lane_id.as_str()) {
@@ -611,7 +621,7 @@ impl ArchivedIndex {
         let mut scored: Vec<(f64, usize)> = Vec::new();
 
         for (idx, e) in self.entries.iter().enumerate() {
-            if sendable_only && e.session.unattended() {
+            if e.kept_by_bot || (sendable_only && e.session.unattended()) {
                 continue;
             }
             if !lane_ids.is_empty() && !lane_ids.contains(e.lane_id.as_str()) {
@@ -692,7 +702,7 @@ fn compute_hash(lanes: &BTreeMap<String, Lane>, entries: &[Entry]) -> u64 {
         let _ = serde_json::to_writer(&mut out, &(id, &stable));
     }
     for e in entries {
-        let _ = serde_json::to_writer(&mut out, &(&e.lane_id, &e.session));
+        let _ = serde_json::to_writer(&mut out, &(&e.lane_id, &e.session, e.kept_by_bot));
     }
     match out.into_inner() {
         Ok(h) => h.0.finish(),
@@ -1043,6 +1053,25 @@ mod tests {
         l2.repo = "atlas".into();
 
         Board { lanes: vec![l1, l2], ..Board::default() }
+    }
+
+    #[test]
+    fn a_thread_kept_by_an_archived_bot_is_addressable_but_not_listed_twice() {
+        let mut b = sample_board();
+        let before = ArchivedIndex::from_board(&b);
+        b.bots.push(crate::bots::Item {
+            bot: crate::bots::Bot { id: "b-1".into(), archived_at: Some(5_000), ..Default::default() },
+            kept: Some("arch:mid".into()), ..Default::default()
+        });
+        for idx in [ArchivedIndex::from_board(&b), ArchivedIndex::extract(&mut b)] {
+            assert_ne!(idx.hash(), before.hash());
+            assert_eq!(idx.counts()["Northwind"], 2);
+            assert_eq!(idx.lane_counts()["/p/north"], 2);
+            assert_eq!(idx.query(&ArchivedQuery::default()).total, 3);
+            assert!(idx.get("arch:mid").is_some());
+            assert_eq!(idx.query(&ArchivedQuery { keys: Some(vec!["arch:mid".into()]), ..Default::default() }).total, 1);
+        }
+        assert_eq!(b.archived_counts["Northwind"], 2);
     }
 
     #[test]

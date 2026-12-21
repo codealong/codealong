@@ -90,7 +90,7 @@ struct Store {
 
 /// The sessions on this machine's board that keep a job, including a bot put away for later.
 fn keepers<'a>(board: &'a Board, archived: &'a ArchivedIndex) -> Vec<&'a Session> {
-    sessions(board, archived).filter(|s| !s.archived || s.live || crate::bots::archived_bot_keeps(board, s)).collect()
+    sessions(board, archived).filter(|s| !s.archived || s.live || crate::bots::archived_bot_keeps(&board.bots, s)).collect()
 }
 
 fn sessions<'a>(board: &'a Board, archived: &'a ArchivedIndex) -> impl Iterator<Item = &'a Session> {
@@ -103,7 +103,7 @@ fn sessions<'a>(board: &'a Board, archived: &'a ArchivedIndex) -> impl Iterator<
 fn wait_for(job: &Finished, harness: Harness, board: &Board, archived: &ArchivedIndex, wait_ms: i64, now: i64) -> i64 {
     let own = sessions(board, archived).find(|s| s.harness == harness && s.id == job.session);
     match own {
-        Some(s) if s.archived && !crate::bots::archived_bot_keeps(board, s) && !crate::board::is_done(s, now) => 0,
+        Some(s) if s.archived && !crate::bots::archived_bot_keeps(&board.bots, s) && !crate::board::is_done(s, now) => 0,
         _ => wait_ms,
     }
 }

@@ -1120,8 +1120,8 @@ pub fn passes_on<'a>(bots: &'a File, runs: &Runs, key: &str, there: impl FnOnce(
 }
 
 /// Archiving a bot only hides its current session. Restore still needs its files.
-pub(crate) fn archived_bot_keeps(board: &Board, s: &crate::model::Session) -> bool {
-    board.bots.iter().any(|b| b.bot.archived_at.is_some() && (b.kept.as_deref() == Some(s.key.as_str())
+pub(crate) fn archived_bot_keeps(bots: &[Item], s: &crate::model::Session) -> bool {
+    bots.iter().any(|b| b.bot.archived_at.is_some() && (b.kept.as_deref() == Some(s.key.as_str())
         || s.bot.as_ref().is_some_and(|own| own.current && own.id == b.bot.id)))
 }
 
