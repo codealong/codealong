@@ -319,3 +319,45 @@ describe('waitingQueue', () => {
     expect(waitingQueue(rows).map((r) => r.session.key)).toEqual(['failed', 'blocked', 'turn-old', 'turn-new']);
   });
 });
+
+// A row under Working keeps its place while it stays there (asked 2026-12-21: rows jumped about
+// under Working): when its status began moves under it as its helpers start and report, as it
+// goes from waiting on them to working itself, or as a turn starts on the heels of the last.
+describe('sessionSections holding Working in place', () => {
+  const H = 3_600_000;
+  const now = 10 * H;
+  const working = (key: string, since: number, over: Partial<Session> = {}): SessionItem => ({ ...item(key, since, 'working', since, since), session: fx.session({ key, status: 'working', statusSince: since, lastActivity: since, lastPromptAt: since, ...over }) });
+  const list = (rows: SessionItem[], was: ReadonlyMap<string, number>) => {
+    const next = new Map<string, number>();
+    const sections = sessionSections(rows, 'status', now, 'apart', { was, next });
+    return { order: sections.flatMap((s) => [s.id, ...keys(s.rows)]), next };
+  };
+
+  it('keeps a row’s place while the time its helpers’ wait began moves, and as it goes back to work itself', () => {
+    const first = list([working('a', 1 * H), working('b', 2 * H, { status: 'idle', waitingHelpers: { working: 1, waiting: 0, since: 2 * H } }), working('c', 3 * H)], new Map());
+    expect(first.order).toEqual(['working', 'a', 'b', 'c']);
+    // A helper of b's reports and another starts: its wait began later, and it's still under Working.
+    const rows = [working('a', 1 * H), working('b', 2 * H, { status: 'idle', waitingHelpers: { working: 1, waiting: 0, since: 4 * H } }), working('c', 3 * H)];
+    expect(list(rows, first.next).order).toEqual(['working', 'a', 'b', 'c']);
+    // Without what the list had, it goes by when its wait began, after c.
+    expect(list(rows, new Map()).order).toEqual(['working', 'a', 'c', 'b']);
+    // Its helpers done, it works on itself again, from later still.
+    expect(list([working('a', 1 * H), working('b', 5 * H), working('c', 3 * H)], list(rows, first.next).next).order).toEqual(['working', 'a', 'b', 'c']);
+  });
+
+  it('keeps a row’s place through a turn that starts on the heels of the last, and moves one that left', () => {
+    const first = list([working('a', 1 * H), working('b', 2 * H), working('c', 3 * H)], new Map());
+    // a starts a new turn without the list seeing it end; b's turn ends.
+    const second = list([working('a', 5 * H), { ...item('b', 4 * H, 'unread', 2 * H, 4 * H) }, working('c', 3 * H)], first.next);
+    expect(second.order).toEqual(['unread', 'b', 'working', 'a', 'c']);
+    // b back at work comes under Working anew, at the end.
+    expect(list([working('a', 5 * H), working('b', 6 * H), working('c', 3 * H)], second.next).order).toEqual(['working', 'a', 'c', 'b']);
+  });
+
+  it('leaves Needs you and Your turn to their queues', () => {
+    const asks = (key: string, since: number): SessionItem => item(key, since, 'needs', since, since);
+    const first = list([asks('a', 1 * H), asks('b', 2 * H)], new Map());
+    expect(list([asks('a', 3 * H), asks('b', 2 * H)], first.next).order).toEqual(['needs', 'b', 'a']);
+    expect(first.next.size).toBe(0);
+  });
+});

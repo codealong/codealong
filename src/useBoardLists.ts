@@ -68,7 +68,7 @@ import { hasSessionSections, SNOOZED_PINS, SNOOZED_PR_PINS, visibleSessionRows, 
 import { isOpen, itemSection, todoIndex, todoInFilter, todoItem, todoSections, type TodoItem, type TodoSectionId, type TodoSort } from './todos';
 import type { Board, DevicesView, Label, Lane, PrItem, Session, Todo } from './types';
 import { inPrTab, prIsOpen, prMove, prPlace, prSections, prTabCounts, waitsOnReview, type PrGroupBy, type PrRowItem, type PrSort, type PrTab } from './ui/PrsView';
-import { groupSessions, sessionSections, waitingQueue, type SessionItem, type SessionSort, type StartedPlace } from './ui/SessionsView';
+import { groupSessions, useSessionSections, waitingQueue, type SessionItem, type SessionSort, type StartedPlace } from './ui/SessionsView';
 import { todoPlace } from './ui/TodoView';
 
 /** The todos at work, which never fold away in their group: in progress, or in review. */
@@ -258,7 +258,7 @@ export function useBoardLists(input: ListsInput) {
     return botParts.botKeys.length === 0 ? own : withBotCounts(own, helperCounts(sessionItemsOf(lanes)), botParts.botKeys);
   }, [allItems, lanes, botParts.botKeys]);
   const helpersOf = useCallback((k: string) => helpers.get(k), [helpers]);
-  const sessionSecs = useMemo(() => sessionSections(restRows, sessionSort, now, sessionStarted), [restRows, sessionSort, now, sessionStarted]);
+  const sessionSecs = useSessionSections(restRows, sessionSort, now, sessionStarted);
   // Grouped by project, repo or worktree (SessionsView.tsx `groupSessions`): unified ordered list
   // of groups (custom or alphabetical) with sorting applied underneath each group.
   const groupedSecs = useMemo(
