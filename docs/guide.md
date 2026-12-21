@@ -7457,7 +7457,8 @@ changed there while you edited it, refresh and open it again.
 The iPhone app has a Mac's bots too (see *Bots*), from Codealong 0.48 or later there (a build from
 2026-12-10 or later). Their faces lead By project and Recent, as the band of faces leads the Mac's
 Sessions, and of those bots only the active ones' sessions are listed in rows under them. A tap on a
-face opens the bot's page: its conversation, read from its Mac; its open asks, each answered
+face opens the bot's page: its conversation, read from its Mac, what it said along a turn of yours
+folded into a line as on the Mac (from a Mac of 0.58 or later); its open asks, each answered
 question by question, as the Mac's tray answers them, or dismissed, which closes it with a quiet
 note to the bot; a box that writes to it as you; and a menu that starts it afresh (Wake now while it
 has no session), pauses or resumes its schedules, and opens its earlier sessions. Its oldest open
