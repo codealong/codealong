@@ -152,8 +152,11 @@ fn open_and_bring(app: &tauri::AppHandle, board: &model::Board, lane_id: &str, t
     }
     if let Some(key) = target_open_key(target_id) {
         view::call("open_hosted_session", serde_json::json!({ "key": key }))?;
-        if let Err(e) = view::call("mark_seen", serde_json::json!({ "keys": [key] })) {
-            eprintln!("Couldn't mark {key} seen: {e}");
+        let has_side = board.session(key).is_some_and(|(_, s)| s.side_answer.is_some());
+        if !has_side {
+            if let Err(e) = view::call("mark_seen", serde_json::json!({ "keys": [key] })) {
+                eprintln!("Couldn't mark {key} seen: {e}");
+            }
         }
         return Ok(());
     }
