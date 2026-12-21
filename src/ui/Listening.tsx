@@ -98,6 +98,8 @@ const resumed = (id: string): Captions => ({ lines: shownBefore.get(id) ?? [], s
 function useHeard(key: string, id: string) {
   const [captions, setCaptions] = useState(() => resumed(id));
   const [notes, setNotes] = useState<string | null>(null);
+  // How many lines its session has been told: any after that wait. Null until it's read.
+  const [told, setTold] = useState<number | null>(null);
   useEffect(() => void shownBefore.set(id, captions.lines), [id, captions.lines]);
   useEffect(() => {
     let over = false;
@@ -106,6 +108,7 @@ function useHeard(key: string, id: string) {
         (tail) => {
           if (over || !tail || tail.listening.id !== id) return;
           setNotes(tail.notes ?? null);
+          setTold(tail.listening.told);
           if (all) setCaptions((c) => withLines(c, tail.untold.map((said, i) => ({ n: tail.first + i, said })), tail.first));
         },
         // The strip shows what comes from here on; the conversation has the rest.
@@ -115,6 +118,7 @@ function useHeard(key: string, id: string) {
     const offHearing = onHearing((h) => {
       if (h.session !== key) return;
       const at = Date.now();
+      if (h.told !== undefined) setTold(h.told);
       setCaptions((c) => captionsHearing(c, h, at));
       // Words that settled wait for their line, but not for ever.
       const who = h.who;
@@ -129,7 +133,7 @@ function useHeard(key: string, id: string) {
       offNotes();
     };
   }, [key, id]);
-  return { captions, notes };
+  return { captions, notes, told };
 }
 
 /** Over a listening session's box while it hears: one of its own for each session and listening,
@@ -154,21 +158,12 @@ function LiveFace({ session }: { session: Session }) {
   );
 }
 
-/** Whether you've said something since its session's turn began, which waits for the turn to end:
- *  a line later than the last one there was as it began. */
-function useHeldWords(working: boolean, lines: Captions['lines']): boolean {
-  const last = lines[lines.length - 1]?.n ?? 0;
-  const [turn, setTurn] = useState({ working, from: last });
-  if (turn.working !== working) setTurn({ working, from: last });
-  return working && turn.working && last > turn.from;
-}
-
 function Strip({ session, listening }: { session: Session; listening: ListeningGlance }) {
   const sessionKey = session.key;
   // How long it's been listening goes on by the second, as a recording's clock does: on a clock
   // of the strip's own, since the panel's is for words like "5 minutes ago" and ticks far slower.
   const now = useNow(1000);
-  const { captions, notes } = useHeard(sessionKey, listening.id);
+  const { captions, notes, told } = useHeard(sessionKey, listening.id);
   const [showNotes, setShowNotes] = useState(false);
   const [stopping, setStopping] = useState(false);
   // Why it didn't stop, said here, where Stop was pressed.
@@ -182,7 +177,7 @@ function Strip({ session, listening }: { session: Session; listening: ListeningG
     });
   };
   const talk = listening.role === 'talk' ? talkShows(session) : null;
-  const held = useHeldWords(session.status === 'working', captions.lines);
+  const held = told !== null && (captions.lines[captions.lines.length - 1]?.n ?? 0) > told;
   const aside = talk?.aside ?? (talk?.is === 'working' && held ? 'Waiting for its turn to end' : null);
   const quiet = !aside && !talk?.question && captions.lines.length === 0 && captions.saying.size === 0;
   return (

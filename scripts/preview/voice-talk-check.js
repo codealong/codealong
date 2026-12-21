@@ -27,6 +27,8 @@
   var shows = function (title, what) { return until(function () { return state().indexOf(title) === 0; }, 4000, what); };
   var n = 8;
   var say = function (text) { window.__emit('hearing', { session: key, line: ++n, said: '[14:05:0' + (n % 10) + '] You: ' + text }); return until(function () { return words().indexOf(text) >= 0; }, 2000, text); };
+  // The engine has told its session of every line so far (listen.rs `Hearing::told`).
+  var told = function () { window.__emit('hearing', { session: key, told: n }); return until(function () { return words().indexOf('Waiting for its turn') < 0; }, 2000, 'nothing waiting'); };
   until(row, 20000, 'the row')
     .then(function () {
       row().dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
@@ -39,6 +41,7 @@
       check('its row says the microphone’s on, and isn’t a meeting’s', !!q('.ca-listeningchip', row()) && !q('[data-status="listening"], .is-listening', row()));
       return say('Sort the exact matches first.');
     })
+    .then(function () { return told(); })
     .then(function () { return turns({ status: 'working' }); })
     .then(function () { return shows('Working', 'it working'); })
     .then(function () {
@@ -49,6 +52,18 @@
     .then(function () { return until(function () { return words().indexOf('Waiting for its turn to end') >= 0; }, 2000, 'your words waiting'); })
     .then(function () {
       check('what you say meanwhile is said to wait', true);
+      // A call to allow partway: what waited before it still does after.
+      return turns({ status: 'needs', need: 'approval', excerpt: 'Bash · npm test' });
+    })
+    .then(function () { return shows('Needs approval', 'a call to allow partway'); })
+    .then(function () { return turns({ status: 'working' }); })
+    .then(function () { return shows('Working', 'it working again'); })
+    .then(function () {
+      check('allowed, and working again, what you said before still waits', words().indexOf('Waiting for its turn to end') >= 0, words());
+      return told();
+    })
+    .then(function () {
+      check('told of it, nothing waits', state().indexOf('Working') === 0, state());
       return turns({ status: 'unread' });
     })
     .then(function () { return until(function () { return state().indexOf('Working') < 0; }, 4000, 'its turn over'); })
