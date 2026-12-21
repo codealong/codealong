@@ -33,6 +33,7 @@
     menuItem('Archive bot…')();
     var dlg = await until(function () { return q('.ca-botarchive'); }, 3000, 'confirmation for a working bot');
     check('it can finish its turn and says how to find it', /Archive after this turn/.test(dlg.textContent) && /Show archived bots/.test(dlg.textContent), dlg.textContent);
+    check('the reminder aligns with the message', q('.ca-dialog-body p', dlg).getBoundingClientRect().left === q('.ca-dialog-lede', dlg).getBoundingClientRect().left);
     q('button[type="submit"]', dlg).click();
     await until(function () { return ops().length === 1; }, 3000, 'archive requested');
     check('archives the bot itself', ops()[0].id === 'b-sec' && ops()[0].archived === true);
