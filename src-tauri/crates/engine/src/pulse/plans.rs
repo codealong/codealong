@@ -3,11 +3,11 @@
 //! the provider again. Keep just over an hour in the ledger so a relaunch doesn't lose the chart.
 
 use std::collections::BTreeMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 
 use anyhow::Result;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::{HOUR_MS, MINUTE_MS};
 use crate::config::AccountCfg;
@@ -16,9 +16,8 @@ use crate::model::Usage;
 
 const KEY: &str = "heartbeat.plans.v1";
 const STEP: i64 = 5 * MINUTE_MS;
-// A five-minute poll can be a little late. Don't count the same reading at both ends of a
-// bar, or spread a change seen after a long gap across the missing readings.
-const SLOP: i64 = 90_000;
+// Allow for a late five-minute poll. A longer break leaves a gap in the chart.
+const MAX_GAP: i64 = STEP + 90_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -50,14 +49,11 @@ type Histories = BTreeMap<String, History>;
 
 // Don't keep sign-in details in this cache. Reusing a name for a different account or plan
 // starts a new line, even when the two have similar readings.
-fn identity(account: &AccountCfg, u: &Usage) -> u64 {
-    let mut hash = DefaultHasher::new();
-    crate::accountpoll::identity(account).hash(&mut hash);
-    u.plan.hash(&mut hash);
-    if let Some(who) = &u.signed_in_as {
-        (&who.email, &who.organization).hash(&mut hash);
-    }
-    hash.finish()
+fn identity(account: &AccountCfg, u: &Usage) -> Result<u64> {
+    let who = u.signed_in_as.as_ref().map(|w| (&w.email, &w.organization));
+    let fields = (crate::accountpoll::identity(account), &u.plan, who);
+    let hash = Sha256::digest(serde_json::to_vec(&fields)?);
+    Ok(u64::from_be_bytes(hash[..8].try_into().expect("eight bytes")))
 }
 
 fn histories(db: &Connection) -> Result<Histories> {
@@ -74,9 +70,9 @@ impl History {
             self.points.clear();
             self.identity = id;
         }
-        self.points.retain(|r| (0..=HOUR_MS + STEP + 2 * SLOP).contains(&(now - r.at)));
+        self.points.retain(|r| (0..=HOUR_MS + 2 * MAX_GAP).contains(&(now - r.at)));
         let (Some(at), Some(m)) = (u.as_of, meter(u)) else { return };
-        if u.error.is_some() || u.loading || u.needs_sign_in || !(0..=STEP + SLOP).contains(&(now - at)) {
+        if u.error.is_some() || u.loading || u.needs_sign_in || !(0..=MAX_GAP).contains(&(now - at)) {
             return;
         }
         if self.points.last().is_some_and(|last| last.at >= at) {
@@ -86,19 +82,31 @@ impl History {
     }
 
     fn plan(&self, account: &str, now: i64) -> Plan {
-        let last = self.points.last().map(|r| r.at).filter(|at| now - at <= STEP + SLOP);
+        let last = self.points.last().map(|r| r.at).filter(|at| now - at <= MAX_GAP);
         let end = last.unwrap_or(now);
+        // The poll clock drifts and starts over on a manual refresh or relaunch. An edge
+        // between two timely readings can be as far as half a poll from the nearer one.
         let nearest = |at: i64| {
             self.points.iter().enumerate().min_by_key(|(_, p)| (p.at - at).abs())
-                .filter(|(_, p)| (p.at - at).abs() <= SLOP).map(|(i, _)| i)
+                .filter(|(_, p)| (p.at - at).abs() <= MAX_GAP / 2).map(|(i, _)| i)
         };
         let edges: Vec<_> = (0..=12).rev().map(|i| nearest(end - i * STEP)).collect();
-        let bars = edges.windows(2).map(|pair| self.used(pair[0], pair[1])).collect();
+        let bars = edges.windows(2).map(|pair| {
+            let (a, b) = (pair[0]?, pair[1]?);
+            // Don't attribute a whole missed poll to a single five-minute bar.
+            if self.points[a..=b].windows(2).any(|p| p[1].at - p[0].at > MAX_GAP) {
+                return None;
+            }
+            self.used(Some(a), Some(b))
+        }).collect();
         Plan { account: account.into(), as_of: end, bars, hour: self.used(edges[0], edges[12]) }
     }
 
     fn used(&self, start: Option<usize>, end: Option<usize>) -> Option<f64> {
         let (start, end) = (start?, end?);
+        if start == end {
+            return None; // One reading at both edges isn't evidence of zero usage.
+        }
         // A reset partway through can leave the percentage higher by the end of the hour.
         // An empty allowance often doesn't get its first reset time until the first call.
         for pair in self.points[start..=end].windows(2) {
@@ -118,7 +126,7 @@ pub(crate) fn record(db: &Connection, accounts: &[AccountCfg], readings: &[Usage
     for u in readings {
         let Some(a) = accounts.iter().find(|a| a.name == u.account && !a.disabled) else { continue };
         if !u.loading {
-            history.entry(u.account.clone()).or_default().observe(identity(a, u), u, now);
+            history.entry(u.account.clone()).or_default().observe(identity(a, u)?, u, now);
         }
     }
     history.retain(|_, h| !h.points.is_empty());
@@ -135,7 +143,7 @@ pub(super) fn recent(db: &Connection, accounts: &[AccountCfg], readings: &[Usage
     for u in readings.iter().filter(|u| meter(u).is_some() && !u.needs_sign_in && !u.loading) {
         let Some(a) = accounts.iter().find(|a| a.name == u.account && !a.disabled) else { continue };
         let mut h = history.remove(&u.account).unwrap_or_default();
-        h.observe(identity(a, u), u, now);
+        h.observe(identity(a, u)?, u, now);
         plans.push(h.plan(&u.account, now));
     }
     Ok(plans)
@@ -175,6 +183,45 @@ mod tests {
         assert_eq!(plan.bars[..11], [Some(1.0); 11]);
         assert_eq!(plan.bars[11], Some(2.5));
         assert_eq!(plan.hour, Some(13.5));
+    }
+
+    #[test]
+    fn drift_and_a_refresh_halfway_between_polls_keep_the_previous_bars() {
+        for interval in [305_000, 310_000] {
+            let mut h = History::default();
+            for step in 0..=12 {
+                let at = NOW - (12 - step) * interval;
+                h.observe(1, &usage(at, step as f64), at);
+            }
+            let plan = h.plan("atlas", NOW);
+            assert_eq!(plan.bars, vec![Some(1.0); 12]);
+            assert_eq!(plan.hour, Some(12.0));
+        }
+
+        let db = ledger::in_memory();
+        let accounts = [account()];
+        // A refresh two minutes after the seventh reading starts a new poll schedule.
+        for i in 0..=13 {
+            let at = NOW - (13 - i) * STEP + if i < 7 { 3 * MINUTE_MS } else { 0 };
+            record(&db, &accounts, &[usage(at, 20.0 + i as f64)], at).unwrap();
+        }
+        let plan = recent(&db, &accounts, &[usage(NOW, 33.0)], NOW).unwrap().remove(0);
+        // The reading nearest the hour boundary is at -62 min. One bar includes
+        // the extra refresh, and every change from 20% to 33% is counted once.
+        assert_eq!(plan.hour, Some(13.0));
+        assert_eq!(plan.bars, [vec![Some(1.0); 5], vec![Some(2.0)], vec![Some(1.0); 6]].concat());
+    }
+
+    #[test]
+    fn missing_polls_cannot_turn_one_reading_into_a_zero_or_a_spike() {
+        let mut h = History::default();
+        for (age, percent) in [(2 * STEP, 35.0), (STEP / 2, 38.0), (0, 40.0)] {
+            h.observe(1, &usage(NOW - age, percent), NOW - age);
+        }
+        let plan = h.plan("atlas", NOW);
+        assert_eq!(plan.bars[10], None);
+        assert_eq!(plan.bars[11], Some(2.0));
+        assert_eq!(h.used(Some(1), Some(1)), None);
     }
 
     #[test]
