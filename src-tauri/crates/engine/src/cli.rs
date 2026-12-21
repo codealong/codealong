@@ -124,7 +124,7 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
-    /// Whether Codealong's server is running and the app open, and where the data lives.
+    /// Whether Codealong's server is running, any active board notices, whether the app is open, and where the data lives.
     Status,
     /// Codealong's server: the process that runs the engine, the sessions Codealong runs itself, your other devices, the schedules and the automatic reviews, whether or not the app is open, so quitting the app leaves them going. The app is a view of it. launchd runs it (`codealong serve`, with its output in Codealong's logs folder as server.log); a command starts it when it isn't running, and so does the app as it opens.
     Server {

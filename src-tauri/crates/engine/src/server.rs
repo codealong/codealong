@@ -312,6 +312,10 @@ pub struct Status {
     /// The apps connected to it, the latest last.
     #[serde(default)]
     pub views: Vec<crate::views::Info>,
+    /// Active board notices on the running server (troubles, store problems, automation faults,
+    /// rate limits, stuck starts…).
+    #[serde(default)]
+    pub notices: Vec<crate::model::Notice>,
 }
 
 /// The socket, bound for a server about to start: taken before it starts anything, so a server
@@ -1467,6 +1471,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
                 deferred_handoff: true,
                 prelimit_search: true,
                 views: crate::views::list(),
+                notices: b.notices.clone(),
             })
         }
         Request::Board => Reply::ok(engine.board()),
@@ -2176,6 +2181,18 @@ mod tests {
         assert!(matches!(serde_json::from_str(&asks).unwrap(), Request::TerminalRuns { waiting: None, .. }));
         let reply: Reply = serde_json::from_str(r#"{"ok":false,"error":"no"}"#).unwrap();
         assert!(!reply.ok && reply.error.as_deref() == Some("no"));
+
+        // `Status` carries live board notices and still deserializes older servers that omit it.
+        let legacy: Status = serde_json::from_str(r#"{"version":"0.58.0","pid":42,"generatedAt":1,"loading":false}"#).unwrap();
+        assert!(legacy.notices.is_empty());
+        let with_notice = Status {
+            version: "0.58.0".into(),
+            pid: 42,
+            notices: vec![crate::model::Notice { key: "held-messages".into(), title: "A message held for a session wasn't sent".into(), text: "Could not reach session.".into(), ..Default::default() }],
+            ..Default::default()
+        };
+        let back: Status = serde_json::from_str(&serde_json::to_string(&with_notice).unwrap()).unwrap();
+        assert_eq!(back.notices, with_notice.notices);
     }
 
     #[test]
@@ -3305,5 +3322,21 @@ mod tests {
         )
         .expect("archive payload with unknown from");
         assert!(unknown_from.get("by").is_none());
+    }
+
+    #[test]
+    fn status_request_returns_active_board_notices() {
+        let notice = crate::model::Notice {
+            key: "held-messages".into(),
+            title: "A message held for a session wasn't sent".into(),
+            text: "A message from Codealong for “Watcher” wasn't sent.".into(),
+            ..Default::default()
+        };
+        let board = crate::model::Board { notices: vec![notice.clone()], ..Default::default() };
+        let ctx = Ctx { engine: Handle::over(board), peers: crate::peers::Peers::for_tests(), reviews: Default::default(), caller: crate::calls::Caller::User };
+        let reply = handle_request_for_tests(&ctx, Request::Status);
+        assert!(reply.ok, "{reply:?}");
+        let status: Status = serde_json::from_value(reply.result.unwrap()).unwrap();
+        assert_eq!(status.notices, vec![notice]);
     }
 }
