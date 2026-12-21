@@ -36,7 +36,7 @@ export function waitingSince(s: Session): number | null {
 }
 
 /** When a session's status began (or when its earliest active reporting helper began). */
-const statusAt = (s: Session) => (waitingOnHelpers(s) && s.waitingHelpers!.since > 0 ? s.waitingHelpers!.since : (s.statusSince ?? s.lastActivity));
+export const statusAt = (s: Session) => (waitingOnHelpers(s) && s.waitingHelpers!.since > 0 ? s.waitingHelpers!.since : (s.statusSince ?? s.lastActivity));
 
 /** Since when a working session has worked on what you last asked, as the engine counts it: a
  *  prompt sent while it works goes on in the same status. Null when its status doesn't say. */

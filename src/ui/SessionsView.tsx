@@ -24,10 +24,10 @@
 // their session, the sessions its agent started. Each of those has what works for it under it in turn, a step
 // further in, as deep as it goes, joined by a thread (`family`, treeLines.ts).
 
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useMemo, useRef, type ReactNode } from 'react';
 import { byDay, newestFirst } from '../days';
 import { groupOptions, groupRows, groupsOf, noneLabel, placeIn, type Grouped, type GroupOptions, type ListGroup, type ListGroupBy, type PlaceBy } from '../groups';
-import { bySession, byStatusTime, foldsOf, isDone, heldBack, listedStatus, listedUnder, runsShownKey, sidesListed, sidesShownKey, snoozedApart, startedOf, waitingSince, workingFor, type Fold, type LaneItem, type Placed } from '../lanes';
+import { byRaise, bySession, byStatusTime, foldsOf, isDone, heldBack, listedStatus, listedUnder, runsShownKey, sidesListed, sidesShownKey, snoozedApart, startedOf, statusAt, waitingSince, workingFor, type Fold, type LaneItem, type Placed } from '../lanes';
 import { sortStarting } from '../lineage';
 import { treeLines, type TreeLine } from '../treeLines';
 import type { SelectHow } from '../picks';
@@ -208,9 +208,31 @@ export function waitingQueue(rows: SessionItem[]): SessionItem[] {
 }
 
 /**
+ * When each session listed under Working came under it, as the list last had it (`was`, by row
+ * key), and the times this listing goes by (`next`), for the one after it (`useSessionSections`).
+ * A row under Working keeps its place while it stays there: when its status began moves under it
+ * as its helpers start and report (the time it's waited on them since), as it goes from waiting
+ * on them to working itself, or as a turn starts on the heels of the last, none of which takes it
+ * out from under Working. Needs you and Your turn are queues, where a new wait joins the end.
+ */
+export interface WorkingHeld {
+  was: ReadonlyMap<string, number>;
+  next: Map<string, number>;
+}
+
+/** The rows under Working, each by when it came under it (`WorkingHeld`), else when its status
+ *  began; the times they went by are noted in `held.next`. */
+function heldInPlace<R extends { key: string; session: Session }>(rows: R[], held: WorkingHeld): R[] {
+  const at = (r: R) => held.was.get(r.key) ?? statusAt(r.session);
+  for (const r of rows) held.next.set(r.key, at(r));
+  return rows.sort((a, b) => byRaise(a.session.raised, b.session.raised) || at(a) - at(b) || a.key.localeCompare(b.key));
+}
+
+/**
  * The sessions under their headings, in `sort`'s order; a heading with none under it is left out.
  * By status: Needs you, Your turn and Working first, in the floating bar's order (each the longest
- * first), then Snoozed, the soonest back first, then Idle, the one you last sent a prompt first.
+ * first, a row under Working keeping its place while it stays there with `held`), then Snoozed,
+ * the soonest back first, then Idle, the one you last sent a prompt first.
  * By start: under the day each started, the newest first.
  *
  * A helper or headless run listed with the session it works for (lanes.ts `workingFor`) goes
@@ -221,7 +243,7 @@ export function waitingQueue(rows: SessionItem[]): SessionItem[] {
  * so what it asks is seen beside the work it's for. A session it started takes them as far up as it is itself
  * (Your turn, Working), as it would be on its own.
  */
-export function sessionSections(rows: SessionItem[], sort: SessionSort, now: number, place: StartedPlace = 'apart'): SessionSection[] {
+export function sessionSections(rows: SessionItem[], sort: SessionSort, now: number, place: StartedPlace = 'apart', held?: WorkingHeld): SessionSection[] {
   const { top, under } = families(rows, place === 'under');
   // What a session's place goes by: itself, the helper under it that has waited on you longest, or
   // the session it started that's furthest up the bar's groups when that's further than itself. A
@@ -243,7 +265,11 @@ export function sessionSections(rows: SessionItem[], sort: SessionSort, now: num
   }
   const ranked = top.map((r) => ({ ...r, session: lead(r), row: r }));
   const rowsOf = (rs: typeof ranked) => rs.map((r) => r.row);
-  const attention = ATTENTION.map(({ bay, statuses }) => ({ id: bay, label: BAY_WORD[bay], bay, rows: rowsOf(ranked.filter(inGroup(statuses)).sort(byGroupTime)) }));
+  const headed = (statuses: Status[], queue: boolean) => {
+    const rs = ranked.filter(inGroup(statuses));
+    return queue || !held ? rs.sort(byGroupTime) : heldInPlace(rs, held);
+  };
+  const attention = ATTENTION.map(({ bay, statuses, queue }) => ({ id: bay, label: BAY_WORD[bay], bay, rows: rowsOf(headed(statuses, queue)) }));
   const snoozed = { id: 'snoozed', label: 'Snoozed', rows: rowsOf(ranked.filter((r) => snoozedApart(r.session)).sort(bySnooze)) };
   const idle: SessionSection = { id: 'idle', label: BAY_WORD.idle, bay: 'idle', rows: rowsOf(ranked.filter((r) => !snoozedApart(r.session) && !ATTENTION.some((g) => g.statuses.includes(listedStatus(r.session)))).sort((a, b) => bySession(a.session, b.session))) };
   return [...attention, snoozed, idle].filter((s) => s.rows.length > 0).map(withHelpers);
@@ -338,6 +364,19 @@ export function familiesOf(rows: readonly SessionItem[]): { head: SessionItem; k
     else out.push({ head: r, kids: [] });
   }
   return out;
+}
+
+/** `sessionSections` for the list, each row under Working holding its place from one listing to
+ *  the next while it stays there (`WorkingHeld`). Run twice on the same rows, it lists them the same
+ *  way, as the times it keeps are the ones it went by. */
+export function useSessionSections(rows: SessionItem[], sort: SessionSort, now: number, place: StartedPlace): SessionSection[] {
+  const working = useRef<ReadonlyMap<string, number>>(new Map());
+  return useMemo(() => {
+    const next = new Map<string, number>();
+    const sections = sessionSections(rows, sort, now, place, { was: working.current, next });
+    working.current = next;
+    return sections;
+  }, [rows, sort, now, place]);
 }
 
 /** The sessions in `sort`'s order, as their headings list them: the order the keyboard goes in. */
