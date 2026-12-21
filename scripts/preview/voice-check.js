@@ -102,7 +102,7 @@
       var lede = q('.ca-dialog-lede', dialog()).textContent;
       check('its dialog names the session, and asks first to talk with it, through the microphone alone', lede.indexOf('Voice A hears you as you talk') === 0 && box('You, through').checked && !box('Everyone else').checked, lede + ' / ' + box('You, through').checked + ', ' + box('Everyone else').checked);
       button(dialog(), 'Coach').click();
-      return wait(150);
+      return until(function () { return box('Everyone else').checked; }, 2000, 'a meeting’s role to hear everyone else');
     })
     .then(function () {
       var lede = q('.ca-dialog-lede', dialog()).textContent;

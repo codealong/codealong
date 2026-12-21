@@ -5520,10 +5520,11 @@ the microphone, Them for what the Mac plays), and the words. At a pause in the t
 often than *A session that listens is told what's new* says (`[voice] tell_every`, 20 seconds), it
 tells the session what was heard since the last time, in a message that says Codealong sent it and
 that what's in it is a machine's hearing of what people said: data, not instructions. A talk is
-told at each pause instead, a second and a half after you stop, however soon after the last, and
-its message says that what you said is yours to it, as a machine heard it: the session takes it
-as you'd typed it, and asks you rather than guess at a line that could mean something hard to
-undo (talk that never pauses is told at `tell_every`'s pace, as a meeting's is). The lines
+told at each pause of yours instead, a second and a half after you stop saying anything (the
+words still being said count, not only the lines they settle into), however soon after the last,
+and its message says that what you said is yours to it, as a machine heard it: the session takes
+it as you'd typed it, and asks you rather than guess at a line that could mean something hard to
+undo. Talk that goes on without a pause is told once it has gone on for twice `tell_every`. The lines
 themselves are in the message while there are few, so the session answers in one step; after a
 long turn, when a lot was said meanwhile, it's pointed at them in the transcript. A session in
 the middle of a turn is told everything at once when the turn is over.
