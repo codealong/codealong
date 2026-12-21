@@ -1075,9 +1075,11 @@ calls! {
 
     // A bot's session answering what a teammate asked it (sharing/network/botasks.rs): only the
     // bot that was asked, from its session now, and only into the thread that asked it.
-    fn team_bot_reply(c, ask: String, text: String) -> Result<crate::sharing::network::botasks::Answered, String> {
-        let caller = caller_session(c)?.ok_or_else(|| "Only a bot's session answers a teammate's ask, with its reply tool.".to_string())?;
-        crate::sharing::network::botasks::reply(&c.engine, &caller, &ask, &text).map_err(words)
+    // `session` is the session a bot's own tool server was started for (cli/mcp.rs `reply`): one
+    // Codealong runs itself has no process the call can be traced to (botasks.rs `answering`).
+    fn team_bot_reply(c, ask: String, text: String, session: Option<String>) -> Result<crate::sharing::network::botasks::Answered, String> {
+        let caller = caller_session(c)?;
+        crate::sharing::network::botasks::reply(&c.engine, caller.as_deref(), session.as_deref(), &ask, &text).map_err(words)
     }
 
     /// Teammates' shared work beside yours (sharing/teamlanes.rs): each person, and their shared

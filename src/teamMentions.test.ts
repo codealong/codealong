@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asMembers, botAnswer, completeName, completing, isBot, knownBots, mentioned, mentionPeople, teamBots } from './teamMentions';
+import { asMembers, botAnswer, botSpans, completeName, completing, isBot, knownBots, mentioned, mentionPeople, mentionsIn, teamBots } from './teamMentions';
 import type { TeamMessage, TeamView } from './types';
 
 const person = (id: string, name: string) => ({id, name, comment: true});
@@ -62,6 +62,19 @@ describe('bots the team may ask', () => {
     expect(named.filter((id) => !isBot(id))).toEqual(['b']);
     expect(named.filter(isBot)).toEqual(['bot:t']);
     expect(completing('ask @tr', 7, all)?.options.map((o) => o.id)).toEqual(['bot:t']);
+  });
+  it('take no teammate’s mention, answer only to their whole name, and two of one name both answer', () => {
+    const triage = person('t', 'Triage');
+    const bot = (id: string, name: string, computer: string) => ({id, name, computer});
+    const both = mentionsIn('@Triage can you look?', [triage], [bot('x', 'Triage', 'b')]);
+    expect([both.ids, both.asked.map((b) => b.id)]).toEqual([['t'], ['x']]);
+    const watcher = [bot('w', 'Deploy watcher', 'b')];
+    expect(mentionsIn('@Deploy is it green?', [], watcher).asked).toEqual([]);
+    expect(mentionsIn('@deploy watcher, is it green?', [], watcher).asked.map((b) => b.id)).toEqual(['w']);
+    expect(mentionsIn('@Deploy watchers', [], watcher).asked).toEqual([]);
+    const twins = [bot('1', 'Triage', 'b'), bot('2', 'Triage', 'mini')];
+    expect(mentionsIn('Ask @Triage', [], twins).asked.map((b) => b.id)).toEqual(['1', '2']);
+    expect(botSpans('mail a@triage.dev or @triage.', twins).map((s) => [s.start, s.end])).toEqual([[21, 28], [21, 28]]);
   });
   it('answer as themselves, which the anchor of their answer says, offered still or not', () => {
     const answer: TeamMessage = {id: 'x', author: 'b', at: 1, post: {topic: {kind: 'channel', name: 'general'}, body: 'There is one.',

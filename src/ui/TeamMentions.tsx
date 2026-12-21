@@ -1,7 +1,7 @@
 import { useState, type KeyboardEvent, type SyntheticEvent } from 'react';
 import { typed } from '../platform';
 import { mine, online, people, person } from '../team';
-import { asMembers, completeName, completing, inlineMentions, isBot, knownBots, mentioned, mentionPeople, type MentionBot } from '../teamMentions';
+import { asMembers, botSpans, completeName, completing, inlineMentions, isBot, knownBots, mentionPeople, mentionsIn, type MentionBot } from '../teamMentions';
 import type { TeamPost, TeamView } from '../types';
 import { SlashList } from './SlashList';
 
@@ -13,10 +13,9 @@ type Field = HTMLInputElement | HTMLTextAreaElement;
 export function useTeamMentions(view: TeamView | undefined, body: string, edit: (text: string) => void, direct?: string, bots: MentionBot[] = []) {
   const [cursor, setCursor] = useState<{field: Field; at: number}>();
   const [pick, setPick] = useState(0);
-  const members = [...mentionPeople(view, direct), ...asMembers(bots)];
-  const named = mentioned(body, members);
-  const ids = named.filter((id) => !isBot(id));
-  const asked = bots.filter((b) => named.includes(asMembers([b])[0].id));
+  const people = mentionPeople(view, direct);
+  const members = [...people, ...asMembers(bots)];
+  const {ids, asked} = mentionsIn(body, people, bots);
   const list = cursor && completing(body, cursor.at, members);
   const selected = list && pick < list.options.length ? pick : 0;
   const onSelect = (e: SyntheticEvent<Field>) => {
@@ -58,7 +57,11 @@ export function useTeamMentions(view: TeamView | undefined, body: string, edit: 
 
 /** A message's text with the people it mentions picked out, and the bots it asks. */
 export function MentionText({view, post}: {view: TeamView; post: TeamPost}) {
-  const spans = inlineMentions(post.body, [...people(view), ...knownBots(view)]).filter(({id}) => isBot(id) || post.mention.includes(id));
+  // The people it mentions and the bots it asks, each by their own rules; where both read one
+  // name, the first found keeps it.
+  const found = [...inlineMentions(post.body, people(view)).filter(({id}) => post.mention.includes(id)), ...botSpans(post.body, knownBots(view))]
+    .sort((a, b) => a.start - b.start || b.end - a.end);
+  const spans = found.filter((s, i) => !found.slice(0, i).some((t) => s.start < t.end));
   const separate = post.mention.filter((id) => !spans.some((s) => s.id === id));
   let from = 0;
   return <>{separate.map((k) => <strong key={k}>@{mine(view, k) ? 'You' : person(view, k)} </strong>)}
