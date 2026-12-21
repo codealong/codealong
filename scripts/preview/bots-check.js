@@ -131,7 +131,7 @@
     .then(function () {
       var labels = menuLabels();
       check('its session’s menu starts it afresh', labels.indexOf('Start afresh') >= 0, labels.join(' | '));
-      check('and edits its bot, at its top', labels.indexOf('Edit bot…') === labels.indexOf('Start afresh') + 1, labels.join(' | '));
+      check('and archives and edits its bot, at its top', labels.indexOf('Archive bot…') === labels.indexOf('Start afresh') + 1 && labels.indexOf('Edit bot…') === labels.indexOf('Start afresh') + 2, labels.join(' | '));
       menuItem('Start afresh')();
       return until(function () { return botOps().some(function (o) { return o.op === 'fresh' && o.id === 'b-sec'; }); }, 5000, 'its bot asked to start afresh');
     })
