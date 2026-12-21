@@ -977,6 +977,7 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
         repo_settings: Default::default(),
         schedules: Vec::new(),
         schedules_problem: None,
+        unread_schedules: Vec::new(),
         bots: Vec::new(),
         machines: Default::default(),
         shared_schedules: Default::default(),

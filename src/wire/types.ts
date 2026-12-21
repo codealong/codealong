@@ -1289,6 +1289,11 @@ schedules?: Array<ScheduleItem>,
  */
 schedulesProblem?: string | null, 
 /**
+ * The schedules in schedules.json this version can't read: kept as they are, and not run
+ * (schedules/unread.rs).
+ */
+unreadSchedules?: Array<UnreadSchedule>, 
+/**
  * The bots (bots.rs), with their sessions and what came of what was sent to them, for Sessions,
  * Schedules and the quick panel. This machine's own: a bot runs on the machine it's on.
  */
@@ -8354,6 +8359,24 @@ message: string,
  * window to go on showing one it sent as held (`Sent::queued`).
  */
 requeued?: Array<Requeued>, };
+
+export type UnreadSchedule = { 
+/**
+ * Where it is in schedules.json, from 1, for one whose id doesn't read.
+ */
+entry: number, 
+/**
+ * Its id and its name, where they read.
+ */
+id?: string, name?: string, 
+/**
+ * Why it doesn't read, in a sentence.
+ */
+why: string, 
+/**
+ * The bot it wakes, by id, where that reads.
+ */
+bot?: string, };
 
 export type UpdateBehind = { 
 /**

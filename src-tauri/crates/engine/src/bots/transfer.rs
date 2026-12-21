@@ -32,8 +32,14 @@ pub(super) fn visible(dir: &Path, item: &Item, cfg: &Config) -> Result<Vec<voice
     Ok(log)
 }
 
+/// The schedules that wake a bot, which move with it. Not while one this version can't read wakes
+/// it: the move would leave it behind, waking a bot that's gone (schedules/unread.rs).
 pub(super) fn wakes(dir: &Path, id: &str) -> Result<Vec<Schedule>> {
-    Ok(schedules::load_in(dir)?.schedules.into_iter().filter(|s| s.run.to == To::Bot && s.run.bot == id).collect())
+    let file = schedules::load_in(dir)?;
+    if let Some(u) = file.unread.iter().find(|u| u.bot.as_deref() == Some(id)) {
+        bail!("Its wake {} can't be read by this version of Codealong: move it from a version that reads it.", u.called());
+    }
+    Ok(file.schedules.into_iter().filter(|s| s.run.to == To::Bot && s.run.bot == id).collect())
 }
 
 pub(super) fn safe_id(s: &str, prefix: &str) -> bool {

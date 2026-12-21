@@ -170,6 +170,35 @@ fn a_bots_session_says_something_in_its_conversation_and_sets_its_status() {
     assert_eq!(voice::read_in(&dir, "b-1").len(), 1);
 }
 
+/// A wake this version can't read (schedules/unread.rs) is one of the bot's: named when it holds the
+/// bot back, removed with it, and it keeps the bot here, as a move would leave it waking a bot that's
+/// gone.
+#[test]
+fn a_wake_this_version_cant_read_goes_with_its_bot_and_keeps_it_here() {
+    let dir = support("remove-unread");
+    let cfg = Config::default();
+    change_in(&dir, |f| {
+        f.bots.push(bot("b-1", "security"));
+        Ok(())
+    })
+    .unwrap();
+    let other = serde_json::to_string(&Schedule { id: "s-9".into(), name: "Nightly".into(), ..Schedule::default() }).unwrap();
+    std::fs::write(dir.join("schedules.json"), format!(r#"{{"schedules": [{other}, {{"id": "s-3", "name": "Later", "run": {{"to": "bot", "bot": "b-1"}}, "when": {{"kind": "someday"}}}}]}}"#)).unwrap();
+    schedules::change_runs_in(&dir, |r| {
+        r.of.insert("s-3".into(), Track::default());
+    })
+    .unwrap();
+    let moving = transfer::wakes(&dir, "b-1").unwrap_err().to_string();
+    assert_eq!(moving, "Its wake “Later” can't be read by this version of Codealong: move it from a version that reads it.");
+    let refused = apply_op_in(&dir, Op::Remove { id: "security".into(), with_schedules: false, shown: None }, None, None, &cfg, 1).unwrap_err().to_string();
+    assert!(refused.starts_with("“Later” wakes it"), "{refused}");
+    // The windows show only the wakes this version reads: the others go too.
+    apply_op_in(&dir, Op::Remove { id: "security".into(), with_schedules: true, shown: Some(Vec::new()) }, None, None, &cfg, 2).unwrap();
+    let file = schedules::load_in(&dir).unwrap();
+    assert_eq!((file.schedules.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), file.unread.len()), (vec!["s-9"], 0));
+    assert!(schedules::load_runs_in(&dir).unwrap().of.is_empty());
+}
+
 #[test]
 fn a_bot_a_schedule_wakes_is_removed_only_once_the_schedule_is_gone() {
     let dir = support("remove");

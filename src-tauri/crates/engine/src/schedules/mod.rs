@@ -33,6 +33,7 @@ pub mod rule;
 pub mod runner;
 pub mod spare;
 mod succession;
+pub mod unread;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -83,30 +84,36 @@ pub const PENDING_MS: i64 = 30 * 60_000;
 /// it up (2026-11-09; claude-transcript.md). Those writes were over within 15 seconds.
 pub const NAME_AFTER_MS: i64 = 30 * 1000;
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[serde(default)]
+/// What schedules.json holds. Each schedule in it is read by itself, and one this version can't
+/// read is kept aside as it is, written back where it was, and not run (unread.rs, which reads and
+/// writes the file).
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct File {
     pub schedules: Vec<Schedule>,
     /// Schedules your machines shared that were removed, or made one machine's, and when: the
     /// other machines drop their copies from before then too (machines.rs `merged`).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub gone: Vec<codealong_peer::schedules::Gone>,
+    /// The ones this version can't read.
+    pub unread: Vec<unread::Unread>,
 }
 
 impl File {
     /// The schedule a name or id names: its id exactly, else its name, whatever its case.
     pub fn find(&self, name: &str) -> Option<&Schedule> {
-        let name = name.trim();
-        let scheme = "codealong://schedule/";
-        let name = match name.get(..scheme.len()) {
-            Some(start) if start.eq_ignore_ascii_case(scheme) => name[scheme.len()..].split(['?', '#']).next().unwrap_or_default().trim_end_matches('/'),
-            _ => name,
-        };
-        if name.is_empty() {
-            return None;
-        }
+        let name = wanted(name)?;
         self.schedules.iter().find(|s| s.id == name).or_else(|| self.schedules.iter().find(|s| s.name.trim().eq_ignore_ascii_case(name)))
     }
+}
+
+/// The name or id a schedule is asked for by, as given or in its link; none when it's empty.
+fn wanted(name: &str) -> Option<&str> {
+    let name = name.trim();
+    let scheme = "codealong://schedule/";
+    let name = match name.get(..scheme.len()) {
+        Some(start) if start.eq_ignore_ascii_case(scheme) => name[scheme.len()..].split(['?', '#']).next().unwrap_or_default().trim_end_matches('/'),
+        _ => name,
+    };
+    (!name.is_empty()).then_some(name)
 }
 
 /// What schedule-runs.json holds.
@@ -414,7 +421,7 @@ pub fn note_seen(track: &mut Track, ids: impl IntoIterator<Item = String>) {
 /// while the word is (`File::gone`), as it may come back newer, a word an older machine passed on as
 /// it's told of one that runs once (`schedules::for_older`).
 pub fn outlived(runs: &Runs, file: &File) -> std::collections::BTreeSet<String> {
-    let here = |id: &str| file.schedules.iter().any(|s| s.id == id) || file.gone.iter().any(|g| g.id == id);
+    let here = |id: &str| file.holds(id) || file.gone.iter().any(|g| g.id == id);
     runs.of.keys().cloned().chain(runs.fired.iter().map(|f| f.schedule.clone())).filter(|id| !here(id)).collect()
 }
 
@@ -1021,13 +1028,16 @@ pub(crate) fn apply_locked(op: Op, by: Option<&str>, board: Option<&Board>, cfg:
     let found = |file: &File, id: &str| -> Result<String> {
         match file.find(id) {
             Some(s) => Ok(s.id.clone()),
-            None => bail!("There's no schedule named {id}. `codealong schedule list` lists them."),
+            None => Err(file.missing(id)),
         }
     };
     let out = match op {
         Op::Save { schedule } => OpResult::Schedule(save_in(&support_dir(), schedule, by, board, cfg, now, zone)?),
         Op::Remove { id } => {
             let (removed, watch) = change(|file| {
+                if let Some(removed) = file.find(&id).is_none().then(|| file.remove_unread(&id, now)).flatten() {
+                    return Ok((removed, None));
+                }
                 let id = found(file, &id)?;
                 // Your other machines drop their copies of one they share.
                 if file.schedules.iter().any(|s| s.id == id && s.runs_on.shared()) {
@@ -1306,9 +1316,13 @@ fn save_replacing_in(support: &std::path::Path, mut schedule: Schedule, gone: &[
         schedule.run.bot.clear();
     }
     let (saved, was_existing) = change_in(support, |file| {
+        if let Some(u) = file.unread.iter().find(|u| !schedule.id.is_empty() && u.id.as_deref() == Some(schedule.id.as_str())) {
+            bail!("{}", u.refusal());
+        }
         file.schedules.retain(|o| !gone.contains(&o.id));
         let old = file.schedules.iter().position(|s| !schedule.id.is_empty() && s.id == schedule.id);
-        if file.schedules.iter().any(|s| s.id != schedule.id && s.name.eq_ignore_ascii_case(&schedule.name)) {
+        let unread_named = file.unread.iter().any(|u| u.id.as_deref() != Some(schedule.id.as_str()) && u.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&schedule.name)));
+        if unread_named || file.schedules.iter().any(|s| s.id != schedule.id && s.name.eq_ignore_ascii_case(&schedule.name)) {
             bail!("There's a schedule named {} already.", schedule.name);
         }
         if let Some(why) = orchestrate::clash(file, &schedule) {

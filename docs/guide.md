@@ -2998,6 +2998,17 @@ and its notes, which removing it and adding it again would lose, and `schedule a
 now without doing it. The schedules are kept in `schedules.json` and what happened to them in
 `schedule-runs.json` (*Files Codealong keeps*).
 
+A schedule this version of Codealong can't read, of a kind a newer version made (when two
+versions share one Mac's settings, say) or one an edit by hand left broken, stops only itself: the
+others go on running. Codealong keeps it in `schedules.json` exactly as it is, in its place, with
+what's noted of its runs, and a version that reads it runs it again. It doesn't run it, nor offer
+it to your other machines, which run one they share between them themselves. `schedule list`
+lists it after the rest, with why it doesn't read, and `schedule show` shows it as the file has it.
+Removing it is the one change made to it (`schedule remove`, or removing the bot it wakes); one of
+those a bot has keeps the bot on this machine. Only a `schedules.json` that isn't a list of
+schedules at all stops every schedule, with its problem shown in the Schedules view, until it's
+fixed.
+
 ### Boards
 
 Boards are an experiment, off until Settings › Experimental turns them on (`boards = true` under

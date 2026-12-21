@@ -377,7 +377,7 @@ fn keeper_of(k: &KeeperArgs) -> Result<Option<Keeper>> {
     }
     if let Some(name) = &k.schedule {
         let file = crate::schedules::load()?;
-        let s = file.find(name).ok_or_else(|| anyhow!("There's no schedule named {}. `codealong schedule list` lists them.", name.trim()))?;
+        let s = file.find(name).ok_or_else(|| file.missing(name))?;
         return Ok(Some(Keeper::Schedule { id: s.id.clone() }));
     }
     Ok(None)

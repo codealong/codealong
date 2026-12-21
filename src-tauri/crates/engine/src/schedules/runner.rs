@@ -566,7 +566,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
         }
     }
     // Runs asked for of schedules that are gone, but those that may come back (`outlived`).
-    let gone: Vec<String> = runs.fired.iter().filter(|f| !file.schedules.iter().any(|s| s.id == f.schedule) && !file.gone.iter().any(|g| g.id == f.schedule)).map(|f| f.id.clone()).collect();
+    let gone: Vec<String> = runs.fired.iter().filter(|f| !file.holds(&f.schedule) && !file.gone.iter().any(|g| g.id == f.schedule)).map(|f| f.id.clone()).collect();
     if !gone.is_empty() {
         notes.push(Note::Dropped { fired: gone });
     }
@@ -2211,6 +2211,26 @@ mod tests {
         let (jobs, notes) = plan(&File { schedules: vec![s], ..File::default() }, &runs, &board(), &HashSet::new(), back, &z);
         assert!(jobs.is_empty());
         assert_eq!(notes, vec![Note::Passed { id: "a".into(), due: ms(&z, 2026, 10, 20, 8, 0), missed: true }]);
+    }
+
+    /// One this version can't read (unread.rs) stops only itself: the rest run, and a run asked of
+    /// it, and what's noted of it, wait for the version that reads it.
+    #[test]
+    fn a_schedule_this_version_cant_read_leaves_the_rest_to_run() {
+        let z = Fake::utc();
+        let made = ms(&z, 2026, 10, 19, 12, 0);
+        let now = ms(&z, 2026, 10, 20, 9, 1);
+        let read = serde_json::to_string(&schedule("a", When::Time { rule: "daily 9:00".into() })).unwrap();
+        let file: File = serde_json::from_str(&format!(r#"{{"schedules": [{read}, {{"id": "b", "name": "Later", "when": {{"kind": "someday"}}}}]}}"#)).unwrap();
+        let asked = Fired { id: "f1".into(), schedule: "b".into(), at: now, by_hand: true, ..Fired::default() };
+        let runs = Runs { of: [("a".to_string(), armed(made)), ("b".to_string(), armed(made))].into(), fired: vec![asked], ..Runs::default() };
+        let (jobs, notes) = plan(&file, &runs, &board(), &HashSet::new(), now, &z);
+        assert!(matches!(jobs.as_slice(), [Job::Fire { id, .. }] if id == "a"), "{jobs:?}");
+        assert!(!notes.iter().any(|n| matches!(n, Note::Dropped { .. })), "{notes:?}");
+        assert!(outlived(&runs, &file).is_empty());
+        // Gone, what's noted of it goes.
+        let gone = File { unread: Vec::new(), ..file };
+        assert_eq!(outlived(&runs, &gone).into_iter().collect::<Vec<_>>(), ["b"]);
     }
 
     #[test]

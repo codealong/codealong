@@ -296,6 +296,7 @@ impl Engine {
         board.shared_schedules = crate::schedules::machines::outgoing(&self.schedules, &self.schedule_runs, &board, &self.cfg, &crate::schedules::rule::Local);
         board.shared_schedules.list.iter_mut().for_each(|x| x.emblem = self.emblems.shared(&x.id));
         board.schedules_problem = self.schedules_problem.clone();
+        board.unread_schedules = self.schedules.unread.iter().map(crate::schedules::unread::Unread::shown).collect();
         // Once the board has its worktrees, its todos, the day and `[queue]`.
         board.todo_queue = crate::barfeed::todo_queue(&board);
         (board, unlisted_running)
