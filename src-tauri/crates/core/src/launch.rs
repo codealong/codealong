@@ -2414,9 +2414,14 @@ end run
                 let kernel = (parent, kernel_name.trim_end().to_string());
                 // One that has started another program since (on CI, a forked copy of a test
                 // binary that went on to run `osacompile`, 2026-11-25), or ended and left its pid
-                // to another, is as the kernel says when `ps` is asked again.
-                if kernel != (ppid, name.to_string()) && ps_now(pid).as_ref() == Some(&kernel) {
-                    continue;
+                // to another, is as the kernel says when `ps` is asked again. One that has also
+                // ended since the kernel was read is gone from both (in the release build, an
+                // `xpcproxy` that became a short-lived `seputil`, 2026-12-20).
+                if kernel != (ppid, name.to_string()) {
+                    let now = ps_now(pid);
+                    if now.as_ref() == Some(&kernel) || (now.is_none() && procs::parent_and_name(pid).is_none()) {
+                        continue;
+                    }
                 }
                 assert_eq!(kernel, (ppid, name.to_string()), "pid {pid}");
                 // macOS names a tab's (`ttys004`) and not its console; Linux every terminal ps names
