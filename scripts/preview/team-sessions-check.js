@@ -68,11 +68,15 @@
   // From Team, where what's said about it led: listed again once picked, with Sam picked too.
   pick('Mine');
   await waitFor(function () { return pressed() === 'Mine' && badges().length === 0; });
+  // Working folded away, where Sam's session goes once it's listed.
+  all('.ca-bay').find(function (b) { return b.textContent.indexOf('Working') === 0; }).querySelector('button').click();
+  await waitFor(function () { return all('.ca-bay.is-folded').some(function (b) { return b.textContent.indexOf('Working') === 0; }); });
   all('.ca-side .ca-nav').find(function (b) { return b.querySelector('.ca-nav-label')?.textContent === 'Team'; }).click();
   (await waitFor('.ca-team-result')).click();
   await waitFor(function () { return pressed() === 'Mine,Sam'; });
   await waitFor('.ca-lane.is-selected .ca-devbadge.is-teammate');
   check('Team opens a session’s discussion in Sessions, its person listed and it picked', !q('.ca-team-transcript') && !!q('.ca-sessinsp .ca-comment'));
+  check('its folded section opens for it', !all('.ca-bay.is-folded').some(function (b) { return b.textContent.indexOf('Working') === 0; }));
 
   // One of yours: someone named in your box is offered a comment instead.
   window.__emit('reveal', window.mineTarget);
@@ -81,8 +85,11 @@
   var share = await waitFor(function () { return all('.ca-composer button').find(function (b) { return b.textContent.includes('Comment for the team'); }); });
   var before = window.teamPosts.length;
   share.click();
+  // Typed while it posts: what went is cleared, this isn't.
+  type(prompt, '@Maya look at this, and the totals');
   var mine = await waitFor(function () { return window.teamPosts.length > before && window.teamPosts[window.teamPosts.length - 1]; });
   check('naming a teammate in your box posts it as a comment on your session, not to its agent', mine.change.post.topic.owner === 'me' && mine.change.post.body === '@Maya look at this');
-  await waitFor(function () { return prompt.value === ''; });
+  await wait(800);
+  check('what was typed while it posted stays in the box', prompt.value === '@Maya look at this, and the totals');
   done();
 })().catch(stopped);

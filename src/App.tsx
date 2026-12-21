@@ -741,11 +741,13 @@ export function App() {
     setDrill(null);
     lists.teammates.reveal(key);
   };
+  // Selected among every row Sessions has, folded ones too: its section or group opens for it.
   const selectRevealed = useCallback((key: string) => {
     setSelectedKey(key);
+    unfoldSessionRow(key);
     setScrollTo(key);
-  }, [setScrollTo]);
-  useTeammateReveal(lists.teammates, { age: prefs.age, setAge: prefs.setAge, setHelpersShownList: prefs.setHelpersShownList, listed: visible, select: selectRevealed, report: setToast });
+  }, [setScrollTo, unfoldSessionRow]);
+  useTeammateReveal(lists.teammates, { age: prefs.age, setAge: prefs.setAge, setHelpersShownList: prefs.setHelpersShownList, listed: activeSessions, select: selectRevealed, report: setToast });
 
   // The Board view with no board to show: nothing can be selected, so it has no panel.
   const boardless = ((view === 'kanban' || view === 'canvas') && !shownBoard) || view === 'dashboards' || view === 'team';
