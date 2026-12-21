@@ -26,9 +26,11 @@
   font: var(--type-meta);
   color: var(--ink-3);
 }
-.ca-schedrow.is-slim .ca-schedrow-does {
-  flex: 0 100000 auto;
-  max-width: 36ch;
+/* On one line, what it does goes on from when it runs, in the same words' size, and gives way
+   with it. */
+.ca-lane-detail > .ca-schedrow-does {
+  font: inherit;
+  color: inherit;
 }
 .ca-schedrow .ca-lane-line2 > .ca-lane-lead:empty {
   display: none;

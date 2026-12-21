@@ -3,15 +3,16 @@
 // runs, what it does, when it runs next, and how long ago it last ran. The box at the top makes one
 // (ScheduleDialog.tsx); a row's menu is menus.ts `scheduleMenu`, and its panel (SchedulePanel.tsx)
 // has the rest, the sessions its runs started or sent to among it, as a PR's or a todo's panel
-// has theirs. The ones that run once and haven't yet are listed apart,
-// under One-off, after the ones that go on running, and the paused ones under Paused after them,
-// one-offs among them. After them, the schedules the harnesses keep
-// themselves (a Claude Code session's loop, a Codex app automation), read only, each with the
-// session it wakes; and last, folded, the finished ones (`scheduleSections`). The View menu over the
-// list sorts the ones Codealong keeps (`SCHEDULE_SORTS`), puts each on two lines or one
-// (`SCHEDULE_ROWS`), and groups them under the projects, repos or worktrees they run in, or the
-// bots they wake (groups.ts, Groups.tsx; schedules.ts `scheduleListing`), the one-offs, the paused
-// and the finished among themselves.
+// has theirs. Every row is under a section's heading, which folds it, as Todo's and PRs' are: the
+// ones that go on running under Repeating, the ones that run once and haven't yet under One-off,
+// and the paused ones under Paused after them, one-offs among them. After them, the schedules the
+// harnesses keep themselves (a Claude Code session's loop, a Codex app automation), read only, each
+// with the session it wakes; and last, folded, the finished ones (`scheduleSections`). The View
+// menu over the list sorts the ones Codealong keeps (`SCHEDULE_SORTS`), puts each on two lines or
+// one (`SCHEDULE_ROWS`: on one, its name, then when and what it does as one quiet run of words that
+// gives way first, as a todo's or a session's line does, and its chips and next run at the end),
+// and groups them under the projects, repos or worktrees they run in, or the bots they wake
+// (groups.ts, Groups.tsx; schedules.ts `scheduleListing`), each section's among themselves.
 
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { ago, absolute } from '../format';
@@ -111,6 +112,28 @@ function FoldingSection({ label, count, hint, folded, onFold, rows }: { label: s
   );
 }
 
+/** A row's quiet words after its name: when it runs, and on one line what it does after that, one
+ *  run of words that gives way before anything else on the line (rows.css .ca-lane-detail). */
+function ScheduleDetail({ when, does }: { when: string; does: ReactNode }) {
+  return (
+    <span className="ca-lane-detail">
+      {when}
+      {does && ' · '}
+      {does}
+    </span>
+  );
+}
+
+/** The end of a row on one line: its chips, then when it runs next. */
+function LineEnd({ chips, next }: { chips: ReactNode; next: string }) {
+  return (
+    <>
+      <span className="ca-chips ca-lane-tags">{chips}</span>
+      {next && <span className="ca-schedrow-next">{next}</span>}
+    </>
+  );
+}
+
 export function SchedulesView(props: SchedulesViewProps) {
   const { listing, groupActs, sort, slim, harnessItems, problem, now, selectedId, sessionShown, sessionTitle, botName, showFinished, onToggleFinished, onSelect, onEdit, onMenu, onOpenHarness } = props;
   const list = useRef<HTMLDivElement>(null);
@@ -204,14 +227,8 @@ export function SchedulesView(props: SchedulesViewProps) {
           <div className="ca-lane-line1">
             <SessionEmblem emblem={s.emblem} of={s.id} />
             <span className="ca-lane-headline ca-schedrow-name">{s.name}</span>
-            <span className="ca-lane-detail">{s.whenWords}</span>
-            {slim && (
-              <>
-                {does}
-                <span className="ca-chips ca-lane-tags">{chips}</span>
-                {next && <span className="ca-schedrow-next">{next}</span>}
-              </>
-            )}
+            <ScheduleDetail when={s.whenWords} does={slim ? does : null} />
+            {slim && <LineEnd chips={chips} next={next} />}
           </div>
           {!slim && (
             <div className="ca-lane-line2">
@@ -261,14 +278,8 @@ export function SchedulesView(props: SchedulesViewProps) {
         <div className="ca-seg ca-seg-main">
           <div className="ca-lane-line1">
             <span className="ca-lane-headline ca-schedrow-name">{h.name}</span>
-            <span className="ca-lane-detail">{h.whenWords}</span>
-            {slim && (
-              <>
-                {does}
-                <span className="ca-chips ca-lane-tags">{chips}</span>
-                {next && <span className="ca-schedrow-next">{next}</span>}
-              </>
-            )}
+            <ScheduleDetail when={h.whenWords} does={slim ? does : null} />
+            {slim && <LineEnd chips={chips} next={next} />}
           </div>
           {!slim && (
             <div className="ca-lane-line2">
@@ -314,7 +325,7 @@ export function SchedulesView(props: SchedulesViewProps) {
           aria-activedescendant={selectedEntry && !sessionShown ? scheduleRowId(selectedEntry.id) : undefined}
           onKeyDown={keys}
         >
-          {rowsOf('active')}
+          <FoldingSection label="Repeating" count={section('active').length} hint="Each keeps running until you pause it" folded={shut('active')} onFold={foldFor('active')} rows={() => rowsOf('active')} />
           <FoldingSection label="One-off" count={section('oneOff').length} hint="Each stops after its first run" folded={shut('oneOff')} onFold={foldFor('oneOff')} rows={() => rowsOf('oneOff')} />
           <FoldingSection label="Paused" count={section('paused').length} hint="Off until you turn them back on" folded={shut('paused')} onFold={foldFor('paused')} rows={() => rowsOf('paused')} />
           <FoldingSection label="Kept by their harnesses" count={harnessItems.length} hint="Read only: change them where they live" folded={shut('harness')} onFold={foldFor('harness')} rows={() => harnessItems.map(harnessRow)} />
