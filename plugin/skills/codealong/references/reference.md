@@ -1934,6 +1934,22 @@ Options:
       --when-fired
           Only when it's fired (`schedule fire`, or Run now in the app)
 
+      --spare
+          On spare usage: once an account its sessions start on (--account, a routing
+          group's members, or Auto's) has much of its weekly limit left (its monthly one
+          where that's all it has, never the 5-hour one) as that limit is about to
+          reset, a new session on that account, to spend what would go to waste. Once
+          for each account each time its limit comes round, on one machine at a time.
+          --left and --before-reset say how much and how soon (30% and 8h)
+
+      --left <PERCENT>
+          With --spare: at least this much of the limit left, in percent (5 to 100)
+
+      --before-reset <DURATION>
+          With --spare: up to this long before the limit resets (`8h`, `1d`; 2h to 3d).
+          It never starts in the last hour, when a run would mostly spend the next
+          week's
+
       --prompt <PROMPT>
           What it's told each run
 
@@ -2133,6 +2149,22 @@ Options:
 
       --when-fired
           Only when it's fired (`schedule fire`, or Run now in the app)
+
+      --spare
+          On spare usage: once an account its sessions start on (--account, a routing
+          group's members, or Auto's) has much of its weekly limit left (its monthly one
+          where that's all it has, never the 5-hour one) as that limit is about to
+          reset, a new session on that account, to spend what would go to waste. Once
+          for each account each time its limit comes round, on one machine at a time.
+          --left and --before-reset say how much and how soon (30% and 8h)
+
+      --left <PERCENT>
+          With --spare: at least this much of the limit left, in percent (5 to 100)
+
+      --before-reset <DURATION>
+          With --spare: up to this long before the limit resets (`8h`, `1d`; 2h to 3d).
+          It never starts in the last hour, when a run would mostly spend the next
+          week's
 
       --prompt <PROMPT>
           What it's told each run

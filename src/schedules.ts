@@ -115,19 +115,24 @@ export function scheduleRowLabel(s: Pick<ScheduleItem, 'name' | 'orchestrates'>)
   return `${s.name}, for ${project || ALL_PROJECTS}`;
 }
 
+/** What the strip over a schedule's panel says of one with no time it runs next: how it runs. */
+const UNTIMED: Partial<Record<ScheduleWhen['kind'], string>> = { fired: 'Runs when it’s fired', spare: 'Waits for an account with room' };
+
 /** When it runs next: on its row in the list (`Next in 2h`, `Looks in 5m`, `Paused`), or at the
  *  start of the strip over its panel (SchedulePanel.tsx), where Next is the queue's button beside
  *  it, so the words say what comes next (`Next run in 2h`, `Next look in 5m`) and why none comes
- *  where that's so, as the panel's tag does (`Finished`, `Can’t run`, `Paused`). */
+ *  where that's so, as the panel's tag does (`Finished`, `Can’t run`, `Paused`). One on spare
+ *  usage has a chance, not a time: an account's room may go to other work before then. */
 export function nextWords(item: Pick<ScheduleItem, 'paused' | 'nextAt' | 'when' | 'finished' | 'problem'>, now: number, on: 'row' | 'strip' = 'row'): string {
   const strip = on === 'strip';
   if (item.finished != null) return strip ? 'Finished' : '';
   if (strip && item.problem) return 'Can’t run';
   if (item.paused) return 'Paused';
-  if (item.nextAt == null) return strip && item.when.kind === 'fired' ? 'Runs when it’s fired' : '';
+  if (item.nextAt == null) return strip ? (UNTIMED[item.when.kind] ?? '') : '';
   const watch = item.when.kind === 'watch';
   if (item.nextAt <= now) return watch ? 'Looks now' : 'Due now';
   const at = resetsPhrase(item.nextAt, now);
+  if (item.when.kind === 'spare') return `Next chance ${at}`;
   if (strip) return `${watch ? 'Next look' : 'Next run'} ${at}`;
   return watch ? `Looks ${at}` : `Next ${at}`;
 }

@@ -134,6 +134,15 @@ pub(super) struct ScheduleOptions {
     /// Only when it's fired (`schedule fire`, or Run now in the app).
     #[arg(long)]
     pub(super) when_fired: bool,
+    /// On spare usage: once an account its sessions start on (--account, a routing group's members, or Auto's) has much of its weekly limit left (its monthly one where that's all it has, never the 5-hour one) as that limit is about to reset, a new session on that account, to spend what would go to waste. Once for each account each time its limit comes round, on one machine at a time. --left and --before-reset say how much and how soon (30% and 8h).
+    #[arg(long, conflicts_with_all = ["at", "watch", "on", "when_fired", "command", "to", "to_bot"])]
+    pub(super) spare: bool,
+    /// With --spare: at least this much of the limit left, in percent (5 to 100).
+    #[arg(long, value_name = "PERCENT", conflicts_with_all = ["at", "watch", "on", "when_fired"])]
+    pub(super) left: Option<u8>,
+    /// With --spare: up to this long before the limit resets (`8h`, `1d`; 2h to 3d). It never starts in the last hour, when a run would mostly spend the next week's.
+    #[arg(long, value_name = "DURATION", conflicts_with_all = ["at", "watch", "on", "when_fired"])]
+    pub(super) before_reset: Option<String>,
     /// What it's told each run.
     #[arg(long, allow_hyphen_values = true)]
     pub(super) prompt: Option<String>,
@@ -620,6 +629,18 @@ fn with_options(c: &mut Client, s: crate::schedules::Schedule, o: ScheduleOption
     with_options_in(c, s, o, adding, || Ok(std::env::current_dir()?))
 }
 
+/// When a schedule runs, as --spare, --left and --before-reset say: on spare usage, keeping how much
+/// and how soon while it is, with either changed alone only for one that is.
+fn spare_when(when: crate::schedules::When, spare: bool, left: Option<u8>, before: Option<String>) -> Result<crate::schedules::When> {
+    use crate::schedules::When;
+    match (spare, when) {
+        (_, When::Spare { left: had, before: was }) => Ok(When::Spare { left: left.unwrap_or(had), before: before.map_or(was, |b| b.trim().to_string()) }),
+        (true, _) => spare_when(When::spare(), false, left, before),
+        (false, _) if left.is_some() || before.is_some() => bail!("--left and --before-reset are for a schedule on spare usage (--spare)."),
+        (false, when) => Ok(when),
+    }
+}
+
 fn with_options_in(c: &mut Client, mut s: crate::schedules::Schedule, o: ScheduleOptions, adding: bool, cwd: impl FnOnce() -> Result<std::path::PathBuf>) -> Result<crate::schedules::Schedule> {
     use crate::schedules::{CatchUp, Event, Overlap, RunsOn, To, WatchMode, When};
     // When it runs: what it's said to run at or on takes the place of what it ran at or on, a
@@ -647,6 +668,7 @@ fn with_options_in(c: &mut Client, mut s: crate::schedules::Schedule, o: Schedul
     if o.when_fired {
         s.when = When::Fired;
     }
+    s.when = spare_when(std::mem::take(&mut s.when), o.spare, o.left, o.before_reset)?;
     match &mut s.when {
         When::Watch { every, mode, .. } => {
             if let Some(e) = o.every {
@@ -913,6 +935,16 @@ mod tests {
         assert!(with(&daily, &["--label", "bug"]).unwrap_err().to_string().contains("--on"));
         assert!(with(&daily, &["--fresh-after", "1d", "--thread=no"]).is_err());
         assert!(parse(&["edit", "standup", "--at", "daily 9:00", "--when-fired"]).is_err());
+
+        // On spare usage: how much and how soon kept while it is, and either alone only for one.
+        let spare = with(&daily, &["--spare", "--thread=no"]).unwrap();
+        assert_eq!((spare.when.clone(), spare.run.to), (When::spare(), To::New));
+        assert_eq!(with(&spare, &["--left", "50"]).unwrap().when, When::Spare { left: 50, before: "8h".into() });
+        assert_eq!(with(&spare, &["--spare", "--before-reset", " 1d "]).unwrap().when, When::Spare { left: 30, before: "1d".into() });
+        assert!(with(&daily, &["--left", "50"]).unwrap_err().to_string().contains("--spare"));
+        assert_eq!(with(&spare, &["--at", "daily 9:00"]).unwrap().when, When::Time { rule: "daily 9:00".into() });
+        assert!(parse(&["edit", "standup", "--spare", "--at", "daily 9:00"]).is_err());
+        assert!(parse(&["edit", "standup", "--spare", "--to-bot", "triage"]).is_err());
 
         // Add's options read as they did, before its name too.
         let Ok(Cmd::Schedule { cmd: ScheduleCmd::Add(a) }) = parse(&["add", "--quiet", "triage", "--at", "weekdays 9:00", "--thread", "--prompt", "-x"]) else { panic!() };

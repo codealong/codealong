@@ -22,6 +22,9 @@ describe('schedules', () => {
     expect(nextWords(item({ nextAt: NOW + 2 * HOUR, paused: true }), NOW)).toBe('Paused');
     expect(nextWords(item({ when: { kind: 'watch', command: 'gh run list', every: '5m', mode: 'lines' }, nextAt: NOW + 5 * 60_000 }), NOW)).toBe('Looks in 5m');
     expect(nextWords(item({ when: { kind: 'fired' }, nextAt: undefined }), NOW)).toBe('');
+    // On spare usage, a chance, not a time.
+    expect(nextWords(item({ when: { kind: 'spare', left: 30, before: '8h' }, nextAt: NOW + 3 * HOUR }), NOW)).toBe('Next chance in 3h');
+    expect(nextWords(item({ when: { kind: 'spare', left: 30, before: '8h' }, nextAt: undefined }), NOW)).toBe('');
   });
 
   it('says when one runs next on the strip over its panel, beside the queue’s Next', () => {
@@ -33,6 +36,8 @@ describe('schedules', () => {
     expect(strip({ finished: 100, nextAt: NOW + HOUR })).toBe('Finished');
     expect(strip({ when: { kind: 'fired' }, nextAt: undefined })).toBe('Runs when it’s fired');
     expect(strip({ nextAt: undefined })).toBe('');
+    expect(strip({ when: { kind: 'spare', left: 30, before: '8h' }, nextAt: NOW + 3 * HOUR })).toBe('Next chance in 3h');
+    expect(strip({ when: { kind: 'spare', left: 30, before: '8h' }, nextAt: undefined })).toBe('Waits for an account with room');
     // One that can't run says so, as its panel's tag does, whatever its time or how it's run.
     expect(strip({ when: { kind: 'fired' }, nextAt: undefined, problem: 'Its worktree is gone' })).toBe('Can’t run');
     expect(strip({ nextAt: NOW + 2 * HOUR, paused: true, problem: 'Its worktree is gone' })).toBe('Can’t run');
