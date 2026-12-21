@@ -2819,8 +2819,8 @@ Options:
           Let its project's team ask it (a new bot's can't), or not (`=no`): anyone on
           the team who writes @ and its name in a channel, or in a direct message with
           your user, sends it the thread, and it answers there with its `reply` tool
-          (`bot reply`). Only your user turns it on, from their own terminal or the
-          bot's settings: an agent's session may only turn it off
+          (`bot reply`). What teammates write then steers it on this machine, so an
+          agent turns it on only when its user asks
 
       --paused[=<YES|NO>]
           Paused: the schedules that wake it are skipped
@@ -2978,8 +2978,8 @@ Options:
           Let its project's team ask it (a new bot's can't), or not (`=no`): anyone on
           the team who writes @ and its name in a channel, or in a direct message with
           your user, sends it the thread, and it answers there with its `reply` tool
-          (`bot reply`). Only your user turns it on, from their own terminal or the
-          bot's settings: an agent's session may only turn it off
+          (`bot reply`). What teammates write then steers it on this machine, so an
+          agent turns it on only when its user asks
 
       --paused[=<YES|NO>]
           Paused: the schedules that wake it are skipped

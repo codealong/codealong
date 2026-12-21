@@ -1313,14 +1313,6 @@ pub fn lets_wake(was: Option<&Bot>, now: &Bot) -> bool {
     now.wakes() && !was.is_some_and(Bot::wakes)
 }
 
-/// Whether saving `now` over `was` (none for a new bot) opens it to a team that couldn't ask it,
-/// which only your user does (cli/bot.rs): turning `team` on, or moving a bot the team may ask to
-/// another folder, whose project's team is then the one that asks it (network/botasks.rs
-/// `offered`). Turning it off, and an edit that leaves its folder be, open it to no one new.
-pub fn opens_to_team(was: Option<&Bot>, now: &Bot) -> bool {
-    now.team && was.is_none_or(|w| !w.team || w.folder != now.folder)
-}
-
 /// Why a bot's session may not ask for a request (actions.rs, as the `codealong` command it runs
 /// asks it), past what any agent may not: reviewing or approving a PR, removing a worktree and
 /// archiving sessions are never a bot's to do, since they reach other people or can't be undone,
