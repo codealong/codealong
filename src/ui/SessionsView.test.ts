@@ -354,6 +354,20 @@ describe('sessionSections holding Working in place', () => {
     expect(list([working('a', 5 * H), working('b', 6 * H), working('c', 3 * H)], second.next).order).toEqual(['working', 'a', 'c', 'b']);
   });
 
+  it('lists one back from Needs you, where its helper’s ask took it, by its own status’s start: it never stopped working', () => {
+    const helper = (status: Session['status'], since: number): SessionItem => {
+      const r = item('h', since, status, since, since);
+      return { ...r, session: { ...r.session, helper: { parent: 'a', report: true } } };
+    };
+    const first = list([working('a', 1 * H), working('b', 2 * H), helper('working', 1 * H)], new Map());
+    expect(first.order).toEqual(['working', 'a', 'h', 'b']);
+    // Its helper asks for approval: a goes under Needs you, with it.
+    const asked = list([working('a', 1 * H), working('b', 2 * H), helper('needs', 4 * H)], first.next);
+    expect(asked.order).toEqual(['needs', 'a', 'h', 'working', 'b']);
+    // Approved, a is back where it was, ahead of b, by when its own turn began.
+    expect(list([working('a', 1 * H), working('b', 2 * H), helper('working', 5 * H)], asked.next).order).toEqual(['working', 'a', 'h', 'b']);
+  });
+
   it('leaves Needs you and Your turn to their queues', () => {
     const asks = (key: string, since: number): SessionItem => item(key, since, 'needs', since, since);
     const first = list([asks('a', 1 * H), asks('b', 2 * H)], new Map());

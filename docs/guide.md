@@ -136,7 +136,9 @@ rest: Status puts Needs you, Your turn and Working
 first, as the floating bar orders them, then Snoozed, the soonest back first, then Idle, the one you last sent a prompt
 first. A session under Working keeps its place there while it stays: its helpers starting and
 reporting, its going from waiting on them to working itself, or a turn starting on the heels of
-the last doesn't move it; one that comes back to Working joins its end. Started puts the newest session first, under the day it started, and each row's age then
+the last doesn't move it. One that comes back goes by when its status began: after a turn of
+yours, at Working's end; after its helper's ask took it to Needs you, where it was, since it
+never stopped working. Started puts the newest session first, under the day it started, and each row's age then
 says when it started. A row leads with the session's title, then what it's doing or said last; one
 that needs you has a label beside its title for what it waits on (Asks you, Needs approval,
 Message, Stuck, Error). Its second line says where and why: its worktree, its todo, its
