@@ -397,7 +397,7 @@ function useBotDrag(rows: readonly SessionItem[], keys: readonly string[] = [], 
   // Dragged out of the window, a bot's row pins the bot, whose card follows it across its sessions.
   const drag = useRowDrag({ onPlace, desktop: (key) => botPin(bot(key)), label: (key) => bot(key)?.name ?? '' });
   /** How the rows of `head`'s family under Bots are dragged. */
-  const held = (head: SessionItem, listed: (x: SessionItem) => DragProps) => (x: SessionItem) => {
+  const held = (head: SessionItem, listed: (x: SessionItem) => DragProps | undefined) => (x: SessionItem) => {
     if (x !== head) return listed(x);
     const at = onPlace ? keys.indexOf(x.session.key) : -1;
     return at >= 0 ? drag.rowProps(x.session.key, at, keys.length) : undefined;
@@ -608,6 +608,12 @@ function ArchivedSection({ archived, doneOnly, count, hasMore, loading, loadingM
   );
 }
 
+/** How a row that isn't pinned drags, among `pinned` pinned ones: up among them to pin it, or out
+ *  of the window onto the desktop. A teammate's doesn't: nothing of theirs is pinned here. */
+function unpinnedDrag(rowProps: (key: string, at: number | null, count: number) => DragProps, pinned: number) {
+  return (x: SessionItem) => (x.lane.teammate ? undefined : rowProps(x.session.key, null, pinned));
+}
+
 export function SessionsView(props: SessionsViewProps) {
   const { orchestrators = [], botKeys, onPlaceBot, bots = [], botsShown = 'active', onBotsShown, listening, pinned, snoozedPins, topHelpers, botFamilies, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onOpen, onContextMenu, prsFor, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedDoneOnly = false, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, searching = false, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, startedByOf, onShowBot, onShowSession } = props;
   const isFolded = (id: string) => !!sectionFolded?.(id);
@@ -740,7 +746,7 @@ export function SessionsView(props: SessionsViewProps) {
     const trees = treeLines(lines.map((l) => l.depth));
     return <Fragment key={head.key}>{lines.map((l, i) => l.draw(trees[i]))}</Fragment>;
   };
-  const listedRow = (x: SessionItem) => drag.rowProps(x.session.key, null, pinned.length);
+  const listedRow = unpinnedDrag(drag.rowProps, pinned.length);
 
   /** A group: its collapsible heading, a row of its own for a worktree, its sessions, and the
    *  way to the ones folded away. `index` is its place among the reorderable groups. */

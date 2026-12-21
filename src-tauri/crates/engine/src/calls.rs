@@ -536,6 +536,11 @@ calls! {
     /// A page of a session's conversation, from its own record (transcript.rs): the newest when
     /// `before` is none, else what came before it.
     fn session_page(c, key: String, before: Option<u64>) -> Result<transcript::WirePage, String> {
+        // A teammate's is read from them, as its team shares it.
+        if let Some(k) = crate::sharing::teamlanes::Key::parse(&key) {
+            team_caller(c)?;
+            return crate::sharing::network::page_by_key(&c.engine, &k, before).map(|p| crate::sharing::teamlanes::page(p, None)).map_err(words);
+        }
         actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_PAGE, &key, actions::params::Page { before, ..Default::default() })?)
     }
 
@@ -604,6 +609,10 @@ calls! {
 
     /// What a session said and did after `after`, as it goes on.
     fn session_newer(c, key: String, after: u64) -> Result<transcript::WirePage, String> {
+        if let Some(k) = crate::sharing::teamlanes::Key::parse(&key) {
+            team_caller(c)?;
+            return crate::sharing::network::page_by_key(&c.engine, &k, None).map(|p| crate::sharing::teamlanes::page(p, Some(after))).map_err(words);
+        }
         actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_NEWER, &key, actions::params::Newer { after, ..Default::default() })?)
     }
 
@@ -1063,9 +1072,12 @@ calls! {
         crate::sharing::network::links::request(&c.engine, caller.as_deref(), &key, &to, send.as_deref()).map_err(words)
     }
 
-    fn team_sessions(c, project: Option<String>) -> Result<Vec<crate::sharing::team::TeamSessions>, String> {
+    /// Teammates' shared work beside yours (sharing/teamlanes.rs): each person, and their shared
+    /// worktrees as lanes, for one project or every one.
+    fn team_lanes(c, project: Option<String>) -> Result<crate::sharing::teamlanes::TeamLanes, String> {
         team_caller(c)?;
-        crate::sharing::network::sessions(&c.engine, project.as_deref()).map_err(words)
+        let feeds = crate::sharing::network::sessions(&c.engine, project.as_deref()).map_err(words)?;
+        Ok(crate::sharing::teamlanes::lanes(&feeds))
     }
 
     fn team_view(c, project: String, room: Option<String>, presence: Option<codealong_peer::sharing::TeamPresence>) -> Result<Option<crate::sharing::team::TeamView>, String> {
@@ -1744,7 +1756,10 @@ mod tests {
             assert!(person_identity(&c, crate::sharing::account::PersonAction::View).is_err());
             assert!(person_vault(&c, crate::sharing::account::vault::VaultAction::Accounts).err().is_some_and(|message| message.contains("Only a person")));
             assert!(team_counts(&c).is_err());
-            assert!(team_sessions(&c, None).is_err());
+            assert!(team_lanes(&c, None).is_err());
+            // A teammate's conversation is read only for a person, whatever call asks for it.
+            assert!(session_page(&c, "team:r:o:s".into(), None).is_err());
+            assert!(session_newer(&c, "team:r:o:s".into(), 0).is_err());
             if matches!(c.caller, Caller::Unverified) {
                 assert!(team_session_index(&c).is_err());
                 assert!(team_session_link(&c, "key".into(), "Sam".into(), None).unwrap_err().contains("verify"));

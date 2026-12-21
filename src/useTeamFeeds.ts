@@ -49,7 +49,6 @@ export function useTeamFeeds(scope: string, names: string[], shown: boolean, cho
   const all = scope === ALL_PROJECTS;
   const index = useTeamIndex(all, shown);
   const [feeds, setFeeds] = useState(new Map<string, Feed>());
-  const [session, watchSession] = useState<string>();
   const serial = useRef(new Map<string, number>());
   const typing = useRef<{room: string; key: string; at: number} | null>(null);
   // The board omits projects without local worktrees. Keep its order for
@@ -103,5 +102,5 @@ export function useTeamFeeds(scope: string, names: string[], shown: boolean, cho
     await Promise.all([refresh.current(project), membership && all && index.read()]);
   };
   const loading = all && !index.error && (!index.counts || joined.some((p) => !feeds.has(p)));
-  return { feeds, joined, loading, session, watchSession, index, onType, reload, stopTyping: () => { typing.current = null; } };
+  return { feeds, joined, loading, index, onType, reload, stopTyping: () => { typing.current = null; } };
 }

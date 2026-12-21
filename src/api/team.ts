@@ -14,8 +14,10 @@ export function teamCounts() {
   return serverCall('team_counts');
 }
 
-export function teamSessions(project: string | null) {
-  return serverCall('team_sessions', { project });
+/** Teammates' shared work in a project, or every project's, as lanes beside yours
+ *  (sharing/teamlanes.rs), with each person. */
+export function teamLanes(project: string | null) {
+  return serverCall('team_lanes', { project });
 }
 
 export function teamView(project: string, room: string | null, presence: TeamPresence | null) {

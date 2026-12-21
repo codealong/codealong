@@ -12,7 +12,7 @@ pub use crate::usage::{Meter, Severity, SignedInAs, Usage};
 // So is a machine's load (load.rs).
 pub use crate::load::{Disk, Load, LoadLevel};
 // Worktrees (lanes) and their git, PR, cleanup, preview and device state are in lane.rs.
-pub use crate::lane::{Checks, Cleanup, DeviceTag, ELSEWHERE, GitInfo, Label, Lane, Lost, Pr, PrLabel, Preview, PreviewServer, Reuse, StaleApproval, Target};
+pub use crate::lane::{Checks, Cleanup, DeviceTag, ELSEWHERE, GitInfo, Label, Lane, Lost, Pr, PrLabel, Preview, PreviewServer, Reuse, StaleApproval, Target, TeammateTag};
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -977,6 +977,13 @@ impl Session {
     /// listed or worked through. `src/lanes.ts` `waitsFinished` says the same for the windows.
     pub fn waits_finished(&self) -> bool {
         self.status == Status::Unread && self.finished.is_some()
+    }
+
+    /// A teammate's session, shared with your project team: known by the key their team lists it
+    /// by (the engine's sharing/teamlanes.rs), with nothing of yours, no account and no harness
+    /// anything goes by. No action finds the key, so the harness is only a placeholder.
+    pub fn shared(key: &str, id: &str) -> Session {
+        Session { key: key.to_string(), ..Session::new(Harness::Claude, "", id) }
     }
 
     /// A session of which only whose it is is known: in a terminal, idle, not running, with no

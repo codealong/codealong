@@ -165,6 +165,10 @@ including earlier prompt and reply text. An absent choice from an older client a
 enrollment both leave publication off. Keep the Sessions index on the same presence lease,
 membership checks and offline snapshots as the project feed. A person filters the index, but
 opening a discussion always uses the original project, room, publisher and session id.
+`sharing/teamlanes.rs` turns the index into lanes for the windows' Sessions, each tagged
+`Lane::teammate`, keyed `team:<room>:<publisher>:<id>`, which no action resolves.
+`session_page` and `session_newer` read such a key's turns through `team_caller` and the same
+`page`, never through `actions::run`. None of these lanes goes on a board or to a device.
 
 The `sessions team` command uses `team_session_index`, the agent-readable summary
 of published session rows. Never add a session action key to a teammate summary.

@@ -4,6 +4,8 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { teamChange } from '../api';
 import { botsIn } from '../bots';
 import { addToDraft } from '../drafts';
+import { isTeammateKey, teamKeyOf } from '../teammates';
+import type { SessionTopic } from '../sessionComments';
 import type { Placed } from '../lanes';
 import type { BotItem, Lane, Session, ProjectSummary } from '../types';
 import { ProjectIcon, ProjectIcons, ProjectShown, projectIconMap } from './ProjectSaid';
@@ -11,7 +13,7 @@ import { useLatest } from '../latest';
 import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { ALL_PROJECTS } from '../quick';
 import type { TeamChange, TeamTopic, TeamView } from '../types';
-import { canPost, groupOpen, mine, online, person, personId, pending, sideChats, teamRowLit, topicKey, unreadFor, workOf, type TeamList, type InboxFilter, type OpenTeam } from '../team';
+import { canPost, groupOpen, mine, online, person, personId, pending, sessionKeyOf, sideChats, teamRowLit, topicKey, unreadFor, workOf, type TeamList, type InboxFilter, type OpenTeam } from '../team';
 import { Button, Dialog, Icon, NavItem, Row, Seg } from './primitives';
 import { JoinTeam, TeamMembers } from './TeamMembers';
 import { TeamContent, TeamPicker, type Picker } from './TeamInbox';
@@ -29,6 +31,9 @@ interface Props {
   show: () => void;
   personal: () => void;
   draft: (project: string, key: string | null, text: string) => void;
+  /** Shows a session in Sessions, with what the team says about it in its conversation: one of
+   *  yours by its key here, a teammate's by the key it's listed by (teammates.ts). */
+  showSession: (key: string) => void;
 }
 
 export type Change = (action: TeamChange) => Promise<string | null | false>;
@@ -45,8 +50,6 @@ interface Context {
   personal: () => void;
   badge: number;
   page: ReactNode;
-  openSession: (place: Place) => void;
-  watch: (p?: string) => void;
   browse: (list: TeamList) => void;
   /** Which projects' groups under All projects were opened or folded by hand, by room. */
   folds: ReadonlyMap<string, boolean>;
@@ -58,8 +61,22 @@ interface Context {
 }
 const Team = createContext<Context | null>(null);
 
-export function useOpenTeamSession() {
-  return useContext(Team)?.openSession;
+/** The team discussion a session's comments are in, where the main window shows the session
+ *  (TeammateSession.tsx): a teammate's by the room and computer its key names, one of yours by the
+ *  id your team knows it by while you share it. None in the other windows, which have no team, or
+ *  for a session no team has. */
+export function useSessionRoom(key: string, project: string): { room: RoomProps; topic: SessionTopic } | undefined {
+  const ctx = useContext(Team);
+  if (!ctx) return undefined;
+  const shared = teamKeyOf(key);
+  if (shared) {
+    const room = ctx.rooms.find((r) => r.view.room === shared.room);
+    return room && { room, topic: { kind: 'session', owner: shared.owner, id: shared.id } };
+  }
+  const room = ctx.rooms.find((r) => r.project === project);
+  const local = room?.view.localKeys;
+  const id = local && Object.keys(local).find((i) => local[i] === key);
+  return room && id ? { room, topic: { kind: 'session', owner: room.view.me, id } } : undefined;
 }
 
 // Team todos use Team's own page, so personal Todo shortcuts and agent
@@ -89,47 +106,38 @@ export function TeamSettingsButton({project}: {project: string}) {
   return <Button size="sm" variant="ghost" icon="users" onClick={() => ctx.manage(project)}>Team settings</Button>;
 }
 
-// Agent send never posts to the team. Only an explicit click copies the
-// text (no attachments) into a draft for this published session.
+// What you write to your agent never goes to the team. Naming a teammate in it offers to post it
+// as a comment on this session instead, which the team reads in its conversation; only that
+// click posts, the text alone, and the box is cleared once it went.
 export function usePromptMentions(project: string | undefined, session: string, text: string, edit: (body: string) => void) {
-  const room = useContext(Team)?.rooms.find((r) => r.project === project);
-  const v = room?.view;
-  const id = v && text.includes('@') && Object.keys(v.localKeys).find((id) => v.localKeys[id] === session);
-  const topic = v && id ? {kind: 'session' as const, owner: v.me, id} : undefined;
-  const mentions = useTeamMentions(v && topic && canPost(v, topic) ? v : undefined, text, edit);
-  const share = room && v && topic && mentions.ids.length > 0 && <Button size="sm" icon="message-circle"
-    title="Copy text into the team discussion for review. Send there to notify teammates."
-    onClick={() => {
-      room.drafts.appendPrompt(v.room, topic, text);
-      room.open(topic);
-    }}>Draft in team discussion · {mentions.ids.map((id) => '@' + person(v, id)).join(', ')}</Button>;
+  const found = useSessionRoom(text.includes('@') ? session : '', project ?? '');
+  const v = found?.room.view;
+  const usable = found && v && canPost(v, found.topic) ? found : undefined;
+  const mentions = useTeamMentions(usable?.room.view, text, edit);
+  const share = usable && mentions.ids.length > 0 && <Button size="sm" icon="message-circle" disabled={usable.room.busy}
+    title="Post this as a comment on this session for your team, not to its agent: the people named are told."
+    onClick={async () => {
+      const post = {topic: usable.topic, action: 'discuss' as const, body: text.trim(), mention: mentions.ids, link: null, reply: null, anchor: null};
+      if (await usable.room.change({kind: 'post', post}) !== false) edit('');
+    }}>Comment for the team · {mentions.ids.map((id) => '@' + person(usable.room.view, id)).join(', ')}</Button>;
   return {...mentions, share};
 }
 
-export function TeamButton({ session, project }: { session: string; project: string }) {
-  const ctx = useContext(Team);
-  const watch = ctx?.all ? ctx.watch : undefined;
-  useEffect(() => {
-    watch?.(project);
-    return () => watch?.();
-  }, [watch, project]);
-  const room = ctx?.rooms.find((r) => r.project === project);
-  if (!room) return null;
-  const v = room.view;
-  const id = Object.keys(v.localKeys).find((id) => v.localKeys[id] === session);
-  if (!id) return null;
-  const topic: TeamTopic = { kind: 'session', id, owner: v.me };
-  const count = unreadFor(v)(topic);
-  return <Button size="sm" icon="message-circle" onClick={() => room.open(topic)}>Discussion{count ? ' · ' + count : ''}</Button>;
-}
-
-export function ProjectTeam({ project, projects, bots, shown, show, personal, homeOf, onShow, onNew, report, children }: Omit<Props, 'draft'> & {
+export function ProjectTeam({ project, projects, bots, shown, show, personal, homeOf, onShow, onShowShared, onNew, report, children }: Omit<Props, 'draft' | 'showSession'> & {
   homeOf: (key: string) => Placed | undefined;
   onShow: (lane: Lane, session: Session) => void;
+  /** Shows a teammate's session in Sessions, once it's read, by the key it's listed by. */
+  onShowShared: (key: string) => void;
   onNew: (text: string, project: string) => void;
   report: (message: string) => void;
 }) {
   const icons = useMemo(() => projectIconMap(projects), [projects]);
+  const showSession = (key: string) => {
+    if (isTeammateKey(key)) return onShowShared(key);
+    const home = key ? homeOf(key) : undefined;
+    if (!home) return report('This session is no longer available.');
+    onShow(home.lane, home.session);
+  };
   const draft = (source: string, key: string | null, text: string) => {
     if (!key) return onNew(text, source);
     const home = homeOf(key);
@@ -139,12 +147,19 @@ export function ProjectTeam({ project, projects, bots, shown, show, personal, ho
   };
   return <ProjectShown.Provider value={project}>
     <ProjectIcons.Provider value={icons}>
-      <Controller shown={shown} show={show} personal={personal} projects={projects} project={project} draft={draft} bots={bots}>{children}</Controller>
+      <Controller shown={shown} show={show} personal={personal} projects={projects} project={project} draft={draft} showSession={showSession} bots={bots}>{children}</Controller>
     </ProjectIcons.Provider>
   </ProjectShown.Provider>;
 }
 
 interface Settings { project: string; tab: Tab }
+
+/** Team's way to open what's asked for, but a session: what's said about one is in its own
+ *  conversation in Sessions, so Team shows it there (`show`, by the key it's listed by), and has
+ *  no page of its own for one. */
+function sessionsElsewhere(view: TeamView, show: (key: string) => void, open: OpenTeam): OpenTeam {
+  return (to, message, thread) => (typeof to !== 'string' && to.kind === 'session' ? show(sessionKeyOf(view, to)) : open(to, message, thread));
+}
 interface Overlay { picker: Picker; rooms: string[] }
 
 function useActions(feeds: ReturnType<typeof useTeamFeeds>, manage: (project: string) => void, leave: (room: string) => void, error: (p: string, message: string) => void) {
@@ -186,7 +201,7 @@ function useTeamPage(shown: boolean) {
   return [list, setList] as const;
 }
 
-function Controller({ project: scope, projects, children, bots, draft, shown, show, personal }: Props) {
+function Controller({ project: scope, projects, children, bots, draft, shown, show, personal, showSession }: Props) {
   const all = scope === ALL_PROJECTS;
   const names = projects.map((p) => p.name).filter((n) => n && n !== ALL_PROJECTS && n !== 'Elsewhere');
   const [overlay, setOverlay] = useState<Overlay>();
@@ -248,14 +263,18 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
   function roomFor(project: string, view: TeamView): RoomProps {
     const base = {project, room: view.room, to: {kind: 'channel', name: 'general'} as TeamTopic};
     const place = chosen?.room === view.room && chosen.project === project ? chosen : base;
-    const open: OpenTeam = (to, message, thread) => {
+    const open = sessionsElsewhere(view, (key) => {
+      clear();
+      feeds.stopTyping();
+      showSession(key);
+    }, (to, message, thread) => {
       if (to === 'members') return manage(project);
       if (typeof to === 'string') return browse(to);
       clear();
       feeds.stopTyping();
       if (!shown) show();
       setPlace({...base, to, message, thread});
-    };
+    });
     const key = 'codealong.team-saved.' + view.room;
     const bookmarks = saved.get(key) ?? readStored(key, strings, [] as string[]);
     return {
@@ -301,9 +320,8 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
     waiting={selected.filter((p) => feeds.feeds.get(p)?.view?.waiting)} manage={manage}
     setup={all ? null : setup(scope)} pick={pick} add={() => setAdding(true)} available={available.length > 0} />;
   const picked = rooms.filter((r) => overlay?.rooms.includes(r.view.room));
-  return <Team.Provider value={{all, rooms, current, shown, list, badge, page, watch: feeds.watchSession, browse, folds, fold, manage,
+  return <Team.Provider value={{all, rooms, current, shown, list, badge, page, browse, folds, fold, manage,
     joined: selected.length, show, personal, pulls: () => setPulls(true),
-    openSession: (place) => { clear(); feeds.stopTyping(); setPlace(place); show(); },
     available: available.length > 0, setup: () => setAdding(true)}}>
     {children}
     {pulls && <TeamPulls rooms={rooms} loading={loading} error={problems.join(' · ')} close={clear} />}

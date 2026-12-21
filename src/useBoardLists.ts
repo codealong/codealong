@@ -2,7 +2,7 @@
 // boardKanban.ts: keeps each list memoized until its own inputs change, so rows and memos
 // downstream see stable arrays between board pushes.
 
-import { useTeamSessions } from './useTeamSessions';
+import { useTeammates } from './useTeammates';
 import { useCallback, useMemo } from 'react';
 import {
   addedSessions,
@@ -14,6 +14,7 @@ import {
   boardPart,
   currentProject,
   deviceCountsOf,
+  facetsOn,
   helperCounts,
   inPinOrder,
   pinsListed,
@@ -140,6 +141,9 @@ export interface ListsInput {
   archived?: { items: SessionItem[]; total: number | null; hydrated: readonly SessionItem[]; loading?: boolean; error?: string | null };
 }
 
+const NO_LANES: Lane[] = [];
+const NO_ITEMS: SessionItem[] = [];
+
 /** The lists, each kept while what it's made from stays the same. */
 export function useBoardLists(input: ListsInput) {
   const { board, deviceLanes, devices, deviceFilter, project, loading, cutoff, since, now, query, said, filter, sessionPins, helpersShown, heldSession = null, lanePins, prPins, sessionSort, sessionStarted, sessionGroup, groupOrders, botListing, groupCollapsed, openGroups, prGroup, openPrGroups, todoGroup, openTodoGroups, prSort, prTab, todoSort, showArchived, sectionFolded, showDonePrs, todos, labels, facets, showDoneTodos, showArchivedTodos, shownBoard, columnOpen, archived } = input;
@@ -147,7 +151,11 @@ export function useBoardLists(input: ListsInput) {
   const projects = useMemo(() => projectsOf(board?.projects ?? [], deviceLanes), [board?.projects, deviceLanes]);
   const current = currentProject(project, projects, loading);
 
-  const teammates = useTeamSessions(current, input.sessionsOpen, query, cutoff, filter, facets, deviceFilter);
+  // Teammates' shared sessions, listed in Sessions beside or instead of yours (teammates.ts): never
+  // where what narrows the list goes by what only yours have.
+  const teammates = useTeammates(current, input.sessionsOpen, deviceFilter.length > 0 || facetsOn(facets, 'sessions').length > 0);
+  // Your own, where they're listed (with only teammates picked, none of them is).
+  const { yours } = teammates;
 
   // Archived sessions leave every view but the Archived list.
   const rawLanes = useMemo(() => withDevices(board?.lanes ?? [], deviceLanes, deviceFilter), [board?.lanes, deviceLanes, deviceFilter]);
@@ -160,7 +168,7 @@ export function useBoardLists(input: ListsInput) {
   // merged with the on-demand paginated pages loaded from the engine's archive index.
   const localArchived = useMemo(() => archivedIn(rawLanes, current, query, said).filter((r) => sessionInFacets(r, facets)), [rawLanes, current, query, said, facets]);
   const archivedItems = useMemo(() => mergeArchivedItems(localArchived, archived?.items ?? [], rawLanes, deviceFilter), [localArchived, archived?.items, rawLanes, deviceFilter]);
-  const archivedTotal = useMemo(
+  const archivedCount = useMemo(
     () =>
       archivedSectionCount(
         board,
@@ -175,8 +183,9 @@ export function useBoardLists(input: ListsInput) {
       ),
     [board, current, localArchived, archived?.items, archived?.total, archived?.loading, query, facets.agents, facets.sessionLabels, devices, deviceFilter],
   );
+  const archivedTotal = yours(archivedCount, 0);
   // What Done & Archived lists of them: all with it open, the Done ones a search finds with it shut.
-  const archivedShown = useMemo(() => archivedListed(archivedItems, showArchived, !!query, now), [archivedItems, showArchived, query, now]);
+  const archivedShown = useMemo(() => archivedListed(yours(archivedItems, NO_ITEMS), showArchived, !!query, now), [yours, archivedItems, showArchived, query, now]);
   // Worktrees active since the cutoff and pinned ones, each showing only its sessions active
   // since then.
   const recentLanes = useMemo(() => filterByAge(projectLanes, cutoff, lanePins.set, since), [projectLanes, cutoff, lanePins.set, since]);
@@ -184,11 +193,15 @@ export function useBoardLists(input: ListsInput) {
   // The Sessions view: each session once, in the worktree it runs in, pinned ones first. A bot's
   // session, or a stand-in for a bot with none (bots.ts), and an orchestrator's lead it instead,
   // under Bots, from whatever worktree each is in.
-  const sessionItems = useMemo(() => sessionItemsOf(projectLanes).filter((r) => !r.session.orchestrator && !r.session.bot?.current), [projectLanes]);
-  const botList = useMemo(() => botsIn(board?.bots, current, botListing.order), [board?.bots, current, botListing.order]);
+  // With yours left out (only a teammate's picked), so are your bots and orchestrators; a
+  // teammate's sessions come after yours, in Sessions alone.
+  const ownItems = useMemo(() => sessionItemsOf(yours(projectLanes, NO_LANES)).filter((r) => !r.session.orchestrator && !r.session.bot?.current), [yours, projectLanes]);
+  const teamItems = useMemo(() => sessionItemsOf(teammates.lanes.filter((l) => inProject(l, current))), [teammates.lanes, current]);
+  const sessionItems = useMemo(() => ownItems.concat(teamItems), [ownItems, teamItems]);
+  const botList = useMemo(() => botsIn(yours(board?.bots, undefined), current, botListing.order), [yours, board?.bots, current, botListing.order]);
   // The bots' own rows, in your order, which a drag or ⌃⌘↑ ⌃⌘↓ moves among themselves.
   const botsOfView = useMemo(() => botRows(botList, sessionItemsOf(lanes), lanes, now), [botList, lanes, now]);
-  const orchestratorRows = useMemo(() => leadRows(botsOfView, sessionItemsOf(lanes), botList, current), [botsOfView, botList, lanes, current]);
+  const orchestratorRows = useMemo(() => leadRows(botsOfView, sessionItemsOf(yours(lanes, NO_LANES)), botList, current), [yours, botsOfView, botList, lanes, current]);
   // Helpers under the sessions that started them, or out of sight while they don't need you.
   // The agents a session runs on narrow it after the rest, so each agent's count is of what it
   // would show.
@@ -197,7 +210,8 @@ export function useBoardLists(input: ListsInput) {
   const botHeads = useMemo(() => botHeadsOf(orchestratorRows), [orchestratorRows]);
   const listedSessions = useMemo(() => placeHelpers(shownSessionsOf(sessionItems, cutoff, sessionPins.set, query, filter, said), !!query, helpersShown, [...sessionItems, ...botHeads], sessionPins.set), [sessionItems, cutoff, sessionPins.set, query, filter, said, helpersShown, botHeads]);
   const shownSessions = useMemo(() => (facets.agents?.length || facets.sessionLabels?.length ? listedSessions.filter((r) => sessionInFacets(r, facets)) : listedSessions), [listedSessions, facets]);
-  const agents = useMemo(() => agentOptions(listedSessions, facets), [listedSessions, facets]);
+  // A teammate's session runs on none of your agents.
+  const agents = useMemo(() => agentOptions(listedSessions.filter((r) => !r.lane.teammate), facets), [listedSessions, facets]);
   const sessionLabels = useMemo(() => sessionLabelOptions(listedSessions, facets), [listedSessions, facets]);
   // A session found only by what was said in it shows the line that has the words.
   const saidLines = useMemo(() => saidLinesOf([...sessionItems, ...archivedItems], query, said), [sessionItems, archivedItems, query, said]);
@@ -208,7 +222,7 @@ export function useBoardLists(input: ListsInput) {
   const sides = useMemo(() => sideCounts(board?.sides), [board?.sides]);
   const sidesOf = useCallback((k: string) => sides.get(k), [sides]);
   const sideGlancesOf = useCallback((k: string) => board?.sides?.[k], [board?.sides]);
-  const shownSessionCount = useMemo(() => recentSessionCount(sessionItems, cutoff, sessionPins.set), [sessionItems, cutoff, sessionPins.set]);
+  const shownSessionCount = useMemo(() => recentSessionCount(ownItems, cutoff, sessionPins.set), [ownItems, cutoff, sessionPins.set]);
   // The sessions hearing a meeting lead the list, then the pinned ones, each with its helpers
   // under it (and the sessions it started when they go under it), not among the rest.
   const tops = useMemo(() => sessionTops(shownSessions, sessionPins, sessionStarted), [shownSessions, sessionPins, sessionStarted]);
@@ -258,7 +272,7 @@ export function useBoardLists(input: ListsInput) {
     () => ({ orchestrators: leadListed, leads: orchestratorRows, listening: listeningRows, pinned: allPinned, asleepPins, topHelpers, sections: sessionSecs, groups: groupedSecs, archived: archivedShown }),
     [leadListed, orchestratorRows, listeningRows, allPinned, asleepPins, topHelpers, sessionSecs, groupedSecs, archivedShown],
   );
-  const sessionRows = useMemo<ListRow[]>(() => teammates.mine ? visibleSessionRows(sessionParts, sectionFolded, groupCollapsed ? (g) => groupCollapsed('sessions', g) : undefined) : [], [teammates.mine, sessionParts, sectionFolded, groupCollapsed]);
+  const sessionRows = useMemo<ListRow[]>(() => visibleSessionRows(sessionParts, sectionFolded, groupCollapsed ? (g) => groupCollapsed('sessions', g) : undefined), [sessionParts, sectionFolded, groupCollapsed]);
   const hasSessions = useMemo(() => hasSessionSections(sessionParts, showArchived, !!query) || archivedTotal > 0 || !!archived?.error, [sessionParts, showArchived, query, archivedTotal, archived?.error]);
   // What waits on you, for working through it from a session's panel (useWaitingQueue.ts).
   const waitingRows = useMemo(() => waitingQueue([...orchestratorRows, ...shownSessions]), [orchestratorRows, shownSessions]);
@@ -460,7 +474,7 @@ export function useBoardLists(input: ListsInput) {
     sessionParts,
     sessionRows,
     teammates,
-    hasSessions: (teammates.mine && hasSessions) || teammates.rows.length > 0,
+    hasSessions,
     waitingRows,
     laneById,
     prRowOf: prRow,

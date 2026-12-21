@@ -45,13 +45,39 @@
   view.unread = ['private', 'answer'];
   view.active[1].presence.looking = topic;
   window.teamFixture = view;
+  // Sam's session as Sessions lists it beside yours (fake-tauri.js `teammateLane`), whose
+  // discussion Team opens there.
+  var lanes = [];
+  var built;
+  var read = new Promise(function (resolve) { built = resolve; });
+  var real = window.__TAURI_INTERNALS__.invoke;
+  window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {
+    var value = real(cmd, args, options);
+    if (cmd !== 'get_board') return value;
+    return value.then(function (board) {
+      if (!lanes.length) {
+        lanes.push(window.teammateLane(window.plainLane(board), {project: 'Kestrel', room: 'room', owner: 'two', person: 'two', name: 'Sam', repo: 'northwind/shop', branch: 'checkout', sessions: [
+          ['session-two', 'Handle duplicate payments', 'idle', 3]
+        ]}));
+        built();
+      }
+      return board;
+    });
+  };
+  var turns = [
+    {id: 'turn-one', agent: false, text: 'Prevent duplicate charges if a customer submits the order twice.'},
+    {id: 'turn-two', agent: true, text: 'I added a check for an existing payment before creating a new one. The test now verifies that both requests return the same receipt.'}
+  ];
   mockInvoke({
+    team_lanes: function () { return read.then(function () { return {people: [{person: 'two', name: 'Sam'}], lanes: lanes}; }); },
+    session_page: function (args, next) {
+      if (args.key.indexOf('team:') !== 0) return next();
+      var at = Date.now() - 600000;
+      return {before: null, after: at + 1, items: turns.map(function (t, n) { return {at: at + n, kind: t.agent ? 'agent' : 'you', text: t.text, id: t.id, cursor: at + n, n: n}; })};
+    },
+    session_newer: function (args, next) { return args.key.indexOf('team:') === 0 ? {before: null, after: args.after, items: []} : next(); },
     team_preview: function () { return {scope: 'approved', feed: view.active[0].feed}; },
     team_view: function () { return JSON.parse(JSON.stringify(view)); },
-    team_page: {before: null, turns: [
-      {id: 'turn-one', agent: false, text: 'Prevent duplicate charges if a customer submits the order twice.'},
-      {id: 'turn-two', agent: true, text: 'I added a check for an existing payment before creating a new one. The test now verifies that both requests return the same receipt.'}
-    ]},
     team_change: function (args) {
       var c = args.change;
       if (c.kind === 'seen') {

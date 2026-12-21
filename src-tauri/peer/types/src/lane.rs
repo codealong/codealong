@@ -186,6 +186,12 @@ pub struct Lane {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub device: Option<DeviceTag>,
+    /// Whose it is, when it's a teammate's: their shared work in a project team, which the windows
+    /// list beside yours to read and comment on, never to act on (the engine's
+    /// sharing/teamlanes.rs). None for your own, on any of your devices. It never goes on a board.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub teammate: Option<TeammateTag>,
     /// The app it serves, to open in the browser: the URL set for it, or a page a server in its
     /// folder serves. Only this device's own, since the link only opens here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -283,6 +289,7 @@ impl Lane {
             targets: Vec::new(),
             default_target: None,
             device: None,
+            teammate: None,
             preview: None,
             reuse: None,
             looks_reusable: false,
@@ -349,6 +356,23 @@ pub struct PreviewServer {
     pub started_at: i64,
     /// The key of the session whose command started it.
     pub session: Option<String>,
+}
+
+/// Whose a teammate's lane is (`Lane::teammate`): their name and the person it stands for, and
+/// where what's said about its sessions goes, the team's room and the computer that shares them.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct TeammateTag {
+    /// Their name in the team, as its Members list says it.
+    pub name: String,
+    /// The person, one for all their linked computers: what the windows' people filter picks.
+    pub person: String,
+    /// The team's room, and the member (one of their computers) whose feed it came in.
+    pub room: String,
+    pub owner: String,
+    /// That computer isn't connected: what shows is the last it shared.
+    pub offline: bool,
 }
 
 /// Which of your other devices a lane is on, as the windows mark it: its name, its short id, the

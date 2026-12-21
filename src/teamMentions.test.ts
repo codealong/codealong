@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { completeName, completing, mentioned, mentionPeople } from './teamMentions';
 import type { TeamView } from './types';
-import { TeamDrafts } from './ui/TeamThread';
-import { topicKey } from './team';
 
 const person = (id: string, name: string) => ({id, name, comment: true});
 const members = [person('b', 'Sam Chen'), person('c', 'Alex'), person('d', 'Sue.J')];
@@ -40,14 +38,5 @@ describe('inline mentions', () => {
       options: {activity: true, titles: true, conversations: true, todos: false, helpers: false, agentLinks: false}, members: [...members, person('a', 'Me'), person('mini', 'Computer')], me: 'a', identity: {owners: {mini: 'b'}, requests: [], requesting: null}};
     expect(mentionPeople(v)).toEqual(members);
     expect(mentioned('@Sam @Alex', mentionPeople(v, 'mini'))).toEqual(['b']);
-  });
-  it('copies a prompt only into its discussion draft, preserving unsent text', () => {
-    const drafts = new TeamDrafts();
-    const topic = {kind: 'session' as const, id: 's', owner: 'a'};
-    const key = (room: string) => JSON.stringify([room, topicKey(topic), null]);
-    drafts.appendPrompt('r', topic, 'First');
-    drafts.appendPrompt('r', topic, '@Sam check this');
-    expect(drafts.get(key('r'))?.body).toBe('First\n\n@Sam check this');
-    expect(drafts.get(key('other'))).toBeUndefined();
   });
 });

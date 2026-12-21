@@ -40,7 +40,7 @@ import { BoardEmpty } from './BoardEmpty';
 import { CanvasHost } from './CanvasHost';
 import type { GroupActs } from './Groups';
 import { KanbanView } from './KanbanView';
-import { PeopleFilter, TeammateRows } from './TeamSessions';
+import { PeopleFilter } from './TeamSessions';
 import { TeamPullsChoice, TodoScope } from './ProjectTeam';
 import { byWords, ListBar, ListFind, ListTools, rowsSetting, ViewMenu, viewSetting, Whose } from './ListBar';
 import type { Drill } from './MainPanel';
@@ -498,7 +498,7 @@ export function MainBoardList(p: MainBoardListProps) {
               : bayFilter.length > 0 || facetsOn(facets, view).length > 0
                 ? 'No sessions here right now.'
                 : !lists.teammates.mine
-                  ? 'No shared sessions available for these people and filters.'
+                  ? 'None of their shared sessions are listed here.'
                   : cutoff > 0
                   ? `No sessions ${AGES.find((a) => a.id === age)?.title.toLowerCase()}.`
                   : 'No sessions in the last 14 days.'}
@@ -707,8 +707,7 @@ export function MainBoardList(p: MainBoardListProps) {
                 onContextMenu={(r) => (picks.prs.keys.has(r.key) ? picks.prs.menu() : prMenu(r))}
               />
             )}
-            {view === 'sessions' && <TeammateRows team={lists.teammates} now={now} key={current} />}
-            {view === 'sessions' && lists.teammates.mine && (
+            {view === 'sessions' && (
               <SessionsView
                 orchestrators={leadListed}
                 searching={!!query}

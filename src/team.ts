@@ -1,5 +1,6 @@
 // The project has one list of work. Only a repo's PR number identifies the same thing
 // across machines. Session and checkout IDs are meaningful only alongside their publisher.
+import { teammateKey } from './teammates';
 import type { ProjectFeed, SharedPull, TeamMessage, TeamTopic, TeamView } from './types';
 
 export type Destination = TeamList | 'members' | TeamTopic;
@@ -133,6 +134,12 @@ export function topicLabel(v: TeamView, t: TeamTopic) {
     case 'session': return person(v, t.owner) + ' · ' + (sessionOf(v, t)?.title || 'Session ' + t.id.slice(0, 6));
     case 'pull': return t.repo + ' #' + t.number;
   }
+}
+
+/** The key a session a team discusses is listed by here: one of yours by its own key, while you
+ *  share it (none once you don't), a teammate's by the key their team lists it by (teammates.ts). */
+export function sessionKeyOf(v: TeamView, t: Extract<TeamTopic, {kind: 'session'}>): string {
+  return t.owner === v.me ? v.localKeys[t.id] ?? '' : teammateKey(v.room, t.owner, t.id);
 }
 
 export function canPost(view: TeamView, topic: TeamTopic) {

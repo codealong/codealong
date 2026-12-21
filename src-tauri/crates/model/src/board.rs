@@ -406,6 +406,7 @@ pub fn clone_lane_header(lane: &Lane) -> Lane {
         targets: lane.targets.clone(),
         default_target: lane.default_target.clone(),
         device: lane.device.clone(),
+        teammate: lane.teammate.clone(),
         preview: lane.preview.clone(),
         reuse: lane.reuse.clone(),
         looks_reusable: lane.looks_reusable,

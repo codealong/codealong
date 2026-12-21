@@ -18,6 +18,42 @@
 window.__CODEALONG_PREVIEW__ = true;
 window.__calls = [];
 window.__unknown = [];
+// A teammate's worktree as the engine makes one for `team_lanes` (sharing/teamlanes.rs), for an
+// init script's stub: cut from one of the board's lanes with a session of yours (`plainLane`),
+// with nothing of yours left in it. `sessions` are [id, title, status, minutes ago, what it
+// waits on, parent id].
+window.plainLane = function (board) {
+  return board.lanes.find(function (l) { return l.sessions.some(function (s) { return !s.bot && !s.orchestrator && !s.helper; }); });
+};
+window.teammateLane = function (template, t) {
+  var key = 'team:' + t.room + ':' + t.owner + ':';
+  var now = Date.now();
+  var sessions = t.sessions.map(function (s) {
+    var at = now - s[3] * 60000;
+    return Object.assign({}, template.sessions[0], {
+      key: key + s[0], id: s[0], shortId: s[0].slice(0, 7), account: '', title: s[1], status: s[2], excerpt: s[4] || null,
+      live: false, pid: null, cwd: '', work: [], name: null, headline: '', detail: null, emblem: undefined,
+      lastActivity: at, lastPromptAt: at, statusSince: at, startedAt: null, turnEnded: null, inputAt: null,
+      replyTail: null, firstPrompt: null, lastPrompt: null, replyHead: null, resumeCommand: null, openTarget: '',
+      visitor: null, archived: false, done: null, doneAfter: null, attachCommand: null, remoteControl: null,
+      terminal: null, continues: null, origin: null, movedTo: null, movingTo: null, stalledSince: null, need: null,
+      background: null, agents: [], tasks: [], running: null, queuedAt: null, queued: [], returnedQueued: [],
+      insight: null, finished: null, asks: false, hosted: false, stoppable: false, steerable: false,
+      snoozedUntil: null, quiet: false, raised: null, agentSeen: null, sideAnswer: null, aside: null, reading: null,
+      waitingHelpers: null, suggestions: null, labels: [], bot: undefined, orchestrator: undefined, mode: undefined,
+      modes: undefined, headless: undefined, artifacts: undefined, peers: undefined,
+      helper: s[5] ? { parent: key + s[5] } : undefined
+    });
+  });
+  var name = t.repo.split('/')[1];
+  return Object.assign({}, template, {
+    id: key + 'w', path: '', project: t.project, repo: name, repoSlug: t.repo, callsign: name, branch: t.branch,
+    origin: 'other', bay: 'idle', glyph: 'idle', headline: '', detail: null, pr: null, git: null, targets: [], defaultTarget: null,
+    device: undefined, preview: undefined, reuse: null, cleanup: null, sessions: sessions,
+    lastActivity: Math.max.apply(null, sessions.map(function (s) { return s.lastActivity; })),
+    teammate: { name: t.name, person: t.person, room: t.room, owner: t.owner, offline: false }
+  });
+};
 // Todos from todos-fixture.json (PREVIEW_TODOS in preview.sh) in place of the board's own, with
 // "$lane:N" and "$session:N" as the project's Nth most recent worktree and session (`primary`
 // names one, made primary a minute ago), a wait's `sinceAgo` in minutes, `dueIn` as a due
@@ -1515,7 +1551,7 @@ window.__TAURI_INTERNALS__ = {
     // Your other devices from devices-fixture.json (PREVIEW_DEVICES in preview.sh): its view, with
     // some of the board's own worktrees shown as if they were on those devices (`lanesFromBoard`,
     // device short id → how many), their ids, keys and tags made the way the engine makes them.
-    if (cmd === 'team_sessions') return Promise.resolve([]);
+    if (cmd === 'team_lanes') return Promise.resolve({ people: [], lanes: [] });
     if (cmd === 'team_counts') return Promise.resolve({});
     if (cmd === 'team_view') return Promise.resolve(null);
     if (cmd === 'devices') {
