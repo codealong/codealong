@@ -63,7 +63,7 @@ impl Reader {
         // never prompted has none (gorm's zero), and one resumed can be older than `since`.
         // Left out, it would read as one just started (`started`).
         let mut keep = pinned.clone();
-        keep.extend(self.processes.iter().filter_map(|p| p.conversation.clone()));
+        keep.extend(self.processes.iter().flat_map(|p| p.conversations.iter().cloned()));
         let prev = self.conversations.remove(&a.name).unwrap_or_default();
         let before: HashMap<&str, &Conversation> = prev.iter().map(|c| (c.id.as_str(), c)).collect();
         let (all_top, nested) = records::read_split(&dirs, *since, &keep);
@@ -72,12 +72,13 @@ impl Reader {
         let listed: HashSet<String> = rows.iter().map(|c| c.id.clone()).collect();
         // A side copy doesn't come back by its process either: one a server started before it
         // became a new build (serve.rs `hand_over`) runs its turn out unknown to `side::runs`.
-        rows.extend(self.processes.iter().filter(|p| p.conversation.as_ref().is_some_and(|id| !listed.contains(id) && !side::is_hidden(id))).filter_map(|p| started(&dirs, p)));
+        // External ACP processes write their summary row once prompted and hold no presence lock.
+        rows.extend(self.processes.iter().filter(|p| !p.acp && p.primary_conversation().is_some_and(|id| !listed.contains(id) && !side::is_hidden(id))).filter_map(|p| started(&dirs, p)));
         rows.sort_by(|x, y| y.last_modified.cmp(&x.last_modified));
         let mut added = false;
         for c in &mut rows {
             c.title = rename::annotation_title(&c.dir, &c.id).or(c.title.take());
-            let process = self.processes.iter().find(|p| p.conversation.as_deref() == Some(c.id.as_str()));
+            let process = process_of(&self.processes, &c.id);
             let held = process.is_some();
             let want_steps_now = c.running() || held;
             c.read_again = held;
@@ -165,10 +166,11 @@ impl Reader {
         false
     }
 
-    /// Keeps the logs of the processes that have a conversation open, finding a new one's own
-    /// among those it has open once.
+    /// Keeps the logs of the terminal/print processes that have a conversation open, finding a
+    /// new one's own among those it has open once. External ACP processes don't write terminal UI
+    /// logs (`cli-*.log`).
     pub(super) fn track_logs(&mut self) {
-        let holding: Vec<&Process> = self.processes.iter().filter(|p| p.conversation.is_some()).collect();
+        let holding: Vec<&Process> = self.processes.iter().filter(|p| !p.acp && !p.conversations.is_empty()).collect();
         self.logs.retain(|pid, _| holding.iter().any(|p| p.pid == *pid));
         for p in holding {
             if !self.logs.contains_key(&p.pid) {
@@ -236,7 +238,7 @@ impl Reader {
             changed |= self.marks.changed(&format!("{}|{}", a.name, f.path.display()), &f.path.join(SUMMARIES));
             changed |= told.iter().any(|log| log.starts_with(&f.path));
         }
-        let held = |c: &&Conversation| self.processes.iter().any(|p| p.conversation.as_deref() == Some(c.id.as_str()));
+        let held = |c: &&Conversation| self.processes.iter().any(|p| p.holds(&c.id));
         let active: Vec<&Conversation> = self.conversations.get(&a.name).into_iter().flatten().filter(|c| c.running() || held(c)).collect();
         changed |= self.log_tracker.changed_for(&a.name, &active);
         for c in &active {
@@ -260,7 +262,7 @@ impl Reader {
         rows.iter()
             .filter_map(|c| {
                 let key = Session::key_for(Harness::Antigravity, &account.name, &c.id);
-                let process = self.processes.iter().find(|p| p.conversation.as_deref() == Some(c.id.as_str()));
+                let process = process_of(&self.processes, &c.id);
                 let left = self.background_of(c, look).map(|b| Conversation { background: Some(b), ..c.clone() });
                 let mut s = session::antigravity_session_for(account, left.as_ref().unwrap_or(c), process, self.app_running, look.seen.seen_at(&key), look.now, crate::acp::has_turn(&key))?;
                 s.archived = archived.archived_here(&key, s.last_activity);
@@ -273,7 +275,7 @@ impl Reader {
         let rows = self.conversations.get(&account.name).map(|v| v.as_slice()).unwrap_or(&[]);
         rows.iter()
             .filter_map(|c| {
-                let process = self.processes.iter().find(|p| p.conversation.as_deref() == Some(c.id.as_str()))?;
+                let process = process_of(&self.processes, &c.id)?;
                 let key = Session::key_for(Harness::Antigravity, &account.name, &c.id);
                 let left = self.background_of(c, look).map(|b| Conversation { background: Some(b), ..c.clone() });
                 if session::antigravity_session_for(account, left.as_ref().unwrap_or(c), Some(process), self.app_running, look.seen.seen_at(&key), look.now, crate::acp::has_turn(&key)).is_some() {
@@ -284,6 +286,12 @@ impl Reader {
             })
             .collect()
     }
+}
+
+/// The process that currently holds conversation `id`, preferring an interactive terminal UI if
+/// both a terminal and a non-terminal process somehow hold the same id.
+fn process_of<'a>(processes: &'a [Process], id: &str) -> Option<&'a Process> {
+    processes.iter().filter(|p| p.holds(id)).max_by_key(|p| p.terminal)
 }
 
 /// The same conversation once, should two folders' tables both claim it: the copy read from the

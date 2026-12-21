@@ -385,7 +385,14 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`, o
   1.5.0, checked on 1.5.22, 2026-12-02): the prior `session/prompt` returns `end_turn` as
   superseded and the new `session/prompt` stays open until the turn ends (or returns `-32603`
   without superseding on failure): `acp/steer.rs`. `cli_args` ignores `acp` (both front and `--worker` processes) so `agy acp` isn't
-  mistaken for an interactive terminal UI process. Google says running the binary as a child
+  mistaken for an interactive terminal UI process. External `agy acp` processes (not Codealong's
+  own `acp::owns_process` or `side::runs`, and skipping `--process-per-session` router fronts)
+  are matched separately via `acp_args` and `acp_conversations` from their open `<app_data>/brain/<id>`
+  directories or `conversations/<id>.db` files (workers keep `brain/<id>` directory FDs open for
+  their lifetime with no `presence/<id>.lock`): they show as live non-terminal sessions (`pid: None`)
+  whose `STEP_WAITING` steps surface read-only approvals (`SessionApproval` omits the terminal
+  button when `externalNonTerminal`), and they don't use `tail.turn_open` (which stays true across
+  canceled/failed turns while the worker stays alive). Google says running the binary as a child
   process on the user's sign-in is supported and counts against the same limits.
 - A worker that can't reach Google as a session begins (`loadCodeAssist` on
   `daily-cloudcode-pa.googleapis.com` failing; seen with lookups failing, `no such host`, and

@@ -1065,6 +1065,12 @@ pub fn runs(pid: u32) -> bool {
     started_by_adapter(pid, &adapters, crate::procs::parent_and_name)
 }
 
+/// Whether `pid` is one of Codealong's own ACP adapter processes or a worker it started.
+pub fn owns_process(pid: u32) -> bool {
+    let adapters: Vec<u32> = state().agents.values().map(|a| a.client.pid()).collect();
+    adapters.contains(&pid) || started_by_adapter(pid, &adapters, crate::procs::parent_and_name)
+}
+
 /// `runs`, with `parent_and_name` the process table. Its parent is the adapter's process: on
 /// macOS and Linux the one Codealong started, its shell having become the adapter (`exec`); on
 /// Windows one under the Git Bash Codealong started it through (`procs::sh`), its bash alone or
