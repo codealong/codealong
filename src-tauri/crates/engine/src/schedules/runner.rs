@@ -1564,8 +1564,6 @@ pub(crate) fn start_step(board: &Board, cfg: &crate::config::Config, s: &Schedul
 fn pick_for(board: &Board, cfg: &crate::config::Config, s: &Schedule, account: &str, project: Option<&str>, now: i64, home: &std::path::Path) -> anyhow::Result<crate::start::Pick> {
     // A bot's next session goes on another of its group's accounts than its last, where there's one.
     let except = s.bot.as_ref().and_then(|_| bot_account_last(board, &s.id));
-    // One on one account goes on where its session was moved while its own is out.
-    let account = if s.bot.is_some() { crate::bots::switch::start_on(board, cfg, account, except, s.run.model.as_deref(), now) } else { account };
     let pick = |place: Option<Place>, hidden: bool| crate::start::pick_except(cfg, Some(board), account, project, place, s.run.model.as_deref(), s.run.effort.as_deref(), hidden, now, home, except);
     let asked = pick(s.run.place, s.run.place.is_none());
     let (Some(place), Some(_)) = (s.run.place, s.bot.as_ref()) else { return asked };
@@ -1579,7 +1577,7 @@ fn pick_for(board: &Board, cfg: &crate::config::Config, s: &Schedule, account: &
 /// The account bot `bot`'s latest session ran on: by the key the bot keeps (its session, the one its
 /// runs keep going, or its last before), which a session marked done or archived still has, though
 /// the board no longer lists it; else its latest on the board (`Session::bot`, numbered by the bot).
-fn bot_account_last<'a>(board: &'a Board, bot: &str) -> Option<&'a str> {
+pub(crate) fn bot_account_last<'a>(board: &'a Board, bot: &str) -> Option<&'a str> {
     let item = board.bots.iter().find(|b| b.bot.id == bot);
     let key = item.and_then(|b| b.session.as_deref().or(b.kept.as_deref()).or_else(|| b.past.first().map(|p| p.key.as_str())));
     key.and_then(crate::boundary::account_of_key).or_else(|| {
@@ -2509,28 +2507,6 @@ mod tests {
         assert_eq!(started(run("crew", Place::Terminal, true)), Some(("atlas".into(), Place::Terminal)));
         assert_eq!(started(run("kestrel", Place::CodexApp, true)), Some(("kestrel".into(), Place::CodexApp)));
         assert!(matches!(run("crew", Place::CodexApp, false), Step::Fail { .. }), "a schedule that isn't a bot's");
-    }
-
-    /// A bot on one account whose session was moved to another (one at its weekly limit, moved to
-    /// another account with room) takes over from it there once it has grown full, not on its own
-    /// account while that refuses it; with room on its own again, there.
-    #[test]
-    fn a_bots_session_taking_over_goes_on_where_it_was_moved_while_its_account_is_out() {
-        let mut cfg = atlas();
-        cfg.accounts.push(crate::config::AccountCfg { name: "kestrel".into(), home: "/Users/me/.kestrel".into(), ..cfg.accounts[0].clone() });
-        let bot = Schedule { bot: Some("ops".into()), run: Run { to: To::Thread, account: "atlas".into(), place: Some(Place::Terminal), prompt: "Look".into(), ..Run::default() }, ..schedule("b-1", When::Fired) };
-        let now = 10 * DAY_MS;
-        let track = Track { thread: Some("k".into()), thread_since: Some(now - 60_000), ..armed(1) };
-        let full = Some(crate::model::ContextUse { used: crate::bots::CONTEXT_CAP + 1, window: Some(1_000_000) });
-        let moved = Session { status: Status::Idle, account: "kestrel".into(), context: full, bot: Some(crate::model::SessionBot { id: "b-1".into(), n: 2, current: true, ..Default::default() }), ..session("k") };
-        let limit = crate::model::SessionLimit { meter: Some("weekly".into()), resets_at: Some(now + 3_600_000), at: now - 600_000, ..Default::default() };
-        let refused = Session { status: Status::Error, account: "atlas".into(), last_activity: now - 600_000, limit: Some(limit), ..session("j") };
-        let started = |sessions: Vec<Session>| match step_in(&Board { lanes: vec![lane("/r", sessions)], ..board() }, &cfg, &bot, &track, "Look", &[], now, std::path::Path::new(HOME)) {
-            Step::Start { spec } => spec.account,
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(started(vec![moved.clone(), refused]), "kestrel");
-        assert_eq!(started(vec![moved]), "atlas", "its own with room");
     }
 
     /// Out of sight means out of sight: an account whose only start left is in its app (no command
