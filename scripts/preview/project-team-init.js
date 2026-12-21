@@ -82,7 +82,7 @@
       var c = args.change;
       if (c.kind === 'seen') {
         view.unread = view.unread.filter(function (id) { return !c.ids.includes(id); });
-        return wait(150).then(function () { window.teamRead = true; return null; });
+        return wait(150).then(function () { window.teamRead = (window.teamRead || []).concat(c.ids); return null; });
       }
       if (c.kind === 'publish' && c.scope === 'approved') view.options = c.options;
       if (c.kind === 'includeComputers') view.includeComputers = c.enabled;
