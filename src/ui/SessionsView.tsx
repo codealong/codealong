@@ -213,7 +213,9 @@ export function waitingQueue(rows: SessionItem[]): SessionItem[] {
  * A row under Working keeps its place while it stays there: when its status began moves under it
  * as its helpers start and report (the time it's waited on them since), as it goes from waiting
  * on them to working itself, or as a turn starts on the heels of the last, none of which takes it
- * out from under Working. Needs you and Your turn are queues, where a new wait joins the end.
+ * out from under Working. One that comes back goes by when its status began: a new turn's at
+ * Working's end, and one its helper's ask took to Needs you where it was, its own status
+ * unchanged. Needs you and Your turn are queues, where a new wait joins the end.
  */
 export interface WorkingHeld {
   was: ReadonlyMap<string, number>;
